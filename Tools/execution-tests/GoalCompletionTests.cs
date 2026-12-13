@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
 
-// 2026-11-08 user decision ("효과 없는 선택지 빼는걸로 해서 완료 여부는 코드가 결정하게 해"): a measured step (count,
-// arrival, facility result) is completed by the program when its condition is observed (AIGoals.CheckDone); the field
-// model is not offered finish_goal for it. A late finish_goal answer still goes through FinishChosen, which rejects it
-// against the current facts (the guard below). Unmeasured goals (explore, follow) are still ended by the model.
+// CheckDone settles measured goals on observed counts, arrival or a facility result.
+// The upper planner can end an active step with step.stop.
 public static class GoalCompletionTests
 {
     public static void Run(Action<bool, string> check)
@@ -23,54 +21,28 @@ public static class GoalCompletionTests
         var selected = new ProbeSkill("mine:1,2");
         AIBody.StartSkill(world, player, selected, 0);
         int revision = AIBrain.Revision;
-        AIBrain.ApplyChosen(world, player, 1, "finish_goal");
-        AIPlanner.TickNextStep(world, player, 2);
-        check(ReferenceEquals(AIGoals.Goal, goal) && AIBrain.Revision == revision && AIPlanner.Cur.Plan.Index == 0,
-            "guard: a late finish answer at 0/5 keeps the same goal and plan step");
-        check(AIBody.Current == selected && selected.Status == SkillStatus.Running && AIBody.Stops == 0,
-            "guard: the rejected finish does not stop the current selected body");
-        check(AIPlanner.Orders.Latest.Open && AIPlanner.EndReports == 0 && AIBrain._needCall,
-            "guard: the rejected finish preserves the instruction and schedules local judgment");
-        check(AIGoals.Observation.Contains("0/5") && AIBrain.RetainedExecutionReason.Contains("0/5") && AIBrain.RetainedExecutionReason.Contains("프로그램이 완료"),
-            "guard: the rejection states the shortfall and that the program completes a measured step");
         AIBody.Bag[ObjectID.CopperOre] = 3;
         bool ended = AIGoals.CheckDone(world, player, 1.6f);
-        check(!ended && AIGoals.Observation.Contains("3/5") && !AIGoals.Observation.Contains("0/5"),
-            "below the count the step goes on and the observation refreshes its quantity");
+        check(!ended && ReferenceEquals(AIGoals.Goal, goal) && AIBrain.Revision == revision && AIPlanner.Cur.Plan.Index == 0 && selected.Status == SkillStatus.Running && !AIGoals.CompletionObserved,
+            "below the count the step goes on without stopping the running body or advancing the plan");
         AIBody.Bag[ObjectID.CopperOre] = 5;
         ended = AIGoals.CheckDone(world, player, 2.2f);
         AIPlanner.TickNextStep(world, player, 2.3f);
         check(ended && selected.Status == SkillStatus.Cancelled && AIGoals.Goal.kind == GoalKind.Craft && AIPlanner.Cur.Plan.Index == 1 && AIPlanner.Orders.Latest.Open,
             "5/5 is completed by the program: the body run stops, the next plan step starts, the request stays open");
-        check(!AIGoals.Observation.Contains("0/5"), "next goal clears rejected completion facts");
 
         Harness.Reset();
         AIGoals.SetGoal(world, player, GoalKind.Craft, ObjectID.CopperBreastArmor, "구리 흉갑", 1, "craft-source");
         AIBody.Bag[ObjectID.CopperBreastArmor] = 1;
         ended = AIGoals.CheckDone(world, player, 1);
         check(ended && !AIGoals.Goal.IsReal && AIPlanner.EndReports == 1, "craft whose 1/1 output is observed is completed by the program");
-        Harness.Reset();
-        AIGoals.SetGoal(world, player, GoalKind.Craft, ObjectID.CopperBreastArmor, "구리 흉갑", 1, "craft-source");
-        AIBrain.ApplyChosen(world, player, 1.1f, "finish_goal");
-        check(AIGoals.Goal.kind == GoalKind.Craft && !AIGoals.CompletionObserved && AIGoals.Observation.Contains("0/1"),
-            "guard: a late finish answer rereads the craft output inside the half-second observation throttle");
 
         Harness.Reset();
         AIGoals.SetGoal(world, player, GoalKind.Give, ObjectID.CopperBreastArmor, "구리 흉갑", 1, "give-source");
         selected = new ProbeSkill("inventory:give");
         AIBody.StartSkill(world, player, selected, 0);
-        AIGoalFeatures.Guidance = "목표와 가방 메뉴의 관계: 현재 분류 '도구'에는 이 품목 없음";
-        AIBrain.ApplyChosen(world, player, 1, "finish_goal");
-        check(AIGoals.Goal.kind == GoalKind.Give && AIBody.Current == selected && AIPlanner.EndReports == 0,
-            "guard: give without an observed receipt stays on the same step after a late finish answer");
-        check(AIGoals.Observation.Contains("'도구'에는 이 품목 없음") && AIBrain.RetainedExecutionReason.Contains("'도구'에는 이 품목 없음"),
-            "rejected give completion carries the item/menu relation into the next judgment");
-        check(AIBrain.RetainedExecutionReason.Contains("(거절 시점)"), "the execution observation labels the relation as of the rejection");
-        AIGoalFeatures.Guidance = "목표와 가방 메뉴의 관계: 현재 분류 '착용 장비'에 이 품목 있음";
-        AIGoals.CheckDone(world, player, 1.6f);
-        check(AIGoals.Observation.Contains("'착용 장비'에 이 품목 있음") && !AIGoals.Observation.Contains("'도구'에는 이 품목 없음"),
-            "검수 F3: after the menu moves, the goal observation shows the current relation, not the rejection-time one");
-        AIGoalFeatures.Guidance = "";
+        check(!AIGoals.CheckDone(world, player, 1) && AIGoals.Goal.kind == GoalKind.Give && AIBody.Current == selected && AIPlanner.EndReports == 0,
+            "give without an observed receipt stays on the same step");
         AIInventory.Observed = true;
         ended = AIGoals.CheckDone(world, player, 2.2f);
         check(ended && !AIGoals.Goal.IsReal && AIBody.Current == null && AIPlanner.EndReports == 1,
@@ -78,12 +50,11 @@ public static class GoalCompletionTests
 
         Harness.Reset();
         AIGoals.SetGoal(world, player, GoalKind.Home, ObjectID.None, "", 1, "home-source");
-        AIBrain.ApplyChosen(world, player, 1.1f, "finish_goal");
-        check(AIGoals.Goal.kind == GoalKind.Home && !AIGoals.CompletionObserved,
-            "guard: a late finish answer before arrival keeps the home step");
-        AIBrain.ApplyChosen(world, player, 2, "request_plan");
+        check(!AIGoals.CheckDone(world, player, 1.1f) && AIGoals.Goal.kind == GoalKind.Home && !AIGoals.CompletionObserved,
+            "home before arrival stays on the home step");
+        AIPlanner.RequestReplan(world, player, EventRecord.ReplanMoveScriptStall("기지로 가는 길 없음", Array.Empty<string>()));
         check(AIPlanner.Replans == 1 && AIGoals.Goal.kind == GoalKind.Home,
-            "failed completion leaves the existing explicit replan control usable");
+            "a move-script replan leaves an unconfirmed arrival on its original step");
         AIGoalFeatures.Done = true;
         ended = AIGoals.CheckDone(world, player, 2.6f);
         check(ended && !AIGoals.Goal.IsReal, "arrival is completed by the program (its report waits behind the pending replan)");
@@ -97,15 +68,15 @@ public static class GoalCompletionTests
         check(!ended && AIGoals.Goal.IsReal && AIGoals.CompletionObserved, "in a fight the observed completion waits instead of cutting the fight");
         int completeRevision = AIBrain.RetainedExecutionRevision;
         AIBrain.AcknowledgeObservationForTest(completeRevision);
-        AIBrain.SetObservationTransportForTest(true, false);
+        AIBrain.SetObservationPreparationForTest(true);
         AIBody.Bag[ObjectID.CopperBreastArmor] = 0;
         AIGoals.CheckDone(world, player, 1.6f);
         check(!AIGoals.CompletionObserved && AIBrain._needCall && AIBrain.RetainedExecutionRevision == completeRevision + 1 &&
             AIBrain.ExecutionObservation.Contains("0/1") && AIBrain.ExecutionObservation.Contains("현재 목표"),
-            "losing an observed completion while transport is pending publishes a new current-goal fact");
+            "losing an observed completion while preparation is pending publishes a new current-goal fact");
         AIBrain.AcknowledgeObservationForTest(completeRevision);
         check(AIBrain.HasUnaskedObservationForTest,
-            "old request acknowledgement cannot consume the newer lost-completion observation");
+            "old preparation acknowledgement cannot consume the newer lost-completion observation");
         AIBody.Bag[ObjectID.CopperBreastArmor] = 1; AIBrain.SetCombatForTest(false);
         ended = AIGoals.CheckDone(world, player, 2.2f);
         check(ended && !AIGoals.Goal.IsReal, "after the fight the observed completion is done by the program");
@@ -113,11 +84,11 @@ public static class GoalCompletionTests
         foreach (var kind in new[] { GoalKind.Explore, GoalKind.Follow })
         {
             Harness.Reset();
-            AIGoals.SetGoal(world, player, kind, ObjectID.None, "", 1, "judged-end");
-            check(!AIGoals.Measured(kind) && !AIGoals.CheckDone(world, player, 1) && AIGoals.Goal.IsReal, "unmeasured " + kind + " is not completed by the program");
+            AIGoals.SetGoal(world, player, kind, ObjectID.None, "", 1, "upper-stop");
+            check(!AIGoals.Measured(kind) && !AIGoals.CheckDone(world, player, 1) && AIGoals.Goal.IsReal, "unmeasured " + kind + " stays active at the first check");
             string r = AIPlanner.ApplyStep(world, player, 1.6f, -1, true);
             check(r == "stopped" && !AIGoals.Goal.IsReal && AIPlanner.EndReports == 1,
-                "2026-11-08: the upper LLM's step.stop ends the unmeasured " + kind + " step (the field model has no finish_goal)");
+                "step.stop ends the unmeasured " + kind + " step and reports once");
         }
 
         // 2026-11-08 목표계층: the upper LLM's step.count (more farming / lower to what is acquired) and step.stop
@@ -174,11 +145,11 @@ public static class GoalCompletionTests
             AIPlanner.Cur.Plan.Set("adv-plan", new List<PlanStep> { new PlanStep("gather", "CopperOre", 8), new PlanStep("craft", "CopperBreastArmor", 1) });
             AIGoals.SetGoal(world, player, GoalKind.Gather, ObjectID.CopperOre, "구리", 8, "adv-plan");
             AIBody.Bag[ObjectID.CopperOre] = 7;
-            AIPlanner.Cur._reqGoal = AIGoals.Goal;   // what AIPlanner.Send records with the report (S._reqGoal = AIGoals.Goal)
+            AIPlanner.Cur.Delivery = new InFlightReport { Goal = AIGoals.Goal };   // what AIPlanner.ReportImpl records on the delivery capsule
             AIBody.Bag[ObjectID.CopperOre] = 8;
             bool advanced = AIGoals.CheckDone(world, player, 1);
             AIPlanner.TickNextStep(world, player, 1.1f);
-            res = AIPlanner.ApplyStep(world, player, 2, stopAnswer ? -1 : 20, stopAnswer, AIPlanner.Cur._reqGoal, true);
+            res = AIPlanner.ApplyStep(world, player, 2, stopAnswer ? -1 : 20, stopAnswer, AIPlanner.Cur.Delivery.Goal, true);
             check(advanced && res == "refused: step changed" && AIGoals.Goal.kind == GoalKind.Craft && AIGoals.Goal.IsReal && AIGoals.Goal.count == 1
                 && AIPlanner.Cur.Plan.Index == 1 && AIPlanner.Cur.Plan.Current.Count == 1,
                 $"review 막음-1: step.{(stopAnswer ? "stop" : "count 20")} answered for the finished gather step is not applied to the craft step that started meanwhile");
@@ -191,7 +162,8 @@ public static class GoalCompletionTests
         string root = System.AppContext.BaseDirectory;
         while (root != null && !System.IO.Directory.Exists(System.IO.Path.Combine(root, "Assets", "AIPlayerSpike"))) root = System.IO.Path.GetDirectoryName(root.TrimEnd(System.IO.Path.DirectorySeparatorChar));
         string plannerSrc = root == null ? "" : System.IO.File.ReadAllText(System.IO.Path.Combine(root, "Assets", "AIPlayerSpike", "Scripts", "AIPlanner.cs"));
-        check(plannerSrc.Contains("S._reqGoal = AIGoals.Goal;") && plannerSrc.Contains("ApplyStep(server, player, now, an.StepCount, an.StepStop, S._reqGoal, true)"),
+        string deliverySrc = root == null ? "" : System.IO.File.ReadAllText(System.IO.Path.Combine(root, "Assets", "AIPlayerSpike", "Scripts", "AIPlanner.Delivery.cs"));
+        check(deliverySrc.Contains("Goal = AIGoals.Goal,") && plannerSrc.Contains("ApplyStep(server, player, now, an.StepCount, an.StepStop, S.Delivery?.Goal, true)"),
             "review 막음-1: Send records the reported step and the keep/ask answer path applies step bound to it");
         check(AIPlanner.AppendRejected("set의 step 적용 안 함", "계획을 1단계까지만 받음") == "set의 step 적용 안 함 / 계획을 1단계까지만 받음"
             && plannerSrc.Contains("_rejected = AppendRejected(_rejected, cutNote)"), "review 작은 것 2: rejection notes are joined, not overwritten");
@@ -253,15 +225,20 @@ public static class GoalCompletionTests
         var memberA = new AIAgent { Id = "a", Name = "A" };
         var memberB = new AIAgent { Id = "b", Name = "B" };
         AIAgent.Cur = memberA;
-        AIGoals.LastCleared = ("srcA", "cancelled", "cancelled", "whyA", EndBy.Host, null);
+        AIGoals.LastCleared = ("srcA", "cancelled", "cancelled", "whyA", EndBy.Host, null, 5);
         AIAgent.Cur = memberB;
         check(AIGoals.LastCleared.Source == null, "AIGoals.LastCleared is isolated per AIAgent member");
-        AIGoals.LastCleared = ("srcB", "completed", "completed", "whyB", EndBy.Code, null);
+        AIGoals.LastCleared = ("srcB", "completed", "completed", "whyB", EndBy.Code, null, 6);
         AIAgent.Cur = memberA;
-        check(AIGoals.LastCleared.Source == "srcA" && AIGoals.LastCleared.By == EndBy.Host, "member A retains its own LastCleared");
+        check(AIGoals.LastCleared.Source == "srcA" && AIGoals.LastCleared.By == EndBy.Host && AIGoals.LastCleared.GoalRev == 5, "member A retains its own LastCleared including GoalRev");
         AIGoals.ResetEnded();
-        check(AIGoals.LastCleared.Source == null && AIGoals.LastCleared.Outcome == null, "AIGoals.ResetEnded clears LastCleared");
+        check(AIGoals.LastCleared.Source == null && AIGoals.LastCleared.Outcome == null && AIGoals.LastCleared.GoalRev == 0, "AIGoals.ResetEnded clears LastCleared");
         AIAgent.Cur = memberB;
-        check(AIGoals.LastCleared.Source == "srcB", "resetting member A does not affect member B LastCleared");
+        check(AIGoals.LastCleared.Source == "srcB" && AIGoals.LastCleared.GoalRev == 6, "resetting member A does not affect member B LastCleared");
+
+        check(!new AIGoal { kind = GoalKind.Free }.IsReal
+            && !new AIGoal { kind = GoalKind.None }.IsReal
+            && new AIGoal { kind = GoalKind.Unequip }.IsReal,
+            "GoalKind.Free is never treated as an active real goal while active kinds such as Unequip remain real");
     }
 }

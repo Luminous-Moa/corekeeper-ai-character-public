@@ -19,9 +19,10 @@
 #   읽을 때(검수 하-1 → 2b 실기 낮-4 고침 2026-11-15): `hp 80` 명령으로 준 체력은 이제 맞은 값이 아니다 — round 줄 hitValues에 그 하락(가득 → 80)이 없어야 한다
 #   (있으면 고치기 전 동작). 최대 체력 버프가 끝나 최대가 내려간 몫도 들어가지 않는다.
 #   판 A·B 어느 쪽이든 downed=1이면(풀 때 진행 중이던 전조가 80~83으로 맞힘) 그 판은 버리고 다시 돌린다.
-#   되풀이(검수 중5): 판 A의 round 줄 flights=1, reentries·reentriesModel을 본다. 같은 적에게서 체력 이유로 달아난 뒤 30초 안에
-#   체력 그대로 다시 맡게 되면 `COMBAT-SCRIPT fleerest …` 줄과 함께 '안 맡음'(판단모델 몫)이 된다.
-# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬; combatwatch.on · combatmeasure.on 없음).
+#   판 A에서 round 줄의 flights와 이탈 결과를 확인한다. 벗어난 뒤 30초 안에 같은 적을 다시 맡으면
+#   `COMBAT-SCRIPT reentry`와 round의 reentry=1, reentries 증가를 확인한다. 다른 적이나 30초 초과는 세지 않는다.
+#   회복 중에는 체력 변화와 다음 take 시점을 함께 확인한다.
+# 스위치: AIPlayers\testcmds.on 사용. combatmeasure.on 없이 실행한다.
 # 동굴인이 AI를 쫓거나 AI가 달아나므로 적은 반경 100칸으로 치운다(그 안의 자연 적도 사라진다 — 끝나면 월드를 되돌린다).
 # 자리: 두 판이 같은 자리를 쓴다 — "arena go" 두 줄을 함께 바꾼다(판 A에서 달아난 AI를 판 B 앞에 되돌린다).
 # 실행: /ai run cs-hpleave   멈추기: /ai run stop

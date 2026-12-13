@@ -39,22 +39,40 @@ public static class AIGearState
         int max = MaxDurability(x);
         return max > 0 ? AIGearWear.StateText(x.amount, max, RoleOf(x)) : Fill(x);
     }
-    // The same without what a broken or worn level means (AIGearWear.StateFacts): the report's bag_slots state.
-    public static string SlotFacts(ContainedObjectsBuffer x)
+    public static string SlotStateShape(ContainedObjectsBuffer x)
     {
         int max = MaxDurability(x);
-        return max > 0 ? AIGearWear.StateFacts(x.amount, max) : Fill(x);
+        return max > 0 ? AIGearWear.StateShape(x.amount, max, RoleOf(x)) : (MaxFullness(x) > 0 ? "채움 #/#" : null);
     }
     // a fillable item's fill (watering can, FullnessCD), else null
     private static string Fill(ContainedObjectsBuffer x)
     {
+        int max = MaxFullness(x);
+        return max > 0 ? $"채움 {x.amount}/{max}" : null;
+    }
+    // a fillable item's most fill (FullnessCD), 0 when it has none
+    public static int MaxFullness(ContainedObjectsBuffer x)
+    {
         try
         {
             if (x.objectID != ObjectID.None && PugDatabase.TryGetComponent<FullnessCD>(new ObjectDataCD { objectID = x.objectID, variation = x.variation, amount = 1 }, out var f) && f.maxFullness > 0)
-                return $"채움 {x.amount}/{f.maxFullness}";
+                return f.maxFullness;
         }
         catch { }
-        return null;
+        return 0;
+    }
+    private static string ItemId(ContainedObjectsBuffer x) => x.objectID.ToString();
+    // the report's bag_slots row of one slot: the state values (durability, else fill; the words are AIReportStock.SlotState's)
+    public static StockBagSlotFact BagSlot(int slot, ContainedObjectsBuffer x, int count, bool usable = false)
+    {
+        int max = MaxDurability(x);
+        return new StockBagSlotFact { Slot = slot, Item = ItemId(x), Variation = x.variation, Amount = x.amount, MaxDurability = max, MaxFullness = max > 0 ? 0 : MaxFullness(x), Count = count, Usable = usable };
+    }
+    // one worn slot as a value: the state values and the wear's role (the words are AIReportStock.WornText's, as SlotState says them)
+    public static StockWornSlotFact WornSlot(string name, int slot, ContainedObjectsBuffer x, int count)
+    {
+        int max = MaxDurability(x);
+        return new StockWornSlotFact { Name = name, Slot = slot, Item = ItemId(x), Variation = x.variation, Amount = x.amount, MaxDurability = max, MaxFullness = max > 0 ? 0 : MaxFullness(x), Role = max > 0 ? RoleOf(x) : GearRole.None, Count = count };
     }
 
     // Reads durability-bearing mining tools, melee weapons, and worn armor; returns false when the inventory buffer cannot be read.
@@ -94,14 +112,5 @@ public static class AIGearState
     {
         try { return TryRead(world, player, out var list) ? list : new List<GearItem>(); }
         catch { return new List<GearItem>(); }
-    }
-
-    // The held item's words for the action model's "손에 든 것" (null: not a durability item).
-    public static string HeldState(World world, Entity player, int slot)
-    {
-        var em = world.EntityManager;
-        if (slot < 0 || !em.HasBuffer<ContainedObjectsBuffer>(player)) return null;
-        var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
-        return slot < buf.Length ? SlotState(buf[slot]) : null;
     }
 }

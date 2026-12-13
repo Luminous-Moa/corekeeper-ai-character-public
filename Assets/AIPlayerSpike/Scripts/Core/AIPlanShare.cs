@@ -280,6 +280,8 @@ public static class AIPlanShare
     }
     public static string CraftDepositFirstText(string item, long bag, int owed)
         => $"공용: 가방의 {item} {bag}개 중 {owed}개는 남의 몫(맡길 것) — 제작 버튼이 가방부터 써서 남의 몫을 쓰게 되니 공용 상자에 먼저 맡긴 뒤 만듦";
+    public static string CraftDepositFirstShape(string item)
+        => $"공용: 가방의 {item} #개 중 #개는 남의 몫(맡길 것) — 제작 버튼이 가방부터 써서 남의 몫을 쓰게 되니 공용 상자에 먼저 맡긴 뒤 만듦";
     // B-2 queue hook (impl-3 'dev-3a가 할 것' 2): while a press site wants the deposit first (AIShare.DepositFirstWanted, 10 s), the
     // running plan step gets the owed deposit (AIShare.DepositSteps(true), kind deposit) put in front of it — not before a code
     // deposit / tidy itself, not during a pause; once per step object (a deposit that did not help leaves

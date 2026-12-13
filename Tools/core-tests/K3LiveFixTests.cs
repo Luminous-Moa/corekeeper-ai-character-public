@@ -78,7 +78,7 @@ public static class K3LiveFixTests
                 if (Math.Abs(t - 2497.9) < 1e-6)
                 {
                     string owed = null, ended = null; bool next = false, watch = false;
-                    AIPlanStop.Apply(q, new AIHostOrders(), "/ai goal 없음", null, ref owed, ref ended, ref next, ref watch);
+                    AIPlanStop.Apply(q, new AIHostOrders(), "/ai goal 없음", null, ref owed, ref ended, ref next, ref watch, out _);
                     if (atStop) Note(t);
                 }
                 if (Math.Abs(t - 2521.6) < 1e-6) held = false;
@@ -137,7 +137,7 @@ public static class K3LiveFixTests
         var after = K3SinceRule.Apply(Answer(), c);
         int lb = Left(before), la = Left(after);
         Program.Check(lb == 3 && c.Skip == 1 && c.Reduced == null && after.Count == 4 && after[0].Do == "smelt" && after[0].Mode == "put" && la == 0,
-            $"K3L-1: the set to report #5 after the K3 gather got 3 — before: the plan as given ({before.Count} steps) leaves {lb} bars in the furnace; after: '{before[0].Text}' passed over ({c.Words[0]}), the plan starts at '{after[0].Text}', {la} left");
+            $"K3L-1: the set to report #5 after the K3 gather got 3 — before: the plan as given ({before.Count} steps) leaves {lb} bars in the furnace; after: '{before[0].Text}' passed over ({K3SinceRule.FormatEntry(c.Entries[0])}), the plan starts at '{after[0].Text}', {la} left");
         // C5's put ended done before the answer (after the report) → the put is passed over too: the take is next
         var s2 = Since(); s2.Put(F, "CopperBar", 3, 5);
         var c2 = K3SinceRule.Credit(s2, Answer(), 5, "llm:claude#4"); var a2 = K3SinceRule.Apply(Answer(), c2);

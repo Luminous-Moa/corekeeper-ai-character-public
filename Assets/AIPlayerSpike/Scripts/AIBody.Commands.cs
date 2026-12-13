@@ -35,11 +35,11 @@ public static partial class AIBody
                 if (parts.Length >= 3 && parts[2].Equals("me", StringComparison.OrdinalIgnoreCase) || parts.Length >= 3 && parts[2] == "나")
                 {
                     float3 host = HostPosition(server, player);
-                    StartSkill(server, player, new GotoSkill(host.xz.RoundToInt2(), "호스트"), now);
+                    StartSkill(server, player, TunnelSkill.FastWalk(host.xz.RoundToInt2(), "호스트"), now);
                 }
                 else if (parts.Length >= 4 && int.TryParse(parts[2], out int x) && int.TryParse(parts[3], out int z))
                 {
-                    StartSkill(server, player, new GotoSkill(new int2(x, z), "좌표"), now);
+                    StartSkill(server, player, TunnelSkill.FastWalk(new int2(x, z), "좌표"), now);
                 }
                 else
                 {
@@ -52,19 +52,15 @@ public static partial class AIBody
             {
                 if (parts.Length >= 4 && int.TryParse(parts[2], out int x) && int.TryParse(parts[3], out int z))
                 {
-                    StartSkill(server, player, new MineSkill(new int2(x, z), false), now);
+                    StartSkill(server, player, new MineSkill(new int2(x, z), false) { UserCommand = true }, now);
                 }
                 else
                 {
                     bool oreOnly = parts.Length >= 3 && (parts[2].Equals("ore", StringComparison.OrdinalIgnoreCase) || parts[2] == "광석");
-                    StartSkill(server, player, new MineSkill(null, oreOnly), now);
+                    StartSkill(server, player, new MineSkill(null, oreOnly) { UserCommand = true }, now);
                 }
                 break;
             }
-            case "attack":
-            case "공격":
-                StartSkill(server, player, new AttackSkill(), now);
-                break;
             case "detonate":
             {
                 // TEST ONLY (폭발 벽 터뜨리기 1차): judge, walk to the stand, warn, one swing, back off (AIDetonate.cs)
@@ -94,10 +90,12 @@ public static partial class AIBody
                 AIPlanner.Disable("/ai stop", server, player);
                 AIBrain.ClearGoal(new GoalEnd("/ai stop", "cancelled") { By = EndBy.Host, Orders = stopOrders });
                 AIBrain.SalvTakeHostStop();   // 분해대 되찾기 자동 검수 중-2: the code's take let go (no failure), none started until a new goal (after the clear: its goal revision)
+                AIBaseTidyRun.TakeHostStop();   // stops this member's chest-take skill and blocks new takes until the goal revision changes
+                AIBrain.CombatScriptHostStop(now);
                 if (Current != null && Current.Status == SkillStatus.Running) Stop(server, player, now, "/ai stop", hard: true);
                 else AIPlayerSpikeMod.Reply("AI: 하던 기술이 없습니다. 제자리에 서 있습니다.");
                 AIBrain.DropOwedCall("/ai stop");   // 3차 실기 #417
-                if (hadGoal) AIPlayerSpikeMod.Reply("AI 목표 해제(/ai stop). 판단 호출 없음.");
+                if (hadGoal) AIPlayerSpikeMod.Reply("AI 목표 해제(/ai stop).");
                 break;
             }
             case "goal":
@@ -138,7 +136,7 @@ public static partial class AIBody
                         if (AIVision.CanSee(me, p.xz) && d < bd) { bd = d; best = e; }
                     }
                 if (best == Entity.Null) { AIPlayerSpikeMod.Reply($"보이는 {bid} 없음"); break; }
-                StartSkill(server, player, new BreakSkill(best), now);
+                StartSkill(server, player, new BreakSkill(best) { UserCommand = true }, now);
                 break;
             }
             case "craft":
@@ -260,7 +258,7 @@ public static partial class AIBody
                 for (int x = -110; x <= 110; x++) for (int z = -110; z <= 110; z++)
                 {
                     int2 t = c + new int2(x, z);
-                    if (!AIMemory.SeenTile(t) || !tr.HasWall(t, out TileCD w, out _, out _)) continue;
+                    if (!AITravel.Known(t) || !tr.HasWall(t, out TileCD w, out _, out _)) continue;
                     if (!tsOk.TryGetValue(w.tileset, out bool ok)) { ok = AIWallData.TryGet(server, w.tileset, out _, out _, out ObjectID o) && o == wid; tsOk[w.tileset] = ok; }
                     if (ok) found.Add((math.length(new float2(x, z)), t));
                 }
@@ -336,8 +334,8 @@ public static partial class AIBody
                     }
                     h.health = hpv;
                     em.SetComponentData(player, h);
-                    if (AITestSwitches.CombatScript) AICombatSense.NoteTestHp(hpv);   // 2b 실기 낮-4: not a hit for the combat script (hitValues)
-                    if (!down) AIBrain.TestHpBaseline(hpv);   // review-2d1a-4 중-3: nor a '체력 감소' for the decision model after hold off
+                    AICombatSense.NoteTestHp(hpv);
+                    if (!down) AIBrain.TestHpBaseline(hpv);
                     if (!down) AIVitals.TestHpBaseline(hpv);   // 재실기 5 후속: nor a hurt in the vitals' history (self-defence '체력이 줄어듦')
                     AIPlayerSpikeMod.Log($"TEST-ONLY hp: AI health {before} -> {h.health}{(down ? " (forced down)" : "")}{oneHitNote}");
                     AIPlayerSpikeMod.Reply($"[시험용] {AIAgent.Cur.Name} 체력 {before} → {h.health}");
@@ -371,9 +369,9 @@ public static partial class AIBody
                 TestOnlyTiles(server, player);
                 break;
             case "nonew":
-                AIMemory.TestOnlyNothingNew = !AIMemory.TestOnlyNothingNew;
-                AIPlayerSpikeMod.Log($"TEST-ONLY nonew: pretend nothing unseen = {AIMemory.TestOnlyNothingNew}");
-                AIPlayerSpikeMod.Reply($"[시험용] 못 본 구역 없음 가정: {(AIMemory.TestOnlyNothingNew ? "켬" : "끔")}");
+                AITravel.SetTestNothingNew(!AITravel.TestOnlyNothingNew);
+                AIPlayerSpikeMod.Log($"TEST-ONLY nonew: pretend nothing unseen = {AITravel.TestOnlyNothingNew}");
+                AIPlayerSpikeMod.Reply($"[시험용] 못 본 구역 없음 가정: {(AITravel.TestOnlyNothingNew ? "켬" : "끔")}");
                 break;
             case "hostto":
             {
@@ -511,6 +509,14 @@ public static partial class AIBody
                 else AIPlayerSpikeMod.Reply("[시험용] 사용법: /ai <멤버> salvput <가방 칸> — 분해대 2칸 안에 서서; 그 칸 물건을 분해대 빈칸에 넣기만 함(분해 요청 없음)");
                 break;
             }
+            case "maintlost":
+            {
+                string mode = parts.Length >= 3 ? parts[2] : "empty";
+                string text = AIMaintenance.TestOnlyCorruptPending(server, player, out string mlog, mode);
+                AIPlayerSpikeMod.Log("TEST-ONLY maintlost " + mlog);
+                AIPlayerSpikeMod.Reply("[시험용] " + text);
+                break;
+            }
             case "nodeath":
             case "invincible":
                 // TEST ONLY (치트모드-전투보완 1): never down / no damage (AITestControl)
@@ -577,8 +583,8 @@ public static partial class AIBody
         var h = em.GetComponentData<HealthCD>(player);
         h.health = hp;
         em.SetComponentData(player, h);
-        if (AITestSwitches.CombatScript) AICombatSense.NoteTestHp(hp);
-        AIBrain.TestHpBaseline(hp);   // review-2d1a-4 중-3: the decision model's health of its last call follows (no '체력 감소' after hold off)
+        AICombatSense.NoteTestHp(hp);
+        AIBrain.TestHpBaseline(hp);
         AIVitals.TestHpBaseline(hp);   // 재실기 5 후속 (live-2d1a-5 '체력이 줄어듦(-6)'): nor a hurt in the vitals' history
     }
 
@@ -664,13 +670,13 @@ public static partial class AIBody
         switch (arg)
         {
             case "look": case "보기": case "inv": case "가방": case "goto": case "가기": case "mine": case "캐기":
-            case "attack": case "공격": case "stop": case "멈춤": case "walktest": case "where": case "goal": case "목표":
+            case "stop": case "멈춤": case "walktest": case "where": case "goal": case "목표":
             case "dig": case "파기": case "mem": case "기억": case "tiles": case "plan": case "hostto": case "nonew": case "heals": case "give": case "hp": case "bridge": case "craftinfo":
             case "breaktest": case "craft": case "place": case "take": case "findwall": case "rmstation": case "buff": case "arena":
             case "hunger": case "baseprobe": case "edge": case "basearea": case "baseplan":
             case "placetile": case "placetilearea": case "removetile": case "removetilearea": case "spawn":
             case "hold": case "tp":
-            case "equip": case "fill": case "hand": case "nodeath": case "invincible": case "chestscan": case "maintcost": case "salvput":
+            case "equip": case "fill": case "hand": case "nodeath": case "invincible": case "chestscan": case "maintcost": case "salvput": case "maintlost":
             case "detonate": case "detprobe": case "rprobe":
                 return true;
         }
@@ -698,7 +704,7 @@ public static partial class AIBody
             AIPlayerSpikeMod.Log($"TEST-ONLY {AIAgent.Cur.Name}: {(craft ? "craft" : "place")} {d.Log}");
             AIShare.ChestTaken(d);   // the test command taken: allowed → the mark, skipped → a spare may take the group (review-k34 B1)
             if (d.Allow) return true;
-            AIPlayerSpikeMod.Reply($"[시험용] {AIChestSortPlan.Bare(d.Why)}");
+            AIPlayerSpikeMod.Reply($"[시험용] {d.Why}");
             return false;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("test command: chest check failed (as before)", e); return true; }
@@ -749,7 +755,7 @@ public sealed class ToolSizeSkill : AISkill
     private float _phaseAt;
     private float2 _point, _face;
 
-    public ToolSizeSkill(int k, string mode) { _k = k; _mode = mode ?? ""; Name = "도구 크기 시험"; Key = "toolsize:" + k; }
+    public ToolSizeSkill(int k, string mode) { _k = k; _mode = mode ?? ""; Name = "도구 크기 시험"; string rawKey = "toolsize:" + k; SetWorkKey(rawKey, FailureWorkKeyFact.Named(rawKey, "toolsize:#")); }
 
     private static bool Tool(World w, Entity p, int slot, out AIFarm.ToolRange r)
     {
@@ -765,10 +771,10 @@ public sealed class ToolSizeSkill : AISkill
         AIFarm.ToolRange r;
         if (Tool(server, player, hand, out r)) _slot = hand;
         else for (int i = 0; i < 10; i++) if (Tool(server, player, i, out r)) { _slot = i; break; }
-        if (_slot < 0) { Status = SkillStatus.Failed; Reason = "손 칸(0~9)에 괭이·물뿌리개·씨앗 뿌리개가 없음"; return false; }
+        if (_slot < 0) { Status = SkillStatus.Failed; SetFailure(FailureReasonFact.Fixed("손 칸(0~9)에 괭이·물뿌리개·씨앗 뿌리개가 없음", "손 칸(#~#)에 괭이·물뿌리개·씨앗 뿌리개가 없음")); return false; }
         AIInventory.Read(server, player, _slot, out var item); _tool = item.objectID;
-        if (r.Max <= 1 || !r.Resizable) { Status = SkillStatus.Failed; Reason = $"{_tool}은(는) 크기를 바꿀 수 없음(최대 {r.Max})"; return false; }
-        if (_k < 1 || _k > r.Max) { Status = SkillStatus.Failed; Reason = $"{_tool}의 크기는 1~{r.Max}"; return false; }
+        if (r.Max <= 1 || !r.Resizable) { Status = SkillStatus.Failed; SetFailure(FailureReasonFact.Fixed($"{_tool}은(는) 크기를 바꿀 수 없음(최대 {r.Max})", $"{_tool}은(는) 크기를 바꿀 수 없음(최대 #)")); return false; }
+        if (_k < 1 || _k > r.Max) { Status = SkillStatus.Failed; SetFailure(FailureReasonFact.Fixed($"{_tool}의 크기는 1~{r.Max}", $"{_tool}의 크기는 #~#")); return false; }
         _turn = new AIToolSize.Turner(_k, r.Max);
         _phase = _mode == "press" ? 0 : 2; _phaseAt = now;
         float3 me = AIBody.Pos(server, player);
@@ -809,7 +815,7 @@ public sealed class ToolSizeSkill : AISkill
                 _askedId = st.Id;
                 return new BodyInput { slot = hold, rotatePress = st.Id, rotateTool = (int)_tool };
             case AIToolSize.Turner.Kind.Reached: return Finish(SkillStatus.Done, $"{_tool} 크기 {_k}x{_k} ({tally})");
-            case AIToolSize.Turner.Kind.Failed: return Finish(SkillStatus.Failed, $"{_tool} 크기 {_k}에 닿지 못함: {st.Why} ({tally})");
+            case AIToolSize.Turner.Kind.Failed: return Finish(SkillStatus.Failed, FailureReasonFact.Fixed($"{_tool} 크기 {_k}에 닿지 못함: {st.Why} ({tally})", $"{_tool} 크기 #에 닿지 못함: {st.Why} (회전 #번: 됨 #, 잃음 #, 이상 #)"));
         }
         return new BodyInput { slot = hold };
     }

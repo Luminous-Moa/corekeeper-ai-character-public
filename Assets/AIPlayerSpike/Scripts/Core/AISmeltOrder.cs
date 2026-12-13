@@ -456,6 +456,12 @@ public sealed class SmeltZeroWatch
         if (!_since.TryGetValue(key, out long at)) { if (_since.Count > 64) _since.Clear(); _since[key] = nowMs; return false; }
         return nowMs - at > holdMs;
     }
+    // Non-mutating check of whether zero has stood longer than holdMs at key.
+    public bool PeekStood(string key, bool zero, long nowMs, long holdMs = SmeltOrderBack.LostHoldMs)
+    {
+        if (!zero) return false;
+        return _since.TryGetValue(key ?? "", out long at) && nowMs - at > holdMs;
+    }
     // the ms left before zero would stand (0 when it stands or no zero is watched)
     public long Left(string key, long nowMs, long holdMs = SmeltOrderBack.LostHoldMs) => _since.TryGetValue(key ?? "", out long at) ? Math.Max(0, holdMs - (nowMs - at)) : 0;
     public void Forget(string key) => _since.Remove(key ?? "");
@@ -474,15 +480,16 @@ public sealed class SmeltBackFacts
 }
 public static class SmeltOrderBackJudge
 {
-    public static SmeltBackFacts Judge(int moved, IList<(string chest, int cut, int whole)> chests, int bag, int bookLeft, bool visible, int mineSeen, bool waitOver, SmeltZeroWatch zero, string key, long nowMs)
+    public static SmeltBackFacts Judge(int moved, IList<(string chest, int cut, int whole)> chests, int bag, int bookLeft, bool visible, int mineSeen, bool waitOver, SmeltZeroWatch zero, string key, long nowMs, bool readOnly = false)
     {
         var b = new SmeltBackFacts { Moved = Math.Max(0, moved), BookLeft = Math.Max(0, bookLeft), Visible = visible };
         int whole = 0; if (chests != null) foreach (var c in chests) whole += Math.Max(0, c.whole);
         b.InChest = Math.Min(b.Moved, whole); b.Bag = Math.Min(Math.Max(0, bag), Math.Max(0, b.Moved - b.InChest));
-        if (b.Moved <= 0) { zero?.Forget(key); b.End = SmeltBackEnd.AsBefore; return b; }
+        if (b.Moved <= 0) { if (!readOnly) zero?.Forget(key); b.End = SmeltBackEnd.AsBefore; return b; }
         if (!visible && !SmeltOrderBack.EndUnseen(b.BookLeft, b.Bag, b.InChest)) { b.End = SmeltBackEnd.AsBefore; return b; }
         b.MineHere = visible && mineSeen >= 0 ? mineSeen : b.BookLeft;
-        bool stood = zero == null || zero.Stood(key, b.MineHere <= 0 && b.InChest + b.Bag <= 0, nowMs);
+        bool isZero = b.MineHere <= 0 && b.InChest + b.Bag <= 0;
+        bool stood = zero == null || (readOnly ? zero.PeekStood(key, isZero, nowMs) : zero.Stood(key, isZero, nowMs));
         b.ZeroLeftMs = zero?.Left(key, nowMs) ?? 0;
         b.End = SmeltOrderBack.End(b.MineHere, b.Moved, b.InChest, b.Bag, waitOver, stood);
         if (b.End == SmeltBackEnd.Moved && chests != null)

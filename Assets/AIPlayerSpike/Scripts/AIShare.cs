@@ -78,9 +78,9 @@ public static partial class AIShare
         p.Claims = claims;
         p.DrawsKnown = !keeps || fits;   // 검수 impl-2 B-5: a walk that does not fit the plan now says nothing of its draws: the deposits for me stay
         p.ProgressSig = AIShareRules.ProgressSig(p.Source, index, StepProgressNow(server, player), TakeStationState());
-        string ev = Registry.Publish(p, ms);
+        var released = Registry.PublishNote(p, ms);
         OrderReleased(p);   // 공용 용광로 순서 4-7: what this publish let go — my moved shares of it public (MovedClosed)
-        if (ev != null) { AIPlayerSpikeMod.Log("SHARE " + a.Name + ": " + ev); AIPlanner.AddEvent(ev); }
+        if (released != null) { AIPlayerSpikeMod.Log("SHARE " + a.Name + ": " + ShareRegistry.FormatClaimsReleased(released)); AIPlanner.AddEventRecord(EventRecord.ShareClaimsReleased(released), force: false); }
         Board.PutMember(MemberRow(a, st, steps, pos));
         string line = $"claims [{ClaimsText(a.Name)}] owed [{OwedText(a.Name)}] backed [{BackedText(a.Name)}] source {p.Source}{(p.Held ? " held" : "")}";
         if (line != m.LogLine) { m.LogLine = line; AIPlayerSpikeMod.Log($"SHARE {a.Name}: {line}"); }
@@ -107,7 +107,7 @@ public static partial class AIShare
         AIPlayerSpikeMod.Log($"SHARE {member}: withdrawn (left the world)");
     }
     // the world was left (DisposeAll): everything goes
-    public static void Clear() { Registry.Clear(); Board.Clear(); _mine.Clear(); AIBaseStockReader.State.Clear(); Order.Clear(); }   // 기지 자원 동기화 (G6): the table's state with the board (empty while basestock.on is off)
+    public static void Clear() { Registry.Clear(); Board.Clear(); _mine.Clear(); AIBaseStockReader.State.Clear(); AIBaseStockReader.StationState.Clear(); AIBaseStockReader.Hold.Clear(); Order.Clear(); }
 
     // dev-3a's plan walk hands its record over (design.md 10절 1); the next Tick derives the claims from it. 검수 impl-1 A4:
     // the record is used only while it fits the plan now (ShareWalk.Fits: source, step count, the steps' words, the
@@ -135,7 +135,8 @@ public static partial class AIShare
     private static string TakeStationState()
     {
         var g = AIGoals.Goal;
-        if (g == null || g.kind != GoalKind.Smelt || g.mode != "take" || string.IsNullOrEmpty(g.where) || !Board.Stations.TryGetValue(g.where, out var s)) return "";
+        string stKey = g != null && g.kind == GoalKind.Smelt && g.mode == "take" ? AISmelt.ActiveStationKeyOrGoal(g) : "";
+        if (string.IsNullOrEmpty(stKey) || !Board.Stations.TryGetValue(stKey, out var s)) return "";
         return $"{s.OutputN}|{(int)Math.Ceiling(Math.Max(0f, s.Left))}";
     }
 

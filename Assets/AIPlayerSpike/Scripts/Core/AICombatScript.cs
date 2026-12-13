@@ -1,26 +1,30 @@
-// AICombatScript — 전투 스크립트 1a · 1b-1 (2026-11-13; design: session 코어키퍼-AI-캐릭터
-// work/2026-11/2026-11-13-전투스크립트-설계/design.md 개정 2.1, reviews design-review-1/2/3.md, impl-1a-review.md).
+// AICombatScript — combat script state, brain hook decision, attack timing and safety valve.
 // Unity-free (Tools/core-tests CSM · CSW).
 //
-// Unless AIPlayers/combatscript.off exists (기본 켬 2026-11-15), a fight's body motion can be held by a code script (the combat skill,
-// CombatScriptSkill, as AIBody.Current: one Tick per frame) instead of the decision model picking a large combat action
-// every ~0.7 s. With combatscript.off nothing of this runs.
+// A fight's body motion is held by CombatScriptSkill (as AIBody.Current: one Tick per frame).
 //
 // What is here:
-//   - the per-member state of one fight (CombatScriptState: it is NOT in the skill object — a skill is made again at every
-//     restart). Its bundle is named a "fight"; until stage 3 a fight is one combat mode of the brain (fight number = mode number)
-//   - the brain hook's decision (Hook): the heavy observation only at an event (taking a fight, something changed) and at
-//     most once a second, a light keep in between, "not yet" (no enemy that targets me: nothing is taken and nothing is
-//     released), restart, the cut of a door-closing tail, the safety valve
-//   - the reading of a melee attack as cases (TimeToHit: design 2.3's T(e) table; "the hit is over" is a time after the
-//     wind-up's end, not the game's hitDone flag)
-//   - the release doors (the target's health unchanged and no hit for 15 s; no threat but hurt for 2 s; a second exception)
-//   - why a combat skill ended (EndCause: its Cleanup is called for the hook's own restart too)
-// Stage 1b-2: the fighting body is Core/AICombatBody.cs (the measure mode's programs take the body only while
-// combatmeasure.on is honoured). Numbers that were measured in the game say so and name the kind they were measured on; a value that is not
-// known stays unknown (measure-1b1.md).
+//   - per-member state of one fight (CombatScriptState)
+//   - brain hook decision (Hook)
+//   - reading of a melee attack as cases (TimeToHit)
+//   - progress/no-threat checks and skill end cause (EndCause)
+// The fighting body is Core/AICombatBody.cs; measure programs take the body only while combatmeasure.on is active.
 using System;
 using System.Collections.Generic;
+
+public readonly struct CombatEntityKey : IEquatable<CombatEntityKey>
+{
+    public readonly int Index, Version;
+    public CombatEntityKey(int index, int version) { Index = index; Version = version; }
+    public bool IsNull => Index < 0;
+    public static readonly CombatEntityKey Null = new CombatEntityKey(-1, 0);
+    public bool Equals(CombatEntityKey other) => Index == other.Index && Version == other.Version;
+    public override bool Equals(object obj) => obj is CombatEntityKey o && Equals(o);
+    public override int GetHashCode() => unchecked((Index * 397) ^ Version);
+    public static bool operator ==(CombatEntityKey a, CombatEntityKey b) => a.Equals(b);
+    public static bool operator !=(CombatEntityKey a, CombatEntityKey b) => !a.Equals(b);
+    public override string ToString() => IsNull ? "null" : $"{Index}:{Version}";
+}
 
 public class CombatScriptParams : StepScriptParams
 {
@@ -38,7 +42,7 @@ public class CombatScriptParams : StepScriptParams
     public float K = 0.60f;
     public float SwingSeconds = 0.4f;                   // a swing's length when the game's timer has not been read yet (measured: IronSword 0.400 s)
     public float HitAgainSeconds = 1f;                  // the same attacker cannot hit the same player again within 1 s (decompiled: AttackPlayerSystem.cs:844; measured: 0 double hits)
-    public float SwingReach = 1.3f;                     // = HitOnceSkill.Reach
+    public float SwingReach = 1.3f;
     // design 2.3, measured (1a: 74 health drops, 1b-1: 33 damage records — all exactly 4 ticks): the hit is JUDGED 0.200 s
     // after the wind-up's end. The game's own damage record has that tick, so it is the judging that is late, not the
     // health value. It is the delay of the one who is hit (the server judges a hit that many ticks late for the hit
@@ -52,8 +56,14 @@ public class CombatScriptParams : StepScriptParams
     public float TailCutTiles = 6f;                     // a threat that targets me this near cuts a door-closing tail (design 2.1)
     public float StuckReleaseSeconds = 15f;             // review 2, 2.1-1: target health unchanged and no hit this long → release
     public float NoThreatHurtSeconds = 2f;              // design 2.3 '위협 없음' (가): no threat but hurt this long → release
-    public int MaxExceptions = 2;                       // design 6: the second exception of a fight → release
-    public int MaxRestarts = 3;                         // design 2.1: the skill stopped from outside this often in one fight → release
+    public int MaxEmergencyStops = 3;                   // 3rd real exception stops combat script into emergency back-off
+    public float EmergencyCooldownSeconds = 1.0f;       // back-off cooldown after 1st/2nd real exception
+    public float EmergencyResetSeconds = 3.0f;          // clean attack-skill run seconds to reset Exceptions to 0
+    public float RestartBurstWindowSeconds = 1.0f;      // outside-stop burst window
+    public int RestartBurstLimit = 5;                   // outside stops in window that count as one burst strike
+    public int MaxRestartBursts = 3;                    // consecutive burst strikes before separate safe stop
+    public float NoThreatCooldownSeconds = 5.0f;        // cooldown after NoThreatHurt finishes
+    public float StuckPassSeconds = 15.0f;              // per-foe stuck-pass duration
     public const string HostStopReason = "/ai stop";    // the skill's Reason when the host stops the member (AIGoals): released at once
     // 1b-2 (measured: the Caveling drops and takes up "targets me" 5~9 times a fight): the held enemy is fought on while it is
     // alive within its zone + TargetHoldPad and targeted me within TargetHoldSeconds
@@ -90,7 +100,11 @@ public class CombatScriptParams : StepScriptParams
     public int InterimFinishHits = 2;                   // "one hit can down me AND more than this many swings are left" → the fight is let go
     // ---- the rules the code decides first (design 3.1; design 9.2: not fixed by the user — the design's values)
     public int OneHitDown = 1;                          // hitsICanTake at most this: one hit can down me
-    public int GuardMaxHitsToKill = 4; public float GuardMinHpRatio = 0.6f; public int GuardMinHitsICanTake = 3;   // design 3.1: help against an enemy after the host or a mate
+    public int GuardMinHitsICanTake = 3;                // minimum hits-to-down required to enter mate-guard help
+    public int EscapeMaxHitsToLeave = 2;                // hits-to-down threshold to leave after minimum engage time
+    public int RecoveryMinHitsICanTake = 4;             // hits-to-down threshold to leave recovery wait
+    public float RecoveryFullHpRatio = 0.95f;           // full-HP recovery ratio for strong foes whose full-HP hits-to-down is under 4
+    public float MinEngageSeconds = 10.0f;              // minimum engage duration before health-based escape
     public float RuleSeconds = 0.25f;                   // the escape rows are looked at this often during a fight
     // ---- the damage reckoning (design 4)
     public float SeenRatioMin = 0.7f, SeenRatioMax = 1.4f;   // a hit seen this fight / the reckoned centre outside this: the seen hit counts
@@ -113,17 +127,13 @@ public class CombatScriptParams : StepScriptParams
     // (5 flights from CavelingSkirmisher: 2.9~3.6 tiles/s, mean 3.2 of 5.7), and this share of a ranged chaser's shots hits a running body (12 of 19)
     public float FleeRunShare = 0.55f, FleeShotHitShare = 0.6f;
     public float FleeReentrySeconds = 30f;              // design 6 / 8.2 cs-flee: the same enemy taken again this soon after an escape is counted
-    // 2026-11-15 검수 중5 (review-defon-hpleave.md): after a HEALTH flight escaped from an enemy, a new fight against that same
-    // enemy within this long, with my health not above what it was at the escape, is not taken to run away again — the leave
-    // lets it go to the decision model (AICombatFlee.FleeRest). My health rose, or no way to run (the cannot-flee row): as before
-    public float HealthFleeRestSeconds = 30f;
     public float FleeAwayTiles = 8f;                    // the open tile away: the lower bound of its score cap (AICombatFlee.AwayCap = max(this, FleeClearTiles) + 1 — FleeClearTiles decides it now); also the old keep-away pick's minDist in the tests
-    public float FleeClearTiles = 10f, FleeClearSeconds = 2f, FleeMinTiles = 4f;   // escaped: no enemy this near targets me for this long, after this many tiles (RetreatSkill's numbers)
+    public float FleeClearTiles = 10f, FleeClearSeconds = 2f, FleeMinTiles = 4f;   // escaped: no enemy this near targets me for this long, after this many tiles
     // 2d-1a flee 고침 (2026-11-20, live-2d1a-5 low2): against a charging beast (CombatScriptSkill.CommitKind) no leg of a flight
     // may come nearer to it than this much under where my body stands now (the way's nearest point: AICombatFlee.NearerCharger)
     public float FleeChargerNearTol = 0.5f;
     public float FleeMaxSeconds = 30f;                  // [설계 읽기] a flight that has not ended by then lets the fight go (design 6's ladder is stage 4)
-    public int FleeLegTiles = 30;                       // a long way to the retreat point is walked in legs of this many tiles (RetreatSkill's)
+    public int FleeLegTiles = 30;                       // a long way to the retreat point is walked in legs of this many tiles
     public float FleeZonePad = 0.5f;                    // the way to the retreat point must not enter the enemy's zone + this in its first FleeZoneLookTiles tiles
     public int FleeZoneLookTiles = 12;
     public int FleeMaxReplans = 4;                      // the navigator failed this often in one flight: no place to run ('cannot flee' ①; 검수 S2: a new navigator after a dodge is not counted)
@@ -153,7 +163,7 @@ public class CombatScriptParams : StepScriptParams
     public float EatLockWatchSeconds = 3f;              // after an eat: the first swing is looked for this long (the attack lockout's measure; design guess 0.4 s)
     // ---- 2c-p: the script's answers where it handed the fight back (design-2c.md 개정 3 8.3; Core/AICombatHandoff.cs)
     // design 8.3 / 재검수 중-B: a fight the safety valve refused (two enemies target me, an unsupported kind) is HELD, not released:
-    // the decision model fights it meanwhile, the hook looks again at the sense's events (an enemy gone, one turning to me)
+    // the hook looks again at the sense's events (an enemy gone, one turning to me)
     // and takes it again when the valve passes (a third enemy that joined a 1:1 is gone). false = the 2b behaviour (released
     // for the rest of the fight).
     public bool SafetyRetakeOn = true;
@@ -161,13 +171,10 @@ public class CombatScriptParams : StepScriptParams
     public float HeldHeavySeconds = 3f;                // … and without an event at most this often (the valve says no to the same enemies; the events bring the change)
     // review-2cp 상-1 (the other enemy's target blinks: hold ↔ retake every 1~1.5 s): a held fight is taken again only when the
     // valve has passed for RetakeStableSeconds in a row — or at once when a threat of the hold is gone from the sense (it died /
-    // was removed) — and not while the decision model's request is in flight (at most RetakeBusyWaitSeconds more: its answer
-    // is not cut). After MaxRetakes retakes the next refusal releases the fight (2b) instead of holding it.
-    public float RetakeStableSeconds = 2f, RetakeBusyWaitSeconds = 1f;
+    // was removed).
+    public float RetakeStableSeconds = 2f;
     public int MaxRetakes = 2;
-    // review-2cp 상-2: the hold body (fleerest) ends — and the fighting body strikes — at the first hit on me or after
-    // HoldMaxSeconds; it lets the fight go when the enemy has not targeted me for HoldOffTargetSeconds (it turned to a mate).
-    // An enemy that cannot be dodged gets no hold: the fighting body (the ≤ 3 rule's leave cannot run again in the rest).
+    // Hold body duration cap and off-target release threshold (dodge and bait, no strike).
     public float HoldMaxSeconds = 8f, HoldOffTargetSeconds = 1f;
     // review-2cp 중-1: the no-progress door answers 'run away / fight on' this often in one fight; the next one releases (2b)
     public int MaxStuckAnswers = 1;
@@ -177,7 +184,7 @@ public class CombatScriptParams : StepScriptParams
     // LeaveObserveMinSeconds per fight, which takes the fight to run away (FleeOrder) before the safety valve says no.
     public float LeaveCheckSeconds = 0.25f;            // = RuleSeconds
     public float LeaveObserveMinSeconds = 1f;
-    public float LeaveEatWaitSeconds = 0.2f;           // 3.5.1-5: the decision model's eat with the food held this long at most is let finish first
+    public float LeaveEatWaitSeconds = 0.2f;           // 3.5.1-5: a running eat with the food held this long at most is let finish first
     public float FleeRetrySeconds = 1f;                // 3.5.1-4: a category with no body and no way to run tries the flight again this often
     public float HealthEscWindowSeconds = 60f;         // 3.5.1-6: the escapes from one enemy counted in this window …
     public int HealthEscRetreatFlight = 3;             // … and the flight that is this one (the third) walks to the retreat point (RetreatToEnd)
@@ -193,7 +200,7 @@ public class CombatScriptParams : StepScriptParams
     public float BossReportSeconds = 180f;
     // TPC 실기 (2026-11-23, live-result.md): 결함 1 a flight from a ranged enemy ends only outside its range (record) + this, or with its
     // line shut — an enemy counts while it targets me or did / hit me this recently; 결함 2 after an escape the script keeps the member
-    // (no decision model) while the fight lingers with nobody targeting me, at most this long
+    // while the fight lingers with nobody targeting me, at most this long
     public float RangedClearPad = 1.5f, RangedMemorySeconds = 10f;
     public float EscapeQuietSeconds = 5f;
     public float RangedWalkLook = 1.5f;                 // 검수 4 S14: the walk away from a ranged enemy looks this far ahead for another enemy's zone
@@ -337,18 +344,16 @@ public struct CombatThreatInfo
     // is not there (제안 12, 정함 2026-11-19: on by default) — the safety valve lets a charge-only one of it pass
     public bool CommitKnown;
     public float JumpTell;       // 검수 1 I1: the jump attack's wind-up (the kind profile; 0 not read) — a wind-up within the jump body's stop is not taken
-    // R 몸 (2026-11-23, 설계 3.3 R): the record's range shot is straight and so is this entity's range state, and AIPlayers/combatrange.off
-    // is not there — the R body (Core/AICombatRange.cs) takes a melee + range kind of it (AICombatRange.Ok)
+    // Straight-line ranged shooter flag: true when the game-facts shot is straight and this entity's range state matches.
     public bool RangeKnown;
 }
 
 // What the brain reads for one hook frame.
 public struct CombatHookIn
 {
-    public bool SwitchOn;        // no AIPlayers/combatscript.off (기본 켬)
-    public bool Supported;       // this stage has a body for the fight (1a · 1b-1: the measure mode only; see AICombatScript.Hook)
+    public bool Supported;       // whether this stage has a body for the fight (true in production)
     public bool FightOn; public int FightN;   // a fight is on and its number (until stage 3: the brain's combat mode and its number)
-    public bool Held, MinSet, Locked, Down;   // test hold, minset.on, the detonation lock, health 0
+    public bool Held, Locked, Down;   // test hold, the detonation lock, health 0
     public bool SkillMine;       // AIBody.Current is the combat skill and it runs (a closing tail counts as running)
     public bool TailRunning;     // AIBody.TailRunning
     // the sense's reads of this frame (cheap, every frame):
@@ -356,7 +361,6 @@ public struct CombatHookIn
     public bool NoFoe;           // the sense reads no live enemy at all (an observation is cheap then)
     public bool Event;           // something changed: an enemy came into the sense or left it (died), one began or stopped targeting me, the line to one opened or closed, I was hit
     public bool Candidate;       // an enemy within the combat range targets me, or I was hit lately (a fight worth a look)
-    public bool ModelBusy;       // review-2cp 상-1: the decision model's request is in flight (a retake waits for its answer a little)
     public bool TargetFlip;      // review-2cp 상-1: an enemy came, or one began / stopped targeting me (a held fight's stable stretch starts over)
     public bool LightThreat;     // a threat enemy of the last heavy observation is alive, targets me (or hit me lately), is near and nothing is between
     public float Now;
@@ -365,6 +369,9 @@ public struct CombatHookIn
     // P2 (3.5.3 I9a): the body is dodging now (a jump in the air, a charge under way, a wind-up stepped back from): a safety
     // refusal while in charge waits for the dodge's end
     public bool Dodging;
+    public bool HurtNow;             // hurt this frame (or recent hit in sense) for NotYet no-threat-hurt entry
+    public bool NoThreatCooling;     // now < NoThreatCooldownUntil (suppresses repeat hazard-step)
+    public bool BurstStopped;        // external restart burst cooldown or safe-stop active (separate from Exceptions)
 }
 public struct CombatObserved
 {
@@ -378,12 +385,10 @@ public struct CombatObserved
     // no way to run), Hold (the health flight's rest: dodge and bait, no strike), else LetGo as before
     public CombatHandAnswer PassAnswer;
     public CombatFightCategory Category;       // design 16.2, for the lines (the take, the hold, the retake)
-    public bool Rested;                        // review-2cp 상-2: the leave was the health flight's rest (fleerest): the take keeps the health leaves off while it lasts
     // P1a (3.5.1-4 · 7): the leave of a fight the script does not hold — taken BEFORE the safety valve's no. LeaveAnswer: Flee (a
     // way to run was planned), else the 'cannot flee' answer (FightOn / Hold / FleeRetry — never a release)
     public bool LeaveNow; public string LeaveWhy; public bool LeaveBoss; public CombatHandAnswer LeaveAnswer;
     public bool RetreatToEnd;                  // 3.5.1-6: this flight is the third from the same enemy within 60 s — to the retreat point
-    public bool FleeAgain;                     // 3.5.1-6: the health flight's rest of a slow enemy — run away again (counted)
 }
 public struct CombatHookOut
 {
@@ -396,10 +401,11 @@ public struct CombatHookOut
     public bool HeldNow;         // 2c-p: the safety valve said no — held (not released): taken again when it passes
     public bool Retake;          // 2c-p: this takeover takes a held fight again (StartWhy stays "takeover")
     public bool Answered;        // 2c-p: this takeover is the script's answer to a leave that cannot run (CombatScriptState.PassAnswer)
-    public bool RetakeWait;      // review-2cp 상-1: held, the valve passes, the retake waits (not stable yet, or the model's request in flight)
     public bool LeaveTake;       // P1a: this takeover is the leave of a held / released fight (3.5.1-4)
     public bool Unreleased;      // P1a (R2-I1): a released fight's leave check said leave — the release is lifted and the fight observed
     public bool Shifted; public CombatFightCategory ShiftFrom, ShiftTo; public float ShiftSettle;   // ⑥r (design 3.1판 2.3): the fight in charge shifted between 1:1 and ⑥r this frame
+    public bool CloseModeNoThreat;   // NotYet without active hurt or during no-threat cooldown: close combat mode immediately
+    public bool EmergencyBack;       // emergency cooldown, emergency stop, or burst stop: run CombatEmergencyBackSkill
 }
 
 public enum CombatSelfEnd { None, ModeEnded, Released, SwitchOff }
@@ -408,6 +414,7 @@ public struct CombatEndEffects
 {
     public bool HandBack;        // the fight goes back to the brain's own flow: the urgent flags set meanwhile are cleared
     public bool CountedException;
+    public bool EmergencyReport; // 3rd real exception reached: send immediate upper report
 }
 
 // The measure mode's body (TEST ONLY: AIPlayers/combatmeasure.on with testcmds.on; the file's first line picks it).
@@ -455,19 +462,16 @@ public sealed class CombatScriptState : StepScriptState
     public float FightSeenAt = -1f;      // when the hook first saw this fight on
     public bool InCharge;                // the script holds this fight
     public bool Waiting; public string WaitWhy = "";       // not yet: no enemy targets me
-    public bool Released; public string ReleaseWhy = "";   // not (or no longer) this fight's: the model's flow until the fight ends
-    // 2c-p (design 8.3, 재검수 중-B): the safety valve refused the fight — held, not released: the model fights meanwhile and the
-    // hook takes it again when the valve passes (Retakes). SafetyHolds = how often this fight was held.
+    public bool Released; public string ReleaseWhy = "";
+    // A held fight can be taken again when the safety valve passes.
+    // SafetyHolds counts holds in this fight.
     public bool SafetyHeld; public string HeldWhy = ""; public float HeldAt = -1f; public int SafetyHolds, Retakes;
     public CombatFightCategory HeldCategory, Category;     // the category when it was held / when it was (last) taken
-    // 2c-p (design 8.3): the answer the take was (FightOn: a non-health leave that cannot run; Hold: the health flight's rest —
-    // dodge and bait, no strike, until the rest is over). Answers = takes that were such an answer.
+    // The answer the take was (FightOn: a leave that cannot run with a weapon; Hold: cannot run without a weapon). Answers = takes with an answer.
     public CombatHandAnswer PassAnswer; public bool HoldNoStrike; public int Answers, StuckAnswers;
-    // review-2cp: OkSince — held and the valve passing since (-1 not); CauseGone — a threat of the hold left the sense (retake at
-    // once); RestNoHealthLeave — taken in the health flight's rest: no health leave while it lasts (the hold body, or the fighting
-    // body against an enemy that cannot be dodged); HoldStartAt — the hold body's start; FoeAvoid — the engage's reckoning;
-    // StuckIgnoresHurt — after a 'fight on' answer only my damage on the target is progress (being hit is not)
-    public float OkSince = -1f, ReadyAt = -1f, HoldStartAt = -1f; public bool CauseGone, RestNoHealthLeave, StuckIgnoresHurt; public CombatAvoid FoeAvoid = CombatAvoid.Unknown;
+    // OkSince — held and valve passing since; CauseGone — a threat of the hold left the sense; HoldStartAt — hold start;
+    // FoeAvoid — engage avoidability; StuckIgnoresHurt — after a 'fight on' answer only my damage on the target is progress.
+    public float OkSince = -1f, HoldStartAt = -1f; public bool CauseGone, StuckIgnoresHurt; public CombatAvoid FoeAvoid = CombatAvoid.Unknown;
     public float TookAt = -1f, ReleasedAt = -1f, LastHeavyAt = -999f, LastLightAt = -999f;
     public bool ObserveOwed = true;      // the next hook frame observes whatever the events say (a new fight, stood up after a down)
     public bool EventPending;            // an event of the sense has not been looked at yet (two heavy observations are at least ObserveSeconds apart)
@@ -482,7 +486,7 @@ public sealed class CombatScriptState : StepScriptState
     public float KilledAt = -1f;         // when it was seen killed
     public int Swings, SwingsUnderGate;  // my swings started while in charge; those started with the strike gate shut
     public int SwingsUnderGateOverTick;  // … of those, shut by more than the gate's tick of spare (AICombatBody.UnderGateOverTick: the pass criterion counts these)
-    public int Tells0, Hits0, Calls0, CallsHeld;   // the measure's wind-up and hit counts and the model's call count when the fight was taken; the model's requests sent while the script held the fight
+    public int Tells0, Hits0;   // Measured wind-ups and hits when the fight was taken.
     public int OneHitSeen, PerSwingSeen; // the largest hit of the enemy on me / of mine on it seen in this fight
     public float TakeX, TakeY, MaxFromTake;
     public bool Downed;                  // the character went down while the script held the fight
@@ -490,6 +494,7 @@ public sealed class CombatScriptState : StepScriptState
     public int MyHitSum, MyHitN;
     public string EngageRule = "", RetreatRule = ""; public int RetreatSaid = -1;   // the engage row; the last escape row decided (RetreatSaid: -1 none, 0 stay, 1 leave)
     public string LeaveRule = "";        // 2b 실기 낮-2: the last leave of this fight that acted, "<rule>:leave" (AICombatDecide.LeaveRuleAfter; round line leaveRule)
+    public bool FirstTakeHandled;   // Includes emergency back-off before the regular combat skill starts.
     public bool HeldBackSaid;            // a leave for a health reason was held back by InterimReleaseOn in this fight (round line heldBack=1: what the rule would have done)
     public bool EngageNoted; public int HpAtFight = -1;   // a NoteCode was written for this fight's engage (its outcome is owed); my health when it was decided
     // 2a-2: running away (design 5.6). FleeOrder: a rule's leave asks the body to run away (the engage at the takeover, or the
@@ -539,7 +544,7 @@ public sealed class CombatScriptState : StepScriptState
     public bool BossFlee;                // 3.5.1-7: the fight was taken to run away from a boss
     public bool EndedByEscape;           // 3.5.1-6: the last stretch ended by an escape (the fight goes on for the round line)
     public float EscapedAt = -999f;      // TPC 실기 결함 2: when it ended (the quiet after it)
-    public int LeaveHelds, FleeAgains, FleeRetries, BossFlees;   // the round line: leaveHeld= fleeAgain= fleeRetry= bossFlee=
+    public int LeaveHelds, FleeRetries, BossFlees;   // the round line: leaveHeld= fleeRetry= bossFlee=
     // P2 (3.3 J, 3.5.3 I9a): the body dodges now (the hook holds a safety refusal until the dodge's end); the jump body's counts
     // of this fight (the round line: jumps= jumpHits= jumpForced= jumpKeepAway= jumpRelocations=)
     public bool Dodging;
@@ -554,6 +559,26 @@ public sealed class CombatScriptState : StepScriptState
     // ⑥r (design 3.1판 2.3): the shift between 1:1 and ⑥r inside the fight — since when the observation has seen a category the shift is
     // owed to (-1 not), the shifts of this fight, the last one's time
     public float ShiftSeenSince = -1f, ShiftAt = -1f; public int CategoryShifts, DownShifts;
+    // Engage clock, initial threat snapshot, and mate-guard state.
+    public float EngageStartedAt = -1f;
+    public bool EngageClockPending;
+    public readonly HashSet<CombatEntityKey> TakeFoes = new HashSet<CombatEntityKey>();
+    public bool NewFoeOneHitDown;
+    public bool GuardOnly;
+    public CombatEntityKey GuardTarget = CombatEntityKey.Null;
+    public int GuardBaseWallsDug;
+    public int GuardBaseWallsReserved;
+    public float MinHoldLogAt = -99f;
+    // No-threat-hurt, emergency back-off/stop, and boss blocked-flee tracking.
+    public bool NoThreatOnly;
+    public bool NoThreatPromoting;
+    public float EmergencyCooldownUntil = -1f;
+    public bool EmergencyStopped;
+    public bool EmergencyReported;
+    public float AttackSkillCleanSince = -1f;
+    public bool BossBlockedReported;
+    public float BossFleeStartAt = -1f;
+    public int BossFleeRetryFails;
     public int WeaponSlot => Ranged ? RangedSlot : MeleeSlot;          // the slot the body holds
     public bool HasArm => Ranged ? RangedSlot >= 0 : MeleeSlot >= 0;   // a weapon to fight on with (the 'cannot flee' answer)
 
@@ -564,22 +589,26 @@ public sealed class CombatScriptState : StepScriptState
         FightN = fightN; FightSeenAt = now;
         InCharge = false; Waiting = false; WaitWhy = ""; Released = false; ReleaseWhy = ""; TookAt = -1f; ReleasedAt = -1f;
         LastHeavyAt = -999f; LastLightAt = -999f; ObserveOwed = true; EventPending = false; Threats = 0; Mine = 0; Heavies = 0; Lights = 0;
+        FirstTakeHandled = false;
         Starts = 0; Restarts = 0; TailCuts = 0; Exceptions = 0; Stance = "";
-        MeleeSlot = -1; HeldId = -1; KilledAt = -1f; Swings = 0; SwingsUnderGate = 0; SwingsUnderGateOverTick = 0; Tells0 = 0; Hits0 = 0; Calls0 = 0; CallsHeld = 0; OneHitSeen = 0; PerSwingSeen = 0; TakeX = 0f; TakeY = 0f; MaxFromTake = 0f; Downed = false;
+        MeleeSlot = -1; HeldId = -1; KilledAt = -1f; Swings = 0; SwingsUnderGate = 0; SwingsUnderGateOverTick = 0; Tells0 = 0; Hits0 = 0; OneHitSeen = 0; PerSwingSeen = 0; TakeX = 0f; TakeY = 0f; MaxFromTake = 0f; Downed = false;
         TargetId = -1; TargetHp = -1; TargetHpAt = -1f; LastHurtAt = -999f; _noThreatHurtSince = -1f;
         MyHitSum = 0; MyHitN = 0; EngageRule = ""; RetreatRule = ""; LeaveRule = ""; RetreatSaid = -1; HeldBackSaid = false; EngageNoted = false; HpAtFight = -1;
         FleeOrder = false; Fleeing = false; FleeHealth = false; FleeFightOn = false; FleeWhy = ""; FleePlanned = null;
         WeaponSwaps = 0; Eats = 0; ClearPursued();
         SafetyHeld = false; HeldWhy = ""; HeldAt = -1f; SafetyHolds = 0; Retakes = 0; HeldCategory = CombatFightCategory.None; Category = CombatFightCategory.None;
-        PassAnswer = CombatHandAnswer.LetGo; HoldNoStrike = false; Answers = 0; StuckAnswers = 0;
-        OkSince = -1f; ReadyAt = -1f; HoldStartAt = -1f; CauseGone = false; RestNoHealthLeave = false; StuckIgnoresHurt = false; FoeAvoid = CombatAvoid.Unknown;
+        PassAnswer = CombatHandAnswer.None; HoldNoStrike = false; Answers = 0; StuckAnswers = 0;
+        OkSince = -1f; HoldStartAt = -1f; CauseGone = false; StuckIgnoresHurt = false; FoeAvoid = CombatAvoid.Unknown;
         StallSteps = 0;
         CommitBody.Reset(); CommitCharges0 = -1; CommitCharges = -1; PunishSwings = 0; OffWindowSwings = 0;
         LeaveCheckAt = -999f; LeaveObserveAt = -999f; LeaveAsk = false; LeaveTaken = false; ReleaseEmergency = false; FleeRetry = false; FleeRetryAt = -999f; FleeRetryTries = 0; JumpKeepingAway = false; HoldRetryAt = -999f; HoldRetryTries = 0; RetreatToEnd = false; BossFlee = false; EndedByEscape = false;
-        LeaveHelds = 0; FleeAgains = 0; FleeRetries = 0; BossFlees = 0;
+        LeaveHelds = 0; FleeRetries = 0; BossFlees = 0;
         Dodging = false; Jumps = 0; JumpHits = 0; JumpForced = 0; JumpKeepAways = 0; JumpRelocations = 0; RangeShots = 0; RangeHits = 0; RangeDodges = 0; RangeForced = 0;
         RangedSlot = -1; Ranged = false; RangedLast = false; RangedFirst = false; SwitchBacks = 0; HitsICanTakeNow = int.MaxValue; MeleeWhy = ""; SwapAt = -99f; RangedWhy = ""; RangedRecoil = 0f; Shots = 0; ShotHits = 0; ShotStopped = 0; ShotLost = 0; ShotOther = 0; ShotUnread = 0; ShotsLineShut = 0; Wields = 0; Fire.Reset();
         ShiftSeenSince = -1f; ShiftAt = -1f; CategoryShifts = 0; DownShifts = 0;
+        EngageStartedAt = -1f; EngageClockPending = false; TakeFoes.Clear(); NewFoeOneHitDown = false; GuardOnly = false; GuardTarget = CombatEntityKey.Null; GuardBaseWallsDug = 0; GuardBaseWallsReserved = 0; MinHoldLogAt = -99f;
+        NoThreatOnly = false; NoThreatPromoting = false; EmergencyCooldownUntil = -1f; EmergencyStopped = false; EmergencyReported = false; AttackSkillCleanSince = -1f;
+        BossBlockedReported = false; BossFleeStartAt = -1f; BossFleeRetryFails = 0;
         return true;
     }
 
@@ -592,11 +621,12 @@ public sealed class CombatScriptState : StepScriptState
         TargetHpAt = now;   // the progress clock starts when the script takes the fight
     }
 
-    // 2c-p: the safety valve said no — not released: the model's flow until the valve passes again (the hook re-takes it)
+    // The hook can retake the fight once the safety valve passes.
     public void Hold(string why, CombatFightCategory cat, float now)
     {
         if (Released) return;
-        SafetyHeld = true; HeldWhy = why ?? ""; HeldAt = now; HeldCategory = cat; InCharge = false; Waiting = false; HoldNoStrike = false; RestNoHealthLeave = false; OkSince = -1f; ReadyAt = -1f; CauseGone = false; SafetyHolds++;
+        SafetyHeld = true; HeldWhy = why ?? ""; HeldAt = now; HeldCategory = cat; InCharge = false; Waiting = false; HoldNoStrike = false; OkSince = -1f; CauseGone = false; SafetyHolds++;
+        GuardOnly = false; GuardTarget = CombatEntityKey.Null;
         Count("safetyheld");
     }
 
@@ -608,8 +638,9 @@ public sealed class CombatScriptState : StepScriptState
     public void Release(string why, float now, bool emergency = false)
     {
         if (Released) return;
-        Released = true; ReleaseWhy = why ?? ""; ReleasedAt = now; InCharge = false; Waiting = false; SafetyHeld = false; HoldNoStrike = false; RestNoHealthLeave = false;
+        Released = true; ReleaseWhy = why ?? ""; ReleasedAt = now; InCharge = false; Waiting = false; SafetyHeld = false; HoldNoStrike = false;
         ReleaseEmergency = emergency; FleeRetry = false; LeaveTaken = false;
+        GuardOnly = false; GuardTarget = CombatEntityKey.Null;
         Count("release");
     }
 
@@ -617,10 +648,40 @@ public sealed class CombatScriptState : StepScriptState
     // hook frame observes again (a new take, which judges the leave first); the Released(Escaped) event is sent as before.
     public void EscapeEnd(float now)
     {
-        InCharge = false; Released = false; Waiting = false; SafetyHeld = false; HoldNoStrike = false; RestNoHealthLeave = false;
+        InCharge = false; Released = false; Waiting = false; SafetyHeld = false; HoldNoStrike = false;
         FleeOrder = false; Fleeing = false; FleeRetry = false; LeaveTaken = false; RetreatToEnd = false; BossFlee = false;
+        GuardOnly = false; GuardTarget = CombatEntityKey.Null;
+        EngageStartedAt = -1f; EngageClockPending = false; TakeFoes.Clear(); NewFoeOneHitDown = false;
+        NoThreatOnly = false; NoThreatPromoting = false; BossFleeStartAt = -1f; BossFleeRetryFails = 0;
         ObserveOwed = true; LeaveAsk = true; EndedByEscape = true; EscapedAt = now;
         Count("escapeEnd");
+    }
+
+    // Starts or resets the engage clock and initial threat snapshot for an attack takeover or fight-on resume.
+    public void BeginEngageClock(float now, IEnumerable<CombatEntityKey> foes)
+    {
+        EngageStartedAt = now;
+        EngageClockPending = false;
+        TakeFoes.Clear();
+        if (foes != null) foreach (var f in foes) if (!f.IsNull) TakeFoes.Add(f);
+        NewFoeOneHitDown = false;
+    }
+
+    // Returns true when the fighting body is resuming real attacks and needs the engage clock started or reset.
+    public bool NeedsEngageClock(float now)
+        => !FleeOrder && !FleeRetry && !HoldNoStrike && !FleePending(now) && !NoThreatOnly
+           && (EngageStartedAt < 0f || EngageClockPending);
+
+    // Records a foe entering the targeting set; latches one-hit-down danger only at that join transition.
+    public bool NoteNewThreat(CombatEntityKey foe, int hitsICanTakeAtJoin, CombatScriptParams P)
+    {
+        if (foe.IsNull || !TakeFoes.Add(foe)) return false;
+        if (hitsICanTakeAtJoin != int.MaxValue && hitsICanTakeAtJoin <= P.OneHitDown)
+        {
+            NewFoeOneHitDown = true;
+            return true;
+        }
+        return false;
     }
 
     // P1a (R2-I1): a released fight's leave check said leave — the release is lifted and the fight is observed now
@@ -649,8 +710,7 @@ public sealed class CombatScriptState : StepScriptState
     }
     public float StuckFor(float now) => InCharge && TookAt >= 0f ? now - Math.Max(TookAt, Math.Max(TargetHpAt, StuckIgnoresHurt ? -1f : LastHurtAt)) : 0f;
 
-    // design 2.3 '위협 없음' (가): no threat enemy, yet hurt (poison, fire, a floor) — after NoThreatHurtSeconds of it the fight
-    // goes back to the model, which can pick a move.
+    // Time spent taking damage with no threat enemy (poison, fire, a floor).
     public bool NoThreatHurt(bool noThreat, bool hurtRecently, float now, CombatScriptParams P)
     {
         if (!noThreat || !hurtRecently) { _noThreatHurtSince = -1f; return false; }
@@ -666,18 +726,33 @@ public sealed class CombatScriptState : StepScriptState
         switch (cause)
         {
             case CombatEndCause.HookRestart: break;                 // the hook's own new skill follows: nothing is cleaned
-            case CombatEndCause.OutsideStop:                        // a goal change, a soft stop: the hook starts it again while the fight is on (MaxRestarts)
-                // (a stop that came while the skill was closing its door has the reason inside a longer sentence — 검수 B10)
-                if (!string.IsNullOrEmpty(reason) && reason.Contains(CombatScriptParams.HostStopReason)) { Release("호스트가 멈춤(/ai stop)", now, true); fx.HandBack = true; }
+            case CombatEndCause.OutsideStop:                        // outside stop or non-throwing failure: never touches Exceptions
+                AttackSkillCleanSince = -1f;
+                if (!string.IsNullOrEmpty(reason) && reason.Contains(CombatScriptParams.HostStopReason))
+                {
+                    InCharge = false; EmergencyStopped = false; EmergencyCooldownUntil = -1f; NoThreatOnly = false; NoThreatPromoting = false;
+                    fx.HandBack = true;
+                }
                 break;
             case CombatEndCause.Exception:
-                Exceptions++; fx.CountedException = true;
-                if (Exceptions >= P.MaxExceptions) { Release($"스크립트 오류 {Exceptions}번", now, true); fx.HandBack = true; }
+                Exceptions++; fx.CountedException = true; AttackSkillCleanSince = -1f;
+                if (Exceptions < P.MaxEmergencyStops)
+                    EmergencyCooldownUntil = now + P.EmergencyCooldownSeconds;
+                else
+                {
+                    EmergencyStopped = true; EmergencyCooldownUntil = -1f; InCharge = false;
+                    fx.HandBack = true; fx.EmergencyReport = true;
+                }
                 break;
-            case CombatEndCause.Down: InCharge = false; ObserveOwed = true; Downed = true; break;   // stood up again: the hook observes before it takes anything
+            case CombatEndCause.Down:
+                InCharge = false; ObserveOwed = true; Downed = true; EmergencyStopped = false; EmergencyCooldownUntil = -1f; NoThreatOnly = false; NoThreatPromoting = false;
+                break;   // stood up again: the hook observes before it takes anything
             case CombatEndCause.Released: fx.HandBack = true; break;
             case CombatEndCause.ModeEnded:
-            case CombatEndCause.SwitchOff: InCharge = false; fx.HandBack = true; break;
+            case CombatEndCause.SwitchOff:
+                InCharge = false; NoThreatOnly = false; NoThreatPromoting = false; EmergencyStopped = false; EmergencyCooldownUntil = -1f;
+                fx.HandBack = true;
+                break;
         }
         return fx;
     }
@@ -841,10 +916,9 @@ public static class AICombatScript
         why = $"나를 노리는 위협 {n} — 여럿 {(ranged ? "원거리(⑥r)" : "근접(⑥m)")}으로 맡음";
         return true;
     }
-    // one enemy left of a many fight (this fight's many category, or a foe remembered from a many fight lately) whose kind the valve
-    // refuses (not a boss): the many body takes it as a guessed melee one — safety Ok, the many category
-    public static bool OneLeftMany(CombatSafety s, int mine, bool boss, bool manyThisFight, bool knownFoe)
-        => mine == 1 && (s == CombatSafety.UnknownKind || s == CombatSafety.Unsupported) && !boss && (manyThisFight || knownFoe);
+    // Single non-boss enemy refused by dedicated 1:1 bodies is handled by the common Many/Guess body.
+    public static bool SingleGuessMany(int mine, bool anyBoss, CombatSafety safety)
+        => mine == 1 && !anyBoss && (safety == CombatSafety.Unsupported || safety == CombatSafety.UnknownKind);
     // 2d-1a (design-2d.md 4.7): a charge-only kind the charge body takes (CommitKnown: the kind and no combatcommit.off) — no
     // melee, jump, ranged or touch attack of its own and no boss (a charging kind that also swings, 3140 / Void Caveling Brute, is refused)
     public static bool CommitOk(in CombatThreatInfo t)
@@ -857,8 +931,7 @@ public static class AICombatScript
         return string.Join(",", l);
     }
 
-    // ---- the brain hook (design 5.2, 2.2), called from AIBrain.Tick right before the request handling. With the switch
-    // off it reads and writes nothing.
+    // ---- the combat hook, called from AIBrain.Tick before non-combat work.
     //   observe(taking)  the heavy observation: the brain reads the threat (the way to me of every enemy in view — 4~5 ms
     //                    measured), steps the fight and judges the safety valve
     //   keep()           the light keep: the fight is told "a threat is there" without that reading; returns whether the
@@ -877,129 +950,132 @@ public static class AICombatScript
     //   (Urgent) is looked at in the same frame.
     //   An event is kept until it is looked at; two heavy observations are never less than ObserveSeconds apart (events that
     //   come in a row — a line of sight flickering at a wall's corner — cannot bring back an observation per frame).
-    // 2c-p (design-2c.md 8.3, Core/AICombatHandoff.cs): the safety valve's no HOLDS the fight (SafetyHeld — the model fights
-    //   meanwhile; looked at again like a waiting fight, a threat gone at once) and the next observation that passes takes it
-    //   again (Retake); a leave that cannot run is the script's answer when it has one (FightOn / Hold: taken), else let go.
-    // Supported: false while AIPlayers/combatwatch.on asks for watching only (the model fights, the script reads and
-    // measures — the "off" side of a comparison with the same lines). 1b-2: with the switch alone the script takes the fight
-    // (the fighting body); the measure mode's programs take the body instead while combatmeasure.on is honoured.
+    // A held fight is rechecked when a threat disappears or the sense reports a change.
+    // Supported is always true in production; retained for pure unit tests that verify inactive-hook behavior.
+    // The fighting body runs unconditionally in combat, while combatmeasure.on runs measure programs when testcmds.on is active.
     public static CombatHookOut Hook(in CombatHookIn i, CombatScriptState st, CombatScriptParams P, Func<bool, CombatObserved> observe, Func<bool> keep, Func<bool> tailDanger)
     {
         var o = new CombatHookOut { StartWhy = "", Note = "" };
-        if (!i.SwitchOn || st == null) return o;
+        if (st == null) return o;
         if (!i.FightOn) return o;
         st.BeginFight(i.FightN, i.Now);
-        if (!i.Supported || i.Held || i.MinSet || i.Locked || i.Down) return o;
+        if (!i.Supported || i.Held || i.Locked || i.Down) return o;
+        if (st.EmergencyStopped || i.BurstStopped || (st.EmergencyCooldownUntil >= 0f && i.Now < st.EmergencyCooldownUntil))
+        {
+            o.Handled = true;
+            o.EmergencyBack = true;
+            o.Note = st.EmergencyStopped ? "emergency-stopped" : i.BurstStopped ? "burst-stopped" : "emergency-cooldown";
+            return o;
+        }
+        if (st.EmergencyCooldownUntil >= 0f && i.Now >= st.EmergencyCooldownUntil)
+            st.EmergencyCooldownUntil = -1f;
         if (st.Released)
         {
-            // P1a (R2-I1): a released fight with a threat left whose light leave check says leave — the release is lifted and
-            // the fight observed now (at most every LeaveObserveMinSeconds; never an emergency release: G9)
             if (!(i.LeaveNow && !st.ReleaseEmergency && i.Now - st.LeaveObserveAt >= P.LeaveObserveMinSeconds)) return o;
             st.Unrelease(i.Now); o.Unreleased = true;
         }
         bool taking = !st.InCharge;
-        // P1a (3.5.1-3): a held fight's light leave check said leave — the heavy observation now (once a second per fight at most)
         if (taking && st.SafetyHeld && i.LeaveNow && !st.Waiting && i.Now - st.LeaveObserveAt >= P.LeaveObserveMinSeconds) { st.ObserveOwed = true; st.LeaveAsk = true; st.LeaveObserveAt = i.Now; }
-        bool held = taking && st.SafetyHeld;   // 2c-p: a held fight is looked at again like a waiting one (a threat gone at once, other events at most every HeldObserveSeconds)
-        if (held && i.Urgent) st.CauseGone = true;   // review-2cp 상-1: a threat of the hold is gone (died / removed) — the retake needs no stable stretch
-        if (held && i.TargetFlip) st.OkSince = -1f;  // … a target that blinks starts the stable stretch over (an observation between two blinks may see 1:1)
-        bool noThreatLeft = !taking && st.Threats == 0 && i.NoFoe;   // 1b-2: only while no enemy is read at all — an enemy that merely stopped targeting me made this run 5 times a second (measured: timer 77~95 in 63 s)
+        bool held = taking && st.SafetyHeld;
+        if (held && i.Urgent) st.CauseGone = true;
+        if (held && i.TargetFlip) st.OkSince = -1f;
+        bool noThreatLeft = !taking && st.Threats == 0 && i.NoFoe;
         bool due = i.Now - st.LastHeavyAt >= (noThreatLeft ? P.ObserveSeconds : held ? (st.OkSince >= 0f ? P.HeldObserveSeconds : P.HeldHeavySeconds) : P.HeavyObserveSeconds);
         if (i.Event) st.EventPending = true;
         bool heavy = st.ObserveOwed || (i.Urgent && (!taking || held)) || (st.EventPending && i.Now - st.LastHeavyAt >= (held ? P.HeldObserveSeconds : P.ObserveSeconds)) || (taking ? i.Candidate && due : due);
-        bool answered = false, obRested = false, leaveTake = false; var cat = CombatFightCategory.None; var obAnswer = CombatHandAnswer.LetGo; CombatObserved ob = default;
+        bool answered = false, leaveTake = false; var cat = CombatFightCategory.None; var obAnswer = CombatHandAnswer.None; CombatObserved ob = default;
         if (heavy)
         {
             st.ObserveOwed = false; st.EventPending = false; st.LastHeavyAt = i.Now; st.LastLightAt = i.Now; st.Heavies++; o.Observed = true;
+            bool fromNoThreat = !taking && (st.NoThreatOnly || st.NoThreatPromoting);
             ob = observe(taking);
-            cat = ob.Category; obAnswer = ob.PassAnswer; obRested = ob.Rested;
+            cat = ob.Category; obAnswer = ob.PassAnswer;
             st.Threats = ob.Threats; st.Mine = ob.Mine;
-            // a stale fight (stood up after a down: nobody observed meanwhile) or the fight is over: nothing is taken; a combat
-            // skill that still runs ends itself on its next tick
             if (!ob.FightOn) { o.Note = "fight ended at the observation"; return o; }
             if (ob.FightN != st.FightN) { st.BeginFight(ob.FightN, i.Now); st.ObserveOwed = false; st.LastHeavyAt = i.Now; st.Heavies = 1; st.Threats = ob.Threats; st.Mine = ob.Mine; taking = true; }
+            else if (fromNoThreat && !st.NoThreatOnly && !st.NoThreatPromoting && (ob.Mine > 0 || ob.LeaveNow)) taking = true;
             if (ob.Safety == CombatSafety.NotYet)
             {
-                st.OkSince = -1f; st.ReadyAt = -1f;   // review-2cp 상-1: nobody targets me — no stable 1:1
-                st.Waiting = true; st.WaitWhy = ob.SafetyWhy ?? ""; o.Waiting = true; o.Note = st.WaitWhy;
-                o.Handled = EscapeQuiet(st, i.Now, P);   // TPC 실기 결함 2: just escaped — the script keeps the member (no decision model)
+                st.OkSince = -1f;
+                if (EscapeQuiet(st, i.Now, P))
+                {
+                    st.Waiting = true; st.WaitWhy = ob.SafetyWhy ?? ""; o.Waiting = true; o.Note = st.WaitWhy;
+                    o.Handled = true;
+                    return o;
+                }
+                if (i.HurtNow && !i.NoThreatCooling)
+                {
+                    st.NoThreatOnly = true; st.NoThreatPromoting = false; st.Waiting = false; st.WaitWhy = "";
+                    st.TakeOver(i.Now);
+                    o.Start = true; o.StartWhy = "takeover"; o.Handled = true; o.Note = "no-threat-hurt";
+                    return o;
+                }
+                st.Waiting = true; st.WaitWhy = ob.SafetyWhy ?? ""; o.Waiting = true; o.CloseModeNoThreat = true; o.Handled = false; o.Note = st.WaitWhy;
                 return o;
             }
-            // P1a (3.5.1-4 · 7): the leave of a fight the script does not hold — taken BEFORE the safety valve's no, with no retake
-            // wait: to run away (FleeOrder), or with the 'cannot flee' answer (FightOn / Hold / FleeRetry). Never released.
             leaveTake = taking && ob.LeaveNow;
-            if (leaveTake) { st.OkSince = -1f; st.ReadyAt = -1f; st.CauseGone = false; }
-            // a boss that targets me joins a fight in charge: the boss's flight is ordered in this fight (no take, no hold) — no way to
-            // run: the flight tried again (FleeRetry), as at a take
-            else if (!taking && ob.LeaveNow && ob.LeaveBoss && !st.Fleeing && !st.FleeOrder && !st.FleeRetry && !st.SafetyHeld)
+            if (leaveTake) { st.OkSince = -1f; st.CauseGone = false; }
+            // Boss joins a fight in charge (including while already fleeing/retrying): promote once to boss flight without clobbering an existing boss retry clock.
+            else if (!taking && ob.LeaveNow && ob.LeaveBoss && !st.SafetyHeld)
             {
-                st.FleeHealth = false; st.FleeWhy = ob.LeaveWhy ?? ""; st.FleeFightOn = false; st.EngageRule = "boss:leave"; st.LeaveRule = "boss:leave";
-                st.LeaveTaken = true; st.BossFlee = true; st.BossFlees++; o.LeaveTake = true;
-                if (ob.LeaveAnswer == CombatHandAnswer.Flee) st.FleeOrder = true;
-                else if (ob.LeaveAnswer == CombatHandAnswer.FleeRetry) { st.FleeRetry = true; st.FleeRetryAt = i.Now; st.FleeRetryTries = 0; st.FleeRetries++; }
+                if (!st.BossFlee)
+                {
+                    st.FleeHealth = false; st.FleeWhy = ob.LeaveWhy ?? ""; st.FleeFightOn = false; st.EngageRule = "boss:leave"; st.LeaveRule = "boss:leave";
+                    st.LeaveTaken = true; st.BossFlee = true; st.BossFlees++; o.LeaveTake = true;
+                    st.Category = ob.Category == CombatFightCategory.SlimeBoss ? CombatFightCategory.SlimeBoss : CombatFightCategory.Boss;
+                    if (!st.Fleeing && !st.FleeOrder)
+                    {
+                        if (ob.LeaveAnswer == CombatHandAnswer.Flee) { st.FleeRetry = false; st.FleeOrder = true; }
+                        else if (ob.LeaveAnswer == CombatHandAnswer.FleeRetry && !st.FleeRetry) { st.FleeRetry = true; st.FleeRetryAt = i.Now; st.FleeRetryTries = 0; st.FleeRetries++; }
+                    }
+                }
                 o.Handled = true;
                 o.Note = (ob.LeaveAnswer == CombatHandAnswer.Flee ? "맡는 중 보스 — 물러남: " : $"맡는 중 보스 — 물러날 길 없음({ob.LeaveAnswer}): ") + (ob.LeaveWhy ?? "");
                 return o;
             }
-            // 2a-2: a body running away goes on (another enemy is one more reason to run); P1a (R2-S4): also while only its order
-            // stands (the first tick has not started the flight yet), a fight a leave took, the flight tried again; P2 (I9a): a
-            // dodge under way finishes first (the next observation after it refuses)
-            else if (ob.Safety != CombatSafety.Ok && !((st.Fleeing || st.FleeOrder || st.LeaveTaken || st.FleeRetry || i.Dodging) && !taking))
+            else if (ob.Safety != CombatSafety.Ok)
             {
-                // 2c-p (design 8.3, 재검수 중-B): held, not released — the model fights while the valve says no; taken again
-                // when it passes (a third enemy that joined a 1:1 is gone). SafetyRetakeOn false: released as in 2b.
-                st.OkSince = -1f; st.ReadyAt = -1f; st.CauseGone = false;
-                // review-2cp 상-1: after MaxRetakes retakes the next refusal releases (2b) — no hold ↔ retake without end
-                if (AICombatHandoff.Answer(CombatHandBranch.SafetyRefused, ob.Category, P.SafetyRetakeOn) == CombatHandAnswer.SafetyHold && st.Retakes < P.MaxRetakes)
+                // Keep control while falling back to defence.
+                if (taking)
                 {
-                    if (!st.SafetyHeld) { st.Hold((taking ? "안 맡음 — " : "안전판 — ") + (ob.SafetyWhy ?? ""), ob.Category, i.Now); o.HeldNow = true; }
-                    o.Note = st.HeldWhy;
-                    return o;
+                    if (ob.Flee)
+                    {
+                        st.FleeOrder = true; st.FleeHealth = ob.FleeHealth; st.FleeWhy = ob.SafetyWhy ?? ""; st.FleeFightOn = false;
+                    }
+                    else
+                    {
+                        answered = true;
+                        obAnswer = AICombatHandoff.CannotFleeAnswer(cat, !ob.NoMelee, ob.LeaveBoss);
+                    }
                 }
-                st.Release((taking ? "안 맡음 — " : "안전판 — ") + (ob.SafetyWhy ?? "") + (P.SafetyRetakeOn && st.Retakes >= P.MaxRetakes ? $" (다시 맡기 한도 {P.MaxRetakes}번)" : ""), i.Now);
-                o.ReleasedNow = true; o.Note = st.ReleaseWhy;
-                return o;
             }
-            // ⑥r (design 3.1판 2.3, B1 — HEAD 결정): a fight in charge whose category moved between 1:1 and ⑥r is shifted inside the script — no
-            // retake (MaxRetakes not used), no hold; a flight under way goes on
             if (!taking && !leaveTake && ob.Safety == CombatSafety.Ok && !st.SafetyHeld && !st.Fleeing && !st.FleeOrder) CategoryShift(st, cat, i.Now, i.Dodging, P, ref o);
-            if (leaveTake) { }
-            else if (taking && st.SafetyHeld)
-            {
-                // review-2cp 상-1: the valve passes — taken again only after a stable stretch (or the hold's threat gone), and the
-                // model's request in flight gets a moment for its answer
-                bool retakeDue = RetakeDue(st, i.Now, i.ModelBusy, P, out bool stable);
-                if (st.OkSince < 0f) st.OkSince = i.Now;
-                if (stable && st.ReadyAt < 0f) st.ReadyAt = i.Now;
-                if (!retakeDue) { o.RetakeWait = true; o.Note = !stable ? "retake: the valve passes, not stable yet" : "retake: the decision model's request is in flight"; return o; }
-            }
             if (leaveTake)
             {
-                // 검수 1 I2: the leave's health reason and why are set whatever the answer (a flight the retry starts later is a health flight)
                 st.FleeHealth = !ob.LeaveBoss; st.FleeWhy = ob.LeaveWhy ?? ""; st.FleeFightOn = false;
                 if (ob.LeaveAnswer == CombatHandAnswer.Flee) st.FleeOrder = true;
-                else { answered = true; obAnswer = ob.LeaveAnswer; obRested = false; }
+                else { answered = true; obAnswer = ob.LeaveAnswer; }
             }
-            else if (taking && ob.Pass && ob.Flee)   // 2a-2: the engage decision leaves it and running away is possible — taken, to run away (design 5.6)
+            else if (taking && ob.Safety == CombatSafety.Ok && ob.Pass && ob.Flee)
             {
-                st.FleeOrder = true; st.FleeHealth = ob.FleeHealth; st.FleeWhy = ob.PassWhy ?? ""; st.FleeFightOn = !ob.FleeHealth && ob.PassAnswer == CombatHandAnswer.FightOn;   // 2c-p
+                st.FleeOrder = true; st.FleeHealth = ob.FleeHealth; st.FleeWhy = ob.PassWhy ?? ""; st.FleeFightOn = !ob.FleeHealth && ob.PassAnswer == CombatHandAnswer.FightOn;
             }
-            else if (taking && ob.NoMelee)
+            else if (taking && ob.Safety == CombatSafety.Ok && ob.NoMelee)
             {
-                st.Release("안 맡음 — 쓸 수 있는 근접 무기·도구가 없음(가방 포함)", i.Now);
-                o.ReleasedNow = true; o.Note = st.ReleaseWhy;
-                return o;
+                answered = true;
+                obAnswer = AICombatHandoff.CannotFleeAnswer(cat, false, ob.LeaveBoss);
             }
-            else if (taking && ob.Pass && (ob.PassAnswer == CombatHandAnswer.FightOn || ob.PassAnswer == CombatHandAnswer.Hold || ob.PassAnswer == CombatHandAnswer.FleeRetry))
-                answered = true;   // 2c-p (design 8.3): the script's answer to a leave that cannot run — taken to fight on, or to hold its place (fleerest)
-            else if (taking && ob.Pass)   // the engage decision leaves it and running away is not possible ('cannot flee'): as 1b, the decision model's flow
+            else if (taking && ob.Safety == CombatSafety.Ok && ob.Pass && (ob.PassAnswer == CombatHandAnswer.FightOn || ob.PassAnswer == CombatHandAnswer.Hold || ob.PassAnswer == CombatHandAnswer.FleeRetry))
             {
-                st.Release("안 맡음 — " + (ob.PassWhy ?? ""), i.Now);
-                o.ReleasedNow = true; o.Note = st.ReleaseWhy;
-                return o;
+                answered = true;
+            }
+            else if (taking && ob.Safety == CombatSafety.Ok && ob.Pass)
+            {
+                answered = true;
+                obAnswer = AICombatHandoff.CannotFleeAnswer(cat, !ob.NoMelee, ob.LeaveBoss);
             }
         }
-        else if (taking) { o.Waiting = st.Waiting; o.Handled = st.Waiting && EscapeQuiet(st, i.Now, P); return o; }   // not observed this frame: nothing can be taken (결함 2: the quiet after an escape)
+        else if (taking) { o.Waiting = st.Waiting; o.Handled = st.Waiting && EscapeQuiet(st, i.Now, P); return o; }
         else if (i.LightThreat && i.Now - st.LastLightAt >= P.ObserveSeconds)
         {
             st.LastLightAt = i.Now; st.Lights++; o.Kept = true;
@@ -1007,21 +1083,18 @@ public static class AICombatScript
         }
         if (taking)
         {
-            if (leaveTake) st.SafetyHeld = false;   // P1a: a leave's take is no retake (no MaxRetakes count; the hold's clocks go)
+            if (leaveTake) st.SafetyHeld = false;
             o.Retake = st.SafetyHeld; st.TakeOver(i.Now); o.Start = true; o.StartWhy = "takeover"; st.Category = cat;
-            o.Answered = answered; st.PassAnswer = answered ? obAnswer : CombatHandAnswer.LetGo; st.HoldNoStrike = answered && obAnswer == CombatHandAnswer.Hold;
-            st.RestNoHealthLeave = answered && obRested; st.HoldStartAt = st.HoldNoStrike ? i.Now : -1f; st.HoldRetryTries = 0; st.OkSince = -1f; st.ReadyAt = -1f; st.CauseGone = false;
+            o.Answered = answered; st.PassAnswer = answered ? obAnswer : CombatHandAnswer.None; st.HoldNoStrike = answered && obAnswer == CombatHandAnswer.Hold;
+            st.HoldStartAt = st.HoldNoStrike ? i.Now : -1f; st.HoldRetryTries = 0; st.OkSince = -1f; st.CauseGone = false;
             if (answered) { st.Answers++; if (obAnswer == CombatHandAnswer.FightOn && !leaveTake) st.StuckIgnoresHurt = true; }
-            // P1a: the leave's take (3.5.1-4), the flight tried again (no body, no way), the boss, the retreat flight, the slow enemy's flight again
             st.FleeRetry = answered && obAnswer == CombatHandAnswer.FleeRetry; if (st.FleeRetry) { st.FleeRetryAt = i.Now; st.FleeRetryTries = 0; st.FleeRetries++; }
             st.RetreatToEnd = ob.RetreatToEnd && (st.FleeOrder || st.FleeRetry);
-            if (ob.FleeAgain) st.FleeAgains++;
             if (leaveTake) { st.LeaveTaken = true; st.BossFlee = ob.LeaveBoss; if (ob.LeaveBoss) st.BossFlees++; else st.LeaveHelds++; o.LeaveTake = true; }
             st.LeaveAsk = false;
         }
         else if (!i.SkillMine)
         {
-            if (st.Restarts >= P.MaxRestarts) { st.Release($"밖에서 {st.Restarts + 1}번 멈춤(다시 시작 한도 {P.MaxRestarts})", i.Now, true); o.ReleasedNow = true; o.Note = st.ReleaseWhy; return o; }
             st.Restarts++; o.Start = true; o.StartWhy = "restart";
         }
         else if (i.TailRunning && tailDanger != null && tailDanger()) { st.TailCuts++; o.Start = true; o.StartWhy = "tail cut"; }
@@ -1046,17 +1119,11 @@ public static class AICombatScript
         return true;
     }
 
-    // review-2cp 상-1 / 재확인 중: whether a held fight whose valve passes NOW would be taken again in this frame (a stable stretch
-    // of RetakeStableSeconds, or the hold's threat gone; not while the model's request is in flight, up to RetakeBusyWaitSeconds).
-    // Pure (no state change): the hook decides with it, and the heavy observation asks it first — while the retake waits, the
-    // engage decision (its line, its yes/no record, fleerest) and the weapon pick are not run again at every observation.
-    public static bool RetakeDue(CombatScriptState st, float now, bool modelBusy, CombatScriptParams P, out bool stable)
+    // A vanished threat allows an immediate retake. Otherwise wait for a stable interval.
+    public static bool RetakeDue(CombatScriptState st, float now, CombatScriptParams P)
     {
         float okSince = st.OkSince < 0f ? now : st.OkSince;
-        stable = st.CauseGone || now - okSince >= P.RetakeStableSeconds - 1e-4f;
-        float readyAt = st.ReadyAt < 0f ? now : st.ReadyAt;
-        bool busy = stable && modelBusy && now - readyAt < P.RetakeBusyWaitSeconds;
-        return stable && !busy;
+        return st.CauseGone || now - okSince >= P.RetakeStableSeconds - 1e-4f;
     }
 
     // P1a (3.5.1-3): whether the brain runs the light leave check this frame — a fight the script does not hold: held by the
@@ -1077,14 +1144,11 @@ public static class AICombatScript
     // 검수 1 I2: the third flight's retreat holds for the flight tried again too (its flight, when it starts, walks to the retreat point)
     public static bool LeaveRetreat(bool third, CombatHandAnswer ans) => third && (ans == CombatHandAnswer.Flee || ans == CombatHandAnswer.FleeRetry);
 
-    // TPC 실기 결함 2 (fleerest #43 · #44: 'a fight started by a hit' lingered 2~3 s after the escape and the decision model was asked
-    // 4~5 times): an escape is the fight's end for the member — while nobody targets me, for EscapeQuietSeconds after it, the hook
-    // holds the brain tick (no request; a threat that targets me again is taken by the script at its observation)
+    // After an escape, hold the brain tick for EscapeQuietSeconds while no enemy targets this character.
     public static bool EscapeQuiet(CombatScriptState st, float now, CombatScriptParams P) => st != null && st.EndedByEscape && now - st.EscapedAt < P.EscapeQuietSeconds;
     // e96808fd 실기 결함 2: an enemy that hit me within HitTargetsMeSeconds targets me (whatever its target fields say)
     public static bool HitTargetsMe(bool read, float hitMeAgo, CombatScriptParams P) => read || hitMeAgo >= 0f && hitMeAgo <= P.HitTargetsMeSeconds;
-    // e96808fd 실기 결함 3: the quiet after an escape also holds the decision model's ordinary requests once the fight is over (a hp
-    // drop, a new thing seen) — the same EscapeQuietSeconds; a fight on is the hook's (EscapeQuiet inside it)
+    // Keep the same quiet interval after an escape even if combat mode has ended.
     public static bool QuietAfterFight(CombatScriptState st, bool fightOn, float now, CombatScriptParams P) => !fightOn && EscapeQuiet(st, now, P);
 
     // 검수 4 S15: in that quiet after a HEALTH flight's escape the script may eat once (the no-waste food rule; eatenFor: the escape time
@@ -1104,7 +1168,6 @@ public static class AICombatScript
         => shooter && rangeMax > 0f && (targetsMe || hitAgo >= 0f && hitAgo <= RangedOpenHitSeconds) && !lineBlocked && dist <= rangeMax + P.RangedClearPad;
     public static bool OffTarget(bool targetsMe, float targetsMeAt, float since, float now, CombatScriptParams P)
         => !targetsMe && now - Math.Max(targetsMeAt, since) >= P.HoldOffTargetSeconds;
-    public static bool StuckAnswerDue(int answers, CombatFightCategory c, CombatScriptParams P) => answers < P.MaxStuckAnswers || c == CombatFightCategory.Jump || c == CombatFightCategory.ManyRanged;
     // 재검수 I5: a hold with no melee weapon (or a jump kind's) tries the flight again — the first try once the 'cannot flee' hold is
     // over, the next ones FleeRetryGap apart (1 → 2 → 4 s)
     public static bool HoldRetryDue(CombatScriptState st, float now, CombatScriptParams P)
@@ -1134,7 +1197,7 @@ public static class AICombatScript
         if (d > 1e-4f) { o.FaceX = -dx / d; o.FaceY = -dy / d; }
     }
 
-    // P1a (3.5.1-5): the leave's take waits for the decision model's eat whose food is held and eaten within LeaveEatWaitSeconds
+    // P1a (3.5.1-5): the leave's take waits for a running eat whose food is held and eaten within LeaveEatWaitSeconds
     // (heldFor: seconds the eat has held the secondary with the food in the hand; < 0 not yet / not eating)
     public static bool LeaveWaitsForEat(bool eatRunning, float heldFor, CombatScriptParams P) => eatRunning && heldFor >= 0f && heldFor < P.LeaveEatWaitSeconds;
 
@@ -1142,13 +1205,41 @@ public static class AICombatScript
     // release, the switch going off (the skill ends itself as done), the hook's own restart (cancelled, or whatever status
     // a cut tail put back), an outside stop (cancelled), a down, an exception (failed).
     public static CombatEndCause EndCause(bool done, bool failed, bool down, bool hookRestart, CombatSelfEnd self)
+        => EndCause(done, failed, true, down, hookRestart, self);
+
+    public static CombatEndCause EndCause(bool done, bool failed, bool threw, bool down, bool hookRestart, CombatSelfEnd self)
     {
         if (hookRestart) return CombatEndCause.HookRestart;
         if (down) return CombatEndCause.Down;
         if (done) return self == CombatSelfEnd.Released ? CombatEndCause.Released : self == CombatSelfEnd.SwitchOff ? CombatEndCause.SwitchOff : CombatEndCause.ModeEnded;
-        if (failed) return CombatEndCause.Exception;
+        if (failed && threw) return CombatEndCause.Exception;
         return CombatEndCause.OutsideStop;
     }
+
+    // Outside-stop burst window separate from real exception count: returns 0 normal, 1 cooldown, 2 safe-stop.
+    public static int NoteRestartBurst(Queue<float> times, ref int strikes, float now, CombatScriptParams P)
+    {
+        if (times == null) return 0;
+        while (times.Count > 0 && now - times.Peek() > P.RestartBurstWindowSeconds) times.Dequeue();
+        times.Enqueue(now);
+        if (times.Count < P.RestartBurstLimit) return 0;
+        times.Clear();
+        strikes++;
+        return strikes >= P.MaxRestartBursts ? 2 : 1;
+    }
+
+    // Unit vector pointing away from the nearest enemy (foe -> player) for emergency back-off.
+    public static bool EmergencyBackDir(float meX, float meY, float foeX, float foeY, out float dx, out float dy)
+    {
+        float vx = meX - foeX, vy = meY - foeY;
+        float len = (float)Math.Sqrt(vx * vx + vy * vy);
+        if (len <= 1e-4f) { dx = 0f; dy = 0f; return false; }
+        dx = vx / len; dy = vy / len;
+        return true;
+    }
+
+    public static bool StuckPassActive(float until, float now) => now < until;
+    public static bool StuckPassHitReleases(float markedAt, float hitMeAt) => hitMeAt > markedAt;
 
     // review 2, 2.1-4: a walk whose straight step is not open, or that does not move (0.3 s, under 0.1 tiles — the same test as
     // DetonateSkill's), tries the next of these turns from the wanted direction, in order.

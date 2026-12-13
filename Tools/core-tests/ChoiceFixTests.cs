@@ -170,14 +170,5 @@ public static class ChoiceFixTests
         AIFieldChoices.ExitsFirst(fight, r => AIFieldChoices.IsExitChoice(r.kind, r.key), r => AIFieldChoices.IsCombat(r.kind, r.key) || r.kind == "continue");
         Program.Check(fight[0].kind == "attack" && fight[1].kind == "continue" && fight[2].key.StartsWith("travel:restart:") && fight[3].kind == "eat",
             "D15: combat options and continue keep their place in front (combat order untouched); a stopped run's restart follows them");
-        Program.Check(ExpeditionQuery.ItemRowText("travel", "dig", 1).StartsWith("목록에서 벽을 캐며 가는 길 1곳 살펴보기") && ExpeditionQuery.ItemRowText("gather", "CopperOre", 3) == "목록에서 CopperOre 3곳 살펴보기",
-            "D15: list kind rows are words with counts (travel 'dig' is a walk mining through walls)");
-        var m = new ExpeditionBrowseMemory();
-        string sig = ExpeditionBrowseMemory.Signature(new[] { ("travel", "dig") });
-        m.Opened(649.2f, sig); m.Saw("통로·목적지 갈래(벽을 캐며 가는 길)"); m.Closed(649.5f);
-        m.ForOpen(649.9f, sig, out bool hold, out _);
-        Program.Check(hold, "D15: #142 would not get 'open' again 0.4 s after the empty look (the 74-call loop)");
-        m.ForOpen(690f, sig, out hold, out string note);
-        Program.Check(!hold && note.Contains("펼쳐 봄: 통로·목적지 갈래(벽을 캐며 가는 길)"), "D15: after the hold the open choice carries the last look");
     }
 }

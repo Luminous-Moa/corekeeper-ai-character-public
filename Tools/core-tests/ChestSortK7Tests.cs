@@ -324,20 +324,19 @@ public static class ChestSortK7Tests
         // F1 safety net: a slot is passed over as a carry only while the bag holds no more of the kind than the carry
         Check(AIChestSortIdle.OnlyCarry(1, 1) && AIChestSortIdle.OnlyCarry(0, 1) && !AIChestSortIdle.OnlyCarry(2, 1) && !AIChestSortIdle.OnlyCarry(1, 0) && AIChestSortIdle.OnlyCarry(30, 30) && !AIChestSortIdle.OnlyCarry(31, 30),
             "review-k7 F1: a carry of 1 with my own of the kind beside it (bag 2) → nothing of the kind is passed over");
-        string sort = Src("AIShare.ChestSortIdle.cs"), body = Src("AIBody.cs"), fight = Src("AIFightSkill.cs"), arms = Src("AICombatArms.cs"), maint = Src("AIMaintenance.cs");
+        string sort = Src("AIShare.ChestSortIdle.cs"), body = Src("AIBody.cs"), arms = Src("AICombatArms.cs"), maint = Src("AIMaintenance.cs"), maintSalvage = Src("AIMaintenance.Salvage.cs");
         string sc = Body(sort, "internal static bool SortCarried(DynamicBuffer<ContainedObjectsBuffer> buf, ObjectID id, int end = -1)");
         Check(sc.Contains("have += AIInventory.Quantity(buf[i])") && sc.Contains("AIChestSortIdle.OnlyCarry(have, carry)") && Body(sort, "private static SortPlanFacts SortPlanFactsOf(").Contains("SortMineGear(server, player, AIAgent.Cur.Name, pf.GroupOf, pf.MineGear)")
               && Body(sort, "private static void SortMineGear(").Contains("kv.Value > Registry.SortOwed(me, kv.Key)"),
             "review-k7 F1: SortCarried compares the slots' count with the carry; Plan gets my own gear kinds (the carry left out)");
         // F2: every weapon / tool pick passes over a carry — AIBody (ChooseSlot held + hotbar, WeaponSlotForAttack, FindWeapon, BagTool),
-        // AIWeaponHeld (AdoptHand, Best), the combat script's arms (Read, IsArm), the salvage (options, the step's check)
+        // the combat script's arms (Read, IsArm), the salvage (options, the step's check)
         Check(Body(body, "private static int BagTool(").Contains("AIShare.SortCarried(buf, buf[i].objectID)")
-              && Body(fight, "public static void Best(").Contains("AIShare.SortCarried(buf, buf[i].objectID)") && fight.Contains("if (handWeapon && AIShare.SortCarried(server, player, hand)) handWeapon = false;")
               && Body(arms, "public static List<CombatArm> Read(").Contains("AIShare.SortCarried(buf, it.objectID)") && Body(arms, "public static bool IsArm(").Contains("AIShare.SortCarried(buf, buf[slot].objectID)")
-              && Body(maint, "private static List<SalvageOption> SalvageOptions(").Contains("AIShare.SortCarried(world, player, x.objectID)") && Body(maint, "private static string SalvageSlot(").Contains("AIShare.SortCarried(world, player, item.objectID)")
-              && Count(body, "AIShare.SortCarried(") == 5 && Count(fight, "AIShare.SortCarried(") == 2 && Count(arms, "AIShare.SortCarried(") == 3 && Body(arms, "public static List<CombatRangedArm> ReadRanged(").Contains("AIShare.SortCarried(buf, it.objectID)") &&   // 원거리 R1: the ranged read passes over a carry too
-              Count(maint, "AIShare.SortCarried(") == 2,
-            "review-k7 F2: the wield choice (AIWeaponHeld.Best), the hand adoption, the bag tool fetch (BagTool), the combat script's arms and the salvage pass over a carry");
+              && Body(maint, "private static List<SalvageOption> SalvageOptions(").Contains("AIShare.SortCarried(world, player, x.objectID)") && Body(maintSalvage, "private static string SalvageSlot(").Contains("AIShare.SortCarried(world, player, item.objectID)")
+              && Count(body, "AIShare.SortCarried(") == 5 && Count(arms, "AIShare.SortCarried(") == 3 && Body(arms, "public static List<CombatRangedArm> ReadRanged(").Contains("AIShare.SortCarried(buf, it.objectID)") &&   // 원거리 R1: the ranged read passes over a carry too
+              Count(maint, "AIShare.SortCarried(") + Count(maintSalvage, "AIShare.SortCarried(") == 2,
+            "review-k7 F2: the bag tool fetch (BagTool), the combat script's arms and the salvage pass over a carry");
         // L1: the carry file — written and read back, a member's rows come back no more than its bag holds
         var rows = new Dictionary<string, List<(string item, int n, string to, string dur)>> { ["Gemini"] = new List<(string, int, string, string)> { ("TinSword", 1, "chest:-5,-1", "180"), ("Wood", 30, "chest:-4,1", "") }, ["Grok"] = new List<(string, int, string, string)> { ("CopperOre", 3, "chest:2,-2", "") } };
         string text = AIChestSortIdle.CarryWrite(rows); var back = AIChestSortIdle.CarryParse(text);
@@ -449,7 +448,7 @@ public static class ChestSortK7Tests
         string sort = Src("AIShare.ChestSortIdle.cs"), cs = Src("AIBrain.CraftScript.cs"), share = Src("AIShare.cs"), chat = Src("AIPlayerSpikeMod.Chat.cs"), menu = Src("AIInventoryMenu.cs"),
             body = Src("AIBody.cs"), report = Src("AIPlanReport.cs"), route = Src("AIShare.StoreRoute.cs"), cssort = Src("AIShare.ChestSort.cs"), facts = Src("AIChestSortFacts.cs");
         // 42: every game entry returns first while off
-        var entries = new[] { "internal static void SortIdleFacts(", "internal static AICandidate SortRow(", "internal static void SortApplied(", "internal static void SortEnded(", "private static void SortTakenNote(", "internal static bool SortCarried(", "internal static string SortCarryJson(", "internal static bool SortHostWord(" };
+        var entries = new[] { "internal static void SortIdleFacts(", "internal static AICandidate SortRow(", "internal static void SortApplied(", "internal static void SortEnded(", "private static void SortTakenNote(", "internal static bool SortCarried(", "internal static List<MeBagSortEntry> CaptureSortCarry(", "internal static bool SortHostWord(" };
         var late = new List<string>(); foreach (var e in entries) if (!Early(Body(sort, e))) late.Add(e);
         Check(late.Count == 0, $"42: every K7 entry returns first when chestsort is not active ({entries.Length}; late: {string.Join(" ", late)})");
         string tick = Body(sort, "internal static void SortTick(");
@@ -468,10 +467,10 @@ public static class ChestSortK7Tests
         string sr = Body(route, "private static void ChestStoredRole(");
         Check(sr.Contains("SortTouch(x, y);") && sr.IndexOf("SortTouch", StringComparison.Ordinal) > sr.IndexOf("ChestSortActive", StringComparison.Ordinal), "5-4: every confirmed put notes the chest (a member's change, not the host's)");
         Check(share.Contains("        SortTick(server, player);   // 상자분류정리 K7") && Body(cssort, "public static void ChestSortClear(").Contains("SortClear();"), "the tick's line; the world left clears the sort's statics");
-        // 5-1: the take errand — no goal, IdleStoreRow's take form, ShareTakeCap; the menu's KnownChests places as they were (BSTC-menu 12)
+        // 5-1: the take errand — no goal, IdleStoreRow's take form, ShareTakeCap; the errand places' KnownChests as they were (BSTC-menu 5)
         string take = Body(menu, "internal static AICandidate IdleTakeRow(");
-        Check(take.Contains("AIInventory.ShareTakeCap(memory.tile, item, seen, math.min(want, seen))") && take.Contains("mode = \"errand_take\"") && !take.Contains("AIGoals.SetGoal") && Count(menu, "AIBase.KnownChests()") == 13,
-            "5-1: IdleTakeRow — a take errand with no goal, the count through ShareTakeCap (others' plan shares stay), the menu's KnownChests count as it was");
+        Check(take.Contains("AIInventory.ShareTakeCap(memory.tile, item, seen, math.min(want, seen))") && take.Contains("ErrandLeaf(world, player, frame, \"errand_take\", item, count)") && !take.Contains("AIGoals.SetGoal") && Count(menu, "AIBase.KnownChests()") == 5,
+            "5-1: IdleTakeRow — a take errand with no goal, the count through ShareTakeCap (others' plan shares stay), the errand places' KnownChests count as it was");
         // review-k12 B6: /ai sort now|plan|off is a host command (before the test-command gate), facts stays a test command
         string disp = Body(chat, "private static void Dispatch(");
         int hw = disp.IndexOf("if (arg == \"sort\" && AIShare.SortHostWord(parts))", StringComparison.Ordinal), gate = disp.IndexOf("if (AIBody.IsTestCommand(arg) && !AIBody.TestCommandsOn", StringComparison.Ordinal);
@@ -483,9 +482,10 @@ public static class ChestSortK7Tests
         Check(Count(body, "AIShare.SortCarried(") == 5 && Body(body, "internal static ObjectID FindWeapon(World server, Entity player, out bool broken)").Contains("AIShare.SortCarried(buf, buf[i].objectID)")
               && Body(body, "internal static int WeaponSlotForAttack(").Contains("AIShare.SortCarried(buf, buf[i].objectID)") && Body(body, "internal static int ChooseSlot(").Contains("!AIShare.SortCarried(buf, buf[held].objectID)"),
             "검수 B10: FindWeapon, WeaponSlotForAttack's bag and ChooseSlot (held and hotbar) pass over a sort carry");
-        Check(report.Contains("{(bagOutside == \"\" ? \"\" : $\"\\\"bag_outside\\\":\\\"{Esc(bagOutside)}\\\",\")}{AIShare.SortCarryJson(Esc)}{AIShare.DeferJson(Esc)}\\\"enemies_in_view\\\""), "5-1: me.bag_sort beside me.bag (D-S1: me.bag_defer after it) ('정리 운반 중'; \"\" while off or nothing carried)");
-        string cj = Body(sort, "internal static string SortCarryJson(");
-        Check(cj.Contains("if (l.Count == 0) return \"\";") && cj.Contains("정리 운반 중"), "42: no carry → no field (the report as before)");
+        string gear = Src("Core/AIReportGear.cs");
+        Check(report.Contains("AIReportGear.MeField(f.Me, f.Vitals, f.Gear, Esc)") && gear.IndexOf("\\\"bag_sort\\\"", StringComparison.Ordinal) > gear.IndexOf("\\\"bag_outside\\\"", StringComparison.Ordinal) && gear.IndexOf("\\\"bag_defer\\\"", StringComparison.Ordinal) > gear.IndexOf("\\\"bag_sort\\\"", StringComparison.Ordinal) && gear.IndexOf("\\\"enemies_in_view\\\"", StringComparison.Ordinal) > gear.IndexOf("\\\"bag_defer\\\"", StringComparison.Ordinal), "5-1: me.bag_sort beside me.bag (D-S1: me.bag_defer after it) ('정리 운반 중'; omitted while off or nothing carried)");
+        string cj = Body(sort, "internal static List<MeBagSortEntry> CaptureSortCarry(");
+        Check(cj.Contains("return list.Count == 0 ? null : list;") && gear.Contains("정리 운반 중"), "42: no carry → no field (the report as before)");
         // 5-6: the plan only in its turn and not again on the same table; PERF names
         string next = Body(sort, "private static IdleSortPick SortNext(");
         Check(next.Contains("using (AIFrameProf.S(\"chestsort.plan\")) m = AIChestSort.Plan(pf);") && next.Contains("ms - none >= 0 && ms - none < SortNoneMs") && cssort.Contains("using var prof = AIFrameProf.S(\"chestsort.place\");"),

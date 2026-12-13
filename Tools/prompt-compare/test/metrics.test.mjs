@@ -7,12 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { metrics, metricsSingle, pickScenes, recomputeEffectiveDup, sizeStats } from '../metrics.mjs';
-import { splitPromptParts } from '../facts.mjs';
+import { splitPromptParts, LIST_HASH } from '../facts.mjs';
 import { readerOf, counts } from '../rereads.mjs';
 import { REPO } from '../fixture.mjs';
-
-const prompt = (report) => `===== BRIEF =====\n안내\n===== TURN =====\n이번 구간 보고(JSON):\n${JSON.stringify(report)}\n\n보고 번호 1, 목표 수정 번호 2.\n`;
-const dumpPrompt = (report) => `# member claude\n# select {"on":true}\n# brief fixed\n${prompt(report)}`;
+import { makePrompt as prompt, makeDumpPrompt as dumpPrompt } from './test-inputs.mjs';
 
 test('(e) at stage 1: the side-effect places with their render-path call for a person, not pass / fail', () => {
   const run = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-metrics-'));
@@ -137,7 +135,7 @@ test('metricsSingle: 0 scenes, empty {}, invalid stage "note", stage_fact_hits, 
   const mNoHits = metricsSingle({
     promptsDir: dir, stage: '6a',
     rereads: { anchors: { missing: [] }, render_closure: { places: [] } },
-    baseline: { stage: '6a', scenes: 1, dup_stage: 0 },
+    baseline: { list_hash: LIST_HASH, stage: '6a', scenes: 1, dup_stage: 0 },
   });
   assert.equal(mNoHits.rule.stage_facts, 'not measured');
   assert.equal(mNoHits.stage_fact_hits['cook.ingredients'], 0);
@@ -152,20 +150,37 @@ test('metricsSingle: 0 scenes, empty {}, invalid stage "note", stage_fact_hits, 
   assert.ok(mNoBase.size.total_chars.min > 0 && mNoBase.size.total_chars.max === mNoBase.size.total_chars.min);
   assert.equal(sizeStats([]).total_chars.mean, 0);
 
-  // Per-scene baseline comparison: 10 scenes with same per-scene dup passes even though raw sum is larger;
-  // lower per-scene baseline fails; stage mismatch fails immediately
-  const mPass = metricsSingle({
+  // Per-scene baseline comparison: matching list_hash passes, missing/mismatched list_hash rejected,
+  // lower per-scene baseline fails, stage mismatch fails immediately
+  const mMissingHash = metricsSingle({
     promptsDir: dir, stage: '6c',
     rereads: { anchors: { missing: [] }, render_closure: { places: [] } },
     baseline: { stage: '6c', scenes: 10, dup_stage: mNoBase.dup_stage * 10 },
   });
+  assert.match(mMissingHash.rule.baseline_a, /^fail \(missing baseline list_hash/);
+  assert.equal(mMissingHash.ok, false);
+
+  const mMismatchHash = metricsSingle({
+    promptsDir: dir, stage: '6c',
+    rereads: { anchors: { missing: [] }, render_closure: { places: [] } },
+    baseline: { list_hash: '000000000000', stage: '6c', scenes: 10, dup_stage: mNoBase.dup_stage * 10 },
+  });
+  assert.match(mMismatchHash.rule.baseline_a, /^fail \(list_hash mismatch/);
+  assert.equal(mMismatchHash.ok, false);
+
+  const mPass = metricsSingle({
+    promptsDir: dir, stage: '6c',
+    rereads: { anchors: { missing: [] }, render_closure: { places: [] } },
+    baseline: { list_hash: LIST_HASH, stage: '6c', scenes: 10, dup_stage: mNoBase.dup_stage * 10 },
+  });
   assert.match(mPass.rule.baseline_a, /^pass/);
+  assert.equal(mPass.baseline.list_hash, LIST_HASH);
   assert.equal(mPass.ok, true);
 
   const mFail = metricsSingle({
     promptsDir: dir, stage: '6c',
     rereads: { anchors: { missing: [] }, render_closure: { places: [] } },
-    baseline: { stage: '6c', scenes: 10, dup_stage: Math.max(0, mNoBase.dup_stage * 10 - 1) },
+    baseline: { list_hash: LIST_HASH, stage: '6c', scenes: 10, dup_stage: Math.max(0, mNoBase.dup_stage * 10 - 1) },
   });
   assert.match(mFail.rule.baseline_a, /^fail/);
   assert.equal(mFail.ok, false);
@@ -173,7 +188,7 @@ test('metricsSingle: 0 scenes, empty {}, invalid stage "note", stage_fact_hits, 
   const mStageMismatch = metricsSingle({
     promptsDir: dir, stage: '6c',
     rereads: { anchors: { missing: [] }, render_closure: { places: [] } },
-    baseline: { stage: '6b', scenes: 1, dup_stage: 99 },
+    baseline: { list_hash: LIST_HASH, stage: '6b', scenes: 1, dup_stage: 99 },
   });
   assert.match(mStageMismatch.rule.baseline_a, /^fail \(stage mismatch/);
   assert.equal(mStageMismatch.ok, false);
@@ -190,7 +205,7 @@ test('metricsSingle: 0 scenes, empty {}, invalid stage "note", stage_fact_hits, 
   const mConf = metricsSingle({
     promptsDir: badDir, stage: '6c',
     rereads: { anchors: { missing: [] }, render_closure: { places: [] } },
-    baseline: { stage: '6c', scenes: 1, dup_stage: 99 },
+    baseline: { list_hash: LIST_HASH, stage: '6c', scenes: 1, dup_stage: 99 },
   });
   assert.match(mConf.rule.b, /^fail/);
   assert.match(mConf.rule.conflicts['farm.seeds'], /^fail/);

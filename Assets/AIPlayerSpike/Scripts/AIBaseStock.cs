@@ -30,6 +30,8 @@ using Unity.Transforms;
 public static class AIBaseStockReader
 {
     public static readonly BaseStockState State = new BaseStockState();
+    public static readonly BaseStationState StationState = new BaseStationState();
+    private static readonly Dictionary<ObjectID, (bool accept, bool process, bool pot)> _stationClass = new Dictionary<ObjectID, (bool, bool, bool)>();
     private static long NowMs => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     private static string Who => AIAgent.Cur != null ? AIAgent.Cur.Name : "";
 
@@ -54,10 +56,11 @@ public static class AIBaseStockReader
     {
         var bases = AIShare.SharedBases(); long now = NowMs;
         var due = new List<ShareBase>(); var ids = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var b in bases) if (force || AIBaseStock.Due(State, b.Id, now)) { due.Add(b); ids.Add(b.Id); }
+        foreach (var b in bases) if (force || AIBaseStock.Due(State, b.Id, now) || AIBaseStationSync.IsForced(StationState, b.Id)) { due.Add(b); ids.Add(b.Id); }
         if (due.Count == 0) return;
         var read = new Dictionary<string, List<BoardChest>>(StringComparer.Ordinal);
-        foreach (var id in ids) read[id] = new List<BoardChest>();
+        var stations = new Dictionary<string, List<BoardStation>>(StringComparer.Ordinal);
+        foreach (var id in ids) { read[id] = new List<BoardChest>(); stations[id] = new List<BoardStation>(); }
         var disabled = new Dictionary<string, int>(StringComparer.Ordinal);
         var em = server.EntityManager;
         foreach (var e in ChestEntities(server))
@@ -69,6 +72,19 @@ public static class AIBaseStockReader
             if (v == null) continue;
             read[id].Add(Row(v, t));
             if (em.HasComponent<Disabled>(e)) { disabled.TryGetValue(id, out int dn); disabled[id] = dn + 1; }
+        }
+        var deferredBases = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var e in StationEntities(server))
+        {
+            var t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
+            string id = BaseOf(t.x, t.y);
+            if (id == null || !ids.Contains(id)) continue;
+            var oid = em.GetComponentData<ObjectDataCD>(e).objectID;
+            var cls = TryClassifyStation(server, oid, out bool process, out bool pot);
+            if (cls == StationClass.Defer) { deferredBases.Add(id); continue; }
+            if (cls != StationClass.Accept) continue;
+            string kind = oid.ToString();
+            stations[id].Add(new BoardStation { Key = AIPlaces.ObjectId("station", kind, t.x, t.y), Kind = kind, X = t.x, Y = t.y, SeenMs = now, Process = process, Pot = pot });
         }
         // share-review-k2 고칠 것 1: what the server keeps loaded is the union of the players' KeepAreaLoadedCD circles (Core/AILoadArea);
         // the sub map (AITileReader.Loaded) stays on the server when the chunks' entities are gone, so it is no load test
@@ -87,6 +103,7 @@ public static class AIBaseStockReader
             var rows = read[b.Id];
             disabled.TryGetValue(b.Id, out int off);
             var res = AIBaseStock.Apply(AIShare.Board, State, b.Id, rows, loaded, tileMiss, BaseOf, now, settled, off);
+            AIBaseStationSync.Apply(AIShare.Board, StationState, b.Id, stations[b.Id], loaded, tileMiss, BaseOf, now, settled, deferredBases.Contains(b.Id));
             if (!res.Unloaded) foreach (var r in rows) AIShare.Registry.ChestRead(r.Key);   // review R1
             _disabledWas.TryGetValue(b.Id, out int offWas); _disabledWas[b.Id] = res.Unloaded ? offWas : off;
             if (res.RevUp || res.Missed.Count > 0 || res.Unloaded != wasStale || !wasRead && !res.Unloaded || force || !res.Unloaded && off != offWas)
@@ -104,6 +121,7 @@ public static class AIBaseStockReader
     {
         foreach (var b in AIShare.SharedBases()) { var box = AIBaseArea.ShareBox(b); Hold.Note("base:" + b.Id, AILoadArea.BaseIn(circles, box, b.X, b.Y, AIShareRules.BaseChestRadius, LoadRing.Immediate) && AILoadArea.EnableBaseIn(cams, box, b.X, b.Y, AIShareRules.BaseChestRadius), now); }   // C8: a base with a range by its box
         foreach (var c in AIShare.Board.Chests.Values) if (BaseOf(c.X, c.Y) != null) Hold.Note($"tile:{c.X},{c.Y}", AILoadArea.TileIn(circles, c.X, c.Y, LoadRing.Immediate) && AILoadArea.EnableIn(cams, c.X, c.Y), now);
+        foreach (var s in AIShare.Board.Stations.Values) if (BaseOf(s.X, s.Y) != null) Hold.Note($"tile:{s.X},{s.Y}", AILoadArea.TileIn(circles, s.X, s.Y, LoadRing.Immediate) && AILoadArea.EnableIn(cams, s.X, s.Y), now);
     }
     public static void Watch(World server)
     {
@@ -144,6 +162,59 @@ public static class AIBaseStockReader
         using (var ents = q.ToEntityArray(Allocator.Temp))
             foreach (var e in ents) l.Add(e);
         return l;
+    }
+
+    // Queries active and disabled crafting or facility entities on the server, excluding players, destroyed entities, and cattle.
+    private static List<Entity> StationEntities(World server)
+    {
+        var l = new List<Entity>();
+        var seen = new HashSet<Entity>();
+        var em = server.EntityManager;
+        var craftDesc = new EntityQueryDesc
+        {
+            All = new[] { ComponentType.ReadOnly<CraftingCD>(), ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<LocalTransform>() },
+            None = new[] { ComponentType.ReadOnly<PlayerGhost>() },
+            Options = EntityQueryOptions.IncludeDisabledEntities,
+        };
+        using (var q = em.CreateEntityQuery(craftDesc))
+        using (var ents = q.ToEntityArray(Allocator.Temp))
+            foreach (var e in ents)
+            {
+                if (em.HasComponent<EntityDestroyedCD>(e) && em.IsComponentEnabled<EntityDestroyedCD>(e)) continue;
+                if (em.GetComponentData<CraftingCD>(e).craftingType == CraftingType.Cattle) continue;
+                if (seen.Add(e)) l.Add(e);
+            }
+        var bufDesc = new EntityQueryDesc
+        {
+            All = new[] { ComponentType.ReadOnly<CanCraftObjectsBuffer>(), ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<LocalTransform>() },
+            None = new[] { ComponentType.ReadOnly<PlayerGhost>() },
+            Options = EntityQueryOptions.IncludeDisabledEntities,
+        };
+        using (var q = em.CreateEntityQuery(bufDesc))
+        using (var ents = q.ToEntityArray(Allocator.Temp))
+            foreach (var e in ents)
+            {
+                if (em.HasComponent<EntityDestroyedCD>(e) && em.IsComponentEnabled<EntityDestroyedCD>(e)) continue;
+                if (em.HasComponent<CraftingCD>(e) && em.GetComponentData<CraftingCD>(e).craftingType == CraftingType.Cattle) continue;
+                if (seen.Add(e)) l.Add(e);
+            }
+        return l;
+    }
+
+    private enum StationClass { Defer, Reject, Accept }
+
+    // Classifies station kinds once the game database is loaded; defers without caching while ObjectInfo or DB is unavailable.
+    private static StationClass TryClassifyStation(World server, ObjectID id, out bool process, out bool pot)
+    {
+        process = pot = false;
+        if (id == ObjectID.None) return StationClass.Reject;
+        if (_stationClass.TryGetValue(id, out var cached)) { process = cached.process; pot = cached.pot; return cached.accept ? StationClass.Accept : StationClass.Reject; }
+        if (PugDatabase.GetObjectInfo(id) == null || !AICook.IsDbReady(server)) return StationClass.Defer;
+        process = AISmelt.IsProcessStation(server, id);
+        pot = AICook.IsPotItem(server, id);
+        bool accept = AIPlaceGoal.IsCraftStation(server, id) || AIMaintenanceRules.IsFacility(id.ToString()) || process || pot;
+        _stationClass[id] = (accept, process, pot);
+        return accept ? StationClass.Accept : StationClass.Reject;
     }
 
     // every KeepAreaLoadedCD entity's circles round its tile (UnloadToSerializeWorldSystem: Position.RoundToInt2() = AIBody.TileOf)
@@ -242,12 +313,20 @@ public static class AIBaseStockReader
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("basestock: upload failed (the memory row goes on the board as before)", e); return false; }
     }
-    // NoteGone: true when key is a base chest — not off the board; its base is read at the next R1 / R2 (missed there if gone)
+    // Schedules a base reread when a base chest or station is reported gone, instead of dropping it immediately.
     public static bool GoneIsReread(string key)
     {
-        if (!AIBaseStock.GoneReread(State, key, BaseOf, out string id)) return false;
-        AIPlayerSpikeMod.Log($"BASESTOCK base {id}: {key} seen gone by {Who} — read again at the next report / plan (not dropped from the board)");
-        return true;
+        if (AIBaseStock.GoneReread(State, key, BaseOf, out string id))
+        {
+            AIPlayerSpikeMod.Log($"BASESTOCK base {id}: {key} seen gone by {Who} — read again at the next report / plan (not dropped from the board)");
+            return true;
+        }
+        if (AIBaseStationSync.GoneReread(StationState, key, BaseOf, out string sid))
+        {
+            AIPlayerSpikeMod.Log($"BASESTOCK base {sid}: {key} seen gone by {Who} — read again at the next report / plan (not dropped from the board)");
+            return true;
+        }
+        return false;
     }
     // 기지범위 C8 + basestock (검수 c8bstk 확인 2): the shared range snapshot (AIBaseArea.ShareNow) is another reference — BaseOf may
     // answer otherwise, as when the base list changes: rows now of no base go, every base is read at the next R1 / R2 (R6). Looked at
@@ -261,6 +340,7 @@ public static class AIBaseStockReader
         try
         {
             var gone = AIBaseStock.Prune(AIShare.Board, State, BaseOf);
+            AIBaseStationSync.Prune(AIShare.Board, StationState, BaseOf);
             AIPlayerSpikeMod.Log($"BASESTOCK base range changed: {(gone.Count > 0 ? $"{gone.Count} rows of no base dropped ({string.Join(" ", gone)})" : "no row dropped")}; every base read at the next report / plan");
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("basestock: range prune failed", e); }
@@ -271,6 +351,7 @@ public static class AIBaseStockReader
         try
         {
             var gone = AIBaseStock.Prune(AIShare.Board, State, BaseOf);
+            AIBaseStationSync.Prune(AIShare.Board, StationState, BaseOf);
             AIPlayerSpikeMod.Log($"BASESTOCK bases changed: {(gone.Count > 0 ? $"{gone.Count} rows of no base dropped ({string.Join(" ", gone)})" : "no row dropped")}; every base read at the next report / plan");
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("basestock: prune failed", e); }

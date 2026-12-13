@@ -210,8 +210,8 @@ public static class ChestPairTests
         Check(Body(inv, "private static AIBase.ChestMem MenuChestMemory(").Contains("AIChestMatch.First(AIBase.KnownChests(), any, x => x.id == id && math.all(x.tile == tile), x => MenuVisibleChest(world, player, x) == chest)"), "CHP6 MenuChestMemory runs AIChestMatch.First (the rule of CHP5) over the chest's kind and tile");
         Check(Body(inv, "internal static List<AIInventoryMove> MenuMoves(").Contains("AIChestPair.Pick(world, player)"), "CHP6 MenuMoves is one pick");
         Check(Body(inv, "private AIInventoryMove ErrandNextMove(").Contains("AIChestPair.Pick(world, player)"), "CHP6 the errand's next move is one pick");
-        Check(Body(inv, "public static List<AILife.Entry> LifeEntries(").Contains("AIChestPair.Pick(world, player)") && Body(inv, "public static List<AICandidate> CandidatesFor(").Contains("AIChestPair.Pick(world, player)"), "CHP6 the life rows and the chest candidates are one pick each");
-        foreach (var head in new[] { "private static List<AICandidate> CandidatesForNow(", "private static List<AILife.Entry> LifeEntriesNow(", "private static List<AIInventoryMove> MenuMovesNow(", "private AIInventoryMove ErrandNextMoveNow(" })
+        Check(Body(inv, "public static List<AICandidate> CandidatesFor(").Contains("AIChestPair.Pick(world, player)"), "CHP6 the chest candidates (the exact life rows' too) are one pick");
+        foreach (var head in new[] { "private static List<AICandidate> CandidatesForNow(", "private static List<AIInventoryMove> MenuMovesNow(", "private AIInventoryMove ErrandNextMoveNow(" })
         {
             string body = Body(inv, head);
             Check(body.Length > 0 && !body.Contains("NoteOpened(") && !body.Contains("Forget(") && !body.Contains("Observe("), $"CHP6 a pick only reads the chest memory: {head.Substring(head.LastIndexOf(' ') + 1)} has no NoteOpened / Forget / Observe");

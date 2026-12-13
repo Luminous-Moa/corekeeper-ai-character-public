@@ -21,7 +21,6 @@ public static class AIIds
         _hash = Hash(TableText(d));
     }
 
-    public static bool Loaded => _names.Count > 0;
     /// <summary>The enum name of an id; the number itself when the table does not have it.</summary>
     public static string Name(int id) => _names.TryGetValue(id, out var n) ? n : id.ToString(CultureInfo.InvariantCulture);
     public static bool TryId(string name, out int id)

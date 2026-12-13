@@ -1,7 +1,6 @@
 // NP: the no-progress watch and the repeat fixes of the 2026-11-11 live run 07:19 (반복오류; work note
-// 2026-11-11-반복오류-진단.md). The decisions of that run are replayed from fixtures/noprogress/scenes-0719.tsv (written
-// by Tools/noprogress-scan.mjs --fixture from the scene record): the four repeat scenes are caught, the ordinary
-// stretches are not, and the C# rule gives the same stall intervals as the scan tool.
+// 2026-11-11-반복오류-진단.md). The recorded selections in fixtures/noprogress/scenes-0719.tsv
+// exercise local repetition detection, ordering, and dig-out eligibility.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -16,7 +15,7 @@ public static class NoProgressTests
         Bag();
         Synthetic();
         Order();
-        Report();
+        LocalFacts();
         Replay();
         Wiring();
         Review1();
@@ -43,30 +42,25 @@ public static class NoProgressTests
     // 검수 1 (review-1.md) 고칠 것 1, 2, 4 and the list-level rules of 고칠 것 3.
     static void Review1()
     {
-        // 1: the reports of the live run — what the brain does per answer (Note, Verdict, TakeReport)
-        var w = new NoProgressWatch(); var reports = new List<(float t, int rev)>(); var digOut = new List<(float t, GoalKind kind)>();
+        var w = new NoProgressWatch(); var digOut = new List<(float t, GoalKind kind)>();
         foreach (var r in Fixture())
         {
             w.Note(r.t, r.x, r.y, r.choice, r.key, new NoProgressFacts { goalRev = r.rev, goalKind = r.kind, goalItem = r.item, bag = r.bag, seenCells = r.seen });
             var v = w.Verdict(r.t);
-            if (w.TakeReport(v, r.t)) reports.Add((r.t, r.rev));
             if (AINoProgress.DigOutWanted(v, r.kind)) digOut.Add((r.t, r.kind));
         }
-        float minGap = float.MaxValue; int sameGoalPairs = 0;
-        for (int i = 1; i < reports.Count; i++) if (reports[i].rev == reports[i - 1].rev) { sameGoalPairs++; minGap = Math.Min(minGap, reports[i].t - reports[i - 1].t); }
-        string times = string.Join(" ", reports.ConvertAll(x => x.t.ToString("F0", CultureInfo.InvariantCulture)));
-        Program.Check(reports.Count == 10, $"NP review 1: the live run gives {reports.Count} reports upward (22 with a 60 s gap kept per shape set): {times}");
-        Program.Check(sameGoalPairs > 0 && minGap >= AINoProgress.ReportGapSeconds, $"NP review 1: under one goal no two reports are closer than ReportGapSeconds (smallest gap {minGap:F0} s over {sameGoalPairs} pairs)");
-        bool In(float a, float b) => reports.Exists(x => x.t >= a && x.t <= b);
-        Program.Check(In(230, 334) && In(366, 568) && In(621, 628) && In(955, 1094) && In(1183, 1190) && In(1267, 1674), "NP review 1: each of the repeat scenes (A twice, D twice, C, B) is still reported");
         var w1 = new NoProgressWatch();
         for (int i = 0; i < 12; i++) w1.Note(i * 0.4f, 1f, 1f, "dig", "dig:0,0", F(5, GoalKind.Place, "CopperWorkbench"));
-        bool first = w1.TakeReport(w1.Verdict(4.4f), 4.4f);
+        var first = w1.Verdict(4.4f);
         for (int i = 0; i < 12; i++) w1.Note(5f + i * 0.4f, 1f, 1f, "explore", "travel:restart:1:2,2", F(5, GoalKind.Place, "CopperWorkbench"));
         var other = w1.Verdict(9.4f);
-        Program.Check(first && other.Stalled && other.Repeats("explore", "travel:restart:9:2,2") && !w1.TakeReport(other, 9.4f), "NP review 1: another repeated shape under the same goal a few seconds later is not a new report");
+        Program.Check(first.Stalled && first.Repeats("dig", "dig:0,0") && other.Stalled && other.Repeats("explore", "travel:restart:9:2,2"),
+            "NP review 1: the same goal can stall on a different repeated choice");
         for (int i = 0; i < 12; i++) w1.Note(10f + i * 0.4f, 1f, 1f, "dig", "dig:0,0", F(6, GoalKind.Goto));
-        Program.Check(w1.TakeReport(w1.Verdict(14.4f), 14.4f), "NP review 1: under another goal the stall is a new scene and is reported");
+        var changed = w1.Verdict(14.4f);
+        Program.Check(changed.Stalled && changed.Decisions == 12 && changed.Repeats("dig", "dig:0,0")
+            && !changed.Repeats("explore", "travel:restart:9:2,2"),
+            "NP review 1: a new goal gets a fresh watch without the old exploration turns");
 
         // 2: the direct dig-out choices only while the watch wants them
         Program.Check(digOut.Count > 0 && digOut.TrueForAll(x => x.t >= 231 && x.t < 695 || x.t >= 1186 && x.t < 1191), $"NP review 2: in the live run the dig-out way is wanted only inside the exploration loops (A, D) — {digOut.Count} of 1014 answers, none elsewhere");
@@ -105,11 +99,11 @@ public static class NoProgressTests
         var ws = new NoProgressWatch();
         for (int i = 0; i < 12; i++) ws.Note(i * 0.4f, 1f, 1f, i % 2 == 0 ? "inventory" : "explore", i % 2 == 0 ? "inventory:store:5:1" : "travel:restart:3:2,2", F(7, GoalKind.Explore));
         var vs = ws.Verdict(4.4f);
-        var official = new List<Row> { new Row { kind = "attack", key = "attack:9" }, new Row { kind = "inventory", key = "inventory:store:5:1" }, new Row { kind = "continue", key = "travel:restart:3:2,2" },
+        var official = new List<Row> { new Row { kind = "retreat", key = "retreat:9" }, new Row { kind = "inventory", key = "inventory:store:5:1" }, new Row { kind = "continue", key = "travel:restart:3:2,2" },
             new Row { kind = "explore", key = "travel:restart:3:4,4" }, new Row { kind = "eat", key = "eat:Mushroom" }, new Row { kind = "dig", key = "dig:20,3", digOut = true } };
         var marks = new List<string>();
-        AINoProgress.Surface(official, vs, true, c => c.kind, c => c.key, c => c.digOut, (c, f) => marks.Add(c.key), c => c.kind == "attack" || c.key == "inventory:store:5:1", c => c.key == "inventory:store:5:1");
-        Program.Check(vs.Stalled && string.Join(" | ", official) == "attack attack:9 | inventory inventory:store:5:1 | dig dig:20,3 | eat eat:Mushroom | continue travel:restart:3:2,2 | explore travel:restart:3:4,4" && marks.Contains("inventory:store:5:1"),
+        AINoProgress.Surface(official, vs, true, c => c.kind, c => c.key, c => c.digOut, (c, f) => marks.Add(c.key), c => AIFieldChoices.IsCombat(c.kind, c.key) || c.key == "inventory:store:5:1", c => c.key == "inventory:store:5:1");
+        Program.Check(vs.Stalled && string.Join(" | ", official) == "retreat retreat:9 | inventory inventory:store:5:1 | dig dig:20,3 | eat eat:Mushroom | continue travel:restart:3:2,2 | explore travel:restart:3:4,4" && marks.Contains("inventory:store:5:1"),
             "NP review 3 (공식 순서): the goal chest's direct errand keeps its place after the combat choices (marked, not sent back); the dig-out way comes after it: " + string.Join(" | ", official));
         string np = Src("AIBrain.NoProgress.cs");
         Program.Check(np.Contains("|| AIInventoryMenu.IsGoalChestDirect(c), AIInventoryMenu.IsGoalChestDirect);"), "NP review 3 wiring (공식 순서): the brain passes the direct errand as staying ahead and keeping its place");
@@ -177,7 +171,7 @@ public static class NoProgressTests
             $"NP-F3. the bag grown during the fight empties it ('{bagW.LastReset}'), a goal changed during it too ('{goalW.LastReset}'); nothing changed: kept ({sameW.Count})");
         var w4 = new NoProgressWatch();
         for (int i = 0; i < 6; i++) w4.Note(i, 3f, 3f, "explore", "travel:area:1:3,3", At(i));
-        for (int i = 0; i < 10; i++) w4.Note(6f + i, 3f, 3f, "attack", "attack:55", At(6f + i, combat: true));
+        for (int i = 0; i < 10; i++) w4.Note(6f + i, 3f, 3f, "retreat", "retreat:55", At(6f + i, combat: true));
         Program.Check(w4.Count == 6 && w4.Held, $"NP-F4. answers in a fight are not counted ({w4.Count}), the window is held");
         var gather = Around(GoalKind.Gather, 60f, out _); var gatherPlain = Around(GoalKind.Gather, 0f, out _);
         Program.Check(gather.Stalled == gatherPlain.Stalled && gather.Decisions == gatherPlain.Decisions && gather.Stalled, $"NP-F5. the same under a gather goal: {gather.Stalled} / {gatherPlain.Stalled}");
@@ -185,8 +179,10 @@ public static class NoProgressTests
         for (int i = 0; i < 12; i++) w6.Note(i, 3f, 3f, "explore", "travel:area:1:3,3", At(i));
         var before = w6.Verdict(12f, At(12f));
         var during = w6.Verdict(13f, At(13f, combat: true)); var during2 = w6.Verdict(14f);
-        Program.Check(before.Stalled && !during.Stalled && !during2.Stalled && !w6.TakeReport(during, 13f) && w6.Count == 12,
-            $"NP-F6. a window stalled before a fight gives no verdict while the fight holds it (no report, no dig-out, no marks): {before.Stalled} → {during.Stalled} / {during2.Stalled}");
+        Program.Check(before.Stalled && !during.Stalled && !during2.Stalled && w6.Count == 12
+            && !AINoProgress.DigOutWanted(during, GoalKind.Explore)
+            && AINoProgress.ChoiceFact(during, "explore", "travel:area:1:3,3") == "",
+            "NP-F6. combat preserves the watch window and suppresses both dig-out and repetition marks");
     }
 
     static NoProgressFacts F(int rev, GoalKind kind, string item = "", Dictionary<string, int> bag = null, int seen = 10, bool combat = false)
@@ -200,8 +196,8 @@ public static class NoProgressTests
         Program.Check(AINoProgress.Shape("gather_group", "gather:mine:-1,-4|mine:-2,-3|mine:9,-9") == AINoProgress.Shape("continue", "gather:mine:4,2|mine:5,2") && AINoProgress.Shape("gather_group", "gather:mine:-1,-4|mine:-2,-3") == "gather:mine:#,#|…",
             "NP shape: gather groups of any size are one shape (B)");
         Program.Check(AINoProgress.Shape("wait", "") == "wait" && AINoProgress.Shape("travel_turn", "travel:turn:21:4#21#7:5,1") == "travel:turn:#:#####:#,#", "NP shape: a choice without a key is its kind; an exit choice");
-        Program.Check(!AINoProgress.Counted("wait") && !AINoProgress.Counted("smeltwait") && !AINoProgress.Counted("cookwait") && !AINoProgress.Counted("inventory_menu") && !AINoProgress.Counted("life_nav") && !AINoProgress.Counted("expedition_nav")
-            && AINoProgress.Counted("dig") && AINoProgress.Counted("travel_turn") && AINoProgress.Counted("continue"), "NP: waits and list steps are not counted as a repeated choice");
+        Program.Check(!AINoProgress.Counted("wait") && !AINoProgress.Counted("smeltwait") && !AINoProgress.Counted("cookwait")
+            && AINoProgress.Counted("dig") && AINoProgress.Counted("travel_turn") && AINoProgress.Counted("continue"), "NP: waits are not counted as a repeated choice");
         Program.Check(!AINoProgress.Watched(GoalKind.None) && !AINoProgress.Watched(GoalKind.Follow) && AINoProgress.Watched(GoalKind.Explore) && AINoProgress.Watched(GoalKind.Store), "NP: no goal and a follow goal are not judged");
         Program.Check(AINoProgress.MoveGoal(GoalKind.Explore) && AINoProgress.MoveGoal(GoalKind.Goto) && AINoProgress.MoveGoal(GoalKind.Home) && !AINoProgress.MoveGoal(GoalKind.Place) && !AINoProgress.MoveGoal(GoalKind.Gather), "NP: the exploration / movement goals");
     }
@@ -243,7 +239,7 @@ public static class NoProgressTests
         for (int i = 0; i < 14; i++) w2.Note(i * 1f, 3f, 3f, "travel_turn", "travel:turn:21:4#21#7:5,1", F(1, GoalKind.Explore, seen: 10 + (i == 13 ? 1 : 0)));
         Program.Check(!w2.Verdict(13f).Stalled && w2.LastReset.StartsWith("새로 본 칸"), "NP: a newly seen cell empties the window");
         var w3 = new NoProgressWatch();
-        for (int i = 0; i < 14; i++) w3.Note(i * 1f, 3f, 3f, "attack", "attack:55", F(1, GoalKind.Explore, combat: true));
+        for (int i = 0; i < 14; i++) w3.Note(i * 1f, 3f, 3f, "retreat", "retreat:55", F(1, GoalKind.Explore, combat: true));
         Program.Check(!w3.Verdict(13f).Stalled && w3.Count == 0, "NP: a fight is not judged");
         // a long gather whose bag grows is never caught; the same picks without a gain are
         var w4 = new NoProgressWatch(); bool any = false;
@@ -267,7 +263,7 @@ public static class NoProgressTests
         }
         var v7 = w7.Verdict(238f + 15 * 1.3f);
         Program.Check(at7 > 0 && v7.Stalled && v7.Shapes.Count == 2 && v7.TravelLike, $"NP (A): an exit choice and 'continue' in turn are caught as two exploration shapes (at answer {at7})");
-        Program.Check(AINoProgress.DigOutFact(v7).Contains("벽을 파서") && AINoProgress.DigOutHead(3).StartsWith("벽을 파서") && !AINoProgress.DigOutHead(0).StartsWith("벽을 파서"), "NP: the dig-out choice's words");
+        Program.Check(AINoProgress.DigOutFact(v7).Contains("벽을 파서"), "NP: the dig-out choice's words");
         // a walk along a known way leaves the box
         var w8 = new NoProgressWatch(); bool any8 = false;
         for (int i = 0; i < 20; i++) { w8.Note(i * 1f, i * 2f, 0f, "continue", "dig:40,0", F(1, GoalKind.Home)); any8 |= w8.Verdict(i * 1f).Stalled; }
@@ -301,17 +297,17 @@ public static class NoProgressTests
         Program.Check(string.Join(" | ", same) == "eat eat:Mushroom | stop_action control:stop", "NP order: a list without repeated or dig-out choices is left as it is");
     }
 
-    static void Report()
+    static void LocalFacts()
     {
         var w = new NoProgressWatch();
         for (int i = 0; i < 12; i++) w.Note(i * 0.4f, 0.7f, 0.38f, "dig", "dig:0,0", F(5, GoalKind.Place, "CopperWorkbench"));
         var v = w.Verdict(4.4f);
-        Program.Check(w.TakeReport(v, 4.4f) && !w.TakeReport(v, 5f) && !w.TakeReport(w.Verdict(4.4f), 4.4f + AINoProgress.ReportGapSeconds - 1f), "NP report: the same facts are reported once, not again within ReportGapSeconds");
-        Program.Check(w.TakeReport(v, 4.4f + AINoProgress.ReportGapSeconds + 1f), "NP report: a stall that goes on is reported again after ReportGapSeconds");
-        Program.Check(!w.TakeReport(new NoProgressVerdict(), 500f), "NP report: nothing to report without a stall");
-        string text = AINoProgress.ReportText(v, "CopperWorkbench을(를) base에 놓기");
-        Program.Check(text.Contains("결정 12개") && text.Contains("같은 선택 'dig:#,#' 12번") && text.Contains("위치 범위 x 1~1, y 0~0") && text.Contains("가방 변화 0") && text.Contains("새로 본 칸 0") && text.Contains("CopperWorkbench을(를) base에 놓기"),
-            "NP report: the facts for the upper LLM: " + text);
+        string text = AINoProgress.ChoiceFact(v, "dig", "dig:0,0");
+        Program.Check(v.Stalled && v.Decisions == 12 && v.CountOf("dig", "dig:0,0") == 12
+            && AINoProgress.BoxText(v) == "x 1~1, y 0~0"
+            && text.Contains("결정 12개 가운데 12번") && text.Contains("가방·목표 진척·새로 본 칸 변화 없음")
+            && AINoProgress.ChoiceFact(v, "eat", "eat:Mushroom") == "",
+            "NP facts: only repeated rows carry local counts, position and absence of progress");
     }
 
     // The 07:19 run's decisions through the C# watch.
@@ -355,19 +351,25 @@ public static class NoProgressTests
         Program.Check(!In(1191, 1238), "NP replay: the copper gathering 1191-1238 s is not caught");
         Program.Check(!In(898, 952), "NP replay: the smelt wait 898-952 s is not caught");
         Program.Check(!In(700, 954), "NP replay: the gathering, crafting and smelting steps 700-954 s are not caught");
-        Program.Check(toolStalls != "" && string.Join(" ", spans) == toolStalls, $"NP replay: the C# rule and Tools/noprogress-scan.mjs give the same stall intervals ({spans.Count}): {string.Join(" ", spans)}{(string.Join(" ", spans) == toolStalls ? "" : " != " + toolStalls)}");
+        Program.Check(toolStalls != "" && string.Join(" ", spans) == toolStalls, $"NP replay: the live watch matches all recorded stall intervals ({spans.Count}): {string.Join(" ", spans)}{(string.Join(" ", spans) == toolStalls ? "" : " != " + toolStalls)}");
     }
 
     internal static string Src(string name) => Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", name));
     static void Wiring()
     {
-        string loop = Src("AIBrain.Loop.cs"), np = Src("AIBrain.NoProgress.cs");
-        int note = loop.IndexOf("NoProgressNote(server, player, now, chosen);", StringComparison.Ordinal), answer = loop.IndexOf("SceneEvent(\"answer\", AIScene.F(\"ok\", true)", StringComparison.Ordinal), stale = loop.IndexOf("string stale = StaleReason(server, player, now, chosen, latency, _reqRev);", StringComparison.Ordinal);
-        Program.Check(note > 0 && note < answer && note < stale, "NP wiring: every usable answer is noted before it is judged stale or applied");
-        int exits = loop.IndexOf("AIFieldChoices.ExitsFirst(candidates,", StringComparison.Ordinal), surface = loop.IndexOf("NoProgressSurface(candidates);", StringComparison.Ordinal), sent = loop.IndexOf("AIExpedition.ChoicesSent(candidates);", StringComparison.Ordinal);
-        Program.Check(exits > 0 && surface > exits && sent > surface, "NP wiring: the order and marks are made after the exits were brought forward, before the choices are sent");
-        int sf = np.IndexOf("private static void NoProgressSurface(", StringComparison.Ordinal);
-        string surfaceBody = sf > 0 ? np.Substring(sf) : "RemoveAll";
-        Program.Check(np.Contains("AIPlanner.RequestReplan(server, player, text);") && np.Contains("w.TakeReport(v, now)") && !surfaceBody.Contains("RemoveAll") && !surfaceBody.Contains(".Remove("), "NP wiring: the facts go to the upper LLM once per stall; the watch's ordering removes no choice");
+        string loop = Src("AIBrain.Loop.Build.cs"), np = Src("AIBrain.NoProgress.cs"), pick = Src("AIBrain.StepPick.cs");
+        int note = pick.IndexOf("NpWatch.Note(now,", StringComparison.Ordinal);
+        int stale = pick.IndexOf("StaleReason(server, player, c, Rev)", StringComparison.Ordinal);
+        Program.Check(note > 0 && stale > note && loop.Contains("NoProgressBegin(server, player);")
+            && np.Contains("NpWatch.Verdict(Time.realtimeSinceStartup, NpFacts(server, player))"),
+            "NP wiring: script choices are recorded before rechecking and the next build reads the watch");
+        int exits = loop.IndexOf("AIFieldChoices.ExitsFirst(candidates,", StringComparison.Ordinal), surface = loop.IndexOf("NoProgressSurface(candidates);", StringComparison.Ordinal), sent = loop.IndexOf("AIExpedition.ChoicesSent();", StringComparison.Ordinal);
+        Program.Check(exits > 0 && surface > exits && sent > surface,
+            "NP wiring: marks and ordering follow exit priority and precede the final choice snapshot");
+        var watch = RoslynRules.Parse("AIBrain.NoProgress.cs");
+        var surfaceBody = RoslynRules.FindMethod(watch, "NoProgressSurface");
+        Program.Check(!RoslynRules.HasCall(watch, "AIPlanner.RequestReplan")
+            && !RoslynRules.HasCall(surfaceBody, "RemoveAll") && !RoslynRules.HasCall(surfaceBody, "Remove"),
+            "NP wiring: the local repetition watch keeps the rows and does not request a replan");
     }
 }

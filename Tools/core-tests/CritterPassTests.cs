@@ -149,7 +149,7 @@ public static class CritterPassTests
                 && tun.Contains("AIPlayerSpikeMod.Log(retryLine(what, r.Count));")
                 && tun.Contains("_plan = null; _lastWalkDone = false;\n        DropTicket(ref _ahead, _aheadAsk0); DropTicket(ref _pending, _pendingAsk0);\n        return true;")
                 && tun.Contains("try { return ob != null && ob.Contains(t) && AIObjects.CritterOnly(player, t) && new AITileReader(server).Walkable(t); }")
-                && tun.Contains("if (_child == null && _critterRetry.Waiting(now)) return BodyInput.Idle;")
+                && tun.Contains("if (!HasRunningStep && _critterRetry.Waiting(now)) return BodyInput.Idle;")
                 && tun.Contains("private readonly AICritterWalk.Retry _critterRetry = new AICritterWalk.Retry();");
             // the retry is no AIBrain.ForgetPlan (the target's plan is kept: the dig goes on)
             int cr = tun.IndexOf("private bool CritterRetry(", StringComparison.Ordinal), ch = tun.IndexOf("private static bool CritterHeld(", StringComparison.Ordinal);   // (Retried and ObjectRetry lie between: neither may forget or finish)

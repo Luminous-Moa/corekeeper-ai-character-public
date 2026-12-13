@@ -18,7 +18,6 @@ public static class GearSlotHistoryTests
     static ReportGearFacts BaseReport(List<GearAlertEvent> alerts, List<GearItemFact> inv, GearSlotHistorySnapshot snap)
         => new ReportGearFacts
         {
-            Unix = 2000,
             AlertEvents = alerts ?? new List<GearAlertEvent>(),
             Inventory = inv == null ? null : new GearInventorySnapshot { Items = inv },
             RepairStation = new RepairStationSnapshot { HasKnown = true, KnownX = -10, KnownY = 5 },
@@ -148,7 +147,7 @@ public static class GearSlotHistoryTests
         var snapAfterMaint = ring.Snapshot();
 
         var rf = BaseReport(takenAlerts, invNow, snapAfterMaint);
-        rf.Maintenance = new MaintenanceStateSnapshot { LastResult = "수리 완료: 장비 CopperMiningPick[0/90]→CopperMiningPick[90/90], 내구도 변화 확인." };
+        rf.Maintenance = new MaintenanceStateSnapshot { Result = new MaintenanceResultFact { Kind = MaintenanceResultKind.Outcome, Text = "수리 완료: 장비 CopperMiningPick[0/90]→CopperMiningPick[90/90], 내구도 변화 확인." } };
 
         string gearAlert = AIReportGear.GearAlertField(rf);
         string maintObs = AIReportGear.MaintenanceObservationField(rf);
@@ -528,6 +527,7 @@ public static class GearSlotHistoryTests
         string goalFacts = Src("AIPlanner.GoalFacts.cs");
         string gather = Src("AIReportGather.cs");
         string maint = Src("AIMaintenance.cs");
+        string maintSalvage = Src("AIMaintenance.Salvage.cs");
         string maintPending = Src("AIMaintenance.Pending.cs");
         string maintFacts = Src("AIMaintenance.Facts.cs");
         string inv = Src("AIInventory.cs");
@@ -535,7 +535,7 @@ public static class GearSlotHistoryTests
         string body = Src("AIBody.cs");
         string craft = Src("AICraft.cs");
         string combat = Src("AICombat.cs");
-        string farm = Src("AIFarm.cs");
+        string farm = Src("AIFarm.Skills.cs");
         string wfields = Src("Core/AIWFields.cs");
 
         Check(planner.Contains("public readonly GearSlotHistoryRing GearSlotHistory = new GearSlotHistoryRing();")
@@ -551,7 +551,7 @@ public static class GearSlotHistoryTests
             "GSH-W2 thin wrappers live in AIPlanner.GoalFacts.cs and GearSlotHistory is registered in AIWFields.cs");
 
         Check(maint.Contains("if (confirmed == 1) NoteGearMove(request.SourceSlot, request.BeforeItem, GearSlotChangeKind.Repaired);")
-              && maint.Contains("NoteGearMove(p.TakeMove.to, taken, GearSlotChangeKind.TakenFromStation);")
+              && maintSalvage.Contains("NoteGearMove(p.TakeMove.to, taken, GearSlotChangeKind.TakenFromStation);")
               && maintPending.Contains("NoteGearMove(Request.SourceSlot, Request.BeforeItem, GearSlotChangeKind.MovedToStation);")
               && maintPending.Contains("NoteGearMove(move.to, received, GearSlotChangeKind.TakenFromStation);")
               && maintFacts.Contains("SlotHistory = f.GearSlotHistory,")

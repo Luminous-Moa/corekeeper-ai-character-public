@@ -276,10 +276,10 @@ public static class K3Flow
 
     // the blocked end is K3's: a goal_stalled of the plan's craft step the upper LLM gave (not a code step, not a K1 step done first),
     // judged while the plan still runs (before it is held), no decision waiting
-    public static bool Asks(bool on, string trigger, AIPlanQueue q, K3State st)
+    public static bool Asks(string trigger, AIPlanQueue q, K3State st)
     {
         var c = q?.Current;
-        return on && st != null && trigger == "goal_stalled" && q.Active && st.Pending == null && c != null && c.Do == "craft"
+        return st != null && trigger == "goal_stalled" && q.Active && st.Pending == null && c != null && c.Do == "craft"
             && !q.ByCode.Contains(c) && !q.IsFirst(c);
     }
 
@@ -400,15 +400,78 @@ public sealed class K3Since
     public void Put(string station, string item, int results, int lastSent)
     { if (results > 0 && !string.IsNullOrEmpty(item)) Puts.Add(new K3SincePut { Station = station ?? "", Item = item, Results = results, LastSent = lastSent }); }
 }
+public enum K3CreditKind
+{
+    GatherSkip = 1,
+    GatherReduce = 2,
+    PutSkip = 3
+}
+
+public sealed class K3CreditEntry
+{
+    public K3CreditKind Kind { get; }
+    public StepRefFact StepRef { get; }
+    public StepRefFact ReducedStepRef { get; }
+    public string Item { get; }
+    public int Count { get; }
+    public string Station { get; }
+    public bool ViaInflight { get; }
+
+    public K3CreditEntry(
+        K3CreditKind kind,
+        StepRefFact stepRef,
+        StepRefFact reducedStepRef,
+        string item,
+        int count,
+        string station,
+        bool viaInflight)
+    {
+        Kind = kind;
+        StepRef = stepRef ?? StepRefFact.None;
+        ReducedStepRef = reducedStepRef ?? StepRefFact.None;
+        Item = item ?? "";
+        Count = count;
+        Station = station ?? "";
+        ViaInflight = viaInflight;
+    }
+}
+
 public sealed class K3Credit
 {
     public int Skip;                      // the head steps passed over
     public PlanStep Reduced;              // the gather right after them, with what the K3 gather got taken off (null: none)
-    public readonly List<string> Words = new List<string>();
+    public readonly List<K3CreditEntry> Entries = new List<K3CreditEntry>();
     public bool Any => Skip > 0 || Reduced != null;
 }
 public static class K3SinceRule
 {
+    public static string FormatEntry(K3CreditEntry e)
+    {
+        if (e == null) return "";
+        switch (e.Kind)
+        {
+            case K3CreditKind.GatherSkip:
+                return $"{e.StepRef.Text}(기다리는 중 채집으로 이미 {e.Item} {e.Count}개를 캠{(e.ViaInflight ? ", 넣는 중인 코드 넣기가 이어짐" : "")})";
+            case K3CreditKind.GatherReduce:
+                return $"{e.StepRef.Text} → {e.ReducedStepRef.Text}(기다리는 중 채집으로 캔 것 중 아직 쓸 수 있는 {e.Count}개를 뺌)";
+            case K3CreditKind.PutSkip:
+                return $"{e.StepRef.Text}(코드가 이미 {e.Station}에 {e.Item} {e.Count}개분을 넣음)";
+            default:
+                return "";
+        }
+    }
+
+    public static string FormatEntries(IReadOnlyList<K3CreditEntry> entries)
+    {
+        if (entries == null || entries.Count == 0) return "";
+        var parts = new string[entries.Count];
+        for (int i = 0; i < entries.Count; i++) parts[i] = FormatEntry(entries[i]);
+        return string.Join("; ", parts);
+    }
+
+    public static string EventText(int report, IReadOnlyList<K3CreditEntry> entries)
+        => $"위쪽 답(보고 #{report})의 앞 단계 중 그 보고 뒤에 코드가 이미 한 것은 건너뜀: {FormatEntries(entries)}";
+
     // steps: the set answer's steps; report: the report it answers; planSource: the plan it replaces (the K3 plan, or no credit). Only the
     // head, in order: a gather of the K3 raw (more: its count against what the gather got; total: the bag when it went in + that), then smelt
     // puts the code did after the report (same item, the same station or none named). The last step always stays.
@@ -456,14 +519,33 @@ public static class K3SinceRule
                     if (usable < need) viaInflight = Math.Min(viaInflight, gathered - usable);
                     else viaInflight = 0;
                 }
-                if (usable + viaInflight >= need) { c.Skip++; c.Words.Add($"{st.Text}(K3 채집이 이미 {s.Raw} {gathered}개를 캠{(viaInflight > 0 ? ", 넣는 중인 코드 넣기가 이어짐" : "")})"); gathered -= need; continue; }
-                if (!total && usable > 0) { c.Reduced = Copy(st, st.Count - usable); c.Words.Add($"{st.Text} → {c.Reduced.Text}(K3 채집이 캔 것 중 아직 쓸 수 있는 {usable}개를 뺌)"); }
+                if (usable + viaInflight >= need)
+                {
+                    c.Skip++;
+                    var entry = new K3CreditEntry(K3CreditKind.GatherSkip, StepRefFact.Of(st), StepRefFact.None, s.Raw, gathered, "", viaInflight > 0);
+                    c.Entries.Add(entry);
+                    gathered -= need;
+                    continue;
+                }
+                if (!total && usable > 0)
+                {
+                    c.Reduced = Copy(st, st.Count - usable);
+                    var entry = new K3CreditEntry(K3CreditKind.GatherReduce, StepRefFact.Of(st), StepRefFact.Of(c.Reduced), s.Raw, usable, "", false);
+                    c.Entries.Add(entry);
+                }
                 break;
             }
             if (IsPut(st))
             {
                 var p = PutFor(puts, st);
-                if (p != null && p.Results >= st.Count) { c.Skip++; p.Results -= st.Count; c.Words.Add($"{st.Text}(코드가 이미 {p.Station}에 {st.Item} {st.Count}개분을 넣음)"); continue; }
+                if (p != null && p.Results >= st.Count)
+                {
+                    c.Skip++;
+                    p.Results -= st.Count;
+                    var entry = new K3CreditEntry(K3CreditKind.PutSkip, StepRefFact.Of(st), StepRefFact.None, st.Item, st.Count, p.Station, false);
+                    c.Entries.Add(entry);
+                    continue;
+                }
                 break;
             }
             break;

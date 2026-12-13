@@ -1,14 +1,14 @@
 // memrules-migrate.mjs — 기억 SQLite B2 (2026-11-23; design work/2026-11/2026-11-16-기억조회이전/design-v2.md 2.3 이전, 6.2 B2,
-// design-v3.md 4.1 B2, 7 U4): a real schema-3 memory database migrated to schema 4 by the mod's writer, its filled rows
+// design-v3.md 4.1 B2, 7 U4): a real schema-3 memory database migrated by the mod's writer to the bridge's current schema, its filled rows
 // against the bridge's own reading of the same event lines.
 //   node Tools/ai-bridge/test/memrules-migrate.mjs --db <a schema-3 memory.sqlite> [--world <id>]
 // The database is COPIED to a temporary folder first (the original is only read, and its bytes are checked unchanged); the
-// copy is opened by core-tests --memdb-migrate (AIMemDb.Open: the 3 -> 4 migration and AIMemRules.FillSchema4). Then for every
+// copy is opened by core-tests --memdb-migrate (AIMemDb.Open runs all migrations, including AIMemRules.FillSchema4). Then for every
 // exp event of the copy its line is made again from the rows (id, kind, d = payload_json, ents = its entity rows in order,
 // as AIMemApply.EntOf made them) and given to MemIndex.add, with the ObjectID names of the database's active catalog (the
 // knowledge graph it imported) as the game's byName. Compared per event: r.tile / r.cell with event_places, r.about with
 // the about rows (object_kind -> objKey, player_name -> p:, biome -> area:, mention -> its key), r.planKeys with the
-// plan_step rows, r.at with the zone row. Not a gate: the input is a copy of real records, not in the repository.
+// plan_step rows, r.at with the zone row. gates.sh runs this check when MEMDB_M2 points to an external schema-3 database.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { MemIndex } from '../memstore.mjs';
+import { DB_SCHEMA } from '../memstore-db.mjs';
 import { buildCoreTests, DLL } from './core-build.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
@@ -39,8 +40,10 @@ const out = execFileSync('dotnet', [DLL, '--memdb-migrate', db, world], { encodi
 console.log(out);
 
 const c = ro(db);
-const m4 = c.prepare('SELECT schema_version, committed_sequence, generation_id FROM database_meta').get();
-assert.equal(m4.schema_version, 4); assert.equal(m4.committed_sequence, s3.committed_sequence); assert.equal(m4.generation_id, s3.generation_id);
+const migrated = c.prepare('SELECT schema_version, committed_sequence, generation_id FROM database_meta').get();
+assert.equal(migrated.schema_version, DB_SCHEMA);
+assert.equal(migrated.committed_sequence, s3.committed_sequence);
+assert.equal(migrated.generation_id, s3.generation_id);
 assert.equal(c.prepare('SELECT COUNT(*) n FROM events').get().n, s3.events, 'no event added or lost');
 
 // the game's byName: the active catalog's object nodes (name -> o:<id>), first one per name as memstore.mjs loadGame does

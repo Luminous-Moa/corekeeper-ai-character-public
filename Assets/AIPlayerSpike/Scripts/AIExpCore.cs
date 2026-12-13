@@ -117,6 +117,18 @@ public static class ExpJson
     public static string GetS(Dictionary<string, object> d, string k) => d != null && d.TryGetValue(k, out var v) && v is string s ? s : "";
     public static double GetD(Dictionary<string, object> d, string k, double def = 0) => d != null && d.TryGetValue(k, out var v) && v is double x ? x : def;
     public static int GetI(Dictionary<string, object> d, string k, int def = 0) => (int)GetD(d, k, def);
+    public static bool TryInt32(object raw, out int value)
+    {
+        value = 0;
+        if (!(raw is double n) || n < int.MinValue || n > int.MaxValue || n != Math.Truncate(n)) return false;
+        value = (int)n;
+        return true;
+    }
+    public static int ReadCount(Dictionary<string, object> d, string key, int missing = -1)
+    {
+        if (!d.TryGetValue(key, out var raw)) return missing;
+        return TryInt32(raw, out var n) && n >= 0 ? n : -1;
+    }
     public static long GetL(Dictionary<string, object> d, string k, long def = 0) => (long)GetD(d, k, def);
     public static Dictionary<string, object> GetO(Dictionary<string, object> d, string k) => d != null && d.TryGetValue(k, out var v) ? v as Dictionary<string, object> : null;
     public static List<string> GetSA(Dictionary<string, object> d, string k)
@@ -143,12 +155,13 @@ public sealed class ExpCond
     public int coreDist = -1;
     public int mates;             // other players on screen
     public int hunger = -1;
-    public int seen = -1;         // explored cells (AIMemory.SeenCount)
+    public int seen = -1;         // observed count (seenUnit 0 = legacy 4x4, 1 = 1x1 tiles)
+    public int seenUnit;
     public int stations = -1;     // kinds of crafting stations remembered
     public int ore = -1;          // remembered ores of the goal's item (set at a goal's end)
 
     public string ToJson() =>
-        $"{{\"hp\":{hpMax},\"hand\":{ExpJson.S(hand)},\"tool\":{ExpJson.S(tool)},\"tlv\":{toolLv},\"wpn\":{ExpJson.S(weapon)},\"wlv\":{weaponLv},\"alv\":{armorLv},\"area\":{ExpJson.S(area)},\"cell\":{ExpJson.S(cell)},\"core\":{coreDist},\"mates\":{mates},\"hunger\":{hunger},\"seen\":{seen},\"st\":{stations},\"ore\":{ore}}}";
+        $"{{\"hp\":{hpMax},\"hand\":{ExpJson.S(hand)},\"tool\":{ExpJson.S(tool)},\"tlv\":{toolLv},\"wpn\":{ExpJson.S(weapon)},\"wlv\":{weaponLv},\"alv\":{armorLv},\"area\":{ExpJson.S(area)},\"cell\":{ExpJson.S(cell)},\"core\":{coreDist},\"mates\":{mates},\"hunger\":{hunger},\"seen\":{seen}{(seen >= 0 && seenUnit > 0 ? ",\"su\":1" : "")},\"st\":{stations},\"ore\":{ore}}}";
 
     public static ExpCond From(Dictionary<string, object> d)
     {
@@ -159,12 +172,31 @@ public sealed class ExpCond
         c.weapon = ExpJson.GetS(d, "wpn"); c.weaponLv = ExpJson.GetI(d, "wlv", -1);
         c.armorLv = ExpJson.GetI(d, "alv", -1); c.area = ExpJson.GetS(d, "area"); c.cell = ExpJson.GetS(d, "cell");
         c.coreDist = ExpJson.GetI(d, "core", -1); c.mates = ExpJson.GetI(d, "mates"); c.hunger = ExpJson.GetI(d, "hunger", -1);
-        c.seen = ExpJson.GetI(d, "seen", -1); c.stations = ExpJson.GetI(d, "st", -1); c.ore = ExpJson.GetI(d, "ore", -1);
+        c.seen = ExpJson.GetI(d, "seen", -1); c.seenUnit = ExpJson.GetI(d, "su", 0); c.stations = ExpJson.GetI(d, "st", -1); c.ore = ExpJson.GetI(d, "ore", -1);
         return c;
     }
 
-    public string Short() =>
-        $"곡괭이 {(tool == "" ? "없음" : tool)}(레벨 {toolLv}), 무기 {(weapon == "" ? "없음" : weapon)}(레벨 {weaponLv}), 방어구 레벨 {armorLv}, 최대 체력 {hpMax}, 지역 {(area == "" ? "모름" : area)}";
+    public string Short() => ShortOf(this);
+
+    public static string ShortOf(ExpCond c)
+    {
+        c = c ?? new ExpCond();
+        return $"곡괭이 {(c.tool == "" ? "없음" : c.tool)}(레벨 {c.toolLv}), 무기 {(c.weapon == "" ? "없음" : c.weapon)}(레벨 {c.weaponLv}), 방어구 레벨 {c.armorLv}, 최대 체력 {c.hpMax}, 지역 {(c.area == "" ? "모름" : c.area)}";
+    }
+
+    public static ExpCond CopyOf(ExpCond src)
+    {
+        if (src == null) return null;
+        return new ExpCond
+        {
+            hpMax = src.hpMax, hand = src.hand ?? "",
+            tool = src.tool ?? "", toolLv = src.toolLv,
+            weapon = src.weapon ?? "", weaponLv = src.weaponLv,
+            armorLv = src.armorLv, area = src.area ?? "", cell = src.cell ?? "",
+            coreDist = src.coreDist, mates = src.mates, hunger = src.hunger,
+            seen = src.seen, seenUnit = src.seenUnit, stations = src.stations, ore = src.ore,
+        };
+    }
 }
 
 // 기억 정비 R2·R4 (2026-11-12): what the game side read at a run's end — the count (gather / craft), the outputs taken
@@ -176,6 +208,18 @@ public sealed class ExpEndExtra
     public int doneN = -1, doneM = -1;   // a range farm step's done tiles of done + not done (the step result's n/m)
     public int[] tile;
     public EndBy by = EndBy.None;
+    public int[] ordersSet { get; private set; }
+    public int[] ordersEnd { get; private set; }
+
+    public void SelectOrders(bool sameRun, int[] atSet, int[] stop, int[] beforeTransfer, int[] carried)
+    {
+        ordersSet = sameRun ? CopyOrderIds(atSet) : null;
+        ordersEnd = sameRun ? CopyOrderIds(stop ?? beforeTransfer ?? carried) : null;
+    }
+
+    internal static int[] CopyOrderIds(int[] ids)
+        => ids == null || Array.Exists(ids, id => id <= 0) ? null : AIStepResult.OrdersOf(ids);
+
     public static int[] TileOf(System.Collections.Generic.Dictionary<string, object> d)
     {
         if (d == null || !d.TryGetValue("tile", out var o) || !(o is System.Collections.Generic.List<object> l) || l.Count != 2) return null;
@@ -263,6 +307,7 @@ public sealed class ExpRun
     public int moved = -1;        // give / take / drop: the things moved for the goal (AIInventory)
     public int doneN = -1, doneM = -1;   // a range farm step: done tiles n of m (done + not done); -1: not a range step
     public int[] tile;            // where the character stood at the end
+    public int[] ordersSet, ordersEnd;   // last setting / immediately before ending. Empty is known, null is unknown.
     // M2 L7 (2026-11-15): the exits found blocked during the run (written only when there is one: other lines stay as they were)
     public List<ExpBlocked> blocked = new List<ExpBlocked>();
     public int blockedMore;       // blocked exits past ExpBlocked.Max (counted, not kept)
@@ -279,7 +324,7 @@ public sealed class ExpRun
 
     public static string ByWire(EndBy by) => by == EndBy.Host ? "host" : by == EndBy.Hold ? "hold" : by == EndBy.Code ? "code" : by == EndBy.Upper ? "upper" : by == EndBy.Replace ? "replace" : "";
     public static EndBy ParseBy(string s) => s == "host" ? EndBy.Host : s == "hold" ? EndBy.Hold : s == "code" ? EndBy.Code : s == "upper" ? EndBy.Upper : s == "replace" ? EndBy.Replace : EndBy.None;
-    // Converts legacy cancelled records that predate the "by" field when loading from disk.
+    // Disk load compatibility only (ExpRun.From); never called for live runs.
     public static EndBy LegacyCancelledBy(string cause)
     {
         string c = cause ?? "";
@@ -292,7 +337,18 @@ public sealed class ExpRun
         $"{{\"run\":{ExpJson.S(run)},\"sess\":{ExpJson.S(sess)},\"key\":{ExpJson.S(key)},\"kind\":{ExpJson.S(kind)},\"item\":{ExpJson.S(item)},\"count\":{count},\"start\":{start},\"resets\":{resets},\"source\":{ExpJson.S(source)},\"source_raw\":{ExpJson.S(sourceRaw)}," +
         $"\"outcome\":{ExpJson.S(outcome)}{(by != EndBy.None ? ",\"by\":" + ExpJson.S(ByWire(by)) : "")},\"cls\":{ExpJson.S(cls)},\"cause\":{ExpJson.S(cause)},\"got\":{got},\"secs\":{ExpJson.N(secs)},\"downs\":{downs},\"down_by\":{ExpJson.Arr(downBy)},\"area\":{ExpJson.S(area)}," +
         $"\"c0\":{c0.ToJson()},\"c1\":{c1.ToJson()},\"cdown\":{(cDown == null ? "null" : cDown.ToJson())},\"cmiss\":{craftMissing},\"cst\":{craftStation},\"t0\":{t0},\"t1\":{t1},\"play0\":{ExpJson.N(play0)},\"play1\":{ExpJson.N(play1)},\"ev0\":{ev0},\"ev1\":{ev1}{(to != "" ? ",\"to\":" + ExpJson.S(to) : "")}" +
-        $"{(took >= 0 ? ",\"took\":" + took : "")}{(moved >= 0 ? ",\"moved\":" + moved : "")}{(doneM >= 0 ? $",\"done_n\":{doneN},\"done_m\":{doneM}" : "")}{(tile != null && tile.Length == 2 ? $",\"tile\":[{tile[0]},{tile[1]}]" : "")}{BlockedJson()}{ActsJson()}}}";
+        $"{(took >= 0 ? ",\"took\":" + took : "")}{(moved >= 0 ? ",\"moved\":" + moved : "")}{(doneM >= 0 ? $",\"done_n\":{doneN},\"done_m\":{doneM}" : "")}{(tile != null && tile.Length == 2 ? $",\"tile\":[{tile[0]},{tile[1]}]" : "")}{BlockedJson()}{ActsJson()}" +
+        $"{OrdersJson("orders_set", ordersSet)}{OrdersJson("orders_end", ordersEnd)}}}";
+    private static string OrdersJson(string key, int[] ids) =>
+        ids == null ? "" : $",\"{key}\":[{string.Join(",", ids)}]";
+    private static int[] ReadOrders(Dictionary<string, object> d, string key)
+    {
+        if (!d.TryGetValue(key, out var raw) || !(raw is List<object> values)) return null;
+        var ids = new int[values.Count];
+        for (int i = 0; i < ids.Length; i++)
+            if (!ExpJson.TryInt32(values[i], out ids[i])) return null;
+        return ExpEndExtra.CopyOrderIds(ids);
+    }
     private string BlockedJson() =>
         (blocked != null && blocked.Count > 0 ? ",\"blocked\":[" + string.Join(",", blocked.Select(b => b.ToJson())) + "]" : "") + (blockedMore > 0 ? ",\"blocked_more\":" + blockedMore : "");
     private string ActsJson() =>
@@ -317,9 +373,11 @@ public sealed class ExpRun
             t0 = ExpJson.GetL(d, "t0"), t1 = ExpJson.GetL(d, "t1"), play0 = ExpJson.GetD(d, "play0"), play1 = ExpJson.GetD(d, "play1"),
             ev0 = ExpJson.GetL(d, "ev0"), ev1 = ExpJson.GetL(d, "ev1"), to = ExpJson.GetS(d, "to"),
             took = ExpJson.GetI(d, "took", -1), moved = ExpJson.GetI(d, "moved", -1), tile = ExpEndExtra.TileOf(d),
+            ordersSet = ReadOrders(d, "orders_set"), ordersEnd = ReadOrders(d, "orders_end"),
             doneN = ExpJson.GetI(d, "done_n", -1), doneM = ExpJson.GetI(d, "done_m", -1),
             blockedMore = ExpJson.GetI(d, "blocked_more"),
-            mode = ExpJson.GetS(d, "mode"), where = ExpJson.GetS(d, "where"), acts = ExpActSum.ListFrom(d.TryGetValue("acts", out var al) ? al : null), actsFailMore = ExpJson.GetI(d, "acts_fail_more"),
+            mode = ExpJson.GetS(d, "mode"), where = ExpJson.GetS(d, "where"), acts = ExpActSum.ListFrom(d.TryGetValue("acts", out var al) ? al : null),
+            actsFailMore = ExpJson.ReadCount(d, "acts_fail_more", missing: 0),
         };
         if (d.ContainsKey("by")) r.by = ParseBy(ExpJson.GetS(d, "by"));
         else if (r.outcome == "cancelled") r.by = LegacyCancelledBy(r.cause);
@@ -330,35 +388,10 @@ public sealed class ExpRun
 
     // The reason of a measured step the program completed when its condition was observed (AIGoals.CheckDone).
     public const string ProgramCompletedWhy = "program completed the step: condition observed";
-    // 재실기 N12 (2026-11-09 t1406.9 OUTCOME-MISMATCH text=unknown code=cancelled): the other goal-end sentences that state
-    // their result, shared with the places that end goals so the sentence and the stated value agree.
-    public const string UpperHoldWhy = "upper LLM hold: ";             // AIPlanner.ApplyHold, a stopping hold (+ its why): cancelled
-    public const string UpperStopWhy = "upper LLM step.stop";          // AIPlanner.EndByStop: the upper LLM ended the step: completed
-    public const string ChosenCompletedWhy = "AI chose step completion"; // AIGoals: the action model chose completion: completed
-
-    // How AIBrain.ClearGoal's reason maps to a result.
-    public static void Classify(string why, out string outcome, out string cls, out string cause)
-    {
-        why = why ?? "";
-        cls = ""; cause = "";
-        if (why == "goal done" || why == ProgramCompletedWhy || why == UpperStopWhy || why == ChosenCompletedWhy) { outcome = "completed"; return; }
-        if (why.StartsWith("stalled:"))
-        {
-            outcome = "blocked";
-            cause = Trim(why.Substring(8).Trim(), 160);
-            // the craft text comes first: its preparation note can mention a tool too (one cause, one class)
-            cls = why.Contains("기지로 갈 방법이 없음") || why.Contains("넣을 방법이 없음") ? "no_place"   // store / home (AIBase); its note can mention a tool too
-                : why.Contains("기다리기뿐") ? "only_wait"
-                : why.Contains("만들 방법이 없음") ? "cannot_craft"
-                : why.Contains("도구 부족") ? "tool_weak"
-                : "no_source";
-            return;
-        }
-        if (why == "nothing left to explore") { outcome = "exhausted"; return; }
-        if (why == "/ai stop" || why.StartsWith("/ai goal") || why.StartsWith(UpperHoldWhy)) { outcome = "cancelled"; cause = why; return; }
-        if (why == "cost cap" || why == "no api key" || why.StartsWith("3 consecutive failures")) { outcome = "system"; cause = Trim(why, 120); return; }
-        outcome = "unknown"; cause = Trim(why, 120);
-    }
+    // Shared goal-end reason sentences used by the places that end goals.
+    public const string UpperHoldWhy = "upper LLM hold: ";
+    public const string UpperStopWhy = "upper LLM step.stop";
+    public const string ChosenCompletedWhy = "AI chose step completion";
 
     public static string Trim(string s, int n) => s ?? "";
     // 기억 정비 (검수 1-4, 2026-11-12): one roomy ceiling for the upper LLM's own words kept in memory (chat me, plan_result
@@ -369,6 +402,39 @@ public sealed class ExpRun
     // 기억 정비 R2 (검수 1-3): the count a run's got is measured from — the run's own start when it has one (the goal may
     // have been set again with a later start count), else the goal's.
     public static int RunStart(int runStart, int goalStart) => runStart >= 0 ? Math.Min(runStart, goalStart) : goalStart;
+
+    public static ExpRun CopyOf(ExpRun src)
+    {
+        if (src == null) return null;
+        var db = new List<string>();
+        if (src.downBy != null)
+            for (int i = 0; i < src.downBy.Count; i++) db.Add(src.downBy[i]);
+        return new ExpRun
+        {
+            run = src.run ?? "", sess = src.sess ?? "", key = src.key ?? "", kind = src.kind ?? "",
+            item = src.item ?? "", source = src.source ?? "", sourceRaw = src.sourceRaw ?? "", to = src.to ?? "",
+            count = src.count, start = src.start, resets = src.resets,
+            outcome = src.outcome ?? "", by = src.by, cls = src.cls ?? "", cause = src.cause ?? "",
+            got = src.got, secs = src.secs, downs = src.downs, downBy = db, area = src.area ?? "",
+            c0 = ExpCond.CopyOf(src.c0) ?? new ExpCond(),
+            c1 = ExpCond.CopyOf(src.c1) ?? new ExpCond(),
+            cDown = ExpCond.CopyOf(src.cDown),
+            craftMissing = src.craftMissing, craftStation = src.craftStation,
+            t0 = src.t0, t1 = src.t1, play0 = src.play0, play1 = src.play1, ev0 = src.ev0, ev1 = src.ev1,
+            took = src.took, moved = src.moved, doneN = src.doneN, doneM = src.doneM,
+            tile = CopyInts(src.tile), ordersSet = CopyInts(src.ordersSet), ordersEnd = CopyInts(src.ordersEnd),
+            blockedMore = src.blockedMore, mode = src.mode ?? "", where = src.where ?? "",
+            actsFailMore = src.actsFailMore,
+        };
+    }
+
+    private static int[] CopyInts(int[] src)
+    {
+        if (src == null) return null;
+        var a = new int[src.Length];
+        for (int i = 0; i < src.Length; i++) a[i] = src[i];
+        return a;
+    }
 }
 
 // Whether a goal key's block still stands now. Only the key's latest block after its last completion is judged (a later
@@ -391,10 +457,13 @@ public enum ExpVerdict { None, Stale, Changed, Standing }
 public static class ExpResolve
 {
     public const double WeakRetrySec = 30 * 60, WaitRetrySec = 10 * 60;
-    public const int SeenStep = 4, MaxDoublings = 4;
+    public const int SeenStep = 64, WaitSeenStep = 16, LegacySeenStep = 4, LegacyWaitSeenStep = 1, MaxDoublings = 4;
     public static bool Backoff = true;   // test switch (exp-sim compares the repeats with it off)
 
-    private static int Delta(int then, int now) => then >= 0 && now >= 0 ? now - then : 0;
+    private static int SeenDelta(ExpCond then, ExpCond now)
+        => then != null && now != null && then.seen >= 0 && now.seen >= 0 && then.seenUnit == now.seenUnit ? now.seen - then.seen : -1;
+    private static int SeenThreshold(ExpCond then, bool onlyWait)
+        => then != null && then.seenUnit > 0 ? (onlyWait ? WaitSeenStep : SeenStep) : (onlyWait ? LegacyWaitSeenStep : LegacySeenStep);
     public static string Cls(ExpRun r) => r.outcome == "exhausted" ? "exhausted" : r.cls;
     public static bool IsBlock(ExpRun r) => r.outcome == "blocked" || r.outcome == "exhausted";
 
@@ -410,7 +479,8 @@ public static class ExpResolve
     public static bool Measured(ExpRun r, ExpCond later, int oreLater, int craftMissLater, int craftStLater, out string why)
     {
         var e = r.EndCond;
-        int ds = Delta(e.seen, later.seen);
+        int ds = SeenDelta(e, later);
+        int step = SeenThreshold(e, false), waitStep = SeenThreshold(e, true);
         switch (Cls(r))
         {
             case "tool_weak":
@@ -418,21 +488,21 @@ public static class ExpResolve
                 break;
             case "no_source":
                 if (e.ore >= 0) { if (oreLater > e.ore) { why = $"그 뒤 {r.item}을(를) {oreLater - e.ore}곳 더 기억함"; return true; } break; }   // an ore: measured directly
-                if (ds >= SeenStep) { why = $"그 뒤 새 구역 {ds}칸을 봄"; return true; }
+                if (ds >= step) { why = $"그 뒤 새 땅 {ds}칸을 봄"; return true; }
                 break;
             case "cannot_craft":
                 if (r.craftStation >= 0 && craftStLater > r.craftStation) { why = craftStLater == 2 ? "그 뒤 이 품목을 만드는 제작대가 가까이 있음" : "그 뒤 이 품목을 만드는 제작대를 기억함"; return true; }
                 if (r.craftMissing > 0 && craftMissLater >= 0 && craftMissLater < r.craftMissing) { why = $"그 뒤 모자란 재료 {r.craftMissing}→{craftMissLater}개"; return true; }
                 break;
             case "no_place":
-                if (ds >= SeenStep) { why = $"그 뒤 새 구역 {ds}칸을 봄"; return true; }
+                if (ds >= step) { why = $"그 뒤 새 땅 {ds}칸을 봄"; return true; }
                 break;
             case "only_wait":
-                if (ds >= 1) { why = $"그 뒤 새 구역 {ds}칸을 봄"; return true; }
+                if (ds >= waitStep) { why = $"그 뒤 새 땅 {ds}칸을 봄"; return true; }
                 break;
             case "exhausted":
                 if (e.toolLv >= 0 && later.toolLv > e.toolLv) { why = $"곡괭이 레벨 {e.toolLv}→{later.toolLv}(더 파 들어갈 수 있음)"; return true; }
-                if (ds >= SeenStep) { why = $"그 뒤 새 구역 {ds}칸을 봄"; return true; }
+                if (ds >= step) { why = $"그 뒤 새 땅 {ds}칸을 봄"; return true; }
                 break;
         }
         why = ""; return false;
@@ -445,12 +515,12 @@ public static class ExpResolve
             case "tool_weak": return $"곡괭이 레벨이 그대로 {now.toolLv}";
             case "no_source":
                 {
-                    int ds = Delta(r.EndCond.seen, now.seen);
-                    return r.EndCond.ore >= 0 && ds > 0 ? $"새 구역 {ds}칸을 봤지만 {r.item}은(는) 더 기억하지 못함" : "그 뒤 새로 찾은 구역·광석 없음";
+                    int ds = SeenDelta(r.EndCond, now);
+                    return r.EndCond.ore >= 0 && ds > 0 ? $"새 땅 {ds}칸을 봤지만 {r.item}은(는) 더 기억하지 못함" : "그 뒤 새로 찾은 땅·광석 없음";
                 }
             case "cannot_craft": return $"모자란 재료 {(craftMiss >= 0 ? craftMiss + "개" : "모름")}·제작대 {(craftSt == 2 ? "가까이 있음" : craftSt == 1 ? "기억함" : craftSt == 0 ? "모름" : "?")} 그대로";
             case "only_wait": return "잠깐 할 행동이 없던 상태";
-            default: return "그 뒤 새로 본 구역 없음";
+            default: return "그 뒤 새로 본 땅 없음";
         }
     }
 
@@ -468,19 +538,27 @@ public static class ExpResolve
         return n;
     }
 
+    private static bool StartsWithNewLand(string s) => s != null && s.Length >= 3 && s[0] == '새' && s[1] == ' ' && s[2] == '땅';
+
     // blocks: the key's blocks after its last completion, end order (the latest is judged).
     public static ExpVerdict Judge(List<ExpRun> blocks, ExpCond now, double playNow, Func<string, int> oreNow, Func<string, (int miss, int st)> craftNow, out string why, out int streak)
     {
         var r = blocks[blocks.Count - 1];
-        streak = Streak(blocks);
         int oreL = r.item != "" && oreNow != null ? oreNow(r.item) : -1;
         var cr = r.item != "" && craftNow != null && Cls(r) == "cannot_craft" ? craftNow(r.item) : (-1, -1);
-        if (Measured(r, now, oreL, cr.Item1, cr.Item2, out why)) return ExpVerdict.Changed;
+        return Judge(blocks, now, playNow, oreL, cr.Item1, cr.Item2, out why, out streak);
+    }
+
+    public static ExpVerdict Judge(List<ExpRun> blocks, ExpCond now, double playNow, int oreLater, int craftMissLater, int craftStLater, out string why, out int streak)
+    {
+        var r = blocks[blocks.Count - 1];
+        streak = Streak(blocks);
+        if (Measured(r, now, oreLater, craftMissLater, craftStLater, out why)) return ExpVerdict.Changed;
         string cls = Cls(r);
-        if (cls == "tool_weak" && r.EndCond.toolLv >= 0 && now.toolLv >= 0) { why = Unchanged(r, now, cr.Item1, cr.Item2); return ExpVerdict.Standing; }
+        if (cls == "tool_weak" && r.EndCond.toolLv >= 0 && now.toolLv >= 0) { why = Unchanged(r, now, craftMissLater, craftStLater); return ExpVerdict.Standing; }
         double since = Math.Max(0, playNow - r.play1), wait = Wait(cls, streak);
-        if (since >= wait) { string u = Unchanged(r, now, cr.Item1, cr.Item2); why = $"{ExpReport.Dur(since)} 지남, {(u.StartsWith("새 구역") ? u : "바뀐 것은 못 봄")}"; return ExpVerdict.Stale; }
-        why = $"{Unchanged(r, now, cr.Item1, cr.Item2)}, {ExpReport.Dur(wait - since)} 뒤 다시 볼 수 있음"; return ExpVerdict.Standing;
+        if (since >= wait) { string u = Unchanged(r, now, craftMissLater, craftStLater); why = $"{ExpReport.Dur(since)} 지남, {(StartsWithNewLand(u) ? u : "바뀐 것은 못 봄")}"; return ExpVerdict.Stale; }
+        why = $"{Unchanged(r, now, craftMissLater, craftStLater)}, {ExpReport.Dur(wait - since)} 뒤 다시 볼 수 있음"; return ExpVerdict.Standing;
     }
 
     public static List<string> FightDiff(ExpCond then, ExpCond now)
@@ -528,16 +606,28 @@ public sealed class ExpRecentFact
     public bool Done;
 }
 
+// One goal key's copied runs and latest-block live measurements for pure report rendering.
+public sealed class ExpGoalFact
+{
+    public List<ExpRun> Runs = new List<ExpRun>();
+    public int OreNow = -1;
+    public int CraftMissingNow = -1;
+    public int CraftStationNow = -1;
+}
+
 // Structured snapshot of report.experience for pure rendering and side-fact serialization.
 public sealed class ExpReportFacts
 {
-    public string NowShort = "";
-    public double PlayHours;
+    public ExpCond Now = new ExpCond();
+    public double PlayNow;
+    public long UnixNow;
     public int GoalRuns;
-    public string Running;
-    public List<string> RecentLines = new List<string>();
+    public ExpRun Open;
+    public List<ExpRun> Recent = new List<ExpRun>();
+    public int RecentMore;
     public List<ExpRecentFact> RecentFacts = new List<ExpRecentFact>();
-    public List<string> ByGoalJson = new List<string>();
+    public List<ExpGoalFact> ByGoal = new List<ExpGoalFact>();
+    public int ByGoalMore;
 }
 
 // The "experience" part of the upper LLM's report: the goal runs that matter now and whether their blocks still stand.
@@ -561,9 +651,33 @@ public static class ExpReport
         double s = Math.Max(0, playNow - play);
         if (s < 90) return "방금";
         if (s < 5400) return $"{Math.Round(s / 60)}분 전";
-        return $"{(s / 3600).ToString("0.#", CultureInfo.InvariantCulture)}시간 전";
+        double h = s / 3600;
+        return $"{h.ToString("0.#", CultureInfo.InvariantCulture)}시간 전";
     }
-    public static string Dur(double s) => s < 90 ? $"{Math.Round(s)}초" : s < 5400 ? $"{Math.Round(s / 60)}분" : $"{(s / 3600).ToString("0.#", CultureInfo.InvariantCulture)}시간";
+    public static string Dur(double s)
+    {
+        if (s < 90) return $"{Math.Round(s)}초";
+        if (s < 5400) return $"{Math.Round(s / 60)}분";
+        double h = s / 3600;
+        return $"{h.ToString("0.#", CultureInfo.InvariantCulture)}시간";
+    }
+
+    private static string DistinctDownBy(List<string> xs)
+    {
+        if (xs == null || xs.Count == 0) return "";
+        var seen = new List<string>();
+        for (int i = 0; i < xs.Count; i++)
+        {
+            string v = xs[i];
+            bool dup = false;
+            for (int j = 0; j < seen.Count; j++) if (seen[j] == v) { dup = true; break; }
+            if (!dup) seen.Add(v);
+        }
+        return string.Join("·", seen);
+    }
+
+    private static string RunningLine(ExpRun open, double playNow)
+        => $"{open.key}{(open.count > 0 ? "×" + open.count : "")}({(open.source == "host" ? "호스트" : "LLM")}) {Dur(Math.Max(0, playNow - open.play0))}째{(open.downs > 0 ? $", 그동안 쓰러짐 {open.downs}({DistinctDownBy(open.downBy)})" : "")}";
 
     private static string Line(ExpRun r, double playNow, long unixNow = 0)
     {
@@ -574,25 +688,59 @@ public static class ExpReport
         else if (r.got >= 0 && r.count > 0) sb.Append($" {r.got}/{r.count}");
         sb.Append($", {Dur(r.secs)}");
         if (r.area != "") sb.Append($", {r.area}에서");
-        if (r.downs > 0) sb.Append($", 쓰러짐 {r.downs}({string.Join("·", r.downBy.Distinct())})");
+        if (r.downs > 0) sb.Append($", 쓰러짐 {r.downs}({DistinctDownBy(r.downBy)})");
         return sb.ToString();
     }
 
-    private static string Counts(IEnumerable<string> xs) =>
-        string.Join(", ", xs.Where(x => !string.IsNullOrEmpty(x)).GroupBy(x => x).OrderByDescending(g => g.Count()).Select(g => g.Count() > 1 ? $"{g.Key} {g.Count()}" : g.Key));
+    private static string CountsDownBy(List<ExpRun> all)
+    {
+        var keys = new List<string>();
+        var counts = new List<int>();
+        for (int i = 0; i < all.Count; i++)
+        {
+            var db = all[i].downBy;
+            if (db == null) continue;
+            for (int j = 0; j < db.Count; j++)
+            {
+                string x = db[j];
+                if (string.IsNullOrEmpty(x)) continue;
+                int at = -1;
+                for (int k = 0; k < keys.Count; k++) if (keys[k] == x) { at = k; break; }
+                if (at >= 0) counts[at]++;
+                else { keys.Add(x); counts.Add(1); }
+            }
+        }
+        // Stable descending sort by count to match LINQ GroupBy + OrderByDescending.
+        for (int i = 1; i < keys.Count; i++)
+        {
+            string k = keys[i]; int c = counts[i]; int j = i - 1;
+            while (j >= 0 && counts[j] < c) { keys[j + 1] = keys[j]; counts[j + 1] = counts[j]; j--; }
+            keys[j + 1] = k; counts[j + 1] = c;
+        }
+        var parts = new string[keys.Count];
+        for (int i = 0; i < keys.Count; i++) parts[i] = counts[i] > 1 ? $"{keys[i]} {counts[i]}" : keys[i];
+        return string.Join(", ", parts);
+    }
+
+    private static int LastCompletedIndex(List<ExpRun> all)
+    {
+        for (int i = all.Count - 1; i >= 0; i--)
+            if (all[i].outcome == "completed") return i;
+        return -1;
+    }
 
     // The key's blocks after its last completion, in end order. A block bound to its place (the ground of a range does not fit the
     // seed, tiles held out after a failure) is that place's fact, not the goal's: left out of the verdict (PlaceBound).
     public static List<ExpRun> BlocksSinceDone(List<ExpRun> all)
     {
-        int lastDone = all.FindLastIndex(r => r.outcome == "completed");
+        int lastDone = LastCompletedIndex(all);
         var l = new List<ExpRun>();
         for (int i = lastDone + 1; i < all.Count; i++) if (ExpResolve.IsBlock(all[i]) && !AIStepResult.PlaceBoundCls(all[i].cls)) l.Add(all[i]);
         return l;
     }
     public static List<ExpRun> PlaceBound(List<ExpRun> all)
     {
-        int lastDone = all.FindLastIndex(r => r.outcome == "completed");
+        int lastDone = LastCompletedIndex(all);
         var l = new List<ExpRun>();
         for (int i = lastDone + 1; i < all.Count; i++) if (all[i].outcome == "blocked" && AIStepResult.PlaceBoundCls(all[i].cls)) l.Add(all[i]);
         return l;
@@ -606,17 +754,44 @@ public static class ExpReport
 
     public static string KeyPart(List<ExpRun> all, ExpCond now, double playNow, Func<string, int> oreNow, Func<string, (int, int)> craftNow, long unixNow = 0)
     {
-        var win = all;
-        int done = win.Count(r => r.outcome == "completed"), blocked = win.Count(r => r.outcome == "blocked");
-        int other = win.Count - done - blocked;
-        int lastDone = all.FindLastIndex(r => r.outcome == "completed");
-        int superseded = win.Count(r => r.outcome == "blocked" && all.IndexOf(r) < lastDone);
+        var bl = BlocksSinceDone(all);
+        int oreL = -1, craftMiss = -1, craftSt = -1;
+        if (bl.Count > 0)
+        {
+            var r = bl[bl.Count - 1];
+            if (r.item != "" && oreNow != null) oreL = oreNow(r.item);
+            if (r.item != "" && craftNow != null && ExpResolve.Cls(r) == "cannot_craft")
+            {
+                var cr = craftNow(r.item);
+                craftMiss = cr.Item1;
+                craftSt = cr.Item2;
+            }
+        }
+        return KeyPart(all, now, playNow, oreL, craftMiss, craftSt, unixNow);
+    }
+
+    public static string KeyPart(ExpGoalFact g, ExpCond now, double playNow, long unixNow = 0)
+        => KeyPart(g.Runs, now, playNow, g.OreNow, g.CraftMissingNow, g.CraftStationNow, unixNow);
+
+    private static string KeyPart(List<ExpRun> all, ExpCond now, double playNow, int oreLater, int craftMissLater, int craftStLater, long unixNow)
+    {
+        int done = 0, blocked = 0, lastDone = -1;
+        for (int i = 0; i < all.Count; i++)
+        {
+            string o = all[i].outcome;
+            if (o == "completed") { done++; lastDone = i; }
+            else if (o == "blocked") blocked++;
+        }
+        int other = all.Count - done - blocked;
+        int superseded = 0;
+        for (int i = 0; i < lastDone; i++)
+            if (all[i].outcome == "blocked") superseded++;
         var bl = BlocksSinceDone(all);
         var verdict = ExpVerdict.None;
         var parts = new List<string>();
         if (bl.Count > 0)
         {
-            verdict = ExpResolve.Judge(bl, now, playNow, oreNow, craftNow, out string why, out int streak);
+            verdict = ExpResolve.Judge(bl, now, playNow, oreLater, craftMissLater, craftStLater, out string why, out int streak);
             string ck = ClsKo(ExpResolve.Cls(bl[bl.Count - 1]));
             string rep = streak > 1 ? $"; 바뀐 것 없이 연속 {streak}번" : "";
             if (verdict == ExpVerdict.Standing) parts.Add($"아직 풀리지 않은 막힘({ck}: {why}{rep})");
@@ -627,20 +802,28 @@ public static class ExpReport
         var pb = PlaceBound(all);
         if (pb.Count > 0) parts.Add($"자리에 묶인 막힘 {pb.Count}번({ClsKo(pb[pb.Count - 1].cls)}) — 그 자리만의 사실(판정 밖)");
         if (superseded > 0) parts.Add($"막힘 {superseded}번 뒤에 완료함");
-        var withDowns = win.Where(r => r.downs > 0).ToList();
-        if (withDowns.Count > 0)
+        int downs = 0; ExpRun lastD = null;
+        for (int i = 0; i < all.Count; i++)
         {
-            int downs = withDowns.Sum(r => r.downs);
-            var lastD = withDowns[withDowns.Count - 1];
-            var fd = ExpResolve.FightDiff(lastD.cDown ?? lastD.EndCond, now);
-            parts.Add($"이 목표 중 쓰러짐 {downs}번({Counts(win.SelectMany(r => r.downBy))}{(lastD.area != "" ? ", " + lastD.area : "")}; 마지막 쓰러짐 때와 {(fd.Count == 0 ? "무기·방어구·체력 같음" : "달라짐: " + string.Join(", ", fd))})");
+            if (all[i].downs > 0) { downs += all[i].downs; lastD = all[i]; }
         }
-        var dsecs = win.Where(r => r.outcome == "completed").Select(r => r.secs).OrderBy(x => x).ToList();
-        if (dsecs.Count > 0) parts.Add($"완료 때 보통 {Dur(dsecs[dsecs.Count / 2])}");
+        if (lastD != null)
+        {
+            var fd = ExpResolve.FightDiff(lastD.cDown ?? lastD.EndCond, now);
+            parts.Add($"이 목표 중 쓰러짐 {downs}번({CountsDownBy(all)}{(lastD.area != "" ? ", " + lastD.area : "")}; 마지막 쓰러짐 때와 {(fd.Count == 0 ? "무기·방어구·체력 같음" : "달라짐: " + string.Join(", ", fd))})");
+        }
+        var dsecs = new List<double>();
+        for (int i = 0; i < all.Count; i++)
+            if (all[i].outcome == "completed") dsecs.Add(all[i].secs);
+        if (dsecs.Count > 0)
+        {
+            dsecs.Sort();
+            parts.Add($"완료 때 보통 {Dur(dsecs[dsecs.Count / 2])}");
+        }
         var last = all[all.Count - 1];
         parts.Add($"마지막 {When(last, playNow, unixNow)} {OutcomeKo(last.outcome, last.by)}{(last.area != "" ? $"({last.area}에서)" : "")}");
         string note = ExpRun.Trim(string.Join("; ", parts), 320);
-        return $"{{\"key\":{ExpJson.S(all[0].key)},\"runs\":{win.Count},\"done\":{done},\"blocked\":{blocked},\"other\":{other},\"block\":{ExpJson.S(VerdictKo(verdict))},\"note\":{ExpJson.S(note)}}}";
+        return $"{{\"key\":{ExpJson.S(all[0].key)},\"runs\":{all.Count},\"done\":{done},\"blocked\":{blocked},\"other\":{other},\"block\":{ExpJson.S(VerdictKo(verdict))},\"note\":{ExpJson.S(note)}}}";
     }
 
     // 1. the goal just done or running, 2. goals that can be chosen now whose block still stands, 3. ... worth a retry,
@@ -695,36 +878,59 @@ public static class ExpReport
     public static string Build(ExpBook book, ExpCond now, double playNow, string lastKey, IList<string> candidates, Func<string, int> oreNow = null, ExpRun open = null, Func<string, (int, int)> craftNow = null, ExpSlim slim = null, long unixNow = 0)
         => RenderJson(BuildFacts(book, now, playNow, lastKey, candidates, oreNow, open, craftNow, slim, unixNow));
 
+    // Closed Book rows are immutable after Book.Add; copy only the list wrapper here (Open and Now are copied separately).
+    private static ExpGoalFact CaptureGoalFact(List<ExpRun> src, Func<string, int> oreNow, Func<string, (int, int)> craftNow)
+    {
+        var runs = new List<ExpRun>(src);
+        var bl = BlocksSinceDone(runs);
+        int oreL = -1, craftMiss = -1, craftSt = -1;
+        if (bl.Count > 0)
+        {
+            var r = bl[bl.Count - 1];
+            if (r.item != "" && oreNow != null) oreL = oreNow(r.item);
+            if (r.item != "" && craftNow != null && ExpResolve.Cls(r) == "cannot_craft")
+            {
+                var cr = craftNow(r.item);
+                craftMiss = cr.Item1;
+                craftSt = cr.Item2;
+            }
+        }
+        return new ExpGoalFact { Runs = runs, OreNow = oreL, CraftMissingNow = craftMiss, CraftStationNow = craftSt };
+    }
+
     public static ExpReportFacts BuildFacts(ExpBook book, ExpCond now, double playNow, string lastKey, IList<string> candidates, Func<string, int> oreNow = null, ExpRun open = null, Func<string, (int, int)> craftNow = null, ExpSlim slim = null, long unixNow = 0)
     {
+        var condNow = ExpCond.CopyOf(now) ?? new ExpCond();
         var f = new ExpReportFacts
         {
-            NowShort = (now ?? new ExpCond()).Short(),
-            PlayHours = Math.Round(playNow / 360.0) / 10.0,
+            Now = condNow,
+            PlayNow = playNow,
+            UnixNow = unixNow,
             GoalRuns = book.Rows.Count,
-            Running = open == null ? null : $"{open.key}{(open.count > 0 ? "×" + open.count : "")}({(open.source == "host" ? "호스트" : "LLM")}) {Dur(Math.Max(0, playNow - open.play0))}째{(open.downs > 0 ? $", 그동안 쓰러짐 {open.downs}({string.Join("·", open.downBy.Distinct())})" : "")}",
+            Open = ExpRun.CopyOf(open),
         };
 
         void AddRecent(ExpRun r)
         {
-            int idx = f.RecentLines.Count;
-            f.RecentLines.Add(Line(r, playNow, unixNow));
+            var copy = r;
+            int idx = f.Recent.Count;
+            f.Recent.Add(copy);
             f.RecentFacts.Add(new ExpRecentFact
             {
                 Index = idx,
-                WireKind = WireKindOf(r),
-                Item = r.item ?? "",
-                Count = Math.Max(0, r.count),
-                AgoSeconds = AgoSecondsOf(r, playNow, unixNow),
-                Done = r.outcome == "completed",
+                WireKind = WireKindOf(copy),
+                Item = copy.item ?? "",
+                Count = Math.Max(0, copy.count),
+                AgoSeconds = AgoSecondsOf(copy, playNow, unixNow),
+                Done = copy.outcome == "completed",
             });
         }
 
         if (slim == null)
         {
             for (int i = book.Rows.Count - 1; i >= 0; i--) AddRecent(book.Rows[i]);
-            var keys = PickKeys(book, lastKey, candidates, playNow, now, oreNow, craftNow);
-            foreach (var k in keys) f.ByGoalJson.Add(KeyPart(book.ByKey[k], now, playNow, oreNow, craftNow, unixNow));
+            var keys = PickKeys(book, lastKey, candidates, playNow, condNow, oreNow, craftNow);
+            foreach (var k in keys) f.ByGoal.Add(CaptureGoalFact(book.ByKey[k], oreNow, craftNow));
             return f;
         }
 
@@ -736,22 +942,34 @@ public static class ExpReport
             if (!string.IsNullOrEmpty(r.key) && (r.key == lastKey || open != null && r.key == open.key) && keyN++ < ExpSlim.RecentKeyLast) keep = true;
             if (keep) AddRecent(r); else cut++;
         }
-        if (cut > 0) f.RecentLines.Add(ExpSlim.More(cut, "끝난 목표"));
-        var all = PickKeys(book, lastKey, candidates, playNow, now, oreNow, craftNow, out int urgent);
+        f.RecentMore = cut;
+        var all = PickKeys(book, lastKey, candidates, playNow, condNow, oreNow, craftNow, out int urgent);
         var slimKeys = new List<string>();
         for (int i = 0; i < urgent && slimKeys.Count < ExpSlim.ByGoalCap; i++) slimKeys.Add(all[i]);
         if (slim.PinKeys != null) foreach (var k in slim.PinKeys) if (book.ByKey.ContainsKey(k) && !slimKeys.Contains(k)) slimKeys.Add(k);
-        foreach (var k in slimKeys) f.ByGoalJson.Add(KeyPart(book.ByKey[k], now, playNow, oreNow, craftNow, unixNow));
-        if (all.Count > slimKeys.Count) f.ByGoalJson.Add(ExpJson.S(ExpSlim.More(all.Count - slimKeys.Count, "목표 키")));
+        foreach (var k in slimKeys) f.ByGoal.Add(CaptureGoalFact(book.ByKey[k], oreNow, craftNow));
+        if (all.Count > slimKeys.Count) f.ByGoalMore = all.Count - slimKeys.Count;
         return f;
     }
 
     public static string RenderJson(ExpReportFacts f)
     {
         if (f == null) return "null";
-        var recent = f.RecentLines.ConvertAll(ExpJson.S);
-        string running = f.Running == null ? "null" : ExpJson.S(f.Running);
-        return $"{{\"now\":{ExpJson.S(f.NowShort)},\"play_hours\":{ExpJson.N(f.PlayHours)},\"goal_runs\":{f.GoalRuns},\"running\":{running},\"recent\":[{string.Join(",", recent)}],\"by_goal\":[{string.Join(",", f.ByGoalJson)}]}}";
+        var now = f.Now ?? new ExpCond();
+        double playHours = Math.Round(f.PlayNow / 360.0) / 10.0;
+        string running = f.Open == null ? "null" : ExpJson.S(RunningLine(f.Open, f.PlayNow));
+        var recent = new List<string>();
+        if (f.Recent != null)
+            for (int i = 0; i < f.Recent.Count; i++)
+                if (f.Recent[i] != null) recent.Add(ExpJson.S(Line(f.Recent[i], f.PlayNow, f.UnixNow)));
+        if (f.RecentMore > 0) recent.Add(ExpJson.S(ExpSlim.More(f.RecentMore, "끝난 목표")));
+        var byGoal = new List<string>();
+        if (f.ByGoal != null)
+            for (int i = 0; i < f.ByGoal.Count; i++)
+                if (f.ByGoal[i] != null && f.ByGoal[i].Runs != null && f.ByGoal[i].Runs.Count > 0)
+                    byGoal.Add(KeyPart(f.ByGoal[i], now, f.PlayNow, f.UnixNow));
+        if (f.ByGoalMore > 0) byGoal.Add(ExpJson.S(ExpSlim.More(f.ByGoalMore, "목표 키")));
+        return $"{{\"now\":{ExpJson.S(ExpCond.ShortOf(now))},\"play_hours\":{ExpJson.N(playHours)},\"goal_runs\":{f.GoalRuns},\"running\":{running},\"recent\":[{string.Join(",", recent)}],\"by_goal\":[{string.Join(",", byGoal)}]}}";
     }
 }
 
@@ -1141,33 +1359,13 @@ public sealed class ExpRecorder
         return r;
     }
 
-    // AIBrain.ClearGoal: the goal object and its reason. Another object than the open run's goal, or nothing open: no-op.
-    public bool GoalEnd(object token, string why, int got, ExpCond c, string workArea = null)
+    // Ends the open goal run for token using explicit outcome and class values.
+    public bool GoalEnd(object token, string why, string outcome, string cls, int got, ExpCond c, string workArea = null, ExpEndExtra extra = null)
     {
         if (Open == null || (token != null && OpenToken != null && !ReferenceEquals(token, OpenToken))) return false;
-        ExpRun.Classify(why, out string outcome, out string cls, out string cause);
-        var extra = outcome == "cancelled" ? new ExpEndExtra { by = ExpRun.LegacyCancelledBy(cause) } : null;
-        End(outcome, cls, cause, got, c, workArea, extra);
-        return true;
-    }
-
-    // The same, with the result the ending place stated (refactor S2b): a stated outcome / cls (null = not stated)
-    // decides. A cls left null (gather, farm and cook stalls: the sentence's content decides, review F6) and the cause
-    // still come from the classified sentence. With compare (the test switch), a stated value that differs from the
-    // sentence's is logged as OUTCOME-MISMATCH (kept for the live runs, review F7).
-    public bool GoalEnd(object token, string why, string statedOutcome, string statedCls, int got, ExpCond c, string workArea = null, bool compare = false, ExpEndExtra extra = null)
-    {
-        if (Open == null || (token != null && OpenToken != null && !ReferenceEquals(token, OpenToken))) return false;
-        ExpRun.Classify(why, out string outcome, out string cls, out string cause);
-        if (compare && ((statedOutcome != null && statedOutcome != outcome) || (statedCls != null && statedCls != cls)))
-            Log($"OUTCOME-MISMATCH goal text={outcome}/{cls} code={statedOutcome}/{statedCls ?? "-"} why='{ExpRun.Trim(why, 160)}'");
-        if (statedOutcome == null && outcome == "cancelled" && (extra == null || extra.by == EndBy.None))
-        {
-            var copy = extra == null ? new ExpEndExtra() : new ExpEndExtra { got = extra.got, took = extra.took, moved = extra.moved, doneN = extra.doneN, doneM = extra.doneM, tile = extra.tile };
-            copy.by = ExpRun.LegacyCancelledBy(cause);
-            extra = copy;
-        }
-        End(statedOutcome ?? outcome, statedCls ?? cls, cause, got, c, workArea, extra);
+        string o = string.IsNullOrEmpty(outcome) ? "unknown" : outcome;
+        string cause = (o == "completed" || o == "exhausted") ? "" : (why ?? "");
+        End(o, cls ?? "", cause, got, c, workArea, extra);
         return true;
     }
 
@@ -1189,6 +1387,8 @@ public sealed class ExpRecorder
         Open = null; OpenToken = null;
         if (got < 0 && extra != null) got = extra.got;
         if (extra != null) { r.took = extra.took; r.moved = extra.moved; r.tile = extra.tile; r.doneN = extra.doneN; r.doneM = extra.doneM; r.by = extra.by; }
+        r.ordersSet = extra?.ordersSet;
+        r.ordersEnd = extra?.ordersEnd;
         if (outcome == "cancelled" && r.by == EndBy.None) r.by = EndBy.Code;
         r.outcome = outcome; r.cls = cls ?? ""; r.cause = cause ?? ""; r.got = got; r.c1 = c ?? new ExpCond();
         r.area = !string.IsNullOrEmpty(workArea) ? workArea : r.area != "" ? r.area : r.c1.area != "" ? r.c1.area : r.c0.area;

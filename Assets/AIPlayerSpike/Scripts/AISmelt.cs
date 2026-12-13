@@ -55,25 +55,30 @@ public static partial class AISmelt
         public readonly Dictionary<string, int> goneSeen = new Dictionary<string, int>(StringComparer.Ordinal);
         public int goalRevision = -1, putUnits, received;
         public string progressKey = ""; public bool completed;      // 검수 작은 것 1: the step the progress belongs to; it was done
+        public string activeStationKey = "";
+        public readonly Dictionary<string, int> putByStation = new Dictionary<string, int>(StringComparer.Ordinal);
         public readonly List<(string item, int n)> cleared = new List<(string, int)>();   // 검수 작은 것 4: taken out first in this step
         public string why = "";
         public bool whyEmpty;   // smelttake (2026-11-16): why is the share note of a take with nothing here for me — an empty take (R5 says it), not the ① block words
+        public bool whyNoWay;
+        public string whyStationId = "";
         public readonly HashSet<string> logged = new HashSet<string>(StringComparer.Ordinal);
         public readonly Dictionary<string, SmeltWatch> watch = new Dictionary<string, SmeltWatch>(StringComparer.Ordinal);   // 검수 고칠 것 2
         public readonly HashSet<string> stallSaid = new HashSet<string>(StringComparer.Ordinal);
-        public string stallReport;   // the next planner tick sends it (AIPlanner.TickSmelt)
+        public SmeltStallFact stallReport;   // the next planner tick sends it (AIPlanner.TickSmelt)
         public string unused, unusedSource, unusedText;   // 재실기 N7: what the finished step took that no later step uses, and that step
         public string empty;   // 공용생활 (design.md 2-5): the running take step ended empty-handed (share.empty on): the words, else null
         public Sent sent;
         // 공용생활 커밋 6: what this step moved out beyond my share (owed, the words) and the finished step it belongs to (OwedAfterStep,
         // read once); the running take's facts for me (TakeFactsForMe, R6) and the step they belong to
-        public string owedNote = "", owedRead, owedSource, owedText;
+        public readonly List<OwedBatchSnap> owedBatches = new List<OwedBatchSnap>(); public List<OwedBatchSnap> owedRead; public string owedSource, owedText;
         public readonly List<(string item, int n)> owedItems = new List<(string, int)>();   // K2: what this step made owed (MarkStepOwed when it ends well)
         public readonly K1TakeCarry k1Held = new K1TakeCarry();   // 제작 Celeris K1 검수 B1: the take's progress while a later step is done first
         public int factTake = -1, factCome = -1; public string factKey = "";
         public readonly Dictionary<string, SmeltComingGrace> grace = new Dictionary<string, SmeltComingGrace>(StringComparer.Ordinal);   // 실기 1판 D6: the piece between the input and the output, per station and result
         public string noChestSaid = "";
         public string putDoneSource, putDoneText, putDoneStation, putDoneOutput; public int putDoneResults;   // 제련 겹침 G2: the put step that ended done (read once)
+        public readonly List<(string station, int results)> putDoneByStation = new List<(string, int)>();
         public string depSig = "", depChest; public long depAt; public int depRoom;   // the deposit chest of the last split (asked again after DepositChestAsk seconds)
         public string hereKey; public long hereSince;   // 공용 용광로 순서 5-1: the herewait under way (station|result|step) and since when (ms)
         public string pickKey; public long pickSince;   // 6-2 pickupwait: the same for my moved share still in another's bag
@@ -85,6 +90,9 @@ public static partial class AISmelt
     // smelttake (base14g 실기 결함 3 A · B): why the last build made no take / wait row (the bag's room, no way to the station …) for the
     // ① take's blocked words (CraftFacts.SmeltWhy); "" for an empty take's share note (its own words follow, R5)
     internal static string ScriptWhy => S.whyEmpty ? "" : S.why ?? "";
+    internal static string ScriptWalkStation => S.activeStationKey;
+    internal static bool ScriptNoWay => !S.whyEmpty && S.whyNoWay;
+    internal static string ScriptStationId => S.whyStationId ?? "";
     // 기억 정비 R2 (2026-11-12): the outputs taken out for this goal so far (the experience record's took); -1 when g is
     // not the current smelt goal. 검수 1-1: a smelt goal replaced by another smelt goal — SetGoal calls OnGoalSet(new) first,
     // so the progress is already the new goal's; Progress() would zero it: -1 (not known, not written), never a wrong 0.
@@ -204,9 +212,10 @@ public static partial class AISmelt
     //    a food-tag slot fails);
     //  - a yield other than one result per piece (CanCraftObjectsBuffer.amount or ObjectInfo.initialAmount not 1): Craft
     //    consumes material x amount and outputs initialAmount x amount, which the time / count model here does not read.
-    // The reason is kept (UnsupportedWhy) and logged once.
-    private static readonly Dictionary<(ObjectID, ObjectID), string> _unsupported = new Dictionary<(ObjectID, ObjectID), string>();
-    public static string UnsupportedWhy(World server, ObjectID station, ObjectID output) { Recipe(server, station, output); return _unsupported.TryGetValue((station, output), out var w) ? w : null; }
+    // The reason is kept (Unsupported) and logged once.
+    private static readonly Dictionary<(ObjectID, ObjectID), SmeltUnsupported> _unsupported = new Dictionary<(ObjectID, ObjectID), SmeltUnsupported>();
+    public static SmeltUnsupported Unsupported(World server, ObjectID station, ObjectID output) { Recipe(server, station, output); return _unsupported.TryGetValue((station, output), out var w) ? w.Copy() : null; }
+    public static string UnsupportedWhy(World server, ObjectID station, ObjectID output) => Unsupported(server, station, output)?.Text;
     public static SmeltRecipe Recipe(World server, ObjectID station, ObjectID output)
     {
         if (!StationRecipes(server, station).Contains(output)) return null;
@@ -225,14 +234,14 @@ public static partial class AISmelt
             }
         }
         catch { }
-        string why = info.craftingSettings.canOnlyUseAnyMaterialsWithTag != ObjectCategoryTag.None
-            ? $"태그 레시피(재료 태그 {info.craftingSettings.canOnlyUseAnyMaterialsWithTag}) — 게임 표시·레시피 버튼은 {info.requiredObjectsToCraft[0].objectID}을(를) 쓰지만 자동 가공은 그 태그의 물건 1개×레시피 수량을 소비하므로 재료·양을 맞게 말할 수 없어 지원하지 않음"
-            : amount != 1 || info.initialAmount != 1 ? $"한 번에 {Math.Max(1, info.initialAmount) * Math.Max(1, amount)}개가 나오는 레시피(레시피 수량 {amount}, 기본 수량 {info.initialAmount}) — 개당 시간·개수 계산이 맞지 않아 지원하지 않음"
+        var why = info.craftingSettings.canOnlyUseAnyMaterialsWithTag != ObjectCategoryTag.None
+            ? new SmeltUnsupported { Kind = SmeltUnsupportedKind.Tag, Tag = info.craftingSettings.canOnlyUseAnyMaterialsWithTag.ToString(), Material = info.requiredObjectsToCraft[0].objectID.ToString() }
+            : amount != 1 || info.initialAmount != 1 ? new SmeltUnsupported { Kind = SmeltUnsupportedKind.Yield, Amount = amount, InitialAmount = info.initialAmount }
             : null;
         if (why != null)
         {
             _unsupported[(station, output)] = why;
-            AIPlayerSpikeMod.Log($"SMELT: {station} {output} not supported — {why}");
+            AIPlayerSpikeMod.Log($"SMELT: {station} {output} not supported — {why.Text}");
             return null;
         }
         var m = info.requiredObjectsToCraft[0];
@@ -339,7 +348,7 @@ public static partial class AISmelt
         }
         return v;
     }
-    public static List<Seen> InView(World server, Entity player)
+    public static List<Seen> InView(World server, Entity player, bool record = true)
     {
         var res = new List<Seen>();
         var em = server.EntityManager;
@@ -355,8 +364,11 @@ public static partial class AISmelt
                 if (!AIVision.CanSee(me, p.xz)) continue;
                 var id = em.GetComponentData<ObjectDataCD>(e).objectID; var t = AIBody.TileOf(p);
                 var seen = new Seen { entity = e, id = id, tile = t, dist = math.distance(me.xz, p.xz), view = Read(server, e, id, t, now) };
-                S.seen[seen.view.Key] = seen.view;   // the last observation (what is said once it is out of view)
-                AISmeltRules.Watch(WatchOf(seen.view.Key), seen.view, now);   // 검수 고칠 것 2: is it getting on
+                if (record)
+                {
+                    S.seen[seen.view.Key] = seen.view;   // the last observation (what is said once it is out of view)
+                    AISmeltRules.Watch(WatchOf(seen.view.Key), seen.view, now);   // 검수 고칠 것 2: is it getting on
+                }
                 res.Add(seen);
             }
         }
@@ -365,19 +377,30 @@ public static partial class AISmelt
     }
     // Known stations (in view, or remembered by AIMemory and out of view): key, kind, tile, view (now, or last seen).
     public sealed class Known { public string key; public ObjectID id; public int2 tile; public Seen live; public SmeltView view; public long seenUnix; }
-    public static List<Known> KnownStations(World server, Entity player)
+    public static List<Known> KnownStations(World server, Entity player, bool record = true)
     {
         var res = new List<Known>(); var keys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var s in InView(server, player)) { keys.Add(s.view.Key); res.Add(new Known { key = s.view.Key, id = s.id, tile = s.tile, live = s, view = s.view, seenUnix = s.view.SeenUnix }); }
-        foreach (var m in AIMemory.RememberedStations(AIBody.Pos(server, player)))
+        foreach (var s in InView(server, player, record)) { keys.Add(s.view.Key); res.Add(new Known { key = s.view.Key, id = s.id, tile = s.tile, live = s, view = s.view, seenUnix = s.view.SeenUnix }); }
+        float3 pos = AIBody.Pos(server, player);
+        foreach (var m in AIMemory.RememberedStations(pos))
         {
             if (!IsProcessStation(server, m.id)) continue;
             string k = KeyOf(m.id, m.tile);
-            if (!keys.Add(k)) continue;
+            if (AIShare.IsBaseGone(k, m.seenUnix) || !keys.Add(k)) continue;
             S.seen.TryGetValue(k, out var last);
             if (last != null) { last = last.Copy(); last.Visible = false; }
             res.Add(new Known { key = k, id = m.id, tile = m.tile, view = last, seenUnix = last?.SeenUnix ?? m.seenUnix });
         }
+        var board = new List<Known>();
+        foreach (var b in AIShare.BaseBoardStations(s => s.Process))
+        {
+            if (!keys.Add(b.Key) || !Enum.TryParse(b.Kind, out ObjectID bid) || !IsProcessStation(server, bid)) continue;
+            S.seen.TryGetValue(b.Key, out var last);
+            if (last != null) { last = last.Copy(); last.Visible = false; }
+            board.Add(new Known { key = b.Key, id = bid, tile = new int2(b.X, b.Y), view = last, seenUnix = last?.SeenUnix ?? b.SeenMs / 1000 });
+        }
+        board.Sort((a, b) => math.distancesq(pos.xz, (float2)a.tile).CompareTo(math.distancesq(pos.xz, (float2)b.tile)));
+        res.AddRange(board);
         return res;
     }
     private static Known Find(World server, Entity player, string key) => KnownStations(server, player).Find(k => k.key == key);
@@ -416,7 +439,8 @@ public static partial class AISmelt
     {
         var s = S; long h = 0;
         var g = AIGoals.Goal;
-        string take = g != null && g.kind == GoalKind.Smelt && g.mode == "take" && !string.IsNullOrEmpty(g.where) ? g.where : null;
+        string takeKey = g != null && g.kind == GoalKind.Smelt && g.mode == "take" ? ActiveStationKeyOrGoal(g) : "";
+        string take = !string.IsNullOrEmpty(takeKey) ? takeKey : null;
         unchecked
         {
             foreach (var l in s.loads.Values)
@@ -438,12 +462,18 @@ public static partial class AISmelt
     internal static void Materials(World w, Entity p, Known k, ObjectID id, out int bag, out int chests, out string word) => Materials(w, p, k, id, out bag, out chests, out word, out _);
     internal static void Materials(World w, Entity p, Known k, ObjectID id, out int bag, out int chests, out string word, out string unseen)
     {
-        bag = BagCount(w, p, id); chests = 0; word = AIStockScope.NearSmeltLabel; unseen = "";
+        MaterialsSeen(w, p, k, id, out bag, out chests, out var unseenChests);
+        word = AIStockScope.NearSmeltLabel; unseen = AIStockScope.UnseenWords(unseenChests);
+    }
+    // the same count with the chests no one read inside kept as places (empty: none)
+    internal static void MaterialsSeen(World w, Entity p, Known k, ObjectID id, out int bag, out int chests, out List<StockChest> unseen)
+    {
+        bag = BagCount(w, p, id); chests = 0; unseen = new List<StockChest>();
         if (k == null) return;
         var part = AIChestStock.Near(k.tile, k.key, AIStockScope.NearKind.Smelt);
         if (k.live != null) part = AIChestStock.NearNow(w, p, k.live.entity, part);   // in view: a chest no one read inside is read from the server now
         var c = AIStockScope.Count(part, id.ToString());
-        chests = c.N; unseen = AIStockScope.UnseenWords(c.Unseen);
+        chests = c.N; unseen = AIStockScope.PlacesOf(c.Unseen);
     }
 
     // Called from AIMemory.Observe (about once a second): the last view of stations in view; this character's records get
@@ -483,12 +513,12 @@ public static partial class AISmelt
 
     // ------------------------------------------------------------------ 공용 용광로 순서 (2026-11-19 design.md v5): the order book's writes
     private static string OrderMe => AIAgent.Cur.Name;
-    // 공용 용광로 순서 #15: smelt_ready / smelt_deferred words by the book (on only; off: "")
-    internal static string OrderReadyWords(string station, string output)
+    // Captures this member's remaining and moved-open order-book shares for smelt_ready.
+    internal static void OrderReadyCounts(string station, string output, out int left, out int moved)
     {
-        if (!AIShare.SmeltOrderOn) return "";
-        int left = AIShare.Order.LeftOf(OrderMe, station, output), moved = AIShare.Order.MovedOpenOf(OrderMe, station, output);
-        return left + moved <= 0 ? "" : $" — 넣은 순서 장부: 시설에 남은 내 몫 {left}개{(moved > 0 ? $", 남이 공용 상자로 옮겨 둔 내 몫 {moved}개(예약)" : "")}";
+        if (!AIShare.SmeltOrderOn) { left = 0; moved = 0; return; }
+        left = AIShare.Order.LeftOf(OrderMe, station, output);
+        moved = AIShare.Order.MovedOpenOf(OrderMe, station, output);
     }
     // 고침 1 (review-impl 하8) · 고침 2 (review-impl-2 하-1): its own gate (not LogOnce's set) — per head no oftener than every 10 s, a text marked said
     // only when said, a text held back said once the pace allows (OrderLogFlush from Observe, about once a second)
@@ -736,6 +766,7 @@ public static partial class AISmelt
         if (best == null)
         {
             var kinds = StationKindsFor(server, item);
+            AIStepRefusal.AddItems(kinds.ConvertAll(x => x.ToString()));
             string unsup = kinds.Count > 0 ? UnsupportedWhy(server, kinds[0], item) : null;
             if (mode == "put" && unsup != null) return $"{item}: {unsup}";
             return mode == "put" ? $"{item}을(를) 가공하는 아는 시설이 없음{(kinds.Count > 0 ? $" — {string.Join("/", kinds)}을(를) 놓거나 찾아야 함" : "")}"
@@ -766,18 +797,17 @@ public static partial class AISmelt
             var r = Recipe(server, k.id, item);
             Materials(server, player, k, Id(r.Input), out int bag, out int chests, out string word, out string unseen);
             string shortWhy = AIStockJudge.Short(r.PerOutput, bag, chests) ? $"재료 {r.Input} 부족 — 1개분 {r.PerOutput}개 필요, 가방 {bag}개·{word} {chests}개{(unseen != "" ? $"({unseen})" : "")}({item} {count}개에 {(long)count * r.PerOutput}개 필요) — 먼저 gather하거나 먼 상자에서 take" : null;
-            if (shortWhy != null && !AITestSwitches.CraftScript) return shortWhy;   // 실행층 정비 ① 커밋 5 (지킬 것 7): with the switch on the input slot is checked first
             if (k.view != null && k.view.Visible)
             {
                 var use = InputUse(server, k.id, k.view);
                 string block = AISmeltRules.PutBlock(k.view, r, use);
                 if (block != null && AISmeltRules.ClearFirst(k.view, r, use) == null)
-                    return $"{key}: {block}{(AILifeGoalForm.Text(where) == null ? " (그 레시피가 있는 다른 아는 시설도 지금 넣을 수 없음)" : "")}";
+                    return AIStepRefusal.ItemWords($"{key}: {block}{(AILifeGoalForm.Text(where) == null ? " (그 레시피가 있는 다른 아는 시설도 지금 넣을 수 없음)" : "")}", k.id.ToString());
             }
-            if (shortWhy != null) { AIStepShort.Mark(); return shortWhy; }
+            if (shortWhy != null) { AIStepShort.Mark(); return AIStepRefusal.ItemWords(shortWhy, r.Input, k.id.ToString()); }
         }
         else if (k.view != null && k.view.Visible && !TakeFits(server, k, item))
-            return $"{key}: 출력에 꺼낼 {(item == ObjectID.None ? "결과물" : item.ToString())}이(가) 없고 가공 중인 재료도 없음";
+            return AIStepRefusal.ItemWords($"{key}: 출력에 꺼낼 {(item == ObjectID.None ? "결과물" : item.ToString())}이(가) 없고 가공 중인 재료도 없음", k.id.ToString());
         return null;
     }
 
@@ -786,14 +816,14 @@ public static partial class AISmelt
     // count in memory, not by the bag, so a fresh count would put the same material again.
     public static void OnGoalSet(World server, Entity player, AIGoal g)
     {
-        var s = S; s.why = "";
+        var s = S; s.why = ""; s.whyNoWay = false; s.whyStationId = "";
         if (Resolve(server, player, g.mode, g.item, g.where, out string key) == null) g.where = key;
         var old = AIGoals.Goal; string k = GoalKey(g);
         bool carry = old != null && old.kind == GoalKind.Smelt && GoalKey(old) == k && s.progressKey == k && !s.completed && (s.putUnits > 0 || s.received > 0);
         var held = s.k1Held.Take(k, g.source);   // 검수 N1: only the same plan's take (a new plan after a stop starts from 0)   // 제작 Celeris K1 검수 B1: the take set again after a step done first
         if (carry) AIPlayerSpikeMod.Log($"SMELT: the same step set again ({k}); its progress is kept: put {s.putUnits}, took {s.received}");
-        else if (held != null) { held.CopyTo(ref s.putUnits, ref s.received, s.cleared, ref s.owedNote, s.owedItems); s.noChestSaid = ""; AIPlayerSpikeMod.Log($"SMELT: the take set again after a step done first ({k}); its progress is kept: put {s.putUnits}, took {s.received}, owed '{s.owedNote}'"); }
-        else { s.putUnits = s.received = 0; s.cleared.Clear(); s.owedNote = ""; s.owedItems.Clear(); s.noChestSaid = ""; }
+        else if (held != null) { held.CopyTo(ref s.putUnits, ref s.received, s.cleared, s.owedBatches, s.owedItems, ref s.activeStationKey); s.putByStation.Clear(); s.noChestSaid = ""; AIPlayerSpikeMod.Log($"SMELT: the take set again after a step done first ({k}); its progress is kept: put {s.putUnits}, took {s.received}, owed '{AISmeltRules.FormatOwedBatches(s.owedBatches)}'"); }
+        else { s.putUnits = s.received = 0; s.activeStationKey = ""; s.putByStation.Clear(); s.cleared.Clear(); s.owedBatches.Clear(); s.owedItems.Clear(); s.noChestSaid = ""; }
         s.unused = null;
         s.progressKey = k; s.completed = false; s.goalRevision = -2;   // -2: the next goal revision takes this progress as it is
         s.empty = null;
@@ -807,8 +837,8 @@ public static partial class AISmelt
         Progress(out _, out _);
         string k = GoalKey(g);
         if (s.progressKey != k || s.completed) { s.k1Held.Drop(); return false; }
-        var h = new K1TakeHeld { Key = k, Source = g.source ?? "", PutUnits = s.putUnits, Received = s.received, OwedNote = s.owedNote };
-        h.Cleared.AddRange(s.cleared); h.OwedItems.AddRange(s.owedItems);
+        var h = new K1TakeHeld { Key = k, Source = g.source ?? "", ActiveStationKey = s.activeStationKey ?? "", PutUnits = s.putUnits, Received = s.received };
+        h.OwedBatches.AddRange(s.owedBatches); h.Cleared.AddRange(s.cleared); h.OwedItems.AddRange(s.owedItems);
         bool ok = s.k1Held.Hold(h);
         if (ok) AIPlayerSpikeMod.Log($"SMELT: the take's progress held while a later step is done first ({k}): put {s.putUnits}, took {s.received}");
         return ok;
@@ -863,7 +893,7 @@ public static partial class AISmelt
     {
         key = null; left = 0f; output = ""; station = null;
         var g = AIGoals.Goal; if (g.kind != GoalKind.Smelt || g.mode != "take") return false;
-        var k = Find(server, player, g.where); if (k == null || k.view == null) return false;
+        var k = Find(server, player, ActiveStationKeyOrGoal(g)); if (k == null || k.view == null) return false;
         var r = Recipe(server, k.id, g.item); if (r == null) return false;
         left = AISmeltRules.RemainingNow(k.view, r, Now); output = r.Output; station = k.key;   // 검수 B2: the station found, also when the step names none
         if (left <= 0f) return false;
@@ -886,111 +916,15 @@ public static partial class AISmelt
         if (k.view != null) { long now = Now; left = AISmeltRules.RemainingNow(k.view, r, now); share = (k.view.OutputItem == r.Output ? AISmeltRules.OutputNow(k.view, r, now) : 0) + (k.view.Visible || r.Seconds <= 0f ? AISmeltRules.Coming(k.view, r) : (int)Math.Ceiling(left / r.Seconds)); }
         return new PlanSmeltCost { Station = k.key, Input = r.Input, Per = r.PerOutput, Seconds = r.Seconds };
     }
-    // Read-only catalog/recipe lookup for report walks (the gather phase already populated _processRecipes and _unsupported).
-    internal static List<ObjectID> StationKindsForReadOnly(ObjectID item)
-    {
-        var res = new List<ObjectID>();
-        if (_processRecipes != null) foreach (var kv in _processRecipes) if (kv.Value.Contains(item)) res.Add(kv.Key);
-        return res;
-    }
-    private static bool IsSmeltOnlyReadOnly(World server, Entity player, ObjectID item)
-    {
-        if (_processRecipes == null || item == ObjectID.None || _manualMade.Contains(item) || AICraft.HandRecipes(server, player).Contains(item)) return false;
-        foreach (var l in _processRecipes.Values) if (l.Contains(item)) return true;
-        return false;
-    }
-    private static SmeltRecipe RecipeReadOnly(World server, ObjectID station, ObjectID output)
-    {
-        if (_processRecipes == null || !_processRecipes.TryGetValue(station, out var list) || !list.Contains(output)) return null;
-        if (_unsupported.ContainsKey((station, output))) return null;
-        ObjectInfo info = PugDatabase.GetObjectInfo(output);
-        if (info == null || info.requiredObjectsToCraft == null || info.requiredObjectsToCraft.Count != 1) return null;
-        float seconds = info.craftingTime;
-        int amount = 1;
-        try
-        {
-            var em = server.EntityManager; Entity p = Prefab(server, station);
-            if (p != Entity.Null && em.HasBuffer<CanCraftObjectsBuffer>(p))
-            {
-                var b = em.GetBuffer<CanCraftObjectsBuffer>(p, true);
-                for (int i = 0; i < b.Length; i++) if (b[i].objectID == output) { amount = b[i].amount; if (b[i].craftingTimeOverride > 0f) seconds = b[i].craftingTimeOverride; }
-            }
-        }
-        catch { }
-        if (info.craftingSettings.canOnlyUseAnyMaterialsWithTag != ObjectCategoryTag.None || amount != 1 || info.initialAmount != 1) return null;
-        var req = info.requiredObjectsToCraft[0];
-        return new SmeltRecipe(output.ToString(), req.objectID.ToString(), req.amount, seconds);
-    }
-    private static SmeltInputUse InputUseReadOnly(World w, ObjectID station, SmeltView v)
-    {
-        if (v == null || v.InputN <= 0 || string.IsNullOrEmpty(v.InputItem)) return null;
-        if (_processRecipes == null || !_processRecipes.TryGetValue(station, out var outputs)) return null;
-        foreach (var o in outputs)
-        {
-            var r = RecipeReadOnly(w, station, o);
-            if (r != null && r.Input == v.InputItem) return new SmeltInputUse { Output = r.Output, Enough = v.InputN >= r.PerOutput };
-        }
-        return null;
-    }
-    private static bool PutOpenReadOnly(World w, Known k, ObjectID item)
-    {
-        var v = k.view; var r = RecipeReadOnly(w, k.id, item);
-        if (v == null || r == null) return r != null;
-        var use = InputUseReadOnly(w, k.id, v);
-        return AISmeltRules.PutBlock(v, r, use) == null || AISmeltRules.ClearFirst(v, r, use) != null;
-    }
-    // Read-only variant for report walks: resolves from pre-gathered known stations and pre-captured stock chests without writing state.
-    internal static PlanSmeltCost PlanSmeltReadOnly(World server, Entity player, ObjectID output, string where, List<Known> known, IList<StockChest> stockChests, out int nearChests, out int share, out float left)
-    {
-        nearChests = 0; share = 0; left = 0f;
-        if (output == ObjectID.None || known == null || known.Count == 0) return null;
-        if (!IsSmeltOnlyReadOnly(server, player, output) && StationKindsForReadOnly(output).Count == 0) return null;
-        string key = AILifeGoalForm.Text(where);
-        Known k = null;
-        if (key != null)
-        {
-            k = known.Find(x => x.key == key);
-        }
-        else
-        {
-            var fits = known.FindAll(x => RecipeReadOnly(server, x.id, output) != null);
-            k = fits.Find(x => PutOpenReadOnly(server, x, output)) ?? (fits.Count > 0 ? fits[0] : null);
-        }
-        if (k == null) return null;
-        var r = RecipeReadOnly(server, k.id, output); if (r == null) return null;
-        var part = AIStockScope.Part(AIStockScope.NearKey(k.key), AIStockScope.NearLabel(AIStockScope.NearKind.Smelt), AIStockScope.Near(stockChests, k.tile.x, k.tile.y), false);
-        if (k.live != null && part.Unseen.Count > 0)
-        {
-            foreach (var e in AICraft.CraftChests(server, player, k.live.entity))
-            {
-                var v = AIBase.View(server, e, float3.zero); if (v == null) continue;
-                var t = AIBody.TileOf(v.pos); int idx = part.Unseen.FindIndex(c => c.X == t.x && c.Y == t.y); if (idx < 0) continue;
-                part.Unseen.RemoveAt(idx);
-                foreach (var kv in v.items) if (kv.Value > 0) part.Items[kv.Key.ToString()] = (part.Items.TryGetValue(kv.Key.ToString(), out int cur) ? cur : 0) + kv.Value;
-            }
-        }
-        nearChests = part.Count(r.Input);
-        if (k.view != null) { long now = Now; left = AISmeltRules.RemainingNow(k.view, r, now); share = (k.view.OutputItem == r.Output ? AISmeltRules.OutputNow(k.view, r, now) : 0) + (k.view.Visible || r.Seconds <= 0f ? AISmeltRules.Coming(k.view, r) : (int)Math.Ceiling(left / r.Seconds)); }
-        return new PlanSmeltCost { Station = k.key, Input = r.Input, Per = r.PerOutput, Seconds = r.Seconds };
-    }
     // 실행층 정비 ① 커밋 7 (5-6): the running smelt step's progress for a dropped step's phrase ("15개분 넣음")
     internal static void StepProgress(out int putUnits, out int received) => Progress(out putUnits, out received);
-    internal static void StepProgressReadOnly(out int putUnits, out int received)
-    {
-        var s = S;
-        if (s.goalRevision == AIGoals.GoalRevision || s.goalRevision == -2 && s.progressKey == GoalKey(AIGoals.Goal))
-        {
-            putUnits = s.putUnits; received = s.received; return;
-        }
-        putUnits = 0; received = 0;
-    }
     private static void Progress(out int putUnits, out int received)
     {
         var s = S;
         if (s.goalRevision != AIGoals.GoalRevision)
         {
             string k = GoalKey(AIGoals.Goal);
-            if (s.goalRevision != -2 || s.progressKey != k) { s.putUnits = s.received = 0; s.cleared.Clear(); s.completed = false; s.progressKey = k; s.empty = null; s.owedNote = ""; s.owedItems.Clear(); s.noChestSaid = ""; }
+            if (s.goalRevision != -2 || s.progressKey != k) { s.putUnits = s.received = 0; s.cleared.Clear(); s.completed = false; s.progressKey = k; s.activeStationKey = ""; s.putByStation.Clear(); s.empty = null; s.owedBatches.Clear(); s.owedItems.Clear(); s.noChestSaid = ""; }
             s.goalRevision = AIGoals.GoalRevision;
         }
         putUnits = s.putUnits; received = s.received;
@@ -1008,7 +942,7 @@ public static partial class AISmelt
             AIPlayerSpikeMod.Log($"SMELT: put {x.Recipe.Input} {units} into {x.Key} with the recipe button; this character's record {l.Output} {l.Expected}, expected out in {l.ReadyUnix - now}s");
         }
         var took = OrderConfirmed(x, units, received, x.Mine >= 0 ? Math.Min(received, x.Mine) : received, after, x.HereToo);   // 공용 용광로 순서 4-3 (the book: always)
-        int mineGot = received, owed = 0; string owedText = "";
+        int mineGot = received, owed = 0; OwedBatchSnap owedBatch = null;
         if (x.Mode != "put")
         {
             AIPlayerSpikeMod.Log($"SMELT: {(x.Mode == "clear" ? "cleared" : "took")} {x.Output} {received} from {x.Key} slot {x.Slot}{(x.Mine >= 0 ? $" (mine {Math.Min(received, x.Mine)}{(x.Mode == "take" ? $", to deposit {Math.Max(0, received - x.Mine)}" : "")})" : "")}");
@@ -1020,11 +954,11 @@ public static partial class AISmelt
                 if (AISmeltRules.LoadOver(after, l)) s.loads.Remove(x.Key);
             }
             // 공용생활 2-2 · I7 (craftscript on): a take beyond my share, and all a clear moved but my own backed share, is owed at once
-            if (AITestSwitches.CraftScript && received > 0 && x.Mine >= 0)
+            if (received > 0 && x.Mine >= 0)
             {
                 mineGot = Math.Min(received, x.Mine); owed = received - mineGot;
                 // 공용 용광로 순서 #6 (4-3): on — the owners by the book (Away → its reservation, public → the claims); off — DepositOwners as before
-                try { if (x.Mode == "take") AIShare.TakeSeen(x.Key); if (owed > 0) owedText = AIShare.SmeltOrderOn && took != null ? AIShare.NoteOwedOrder(x.Output, took, x.Key, x.DepChest) : AIShare.NoteOwed(x.Output, owed, x.Key, x.DepChest, x.Mode == "clear"); }
+                try { if (x.Mode == "take") AIShare.TakeSeen(x.Key); if (owed > 0) owedBatch = AIShare.SmeltOrderOn && took != null ? AIShare.NoteOwedOrder(x.Output, took, x.Key, x.DepChest) : AIShare.NoteOwed(x.Output, owed, x.Key, x.DepChest, x.Mode == "clear"); }
                 catch (Exception e) { AIPlayerSpikeMod.LogError("smelt: owed note failed", e); }
             }
         }
@@ -1033,11 +967,21 @@ public static partial class AISmelt
         if (AIGoals.Goal.kind == GoalKind.Smelt && (x.GoalRevision == AIGoals.GoalRevision || x.GoalKey != "" && x.GoalKey == GoalKey(AIGoals.Goal)))
         {
             Progress(out _, out _);
-            if (x.Mode == "put") s.putUnits += units; else if (x.Mode == "take") s.received += mineGot;
+            if (!string.IsNullOrEmpty(x.Key)) s.activeStationKey = x.Key;
+            if (x.GoalRevision >= 0 && x.GoalRevision == AIGoals.GoalRevision
+                && (x.Mode == "put" && units > 0 || x.Mode == "take" && mineGot > 0))
+                AIExperience.FacilityOk(AIGoals.Goal, x.Mode, x.Output, x.Key);
+            if (x.Mode == "put")
+            {
+                s.putUnits += units;
+                if (!string.IsNullOrEmpty(x.Key) && units > 0)
+                    s.putByStation[x.Key] = (s.putByStation.TryGetValue(x.Key, out int prevU) ? prevU : 0) + units;
+            }
+            else if (x.Mode == "take") s.received += mineGot;
             else if (x.Mode == "clear" && mineGot > 0) s.cleared.Add((x.Output, mineGot));
             // 검수 impl-2 B-6: a clear at a station outside the shared base marks no step owed (no deposit step right after; the
             // ledger keeps it for the base: Set's front, T2, the idle work)
-            if (owedText != "") { s.owedNote = s.owedNote == "" ? owedText : s.owedNote + ", " + owedText; if (StepOwedAfter(x)) s.owedItems.Add((x.Output, owed)); }
+            if (owedBatch != null) { s.owedBatches.Add(owedBatch); if (StepOwedAfter(x)) s.owedItems.Add((x.Output, owed)); }
         }
     }
 
@@ -1065,7 +1009,7 @@ public static partial class AISmelt
         try { return AISmeltRules.TryStationTile(x.Key, out int sx, out int sy) && AIShare.InSharedBase(sx, sy); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("smelt: clear base check failed (no step owed)", e); return false; }
     }
-    private static TakeShare TakeShareOf(World w, Entity p, Known k, SmeltView v, SmeltRecipe tr, string output, AIGoal g, int got, int bagRoom, bool split)
+    private static TakeShare TakeShareOf(World w, Entity p, Known k, SmeltView v, SmeltRecipe tr, string output, AIGoal g, int got, int bagRoom, bool split, bool readOnly = false)
     {
         var t = new TakeShare();
         t.OutN = v != null && v.OutputItem == output ? v.OutputN : 0;
@@ -1073,12 +1017,10 @@ public static partial class AISmelt
         t.Takeable = t.OutN; t.ComingMine = t.Coming;
         bool counted = g.count > 0;
         int stepLeft = counted ? Math.Max(0, g.count - got) : t.OutN, later = 0;
-        if (!AITestSwitches.CraftScript) { t.Split = new ShareSplit { Mine = Math.Min(stepLeft, Math.Min(t.OutN, bagRoom)), Total = Math.Min(stepLeft, Math.Min(t.OutN, bagRoom)) }; return t; }
         bool inPlan = false;
-        // 실기 1판 D6: a piece whose material left the input and that is not in the output yet is still coming for GraceMs (공용 게시 틈:
-        // K1 결함 3's hold for the piece's time taken back — the ore stays in the input until its piece is done, SmeltComingGrace).
-        // 꺼내기 이른 끝: read before the shares — the share re-split keeps a backed piece in process coming
-        var gr = GraceOf(GraceKey(k.key, output)); int transit = gr.Transit(GraceKey(k.key, output), t.Coming, t.OutN, got, NowMs);
+        string gk = GraceKey(k.key, output);
+        SmeltComingGrace gr = readOnly ? (S.grace.TryGetValue(gk, out var existingGr) ? existingGr : null) : GraceOf(gk);
+        int transit = readOnly ? (gr != null ? gr.PeekTransit(gk, t.Coming, t.OutN, got, NowMs) : 0) : gr.Transit(gk, t.Coming, t.OutN, got, NowMs);
         try
         {
             // 공용 용광로 순서 #4 (4-5): on — the book read now by this look (mine, the others' Here and Away); off — the shares as published (the
@@ -1090,12 +1032,12 @@ public static partial class AISmelt
                 t.Order = true; t.MyNow = oa.MineNow; t.MyComing = oa.MineComing; t.OthersNow = oa.OthersNow; t.OthersComing = oa.OthersComing;
                 t.HereNow = oa.HereNow; t.HereComing = oa.HereComing; t.AwayNow = oa.AwayNow; t.AwayComing = oa.AwayComing; t.Alloc = oa;
                 othersPub = AIShare.OthersPublishedNow(output, k.key);
-                if (oa.Any) OrderLogOnce($"take {output} at {k.key}: {oa.Text(OrderMe)}");
+                if (!readOnly && oa.Any) OrderLogOnce($"take {output} at {k.key}: {oa.Text(OrderMe)}");
             }
             else
             {
                 AIShare.BackedAt(output, k.key, out t.MyNow, out t.MyComing, out t.OthersNow, out t.OthersComing);
-                if (AIShare.Order.Lines(k.key, output).Count > 0) OrderLogOnce($"take {output} at {k.key}: 장부라면 {AIShare.OrderAlloc(k.key, output, t.OutN, t.Coming, transit).Text(OrderMe)} (smeltorder.off: not used)");
+                if (!readOnly && AIShare.Order.Lines(k.key, output).Count > 0) OrderLogOnce($"take {output} at {k.key}: 장부라면 {AIShare.OrderAlloc(k.key, output, t.OutN, t.Coming, transit).Text(OrderMe)} (smeltorder.off: not used)");
             }
             // impl-5-share-review S1 · K7: a station outside the shared base is no shared place — the others' claims do not limit a
             // take there (only a backed share there still holds) and nothing is deposited from it
@@ -1110,7 +1052,7 @@ public static partial class AISmelt
                 var fm = SmeltTakeFresh.Of(t.OutN, t.Coming, transit, t.MyNow, t.MyComing, t.OthersNow, t.OthersComing, c.UsableNow, c.UsableWithComing, outBoard, AIShare.MyPublishedNow(output, k.key), othersPub);   // 검수 1 G2: the pool left out my published Now (순서 on: the others' published too)
                 // 검수 R4: said only when it changes what this take may do (takeable / coming for me against the published numbers), once per state
                 int oldTake = AIShareClaims.TakeableMine(t.OutN, t.OthersNow, c.UsableNow, t.MyNow), oldCome = AIShareClaims.ComingMine(t.Coming, c.UsableNow, c.UsableWithComing, t.MyComing, t.OthersComing);
-                if (fm.Moved && (oldTake != fm.Takeable || oldCome != fm.ComingMine))
+                if (!readOnly && fm.Moved && (oldTake != fm.Takeable || oldCome != fm.ComingMine))
                     LogOnce($"take {output} at {k.key}: shares brought to the look now (output {t.OutN}, input {t.Coming}, in process {transit}; board output {(outBoard < 0 ? "-" : outBoard.ToString())}) — mine now {t.MyNow}→{fm.MyNow} coming {t.MyComing}→{fm.MyComing}, others now {t.OthersNow}→{fm.OthersNow} coming {t.OthersComing}→{fm.OthersComing}, pool now {c.UsableNow}→{fm.UsableNow}; takeable {oldTake}→{fm.Takeable}, coming for me {oldCome}→{fm.ComingMine}");
                 t.MyNow = fm.MyNow; t.MyComing = fm.MyComing; t.OthersNow = fm.OthersNow; t.OthersComing = fm.OthersComing;
                 t.Takeable = fm.Takeable; t.ComingMine = fm.ComingMine;
@@ -1127,12 +1069,12 @@ public static partial class AISmelt
             else { later = 0; t.NeedLeft = AISmeltRules.WalkTakeNeed(counted, false, false, 0, 0, ref stepLeft); }
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("smelt: take share failed (as before: the whole output)", e); t.On = false; t.Takeable = t.OutN; t.ComingMine = t.Coming; inPlan = false; later = 0; }
-        gr.NoteMine(t.ComingMine, transit);
-        if (transit > 0) { t.Coming += transit; t.ComingMine += t.On ? gr.MineInTransit(transit) : transit; }
+        if (!readOnly) gr.NoteMine(t.ComingMine, transit);
+        if (transit > 0) { t.Coming += transit; t.ComingMine += t.On && gr != null ? gr.MineInTransit(transit) : transit; }
         if (!split) return t;
-        bool depOk = t.DepChest != null; t.DepChest = "";
+        bool depOk = !readOnly && t.DepChest != null; t.DepChest = "";
         t.Split = AIShareClaims.SplitTake(t.OutN, bagRoom, stepLeft, later, counted, t.Takeable, t.ComingMine, inPlan, depOk ? DepositRoomAny : 0, t.KeepOut);
-        if (t.Split.Deposit > 0)
+        if (!readOnly && t.Split.Deposit > 0)
         {
             // the chest (a way to it asked) is kept a few seconds for the same station and result: candidates are built often
             var sc = S; string sig = $"{k.key}|{output}"; long now = Now;
@@ -1152,7 +1094,7 @@ public static partial class AISmelt
             {
                 // 2-3: no chest to deposit into — only mine is taken; the rest stays (said once per step)
                 var s = S; string said = $"{k.key}|{output}";
-                if (s.noChestSaid != said) { s.noChestSaid = said; AIPlanner.AddEvent($"share_deposit: {k.key}의 {output} {t.Split.Deposit}개(남의 계획 몫·남는 것)는 넣을 공용 상자가 없어 시설에 둠(내 몫 {t.Split.Mine}개만 꺼냄)"); }
+                if (s.noChestSaid != said) { s.noChestSaid = said; AIPlanner.AddEventRecord(EventRecord.CraftSmeltShareDepositLeft(k.key, output, t.Split.Deposit, t.Split.Mine, g.source), force: false); }
                 t.Split = AIShareClaims.SplitTake(t.OutN, bagRoom, stepLeft, later, counted, t.Takeable, t.ComingMine, inPlan, 0, t.KeepOut);
             }
         }
@@ -1254,6 +1196,17 @@ public static partial class AISmelt
         return AISmeltRules.AfterTakeNote(output, used, store, count);
     }
 
+    // Returns the active execution station key when valid for the current non-named smelt goal, otherwise the goal's resolved station key.
+    internal static string ActiveStationKeyOrGoal(AIGoal g)
+    {
+        if (g == null || g.kind != GoalKind.Smelt) return g?.where ?? "";
+        var s = S;
+        bool activeMatches = !string.IsNullOrEmpty(s.activeStationKey)
+            && (s.goalRevision == AIGoals.GoalRevision || s.goalRevision == -2)
+            && s.progressKey == GoalKey(g);
+        return !g.whereExplicit && !g.byCode && activeMatches ? s.activeStationKey : (g.where ?? "");
+    }
+
     public static bool GoalDone(World server, Entity player, out string text)
     {
         text = "";
@@ -1261,24 +1214,30 @@ public static partial class AISmelt
         S.unused = null;
         if (AIBody.Current is SmeltSkill && AIBody.Current.Status == SkillStatus.Running) return false;
         Progress(out int put, out int got);
+        string stKey = ActiveStationKeyOrGoal(g);
         // goals.check 대기 5.2 (2026-11-15, K5 t=3097.5: 722.8 ms in this check of a take, no named part): its parts are timed —
         // smelt.view (the known stations and the one in view: EntityQuery, GetComponentData, GetBuffer), smelt.output (the
         // output and its recipe), smelt.share (TakeShareOf), smelt.after (AfterTake, the owed mark, RecordUnused); measuring only
         var viewProf = AIFrameProf.S("smelt.view");
-        var k = Find(server, player, g.where);
+        var k = Find(server, player, stKey);
         viewProf.Dispose();
         if (g.mode == "put")
         {
             var r = k == null ? null : Recipe(server, k.id, g.item);
             if (r == null || !AISmeltRules.PutDone(put, g.count, r.PerOutput)) return false;
-            text = $"넣기 확인 {r.Input} {put}개 = {r.Output} {put / r.PerOutput}개분(목표 {g.count}개분), {g.where}; 결과물은 아직 가방에 없음(나중에 smelt take){ClearedNote()}";
-            var sp = S; sp.putDoneSource = g.source; sp.putDoneText = g.Text; sp.putDoneStation = g.where; sp.putDoneOutput = r.Output; sp.putDoneResults = put / Math.Max(1, r.PerOutput);   // 제련 겹침 G2 (N1: the step's sum, units ÷ PerOutput)
+            string doneWhere = k.key;
+            text = $"넣기 확인 {r.Input} {put}개 = {r.Output} {put / r.PerOutput}개분(목표 {g.count}개분), {doneWhere}; 결과물은 아직 가방에 없음(나중에 smelt take){ClearedNote()}";
+            var sp = S; sp.putDoneSource = g.source; sp.putDoneText = g.Text; sp.putDoneStation = doneWhere; sp.putDoneOutput = r.Output; sp.putDoneResults = put / Math.Max(1, r.PerOutput);   // 제련 겹침 G2 (N1: the step's sum, units ÷ PerOutput)
+            sp.putDoneByStation.Clear();
+            int per = Math.Max(1, r.PerOutput);
+            foreach (var kv in sp.putByStation)
+                if (kv.Value >= per) sp.putDoneByStation.Add((kv.Key, kv.Value / per));
             var putAfterProf = AIFrameProf.S("smelt.after");
             // 공용 용광로 순서 #8 (꼭2): on — what this put step cleared beyond my share goes to a chest right after it (off: at the next new plan as before)
             if (AIShare.SmeltOrderOn && sp.owedItems.Count > 0)
             {
                 try { AIShare.MarkStepOwed(sp.owedItems, k?.key); } catch (Exception e) { AIPlayerSpikeMod.LogError("smelt: put step owed mark failed", e); }
-                if (sp.owedNote != "") { text += $"; 비운 것 중 내 몫 밖 {sp.owedNote}는 공용 상자에 맡김(맡기기 단계 이어서)"; sp.owedRead = sp.owedNote; sp.owedSource = g.source; sp.owedText = g.Text; }
+                if (sp.owedBatches.Count > 0) { text += $"; 비운 것 중 내 몫 밖 {AISmeltRules.FormatOwedBatches(sp.owedBatches)}는 공용 상자에 맡김(맡기기 단계 이어서)"; sp.owedRead = new List<OwedBatchSnap>(sp.owedBatches); sp.owedSource = g.source; sp.owedText = g.Text; }
             }
             RecordUnused(g, null, 0);
             putAfterProf.Dispose();
@@ -1293,7 +1252,7 @@ public static partial class AISmelt
         // 공용생활 (design.md 2-5, §11 N-1 · N-5; 커밋 6): what I may take / will be able to take here (others' shares left out) and
         // the walk's need left (B9) decide the step: Done, NotYet or Empty (nothing here for me, nothing received)
         var shareProf = AIFrameProf.S("smelt.share");
-        TakeShare ts = k?.view != null && output != null && AITestSwitches.CraftScript ? TakeShareOf(server, player, k, k.view, tr, output, g, got, 0, false) : null;
+        TakeShare ts = k?.view != null && output != null ? TakeShareOf(server, player, k, k.view, tr, output, g, got, 0, false) : null;
         shareProf.Dispose();
         if (ts != null) { var sf = S; sf.factTake = ts.Takeable; sf.factCome = ts.ComingMine; sf.factKey = GoalKey(g); }
         // 공용 용광로 순서 #9 (6-2): my share was moved out of the station — Done(옮겨짐) with the pickup steps, pickupwait or done-short (행방 모름),
@@ -1305,7 +1264,7 @@ public static partial class AISmelt
         {
             // share.empty on — a take with nothing here for me and nothing received is not done (Empty: dev-3a's R5 decides again, TakeEmptyNow)
             int inOut = k?.view != null && output != null && k.view.OutputItem == output ? k.view.OutputN : 0;
-            var end = AISmeltRules.TakeOutcome(got, g.count, ts?.NeedLeft ?? -1, k?.view != null && k.view.Visible, ts?.Takeable ?? inOut, ts?.ComingMine ?? AISmeltRules.Coming(k?.view, tr), ts?.Note ?? "", out text, k?.key ?? g.where, output);
+            var end = AISmeltRules.TakeOutcome(got, g.count, ts?.NeedLeft ?? -1, k?.view != null && k.view.Visible, ts?.Takeable ?? inOut, ts?.ComingMine ?? AISmeltRules.Coming(k?.view, tr), ts?.Note ?? "", out text, k?.key ?? stKey, output);
             if (end == TakeEnd.NotYet) return false;
             if (end == TakeEnd.Empty)
             {
@@ -1327,8 +1286,8 @@ public static partial class AISmelt
         if (got > 0 && output != null) text += "; " + AfterTake(output, got);
         text += ClearedNote();
         var so = S;
-        if (so.owedNote != "") text += $"; 꺼낸 것 중 내 몫 밖 {so.owedNote}는 공용 상자에 맡김(맡기기 단계 이어서)";
-        so.owedRead = so.owedNote; so.owedSource = g.source; so.owedText = g.Text;
+        if (so.owedBatches.Count > 0) text += $"; 꺼낸 것 중 내 몫 밖 {AISmeltRules.FormatOwedBatches(so.owedBatches)}는 공용 상자에 맡김(맡기기 단계 이어서)";
+        so.owedRead = so.owedBatches.Count > 0 ? new List<OwedBatchSnap>(so.owedBatches) : null; so.owedSource = g.source; so.owedText = g.Text;
         if (so.owedItems.Count > 0) { try { AIShare.MarkStepOwed(so.owedItems, k?.key); } catch (Exception e) { AIPlayerSpikeMod.LogError("smelt: step owed mark failed", e); } }
         RecordUnused(g, output, got);
         afterProf.Dispose();
@@ -1381,11 +1340,11 @@ public static partial class AISmelt
     }
     // 공용생활 (design.md 2-2, G1): what the finished step (source and text) moved out beyond my share, owed to a base chest
     // ("CopperBar 4(Claude 3·남는 것 1)"), else null. Read once (the deposit steps themselves are AIShare.DepositSteps).
-    public static string OwedAfterStep(string source, string goalText)
+    public static IReadOnlyList<OwedBatchSnap> OwedAfterStep(string source, string goalText)
     {
-        var s = S; string o = s.owedRead;
+        var s = S; var o = s.owedRead;
         s.owedRead = null;
-        return !string.IsNullOrEmpty(o) && s.owedSource == source && s.owedText == goalText ? o : null;
+        return o != null && o.Count > 0 && s.owedSource == source && s.owedText == goalText ? o : null;
     }
 
     // 공용생활 (design.md 1-7, 2-5): the running smelt take ended empty-handed (only with share.empty on): true and its words
@@ -1404,13 +1363,13 @@ public static partial class AISmelt
     public static string StallNote(World server, Entity player)
     {
         var g = AIGoals.Goal; Progress(out int put, out int got);
-        var k = Find(server, player, g.where);
-        string state = k?.view == null ? $"{g.where} 상태 모름" : AISmeltRules.StateText(k.view, StateRecipe(server, k, g), LoadAt(g.where), Now);
+        string stKey = ActiveStationKeyOrGoal(g);
+        var k = Find(server, player, stKey);
+        string state = k?.view == null ? $"{stKey} 상태 모름" : AISmeltRules.StateText(k.view, StateRecipe(server, k, g), LoadAt(k.key), Now);
         return $"자동 가공 {g.mode}: {(string.IsNullOrEmpty(S.why) ? "실행할 선택지 없음" : S.why)}; {state}; 이번 단계 넣음 {put}·꺼냄 {got}{ClearedNote()}";
     }
-    // 검수 고칠 것 2: a take step beside a station that seems stopped is said to the upper LLM once (AIPlanner.TickSmelt
-    // sends it as an action_replan event); taken here so the candidate build does not send a report itself.
-    public static string TakeStallReport() { var s = S; string t = s.stallReport; s.stallReport = null; return t; }
+    // Returns a pending stalled-station fact once for AIPlanner.TickSmelt to emit as an action_replan event.
+    public static SmeltStallFact TakeStallReport() { var s = S; var t = s.stallReport; s.stallReport = null; return t; }
     private static SmeltRecipe StateRecipe(World w, Known k, AIGoal g)
     {
         if (k == null) return null;
@@ -1428,7 +1387,7 @@ public static partial class AISmelt
         material = ObjectID.None; missing = 0;
         var g = AIGoals.Goal;
         if (g.kind != GoalKind.Smelt || g.mode != "put") return false;
-        var k = Find(server, player, g.where); var r = k == null ? null : Recipe(server, k.id, g.item);
+        var k = Find(server, player, ActiveStationKeyOrGoal(g)); var r = k == null ? null : Recipe(server, k.id, g.item);
         if (r == null) return false;
         Progress(out int put, out _);
         material = Id(r.Input);
@@ -1453,30 +1412,44 @@ public static partial class AISmelt
         return material != ObjectID.None;
     }
 
-    // Preparation note for a made material that only auto processing makes (CopperBar for a copper pick): the smelt steps,
-    // never a craft step. F4 (review-20261108-late): a remembered furnace out of view is said here too.
-    public static string PrepNote(World server, Entity player, ObjectID item, int n, string forWhat)
+    // Structured preparation entry for a smelt-only material (rendered by AIReportObs.RenderCraftPrepEntry).
+    public static CraftPrepEntry PrepEntry(World server, Entity player, ObjectID item, int n, string forWhat)
     {
         var known = KnownStations(server, player).FindAll(x => Recipe(server, x.id, item) != null);
         var kinds = StationKindsFor(server, item);
         var r = known.Count > 0 ? Recipe(server, known[0].id, item) : kinds.Count > 0 ? Recipe(server, kinds[0], item) : null;
-        string mat = "";
+        int bag = 0, chests = 0;
+        string word = "";
         if (r != null)
-        {
-            Materials(server, player, known.Count > 0 ? known[0] : null, Id(r.Input), out int bag, out int chests, out string word);
-            mat = $"재료 {r.Input} {(long)n * r.PerOutput}개(가방 {bag}개{(known.Count > 0 ? $"·{word} {chests}개" : "")}), 1개 약 {AISmeltRules.Sec(r.Seconds)}초";
-        }
-        string where = known.Count > 0 ? $"{known[0].key}({(known[0].live != null ? "보임" : "기억, 화면 밖")})" : $"아는 {string.Join("/", kinds)} 없음 — 먼저 만들어 놓음(place)";
-        string ready = "";
+            Materials(server, player, known.Count > 0 ? known[0] : null, Id(r.Input), out bag, out chests, out word);
+        var kindNames = new List<string>(kinds.Count);
+        for (int i = 0; i < kinds.Count; i++) kindNames.Add(kinds[i].ToString());
+        var ready = new List<CraftPrepSmeltReadyItem>();
         long now = Now;
         foreach (var k in known)
         {
             if (k.view == null) continue;
             int outN = k.view.OutputItem == item.ToString() || k.view.OutputN == 0 ? AISmeltRules.OutputNow(k.view, Recipe(server, k.id, item), now) : 0;
-            if (outN > 0) ready += $"; {k.key} 출력에 {item} {outN}개 있음{(k.live == null ? "(추정)" : "")}(smelt take, 기지 공용)";
+            if (outN > 0) ready.Add(new CraftPrepSmeltReadyItem(k.key, outN, k.live == null));
         }
-        return $"{item} {n}개 더({forWhat}): 자동 가공 품목 — craft로 만들지 않음. {where}에 smelt put({item} {n}개분, {mat}) → 다른 일 또는 곁에서 기다림 → smelt take{ready}";
+        var smeltFact = new CraftPrepSmeltFact(
+            hasStation: known.Count > 0,
+            stationKey: known.Count > 0 ? known[0].key : "",
+            stationInView: known.Count > 0 && known[0].live != null,
+            stationKinds: kindNames,
+            hasRecipe: r != null,
+            inputItem: r != null ? r.Input : "",
+            perOutput: r != null ? r.PerOutput : 0,
+            seconds: r != null ? r.Seconds : 0f,
+            bagCount: bag,
+            chestCount: chests,
+            chestWord: word,
+            readyOutputs: ready);
+        return CraftPrepEntry.SmeltOnly(item.ToString(), n, forWhat, smeltFact);
     }
+
+    public static string PrepNote(World server, Entity player, ObjectID item, int n, string forWhat)
+        => AIReportObs.RenderCraftPrepEntry(PrepEntry(server, player, item, n, forWhat));
 
     // ------------------------------------------------------------------ bag helpers
     internal static int BagCount(World w, Entity p, ObjectID id)
@@ -1513,20 +1486,55 @@ public static partial class AISmelt
     {
         var res = new List<AICandidate>();
         var g = AIGoals.Goal; var s = S;
-        s.why = ""; s.whyEmpty = false;
+        s.why = ""; s.whyEmpty = false; s.whyNoWay = false; s.whyStationId = "";
         Progress(out int put, out int got);
-        var k = Find(w, p, g.where);
-        if (k == null) { s.why = $"{g.where}: 아는 자동 가공 시설이 아님"; return res; }
-        if (k.live == null)
+        var known = KnownStations(w, p);
+        string startKey = ActiveStationKeyOrGoal(g);
+        var triedKeys = new HashSet<string>(StringComparer.Ordinal);
+        var k = known.Find(x => x.key == startKey) ?? (!g.whereExplicit && !g.byCode ? FindReachableAlternative(w, p, g, known, put, got, triedKeys) : null);
+        if (k == null) { s.why = $"{startKey}: 아는 자동 가공 시설이 아님"; return res; }
+        string firstWhy = ""; bool firstWhyEmpty = false, firstWhyNoWay = false; string firstStationId = "";
+        while (k != null)
         {
-            // out of view: walk there first (its state now is not known)
-            var stands = AICraft.StandTilesFor(w, p, new AIMemory.Station { id = k.id, tile = k.tile });
-            var plan = AIApproach.FirstCached(w, p, stands, out int2 st, out string why);
-            if (plan == null) { s.why = $"{k.key}로 갈 길 없음({why})"; return res; }
-            string last = k.view == null ? $"{k.key}: 칸 상태를 본 적 없음" : AISmeltRules.StateText(k.view, StateRecipe(w, k, g), LoadAt(k.key), Now);
-            res.Add(AIApproach.WalkCandidate(st, "자동 가공 시설", true, $"시설로 가기 — {last}. 아는 길 {plan.path.Count}칸, 예상 약 {plan.EstimatedSeconds:F0}초. 도착 뒤 {(g.mode == "put" ? "넣기" : "꺼내기")}를 다시 고름."));
-            return res;
+            s.whyStationId = k.id.ToString();
+            if (k.live == null)
+            {
+                var plan = ResolveOffscreenStation(w, p, g, known, put, got, ref k, out int2 st, out string why, out string shortWhy, out bool confirmedShort, triedKeys);
+                s.whyStationId = k.id.ToString();
+                if (k.live == null)
+                {
+                    if (confirmedShort) { s.why = shortWhy; return res; }
+                    if (plan == null) { s.why = $"{k.key}로 갈 길 없음({why})"; s.whyNoWay = true; return res; }
+                    s.activeStationKey = k.key;
+                    string last = k.view == null ? $"{k.key}: 칸 상태를 본 적 없음" : AISmeltRules.StateText(k.view, StateRecipe(w, k, g), LoadAt(k.key), Now);
+                    res.Add(AIApproach.WalkCandidate(st, "자동 가공 시설", true, $"시설로 가기 — {last}. 아는 길 {plan.path.Count}칸, 예상 약 {plan.EstimatedSeconds:F0}초. 도착 뒤 {(g.mode == "put" ? "넣기" : "꺼내기")}를 다시 고름."));
+                    return res;
+                }
+            }
+            var vis = BuildVisibleCandidates(w, p, g, s, k, ref put, ref got);
+            if (vis.Count > 0)
+            {
+                s.activeStationKey = k.key;
+                return vis;
+            }
+            if (g.whereExplicit || g.byCode) return res;
+            if (triedKeys.Count == 0) { firstWhy = s.why; firstWhyEmpty = s.whyEmpty; firstWhyNoWay = s.whyNoWay; firstStationId = s.whyStationId; }
+            triedKeys.Add(k.key);
+            var alt = FindReachableAlternative(w, p, g, known, put, got, triedKeys);
+            if (alt == null)
+            {
+                s.why = firstWhy; s.whyEmpty = firstWhyEmpty; s.whyNoWay = firstWhyNoWay; s.whyStationId = firstStationId;
+                return res;
+            }
+            s.why = ""; s.whyEmpty = false; s.whyNoWay = false;
+            k = alt;
         }
+        return res;
+    }
+
+    private static List<AICandidate> BuildVisibleCandidates(World w, Entity p, AIGoal g, State s, Known k, ref int put, ref int got)
+    {
+        var res = new List<AICandidate>();
         var v = k.live.view;
         var em = w.EntityManager;
         int outIdx = em.GetComponentData<CraftingCD>(k.live.entity).outputSlotIndex;
@@ -1534,10 +1542,8 @@ public static partial class AISmelt
         if (!AIInventory.Read(w, x.Station, 0, out x.BeforeInput) || !AIInventory.Read(w, x.Station, outIdx, out x.BeforeOutput)) { s.why = "시설 칸을 읽지 못함"; return res; }
         // 검수 작은 것 2: a press / move sent here and not yet seen (its skill was cut, or its check missed): the observation
         // decides it now; until it shows or SentWindow passes nothing more is pressed or moved
-        if (s.sent != null && s.sent.Key == k.key && !(AIBody.Current is SmeltSkill && AIBody.Current.Status == SkillStatus.Running))
+        if (TryReadSentConfirm(w, p, k, out var sent, out int seen, out long ago))
         {
-            var sent = s.sent; long ago = Now - sent.Unix;
-            int seen = SentSeen(w, p, k, sent);
             if (seen > 0)
             {
                 AIPlayerSpikeMod.Log($"SMELT: the {sent.Mode} sent {ago}s ago at {k.key} is seen now: {seen}/{sent.Want}");
@@ -1609,7 +1615,7 @@ public static partial class AISmelt
         if (g.count > 0 && got >= g.count) { s.why = $"꺼내기 {got}/{g.count}개 확보 — 더 꺼내지 않음"; return res; }
         int bagRoom = BagRoom(w, p, Unit(Id(output)));
         // 공용생활 2-2 (커밋 6): my share to the bag, the rest no one backs here to a base chest when that finishes the step
-        var ts = AITestSwitches.CraftScript ? TakeShareOf(w, p, k, v, tr, output, g, got, bagRoom, true) : null;
+        var ts = TakeShareOf(w, p, k, v, tr, output, g, got, bagRoom, true);
         if (ts != null) { s.factTake = ts.Takeable; s.factCome = ts.ComingMine; s.factKey = GoalKey(g); }
         // 공용 용광로 순서 6-2: my share moved out and still in another's bag — wait for its deposit (30 s at most; on only)
         if (PickWaitFor(k, x, output, ts, g, out var pkw)) { res.Add(pkw); return res; }
@@ -1648,9 +1654,10 @@ public static partial class AISmelt
             long now = Now, still = AISmeltRules.StillFor(WatchOf(k.key), v, tr, now);
             if (AISmeltRules.Stalled(WatchOf(k.key), v, tr, now))
             {
-                string stall = AISmeltRules.StallText(v, tr, still);
+                var stallFact = SmeltStallFact.From(v, tr, still);
+                string stall = AISmeltRules.StallText(stallFact);
                 s.why = s.why == "" ? stall : s.why + "; " + stall;
-                if (s.stallSaid.Add(k.key)) { s.stallReport = stall; AIPlayerSpikeMod.Log($"SMELT: take {output} at {k.key}: no progress for {still}s — {stall}"); }
+                if (s.stallSaid.Add(k.key)) { s.stallReport = stallFact; AIPlayerSpikeMod.Log($"SMELT: take {output} at {k.key}: no progress for {still}s — {stall}"); }
                 res.Add(new AICandidate { kind = "smeltwait", key = $"smeltwait:{x.Station.Index}:{x.Station.Version}", entity = x.Station, tile = k.tile, waitSeconds = sec, progress = false, smelt = x,
                     desc = AISmeltRules.StalledWaitLabel(stall) + $" 이번 선택은 {sec}초." });
             }
@@ -1684,7 +1691,7 @@ public static partial class AISmelt
     private static long PutAvailable(Known k, string input, int bag, int chests, int needUnits, out string why)
     {
         why = null;
-        if (!AITestSwitches.CraftScript || k == null) return (long)bag + chests;
+        if (k == null) return (long)bag + chests;
         try { return AIShare.PressAvailable(input, k.tile.x, k.tile.y, bag, chests, needUnits, out why); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("smelt: share press check failed (pressed as before)", e); return (long)bag + chests; }
     }
@@ -1693,12 +1700,11 @@ public static partial class AISmelt
     private static int DepositFirstCap(SmeltRecipe r, int bag, int n, out string why)
     {
         why = null;
-        if (!AITestSwitches.CraftScript || r == null || n <= 0) return n;
+        int m = DepositFirstCapReadOnly(r, bag, n);
+        if (m >= n) return n;
         try
         {
             int owed = AIShare.OwedCount(r.Input);
-            int m = AIShareRules.ResultsBeforeDeposit(n, r.PerOutput, bag, owed);
-            if (m >= n) return n;
             if (m > 0) { LogOnce($"put {r.Input}: {m} of {n} pressed — the bag's free part only ({bag} less {owed} owed to others; the button draws the bag first)"); return m; }
             why = $"공용: 가방의 {r.Input} {bag}개 중 {owed}개는 남의 몫(맡길 것) — 레시피 버튼이 가방부터 써서 남의 몫을 쓰게 되니 공용 상자에 먼저 맡긴 뒤 넣음";
             AIShare.DepositFirst(r.Input, why);
@@ -1707,17 +1713,20 @@ public static partial class AISmelt
         catch (Exception e) { AIPlayerSpikeMod.LogError("smelt: deposit-first check failed (pressed as before)", e); return n; }
     }
     // the same before each press (SmeltSkill): null when want units may be pressed, else why not
+    internal static string StationKeyShape(string key) { int at = (key ?? "").IndexOf('@'); return at > 0 ? key.Substring(0, at) + "@#,#" : (key ?? ""); }
+    [ThreadStatic] internal static string LastFailShape;
     internal static string PressShareShort(World w, Entity p, Selection x, int want)
     {
-        if (!AITestSwitches.CraftScript || x?.Recipe == null) return null;
+        LastFailShape = null;
+        if (x?.Recipe == null) return null;
         var k = Find(w, p, x.Key); if (k == null) return null;
         Materials(w, p, k, Id(x.Recipe.Input), out int bag, out int chests, out _);
-        // 검수 impl-2 B-2: this press would reach into another's share in my bag (the button draws the bag first)
-        try { if (AIShare.MustDepositBeforeUse(x.Recipe.Input, want, bag)) return $"공용: 가방의 {x.Recipe.Input} {bag}개 중 남의 몫 {AIShare.OwedCount(x.Recipe.Input)}개 — 이번 누름 {want}개가 그것을 쓰게 되니 맡긴 뒤 넣음"; }
+        try { if (AIShare.MustDepositBeforeUse(x.Recipe.Input, want, bag)) return SetFailShape($"공용: 가방의 {x.Recipe.Input} {bag}개 중 남의 몫 {AIShare.OwedCount(x.Recipe.Input)}개 — 이번 누름 {want}개가 그것을 쓰게 되니 맡긴 뒤 넣음", $"공용: 가방의 {x.Recipe.Input} #개 중 남의 몫 #개 — 이번 누름 #개가 그것을 쓰게 되니 맡긴 뒤 넣음"); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("smelt: deposit-first press check failed (pressed as before)", e); }
         long avail = PutAvailable(k, x.Recipe.Input, bag, chests, want, out string why);
-        return avail >= want ? null : why ?? $"재료 {x.Recipe.Input}이(가) 내가 쓸 수 있는 수로 {want}개보다 적음";
+        return avail >= want ? null : why ?? SetFailShape($"재료 {x.Recipe.Input}이(가) 내가 쓸 수 있는 수로 {want}개보다 적음", $"재료 {x.Recipe.Input}이(가) 내가 쓸 수 있는 수로 #개보다 적음");
     }
+    private static string SetFailShape(string text, string shape) { LastFailShape = shape; return text; }
     // the material the recipe button can take for this station now: the bag and the chests within 10 tiles of it
     internal static int SourceCount(World w, Entity p, Seen live, ObjectID id)
     {
@@ -1734,27 +1743,26 @@ public static partial class AISmelt
         x.Mode = "clear"; x.Slot = slot; x.Output = it.objectID.ToString(); x.Amount = Math.Min(AIInventory.Quantity(it), room); x.Recipe = null; x.HereToo = hereToo;
         // 공용생활 I7 (커밋 6): what a clear moves out is owed (others' backed share there first), but my own backed share of it is mine
         x.Mine = -1;
-        if (AITestSwitches.CraftScript)
-            try { AIShare.BackedAt(x.Output, k.key, out int myNow, out _, out _, out _); x.Mine = Math.Max(0, myNow); }
-            catch (Exception e) { AIPlayerSpikeMod.LogError("smelt: clear share read failed (nothing owed)", e); x.Mine = -1; }
+        try { AIShare.BackedAt(x.Output, k.key, out int myNow, out _, out _, out _); x.Mine = Math.Max(0, myNow); }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("smelt: clear share read failed (nothing owed)", e); x.Mine = -1; }
         return new AICandidate { kind = "smelt", actionMode = "clear", key = $"smelt:clear:{x.Station.Index}:{x.Station.Version}:{slot}:{x.Amount}", entity = x.Station, tile = k.tile, itemId = it.objectID, itemCount = x.Amount, progress = true, smelt = x,
             desc = AISmeltRules.ClearLabel(x.Output, x.Amount, slotWord, k.key, why) };
     }
 
     public static string Stale(World w, Entity p, AICandidate c)
     {
-        var x = c.smelt;
-        if (x == null) return "자동 가공 선택 payload 없음";
+        LastFailShape = null;
+        var x = c.smelt; if (x == null) return "자동 가공 선택 payload 없음";
         string gate = AIInventory.Gate(w, p); if (gate != null) return gate;
         var live = InView(w, p).Find(v => v.entity == x.Station);
         if (live == null) return "선택한 시설이 현재 관측 밖이거나 사라짐";
         if (live.view.Key != x.Key) return "선택한 시설의 종류/위치가 바뀜";
-        if (c.kind == "smeltwait" && x.Mode == SmeltOrderWait.Here) return HereWaitStale(live.view, x);   // 공용 용광로 순서 5-1: herewait stands while that share and its owner beside are there, 30 s at most
-        if (c.kind == "smeltwait" && x.Mode == SmeltOrderWait.Pickup) return PickWaitStale(live.view, x);   // 6-2: pickupwait while my moved share is still in another's bag, 30 s at most
+        if (c.kind == "smeltwait" && x.Mode == SmeltOrderWait.Here) return HereWaitStale(live.view, x);
+        if (c.kind == "smeltwait" && x.Mode == SmeltOrderWait.Pickup) return PickWaitStale(live.view, x);
         if (c.kind == "smeltwait") return x.Mode == "confirm" ? null : AISmeltRules.Coming(live.view, x.Recipe) > 0 || GraceOf(GraceKey(x.Key, x.Output)).Holding(GraceKey(x.Key, x.Output), NowMs) ? null : "더 나올 결과물이 없음";
-        // 검수 작은 것 2: another press / move sent here and not yet seen (the running skill clears its own on confirm)
         var sentNow = S.sent;
-        if (sentNow != null && sentNow.Key == x.Key && Now - sentNow.Unix <= AISmeltRules.SentWindow) return $"{x.Key}에 보낸 {sentNow.Mode} 요청이 아직 확인되지 않음(다시 보내지 않음)";
+        if (sentNow != null && sentNow.Key == x.Key && Now - sentNow.Unix <= AISmeltRules.SentWindow)
+            return SetFailShape($"{x.Key}에 보낸 {sentNow.Mode} 요청이 아직 확인되지 않음(다시 보내지 않음)", $"{StationKeyShape(x.Key)}에 보낸 {sentNow.Mode} 요청이 아직 확인되지 않음(다시 보내지 않음)");
         if (!AIInventory.Read(w, x.Station, 0, out var a) || !AIInventory.Read(w, x.Station, x.OutputSlot, out var b)) return "시설 칸을 읽지 못함";
         if (x.Mode == "put")
         {
@@ -1762,77 +1770,55 @@ public static partial class AISmelt
             if (b.objectID != ObjectID.None && b.objectID.ToString() != x.Recipe.Output) return "선택 뒤 시설 출력 칸에 다른 결과물이 들어옴(버튼을 누르면 바닥에 떨어짐)";
             var k = Find(w, p, x.Key);
             Materials(w, p, k, Id(x.Recipe.Input), out int bag, out int chests, out _);
-            return (long)bag + chests < x.Recipe.PerOutput ? $"재료 {x.Recipe.Input}이(가) 1개분({x.Recipe.PerOutput}개)보다 적어짐" : null;
+            if ((long)bag + chests < x.Recipe.PerOutput) return SetFailShape($"재료 {x.Recipe.Input}이(가) 1개분({x.Recipe.PerOutput}개)보다 적어짐", $"재료 {x.Recipe.Input}이(가) #개분(#개)보다 적어짐");
+            return null;
         }
         var s = x.Slot == 0 ? a : b;
-        // 공용생활 2-2 (I2): a split take whose slot shrank is split again right before sending (the deposit first), not refused
         bool resplit = x.Mode == "take" && x.Mine >= 0;
         if (s.objectID.ToString() != x.Output || s.amount <= 0 || !resplit && s.amount < x.Amount) return "선택 뒤 시설 칸의 물건이 줄거나 바뀜";
         if (resplit) return BagRoom(w, p, s) <= 0 ? "가방에 받을 자리가 없음" : null;
         return BagRoom(w, p, s) < x.Amount ? "가방에 받을 자리가 줄어듦" : null;
     }
-    public static AISkill Make(AICandidate c) => c.kind == "smeltwait" ? (AISkill)new WaitSkill(c.waitSeconds) { Key = c.key } : new SmeltSkill(c.smelt) { Key = c.key };
+    public static AISkill Make(AICandidate c)
+        => c.kind == "smeltwait" ? (AISkill)new WaitSkill(c.waitSeconds) { Key = c.key, WorkKey = FailureWorkKeyFact.Named(c.key, c.smelt?.Mode == SmeltOrderWait.Pickup ? "smeltwait:pickupwait:#:#" : c.smelt?.Mode == SmeltOrderWait.Here ? "smeltwait:herewait:#:#" : c.smelt?.Mode == "confirm" ? "smeltwait:confirm:#:#" : "smeltwait:#:#") }
+        : new SmeltSkill(c.smelt, c.key);
 
     // ------------------------------------------------------------------ reports
-    // can_do.smelt: {"station:Furnace@3,0": ["CopperBar: CopperOre 5개당 1개, 1개 약 Ns, 지금 가방 a개·시설 근처 상자 b개로 최대 k개(입력 칸 한도 r개)"]}
-    public static string CanDoJson(World server, Entity player, Func<string, string> esc) => CanDoJson(server, player, esc, KnownStations(server, player));
-    // known: KnownStations as read once for the report
-    public static string CanDoJson(World server, Entity player, Func<string, string> esc, List<Known> known)
-    {
-        var parts = new List<string>();
-        foreach (var k in known.GetRange(0, Math.Min(6, known.Count)))
-        {
-            var rows = new List<string>();
-            foreach (var item in StationRecipes(server, k.id))
-            {
-                var r = Recipe(server, k.id, item);
-                if (r == null) { string un = UnsupportedWhy(server, k.id, item); if (un != null) rows.Add($"\"{esc($"{item}: smelt 지원 안 함 — {un}")}\""); continue; }
-                var mat = Id(r.Input);
-                int room = k.live != null ? SlotRoom(server, k.live.entity, 0, Unit(mat)) : AISmeltRules.RememberedInputRoom(k.view, r);   // 검수 작은 것 9
-                Materials(server, player, k, mat, out int bag, out int chests, out string word, out string unseen);
-                float leftNow = k.view == null ? 0f : AISmeltRules.RemainingNow(k.view, r, Now);   // 실행층 정비 ① 커밋 8 (5-7 1): the time until all of the most is out
-                rows.Add($"\"{esc(AISmeltRules.RecipeText(r, bag, chests, word, room, leftNow, unseen))}\"");
-            }
-            if (rows.Count > 0) parts.Add($"\"{esc(k.key)}\":[{string.Join(",", rows)}]");
-        }
-        return "{" + string.Join(",", parts) + "}";
-    }
-    // smelt_stations: each known station's state (input, output, expected time left, last observation, what this
-    // character put last); out of view is said to be the last observation's estimate.
-    // 공용생활 커밋 5 (design.md 4-4, M7): a station team.base carried (shown) keeps only what this character put (AIShareBoard.SmeltLoadOnly)
-    public static string StationsJson(World server, Entity player, Func<string, string> esc, ICollection<string> shown = null) => StationsJson(server, player, esc, shown, KnownStations(server, player));
-    public static string StationsJson(World server, Entity player, Func<string, string> esc, ICollection<string> shown, List<Known> known)
-    {
-        var lines = new List<string>(); long now = Now;
-        foreach (var k in known.GetRange(0, Math.Min(6, known.Count)))
-        {
-            var load = LoadAt(k.key);
-            if (shown != null && shown.Contains(k.key)) { if (load != null) lines.Add($"\"{esc(AIShareBoard.SmeltLoadOnly(k.key, load.Output, load.Expected))}\""); continue; }
-            var r = InputRecipe(server, k.id, k.view) ?? (load != null ? new SmeltRecipe(load.Output, load.Input, load.PerOutput, load.Seconds) : null);
-            lines.Add(k.view == null ? $"\"{esc($"{k.key}: 기억한 시설, 칸 상태는 본 적 없음(가서 확인){(load != null ? $", 내가 넣은 기록 {load.Output} {load.Expected}개분" : "")}")}\"" : $"\"{esc(AISmeltRules.StateText(k.view, r, load, now))}\"");
-        }
-        foreach (var l in S.loads.Values) if (!known.Exists(k => k.key == l.Key)) lines.Add($"\"{esc($"{l.Key}: 내가 넣은 기록 {l.Output} {l.Expected}개분 — 시설 기억이 없음")}\"");
-        return "[" + string.Join(",", lines) + "]";
-    }
-    // smelt_ready (AIPlanner.TickSmelt): the puts whose expected end passed, once each, not the station the step works.
-    public static string TakeReady() => TakeReady(null, null, null);
-    // 제련 겹침 (design 4-2): readyAt — a later time for a deferred batch's load (S2), tail — words after its line (S2: the wait if it
-    // went back now), skip — passed over this time without being marked (S1); all null: as before
-    internal static string TakeReady(Func<SmeltLoad, long> readyAt, Func<SmeltLoad, string> tail, Func<SmeltLoad, bool> skip)
+    // Returns structured smelt_ready events for loads whose expected end has passed, marking each alerted once.
+    public static List<SmeltAlertEvent> TakeReadyEvents() => TakeReadyEvents(null, null, null);
+    internal static List<SmeltAlertEvent> TakeReadyEvents(Func<SmeltLoad, long> readyAt, Func<SmeltLoad, (bool known, float waitSec)> backWait, Func<SmeltLoad, bool> skip)
     {
         var g = AIGoals.Goal; long now = Now;
-        string busy = g.kind == GoalKind.Smelt ? g.where : AIPlanner.FirstTakeStation();   // 제작 Celeris K1 (3-7): not the take a step is done first for
+        string busy = g.kind == GoalKind.Smelt ? ActiveStationKeyOrGoal(g) : AIPlanner.FirstTakeStation();
         var ready = readyAt == null && skip == null ? AISmeltRules.ReadyNow(S.loads.Values, now, busy) : AISmeltRules.ReadyNow(S.loads.Values, now, busy, readyAt, skip);
-        if (ready.Count == 0) return null;
+        if (ready.Count == 0) return new List<SmeltAlertEvent>();
         foreach (var l in ready) l.Alerted = true;
         AIMemory.MarkDirty();
-        return string.Join(" / ", ready.ConvertAll(l => AISmeltRules.ReadyText(l, now) + (tail?.Invoke(l) ?? "") + OrderReadyWords(l.Key, l.Output)));
+        var events = new List<SmeltAlertEvent>(ready.Count);
+        foreach (var l in ready)
+        {
+            (bool known, float waitSec) bw = backWait != null ? backWait(l) : (false, 0f);
+            OrderReadyCounts(l.Key, l.Output, out int left, out int moved);
+            events.Add(new SmeltAlertEvent { Unix = now, AlertedAtUnix = now, StationKey = l.Key ?? "", Output = l.Output ?? "", Expected = l.Expected, PutUnix = l.PutUnix, BackKnown = bw.known, BackWaitSec = bw.waitSec, OrderLeft = left, OrderMoved = moved });
+        }
+        return events;
     }
 
     // ------------------------------------------------------------------ /ai smelt (test)
     public static void Command(World server, Entity player, string[] parts)
     {
-        string txt = $"{AIAgent.Cur.Name} 자동 가공 · 시설 {StationsJson(server, player, t => t)} · 레시피 {CanDoJson(server, player, t => t)}";
+        var known = KnownStations(server, player);
+        var stations = CaptureStations(server, known, Now);
+        var canDo = CaptureCanDo(server, player, known);
+        var world = new ReportWorldFacts
+        {
+            Smelt = new SmeltStateFacts
+            {
+                CanDo = canDo,
+                Stations = stations,
+            },
+        };
+        string txt = $"{AIAgent.Cur.Name} 자동 가공 · 시설 {AIReportWorld.SmeltStationsJson(world, null, t => t)} · 레시피 {AIReportWorld.SmeltCanDoJson(world, t => t)}";
         AIPlayerSpikeMod.Log("SMELT: " + txt);
         AIPlayerSpikeMod.Reply(txt.Length > 900 ? txt.Substring(0, 900) + "…" : txt);
     }
@@ -1843,18 +1829,23 @@ public static partial class AISmelt
 public class SmeltSkill : AISkill
 {
     private readonly AISmelt.Selection _x;
-    private readonly AINavigator _nav = new AINavigator();
-    private bool _navOn, _sent;
+    private readonly AIWalkStep _walk = new AIWalkStep();
+    private bool _sent;
     private int _press, _putTotal;
     private int _beforeBag, _beforeIn, _beforeOut, _beforeSource;
     private float _sentAt;
     public const float ConfirmWait = 6f;
-    public SmeltSkill(AISmelt.Selection x) { _x = x; Name = x?.Mode == "take" ? "가공 결과 꺼내기" : x?.Mode == "clear" ? "시설 칸 비우기" : "가공 재료 넣기(레시피 버튼)"; Key = "smelt:" + x?.Mode; }
+    public SmeltSkill(AISmelt.Selection x, string key = null)
+    {
+        _x = x; Name = x?.Mode == "take" ? "가공 결과 꺼내기" : x?.Mode == "clear" ? "시설 칸 비우기" : "가공 재료 넣기(레시피 버튼)";
+        string raw = string.IsNullOrEmpty(key) ? "smelt:" + x?.Mode : key;
+        SetWorkKey(raw, FailureWorkKeyFact.Named(raw, string.IsNullOrEmpty(key) ? raw : x?.Mode == "take" ? "smelt:take:#:#:#" : x?.Mode == "put" || x?.Mode == "clear" ? $"smelt:{x.Mode}:#:#:#:#" : "smelt:" + x?.Mode));
+    }
     public override bool Start(World server, Entity player, float now)
     {
         if (_x == null) { Status = SkillStatus.Failed; Reason = "자동 가공 선택 payload 없음"; return false; }
         float3 pos = server.EntityManager.GetComponentData<LocalTransform>(_x.Station).Position;
-        if (math.distance(AIBody.Pos(server, player).xz, pos.xz) > AIBase.ChestReach) { _nav.Start(server, player, AIBody.TileOf(pos), AIBase.ChestReach - 0.4f, now, _x.Station); _navOn = true; }
+        if (math.distance(AIBody.Pos(server, player).xz, pos.xz) > AIBase.ChestReach) _walk.Start(server, player, AIBody.TileOf(pos), AIBase.ChestReach - 0.4f, now);
         Facts.Add(_x.Mode == "put"
             ? $"{_x.Key} put {_x.Recipe.Input} {_x.Amount}: 레시피 버튼 {_x.Presses.Length}번(x10 {Array.FindAll(_x.Presses, n => n == AISmeltRules.Mod1).Length}·x1 {Array.FindAll(_x.Presses, n => n == 1).Length}); 결과는 입력 칸 관측으로 확인"
             : $"{_x.Key} {_x.Mode} {_x.Output} {_x.Amount}; 결과는 가방 관측으로 확인");
@@ -1878,16 +1869,12 @@ public class SmeltSkill : AISkill
         var em = w.EntityManager;
         if (!em.Exists(_x.Station)) return Finish(SkillStatus.Failed, "선택한 시설이 사라짐");
         float3 cp = em.GetComponentData<LocalTransform>(_x.Station).Position;
-        if (_navOn)
+        if (_walk.Active)
         {
-            if (math.distance(AIBody.Pos(w, p).xz, cp.xz) <= AIBase.ChestReach) { _nav.Dispose(w); _navOn = false; }
-            else
-            {
-                var status = _nav.Tick(w, p, now, out float2 move);
-                if (status == NavStatus.Failed) return Finish(SkillStatus.Failed, _nav.FailWords(this, "선택한 시설로 가지 못함: "));
-                if (status == NavStatus.Arrived) { _nav.Dispose(w); _navOn = false; }
-                else return new BodyInput { move = move, slot = -1 };
-            }
+            var status = _walk.Step(w, p, now, out var walkIn, arriveNow: math.distance(AIBody.Pos(w, p).xz, cp.xz) <= AIBase.ChestReach, holdSlot: -1);
+            if (status == WalkStatus.Failed) return FinishWalkFail(_walk, "선택한 시설로 가지 못함: ");
+            if (status == WalkStatus.Arrived) _walk.Stop();
+            else return walkIn;
         }
         var live = AISmelt.InView(w, p).Find(v => v.entity == _x.Station);
         if (live == null) return Finish(SkillStatus.Failed, "선택한 시설이 보이지 않음");
@@ -1897,13 +1884,13 @@ public class SmeltSkill : AISkill
         if (!_sent)
         {
             string stale = AISmelt.Stale(w, p, new AICandidate { kind = "smelt", smelt = _x });
-            if (stale != null) return Finish(SkillStatus.Failed, stale);
+            if (stale != null) return Finish(SkillStatus.Failed, FailureReasonFact.Fixed(stale, AISmelt.LastFailShape ?? stale));
             // 공용생활 2-2 (I2): the split again with the slot now and the usable count now; 0 only when nothing of mine is left
             if (_x.Mode == "take" && _x.Mine >= 0)
             {
                 int total;
                 try { total = AISmelt.SplitBeforeSend(w, p, _x, live); } catch (Exception e) { AIPlayerSpikeMod.LogError("smelt: split before sending failed (sent as chosen)", e); total = _x.Amount; }
-                if (total <= 0) return Finish(SkillStatus.Failed, $"보내기 직전 다시 나누니 {_x.Key}에서 꺼낼 내 몫이 없음(남의 몫이 됨) — 보내지 않음");
+                if (total <= 0) return Finish(SkillStatus.Failed, FailureReasonFact.Fixed($"보내기 직전 다시 나누니 {_x.Key}에서 꺼낼 내 몫이 없음(남의 몫이 됨) — 보내지 않음", $"보내기 직전 다시 나누니 {AISmelt.StationKeyShape(_x.Key)}에서 꺼낼 내 몫이 없음(남의 몫이 됨) — 보내지 않음"));
                 try { AIShare.TakeSent(_x.Output, _x.Key, total); } catch { }
             }
             if (_x.Mode == "clear") { try { AISmelt.PlanClear(_x, live); } catch (Exception e) { AIPlayerSpikeMod.LogError("smelt: clear plan failed (written by the read at the confirm)", e); _x.Plan = null; } }   // 고침 1 (중1)
@@ -1920,7 +1907,7 @@ public class SmeltSkill : AISkill
             return Done(w, p, 0, received, live, _x.Mode == "clear"
                 ? $"비우기 확인: {_x.Output} {received}개를 {_x.Key} 칸 {_x.Slot}에서 가방으로 꺼냄(기지 공용 자원); {AISmelt.AfterTake(_x.Output, received)}"   // 검수 작은 것 4
                 : $"꺼내기 확인: {_x.Output} {received}개 가방 증가(요청 {_x.Amount}, 출력 남음 {v0.OutputN})");
-        if (now - _sentAt > ConfirmWait) return Finish(SkillStatus.Failed, $"{_x.Mode} 이동이 {ConfirmWait:F0}초 안에 확인되지 않음(가방 {_beforeBag}→{bag}, 입력 {v0.InputItem} {v0.InputN}, 출력 {v0.OutputItem} {v0.OutputN}); 다시 보내지 않음");
+        if (now - _sentAt > ConfirmWait) return Finish(SkillStatus.Failed, FailureReasonFact.Fixed($"{_x.Mode} 이동이 {ConfirmWait:F0}초 안에 확인되지 않음(가방 {_beforeBag}→{bag}, 입력 {v0.InputItem} {v0.InputN}, 출력 {v0.OutputItem} {v0.OutputN}); 다시 보내지 않음", $"{_x.Mode} 이동이 #초 안에 확인되지 않음(가방 #→#, 입력 {v0.InputItem} #, 출력 {v0.OutputItem} #); 다시 보내지 않음"));
         return new BodyInput { face = face, slot = -1 };
     }
     private BodyInput TickPut(World w, Entity p, float now, AISmelt.Seen live, SmeltView v0, float2 face)
@@ -1932,7 +1919,7 @@ public class SmeltSkill : AISkill
             string stale = AISmelt.Stale(w, p, new AICandidate { kind = "smelt", smelt = _x });
             // 공용생활 M4 (1-8, 커밋 7): each press draws no more than I may use (others' shares in the chests beside the station)
             if (stale == null) stale = AISmelt.PressShareShort(w, p, _x, _x.Presses[_press] * _x.Recipe.PerOutput);
-            if (stale != null) return _putTotal > 0 ? Done(w, p, _putTotal, 0, live, $"넣기 확인: {_x.Recipe.Input} {_putTotal}/{_x.Amount}개; 남은 누름은 하지 않음 — {stale}") : Finish(SkillStatus.Failed, stale);
+            if (stale != null) return _putTotal > 0 ? Done(w, p, _putTotal, 0, live, $"넣기 확인: {_x.Recipe.Input} {_putTotal}/{_x.Amount}개; 남은 누름은 하지 않음 — {stale}") : Finish(SkillStatus.Failed, FailureReasonFact.Fixed(stale, AISmelt.LastFailShape ?? stale));
             _beforeIn = v0.InputItem == _x.Recipe.Input ? v0.InputN : 0;
             _beforeOut = v0.OutputItem == _x.Recipe.Output ? v0.OutputN : 0;
             _beforeSource = AISmelt.SourceCount(w, p, live, Enum.TryParse(_x.Recipe.Input, out ObjectID mid) ? mid : ObjectID.None);
@@ -1958,10 +1945,10 @@ public class SmeltSkill : AISkill
             _putTotal += added;
             if (added > 0) AISmelt.ClearSent(_x.Key);   // partly seen: counted now; nothing seen: kept so a late arrival is still counted, and no press follows within the window
             if (_putTotal > 0) return Done(w, p, _putTotal, 0, live, $"넣기 확인: {_x.Recipe.Input} {_putTotal}/{_x.Amount}개(버튼 {_press + 1}번째가 {want}개 중 {added}개만 확인됨; 남은 누름은 하지 않음)");
-            return Finish(SkillStatus.Failed, $"레시피 버튼이 {ConfirmWait:F0}초 안에 확인되지 않음(입력 {v0.InputItem} {v0.InputN}, 출력 {v0.OutputItem} {v0.OutputN}); 다시 보내지 않음");
+            return Finish(SkillStatus.Failed, FailureReasonFact.Fixed($"레시피 버튼이 {ConfirmWait:F0}초 안에 확인되지 않음(입력 {v0.InputItem} {v0.InputN}, 출력 {v0.OutputItem} {v0.OutputN}); 다시 보내지 않음", $"레시피 버튼이 #초 안에 확인되지 않음(입력 {v0.InputItem} #, 출력 {v0.OutputItem} #); 다시 보내지 않음"));
         }
         return new BodyInput { face = face, slot = -1 };
     }
-    public override string Progress(World server, Entity player) => _navOn ? "선택한 시설로 이동" : _x?.Mode == "put" ? $"레시피 버튼 {_press}/{_x.Presses.Length}번 {(_sent ? "확인 중" : "누르기 전")}" : $"자동 가공 {_x?.Mode} {_x?.Amount}개 {(_sent ? "확인 중" : "보내기 전")}";
-    public override void Cleanup(World server) { _nav.Dispose(server); }
+    public override string Progress(World server, Entity player) => _walk.Active ? "선택한 시설로 이동" : _x?.Mode == "put" ? $"레시피 버튼 {_press}/{_x.Presses.Length}번 {(_sent ? "확인 중" : "누르기 전")}" : $"자동 가공 {_x?.Mode} {_x?.Amount}개 {(_sent ? "확인 중" : "보내기 전")}";
+    public override void Cleanup(World server) { _walk.Stop(); }
 }

@@ -29,23 +29,6 @@ public sealed class InventorySwapProgress
 
 public static class AIInventoryRules
 {
-    // 전투 선택지정비 검수 고칠 것 4(b) / 재확인 R1: the hotbar slot a wielded bag weapon swaps into when the hotbar is full of
-    // weapons and picks — the last slot that is not the chosen weapon, not the chosen pick, not the only working pick (-1 none)
-    public static int WieldSwapSlot(int start, int hotbarEnd, int chosenWeapon, int chosenPick, int onlyPick)
-    {
-        for (int i = hotbarEnd - 1; i >= start; i--)
-            if (i != chosenWeapon && i != chosenPick && i != onlyPick) return i;
-        return -1;
-    }
-    // V6 6 (2026-11-10): the same last-slot rule with what must stay (the chosen weapon / pick, the only working pick, the
-    // held item, gear): -1 when nothing may be swapped (the caller then does not swap and says so)
-    public static int WieldSwapSlot(int start, int hotbarEnd, Func<int, bool> keep)
-    {
-        for (int i = hotbarEnd - 1; i >= start; i--)
-            if (keep == null || !keep(i)) return i;
-        return -1;
-    }
-
     // requestedRemaining <= 0 means all available beyond reserve. A stack is a single chosen body operation.
     // 가방상자 실기3 결함 5 (S8c 8b, 2026-11-11): the upper LLM's places name a chest "chest:<ID>@x,y" (brief.md places), the
     // chest ids of the bag report "chest:x,y"; a store / take where is kept in the one form "chest:x,y" (the tile is the chest's
@@ -88,12 +71,4 @@ public static class AIInventoryRules
 
     // Allows opening a chest on an errand only when within reach and no dug placed-wall fill is pending.
     public static bool ErrandOpenNow(float dist, float reach, bool fillPending) => !fillPending && dist <= reach;
-}
-
-// 검수 고칠 것-3 (2026-11-09): the store / give destination step lists moves with a placeholder count 1. When the next step
-// asks the amount the label says so instead of "1개"; when it goes straight to confirm (one item, a swap) "1개" is true.
-public static class AIInventoryText
-{
-    public static string DestinationLabel(string label, bool quantityNext)
-        => quantityNext && label != null ? label.Replace(") 1개, ", "), 수량은 다음 단계에서 고름, ") : label;
 }

@@ -469,16 +469,12 @@ WHERE state <> 'gone'"))
         string extra = "";
         if (s.Part == "memory")
         {
-            // B11 (design 2.2, 3.2): the finds, the no-damage records and the cells it held; finds_kept = memory.json keeps the finds' arrays
-            held += $",\"find\":{s.Finds.Count},\"nodamage\":{s.NoDamage.Count},\"seen\":{s.Seen.Count / 2},\"visited\":{s.Visited.Count / 2}";
+            held += $",\"find\":{s.Finds.Count},\"nodamage\":{s.NoDamage.Count}";
             extra = ",\"finds_kept\":" + (s.FindsKept ? "true" : "false");
         }
         else if (s.Part == "travel")
         {
-            // B11 (HEAD: H2 / H3 / H4 removed): the exit records as the game holds them, whole — the reader takes the member's
-            // latest travel snapshot as the records then and goes on with the exit_taken / exit_result events after it, by the
-            // game's own rules (AITravel.NoteExitTaken / NoteExitResult). [[key, outcome, steps, visits, seq], …], exit_seq
-            held += $",\"exit\":{s.Exits.Count}";
+            held += $",\"exit\":{s.Exits.Count},\"seen\":{s.Seen.Count / 2}";
             var sb = new System.Text.StringBuilder(",\"exits\":[");
             for (int i = 0; i < s.Exits.Count; i++)
             {
@@ -505,8 +501,12 @@ WHERE state <> 'gone'"))
             int wFinds = 0, wNoDmg = 0;
             foreach (var f in s.Finds) if (SnapFind(s.Member, f, ev)) wFinds++;
             foreach (var n in s.NoDamage) if (SnapNoDamage(s.Member, n, s.Utc)) wNoDmg++;
-            int wCells = SnapCells(s.Member, "seen", s.Seen, ev, s.Utc) + SnapCells(s.Member, "visited", s.Visited, ev, s.Utc);
-            written += $",\"finds\":{wFinds},\"nodamage\":{wNoDmg},\"cells\":{wCells}";
+            written += $",\"finds\":{wFinds},\"nodamage\":{wNoDmg}";
+        }
+        else if (s.Part == "travel")
+        {
+            int wCells = SnapCells(s.Member, "seen", s.Seen, ev, s.Utc, s.CellSize);
+            written += $",\"cells\":{wCells}";
         }
         _c.Run("UPDATE events SET payload_json = json_set(payload_json, '$.written', json(?)) WHERE event_id = ?", written + "}", ev);
     }
@@ -548,20 +548,16 @@ WHERE o.member_id = ? AND e.kind = 'find' AND e.scope = 'world' AND e.source_id 
         Event(e);
     }
 
-    // B11 (HEAD decision 2): the cells the game holds (4x4, memory.json seen / visited) the database lacks — added only (a
-    // cell there stays as it is), the snapshot event their evidence
-    private int SnapCells(string member, string state, List<int> cells, long ev, long utc)
+    // Observed tile coordinates the travel snapshot holds that the database lacks; additions only.
+    private int SnapCells(string member, string state, List<int> cells, long ev, long utc, int cellSize)
     {
         if (cells.Count < 2) return 0;
-        int n = 0;
+        long before = _c.ScalarLong("SELECT total_changes()", 0);
         using (var ins = _c.Prepare(@"INSERT INTO spatial_cells(member_id, coord_sys, cell_size, cx, cy, state, first_event, last_event, first_sequence, last_sequence, first_utc, last_utc)
-VALUES(?,'world',4,?,?,?,?,?,?,?,?,?) ON CONFLICT(member_id, coord_sys, cell_size, cx, cy, state) DO NOTHING"))
+VALUES(?,'world',?,?,?,?,?,?,?,?,?,?) ON CONFLICT(member_id, coord_sys, cell_size, cx, cy, state) DO NOTHING"))
             for (int i = 0; i + 1 < cells.Count; i += 2)
-            {
-                ins.Again().Bind(1, member).Bind(2, cells[i]).Bind(3, cells[i + 1]).Bind(4, state).Bind(5, ev).Bind(6, ev).Bind(7, _seq).Bind(8, _seq).Bind(9, utc).Bind(10, utc).Step();
-                n += (int)_c.ScalarLong("SELECT changes()", 0);
-            }
-        return n;
+                ins.Again().Bind(1, member).Bind(2, cellSize).Bind(3, cells[i]).Bind(4, cells[i + 1]).Bind(5, state).Bind(6, ev).Bind(7, ev).Bind(8, _seq).Bind(9, _seq).Bind(10, utc).Bind(11, utc).Step();
+        return (int)(_c.ScalarLong("SELECT total_changes()", before) - before);
     }
 
     private int SnapTiles(AIMemSnapshot s, long ev)

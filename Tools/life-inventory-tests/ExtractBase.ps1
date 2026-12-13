@@ -1,4 +1,4 @@
-$source = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../Assets/AIPlayerSpike/Scripts/AIBase.cs') -Raw -Encoding UTF8
+﻿$source = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../Assets/AIPlayerSpike/Scripts/AIBase.cs') -Raw -Encoding UTF8
 function Extract-Method([string]$signature) {
   $start = $source.IndexOf($signature)
   if ($start -lt 0) { throw "Frozen source method not found: $signature" }
@@ -12,31 +12,31 @@ $storable = Extract-Method 'public static List<(int slot, ObjectID id, int amoun
 $stack = (Extract-Method 'private static bool MayStackStored(').Replace('private static bool MayStackStored(', 'public static bool MayStackStored(')
 $known = (Extract-Method 'private static bool MayStoreKnownChest(').Replace('private static bool MayStoreKnownChest(', 'public static bool MayStoreKnownChest(')
 $target = Extract-Method 'public static ObjectID ChestTarget('
-$text = "// Verbatim method slices extracted from frozen AIBase.cs; supporting calls are stubs.`nusing Unity.Entities;`nusing ChestMem = AIBase.ChestMem;`nusing ChestView = AIBase.ChestView;`nusing Unity.Mathematics;`npublic static class ReviewBase {`n" + $storable + "`n" + $target + "`n" + $stack + "`n" + $known + @'
+$prepAlt = (Extract-Method 'internal static bool HasStorePrepAlternative(').Replace('internal static bool HasStorePrepAlternative(', 'public static bool HasStorePrepAlternative(')
+$text = "// Verbatim method slices extracted from frozen AIBase.cs; supporting calls are stubs.`nusing Unity.Entities;`nusing ChestMem = AIBase.ChestMem;`nusing ChestView = AIBase.ChestView;`nusing Unity.Mathematics;`npublic static class ReviewBase {`n" + $storable + "`n" + $target + "`n" + $stack + "`n" + $known + "`n" + $prepAlt + @'
 
+public static bool TestStoredChestKnown;
 private static bool StorableKind(World w,ObjectID id,int variation)=>AIBase.StorableKind(w,id,variation);
 private static ObjectID ChestItem(World w,Entity p)=>ObjectID.Chest;
 private static List<AIBase.ChestMem> BaseChests()=>new();
+private static List<AIBase.ChestMem> StoreRoomChests(string where)=>BaseChests();
+private static bool BaseRoomForStore(World w,Entity p,List<(int slot, ObjectID id, int amount)> storable,string where,System.Func<bool> legacyRoom)=>legacyRoom();
+private static bool StoredChestKnown(ObjectID ci)=>TestStoredChestKnown;
+private static bool StoreAwayFromBase(AIGoal g,float3 pos)=>false;
+private static bool BaseStand(World w,Entity p,out int2 stand){stand=default;return false;}
+private static List<ChestView> ChestsInView(World w,Entity p)=>AIBase.ChestsInView(w,p);
+private static List<ChestMem> KnownChests()=>AIBase.KnownChests();
+private static bool StoredChestOk(ChestMem c,ObjectID ci)=>c.items.TryGetValue(ci,out int n)&&n>0;
+private static bool InViewChest(List<ChestView> inView,ChestMem c)=>inView.Exists(x=>math.all(AIBody.TileOf(x.pos)==c.tile)&&x.id==c.id);
+private static List<int2> StoreSpotTiles(int2 c,int r,System.Func<int2,bool> inBase)=>null;
+private static bool InMainBase(int2 tile)=>AIBase.InMainBase(tile);
+private sealed class PlanSlotProbe { public bool Handled, CanActNow, Waiting; public int RouteSteps = -1; }
+private static class AIBasePlanPlace { public static PlanSlotProbe ProbePlanSlot(World w,Entity p,ObjectID ci)=>new(); }
+private static class AIPlaceSpot { public const int SearchR=6; public static List<AICandidate> Candidates(World w,Entity p,ObjectID item,string head,string why,bool prog,out string w1,out string w2,bool b1,object area,bool areaOnly,object hold,bool plan,List<int2> boundary,string label){w1="";w2="";return new();} }
 }
-public static class AIBrain {public static AIGoal Goal=>AIGoals.Goal;/* craft script (commit 3): the give limits of a give step the rules run; these cases are the give-first only */internal static bool CraftScriptGive(AIGoal g)=>false;}
+public static partial class AIBrain {public static AIGoal Goal=>AIGoals.Goal;internal static bool CraftScriptGive(AIGoal g)=>AIPlanner.SalvagingGoal(g);internal static TunnelPlan PlanC(World w,Entity p,int2 t,out string why){why="";return null;}}
 '@
-Set-Content -LiteralPath (Join-Path $PSScriptRoot 'BaseSourceSlices.cs') -Value $text -Encoding utf8
-
-
-
-
-
-# 가방상자 검수 2 N-F5: the combat build's AIWeaponHeld.AdoptHand, verbatim from AIFightSkill.cs (the combat side's file), so
-# the V6 chosen-hand record and the hand weapon it falls back to run together; the log call and the hand kind are stubs.
-$source = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../Assets/AIPlayerSpike/Scripts/AIFightSkill.cs') -Raw -Encoding UTF8
-$adopt = Extract-Method 'public static void AdoptHand('
-$fight = "// Verbatim AIWeaponHeld.AdoptHand extracted from AIFightSkill.cs (ExtractBase.ps1); supporting calls are stubs.`nusing Unity.Entities;`npublic static class FightHeld {`n" + $adopt + @'
-
-}
-public static class AICombatMode { public enum HandKind { Other, Melee, Ranged } }
-public static class AIPlayerSpikeMod { public static readonly List<string> Lines = new(); public static void Log(string s) => Lines.Add(s); public static void LogError(string s, System.Exception e) => Lines.Add("ERROR " + s + " " + e.Message); }
-'@
-Set-Content -LiteralPath (Join-Path $PSScriptRoot 'FightSourceSlices.cs') -Value $fight -Encoding utf8
+[System.IO.File]::WriteAllText((Join-Path $PSScriptRoot 'BaseSourceSlices.cs'), ($text -replace "`r`n", "`n").TrimEnd() + "`n", [System.Text.UTF8Encoding]::new($false))
 
 # 가방상자 실기결함 검수 1 (2026-11-10): the production AIBody hand choices (ChooseSlot, HandSlot, CanHold, the weapon swap,
 # ObjectHitSlot …) verbatim from AIBody.cs as class BodyHands, so the root / object / wall hands of a beam weapon run on the
@@ -58,8 +58,5 @@ $hands = @(
   (Extract-Method 'internal static bool HasWorkingPick('), (Extract-Method 'internal static int WeaponSlotForAttack('), (Extract-Method 'internal static int ObjectHitSlot('),
   (Extract-Method 'internal static bool CanHitObject('), (Extract-Method 'internal static bool IsBeamWeapon('), (Extract-Method 'internal static ObjectID SlotItem(')
 )
-$source = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../Assets/AIPlayerSpike/Scripts/Core/AIBaseGuard.cs') -Raw -Encoding UTF8
-$hold = Extract-Method 'public enum PickupHold {'
-$holdChoice = Extract-Expr 'public static PickupHold PickupHoldChoice('
-$body = "// Verbatim AIBody hand-choice methods extracted from AIBody.cs (ExtractBase.ps1) as BodyHands; supporting calls are the adapter's.`nusing System;`nusing Unity.Entities;`nusing Unity.Mathematics;`npublic static class BodyHands {`n" + ($hands -join "`n") + "`n}`n// Verbatim from Core/AIBaseGuard.cs`npublic static class AIBaseGuard {`n" + $hold + "`n" + $holdChoice + "`n}`n"
+$body = "// Verbatim AIBody hand-choice methods extracted from AIBody.cs (ExtractBase.ps1) as BodyHands; supporting calls are the adapter's.`nusing System;`nusing Unity.Entities;`nusing Unity.Mathematics;`npublic static class BodyHands {`n" + ($hands -join "`n") + "`n}`n"
 Set-Content -LiteralPath (Join-Path $PSScriptRoot 'BodyHandSlices.cs') -Value $body -Encoding utf8

@@ -6,6 +6,7 @@
 <Compile Include=".generated/LifeBindingSource.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AICraft.cs" Link="AICraft.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.cs" Link="AIInventory.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.Unequip.cs" Link="AIInventory.Unequip.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.GiveSpot.cs" Link="AIInventory.GiveSpot.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventoryMove.cs" Link="AIInventoryMove.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIChestAreas.cs" Link="AIChestAreas.cs"/>

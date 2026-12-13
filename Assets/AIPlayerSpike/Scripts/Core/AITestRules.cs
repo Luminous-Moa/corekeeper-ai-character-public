@@ -151,11 +151,6 @@ public static class AITestRules
         return testSwitch && (commandOff || fileOff);
     }
 
-    // 가방상자 실기2 [3·4·2] (사용자 결정 2026-11-10): with the upper LLM off a report is dropped, so after request_plan nothing
-    // was pending and the option came back at once (220 picks 0.46 s apart, #109-#336). The request_plan option is withheld
-    // while a request is out (as always) or while the upper LLM is off; with it on this is the pending flag unchanged.
-    public static bool ReplanWithheld(bool replanPending, bool upperOff) => replanPending || upperOff;
-
     // ------------------------------------------------------------------ 3. keeping the arena (arena keep / clear)
 
     public const float KeepDefaultRadius = 25f, KeepMaxRadius = 200f, KeepInterval = 0.75f;
@@ -347,7 +342,7 @@ public static class AITestRules
         return true;
     }
 
-    // The log line of a mark (Player.log and the decision log; Tools/scene-filter.mjs cuts logs by it):
+    // Tools/scene-filter.mjs uses these marks in Player.log.
     //   TEST-ONLY scene begin name=<name> wall=<yyyy-MM-ddTHH:mm:ss> tick=<server tick>
     //   TEST-ONLY scene end name=<name> wall=<...> tick=<...> dur=<seconds since its begin, -1 without one>
     public static string SceneLine(bool begin, string name, DateTime wall, long tick, float seconds)
@@ -355,12 +350,6 @@ public static class AITestRules
         var inv = System.Globalization.CultureInfo.InvariantCulture;
         string head = $"{ScenePrefix}{(begin ? "begin" : "end")} name={name} wall={wall.ToString("yyyy-MM-dd'T'HH:mm:ss", inv)} tick={tick.ToString(inv)}";
         return begin ? head : head + " dur=" + seconds.ToString("F1", inv);
-    }
-
-    // Lines that also go into the decision log file (decisionlog.on), besides DECISION / SWITCH / SKILL.
-    public static bool IsSceneLine(string msg)
-    {
-        return msg != null && msg.StartsWith(ScenePrefix, StringComparison.Ordinal);
     }
 
     // ------------------------------------------------------------------ 9. chest and maintenance test commands

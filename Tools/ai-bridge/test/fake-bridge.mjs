@@ -58,11 +58,11 @@ export function startFake({ steps, port = 8331, logFile, quiet = false, bodiesDi
     try {
       if (req.method === 'GET' && req.url === '/v1/health') return send(200, JSON.stringify({ ok: true, fake: true, members: {}, busy: [] }));
       if (req.method === 'POST' && req.url === '/v1/plan') {
-        const parts = [];   // the bytes joined before decoding (a Korean letter split over two chunks, as bridge.mjs)
+        const parts = [];   // keep raw request bytes intact so invalid UTF-8 survives untouched for wire checks
         for await (const c of req) parts.push(typeof c === 'string' ? Buffer.from(c) : c);
-        const raw = Buffer.concat(parts).toString('utf8');
+        const rawBuf = Buffer.concat(parts);
         let body = {};
-        try { body = JSON.parse(raw || '{}'); } catch { body = {}; }
+        try { body = JSON.parse(rawBuf.toString('utf8') || '{}'); } catch { body = {}; }
         let k = Math.min(i, steps.length - 1), step = steps[k]; i++;
         if (keyed) {
           const sk = `${body.member}|${body.report?.trigger}`, nth = (seen.get(sk) || 0) + 1; seen.set(sk, nth);
@@ -71,7 +71,7 @@ export function startFake({ steps, port = 8331, logFile, quiet = false, bodiesDi
         const entry = { t: new Date().toISOString(), n: i, step: k + 1, name: step.name, status: step.status, member: body.member, report_id: body.report_id, goal_rev: body.goal_rev,
           trigger: body.report?.trigger, last_answer_rejected: body.report?.last_answer_rejected ?? null };
         fs.appendFileSync(logFile, JSON.stringify(entry) + '\n');
-        if (bodiesDir) fs.writeFileSync(path.join(bodiesDir, `${body.member}-r${body.report_id}-${i}.json`.replace(/[^A-Za-z0-9.-]+/g, '_')), raw);
+        if (bodiesDir) fs.writeFileSync(path.join(bodiesDir, `${body.member}-r${body.report_id}-${i}.json`.replace(/[^A-Za-z0-9.-]+/g, '_')), rawBuf);
         if (!quiet) console.log(`fake-bridge: #${i} step ${k + 1} (${step.status}) member=${body.member} report=${body.report_id} rev=${body.goal_rev} trigger=${entry.trigger}`);
         return send(step.status, render(step, body));
       }
@@ -131,6 +131,21 @@ async function selftest() {
   ok(a3.decision === 'set' && a3.plan?.[0]?.item === 'Wood' && a4.decision === 'keep', 'keyed: (gpt, plan_step_failed) the first time only (nth 1), then keep');
   ok(a5.decision === 'set' && a5.plan?.[0]?.do === 'gather' && a5.order === 'follow' && a5.why.length > 130, 'keyed: (claude, host_said) — gather Wood 1 / store Wood base, follow, why over 130 letters');
   ks.close();
+  // raw UTF-8 byte preservation: invalid bytes (0xFF, 0xFE) are saved verbatim without replacement characters
+  const rawDir = path.join(path.dirname(logFile), 'raw-bodies');
+  const rs = await startFake({ steps: [KEEP_STEP], port: 0, logFile: path.join(path.dirname(logFile), 'raw.jsonl'), quiet: true, bodiesDir: rawDir });
+  const rp = rs.address().port;
+  const rawPayload = Buffer.concat([Buffer.from('{"member":"claude","world":"w","report_id":9,"goal_rev":1,"report":{"x":"'), Buffer.from([0xff, 0xfe]), Buffer.from('"}}')]);
+  await new Promise((resolve, reject) => {
+    const r = http.request({ host: '127.0.0.1', port: rp, path: '/v1/plan', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': rawPayload.length } }, (res) => {
+      res.resume(); res.on('end', resolve);
+    });
+    r.on('error', reject); r.end(rawPayload);
+  });
+  rs.close();
+  const savedFiles = fs.readdirSync(rawDir).filter((f) => f.endsWith('.json'));
+  const savedBuf = savedFiles.length === 1 ? fs.readFileSync(path.join(rawDir, savedFiles[0])) : Buffer.alloc(0);
+  ok(savedFiles.length === 1 && savedBuf.equals(rawPayload), 'bodiesDir saves raw request bytes intact (0xFF/0xFE preserved without U+FFFD replacement)');
   console.log(fail === 0 ? 'SELFTEST OK' : `SELFTEST FAILED ${fail}`);
   return fail;
 }

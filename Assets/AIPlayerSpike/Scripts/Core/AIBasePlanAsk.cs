@@ -87,8 +87,8 @@ public static class AIBasePlanAsk
     public static string HandBackText(string item) => $"아까 주운 {NameWith(item, "를")} 원래 자리에 다시 놓을게요.";
     /// <summary>A member took the moving object out of the chest it waited in.</summary>
     public static string TakenText(string item) => $"상자에서 꺼낸 {NameWith(item, "를")} 기지 설계 자리에 놓을게요.";
-    /// <summary>The moving object is in a main base chest: placed if someone takes it out within 30 min.</summary>
-    public static string ChestWaitText(string item, int x, int y) => $"{NameWith(item, "가")} 기지 상자({x},{y})에 들어가 있어요 — 30분 안에 누가 꺼내면 기지 설계 자리에 놓을게요.";
+    /// <summary>The moving object is in a main base chest: taken out once the current task finishes and placed on its design slot.</summary>
+    public static string ChestWaitText(string item, int x, int y) => $"{NameWith(item, "가")} 기지 상자({x},{y})에 들어가 있어요 — 하던 일 끝나면 꺼내서 기지 설계 자리에 놓을게요.";
     /// <summary>An object being put back found in a chest: the move ends.</summary>
     public static string ChestLostText(string item, int x, int y) => $"{NameWith(item, "가")} 상자({x},{y})에 들어가 있어요 — 옮기기는 그만둘게요.";
     /// <summary>The host picked up the moving object: the move ends.</summary>
@@ -98,9 +98,6 @@ public static class AIBasePlanAsk
     /// <summary>The carrier went down with the object: where it is, and where it goes once it is back in the bag (restore: its own tile).</summary>
     public static string GraveText(string item, int x, int y, bool restore)
         => $"{NameWith(item, "를")} 들고 있다가 쓰러졌어요 — 무덤({x},{y})에 있을 거예요. 되찾으면 {(restore ? "원래 자리에" : "기지 설계 자리에")} 놓을게요.";
-    /// <summary>The words the chest take's option starts with: the chest in view — the take; out of view — the walk to it.</summary>
-    public static string MoveTakeWords(string item, bool inView)
-        => inView ? $"기지 설계 준비: 상자에서 {NameOf(item)} 꺼냄 — " : $"기지 설계 준비: {NameWith(item, "를")} 꺼낼 상자로 가기 — ";
     /// <summary>The ask-back line: "화로는 제작 구역, 상자 자리 곁으로 옮기려고 해요."</summary>
     public static string AskBackLine(BasePlanRecord r, BasePlanMove m) => $"{NameWith(m.Item, "는")} {With(Target(r, m), "로")} 옮기려고 해요.";
 

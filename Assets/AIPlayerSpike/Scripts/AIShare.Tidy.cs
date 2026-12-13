@@ -76,7 +76,20 @@ public static partial class AIShare
         string me = AIAgent.Cur.Name;
         var rawBag = TidyBag(w, p, on);
         var availWallBag = AvailWallBagOf(rawBag, me, keepCarried);
-        var debtKeep = DigFillDebt.Of(AIAgent.Cur?.Id ?? "").KeepCounts(availWallBag);
+        string widNow = AIPlayerSpikeMod.WorldIdNow;
+        bool debtReady = !string.IsNullOrEmpty(widNow) && AIDigFillDebtBook.EnsureWorld(widNow, UnityEngine.Time.realtimeSinceStartup);
+        Dictionary<int, int> debtKeep;
+        if (debtReady)
+        {
+            debtKeep = DigFillDebt.Of(AIAgent.Cur?.Id ?? "").KeepCounts(availWallBag);
+        }
+        else
+        {
+            // While the world's debt book is unconfirmed or unreadable, hold wall blocks from chest tidy so needed refill blocks are not stored away.
+            debtKeep = new Dictionary<int, int>(availWallBag.Count);
+            foreach (var wb in availWallBag)
+                if (wb.n > 0) debtKeep[wb.id] = (debtKeep.TryGetValue(wb.id, out int cur) ? cur : 0) + wb.n;
+        }
         int widenLeft = -1, fillLeft = -1;   // crossfill X6: the 200 fill blocks shared over the bag's fill blocks
         foreach (var kv in rawBag)
         {
@@ -128,7 +141,7 @@ public static partial class AIShare
         if (spot != null) m.Said.Remove(key);
         else if (m.Said.Add(key))
         {
-            AIPlanner.AddEvent($"tidy: 정리할 공용 상자 없음 — {item.Item} {item.Put}개는 가방에 둠(내 기억에 있고 길을 아는 {AIShareBases.Word(SharedBases(), main)} 상자 없음)");
+            AIPlanner.AddEventRecord(EventRecord.StorageTidyNoChest(item.Item, item.Put, AIShareBases.WordOf(SharedBases(), main)), force: false);
             AIPlayerSpikeMod.Log($"SHARE {AIAgent.Cur.Name}: no tidy chest for {item.Item} {item.Put}");
         }
         return spot;

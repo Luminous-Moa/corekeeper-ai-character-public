@@ -67,10 +67,21 @@ public static class AIRepairFacts
         return plan;
     }
     public static string StillShortWords(int shortBy, int total) => $"공용 상자에서 꺼낼 수 있는 폐품 조각 {Math.Max(0, total)}개, 그 뒤에도 {Math.Max(0, shortBy - total)}개 모자람";
-    // 재검수 하-a1: the take row's one reason (the idle sort's head that AIInventoryMenu.IdleTakeRow puts first is taken off)
     public static string FetchWords(int take, string chest, int shortBy) => $"수리에 쓸 폐품 조각 {take}개를 공용 상자 {chest}에서 꺼냄(가방에 {shortBy}개 더 필요) — ";
-    public const string IdleHead = "대기 중 정리(제자리 아닌 물건을 용도 상자로 옮기려고 꺼냄) — ";
-    public static string WithoutIdleHead(string desc) => desc != null && desc.StartsWith(IdleHead, StringComparison.Ordinal) ? desc.Substring(IdleHead.Length) : desc ?? "";
+    // Computes first-item and combined-queue ScrapPart shortfalls against current bag stock.
+    public static void BatchScrapNeed(IList<int> remainingCosts, int bagScrap, out int firstNeeded, out int totalNeeded, out int firstShortBy, out int totalShortBy)
+    {
+        firstNeeded = 0;
+        totalNeeded = 0;
+        if (remainingCosts != null && remainingCosts.Count > 0)
+        {
+            firstNeeded = Math.Max(0, remainingCosts[0]);
+            for (int i = 0; i < remainingCosts.Count; i++) totalNeeded += Math.Max(0, remainingCosts[i]);
+        }
+        int have = Math.Max(0, bagScrap);
+        firstShortBy = Math.Max(0, firstNeeded - have);
+        totalShortBy = Math.Max(0, totalNeeded - have);
+    }
     // 재검수 하-a3: what tidy keeps for the active repair goal — its ScrapPart cost while a real maintenance repair goal of that revision is open; 0 otherwise
     public static int KeepFor(bool maintenanceGoal, string mode, bool sameRevision, int need) => maintenanceGoal && mode == "repair" && sameRevision && need > 0 ? need : 0;
 

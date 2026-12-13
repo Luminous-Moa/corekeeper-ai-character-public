@@ -112,6 +112,275 @@ const xyRaw = (s) => (String(s).match(XY) || [''])[0];
 export const xyOf = (s) => { const m = String(s).match(XY); return m ? `${roundEven(+m[1])},${roundEven(+m[2])}` : ''; };
 const head = (p) => p.split('.')[0].replace(/\[\]$/, '');
 
+// Stage 8b execution observation whitelist (goal condition, stall note, and expedition hold groups)
+const EXEC_OBS_PREFIX = '실행 관측(';
+const EXEC_OBS_RE = /^실행 관측\(([\s\S]*)\)$/;
+const EXEC_HEAD_RE = /^\[현재 목표 [^\]]*\]\s*/;
+const EXEC_HEAD_PREFIX_RE = /^\[현재 목표 /;
+export const EXEC_WHITELIST_HEADS = [
+  /^목표 조건 관측:/,
+  /^목표 '.*'의 완료 조건을 다시 확인할 수 없음\./,
+  /^단계 완료 선택을 현재 사실로 재검사함\./,
+  /^완료 판정 보류/,
+  /^목표 진척 후보 없음\./,
+  /^새 탐색 후보 없음\./,
+  /^따라가기 진행 후보 없음\./,
+  /^진행 후보 없음\./,
+  /^명시 확보 조건으로 추가 몸 입력 보류:/,
+  /^(?:갈|놓을|밭 일을 할|요리할|기지로 갈|넣을) 방법이 없음 — /,
+  /^자동 가공 /,
+  /^장비 정비: /,
+  /^바닥에 남은 내 물건 \(-?\d+,-?\d+\)에 갈 방법이 없음 — /,
+  /^내 무덤이 열림 — /,
+  /^내 무덤은 열렸으나 회수가 끝나지 않음 — /,
+  /^내 무덤을 열 방법이 없음 — /,
+  /^요청과 일치하는 현재 가방 물품·유효 목적 슬롯이 없음/,
+  /^본 기지 범위 안에 지금 넣을 수 있는 상자\/슬롯이 없음/,
+  /^기지 기준점 도착 후 현재 관측·조작 가능한 상자\/슬롯이 없음/,
+  /^명시한 기지 기준점으로 먼저 이동해야 함/,
+  /^(?:게임 월드 없음|가방을 관측할 수 없음|UIActionBuffer 없음|쓰러진 상태|게스트 권한으로 가방 변경 불가|커서에 물품이 있음)(?:$|\s)/,
+];
+export const isWhitelistedExecBody = (body) => EXEC_WHITELIST_HEADS.some((re) => re.test(String(body ?? '')));
+export function classifyExecEvent(line) {
+  const s = String(line ?? '');
+  if (!s.startsWith(EXEC_OBS_PREFIX)) {
+    return { kind: 'other', raw: s, body: '', hasHead: false, whitelisted: false };
+  }
+  const m = s.match(EXEC_OBS_RE);
+  if (!m) {
+    return { kind: 'malformed', raw: s, body: s.slice(EXEC_OBS_PREFIX.length), hasHead: false, whitelisted: false };
+  }
+  const inner = m[1];
+  const hasHead = EXEC_HEAD_PREFIX_RE.test(inner);
+  const body = hasHead ? inner.replace(EXEC_HEAD_RE, '') : inner;
+  const whitelisted = isWhitelistedExecBody(body);
+  if (!whitelisted) return { kind: 'blocked', raw: s, body, hasHead, whitelisted: false };
+  return { kind: hasHead ? 'allowed_with_head' : 'allowed', raw: s, body, hasHead, whitelisted: true };
+}
+export function allowedExecBodies(report) {
+  const evs = Array.isArray(report?.events) ? report.events : [];
+  const out = [];
+  for (const e of evs) {
+    const c = classifyExecEvent(e);
+    if (c.whitelisted) out.push(c.body);
+  }
+  return out;
+}
+export function summarizeEvents8b(report) {
+  const evs = Array.isArray(report?.events) ? report.events : [];
+  let obs_allowed = 0, obs_allowed_with_head = 0, blocked = 0, malformed = 0, other_events = 0;
+  for (const e of evs) {
+    const c = classifyExecEvent(e);
+    if (c.kind === 'allowed') obs_allowed++;
+    else if (c.kind === 'allowed_with_head') obs_allowed_with_head++;
+    else if (c.kind === 'blocked') blocked++;
+    else if (c.kind === 'malformed') malformed++;
+    else other_events++;
+  }
+  return {
+    obs_allowed,
+    obs_allowed_with_head,
+    obs_total_allowed: obs_allowed + obs_allowed_with_head,
+    blocked,
+    malformed,
+    noise: blocked + obs_allowed_with_head + malformed,
+    other_events,
+    preserved_total: obs_allowed + other_events,
+    total_events: evs.length,
+  };
+}
+
+// Stage 8c legacy internal prefixes (7 removed), kept prefixes (5 unchanged), and F1-F4 phrases (4 updated)
+export const LEGACY_PREFIXES_8C = [
+  'share_deposit:',
+  'share_pickup:',
+  'share_place:',
+  'share_craft:',
+  'basewiden_store:',
+  'blockkeep:',
+  'smelt_take_empty:',
+];
+const LEGACY_PREFIX_STEMS_8C = LEGACY_PREFIXES_8C.map((p) => p.slice(0, -1)).join('|');
+const LEGACY_PREFIX_8C_RE = new RegExp(`^(${LEGACY_PREFIX_STEMS_8C}):`);
+const LEGACY_PREFIX_8C_STRIP_RE = new RegExp(`^(?:${LEGACY_PREFIX_STEMS_8C}): ?`);
+export const KEPT_PREFIX_8C_RE = /^(?:stash|gear|store|tidy|unused):/;
+export const LEGACY_PHRASES_8C = [
+  { id: 'F1', from: '(새 어림은 사건 글로)', to: '(기다림이 늘면 다시 알림)' },
+  { id: 'F2', from: '(why=boss-flee)', to: '' },
+  { id: 'F3', from: '손 규칙 K3:', to: '기다리는 중 채집:' },
+  { id: 'F4', from: 'K3 채집이', to: '기다리는 중 채집으로' },
+];
+export const STRUCTURED_8C_PATTERNS = [
+  /^대기 중 맡기기 못 함 — /,
+  /^이번 단계에서 꺼낸 것 중 내 몫이 아닌 것 /,
+  /^넣을 용도 상자에 자리가 없거나 길이 없어 /,
+  /^(?:내가 기지에 넣기로 미룬|가방의 남의 몫·남는 것) .+ 넣을 공용 상자가 없음/,
+  /^\[[^\]]+\] 상자 가득 — .+ 상자\)에 넣음/,
+  /^station:\S+의 .+ 넣을 공용 상자가 없어 시설에 둠/,
+  /^상자에서 내 몫 .+ 있었음\(나머지는 공용으로 풂\)/,
+  /^\S+의 내 .+ 몫은 남이 공용 상자로 옮겨 둠 — /,
+  /^(?:호스트 요청 — |시험 명령 — )?(?:place|craft) \S+ 건너뜀/,
+  /^(?:호스트 요청 — |시험 명령 — )?\S+ \d+개 (?:만듦|놓음) — /,
+  /^place \S+ \d+개 중 \d+개 줄임 — /,
+  /^캔 블록 \S+ \d+개를 넣을 상자가 없어 가방에 둠$/,
+  /^메우기 블록 /,
+  / 빈손 꺼내기 — 완료 아님\./,
+  /\(기다림이 늘면 다시 알림\)/,
+  /^보스 .+: 맞서지 않고 물러남$/,
+  /\(기다리는 중 채집:/,
+  /\(기다리는 중 채집으로 /,
+];
+export function findLegacy8cHits(line) {
+  const s = String(line ?? '');
+  const hits = [];
+  const pm = s.match(LEGACY_PREFIX_8C_RE);
+  if (pm) hits.push({ kind: 'prefix', tag: `${pm[1]}:` });
+  for (const p of LEGACY_PHRASES_8C) {
+    if (s.includes(p.from)) hits.push({ kind: 'phrase', tag: p.id, text: p.from });
+  }
+  return hits;
+}
+export function normalizeEvent8c(line) {
+  let out = String(line ?? '').replace(LEGACY_PREFIX_8C_STRIP_RE, '');
+  for (const p of LEGACY_PHRASES_8C) out = out.split(p.from).join(p.to);
+  return out;
+}
+export const isKeptPrefix8cEvent = (line) => KEPT_PREFIX_8C_RE.test(String(line ?? ''));
+export const isStructured8cEvent = (line) => STRUCTURED_8C_PATTERNS.some((re) => re.test(String(line ?? '')));
+export function summarizeEvents8c(report) {
+  const evs = Array.isArray(report?.events) ? report.events : [];
+  let changed_clean = 0, changed_legacy = 0, kept_prefix = 0, legacy_lines = 0, legacy_prefix_hits = 0, legacy_phrase_hits = 0, other_events = 0;
+  const by_tag = {};
+  for (const e of evs) {
+    const hits = findLegacy8cHits(e);
+    const norm = normalizeEvent8c(e);
+    const isChanged = isStructured8cEvent(norm);
+    const isKept = !isChanged && isKeptPrefix8cEvent(norm);
+    if (hits.length) {
+      legacy_lines++;
+      for (const h of hits) {
+        if (h.kind === 'prefix') legacy_prefix_hits++;
+        else legacy_phrase_hits++;
+        by_tag[h.tag] = (by_tag[h.tag] || 0) + 1;
+      }
+      if (isChanged) changed_legacy++;
+    } else if (isChanged) {
+      changed_clean++;
+    } else if (isKept) {
+      kept_prefix++;
+    } else {
+      other_events++;
+    }
+  }
+  return {
+    changed_clean,
+    changed_legacy,
+    changed_total: changed_clean + changed_legacy,
+    kept_prefix,
+    structured_clean: changed_clean,
+    structured_legacy: changed_legacy,
+    structured_total: changed_clean + changed_legacy,
+    legacy_lines,
+    legacy_prefix_hits,
+    legacy_phrase_hits,
+    by_tag,
+    other_events,
+    total_events: evs.length,
+  };
+}
+
+// Upper-report lower-layer leak and replan noise patterns.
+export const EXEC_LOWER_LEAK_7B_PATTERNS = [
+  { tag: 'exit_cand', text: '출구 후보에 있음' },
+  { tag: 'exec_side', text: '실행 쪽(' },
+  { tag: 'not_added_bundle', text: '현재 선택 묶음에는 추가하지 않음' },
+  { tag: 'keep_orig_goal', text: '원래 목표는 유지하며' },
+  { tag: 'keep_orig_order', text: '원래 부탁과 남은 선택은 유지' },
+];
+export const LIFE_MENU_LEAK_7B_PATTERNS = [
+  { tag: 'life_open', text: '생활 목록 열림:' },
+  { tag: 'life_closed', text: '프로그램이 생활 목록을 닫음' },
+];
+const MOVE_HEAD_7B_RE = /^(?:탐험|가기|이동|귀환|무덤|따라가기|지목 상자 접근|상자 접근|제작대 접근|가공 시설 접근|놓기 자리 접근|요리 솥 접근|농사 자리 접근|정비 시설 접근):/;
+const MOVE_HP_HUNGER_7B_RE = /체력 \d+\/\d+(?:, 배고픔 \d+\/100)?\./;
+const MOVE_HP_HUNGER_7B_STRIP_RE = / 체력 \d+\/\d+(?:, 배고픔 \d+\/100)?\./;
+const GOAL_REV_7B_RE = /목표 세대 /;
+const GOAL_REV_7B_STRIP_RE = /, 목표 세대 \d+/;
+const RARE_TAIL_7B = '유효한 현장 행동은 계속 판단.';
+const SMELT_EMPTY_7B = 'smelt_take_empty';
+
+export function findObsLowerLeaks7b(report) {
+  const hits = [];
+  const eo = typeof report?.execution_observation === 'string' ? report.execution_observation : '';
+  if (eo) {
+    for (const p of EXEC_LOWER_LEAK_7B_PATTERNS) {
+      if (eo.includes(p.text)) hits.push({ place: 'execution_observation', kind: 'exec_lower', tag: p.tag, text: p.text });
+    }
+  }
+  const lo = typeof report?.life_observation === 'string' ? report.life_observation : '';
+  if (lo) {
+    for (const p of LIFE_MENU_LEAK_7B_PATTERNS) {
+      if (lo.includes(p.text)) hits.push({ place: 'life_observation', kind: 'life_menu', tag: p.tag, text: p.text });
+    }
+  }
+  return hits;
+}
+export const hasExecLowerLeak7b = (report) => findObsLowerLeaks7b(report).some((h) => h.kind === 'exec_lower');
+export const hasLifeMenuLeak7b = (report) => findObsLowerLeaks7b(report).some((h) => h.kind === 'life_menu');
+
+export function findReplanNoise7b(report) {
+  const hits = [];
+  const evs = Array.isArray(report?.events) ? report.events : [];
+  for (let i = 0; i < evs.length; i++) {
+    const s = String(evs[i] ?? '');
+    if (GOAL_REV_7B_RE.test(s) && !/^실행 관측\(\[현재 목표 /.test(s)) {
+      hits.push({ place: `events[${i}]`, kind: 'event', tag: 'goal_rev', text: '목표 세대 ' });
+    }
+    if (s.includes(RARE_TAIL_7B)) hits.push({ place: `events[${i}]`, kind: 'event', tag: 'rare_tail', text: RARE_TAIL_7B });
+    if (MOVE_HEAD_7B_RE.test(s) && MOVE_HP_HUNGER_7B_RE.test(s)) hits.push({ place: `events[${i}]`, kind: 'event', tag: 'move_hp', text: (s.match(MOVE_HP_HUNGER_7B_RE) || [''])[0] });
+    if (s.includes(SMELT_EMPTY_7B) && !s.startsWith('smelt_take_empty:')) {
+      hits.push({ place: `events[${i}]`, kind: 'event', tag: 'smelt_empty', text: SMELT_EMPTY_7B });
+    }
+  }
+  const why = typeof report?.why_ended === 'string' ? report.why_ended : '';
+  if (why) {
+    if (why.includes(SMELT_EMPTY_7B)) hits.push({ place: 'why_ended', kind: 'why_ended', tag: 'smelt_empty', text: SMELT_EMPTY_7B });
+    if (MOVE_HP_HUNGER_7B_RE.test(why)) hits.push({ place: 'why_ended', kind: 'why_ended', tag: 'move_hp', text: (why.match(MOVE_HP_HUNGER_7B_RE) || [''])[0] });
+  }
+  return hits;
+}
+export const hasReplanNoise7b = (report) => findReplanNoise7b(report).length > 0;
+
+export function normalizeEvent7b(line) {
+  const s = String(line ?? '');
+  if (s.startsWith('실행 관측(명시 확보 조건으로 추가 몸 입력 보류:')) {
+    return s.replace('. 원래 목표는 유지하며 가능한 다른 행동·상위 조건 조정을 판단.)', ')');
+  }
+  if (s.startsWith('원래 부탁 #')) {
+    return s.replace(GOAL_REV_7B_STRIP_RE, '');
+  }
+  if (s.startsWith('현장 이탈 선택 전에 미검토 자원 기회:')) {
+    return s.replace(' 유효한 현장 행동은 계속 판단.', '');
+  }
+  if (/^(?:가기|탐험|귀환|무덤|따라가기):/.test(s)) {
+    return s.replace(MOVE_HP_HUNGER_7B_STRIP_RE, '');
+  }
+  return s;
+}
+
+export function summarize7b(report) {
+  const lower = findObsLowerLeaks7b(report);
+  const noise = findReplanNoise7b(report);
+  return {
+    lower_leaks: lower.length,
+    exec_lower_leaks: lower.filter((x) => x.kind === 'exec_lower').length,
+    life_menu_leaks: lower.filter((x) => x.kind === 'life_menu').length,
+    replan_noise: noise.length,
+    why_ended_noise: noise.filter((x) => x.kind === 'why_ended').length,
+    event_noise: noise.filter((x) => x.kind === 'event').length,
+  };
+}
+
 export const FACTS = [
   { id: 'goal.current', stage: 2, what: '지금 목표(품목·수)', find({ report: r }) {
     const out = []; const add = (place, v, form, text, history) => { if (v) out.push({ place, key: '', value: v, form, text, history }); };
@@ -361,6 +630,93 @@ export const FACTS = [
     const h = `${m[1]}(`; const out = [{ place: 'craft_needed', key: m[1], value: null, form: 'ko', text: h }];
     for (const [p, s] of leaves(r)) if (p !== 'craft_needed' && s.includes(h) && /더 필요|없음/.test(s)) out.push({ place: p, key: m[1], value: null, form: 'ko', text: h, history: p.startsWith('events') });
     return out;
+  } },
+  { id: 'events.line', stage: '8a', what: '한 보고 안 동일 사건 줄 중복(메타 가드 전용, 8a 합격 증거 아님)', find({ report: r }) {
+    const out = [];
+    const evs = Array.isArray(r.events) ? r.events : [];
+    for (let i = 0; i < evs.length; i++) {
+      const s = String(evs[i] ?? '').trim();
+      if (!s) continue;
+      out.push({ place: `events[${i}]`, key: s, value: null, form: 'event', text: s.slice(0, 30), history: true });
+    }
+    return out;
+  } },
+  { id: 'events.noise', stage: '8b', what: '화이트리스트 외·손상 실행 관측 또는 #11 머리표 잔존 줄 수(8b 차단 누출 = 0 기대)', find({ report: r }) {
+    const evs = Array.isArray(r.events) ? r.events : [];
+    const hits = [];
+    for (let i = 0; i < evs.length; i++) {
+      const c = classifyExecEvent(evs[i]);
+      if (c.kind === 'blocked' || c.kind === 'allowed_with_head' || c.kind === 'malformed') {
+        hits.push({ place: `events[${i}]`, key: 'noise', value: `${c.kind}:${i}`, form: c.kind, text: '' });
+      }
+    }
+    if (!hits.length) return [];
+    return [{ place: 'events.whitelist', key: 'noise', value: 'clean', form: 'inv', text: '' }, ...hits];
+  } },
+  { id: 'events.obs_allowed', stage: '8b', what: '화이트리스트 허용 실행 관측 발생 수(순서·횟수 보존 확인용)', find({ report: r }) {
+    const out = [];
+    const evs = Array.isArray(r.events) ? r.events : [];
+    let seq = 0;
+    for (let i = 0; i < evs.length; i++) {
+      const c = classifyExecEvent(evs[i]);
+      if (c.whitelisted) {
+        out.push({ place: 'events', key: `#${seq++}:${c.body}`, value: null, form: c.hasHead ? 'head' : 'clean', text: c.body.slice(0, 30), history: true });
+      }
+    }
+    return out;
+  } },
+  { id: 'events.structured_8c', stage: '8c', what: '8c 변경 새 문장(제거 표지 7종·F1~F4 새 꼴 본문) 발생 수(양성 계측)', find({ report: r }) {
+    const out = [];
+    const evs = Array.isArray(r.events) ? r.events : [];
+    let seq = 0;
+    for (let i = 0; i < evs.length; i++) {
+      const norm = normalizeEvent8c(evs[i]);
+      if (isStructured8cEvent(norm)) {
+        const hasLegacy = findLegacy8cHits(evs[i]).length > 0;
+        out.push({ place: 'events', key: `#${seq++}:${norm}`, value: null, form: hasLegacy ? 'legacy' : 'clean', text: norm.slice(0, 30), history: true });
+      }
+    }
+    return out;
+  } },
+  { id: 'events.kept_prefix_8c', stage: 'none', what: '8c 유지 표지 5종(stash/gear/store/tidy/unused) 발생 수(참고 계측)', find({ report: r }) {
+    const out = [];
+    const evs = Array.isArray(r.events) ? r.events : [];
+    let seq = 0;
+    for (let i = 0; i < evs.length; i++) {
+      const norm = normalizeEvent8c(evs[i]);
+      if (!isStructured8cEvent(norm) && isKeptPrefix8cEvent(norm)) {
+        out.push({ place: 'events', key: `#${seq++}:${norm}`, value: null, form: 'kept', text: norm.slice(0, 30), history: true });
+      }
+    }
+    return out;
+  } },
+  { id: 'events.legacy_prefix', stage: '8c', what: '제거된 8c 옛 내부 표지 7종 및 F1~F4 옛 문구 잔존 줄 수(8c 잔존 = 0 기대)', find({ report: r }) {
+    const evs = Array.isArray(r.events) ? r.events : [];
+    const hits = [];
+    for (let i = 0; i < evs.length; i++) {
+      const tags = findLegacy8cHits(evs[i]);
+      if (tags.length) {
+        hits.push({ place: `events[${i}]`, key: 'legacy', value: `${tags.map((t) => t.tag).join('+')}:${i}`, form: tags[0].kind, text: '' });
+      }
+    }
+    if (!hits.length) return [];
+    return [{ place: 'events.clean_8c', key: 'legacy', value: 'clean', form: 'inv', text: '' }, ...hits];
+  } },
+  { id: 'obs.lower_leak', stage: '7b', what: '위쪽 execution_observation·life_observation 아래층 누출 조각 수(누출 = 0 기대)', find({ report: r }) {
+    const hits = findObsLowerLeaks7b(r);
+    if (!hits.length) return [];
+    return [
+      { place: 'obs.clean_7b', key: 'lower_leak', value: 'clean', form: 'inv', text: '' },
+      ...hits.map((h, i) => ({ place: h.place, key: 'lower_leak', value: `${h.tag}:${i}`, form: h.kind, text: '' })),
+    ];
+  } },
+  { id: 'events.replan_noise', stage: '7b', what: 'events[]·why_ended의 제거 대상 재계획·영어 표지 잡음 조각 수(잔존 = 0 기대)', find({ report: r }) {
+    const hits = findReplanNoise7b(r);
+    if (!hits.length) return [];
+    return [
+      { place: 'events.clean_7b', key: 'replan_noise', value: 'clean', form: 'inv', text: '' },
+      ...hits.map((h, i) => ({ place: h.place, key: 'replan_noise', value: `${h.tag}:${i}`, form: h.kind, text: '' })),
+    ];
   } },
 ];
 // (b3) two facts of a similar name in one prompt

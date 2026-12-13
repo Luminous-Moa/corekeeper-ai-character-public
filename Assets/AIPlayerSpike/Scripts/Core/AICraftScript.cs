@@ -10,7 +10,6 @@
 //          MaxSelfSteps of them → blocked
 //   step   the step kind's order (2-1 craft, 2-2 smelt, 2-3 place, 2-4 store / take, 2-5 give / drop, equip / hold, cook)
 //   none   nothing to pick → blocked
-// There is no decision-model seat in this area (design 0장 8): out of a fight every pick is code's.
 using System;
 using System.Collections.Generic;
 
@@ -70,6 +69,7 @@ public static class CraftRole
 
 public sealed class CraftRow : StepRow
 {
+    public bool NamedFacility;
     public string Role = "";
     public string Target = "";        // the station / chest / recipient / tile key the row goes to (failure memory of a tile, a chest …)
     public bool Loaded;               // the brain loaded this row for the script (2-6), not part of the ordinary build
@@ -89,6 +89,9 @@ public sealed class CraftFacts : StepFacts
     public bool ChestUnknown;         // a chest beside the station whose contents are not known (never opened / never read again)
     public string ShortText = "";     // e.g. "CopperBar 2/5(가방 2, 제작대 10칸 안 상자 0; 본 기지 상자 합 0)"
     public string ShortItem = "";     // the first short material (the repeat words of 5-4)
+    public List<string> ShortItems = new List<string>();
+    public string StationId = "";
+    public bool ChestNoWay, SmeltNoWay, PlaceNoWay, CookNoWay, CraftNoWay;
     // the station that makes the item as this character knows it, in words ("만들 제작대 station:CopperWorkbench@4,-7 4.1칸, 화면 안";
     // "" not read) and whether one is known (in view, remembered, or the hand makes it) — the blocked words say it as it is
     public string StationNote = "";
@@ -106,14 +109,17 @@ public sealed class CraftFacts : StepFacts
     public string SmeltWhy = "";
     public string PlaceWhy = "";
     public bool CookNamedWhere;
+    public string CookShortWhy = "";
     // give / drop (2-5)
     public bool RecipientVisible = true;
     public bool InBag = true;         // the step's item is in the bag
     public bool Delivered;            // already handed over (the step's end judgement is the existing one)
     public bool FloorLeft;            // 실기 6 K9b: this give step already left its item on the floor unreceived (the give skill's receipt limit)
     public int FloorPut, FloorBagAfter = -1, BagNow = -1;   // 검수 G1-a: units put down, the bag count right after, the bag count now (-1 unknown)
-    // equip / hold (2-0)
+    // equip / hold / unequip
     public string HandState = "";     // what is equipped / held (a change is progress)
+    public UnequipBlockKind UnequipBlock;
+    public string UnequipBlockWhy = "";
     // a take — its scope's facts (AIStockWords.TakeBlockNote: "꺼낼 상자(where base:main) 7개에 Wood 없음; 그 범위의 가는 길 없는 상자 (-32,30)에 Wood 4");
     // 기지 선택: a store picking a base — that base named first (AIBasePick.StoreWhy); a take's note names its where's scope (AIStockWords.TakeBlockNote)
     public string ChestNote = "";
@@ -139,9 +145,23 @@ public sealed class CraftFacts : StepFacts
     // design's judgements come and slots made (its count; a rise is the step's progress in every kind)
     public string PlanWait = "", PlanStop = "";
     public int BaseWaitTicks;
-    // review-bu02fix 사소 2: the looks the running store errand made toward the named chest (InventorySkill.ErrandLooks) — a new look is
-    // the walk's progress, so the step's clock does not cut the errand while it goes to look (bounded: AIErrandLook.MaxLooks)
-    public int ErrandLooks;
+    public bool DirectRunning, DirectEnded, DirectStopPending, OtherSkillRunning;
+    public string DirectSupplyWhy = "";
+}
+
+public enum DirectEndKind { None, Succeeded, Unconfirmed, Blocked }
+
+public static class DirectStepRules
+{
+    public static DirectEndKind ClassifySleep(bool sawSleep, bool failed)
+        => sawSleep && !failed ? DirectEndKind.Succeeded : DirectEndKind.Blocked;
+
+    public static DirectEndKind ClassifyUse(bool done, bool cancelled, int confirmedWork, bool inputSent)
+    {
+        if (done) return confirmedWork > 0 ? DirectEndKind.Succeeded : DirectEndKind.Unconfirmed;
+        if (cancelled) return inputSent ? DirectEndKind.Unconfirmed : DirectEndKind.Blocked;
+        return DirectEndKind.Blocked;
+    }
 }
 
 public static class AICraftRules
@@ -154,6 +174,9 @@ public sealed class CraftPick : StepPick
     public bool Blocked;              // '막힘' 후보: the brain ends the step not-done (C5, then the plan's hold, follow)
     public string BlockedWhy = "";
     public StepWhy BlockedKind;       // the reason as a value (the step result's class, AIStepResult.ClsOf)
+    public bool MoveBlocked, FacilityAccess;
+    public (int id, int x, int y) WorkWay;
+    public List<string> RelatedItems = new List<string>();
     // 요리 스크립트 검수 M1: a cook step with no count found its end (nothing more to do, some of it done) — the brain completes
     // it (goal_done, as AIGoals.CheckDone completes a measured step)
     public bool Completed;
@@ -214,9 +237,9 @@ public sealed class CraftScriptState : StepScriptState
         return "";
     }
     public static string StoreNoChestWhy(string chestNote) => string.IsNullOrEmpty(chestNote) ? "넣을 상자 없음" : "넣을 상자 없음 — " + chestNote;
-    // a store step's chest preparation row (CraftRole.ChestPrep): a row toward the goal that is no bag row, bag menu, continue or wait — a walk
+    // a store step's chest preparation row (CraftRole.ChestPrep): a row toward the goal that is no bag row, continue or wait — a walk
     // to a remembered chest, a chest placed, a stored chest taken out (AIChestSort.StoredChestTakeLabel)
-    public static bool StorePrepRow(string kind, bool progress) => progress && kind != "inventory" && kind != "inventory_menu" && kind != "continue" && kind != "wait";
+    public static bool StorePrepRow(string kind, bool progress) => progress && kind != "inventory" && kind != "continue" && kind != "wait";
     public static string TakeNoChestWhy(int moved, int count, string chestNote)
     {
         if (moved <= 0) return string.IsNullOrEmpty(chestNote) ? TakeNoChestHead + "(꺼낼 상자에 그 품목이 없음)" : TakeNoChestHead + " — " + chestNote;
@@ -228,7 +251,14 @@ public sealed class CraftScriptState : StepScriptState
     public const string PlanWaitRule = "C-기지자리기다림";
     string _lastKey = "";            // 반영 확인 A: the last row picked (its end clears the commit; the clock still judges it)
     string _lastFailRole = "", _lastFailWhy = "";
-    string _stepKey; int _done; float _dist = -1f; string _hand = ""; int _smeltOut; float _smeltLeft = -1f; int _baseWait; int _looks;
+    string _accessKey = "";
+    bool _namedPick, _namedWalk;
+
+    static bool FacilityWalk(string role) => role == CraftRole.CheckWalk || role == CraftRole.StationWalk || role == CraftRole.CookWalk;
+    static bool FacilityUse(string role) => role == CraftRole.Exact || role == CraftRole.SmeltPut || role == CraftRole.SmeltTake
+        || role == CraftRole.CookPut || role == CraftRole.CookTake;
+    bool AccessRow(CraftRow row) => _accessKey != "" && row.NamedFacility && row.ExKey == _accessKey && row.Role == _lastFailRole;
+    string _stepKey; int _done; float _dist = -1f; string _hand = ""; int _smeltOut; float _smeltLeft = -1f; int _baseWait;
     public int PlaceFails;            // place tiles failed for the tile's sake in a row
     public int CookLookAgain;         // 요리 스크립트 fix-1: builds in a row a dish cooked with no wait row (CookLookAgainMax)
     public int GiveOtherTaken;        // unusedfix-8 결함 A: gives of this step given again after another player took the item (GiveOtherTakenRetries)
@@ -254,7 +284,6 @@ public sealed class CraftScriptState : StepScriptState
         if (before == null) return true;
         if (now.Done > before.Done) return true;
         if (now.BaseWaitTicks > before.BaseWaitTicks) return true;   // 기지 설계 B9 (H1): a base design judgement came / a slot was made
-        if ((now.Step == GoalKind.Store || now.Step == GoalKind.Take) && now.ErrandLooks > before.ErrandLooks) return true;   // review-bu02fix 사소 2: a new look toward the named chest
         // 검수 반영 2: a walk of the step's own (to the station, the place, the chest, the recipient) going nearer is progress
         bool nearer = before.TargetDist >= 0f && now.TargetDist >= 0f && now.TargetDist < before.TargetDist - 0.5f;
         switch (now.Step)
@@ -277,7 +306,7 @@ public sealed class CraftScriptState : StepScriptState
     // A skill ended (the brain tells every end while a ① step runs). status: 0 done, 1 failed, 2 cancelled. tileFault: the
     // place skill's failure was the tile's (AIPlace TileFault) — that tile is left out and counted (2-3). head: the failure's
     // short words for the left-out table (AISkill.FailHead: a walk's head, else the reason); null: the reason
-    public void NoteEnd(string runKey, int status, string reason, bool tileFault, float now, CraftScriptParams P, string head = null)
+    public void NoteEnd(string runKey, int status, string reason, bool tileFault, float now, CraftScriptParams P, string head = null, bool walkFailure = false)
     {
         if (string.IsNullOrEmpty(runKey) || runKey != CommitRunKey) return;
         string key = CommitKey, tier = CommitTier;
@@ -286,12 +315,17 @@ public sealed class CraftScriptState : StepScriptState
         {
             if (AIGiveSpot.OtherTaken(reason) && GiveOtherTaken < P.GiveOtherTakenRetries) { GiveOtherTaken++; return; }
             string failWhy = head ?? reason ?? "";
-            Exclude(key, now + P.FailExcludeSeconds, "실패: " + failWhy);
+            Defer(key, now + P.FailExcludeSeconds, DeferKind.FailRest, "실패: " + failWhy, failWhy.Trim());
+            _accessKey = _namedPick && (FacilityWalk(tier) || FacilityUse(tier) && walkFailure) ? key : "";
             _lastFailRole = tier;
-            _lastFailWhy = CleanFailText(failWhy);
+            _lastFailWhy = failWhy.Trim();
             if (tileFault) PlaceFails++;
         }
-        else if (status == 0) PlaceFails = 0;
+        else
+        {
+            _namedWalk = false;
+            if (status == 0) PlaceFails = 0;
+        }
     }
 
     public CraftPick Decide(IList<CraftRow> rows, CraftFacts f, CraftScriptParams P)
@@ -301,18 +335,17 @@ public sealed class CraftScriptState : StepScriptState
         // a new step (or the first look, or back after a fight): the clocks start over
         if (_stepKey != f.StepKey || _away || now - LastDecisionAt > P.AwaySeconds)
         {
-            if (_stepKey != f.StepKey) { StallSteps = 0; PlaceFails = 0; CookLookAgain = 0; GiveOtherTaken = 0; LastBlocked = ""; _lastKey = ""; _lastFailRole = ""; _lastFailWhy = ""; if (f.RunningKey != CommitRunKey) ClearCommit(); }
-            _stepKey = f.StepKey; _progressAt = now; _done = f.Done; _dist = f.TargetDist; _hand = f.HandState ?? ""; _smeltOut = f.SmeltOut; _smeltLeft = f.SmeltLeft; _baseWait = f.BaseWaitTicks; _looks = f.ErrandLooks;
+            if (_stepKey != f.StepKey) { StallSteps = 0; PlaceFails = 0; CookLookAgain = 0; GiveOtherTaken = 0; LastBlocked = ""; _lastKey = ""; _accessKey = ""; _namedPick = _namedWalk = false; _lastFailRole = ""; _lastFailWhy = ""; if (f.RunningKey != CommitRunKey) ClearCommit(); }
+            _stepKey = f.StepKey; _progressAt = now; _done = f.Done; _dist = f.TargetDist; _hand = f.HandState ?? ""; _smeltOut = f.SmeltOut; _smeltLeft = f.SmeltLeft; _baseWait = f.BaseWaitTicks;
         }
         _away = false; LastDecisionAt = now;
-        var before = new CraftFacts { Step = f.Step, Mode = f.Mode, Done = _done, TargetDist = _dist, HandState = _hand, SmeltOut = _smeltOut, SmeltLeft = _smeltLeft, BaseWaitTicks = _baseWait, ErrandLooks = _looks };
+        var before = new CraftFacts { Step = f.Step, Mode = f.Mode, Done = _done, TargetDist = _dist, HandState = _hand, SmeltOut = _smeltOut, SmeltLeft = _smeltLeft, BaseWaitTicks = _baseWait };
         if (Progressed(before, f))
         {
             _progressAt = now; if (f.Done > _done) StallSteps = 0;
-            _done = f.Done; _dist = f.TargetDist; _hand = f.HandState ?? ""; _smeltOut = f.SmeltOut; _smeltLeft = f.SmeltLeft; _baseWait = f.BaseWaitTicks; _looks = f.ErrandLooks;
+            _done = f.Done; _dist = f.TargetDist; _hand = f.HandState ?? ""; _smeltOut = f.SmeltOut; _smeltLeft = f.SmeltLeft; _baseWait = f.BaseWaitTicks;
         }
         else if (f.TargetDist >= 0f && (_dist < 0f || f.TargetDist < _dist)) _dist = f.TargetDist;
-        if (f.ErrandLooks < _looks) _looks = f.ErrandLooks;   // a new errand counts its looks from 0 again
 
         int cont = -1, wait = -1;
         for (int i = 0; i < rows.Count; i++) { if (rows[i].Kind == "continue" && cont < 0) cont = i; if (rows[i].Kind == "wait" && wait < 0) wait = i; }
@@ -329,6 +362,9 @@ public sealed class CraftScriptState : StepScriptState
                 bool same = r.ExKey == CommitKey;
                 CommitKey = r.ExKey; CommitCat = cat; CommitTier = tier; if (!same) CommitAt = now; _lastKey = r.ExKey;
                 CommitRunKey = r.Key;
+                _namedPick = r.NamedFacility;
+                _namedWalk = _namedPick && FacilityWalk(tier);
+                if (cat == CatStep) _accessKey = "";
             }
             Count(rule);
             return pick;
@@ -340,9 +376,22 @@ public sealed class CraftScriptState : StepScriptState
             ClearCommit(); Count(pick.Rule);
             return pick;
         }
-        CraftPick Block(string why, StepWhy kind)
+        CraftPick Block(string why, StepWhy kind, bool moveBlocked = false, bool access = false)
         {
-            pick.Index = -1; pick.Blocked = true; pick.BlockedWhy = why; pick.BlockedKind = kind; pick.Rule = "C-막힘"; pick.Why = why + note; LastBlocked = why;
+            if (f.ReplanPending)
+            {
+                pick.Index = -1;
+                pick.Rule = "C-재계획대기";
+                pick.Why = "상위 재계획 대기 중 차단 종료 보류" + note;
+                _progressAt = now;
+                ClearCommit();
+                Count(pick.Rule);
+                return pick;
+            }
+            pick.Index = -1; pick.Blocked = true; pick.BlockedWhy = why; pick.BlockedKind = kind; pick.MoveBlocked = moveBlocked;
+            pick.FacilityAccess = access;
+            pick.RelatedItems = CollectRelatedItems(f);
+            pick.Rule = "C-막힘"; pick.Why = why + note; LastBlocked = why;
             ClearCommit(); Count(pick.Rule);
             return pick;
         }
@@ -358,7 +407,8 @@ public sealed class CraftScriptState : StepScriptState
 
         float hpFrac = f.MaxHp > 0 ? f.Hp / (float)f.MaxHp : 1f;
         if (hpFrac <= P.FleeHpStart) Careful = true; else if (hpFrac >= P.FleeHpEnd) Careful = false;
-        var interrupt = Interrupts(rows, f, P, hpFrac, own, cont, Usable, Take, out string noRetreat, out string noFood);
+        bool directStep = f.Step == GoalKind.Sleep || f.Step == GoalKind.Use;
+        var interrupt = Interrupts(rows, f, P, hpFrac, own, cont, Usable, Take, out string noRetreat, out string noFood, skipEat: directStep);
         if (interrupt != null) return interrupt;
         note = noRetreat + noFood;
 
@@ -367,15 +417,17 @@ public sealed class CraftScriptState : StepScriptState
         string judged = CommitKey != "" ? CommitKey : _lastKey;
         // review-b9 좋음 12 (H1): the base design's wait stops the clock — the walk picked before it (the slot taken by another member on
         // arrival) is not judged while the step waits; PlanWait starts the clock over when it ends
-        if (clock > 0f && judged != "" && string.IsNullOrEmpty(f.PlanWait) && now - _progressAt >= clock && now - LastStepAt >= P.StallStepGapSeconds && (CommitKey == "" || now - CommitAt >= P.MinHoldSeconds))
+        if (clock > 0f && judged != "" && string.IsNullOrEmpty(f.PlanWait) && !f.ReplanPending && now - _progressAt >= clock && now - LastStepAt >= P.StallStepGapSeconds && (CommitKey == "" || now - CommitAt >= P.MinHoldSeconds))
         {
             StallSteps++; LastStepAt = now;
             if (now - _progressAt > P.WasteFloorSeconds) WastedSeconds += now - _progressAt;
             note += $" [자체 복구 {StallSteps}단계: '{judged}'이(가) {now - _progressAt:F0}초 진척 없어 {P.StallExcludeSeconds:F0}초 뺌]";
-            Exclude(judged, now + P.StallExcludeSeconds, StallWhy); _lastKey = "";
+            bool walkStall = _namedWalk && judged == _lastKey;
+            _accessKey = "";
+            Defer(judged, now + P.StallExcludeSeconds, DeferKind.Stall, StallWhy); _lastKey = "";
             ClearCommit(); _progressAt = now;
             own = false;
-            if (StallSteps > P.MaxSelfSteps) return Block($"단계 진척(만든·옮긴 수, 다가감)이 {clock:F0}초씩 {StallSteps}번 없음 — 자체 복구 한도", StepWhy.Stalled);
+            if (StallSteps > P.MaxSelfSteps) return Block($"단계 진척(만든·옮긴 수, 다가감)이 {clock:F0}초씩 {StallSteps}번 없음 — 자체 복구 한도", StepWhy.Stalled, access: walkStall);
         }
         // ---- the smelt take stall (2-2): the alert was told and it stalls on SmeltStallMoreSeconds more
         if (f.Step == GoalKind.Smelt && f.Mode == "take" && f.SmeltStalled && f.SmeltAlertAt >= 0f && now - f.SmeltAlertAt >= P.SmeltStallMoreSeconds)
@@ -406,11 +458,13 @@ public sealed class CraftScriptState : StepScriptState
                 if (i >= 0) return Step(i, "C4-계획자리로", "기지 설계의 제작대 자리가 멀어 그 자리로 감(도착 뒤 놓기)");
                 var ns = PlanNoSlot(); if (ns != null) return ns;
                 // the main reason first: short materials (the station is not what is missing then), else no row to choose
-                string craftFail = LeftOutReason(rows, now, CraftRole.Exact, CraftRole.CheckWalk, CraftRole.StationWalk, CraftRole.TeamStation, CraftRole.PlaceStation, CraftRole.PlanSlotWalk);
+                string craftFail = LeftOutReason(rows, now, out bool craftAccess, CraftRole.Exact, CraftRole.CheckWalk, CraftRole.StationWalk, CraftRole.TeamStation, CraftRole.PlaceStation, CraftRole.PlanSlotWalk);
                 string craftFailNote = craftFail == "" ? "" : $" — {craftFail}";
                 bool noBagStation = !f.StationKnown && f.StationNote != "" && !f.StationNote.Contains("상위 제작대라 자동 놓기 안 함");
+                bool craftMove = !f.MaterialShort && HasLeftOutWalk(rows, now, CraftRole.CheckWalk, CraftRole.StationWalk, CraftRole.TeamStation, CraftRole.PlanSlotWalk);
                 return Block(f.MaterialShort ? CraftShortWords(f) + (noBagStation ? ". 가방에 놓을 제작대도 없었음" : "")
-                    : "막힌 때 고를 제작 실행이 없었음(이 품목을 만드는 선택지·제작대로 가기·제작대 놓기 모두 없음)" + (f.StationNote == "" ? "" : ". " + f.StationNote) + (noBagStation ? ", 가방에 놓을 제작대도 없었음" : "") + craftFailNote, f.MaterialShort ? StepWhy.MaterialShort : StepWhy.NothingToDo);
+                    : "막힌 때 고를 제작 실행이 없었음(이 품목을 만드는 선택지·제작대로 가기·제작대 놓기 모두 없음)" + (f.StationNote == "" ? "" : ". " + f.StationNote) + (noBagStation ? ", 가방에 놓을 제작대도 없었음" : "") + craftFailNote, f.MaterialShort ? StepWhy.MaterialShort : StepWhy.NothingToDo, moveBlocked: craftMove,
+                    access: !f.MaterialShort && (craftFail == "" ? f.CraftNoWay : craftAccess));
             }
             case GoalKind.Smelt:
             {
@@ -447,14 +501,25 @@ public sealed class CraftScriptState : StepScriptState
                 if (s >= 0) return Step(s, "C2-시설로", "가공 시설이 화면 밖이라 그쪽으로");
                 if (f.Mode != "take")
                 {
-                    string putWhy = !string.IsNullOrEmpty(f.SmeltWhy) ? f.SmeltWhy : LeftOutReason(rows, now, CraftRole.SmeltPut, CraftRole.SmeltTake, CraftRole.StationWalk, CraftRole.CheckWalk);
-                    return Block(string.IsNullOrEmpty(putWhy) ? "넣기 후보 없음" : "넣기 후보 없음: " + putWhy, StepWhy.NothingToDo);
+                    bool putAccess = f.SmeltNoWay;
+                    string putWhy = !string.IsNullOrEmpty(f.SmeltWhy) ? f.SmeltWhy : LeftOutReason(rows, now, out putAccess, CraftRole.SmeltPut, CraftRole.SmeltTake, CraftRole.StationWalk, CraftRole.CheckWalk);
+                    bool putMove = f.SmeltNoWay || HasLeftOutWalk(rows, now, CraftRole.StationWalk, CraftRole.CheckWalk);
+                    return Block(string.IsNullOrEmpty(putWhy) ? "넣기 후보 없음" : "넣기 후보 없음: " + putWhy, StepWhy.NothingToDo, moveBlocked: putMove, access: putAccess);
                 }
                 // smelttake (base14g 실기 결함 3 A · B): the real why the build had no row (the bag's room, no way) or the station walk left
                 // out after it failed — the step still ends blocked, with that why (none: the words as before). 검수 하-3: joined by ':' (the
                 // bag's why has its own '—')
-                string smeltWhy = string.IsNullOrEmpty(f.SmeltWhy) ? LeftOutWalk(rows, now) : f.SmeltWhy;
-                return Block("꺼낼 것도 기다릴 가공도 없음" + (string.IsNullOrEmpty(smeltWhy) ? "" : ": " + smeltWhy), StepWhy.NothingToDo);
+                string leftOutWalk = LeftOutWalk(rows, now, out bool takeAccess);
+                if (!string.IsNullOrEmpty(f.SmeltWhy)) takeAccess = f.SmeltNoWay;
+                else if (leftOutWalk == "" && _lastFailRole == CraftRole.SmeltTake)
+                {
+                    foreach (var row in rows)
+                        if (AccessRow(row) && TryGetDefer(row.ExKey, now, out var failure) && failure.IsFailure)
+                        { takeAccess = true; break; }
+                }
+                string smeltWhy = string.IsNullOrEmpty(f.SmeltWhy) ? leftOutWalk : f.SmeltWhy;
+                bool takeMove = f.SmeltNoWay || !string.IsNullOrEmpty(leftOutWalk);
+                return Block("꺼낼 것도 기다릴 가공도 없음" + (string.IsNullOrEmpty(smeltWhy) ? "" : ": " + smeltWhy), StepWhy.NothingToDo, moveBlocked: takeMove, access: takeAccess);
             }
             case GoalKind.Place:
             {
@@ -467,12 +532,13 @@ public sealed class CraftScriptState : StepScriptState
                 if (i >= 0) return Step(i, "C5-놓을곳으로", "놓을 칸 후보가 아직 없어 놓을 곳으로 감");
                 var ns = PlanNoSlot(); if (ns != null) return ns;
                 string placeWhy = !string.IsNullOrEmpty(f.PlaceWhy) ? f.PlaceWhy : LeftOutReason(rows, now, CraftRole.PlaceTile, CraftRole.PlanSlotWalk, CraftRole.StationWalk);
-                return Block(string.IsNullOrEmpty(placeWhy) ? "놓을 칸 후보 없음" : "놓을 칸 후보 없음 — " + placeWhy, StepWhy.NoSpot);
+                bool placeMove = f.PlaceNoWay || HasLeftOutWalk(rows, now, CraftRole.PlanSlotWalk, CraftRole.StationWalk);
+                return Block(string.IsNullOrEmpty(placeWhy) ? "놓을 칸 후보 없음" : "놓을 칸 후보 없음 — " + placeWhy, StepWhy.NoSpot, moveBlocked: placeMove);
             }
             case GoalKind.Store: case GoalKind.Take:
             {
                 // a chest errand of this goal failed: tried once — the step ends blocked, not on to another chest (the upper model decides)
-                if (f.ErrandFailed) return Block(string.IsNullOrEmpty(f.ChestNote) ? (f.Step == GoalKind.Take ? TakeNoChestHead : "넣을 상자 없음") : f.ChestNote, f.Step == GoalKind.Take ? StepWhy.NotInChest : StepWhy.NoChestRoom);
+                if (f.ErrandFailed) return Block(string.IsNullOrEmpty(f.ChestNote) ? (f.Step == GoalKind.Take ? TakeNoChestHead : "넣을 상자 없음") : f.ChestNote, f.Step == GoalKind.Take ? StepWhy.NotInChest : StepWhy.NoChestRoom, moveBlocked: f.ChestNoWay);
                 int i = Find(CraftRole.Chest);
                 if (i >= 0) return Step(i, "C6-상자심부름", rows[i].Loaded ? "상자를 지목하지 않아 코드가 고른 상자의 심부름 줄" : "지목한 상자의 바로 심부름 줄");
                 if (f.Step == GoalKind.Store)
@@ -482,7 +548,7 @@ public sealed class CraftScriptState : StepScriptState
                     i = Find(CraftRole.PlanSlotWalk); if (i >= 0) return Step(i, "C6-계획자리로", "넣을 상자가 없어 가방의 상자를 기지 설계의 상자 자리에 놓으러 감");
                     var ns = PlanNoSlot(); if (ns != null) return ns;
                 }
-                return Block(f.Step == GoalKind.Take ? TakeNoChestWhy(f.TakeMoved, f.TakeCount, f.ChestNote) : StoreNoChestWhy(f.ChestNote), f.Step == GoalKind.Take ? StepWhy.NotInChest : StepWhy.NoChestRoom);
+                return Block(f.Step == GoalKind.Take ? TakeNoChestWhy(f.TakeMoved, f.TakeCount, f.ChestNote) : StoreNoChestWhy(f.ChestNote), f.Step == GoalKind.Take ? StepWhy.NotInChest : StepWhy.NoChestRoom, moveBlocked: f.ChestNoWay);
             }
             case GoalKind.Give: case GoalKind.Drop:
             {
@@ -500,9 +566,53 @@ public sealed class CraftScriptState : StepScriptState
             case GoalKind.Equip: case GoalKind.Hold: case GoalKind.Unequip:
             {
                 int i = Find(CraftRole.Direct);
+                if (f.Step == GoalKind.Unequip)
+                {
+                    if (i >= 0) return Step(i, "C8-바로", "장비 해제 바로 줄");
+                    if (f.UnequipBlock == UnequipBlockKind.NoRoom) return Block("장비 해제할 빈 가방 칸이 없음", StepWhy.RuleGap);
+                    if (f.UnequipBlock == UnequipBlockKind.Rejected) return Block(string.IsNullOrEmpty(f.UnequipBlockWhy) ? "장비 해제할 빈 칸은 있으나 게임 규칙상 거절됨" : $"장비 해제 거절: {f.UnequipBlockWhy}", StepWhy.RuleGap);
+                    if (f.UnequipBlock == UnequipBlockKind.Unreadable) return Block("가방·장비 슬롯을 읽지 못해 해제할 수 없음", StepWhy.RuleGap);
+                    string unequipWhy = LeftOutReason(rows, now, CraftRole.Direct);
+                    return Block(string.IsNullOrEmpty(unequipWhy) ? "장비 해제 바로 줄 없음" : $"장비 해제 바로 줄 없음 — {unequipWhy}", StepWhy.RuleGap);
+                }
                 if (i >= 0) return Step(i, "C8-바로", "착용·들기 바로 줄");
                 string directWhy = LeftOutReason(rows, now, CraftRole.Direct);
                 return Block(string.IsNullOrEmpty(directWhy) ? "착용·들기 바로 줄 없음" : $"착용·들기 바로 줄 없음 — {directWhy}", StepWhy.RuleGap);
+            }
+            case GoalKind.Sleep: case GoalKind.Use:
+            {
+                if (f.DirectRunning)
+                {
+                    if (cont >= 0) return Take(cont, "C-하던일계속", $"하던 일({f.RunningKey})을 이어 감", CatStep, CraftRole.Direct);
+                    pick.Index = -1; pick.Rule = "C-직접실행대기"; pick.Why = "진행 중인 직접 회차를 계속 기다림" + note;
+                    Count(pick.Rule);
+                    return pick;
+                }
+                if (f.DirectEnded)
+                {
+                    pick.Index = -1; pick.Rule = "C-직접정산대기"; pick.Why = "종료한 직접 회차의 정산 대기" + note;
+                    Count(pick.Rule);
+                    return pick;
+                }
+                if (f.DirectStopPending)
+                {
+                    pick.Index = -1; pick.Rule = "C-직접중단대기"; pick.Why = "보류된 중단 요청 대기" + note;
+                    Count(pick.Rule);
+                    return pick;
+                }
+                int i = Find(CraftRole.Direct);
+                if (i >= 0) return Step(i, f.Step == GoalKind.Sleep ? "C8-잠자기" : "C8-사용", f.Step == GoalKind.Sleep ? "침대에서 자기 바로 줄" : "물품 사용 바로 줄");
+                if (f.OtherSkillRunning)
+                {
+                    pick.Index = -1; pick.Rule = "C-직접타기술대기"; pick.Why = "다른 기술이 실행 중이라 미시작 막힘 보류" + note;
+                    Count(pick.Rule);
+                    return pick;
+                }
+                string leftWhy = LeftOutReason(rows, now, CraftRole.Direct);
+                string directWhy = !string.IsNullOrEmpty(f.DirectSupplyWhy) ? f.DirectSupplyWhy
+                    : !string.IsNullOrEmpty(leftWhy) ? leftWhy
+                    : f.Step == GoalKind.Sleep ? "잠자기 후보 없음" : "물품 사용 후보 없음";
+                return Block(directWhy, StepWhy.None);
             }
             // 요리 스크립트 (2026-11-14, 2026-11-14-요리기다림판단.md 방안 2 · 실기 L8 t=3854~3878: a cook take with no where left the
             // decision model walking the life list, 60 calls in 24 s). The smelt take's shape (2-2). The rows are one per known pot in
@@ -528,27 +638,35 @@ public sealed class CraftScriptState : StepScriptState
                 if (mode == "" && !f.CookNamedWhere) { var ns = PlanNoSlot(); if (ns != null) return ns; }
                 string cookNote = string.IsNullOrEmpty(f.CookNote) ? "" : " — " + f.CookNote;
                 string stallKey = "", briefWhy = "", failWhy = "";
+                bool failWalk = false, failAccess = false, stallAccess = false;
                 foreach (var r in rows)
                 {
                     bool mine = r.Role == CraftRole.CookTake && (mode == "take" || mode == "")
                         || r.Role == CraftRole.CookWait && !put
                         || r.Role == CraftRole.CookPut && (put || mode == "")
                         || r.Role == CraftRole.CookWalk;
-                    if (!mine || !_excl.TryGetValue(r.ExKey ?? "", out var ex) || now >= ex.until) continue;
-                    if (ex.why == StallWhy) { if (stallKey == "" || r.Role == CraftRole.CookWait) stallKey = r.Role; }
-                    else if (ex.why.StartsWith("실패:", StringComparison.Ordinal))
+                    if (!mine || !TryGetDefer(r.ExKey, now, out var ex)) continue;
+                    if (ex.Kind == DeferKind.Stall)
                     {
-                        if (failWhy == "" && !(running && r.Key == f.RunningKey)) failWhy = CleanFailText(ex.why);
+                        if (stallKey == "" || r.Role == CraftRole.CookWait)
+                        {
+                            stallKey = r.Role;
+                            stallAccess = r.NamedFacility && r.Role == CraftRole.CookWalk;
+                        }
                     }
-                    else if (briefWhy == "" && !(running && r.Key == f.RunningKey)) briefWhy = $"{r.Key}({ex.why}, {ex.until - now:F0}초)";
+                    else if (ex.IsFailure)
+                    {
+                        if (failWhy == "" && !(running && r.Key == f.RunningKey)) { failWhy = ex.Reason; failWalk = r.Role == CraftRole.CookWalk; failAccess = AccessRow(r); }
+                    }
+                    else if (briefWhy == "" && !(running && r.Key == f.RunningKey)) briefWhy = $"{r.Key}({ex.Why}, {ex.Until - now:F0}초)";
                 }
                 if (stallKey == CraftRole.CookWait) return Block($"요리 정체: 솥이 요리 중으로 보이나 {P.CookClockSeconds:F0}초 동안 출력도 남은 시간도 그대로" + cookNote, StepWhy.Stalled);
                 if (stallKey != "")
                 {
                     string stallAct = stallKey == CraftRole.CookWalk ? "솥으로 걷기가" : stallKey == CraftRole.CookTake ? "꺼내기가" : "넣기가";
-                    return Block($"{stallAct} {P.CookClockSeconds:F0}초 동안 진척 없음(확인된 수가 늘지 않음)" + cookNote, StepWhy.Stalled);
+                    return Block($"{stallAct} {P.CookClockSeconds:F0}초 동안 진척 없음(확인된 수가 늘지 않음)" + cookNote, StepWhy.Stalled, moveBlocked: stallKey == CraftRole.CookWalk, access: stallAccess);
                 }
-                if (failWhy != "") return Block($"요리 실행 실패 — {failWhy}" + cookNote, StepWhy.NothingToDo);
+                if (failWhy != "") return Block($"요리 실행 실패 — {failWhy}" + cookNote, StepWhy.NothingToDo, moveBlocked: failWalk, access: failAccess);
                 if (briefWhy != "")
                 {
                     pick.Rule = "C9-잠시뺀줄기다림"; pick.Why = $"고를 줄을 잠시 뺌 — {briefWhy}; 풀리면 다시 고름" + note; Count(pick.Rule);
@@ -577,13 +695,15 @@ public sealed class CraftScriptState : StepScriptState
                 }
                 // what I put is no longer in its pot and nothing else is left to do here → blocked with who took it: into a shared chest (or
                 // nobody known) → where to look (take where=base); into another member's bag → only who
-                if ((mode == "take" || mode == "") && !string.IsNullOrEmpty(f.CookMineGone)) { var gone = Block(f.CookMineGone, StepWhy.NothingToDo); gone.Rule = f.CookGoneToBag ? CookTakenRule : CookChestRule; return gone; }
+                if ((mode == "take" || mode == "") && !string.IsNullOrEmpty(f.CookMineGone)) { var gone = Block(f.CookMineGone, StepWhy.NothingToDo); if (gone.Blocked) gone.Rule = f.CookGoneToBag ? CookTakenRule : CookChestRule; return gone; }
                 // 검수 L1: what this step already took is said (base14 L3b: '꺼낼 상자 없음' read as nothing taken)
                 string got = f.Done > 0 ? $" — 이번 단계에 {f.Done}{(f.TakeCount > 0 ? "/" + f.TakeCount : "")}접시는 꺼내 가방에 있음" : f.Countless ? " — 이번 단계 가방 확보 0접시(빈손 꺼내기)" : "";
-                if (mode == "take") return Block("꺼낼 요리도 기다릴 요리도 없음" + got + cookNote, StepWhy.NothingToDo);
-                if (mode == "wait") return Block("기다릴 요리 없음(요리 중인 내 요리 없음)" + cookNote, StepWhy.NothingToDo);
-                if (mode == "") return Block("솥에 할 일 없음(꺼낼 것·넣을 짝·요리 중인 것·놓을 솥 없음)" + cookNote, StepWhy.NothingToDo);
-                return Block("넣기 후보 없음(빈 솥·맞는 재료 짝·출력 종류를 지금 관측에서 충족하지 못함)" + (f.Done > 0 ? $" — 이번 단계에 {f.Done}짝은 넣음" : "") + cookNote, StepWhy.NothingToDo);
+                if (mode == "take") return Block("꺼낼 요리도 기다릴 요리도 없음" + got + cookNote, StepWhy.NothingToDo, moveBlocked: f.CookNoWay, access: f.CookNoWay);
+                if (mode == "wait") return Block("기다릴 요리 없음(요리 중인 내 요리 없음)" + cookNote, StepWhy.NothingToDo, moveBlocked: f.CookNoWay);
+                if (mode == "") return Block("솥에 할 일 없음(꺼낼 것·넣을 짝·요리 중인 것·놓을 솥 없음)" + cookNote, StepWhy.NothingToDo, moveBlocked: f.CookNoWay);
+                if (!string.IsNullOrEmpty(f.CookShortWhy))
+                    return Block(f.CookShortWhy + (f.Done > 0 ? $" — 이번 단계에 {f.Done}짝은 넣음" : "") + cookNote, StepWhy.MaterialShort, moveBlocked: false);
+                return Block("넣기 후보 없음(빈 솥·맞는 재료 짝·출력 종류를 지금 관측에서 충족하지 못함)" + (f.Done > 0 ? $" — 이번 단계에 {f.Done}짝은 넣음" : "") + cookNote, StepWhy.NothingToDo, moveBlocked: f.CookNoWay, access: f.CookNoWay);
             }
         }
         return Block("이 단계 종류는 ① 규칙 밖", StepWhy.RuleGap);
@@ -595,36 +715,67 @@ public sealed class CraftScriptState : StepScriptState
         foreach (var r in rows) if (r.Role == CraftRole.SmeltWait && r.Key == runningKey) return true;
         return false;
     }
-    static string CleanFailText(string raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return "";
-        string s = raw.Trim();
-        if (s.StartsWith("실패:", StringComparison.Ordinal)) s = s.Substring(3).Trim();
-        return s;
-    }
-
     string LeftOutReason(IList<CraftRow> rows, float now, params string[] roles)
+        => LeftOutReason(rows, now, out _, roles);
+
+    string LeftOutReason(IList<CraftRow> rows, float now, out bool access, params string[] roles)
     {
+        access = false;
         if (roles == null || roles.Length == 0) return "";
         if (rows != null)
             foreach (var r in rows)
-                if (Array.IndexOf(roles, r.Role) >= 0 && _excl.TryGetValue(r.ExKey ?? "", out var ex) && now < ex.until)
+                if (Array.IndexOf(roles, r.Role) >= 0 && TryGetDefer(r.ExKey, now, out var ex))
                 {
-                    string clean = CleanFailText(ex.why);
-                    if (clean != "") return clean;
+                    string text = ex.Reason.Trim();
+                    if (!string.IsNullOrEmpty(text))
+                    {
+                        access = ex.Kind == DeferKind.Stall ? r.NamedFacility && FacilityWalk(r.Role) : AccessRow(r);
+                        return text;
+                    }
                 }
-        if (_lastFailWhy != "" && Array.IndexOf(roles, _lastFailRole) >= 0) return _lastFailWhy;
+        if (_lastFailWhy != "" && Array.IndexOf(roles, _lastFailRole) >= 0)
+        {
+            access = _accessKey != "";
+            return _lastFailWhy;
+        }
         return "";
     }
 
     // smelttake (L8 t=4119.5, O 판 A t=7353.9): the station walk left out now (its failure, e.g. no way) — where it goes in game
     // words (its stand's cell, no inner key) and why; "" none
-    string LeftOutWalk(IList<CraftRow> rows, float now)
+    string LeftOutWalk(IList<CraftRow> rows, float now, out bool access)
     {
+        access = false;
         foreach (var r in rows)
-            if ((r.Role == CraftRole.StationWalk || r.Role == CraftRole.CheckWalk) && _excl.TryGetValue(r.ExKey ?? "", out var ex) && now < ex.until)
-                return $"{WayNotes.PlaceSay(r.Key, "시설 곁 자리")}로 가기를 잠시 뺌({ex.why} — {ex.until - now:F0}초 뒤 다시 고름)";
+            if ((r.Role == CraftRole.StationWalk || r.Role == CraftRole.CheckWalk) && TryGetDefer(r.ExKey, now, out var ex))
+            {
+                access = ex.Kind == DeferKind.Stall ? r.NamedFacility : AccessRow(r);
+                return $"{WayNotes.PlaceSay(r.Key, "시설 곁 자리")}로 가기를 잠시 뺌({ex.Why} — {ex.Until - now:F0}초 뒤 다시 고름)";
+            }
         return "";
+    }
+
+    bool HasLeftOutWalk(IList<CraftRow> rows, float now, params string[] walkRoles)
+    {
+        if (walkRoles == null || walkRoles.Length == 0) return false;
+        if (rows != null)
+            foreach (var r in rows)
+                if (Array.IndexOf(walkRoles, r.Role) >= 0 && Excluded(r.ExKey, now))
+                    return true;
+        return _lastFailWhy != "" && Array.IndexOf(walkRoles, _lastFailRole) >= 0;
+    }
+
+    static List<string> CollectRelatedItems(CraftFacts f)
+    {
+        var raw = new List<string>();
+        if (f != null)
+        {
+            if (f.ShortItems != null) raw.AddRange(f.ShortItems);
+            if (!string.IsNullOrEmpty(f.ShortItem)) raw.Add(f.ShortItem);
+            if (!string.IsNullOrEmpty(f.StationId)) raw.Add(f.StationId);
+            else if (f.Step == GoalKind.Cook) raw.Add("CookingPot");
+        }
+        return AIStepResult.CleanRelatedItems(raw);
     }
 
     // the best-scored usable row of a role (place tiles: score order, design 2-3); ties: the first
@@ -642,11 +793,9 @@ public sealed class CraftStepRules : IStepRules
     public static readonly CraftStepRules It = new CraftStepRules();
     CraftStepRules() { }
     public string Area => "craft";
-    // the ① step kinds (design 6장): craft, smelt, place, store, take, give, drop, equip, hold; cook (요리 스크립트 2026-11-14: was
-    // AICook's with the decision model — 21ccac87 'the cooking pot stays AICook' — until a take with no where left the model
-    // walking the life list; with craftscript.off it is the decision model's as before)
     public bool Owns(GoalKind kind) => kind == GoalKind.Craft || kind == GoalKind.Smelt || kind == GoalKind.Place || kind == GoalKind.Store || kind == GoalKind.Take
-        || kind == GoalKind.Give || kind == GoalKind.Drop || kind == GoalKind.Equip || kind == GoalKind.Hold || kind == GoalKind.Cook;
+        || kind == GoalKind.Give || kind == GoalKind.Drop || kind == GoalKind.Equip || kind == GoalKind.Hold || kind == GoalKind.Unequip || kind == GoalKind.Cook
+        || kind == GoalKind.Sleep || kind == GoalKind.Use;
     public StepScriptState NewState(uint seed) => new CraftScriptState(seed);
     public StepPick Pick(IReadOnlyList<StepRow> rows, StepFacts facts, StepScriptState state)
     {
@@ -772,7 +921,31 @@ public static class HandStepDone
         if (stepSlot >= 0 || best == null || BagBetter(best.Value, bag, item)) return null;
         return $"이미 착용함: {item}({best.Value.Name})";
     }
+    public static string UnequipMet(bool gearReadable, string item, string where, int stepSlot, IEnumerable<HandItem> worn)
+    {
+        if (!gearReadable || worn == null) return null;
+        bool hasItem = !string.IsNullOrEmpty(item);
+        bool hasWhere = !string.IsNullOrEmpty(where) && where != "null";
+        bool hasSlot = stepSlot >= 0;
+        if (!hasItem && !hasWhere && !hasSlot) return null;
+        foreach (var w in worn)
+        {
+            if (!w.Wanted) continue;
+            if (hasSlot && w.Slot != stepSlot) continue;
+            if (hasItem && w.Item != item) continue;
+            return null;
+        }
+        if (hasItem && hasWhere && hasSlot) return $"이미 착용 해제함: {item}({where}, 슬롯 {stepSlot})";
+        if (hasItem && hasWhere) return $"이미 착용 해제함: {item}({where})";
+        if (hasItem && hasSlot) return $"이미 착용 해제함: {item}(슬롯 {stepSlot})";
+        if (hasItem) return $"이미 착용 해제함: {item}";
+        if (hasWhere && hasSlot) return $"이미 착용 해제함: {where}(슬롯 {stepSlot})";
+        if (hasWhere) return $"이미 착용 해제함: {where}";
+        return $"이미 착용 해제함: 슬롯 {stepSlot}";
+    }
 }
+
+public enum UnequipBlockKind { None = 0, NoRoom = 1, Rejected = 2, Unreadable = 3 }
 
 // 전투 사건 등록 (2026-11-14, 전투 impl-2a2 6절 · 설계 5.3): the ① rules' time away while the combat script holds a member's fight,
 // by the combat script's events instead of CombatScriptAway's call on every held frame. Taken → that member is held and its rules
@@ -785,7 +958,7 @@ public static class HandStepDone
 public sealed class CraftCombatHold
 {
     readonly HashSet<string> _held = new HashSet<string>(StringComparer.Ordinal);
-    readonly Action<string> _away;          // the brain: that member's CraftScriptState.Away() (nothing with the switch off or no state)
+    readonly Action<string> _away;          // the member's CraftScriptState.Away() when the state exists
     public int Takes, Releases, Ignored;    // Taken received, Released that ended a hold, Released ignored (no hold)
     public CraftCombatHold(Action<string> away) { _away = away; }
     public static CraftCombatHold Listening(Action<string> away) { var h = new CraftCombatHold(away); h.Listen(); return h; }
@@ -806,5 +979,101 @@ public sealed class CraftCombatHold
         if (!_held.Remove(r.Member ?? "")) { Ignored++; return; }
         Releases++;
         _away?.Invoke(r.Member ?? "");
+    }
+}
+
+// Per-call recipe requirement and counted stock for craft material shortage evaluation.
+public readonly struct CraftMaterialRow
+{
+    public readonly string Item;
+    public readonly int NeedPerCall;
+    public readonly int Bag;
+    public readonly int Chest;
+
+    public CraftMaterialRow(string item, int needPerCall, int bag, int chest)
+    {
+        Item = item ?? "";
+        NeedPerCall = needPerCall;
+        Bag = bag;
+        Chest = chest;
+    }
+}
+
+// Evaluated craft material shortage state for one craft step look.
+public sealed class CraftShortageResult
+{
+    public bool MaterialShort;
+    public string ShortItem = "";
+    public string ShortText = "";
+    public List<string> ShortItems = new List<string>();
+}
+
+// Pure craft material shortage evaluation: decides feasibility on one call, expands reported counts to all remaining calls when blocked.
+public static class AICraftShortage
+{
+    public static int RemainingCalls(int remaining, int baseOutput)
+    {
+        if (remaining <= 0) return 1;
+        int per = Math.Max(1, baseOutput);
+        return (int)Math.Min(int.MaxValue, ((long)remaining + per - 1) / per);
+    }
+
+    public static CraftShortageResult Evaluate(
+        IList<CraftMaterialRow> rows,
+        int remaining,
+        int baseOutput,
+        bool chestsCounted,
+        string nearLabel,
+        Func<string, string> baseNote = null)
+    {
+        var res = new CraftShortageResult();
+        if (rows == null || rows.Count == 0) return res;
+        bool shortOne = false;
+        string firstOneShort = "";
+        for (int i = 0; i < rows.Count; i++)
+        {
+            var x = rows[i];
+            if (AIStockJudge.Short(x.NeedPerCall, x.Bag, x.Chest))
+            {
+                shortOne = true;
+                if (firstOneShort == "") firstOneShort = x.Item;
+            }
+        }
+        if (!shortOne) return res;
+        int calls = RemainingCalls(remaining, baseOutput);
+        var parts = new List<string>();
+        string firstTotalShort = "";
+        string label = nearLabel ?? "";
+        for (int i = 0; i < rows.Count; i++)
+        {
+            var x = rows[i];
+            long totalNeed = (long)calls * x.NeedPerCall;
+            bool lacksOne = AIStockJudge.Short(x.NeedPerCall, x.Bag, x.Chest);
+            bool lacksTotal = calls > 1 ? AIStockJudge.Short(totalNeed, x.Bag, x.Chest) : lacksOne;
+            if (!lacksOne && !lacksTotal) continue;
+            if (firstTotalShort == "") firstTotalShort = x.Item;
+            res.ShortItems.Add(x.Item);
+            string note = chestsCounted && baseNote != null ? (baseNote(x.Item) ?? "") : "";
+            string scope = chestsCounted
+                ? $"가방 {x.Bag}, {label} {x.Chest}{note}"
+                : $"가방 {x.Bag}개; 목표가 만들 곳 where를 정하지 않아 상자는 셈에 넣지 않음";
+            parts.Add($"{x.Item} {(long)x.Bag + x.Chest}/{totalNeed}({scope})");
+        }
+        res.MaterialShort = true;
+        res.ShortItem = firstOneShort != "" ? firstOneShort : firstTotalShort;
+        res.ShortText = string.Join(", ", parts);
+        return res;
+    }
+
+    // Applies a non-count share constraint reason while preserving first-item repeat key and item list.
+    public static void ApplyShareShort(CraftFacts f, string text, IList<string> items, bool clearChestUnknown)
+    {
+        if (f == null || string.IsNullOrEmpty(text)) return;
+        f.MaterialShort = true;
+        if (clearChestUnknown) f.ChestUnknown = false;
+        f.ShortText = text;
+        string first = AIPlanShare.FirstItem(text, items);
+        if (f.ShortItem == "") f.ShortItem = first;
+        if (!string.IsNullOrEmpty(first)) f.ShortItems.Add(first);
     }
 }

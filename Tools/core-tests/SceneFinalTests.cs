@@ -1,18 +1,15 @@
 // S0 final review (S0-최종검수.md) fixes:
-//  F1  a first read's provider time (the game's calculation the read stands for, e.g. the dig-in Progress() path search
-//      behind skill.progress) is not the recording's: it leaves readMs and the sums built on it (prepAllMs, prepTotalMs,
-//      the scenes-off windowMs) and is shown alone (liveCalcMs).
+//  F1  the first read's provider time (liveCalcMs) stays separate from the recording cost.
 //  F2  an agent's whole capture (a reset) is warmed up over the frames before it (AIWState.Warm): S / plain M fields
 //      into the last-copy cache, each hooked M field frozen whole with its hooks noted from then on (PostNotes, applied
 //      after the copy), the view's tiles into the tile journal; until done the capture is left out (noCapture(warm)).
 //      The copy-then-notes rule is checked here on a journal: a copy taken at any moment after the notes began, followed
 //      by every note since, is the field as it is at the capture.
-//  S1, S2, S3, S4, S6 small fixes (sources).
+//  Observation capture, journal order and view grid reuse.
 // The game side is Unity code: these read its sources where the Core parts cannot run it.
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 
 public static class SceneFinalTests
 {
@@ -43,17 +40,16 @@ public static class SceneFinalTests
 
         string w = Src("AILiveWorld.cs");
         int get = w.IndexOf("public string Get(string key)", StringComparison.Ordinal);
-        int getEnd = get < 0 ? -1 : w.IndexOf("public void RecordCall(", get, StringComparison.Ordinal);
+        int getEnd = get < 0 ? -1 : w.IndexOf("finally { _readTicks", get, StringComparison.Ordinal);
         string body = get < 0 || getEnd < 0 ? "" : w.Substring(get, getEnd - get);
-        Program.Check(body.Contains("string lv = LiveTimed(key);") && body.Contains("v = LiveTimed(key);") && body.Contains("Live(key, sample: true)")
-                && !System.Text.RegularExpressions.Regex.IsMatch(body.Replace("Live(key, sample: true)", ""), @"[^d]Live\(key\)"),
-            "SCENE-FINAL F1: the first read and pin.off reads are timed apart (LiveTimed); the pin-diff sample stays the recording's (Live, sample)");
-        Program.Check(w.Contains("public double ReadMs => Ms(Math.Max(0, _readTicks - _liveTicks));") && w.Contains("st.Window(SnapMs + (Capture?.Ms ?? 0), ReadMs, LiveCalcMs);"),
-            "SCENE-FINAL F1: ReadMs is the window's reads without the providers' time; the stats get both");
-        string log = Src("AISceneLog.cs");
-        Program.Check(log.Contains("_offStats.Add(window.SnapMs, window.ReadMs, window.LiveCalcMs)") && log.Contains("_stats.PrepAll(obs + (window?.ReadMs ?? 0) + mainMs)")
-                && !log.Contains("LiveCalcMs + mainMs") && !log.Contains("LiveCalcMs) + mainMs"),
-            "SCENE-FINAL F1: prepAllMs, prepTotalMs and the scenes-off windowMs are made of ReadMs (without the providers' time)");
+        Program.Check(body.Contains("v = LiveTimed(key);") && !body.Contains("Live(key)")
+            && w.Contains("finally { _liveTicks += Stopwatch.GetTimestamp() - t0; }")
+            && w.Contains("public double ReadMs => Ms(Math.Max(0, _readTicks - _liveTicks));") && w.Contains("public double LiveCalcMs => Ms(_liveTicks);"),
+            "SCENE-FINAL F1: first-read provider time is measured separately from the window's read cost");
+        string prep = Src("AIBrain.Preparation.cs"), log = Src("AISceneLog.cs");
+        Program.Check(prep.Contains("double obsMs = hookMs + recordingMs + (job.Context.World?.SnapMs ?? 0);")
+            && prep.Contains("if (AISceneLog.On) AISceneLog.ObservationCost(obsMs);") && log.Contains("_stats.Observation(ms);"),
+            "SCENE-FINAL F1: an observation records its hook, capture and snapshot time at preparation");
     }
 
     // ---- F2: the copy-then-notes rule
@@ -131,7 +127,7 @@ public static class SceneFinalTests
         string cap = Src("AIWCapture.cs");
         Program.Check(cap.Contains("bool warming = agent != null && !AIWState.Ready(agent);") && cap.Contains("c.Marks.Add(\"noCapture(warm)\")")
                 && cap.Contains("if (agent != null && !warming)"),
-            "SCENE-FINAL F2: until the warm-up is done a capture is left out and its scene says noCapture(warm)");
+            "SCENE-FINAL F2: a warming observation is marked noCapture(warm) and skips freezing");
         string loop = Src("AIBrain.Loop.cs");
         Program.Check(loop.Contains("AIWState.Warm(AIAgent.Cur, server, player)"), "SCENE-FINAL F2: the brain tick runs the warm-up's slice");
         // nothing the warm-up does goes into a decision: it only reads (the S / M fields, the tiles) and fills the recording's caches
@@ -149,14 +145,25 @@ public static class SceneFinalTests
             "SCENE-FINAL S3: the view grid's lists are used again (the capture gives them back)");
         string w = Src("AILiveWorld.cs"), ex = Src("AIBrain.Candidates.Explore.cs");
         Program.Check(w.Contains("Record.Marks.Add(\"missing(calc:\" + (kind ?? \"?\") + \")\")") && ex.Contains("UseCalc(st._frontierCalc?.Id, age, moved, \"explore.frontier\")"),
-            "SCENE-FINAL S1: a frontier result in use with no calculation record marks its scene missing(calc:explore.frontier)");
+            "SCENE-FINAL S1: the observation marks a missing frontier calculation");
+        int freeze = cap.IndexOf("c.Frame = AIWState.Freeze(", StringComparison.Ordinal);
+        int queue = cap.IndexOf("AISceneLog.CaptureState(c);", StringComparison.Ordinal);
+        int close = cap.IndexOf("c.TileRev = AIWTiles.Close(out c.TileLine);", StringComparison.Ordinal);
+        int journal = cap.IndexOf("AISceneLog.Journal(c.TileLine);", StringComparison.Ordinal);
+        int release = cap.IndexOf("AIObservation.ReleaseGrid(o);", StringComparison.Ordinal);
+        Program.Check(freeze >= 0 && queue > freeze && close > queue && journal > close && release > journal,
+            "SCENE-FINAL: freeze and queue state before closing the visible tiles and returning the grid");
         string log = Src("AISceneLog.cs");
-        Program.Check(log.Contains("if (window.Capture == null) s.W.Marks.Add(\"noCapture\");"), "SCENE-FINAL S6: a scene with no wide capture says noCapture");
-        string cands = Src("AIBrain.Candidates.cs"), loop = Src("AIBrain.Loop.cs");
-        Program.Check(cands.Contains("var win = Window(server, player, prefetch);") && cands.Contains("win.Pre = pre;")
-                && loop.Contains("var prose = AISceneLog.On ? new List<KeyValuePair<string, string>>() : null;"),
-            "SCENE-FINAL S2: the pre-assembly list and the prose list are made only while scenes are recorded (the window is asked for as before)");
-        string replay = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "decision-replay", "Program.cs"));
-        Program.Check(replay.Contains("files cut short (scenes after the cut are not in the count)"), "SCENE-FINAL S4: verify names a play file cut short");
+        int process = log.IndexOf("AIWState.Process(it.CapState.Frame)", StringComparison.Ordinal);
+        int state = log.IndexOf("WriteJournal(d.StateLine,", StringComparison.Ordinal);
+        int mem = log.IndexOf("WriteJournal(d.MemLine,", StringComparison.Ordinal);
+        int events = log.IndexOf("foreach (var ev in d.Events)", StringComparison.Ordinal);
+        Program.Check(process >= 0 && state > process && mem > state && events > mem
+            && log.Contains("WriteJournal(it.JLine, it.Dir, it.World)") && log.Contains("AIWState.MemRevOfSeq(it.CalcAgent, it.CalcSeq)"),
+            "SCENE-FINAL: writer processes the frozen frame, state, memory and corrections in order and resolves the calculation's revision");
+        Program.Check(log.Contains("if (!queued) { AIWState.Unsync(c.Frame.Agent); return; }")
+            && log.Contains("if (line.Kind == \"tile\") AIWTiles.Reset(); else AIWState.Unsync(line.Agent);")
+            && log.Contains("AIWState.RequestReset(it.CapState.Frame.Agent);"),
+            "SCENE-FINAL: queue drops and writer failures force resynchronization");
     }
 }

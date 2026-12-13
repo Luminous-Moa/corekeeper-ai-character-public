@@ -128,21 +128,21 @@ public static class SalvTakeTests
         Program.Check(new World { ItemThere = false }.Boundary(0) == AIMaintenanceRules.AutoTakeNone, "SALVTAKE 10: the station slot no longer holds the put item exactly — nothing taken");
 
         // ---- the wiring (read from the sources): the hook in the brain tick after the base-design moves and before the scripts'
-        // apply; the take is the model's choice's (ReturnCandidate → SalvageReturnSkill); the switch default on; the report line
+        // apply; the take is the return candidate's (ReturnCandidate → SalvageReturnSkill); the switch default on; the report line
         string scripts = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
         string loop = Repo.Read(Path.Combine(scripts, "AIBrain.Loop.cs"));
         int widen = loop.IndexOf("AIBaseWidenRun.Owns(server, player, now)) return;", StringComparison.Ordinal), hook = loop.IndexOf("if (SalvTakeOwns(server, player, now)) return;", StringComparison.Ordinal),
-            apply = loop.IndexOf("StepScriptApply(server, player, now);", StringComparison.Ordinal), answers = loop.IndexOf("HandleResponse(server, player, now);", StringComparison.Ordinal);
-        string maint = File.ReadAllText(Path.Combine(scripts, "AIMaintenance.cs"));
+            apply = loop.IndexOf("StepScriptApply(server, player, now);", StringComparison.Ordinal);
+        string maint = File.ReadAllText(Path.Combine(scripts, "AIMaintenance.Salvage.cs"));
         int at = maint.IndexOf("public static AICandidate AutoTake(", StringComparison.Ordinal), atEnd = at < 0 ? -1 : maint.IndexOf("public static void AutoTakeFailed(", at, StringComparison.Ordinal);
         string body = at >= 0 && atEnd > at ? maint.Substring(at, atEnd - at) : "";
         string hookSrc = File.ReadAllText(Path.Combine(scripts, "AIBrain.SalvTake.cs"));
         string dec = File.ReadAllText(Path.Combine(scripts, "AIDecisions.cs"));
-        Program.Check(widen > 0 && hook > widen && apply > hook && answers > hook
+        Program.Check(widen > 0 && hook > widen && apply > hook && loop.IndexOf("TryApplyHeld(server, player, now);", StringComparison.Ordinal) < widen
             && body.Contains("AIMaintenanceRules.AutoTake(f)") && body.Contains("ReturnCandidate(world, player, null)") && body.Contains("GoalResumes = ResumesIt(world, player, s, p, SalvageGoal())")
             && maint.Contains("p.AutoNote") && hookSrc.Contains("AIActions.Make(c)") && hookSrc.Contains("CancelPendingChoices(why)") && hookSrc.Contains("AITestSwitches.SalvTake")
             && hookSrc.Contains("AIMaintenance.AutoTakeFailed(") && dec.Contains("public const bool SalvTakeDefaultOn = true;") && dec.Contains("\"salvtake.off\""),
-            "SALVTAKE 11: wiring — the hook after the base-design moves and before the scripts' apply / the model's answers; AutoTake judges by the rule and starts ReturnCandidate's take (the model's '되찾기' request); the switch salvtake.off, on by default; the verdict's words on the report line");
+            "SALVTAKE 11: wiring — the hook after the base-design moves and before script application, after held work; AutoTake judges by the rule and starts ReturnCandidate's take (the '되찾기' request); the switch salvtake.off, on by default; the verdict's words on the report line");
 
         // ---- 검수 중-2: after the host's /ai stop nothing is started until a new goal; a goal that salvages it is still 'continuing'
         var stop = new World { HostStopped = true };

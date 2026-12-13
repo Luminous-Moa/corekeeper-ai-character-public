@@ -61,13 +61,13 @@ public static class MemSnapshotTests
 JOIN event_entities ee ON ee.event_id = e.event_id AND ee.role = 'zone' JOIN entities en ON en.entity_id = ee.entity_id LEFT JOIN event_places p ON p.event_id = e.event_id WHERE e.kind = 'avoid_set' ORDER BY e.event_id"));
         C(zones == "mem,avoid_set,6,1,tile:40,-20,40,-20,2,-2 | mem,avoid_set,3,1,core,∅,∅,∅,∅" && N(db, "SELECT COUNT(*) FROM events WHERE source = 'exp'") == 0,
             $"MDB-SN1 avoid zones: avoid_set events of source mem (snapshot:true; never read as experience rows), the zone role and place as an exp avoid_set gets [{zones}]");
-        C(Payload(db, "memory", 0) == "{\"part\":\"memory\",\"first\":true,\"held\":{\"ore\":2,\"water\":2,\"farm\":1,\"station\":2,\"chest\":2,\"zone\":0,\"find\":0,\"nodamage\":0,\"seen\":0,\"visited\":0},\"finds_kept\":false,\"written\":{\"tiles\":5,\"objects\":4,\"zones\":0,\"finds\":0,\"nodamage\":0,\"cells\":0}}"
+        C(Payload(db, "memory", 0) == "{\"part\":\"memory\",\"first\":true,\"held\":{\"ore\":2,\"water\":2,\"farm\":1,\"station\":2,\"chest\":2,\"zone\":0,\"find\":0,\"nodamage\":0},\"finds_kept\":false,\"written\":{\"tiles\":5,\"objects\":4,\"zones\":0,\"finds\":0,\"nodamage\":0}}"
           && Payload(db, "avoid", 0) == "{\"part\":\"avoid\",\"first\":true,\"held\":{\"ore\":0,\"water\":0,\"farm\":0,\"station\":0,\"chest\":0,\"zone\":2},\"written\":{\"tiles\":0,\"objects\":0,\"zones\":2}}",
             $"MDB-SN1 the state_snapshot payloads: first, what was held, what was written [{Payload(db, "memory", 0)}] [{Payload(db, "avoid", 0)}]");
         long rows0 = Count(db);
         f.Snapshot(Memory(2000)); f.Snapshot(Avoid(2000));
         w.Stop(2000);
-        C(Count(db) == rows0 + 2 && Payload(db, "memory", 1).Contains("\"first\":false") && Payload(db, "memory", 1).EndsWith("\"written\":{\"tiles\":0,\"objects\":0,\"zones\":0,\"finds\":0,\"nodamage\":0,\"cells\":0}}")
+        C(Count(db) == rows0 + 2 && Payload(db, "memory", 1).Contains("\"first\":false") && Payload(db, "memory", 1).EndsWith("\"written\":{\"tiles\":0,\"objects\":0,\"zones\":0,\"finds\":0,\"nodamage\":0}}")
           && Payload(db, "avoid", 1).EndsWith("\"written\":{\"tiles\":0,\"objects\":0,\"zones\":0}}") && N(db, "SELECT COUNT(*) FROM observations") == 5,
             $"MDB-SN1 the same state at the next attach: two state_snapshot events and nothing else (first false, written 0) [{Payload(db, "memory", 1)}]");
     }
@@ -98,7 +98,7 @@ JOIN event_entities ee ON ee.event_id = e.event_id AND ee.role = 'zone' JOIN ent
         string marks = Join(Rows(db, "SELECT t.mark, t.x, t.y, k.source_id, t.state, e.kind, t.change_utc FROM tile_marks t JOIN events e ON e.event_id = t.change_event LEFT JOIN entities k ON k.entity_id = t.what_entity ORDER BY t.mark, t.x, t.y"));
         C(marks == "farm,5,5,∅,present,state_snapshot,700 | ore,10,20,TinOre,present,state_snapshot,1900 | ore,11,20,∅,present,state_snapshot,901 | ore,12,20,CopperOre,present,state_snapshot,1901 | water,1,1,∅,present,state_snapshot,800 | water,1,2,∅,gone,tiles_changed,1500",
             $"MDB-SN2 tiles: the other ore kind and the new tile written (change = the second snapshot); the water the database saw gone after the game's time stays gone; the tiles the game no longer holds stay [{marks}]");
-        C(Payload(db, "memory", 1).EndsWith("\"written\":{\"tiles\":2,\"objects\":1,\"zones\":0,\"finds\":0,\"nodamage\":0,\"cells\":0}}") && Join(Rows(db, "SELECT e.source_id, o.identity FROM observations o JOIN entities e ON e.entity_id = o.entity_id WHERE o.x = 3 AND o.y = 3 ORDER BY o.observation_id")) == "snap:Workbench@3,3,first | snap:Anvil@3,3,first"
+        C(Payload(db, "memory", 1).EndsWith("\"written\":{\"tiles\":2,\"objects\":1,\"zones\":0,\"finds\":0,\"nodamage\":0}}") && Join(Rows(db, "SELECT e.source_id, o.identity FROM observations o JOIN entities e ON e.entity_id = o.entity_id WHERE o.x = 3 AND o.y = 3 ORDER BY o.observation_id")) == "snap:Workbench@3,3,first | snap:Anvil@3,3,first"
           && N(db, "SELECT COUNT(*) FROM observations o JOIN entities e ON e.entity_id = o.entity_id WHERE e.source_id LIKE 'snap:Furnace%' OR e.source_id = 'snap:Anvil@9,9'") == 0
           && Join(Rows(db, "SELECT o.aspect, o.observed_utc FROM observations o WHERE o.x = 8 AND o.y = 6 ORDER BY o.observation_id")) == "presence,961 | absence,1500",
             $"MDB-SN2 objects: the furnace current by its live look not added; the anvil on the workbench's tile added (another kind: first, not linked); 묶음④ review 사소-1: an anvil older than the furnace look on its tile and the chest older than the absence the database saw are not put back [{Payload(db, "memory", 1)}]");
@@ -159,7 +159,7 @@ JOIN event_entities ee ON ee.event_id = e.event_id AND ee.role = 'zone' JOIN ent
             main.Add(sw.Elapsed.TotalMilliseconds);
             sw.Restart(); w.Flush(20000); first.Add(sw.Elapsed.TotalMilliseconds);
             sw.Restart(); new AIMemFeed(w, "claude").Snapshot(Big(2000)); w.Flush(20000); again.Add(sw.Elapsed.TotalMilliseconds);
-            C(w.Rejected == 0 && N(db, "SELECT COUNT(*) FROM tile_marks") == 2127 && Payload(db, "memory", 1).EndsWith("\"written\":{\"tiles\":0,\"objects\":0,\"zones\":0,\"finds\":0,\"nodamage\":0,\"cells\":0}}"),
+            C(w.Rejected == 0 && N(db, "SELECT COUNT(*) FROM tile_marks") == 2127 && Payload(db, "memory", 1).EndsWith("\"written\":{\"tiles\":0,\"objects\":0,\"zones\":0,\"finds\":0,\"nodamage\":0}}"),
                 $"MDB-SN5 run {run + 1}: the large snapshot written whole the first time (2127 tiles), nothing the second");
             w.Stop(3000);
         }
@@ -190,7 +190,7 @@ JOIN event_entities ee ON ee.event_id = e.event_id AND ee.role = 'zone' JOIN ent
         int rc; try { rc = MemDbReplay.Run(wd, db, null); } finally { Console.SetOut(o); }
         string text = sw.ToString();
         C(rc == 0 && text.Contains("claude: exp events 3/3 in the file's order=True") && text.Contains("ore 2/2, water 2/2, farm 1/1, stations 2/2, chests 2/2, zones in force 2/2 (the snapshot set 1)")
-          && text.Contains("grants 5/5; finds 0/0, no-damage 0/0, exits 0/0 OK") && text.Contains("utterances 3/3 lines in the file's order=True; audience rows 1/1"),
+          && text.Contains("grants 5/5; finds 0/0, no-damage 0/0, exits 0/0, seen 0/0 (visited1=0) OK") && text.Contains("utterances 3/3 lines in the file's order=True; audience rows 1/1"),
             $"MDB-SN6 the replay tool on a made-up world: events in order (two sessions), the snapshot (a repeated water tile once, a pot beside the workbench, the opened chest's contents), the zone already set by events.jsonl not set again, grants, chat lines and audience (a line said while claude's play had stopped: away, no row — the time line rule) [{text.Replace("\r", "").Replace("\n", " / ")}]");
         C(N(db, "SELECT COUNT(*) FROM observation_items") == 2 && N(db, "SELECT COUNT(*) FROM utterance_audience WHERE member_id = 'gpt'") == 0,
             "MDB-SN6 the opened chest's two kinds; gpt (in plays, not in the folder: not attached) has no audience row");

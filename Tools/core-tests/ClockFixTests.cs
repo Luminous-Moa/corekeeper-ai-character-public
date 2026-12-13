@@ -1,6 +1,4 @@
-// CLK: 전투 시계 고침 (2026-11-13, work/2026-11/2026-11-13-전투시계고침.md). The old combat code reads the enemies' game timers
-// (attack phase, attack cooldown, the charger's cooldown) with the server simulation clock AIBlastWatch.SimNow (fix13), not the
-// world / frame clock World.Time.ElapsedTime, which runs ahead of it after long frames (remaining times read too short).
+// CLK: verify that game timers use the server simulation clock. World time advances ahead of it after long frames.
 // Wiring checks on the Unity sources (read as text), in the style of DetonateTests G1. 검수 반영 S1: the sweep covers the whole
 // Scripts tree (not a hand list), reads nested parentheses, includes IsTimerElapsed and compares with an explicit site list.
 using System;
@@ -26,7 +24,6 @@ public static class ClockFixTests
     // every game timer evaluated against a time in the swept tree: file, the call, its argument (exactly)
     static readonly (string file, string call, string arg)[] Allowed =
     {
-        ("AIFightSkill.cs", "GetRemainingTime", "now"),       // AIEnemyTell.Left: now = the caller's SimNow (CombatMenu tellNow)
         ("AIChargeWatch.cs", "GetRemainingTime", "simNow"),   // Sample: SimNow read once a frame in Frame
         ("AIDetonate.cs", "GetRemainingTime", "simNow"),      // fix13 AIBlastWatch.Update
         ("AIRangeProbe.cs", "GetRemainingTime", "simNow"),    // TEST ONLY 원거리 R0 측정: an enemy's attack cooldown on AIBlastWatch.SimNow
@@ -100,22 +97,6 @@ public static class ClockFixTests
         Program.Check(world.Count == 1 && world[0] == "AIDetonate.cs" && Src("AIDetonate.cs").Contains("public static double Now(World server) { try { return server.Time.ElapsedTime; }"),
             $"CLK 3: World.Time.ElapsedTime is read only by AIBlastWatch.Now (the watch's own spans, fix13) (found in: {string.Join(", ", world)})");
 
-        // CLK 1: AIEnemyTell.Read reads its timers with the now its caller gives; the only caller gives SimNow, once per menu
-        string fight = Src("AIFightSkill.cs"), cc = Src("AIBrain.CombatChoices.cs");
-        int read = fight.IndexOf("public static AttackTell Read(World server, Entity player, SeenEnemy e, double now)");
-        int end = read >= 0 ? fight.IndexOf("\n    }\n", read) : -1;
-        string body = read >= 0 && end > read ? fight.Substring(read, end - read) : "";
-        int lefts = Regex.Matches(body, @"Left\([^()]*, now\)").Count;
-        Program.Check(read >= 0 && lefts == 5 && !Regex.IsMatch(body, @"\bnow\s*="),
-            $"CLK 1: AIEnemyTell.Read takes now as a parameter and its five timer reads (charge cooldown, melee / jump / range phase, attack cooldown) use it (found {lefts})");
-        Program.Check(fight.Contains("try { return math.max(0f, t.GetRemainingTime(now)); }"), "CLK 1: Left reads GetRemainingTime with the now it is given");
-        var callers = new List<string>();
-        foreach (var f in Directory.GetFiles(Scripts, "*.cs", SearchOption.AllDirectories))
-            foreach (Match m in Regex.Matches(NoComments(File.ReadAllText(f)), @"AIEnemyTell\.Read\(([^;]*)\);")) callers.Add(m.Groups[1].Value);
-        Program.Check(cc.Contains("double tellNow = AIBlastWatch.SimNow(server, out string tellClock);") && callers.Count == 1 && callers[0].Trim() == "server, player, e, tellNow)"
-            && cc.IndexOf("double tellNow = AIBlastWatch.SimNow(") < cc.IndexOf("AIEnemyTell.Read(server, player, e, tellNow)"),
-            $"CLK 1: the one caller (CombatMenu) reads SimNow once and hands it to every Read (callers {callers.Count})");
-
         // CLK 2: AIChargeWatch: the charger's cooldown left with SimNow, read once a frame and handed to Sample
         string charge = Src("AIChargeWatch.cs");
         Program.Check(charge.Contains("double simNow = AIBlastWatch.SimNow(server, out string clock);") && charge.Contains("Sample(em, b, tick, now, simNow, clock, lag);")
@@ -128,9 +109,6 @@ public static class ClockFixTests
             && charge.Contains("\" cd=\" + AIFmt.F(b.cdLeft, 2) : \"\")} clock={clock} lag={AIFmt.F(lag, 2)}\");")
             && charge.IndexOf("b.cdLeft = c.cooldownTimer.GetRemainingTime(simNow)") < charge.IndexOf("Log(em, b, old, ph, c, hp, now, clock, lag);"),
             "CLK 5: the CHARGE phase line names the cooldown left (read before it), the clock path (net | tick | world) and world − simulation");
-        Program.Check(cc.Contains("string tellLog = tellSummary == \"\" ? \"\" : $\"clock={tellClock} lag={AIFmt.F(AIBlastWatch.Now(server) - tellNow, 2)}; {tellSummary}\";")
-            && cc.Contains("c.tellNote = tellLog; }") && cc.Contains("Trim(chosen.tellNote, 170)"),
-            "CLK 5: the COMBAT-CHOICE line's tell note starts with the clock path and the lag (no tell: no note, tell=no as before)");
 
         // CLK 4: SimNow itself is fix13's (unchanged: net, else tick / rate, else the world clock)
         string det = Src("AIDetonate.cs");

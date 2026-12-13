@@ -250,9 +250,6 @@ public static class TestCmdTests
         Program.Check(AITestRules.SceneLine(false, "melee-1v1", wall, 124000, 27.26f) == "TEST-ONLY scene end name=melee-1v1 wall=2026-11-10T21:05:09 tick=124000 dur=27.3"
             && AITestRules.SceneLine(false, "x", wall, -1, -1f) == "TEST-ONLY scene end name=x wall=2026-11-10T21:05:09 tick=-1 dur=-1.0",
             "TC65. scene line: end adds dur= (one decimal; -1.0 without a begin; tick -1 when not read)");
-        Program.Check(AITestRules.IsSceneLine("TEST-ONLY scene begin name=a wall=x tick=1") && AITestRules.IsSceneLine(AITestRules.SceneLine(false, "a", wall, 1, 2f))
-            && !AITestRules.IsSceneLine("TEST-ONLY hp: AI health 1 -> 2") && !AITestRules.IsSceneLine("SCENE-STATS x") && !AITestRules.IsSceneLine(null),
-            "TC66. the scene lines (and only they, of the TEST-ONLY lines) also go into the decision log");
     }
 
     // A script host for the checks: records what the run did; the waits answer from its fields.
@@ -409,15 +406,17 @@ public static class TestCmdTests
             && AITestRules.EarlierGrave(true, true, before, 7),
             "TC154. return R3: no list read alive, no testcmds.on, arena return off = the loss record is as without the test");
 
-        // merge of ai-character 4c9c6173: the goal 정비 words pass the maintenance form of that branch — a full where, the kind alone, none
+        // merge of ai-character 4c9c6173: the goal 정비 words pass the maintenance form — upgrade requires both item and slot
         bool formOk = true;
         foreach (string wv in new[] { "where=station:UpgradeForge@-46,16", "where=station:UpgradeForge", null })
         {
-            var mw = new List<string> { "upgrade", "slot=12" }; if (wv != null) mw.Add(wv);
-            formOk &= AITestRules.ParseMaintain(mw, out string fm, out _, out int fs, out string fw, out _) && AIMaintenanceRules.Check(new PlanStep("maintain", null, 1, fw, -1, fs, fm)) == null;
+            var mw = new List<string> { "upgrade", "IronPick", "slot=12" }; if (wv != null) mw.Add(wv);
+            formOk &= AITestRules.ParseMaintain(mw, out string fm, out string fi, out int fs, out string fw, out _) && AIMaintenanceRules.Check(new PlanStep("maintain", fi, 1, fw, -1, fs, fm)) == null;
         }
-        Program.Check(formOk && AITestRules.ParseMaintain(new[] { "upgrade", "where=chest:1,2" }, out string bm, out _, out int bs, out string bw, out _) && AIMaintenanceRules.Check(new PlanStep("maintain", null, 1, bw, -1, bs, bm)) != null,
-            "TC157. goal 정비 after the merge: where=station:<ID>@x,y, the kind alone and no where pass the maintenance form; another where is refused by it");
+        bool upgradeNoItemRefused = AITestRules.ParseMaintain(new[] { "upgrade", "slot=12" }, out string um, out string ui, out int us, out string uw, out _)
+            && AIMaintenanceRules.Check(new PlanStep("maintain", ui, 1, uw, -1, us, um)) != null;
+        Program.Check(formOk && upgradeNoItemRefused && AITestRules.ParseMaintain(new[] { "upgrade", "IronPick", "slot=12", "where=chest:1,2" }, out string bm, out string bi, out int bs, out string bw, out _) && AIMaintenanceRules.Check(new PlanStep("maintain", bi, 1, bw, -1, bs, bm)) != null,
+            "TC157. goal 정비: upgrade with item+slot accepts station@x,y / bare station / omitted where, refuses omitted item and non-station where");
 
         var fill = new List<(int slot, int item, int amount)>();
         AITestRules.FillRemember(fill, 12, 5, 1); AITestRules.FillRemember(fill, 13, 5, 1); AITestRules.FillRemember(fill, 12, 5, 1);

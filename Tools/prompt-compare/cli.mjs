@@ -7,12 +7,17 @@
 //   build      --run <run>   needs the last checks of tree-new and tree-old held -> prompts/<id>/{old,new}.txt, meta.json (brief_chunks: the varying
 //              brief sections of each side)
 //              --pair base-1|1-2 [--strip a.b,…]: the step pairs (rebuild.mjs PAIRS) -> prompts-<pair>/; metrics --prompts prompts-<pair>
+//              --stage 9b --a <bodies> --b <bodies> --a-rev <commit> --b-rev <commit> [--no-a17]: the no-change gate (rebuild.mjs build9b): the bodies
+//              compared as bytes, each kept scene rebuilt by each tree with its own body, briefs / first turns / sys_hashes compared
+//              -> prompts-9b/, build-9b.json; exit 1 on any difference, a missing pair or nothing compared
+//   wire       --stage 9b --a <bodies> --b <bodies> [--a-rev <commit>] [--b-rev <commit>] [--no-a17] [--out <file>]   the bodies the game sent, paired
+//              by report and compared as bytes (firstreport.mjs compareWireDirs; --no-a17 requires exact byte match with no A17 drops); exit 1 on a difference, a missing pair or no pair
 //   goalfacts-vs-text --run <run> [--tree new]   per scene with body.goal_facts: the fact lines the tree selects from the goal values
 //              against those from the report's words (no goal_facts) -> goalfacts-vs-text.json; exit 1 when a scene differs (each named)
 //   metrics    --run <run> [--stage N] [--repo <repo> --base <commit> --head <commit>] [--classified <file>] [--except-b3 id,…] [--closed fact/key=text]… [--allow-unmeasured] [--allow-person] -> metrics.json
 //              --prompts-dir <dir> [--stage N] [--repo <dir> --rev <rev>] [--baseline <metrics-single.json>] [--allow-unmeasured] [--allow-person] [--out <file>]
 //              (the stage's rules: stage-rules.json; single-run baseline file: metrics-single.json saved in the previous passed live-run result folder of the same stage; generate the initial baseline of a stage with --allow-unmeasured)
-//   live-audit --prompts-dir <dir> --plan <plan.jsonl> --stage <N> [--judge <judge.jsonl>] [--player-log <Player.log>] [--repo <dir> --rev <rev>] [--baseline <metrics-single.json>] [--require-phrase id]… [--allow-unmeasured] [--allow-person] [--out <json>]
+//   live-audit --prompts-dir <dir> --plan <plan.jsonl> --stage <N> [--judge <judge.jsonl>] [--player-log <Player.log>] [--lower-log <file>]… [--repo <dir> --rev <rev>] [--baseline <metrics-single.json>] [--require-phrase id]… [--allow-unmeasured] [--allow-person] [--out <json>]
 //   misread    --plan <plan.jsonl> --prompts-dir <dir> --run-id <id> [--repeat-threshold 2] [--sample-per-member 5] [--seed <str>] [--out <candidates.json>] [--sample-out <dir>]
 //              --summarize --candidates <candidates.json> --judged <judged.json> [--sample-manifest <manifest.json>] [--sample-judged <judged.json>] [--md <out.md>]
 //   rereads    (--root <dir> | --repo <repo> --rev <commit>) [--render-closure]   anchors and counts; with --render-closure the rereads.json
@@ -23,7 +28,7 @@
 //   effects    --log <Player.log>   the REPORT-EFFECTS lines of a dual-render run, checked (stage 1 4-3 (가)(다)(라)(마)) and each on part's cover (7-1)
 //   dualcheck  --repo <repo> --base <commit> --head <commit> [--allow C.F,…] [--states a,b]
 //   delcheck   --repo <repo> --head <commit> --del <commit>
-//   first      --a <bodies> --b <bodies> [--g f1,f2] [--g-list field=<regex>]… [--nth k: each member's k-th body] [--twice: one build launched twice] [--out <file>] | first --guide
+//   first      --a <bodies> --b <bodies> [--stage 8b|8c|7b|9a|9b] [--g f1,f2] [--g-list field=<regex>]… [--nth k: each member's k-th body] [--twice: one build launched twice] [--out <file>] | first --guide
 //   blind-run  (blind-run.mjs; [--cap phase:member=n] after a cap) · blind-pack (blind-pack.mjs; main: [--scenes a,b] [--stage-of id=2,id=3];
 //              reask: [--judges n] — a judge more than the main phase had saw nothing and makes a stopped packet possible) · blind-read · blind-fake-judge (blind-read.mjs)
 //   tables     the 7-4 threshold tables (judge-math.mjs)
@@ -34,12 +39,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pick, makeTree, saveManifest, manifestOf, writeJson, readJson } from './scene.mjs';
-import { check, build, buildPair } from './rebuild.mjs';
+import { check, build, buildPair, build9b } from './rebuild.mjs';
 import { metrics, metricsSingle, pickScenes } from './metrics.mjs';
-import { readerOf, checkAnchors, counts, newLines, sortNew, coarse, scriptsOf, renderClosure, renderWrites, listAt, DEFAULT_ROOTS, parseAllowList } from './rereads.mjs';
+import { readerOf, checkAnchors, counts, audit, newLines, sortNew, coarse, scriptsOf, renderClosure, renderWrites, listAt, DEFAULT_ROOTS, parseAllowList } from './rereads.mjs';
 import { effectsCheck } from './effects.mjs';
 import { dualcheck, delcheck } from './dualcheck.mjs';
-import { compareFirst, GUIDE, parseGList } from './firstreport.mjs';
+import { compareFirst, compareWireDirs, GUIDE, parseGList } from './firstreport.mjs';
 import { seatsOf, realChat, fakeChat, blindRun, parseRuns, parseCaps } from './blind-run.mjs';
 import { packMain, packReask } from './blind-pack.mjs';
 import { readRun, writeRead, fakeJudge } from './blind-read.mjs';
@@ -78,7 +83,15 @@ switch (cmd) {
     show(manifestOf(run).trees); break;
   }
   case 'check': { const tree = opt('tree', 'new'); const r = await check(run, { tree, g: list('g'), gList: all('g-list').length ? all('g-list') : null, identity: !has('no-identity'), scenesRun: opt('scenes-run') && path.resolve(opt('scenes-run')) }); writeJson(path.join(run, `check-${tree}${opt('scenes-run') ? '-scenes-run' : ''}.json`), r); show({ ...r, rows: (r.rows || []).filter((x) => !x.same || x.left_out || x.dual).slice(0, 20) }); process.exitCode = r.ok ? 0 : 1; break; }
-  case 'build': { if (opt('pair')) { const r = await buildPair(run, opt('pair'), { strip: list('strip') || [] }); show(r.map((m) => ({ id: m.id, same: m.same }))); break; }
+  case 'build': {
+    if (opt('stage') != null && opt('stage') !== '9b') { console.error(`build --stage ${opt('stage')}: only 9b`); process.exitCode = 2; break; }
+    if (opt('stage') === '9b') {
+      let r;
+      try { r = await build9b(run, { a: opt('a') && path.resolve(opt('a')), b: opt('b') && path.resolve(opt('b')), revA: opt('a-rev'), revB: opt('b-rev'), ...(has('no-a17') ? { drops: [] } : {}) }); }
+      catch (e) { show({ ok: false, stage: '9b', error: String(e?.message || e) }); process.exitCode = 1; break; }
+      show({ ...r, rows: r.rows.filter((x) => !x.ok) }); process.exitCode = r.ok ? 0 : 1; break;
+    }
+    if (opt('pair')) { const r = await buildPair(run, opt('pair'), { strip: list('strip') || [] }); show(r.map((m) => ({ id: m.id, same: m.same }))); break; }
     const r = await build(run); show(r.map((m) => ({ id: m.id, same: m.same, brief_same: m.brief_same, turn_same: m.turn_same, report_old: m.report_old }))); break; }
   case 'metrics': {
     const rawStage = opt('stage');
@@ -128,6 +141,7 @@ switch (cmd) {
       stage: stageVal,
       judge: opt('judge') && path.resolve(opt('judge')),
       playerLog: opt('player-log') && path.resolve(opt('player-log')),
+      lowerLogs: all('lower-log').map((p) => path.resolve(p)),
       repo: opt('repo') && path.resolve(opt('repo')),
       rev: opt('rev', 'HEAD'),
       baseline: opt('baseline') && path.resolve(opt('baseline')),
@@ -176,10 +190,11 @@ switch (cmd) {
   }
   case 'rereads': {
     const read = opt('root') ? readerOf({ root: path.resolve(opt('root')) }) : readerOf({ repo: path.resolve(opt('repo')), rev: opt('rev') });
-    const a = checkAnchors(read);
+    const au = audit(read);
+    const a = au.anchors;
     const rc = has('render-closure') ? renderClosure(scriptsOf(opt('root') ? { root: path.resolve(opt('root')) } : { repo: path.resolve(opt('repo')), rev: opt('rev') })) : null;
-    show({ anchors: { checked: a.checked, missing: a.missing, absent: a.absent }, counts: counts(read), ...(opt('root') ? { coarse: coarse(path.resolve(opt('root'))) } : {}), ...(rc ? { render_closure: rc } : {}) });
-    process.exitCode = a.missing.length || (rc && rc.places.length) ? 1 : 0; break;
+    show({ anchors: { checked: a.checked, missing: a.missing, absent: a.absent }, revived: au.revived, guards_failed: au.guards_failed, counts: au.counts, ...(opt('root') ? { coarse: coarse(path.resolve(opt('root'))) } : {}), ...(rc ? { render_closure: rc } : {}) });
+    process.exitCode = !au.ok || (rc && rc.places.length) ? 1 : 0; break;
   }
   case 'render-writes': {
     // --dir: a folder (the repository root or a tree); else --repo / --rev. --root Class.Fn (repeatable): each root apart, it must
@@ -219,9 +234,26 @@ switch (cmd) {
   }
   case 'dualcheck': { const r = dualcheck({ repo: path.resolve(opt('repo')), base: opt('base'), head: opt('head'), allow: list('allow') || [], states: list('states') || [], effects: [...new Set(readJson(new URL('./rereads.json', import.meta.url)).effects.filter((e) => e.how !== 'gone' && e.how !== 'P' && e.row !== 26).map((e) => e.fn))] }); show(r); process.exitCode = r.ok ? 0 : 1; break; }   // first loads (row 26, P): Gather loads them before any old piece reads them
   case 'delcheck': { const r = delcheck({ repo: path.resolve(opt('repo')), head: opt('head'), del: opt('del') }); show(r); process.exitCode = r.ok ? 0 : 1; break; }
+  case 'wire': {
+    if (opt('stage') !== '9b') { console.error('wire: --stage 9b'); process.exitCode = 2; break; }
+    if (!opt('a') || !opt('b')) { console.error('wire: --a <bodies> --b <bodies>'); process.exitCode = 2; break; }
+    const r = compareWireDirs(path.resolve(opt('a')), path.resolve(opt('b')), { revA: opt('a-rev'), revB: opt('b-rev'), ...(has('no-a17') ? { drops: [] } : {}) });
+    if (opt('out')) writeJson(path.resolve(opt('out')), r);
+    show({ ...r, rows: r.rows.filter((x) => !x.ok) }); process.exitCode = r.ok ? 0 : 1; break;
+  }
   case 'first': {
     if (has('guide')) { console.log(GUIDE); break; }
-    const r = compareFirst(path.resolve(opt('a')), path.resolve(opt('b')), { g: list('g') || [], twice: has('twice'), nth: +opt('nth', 1), gList: parseGList(all('g-list')) });
+    const r = compareFirst(path.resolve(opt('a')), path.resolve(opt('b')), {
+      g: list('g') || [],
+      twice: has('twice'),
+      nth: +opt('nth', 1),
+      gList: parseGList(all('g-list')),
+      stage: opt('stage'),
+      stage8b: has('stage-8b'),
+      stage8c: has('stage-8c'),
+      stage7b: has('stage-7b'),
+      stage9a: has('stage-9a'),
+    });
     if (opt('out')) writeJson(path.resolve(opt('out')), r);
     show(r); process.exitCode = r.ok ? 0 : 1; break;
   }

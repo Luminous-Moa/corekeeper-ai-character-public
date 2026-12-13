@@ -456,6 +456,41 @@ public static partial class AIBaseWiden
         return AIBaseDigRules.Next(c, todo, new HashSet<(int x, int y)>(Tiles(d.Dug)), s.Claims, member, px, py, now);
     }
 
+    // Classifies why NextFor returned null for an open dig job: waiting on 3-min hold or another member's claim vs tool/adjacency limits.
+    public static string NoNextWhy(DigContext c, BasePlanDig d, WidenState s, string member, int pick, Func<int, int, int?> reductionAt, long unix, float now, out bool waitingOnly)
+    {
+        waitingOnly = false;
+        if (c == null || d == null || !d.Open || s == null) return "지금 캘 칸 없음";
+        var dug = new HashSet<(int x, int y)>(Tiles(d.Dug));
+        bool hasWait = false, hasToolShort = false, hasNoAdj = false;
+        foreach (var t in Tiles(d.Todo))
+        {
+            if (dug.Contains(t)) continue;
+            var r = reductionAt?.Invoke(t.x, t.y);
+            if (r.HasValue && pick <= r.Value) { hasToolShort = true; continue; }
+            bool touches = false;
+            for (int k = 0; k < 4; k++)
+            {
+                var n = (t.x + Dx[k], t.y + Dy[k]);
+                if (dug.Contains(n) || (c.Base.Contains(n) && AIBaseDigRules.IsOpenCode(c.Code(n.Item1, n.Item2))))
+                { touches = true; break; }
+            }
+            if (s.TileOut(d.Id, t, unix)) { if (touches) hasWait = true; else hasNoAdj = true; continue; }
+            if (!touches) { hasNoAdj = true; continue; }
+            string by = s.Claims.By(t, now);
+            if (by != null && by != member) { hasWait = true; continue; }
+        }
+        waitingOnly = hasWait && !hasToolShort && !hasNoAdj;
+        if (waitingOnly) return "지금 캘 칸 없음(보류·대기 중)";
+        if (hasWait && hasToolShort && hasNoAdj) return "지금 캘 칸 없음(보류 중 · 일부 도구 부족 · 인접 칸 없음)";
+        if (hasWait && hasToolShort) return "지금 캘 칸 없음(보류 중 · 일부 도구 부족)";
+        if (hasWait && hasNoAdj) return "지금 캘 칸 없음(보류 중 · 일부 인접 칸 없음)";
+        if (hasToolShort && hasNoAdj) return "지금 캘 칸 없음(도구 부족 · 인접 칸 없음)";
+        if (hasToolShort) return "지금 캘 칸 없음(도구 부족)";
+        if (hasNoAdj) return "지금 캘 칸 없음(열린 기지와 인접한 칸 없음)";
+        return "지금 캘 칸 없음";
+    }
+
     /// <summary>A tile skipped with its reason: out of todo, into skip.</summary>
     public static void Skip(BasePlanDig d, (int x, int y) t, string why)
     {

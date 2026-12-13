@@ -13,10 +13,14 @@
 //   log      one memsql-read.jsonl line per decision (off: none)
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { registerHooks } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual as equal } from 'node:util';
+import { buildCoreTests } from './core-build.mjs';
 import { makeWorld, replayWorld, tmpDir } from './memdb-equal.mjs';
-import { findGame } from '../memory.mjs';
+import { createMemoryOpener, findGame } from '../memory.mjs';
+import { runQuery } from '../memquery.mjs';
 import { createPlan } from '../plan.mjs';
 import { _dropCaches } from '../memstore-db.mjs';
 import { LINKS } from '../memderive.mjs';
@@ -147,7 +151,7 @@ mode = 'on';
   const tl = (rows) => ({ rows: () => rows, index: {} });
   const ev = (t, play) => ({ id: t, t, play, kind: 'tick' });
   const h = (id, t) => ({ h: { id, t, plays: {}, text: 'x' }, n: 0, play: null });
-  const sp = (exits) => ({ stations: [], ores: [], chests: [], farm: [], water: [], exits, avoid: [], finds: [], noDamage: [], seen: new Set(), visited: new Set(), findsKept: false });
+  const sp = (exits) => ({ stations: [], ores: [], chests: [], farm: [], water: [], exits, avoid: [], finds: [], noDamage: [], seen: new Set(), findsKept: false });
   // review-2 중요-1: H6 only inside the member's hold / on / off windows (its command notices), never for a quiet stretch alone
   const cmd = (t, text) => ({ id: `n${t}`, t, notice: true, noticeKind: 'command', fromId: 'claude', text });
   const mk = (rows, exits, lines, at, notices = []) => ({ ...tl(rows), member: 'claude', spatial: () => sp(exits), heard: () => ({ lines, lastT: 5000, notices: () => notices }), exitTimes: () => at || new Map(), savedAt: (n) => (n === 'travel-memory.json' ? now - 10 : 0) });
@@ -215,19 +219,20 @@ mode = 'on';
     && !('home' in (c.fc.store.spatial().exits.find((e) => e.key === 'g:5,5:N') || { home: 1 })),
     `G4: a near query marks the dead ends on its own copies — the next decision's file exits are as read (no 'home'), no exit differs (${JSON.stringify([a.res, b.res, c.res])})`);
   Object.assign(LINKS, saved);
-  const sp = (seen, visited) => ({ stations: [], ores: [], chests: [], farm: [], water: [], exits: [], avoid: [], finds: [], noDamage: [], seen: new Set(seen), visited: new Set(visited), findsKept: false });
+  const sp = (seen) => ({ stations: [], ores: [], chests: [], farm: [], water: [], exits: [], avoid: [], finds: [], noDamage: [], seen: new Set(seen), findsKept: false });
   const NOW = 2000000000;
-  const st = (s, at = new Map()) => ({ member: 'claude', spatial: () => s, heard: () => { throw new Error('off'); }, exitTimes: () => new Map(), cellTimes: () => at, savedAt: (n) => (n === 'memory.json' ? NOW - 37 : 0) });   // memory.json saved 37 s ago
-  const v = g4(st(sp(['1,1', '2,1'], ['1,1'])), st(sp(['1,1', '2,1'], ['1,1', '2,1']), new Map([['visited|2,1', NOW - 10]])), NOW);
-  const s2 = g4(st(sp(['1,1', '2,1'], [])), st(sp(['1,1', '3,1'], []), new Map([['seen|3,1', NOW - 5]])), NOW);
+  // Separate mtimes: memory.json saved 100 s ago, travel-memory.json saved 37 s ago — cells seen must use travel-memory.json!
+  const st = (s, at = new Map()) => ({ member: 'claude', spatial: () => s, heard: () => { throw new Error('off'); }, exitTimes: () => new Map(), cellTimes: () => at, savedAt: (n) => (n === 'travel-memory.json' ? NOW - 37 : n === 'memory.json' ? NOW - 100 : 0) });
+  const v = g4(st(sp(['1,1', '2,1'])), st(sp(['1,1', '2,1', '3,1']), new Map([['seen|3,1', NOW - 10]])), NOW);
+  const s2 = g4(st(sp(['1,1', '2,1'])), st(sp(['1,1', '3,1']), new Map([['seen|3,1', NOW - 5]])), NOW);
   ok(v.mismatch === 0 && v.db_ahead === 1 && s2.mismatch === 1 && /^cells seen 2,1 in the files only/.test(s2.first) && s2.db_ahead === 1,
-    `G4 cells: a visited cell in the database only (seen the same) first seen 10 s ago is db_ahead; a seen cell in the files only is a mismatch though the database has another (${JSON.stringify([v, s2])})`);
-  // fix-review 중요-1, B13 R2 (HEAD): a database-only cell first seen before memory.json's last save (37 s ago; slack 3 s) is a mismatch; no known time too
-  const o40 = g4(st(sp(['1,1'], ['1,1'])), st(sp(['1,1'], ['1,1', '2,1']), new Map([['visited|2,1', NOW - 40]])), NOW);
-  const o35 = g4(st(sp(['1,1'], [])), st(sp(['1,1', '4,4'], []), new Map([['seen|4,4', NOW - 35]])), NOW);
-  const oNo = g4(st(sp(['1,1'], [])), st(sp(['1,1', '4,4'], [])), NOW);
-  ok(o40.mismatch === 1 && o40.db_ahead === 0 && /^cells visited 2,1 in the database only before memory.json's save/.test(o40.first) && o35.mismatch === 0 && o35.db_ahead === 1 && oNo.mismatch === 1,
-    `G4 cells (memory.json saved 37 s ago): a database-only cell 40 s old is a mismatch, 35 s db_ahead, one of no time a mismatch (${JSON.stringify([o40, o35, oNo])})`);
+    `G4 cells: a seen tile in the database only first seen 10 s ago is db_ahead; a seen tile in the files only is a mismatch though the database has another (${JSON.stringify([v, s2])})`);
+  // A database-only tile first seen before travel-memory.json's last save (37 s ago; slack 3 s) is a mismatch even when after memory.json's save (100 s ago)
+  const o40 = g4(st(sp(['1,1'])), st(sp(['1,1', '2,1']), new Map([['seen|2,1', NOW - 40]])), NOW);
+  const o35 = g4(st(sp(['1,1'])), st(sp(['1,1', '4,4']), new Map([['seen|4,4', NOW - 35]])), NOW);
+  const oNo = g4(st(sp(['1,1'])), st(sp(['1,1', '4,4'])), NOW);
+  ok(o40.mismatch === 1 && o40.db_ahead === 0 && /^cells seen 2,1 in the database only before travel-memory.json's save/.test(o40.first) && o35.mismatch === 0 && o35.db_ahead === 1 && oNo.mismatch === 1,
+    `G4 cells (travel-memory.json saved 37 s ago vs memory.json 100 s ago): 40 s old is mismatch, 35 s db_ahead, no time mismatch (${JSON.stringify([o40, o35, oNo])})`);
 }
 // B13 재실기 R2 (HEAD 2026-11-24): a thing gone in the database before memory.json's next save — the live ores (0.7 / 7 s), the water
 // (4 s) and the furnace taken by arena clear (1 s) — is db_ahead when gone after memory.json's last save (here 20 s ago), a mismatch
@@ -243,7 +248,7 @@ mode = 'on';
   const kind = g3(fs3, { pointTimes: pt, goneAt: new Map([['station|1300|-83,29', NOW - 1], ['ore|1500|-111,11', NOW - 7]]) }, { nowSec: NOW });   // another kind gone on that tile
   ok(inW.mismatch === 0 && inW.db_ahead === 2 && inW.db_ahead_gone === 2 && out.mismatch === 1 && /station\|4004\|-83,29 in memory.json only/.test(out.first) && kind.mismatch === 1 && inW.ahead_ages?.join() === '1,7' && inW.saved?.mem === NOW - 20,
     `G3: gone in the database 1 s / 7 s ago — db_ahead (their ages and the file's save kept); 40 s ago — a mismatch; another kind gone on the tile — a mismatch (${JSON.stringify([inW, out, kind])})`);
-  const sp = (o) => ({ stations: [], ores: [], chests: [], farm: [], water: [], exits: [], avoid: [], finds: [], noDamage: [], seen: new Set(), visited: new Set(), findsKept: false, ...o });
+  const sp = (o) => ({ stations: [], ores: [], chests: [], farm: [], water: [], exits: [], avoid: [], finds: [], noDamage: [], seen: new Set(), findsKept: false, ...o });
   const st = (s, gone) => ({ member: 'claude', spatial: () => s, heard: () => { throw new Error('off'); }, exitTimes: () => new Map(), cellTimes: () => new Map(), goneTimes: () => gone || new Map(), savedAt: (n) => (n === 'memory.json' ? NOW - 20 : 0) });
   const fileSp = sp({ water: [{ x: -66, y: -34, t: NOW - 100 }, { x: 0, y: 0, t: NOW - 100 }], ores: [{ kind: 'ore', id: 1500, key: 'o:1500', x: -113, y: 7, seen: NOW - 50, placed: false }] });
   const dbSp = sp({ water: [{ x: 0, y: 0, t: NOW - 100 }] });
@@ -277,7 +282,7 @@ mode = 'on';
 {
   const { g4 } = await import('../memsql-read.mjs');
   const NOW = 2000000000, SAVED = NOW - 10;
-  const sp = (o) => ({ stations: [], ores: [], chests: [], farm: [], water: [], exits: [], avoid: [], finds: [], noDamage: [], seen: new Set(), visited: new Set(), findsKept: false, ...o });
+  const sp = (o) => ({ stations: [], ores: [], chests: [], farm: [], water: [], exits: [], avoid: [], finds: [], noDamage: [], seen: new Set(), findsKept: false, ...o });
   // (fix3-review 중요-1: the database store also gives when each field was set — DbStore.changeTimes: opened = the contents look, slots
   // the look that gave them when it is the contents one, placed the newest placing)
   const st = (s, saved = SAVED) => ({ member: 'gemini', spatial: () => s, heard: () => { throw new Error('off'); }, exitTimes: () => new Map(), cellTimes: () => new Map(), goneTimes: () => new Map(), savedAt: (n) => (n === 'memory.json' ? saved : 0),
@@ -642,6 +647,94 @@ console.log(`  (database read per decision on this world: median ${ms[ms.length 
       `bridge.mjs: nothing set — on by default (mem_src ${pl[0]?.mem_src}, "memory sqlite read on"); logs/memsql-read.off — off, the reply keys of off`, text.slice(-600)); }
 }
 
+// B6: the recorder and its live DB feed write the same run together. Keep the writer's test world
+// (not a plan request's 32 hex digits) and exercise the read switch directly, without replaying files.
+{
+  const dir = path.join(T, 'orders'), w = 'w-test-0001', member = 'claude';
+  const players = path.join(dir, 'AIPlayers'), baseDir = path.join(players, w);
+  fs.mkdirSync(dir);
+  execFileSync('dotnet', [buildCoreTests(), '--memdb-e2e', dir, 'orders'], { encoding: 'utf8' });
+  const lines = name => fs.readFileSync(path.join(baseDir, member, name + '.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  const events = lines('events'), ends = lines('goals');
+  const db = new DatabaseSync(path.join(baseDir, 'memory.sqlite'), { readOnly: true });
+  try {
+    const summaries = db.prepare('SELECT e.payload_json, g.summary_json FROM goal_runs g JOIN events e ON e.event_id = g.end_event WHERE g.member_id = ? ORDER BY g.start_sequence').all(member);
+    ok(events.length === 18 && ends.length === 5 && equal(events.filter(e => e.kind === 'goal_end').map(e => e.d), ends)
+      && equal(summaries.map(r => JSON.parse(r.payload_json)), ends) && equal(summaries.map(r => JSON.parse(r.summary_json)), ends),
+      'B6 orders: all five goal_end bodies match goals.jsonl, events.payload_json and goal_runs.summary_json');
+  } finally { db.close(); }
+
+  const open = createMemoryOpener(undefined, undefined, memRead);
+  const queries = [{ q: 'goal', key: 'g:farm' }, { q: 'about', target: 'p:Luminous' }, { q: 'follow', id: 'r:' + ends[0].run }];
+  const places = '과거 성공 위치 12곳 (3구역, 재작업은 구역별로 farm 단계를 나눠 이 안의 가능한 칸만. 합치면 다른 칸 포함) where1: x=14 y=-5…-4 / where2: x=15 y=-7…-4 / where3: x=16…17 y=-6…-4';
+  let baseline;
+  for (const label of ['off', 'shadow', 'on', 'on+compare']) {
+    compare = label === 'on+compare';
+    mode = compare ? 'on' : label;
+    const ctx = await open({ root: players, world: w, member, game, joinEnd: true, recvAt: Date.now(), reportId: ++rid });
+    const store = ctx.store, check = mode === 'off' ? null : readLog().at(-1);
+    const compared = mode === 'shadow' || compare;
+    ok(store.rows().length === 18 && ctx.memSrc === ({ shadow: 'file', on: 'db' })[mode]
+      && (mode === 'off' || (check?.world === w && check.report_id === rid && !check.fallback && check.n.files_ev === 18 && check.n.db_ev === 18
+        && (compared ? check.cmp?.g1.common === 18 && check.cmp.mismatch === 0 : !check.cmp))),
+      'B6 ' + label + ': expected source and 18 events, no fallback', JSON.stringify(check));
+    const attempts = [...store.runs()];
+    ok(equal(store.rows().filter(r => r.kind === 'order').map(r => [r.id, r.oid]), [[3, 7], [9, 7]])
+      && equal(attempts.map(u => [u.ev, u.ordersSet, u.ordersEnd, u.resets]), [
+        [6, [7], [7], 0], [10, [7], [7], 0], [13, [], [], 1], [15, undefined, undefined, 0], [17, undefined, undefined, 0]])
+      && attempts.every((u, i) => u.run === ends[i].run && u.sess === ends[i].sess && u.start === ends[i].start && u.outcome === ends[i].outcome)
+      && attempts[4].sess !== store.row(17).sess && equal(attempts[0].acts, [{ ...ends[0].acts[0], tilesMore: 0 }]),
+      'B6 ' + label + ': order ids, carried/empty/unknown ids, reset, original session and harvested tiles');
+
+    const answers = queries.map(q => [runQuery(ctx, q), runQuery(ctx, q, { wantTiles: true })]);
+    if (mode === 'off') {
+      baseline = answers;
+      for (const [i, [plain, located]] of answers.entries()) {
+        ok(!plain.err && !located.err && plain.hits > 0 && located.hits === plain.hits
+          && [plain, located].every(a => a.text.includes('수확 목표 12/15칸, 목표 기준 3칸 남음') && a.text.includes('다른 목표로 바뀜'))
+          && !plain.text.includes('x=14') && located.text.includes(places), 'B6 ' + queries[i].q + ': progress, replacement and requested locations', located.text);
+      }
+      ok(answers[1][0].text.includes('호스트가 취소'), 'B6 about: the store run was stopped by the host', answers[1][0].text);
+    } else ok(equal(answers, baseline), 'B6 ' + label + ': exact goal/about/follow answers, with and without locations');
+  }
+}
+
+// Reopen a damaged exp_state through ExpRecorder.Load. Null overflow is unknown, an absent field is zero.
+{
+  const dir = path.join(T, 'recovered-acts'), w = 'w-test-0001', member = 'claude';
+  const players = path.join(dir, 'AIPlayers');
+  fs.mkdirSync(dir);
+  execFileSync('dotnet', [buildCoreTests(), '--memdb-e2e', dir, 'recovered-acts'], { encoding: 'utf8' });
+  const ended = JSON.parse(fs.readFileSync(path.join(players, w, member, 'goals.jsonl'), 'utf8').trim());
+  const [harvest, water, hoe] = ended.acts;
+  ok(ended.outcome === 'unknown' && !('acts_fail_more' in ended) && harvest.ok === 1 && !('fail' in harvest)
+    && harvest.tiles_more === null && equal(harvest.tiles, []) && water.fail === 2 && equal(water.tiles, [[16, -5]])
+    && !('tiles_more' in water) && !('tiles_more' in hoe) && equal(hoe.tiles, [[17, -4]]),
+    'C4 recovery: invalid overflow is null, explicit and omitted zero retain their tiles', JSON.stringify(ended));
+  const events = fs.readFileSync(path.join(players, w, member, 'events.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  const db = new DatabaseSync(path.join(players, w, 'memory.sqlite'), { readOnly: true });
+  try {
+    const rows = db.prepare('SELECT e.payload_json, g.summary_json FROM goal_runs g JOIN events e ON e.event_id = g.end_event WHERE g.member_id = ?').all(member);
+    ok(equal(events.filter(e => e.kind === 'goal_end').map(e => e.d), [ended]) && rows.length === 1
+      && equal(JSON.parse(rows[0].payload_json), ended) && equal(JSON.parse(rows[0].summary_json), ended),
+      'C4 the recovered event and summary preserve null and omitted overflow identically in files and SQLite');
+  } finally { db.close(); }
+  const open = createMemoryOpener(undefined, undefined, { ...memRead, state: new Map() });
+  compare = false;
+  for (mode of ['off', 'on']) {
+    const ctx = await open({ root: players, world: w, member, game, joinEnd: true, recvAt: Date.now(), reportId: ++rid });
+    const run = ctx.store.run(ended.run);
+    const answer = runQuery(ctx, { q: 'goal', key: 'g:farm' }, { wantTiles: true });
+    ok(ctx.memSrc === (mode === 'on' ? 'db' : undefined) && !answer.err && answer.hits === 1
+      && run?.acts[0].failUnknown && run.acts[0].ok === 1 && !run.actsFailMore && run.acts[1].fail === 2
+      && equal(run.acts.map(a => [a.act, a.moreUnknown ? null : a.tilesMore]), [['farm.harvest', null], ['farm.water', 0], ['farm.hoe', 0]])
+      && answer.text.match(/초과 수 미상/g)?.length === 1
+      && answer.text.includes('위치 미확정') && answer.text.includes('수량 대조 불가') && !answer.text.includes('x=14')
+      && answer.text.includes('x=16 y=-5') && answer.text.includes('x=17 y=-4') && answer.text.includes('실패 기록 2건')
+      && !answer.text.includes('실패 기록 1건') && !answer.text.includes('별도 실패 기록 초과'),
+      'C4 ' + mode + ': re-read the recovered event without inventing a failure count or a harvest location', answer.text);
+  }
+}
 fs.rmSync(T, { recursive: true, force: true });
 console.log(fails ? `\n${fails} of ${checks} CHECKS FAILED` : `\nMEMSQL READ CHECKS OK (${checks})`);
 process.exit(fails ? 1 : 0);

@@ -2,10 +2,11 @@
 // missing value → unknown and a warning, a value parse cannot use, and readStock's results the same as before it was put on
 // the rule (old below: stock.mjs readStock as it was at 6e676b5c5) on the stock fixtures (stock-fixture.mjs) and odd bodies. No game, no CLI.
 // Run: node test/sidefacts.test.mjs
-import { readSide, UNKNOWN } from '../sidefacts.mjs';
+import { readSide, UNKNOWN, isSide, makeSideBundle, isSideBundle } from '../sidefacts.mjs';
 import { readStock, STOCK_V } from '../stock.mjs';
 import { readVitalsFacts, VITALS_FACTS_V } from '../vitalsfacts.mjs';
 import { readWorldFacts, WORLD_FACTS_V } from '../worldfacts.mjs';
+import { readObsFacts, OBS_FACTS_V } from '../obsfacts.mjs';
 import { stockFrom } from './stock-fixture.mjs';
 
 let fails = 0, checks = 0;
@@ -70,6 +71,22 @@ ok(WORLD_FACTS_V === 3 && readWorldFacts(undefined).warning.startsWith('body.wor
   && readWorldFacts({ v: 3, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [] }, cook: { has_output: false }, food: { hunger: 50 }, farm: { has_work: 'true' }, experience: { recent: [] } }).warning.startsWith('body.world_facts invalid farm:')
   && readWorldFacts({ v: 3, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [] }, cook: { has_output: false }, food: { hunger: 50 }, farm: { has_work: false }, experience: { recent: [null] } }).warning.startsWith('body.world_facts invalid experience.recent entry:'),
   'readWorldFacts v3 on readSide: missing, v2/version mismatch, and malformed station/farm/experience entry warnings');
+{ const oOk = readObsFacts({ v: 1, suppressed_craft_items: ['CopperBar', 'Wood'] });
+  const oWireFalse = readObsFacts({ v: 1, known: false, suppressed_craft_items: ['CopperBar'] });
+  const oWireTrue = readObsFacts({ v: 1, known: true, suppressed_craft_items: ['CopperBar'] });
+  const oSpoof = readObsFacts({ known: true, suppressed_craft_items: ['CopperBar'] });
+  ok(OBS_FACTS_V === 1 && oOk.known && oOk.warning === '' && J(oOk.suppressedCraftItems) === '["CopperBar","Wood"]'
+    && oWireFalse.known && oWireFalse.warning === '' && J(oWireFalse.suppressedCraftItems) === '["CopperBar"]'
+    && oWireTrue.known && oWireTrue.warning === '' && J(oWireTrue.suppressedCraftItems) === '["CopperBar"]'
+    && !oSpoof.known && oSpoof.warning.startsWith('body.obs_facts v undefined (reads v 1):')
+    && !readObsFacts(undefined).known && readObsFacts(undefined).warning.startsWith('body.obs_facts missing:')
+    && !readObsFacts({ v: 0, suppressed_craft_items: [] }).known && readObsFacts({ v: 0, suppressed_craft_items: [] }).warning.startsWith('body.obs_facts v 0 (reads v 1):')
+    && !readObsFacts({ v: 1, suppressed_craft_items: 'CopperBar' }).known && readObsFacts({ v: 1, suppressed_craft_items: [123] }).warning.startsWith('body.obs_facts invalid suppressed_craft_items entry:'),
+    'readObsFacts v1 on readSide: valid items (incl. wire known:false/true), spoofed known:true rejected, missing, version mismatch, and malformed entries');
+  const b = makeSideBundle({ obs: oOk });
+  ok(isSide('obs_facts', oOk) && !isSide('obs_facts', JSON.parse(J(oOk))) && !isSide('obs_facts', { known: true, suppressedCraftItems: ['CopperBar'] })
+    && isSideBundle(b) && !isSideBundle({ obs: oOk }) && !isSideBundle(JSON.parse(J(b))),
+    'sidefacts symbol markers: validated values and bundles are recognized while wire JSON clones and plain objects are never accepted'); }
 
 console.log(fails ? `${fails} of ${checks} CHECKS FAILED` : `ALL ${checks} CHECKS OK`);
 process.exit(fails ? 1 : 0);

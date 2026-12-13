@@ -402,9 +402,20 @@ public static class AIWindowLeg
         if (f.Other > 0) parts.Add($"목표 쪽 막힌 칸(물체·문·닫은 벽) {f.Other}칸");
         if (parts.Count == 0) parts.Add("목표 쪽으로 이어진 아는 칸 없음");
         int rest = toolShortAll - f.ToolShort;
-        // 검수 M4: these words never say "도구 부족" — the gather / preparation rules read that word as "a tool-short wall blocks the
-        // target" (AIOutcomes.ToolShortText) and would add a better-pick step for walls that are not on the target's side
-        if (rest > 0 && f.ToolShort == 0) parts.Add($"그 밖에 본, 지금 곡괭이로 못 캐는 벽 {rest}개{Paren(dmg, "")}는 목표 쪽 길목이 아님");   // (said only when none is on the target's side)
+        if (rest > 0 && f.ToolShort == 0) parts.Add($"그 밖에 본, 지금 곡괭이로 못 캐는 벽 {rest}개{Paren(dmg, "")}는 목표 쪽 길목이 아님");
+        return string.Join("; ", parts);
+    }
+    public static string BlockWordsShape(Facts f, int toolShortAll = 0, string example = "", int damage = -1)
+    {
+        var parts = new List<string>();
+        if (f.Unknown > 0) parts.Add("목표 쪽은 아직 못 본 땅(경계 #칸)");
+        string dmg = damage >= 0 ? "추정 피해 #" : "";
+        if (f.ToolShort > 0) parts.Add($"목표 쪽 도구 부족 벽 #개{Paren(example, dmg)}");
+        if (f.Water > 0) parts.Add("목표 쪽 물·구덩이 #칸");
+        if (f.Other > 0) parts.Add("목표 쪽 막힌 칸(물체·문·닫은 벽) #칸");
+        if (parts.Count == 0) parts.Add("목표 쪽으로 이어진 아는 칸 없음");
+        int rest = toolShortAll - f.ToolShort;
+        if (rest > 0 && f.ToolShort == 0) parts.Add($"그 밖에 본, 지금 곡괭이로 못 캐는 벽 #개{Paren(dmg, "")}는 목표 쪽 길목이 아님");
         return string.Join("; ", parts);
     }
     // TUNNEL-SEG's farleg part (F0 계측, design-3-farleg 4-1·6-5): the gate the leg took (kind, its straight-line h, the leg's drift

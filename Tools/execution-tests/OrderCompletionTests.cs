@@ -111,12 +111,12 @@ public static class OrderCompletionTests
         original = Begin(); AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Gather, ObjectID.CopperOre, "구리", 5, "other-goal");
         Apply(new PlanAnswerJ { decision = "set", order = "done" });
         check(original.State == "끝남", "a goal outside the carried plan is not treated as its completion evidence");
-        original = Begin(); AIGoals.ClearGoal(new GoalEnd("fixture goal cleared", "cancelled"));
+        original = Begin(); AIGoals.ClearGoal(new GoalEnd("fixture goal cleared", "cancelled", "") { By = EndBy.Code });
         Apply(new PlanAnswerJ { decision = "set", order = "done" });
         check(original.State == "끝남", "a plan without a current owned goal does not extend the completion guard");
 
         original = Begin();
-        AIPlanner.RequestReplan(Harness.World, Harness.Player, "existing request");
+        AIPlanner.RequestReplan(Harness.World, Harness.Player, EventRecord.ReplanMoveScriptStall("existing request", Array.Empty<string>()));
         Apply(new PlanAnswerJ { decision = "set", order = "done" });
         check(AIPlanner.Replans == 1 && AIPlanner.Pending && original.Open,
             "completion contradiction joins the existing in-flight report queue");
@@ -140,7 +140,7 @@ public static class OrderCompletionTests
         for (int i = 0; i < 3; i++)
         {
             AIInventory.Observed = true;
-            AIBrain.ApplyChosen(Harness.World, Harness.Player, i + 1, "finish_goal");
+            AIGoals.CheckDone(Harness.World, Harness.Player, i + 1);
             AIPlanner.TickNextStep(Harness.World, Harness.Player, i + 1.1f);
         }
         check(!AIPlanner.Cur.Plan.Active && !AIGoals.Goal.IsReal && original.Open && AIPlanner.EndReports == 1,

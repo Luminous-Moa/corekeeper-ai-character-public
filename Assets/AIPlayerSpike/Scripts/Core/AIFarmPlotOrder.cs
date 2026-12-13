@@ -109,29 +109,6 @@ public static class AIFarmPlotOrder
     // FarmChecked.CheckSeconds (before: a ripe crop gave 0 and the check ended at once, the split field walked back and forth)
     public static float CheckRipeIn(string mode, bool inArea, bool itemMatch, bool ripe, bool held, float secondsLeft)
         => mode == "harvest" && HarvestGrowing(inArea, itemMatch, ripe, held) && secondsLeft > 0f ? secondsLeft : -1f;
-    // re-review 2 R1-1 (b): with nothing to do in view, what the step does next — wait beside the field when a crop in view
-    // is ripe within the wait's minute (FarmWait > 0), else walk to an unchecked plot out of view, else nothing (empty)
-    public enum EmptyNext { None, Wait, Walk }
-    public static EmptyNext EmptyOrder(int waitSec, int uncheckedFar) => waitSec > 0 ? EmptyNext.Wait : uncheckedFar > 0 ? EmptyNext.Walk : EmptyNext.None;
-    // farmdefect re-review R1 (a) (base14g L8-1 #85: 30 own plots, 24 in view and 6 by the water; harvest with nothing ripe
-    // in view): with nothing to do in view, the step walks to the nearest own plot of its area out of view that it has not
-    // seen with nothing to do lately (#71: the ripe ones out of view are reached that way); the plots in view are noted as
-    // checked (nothing to do there now). When none is left the step is empty and holds (EmptyHolds).
-    // re-review 2 R1-1 (a): a check lasts until the plot's crop is ripe (ripeIn: seconds, < 0 unknown) or CheckSeconds,
-    // whichever is first — then the plot is unchecked again and walked to.
-    // areaPlots: the request's area's own plots; order = the unchecked ones out of view, nearest first; to = order[0]
-    public static bool UncheckedWalk(IList<int2> areaPlots, System.Func<int2, bool> inView, FarmChecked chk, int revision, float now, System.Func<int2, float> ripeIn, float2 me, out int2 to, out List<int2> order)
-    {
-        to = default; order = new List<int2>();
-        var seen = new List<int2>(); var far = new List<(float d, int i, int2 t)>(); int k = 0;
-        foreach (var t in areaPlots) if (inView(t)) seen.Add(t);
-        chk.Note(revision, seen, now, ripeIn);
-        foreach (var t in areaPlots) if (!inView(t) && !chk.Has(revision, t, now)) far.Add((math.distance((float2)t, me), k++, t));
-        far.Sort((a, b) => a.d != b.d ? a.d.CompareTo(b.d) : a.i.CompareTo(b.i));
-        foreach (var x in far) order.Add(x.t);
-        if (order.Count > 0) to = order[0];
-        return order.Count > 0;
-    }
 
     // farmdefect 7 (2026-11-16, base14g fhoe t=2936: a count-less 'hoe rect:-78,33,-77,34' was not ended after its 4 tiles;
     // the judge walked the life list 3 times, 15 SENDs, and the upper LLM stopped it 5 s later): the end of a count-less
@@ -261,20 +238,30 @@ public static class AIFarmPlotOrder
     }
 }
 
-// farmdefect re-review R1 (a): the own plots a farm step has seen with nothing to do on them, for one goal step (a new
-// revision starts it over). AIFarm keeps one per character.
-// re-review 2 R1-1 (a): each check has an end — the plot's crop ripe (ripeIn seconds) or CheckSeconds, whichever is first;
-// R1-2: a plot out of view with no way to it is checked as 'no way' (NoteNoWay) for CheckSeconds, so the step holds and
-// the route search stops; it ends the same way.
+// The own plots a farm step has seen with nothing to do on them. The step is its key (StepKey: the farm goal's mode, item
+// and where): a new goal revision with the same key keeps the checks, another key starts them over. Each check ends when
+// the plot's crop is ripe (ripeIn seconds) or after CheckSeconds, whichever is first; a plot out of view with no way to it
+// is checked as 'no way' (NoteNoWay) for CheckSeconds. A null step is no farm step: nothing is checked under it. AIFarm
+// keeps one per character.
 public sealed class FarmChecked
 {
     public const float CheckSeconds = 120f;
-    private int rev = int.MinValue;
+    public static string StepKey(string mode, string item, string where)
+        => (AILifeGoalForm.Text(mode) ?? "") + "|" + (AILifeGoalForm.Text(item) ?? "") + "|" + (AILifeGoalForm.Text(where) ?? "");
+    private string step;
     private readonly Dictionary<int2, (float until, bool noWay)> set = new Dictionary<int2, (float, bool)>();
-    private void Rev(int revision) { if (revision != rev) { rev = revision; set.Clear(); } }
-    public void Note(int revision, IEnumerable<int2> tiles, float now, System.Func<int2, float> ripeIn = null)
+    private void Step(string s) { if (s != step) { step = s; set.Clear(); } }
+    // a farm step starts: another key clears the checks; the number of live checks kept
+    public int Begin(string s, float now)
     {
-        Rev(revision);
+        if (s == null) return 0;
+        Step(s);
+        return Count(s, now);
+    }
+    public void Note(string s, IEnumerable<int2> tiles, float now, System.Func<int2, float> ripeIn = null)
+    {
+        if (s == null) return;
+        Step(s);
         if (tiles == null) return;
         foreach (var t in tiles)
         {
@@ -282,8 +269,8 @@ public sealed class FarmChecked
             set[t] = (now + (r >= 0f ? math.min(r, CheckSeconds) : CheckSeconds), false);
         }
     }
-    public void NoteNoWay(int revision, int2 t, float now) { Rev(revision); set[t] = (now + CheckSeconds, true); }
-    public bool Has(int revision, int2 t, float now) => revision == rev && set.TryGetValue(t, out var c) && c.until > now;
-    public int Count(int revision, float now) { int n = 0; if (revision == rev) foreach (var c in set.Values) if (c.until > now) n++; return n; }
-    public int NoWay(int revision, float now) { int n = 0; if (revision == rev) foreach (var c in set.Values) if (c.noWay && c.until > now) n++; return n; }
+    public void NoteNoWay(string s, int2 t, float now) { if (s == null) return; Step(s); set[t] = (now + CheckSeconds, true); }
+    public bool Has(string s, int2 t, float now) => s != null && s == step && set.TryGetValue(t, out var c) && c.until > now;
+    public int Count(string s, float now) { int n = 0; if (s != null && s == step) foreach (var c in set.Values) if (c.until > now) n++; return n; }
+    public int NoWay(string s, float now) { int n = 0; if (s != null && s == step) foreach (var c in set.Values) if (c.noWay && c.until > now) n++; return n; }
 }

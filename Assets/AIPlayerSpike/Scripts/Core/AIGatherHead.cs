@@ -63,6 +63,7 @@ public abstract partial class MoveScriptState
     // HeadMaxSeconds. Nothing without a head; nothing else of the head changes.
     protected void HoldHeadClock(float seconds) { if (_headOn && seconds > 0f) _headAt += seconds; }
     public bool GaveUpNear(float x, float y, float now, MoveScriptParams P) => GivenUpFor(x, y, now, P) > 0f;
+    bool GaveUpNear(float x, float y, float now, MoveScriptParams P, bool readOnly) => GivenUpFor(x, y, now, P, readOnly) > 0f;
     // The ground given up is the failure memory's (ground records within HeadMatchTiles, the space it lies in kept): given up for
     // SideNone or DarkEnd — FloorSeconds, then until the ring around it changes; for anything else — HeadLost (HeadDropSeconds).
     // GivenUpFor: the seconds left of a give-up within HeadMatchTiles (+∞: until its evidence changes; 0: none)
@@ -74,9 +75,11 @@ public abstract partial class MoveScriptState
         ev.From = me.Body; ev.FromKnown = WayNowAt.BodyKnown(me); ev.FromRoom = me.Room; ev.PlaceRoom = _roomAt != null ? _roomAt(gx, gy) : 0;
         NoteWay(WayPlace.Ground(gx, gy, P.HeadMatchTiles, $"head:{gx},{gy}"), side ? why : WayReason.HeadLost, "", ev, words, now);
     }
-    protected float GivenUpFor(float x, float y, float now, MoveScriptParams P)
+    protected float GivenUpFor(float x, float y, float now, MoveScriptParams P) => GivenUpFor(x, y, now, P, false);
+    float GivenUpFor(float x, float y, float now, MoveScriptParams P, bool readOnly)
     {
-        var v = Way.Ask(WayChooser.Code, WayPlace.Ground((int)Math.Round(x), (int)Math.Round(y), 0f), NowAt(now));
+        var place = WayPlace.Ground((int)Math.Round(x), (int)Math.Round(y), 0f);
+        var v = readOnly ? Way.PeekAsk(WayChooser.Code, place, NowAt(now)) : Way.Ask(WayChooser.Code, place, NowAt(now));
         return v.Skip ? Math.Max(v.ReleaseIn, 0.001f) : 0f;
     }
 
@@ -90,6 +93,19 @@ public abstract partial class MoveScriptState
         if (giveUp) { GiveUpGround(_headX, _headY, reason, _headDropWhy, now, P); _hasLastDir = false; }
         else { _lastDx = _headDx; _lastDy = _headDy; _hasLastDir = _headDx != 0f || _headDy != 0f; }
     }
+    bool FindRecentOffDrop(float gx, float gy, float now, MoveScriptParams P, out float prevAge)
+    {
+        prevAge = -1f;
+        if (P.HeadAgainSeconds <= 0f) return false;
+        foreach (var d in _offDrops)
+            if (now - d.t <= P.HeadAgainSeconds && Tiles(d.x, d.y, gx, gy) <= P.HeadAgainTiles)
+                prevAge = Math.Max(prevAge, now - d.t);
+        return prevAge >= 0f;
+    }
+
+    static bool NearGiveUpCell(float fx, float fy, float gx, float gy, MoveScriptParams P)
+        => Tiles((int)Math.Round(fx), (int)Math.Round(fy), (int)Math.Round(gx), (int)Math.Round(gy)) <= P.HeadMatchTiles;
+
     // 실기 11판 B3 1차 (seg-on-gs1-b3-try1.log 972.8~977.2): in 235 no exit led to (-3,-52) and the head was let go; in 224 the
     // score set the same ground again at once (a plain let-go gives nothing up), and so on 18 times. A head let go plainly
     // (not offered, or no exit on the way measured to where it was) is remembered HeadAgainSeconds; the same ground let go
@@ -97,8 +113,7 @@ public abstract partial class MoveScriptState
     void LetGoOrGiveUp(string what, float now, MoveScriptParams P)
     {
         _offDrops.RemoveAll(d => now - d.t > P.HeadAgainSeconds);
-        float prev = -1f; foreach (var d in _offDrops) if (Tiles(d.x, d.y, _headX, _headY) <= P.HeadAgainTiles) prev = Math.Max(prev, now - d.t);   // 실기 12판: HeadAgainTiles, not HeadMatchTiles
-        bool again = P.HeadAgainSeconds > 0f && prev >= 0f;
+        bool again = FindRecentOffDrop(_headX, _headY, now, P, out float prev);
         string was = again ? $" — {prev:F1}초 전에도 같은 갈래를 이렇게 놓음, {P.HeadDropSeconds:F0}초 뺌" : "";
         if (P.HeadAgainSeconds > 0f) _offDrops.Add((now, _headX, _headY));
         DropHead(what + was, now, again, P);
@@ -121,8 +136,8 @@ public abstract partial class MoveScriptState
     // the wiring; the straight line from the gate when not)
     // 검수 1-1 (impl-1-review.md 고치면 좋음 1): the gate's way without the space it is offered for when measured (ToHeadOut) —
     // an exit that reaches the head back through that space within HeadDetourTiles no longer ranks before the one that goes on
-    float ViaHead(MoveRow r) => GateSteps(r) + HeadSteps(r);
-    float HeadSteps(MoveRow r) => r.ToHeadOut >= 0 ? r.ToHeadOut : r.ToHead >= 0 ? r.ToHead : Tiles(r.X, r.Y, _headX, _headY);
+    float ViaHead(MoveRow r, float hx, float hy) => GateSteps(r) + HeadSteps(r, hx, hy);
+    float HeadSteps(MoveRow r, float hx, float hy) => r.ToHeadOut >= 0 ? r.ToHeadOut : r.ToHead >= 0 ? r.ToHead : Tiles(r.X, r.Y, hx, hy);
     // 실기 10판 B3: on the way to the held head — the gate reaches it without coming back through the space the exit is offered
     // for, at most HeadDetourTiles longer than the body's own way there. Not measured (no ToHeadOut, or the body's way not
     // known): on the way, as before.
@@ -132,83 +147,86 @@ public abstract partial class MoveScriptState
         return r.ToHeadOut >= 0 && GateSteps(r) + r.ToHeadOut <= f.HeadWalk + P.HeadDetourTiles;
     }
 
-    // The walk-new exit of this look (-1: none). cands: the usable walk-new exits (not the way in). hint: the cell that pulls
-    // the score (null: none). Returns the row, its rule and why; with no verdict cells on the rows, the shortest way to new
-    // ground as before.
-    // 이동탐험 커밋 5 (설계 2-1의 5): dest — the destination of a goto / home / grave step (ExploreAsk.Dest; null for the gather
-    // script and the exploration step: the score as before). With a destination the straight line from the exit's new ground
-    // (its gate when it has none) to it is added, times MoveRunParams.DestTiles (the way + what is left on the straight line)
-    int WalkNewPick<TRow>(IList<TRow> rows, List<int> cands, MoveFacts f, MoveScriptParams P, (float x, float y)? hint, (float x, float y)? dest, out string rule, out string why) where TRow : MoveRow
+    int WalkNewPick<TRow>(IList<TRow> rows, List<int> cands, MoveFacts f, MoveScriptParams P, (float x, float y)? hint, (float x, float y)? dest, out string rule, out string why, bool mutate, out bool extraGiveUp, out float exGx, out float exGy) where TRow : MoveRow
     {
         rule = "R6c-걸어서새곳"; why = "";
+        extraGiveUp = false; exGx = 0f; exGy = 0f;
         if (cands.Count == 0) return -1;
         bool cells = false; foreach (int i in cands) if (rows[i].HasFrontier) { cells = true; break; }
         if (!P.HeadKeep || !cells)
         {
-            int w = -1; foreach (int i in cands) if (w < 0 || rows[i].Path < rows[w].Path) w = i;   // the shortest way to new ground
+            int w = -1; foreach (int i in cands) if (w < 0 || rows[i].Path < rows[w].Path) w = i;
             return w;
         }
         float now = f.Now;
+        bool headOn = _headOn; float hx = _headX, hy = _headY;
+        bool hasLastDir = _hasLastDir; float lastDx = _lastDx, lastDy = _lastDy;
         // ---- a head held: arrived, too old, still offered?
-        if (_headOn && Tiles(f.X, f.Y, _headX, _headY) <= P.HeadArriveTiles) DropHead($"갈래 끝({_headX:F0},{_headY:F0})에 닿음", now, false, P);
-        if (_headOn && now - _headAt > P.HeadMaxSeconds) DropHead($"갈래({_headX:F0},{_headY:F0})를 {now - _headAt:F0}초 따라가도 못 닿음 — {P.HeadDropSeconds:F0}초 뺌", now, true, P);
-        if (_headOn)
+        if (headOn && Tiles(f.X, f.Y, hx, hy) <= P.HeadArriveTiles)
+        {
+            if (mutate) DropHead($"갈래 끝({_headX:F0},{_headY:F0})에 닿음", now, false, P);
+            headOn = false; lastDx = _headDx; lastDy = _headDy; hasLastDir = _headDx != 0f || _headDy != 0f;
+        }
+        if (headOn && now - _headAt > P.HeadMaxSeconds)
+        {
+            if (mutate) DropHead($"갈래({_headX:F0},{_headY:F0})를 {now - _headAt:F0}초 따라가도 못 닿음 — {P.HeadDropSeconds:F0}초 뺌", now, true, P);
+            headOn = false; hasLastDir = false; extraGiveUp = true; exGx = hx; exGy = hy;
+        }
+        if (headOn)
         {
             int m = -1; float md = float.MaxValue;
-            foreach (int i in cands) { var r = rows[i]; if (!r.HasFrontier) continue; float d = Tiles(r.FX, r.FY, _headX, _headY); if (d < md) { md = d; m = i; } }
+            foreach (int i in cands) { var r = rows[i]; if (!r.HasFrontier) continue; float d = Tiles(r.FX, r.FY, hx, hy); if (d < md) { md = d; m = i; } }
             if (m < 0 || md > P.HeadMatchTiles)
             {
-                // 실기 11판 B3 1차: let go, and given up when the same ground was let go so within HeadAgainSeconds (LetGoOrGiveUp)
-                LetGoOrGiveUp($"갈래({_headX:F0},{_headY:F0})로 가는 출구가 더 없음", now, P);
+                bool again = FindRecentOffDrop(hx, hy, now, P, out _);
+                if (mutate) LetGoOrGiveUp($"갈래({_headX:F0},{_headY:F0})로 가는 출구가 더 없음", now, P);
+                headOn = false;
+                if (again) { hasLastDir = false; extraGiveUp = true; exGx = hx; exGy = hy; }
+                else { lastDx = _headDx; lastDy = _headDy; hasLastDir = _headDx != 0f || _headDy != 0f; }
             }
             else
             {
-                // the head follows its new ground as cells are seen
-                // 실기 11판 (impl-1-review 고치면 좋음 4; B2r #212 (-6,48)→(-11,51), B3 1차 #335 (-22,-51)→(-23,-55)): ToHeadOut and
-                // HeadWalk were measured to where the head was — when it moved more than HeadArriveTiles this look, no exit on the
-                // way is not given up for at once: the head is let go plainly and counted like a 'not offered' let-go, so the same
-                // ground let go again within HeadAgainSeconds is given up (impl-2-review 고치면 좋음 1: two spaces whose exits tell
-                // the same ground 3+ cells apart move the head every look — skipping OnWay each time brought the 10판 B3 to-and-fro
-                // back; skipping it only every other look depends on which space comes first)
-                bool moved = Tiles(rows[m].FX, rows[m].FY, _headX, _headY) > P.HeadArriveTiles;
-                _headX = rows[m].FX; _headY = rows[m].FY;
-                // 실기 10판 B3 (seg-on-gs1-b3-try2.log 1120.6~1128.7): only an exit on the way counts (OnWay). In space 500 the exit
-                // that goes on (south) was not usable and the corridor back into 164 read '3 + 23' — its 23 walked back through
-                // 500 itself — so it was taken, and in 164 the way into 500 was the shortest again: 18 crossings in 6 s. No exit
-                // on the way: the head is blocked, given up like a failed run's (its ground is not set out for again at once).
+                bool moved = Tiles(rows[m].FX, rows[m].FY, hx, hy) > P.HeadArriveTiles;
+                hx = rows[m].FX; hy = rows[m].FY;
+                if (mutate) { _headX = hx; _headY = hy; }
                 int best = -1; float bc = float.MaxValue;
-                foreach (int i in cands) { if (!OnWay(rows[i], f, P)) continue; float c = ViaHead(rows[i]); if (c < bc) { bc = c; best = i; } }
+                foreach (int i in cands) { if (!OnWay(rows[i], f, P)) continue; float c = ViaHead(rows[i], hx, hy); if (c < bc) { bc = c; best = i; } }
                 if (best < 0 && moved)
-                    LetGoOrGiveUp($"갈래({_headX:F0},{_headY:F0})로 이어 가는 출구가 이번 판단에 안 보임 — 갈래 끝이 {md:F0}칸 옮겨 가 옛 자리로 잰 값", now, P);
+                {
+                    bool again = FindRecentOffDrop(hx, hy, now, P, out _);
+                    if (mutate) LetGoOrGiveUp($"갈래({_headX:F0},{_headY:F0})로 이어 가는 출구가 이번 판단에 안 보임 — 갈래 끝이 {md:F0}칸 옮겨 가 옛 자리로 잰 값", now, P);
+                    headOn = false;
+                    if (again) { hasLastDir = false; extraGiveUp = true; exGx = hx; exGy = hy; }
+                    else { lastDx = _headDx; lastDy = _headDy; hasLastDir = _headDx != 0f || _headDy != 0f; }
+                }
                 else if (best < 0)
                 {
-                    int back = -1; foreach (int i in cands) if (back < 0 || ViaHead(rows[i]) < ViaHead(rows[back])) back = i;
-                    var b = rows[back];
-                    DropHead($"갈래({_headX:F0},{_headY:F0})로 이어 가는 출구가 빠졌거나 없음 — 남은 출구는 이 공간을 되돌아 지나야 닿음(출구 {b.X:F0},{b.Y:F0}: {GateSteps(b):F0} + {(b.ToHeadOut >= 0 ? b.ToHeadOut + "칸" : "길 없음")}, 몸에서 바로 {f.HeadWalk}칸) — {P.HeadDropSeconds:F0}초 뺌", now, true, P);
+                    if (mutate)
+                    {
+                        int back = -1; foreach (int i in cands) if (back < 0 || ViaHead(rows[i], hx, hy) < ViaHead(rows[back], hx, hy)) back = i;
+                        var b = rows[back];
+                        DropHead($"갈래({_headX:F0},{_headY:F0})로 이어 가는 출구가 빠졌거나 없음 — 남은 출구는 이 공간을 되돌아 지나야 닿음(출구 {b.X:F0},{b.Y:F0}: {GateSteps(b):F0} + {(b.ToHeadOut >= 0 ? b.ToHeadOut + "칸" : "길 없음")}, 몸에서 바로 {f.HeadWalk}칸) — {P.HeadDropSeconds:F0}초 뺌", now, true, P);
+                    }
+                    headOn = false; hasLastDir = false; extraGiveUp = true; exGx = hx; exGy = hy;
                 }
                 else
                 {
-                    // 검수 1-3 (탐침 d: a head that only went to and fro between two cells of the unseen edge was never "too long"):
-                    // the clock starts again only when the body really gets on toward the head — the way left is shorter by more
-                    // than a tile than the best so far, or the body went HeadArriveTiles along the head's direction since the
-                    // clock last started (following new ground that recedes as it is walked to)
-                    float hx = _headX - _refX, hy = _headY - _refY, hl = (float)Math.Sqrt(hx * hx + hy * hy);
-                    float along = hl > 0.01f ? ((f.X - _refX) * hx + (f.Y - _refY) * hy) / hl : 0f;
-                    if (bc < _bestLeft - 1f || along >= P.HeadArriveTiles) { _headAt = now; _refX = f.X; _refY = f.Y; }
-                    _bestLeft = Math.Min(_bestLeft, bc);
-                    _headTurns++;
-                    rule = "R6c-갈래유지";
-                    why = $"정한 갈래 끝({_headX:F0},{_headY:F0}, {now - _headAt:F0}초 전 정함)으로 가는 길이 가장 짧은 출구(출구까지 {GateSteps(rows[best]):F0} + 갈래 끝까지 {(rows[best].ToHeadOut >= 0 || rows[best].ToHead >= 0 ? HeadSteps(rows[best]).ToString("F0") : $"직선 {Tiles(rows[best].X, rows[best].Y, _headX, _headY):F0}")}칸) — 다른 출구가 조금 가까워 보여도 바꾸지 않음";
+                    if (mutate)
+                    {
+                        float dx = _headX - _refX, dy = _headY - _refY, hl = (float)Math.Sqrt(dx * dx + dy * dy);
+                        float along = hl > 0.01f ? ((f.X - _refX) * dx + (f.Y - _refY) * dy) / hl : 0f;
+                        if (bc < _bestLeft - 1f || along >= P.HeadArriveTiles) { _headAt = now; _refX = f.X; _refY = f.Y; }
+                        _bestLeft = Math.Min(_bestLeft, bc);
+                        _headTurns++;
+                        rule = "R6c-갈래유지";
+                        why = $"정한 갈래 끝({_headX:F0},{_headY:F0}, {now - _headAt:F0}초 전 정함)으로 가는 길이 가장 짧은 출구(출구까지 {GateSteps(rows[best]):F0} + 갈래 끝까지 {(rows[best].ToHeadOut >= 0 || rows[best].ToHead >= 0 ? HeadSteps(rows[best], hx, hy).ToString("F0") : $"직선 {Tiles(rows[best].X, rows[best].Y, _headX, _headY):F0}")}칸) — 다른 출구가 조금 가까워 보여도 바꾸지 않음";
+                    }
                     return best;
                 }
             }
         }
         // ---- no head: score the walk-new exits
-        // the cell that pulls (검수 1-5: which one, and which not, is the caller's — GatherScriptState.PullCell)
         bool res = hint.HasValue; float rx = res ? hint.Value.x : 0f, ry = res ? hint.Value.y : 0f;
-        // 검수 1-4 (탐침 c: the exit followed twice in a row got "+ 방금 나온 출구" once the head was let go): the exit before the
-        // last pick is the latest exit picked that is not the last one — the one being followed is never it; within BackSeconds,
-        // at most LoopWindowSeconds (the pick record's own window)
         string twoAgo = null;
         if (_loop.Count >= 2)
         {
@@ -225,9 +243,9 @@ public abstract partial class MoveScriptState
             if (r.HasFrontier)
             {
                 float fx = r.FX - f.X, fy = r.FY - f.Y;
-                if (_hasLastDir) dir = P.DirTiles * Math.Max(0f, Cos(fx, fy, _lastDx, _lastDy));
+                if (hasLastDir) dir = P.DirTiles * Math.Max(0f, Cos(fx, fy, lastDx, lastDy));
                 if (res) toRes = P.ResTiles * Math.Max(0f, Cos(fx, fy, rx - f.X, ry - f.Y));
-                if (GaveUpNear(r.FX, r.FY, now, P)) gave = P.GiveUpTiles;
+                if (GaveUpNear(r.FX, r.FY, now, P, readOnly: !mutate) || (!mutate && extraGiveUp && NearGiveUpCell(r.FX, r.FY, exGx, exGy, P))) gave = P.GiveUpTiles;
             }
             if (twoAgo != null && r.ExKey == twoAgo) back = P.BackTiles;
             if (dest.HasValue) toDest = (P is MoveRunParams mp ? mp.DestTiles : 1f) * Tiles(r.HasFrontier ? r.FX : r.X, r.HasFrontier ? r.FY : r.Y, dest.Value.x, dest.Value.y);
@@ -235,12 +253,11 @@ public abstract partial class MoveScriptState
             if (s < ps)
             {
                 ps = s; pick = i;
-                pwhy = $"새 곳까지 {r.Path}칸{(vis > 0 ? $" + 다녀간 {r.Visits}번 {vis:F0}" : "")}{(dir > 0 ? $" − 가던 방향 {dir:F0}" : "")}{(toRes > 0 ? $" − 기억한 목표 대상 쪽 {toRes:F0}" : "")}{(back > 0 ? $" + 방금 나온 출구 {back:F0}" : "")}{(gave > 0 ? " + 포기한 갈래 근처" : "")}{(dest.HasValue ? $" + 목적지까지 직선 {toDest:F0}" : "")} = 점수 {s:F0}";
+                if (mutate) pwhy = $"새 곳까지 {r.Path}칸{(vis > 0 ? $" + 다녀간 {r.Visits}번 {vis:F0}" : "")}{(dir > 0 ? $" − 가던 방향 {dir:F0}" : "")}{(toRes > 0 ? $" − 기억한 목표 대상 쪽 {toRes:F0}" : "")}{(back > 0 ? $" + 방금 나온 출구 {back:F0}" : "")}{(gave > 0 ? " + 포기한 갈래 근처" : "")}{(dest.HasValue ? $" + 목적지까지 직선 {toDest:F0}" : "")} = 점수 {s:F0}";
             }
         }
+        if (!mutate) return pick;
         var pr = rows[pick]; string before = _dropNote; _dropNote = "";
-        // 검수 1-2 (탐침 a·b: every exit led to the ground just given up, and the pick set it as the head again at once): the
-        // exit is walked (it is the only way on foot), but no head is set at a given-up ground
         bool gaveUpPick = pr.HasFrontier && GaveUpNear(pr.FX, pr.FY, now, P);
         if (pr.HasFrontier && !gaveUpPick) SetHead(pr, now, f);
         why = $"출구 {cands.Count}개 가운데 점수가 가장 낮은 것({pwhy}){(gaveUpPick ? " — 포기한 갈래 끝 근처로만 이어져 갈래로 정하지 않음" : pr.HasFrontier ? $" — 갈래 끝({pr.FX:F0},{pr.FY:F0})으로 정하고 닿을 때까지 유지" : "")}{(before != "" ? $" [앞 갈래: {before}]" : "")}";

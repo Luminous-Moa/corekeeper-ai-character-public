@@ -12,6 +12,19 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 
+public enum PlaceErrorKind { UnknownPlace, NotXY, NotXYXY, LineNotStraight, TooManyTiles, NotPlanSlot, NotObjectAt, UnknownKind }
+
+// A place that could not be read: the kind of fault, the place as written (trimmed), its kind word (lower case) and, for a shape
+// too large, its tile count.
+public sealed class PlaceError
+{
+    public PlaceErrorKind Kind { get; }
+    public string Raw { get; }
+    public string KindWord { get; }
+    public long Tiles { get; }
+    public PlaceError(PlaceErrorKind kind, string raw, string kindWord, long tiles = 0) { Kind = kind; Raw = raw ?? ""; KindWord = kindWord ?? ""; Tiles = tiles; }
+}
+
 public sealed class PlaceRef
 {
     public string Kind = "";      // here base core farm tile station chest pot ore water rect line plan
@@ -60,45 +73,71 @@ public static class AIPlaces
         }
     }
 
-    // where -> PlaceRef; null where (place without one) is base. err: why it cannot be read (a sentence for the model).
+    // where -> PlaceRef; null where (place without one) is base. err: why it cannot be read (ErrorText of the PlaceError).
     public static bool Parse(string where, out PlaceRef r, out string err)
     {
-        r = null; err = null;
+        bool ok = Read(where, out r, out PlaceError e);
+        err = ok ? null : ErrorText(e);
+        return ok;
+    }
+
+    // where -> PlaceRef; e: what could not be read (null when read).
+    public static bool Read(string where, out PlaceRef r, out PlaceError e)
+    {
+        r = null; e = null;
         string s = (where ?? "").Trim();
         if (s == "" || s == "null") s = "base";
         string low = s.ToLowerInvariant();
         foreach (var f in Fixed) if (low == f) { r = new PlaceRef { Kind = f }; return true; }
         int colon = s.IndexOf(':');
-        if (colon <= 0) { err = $"모르는 장소 '{s}'(here·base·core·farm·tile:x,y·station:<ID>@x,y·chest:…·pot:…·ore:<ID>@x,y·water:x,y·rect:x1,y1,x2,y2·line:x1,y1,x2,y2)"; return false; }
+        if (colon <= 0) { e = new PlaceError(PlaceErrorKind.UnknownPlace, s, ""); return false; }
         string kind = low.Substring(0, colon), rest = s.Substring(colon + 1).Trim();
         if (kind == "tile" || kind == "water")
         {
-            if (!Ints(rest, 2, out var v)) { err = $"'{s}' — {kind}:x,y 꼴이 아님"; return false; }
+            if (!Ints(rest, 2, out var v)) { e = new PlaceError(PlaceErrorKind.NotXY, s, kind); return false; }
             r = new PlaceRef { Kind = kind, X = v[0], Y = v[1] }; return true;
         }
         if (kind == "rect" || kind == "line")
         {
-            if (!Ints(rest, 4, out var v)) { err = $"'{s}' — {kind}:x1,y1,x2,y2 꼴이 아님"; return false; }
+            if (!Ints(rest, 4, out var v)) { e = new PlaceError(PlaceErrorKind.NotXYXY, s, kind); return false; }
             r = new PlaceRef { Kind = kind, X = v[0], Y = v[1], X2 = v[2], Y2 = v[3] };
-            if (kind == "line" && v[0] != v[2] && v[1] != v[3]) { err = $"'{s}' — line은 가로나 세로 한 줄이어야 함"; r = null; return false; }
+            if (kind == "line" && v[0] != v[2] && v[1] != v[3]) { e = new PlaceError(PlaceErrorKind.LineNotStraight, s, kind); r = null; return false; }
             long n = ShapeCount(r);   // 검수 S2: the real tile count, not the capped list
-            if (n > int.MaxValue) { err = $"'{s}' — {n}칸, 한 번에 {MaxShapeTiles}칸까지"; r = null; return false; }
+            if (n > int.MaxValue) { e = new PlaceError(PlaceErrorKind.TooManyTiles, s, kind, n); r = null; return false; }
             return true;
         }
         // 기지 설계 B9 (design 6.1 G7): plan:<slot id> — the slot's id as the design wrote it (letters, digits, '-', '_')
         if (kind == "plan")
         {
-            if (rest == "" || !PlanSlotId(rest)) { err = $"'{s}' — plan:<자리 id> 꼴이 아님"; return false; }
+            if (rest == "" || !PlanSlotId(rest)) { e = new PlaceError(PlaceErrorKind.NotPlanSlot, s, kind); return false; }
             r = new PlaceRef { Kind = "plan", Item = rest }; return true;
         }
         if (Array.IndexOf(ObjectKinds, kind) >= 0)
         {
             int at = rest.LastIndexOf('@');
-            if (at <= 0 || !Ints(rest.Substring(at + 1), 2, out var v)) { err = $"'{s}' — {kind}:<ObjectID>@x,y 꼴이 아님"; return false; }
+            if (at <= 0 || !Ints(rest.Substring(at + 1), 2, out var v)) { e = new PlaceError(PlaceErrorKind.NotObjectAt, s, kind); return false; }
             r = new PlaceRef { Kind = kind, Item = rest.Substring(0, at).Trim(), X = v[0], Y = v[1] }; return true;
         }
-        err = $"모르는 장소 종류 '{kind}'";
+        e = new PlaceError(PlaceErrorKind.UnknownKind, s, kind);
         return false;
+    }
+
+    // The sentence for the model of a place that could not be read.
+    public static string ErrorText(PlaceError e)
+    {
+        if (e == null) return null;
+        string s = e.Raw, kind = e.KindWord;
+        switch (e.Kind)
+        {
+            case PlaceErrorKind.UnknownPlace: return $"모르는 장소 '{s}'(here·base·core·farm·tile:x,y·station:<ID>@x,y·chest:…·pot:…·ore:<ID>@x,y·water:x,y·rect:x1,y1,x2,y2·line:x1,y1,x2,y2)";
+            case PlaceErrorKind.NotXY: return $"'{s}' — {kind}:x,y 꼴이 아님";
+            case PlaceErrorKind.NotXYXY: return $"'{s}' — {kind}:x1,y1,x2,y2 꼴이 아님";
+            case PlaceErrorKind.LineNotStraight: return $"'{s}' — line은 가로나 세로 한 줄이어야 함";
+            case PlaceErrorKind.TooManyTiles: return $"'{s}' — {e.Tiles}칸, 한 번에 {MaxShapeTiles}칸까지";
+            case PlaceErrorKind.NotPlanSlot: return $"'{s}' — plan:<자리 id> 꼴이 아님";
+            case PlaceErrorKind.NotObjectAt: return $"'{s}' — {kind}:<ObjectID>@x,y 꼴이 아님";
+            default: return $"모르는 장소 종류 '{kind}'";
+        }
     }
 
     static bool PlanSlotId(string id) { foreach (char c in id) if (!(char.IsLetterOrDigit(c) || c == '-' || c == '_')) return false; return id.Length <= 32; }
@@ -388,6 +427,8 @@ public static class AIPlaces
     // the reason a water-only item has no spot in the window (no known water there) — the options' "none" sentence
     public static string WaterOnlyNote(string item, int waterSpots, int searchR) =>
         waterSpots > 0 ? "" : $"{item}은(는) 물 위에만 놓임 — 지금 둘레 {searchR}칸 안에 놓을 수 있는 아는 물 칸이 없음(물가로 가서 놓기: place의 where를 물 근처 칸으로)";
+    public static string WaterOnlyNoteShape(string item, int waterSpots) =>
+        waterSpots > 0 ? "" : $"{item}은(는) 물 위에만 놓임 — 지금 둘레 #칸 안에 놓을 수 있는 아는 물 칸이 없음(물가로 가서 놓기: place의 where를 물 근처 칸으로)";
 
     // 실게임2 S-b: the rect / line edge sentence (the bracket belongs to the gap tiles only)
     public static string ShapeEdgeText(SortedDictionary<int, int> perGap, int door, int inside)

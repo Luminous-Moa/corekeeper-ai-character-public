@@ -9,7 +9,7 @@
 # 확인 항목·통과 기준:
 #   1. 페스트가 나를 노림: EDGE/COMBAT 글에 'AFPestElectric …: 나를 노림, 아는 길로 올 수 있음'(has not noticed 아님).
 #   2. 슬라임 처치 뒤 남은 페스트를 여러 마리 몸이 맡은 채 COMBAT-SCRIPT answer fight=#n branch=stuck answer=flee … cat=⑥r-manyRanged (⑥r) — 진척 없음 도망.
-#   3. 다시 맡아 둘째 진척 없음도 answer=flee(released 0), 같은 자리 둘째 도망 → 싸운 자리 120초 미룸 줄. 판단기 0, safetyheld 0.
+#   3. 다시 맡아 둘째 진척 없음도 answer=flee(released 0), 같은 자리 둘째 도망 → 싸운 자리 120초 미룸 줄. safetyheld 0.
 # 미확인(실행해 보지 않음): 울타리 너머 페스트가 나를 알아채는지, 페스트·AI가 길을 돌아 서로 닿지 않는지(돌아 닿으면 진척이 생겨 '확인 못함'),
 #   울타리를 AI의 걸음 지도·위협 판정이 막힌 칸으로 읽는지.
 # 미확인 명령: placetilearea WoodFence … (ObjectID 꼴은 AITestWorldEdit.TileOf가 받음 — TileCD가 있는 물건이어야 함. 거절되면 'WoodFence은(는) 타일이 아님' 줄).

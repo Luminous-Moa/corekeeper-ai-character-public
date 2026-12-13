@@ -27,11 +27,9 @@ public static class AIChestStock
         public List<StockChest> Chests;
         public List<AIBase.ChestMem> Mems;
         public List<StockPart> Parts;
-        public long AsOfUnixMs;
     }
     static readonly Dictionary<string, Snap> _snaps = new Dictionary<string, Snap>(StringComparer.Ordinal);
     static string Who => AIAgent.Cur?.Name ?? "";
-    static long NowMs => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
     static Snap Now()
     {
@@ -56,7 +54,7 @@ public static class AIChestStock
             {
                 var p = AIStockScope.Part(AIStockScope.BaseKey(b.Id), AIStockScope.BaseLabel(b.Id, b.Main), s.Chests.FindAll(c => c.BaseId == b.Id), true);
                 var st = AIBaseStockReader.State.Get(b.Id);
-                if (st != null) { p.Read = st.Read; p.ReadMs = st.ReadMs; p.Stale = st.Stale; }
+                if (st != null) p.Stale = st.Stale;
                 s.Parts.Add(p);
             }
             s.Parts.Add(AIStockScope.Part(AIStockScope.KnowKey, AIStockScope.KnowLabel, s.Chests, true));
@@ -115,7 +113,7 @@ public static class AIChestStock
     // a chest the share count leaves out of the walking stock (AIShare.ReachStockOf)
     public static bool NoWayAt(int x, int y) => AIChestWay.Of(new int2(x, y)).NoWay;
 
-    // Captures one report snapshot (chests, memories, scope parts, timestamp) for read-only report walks.
+    // Captures one report snapshot (chests, memories, scope parts) for read-only report walks.
     internal static ReportSnap SnapForReport()
     {
         var s = Now();
@@ -124,7 +122,6 @@ public static class AIChestStock
             Chests = new List<StockChest>(s.Chests),
             Mems = new List<AIBase.ChestMem>(s.Mems),
             Parts = new List<StockPart>(s.Parts),
-            AsOfUnixMs = NowMs,
         };
     }
 }

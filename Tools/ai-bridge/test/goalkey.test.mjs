@@ -23,7 +23,7 @@ const cs = fs.readFileSync(path.join(HERE, '..', '..', '..', 'Assets', 'AIPlayer
 const rows = [...cs.matchAll(/new AIGoalKindInfo\(GoalKind\.\w+, "([a-z_]+)", GoalItemMode\.\w+, [^,]+, GoalCompletion\.\w+, GoalFeature\.\w+, (?:true|false), GoalExperienceItem\.(\w+)((?:, "[^"]*")*)\)/g)]
   .map((m) => [m[1], { Always: 'always', WhenPresent: 'when', None: 'none' }[m[2]], [...m[3].matchAll(/"([^"]*)"/g)].map((x) => x[1])]);
 const js = Object.entries(Q.GOAL_VERBS).map(([w, [mode, words]]) => [w, mode, words]);
-ok(rows.length === 19 && JSON.stringify(rows) === JSON.stringify(js), `the table: wire names, key item rule (ExperienceItem) and HostWords as the C# table (${rows.length} verbs)`, `${JSON.stringify(rows)}\n${JSON.stringify(js)}`);
+ok(rows.length === 21 && JSON.stringify(rows) === JSON.stringify(js), `the table: wire names, key item rule (ExperienceItem) and HostWords as the C# table (${rows.length} verbs)`, `${JSON.stringify(rows)}\n${JSON.stringify(js)}`);
 // 2차 검수 반영: the verbs whose goal takes no item = GoalItemMode.None in the C# table (only those take a verb word's bare key)
 const itemless = [...cs.matchAll(/new AIGoalKindInfo\(GoalKind\.\w+, "([a-z_]+)", GoalItemMode\.None,/g)].map((m) => m[1]);
 ok(JSON.stringify([...itemless].sort()) === JSON.stringify([...Q.GOAL_ITEMLESS].sort()) && !Q.GOAL_ITEMLESS.includes('store'), `GOAL_ITEMLESS = the C# GoalItemMode.None verbs (${itemless.join(', ')}); store is not one`);
@@ -53,6 +53,8 @@ attempt('smelt:ChristmasPresent', 'ChristmasPresent');   // (made at Santa's hel
 attempt('farm:BombPepperPlant', 'BombPepperPlant'); attempt('farm:BombPepperSeed', 'BombPepperSeed');
 attempt('smelt:Plank', 'Plank');   // (a table saw's output: not smelting)
 for (let i = 0; i < 4; i++) attempt('store');   // bare store: '모두 넣기' (5 in all)
+for (let i = 0; i < 2; i++) attempt('sleep');   // sleep: the experience key without an item (AIGoalKinds.ExperienceKey)
+attempt('use:HealingPotion', 'HealingPotion');   // use: the experience key with the item
 fs.writeFileSync(path.join(dir, 'events.jsonl'), ev.map((e) => JSON.stringify(e)).join('\n') + '\n');
 fs.writeFileSync(path.join(dir, 'exp_state.json'), JSON.stringify({ v: 1, next: nid + 1, play: play + 60 }));
 fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ version: 1, seenId: [], seenAt: [], heldId: [], heldAt: [], tiles: [], tilesAt: [], dropSrc: [], dropItem: [] }));
@@ -108,6 +110,20 @@ const near = q('g:gather:IronOre');
 ok(near.text === 'g:gather:IronOre: 기록 없음. 있는 목표 키: g:gather:CopperOre', 'the same verb\'s keys (as before) and nothing more when nothing else fits', near.text);
 const rq = M.runQueries(ctx, [{ q: 'goal', key: 'g:explore:160,31' }]);
 ok(rq.log[0].hits === 7 && !rq.log[0].err && rq.text.includes('(목표 키를 고쳐 읽음: g:explore:160,31→g:explore)'), 'runQueries: the read key answers (hits 7)');
+// K1 (dig-explore): g:explore:dig is intentionally separate from g:explore — never rewritten to g:explore when it has no records
+const digExp = q('g:explore:dig');
+const digExpUpper = q('g:explore:DIG');
+ok(digExp.hits === 0 && !digExp.text.startsWith('(목표 키를 고쳐 읽음') && digExp.text.startsWith('g:explore:dig: 기록 없음')
+  && digExpUpper.hits === 0 && !digExpUpper.text.startsWith('(목표 키를 고쳐 읽음'),
+  'K1: g:explore:dig with no records is never rewritten to g:explore', `${digExp.text} | ${digExpUpper.text}`);
+
+// ---------------------------------------------------------------- 5. sleep / use: the keys the mod records (g:sleep, g:use:<item>)
+console.log('5. sleep / use');
+const sleepQ = q('g:sleep'), useQ = q('g:use:HealingPotion');
+ok(sleepQ.hits === 2 && useQ.hits === 1 && ![sleepQ, useQ].some((r) => /^\(목표 키|같은 물건의 목표 키|목표 동사가 아님|뜻이 가까운/.test(r.text)), 'g:sleep and g:use:HealingPotion read the runs recorded under sleep / use:HealingPotion, no note', `${first(sleepQ)} | ${first(useQ)}`);
+ok(first(q('g:sleep:Bed')) === '(목표 키를 고쳐 읽음: g:sleep:Bed→g:sleep)', 'sleep takes no item: a value after it is dropped (g:sleep:Bed → g:sleep)', first(q('g:sleep:Bed')));
+const useOther = q('g:use:Wood');
+ok(useOther.hits === 0 && !useOther.text.startsWith('(목표 키'), 'use keeps its item: g:use:Wood is not read as another use key', useOther.text);
 
 fs.rmSync(ROOT, { recursive: true, force: true });
 console.log(fails ? `\n${fails} of ${checks} CHECKS FAILED` : `\nGOALKEY CHECKS OK (${checks})`);

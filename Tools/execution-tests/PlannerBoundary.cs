@@ -1,96 +1,258 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using Unity.Entities;
+using UnityEngine;
 using UnityEngine.Networking;
-// Real planner continuation, request scheduling and HTTP construction are extracted in run.ps1.
-// Only game feasibility/report serialization and transport are offline boundaries.
+
+// Stage 8a H9: real Delivery, Events, StepResult, ReplanAfterAnswer are compiled whole, and real Answer, Apply,
+// CheckReason, StepForm, Disable, Reset, TurnOn, AlertsSettled, PauseSettle, OnBackUp, OnHostSaid, OnHostGoal, Say,
+// OnOrder, ApplyHold, and BagTidyAnswerEnd are extracted from production in run.ps1.
+// Same-name stubs (Answer, Disable, AlertsSettled, OwedSettle, OwedAfter, BagTidyAnswerEnd, NoteChestHostEvent,
+// OnOrderChanged, SetOrder, fake Chat, fake _events) are removed; only unrelated feature hooks and HTTP transport live here.
 public static partial class AIPlanner
 {
     private static State S => Cur;
-    private static UnityWebRequest _req;
-    private static string _pendingTrigger { get => S.Inbox.HasPending ? S.Inbox.Pending.Kind : null; set { if (value == null) S.Inbox.Clear(); else S.Inbox.Put(new PlanTrigger(value)); } }
-    private static string _reqTrigger, _rejected;
-    private static long UnixNow => 0;   // the report's real now (AIPlanner.cs); the result times are not checked here
-    private static StepResult LastEnd { get; set; }   // the last end (AIPlanner.GoalFacts.cs keeps it in the real State; the report's goal fields are core-tests RG)
-    public static StepResult LastEndForTest => LastEnd;
-    private static DecisionFacts LastAnswer => null;   // the last answer taken (AIPlanner.GoalFacts.cs: State.LastDecision; an end it made is core-tests RG-10)
-    internal static void NoteChestHostEvent() { S.ChestHostEvent = true; S._chestHostGen++; }
-    private static float _retryAt, _reqStart;
-    private static int _reqReport, _reqRev, _reqDowns, Calls;
-    private static bool Auto;
-    private static bool Watching => AIPlanRules.Watching(Auto,AIGoals.Goal.IsReal,S._planNext,false);
+    public static AIChatLog Chat = new AIChatLog();
     private const string BridgeUrl = "offline://planner";
-    private static readonly System.Collections.Generic.List<string> _events = new System.Collections.Generic.List<string>();
-    private static class Chat { public static int LastSeq; }
-    public static int ChatLastSeq { get => Chat.LastSeq; set => Chat.LastSeq = value; }
-    private static string Trim(string text, int n) => text == null || text.Length <= n ? text : text.Substring(0,n);
-    private static string Esc(string text) { var json = System.Text.Json.JsonSerializer.Serialize(text ?? ""); return json.Substring(1,json.Length-2); }
-    private static void OnOrderChanged(HostOrder order, string was, string why) { }
-    public static int Applied;   // 재실기 N6: AIPlanner.ApplyHold counts the answers it took
-    private static void SetOrder(HostOrder o, string st, string note, string why) => AIHostOrders.Change(o, st, note, why, OnOrderChanged);
-    public static int AlertsSettledFalseCount, BagTidyRollbackCount, DisposedRequests;
-    public static Action<string> TestSettleHook;
-    private static void AlertsSettled(bool taken) { TestSettleHook?.Invoke("AlertsSettled"); if (!taken) AlertsSettledFalseCount++; }   // 실기 D8: gear/smelt alert bookkeeping is report-side game state, not in this harness
-    private static void OwedSettle(string decision, bool talkOnly, float now) { }
-    private static void OwedAfter(float now) { TestSettleHook?.Invoke("OwedAfter"); }
-    public static Action<World, Entity, float, UnityWebRequest> TestAnswerHook;
-    private static void Answer(World server, Entity player, float now, UnityWebRequest req) => TestAnswerHook?.Invoke(server, player, now, req);
-    private static string CheckGoal(World w, Entity p, string d, string item, int count, string where, int keep, int slot, string mode, string second, int maxCount = -1, int maxOrder = -1) => null;
+
+    private static bool Watching => AIPlanRules.Watching(Auto, AIBrain.Goal.IsReal, S._planNext || S.Plan.Paused != null, S.HeldWatch, S.Idle.Active, S.Plan.IsHeld);
+    public static bool Auto { get => S.Auto; set => S.Auto = value; }
+    private static int _reqReport { get => S._reqReport; set => S._reqReport = value; }
+    private static string _reqTrigger { get => S._reqTrigger; set => S._reqTrigger = value; }
+    private static int _reportId { get => S._reportId; set => S._reportId = value; }
+    private static int _tries { get => S._tries; set => S._tries = value; }
+    private static bool _askedAgain { get => S._askedAgain; set => S._askedAgain = value; }
+    private static float _retryAt { get => S._retryAt; set => S._retryAt = value; }
+    private static string _pendingTrigger { get => S.Inbox.HasPending ? S.Inbox.Pending.Kind : null; set { if (value == null) S.Inbox.Clear(); else PendingPut(value); } }
+    private static float _lastGoalMinutes { get => S._lastGoalMinutes; set => S._lastGoalMinutes = value; }
+    private static string _rejected { get => S._rejected; set => S._rejected = value; }
+    private static float _holdUntil { get => S._holdUntil; set => S._holdUntil = value; }
+    public static int Calls { get => S.Calls; set => S.Calls = value; }
+    public static int Applied { get => S.Applied; set => S.Applied = value; }
+    public static int Dropped { get => S.Dropped; set => S.Dropped = value; }
+    public static int Failed { get => S.Failed; set => S.Failed = value; }
+    private static List<float> _lat => S._lat;
+
+    public static long? TestUnixNow;
+    private static long UnixNow => TestUnixNow ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    internal static long UnixNowForTest => UnixNow;
+    private static double UnixNowF => (double)UnixNow;
+
+    private static string Esc(string text) => AIPlanReport.EscOf(text);
+    public static StepResult LastEndForTest => LastEnd;
+
+    // Test hooks & counters
+    public static int DisposedRequests;
+    public static string LastRequestBody;
+    public static Action<int> BeforeBuildReportHook;
     public static Action<int> AfterBuildReportHook;
-    private static BuiltReport BuildReport(World w, Entity p, string trigger, out int id)
+    public static Func<string, string, int, string> TestCheckGoalHook;
+    public static Action<string> TestStationIntentHook;
+    public static Action<List<PlanStep>> TestDropSnapshotHook;
+    public static Action<int, bool> OnUnusedAnswerEnd;
+    public static bool BagTidyTestHasBag;
+    public static bool BagTidyTestStanding;
+
+    // Gather helpers invoked by AIPlanReport.BuildReport boundary (mirrors AIReportGather.Run)
+    internal static ReportFailuresFacts TakeAlertsForReportForTest(int reportId)
     {
-        id = Calls + 1; if (trigger == "action_replan") Replans++; else EndReports++;
-        AIExpedition.Sent(id); Harness.Trace.Add("report " + trigger + " " + AIExpedition.Report());
-        var built = new BuiltReport
-        {
-            ReportId = id,
-            ReportJson = "{" + ReportFields() + "}",
-            Unix = UnixNow,
-            SentEvents = new List<string>(S.PendingEvents),
-            SentChestHostGen = S._chestHostGen,
-            Goal = new GoalFacts(),
-        };
-        AfterBuildReportHook?.Invoke(id);
-        return built;
+        S.GearAlert.Take();
+        S.SmeltAlert.Take(e => e.Clone(), e => e.DedupKey);
+        S.FindAlert.Take();
+        S.OverlapAlert.Take(UnixNowF);
+        S.PlanDrop.Mark(reportId, S.PlanDrop.OwnerLive(S.Plan));
+        return TakeRecentFailuresFacts(UnixNow, Time.realtimeSinceStartup);
     }
+
+    internal static bool BagTidyGatherForTest(string trigger, int reportId)
+    {
+        if (!AITestSwitches.ChestSortActive) return false;
+        var led = S.BagStash;
+        float now = Time.realtimeSinceStartup;
+        string kind = led.TakeAsk(trigger, BagTidyTestStanding || S.Idle.Active || S.TidyWait.Active || (S.HeldWatch && !S.Plan.Active && !AIGoals.Goal.IsReal));
+        if (kind == null || !BagTidyTestHasBag) return false;
+        bool retry = kind == "retry";
+        string sig = "bag:test-sig";
+        if (!retry && !led.BagShows(sig, now)) return false;
+        led.Asked(reportId, sig, null, 1, now, trigger);
+        return true;
+    }
+
+    // Test-accessible wrappers over real planner lifecycle methods
     public static bool Pending => _pendingTrigger != null;
+    public static void SetReplanPendingForTest(bool pending) => _pendingTrigger = pending ? "action_replan" : null;
+    public static void SetPendingTriggerForTest(string trigger) => _pendingTrigger = trigger;
     public static string RejectedForTest => _rejected;
     public static string PendingTriggerForTest => _pendingTrigger;
     public static float RetryAtForTest { get => _retryAt; set => _retryAt = value; }
-    public static bool HasInFlightForTest => _req != null;
-    public static List<string> EventsSnapshotForTest() => new List<string>(_events);
+    public static bool HasInFlightForTest => S.Delivery != null;
+    public static int TriesForTest { get => _tries; set => _tries = value; }
+    public static bool AskedAgainForTest { get => _askedAgain; set => _askedAgain = value; }
     public static void ReportForTest(World w, Entity p, string trigger) => Report(w, p, trigger);
-    public static void SendHeldForTest() => SendHeldRequest();
-    public static void FinishAnswerForTest(World w, Entity p, float now, UnityWebRequest req = null) => FinishAnswer(w, p, now, req);
+    public static void SendHeldForTest(float? nowOverride = null, bool sendLate = false, float held = 0f)
+        => SendHeldRequest(nowOverride ?? Time.realtimeSinceStartup, sendLate, held);
+    public static void FinishAnswerForTest(World w, Entity p, float now) => FinishAnswer(w, p, now);
     public static void EndByStopForTest(World w, Entity p, float now, AIGoal g, int report) => EndByStop(w, p, now, g, report);
     public static bool CodeHandlesForTest(World w, Entity p, StepResult r, string trigger, float now) => CodeHandles(w, p, r, trigger, now);
-    public static void CompleteTransport() { _req = null; }
+    public static void RoutePassForTest(World w, Entity p, PlanStep st, string why) => RoutePass(w, p, st, why);
+    public static void OwedStoreHeldEndForTest(World w, Entity p, PlanStep st) => OwedStoreHeldEnd(w, p, st, new OwedStoreHeldFact(OwedStoreHeldKind.SingleNoChest, st?.Item ?? "", 1, 0));
+    public static void AddResultEventForTest(StepResult r) => AddResultEvent(r);
+    internal static bool K3Waiting => S.K3.Pending != null;
+    internal static void TickJoinForTest(float now)
+    {
+        Time.realtimeSinceStartup = now;
+        JoinStartTick(Harness.World, Harness.Player, now);
+    }
+    public static void TurnOnForTest(string why = "test") => TurnOn(why);
+    public static void SayForTest(string text) => Say(text);
+    public static void SetOrderForTest(HostOrder o, string st, string note, string why) => SetOrder(o, st, note, why);
+    internal static void DispatchDeliveryForTest(InFlightReport d, bool wasHeld = false, bool sendLate = false, float heldSeconds = 0f)
+        => DispatchDelivery(d, wasHeld, sendLate, heldSeconds);
+
+    private static readonly FieldInfo EventQueuePendingField = typeof(EventQueue).GetField("_pending", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo EventQueueInFlightField = typeof(EventQueue).GetField("_inFlight", BindingFlags.Instance | BindingFlags.NonPublic);
+
+    public static List<EventRecord> PendingEventRecordsForTest()
+    {
+        var list = (List<EventRecord>)EventQueuePendingField.GetValue(S.Events);
+        return new List<EventRecord>(list);
+    }
+
+    public static List<EventRecord> InFlightEventRecordsForTest()
+    {
+        var list = (List<EventRecord>)EventQueueInFlightField.GetValue(S.Events);
+        return new List<EventRecord>(list);
+    }
+
+    public static List<string> EventsSnapshotForTest()
+    {
+        var pending = PendingEventRecordsForTest();
+        return AIReportEvents.RenderEvents(new ReportEventsFacts(pending, S.Events.LatestResultSeq, S.LastDecision?.Report ?? 0));
+    }
+
+    // Legacy tests (ExpeditionFlowTests, OrderCompletionTests, UpperPlanTests) complete transport without HTTP Answer.
+    // Consumes InFlight events without rolling back _pauseReport so PauseSettle in UpperPlanTests works unchanged.
+    public static void CompleteTransport()
+    {
+        if (S.Delivery != null)
+        {
+            var d = S.Delivery;
+            S.Delivery = null;
+            if (d.Req != null) { try { d.Req.Dispose(); } catch { } d.Req = null; }
+            S.Events.Answered();
+        }
+    }
+
     public static void ResetTransport()
     {
-        _req = null; _pendingTrigger = null; _retryAt = 0; _rejected = null; Calls = 0; _events.Clear(); LastRequestBody = null; LastEnd = null; K3SideEndedCount = 0;
-        Chat.LastSeq = 0; AlertsSettledFalseCount = 0; BagTidyRollbackCount = 0; DisposedRequests = 0;
-        TestAnswerHook = null; AfterBuildReportHook = null; TestRouteBlockedHook = null; TestSettleHook = null; UnityWebRequest.OnSend = null;
+        _isWatchingOverride = null;
+        Chat = new AIChatLog();
+        _baseOrdersApplied.Clear();
+        _hostGoOn = false;
+        _owedFirstSplit = false;
+        TestUnixNow = null;
+        LastRequestBody = null;
+        DisposedRequests = 0;
+        K3SideEndedCount = 0;
+        BeforeBuildReportHook = null;
+        AfterBuildReportHook = null;
+        TestCheckGoalHook = null;
+        TestStationIntentHook = null;
+        TestDropSnapshotHook = null;
+        OnUnusedAnswerEnd = null;
+        BagTidyTestHasBag = false;
+        BagTidyTestStanding = false;
+        UnityWebRequest.ResetForTest();
     }
-    public static string LastRequestBody;
-    // The planner's feature hooks inside the extracted members: each feature (store routes, shares, craft K1/K3,
-    // smelt overlap, bag tidy, idle work, slim report) has its own tests; here each does nothing, as with no such step or state.
+
+    // Unrelated game-feature boundaries invoked by extracted production methods (each feature has its own tests)
+    private sealed class DropView { }
+    private static readonly HashSet<string> _baseOrdersApplied = new HashSet<string>();
+    private static bool _hostGoOn;
+    private static bool _owedFirstSplit;
+    private static bool OverlapOn => false;
+
+    private static DropView DropSnapshot(List<PlanStep> steps) { TestDropSnapshotHook?.Invoke(steps); return null; }
+    private static void DropNote(DropView v, int cut, string src) { }
+    private static void SmeltWaitNote(World server, Entity player, List<PlanStep> steps) { }
+    private static void ApplyExtra(List<ExtraGoal> extra) { }
+    private static void ApplyAvoid(List<AvoidInput> avoid) { }
+    private static void ApplyBase(World server, Entity player, List<BaseInput> acts, HostOrder from) { }
+    private static void ApplyFarmPlanAsk(World server, Entity player, PlanAnswer an, bool talkOnly) { }
+    private static ChestPlaceDecision ChestMarkPlan(World server, Entity player, List<PlanStep> steps) => null;
+    private static void ChestMarkTaken(ChestPlaceDecision d) { }
+    private static void StoreRouteMark(World server, Entity player, List<PlanStep> steps) { }
+    private static bool StoreRouteFirst(World server, Entity player, float now) => false;
+    private static bool OwedStoreFirst(World server, Entity player, float now) => false;
+    // In this offline world the bag is the only stock. ReceiveFill walks the actual plan and calculates shortages.
+    private static List<PlanStep> PlanFrom(World server, Entity player, int i, ref PlanWorld w, AITunnel.MaterialPlans materialPlans = null)
+    {
+        w = new PlanWorld();
+        foreach (var item in AIBody.InventoryCounts(server, player))
+            w.BagMaterial[item.Key.ToString()] = w.BagTotal[item.Key.ToString()] = item.Value;
+        var steps = S.Plan.Steps();
+        return steps.GetRange(i, steps.Count - i);
+    }
+    private static void ShareSetFront(World server, Entity player) { }
+    private static void DeferReturnFront(World server, Entity player) { }
+    private static K3Credit K3SetCredit(World server, Entity player, List<PlanStep> steps) => new K3Credit();
+    private static List<PlanStep> OverlapCheckBeforeSet(World server, Entity player, List<PlanStep> steps) => steps;
+    private static void OverlapNotesAfterSet() { }
+    private static void OverlapOwnPlan(World server, Entity player, bool overlapAnswer) { }
+    private static bool StationIntentFilter(World server, Entity player, List<PlanStep> steps, bool stale, out string allWhy) { allWhy = null; return false; }
+    private static void StationIntentReset() { S.SI.Clear(); }
+    private static void FindReset() { S.FindAlert.ReleaseAll(out _); }
+    private static void FindTold(List<(int id, int x, int y)> keys) { }
+    private static void TidyWaitClose(string why) { }
+    private static void UnusedAnswerEnd(int report, bool taken) { OnUnusedAnswerEnd?.Invoke(report, taken); }
+    private static void BagTidyStash(World server, Entity player, PlanAnswer an, string decision, bool talkOnly, bool refusedAll)
+    {
+        if (!AITestSwitches.ChestSortActive) return;
+        var led = S.BagStash;
+        if (talkOnly) { if (led.AskReport == _reqReport) led.AskDropped(); return; }
+        if (refusedAll || decision != "set") { if (led.AskReport == _reqReport) led.AskTaken(false, Time.realtimeSinceStartup); }
+    }
+    private static void BagTidySetTaken(string src)
+    {
+        if (!AITestSwitches.ChestSortActive) return;
+        var led = S.BagStash;
+        if (led.AskReport == _reqReport) led.AskTaken(false, Time.realtimeSinceStartup);
+    }
+    private static void BagTidyOverlapKeep() { }
+    internal static string CheckGoalForTest(World w, Entity p, string d, string item, int count, string where, int keep, int slot, string mode, string second, int maxCount = -1, int maxOrder = -1, int[] slots = null, bool all = false, bool slotsInvalid = false, bool allInvalid = false, bool allGiven = false, bool countGiven = false)
+        => CheckGoal(w, p, d, item, count, where, keep, slot, mode, second, maxCount, maxOrder, slots, all, slotsInvalid, allInvalid, allGiven, countGiven);
+    private static string CheckGoal(World w, Entity p, string d, string item, int count, string where, int keep, int slot, string mode, string second, int maxCount = -1, int maxOrder = -1, int[] slots = null, bool all = false, bool slotsInvalid = false, bool allInvalid = false, bool allGiven = false, bool countGiven = false)
+    {
+        if (TestCheckGoalHook != null) return TestCheckGoalHook(d, item, count);
+        // sleep / use: the production CheckGoal's branch — the real StepForm on the whole step (slots, all and the bad-input marks too)
+        if (d == "sleep" || d == "use")
+            return StepForm(new PlanStep(d, item, count, where, keep, slot, mode, second, maxCount, maxOrder) { Slots = slots, All = all, SlotsInvalid = slotsInvalid, AllInvalid = allInvalid, AllGiven = allGiven, CountGiven = countGiven });
+        if (d != "drop") return null;
+        var step = new PlanStep(d, item, count, where, keep, slot);
+        var form = StepForm(step);
+        if (form != null) return form;
+        AIBrain.TryItemPublic(item ?? "", out var id, out _);
+        return CheckDrop(w, p, id, AIInventoryGoalForm.CountFor(GoalKind.Drop, count), where, slot);
+    }
+
     private static bool HostStoreGoOn(World server, Entity player, string trigger, string goalText, string source) => false;
-    private static bool K3Blocked(World server, Entity player, StepResult r) => false;   // AIPlanner.CraftK3.cs: the K3 decision and its side gather (core-tests K3 / SRES)
+    private static bool K3Blocked(World server, Entity player, StepResult r) => false;
     public static int K3SideEndedCount;
     internal static bool K3SideOwns(string source) => !string.IsNullOrEmpty(source) && source == S.HeldK3Source;
     internal static void K3SideEnded(World server, Entity player, bool done, string end, string why) { K3SideEndedCount++; }
     private static void K3SideStart(World server, Entity player, PlanStep g) { }
     private static void K3SideEnd(World server, Entity player, float now, string above) { }
     private static void K3SinceStep() { }
-    private static void SoftSide(StepResult r) { }   // AIPlanner.Share.cs: a soft step passed over (its own tests)
-    private static void BagTidyHeld() { }   // AIPlanner.BagTidy.cs: the T3 keep of a held plan (its own tests)
-    private static void PublishShareWalk(World server, Entity player, PlanWorld w = null) { }   // AIPlanner.Share.cs: the share walk of a plan held right after Advance (core-tests SR-HS6)
+    private static void SoftSide(StepResult r) { }
+    private static void BagTidyHeld() { }
+    private static void PublishShareWalk(World server, Entity player, PlanWorld w = null) { }
     internal static void K3GoneNow(World server, Entity player, float now) { }
-    private enum SiAt { Set, Refused, LimitAsk, OverlapKeep }   // 시설 계획 겹침: the game-side station board is not in this harness
-    private static void StationIntentTaken(World server, Entity player, float now, SiAt at) { }
-    private static void StationIntentTaken(World server, Entity player, float now, SiAt at, ref string note) { }
+    private enum SiAt { Set, Refused, LimitAsk, OverlapKeep }
+    private static void StationIntentTaken(World server, Entity player, float now, SiAt at) { TestStationIntentHook?.Invoke(at.ToString()); }
+    private static void StationIntentTaken(World server, Entity player, float now, SiAt at, ref string note) { TestStationIntentHook?.Invoke(at.ToString()); }
     private static void K1TakeDone(float now) { }
-    private static bool K1PutBack(World server, Entity player, float now, string end, string why) => false;
+    private static bool K1PutBack(World server, Entity player, float now, string end, K1PutBackKind kind, double elapsedSec = 0d, double leftAtStartSec = 0d, string trigger = "", string detail = "", bool orphaned = false) => false;
     private static bool C5Fill(World server, Entity player, PlanStep st, string why) => false;
     private static void StartCurrentStep(World server, Entity player, float now) { }
     private static void OverlapPutDone(string source, string goalText) { }
@@ -100,42 +262,88 @@ public static partial class AIPlanner
     private static PlanStep DeferReturnBefore(World server, Entity player, PlanStep st) => st;
     private static void SoftSkip(World server, Entity player, PlanStep st, string kind, string why) { }
     private static void RouteDone(World server, Entity player, PlanStep st) { }
-    public delegate bool RouteBlockedHandler(World server, Entity player, string trigger, string why, out bool retriedOtherChest);
-    public static RouteBlockedHandler TestRouteBlockedHook;
-    private static bool RouteBlocked(World server, Entity player, string trigger, string why, out bool retriedOtherChest)
-    {
-        retriedOtherChest = false;
-        return TestRouteBlockedHook != null && TestRouteBlockedHook(server, player, trigger, why, out retriedOtherChest);
-    }
+    private static void RouteFlush() { }
     private static void RouteFlushIdle(bool replaced = false) { }
-    private static bool CoveredTakeGate(World server, Entity player, PlanStep st) => false;   // AIPlanner.Materials.cs (a take the preparation filled; core-tests STK-cover runs it)
+    private static bool CoveredTakeGate(World server, Entity player, PlanStep st) => false;
     private static bool ChestStepGate(World server, Entity player, PlanStep st) => false;
     private static bool StoreRouteGate(World server, Entity player, ref PlanStep st, float now) => false;
     private static bool OwedStoreGate(World server, Entity player, PlanStep st) => false;
     private static void BagTidyPlanDone(string source) { }
     private static void BagTidyAfterAnswer(World server, Entity player, float now, string decision, bool stopped) { }
     private static void BagTidyMissing(PlanStep st, string bad) { }
-    private static void BagTidyAnswerEnd(int report) => BagTidyAnswerEnd(report, S._ansTaken);
-    private static void BagTidyAnswerEnd(int report, bool taken) { TestSettleHook?.Invoke("BagTidyAnswerEnd"); if (!taken) BagTidyRollbackCount++; }
     private static void IdleStart(World server, Entity player, string why, bool afterDone = false, bool endReport = true) { }
-    private static HashSet<string> SlimItems() => null;
 }
+
 public static partial class AIBrain
 {
     public static int GoalRevision => AIGoals.GoalRevision;
-    public static bool TryItemPublic(string s, out ObjectID id, out string name) => AIGoals.TryItemPublic(s,out id,out name);
+    internal static void EndDuringApplyForTest(AISkill skill, float now)
+    {
+        bool before = _applying;
+        _applying = true;
+        try { OnSkillEnded(skill, now); }
+        finally { _applying = before; }
+    }
+    public static bool TryItemPublic(string s, out ObjectID id, out string name) => AIGoals.TryItemPublic(s, out id, out name);
+    public static bool TryDeclaredItemPublic(string s, out ObjectID id, out string name) => AIGoals.TryDeclaredItemPublic(s, out id, out name);
 }
+
 namespace UnityEngine.Networking
 {
-    public class UploadHandlerRaw { public readonly byte[] Bytes; public UploadHandlerRaw(byte[] bytes) { Bytes=bytes; } }
-    public class DownloadHandlerBuffer { }
+    public class UploadHandlerRaw { public readonly byte[] Bytes; public UploadHandlerRaw(byte[] bytes) { Bytes = bytes; } }
+    public class DownloadHandlerBuffer { public string text = ""; }
     public class UnityWebRequest
     {
+        public enum Result { InProgress, Success, ConnectionError, ProtocolError, DataProcessingError }
+
         public static Action OnSend;
-        public object uploadHandler, downloadHandler; public int timeout;
-        public UnityWebRequest(string url, string method) { if (!url.StartsWith("offline://")) throw new Exception("Live request forbidden in execution tests"); }
+        public static Action<UnityWebRequest> ConfigureNext;
+        public static readonly Queue<Action<UnityWebRequest>> ScriptedResponses = new Queue<Action<UnityWebRequest>>();
+        public static int SendCalls;
+        public static UnityWebRequest LastSent;
+        public static UnityWebRequest LastCreated;
+
+        public UploadHandlerRaw uploadHandler;
+        public DownloadHandlerBuffer downloadHandler;
+        public int timeout;
+        public Result result = Result.InProgress;
+        public long responseCode;
+        public string error = "";
+        public bool isDone;
+        public bool Aborted;
+        public bool Disposed;
+        public int InstanceSendCalls;
+
+        public UnityWebRequest(string url, string method)
+        {
+            if (!url.StartsWith("offline://")) throw new Exception("Live request forbidden in execution tests");
+            LastCreated = this;
+        }
         public void SetRequestHeader(string key, string value) { }
-        public void Dispose() { AIPlanner.DisposedRequests++; }   // ReportImpl drops a request that failed to go
-        public void SendWebRequest() { OnSend?.Invoke(); AIPlanner.LastRequestBody=System.Text.Encoding.UTF8.GetString(((UploadHandlerRaw)uploadHandler).Bytes); Harness.Trace.Add("offline transport called"); }
+        public void Abort() { Aborted = true; }
+        public void Dispose()
+        {
+            if (!Disposed) { Disposed = true; AIPlanner.DisposedRequests++; }
+        }
+        public void SendWebRequest()
+        {
+            OnSend?.Invoke();
+            InstanceSendCalls++;
+            SendCalls++;
+            LastSent = this;
+            AIPlanner.LastRequestBody = uploadHandler != null ? System.Text.Encoding.UTF8.GetString(uploadHandler.Bytes) : null;
+            Harness.Trace.Add("offline transport called");
+            if (ScriptedResponses.Count > 0) ScriptedResponses.Dequeue()?.Invoke(this);
+            else ConfigureNext?.Invoke(this);
+        }
+        public static void ResetForTest()
+        {
+            OnSend = null;
+            ConfigureNext = null;
+            ScriptedResponses.Clear();
+            SendCalls = 0;
+            LastSent = null;
+            LastCreated = null;
+        }
     }
 }

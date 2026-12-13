@@ -449,8 +449,8 @@ public static class CombatShootTests
             Program.Check(sh.Contains("RecoilBlocked = !AICombatFire.RecoilClear(") && sh.Contains("AICombatFire.WithLearned(cell, mem, now)") && sh.Contains("AICombatFire.AfterShot(_st.Fire, fate,"),
                 "CSR wiring: the musket's recoil, the learned blocks over the line, the stop rules after each fate");
             Program.Check(bh.Contains("try { CombatScriptRangedTake(server, player, now, run); }") && bh.Contains("if (run.St.Ranged) noMelee = false;") && bh.Contains("var mode = AICombatFire.TakeMode(ti, P, out string why);")
-                && bh.Contains("unreachable = r.kind != ReachKind.Open && r.kind != ReachKind.Door;") && bh.Contains("if (!AICombatSwitch.Ranged || run.Mine.Count != 1) return;"),
-                "CSR wiring (4.3): the take picks the ranged weapon after the melee one, I cannot walk to it = its reach kind neither Open nor Door, combatranged.off = P2 as before; the engage rows reckon with it");
+                && bh.Contains("unreachable = r.kind != ReachKind.Open && r.kind != ReachKind.Door;") && bh.Contains("if (run.Mine.Count != 1) return;"),
+                "CSR wiring (4.3): the take picks the ranged weapon after the melee one, I cannot walk to it = its reach kind neither Open nor Door; the engage rows reckon with it");
             Program.Check(bh.Contains("if (taking && safety == CombatSafety.Ok && !retakeWaits && noMelee)") && ru.Contains("int ws = st.WeaponSlot;"),
                 "CSR wiring: with no candidate the P2 flight stays (no melee weapon: runs away); the rules' weapon is the one the body holds");
             Program.Check(ar.Contains("if (AICombatFire.RangedOk(a, out _) && !AICombatFire.Worn(a, P))") && ar.Contains("c.Mana = em.HasComponent<ConsumesManaCD>(p);") && ar.Contains("em.HasComponent<MortarProjectileCD>(pr) || em.HasComponent<IndirectProjectileCD>(pr)"),
@@ -459,7 +459,7 @@ public static class CombatShootTests
                 && ar.Contains("if (pr != Entity.Null) c.Bend = BendOf(em, pr);") && ar.Contains("if (em.HasComponent<HomingProjectileCD>(pr)) l.Add(\"homing\");") && ar.Contains("bend={(string.IsNullOrEmpty(c.Bend) ? \"-\" : c.Bend)}"),
                 "CSR wiring (검수 r1-1): cattle, pets and critters shut the line (S3); the ranged hold shoots, does not approach (S6); a way open but long stays ranged (S4); the projectile's bend is read and said (I1)");
             Program.Check(sk.Contains("if (now == _shSwapAt) bi.primary = false;") && sh.Contains("_st.Ranged = false; _st.Wields++; _shSwapAt = now;"), "CSR wiring (R0 M6): the frame of the bow → sword swap lets go of the primary");
-            Program.Check(sw.Contains("ranged = !AIFileFlags.Exists(Path.Combine(dir, \"combatranged.off\"));"), "CSR switch: AIPlayers/combatranged.off turns the ranged fight off (default on)");
+            Program.Check(!sw.Contains("combatranged.off"), "CSR switch: combatranged.off removed (ranged fight always enabled)");
             Program.Check(bh.Contains("{CombatScriptShootRound(st)}") && sh.Contains("COMBAT-SCRIPT shot fight=#") && sh.Contains("COMBAT-SCRIPT shot end fight=#") && sh.Contains("COMBAT-SCRIPT fireline fight=#") && sh.Contains("COMBAT-SCRIPT wield fight=#"),
                 "CSR lines: shot / shot end / fireline / wield and the round line's shots");
         }

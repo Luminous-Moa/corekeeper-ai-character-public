@@ -12,8 +12,8 @@ public static partial class UnusedTests
         // ---- Core by value: what of a plan uses a piece (2-7 M4), the kind's main value word (6장)
         var left = new List<PlanStep> { new PlanStep("goto", null, 0, "base"), new PlanStep("give", "CopperSword", 1, "member:Gemini"), new PlanStep("craft", "TinMiningPick", 1, null) };
         var taken = new Dictionary<string, int> { ["WoodMiningPick"] = 1 };
-        Check(AIUnusedGear.PlanUseOf("CopperSword", left, taken) == "남은 단계 give CopperSword" && AIUnusedGear.PlanUseOf("WoodMiningPick", left, taken) == "이번 계획 take가 꺼낸 WoodMiningPick"
-            && AIUnusedGear.PlanUseOf("TinMiningPick", left, taken) == "" && AIUnusedGear.PlanUseOf("CopperSword", null, null) == "",
+        Check(AIUnusedGear.PlanUseOf("CopperSword", left, taken).Text == "남은 단계 give CopperSword" && AIUnusedGear.PlanUseOf("WoodMiningPick", left, taken).Text == "이번 계획 take가 꺼낸 WoodMiningPick"
+            && AIUnusedGear.PlanUseOf("TinMiningPick", left, taken).Text == "" && AIUnusedGear.PlanUseOf("CopperSword", null, null).Text == "",
             "X5 a plan's piece: a give / equip / hold / place / store step left names it, or this plan's take took it out (a craft output is not 'used')");
         Check(AIUnusedGear.ValueWordOf("MeleeWeapon") == "피해" && AIUnusedGear.ValueWordOf("BeamWeapon") == "피해" && AIUnusedGear.ValueWordOf("MiningPick") == "캐기" && AIUnusedGear.ValueWordOf("Helm") == "방어"
             && AIUnusedGear.ValueWordOf("PantsArmor") == "방어" && AIUnusedGear.ValueWordOf("Ring") == "" && AIUnusedGear.ValueWordOf("Lantern") == "" && AIUnusedGear.ValueWordOf("Offhand") == "",

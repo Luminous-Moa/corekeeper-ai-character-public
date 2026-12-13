@@ -172,7 +172,7 @@ public static class AIDownLossRules
     }
 
     // The causes as said: "MushroomBrute 3, Caveling 1" (most first, then by name).
-    public static string CausesText(IList<string> by)
+    public static string CausesText(IEnumerable<string> by)
     {
         var n = new Dictionary<string, int>();
         if (by != null) foreach (var b in by) n[b] = n.TryGetValue(b, out int c) ? c + 1 : 1;
@@ -182,7 +182,7 @@ public static class AIDownLossRules
     }
 
     // The fact line ("" under RecoverWarn): count and causes only. n: the place's sum.
-    public static string RecoverNote(int n, IList<string> by)
+    public static string RecoverNote(int n, IEnumerable<string> by)
     {
         if (n < RecoverWarn) return "";
         return $"이 무덤을 열려다 {n}번 쓰러짐({CausesText(by)})";
@@ -256,6 +256,63 @@ public static class AIDownLossRules
             sb.Append('}');
         }
         return sb.Append(']').ToString();
+    }
+
+    public static string Json(IReadOnlyList<DownLossFact> list, float now, Func<string, string> esc)
+    {
+        var sb = new StringBuilder("[");
+        for (int i = 0; list != null && i < list.Count; i++)
+        {
+            var l = list[i];
+            if (l == null) continue;
+            if (sb.Length > 1) sb.Append(',');
+            sb.Append($"{{\"down\":{l.Down},\"ago_s\":{(int)(now - l.At)},\"fell_at\":\"{AIPlaces.TileId(l.FellX, l.FellZ)}\",\"items\":{CountsReadOnly(l.Items, esc)},");
+            if (l.HasRecovery)
+            {
+                sb.Append($"\"recovered\":{CountsReadOnly(l.Recovered, esc)},\"missing\":{CountsReadOnly(l.Missing, esc)},");
+                sb.Append($"\"recovery\":\"{esc(RecoveryText(l))}\",");
+                if (l.HasMissingFullNear)
+                    sb.Append($"\"missing_why\":\"{esc(l.MissingWhy ?? AIGraveRules.BagFullWhy)}\",\"missing_on_ground_near\":\"{esc(l.MissingFullNear)}\",");
+            }
+            if (!l.GraveFound) sb.Append("\"grave\":null");
+            else
+            {
+                string seen = l.GraveSeen < 0f ? "null" : ((int)(now - l.GraveSeen)).ToString();
+                string state = l.GraveGone ? "없어짐(그 자리에서 더는 보이지 않음)" : "남아 있음(마지막으로 본 때 기준)";
+                string note = l.GraveGone ? "" : RecoverNote(l.RecoverDowns, l.RecoverBy);
+                string rec = note == "" ? "" : $",\"recover_downs\":{l.RecoverDowns},\"recover_note\":\"{esc(note)}\"";
+                sb.Append($"\"grave\":{{\"at\":\"{AIPlaces.TileId(l.GraveX, l.GraveZ)}\",\"seen_ago_s\":{seen},\"state\":\"{esc(state)}\"{rec}}}");
+            }
+            sb.Append('}');
+        }
+        return sb.Append(']').ToString();
+    }
+
+    static string CountsReadOnly(IReadOnlyDictionary<string, int> d, Func<string, string> esc)
+    {
+        var sb = new StringBuilder("{");
+        if (d != null)
+        {
+            var keys = new List<string>(d.Keys); keys.Sort(StringComparer.Ordinal);
+            for (int k = 0; k < keys.Count; k++) { if (k > 0) sb.Append(','); sb.Append($"\"{esc(keys[k])}\":{d[keys[k]]}"); }
+        }
+        return sb.Append('}').ToString();
+    }
+
+    static string CountTextReadOnly(IReadOnlyDictionary<string, int> d)
+    {
+        if (d == null || d.Count == 0) return "없음";
+        var keys = new List<string>(d.Keys); keys.Sort(StringComparer.Ordinal);
+        return string.Join(", ", keys.ConvertAll(k => $"{k} {d[k]}"));
+    }
+
+    public static string RecoveryText(DownLossFact l)
+    {
+        if (l == null || !l.HasRecovery) return "";
+        if (l.Missing == null || l.Missing.Count == 0) return "다 돌아옴";
+        string tail = l.HasMissingFullNear ? $"(바닥 {l.MissingFullNear} 근처)" : "";
+        if (l.Recovered == null || l.Recovered.Count == 0) return $"하나도 못 들어옴 — 못 들어온 것: {CountTextReadOnly(l.Missing)}{tail}";
+        return $"일부만 돌아옴 — 다 회수 아님, 못 들어온 것: {CountTextReadOnly(l.Missing)}{tail}";
     }
 
     static string Counts(IDictionary<string, int> d, Func<string, string> esc)

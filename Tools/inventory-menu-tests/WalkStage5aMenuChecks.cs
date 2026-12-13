@@ -1,0 +1,384 @@
+using Unity.Entities;
+using Unity.Mathematics;
+using Unity.Transforms;
+
+static partial class Program
+{
+    static void WalkStage5aMenuChecks()
+    {
+        // 1) Store non-stackable item (IronSword) into confirmed full chest that remembers the same non-stackable item -> 0 walk & probe Eligible==false!
+        //    Contrast: stale table (!tableFresh) -> allowed on 2nd pass; stackable Wood with remembered Wood -> allowed even when tableFresh && free==0.
+        {
+            var (w, p, b) = Setup();
+            b[10] = Item(ObjectID.IronSword, 1);
+            var memConfirmedFull = new AIBase.ChestMem
+            {
+                id = ObjectID.Chest, tile = new int2(12, 0), openedUnix = 100, fromTable = true, tableFresh = true, slots = 36, free = 0,
+                items = new Dictionary<ObjectID, int> { [ObjectID.IronSword] = 1 },
+            };
+            AIBase.Memories.Add(memConfirmedFull);
+            var gStoreNonStack = new AIGoal { kind = GoalKind.Store, item = ObjectID.IronSword, count = 1, where = "" };
+            SetGoal(w, p, gStoreNonStack);
+            var o = new AIObservation { pos = AIBody.Pos(w, p) };
+
+            var candFull = AIInventoryMenu.ScriptChestErrand(w, p, o, "");
+            var probeFull = AIInventoryMenu.ProbeStoreApproach(w, p, o, gStoreNonStack, "", false, null, null);
+            Check(candFull == null && !probeFull.Eligible,
+                $"W5a-inv-1a: confirmed full chest with non-stackable IronSword emits 0 store walk and probe Eligible==false (cand={candFull == null} probe={probeFull.Eligible})");
+
+            // Stale table (!tableFresh): allowed on pass 2 (allowStaleOutOfViewFull).
+            memConfirmedFull.tableFresh = false;
+            var candStale = AIInventoryMenu.ScriptChestErrand(w, p, o, "");
+            var probeStale = AIInventoryMenu.ProbeStoreApproach(w, p, o, gStoreNonStack, "", false, null, null);
+            Check(candStale != null && candStale.inventory.errandTile.x == 12 && probeStale.Eligible,
+                "W5a-inv-1b: stale full chest (!tableFresh) remains eligible for store walk and probe");
+
+            // Stackable Wood with confirmed full chest holding Wood: mergeable, so allowed even with tableFresh==true && free==0.
+            memConfirmedFull.tableFresh = true;
+            memConfirmedFull.items[ObjectID.Wood] = 5;
+            b[11] = Item(ObjectID.Wood, 10);
+            var gStoreStack = new AIGoal { kind = GoalKind.Store, item = ObjectID.Wood, count = 10, where = "" };
+            SetGoal(w, p, gStoreStack);
+            var candStack = AIInventoryMenu.ScriptChestErrand(w, p, o, "");
+            var probeStack = AIInventoryMenu.ProbeStoreApproach(w, p, o, gStoreStack, "", false, null, null);
+            Check(candStack != null && probeStack.Eligible,
+                "W5a-inv-1c: stackable Wood merges into confirmed full chest that already holds Wood");
+        }
+
+        // 2) Take room check uses CarriedSlots (pouch + matching variation stack on visible chest), not just main inventory variation 0.
+        {
+            // (a) Main 40 slots completely full with non-stackable IronSword, room ONLY in pouch inventory (slots 50..53).
+            var (w, p, b) = Setup();
+            for (int i = 0; i < 40; i++) b[i] = Item(ObjectID.IronSword, 1);
+            var iv = w.EntityManager.GetBuffer<InventoryBuffer>(p);
+            iv.Add(new InventoryBuffer { startIndex = 50, size = 4, sizeX = 4, sizeY = 1, maxSize = 4, extraInventorySizeSlot = 49 });
+            AIBase.Memories.Add(new AIBase.ChestMem
+            {
+                id = ObjectID.Chest, tile = new int2(15, 0), openedUnix = 100, slots = 36, free = 20,
+                items = new Dictionary<ObjectID, int> { [ObjectID.Wood] = 8 },
+            });
+            var gTakePouch = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "" };
+            SetGoal(w, p, gTakePouch);
+            var o = new AIObservation { pos = AIBody.Pos(w, p) };
+            bool hasPouchRoom = AIInventoryMenu.CarriedHasRoomForTake(w, p, ObjectID.Wood, Entity.Null);
+            var candPouch = AIInventoryMenu.ScriptChestErrand(w, p, o, "");
+            var probePouch = AIInventoryMenu.ProbeTakeApproach(w, p, o, gTakePouch, "", null, null);
+            Check(hasPouchRoom && candPouch != null && probePouch.Eligible,
+                $"W5a-inv-2a: take with room only in pouch (CarriedSlots) succeeds (room={hasPouchRoom} cand={candPouch != null} probe={probePouch.Eligible})");
+
+            // (b) No pouch, main 40 slots full: slot 0 holds Wood variation=7; visible chest holds Wood variation=7 -> room==true;
+            //     chest holding Wood variation=9 -> room==false!
+            var (w2, p2, b2) = Setup();
+            for (int i = 0; i < 40; i++) b2[i] = Item(ObjectID.IronSword, 1);
+            b2[0] = new ContainedObjectsBuffer { objectData = new ObjectDataCD { objectID = ObjectID.Wood, amount = 5, variation = 7 } };
+            var chestMatch = new Entity { Index = 81 };
+            var cbMatch = new DynamicBuffer<ContainedObjectsBuffer>();
+            for (int i = 0; i < 10; i++) cbMatch.Add(default);
+            cbMatch[0] = new ContainedObjectsBuffer { objectData = new ObjectDataCD { objectID = ObjectID.Wood, amount = 4, variation = 7 } };
+            w2.EntityManager.PutBuffer(chestMatch, cbMatch);
+            w2.EntityManager.PutBuffer(chestMatch, new DynamicBuffer<InventoryBuffer> { new InventoryBuffer { startIndex = 0, size = 10, maxSize = 10 } });
+            w2.EntityManager.Put(chestMatch, new LocalTransform { Position = new float3(1, 0, 0) });
+
+            var chestDiff = new Entity { Index = 82 };
+            var cbDiff = new DynamicBuffer<ContainedObjectsBuffer>();
+            for (int i = 0; i < 10; i++) cbDiff.Add(default);
+            cbDiff[0] = new ContainedObjectsBuffer { objectData = new ObjectDataCD { objectID = ObjectID.Wood, amount = 4, variation = 9 } };
+            w2.EntityManager.PutBuffer(chestDiff, cbDiff);
+            w2.EntityManager.PutBuffer(chestDiff, new DynamicBuffer<InventoryBuffer> { new InventoryBuffer { startIndex = 0, size = 10, maxSize = 10 } });
+            w2.EntityManager.Put(chestDiff, new LocalTransform { Position = new float3(1, 0, 0) });
+
+            bool matchVarRoom = AIInventoryMenu.CarriedHasRoomForTake(w2, p2, ObjectID.Wood, chestMatch);
+            bool diffVarNoRoom = !AIInventoryMenu.CarriedHasRoomForTake(w2, p2, ObjectID.Wood, chestDiff);
+            Check(matchVarRoom && diffVarNoRoom,
+                $"W5a-inv-2b: visible chest variation room check allows matching variation stack and rejects mismatched variation (match={matchVarRoom} diffRejected={diffVarNoRoom})");
+        }
+
+        // 3) Non-named Take with unopened offscreen chest (openedUnix == 0) -> both real ScriptChestErrand and real ProbeTakeApproach accept it!
+        {
+            var (w, p, b) = Setup();
+            AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(25, 0), openedUnix = 0, slots = 36, free = 0 });
+            var gTakeUnopened = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "" };
+            SetGoal(w, p, gTakeUnopened);
+            var o = new AIObservation { pos = AIBody.Pos(w, p) };
+            var candUnopened = AIInventoryMenu.ScriptChestErrand(w, p, o, "");
+            var probeUnopened = AIInventoryMenu.ProbeTakeApproach(w, p, o, gTakeUnopened, "", null, null);
+            Check(candUnopened != null && candUnopened.inventory.errandTile.x == 25
+                && probeUnopened.Eligible && probeUnopened.TargetKey == "chest:25,0",
+                "W5a-inv-3: non-named take with unopened offscreen chest offers errand walk and eligible probe");
+        }
+
+        // 4) Preferred-tile pinning (SetNextPreferredChest): even when closer chest B(3,0) sorts before A(20,0),
+        //    pinned A(20,0) is picked first by ScriptChestErrand for both Take and Store!
+        {
+            var (w, p, b) = Setup();
+            b[10] = Item(ObjectID.Wood, 5);
+            AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(3, 0), openedUnix = 100, slots = 36, free = 20, items = new Dictionary<ObjectID, int> { [ObjectID.Wood] = 5 } });
+            AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(20, 0), openedUnix = 100, slots = 36, free = 20, items = new Dictionary<ObjectID, int> { [ObjectID.Wood] = 5 } });
+            var o = new AIObservation { pos = AIBody.Pos(w, p) };
+
+            var gTakePin = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "" };
+            SetGoal(w, p, gTakePin);
+            AIInventoryMenu.SetNextPreferredChest(new int2(20, 0));
+            var takePinned = AIInventoryMenu.ScriptChestErrand(w, p, o, "");
+            var takeNextDefault = AIInventoryMenu.ScriptChestErrand(w, p, o, "");
+
+            var gStorePin = new AIGoal { kind = GoalKind.Store, item = ObjectID.Wood, count = 5, where = "" };
+            SetGoal(w, p, gStorePin);
+            AIInventoryMenu.SetNextPreferredChest(new int2(20, 0));
+            var storePinned = AIInventoryMenu.ScriptChestErrand(w, p, o, "");
+
+            Check(takePinned != null && takePinned.inventory.errandTile.x == 20
+                && takeNextDefault != null && takeNextDefault.inventory.errandTile.x == 3
+                && storePinned != null && storePinned.inventory.errandTile.x == 20,
+                "W5a-inv-4: SetNextPreferredChest pins farther A(20,0) ahead of closer B(3,0) for one build then returns to distance order");
+        }
+
+        // 5) Read-only probe side-effect check: ErrandRoute(recordFound: false) / ProbeStoreApproach / ProbeTakeApproach call AIChestWay.Found 0 times
+        //    (contrast: default ErrandRoute calls AIChestWay.Found).
+        {
+            var (w, p, b) = Setup();
+            b[10] = Item(ObjectID.Wood, 5);
+            var mem = new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(14, 0), openedUnix = 100, slots = 36, free = 20, items = new Dictionary<ObjectID, int> { [ObjectID.Wood] = 5 } };
+            AIBase.Memories.Add(mem);
+            var o = new AIObservation { pos = AIBody.Pos(w, p) };
+            AIChestWay.FoundAt.Clear();
+            AIBase.TestOutOfView = true;
+            try
+            {
+                AIInventory.ErrandRoute(w, p, mem, out int roSteps, recordFound: false);
+                var gStore = new AIGoal { kind = GoalKind.Store, item = ObjectID.Wood, count = 5, where = "" };
+                SetGoal(w, p, gStore);
+                _ = AIInventoryMenu.ProbeStoreApproach(w, p, o, gStore, "", false, null, null);
+                var gTake = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "" };
+                SetGoal(w, p, gTake);
+                _ = AIInventoryMenu.ProbeTakeApproach(w, p, o, gTake, "", null, null);
+                int foundAfterProbes = AIChestWay.FoundAt.Count;
+
+                AIInventory.ErrandRoute(w, p, mem, out int rwSteps);
+                int foundAfterWrite = AIChestWay.FoundAt.Count;
+                Check(roSteps >= 0 && foundAfterProbes == 0 && rwSteps >= 0 && foundAfterWrite == 1,
+                    $"W5a-inv-5: ErrandRoute(recordFound:false) and Store/Take probes cause 0 AIChestWay.Found side effects (probes={foundAfterProbes} write={foundAfterWrite})");
+            }
+            finally
+            {
+                AIBase.TestOutOfView = false;
+            }
+        }
+
+        // 6) Delta-1 N4: IdleStoreRow distinguishes stale full memory (!ConfirmedTable -> row emitted) from confirmed full table (non-stackable -> null).
+        {
+            var (w, p, b) = Setup();
+            b[10] = Item(ObjectID.IronSword, 1);
+            var mem = new AIBase.ChestMem
+            {
+                id = ObjectID.Chest, tile = new int2(18, 0), openedUnix = 100, fromTable = true, tableFresh = false, slots = 36, free = 0,
+                items = new Dictionary<ObjectID, int> { [ObjectID.IronSword] = 1 },
+            };
+            AIBase.Memories.Add(mem);
+            var o = new AIObservation { pos = AIBody.Pos(w, p) };
+            AIBase.TestOutOfView = true;
+            try
+            {
+                var staleRow = AIInventoryMenu.IdleStoreRow(w, p, o, ObjectID.IronSword, 1, "chest:18,0", "");
+                mem.tableFresh = true;
+                var confirmedRow = AIInventoryMenu.IdleStoreRow(w, p, o, ObjectID.IronSword, 1, "chest:18,0", "");
+                Check(staleRow != null && staleRow.inventory.errandTile.x == 18 && confirmedRow == null,
+                    $"W5a-N4: IdleStoreRow allows stale full memory (!ConfirmedTable) and filters confirmed full table (stale={staleRow != null} confirmedNull={confirmedRow == null})");
+            }
+            finally { AIBase.TestOutOfView = false; }
+        }
+
+        // 7) Delta-1 N5: Verbatim AIBase.HasStorePrepAlternative (ReviewBase) checks offscreen stored-chest take without calling AIChestWay.Found!
+        {
+            var (w, p, b) = Setup();
+            b[10] = Item(ObjectID.Wood, 10);
+            var storedChestHolder = new AIBase.ChestMem
+            {
+                id = ObjectID.Chest, tile = new int2(22, 0), openedUnix = 100, slots = 36, free = 10,
+                items = new Dictionary<ObjectID, int> { [ObjectID.Chest] = 1 },
+            };
+            AIBase.Memories.Add(storedChestHolder);
+            var gStore = new AIGoal { kind = GoalKind.Store, item = ObjectID.Wood, count = 10, where = "" };
+            SetGoal(w, p, gStore);
+            var o = new AIObservation { pos = AIBody.Pos(w, p) };
+            AIChestWay.FoundAt.Clear();
+            AITestSwitches.ChestSortActive = true;
+            ReviewBase.TestStoredChestKnown = true;
+            AIBase.TestOutOfView = true;
+            try
+            {
+                bool hasAlt = ReviewBase.HasStorePrepAlternative(w, p, o, gStore);
+                int foundAfterAlt = AIChestWay.FoundAt.Count;
+                Check(hasAlt && foundAfterAlt == 0,
+                    $"W5a-N5: real HasStorePrepAlternative returns true with 0 AIChestWay.Found mutations on unselected chest (hasAlt={hasAlt} found={foundAfterAlt})");
+            }
+            finally
+            {
+                AITestSwitches.ChestSortActive = false;
+                ReviewBase.TestStoredChestKnown = false;
+                AIBase.TestOutOfView = false;
+            }
+        }
+
+        // 8) Delta-1 C8: Named variation take checks real visible-chest auxDataIndex (same aux ok, different aux rejected);
+        //    offscreen unknown-variation chest preserves empty pouch slot with variation-dependent tag restriction!
+        {
+            // (a) Visible chest auxDataIndex matching vs mismatching on named variation=7.
+            var (w, p, b) = Setup();
+            for (int i = 0; i < 40; i++) b[i] = Item(ObjectID.IronSword, 1);
+            b[0] = new ContainedObjectsBuffer { objectData = new ObjectDataCD { objectID = ObjectID.Wood, amount = 5, variation = 7 }, auxDataIndex = 42 };
+
+            var chestSameAux = new Entity { Index = 91 };
+            var cbSame = new DynamicBuffer<ContainedObjectsBuffer>();
+            for (int i = 0; i < 8; i++) cbSame.Add(default);
+            cbSame[0] = new ContainedObjectsBuffer { objectData = new ObjectDataCD { objectID = ObjectID.Wood, amount = 3, variation = 7 }, auxDataIndex = 42 };
+            w.EntityManager.PutBuffer(chestSameAux, cbSame);
+            w.EntityManager.PutBuffer(chestSameAux, new DynamicBuffer<InventoryBuffer> { new InventoryBuffer { startIndex = 0, size = 8, maxSize = 8 } });
+            w.EntityManager.Put(chestSameAux, new LocalTransform { Position = new float3(1, 0, 0) });
+
+            var chestDiffAux = new Entity { Index = 92 };
+            var cbDiff = new DynamicBuffer<ContainedObjectsBuffer>();
+            for (int i = 0; i < 8; i++) cbDiff.Add(default);
+            cbDiff[0] = new ContainedObjectsBuffer { objectData = new ObjectDataCD { objectID = ObjectID.Wood, amount = 3, variation = 7 }, auxDataIndex = 99 };
+            w.EntityManager.PutBuffer(chestDiffAux, cbDiff);
+            w.EntityManager.PutBuffer(chestDiffAux, new DynamicBuffer<InventoryBuffer> { new InventoryBuffer { startIndex = 0, size = 8, maxSize = 8 } });
+            w.EntityManager.Put(chestDiffAux, new LocalTransform { Position = new float3(1, 0, 0) });
+
+            bool sameAuxOk = AIInventory.CarriedHasRoomForTake(w, p, ObjectID.Wood, chestSameAux, variation: 7, chestSlot: 0);
+            bool diffAuxRejected = !AIInventory.CarriedHasRoomForTake(w, p, ObjectID.Wood, chestDiffAux, variation: 7, chestSlot: 0);
+
+            // (b) Offscreen unknown-variation chest: main 40 full, pouch slot 50 empty with variation-dependent tag requirement only.
+            var (w2, p2, b2) = Setup();
+            for (int i = 0; i < 40; i++) b2[i] = Item(ObjectID.IronSword, 1);
+            var iv2 = w2.EntityManager.GetBuffer<InventoryBuffer>(p2);
+            iv2.Add(new InventoryBuffer { startIndex = 50, size = 4, sizeX = 4, sizeY = 1, maxSize = 4, extraInventorySizeSlot = 49 });
+            var reqs = new DynamicBuffer<InventorySlotRequirementBuffer>();
+            reqs.Add(new InventorySlotRequirementBuffer { inventoryIndex = 1, slotIndex = 0, requirementAppliesToAllSlots = true, acceptsObjectsWithTags = 1UL, acceptsObjectIds = Array.Empty<ObjectID>() });
+            w2.EntityManager.PutBuffer(p2, reqs);
+            AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(24, 0), openedUnix = 100, slots = 36, free = 20, items = new Dictionary<ObjectID, int> { [ObjectID.Wood] = 5 } });
+            var gTakeOffscreen = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "" };
+            SetGoal(w2, p2, gTakeOffscreen);
+            var o2 = new AIObservation { pos = AIBody.Pos(w2, p2) };
+            AIBase.TestOutOfView = true;
+            try
+            {
+                bool knownVar0Rejected = !AIInventory.CarriedHasRoomForTake(w2, p2, ObjectID.Wood, Entity.Null, variation: 0, chestSlot: -1);
+                bool unknownVarAllowed = AIInventory.CarriedHasRoomForTake(w2, p2, ObjectID.Wood, Entity.Null);
+                var probeUnknownVar = AIInventoryMenu.ProbeTakeApproach(w2, p2, o2, gTakeOffscreen, "", null, null);
+                Check(sameAuxOk && diffAuxRejected && knownVar0Rejected && unknownVarAllowed && probeUnknownVar.Eligible,
+                    $"W5a-C8 menu: visible auxDataIndex match={sameAuxOk}/diffReject={diffAuxRejected}, offscreen unknown-var tag slot preserved (var0Reject={knownVar0Rejected} unknownRoom={unknownVarAllowed} probe={probeUnknownVar.Eligible})");
+            }
+            finally { AIBase.TestOutOfView = false; }
+        }
+
+        // 9) Delta-1 C11 (menu probe sticky A): when both closer B(3,0) and sticky A(20,0) are routable one build later,
+        //    ProbeTakeApproach & ProbeStoreApproach preserve sticky A(20,0) instead of letting closer B steal the pin!
+        {
+            var (w, p, b) = Setup();
+            b[10] = Item(ObjectID.Wood, 5);
+            AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(3, 0), openedUnix = 100, slots = 36, free = 20, items = new Dictionary<ObjectID, int> { [ObjectID.Wood] = 5 } });
+            AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(20, 0), openedUnix = 100, slots = 36, free = 20, items = new Dictionary<ObjectID, int> { [ObjectID.Wood] = 5 } });
+            var o = new AIObservation { pos = AIBody.Pos(w, p) };
+            AIBase.TestOutOfView = true;
+            try
+            {
+                var gTake = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "" };
+                SetGoal(w, p, gTake);
+                var pTakeStickyA = AIInventoryMenu.ProbeTakeApproach(w, p, o, gTake, "chest:20,0", null, null);
+                var pTakeNormalB = AIInventoryMenu.ProbeTakeApproach(w, p, o, gTake, "", null, null);
+
+                var gStore = new AIGoal { kind = GoalKind.Store, item = ObjectID.Wood, count = 5, where = "" };
+                SetGoal(w, p, gStore);
+                var pStoreStickyA = AIInventoryMenu.ProbeStoreApproach(w, p, o, gStore, "chest:20,0", false, null, null);
+                var pStoreNormalB = AIInventoryMenu.ProbeStoreApproach(w, p, o, gStore, "", false, null, null);
+
+                Check(pTakeStickyA.Eligible && pTakeStickyA.RouteSteps >= 0 && pTakeStickyA.TargetKey == "chest:20,0"
+                    && pTakeNormalB.Eligible && pTakeNormalB.TargetKey == "chest:3,0"
+                    && pStoreStickyA.Eligible && pStoreStickyA.RouteSteps >= 0 && pStoreStickyA.TargetKey == "chest:20,0"
+                    && pStoreNormalB.Eligible && pStoreNormalB.TargetKey == "chest:3,0",
+                    $"W5a-C11 menu: sticky routable A(20,0) beats closer B(3,0) on handback for take ({pTakeStickyA.TargetKey}) and store ({pStoreStickyA.TargetKey}); normal picks B");
+            }
+            finally { AIBase.TestOutOfView = false; }
+        }
+
+        // 10) Delta-1 C12 (store): single confirmed full chest holding mergeable Wood with blocked path -> ChestMayAcceptStore == true (NOT NoRoom)!
+        {
+            var (w, p, b) = Setup();
+            b[10] = Item(ObjectID.Wood, 10);
+            b[11] = Item(ObjectID.IronSword, 1);
+            var memMergeable = new AIBase.ChestMem
+            {
+                id = ObjectID.Chest, tile = new int2(16, 0), openedUnix = 100, fromTable = true, tableFresh = true, slots = 36, free = 0,
+                items = new Dictionary<ObjectID, int> { [ObjectID.Wood] = 5, [ObjectID.IronSword] = 1 },
+            };
+            AIBase.Memories.Add(memMergeable);
+            AIBase.TestOutOfView = true;
+            AIApproach.TestNoRoute = true;
+            try
+            {
+                bool woodMayAccept = AIInventoryMenu.ChestMayAcceptStore(w, p, memMergeable, new[] { ObjectID.Wood });
+                AIInventory.ErrandRoute(w, p, memMergeable, out int stepsWood, recordFound: false);
+                bool roomNoWayWood = woodMayAccept && stepsWood < 0;
+                var blockWood = AIBasePick.StoreBlockOf(known: true, chests: 1, rolesDecide: false, rolePicks: 0, roomNoWay: roomNoWayWood, roleWhy: AIBasePick.StoreBlock.NoRole);
+
+                bool swordMayAccept = AIInventoryMenu.ChestMayAcceptStore(w, p, memMergeable, new[] { ObjectID.IronSword });
+                var blockSword = AIBasePick.StoreBlockOf(known: true, chests: 1, rolesDecide: false, rolePicks: 0, roomNoWay: swordMayAccept && stepsWood < 0, roleWhy: AIBasePick.StoreBlock.NoRole);
+
+                Check(woodMayAccept && blockWood == AIBasePick.StoreBlock.NoWay && blockWood != AIBasePick.StoreBlock.NoRoom
+                    && !swordMayAccept && blockSword == AIBasePick.StoreBlock.NoRoom,
+                    $"W5a-C12 store: mergeable Wood chest with blocked path yields NoWay (not NoRoom), while non-stackable full yields NoRoom (wood={blockWood} sword={blockSword})");
+            }
+            finally
+            {
+                AIBase.TestOutOfView = false;
+                AIApproach.TestNoRoute = false;
+            }
+        }
+
+        // 11) Migrated from core-tests ApproachScene: non-named take with 2 unopened offscreen chests and no route
+        //     preserves stickyTargetKey ("chest:35,0") instead of jumping back to closer (25,0);
+        //     also verifies byCode == true rejects both ProbeStoreApproach and ProbeTakeApproach on real AIInventoryMenu.
+        {
+            var (w, p, b) = Setup();
+            b[10] = Item(ObjectID.Wood, 5);
+            AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(25, 0), openedUnix = 0, slots = 36, free = 5 });
+            AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(35, 0), openedUnix = 0, slots = 36, free = 5 });
+            var o = new AIObservation { pos = AIBody.Pos(w, p) };
+            AIBase.TestOutOfView = true;
+            AIApproach.TestNoRoute = true;
+            try
+            {
+                var gTakeUnopened = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "" };
+                SetGoal(w, p, gTakeUnopened);
+                var pTakeUnopened = AIInventoryMenu.ProbeTakeApproach(w, p, o, gTakeUnopened, "", null, null);
+                var pTakeSticky = AIInventoryMenu.ProbeTakeApproach(w, p, o, gTakeUnopened, "chest:35,0", null, null);
+                Check(pTakeUnopened.Eligible && !pTakeUnopened.DirectNamed && !pTakeUnopened.HasAlternative
+                    && pTakeUnopened.RouteSteps < 0 && pTakeUnopened.TargetKey == "chest:25,0"
+                    && pTakeSticky.Eligible && pTakeSticky.RouteSteps < 0 && pTakeSticky.TargetKey == "chest:35,0",
+                    $"W5a-S6-sticky: non-named take with 2 unopened no-route chests preserves sticky chest:35,0 (default={pTakeUnopened.TargetKey} sticky={pTakeSticky.TargetKey})");
+
+                var gStoreByCode = new AIGoal { kind = GoalKind.Store, item = ObjectID.Wood, count = 5, where = "", byCode = true };
+                SetGoal(w, p, gStoreByCode);
+                var pStoreByCode = AIInventoryMenu.ProbeStoreApproach(w, p, o, gStoreByCode, "", false, null, null);
+                var gStoreReal = new AIGoal { kind = GoalKind.Store, item = ObjectID.Wood, count = 5, where = "", byCode = false };
+                SetGoal(w, p, gStoreReal);
+                var pStoreReal = AIInventoryMenu.ProbeStoreApproach(w, p, o, gStoreReal, "", false, null, null);
+
+                var gTakeByCode = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "", byCode = true };
+                SetGoal(w, p, gTakeByCode);
+                var pTakeByCode = AIInventoryMenu.ProbeTakeApproach(w, p, o, gTakeByCode, "", null, null);
+                var gTakeReal = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "", byCode = false };
+                SetGoal(w, p, gTakeReal);
+                var pTakeReal = AIInventoryMenu.ProbeTakeApproach(w, p, o, gTakeReal, "", null, null);
+
+                Check(!pStoreByCode.Eligible && pStoreReal.Eligible && !pTakeByCode.Eligible && pTakeReal.Eligible,
+                    $"W5a-S6-byCode: real ProbeStoreApproach/ProbeTakeApproach reject byCode=true and accept byCode=false (store={pStoreByCode.Eligible}/{pStoreReal.Eligible} take={pTakeByCode.Eligible}/{pTakeReal.Eligible})");
+            }
+            finally
+            {
+                AIBase.TestOutOfView = false;
+                AIApproach.TestNoRoute = false;
+            }
+        }
+    }
+}

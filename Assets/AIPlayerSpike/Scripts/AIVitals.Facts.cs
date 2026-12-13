@@ -66,7 +66,6 @@ public static partial class AIVitals
             Unix = f.Unix,
             NowT = f.NowT,
             FightsNowT = f.FightsNowT,
-            Slim = f.Slim,
             Hp = hp,
             CanRecoverGrave = f.CanRecoverGrave,
         };
@@ -83,6 +82,7 @@ public static partial class AIVitals
                 foreach (var kv in rec.Enemies) { topEnemy = kv.Key; break; }
             v.Fights.Add(new FightFact
             {
+                Id = rec.Id,
                 Unix = rec.Unix,
                 At = rec.At,
                 Secs = rec.Secs,
@@ -94,53 +94,37 @@ public static partial class AIVitals
                 Damage = rec.Damage,
                 EndHp = rec.EndHp,
                 MaxHp = rec.MaxHp,
-                Raw = rec,
             });
         }
         if (v.Fights.Count > 0) v.LastFightMyDowns = v.Fights[v.Fights.Count - 1].Downs;
 
         int downsMore = 0;
         var downEntries = f.DownEntries ?? new List<DownEntry>();
-        var keptDowns = f.Slim ? AIReportSlim.Downs(downEntries, f.Now, out downsMore) : downEntries;
+        var keptDowns = !f.Slim ? downEntries
+            : (f.NowUtc != default ? AIReportSlim.Downs(downEntries, f.Now, f.NowUtc, out downsMore) : AIReportSlim.Downs(downEntries, f.Now, out downsMore));
         v.DownsMore = downsMore;
         foreach (var d in keptDowns)
         {
             if (d == null) continue;
             v.Downs.Add(new DownFact
             {
+                Id = d.Id,
                 Unix = d.Unix,
                 WallText = d.WallText ?? "",
-                HasWall = d.HasWall,
-                WallTime = d.WallTime,
+                DisplayWallToken = d.DisplayWallToken ?? "",
                 HasSpot = d.HasSpot,
                 X = d.X,
                 Z = d.Z,
+                SpotXText = d.SpotXText ?? "",
+                SpotZText = d.SpotZText ?? "",
+                CauseText = d.CauseText ?? "",
                 Killer = d.Killer ?? "",
                 Enemies = d.Enemies != null ? new List<string>(d.Enemies) : new List<string>(),
                 ReportLine = d.ReportLine ?? "",
             });
         }
 
-        foreach (var l in S.Losses)
-        {
-            v.Losses.Add(new DownLossFact
-            {
-                Down = l.Down,
-                AgoSeconds = (int)(f.NowT - l.At),
-                FellX = l.X,
-                FellZ = l.Z,
-                ItemsCount = l.Items?.Count ?? 0,
-                GraveFound = l.GraveFound,
-                GraveGone = l.Gone,
-                GraveState = !l.GraveFound ? "" : (l.Gone ? "없어짐(그 자리에서 더는 보이지 않음)" : "남아 있음(마지막으로 본 때 기준)"),
-                GraveX = l.GraveX,
-                GraveZ = l.GraveZ,
-                RecoverDowns = l.GraveFound && !l.Gone ? AIDownLossRules.RecoverSum(S.Losses, l.GraveX, l.GraveZ) : 0,
-                HasGroundLeft = AIDownLossRules.GroundLeft(l),
-                GroundNearTile = l.MissingFullNear ?? "",
-                Raw = l,
-            });
-        }
+        v.Losses.AddRange(DownLossFact.CaptureAll(S.Losses, f.NowT));
 
         foreach (var a in S.Asks)
         {
@@ -156,7 +140,6 @@ public static partial class AIVitals
                 Times = a.Times,
                 Downs = a.Downs,
                 Heard = a.Heard,
-                Raw = a,
             });
         }
 

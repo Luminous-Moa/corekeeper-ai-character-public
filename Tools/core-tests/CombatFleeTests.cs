@@ -14,22 +14,27 @@ public static class CombatFleeTests
 
     // one hook frame (the 1a hook harness, reduced): the observation answers what the test says
     static CombatHookOut Frame(CombatScriptState st, CombatScriptParams P, float now, bool mine, CombatObserved ob, bool fightOn = true, int fightN = 1)
-        => AICombatScript.Hook(new CombatHookIn { SwitchOn = true, Supported = true, FightOn = fightOn, FightN = fightN, SkillMine = mine, Now = now, Candidate = true, Event = true, LightThreat = true },
+        => AICombatScript.Hook(new CombatHookIn { Supported = true, FightOn = fightOn, FightN = fightN, SkillMine = mine, Now = now, Candidate = true, Event = true, LightThreat = true },
             st, P, taking => ob, () => true, () => false);
     static CombatObserved Ok(int fightN = 1) => new CombatObserved { FightOn = true, FightN = fightN, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, SafetyWhy = "", PassWhy = "" };
 
     public static void RunEvents()
     {
-        string walk = AIPlanRules.ExecutionObservation("전투 스크립트: 길이 막힘");
-        string quoted = AIPlanRules.ExecutionObservation("채집: '전투 스크립트:' 인용");
-        string ordinary = "전투 스크립트: 일반 사건";
-        var unreported = new List<string> { null, walk, ordinary, quoted, walk };
-        var otherMember = new List<string> { walk };
-        var reported = unreported.ToArray();
-        Program.Check(walk == "실행 관측(전투 스크립트: 길이 막힘)" && AIPlanRules.CancelSkillObservations(unreported, "전투 스크립트") == 3
-            && unreported.Count == 2 && unreported[0] == null && unreported[1] == ordinary
-            && AIPlanRules.CancelSkillObservations(unreported, "전투 스크립트") == 0 && reported[3] == quoted && otherMember[0] == walk,
-            "combat observations: preserve wire text and quoted skill matches, remove only pending entries in order");
+        // Only explicitly forwarded execution observations enter the upper event queue.
+        string loopSrc = Code(Src("AIBrain.Loop.cs"));
+        string brainSrc = Code(Src("AIBrain.cs"));
+        string eventsSrc = Code(Src("AIPlanner.Events.cs"));
+        Program.Check(loopSrc.Contains("public static void ObserveExecution(")
+            && loopSrc.Contains("bool notifyUpper = false,")
+            && loopSrc.Contains("if (notifyUpper) AIPlanner.AddExecutionObservation(reason, S.ExecutionGoalRevision, S.ExecutionRun);")
+            && !eventsSrc.Contains("CancelPendingSkillObservations")
+            && brainSrc.Contains("S._needSkillName = \"\";")
+            && loopSrc.Contains("internal static void AppendNeedReason(string reason, bool useGuardJoin = false)")
+            && loopSrc.Contains("NoteBreach(AIEdge.NewBreach(server, player, now));")
+            && loopSrc.Contains("AppendNeedReason(reason, useGuardJoin: true);")
+            && loopSrc.Contains("S._needBreach = true;") && loopSrc.Contains("WakeNoneIssue();")
+            && loopSrc.Contains("AppendNeedReason(why); _needCall = true;"),
+            "combat observations: skill observations stay below the upper whitelist boundary; _needSkillName resets on overwrite and survives AppendNeedReason");
         var P = new CombatScriptParams();
         // ---- raising: every handler runs, a throwing one is swallowed and named
         AICombatEvents.ClearForTests();
@@ -86,8 +91,7 @@ public static class CombatFleeTests
         Program.Check(!AICombatFlee.SweepDue(true, false, true, true, false, false, false, false, out _) && !AICombatFlee.SweepDue(false, false, false, false, true, false, false, false, out _),
             "sweep: the fight on, not released, no skill (the hook restarts it) — none; nothing open — none");
 
-        // ---- a whole stretch through the hook: takeover, three outside stops (restarts: no event), the fourth → the restart
-        // limit releases with no skill running → the sweep sends the one Released
+        // ---- a whole stretch through the hook: outside stops do not release or count as exceptions; host stop hands back cleanly
         {
             taken.Clear(); rel.Clear();
             var st = new CombatScriptState(1); var e = new CombatEpisode();
@@ -105,21 +109,18 @@ public static class CombatFleeTests
                 if (o.Start && o.StartWhy == "restart") restarts++;
                 Sweep(o.Start, k + 0.5f);
             }
-            Program.Check(taken.Count == 1 && restarts == 3 && st.Released && rel.Count == 1 && rel[0].Why == CombatReleaseWhy.Dropped,
-                $"CSE stretch: one Taken, three restarts with no event, the fourth stop → the restart limit → one Released(Dropped) from the hook's sweep (taken {taken.Count}, restarts {restarts}, released {rel.Count})");
-            Frame(st, P, 9f, false, Ok()); Sweep(false, 9f);
-            Program.Check(rel.Count == 1, "CSE stretch: frames after it send nothing more");
+            Program.Check(taken.Count == 1 && restarts == 4 && !st.Released && st.Exceptions == 0 && rel.Count == 0,
+                $"CSE stretch: outside stops restart without releasing or incrementing Exceptions (taken {taken.Count}, restarts {restarts}, released {rel.Count}, ex {st.Exceptions})");
+            Frame(st, P, 9f, false, Ok()); Sweep(true, 9f);
+            Program.Check(rel.Count == 0 && !st.Released, "CSE stretch: frames after it send no release");
         }
-        // the host's stop: the skill's end releases at once — one Released
+        // the host's stop: ApplyEnd hands back and clears InCharge without releasing to a decider
         {
             rel.Clear();
-            var st = new CombatScriptState(2); var e = new CombatEpisode();
-            Frame(st, P, 0f, false, Ok()); e.Take(1, 5, 0f, 0f, 0f);
-            st.ApplyEnd(CombatEndCause.OutsideStop, P, 1f, "AI 정지: /ai stop");
-            if (AICombatFlee.EndEvent(CombatEndCause.OutsideStop, st.Released, false, false, false, out var ww) && e.Release("m", ww, out var r)) AICombatEvents.RaiseReleased(r, out _);
-            var o = Frame(st, P, 1.5f, false, Ok());
-            if (AICombatFlee.SweepDue(e.Open, false, true, true, st.Released, false, false, false, out var sw) && e.Release("m", sw, out var r2)) AICombatEvents.RaiseReleased(r2, out _);
-            Program.Check(rel.Count == 1 && rel[0].Why == CombatReleaseWhy.Dropped && !o.Start, "CSE host stop: one Released(Dropped), no restart, and the hook's sweep adds none");
+            var st = new CombatScriptState(2);
+            Frame(st, P, 0f, false, Ok());
+            var fx = st.ApplyEnd(CombatEndCause.OutsideStop, P, 1f, "AI 정지: /ai stop");
+            Program.Check(fx.HandBack && !st.InCharge && !st.Released && !st.EmergencyStopped, "CSE host stop: ApplyEnd hands back and clears InCharge without decider release");
         }
         // 검수 S1: the old fight's skill still ran at the new fight's takeover (its end = the hook's own restart, no event):
         // the old stretch is released first, the new fight gets its own Taken, and its own end its own Released
@@ -235,7 +236,8 @@ public static class CombatFleeTests
         CombatEscapeFacts X(int htk, int hict, bool cf) => new CombatEscapeFacts { Threats = 1, TargetHitsToKill = htk, WorstHitsICanTake = hict, SumHitsToKill = htk, CannotFlee = cf };
         var x1 = AICombatDecide.Escape(X(4, 1, true), P);
         Program.Check(x1.Decided && x1.Fight && x1.Rule == "cannot-flee" && AICombatDecide.Escape(X(4, 1, false), P).Rule == "one-hit-down", "escape: the health leave turns into 'cannot flee — stay'");
-        Program.Check(AICombatDecide.Escape(X(1, 1, true), P).Rule == "one-swing-left" && !AICombatDecide.Escape(X(4, 3, true), P).Decided, "escape: one swing left first; with nothing to leave 'cannot flee' decides nothing (no record line every 0.25 s)");
+        Program.Check(AICombatDecide.Escape(X(1, 1, true), P).Rule == "one-swing-left" && AICombatDecide.Escape(X(4, 3, true), P).Rule == "cannot-flee" && AICombatDecide.Escape(X(4, 3, true), P).Fight,
+            "escape: one swing left first; cannot-flee blocks any health leave regardless of hits-to-down");
         var xb = X(4, 3, true); xb.WeaponBroken = true;
         Program.Check(AICombatDecide.Escape(xb, P).Rule == "weapon-broken" && !AICombatDecide.Escape(xb, P).Fight, "escape: the weapon broke with no other — a leave even when it cannot flee (it lets the fight go)");
 
@@ -244,15 +246,15 @@ public static class CombatFleeTests
             var s1 = new CombatScriptState(4); var ob = Ok(); ob.Pass = true; ob.Flee = true; ob.FleeHealth = true; ob.PassWhy = "한 대에 쓰러질 수 있고";
             var o = Frame(s1, P, 0f, false, ob);
             Program.Check(o.Start && o.StartWhy == "takeover" && s1.FleeOrder && s1.FleeHealth && s1.FleeWhy == ob.PassWhy && !s1.Released, "hook: the engage leaves and a way to run — taken, to run away (FleeOrder)");
-            var s2 = new CombatScriptState(5); var ob2 = Ok(); ob2.Pass = true; ob2.Flee = false; ob2.PassWhy = "x";
+            var s2 = new CombatScriptState(5); var ob2 = Ok(); ob2.Category = CombatFightCategory.Melee1; ob2.Pass = true; ob2.Flee = false; ob2.PassWhy = "x";
             o = Frame(s2, P, 0f, false, ob2);
-            Program.Check(!o.Start && s2.Released && s2.ReleaseWhy.StartsWith("안 맡음") && !s2.FleeOrder, "hook: the engage leaves and it cannot flee — not taken (the decision model's), as 1b");
-            var s3 = new CombatScriptState(6); var ob3 = Ok(); ob3.NoMelee = true; ob3.Pass = true; ob3.Flee = true;
+            Program.Check(o.Start && o.Answered && !s2.Released && !s2.FleeOrder && s2.PassAnswer == CombatHandAnswer.FightOn, "hook (C3): engage leave that cannot flee falls back to CannotFleeAnswer (FightOn), never released");
+            var s3 = new CombatScriptState(6); var ob3 = Ok(); ob3.Category = CombatFightCategory.Melee1; ob3.NoMelee = true; ob3.Pass = true; ob3.Flee = true;
             o = Frame(s3, P, 0f, false, ob3);
-            var s4 = new CombatScriptState(7); var ob4 = Ok(); ob4.NoMelee = true; ob4.Pass = true; ob4.Flee = false;
+            var s4 = new CombatScriptState(7); var ob4 = Ok(); ob4.Category = CombatFightCategory.Melee1; ob4.NoMelee = true; ob4.Pass = true; ob4.Flee = false;
             var o4 = Frame(s4, P, 0f, false, ob4);
-            Program.Check(o.Start && s3.FleeOrder && !s3.FleeHealth && !o4.Start && s4.Released && s4.ReleaseWhy.Contains("근접 무기·도구가 없음"), "hook: no melee weapon — runs away when it can (design 3.1 '쓸 무기 없음 → 벗어남'), else let go with its own reason");
-            // a body that runs away is not let go by the safety valve (another enemy is one more reason to run)
+            Program.Check(o.Start && s3.FleeOrder && !s3.FleeHealth && o4.Start && !s4.Released && s4.HoldNoStrike, "hook (C3): no melee weapon runs away when it can, else Hold fallback (never released)");
+            // C3: while running away or fighting, ManyThreats never releases or sets SafetyHeld
             var s5 = new CombatScriptState(8);
             Frame(s5, P, 0f, false, Ok()); s5.Fleeing = true;
             var many = Ok(); many.Safety = CombatSafety.ManyThreats; many.SafetyWhy = "two";
@@ -260,12 +262,12 @@ public static class CombatFleeTests
             var s6 = new CombatScriptState(9);
             Frame(s6, P, 0f, false, Ok());
             Frame(s6, P, 1.2f, true, many);
-            Program.Check(!s5.Released && !s5.SafetyHeld && !s6.Released && s6.SafetyHeld && !s6.InCharge && s6.HeldWhy.StartsWith("안전판"), "hook: while running away the safety valve does not let go; while fighting it does (2c-p: held — taken again when it passes, CHO)");
+            Program.Check(!s5.Released && !s5.SafetyHeld && !s6.Released && !s6.SafetyHeld && s6.InCharge, "hook (C3): neither fleeing nor fighting is released or SafetyHeld on ManyThreats");
         }
 
         // ---- 검수 M1 (HEAD), 2b (HEAD after the live run): a usable damaging tool is a melee candidate (taken, the script fights
         // with it); "no weapon" = no melee weapon / usable tool (hotbar and bag) and no ranged weapon → take and run; a ranged
-        // weapon only → not taken, the decision model fights
+        // weapon only → no-melee and NoFlee
         {
             Program.Check(AICombatDecide.OtherArm("RangeWeapon", false) && AICombatDecide.OtherArm("SummoningWeapon", false) && AICombatDecide.OtherArm("ThrowingWeapon", false) && AICombatDecide.OtherArm("BeamWeapon", false)
                 && !AICombatDecide.OtherArm("MiningPick", false) && !AICombatDecide.OtherArm("MiningPick", true) && !AICombatDecide.OtherArm("Sledge", false) && !AICombatDecide.OtherArm("DrillTool", false) && !AICombatDecide.OtherArm("Shovel", false) && !AICombatDecide.OtherArm("Hoe", false),
@@ -280,14 +282,14 @@ public static class CombatFleeTests
             var pick = AICombatDecide.Engage(new CombatEngageFacts { HasWeapon = AICombatDecide.MeleeArm("MiningPick", false), HitsToKill = 4, HitsICanTake = 3, Avoid = CombatAvoid.Avoidable, HpRatio = 1f }, P);
             var brokenPick = AICombatDecide.Engage(new CombatEngageFacts { HasWeapon = AICombatDecide.MeleeArm("MiningPick", true), OtherArms = AICombatDecide.OtherArm("MiningPick", true), HitsToKill = int.MaxValue, HitsICanTake = 3, HpRatio = 1f }, P);
             var none = AICombatDecide.Engage(N(false), P);
-            Program.Check(ranged.Rule == "no-melee" && ranged.NoFlee && !ranged.Fight && AICombatDecide.Acts(ranged, P), "M1 case ranged only: rule no-melee, a leave that does NOT run (the decision model fights with the bow / tome)");
+            Program.Check(ranged.Rule == "no-melee" && ranged.NoFlee && !ranged.Fight && AICombatDecide.Acts(ranged, P), "M1 case ranged only: rule no-melee, the leave sets NoFlee");
             Program.Check(pick.Fight && pick.Rule != "no-melee" && !pick.NoFlee, "2b case pickaxe only: a melee candidate — taken, the script fights with it (rule " + pick.Rule + ")");
             Program.Check(brokenPick.Rule == "no-weapon" && !brokenPick.NoFlee, "2b case broken pickaxe only: no candidate, no ranged weapon — rule no-weapon (taken to run away), as a broken weapon");
             Program.Check(none.Rule == "no-weapon" && !none.NoFlee && !none.Health && AICombatDecide.Acts(none, P), "M1 case nothing: rule no-weapon — taken to run away");
-            // through the hook: no melee + a leave that does not run → released with 2a-1's reason; nothing at all → taken, running
-            var sR = new CombatScriptState(21); var obR = Ok(); obR.NoMelee = true; obR.Pass = true; obR.Flee = false; obR.PassWhy = ranged.Why;
+            // C3: NoMelee + Pass && !Flee falls back to Hold (never released)
+            var sR = new CombatScriptState(21); var obR = Ok(); obR.Category = CombatFightCategory.Melee1; obR.NoMelee = true; obR.Pass = true; obR.Flee = false; obR.PassWhy = ranged.Why;
             var oR = Frame(sR, P, 0f, false, obR);
-            Program.Check(!oR.Start && sR.Released && sR.ReleaseWhy == "안 맡음 — 쓸 수 있는 근접 무기·도구가 없음(가방 포함)" && !sR.FleeOrder, "M1 hook: ranged only — not taken, as 2a-1 (the decision model fights)");
+            Program.Check(oR.Start && !sR.Released && !sR.FleeOrder && sR.HoldNoStrike, "M1 hook (C3): no-melee without flee falls back to Hold (never released)");
             string rulesSrc = Code(Src("AICombatRules.cs"));
             Program.Check(rulesSrc.Contains("bool otherArms = noMelee && AICombatArms.Ranged(server, player, out arms);") && rulesSrc.Contains("OtherArms = otherArms,") && rulesSrc.Contains("flee = acts && !ef.CannotFlee && !call.NoFlee;"),
                 "M1 / 2b wiring: the hotbar and the bag are read for a ranged weapon at the engage spot only when there is no melee candidate; a no-melee leave never runs");
@@ -314,34 +316,37 @@ public static class CombatFleeTests
                 "S2 wiring: the dodge's end waits for the attack's end, the rebuild after it is not counted in FleeMaxReplans, the navigator step is checked against the attacking enemy");
         }
 
-        // ---- 검수 S4: the decision model fighting the enemy it ran away from counts too
-        Program.Check(AICombatFlee.ModelFights("attack:77", 77) && AICombatFlee.ModelFights("attack:77:secondary", 77) && AICombatFlee.ModelFights("hit:77", 77) && AICombatFlee.ModelFights("approach:77", 77)
-            && !AICombatFlee.ModelFights("attack:771", 77) && !AICombatFlee.ModelFights("away:near", 77) && !AICombatFlee.ModelFights("attack:77", -1) && !AICombatFlee.ModelFights(null, 77),
-            "S4: the model fights it = its running skill is attack / hit / approach at that enemy (not another number, not a keep-away)");
+        // S4. A new takeover records a re-entry for the same foe within the escape window.
         {
             string hk = Code(Src("AIBrain.CombatScript.cs"));
-            Program.Check(hk.Contains("now - run.LastEscAt <= P.FleeReentrySeconds && !(AIBody.Current is CombatScriptSkill)") && hk.Contains("AICombatFlee.ModelFights(AIBody.Current.Key, run.LastEscFoe)") && hk.Contains("reentriesModel={run.ModelReentries}"),
-                "S4 wiring: within 30 s of an escape, once, while the script does not hold the fight; the round line has reentriesModel=");
-            // 검수 S5: the walk's observations dropped at the hand-back AND at the Down end — the execution reason, the call's reason, the planner's unreported lines
-            Program.Check(hk.Contains("if (fx.HandBack || cause == CombatEndCause.Down) CombatScriptDropWalkObservations(s, st);") && hk.Contains("AIPlanner.CancelPendingSkillObservations(") && hk.Contains("if (need) _needReason ="),
-                "S5 wiring: hand-back and Down clear the execution and call reasons and ask the planner to cancel this skill's pending observations");
+            Program.Check(AICombatFlee.Reentry(77, 1f, 77, 31f, P) && !AICombatFlee.Reentry(77, 1f, 77, 31.01f, P)
+                && hk.Contains("run.LastEscFoe = run.Ep.FoeId; run.LastEscAt = ev.At;")
+                && hk.Contains("run.ReentryNow = AICombatFlee.Reentry(run.LastEscFoe, run.LastEscAt, st.HeldId, now, CombatScriptParams.Default);")
+                && hk.Contains("if (run.ReentryNow) { run.Reentries++;") && hk.Contains("reentries={run.Reentries}"),
+                "S4 wiring: count a same-foe retake through the 30 second boundary and report it on the round");
+            Program.Check(hk.Contains("if (fx.HandBack || cause == CombatEndCause.Down) CombatScriptDropWalkObservations(s, st);")
+                && !hk.Contains("CancelPendingSkillObservations")
+                && hk.Contains("bool need = !string.IsNullOrEmpty(s.Name) && S._needSkillName == s.Name;")
+                && hk.Contains("if (need) _needReason = \"전투 스크립트가 싸움을 되돌려줌\";"),
+                "S5 wiring: hand-back and Down drop this skill's execution and call reasons by structured skill-name comparison");
         }
 
         // ---- the wiring of the running-away body (S/AICombatScriptSkill.Flee.cs)
         string flee = Src("AICombatScriptSkill.Flee.cs"), fleeCode = Code(flee), skill = Code(Src("AICombatScriptSkill.cs")), rules = Code(Src("AICombatRules.cs"));
-        Program.Check(fleeCode.Contains("_nav = new AINavigator();") && fleeCode.Contains("_nav.Tick(server, player, now, out float2 move)") && fleeCode.Contains("AITunnel.BeginBodyPlan(server, player, mp, rp, walkOnly: true)") && fleeCode.Contains("AIBaseInside.RetreatPoint(server, player,") && fleeCode.Contains("AICombatFlee.PlanFlight(fi, P)"),
-            "flee: the skill holds its own AINavigator and Ticks it; the way is AITunnel.Plan walk-only to the retreat point, else the open tile away (KeepAwayPick)");
+        Program.Check(fleeCode.Contains("_fWalk = new AIWalkStep();") && fleeCode.Contains("_fWalk.Step(server, player, now, out var walkIn, holdSlot: bi.slot)") && fleeCode.Contains("if (ns == WalkStatus.Moving && _fWalk.InDoorStep) { _turn = 0; StopWalk(); return walkIn; }") && fleeCode.Contains("AITunnel.BeginBodyPlan(server, player, mp, rp, walkOnly: true)") && fleeCode.Contains("AIBaseInside.RetreatPoint(server, player,") && fleeCode.Contains("AICombatFlee.PlanFlight(fi, P)"),
+            "flee: the skill holds its own AIWalkStep and Steps it (passing door-step input directly); the way is AITunnel.Plan walk-only to the retreat point, else the open tile away (KeepAwayPick)");
         Program.Check(flee.Contains("HEADING SPOT") && fleeCode.Contains("HasHeading = false") && !Code(Src("AIBrain.CombatScript.cs")).Contains("CombatReleaseWhy.Deferred") && !fleeCode.Contains("CombatReleaseWhy.Deferred"),
             "flee: one marked spot for the move side's Heading; with none no code sends Deferred");
-        Program.Check(fleeCode.Contains("o = AICombatBody.Step(bin, _fBody, P);") && fleeCode.Contains("bool inDoor = _nav != null && _nav.InDoorStep;") && fleeCode.Contains("AICombatFlee.Rebuild(true, _fDodgedInDoor, off, P, nearer)") && fleeCode.Contains("bi.move = Walk(server, player, sense, sense.Me.xz - chaser.Pos.xz, now);"),
+        Program.Check(fleeCode.Contains("o = AICombatBody.Step(bin, _fBody, P);") && fleeCode.Contains("bool inDoor = _fWalk != null && _fWalk.InDoorStep;") && fleeCode.Contains("AICombatFlee.Rebuild(true, _fDodgedInDoor, off, P, nearer)") && fleeCode.Contains("bi.move = Walk(server, player, sense, sense.Me.xz - chaser.Pos.xz, now);"),
             "flee: a wind-up is dodged by the body's danger logic (not ticking the navigator meanwhile), a new navigator after a dodge 1.5 tiles off or in a door step, and straight away from the enemy while the navigator gives no move (9.6-9)");
         Program.Check(skill.Contains("if (_st.FleeOrder) return Flee(server, player, now);") && skill.Contains("if (!_st.CannotFlee(now) && FleeCanStart(server, player, sense, target, _st, now))") && skill.Contains("try { FleeCleanup(server); } catch { }"),
             "flee: the leave during the fight runs away (unless it cannot flee); the navigator is disposed at the skill's end");
-        Program.Check(rules.Contains("CannotFlee = CannotFleeNow(sense, st, now), ") && rules.Contains("CannotFlee = CannotFleeNow(sense, st, now) };") && rules.Contains("flee = acts && !ef.CannotFlee && !call.NoFlee;"),
+        Program.Check(rules.Contains("CannotFlee = CannotFleeNow(sense, st, now), ") && rules.Contains("CannotFlee = CannotFleeNow(sense, st, now), HasEngageClock = hasClock") && rules.Contains("flee = acts && !ef.CannotFlee && !call.NoFlee;"),
             "rules: 'cannot flee' (the latch, ②) goes into the engage and the escape facts; the engage's leave runs away unless it cannot flee");
         string hookCode = Code(Src("AIBrain.CombatScript.cs"));
-        Program.Check(hookCode.Contains("bool reason = (S.ExecutionReason ?? \"\").StartsWith(head, StringComparison.Ordinal);") && hookCode.Contains("if (reason) { S.ExecutionReason = \"\"; S.AskedExecutionRevision = S.ExecutionRevision; }"),
-            "flee: the navigator's observation lines put on this skill are dropped at the hand-back (the 5.2-4 place)");
+        Program.Check(hookCode.Contains("bool reason = !string.IsNullOrEmpty(s.Name) && S.ExecutionSkillName == s.Name;")
+            && hookCode.Contains("if (reason) { S.ExecutionReason = \"\"; S.ExecutionSkillName = \"\"; ClearUpperExecutionMirror(); S.AskedExecutionRevision = S.ExecutionRevision; }"),
+            "flee: the navigator's observation lines put on this skill are dropped at hand-back via structured ExecutionSkillName comparison");
         RunFleeLiveFix();
     }
 
@@ -460,11 +465,11 @@ public static class CombatFleeTests
                     var engagePlan = AICombatFlee.PlanFlight(fi, P); engagePlan.FightN = 1; engagePlan.At = 5f;
                     bool cannotFlee = !engagePlan.Ok;
                     var st = new CombatScriptState(9); st.BeginFight(1, 4f); st.FleePlanned = cannotFlee ? null : engagePlan;
-                    var ob = Ok(); ob.NoMelee = true; ob.Pass = true; ob.Flee = !cannotFlee; ob.PassWhy = "무기 없음";
+                    var ob = Ok(); ob.Category = CombatFightCategory.Melee1; ob.NoMelee = true; ob.Pass = true; ob.Flee = !cannotFlee; ob.PassWhy = "무기 없음";
                     var o = Frame(st, P, 5f, false, ob);
                     bool bodyOk = AICombatFlee.UsePlanned(st.FleePlanned, st.FightN, 5f) && st.FleePlanned.Ok;
                     if (o.Start && st.FleeOrder) { takes++; if (!bodyOk) disagree++; }
-                    if (cannotFlee && o.Start) disagree++;
+                    if (cannotFlee && (st.FleeOrder || !st.HoldNoStrike)) disagree++;
                 }
             Program.Check(disagree == 0 && takes > 0, $"A: over 20 scenes no take is followed by a body without a plan (takes {takes}, disagreements {disagree})");
             string rules = Code(Src("AICombatRules.cs")), fc = Code(Src("AICombatScriptSkill.Flee.cs")), sk = Code(Src("AICombatScriptSkill.cs"));

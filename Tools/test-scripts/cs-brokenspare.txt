@@ -3,7 +3,7 @@
 # 기대: pick=slot1:IronSword(부서진 0번은 후보가 아님) → take … weapon=slot1:IronSword → 1번 칸을 들고 싸움, 처치.
 #   `weapon … candidates=[slot0:IronSword(MeleeWeapon,broken) - | slot1:IronSword(MeleeWeapon) …]`.
 #   싸우는 중에 무기가 부서지는 경우는 cs-breakmid 장면이 본다.
-# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬; combatwatch.on · combatmeasure.on 없음).
+# 스위치: AIPlayers\testcmds.on 사용. combatmeasure.on 없이 실행한다.
 # 동굴인이 AI를 쫓거나 AI가 달아날 수 있으므로 적은 반경 100칸으로 치운다(그 안의 자연 적도 사라진다 — 끝나면 월드를 되돌린다).
 # 실행: /ai run cs-brokenspare   멈추기: /ai run stop
 # 주의: equip·give … slot=N·take 줄은 입고 있던 장비와 그 칸의 물품, 가방의 무기·도구·음식을 없앤다(시험용 캐릭터로만).

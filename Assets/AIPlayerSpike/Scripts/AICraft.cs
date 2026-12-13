@@ -38,7 +38,7 @@ public sealed class AICraftSelection
     public ObjectID Item;
     public CanCraftObjectsBuffer Recipe;
     public int RecipeIndex, BaseOutput, Calls, CraftAmount, ExpectedOutput, RequestedOutput;
-    public string Where, Key;
+    public string Where, Key, NormalizedKey, ShortageShape;
     public readonly List<(ObjectID id, int need)> Costs = new List<(ObjectID, int)>();
     public readonly Dictionary<int, ContainedObjectsBuffer> Materials = new Dictionary<int, ContainedObjectsBuffer>();
     // materials of the same kinds in the chests the server's Craft will use (AICraft.CraftChests), checked for staleness
@@ -142,49 +142,34 @@ public static class AICraft
         return (int)Math.Min(int.MaxValue, n);
     }
 
-    public static List<AILife.Entry> LifeEntries(World world, Entity player, AIObservation observation, string currentKey, LifeSelection selection)
+    // The places where `wanted` can be crafted: the hand, manual stations in view, remembered and base stations out of view.
+    // usable false: the place makes it but not by the craft button (an auto process station); the text says why.
+    internal static List<(string id, bool usable, string text)> CraftPlaces(World world, Entity player, AIObservation observation, ObjectID wanted)
     {
-        var result = new List<AILife.Entry>();
         var stations = StationsInView(world, player);
-        if (string.IsNullOrEmpty(selection.Item))
+        var result = new List<(string id, bool usable, string text)>();
+        if (HandRecipes(world, player).Contains(wanted)) result.Add(("hand", true, $"손에서 {wanted} 만들기"));
+        var inView = new HashSet<string>();
+        foreach (var station in stations)
         {
-            var known = new HashSet<ObjectID>(HandRecipes(world, player));
-            foreach (var station in stations) if (Manual(world, station.entity)) foreach (var item in station.recipes) known.Add(item);
-            foreach (var station in AIMemory.RememberedStations(observation.pos)) if (PrefabManual(world, station.id)) foreach (var item in PrefabRecipes(world, station.id)) known.Add(item);
-            foreach (var item in known) result.Add(new AILife.Entry { Op = "item", Id = item.ToString(), Text = $"만들 품목 {item} — 알려진 손/제작대 레시피. 비용·실행 조건은 제작대 선택 후 확인" });
-            return result;
+            string id = StationId(station); inView.Add(id);
+            if (!station.recipes.Contains(wanted)) continue;
+            if (!Manual(world, station.entity)) { result.Add((id, false, $"{id}: 자동 가공 시설은 일반 제작 실행 범위 밖")); continue; }
+            result.Add((id, true, $"{id} — 현재 관측, 거리 {station.dist:F1}칸"));
         }
-        if (!ParseItem(selection.Item, out ObjectID wanted)) return result;
-        if (string.IsNullOrEmpty(selection.Where))
+        foreach (var station in KnownMemoryAndBaseStations(observation.pos))
         {
-            if (HandRecipes(world, player).Contains(wanted)) result.Add(new AILife.Entry { Op = "where", Id = "hand", Text = $"손에서 {wanted} 만들기" });
-            var inView = new HashSet<string>();
-            foreach (var station in stations)
+            string id = AIPlaces.ObjectId("station", station.id.ToString(), station.tile.x, station.tile.y);
+            if (inView.Contains(id) || !PrefabRecipes(world, station.id).Contains(wanted)) continue;
+            // F4 (review-20261108-late): a remembered auto process station is said (reason and log), not skipped silently
+            if (!PrefabManual(world, station.id))
             {
-                string id = StationId(station); inView.Add(id);
-                if (!station.recipes.Contains(wanted)) continue;
-                if (!Manual(world, station.entity)) { result.Add(new AILife.Entry { Id = id, Text = $"{id}: 자동 가공 시설은 일반 제작 실행 범위 밖" }); continue; }
-                result.Add(new AILife.Entry { Op = "where", Id = id, Text = $"{id} — 현재 관측, 거리 {station.dist:F1}칸" });
+                NoExact(wanted.ToString(), id, "화면 밖 기억한 자동 가공 시설 — craft 범위 밖(smelt put·take로)");
+                result.Add((id, false, $"{id}: 화면 밖 기억한 자동 가공 시설 — craft 범위 밖, smelt put(넣기)·take(꺼내기)로 얻음"));
+                continue;
             }
-            foreach (var station in AIMemory.RememberedStations(observation.pos))
-            {
-                string id = AIPlaces.ObjectId("station", station.id.ToString(), station.tile.x, station.tile.y);
-                if (inView.Contains(id) || !PrefabRecipes(world, station.id).Contains(wanted)) continue;
-                // F4 (review-20261108-late): a remembered auto process station is said (reason and log), not skipped silently
-                if (!PrefabManual(world, station.id))
-                {
-                    NoExact(wanted.ToString(), id, "화면 밖 기억한 자동 가공 시설 — craft 범위 밖(smelt put·take로)");
-                    result.Add(new AILife.Entry { Id = id, Text = $"{id}: 화면 밖 기억한 자동 가공 시설 — craft 범위 밖, smelt put(넣기)·take(꺼내기)로 얻음" });
-                    continue;
-                }
-                result.Add(new AILife.Entry { Op = "where", Id = id, Text = $"{id} — 화면 밖, {AIMemory.Ago(station.seenUnix)}에 마지막 관측; 현재 레시피/상태 모름. 가서 확인" });
-            }
-            return result;
+            result.Add((id, true, $"{id} — 화면 밖, {AIMemory.Ago(station.seenUnix)}에 마지막 관측; 현재 레시피/상태 모름. 가서 확인"));
         }
-        var candidate = ExactCandidate(world, player, observation, currentKey, selection);
-        if (candidate != null) result.Add(new AILife.Entry { Id = candidate.key, Text = candidate.desc, Candidate = candidate });
-        // 가방상자 실기2 [5]: the station step says the refusal itself ("실제 재료 부족: Wood 0/4 …"), not a fixed sentence
-        else result.Add(new AILife.Entry { Id = "craft:unavailable", Text = string.IsNullOrEmpty(LastExactWhy) ? "선택한 제작대의 실제 레시피·비용·재료·출력 공간이 확인되지 않거나 부족함" : $"{selection.Where}에서 지금 못 만듦 — {LastExactWhy}" });
         return result;
     }
 
@@ -239,7 +224,11 @@ public static class AICraft
     }
 
     public static AICandidate ExactCandidate(World world, Entity player, AIObservation observation, string currentKey, LifeSelection selection)
+        => ExactCandidate(world, player, observation, currentKey, selection, out _);
+
+    internal static AICandidate ExactCandidate(World world, Entity player, AIObservation observation, string currentKey, LifeSelection selection, out bool noWay)
     {
+        noWay = false;
         string itemText = selection?.Item ?? "?", whereText = selection?.Where ?? "?";
         if (AILife.RequestSatisfied(selection)) return NoExact(itemText, whereText, "요청량이 이미 충족됨");
         if (!ParseItem(selection.Item, out ObjectID item)) return NoExact(itemText, whereText, "품목을 알 수 없음");
@@ -253,15 +242,18 @@ public static class AICraft
             if (station == null)
             {
                 var memNotes = new List<string>();
-                foreach (var memory in AIMemory.RememberedStations(observation.pos))
+                foreach (var memory in KnownMemoryAndBaseStations(observation.pos))
                 {
                     string mid = AIPlaces.ObjectId("station", memory.id.ToString(), memory.tile.x, memory.tile.y);
                     if (mid != selection.Where) continue;
                     if (!PrefabRecipes(world, memory.id).Contains(item)) { memNotes.Add($"기억한 {mid}: 레시피에 {item} 없음"); continue; }
                     if (!PrefabManual(world, memory.id)) { memNotes.Add($"기억한 {mid}: 자동 가공 시설로 봄(제작 버튼 아님)"); continue; }
+                    if (IsMaterialShortAt(world, player, item, memory.tile, mid))
+                        return NoExact(itemText, whereText, $"기억한 {mid} 10칸 안 재료 부족");
                     var route = AIApproach.FirstCached(world, player, StandTilesFor(world, player, memory), out int2 stand, out _);
-                    if (route == null) return NoExact(itemText, whereText, $"기억한 {mid}로 가는 길 없음");
+                    if (route == null) { noWay = true; return NoExact(itemText, whereText, $"기억한 {mid}로 가는 길 없음"); }
                     var walk = AIApproach.WalkCandidate(stand, $"기억한 제작대 {memory.id}", false, $"{selection.Where}로 가서 확인 — {AIMemory.Ago(memory.seenUnix)}에 마지막 관측, 현재 레시피/출력 상태 모름{RememberedMaterialFacts(world, player, item, memory.tile, out bool takeFirst)}. 도착 뒤 다시 선택(제작 아님)", WalkTargetKind.CraftStation);
+                    walk.craftWalk = CraftRole.CheckWalk;
                     if (takeFirst) TakeFirstWalks.Add(walk.key); else TakeFirstWalks.Remove(walk.key);
                     walk.life = selection.Copy(); return walk;
                 }
@@ -302,7 +294,7 @@ public static class AICraft
     }
 
     private static bool SameRecipe(CanCraftObjectsBuffer a, CanCraftObjectsBuffer b) => a.objectID == b.objectID && a.amount == b.amount && a.entityAmountToConsume == b.entityAmountToConsume && a.allowCraftingNone == b.allowCraftingNone && a.craftingTimeOverride == b.craftingTimeOverride;
-    public static bool ReadRecipe(World world, Entity player, Entity selectedStation, ObjectID item, int requested, out AICraftSelection result, out string why)
+    public static bool ReadRecipe(World world, Entity player, Entity selectedStation, ObjectID item, int requested, out AICraftSelection result, out string why, bool rethrow = false)
     {
         result = null; why = "실제 제작 규칙 미확인"; var em = world.EntityManager;
         Entity station = selectedStation == Entity.Null ? player : selectedStation;
@@ -349,6 +341,7 @@ public static class AICraft
                 int calls = (int)Math.Min(desiredCalls, maxCalls);
                 var snap = new AICraftSelection { Station = selectedStation, Item = item, Recipe = recipes[index], RecipeIndex = index, BaseOutput = baseOutput, Calls = calls, CraftAmount = checked(recipes[index].amount * calls), ExpectedOutput = info.isStackable ? checked(baseOutput * calls) : 1, RequestedOutput = math.max(1, requested) };
                 var shortages = new List<string>();
+                var shortageShapes = new List<string>();
                 var chests = CraftChests(world, player, selectedStation);
                 snap.ChestCount = chests.Count;
                 for (int i = 0; i < costs.Length; i++)
@@ -370,7 +363,12 @@ public static class AICraft
                         if (left > 0) { snap.ChestMaterials[(x.chest, x.slot)] = x.item; left -= math.min(left, q); }
                     }
                     int have = (int)Math.Min(int.MaxValue, bag + inChests);
-                    if (have < need) shortages.Add($"{costs[i].objectID} {have}/{need}(가방·파우치 {bag}, {(selectedStation == Entity.Null ? AIStockScope.NearHandLabel : AIStockScope.NearCraftLabel)} {inChests}), {need - have}개 부족");
+                    string nearLabel = selectedStation == Entity.Null ? AIStockScope.NearHandLabel : AIStockScope.NearCraftLabel;
+                    if (have < need)
+                    {
+                        shortages.Add($"{costs[i].objectID} {have}/{need}(가방·파우치 {bag}, {nearLabel} {inChests}), {need - have}개 부족");
+                        shortageShapes.Add($"{costs[i].objectID} #/#(가방·파우치 #, {nearLabel} #), #개 부족");
+                    }
                     else if (bag < need) snap.ChestUse.Add($"{costs[i].objectID} {need - bag}");
                     snap.Costs.Add((costs[i].objectID, need));
                     snap.Have.Add((costs[i].objectID, need, bag, inChests));   // 공용생활 M4: read by ShareDrawShort, never checked here
@@ -378,15 +376,16 @@ public static class AICraft
                 // Metadata is a current game-rule observation even if the request cannot execute yet.
                 // Prep consumes these exact costs; it must not multiply item count as though it were craft calls.
                 result = snap;
-                if (shortages.Count > 0) { why = "실제 재료 부족: " + string.Join(", ", shortages); return false; }
+                if (shortages.Count > 0) { why = "실제 재료 부족: " + string.Join(", ", shortages); snap.ShortageShape = "실제 재료 부족: " + string.Join(", ", shortageShapes); return false; }
                 if (!em.HasComponent<CraftingCD>(player) || !AIInventory.Read(world, player, em.GetComponentData<CraftingCD>(player).outputSlotIndex, out var cursor)) { why = "커서 출력 칸 미확인"; return false; }
                 if (cursor.objectID != ObjectID.None) { why = "커서 출력 공간 부족"; return false; }
                 snap.Where = selectedStation == Entity.Null ? "hand" : AIPlaces.ObjectId("station", em.GetComponentData<ObjectDataCD>(station).objectID.ToString(), AIBody.TileOf(em.GetComponentData<LocalTransform>(station).Position).x, AIBody.TileOf(em.GetComponentData<LocalTransform>(station).Position).y);
                 snap.Key = $"craft:{item}:v0:{station.Index}.{station.Version}:r{index}:{snap.CraftAmount}:{snap.BaseOutput}";
+                snap.NormalizedKey = $"craft:{item}:v#:#:r#:#:#";
                 result = snap; why = null; return true;
             }
         }
-        catch (Exception e) { why = "레시피 규칙 미확인: " + e.Message; return false; }
+        catch (Exception e) { if (rethrow) throw; why = "레시피 규칙 미확인: " + e.Message; return false; }
     }
     // 공용생활 M4 (design.md 1-8, §11 N-2; share-design-craft-review R7 2-6): a press of this recipe would take from the chests beside
     // the button more than I may use there (others' claims and backed shares) — the words ("공용: … CopperBar 모자람 4(곁 상자 6 중
@@ -395,9 +394,11 @@ public static class AICraft
     public const string ShareShortHead = "공용: 남의 계획 몫이라 쓰지 않음 — ";
     // impl-5-share-review S1 (공용 커밋 7): only the chests beside the button that are the shared base's board-known ones are
     // bounded — NearOutside = the rest (AIShare.NearShared at the station's tile; the hand: the character's tile)
+    [ThreadStatic] internal static string LastShareShortShape;
     internal static string ShareDrawShort(World world, Entity player, AICraftSelection sel)
     {
-        if (!AITestSwitches.CraftScript || sel == null || sel.Have.Count == 0) return null;
+        LastShareShortShape = null;
+        if (sel == null || sel.Have.Count == 0) return null;
         try
         {
             var em = world.EntityManager;
@@ -415,6 +416,7 @@ public static class AICraft
             var s = AIShare.ChestDrawCheck(needs);
             if (s == null || s.Count == 0) return null;
             AIStepShort.Mark();
+            LastShareShortShape = ShareShortHead + AIShareRules.DrawShortShape(s);
             return ShareShortHead + AIShareRules.DrawShortText(s);
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("craft: share draw check failed (pressed as before)", e); return null; }
@@ -424,7 +426,7 @@ public static class AICraft
     // not walk to the station for them. have: (item, need, bag, chests beside it). null: nothing held by others there.
     internal static string ShareDrawShortAt(int2 tile, IList<(string item, int need, int bag, int chests)> have)
     {
-        if (!AITestSwitches.CraftScript || have == null || have.Count == 0) return null;
+        if (have == null || have.Count == 0) return null;
         try
         {
             var needs = new List<DrawNeed>();
@@ -448,11 +450,12 @@ public static class AICraft
     // over the materials). Returns those calls (sel.Calls: nothing reaches a share); why: the words when cut (null: not cut). None
     // left (0): AIShare.DepositFirst(item, why) when mark — the plan queue puts the owed deposit in front (AIPlanner.DepositFirst*).
     // craftscript off, nobody's share in my bag (alone) or any error: sel.Calls (as before).
+    [ThreadStatic] internal static string LastDepositWhyShape;
     private static readonly HashSet<string> _depFirstSaid = new HashSet<string>(StringComparer.Ordinal);
     internal static int DepositFirstCalls(AICraftSelection sel, out string why, bool mark = true)
     {
-        why = null;
-        if (!AITestSwitches.CraftScript || sel == null || sel.Calls <= 0 || sel.Have.Count == 0) return sel?.Calls ?? 0;
+        why = null; LastDepositWhyShape = null;
+        if (sel == null || sel.Calls <= 0 || sel.Have.Count == 0) return sel?.Calls ?? 0;
         try
         {
             var costs = new List<(string item, int need, long bag, int owed)>();
@@ -465,10 +468,11 @@ public static class AICraft
             if (cut == null || calls >= sel.Calls) return sel.Calls;
             var c = costs.Find(x => x.item == cut);
             why = AIPlanShare.CraftDepositFirstText(cut, c.bag, c.owed);
+            LastDepositWhyShape = AIPlanShare.CraftDepositFirstShape(cut);
             if (calls <= 0 && mark) AIShare.DepositFirst(cut, why);
             return calls;
         }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("craft: deposit-first check failed (pressed as before)", e); why = null; return sel.Calls; }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("craft: deposit-first check failed (pressed as before)", e); why = LastDepositWhyShape = null; return sel.Calls; }
     }
     public static string Stale(World world, Entity player, AICandidate candidate) => Stale(world, player, candidate.craft);
     public static string Stale(World world, Entity player, AICraftSelection selected)
@@ -483,6 +487,25 @@ public static class AICraft
         for (int i = 0; i < current.Costs.Count; i++) if (current.Costs[i] != selected.Costs[i]) return "제작 비용이 바뀜";
         foreach (var material in selected.Materials) if (!AIInventory.Read(world, player, material.Key, out var now) || !now.EqualsExact(material.Value)) return "선택 재료 슬롯의 물품/수량/상태가 바뀜";
         foreach (var material in selected.ChestMaterials) if (!AIInventory.Read(world, material.Key.chest, material.Key.slot, out var now) || !now.EqualsExact(material.Value)) return $"{AIStockScope.NearCraftLabel}의 재료 슬롯이 바뀜";
+        return null;
+    }
+    public static FailureReasonFact? StaleFact(World world, Entity player, AICraftSelection selected)
+    {
+        if (selected == null) return FailureReasonFact.Fixed("요청 시점 제작 레시피 없음");
+        AICraftSelection current; string why;
+        try
+        {
+            if (!ReadRecipe(world, player, selected.Station, selected.Item, selected.ExpectedOutput, out current, out why, rethrow: true))
+                return FailureReasonFact.Fixed(why, current?.ShortageShape ?? why);
+        }
+        catch (Exception e) { return FailureReasonFact.Fixed("레시피 규칙 미확인: " + e.Message, "레시피 규칙 미확인: " + e.GetType().Name); }
+        if (DepositFirstCalls(current, out string depFirst) < current.Calls && depFirst != null) return FailureReasonFact.Fixed(depFirst, LastDepositWhyShape ?? depFirst);
+        string drawShort = ShareDrawShort(world, player, current);
+        if (drawShort != null) return FailureReasonFact.Fixed(drawShort, LastShareShortShape ?? drawShort);
+        if (current.RecipeIndex != selected.RecipeIndex || !SameRecipe(current.Recipe, selected.Recipe) || current.BaseOutput != selected.BaseOutput || current.CraftAmount != selected.CraftAmount || current.Costs.Count != selected.Costs.Count) return FailureReasonFact.Fixed("선택 레시피의 출력/소비 조건이 바뀜");
+        for (int i = 0; i < current.Costs.Count; i++) if (current.Costs[i] != selected.Costs[i]) return FailureReasonFact.Fixed("제작 비용이 바뀜");
+        foreach (var material in selected.Materials) if (!AIInventory.Read(world, player, material.Key, out var now) || !now.EqualsExact(material.Value)) return FailureReasonFact.Fixed("선택 재료 슬롯의 물품/수량/상태가 바뀜");
+        foreach (var material in selected.ChestMaterials) if (!AIInventory.Read(world, material.Key.chest, material.Key.slot, out var now) || !now.EqualsExact(material.Value)) return FailureReasonFact.Fixed($"{AIStockScope.NearCraftLabel}의 재료 슬롯이 바뀜");
         return null;
     }
     // Did the planned slots lose each cost? Each planned slot counts its own decrease (an increase there counts 0 and is
@@ -506,7 +529,12 @@ public static class AICraft
         if (now >= was && was > 0) hidden = true;
         return math.max(0, was - now);
     }
-    public static AISkill Make(AICandidate candidate) => new CraftSkill(candidate.craft) { Key = candidate.key };
+    public static AISkill Make(AICandidate candidate)
+    {
+        var s = new CraftSkill(candidate.craft);
+        if (!string.IsNullOrEmpty(candidate.key)) s.SetWorkKey(candidate.key, candidate.craft != null && !string.IsNullOrEmpty(candidate.craft.NormalizedKey) ? FailureWorkKeyFact.Named(candidate.key, candidate.craft.NormalizedKey) : FailureWorkKeyFact.Plain(candidate.key));
+        return s;
+    }
     public static int MainCount(World world, Entity player, ObjectID item)
     {
         long count = 0;
@@ -777,10 +805,233 @@ public static class AICraft
         return l;
     }
 
+    // Checks whether crafting item at a remembered station tile is confirmed material-short (no unseen chest within 10 tiles).
+    internal static bool IsMaterialShortAt(World world, Entity player, ObjectID item, int2 stationTile, string whereLabel)
+    {
+        var m = Materials(world, player, item, 1);
+        if (m.Count == 0) return false;
+        var near = AIChestStock.Near(stationTile, whereLabel ?? "", AIStockScope.NearKind.Craft);
+        if (near != null && near.Unseen.Count > 0) return false;
+        var counted = new List<(string item, int need, int bag, int chests)>(m.Count);
+        foreach (var x in m)
+        {
+            int chest = near != null ? near.Count(x.id.ToString()) : 0;
+            if (AIStockJudge.Short(x.need, x.have, chest)) return true;
+            counted.Add((x.id.ToString(), x.need, x.have, chest));
+        }
+        return ShareDrawShortAt(stationTile, counted) != null;
+    }
+
+    // Out-of-view known stations: personal memory (excluding base-gone) plus base-synced board stations, nearest first.
+    internal static List<AIMemory.Station> KnownMemoryAndBaseStations(float3 pos)
+    {
+        var list = new List<AIMemory.Station>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var s in AIMemory.RememberedStations(pos))
+        {
+            string key = AIPlaces.ObjectId("station", s.id.ToString(), s.tile.x, s.tile.y);
+            if (AIShare.IsBaseGone(key, s.seenUnix)) continue;
+            if (seen.Add(key)) list.Add(s);
+        }
+        foreach (var b in AIShare.BaseBoardStations(s => !s.Pot))
+        {
+            if (!seen.Add(b.Key)) continue;
+            if (!Enum.TryParse(b.Kind, out ObjectID id) || id == ObjectID.None) continue;
+            list.Add(new AIMemory.Station { id = id, tile = new int2(b.X, b.Y), seenUnix = b.SeenMs / 1000 });
+        }
+        list.Sort((a, b) => math.distancesq(pos.xz, (float2)a.tile).CompareTo(math.distancesq(pos.xz, (float2)b.tile)));
+        return list;
+    }
+
+    // All remembered or base-synced manual stations capable of crafting item, nearest first, without recording side-effect failure reasons.
+    internal static List<AIMemory.Station> RememberedStationsFor(World server, Entity player, ObjectID item, string kindFilter = null)
+    {
+        var list = new List<AIMemory.Station>();
+        foreach (var s in KnownMemoryAndBaseStations(AIBody.Pos(server, player)))
+        {
+            if (!string.IsNullOrEmpty(kindFilter) && !string.Equals(s.id.ToString(), kindFilter, StringComparison.Ordinal)) continue;
+            if (!PrefabRecipes(server, s.id).Contains(item)) continue;
+            if (!PrefabManual(server, s.id)) continue;
+            list.Add(s);
+        }
+        return list;
+    }
+
+    private static bool CanActAtVisibleStation(World world, Entity player, Entity stationEntity, ObjectID item, int requested)
+    {
+        if (!ReadRecipe(world, player, stationEntity, item, requested, out var recipe, out _)) return false;
+        int calls = DepositFirstCalls(recipe, out string depFirst, mark: false);
+        if (calls <= 0 && depFirst != null) return false;
+        if (calls < recipe.Calls && !ReadRecipe(world, player, stationEntity, item, calls * recipe.BaseOutput, out recipe, out _)) return false;
+        return ShareDrawShort(world, player, recipe) == null;
+    }
+
+    // Read-only craft approach probe sharing recipe, manual-station, and 10-tile stock checks with candidate generation.
+    internal static DestApproachProbe EvaluateCraftApproach(World world, Entity player, AIObservation observation, AIGoal g, string stickyTargetKey, bool hasPlanWait,
+        Func<string, bool> isExhausted, Func<ObjectID, bool> hasTeamStationAlt, Func<ObjectID, bool> hasBagPlaceSpot)
+    {
+        var p = new DestApproachProbe();
+        if (g == null || !g.IsReal || g.byCode || g.kind != GoalKind.Craft || g.item == ObjectID.None) return p;
+        var sel = AILife.ForGoal(g);
+        if (sel == null || AILife.RequestSatisfied(sel)) return p;
+        int requested = sel.RequestedCount > 0 ? sel.RequestedCount : 1;
+        if (g.count > 0)
+        {
+            AIGoals.StepProgress(world, player, out var gcHave, out long gcGot, out _, out _);
+            int rem = AIGoalCount.NeedToAdd(g.countIs, g.count, gcHave?.Total ?? 0, gcGot);
+            if (rem <= 0) return p;
+            requested = math.min(requested, rem);
+        }
+        string where = AILifeGoalForm.Text(g.where) ?? "";
+        if (where == "hand") return p;
+        bool directNamed = where != "" && where.Contains("@");
+        var obs = observation ?? AIObservation.Take(world, player, false);
+        var hand = HandRecipes(world, player);
+        if (!directNamed && where == "" && hand.Contains(g.item)) return p;
+
+        var inView = StationsInView(world, player);
+        if (directNamed)
+        {
+            var seen = inView.Find(s => StationId(s) == where);
+            if (seen != null)
+            {
+                if (!Manual(world, seen.entity) || !seen.recipes.Contains(g.item)) return p;
+                if (!CanActAtVisibleStation(world, player, seen.entity, g.item, requested)) return p;
+                var tile = AIBody.TileOf(seen.pos);
+                p.Eligible = true;
+                p.DirectNamed = true;
+                p.CanActNow = true;
+                p.RouteSteps = 0;
+                p.X = tile.x;
+                p.Y = tile.y;
+                p.Prefix = "제작대 접근";
+                p.TargetLabel = $"제작대 {seen.id} ({tile.x},{tile.y})";
+                p.TargetKey = where;
+                p.StationId = seen.id.ToString();
+                return p;
+            }
+            AIMemory.Station? memFound = null;
+            foreach (var mem in KnownMemoryAndBaseStations(obs.pos))
+            {
+                string mid = AIPlaces.ObjectId("station", mem.id.ToString(), mem.tile.x, mem.tile.y);
+                if (mid == where) { memFound = mem; break; }
+            }
+            if (!memFound.HasValue) return p;
+            var target = memFound.Value;
+            if (!PrefabRecipes(world, target.id).Contains(g.item) || !PrefabManual(world, target.id)) return p;
+            if (IsMaterialShortAt(world, player, g.item, target.tile, where)) return p;
+            var plan = AIApproach.FirstCached(world, player, StandTilesFor(world, player, target), out _, out string routeWhy);
+            p.Eligible = true;
+            p.DirectNamed = true;
+            p.HasAlternative = false;
+            p.CanActNow = false;
+            p.RouteSteps = plan != null ? plan.path.Count : -1;
+            p.X = target.tile.x;
+            p.Y = target.tile.y;
+            p.Prefix = "제작대 접근";
+            p.TargetLabel = $"제작대 {target.id} ({target.tile.x},{target.tile.y})";
+            p.TargetKey = where;
+            p.StationId = target.id.ToString();
+            p.RouteWhy = plan == null ? (routeWhy ?? "") : "";
+            return p;
+        }
+
+        if (where != "") return p;
+
+        bool canActNow = false;
+        bool hasAlt = hasPlanWait;
+        foreach (var s in inView)
+        {
+            if (!Manual(world, s.entity) || !s.recipes.Contains(g.item)) continue;
+            if (CanActAtVisibleStation(world, player, s.entity, g.item, requested)) { canActNow = true; hasAlt = true; break; }
+        }
+
+        var remStations = RememberedStationsFor(world, player, g.item);
+        AIMemory.Station? stickyNoRoute = null; string stickyKey = ""; string stickyWhy = "";
+        AIMemory.Station? firstNoRoute = null; string firstKey = ""; string firstWhy = "";
+        AIMemory.Station? firstRoutable = null; string firstRoutableKey = ""; int firstRoutableSteps = -1;
+        var stationKinds = new HashSet<ObjectID>();
+        foreach (var mem in remStations)
+        {
+            stationKinds.Add(mem.id);
+            string mid = AIPlaces.ObjectId("station", mem.id.ToString(), mem.tile.x, mem.tile.y);
+            if (IsMaterialShortAt(world, player, g.item, mem.tile, mid)) continue;
+            var plan = AIApproach.FirstCached(world, player, StandTilesFor(world, player, mem), out _, out string routeWhy);
+            if (plan != null)
+            {
+                hasAlt = true;
+                if (!firstRoutable.HasValue) { firstRoutable = mem; firstRoutableKey = mid; firstRoutableSteps = plan.path.Count; }
+                continue;
+            }
+            if (isExhausted != null && isExhausted(mid)) continue;
+            if (!string.IsNullOrEmpty(stickyTargetKey) && string.Equals(stickyTargetKey, mid, StringComparison.Ordinal))
+            {
+                stickyNoRoute = mem; stickyKey = mid; stickyWhy = routeWhy ?? "";
+            }
+            if (!firstNoRoute.HasValue)
+            {
+                firstNoRoute = mem; firstKey = mid; firstWhy = routeWhy ?? "";
+            }
+        }
+
+        if (!hasAlt && where == "")
+        {
+            ObjectID handStation = StationFor(world, player, g.item);
+            if (handStation != ObjectID.None) stationKinds.Add(handStation);
+            var inv = AIBody.InventoryCounts(world, player);
+            foreach (var kv in inv)
+                if (kv.Value > 0 && PrefabManual(world, kv.Key) && PrefabRecipes(world, kv.Key).Contains(g.item))
+                    stationKinds.Add(kv.Key);
+            var woodRecipes = PrefabRecipes(world, ObjectID.WoodenWorkBench);
+            foreach (var sk in stationKinds)
+            {
+                if (hasTeamStationAlt != null && hasTeamStationAlt(sk)) { hasAlt = true; break; }
+                if (inv.TryGetValue(sk, out int haveSk) && haveSk > 0
+                    && AICraftRules.AutoStationAllowed(hand.Contains(sk), woodRecipes.Contains(sk))
+                    && hasBagPlaceSpot != null && hasBagPlaceSpot(sk))
+                {
+                    hasAlt = true;
+                    break;
+                }
+            }
+        }
+
+        AIMemory.Station? chosen = stickyNoRoute ?? firstNoRoute ?? firstRoutable;
+        if (!chosen.HasValue)
+        {
+            if (canActNow)
+            {
+                p.Eligible = true;
+                p.DirectNamed = false;
+                p.HasAlternative = true;
+                p.CanActNow = true;
+                p.RouteSteps = 0;
+                p.Prefix = "제작대 접근";
+            }
+            return p;
+        }
+        var ch = chosen.Value;
+        bool useSticky = stickyNoRoute.HasValue;
+        bool useFirstNoRoute = !useSticky && firstNoRoute.HasValue;
+        p.Eligible = true;
+        p.DirectNamed = false;
+        p.HasAlternative = hasAlt;
+        p.CanActNow = canActNow;
+        p.RouteSteps = useSticky || useFirstNoRoute ? -1 : firstRoutableSteps;
+        p.X = ch.tile.x;
+        p.Y = ch.tile.y;
+        p.Prefix = "제작대 접근";
+        p.TargetLabel = $"제작대 {ch.id} ({ch.tile.x},{ch.tile.y})";
+        p.TargetKey = useSticky ? stickyKey : useFirstNoRoute ? firstKey : firstRoutableKey;
+        p.StationId = ch.id.ToString();
+        p.RouteWhy = useSticky ? stickyWhy : useFirstNoRoute ? firstWhy : "";
+        return p;
+    }
+
     // A remembered station (seen or placed by the AI, now out of view) that makes the item, nearest first.
     public static AIMemory.Station? RememberedStationFor(World server, Entity player, ObjectID item, bool recordWhy = true)
     {
-        foreach (var s in AIMemory.RememberedStations(AIBody.Pos(server, player)))
+        foreach (var s in KnownMemoryAndBaseStations(AIBody.Pos(server, player)))
         {
             if (!PrefabRecipes(server, s.id).Contains(item)) continue;
             if (!PrefabManual(server, s.id)) { if (recordWhy) NoExact(item.ToString(), AIPlaces.ObjectId("station", s.id.ToString(), s.tile.x, s.tile.y), "기억한 자동 가공 시설은 제작처로 세지 않음(smelt put·take로)"); continue; }
@@ -812,7 +1063,7 @@ public static class AICraft
                 var t = new int2(x, y);
                 bool inside = x >= b.x && x < b.x + size.x && y >= b.y && y < b.y + size.y;
                 if (inside) continue;
-                if (!(AIVision.CanSee(me, t) || AIMemory.SeenTile(t)) || !(walls ? tr.HasWall(t, out _, out _, out _) : tr.Walkable(t))) continue;
+                if (!(AIVision.CanSee(me, t) || AITravel.Known(t)) || !(walls ? tr.HasWall(t, out _, out _, out _) : tr.Walkable(t))) continue;
                 res.Add(t);
             }
         bool Corner(int2 t) => (t.x < b.x || t.x >= b.x + size.x) && (t.y < b.y || t.y >= b.y + size.y);
@@ -846,7 +1097,7 @@ public static class AICraft
             var inv = AIBody.InventoryCounts(server, player);
             var hand = HandRecipes(server, player);
             var view = StationsInView(server, player);
-            var remembered = AIMemory.RememberedStations(AIBody.Pos(server, player));
+            var remembered = KnownMemoryAndBaseStations(AIBody.Pos(server, player));
             var wb = PrefabRecipes(server, ObjectID.WoodenWorkBench);
             // where each known thing is made: hand, the workbench (as a recipe of it), a station in view, a remembered one
             var makeAt = new Dictionary<ObjectID, string>();
@@ -1006,11 +1257,13 @@ public class CraftSkill : AISkill, ILifeResult
     private readonly int _requested;
     private readonly Entity _station;
     private readonly string _where;
-    private readonly AINavigator _nav = new AINavigator();
-    private bool _navOn, _sent;
+    private readonly AIWalkStep _walk = new AIWalkStep();
+    private bool _sent;
     private float _sentAt, _stowAt = -1f;
     private int _before;
     private bool _cursorSeen;
+    private readonly List<int> _preStowFactIdx = new List<int>();
+    private readonly List<int> _preStowExecIdx = new List<int>();
     public int ConfirmedWork { get; private set; }
     public int ConfirmedReceived { get; private set; }
     public int RequestedWork => _recipe?.Calls ?? _requested;
@@ -1019,27 +1272,38 @@ public class CraftSkill : AISkill, ILifeResult
     {
         _recipe = recipe; _item = recipe?.Item ?? ObjectID.None; _station = recipe?.Station ?? Entity.Null;
         _requested = recipe?.ExpectedOutput ?? 1; _where = recipe?.Where ?? "";
-        Name = "만들기"; Key = recipe?.Key ?? "craft:missing";
+        Name = "만들기";
+        string rawKey = recipe?.Key ?? "craft:missing";
+        SetWorkKey(rawKey, recipe != null && !string.IsNullOrEmpty(recipe.NormalizedKey) ? FailureWorkKeyFact.Named(rawKey, recipe.NormalizedKey) : FailureWorkKeyFact.Plain(rawKey));
     }
     // Compatibility for test commands; production candidates carry the frozen recipe overload above.
     public CraftSkill(ObjectID item, int count, Entity station, string where)
-    { Name = "만들기"; _item = item; _requested = math.max(1, count); _station = station; _where = where; Key = $"craft:{item}"; }
+    { Name = "만들기"; _item = item; _requested = math.max(1, count); _station = station; _where = where; SetWorkKey($"craft:{item}", FailureWorkKeyFact.Plain($"craft:{item}")); }
     public override bool Start(World server, Entity player, float now)
     {
-        if (_recipe == null && !AICraft.ReadRecipe(server, player, _station, _item, _requested, out _recipe, out string missing)) { Status = SkillStatus.Failed; Reason = missing; return false; }
-        string stale = AICraft.Stale(server, player, _recipe);
-        if (stale != null) { Status = SkillStatus.Failed; Reason = stale; return false; }
+        if (_recipe == null)
+        {
+            try
+            {
+                if (!AICraft.ReadRecipe(server, player, _station, _item, _requested, out _recipe, out string missing, rethrow: true))
+                { Status = SkillStatus.Failed; SetFailure(FailureReasonFact.Fixed(missing, _recipe?.ShortageShape ?? missing)); return false; }
+            }
+            catch (Exception e)
+            { Status = SkillStatus.Failed; SetFailure(FailureReasonFact.Fixed("레시피 규칙 미확인: " + e.Message, "레시피 규칙 미확인: " + e.GetType().Name)); return false; }
+        }
+        var stale = AICraft.StaleFact(server, player, _recipe);
+        if (stale.HasValue) { Status = SkillStatus.Failed; SetFailure(stale.Value); return false; }
         _before = AICraft.MainCount(server, player, _item);
         // S1: the output first lands on the cursor and is then moved into the main bag; without room the game drops it
         var output = new ContainedObjectsBuffer { objectData = new ObjectDataCD { objectID = _item, amount = 1 } };
-        if (AIInventory.Destination(server, player, output, true, out int room) < 0 || room < 1) { Status = SkillStatus.Failed; Reason = $"가방에 제작 결과 {_item}을(를) 받을 빈 칸·같은 물품 자리가 없음(가방이 참) — 먼저 비우거나 보관"; return false; }
+        if (AIInventory.Destination(server, player, output, true, out int room) < 0 || room < 1) { Status = SkillStatus.Failed; SetFailure(FailureReasonFact.Fixed($"가방에 제작 결과 {_item}을(를) 받을 빈 칸·같은 물품 자리가 없음(가방이 참) — 먼저 비우거나 보관")); return false; }
         Facts.Add($"requested {_recipe.Calls} craft calls; game amount {_recipe.CraftAmount}, base output {_recipe.BaseOutput}; main bag before {_before}; station {_recipe.Station}");
         ResultStage = "실행 전 검증";
         if (_station != Entity.Null)
         {
             float3 position = server.EntityManager.GetComponentData<LocalTransform>(_station).Position;
             if (math.distance(AIBody.Pos(server, player).xz, position.xz) > AICraft.StationRange)
-            { _nav.Start(server, player, AIBody.TileOf(position), AICraft.StationRange - 0.4f, now, _station); _navOn = true; }
+                _walk.Start(server, player, AIBody.TileOf(position), AICraft.StationRange - 0.4f, now);
         }
         return true;
     }
@@ -1048,19 +1312,15 @@ public class CraftSkill : AISkill, ILifeResult
         var em = server.EntityManager;
         if (!_sent)
         {
-            string stale = AICraft.Stale(server, player, _recipe);
-            if (stale != null) return Finish(SkillStatus.Failed, stale);
-            if (_navOn)
+            var stale = AICraft.StaleFact(server, player, _recipe);
+            if (stale.HasValue) return Finish(SkillStatus.Failed, stale.Value);
+            if (_walk.Active)
             {
                 float3 position = em.GetComponentData<LocalTransform>(_station).Position;
-                if (math.distance(AIBody.Pos(server, player).xz, position.xz) <= AICraft.StationRange) { _nav.Dispose(server); _navOn = false; }
-                else
-                {
-                    var status = _nav.Tick(server, player, now, out float2 move);
-                    if (status == NavStatus.Failed) return Finish(SkillStatus.Failed, _nav.FailWords(this, "제작대로 가지 못함: "));
-                    if (status == NavStatus.Arrived) { _nav.Dispose(server); _navOn = false; }
-                    else return new BodyInput { move = move, slot = -1 };
-                }
+                var status = _walk.Step(server, player, now, out var walkIn, arriveNow: math.distance(AIBody.Pos(server, player).xz, position.xz) <= AICraft.StationRange, holdSlot: -1);
+                if (status == WalkStatus.Failed) return FinishWalkFail(_walk, "제작대로 가지 못함: ");
+                if (status == WalkStatus.Arrived) _walk.Stop();
+                else return walkIn;
             }
             if (!AICraft.QueueCraft(server, player, _station == Entity.Null ? player : _station, _item, _recipe.CraftAmount, out string why)) return Finish(SkillStatus.Failed, why);
             _sent = true; _sentAt = now; ResultStage = "제작 요청 접수; 결과 미확인";
@@ -1096,20 +1356,43 @@ public class CraftSkill : AISkill, ILifeResult
             ResultStage = cursor != ObjectID.None ? "생산 확인; 커서 잔류·가방 수령 대기" : "main 가방 수령 확인";
             if (cursor != ObjectID.None)
             {
-                if (_stowAt < 0f) { _stowAt = now; AICraft.StowCursorItem(server, player, out _); Facts.Add($"produced {produced}; cursor {cursor} {cursorAmount}; normal stow request; main received {ConfirmedReceived}"); }
+                if (_stowAt < 0f)
+                {
+                    _stowAt = now;
+                    AICraft.StowCursorItem(server, player, out _);
+                    if (ConfirmedReceived == 0) _preStowFactIdx.Add(Facts.Count);
+                    Facts.Add($"produced {produced}; cursor {cursor} {cursorAmount}; normal stow request; main received {ConfirmedReceived}");
+                }
+                int fBefore = Facts.Count, eBefore = ExecutionObservations.Count;
                 ObserveOnce("cursor:" + cursorAmount + ":" + ConfirmedReceived, $"커서 {cursor} {cursorAmount}개 잔류, main 가방 확보 {ConfirmedReceived}개. 커서 잔류를 가방 수령/완료로 세지 않음");
+                if (Facts.Count > fBefore) _preStowFactIdx.Add(fBefore);
+                if (ExecutionObservations.Count > eBefore) _preStowExecIdx.Add(eBefore);
                 return BodyInput.Idle;
             }
             if (ConfirmedReceived > 0)
             {
-                // 가방상자 실기결함 6 (live t=1213.2): the first moment's "main received 0" / "커서 … 잔류" observations stayed beside
-                // the Done line. They are kept as what was seen before the stow, with the receipt that followed; the result the
-                // upper report reads (ExecutionObservations) keeps the completion only.
+                // Annotate pre-stow facts with receipt confirmation and drop pre-stow pending execution observations.
                 string after = $" (넣기 전 관측; 이후 main 수령 {ConfirmedReceived} 확인)";
-                for (int i = 0; i < Facts.Count; i++)
-                    if (Facts[i].StartsWith("produced ", StringComparison.Ordinal) && Facts[i].Contains("main received 0") || Facts[i].StartsWith("커서 ", StringComparison.Ordinal) && Facts[i].Contains("잔류"))
-                        if (!Facts[i].EndsWith(after, StringComparison.Ordinal)) Facts[i] += after;
-                ExecutionObservations.RemoveAll(x => x.StartsWith("커서 ", StringComparison.Ordinal) && x.Contains("잔류") || x.StartsWith("제작 요청 후 main 가방 확보 0개", StringComparison.Ordinal));
+                for (int i = 0; i < _preStowFactIdx.Count; i++)
+                {
+                    int idx = _preStowFactIdx[i];
+                    if (idx >= 0 && idx < Facts.Count && !Facts[idx].EndsWith(after, StringComparison.Ordinal))
+                        Facts[idx] += after;
+                }
+                if (_preStowExecIdx.Count > 0)
+                {
+                    _preStowExecIdx.Sort((a, b) => b.CompareTo(a));
+                    int prev = -1;
+                    for (int i = 0; i < _preStowExecIdx.Count; i++)
+                    {
+                        int idx = _preStowExecIdx[i];
+                        if (idx == prev) continue;
+                        prev = idx;
+                        if (idx >= 0 && idx < ExecutionObservations.Count) RemoveExecutionObservationAt(idx);
+                    }
+                }
+                _preStowFactIdx.Clear();
+                _preStowExecIdx.Clear();
                 return Finish(SkillStatus.Done, $"{_item} 실제 main 가방 확보 {ConfirmedReceived}개 / 기본 예상 {_recipe.ExpectedOutput}개, 제작 작업 {ConfirmedWork}/{_recipe.Calls}회; 추가 출력은 실제 확보에 포함");
             }
         }
@@ -1117,8 +1400,13 @@ public class CraftSkill : AISkill, ILifeResult
         if (_stowAt >= 0f && cursor == ObjectID.None && received == 0 && now - _stowAt > 1.5f)
             return Finish(SkillStatus.Failed, $"{_item} 제작 결과를 커서에서 가방으로 옮기지 못함: 가방에 자리가 없어 게임이 발밑에 떨어뜨렸을 수 있음(바닥에서 주워야 확보)");
         if (produced > 0 && !consumed) ObserveOnce("cost-unconfirmed", $"선택 출력 {_item} 증가 {produced}개 관측, 자기 요청의 실제 재료 감소 미확인. 제작 작업/수령 완료로 확정하지 않음");
-        if (now - _sentAt > 3f) ObserveOnce("pending", $"제작 요청 후 main 가방 확보 {ConfirmedReceived}개, 커서 {cursor} {cursorAmount}개. 결과 미확인; 시간만으로 강제 취소하지 않음");
+        if (now - _sentAt > 3f)
+        {
+            int eBefore = ExecutionObservations.Count;
+            ObserveOnce("pending", $"제작 요청 후 main 가방 확보 {ConfirmedReceived}개, 커서 {cursor} {cursorAmount}개. 결과 미확인; 시간만으로 강제 취소하지 않음");
+            if (ConfirmedReceived == 0 && ExecutionObservations.Count > eBefore) _preStowExecIdx.Add(eBefore);
+        }
         return BodyInput.Idle;
     }
-    public override void Cleanup(World server) { _nav.Dispose(server); }
+    public override void Cleanup(World server) { _walk.Stop(); }
 }

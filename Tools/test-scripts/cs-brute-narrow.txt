@@ -2,7 +2,7 @@
 #   설계: 작업 세션 폴더의 work/2026-11/2026-11-15-원거리스크립트-설계/design-2d.md 개정 2, 4.11. 구현 기록: 같은 폴더 impl-2d1a.md
 # 통과: `charge go … forced=1` 2번 뒤 `relocate … start` / `relocate … arrived`(남쪽 방, z ≤ 85) / 닿은 뒤 `charge go … forced=0` ≥ 1 /
 #   옮기는 동안 release 0, 쓰러짐 0(통로에서 forced 돌진 2~3번은 맞음 — 철 방어구 29~35라 버팀) / `relocate … none` 0 / 옮기는 길에 창이 열리면 `punish … relocating=1`(사용자 결정 A1) / `rule=unavoidable` 0(버팀 ≤ 3 이탈을 쓰지 않음).
-# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬), AIPlayers\combatcommit.off 없음(2d-1a 기본 켬); combatwatch.on·combatmeasure.on 없음.
+# 스위치: AIPlayers\testcmds.on(전투 스크립트·돌진 몸 상시 켬; AIPlayers\combatmeasure.on 없음).
 # live-2d1a-2 고침: 통로를 z 89~97(9칸)로 길게, AI는 통로 가운데 (-14,93), 야수는 북쪽 끝 (-14,97). 5칸 통로(z 89~93)에서는 첫 창 뒤 빠짐(3칸)이 남쪽 방까지 닿아 forced가 1번에서 멈췄다(0/3).
 # live-2d1a-3 고침(forced 판마다 1번, 0/3): 첫 forced 돌진은 AI를 z≈91.4에서 맞히고, 창 뒤 빠짐과 다시 거리 두기로 AI는 그 자리보다 약 3.2칸 남쪽(z≈88.2)에서 둘째 돌진을 맞았다 — 방 어귀(z 88)라 free=1.80 forced=0.
 #   그래서 방을 남쪽으로 옮겨(상자 남쪽 벽 z 84 → 80, 방 z 81~85) 통로를 z 86~97(12칸)로 늘렸다: 둘째 돌진 자리(≈88.2)도 통로 안이다(남쪽 끝까지 2칸 남음).

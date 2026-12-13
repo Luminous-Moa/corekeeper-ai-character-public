@@ -90,8 +90,11 @@ public static class AIStoreRoute
         return null;
     }
     // 4-2: a deposit that went past g's chests, its spares and its pair chest (rank 5) or into the pair chest (rank 4) — once per group
-    public static string DepositOverText(int g, string item, int x, int y, string label) =>
-        $"share_deposit: [{ChestGroup.Name(g)}] 상자 가득 — {item}는 chest:{x},{y}({(string.IsNullOrEmpty(label) ? "여분" : label)} 상자)에 넣음";
+    public static string DepositOverText(int g, string item, int x, int y, ChestRoleFact role)
+    {
+        string label = role?.Text ?? "";
+        return $"[{ChestGroup.Name(g)}] 상자 가득 — {item}는 chest:{x},{y}({(label == "" ? "여분" : label)} 상자)에 넣음";
+    }
 
     // ---------------------------------------------------------------- 4-3-2 1 marks (8-1 27)
     // an LLM store step (never a take); scopeOf: the scope of the base its where points at (chest:x,y / an area: that tile's base; base /
@@ -189,21 +192,139 @@ public static class AIStoreRoute
     // 줄의 빈 상자 수를 봄" — a fact known before any walk (the base's table), so nothing walks; age: how long before the block the table was
     // read. Not cut: the chests are FullAtMax at most and the items the first and a count
     // the chests the table saw full for it (": (2,-12)[광물] · (5,-12)[광물] · (8,-4)여분 · 외 2곳"; "" none)
-    public static string FullAtWords(ExpandResult r)
+    public static string FormatFullChests(IReadOnlyList<(int X, int Y, ChestRoleFact Role)> fullChests, int fullAtAll)
     {
-        if (r == null || r.FullAt.Count == 0) return "";
-        var l = new List<string>(); foreach (var c in r.FullAt) l.Add($"({c.x},{c.y}){c.label}");
-        return ": " + string.Join(" · ", l) + (r.FullAtAll > r.FullAt.Count ? $" · 외 {r.FullAtAll - r.FullAt.Count}곳" : "");
+        if (fullChests == null || fullChests.Count == 0) return "";
+        var l = new string[fullChests.Count];
+        for (int i = 0; i < fullChests.Count; i++) l[i] = $"({fullChests[i].X},{fullChests[i].Y}){fullChests[i].Role?.Text ?? ""}";
+        return ": " + string.Join(" · ", l) + (fullAtAll > fullChests.Count ? $" · 외 {fullAtAll - fullChests.Count}곳" : "");
     }
-    public static string NoRoomText(ExpandResult r, Func<string, int> groupOf, bool host, string age)
+
+    public static string FormatNoRoom(StoreNoRoomSnap snap)
     {
-        var items = new List<string>(); string first = null;
-        if (r != null) foreach (var kv in r.Left) { if (first == null) first = kv.Key; items.Add($"{kv.Key} {kv.Value}"); }
-        string what = items.Count == 0 ? "넣을 것" : items.Count == 1 ? items[0] : $"{items[0]} 외 {items.Count - 1}종";
+        if (snap == null) return "";
+        string what = snap.Left.Count == 0
+            ? "넣을 것"
+            : snap.Left.Count == 1
+                ? $"{snap.Left[0].Item} {snap.Left[0].Count}"
+                : $"{snap.Left[0].Item} {snap.Left[0].Count} 외 {snap.Left.Count - 1}종";
+        string full = snap.Group >= 1 ? $"[{ChestGroup.Name(snap.Group)}]·여분·[{ChestGroup.Name(AIChestSort.Pair(snap.Group))}]·나머지 기지 상자 모두 가득" : "기지 상자 모두 가득";
+        string at = snap.Full.Text;
+        string age = snap.TableAge.Text;
+        return $"store: {(snap.IsHost ? "호스트 요청 — " : "")}{what} 넣을 상자 없음 — {full}{(age == "" ? "" : $"(표는 막힘 {age} 읽음)")}{at}. {(at == "" ? "" : "이 가운데 하나에 ")}빈 칸이 생기거나 상자를 더 놓으면 넣을 수 있음 — 가방에 둠";
+    }
+
+    public static string NoRoomText(ExpandResult r, Func<string, int> groupOf, bool host, ChestTableAge age)
+        => FormatNoRoom(StoreNoRoomSnap.From(r, groupOf, host, age));
+}
+
+// How old a base's chest table was at a time: the read time and the time it was asked at. Not read: no age ("").
+public sealed class ChestTableAge
+{
+    public static readonly ChestTableAge None = new ChestTableAge(false, 0, 0);
+
+    public bool Read { get; }
+    public long ReadMs { get; }
+    public long AtMs { get; }
+
+    public ChestTableAge(bool read, long readMs, long atMs)
+    {
+        Read = read;
+        ReadMs = readMs;
+        AtMs = atMs;
+    }
+
+    public long Seconds => Math.Max(0, (AtMs - ReadMs) / 1000);
+    // "3초 전" / "2분 전"; "" when the table was never read
+    public string Text
+    {
+        get
+        {
+            if (!Read) return "";
+            long s = Seconds;
+            return s < 60 ? $"{s}초 전" : $"{s / 60}분 전";
+        }
+    }
+}
+
+// The chests the table saw full for a store (their tile and role, FullAtMax at most) and how many there were.
+public sealed class StoreFullChests
+{
+    private static readonly IReadOnlyList<(int X, int Y, ChestRoleFact Role)> EmptyChests = Array.AsReadOnly(new (int, int, ChestRoleFact)[0]);
+    public static readonly StoreFullChests None = new StoreFullChests(null, 0);
+
+    public IReadOnlyList<(int X, int Y, ChestRoleFact Role)> Chests { get; }
+    public int All { get; }
+
+    public StoreFullChests(IReadOnlyList<(int X, int Y, ChestRoleFact Role)> chests, int all)
+    {
+        if (chests == null || chests.Count == 0) Chests = EmptyChests;
+        else
+        {
+            var copy = new (int, int, ChestRoleFact)[chests.Count];
+            for (int i = 0; i < chests.Count; i++) copy[i] = (chests[i].X, chests[i].Y, chests[i].Role ?? ChestRoleFact.None);
+            Chests = Array.AsReadOnly(copy);
+        }
+        All = all;
+    }
+
+    public static StoreFullChests Of(ExpandResult r)
+    {
+        if (r == null || r.FullAt.Count == 0) return None;
+        var l = new List<(int, int, ChestRoleFact)>(r.FullAt.Count);
+        for (int i = 0; i < r.FullAt.Count; i++) l.Add((r.FullAt[i].x, r.FullAt[i].y, r.FullAt[i].role));
+        return new StoreFullChests(l, r.FullAtAll);
+    }
+
+    // ": (2,-12)[광물] · (5,-12)[광물] · (8,-4)여분 · 외 2곳"; "" none
+    public string Text => AIStoreRoute.FormatFullChests(Chests, All);
+}
+
+// Immutable snapshot of a base store expansion blocked by full chests.
+public sealed class StoreNoRoomSnap
+{
+    private static readonly IReadOnlyList<(string Item, int Count)> EmptyLeft = Array.AsReadOnly(new (string, int)[0]);
+
+    public bool IsHost { get; }
+    public IReadOnlyList<(string Item, int Count)> Left { get; }
+    public int Group { get; }
+    public ChestTableAge TableAge { get; }
+    public StoreFullChests Full { get; }
+
+    public StoreNoRoomSnap(
+        bool isHost,
+        IReadOnlyList<(string Item, int Count)> left,
+        int group,
+        ChestTableAge tableAge,
+        StoreFullChests full)
+    {
+        IsHost = isHost;
+        if (left == null || left.Count == 0) Left = EmptyLeft;
+        else
+        {
+            var copy = new (string, int)[left.Count];
+            for (int i = 0; i < left.Count; i++) copy[i] = (left[i].Item ?? "", left[i].Count);
+            Left = Array.AsReadOnly(copy);
+        }
+        Group = group;
+        TableAge = tableAge ?? ChestTableAge.None;
+        Full = full ?? StoreFullChests.None;
+    }
+
+    public static StoreNoRoomSnap From(ExpandResult r, Func<string, int> groupOf, bool host, ChestTableAge age)
+    {
+        var items = new List<(string, int)>();
+        string first = null;
+        if (r != null)
+        {
+            foreach (var kv in r.Left)
+            {
+                if (first == null) first = kv.Key;
+                items.Add((kv.Key, kv.Value));
+            }
+        }
         int g = first == null || groupOf == null ? 0 : groupOf(first);
-        string full = g >= 1 ? $"[{ChestGroup.Name(g)}]·여분·[{ChestGroup.Name(AIChestSort.Pair(g))}]·나머지 기지 상자 모두 가득" : "기지 상자 모두 가득";
-        string at = FullAtWords(r);
-        return $"store: {(host ? "호스트 요청 — " : "")}{what} 넣을 상자 없음 — {full}{(string.IsNullOrEmpty(age) ? "" : $"(표는 막힘 {age} 읽음)")}{at}. {(at == "" ? "" : "이 가운데 하나에 ")}빈 칸이 생기거나 상자를 더 놓으면 넣을 수 있음 — 가방에 둠";
+        return new StoreNoRoomSnap(host, items, g, age, StoreFullChests.Of(r));
     }
 }
 

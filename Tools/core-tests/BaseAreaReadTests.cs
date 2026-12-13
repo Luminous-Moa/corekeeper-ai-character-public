@@ -447,10 +447,11 @@ public static class BaseAreaReadTests
                 BasePlanSources.IsFile(dir, f, "AIBasePlan.Judge.cs") && file.Contains("var r = new PlanCellRead { Loaded = tr.Loaded(p, out _) };") ||
                 BasePlanSources.IsFile(dir, f, "AIBasePlan.Placement.cs") && file.Contains("if (!tr.Loaded(t, out _)) return false;") ||
                 Path.GetFileName(f) == "AIFarmGroundFixRun.cs" && file.Contains("bool loaded = tr.Loaded(_t, out bool bare) && !bare;") ||
+                f == Path.Combine(dir, "AIFarm.StepResult.cs") && file.Contains("if (dug == null && ground == null && !tr.Loaded(t, out _)) return null;") ||
                 Path.GetFileName(f) == "AITileReader.cs" && file.Contains("bool loaded = tr.Loaded(p, out bool bare);");
             loadedUsers += expected && reads == 1 ? 1 : 100;
         }
-        Program.Check(loadedUsers == 5 && Src("AITileReader.cs").Contains("public bool Loaded(int2 p, out bool bare)"),
-            "BASEAREAREAD wiring: the dump, the base design overlay, the wall access check, the ground fix's stop and AIWallData.TryReadLoadedWall read whether a tile is loaded");
+        Program.Check(loadedUsers == 6 && Src("AITileReader.cs").Contains("public bool Loaded(int2 p, out bool bare)"),
+            "BASEAREAREAD wiring: the dump, the base design overlay, the wall access check, the ground fix's stop, the farm range comparison and AIWallData.TryReadLoadedWall read whether a tile is loaded");
     }
 }

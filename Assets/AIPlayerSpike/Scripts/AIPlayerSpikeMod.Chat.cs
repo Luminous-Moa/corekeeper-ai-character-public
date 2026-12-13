@@ -111,7 +111,7 @@ public partial class AIPlayerSpikeMod
         // the host by their character name (호스트-기억): the AIs call them by it and "나" in their words is that name
         if (!string.IsNullOrEmpty(speaker)) AIBody.NoteHostSpeaker(speaker);
         string host = !string.IsNullOrEmpty(speaker) ? speaker : AIBody.HostName();
-        var hostLine = AIPlanner.Chat.Add(Time.realtimeSinceStartup, "host", host != "" ? host : "호스트", targets.ConvertAll(a => a.Id), all, text, AIExperience.ChatExtra(text, AIExperience.HostTile(server)));   // M2 L9: + the world chat file
+        var hostLine = AIPlanner.Chat.Add(Time.realtimeSinceStartup, "host", host != "" ? host : "호스트", targets.ConvertAll(a => a.Id), all, text, AIExperience.ChatExtra(text, AIExperience.HostTile(server)), unix: DateTimeOffset.UtcNow.ToUnixTimeSeconds());   // M2 L9: + the world chat file
         if (targets.Count == 0) { Reply("AI: 월드에 들어와 있는 AI가 없어 말을 전하지 못했습니다. (/ai <멤버> on)"); return; }
         foreach (var a in targets)
         {

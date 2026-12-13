@@ -540,11 +540,6 @@ public static partial class AIBasePlanMove
     /// <summary>A member wait given back: ok again, no worker.</summary>
     public static void WaitBack(BasePlanMove m, long unix) { m.State = BasePlanMove.Ok; m.Fail = ""; m.Worker = ""; m.Carrier = ""; m.Unix = unix; }
 
-    /// <summary>The take of the object out of its chest offered to a member: inventory / take the item, 1, not the goal's (no goal progress,
-    /// never satisfied), so the choice surface keeps it among the choices.</summary>
-    public static LifeSelection TakeLife(string item, int goalRevision)
-        => new LifeSelection { Branch = "inventory", Mode = "take", Item = item ?? "", RequestedCount = 1, OfferedCount = 1, GoalRevision = goalRevision, Goal = null, MatchesGoal = false };
-
     /// <summary>(x, y) is within GroundTiles of the move's tile (a drop there is its drop).</summary>
     public static bool InGroundTiles(BasePlanMove m, float x, float y) => Math.Abs(x - m.EntX) <= GroundTiles && Math.Abs(y - m.EntY) <= GroundTiles;
     /// <summary>A member at (x, y) sees round the move's tile: within SeekSeeTiles of it.</summary>
@@ -710,9 +705,12 @@ public sealed class TidyLook
     public Func<BasePlanMove, bool> InBag;   // review-CD2 꼭3: the move's object back in this member's bag (above its Bag0) — a grave move goes on
     public Func<BasePlanMove, bool> OnTile;  // TPC R2 B7ⓐ: the move's object still stands on its tile (read only for a gone member's move)
     public bool Running, RunningMine;        // a skill of this member runs · it is this member's move skill
+    public bool RunningTake;                 // this member's chest-take skill runs
+    public bool AnyTakeRunning;              // another member's chest-take skill runs
     public float Now; public long Unix;
     public Func<BasePlanMove, bool> Nearest; // this member is the joined member in the base nearest the move's object (null: yes)
     public Func<string, bool> Joined;        // a member is in the world (null: all)
+    public Func<BasePlanMove, bool> CanTakeChest; // null: disabled; checks whether this member may start taking the move's object from its chest
 }
 
 public static partial class AIBasePlanMove
@@ -721,7 +719,7 @@ public static partial class AIBasePlanMove
     public static readonly long[] RetryGaps = { 60, 180, 600 }; // 꼭2: the gaps before the 1st · 2nd · 3rd try again
     public const int MaxRetries = 3;
     // 사용자 결정 2026-11-17: no '3 tiles of the host' wait any more — the host using it (AIHostUse) waits as another member's use does
-    public enum TidyAct { None, Hold, Pause, Resume, Claim, Free }
+    public enum TidyAct { None, Hold, Pause, Resume, Claim, Free, TakeChest }
 
     /// <summary>The carrier went down with the object — grave (its tile written), not lost; its phase kept (place: back in the bag it goes
     /// to the design's slot; restore: to its own tile; none: place).</summary>
@@ -744,7 +742,7 @@ public static partial class AIBasePlanMove
     /// </summary>
     public static (TidyAct act, BasePlanMove m) Tidy(BasePlanRecord r, TidyLook k, IDictionary<string, float> nextLook)
     {
-        if (k.RunningMine) return (k.Combat || k.Down || k.Danger ? TidyAct.Pause : TidyAct.Hold, null);
+        if (k.RunningMine || k.RunningTake) return (k.Combat || k.Down || k.Danger ? TidyAct.Pause : TidyAct.Hold, null);
         if (r == null || k.Down || k.Combat) return (TidyAct.None, null);
         // TPC R2 B7ⓐ: phase break with the object still on its tile (no swing landed) counts as not struck
         var orphan = r.Moves.Find(m => Going(m) && GoneWorker(m, k) && (!Struck(m) || m.State == BasePlanMove.Doing && m.Phase == "break" && k.OnTile != null && k.OnTile(m))
@@ -758,12 +756,20 @@ public static partial class AIBasePlanMove
         if (!k.On || !k.MoveOn || !k.Here) return (TidyAct.None, null);
         if (nextLook != null) { nextLook.TryGetValue(k.Me ?? "", out float at); if (k.Now < at) return (TidyAct.None, null); nextLook[k.Me ?? ""] = k.Now + LookSeconds; }
         if (k.Running || k.Danger) return (TidyAct.None, null);   // review-CD2 꼭3 (a): no enemy near, health enough
-        if (r.Moves.Exists(m => Going(m) && !GoneWorker(m, k))) return (TidyAct.None, null);   // 3.4: one move a base at a time
+        if (r.Moves.Exists(m => Going(m) && !GoneWorker(m, k)) || k.AnyTakeRunning) return (TidyAct.None, null);
         foreach (var m in r.Moves)
         {
             if (m.State != BasePlanMove.Ok && m.State != BasePlanMove.OkKept || m.NextTry > k.Unix) continue;
             if (m.Worker == k.Me) return (TidyAct.Claim, m);
             if (m.Worker == "" && (k.Nearest == null || k.Nearest(m))) return (TidyAct.Claim, m);
+        }
+        if (k.CanTakeChest != null)
+        {
+            foreach (var m in r.Moves)
+            {
+                if (!ChestOf(m, out _, out _)) continue;
+                if (k.CanTakeChest(m)) return (TidyAct.TakeChest, m);
+            }
         }
         return (TidyAct.None, null);
     }
@@ -888,5 +894,145 @@ public static partial class AIBasePlanMove
         if (m == null || m.Ended) return SkillAct.Stop;
         if (m.Phase == "restore" && !restoring) return SkillAct.PutBack;
         return SkillAct.Go;
+    }
+}
+
+public enum BasePlanTakeStatus { Running = 0, Done = 1, Failed = 2, Cancelled = 3 }
+
+public sealed class BasePlanTakeRun
+{
+    public object Handle;
+    public string WorldId = "", BaseId = "", MoveId = "", MoveKey = "", Item = "";
+    public int BaseX, BaseY;
+    public int ChestX, ChestY;
+    public float StartAt;
+    public bool StopSent;
+    public int HostStopRev = int.MinValue;
+}
+
+public sealed class BasePlanTakeTracker
+{
+    public static readonly long[] TakeFailLadder = { 60, 180, 600 };
+    public const float TakeLimitSeconds = 30f;
+    public const long TakeHandoverGraceSeconds = 5;
+    public const long TakeMemWaitBackoffSeconds = 5;
+
+    private readonly Dictionary<string, BasePlanTakeRun> _takes = new Dictionary<string, BasePlanTakeRun>(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _takeBackoff = new Dictionary<string, long>(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _takeFails = new Dictionary<string, int>(StringComparer.Ordinal);
+
+    public BasePlanTakeRun TakeOf(string member)
+    {
+        string key = member ?? "";
+        if (!_takes.TryGetValue(key, out var r)) _takes[key] = r = new BasePlanTakeRun();
+        return r;
+    }
+
+    public static string TakeKey(string worldId, BasePlanRecord rec, BasePlanMove m)
+        => (worldId ?? "") + "|" + (rec?.BaseId ?? "") + "|" + (m?.Id ?? "");
+
+    public bool IsBackedOff(string tk, long unix) => !string.IsNullOrEmpty(tk) && _takeBackoff.TryGetValue(tk, out long until) && unix < until;
+
+    public void SetBackoff(string tk, long until)
+    {
+        if (!string.IsNullOrEmpty(tk)) _takeBackoff[tk] = until;
+    }
+
+    public void RecordFail(string tk, long unix)
+    {
+        if (string.IsNullOrEmpty(tk)) return;
+        _takeFails.TryGetValue(tk, out int n);
+        long wait = TakeFailLadder[Math.Min(n, TakeFailLadder.Length - 1)];
+        _takeFails[tk] = n + 1;
+        _takeBackoff[tk] = unix + wait;
+    }
+
+    public static void ClearTakeRun(BasePlanTakeRun tr)
+    {
+        if (tr == null) return;
+        tr.Handle = null;
+        tr.WorldId = tr.BaseId = tr.MoveId = tr.MoveKey = tr.Item = "";
+        tr.BaseX = tr.BaseY = 0;
+        tr.ChestX = tr.ChestY = 0;
+        tr.StartAt = 0f;
+        tr.StopSent = false;
+    }
+
+    public void SettleTakeRun(BasePlanTakeRun tr, string worldId, BasePlanTakeStatus st, string reason, long unix, Action<string> log = null)
+    {
+        if (tr == null || tr.Handle == null) return;
+        if (tr.WorldId == (worldId ?? ""))
+        {
+            if (st == BasePlanTakeStatus.Done)
+            {
+                if (!string.IsNullOrEmpty(tr.MoveKey))
+                {
+                    _takeBackoff[tr.MoveKey] = unix + TakeHandoverGraceSeconds;
+                    _takeFails.Remove(tr.MoveKey);
+                }
+                log?.Invoke($"BASEPLAN take done {tr.MoveId} ({tr.Item}) — grace {TakeHandoverGraceSeconds}s");
+            }
+            else if (st == BasePlanTakeStatus.Failed && !tr.StopSent)
+            {
+                RecordFail(tr.MoveKey, unix);
+                log?.Invoke($"BASEPLAN take failed {tr.MoveId} ({tr.Item}): {reason}");
+            }
+        }
+        ClearTakeRun(tr);
+    }
+
+    public static bool TakeMoveValid(BasePlanRecord rec, BasePlanTakeRun tr, string member)
+    {
+        if (rec == null || tr == null) return false;
+        var mv = rec.Moves.Find(x => x.Id == tr.MoveId);
+        if (mv == null) return false;
+        bool stillChest = AIBasePlanMove.ChestOf(mv, out int cx, out int cy)
+            && cx == tr.ChestX && cy == tr.ChestY && mv.Item == tr.Item;
+        bool handedToMe = mv.State == BasePlanMove.Carry && mv.Carrier == member && mv.Item == tr.Item;
+        return stillChest || handedToMe;
+    }
+
+    public static bool SameScopeAndMoveValid(string worldId, BasePlanRecord rec, bool here, bool planOn, bool moveOn, BasePlanTakeRun tr, string member)
+        => tr != null
+           && (worldId ?? "") == tr.WorldId
+           && rec != null && here
+           && rec.BaseId == tr.BaseId && rec.AtPoint(tr.BaseX, tr.BaseY)
+           && planOn && moveOn
+           && TakeMoveValid(rec, tr, member);
+
+    public bool AnyTakeRunning(string me, string worldId, BasePlanRecord rec, bool here, bool planOn, bool moveOn, long unix,
+        Func<string, bool> joined, Func<object, BasePlanTakeStatus> statusOf, Func<object, string> reasonOf, Action<string> log = null)
+    {
+        bool other = false;
+        foreach (var kv in _takes)
+        {
+            string member = kv.Key;
+            var tr = kv.Value;
+            if (tr == null || tr.Handle == null) continue;
+            bool isJoined = joined == null || joined(member);
+            if (tr.WorldId != (worldId ?? ""))
+            {
+                if (member == me || !isJoined) ClearTakeRun(tr);
+                continue;
+            }
+            var st = statusOf(tr.Handle);
+            if (st != BasePlanTakeStatus.Running)
+            {
+                SettleTakeRun(tr, worldId, st, reasonOf != null ? reasonOf(tr.Handle) : "", unix, log);
+                continue;
+            }
+            bool invalid = !isJoined
+                || rec == null || !here
+                || tr.BaseId != rec.BaseId || !rec.AtPoint(tr.BaseX, tr.BaseY)
+                || !planOn || !moveOn
+                || !TakeMoveValid(rec, tr, member);
+            if (invalid)
+            {
+                if (member == me || !isJoined) ClearTakeRun(tr);
+                continue;
+            }
+            if (member != me) other = true;
+        }
+        return other;
     }
 }

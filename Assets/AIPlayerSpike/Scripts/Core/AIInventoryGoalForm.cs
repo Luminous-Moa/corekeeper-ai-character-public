@@ -6,6 +6,7 @@ public static class AIInventoryGoalForm
     public static string Check(PlanStep s)
     {
         if (!AIGoalKinds.TryWire(s.Do, out var kind) || (!AIGoalKinds.IsInventory(kind) && kind != GoalKind.Store)) return "가방·장비 목표가 아님";
+        if (kind == GoalKind.Use) return UseForm(s);
         bool hasItem = !string.IsNullOrEmpty(s.Item) && s.Item != "null" && s.Item != "none";
         if (kind != GoalKind.Unequip && kind != GoalKind.Store && !hasItem) return "품목을 지정해야 함";
         if (kind == GoalKind.Unequip && !hasItem && string.IsNullOrEmpty(s.Where) && s.Slot < 0) return "벗을 품목이나 착용 슬롯을 지정해야 함";
@@ -15,6 +16,18 @@ public static class AIInventoryGoalForm
         if ((kind == GoalKind.Take || kind == GoalKind.Drop || kind == GoalKind.Give) && s.Count == 0) return "옮길 개수는 1 이상";
         if ((kind == GoalKind.Equip || kind == GoalKind.Unequip || kind == GoalKind.Hold) && s.Count != -1 && s.Count != 1) return "장비 선택은 한 번에 한 개";
         if (kind == GoalKind.Give && string.IsNullOrEmpty(s.Where)) return "수령자를 where에 지정해야 함";
+        return null;
+    }
+
+    public const string UseFormError = "사용은 품목과 선택 슬롯, 한 번만";
+    // use: an item (a name; InvalidSelector is a non-string), an optional slot of 0 or more, a count left out or 1; nothing else
+    private static string UseForm(PlanStep s)
+    {
+        string item = AILifeGoalForm.Text(s.Item);
+        if (item == null || item == AILifeGoalForm.InvalidSelector) return UseFormError;
+        if (s.Slot < -1 || s.Count != -1 && s.Count != 1) return UseFormError;
+        if (s.Keep != -1 || AILifeGoalForm.Text(s.Where) != null) return UseFormError;
+        if (s.Slots != null || s.AllGiven || s.SlotsInvalid || s.AllInvalid) return UseFormError;
         return null;
     }
 }

@@ -17,7 +17,6 @@ public static partial class AIBrain
     {
         public IEnumerable<int> WayRecheckSteps()
         {
-            if (Trimmed) yield break;
             var counts = new int[2];   // the searches made, the records let go
             var it = WayRecheckRound(counts).GetEnumerator(); var sw = new Stopwatch();
             while (true)

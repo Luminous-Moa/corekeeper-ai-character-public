@@ -57,7 +57,7 @@ public static class BaseStockK5bTests
             string facts = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBase.Facts.cs"));
             bool wired = report.Contains("var all = AIBase.KnownChests();")
                 && !report.Contains("AIBase.OwnChests()")
-                && facts.Contains("stock.ChestIds.Add(new StockChestIdRow { Id = $\"chest:{c.X},{c.Y}\", Desc = c.Id + (!c.Opened ? \", 안 열어 봄\" : \"\") });")
+                && facts.Contains("stock.ChestIds.Add(new StockChestIdRow { Id = $\"chest:{c.X},{c.Y}\", Kind = StockChestIdKind.Chest, ObjectId = c.Id, Opened = c.Opened });")
                 && inv.Contains("return AIBase.KnownChests().Exists(c => where == $\"chest:{c.tile.x},{c.tile.y}\");");
             Program.Check(rule && wired,
                 $"K5B-N1. chest_ids uses the same KnownChests / StockSnap source as the executor (A gone from the table left out, D outside kept: {ids}){(rule ? "" : " — rule FAILED")}{(wired ? "" : " — wiring FAILED")}");

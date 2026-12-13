@@ -5,7 +5,7 @@
 #     `COMBAT-SCRIPT weapon … why=broken slot0->slot0:CopperMiningPick (moved CopperMiningPick from bag slot 14 into hotbar slot 0 (IronSword went to slot 14)) … swaps=1`
 #   → 곡괭이로 이어서 싸운다. round 줄 weaponSwaps=1. `why=replaced` 줄과 `retreat … rule=weapon-broken` 줄은 없어야 한다.
 #   곡괭이는 한 타가 작아 처치가 늦다 — 40초 안에 못 잡거나 맞아서 체력 이탈(one-hit-down)로 달아나도 이 장면의 기준(why=broken·swaps=1)과는 상관없다.
-# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬; combatwatch.on · combatmeasure.on 없음).
+# 스위치: AIPlayers\testcmds.on 사용. combatmeasure.on 없이 실행한다.
 # 동굴인이 AI를 쫓거나 AI가 달아날 수 있으므로 적은 반경 100칸으로 치운다(그 안의 자연 적도 사라진다 — 끝나면 월드를 되돌린다).
 # 실행: /ai run cs-breakmid-pick   멈추기: /ai run stop
 # 주의: equip·give … slot=N·take 줄은 입고 있던 장비와 그 칸의 물품, 가방의 무기·도구·음식을 없앤다(시험용 캐릭터로만).

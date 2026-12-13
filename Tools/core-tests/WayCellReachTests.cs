@@ -16,22 +16,20 @@ public static class WayCellReachTests
 
     static void Wcr1_CellPureRules()
     {
-        // IsCellKnown: all combinations of (seen, mapped, seenTile)
+        // IsCellKnown: all combinations of (seen, mapped)
         bool knownOk = true;
         byte[] mapStates = { AIWayRules.MapUnknown, AIWayRules.MapWalk, AIWayRules.MapBlocked };
         foreach (bool seen in new[] { false, true })
             foreach (byte mapped in mapStates)
-                foreach (bool seenTile in new[] { false, true })
-                {
-                    bool want = seen || mapped != AIWayRules.MapUnknown || seenTile;
-                    if (AIWayRules.IsCellKnown(seen, mapped, seenTile) != want) knownOk = false;
-                }
-        Check(knownOk && !AIWayRules.IsCellKnown(false, AIWayRules.MapUnknown, false)
-              && AIWayRules.IsCellKnown(true, AIWayRules.MapUnknown, false)
-              && AIWayRules.IsCellKnown(false, AIWayRules.MapWalk, false)
-              && AIWayRules.IsCellKnown(false, AIWayRules.MapBlocked, false)
-              && AIWayRules.IsCellKnown(false, AIWayRules.MapUnknown, true),
-            "WCR1 IsCellKnown: matches seen || mapped != MapUnknown || seenTile across all combinations");
+            {
+                bool want = seen || mapped != AIWayRules.MapUnknown;
+                if (AIWayRules.IsCellKnown(seen, mapped) != want) knownOk = false;
+            }
+        Check(knownOk && !AIWayRules.IsCellKnown(false, AIWayRules.MapUnknown)
+              && AIWayRules.IsCellKnown(true, AIWayRules.MapUnknown)
+              && AIWayRules.IsCellKnown(false, AIWayRules.MapWalk)
+              && AIWayRules.IsCellKnown(false, AIWayRules.MapBlocked),
+            "WCR1 IsCellKnown: matches seen || mapped != MapUnknown across all combinations");
 
         // OutOfViewWalkAllowed
         Check(AIWayRules.OutOfViewWalkAllowed(AIWayRules.MapWalk, false, false)

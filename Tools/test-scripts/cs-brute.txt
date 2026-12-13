@@ -2,10 +2,10 @@
 #   설계: 작업 세션 폴더의 work/2026-11/2026-11-15-원거리스크립트-설계/design-2d.md 개정 2, 4.11. 구현 기록: 같은 폴더 impl-2d1a.md
 # 통과(design 4.11): 맡은 판 10/10(`COMBAT-SCRIPT take … cat=⑦a-charge`, `program … body=commit`) / 판마다 맡은 뒤 돌진 ≥ 2(round 줄 chargesAfterTake), 판당 평균 ≥ 2.5(live-2d1a 결함 5: 합 ≥ 25는 판 수에 묶여 목검 10~26초 처치로 닿기 어려움 — 같은 뜻을 판당 값으로; 결함 4 고침으로 맡게 한 첫 돌진도 셈) /
 #   맞음 ÷ 돌진 ≤ 10%(round 줄 chargeHits ÷ chargesAfterTake, `charge end … hit=1`) / 처치 ≥ 8/10 / 휘두르기 중 capOff에 시작한 몫 ≥ 90%(punishSwings ÷ (punishSwings + offWindowSwings)) /
-#   야수에게 쓰러짐 ≤ 바탕(cs-brute-base)의 절반이고 ≤ 1 / downBy= 빈 판 0 / requestsWhileHeld=0 / 11.3.
+#   야수에게 쓰러짐 ≤ 1 / downBy= 빈 판 0 / 11.3.
 # 보는 줄: `COMBAT-SCRIPT commit … state=Hold->Side`, `charge go … pick= forced=0`, `charge end … hit=0 connected=1`, `punish … endBy=`, round 줄의 charges= … relocations=.
 # 첫 판 뒤 멈춤: take … cat=⑦a-charge 없음(안전판이 안 열림) / charge go 0(몸 갈래가 안 걸림) / 맡기 전 피격이 판마다(장면 고침).
-# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬), AIPlayers\combatcommit.off 없음(2d-1a 기본 켬); combatwatch.on·combatmeasure.on 없음.
+# 스위치: AIPlayers\testcmds.on(전투 스크립트·돌진 몸 상시 켬; AIPlayers\combatmeasure.on 없음).
 # 11.3 셈은 모든 판에: node Tools/combat-script-tally.mjs <Player.log> --scene cs-brute
 # 장면 공통(design 4.11): B7 꼴 — AI (-14,88), 흙벽 상자 (-21,84)~(-7,98)를 판마다 다시 놓는다(돌진이 부딪힌 둘레 벽은 부서진다).
 #   hold를 푼 뒤 1초 기다렸다 야수를 만든다(-14,93 — 5칸, 알아채는 거리 안): 첫 돌진부터 감시가 보고 스크립트가 맡는다. 맡기 전에

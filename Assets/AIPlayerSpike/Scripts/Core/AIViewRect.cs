@@ -32,6 +32,9 @@ public readonly struct AIViewRect
         return new AIViewRect(x0, y0, x1, y1);
     }
 
+    // Shrunk view rectangle for candidate novelty checks (2-tile margin; returns empty if either axis < 2).
+    public static AIViewRect NoveltyRect(float2 at, float2 half) => Of(at, half - new float2(2f, 2f));
+
     static bool SeesAxis(float a, int t, float h) => math.abs(t - a) <= h;
 
     static void Axis(float a, float h, out int lo, out int hi)

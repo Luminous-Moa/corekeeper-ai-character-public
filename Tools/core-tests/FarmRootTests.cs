@@ -126,6 +126,20 @@ public static class FarmRootTests
             "FARMROOT walk failed. the walk to the seen empty tile out of view failed or found no way: the tile is NoWay — not kept open, the goal ends and names it");
         Program.Check(d.Plantable && d.Fetch.SequenceEqual(new[] { "BombPepperSeed" }),
             "FARMROOT fetch failed. a new goal step starts the failures over: the fetch is offered again");
+
+        // K10: per-chest OfferFetch(rev, key, seed, cx, cy) isolates chest A failure from chest B and re-allows on route version change
+        var per = new FarmFetchBook();
+        per.OfferFetch(1, "take:1:BombPepperSeed", "BombPepperSeed", 10, 20);
+        bool hitA = per.Failed(1, "take:1:BombPepperSeed", "길 막힘", isRoute: true, mapRev: 5, chestWayVer: 2);
+        bool blockedA = per.IsChestBlocked(1, "BombPepperSeed", 10, 20, mapRev: 5, chestWayVer: 2);
+        bool openB = !per.IsChestBlocked(1, "BombPepperSeed", 30, 40, mapRev: 5, chestWayVer: 2);
+        bool releasedByMap = !per.IsChestBlocked(1, "BombPepperSeed", 10, 20, mapRev: 6, chestWayVer: 2);
+        bool releasedByWay = !per.IsChestBlocked(1, "BombPepperSeed", 10, 20, mapRev: 5, chestWayVer: 3);
+        per.NoFetch(1, "GlowingTulipSeed", "가방에 자리 없음");
+        bool globalBlocksBoth = per.IsChestBlocked(1, "GlowingTulipSeed", 10, 20, mapRev: 99, chestWayVer: 99)
+            && per.IsChestBlocked(1, "GlowingTulipSeed", 30, 40, mapRev: 99, chestWayVer: 99);
+        Program.Check(hitA && blockedA && openB && releasedByMap && releasedByWay && globalBlocksBoth,
+            $"FARMROOT K10 per-chest fetch: chest A failed leaves chest B usable ({blockedA}/{openB}), route version change re-allows A ({releasedByMap}/{releasedByWay}), global bag-full blocks all chests ({globalBlocksBoth})");
     }
 
     // a crop plot a big root lies on stays a crop plot: no cut there (its crop is harvested and watered as it is), the end words name it
@@ -185,15 +199,21 @@ public static class FarmRootTests
                     && roots.Contains("Book.Sort(AIGoals.GoalRevision, s.roots, s.rootNoHand, cut, left);")
                     && farm.Contains("ft.Root = ft.Tilled && AIFarmRoots.Covered(tr, t, inView, ft.Crop);") && farm.Contains("ft.Seen = AIFarmSeedFetch.SeenEmpty(t, inView, ft.Tilled && !ft.Crop && !ft.Root);")
                     && farm.Contains("AIFarmSeedFetch.Failures(input);");
+        string obsCore = Src("Core/AIReportObs.cs");
         bool end = book.Contains("s.plan.EndsSeen(s.ripe.Count, s.dry.Count, fieldSeen) && AIFarmRoots.ToCut(s).Count == 0;")
-                   && farm.Contains("if (s.plots == 0 || !FieldSeen(s)) return false;\n        if (AIFarmRoots.ToCut(s).Count > 0) return false;")
-                   && farm.Contains("{AIFarmPlotBook.EndFacts(s)}") && farm.Contains("{AIFarmRoots.LeftFact(s)}\";") && farm.Contains("if (AIFarmRoots.ToCut(s).Count > 0) return null;")
+                   && farm.Contains("if (s.plots == 0 || !FieldSeen(s)) { fact = FarmGoalDoneFact.NotDone(FarmNotDoneReason.FieldUnseen); return false; }\n        if (AIFarmRoots.ToCut(s).Count > 0) { fact = FarmGoalDoneFact.NotDone(FarmNotDoneReason.RootsToCut); return false; }")
+                   && farm.Contains("AIFarmRoots.LeftAndCrops(s, out var planRootLeft, out var planRootCrops);")
+                   && farm.Contains("AIFarmSeedFetch.NoSeedFact(s)")
+                   && farm.Contains("AIFarmRoots.LeftAndCrops(s, out var rootLeft, out var rootCrops);")
+                   && obsCore.Contains("FarmRootWords.Left(f.RootLeft) + FarmRootWords.OnCrop(f.RootCrops)")
+                   && farm.Contains("if (AIFarmRoots.ToCut(s).Count > 0) return null;")
                    && book.Contains("public static string EndFacts(AIFarm.Snap s) => AIFarmRoots.LeftFact(s) + AIFarmSeedFetch.NoSeedFact(s);");
-        bool cands = farm.Contains("if (byPlan) AIFarmSeedFetch.Candidates(w, p, o, curKey, snap, result);") && farm.Contains("AIFarmRoots.Candidates(w, p, o, curKey, snap, result);")
-                     && fetch.Contains("if (v.PlantOut.Count == 0 || result.Exists(c => c.kind == \"farm\" && c.actionMode == \"plant\")) return;")
-                     && fetch.Contains("AIFarm.WalkOption(w, p, o.pos, new int2(near.x, near.y), \"기억한 빈 계획 칸\",")
-                     && fetch.Contains("book.OfferWalk(rev, go.key, near);") && fetch.Contains("else if (!running)") && fetch.Contains("book.NoWalk(rev, near, \"가는 길 없음\");")
-                     && fetch.Contains("foreach (var c in got) book.OfferFetch(rev, c.key, fetch);") && fetch.Contains("!AIBody.BagHasRoomFor(w, p, id)")
+        string script = Src("AIBrain.FarmScript.cs"), farmFetch = Src("AIFarmFetch.cs");
+        bool cands = script.Contains("AIFarmRoots.ScriptCandidatesFor(server, player, o, curKey, snap.roots, snap.rootNoHand, rootCands);")
+                     && script.Contains("AIFarmFetch.SeedFetchCandidates(server, player, o, curKey, ranked, box.FarmPlanExists, seedOffers,") && script.Contains("AIFarmSeedFetch.NoteNoWalk(rev, pt, \"가는 길 없음\");")
+                     && script.Contains("if (!designated && snap.plan != null && snap.plan.PlantOut.Count > 0)")
+                     && script.Contains("TryFarmApproach(server, player, o.pos, pt, \"기억한 빈 계획 칸\",")
+                     && farmFetch.Contains("AIBase.ItemTakeCandidates(w, p, o, curKey,") && farmFetch.Contains("!AIBody.BagHasRoomFor(w, p, seedId)")
                      && brain.Contains("AIFarmRoots.Ended(s);   // a root cut the farm goal offered: counted, or the plot left out of the step\n        AIFarmSeedFetch.Ended(s);")
                      && fetch.Contains("if (skill == null || skill.Status != SkillStatus.Failed || AIAgent.Cur == null) return;");
         bool cut = roots.Contains("result.Add(new AICandidate { kind = \"root\", key = key, tile = t, progress = true,") && roots.Contains("string key = $\"root:{t.x},{t.y}\";")

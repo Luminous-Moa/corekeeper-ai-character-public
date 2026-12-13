@@ -1,4 +1,4 @@
-// 2026-11-10 가방상자-결함수정 D1/D5: the player's slots in the order the game's InventoryConverter adds them (Convert,
+﻿// 2026-11-10 가방상자-결함수정 D1/D5: the player's slots in the order the game's InventoryConverter adds them (Convert,
 // InventoryConverter.cs:35-157) with the InventoryBuffers it makes: main 0-49 (sizeX 10 x sizeY 4 = 40 open, maxSize 50,
 // extra-size slot = bag), crafting output (cursor) 50, gear 51-58 (head, necklace, chest, legs, ring1, ring2, offhand,
 // bag), sell/trash 59-65, vanity 66-68, presets 2-3 gear 69-82, pet 83, lantern 84, upgrade 85, then four pouches
@@ -29,7 +29,7 @@ static partial class Program
     static List<AIInventoryMove> Ops(World w, Entity p, int slot, string mode) => AIInventory.MenuMoves(w, p, p, slot, mode, Entity.Null, Entity.Null, "", 1);
     static void RealLayoutCases()
     {
-        var (w, p, b) = RealLayout(); b[12] = Item(ObjectID.CopperHelm); Goal(w, p, new() { kind = GoalKind.Other });
+        var (w, p, b) = RealLayout(); b[12] = Item(ObjectID.CopperHelm); Goal(w, p, new() { kind = GoalKind.Explore });
         var equip = Ops(w, p, 12, "equip");
         Check(equip.Exists(m => m.to == RHead && m.destination == "head"), "REAL D1: a helm in the bag can be worn on the head slot that lies in no InventoryBuffer");
         Check(equip.Exists(m => m.to == RVanityHead) && equip.TrueForAll(m => m.to == RHead || m.to == RVanityHead), "REAL D1: the helm's targets are only the head and vanity head slots (slot kind / ObjectType pair)");
@@ -42,13 +42,13 @@ static partial class Program
         }
         else { Check(false, "REAL D1: wearing posts one normal Swap"); Check(false, "REAL D1: the worn helm is observed on the head slot"); }
 
-        (w, p, b) = RealLayout(); b[12] = Item(ObjectID.CopperHelm, 2); b[RHead] = Item(ObjectID.CopperHelm, 0, 50); Goal(w, p, new() { kind = GoalKind.Other });
+        (w, p, b) = RealLayout(); b[12] = Item(ObjectID.CopperHelm, 2); b[RHead] = Item(ObjectID.CopperHelm, 0, 50); Goal(w, p, new() { kind = GoalKind.Explore });
         var swap = Ops(w, p, 12, "equip").Find(m => m.to == RHead); Check(swap != null && swap.beforeTo.objectID == ObjectID.CopperHelm && AIInventory.Stale(w, p, swap) == null, "REAL D1: an occupied head slot is exchanged (the old helm goes to the source bag slot)");
         Check(Ops(w, p, RHead, "unequip").Count > 0, "REAL D1: a worn helm can be taken off into an empty bag slot");
         Check(Ops(w, p, RHead, "drop").Count > 0, "REAL D1: a worn helm can be dropped directly");
 
         (w, p, b) = RealLayout(); b[12] = Item(ObjectID.CopperBreastArmor); b[13] = Item(ObjectID.CopperPantsArmor); b[14] = Item(ObjectID.Necklace); b[15] = Item(ObjectID.Ring); b[16] = Item(ObjectID.WoodenShield);
-        b[17] = Item(ObjectID.Bag); b[18] = Item(ObjectID.SmallLantern); b[19] = Item(ObjectID.PetDog); b[20] = Item(ObjectID.Pouch); Goal(w, p, new() { kind = GoalKind.Other });
+        b[17] = Item(ObjectID.Bag); b[18] = Item(ObjectID.SmallLantern); b[19] = Item(ObjectID.PetDog); b[20] = Item(ObjectID.Pouch); Goal(w, p, new() { kind = GoalKind.Explore });
         (int slot, int to, string name)[] kinds = { (12, RChest, "chest"), (13, RLegs, "legs"), (14, RNeck, "necklace"), (15, RRing1, "ring1"), (16, ROff, "offhand"), (17, RBag, "bag"), (18, RLantern, "lantern"), (19, RPet, "pet"), (20, RPouch1, "pouch1") };
         foreach (var k in kinds) Check(Ops(w, p, k.slot, "equip").Exists(m => m.to == k.to && m.destination == k.name), "REAL D1: " + k.name + " item can be worn on its own slot outside every InventoryBuffer");
         Check(AIInventory.SlotAllows(w, p, RHead, b[12]) != null && AIInventory.SlotAllows(w, p, RChest, b[12]) == null, "REAL D1: a gear slot refuses another kind (chest armor on the head) and takes its own");

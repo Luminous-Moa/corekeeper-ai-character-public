@@ -54,11 +54,11 @@ public static class IdleWorkTests
         string pl = Src("AIPlanner.cs"), cs = Src("AIBrain.CraftScript.cs"), core = Src("Core/AIIdleWork.cs");
         int i0 = cs.IndexOf("private static void IdlePick("), i1 = cs.IndexOf("private static void IdleApply("), i2 = cs.LastIndexOf('}');
         string idle = i0 >= 0 && i1 > i0 ? cs.Substring(i0, i2 - i0) : "";
-        Program.Check(idle != "" && !idle.Contains("SetGoal") && !idle.Contains("AIGoals.Goal =") && !idle.Contains("Goal = ") && cs.Contains("internal static bool IdleInCharge => AITestSwitches.CraftScript && !Goal.IsReal && AIPlanner.Idle.Active"),
+        Program.Check(idle != "" && !idle.Contains("SetGoal") && !idle.Contains("AIGoals.Goal =") && !idle.Contains("Goal = ") && cs.Contains("internal static bool IdleInCharge => !Goal.IsReal && AIPlanner.Idle.Active"),
             "4-0: the idle work sets no goal (the goal revision stays, so the answer to the stop report is not dropped as stale) and runs only with no goal");
-        Program.Check(pl.Contains("if (!AITestSwitches.CraftScript) return;") && pl.Contains("if (S.Plan.Active || AIBrain.Goal.IsReal) return;")
+        Program.Check(pl.Contains("if (S.Plan.Active || AIBrain.Goal.IsReal) return;")
             && Src("AIPlanner.StepResult.cs").Contains("if (c.Gather != null) K3SideStart(server, player, c.Gather); else IdleStart(server, player, $\"{r.Step}: {r.Word}\");") && pl.Contains("Path = StepPath.CannotStart") && pl.Contains("Path = StepPath.Orphaned"),
-            "start: the three holds (a failed step, a step that cannot start, a goal cleared) start it — only with craftscript on");
+            "start: the three holds (a failed step, a step that cannot start, a goal cleared) start idle work without replacing a running goal");
         Program.Check(pl.Contains("if (S.Idle.Answer(\"hold\"))") && pl.Contains("if (S.Idle.Answer(\"set\"))") && pl.Contains("S.Idle.Stop(\"호스트가 멈춤\");") && pl.Contains("S.Idle.Stop(\"초기화\");")
             && cs.Contains("if (AIPlanner.Idle.Active && (Goal.IsReal || AIPlanner.PlanActive)) { AIPlanner.Idle.Stop(\"목표가 생김\");"),
             "end: a set or hold answer, /ai stop, a reset, a goal or a plan that comes end it; keep / ask leave it (no call there)");

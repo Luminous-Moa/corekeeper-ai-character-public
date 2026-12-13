@@ -621,10 +621,6 @@ public static class AICombatCommit
     // nor ends the dodge meanwhile (before, a zero side move never came: the walk went on to the run's end)
     public static bool FleeSideStand(string chargeDodge, bool dodgeMoving) => chargeDodge == "side" && !dodgeMoving;
 
-    // review-2d1a 좋음-2 (HEAD): an anticipation of the brute the script holds the fight against asks the decision model nothing —
-    // the request in flight is not cut and no call is raised (the script dodges it; before 2d the model fought it)
-    public static bool TriggerSkips(bool scriptHolds, bool heldIsThisBrute) => scriptHolds && heldIsThisBrute;
-
     // live-2d1a-2 결함 B: the watch's HIT — one frame's health drop of a charge's size (the brute takes ≥ 25 through iron armour;
     // hunger takes 1~2 a tick)
     public const int ChargeHitMin = 5;
@@ -650,15 +646,11 @@ public static class AICombatCommit
     // live-2d1a 결함 3: between its charges the brute drops its target (the game's "not noticed" while Ready) — the held fight
     // against the charge body's kind is kept while it is alive within lightTiles and targeted / hit me within KeepHoldSeconds
     // review-2d1a-3 확인 2 (HEAD): not while the watch reads its target as another player (the host, a mate) — the script takes only
-    // an enemy after me; the fight then goes as before (let go: the decision model or another rule)
+    // an enemy after me; the fight then goes as before
     public static bool KeepsHeld(bool held, bool commitKind, float dist, float lightTiles, float sinceAggro, bool targetsOther, CommitProfile P)
         => held && commitKind && !targetsOther && dist <= lightTiles && sinceAggro <= P.KeepHoldSeconds;
 
     // live-2d1a 결함 4: the charges after the take — a charge already under way when it is taken (its anticipation is the take's
     // event) is one of them
     public static int Charges0(int chargeN, ChargePhase phase) => phase == ChargePhase.Anticipation || phase == ChargePhase.Charging ? Math.Max(0, chargeN - 1) : chargeN;
-
-    // design 4.7 [HEAD] (H6): the decision model's charge call raised while the script held the fight is dropped when it lets go
-    public const string ChargeReason = "긴급: 버섯 야수 돌진 준비 시작(나를 겨눔)";
-    public static bool DropsCall(bool needCall, string needReason) => needCall && needReason == ChargeReason;
 }

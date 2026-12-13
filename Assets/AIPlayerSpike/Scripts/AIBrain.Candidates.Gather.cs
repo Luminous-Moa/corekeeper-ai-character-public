@@ -29,51 +29,40 @@ public static partial class AIBrain
             var match = new List<(float d, AICandidate c)>();
             var other = new List<(float d, AICandidate c)>();
             digOre = new List<(float d, int2 p, ObjectID what, bool goal, bool main, bool isOre)>();
-            // 재실기 확인 G2: an unfilled secondary goal's item makes its wall a goal dig target too (as the remembered-ore path, re-review f)
-            // 전투 판단지연 ① 검수 S6: a trimmed combat build builds the walls only for the goal-target ranking of a goal item in view
-            // (AIExpedition.Compose): every stand-reachable wall as before (the same list, so the same ranking order) with its key,
-            // tile and goal mark only — no description, no tool-short note or reduction, no dig toward an unreachable wall
-            bool rankOnly = trim;
             var extraWall = new HashSet<string>(StringComparer.Ordinal);
-            if (!prefetch && !rankOnly)
-                try { foreach (var x in AIPlanner.ExtraGoalsNow(server, player)) if (!x.Filled) extraWall.Add(x.Item); }
-                catch (Exception e) { AIPlayerSpikeMod.LogError("brain: extra goals for walls failed", e); }
-            // prefetch: the wall the running action is about to break is not an option for "after it"
-            int2? ending = null;
-            if (prefetch && cur != null && (curKey.StartsWith("mine:") || curKey.StartsWith("dig:")))
-            {
-                var sp = curKey.Substring(curKey.IndexOf(':') + 1).Split(',');
-                if (sp.Length == 2 && int.TryParse(sp[0], out int endX) && int.TryParse(sp[1], out int endY)) ending = new int2(endX, endY);
-            }
+            try { foreach (var x in AIPlanner.ExtraGoalsNow(server, player)) if (!x.Filled) extraWall.Add(x.Item); }
+            catch (Exception e) { AIPlayerSpikeMod.LogError("brain: extra goals for walls failed", e); }
             Func<int2, ObjectID, bool> placedWall = null;
             try { placedWall = AIWayLayer.PlacedWallCloser(server, player); } catch { }
             foreach (var w in o.wallTiles)
             {
-                if (ending.HasValue && math.all(w.p == ending.Value)) continue;
                 if (!AIWallData.TryGet(server, w.tileset, out int hp, out int red, out ObjectID obj)) continue;
                 if (placedWall != null && placedWall(w.p, obj)) continue;
                 if (AIEdge.IsProtectedWall(w.p)) continue;
                 ObjectID ore = ObjectID.None;
                 if (w.ore) TryOreObject(server, w.oreTileset, out ore);
                 float d = math.distance(o.pos.xz, (float2)w.p);
-                bool isMatch = gatherOre && (wanted.Contains(obj) || wanted.Contains(ore));
+                bool objMatch = gatherOre && wanted.Contains(obj);
+                bool oreMatch = gatherOre && ore != ObjectID.None && wanted.Contains(ore);
+                bool isMatch = objMatch || oreMatch;
                 if (!StandReachable(w.p))
                 {
-                    if (rankOnly) continue;
-                    // 재실기 고칠 것 2 / 확인 G2: a goal item's wall (the step's item or an unfilled secondary goal's) is a goal dig target
-                    bool extraMatch = extraWall.Contains(obj.ToString()) || ore != ObjectID.None && extraWall.Contains(ore.ToString());
-                    digOre.Add((d, w.p, ore != ObjectID.None ? ore : obj, isMatch || extraMatch, isMatch, ore != ObjectID.None));
+                    bool extraObj = extraWall.Contains(obj.ToString());
+                    bool extraOre = ore != ObjectID.None && extraWall.Contains(ore.ToString());
+                    bool extraMatch = extraObj || extraOre;
+                    ObjectID what = AIFieldChoices.PickWallTarget(obj, ore, ore != ObjectID.None, objMatch, oreMatch, extraObj, extraOre, out bool isOre);
+                    digOre.Add((d, w.p, what, isMatch || extraMatch, isMatch, isOre));
                     continue;
                 }
                 string k = $"mine:{w.p.x},{w.p.y}";
                 if (k == curKey) continue;
-                if (rankOnly) { (isMatch ? match : other).Add((d, new AICandidate { kind = "mine", key = k, tile = w.p, progress = isMatch && est > red, desc = $"캐기 — 벽 {obj} ({w.p.x},{w.p.y})" })); continue; }
                 string tool = est <= red ? $" 도구 부족 추정(피해 {est} ≤ 감소 {red}, {estNote})." : $" 추정 피해 {est} vs 감소 {red}.";
                 if (isMatch && est <= red) toolRed = MinRed(toolRed, red);
                 if (isMatch && est <= red && !blocks.Exists(b => b.StartsWith("보이는 목표 품목 벽")))
                     blocks.Add($"보이는 목표 품목 벽 {obj}{(ore != ObjectID.None ? "+" + ore : "")} ({w.p.x},{w.p.y}): 도구 부족(추정 피해 {est} ≤ 감소 {red}, {estNote})");
-                string risk = AIWallData.RiskText(server, obj);
-                var c = new AICandidate { kind = "mine", key = k, tile = w.p, progress = isMatch && est > red,
+                bool explosive = AIWallData.IsExplosive(server, obj);
+                string risk = AIWallRisk.Text(explosive);
+                var c = new AICandidate { kind = "mine", key = k, tile = w.p, progress = isMatch && est > red, explosiveWall = explosive, toolShort = est <= red,
                     desc = $"캐기 — 벽 {obj} ({w.p.x},{w.p.y}) {d:F1}칸, 벽 체력 {hp}.{tool} 부수면 {obj}{(w.ore ? $" + 광석 {(ore != ObjectID.None ? ore.ToString() : "종류 모름")}" : "")} 이(가) 나올 것으로 봄{(isMatch ? " — 목표 품목" : "")}. 길이 막히면 실패.{risk}{(AIEdge.EdgeWallNote(w.p) != "" ? " " + AIEdge.EdgeWallNote(w.p) + "." : "")}" };
                 (isMatch ? match : other).Add((d, c));
             }
@@ -230,7 +219,7 @@ public static partial class AIBrain
                         {
                             if (plan != null && !lDig.Exists(x => x.key == $"dig:{side.x},{side.y}"))
                             {
-                                lDig.Add(new AICandidate { kind = "dig", key = $"dig:{side.x},{side.y}", tile = side, digWall = false, digArrive = 0.5f, digOpenEnough = false, digCombat = false, targetLabel = $"{b.id}", progress = b.prog, gives = b.gives, hungerFood = b.hunger,
+                                lDig.Add(new AICandidate { kind = "dig", key = $"dig:{side.x},{side.y}", tile = side, digWall = false, digArrive = 0.5f, digOpenEnough = false, targetLabel = $"{b.id}", progress = b.prog, gives = b.gives, hungerFood = b.hunger,
                                     desc = $"파 들어가기 — 부술 물체 {b.id} ({bt.x},{bt.y}) {b.d:F1}칸 옆 ({side.x},{side.y})까지 {plan.BlockSummary()} 뚫어 길 열기, 추정 타격 {plan.totalHits}회. 옆 칸에 도착하면 끝(부수기는 따로). 나오는 것: {b.drop}.{(b.prog ? "" : " " + b.why)}{OpenWayNote(server, player, side, plan)}" });
                             }
                             continue;
@@ -246,18 +235,7 @@ public static partial class AIBrain
 
         public void Roots()
         {
-            // big roots in view (bigRoot tile layer) while wood is wanted: every reachable observed root
-            // 전투 판단지연 ① 검수 S6: a trimmed combat build ranks roots among the goal targets (AIExpedition.Compose) only when
-            // Wood is wanted (progress) or a root gives an unfilled secondary goal's item (ExtraGoalItems); otherwise none ranks there
-            bool rankOnly = trim;
-            var rootGives = AIDrops.Known(AIDrops.RootSource) ? AIDrops.Likely(AIDrops.RootSource) : new List<ObjectID> { ObjectID.Wood };
-            if (rankOnly && !(gatherOre && wanted.Contains(ObjectID.Wood)))
-            {
-                bool extra = false;
-                try { foreach (var x in AIPlanner.ExtraGoalsNow(server, player)) if (!x.Filled && rootGives.Exists(g => g.ToString() == x.Item)) extra = true; }
-                catch (Exception e) { AIPlayerSpikeMod.LogError("brain: extra goals for roots failed", e); }
-                if (!extra) return;
-            }
+            // Big roots in view while wood is wanted.
             if (true)
             {
                 var trr = new AITileReader(server);
@@ -275,12 +253,6 @@ public static partial class AIBrain
                     string k = $"root:{r.t.x},{r.t.y}";
                     // 이동 문 고침 M1b (R1-3b): a root behind a closed door the walk may pass (PassDoorTile) is offered too — DoorReachable, asked only for a root the shared reach missed
                     if (k == curKey || !(Reachable(r.t) || StandReachable(r.t) || DoorReachable(r.t))) continue;
-                    if (rankOnly)
-                    {
-                        lMine.Add(new AICandidate { kind = "root", key = k, tile = r.t, progress = gatherOre && wanted.Contains(ObjectID.Wood),
-                            gives = new List<ObjectID>(rootGives), desc = $"뿌리 캐기 — 큰 뿌리 ({r.t.x},{r.t.y})" });
-                        continue;
-                    }
                     string drop = AIDrops.Known(AIDrops.RootSource) ? AIDrops.Text(AIDrops.RootSource) : "아직 캐 본 적 없음(뿌리라 나무가 나올 수 있음)";
                     lMine.Add(new AICandidate { kind = "root", key = k, tile = r.t, progress = gatherOre && wanted.Contains(ObjectID.Wood),
                         gives = AIDrops.Known(AIDrops.RootSource) ? AIDrops.Likely(AIDrops.RootSource) : new List<ObjectID> { ObjectID.Wood },   // review 막음-2; D10: likely drops only
@@ -297,9 +269,8 @@ public static partial class AIBrain
             // list. Three keeps the extra route planning per build small (one plan is ~5-10 ms, sliced by PreparePlan).
             {
                 var extraItems = new HashSet<string>(StringComparer.Ordinal);
-                if (!prefetch)
-                    try { foreach (var x in AIPlanner.ExtraGoalsNow(server, player)) if (!x.Filled) extraItems.Add(x.Item); }
-                    catch (Exception e) { AIPlayerSpikeMod.LogError("brain: extra goals failed", e); }
+                try { foreach (var x in AIPlanner.ExtraGoalsNow(server, player)) if (!x.Filled) extraItems.Add(x.Item); }
+                catch (Exception e) { AIPlayerSpikeMod.LogError("brain: extra goals failed", e); }
                 int direct = 0, attempts = 0;
                 int moreAttempts = AIBrain.GatherScriptInCharge ? DirectGoalOres * 2 : 0;   // 채집 스크립트 (실기 1 B1)
                 // re-review a (2026-11-08): one direct route per vein, a vein being the connected group of remembered tiles of
@@ -314,11 +285,8 @@ public static partial class AIBrain
                     for (int vi = 0; vi < veins.Count; vi++) foreach (var v in veins[vi]) veinOf[v.p] = vi;
                 }
                 var veinDone = new HashSet<int>();
-                var rememberTried = new List<int2>();
                 foreach (var r in ores)
                 {
-
-                    rememberTried.Add(r.p);
                     string k = $"dig:{r.p.x},{r.p.y}";
                     if (k == curKey) continue;
                     Action<TunnelPlan, string> complete = (plan, why) =>
@@ -336,7 +304,7 @@ public static partial class AIBrain
                     bool veinTaken = vein >= 0 && veinDone.Contains(vein);
                     // 채집 스크립트 (실기 1 B1): while the script decides, an ore whose way was not found from about here (or a far walk's
                     // stop) is not tried again (the tries go to the next ones) — the member's failure memory (AIWayLayer.Memory)
-                    if (!prefetch && stepUsesOres && goalOre && !veinTaken && direct < DirectGoalOres && attempts < DirectGoalOres * 2 + moreAttempts && !(AIBrain.GatherScriptInCharge && AIWayLayer.Memory.PlanNoneOut(r.p, alsoTrip: true)))
+                    if (stepUsesOres && goalOre && !veinTaken && direct < DirectGoalOres && attempts < DirectGoalOres * 2 + moreAttempts && !(AIBrain.GatherScriptInCharge && AIWayLayer.Memory.PlanNoneOut(r.p, alsoTrip: true)))
                     {
                         attempts++;
                         foreach (var step in PreparePlan(server, player, r.p)) yield return step;
@@ -347,7 +315,7 @@ public static partial class AIBrain
                         complete(p, pwhy);   // a failed route is a block note; the vein's next tile may still try
                         AIWayLayer.Memory.Planned(r.p, says, pwhy, k);
                     }
-                    else DeferRoute(k, r.p, $"기억한 광석 {r.o.ore} ({r.p.x},{r.p.y})", complete);
+                    else DeferRoute(k, r.p, $"기억한 광석 {r.o.ore} ({r.p.x},{r.p.y})", complete, pending: !veinTaken);
                     yield return 0;
                 }
             }
@@ -374,8 +342,7 @@ public static partial class AIBrain
                 {
                     string k = $"goto:{t.x},{t.y}";
                     if (k == curKey) continue;
-                    // what a player sees about it: flying into Claude already, or lying within the game's auto-pickup
-                    // radius (it comes in by itself), or farther (walk there); the model chooses
+                    // Distinguish automatic pickup from an item that requires a walk.
                     float pr = o.pickupDistance > 0.1f ? o.pickupDistance : 1.4f;
                     string pickFact = it.pull == 1 ? $" 지금 {AIAgent.Cur.Name} 쪽으로 날아오는 중(게임 자동 줍기가 시작됨) — 아무것도 안 해도 곧 가방에 들어옴. 이것을 고르면 그 사이 다른 일을 못 하고, 도착할 때쯤 이미 없어 판단을 한 번 더 함."
                         : it.pull == 2 ? " 다른 플레이어 쪽으로 날아가는 중(그쪽이 주움)."
@@ -389,7 +356,6 @@ public static partial class AIBrain
                 }
                 else
                 {
-                    if (trim) continue;   // 전투 판단지연 ①: a walled-in item is a dig (dropped in combat); no route search
                     foreach (var step in PreparePlan(server, player, t)) yield return step;
                     var plan = PlanC(server, player, t, out string why);
                     // mapwhy 검수 중요 1: a way whose only obstacles are tiles guessed open (out of view, last seen blocked, walkable now) is no dig — the

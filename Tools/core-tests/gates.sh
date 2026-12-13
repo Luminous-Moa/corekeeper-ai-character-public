@@ -40,7 +40,7 @@ if [ $FAIL -eq $FAIL0 ]; then export CORE_TESTS_BUILT=1; fi
 gate execution-tests 'EXECUTION CHECKS OK' powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ROOT/Tools/execution-tests/run.ps1")"   # the production execution path (goal, Apply, planner members) extracted verbatim, on the whole Core and the boundaries of Tools/execution-tests
 gate candidate-progress 'CANDIDATE PROGRESS CHECKS OK' powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ROOT/Tools/travel-tests/candidate-progress/run.ps1")" -SkipExecutionChecks   # the production exploration/ore candidate initializers and HasProgress, on the execution-tests project (generated, not run again)
 gate life-craft-tests 'LIFE CRAFT CHECKS OK' powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "\$ErrorActionPreference='Stop'; & '$(cygpath -w "$ROOT/Tools/life-craft-tests/ExtractLifeBinding.ps1")'; dotnet run -c Release --project '$(cygpath -w "$ROOT/Tools/life-craft-tests")'; exit \$LASTEXITCODE"   # the production AICraft/CraftSkill/AILife (extracted to .generated) and AIBrain.Prep, on the Core and Tools/life-craft-tests boundaries
-gate action-input 'PASS [0-9]+ actual production input/capability checks' node "$ROOT/Tools/action-input-tests/run.mjs"   # gates-out (2026-11-30): the production AIWeaponInput / AIHandCapabilities / AttackSkill and StepSkill (cut to .generated), combat cases, AIStepReach
+gate action-input 'PASS [0-9]+ actual production input/capability checks' node "$ROOT/Tools/action-input-tests/run.mjs"   # gates-out (2026-11-30): production AIHandCapabilities: range, hand tools and mining by target
 gate path-preparation 'ALL SCHEDULER CHECKS OK' dotnet run -c Release --project "$ROOT/Tools/path-preparation-tests"   # gates-out: the production AIBrain.Preparation.cs scheduler across frames and the AIFrameProf sections
 gate life-cook 'Life cooking production adapter: [0-9]+ passed, 0 failed' dotnet run -c Release --project "$ROOT/Tools/life-cook-tests"   # gates-out: the whole production AICook.cs (LifeEntries, ExactCandidate, Stale, CookSkill) on Tools/life-cook-tests/Boundary.cs
 gate gather 'PASS [0-9]+ production gathering sequence checks' dotnet run -c Release --project "$ROOT/Tools/gather-tests"   # gates-out: the whole production AIGathering.cs (immutable selection, approach / action / recovery, ceilings, RootFastGroup) on Tools/gather-tests/Stubs.cs (native/ is not here)
@@ -52,8 +52,10 @@ gate merge-search-window 'WINDOW CHECKS OK' bash "$ROOT/Tools/merge-search-tests
 gate merge-search-home 'HOME CHECKS OK' bash "$ROOT/Tools/merge-search-tests/run.sh" home --n 300   # 모드성능 S3 (2026-11-24): the home distance map on AIHomeCost against the real walk-only AITunnel.Plan (cost readings tile by tile, legs, views, repairs)
 gate merge-search-farleg 'FARLEG CHECKS OK' bash "$ROOT/Tools/merge-search-tests/run.sh" farleg --n 400   # farleg: the far legs on fogged caves — a front gate by its rule (closer by the straight line, its drift, in the window, FarNote), an inside target's leg (D5), no front gate: the old edge gate's leg (OldLeg) against every edge tile planned on its own
 gate merge-search-crossfill 'CROSSFILL CHECKS OK' bash "$ROOT/Tools/merge-search-tests/run.sh" crossfill --n 20   # crossfill: the fill tiles on the real plans, the far-leg facts, the retreats past water (a pocket's edge leg against every edge tile planned on its own)
+gate merge-search-frontier 'FRONTIER CHECKS OK' bash "$ROOT/Tools/merge-search-tests/run.sh" frontier   # frontier: real FrontierJob grid checks (open boundary, behind-wall invariance, host-door detours, partitions, wall thickness, tier-2 fallback, strictEdge)
 gate exp-sim 'ALL CHECKS OK' dotnet run -c Release --project "$ROOT/Tools/exp-sim"
 gate recall-loop 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/recall-loop.test.mjs"
+gate recall-progress 'RECALL PROGRESS CHECKS OK' node "$ROOT/Tools/ai-bridge/test/recall-progress.test.mjs"
 gate lasting 'LASTING CHECKS OK' node "$ROOT/Tools/ai-bridge/test/lasting.test.mjs"   # what lasts past a join (lasting.mjs): the answer's fields, the rules of standing / direction / project, the block, the file, reportTurn's block place, lastJoinHint's skipWords
 gate role-check 'ROLE CHECK CHECKS OK' node "$ROOT/Tools/ai-bridge/test/role-check.test.mjs"   # the role check (role-check.mjs): the checker's texts and verdicts, the re-ask, one decision's run (가능 / 일부 · 불가능 asked again / no time / a failing checker), lasting.mjs's fresh · mark · the block's tag
 gate fail-recheck 'FAIL-RECHECK CHECKS OK' node "$ROOT/Tools/ai-bridge/test/fail-recheck.test.mjs"   # 지난 실패 다시 묻기 (fail-recheck.mjs): a recorded farm case with its act records, the same work, the place, stale (a)(b)(c), the chain, already in the prompt, the act rows and line, one decision's run
@@ -99,6 +101,7 @@ gate memdb-reader 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/memdb.test.mjs"  
 gate memdb-catalog 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/memdb-catalog.test.mjs"   # 기억 통합 SQLite C: the catalog imported by the C# writer (core-tests --memdb-catalog, held in its transaction), the member-scoped query (recipe -> materials -> own chests, R3), no closed knowledge shown, not ready
 if [ -f "$KG_DATA/current.txt" ]; then gate memgraph 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/memgraph.test.mjs"; else line memgraph "SKIPPED (no KG data at $KG_DATA)"; fi
 if [ -f "$KG_DATA/current.txt" ]; then gate mem-front 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/front.test.mjs"; else line mem-front "SKIPPED (no KG data at $KG_DATA)"; fi
+if [ -f "$KG_DATA/current.txt" ]; then gate front-recall 'FRONT RECALL CHECKS OK' node "$ROOT/Tools/ai-bridge/test/front-recall.test.mjs"; else line front-recall "SKIPPED (no KG data at $KG_DATA)"; fi
 if [ -f "$KG_DATA/current.txt" ] && [ -f "$KG_DATA/$(cat "$KG_DATA/current.txt")/facts/manifest.json" ]; then gate kg-facts 'FACTS CHECKS OK' node "$ROOT/Tools/knowledge/test/facts.test.mjs"; else line kg-facts "SKIPPED (no game facts in the KG data at $KG_DATA: build.mjs --facts)"; fi
 gate prompt-select 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/select.test.mjs"   # prompt selection (the game-graph part is skipped inside when there is no KG data)
 gate prompt-select-review 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/select-review.test.mjs"   # the cases of the 2026-11-10 review (fact lines, switches, off = the base commit's bytes)
@@ -109,6 +112,7 @@ if [ -f "$KG_DATA/current.txt" ]; then gate assemble 'ALL [0-9]+ CHECKS OK' node
 if [ -f "$KG_DATA/current.txt" ]; then gate goalfacts 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/goalfacts.test.mjs"; else line goalfacts "SKIPPED (no KG data at $KG_DATA)"; fi   # 프롬프트 구조 단계 2 S2c: body.goal_facts (goalfacts.mjs: version, missing → unknown + warning); the fact lines' seeds from the values
 if [ -f "$KG_DATA/current.txt" ]; then gate gearfacts 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/gearfacts.test.mjs"; else line gearfacts "SKIPPED (no KG data at $KG_DATA)"; fi   # body.gear_facts (gearfacts.mjs v1, R2/R7/R13/R14/R21/R24, b.do.maintain + hints)
 gate vitalsfacts 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/vitalsfacts.test.mjs"   # body.vitals_facts v1 (vitalsfacts.mjs, R6/R16/R18/R19/R21/R25/R26, no-fallback + safety chunks)
+gate eventsfacts 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/eventsfacts.test.mjs"   # body.events_facts v1 (eventsfacts.mjs, R15/R28/R29/W1 chat, no-fallback)
 if [ -f "$KG_DATA/current.txt" ]; then
   gate worldfacts 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/worldfacts.test.mjs" --require-kg
 else
@@ -116,6 +120,8 @@ else
   line worldfacts "WARNING: SKIPPED (WF11-WF14 need KG data)"
 fi   # body.world_facts v3 (worldfacts.mjs: smelt, cook, hunger, farm, experience.recent)
 gate sidefacts-roundtrip 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/sidefacts-roundtrip.test.mjs"   # C# BridgeJson -> JS bridge readers round-trip for goal, gear, stock, vitals, world
+if [ -f "$KG_DATA/current.txt" ]; then gate sidefacts-boundary 'ALL [1-9][0-9]* CHECKS OK' node "$ROOT/Tools/ai-bridge/test/sidefacts-boundary.test.mjs"; else line sidefacts-boundary "SKIPPED (no KG data at $KG_DATA)"; fi   # single-validation side-fact boundary across plan, select, front
+if [ -f "$KG_DATA/current.txt" ]; then gate select-replay 'ALL [1-9][0-9]* CHECKS OK' node "$ROOT/Tools/ai-bridge/test/select-replay.test.mjs"; else line select-replay "SKIPPED (no KG data at $KG_DATA)"; fi   # select-replay timestamp priority and side-fact replay parity
 gate firstpick-bridge 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/firstpick.test.mjs"   # 첫채집 (2026-11-27): the host-kept rare finds split (= core-tests FP1), rare_find / find_alert in the situation and the brief (facts only)
 gate lowhp-bridge 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/lowhp.test.mjs"   # 늦은감지·낮은체력 (2026-11-28): low_hp in the situation and the brief (facts and choices only)
 gate smelt-overlap 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/ai-bridge/test/smelt-overlap.test.mjs"   # gates-out (2026-11-30): the bridge side of the smelt overlap call (pure functions)
@@ -135,7 +141,7 @@ run_prompt_compare_tests() {
   echo "PROMPT COMPARE TESTS pass=${pass:-0} fail=${fail:-1}"
   return $rc
 }
-gate render-writes 'RENDER WRITES OK' node "$ROOT/Tools/prompt-compare/cli.mjs" render-writes --dir "$ROOT" --root AIPlanReport.Render --root AIPlanner.GoalFactsGather --root AIMaintenance.GearFactsGather --root AIBase.StockFactsGather --root AIPlanner.PlanShortGather --root AIVitals.VitalsFactsGather --root AIReportWorldGather.WorldFactsGather   # state writes and open calls on tainted state across all 7 roots, enforced against concrete entries in render-writes-allow.json
+gate render-writes 'RENDER WRITES OK' node "$ROOT/Tools/prompt-compare/cli.mjs" render-writes --dir "$ROOT" --root AIPlanReport.Render --root AIPlanner.GoalFactsGather --root AIMaintenance.GearFactsGather --root AIBase.StockFactsGather --root AIPlanner.PlanShortGather --root AIVitals.VitalsFactsGather --root AIReportWorldGather.WorldFactsGather --root AIPlanner.EventsFactsGather --root AIReportObsGather.ObsFactsGather   # state writes and open calls on tainted state across all 9 roots, enforced against concrete entries in render-writes-allow.json
 if [ -f "$KG_DATA/current.txt" ]; then
   gate prompt-compare 'PROMPT COMPARE TESTS pass=[1-9][0-9]* fail=0' run_prompt_compare_tests "$ROOT"/Tools/prompt-compare/test/*.test.mjs
 else
@@ -150,13 +156,11 @@ fi
 gate protocol 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/protocol.test.mjs"
 gate fake-bridge 'SELFTEST OK' node "$ROOT/Tools/ai-bridge/test/fake-bridge.mjs" selftest
 gate logshape 'SELFTEST OK' node "$ROOT/Tools/core-tests/logshape.mjs" selftest
-gate decisions-compare 'SELFTEST OK' node "$ROOT/Tools/decisions-compare/compare.mjs" selftest
 gate route-scan 'SELFTEST OK' node "$ROOT/Tools/gather-route-scan.mjs" selftest   # 채집 동선: the counts of walks back / targets given up read from a Player.log
 gate cs-tally 'SELFTEST OK' node "$ROOT/Tools/combat-script-tally.mjs" selftest   # 전투 스크립트 2c-p (design-2c 11.3): the count lines every combat run reports apart (downBy=, health leaves, fleerest, holds / retakes)
 gate move-metrics 'SELFTEST OK' node "$ROOT/Tools/move-metrics.mjs" selftest   # 이동탐험 실기: the measures of one run (new cells, box, walk, picks, check-list counts) read from a Player.log and its scene file
 gate perfcut 'PERFCUT SELFTEST OK' node "$ROOT/Tools/frame-hitch/perfcut.mjs" selftest   # 모드성능 S0 (2026-11-23): the numbers each stage is compared on (PREP by 5 min, foreground frames, BUDGET, HITCH owners, PREP-MISS / PLAN-SYNC sites, COMBAT-REACT)
 if [ -f "$ROOT/Tools/core-tests/movecheck.mjs" ]; then gate movecheck 'SELFTEST OK' node "$ROOT/Tools/core-tests/movecheck.mjs" selftest; fi
-gate decision-replay 'SELFTEST OK' dotnet run -c Release --project "$ROOT/Tools/decision-replay" -- selftest   # scene replay S0t: index / verify / rebuild on game-like scenes
 if [ -x "/c/Program Files/Unity/Hub/Editor/6000.0.59f2/Editor/Data/MonoBleedingEdge/bin/mono.exe" ]; then gate monocheck 'MONOCHECK OK' bash "$ROOT/Tools/core-tests/monocheck/monocheck.sh"; else line monocheck "SKIPPED (no Unity Mono)"; fi   # S0 code review M1: Core checks on the game's runtime
 if [ -f "/c/Program Files/Unity/Hub/Editor/6000.0.59f2/Editor/Data/MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll" ]; then gate mono64-memdb 'MONO64 MEMDB OK' bash "$ROOT/Tools/core-tests/monocheck/mono64check.sh"; else line mono64-memdb "SKIPPED (no embedded Unity Mono)"; fi   # 기억 통합 SQLite A: the memory database on the 64-bit embedded Mono (the game's bitness)
 # 칸 읽기 빠른 길 3 (tileread-review.md 지적 6): the bench also needs the game's Managed folder (Unity.Mathematics.dll); without it SKIPPED, not FAIL

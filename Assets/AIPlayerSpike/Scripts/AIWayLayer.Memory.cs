@@ -229,7 +229,7 @@ internal static partial class AIWayLayer
             catch { }
             return (false, (0, 0));
         }
-        static int ActOf(GoalKind k) => k == GoalKind.Explore ? WayNotes.ActExplore : (MoveRunState.IsDest(k) || AIBrain.ChestApproachOn) ? WayNotes.ActDest : WayNotes.ActOther;
+        static int ActOf(GoalKind k) => k == GoalKind.Explore ? WayNotes.ActExplore : (MoveRunState.IsDest(k) || AIBrain.DestApproachOn) ? WayNotes.ActDest : WayNotes.ActOther;
 
         // a dead end or a loop halt (any walk): its exit's mouth, the way out at each; a dead end held by something that may move is time-capped
         internal static void FromHalt(WalkEnd e)
@@ -239,33 +239,33 @@ internal static partial class AIWayLayer
             WayNotes.NoteHalt(h.Mem, e, NowFor(e.At, e.Room, e.Time), ActOf(e.Goal));
             Save(h, "halt");
         }
-        // every failure of a key (WayNotes.OfEnd: a walk skill's own — Failed at its exit, its key's cell, a chest
-        // errand's chest or the key's Choice place; any other act — ActFailed at the key's Choice place), the sub key its failure key
-        // with the numbers aside — not the move rules' own destination walk of this goal (they note it at the destination). A key done
-        // lets its walk and act failures go
-        internal static void FromEnd(WalkEnd e, AISkill s, bool notWalk, float now)
+        // Single entrance for skill-end failure recording and completion release via WayNotes.PlanEndRecord.
+        internal static void FromEnd(WalkEnd e, AISkill s, bool notWalk, float now, (int x, int y, string key)? dest = null)
         {
             if (e == null || s == null) return;
-            if (e.Status == WalkEndStatus.Done) { Done(e, notWalk, now); return; }
+            if (e.Status == WalkEndStatus.Done) { Done(e, notWalk, now, dest); return; }
             if (e.Status != WalkEndStatus.Failed) return;
-            bool walk = s.Walk != null && s.Walk.Owns(s.Reason) || s is TravelSkill || s is TunnelSkill || s is GotoSkill;
-            var why = WayNotes.OfEnd(e, walk, notWalk, AIDetonateRules.HeldByBlast(1, s.Key, AIDetonate.BlastBlockAt, now), AIBrain.MoveScriptOwnDest(s.Key));
-            int act = AIBrain.GatherScriptOwnRun(s.Key) ? WayNotes.ActGather : ActOf(e.Goal);   // a walk the gather script committed: its own (it keeps that failure itself)
-            if (why == WayReason.None) return;
-            var place = WayNotes.PlaceOfEnd(e, why == WayReason.ActFailed); if (!place.Some) return;
+            int preId = s is TakeSkill ts ? ts.PreRecordedWayId : -1;
+            if (AIWayMemory.TakePreRecorded(s is TakeSkill, preId)) { e.WayId = preId; return; }
+            bool walk = s.Walk != null && s.Walk.Owns(s.Reason) || s.IsWalkSkill;
+            bool blastHeld = AIDetonateRules.HeldByBlast(1, s.Key, AIDetonate.BlastBlockAt, now);
+            if (!WayNotes.PlanEndRecord(e, walk, notWalk, blastHeld, dest, out var why, out var place, out var ev)) return;
             var h = HeldOf(e.Member); if (h == null) return;
-            if (AIWayMemory.TakeEndNoted(s is TakeSkill, h.TakeFrame, Time.frameCount, h.TakeAt, place)) { e.WayId = h.TakeId; return; }   // the take's walk failure, noted already (NoteTakeWalk)
+            if (AIWayMemory.TakeEndNoted(s is TakeSkill, h.TakeFrame, Time.frameCount, h.TakeAt, place)) { e.WayId = h.TakeId; return; }
             var me = NowFor(e.At, 0, now, e.AtKnown);
-            var ev = WayNotes.EndEvidence(e);
+            int act = ActOf(e.Goal);
             var r = h.Mem.Note(place, why, WayNotes.Shape(Cut(e.FailKey, 80)), ev, act, "실패: " + (e.Reason ?? ""), now, me.Unix);
             e.WayId = r?.Id ?? -1;
+            if (r != null) AIPlayerSpikeMod.Log($"WAY-END-MEM id={r.Id} run={e.Run} key={e.RunKey} place={r.Place.Text} why={why} noWayEnd={(ev.NoWayEnd ? 1 : 0)} blocks={ev.Blocks}");
         }
-        static void Done(WalkEnd e, bool notWalk, float now)
+        static void Done(WalkEnd e, bool notWalk, float now, (int x, int y, string key)? dest = null)
         {
             string key = !string.IsNullOrEmpty(e.ChoiceKey) ? e.ChoiceKey : e.RunKey;
-            if (notWalk || string.IsNullOrEmpty(key) || key == "wait") return;
+            if (notWalk || string.IsNullOrEmpty(key) || WayNotes.IsWaitKey(key)) return;
             var h = HeldOf(e.Member); if (h == null) return;
-            h.Mem.ReleaseDone(key, e.Place.Kind == WalkPlaceKind.Tile ? (e.Place.X, e.Place.Y) : ((int x, int y)?)null, now, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            var tileFromEnd = e.Place.Kind == WalkPlaceKind.Tile ? (e.Place.X, e.Place.Y) : ((int x, int y)?)null;
+            var destTile = dest.HasValue ? (dest.Value.x, dest.Value.y) : ((int x, int y)?)null;
+            h.Mem.ReleaseDone(key, tileFromEnd, now, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), destTile);
         }
         // a run went out by this exit into another space (TravelSkill: the branch passed): the exit's failures for that way out are
         // let go (a dead end, a loop, gone, lost again, arrived at nothing, the walk failed, no progress)

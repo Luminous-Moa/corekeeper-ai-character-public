@@ -125,10 +125,10 @@ public static class FarmPlanTests
         long otherPlan = w.B.MemberAskedAgo("base", rr.Farm.Unix + 1, seeds, w.Unix);
         var t3 = w.B.FarmMemberAsk(rr, w.Look, w.Now, w.Unix, "gemini", new[] { "CarrockSeed", "HeartBerrySeed", "SunSeed" }, out var e3);
         Program.Check(none == -1 && (t1 == JudgeTrig.Queued || t1 == JudgeTrig.Later) && e1 == FarmAskEnd.Started && open == -1 && rec?.Farm?.Total == 12
-                      && told.Count == 1 && told[0].Member == "gemini" && told[0].Text.StartsWith("밭 계획 다시 끝: 합계 10칸 → 12칸")
+                      && told.Count == 1 && told[0].Member == "gemini" && AIBasePlanFlow.FormatFarmAskDone(told[0].Done).StartsWith("밭 계획 다시 끝: 합계 10칸 → 12칸")
                       && t2 == null && e2 == FarmAskEnd.Same && jobs2 == jobs && ago == 5 && otherPlan == -1
                       && (t3 == JudgeTrig.Queued || t3 == JudgeTrig.Later) && e3 == FarmAskEnd.Started,
-            $"FARMPLAN F8 same ask: the end told to the asker ({(told.Count > 0 ? told[0].Text : "none")}); the same seeds on that plan start nothing ({t2} {e2}, {ago} min ago); another plan ({otherPlan}) or a new kind ({t3} {e3}) asks again");
+            $"FARMPLAN F8 same ask: the end told to the asker ({(told.Count > 0 ? AIBasePlanFlow.FormatFarmAskDone(told[0].Done) : "none")}); the same seeds on that plan start nothing ({t2} {e2}, {ago} min ago); another plan ({otherPlan}) or a new kind ({t3} {e3}) asks again");
         // a judgement that gave no plan: the plan stays, the asker told so, the same seeds then the same
         var w2 = new BasePlanFlowTests.W("llm");
         var r2 = FarmRec(); r2.Farm = new BasePlanFarm { Unix = 100, Total = 10 }; r2.Farm.Crops.Add(new BasePlanCrop { Seed = "HeartBerrySeed", Tiles = 10 });
@@ -139,8 +139,8 @@ public static class FarmPlanTests
         var told2 = w2.B.MemberAskDone.ToList();
         w2.Pass(2 * 60_000);
         var t4 = w2.B.FarmMemberAsk(r2, w2.Look, w2.Now, w2.Unix, "gemini", seeds, out var e4);
-        Program.Check(d2.Final && told2.Count == 1 && told2[0].Text == "밭 계획 다시 끝: 판단이 계획을 내지 못해 계획 그대로" && t4 == null && e4 == FarmAskEnd.Same,
-            $"FARMPLAN F8 same ask: no plan from it → the asker told, the same seeds the same ({(told2.Count > 0 ? told2[0].Text : "none")}; {t4} {e4})");
+        Program.Check(d2.Final && told2.Count == 1 && AIBasePlanFlow.FormatFarmAskDone(told2[0].Done) == "밭 계획 다시 끝: 판단이 계획을 내지 못해 계획 그대로" && t4 == null && e4 == FarmAskEnd.Same,
+            $"FARMPLAN F8 same ask: no plan from it → the asker told, the same seeds the same ({(told2.Count > 0 ? AIBasePlanFlow.FormatFarmAskDone(told2[0].Done) : "none")}; {t4} {e4})");
     }
 
     // 밭 공용 F8 wiring: the planner asks right after the base acts and not for a twice-stale answer; the ask's words and the
@@ -150,9 +150,9 @@ public static class FarmPlanTests
         string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
         string planner = Src("AIPlanner.cs"), ask = Src("AIPlanner.FarmPlanAsk.cs"), farm = Src("AIBasePlan.Farm.cs"), judge = Src("AIBasePlan.Judge.cs");
         bool ok = planner.Contains("        ApplyBase(server, player, an?.Base, baseOrder);\n        ApplyFarmPlanAsk(server, player, an, act == StaleAction.TalkOnly);")
-                  && ask.Contains("if (talkOnly)") && ask.Contains("NoteRejected(") && ask.Contains("foreach (var x in AIFarm.SeedsInBag(server, player))") && ask.Contains("AIBasePlan.FarmMemberAsk(server, AIAgent.Cur, mine)") && ask.Contains("AddEvent(done, true)")
-                  && farm.Contains("이미 이 씨앗들을 보고 정했음: {BasePlanFarmWords.SeedsOnPlan(rec.Farm, mine != null && mine.Count > 0 ? mine : kinds)}")
-                  && farm.Contains("using (AIAgent.Enter(a)) AIPlanner.AddEvent(text, true);") && judge.Contains("var rec = _brain.Done(") && judge.Contains("TellFarmAskDone();");
+                  && ask.Contains("if (talkOnly)") && ask.Contains("NoteRejected(") && ask.Contains("foreach (var x in AIFarm.SeedsInBag(server, player))") && ask.Contains("AIBasePlan.FarmMemberAsk(server, AIAgent.Cur, mine)") && ask.Contains("AddEventRecord(EventRecord.PolicyFarmPlanAsk(done,")
+                  && farm.Contains("BasePlanFarmWords.SeedPlaces(rec.Farm, mine != null && mine.Count > 0 ? mine : kinds)") && Src("Core/AIBasePlanFarmWords.cs").Contains("이미 이 씨앗들을 보고 정했음: {SeedsText(r.Seeds)}")
+                  && farm.Contains("using (AIAgent.Enter(a)) AIPlanner.AddEventRecord(EventRecord.BaseWorldFarmAskDone(done), force: true);") && judge.Contains("var rec = _brain.Done(") && judge.Contains("TellFarmAskDone();");
         Program.Check(ok, "FARMPLAN F8 wiring: ApplyFarmPlanAsk right after ApplyBase, a twice-stale answer refused, the ask's words and the judgement's end in the member's events");
     }
 
@@ -218,22 +218,22 @@ public static class FarmPlanTests
         // the let-go is where the plan is set (after the overlap keep and the limit owner's ask-again return) and before a hold is applied
         int effectAt = planner.IndexOf("var replanEffect = ReplanLetGo.Effect(a.decision, act == StaleAction.TalkOnly, refusedAll, holdMeaning == HoldMeaning.Stop);", StringComparison.Ordinal);
         int holdAt = planner.IndexOf("            LetGoReplanOfOldGoal(replanEffect);\n            ApplyHold(", StringComparison.Ordinal);
-        int limitAt = planner.IndexOf("if (limitOwner != null)", StringComparison.Ordinal), overlapAt = planner.IndexOf("if (overlapAnswer && steps.Count == 0)", StringComparison.Ordinal);
+        int limitAt = planner.IndexOf("if (limitReject != null)", StringComparison.Ordinal), overlapAt = planner.IndexOf("if (overlapAnswer && steps.Count == 0)", StringComparison.Ordinal);
         int setAt = planner.IndexOf("        LetGoReplanOfOldGoal(replanEffect);\n        HostHeldRelease(\"set\");", StringComparison.Ordinal), planSetAt = planner.IndexOf("S.Plan.Set(src, steps);", StringComparison.Ordinal);
         bool letGo = effectAt > 0 && holdAt > effectAt && limitAt > holdAt && overlapAt > limitAt && setAt > overlapAt && planSetAt > setAt
                      && planner.Split(new[] { "LetGoReplanOfOldGoal(" }, StringSplitOptions.None).Length == 3 && !planner.Contains("public static void RequestReplan(")
                      && replan.Contains("box.W = ReplanWait.Put(box.W, _pendingTrigger, aboutGoal);") && replan.Contains("if (!ReplanLetGo.LetGo(effect, _pendingTrigger, box.W))")
                      && replan.Contains("_pendingTrigger = box.W.Before;")
-                     && Src("AIMaintenance.cs").Contains("행동 판단이 회수를 포기함: {fact}\", false);") && Src("AIExpedition.cs").Contains("유효한 현장 행동은 계속 판단.\", false);")
-                     && Src("AIExpedition.cs").Contains("string fact = \"premise:\" + AIGoals.GoalRevision + \":\" + s.Goal.Text");
+                     && Src("AIMaintenance.cs").Split(new[] { "EventRecord.ReplanMaintenanceLost(lost);" }, StringSplitOptions.None).Length == 2 && Src("AIMaintenance.cs").Contains("AIPlanner.RequestReplan(world, player, ev, false);")
+                     && Src("AIMaintenance.cs").IndexOf("EventRecord.ReplanMaintenanceLost(lost);", StringComparison.Ordinal) > Src("AIMaintenance.cs").IndexOf("internal static bool AutoAbandonLost(", StringComparison.Ordinal)
+                     && !Src("AIMaintenance.cs").Contains("internal static string Abandon(")
+                     && Src("AIExpedition.cs").Contains("EventRecord.ReplanRareOpportunity(fresh, new List<string>(reasons), s.LastLocation), false);")
+                     && !Src("AIExpedition.cs").Contains("유효한 현장 행동은 계속 판단.");
         bool groundRe = plan.Contains("else if (!t.Known) { _groundFailed = t; _groundRetryAt = tick + 60_000L; }")
-                      && farm.Contains("if (g.mode == \"plant\") text += AIFarmSeedGround.Note(server, player, request.Item, snap.bare.FindAll(t => area.Contains(t)), snap);");
-        string life = Src("AILife.cs");
-        bool stall = life.Contains("look.EmptyRev = AIGoals.GoalRevision; }") && life.Contains("AIGoals.Goal.kind == GoalKind.Farm && look.EmptyRev == AIGoals.GoalRevision;")
-                     && life.Contains("all[i] = EmptyStepHold.WithReason(all[i], farm ? look.EmptyKey : \"\", look.EmptyText, look.EmptyHold);")
-                     && ground.Contains("foreach (var t in AIFarm.HoeTiles(w, p, snap))") && farm.Contains("internal static List<int2> HoeTiles(World server, Entity player, Snap snap) => NewPlotTiles(server, player, snap.me, int.MaxValue, out _, snap);")
+                      && farm.Contains("string seedGroundNote = g.mode == \"plant\" ? AIFarmSeedGround.Note(server, player, request.Item, snap.bare.FindAll(t => area.Contains(t)), snap) : \"\";");
+        bool stall = ground.Contains("foreach (var t in AIFarm.HoeTiles(w, p, snap))") && farm.Contains("internal static List<int2> HoeTiles(World server, Entity player, Snap snap) => NewPlotTiles(server, player, snap.me, int.MaxValue, out _, snap);")
                      && ground.Contains("if (snap?.plan != null && !snap.plan.IsPlanSeed(seed.ToString()))") && ground.Contains("AIFarmGroundWords.OutOfPlan(n, cut, seed.ToString(), grounds, AIFarmPlotBook.AskAgain(new[] { seed.ToString() }))") && !ground.Contains("AIShareBases.MainAt(");
-        Program.Check(seed && away && wait && letGo && groundRe && stall, $"FARMPLAN F8 fix wiring: a named seed on its ground only, the words name it, the area plant step's too ({seed} {groundRe}); the end once the field is seen, inside a wide base too; outside the base walk ({away}); one PlanWait ({wait}); the old goal's replan let go where the plan is set or a hold stops, the free requests marked ({letGo}); a stall report's farm reason of this goal only; the seed ground words count the hoe step's own tiles, a seed out of the plan gets how to ask ({stall})");
+        Program.Check(seed && away && wait && letGo && groundRe && stall, $"FARMPLAN F8 fix wiring: a named seed on its ground only, the words name it, the area plant step's too ({seed} {groundRe}); the end once the field is seen, inside a wide base too; outside the base walk ({away}); one PlanWait ({wait}); the old goal's replan let go where the plan is set or a hold stops, the free requests marked ({letGo}); the seed ground words count the hoe step's own tiles, a seed out of the plan gets how to ask ({stall})");
     }
 
     // The plan's end once the field is known — ripe or dry in view never ends it; it waits while plots of the
@@ -263,13 +263,8 @@ public static class FarmPlanTests
         // the words of a refused same-seeds ask name the asking member's seeds and what the plan made of them
         var plan = new BasePlanFarm { Total = 22 }; plan.Crops.Add(new BasePlanCrop { Seed = "HeartBerrySeed", Tiles = 12 }); plan.KeepSeeds.Add("CarrockSeed");
         string words = BasePlanFarmWords.SeedsOnPlan(plan, new[] { "CarrockSeed", "HeartBerrySeed", "SunSeed" });
-        // a repeat-hold report of a farm step with nothing to do carries the step's own reason, once
-        string reason = EmptyStepHold.WithReason("목록을 3번 열고 닫음", "farm:plant:CarrockSeed", "범위 안 심을 빈 칸 0(빈 칸 6칸은 Dirt)", true);
-        string again = EmptyStepHold.WithReason(reason, "farm:plant:CarrockSeed", "범위 안 심을 빈 칸 0(빈 칸 6칸은 Dirt)", true);
-        Program.Check(words == "CarrockSeed는 상자에 남길 씨앗, HeartBerrySeed는 계획 작물, SunSeed는 계획에 없음"
-                      && reason.StartsWith("목록을 3번 열고 닫음 — 농사 단계에 지금 할 칸이 없음(바로 고를 실행 없음): 범위 안 심을 빈 칸 0(빈 칸 6칸은 Dirt).") && again == reason
-                      && EmptyStepHold.WithReason("목록 닫음", "", "x", true) == "목록 닫음" && EmptyStepHold.WithReason(null, "k", "x", true) == null,
-            $"FARMPLAN F8 fix: the same-seeds refusal names the asker's seeds ({words}); a farm step's stall report carries its reason ({reason})");
+        Program.Check(words == "CarrockSeed는 상자에 남길 씨앗, HeartBerrySeed는 계획 작물, SunSeed는 계획에 없음",
+            $"FARMPLAN F8 fix: the same-seeds refusal names the asker's seeds ({words})");
         // a plant step cut by the seed's ground: the tiles' ground, the seed's, and that ground the hoe can till in the base in view
         var cutDirt = new Dictionary<string, int> { ["Dirt"] = 6 };
         string g0 = AIFarmGroundWords.Note(6, cutDirt, "CarrockSeed", new[] { "Stone" }, 0, null, AIFarmGroundWords.PlanRoom);
@@ -693,7 +688,7 @@ public static class FarmPlanTests
         farm.Crops.Add(new BasePlanCrop { Seed = "SunSeed", Tiles = 0, Short = 5, Blocks = 0 });
         farm.KeepSeeds.Add("BombPepperSeed");
         Program.Check(AIFarmPlanFacts.PlanLines(farm).SequenceEqual(new[] { "밭 계획 합계 13칸: HeartBerrySeed 10칸(심는 바닥 DugDirt), RockSeed 3칸" }) && AIFarmPlanFacts.PlanLines(null).Count == 0
-                      && AIFarmPlanFacts.Report(farm) == "밭 계획 13칸: HeartBerrySeed 10칸, RockSeed 3칸, SunSeed 0칸(바닥 블록이 없어 5칸 줄임) · 상자에 남길 씨앗 BombPepperSeed" && AIFarmPlanFacts.Report(null) == "",
+                      && AIFarmPlanFacts.Report(farm) == "밭 계획 13칸: HeartBerrySeed 10칸, RockSeed 3칸, SunSeed 0칸(바닥 블록이 없어 5칸 줄임) · 상자에 남길 씨앗 BombPepperSeed" && AIFarmPlanFacts.Report((BasePlanFarm)null) == "" && AIFarmPlanFacts.Report((FarmPlanLine)null) == "",
             "FARMPLAN text (B10): the base_plan's farm line (the total, each crop's tiles and ground; a crop cut to 0 left out) and the one-line report (a cut said, the seeds kept)");
         var m = AIBasePlanFlow.MapOf(new FarmPlanInput { FarmRoom = 9 }, f);
         Program.Check(!m.CanJudge && m.Why == "씨앗 없음" && AIBasePlanFlow.MapOf(Input(), f).Payload is FarmPlanJudgeMap jm && jm.Fit == f,

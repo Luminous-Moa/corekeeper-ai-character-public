@@ -1,7 +1,4 @@
-// A play file as the replay sees it (scene replay 설계 3판 2.1, 2.10, 6; S0w): its lines in order — scenes, event lines,
-// journal revisions ({"j":…}, AIJournal), state defaults ({"j":"sdef"}), calculation records ({"calc":…}). The journals
-// keep every revision, so after the whole file is read any scene replays with the values of its own revisions
-// (AIReplayWorld). Also the data table (scenes/ref/data-<hash>.json: the enum names a scene's dataHash names).
+// Play journals, calculation records and the data reference file for a build.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -9,16 +6,14 @@ using System.Text;
 
 public sealed class AIScenePlay
 {
-    public readonly List<AIScene> Scenes = new List<AIScene>();
     public readonly List<Dictionary<string, object>> Events = new List<Dictionary<string, object>>();
     public readonly AIJournals Journals = new AIJournals();
     public readonly List<string> Errors = new List<string>();
     public int JournalLines, CalcLines, SdefLines;
-    public long SceneChars, JournalChars, CalcChars, EventChars;
-    /// <summary>memcheck events: (agent's scene id before it, field) — the scenes since the check before may have had a stale memory view.</summary>
+    public long JournalChars, CalcChars, EventChars;
     public readonly List<string> MemChecks = new List<string>();
 
-    /// <summary>Reads the lines of one play file (in order).</summary>
+    /// <summary>Reads the lines of one play file in order.</summary>
     public static AIScenePlay Read(IEnumerable<string> lines)
     {
         var p = new AIScenePlay();
@@ -45,27 +40,20 @@ public sealed class AIScenePlay
                     p.CalcLines++; p.CalcChars += line.Length;
                     continue;
                 }
-                var s = AISceneReader.Read(line, out var ev);
-                if (s != null) { p.Scenes.Add(s); p.SceneChars += line.Length; }
-                else if (ev != null)
-                {
-                    p.Events.Add(ev); p.EventChars += line.Length;
-                    if (AISceneJson.GetS(ev, "ev") == "memcheck") p.MemChecks.Add(AISceneJson.GetS(ev, "id") + " " + AISceneJson.GetS(ev, "field"));
-                }
+                var ev = AISceneJson.Parse(line) as Dictionary<string, object>;
+                if (ev == null || !ev.ContainsKey("ev")) throw new FormatException("journal: unknown line");
+                p.Events.Add(ev); p.EventChars += line.Length;
+                if (AISceneJson.GetS(ev, "ev") == "memcheck") p.MemChecks.Add(AISceneJson.GetS(ev, "field"));
             }
             catch (Exception e) { p.Errors.Add("line " + n.ToString(CultureInfo.InvariantCulture) + ": " + e.Message); }
         }
         return p;
     }
-
-    /// <summary>A scene rebuilt with this code and the play's journals (AISceneRebuild).</summary>
-    public AIRebuildResult Rebuild(AIScene s, AIRenderOptions opt = null, IDictionary<string, string> set = null) => AISceneRebuild.Run(s, opt, set, Journals);
 }
 
 /// <summary>
 /// The data table of a build (2.3 게임 데이터): enum names by type (ObjectID, ConditionID, TileType, Tileset …), as
-/// [[value, name], …] in value order. The game writes it once (scenes/ref/data-<hash>.json); the hash is the scene
-/// header's dataHash; the replay loads the names it needs (AIIds for objects).
+/// [[value, name], …] in value order. The game writes it once per version to scenes/ref/data-<hash>.json.
 /// </summary>
 public sealed class AIDataTable
 {
@@ -128,7 +116,7 @@ public sealed class AIDataTable
         return t;
     }
 
-    /// <summary>The object names into AIIds (the replay tool, from the file the scene's dataHash names).</summary>
+    /// <summary>Load object names from the data reference into AIIds.</summary>
     public void LoadIds()
     {
         if (!Enums.TryGetValue("ObjectID", out var l)) return;

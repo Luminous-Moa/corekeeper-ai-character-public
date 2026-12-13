@@ -11,8 +11,7 @@ public static class GraveRecoveryTests
         Program.Check(AIGoalKinds.TryWire("recover_grave", out var k) && k == GoalKind.Grave && AIGoalKinds.Of(k).Completion == GoalCompletion.Feature
             && AIGoalKinds.Of(k).Feature == GoalFeature.Grave && AIGoalKinds.Of(k).NeedsProgress && AIGoalKinds.Of(k).ItemMode == GoalItemMode.None,
             "kind: recover_grave is a measured feature goal without an item");
-        Program.Check(AIGoalKinds.ExperienceKey(GoalKind.Grave, "None", false) == "recover_grave" && AIGoalKinds.IsHostWord(GoalKind.Grave, "무덤")
-            && AIInputTrim.MenuFree(GoalKind.Grave), "kind: experience key 'recover_grave', host word 무덤, no life / bag menu lines");
+        Program.Check(AIGoalKinds.ExperienceKey(GoalKind.Grave, "None", false) == "recover_grave" && AIGoalKinds.IsHostWord(GoalKind.Grave, "무덤"), "kind: experience key 'recover_grave', host word 무덤");
         Program.Check((int)GoalKind.Smelt == 19 && (int)GoalKind.Grave == 20, "kind: appended after Smelt (stored numbers of the earlier kinds unchanged)");
         var a = AIPlanProtocol.Read("{\"ok\":true,\"answer\":{\"decision\":\"set\",\"plan\":[{\"do\":\"recover_grave\",\"where\":\"tile:36,-12\"},{\"do\":\"recover_grave\"}]}}").Answer;
         Program.Check(a.Plan.Count == 2 && a.Plan[0].Do == "recover_grave" && a.Plan[0].Where == "tile:36,-12" && a.Plan[0].Count == -1 && a.Plan[1].Where == null,
@@ -67,40 +66,33 @@ public static class GraveRecoveryTests
         AIFieldChoices.Refine(list, g);
         Program.Check(!list[0].removed && list[1].removed, "refine: '내 무덤 열기' stays under a gather step (not gathering); wait goes as other body work exists");
         var g2 = new FieldGoal { kind = GoalKind.Grave };
-        var list2 = new List<FieldChoice> { new FieldChoice { kind = "grave", key = "grave:12", progress = true }, new FieldChoice { kind = "life_nav", key = "life_nav:root" } };
+        var list2 = new List<FieldChoice> { new FieldChoice { kind = "grave", key = "grave:12", progress = true }, new FieldChoice { kind = "gather_group", key = "gather:mine:1", visible = true, products = { "WallDirtBlock" } } };
         AIFieldChoices.Refine(list2, g2);
-        Program.Check(!list2[0].removed && list2[1].removed, "refine: under recover_grave the grave stays and the life list goes (menu-free)");
-
-        // tree open: the existing rule (tree entries only) leaves it out, also in combat; closed, it stays
-        var rows = new List<(string kind, string key, string tree)> { ("grave", "grave:12", ""), ("expedition_nav", "expedition_nav:1:close:", "exp"), ("attack", "attack:5", "") };
-        AIFieldChoices.TreeOnly(rows, true, false, false, true, 80, out bool[] keep);
-        Program.Check(!keep[0] && keep[1] && keep[2], "tree open: the grave choice goes (tree entries and combat options only)");
-        AIFieldChoices.TreeOnly(rows, false, false, false, true, 80, out keep);
-        Program.Check(keep[0], "tree closed: the grave choice stays");
+        Program.Check(!list2[0].removed && list2[1].removed, "refine: under recover_grave the grave stays as a direct row and unrelated gathering goes");
         NoGoal();
     }
 
     // 검수 작은 것 6: with no goal the own grave in view is offered too (the brief: "목표와 상관없이"); in combat the
-    // existing combat assembly decides, an open tree the TreeOnly rule (above)
+    // existing combat assembly decides
     static void NoGoal()
     {
-        AsmInput Input(GoalKind goal, bool combat, bool curCombat, out AsmCand grave, out AsmCand attack)
+        AsmInput Input(GoalKind goal, bool combat, out AsmCand grave, out AsmCand heal)
         {
             grave = new AsmCand { id = 1, kind = "grave", key = "grave:12", desc = "내 무덤 열기(잃은 물건: CopperOre 16)" };
-            attack = new AsmCand { id = 2, kind = "attack", key = "attack:5", desc = "공격" };
+            heal = new AsmCand { id = 2, kind = "eat", key = "eat:potion", desc = "회복" };
             return new AsmInput
             {
-                goal = goal, combat = combat, closeFight = combat && goal != GoalKind.None, curCombat = curCombat, near6 = combat ? 1 : 0, enemy0 = combat ? "Slime" : "", enemy0Dist = combat ? "2.0" : "",
-                lCont = new List<AsmCand>(), lFollow = new List<AsmCand>(), lEnemy = combat ? new List<AsmCand> { attack } : new List<AsmCand>(), lCombat = new List<AsmCand>(),
+                goal = goal, closeFight = combat && goal != GoalKind.None, near6 = combat ? 1 : 0, enemy0 = combat ? "Slime" : "", enemy0Dist = combat ? "2.0" : "",
+                lCont = new List<AsmCand>(), lFollow = new List<AsmCand>(), lCombat = combat ? new List<AsmCand> { heal } : new List<AsmCand>(),
                 lCraft = new List<AsmCand> { grave }, lLife = new List<AsmCand>(), lMine = new List<AsmCand>(), lDig = new List<AsmCand>(), lRemember = new List<AsmCand>(),
-                lItem = new List<AsmCand>(), lExplore = new List<AsmCand>(), lDigExplore = new List<AsmCand>(), lOther = new List<AsmCand>(), foodPicks = new HashSet<AsmCand>(),
+                lItem = new List<AsmCand>(), lDigExplore = new List<AsmCand>(), lOther = new List<AsmCand>(), foodPicks = new HashSet<AsmCand>(),
             };
         }
-        var l = AICandidateAssembler.Select(Input(GoalKind.None, false, false, out var gr, out _), c => true, c => true, out _, out _, out _);
+        var l = AICandidateAssembler.Select(Input(GoalKind.None, false, out var gr, out _), c => true, c => true, out _);
         Program.Check(l.Contains(gr), "no goal (검수 작은 것 6): the own grave in view is offered: " + string.Join(",", l.ConvertAll(c => c.key)));
-        l = AICandidateAssembler.Select(Input(GoalKind.None, true, true, out gr, out var at), c => true, c => true, out _, out _, out _);
-        Program.Check(l.Contains(at) && l.IndexOf(at) < (l.Contains(gr) ? l.IndexOf(gr) : int.MaxValue), "no goal, in combat: the combat options come first: " + string.Join(",", l.ConvertAll(c => c.key)));
-        l = AICandidateAssembler.Select(Input(GoalKind.Gather, false, false, out gr, out _), c => true, c => true, out _, out _, out _);
+        l = AICandidateAssembler.Select(Input(GoalKind.None, true, out gr, out var at), c => true, c => true, out _);
+        Program.Check(l.Contains(at) && l.IndexOf(at) < l.IndexOf(gr), "no goal, in combat: healing precedes the grave: " + string.Join(",", l.ConvertAll(c => c.key)));
+        l = AICandidateAssembler.Select(Input(GoalKind.Gather, false, out gr, out _), c => true, c => true, out _);
         Program.Check(l.Contains(gr), "a goal: the own grave in view is offered");
     }
 }

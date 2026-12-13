@@ -8,12 +8,30 @@
 using System;
 using System.Collections.Generic;
 using Unity.Entities;
+using Unity.Mathematics;
 using UnityEngine;
+
+public struct CombatGuardEval
+{
+    public bool Allow;
+    public int ArmSlot;
+    public bool UseRanged;
+    public int PerSwing;
+    public int HitsICanTake;
+    public int MaxHpHitsICanTake;
+    public GuardBreachPlan BreachPlan;
+    public string Why;
+}
 
 public static class AICombatRules
 {
     private static readonly Dictionary<string, (float at, CombatMyEffects e)> _me = new Dictionary<string, (float, CombatMyEffects)>(StringComparer.Ordinal);
     private static float _errAt = -99f;
+    private static int _breachCacheFrame = -1;
+    private static string _breachCacheAgent = "";
+    private static int2 _breachCacheMe;
+    private static int2 _breachCacheFoe;
+    private static GuardBreachPlan _breachCachePlan;
 
     // my condition effects (the game's sums), read again after 0.5 s
     public static CombatMyEffects MyEffects(World server, Entity player, float now)
@@ -210,6 +228,396 @@ public static class AICombatRules
         return false;
     }
 
+    // Evaluates whether to enter mate-guard help against a foe targeting the host or an ally.
+    public static bool EvaluateGuardHelp(World server, Entity player, Entity foe, ObjectID id, float3 pos, float dist, EnemyReach reach, float now, bool recoveryWait, out CombatGuardEval eval)
+        => EvaluateGuardHelp(server, player, foe, id, pos, dist, reach, now, recoveryWait, out eval, recheckWhileGuarding: false);
+
+    // Evaluates mate-guard entry (or mid-guard breach re-authorization when recheckWhileGuarding is true).
+    public static bool EvaluateGuardHelp(World server, Entity player, Entity foe, ObjectID id, float3 pos, float dist, EnemyReach reach, float now, bool recoveryWait, out CombatGuardEval eval, bool recheckWhileGuarding)
+    {
+        eval = new CombatGuardEval { ArmSlot = -1, HitsICanTake = int.MaxValue, MaxHpHitsICanTake = int.MaxValue, Why = "" };
+        var P = CombatScriptParams.Default;
+        var GP = GuardBreachParams.Default;
+        try
+        {
+            var em = server.EntityManager;
+            if (foe == Entity.Null || !em.Exists(foe)) { eval.Why = "대상 없음"; return false; }
+            var foeKey = AIBrain.EntityKey(foe);
+            if (!recheckWhileGuarding && AIBrain.CombatScriptGuardBreachCooldowns.IsFoeBlocked(foeKey, now))
+            {
+                eval.Why = "동료 돕기 접근 쿨다운 중";
+                return false;
+            }
+            var sense = AICombatSense.Cur;
+            AICombatSense.Foe sf = null;
+            if (sense != null) sense.By.TryGetValue(foe, out sf);
+            if (sf == null)
+            {
+                sf = new AICombatSense.Foe
+                {
+                    E = foe, Id = id, Name = id.ToString(), Pos = pos, Dist = dist,
+                    Kind = AICombatSense.KindOf(em, foe, id),
+                    Hp = em.HasComponent<HealthCD>(foe) ? em.GetComponentData<HealthCD>(foe).health : 0,
+                };
+                if (em.HasComponent<LevelCD>(foe)) sf.Level = em.GetComponentData<LevelCD>(foe).level;
+            }
+            bool boss = (sf.Kind != null && sf.Kind.Boss) || AICombatSense.IsBossEntity(em, foe, id);
+            int myHp = em.HasComponent<HealthCD>(player) ? em.GetComponentData<HealthCD>(player).health : (sense != null ? sense.Hp : 0);
+            int myMaxHp = em.HasComponent<HealthCD>(player) ? AIExperience.MaxHp(em, player, em.GetComponentData<HealthCD>(player)) : 0;
+            float hpRatio = myMaxHp > 0 && myHp > 0 ? myHp / (float)myMaxHp : 0f;
+            var me = MyEffects(server, player, now);
+            var red = AICombatArms.ReductionOf(server, sf);
+
+            int meleeSlot = -1, meleePerSwing = 0;
+            int rangedSlot = -1, rangedPerSwing = 0;
+            if (!boss)
+            {
+                var arms = AICombatArms.Read(server, player, null);
+                int k = AICombatDecide.PickWeapon(arms, sf.Hp, me, red, P, out _);
+                if (k >= 0)
+                {
+                    var d = AICombatDecide.ArmSwing(arms[k], me, red);
+                    if (!d.NoDamage && d.PerSwingLow > 0)
+                    {
+                        meleeSlot = arms[k].Slot;
+                        meleePerSwing = d.PerSwingLow;
+                    }
+                }
+                if (dist <= P.ShootMaxTiles && sense != null)
+                {
+                    if (now - sense.Now > 0.5f) sense.Me = AIBody.Pos(server, player);
+                    AICombatSense.Ground(server, player, sense, now);
+                    if (CombatScriptSkill.FireLineOf(server, player, sense, sf, null, now).Open)
+                    {
+                        int rslot = AICombatArms.PickRangedQuiet(server, player, -1);
+                        if (rslot >= 0 && em.HasBuffer<ContainedObjectsBuffer>(player))
+                        {
+                            var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+                            if (rslot < buf.Length && buf[rslot].objectID != ObjectID.None && !PlayerController.ItemIsBroken(buf[rslot].objectData))
+                            {
+                                var di = red;
+                                di.Me = me;
+                                di.HasStats = AIVitals.HitStats(AIVitals.HitKey(buf[rslot].objectID, false), out di.StatsPerHit, out _);
+                                if (AIVitals.WeaponData(server, buf[rslot].objectID, out int wd, out _, buf[rslot].variation)) di.WeaponBase = wd;
+                                var rd = AICombatFacts.PerSwing(di);
+                                if (!rd.NoDamage && rd.PerSwingLow > 0)
+                                {
+                                    rangedSlot = rslot;
+                                    rangedPerSwing = rd.PerSwingLow;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            int seen = AIBrain.CombatScriptSeen(foe.Index);
+            int meleeOneHit = 0, meleeHict = 0, meleeMaxHict = int.MaxValue;
+            int rangedOneHit = 0, rangedHict = 0, rangedMaxHict = int.MaxValue;
+            bool meleePreOk = !boss && meleeSlot >= 0;
+            bool rangedPreOk = !boss && rangedSlot >= 0;
+            string preRejectWhy = boss ? "보스" : "양수 피해 무기 없음";
+            if (!recheckWhileGuarding)
+            {
+                if (meleePreOk)
+                {
+                    meleeOneHit = AICombatFacts.Taken(TakenIn(server, player, sf, me, myMaxHp, seen, meleeSlot, now), P).OneHit;
+                    meleeHict = AICombatFacts.HitsICanTake(myHp, meleeOneHit);
+                    meleeMaxHict = myMaxHp > 0 ? AICombatFacts.HitsICanTake(myMaxHp, meleeOneHit) : int.MaxValue;
+                    var mCall = AICombatDecide.GuardRule(new CombatEngageFacts
+                    {
+                        HasWeapon = true, Boss = false, NoDamage = false,
+                        HitsICanTake = meleeHict, MaxHpHitsICanTake = meleeMaxHict,
+                        HpRatio = hpRatio, OnlyOthers = true, RecoveryWait = recoveryWait,
+                    }, P);
+                    if (!mCall.Decided || !mCall.Fight) { meleePreOk = false; preRejectWhy = mCall.Why; }
+                }
+                if (rangedPreOk)
+                {
+                    if (rangedSlot == meleeSlot && meleeSlot >= 0)
+                    {
+                        rangedOneHit = meleeOneHit; rangedHict = meleeHict; rangedMaxHict = meleeMaxHict;
+                        rangedPreOk = meleePreOk;
+                    }
+                    else
+                    {
+                        rangedOneHit = AICombatFacts.Taken(TakenIn(server, player, sf, me, myMaxHp, seen, rangedSlot, now), P).OneHit;
+                        rangedHict = AICombatFacts.HitsICanTake(myHp, rangedOneHit);
+                        rangedMaxHict = myMaxHp > 0 ? AICombatFacts.HitsICanTake(myMaxHp, rangedOneHit) : int.MaxValue;
+                        var rCall = AICombatDecide.GuardRule(new CombatEngageFacts
+                        {
+                            HasWeapon = true, Boss = false, NoDamage = false,
+                            HitsICanTake = rangedHict, MaxHpHitsICanTake = rangedMaxHict,
+                            HpRatio = hpRatio, OnlyOthers = true, RecoveryWait = recoveryWait,
+                        }, P);
+                        if (!rCall.Decided || !rCall.Fight) { rangedPreOk = false; if (meleeSlot < 0) preRejectWhy = rCall.Why; }
+                    }
+                }
+                if (!meleePreOk && !rangedPreOk)
+                {
+                    eval = new CombatGuardEval
+                    {
+                        Allow = false,
+                        ArmSlot = -1,
+                        HitsICanTake = meleeSlot >= 0 ? meleeHict : rangedHict,
+                        MaxHpHitsICanTake = meleeSlot >= 0 ? meleeMaxHict : rangedMaxHict,
+                        Why = preRejectWhy,
+                    };
+                    return false;
+                }
+            }
+
+            int armSlot = -1; bool useRanged = false; int perSwing = 0;
+            GuardBreachPlan breachPlan = null;
+            bool meleeFastOpen = false;
+            if (!boss && meleeSlot >= 0 && meleePreOk)
+            {
+                float3 mePos = AIBody.Pos(server, player);
+                int2 meTile = AIEdge.StandTile(server, mePos);
+                int2 foeTile = AIEdge.EnemyTile(server, pos);
+                int manhattan = math.abs(meTile.x - foeTile.x) + math.abs(meTile.y - foeTile.y);
+                if (reach.kind == ReachKind.Open)
+                {
+                    if (!recheckWhileGuarding && AIGuardBreach.ShouldUseFastPath(reach.kind, true, reach.steps, manhattan, GP))
+                    {
+                        // Fast direct open path uses the ordinary Fight body directly (no breach executor overhead or 10s approach cap).
+                        meleeFastOpen = true;
+                        breachPlan = null;
+                    }
+                    else
+                    {
+                        breachPlan = PlanGuardBreach(server, player, mePos, meTile, foeTile, reach, meleeSlot, rangedSlot, now, recheckWhileGuarding);
+                    }
+                }
+                else
+                {
+                    breachPlan = PlanGuardBreach(server, player, mePos, meTile, foeTile, reach, meleeSlot, rangedSlot, now, recheckWhileGuarding);
+                }
+                if (meleeFastOpen || (breachPlan != null && breachPlan.Kind != GuardWayKind.None))
+                {
+                    armSlot = meleeSlot;
+                    useRanged = false;
+                    perSwing = meleePerSwing;
+                    if (breachPlan != null && breachPlan.Kind == GuardWayKind.Open)
+                    {
+                        meleeFastOpen = true;
+                        breachPlan = null;
+                    }
+                }
+            }
+            if (!boss && armSlot < 0 && rangedSlot >= 0 && rangedPreOk)
+            {
+                armSlot = rangedSlot;
+                useRanged = true;
+                perSwing = rangedPerSwing;
+                breachPlan = null;
+            }
+
+            int oneHit, hict, maxHict;
+            if (!recheckWhileGuarding && armSlot == meleeSlot && meleeSlot >= 0)
+            {
+                oneHit = meleeOneHit; hict = meleeHict; maxHict = meleeMaxHict;
+            }
+            else if (!recheckWhileGuarding && armSlot == rangedSlot && rangedSlot >= 0)
+            {
+                oneHit = rangedOneHit; hict = rangedHict; maxHict = rangedMaxHict;
+            }
+            else
+            {
+                oneHit = AICombatFacts.Taken(TakenIn(server, player, sf, me, myMaxHp, seen, armSlot, now), P).OneHit;
+                hict = AICombatFacts.HitsICanTake(myHp, oneHit);
+                maxHict = myMaxHp > 0 ? AICombatFacts.HitsICanTake(myMaxHp, oneHit) : int.MaxValue;
+            }
+            bool allow;
+            string why;
+            if (recheckWhileGuarding)
+            {
+                allow = !boss && armSlot >= 0 && perSwing > 0 && (useRanged || meleeFastOpen || (breachPlan != null && breachPlan.Kind != GuardWayKind.None));
+                why = allow ? "동료 돕기 재허가 통과" : boss ? "보스" : "근접 진입·원거리 사선 불가";
+            }
+            else
+            {
+                var ef = new CombatEngageFacts
+                {
+                    HasWeapon = armSlot >= 0,
+                    Boss = boss,
+                    NoDamage = armSlot < 0 || perSwing <= 0,
+                    HitsICanTake = hict,
+                    MaxHpHitsICanTake = maxHict,
+                    HpRatio = hpRatio,
+                    OnlyOthers = true,
+                    RecoveryWait = recoveryWait,
+                };
+                var call = AICombatDecide.GuardRule(ef, P);
+                allow = call.Decided && call.Fight;
+                why = allow ? call.Why
+                    : boss ? "보스"
+                    : armSlot < 0 ? (reach.kind == ReachKind.Open ? "양수 피해 무기 없음" : "근접 닫힘/원거리 사선·무기 없음")
+                    : call.Why;
+            }
+            eval = new CombatGuardEval
+            {
+                Allow = allow,
+                ArmSlot = armSlot,
+                UseRanged = useRanged,
+                PerSwing = perSwing,
+                HitsICanTake = hict,
+                MaxHpHitsICanTake = maxHict,
+                BreachPlan = breachPlan,
+                Why = why,
+            };
+            return eval.Allow;
+        }
+        catch (Exception e)
+        {
+            if (now - _errAt >= 30f) { _errAt = now; AIPlayerSpikeMod.LogError("combat script: guard help evaluation failed", e); }
+            eval.Why = "평가 오류";
+            return false;
+        }
+    }
+
+    // Builds the 25x25 breach snapshot and runs Core/AIGuardBreach 3-pass planning.
+    private static GuardBreachPlan PlanGuardBreach(
+        World server, Entity player, float3 mePos, int2 meTile, int2 foeTile, EnemyReach reach,
+        int keepMeleeSlot, int keepRangedSlot, float now, bool bypassCache)
+    {
+        var GP = GuardBreachParams.Default;
+        int frame = Time.frameCount;
+        string agentId = AIAgent.Cur?.Id ?? "";
+        if (!bypassCache && frame == _breachCacheFrame && _breachCacheAgent == agentId
+            && math.all(_breachCacheMe == meTile) && math.all(_breachCacheFoe == foeTile))
+            return _breachCachePlan;
+
+        using (AIFrameProf.S("guard.breach.plan"))
+        {
+        AIBrain.HostDoorLookNow(server, player);
+        var tr = new AITileReader(server);
+        HashSet<int2> blocked;
+        try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { blocked = new HashSet<int2>(); }
+        var doors = AIDoorFacts.InWindowLastByTile(server, meTile, GP.Radius + 1);
+        var liveDoorSides = new HashSet<int2>();
+        foreach (var kv in doors)
+        {
+            bool ew = !AIDoorPass.PassageEastWest(kv.Value.variation);
+            if (ew)
+            {
+                liveDoorSides.Add(kv.Key + new int2(1, 0));
+                liveDoorSides.Add(kv.Key + new int2(-1, 0));
+            }
+            else
+            {
+                liveDoorSides.Add(kv.Key + new int2(0, 1));
+                liveDoorSides.Add(kv.Key + new int2(0, -1));
+            }
+        }
+
+        var cooldowns = AIBrain.CombatScriptGuardBreachCooldowns;
+        bool canDig = AICombatArms.PeekPick(server, player, keepMeleeSlot, keepRangedSlot, out _, out int estMiningDmg);
+        var classify = canDig ? AIWayLayer.ClassifyWall(server, player) : null;
+        var wallHps = canDig ? AIWallData.WallEntityHealthsInWindow(server, meTile, GP.Radius) : null;
+        var wallCache = new Dictionary<int, (bool ok, int maxHp, int red, ObjectID obj, bool explosive)>();
+        var grid = new GuardBreachGrid(meTile.x, meTile.y, GP.Radius);
+
+        int r = GP.Radius;
+        for (int dx = -r; dx <= r; dx++)
+        {
+            for (int dy = -r; dy <= r; dy++)
+            {
+                int2 t = new int2(meTile.x + dx, meTile.y + dy);
+                bool inView = AIVision.CanSee(mePos, new float2(t.x, t.y));
+                bool observed = inView || AITravel.Known(t);
+                var inp = new BreachCellInput { Observed = observed };
+                if (observed)
+                {
+                    if (doors.TryGetValue(t, out var dv))
+                    {
+                        inp.HasDoor = true;
+                        inp.DoorOpen = AIDoorPass.IsOpen(dv.variation);
+                        inp.DoorOnCooldown = cooldowns.IsDoorBlocked((t.x, t.y), now);
+                        inp.CanPassDoor = AIEdge.PassDoorTile(t);
+                        inp.IsBaseDoor = AIEdge.IsBaseDoor(t);
+                    }
+                    else
+                    {
+                        tr.Read(t, out var cell);
+                        if (cell.HasWall)
+                        {
+                            inp.HasWall = true;
+                            inp.HasImmune = cell.HasImmune;
+                            inp.CanDig = canDig;
+                            inp.WallOnCooldown = cooldowns.IsWallBlocked((t.x, t.y), now);
+                            var ef = AIEdge.WallFact(t);
+                            inp.IsDoorSide = liveDoorSides.Contains(t) || ef.IsDoorSide;
+                            if (canDig && !inp.IsDoorSide && !inp.WallOnCooldown && !inp.HasImmune)
+                            {
+                                int ts = cell.Wall.tileset;
+                                if (!wallCache.TryGetValue(ts, out var wd))
+                                {
+                                    bool ok = AIWallData.TryGet(server, ts, out int maxHp, out int red, out ObjectID obj);
+                                    bool exp = ok && obj != ObjectID.None && AIWallData.IsExplosive(server, obj);
+                                    wd = (ok, maxHp, red, obj, exp);
+                                    wallCache[ts] = wd;
+                                }
+                                inp.WallDataOk = wd.ok;
+                                inp.PrefabMaxHp = wd.maxHp;
+                                inp.WallReduction = wd.red;
+                                inp.EstMiningDamage = estMiningDmg;
+                                inp.IsExplosive = wd.explosive;
+                                inp.WallObjId = (int)wd.obj;
+                                inp.Tileset = ts;
+                                if (wd.ok && estMiningDmg > wd.red && !wd.explosive)
+                                {
+                                    inp.CurrentTileHp = wallHps != null && wallHps.TryGetValue(t, out int liveHp) ? liveHp : -1;
+                                    var pf = classify != null ? classify(t, wd.obj) : default;
+                                    inp.IsProtectedBoundary = ef.Protected;
+                                    inp.IsPlacedWall = pf.IsPlaced;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            bool low = cell.HasFence || (cell.HasWater && !cell.HasBridge);
+                            inp.Walkable = !low && cell.Walkable;
+                            inp.BlockedByObject = blocked.Contains(t);
+                        }
+                    }
+                }
+                grid.AtRef(t.x, t.y) = AIGuardBreach.ClassifyBreachCell(in inp);
+            }
+        }
+
+        var r49 = new GuardReach49Hint { Kind = reach.kind, Steps = reach.steps, Door = reach.door };
+        if (AIEdge.ReachDoorAlt(server, player, foeTile, out int altSteps, out int2 altDoor))
+        {
+            r49.HasDoorAlt = true;
+            r49.DoorAltSteps = altSteps;
+            r49.DoorAltTile = (altDoor.x, altDoor.y);
+        }
+        int baseUsedOrReserved = AIBrain.CombatScriptGuardBaseWallsUsedOrReserved;
+        bool debtWritable = AIDigFillDebtBook.CanWriteFor(AIPlayerSpikeMod.WorldIdNow);
+        var plan = AIGuardBreach.Plan(
+            grid,
+            (meTile.x, meTile.y),
+            (foeTile.x, foeTile.y),
+            r49,
+            canDig,
+            baseUsedOrReserved,
+            debtWritable,
+            d => cooldowns.IsDoorBlocked(d, now),
+            GP);
+
+        if (!bypassCache)
+        {
+            _breachCacheFrame = frame;
+            _breachCacheAgent = agentId;
+            _breachCacheMe = meTile;
+            _breachCacheFoe = foeTile;
+            _breachCachePlan = plan;
+        }
+        return plan;
+        }
+    }
+
     // ---- the engage decision point, when the hook is about to take a fight (design 3.0 (나): the safety net's fight).
     // true: the decision leaves it (no melee weapon included). flee (2a-2): the hook takes it to run away (design 5.6) —
     // false with 'cannot flee', and the leave then lets the fight go as before. The measure mode does not ask (its programs
@@ -223,8 +631,8 @@ public static class AICombatRules
         sense.By.TryGetValue(held, out var foe);
         var f = Of(server, player, foe, sense, st, now);
         st.FoeAvoid = f.Ok ? f.Avoid : CombatAvoid.Unknown;   // review-2cp 상-2: the hook gives no hold body to an enemy that cannot be dodged
-        string arms = ""; bool otherArms = noMelee && AICombatArms.Ranged(server, player, out arms);   // 검수 M1 / 2b: no melee weapon nor usable tool, a ranged weapon (hotbar or bag) → the decision model fights
-        var ef = new CombatEngageFacts { HasWeapon = !noMelee, OtherArms = otherArms, Boss = f.Boss, NoDamage = f.Dealt.NoDamage, HitsToKill = f.HitsToKill, HitsICanTake = f.HitsICanTake, Avoid = f.Avoid, CannotFlee = CannotFleeNow(sense, st, now), Pursued = PursuedNow(server, player, sense, st, now), OnlyOthers = false /* the hook takes only a fight with an enemy that targets me (stage 5) */, HpRatio = f.MyMaxHp > 0 ? f.MyHp / (float)f.MyMaxHp : 1f };
+        string arms = ""; bool otherArms = noMelee && AICombatArms.Ranged(server, player, out arms);
+        var ef = new CombatEngageFacts { HasWeapon = !noMelee, OtherArms = otherArms, Boss = f.Boss, NoDamage = f.Dealt.NoDamage, HitsToKill = f.HitsToKill, HitsICanTake = f.HitsICanTake, Avoid = f.Avoid, CannotFlee = CannotFleeNow(sense, st, now), Pursued = PursuedNow(server, player, sense, st, now), OnlyOthers = false /* the hook takes only a fight with an enemy that targets me (stage 5) */, HpRatio = f.MyMaxHp > 0 && f.MyHp > 0 ? f.MyHp / (float)f.MyMaxHp : 0f, RecoveryWait = AIBrain.CombatScriptRecoveryWait, MaxHpHitsICanTake = f.MyMaxHp > 0 ? AICombatFacts.HitsICanTake(f.MyMaxHp, f.Taken.OneHit) : int.MaxValue };
         var call = noMelee || f.Ok ? AICombatDecide.Engage(ef, P) : new CombatCall { Rule = "no-facts", Why = "" };
         bool acts = AICombatDecide.Acts(call, P);
         // 실기 뒤 고침 A: a leave that would run away plans the flight HERE with the body's own function (CombatScriptSkill.
@@ -239,10 +647,11 @@ public static class AICombatRules
         st.EngageRule = Word(call, acts); st.HpAtFight = sense.Hp; st.EngageNoted = true;
         st.LeaveRule = AICombatDecide.LeaveRuleAfter(st.LeaveRule, call, acts);   // 2b 실기 낮-2: the round line's leaveRule
         AIYesNo.NoteCode(AIAgent.Cur, Key("engage", st), "combat.engage", AICombatFacts.FactsJson(f, call, acts, st.FightN), AICombatDecide.EngageAnswer(acts, noMelee));
-        AIPlayerSpikeMod.Log($"COMBAT-SCRIPT engage fight=#{st.FightN} e={st.HeldId} {f.Foe} rule={(call.Rule == "" ? "-" : call.Rule)} call={(call.Decided ? (call.Fight ? "fight" : "leave") : "none")}{(call.Decided && !call.Fight ? $" acted={(acts ? 1 : 0)}{(acts ? (call.NoFlee ? " (to the decision model: " + arms + ")" : ef.CannotFlee ? " (cannot flee: " + st.CannotFleeWhy + " — let go)" : " (taken to run away)") : " (a leave for a health reason waits for InterimReleaseOn: taken)")}" : "")} cannotFlee={(ef.CannotFlee ? 1 : 0)}{(ef.Pursued ? " pursued=1" : "")}{(AICombatFlee.UsePlanned(st.FleePlanned, st.FightN, now) ? $" flight={st.FleePlanned.Kind}:'{st.FleePlanned.Label}' ({st.FleePlanned.Dest.x},{st.FleePlanned.Dest.y}) contact={(st.FleePlanned.Contact ? 1 : 0)}" : "")} why='{call.Why}' {(f.Ok ? AICombatFacts.Text(f) : "facts: not read")} avoidWhy='{f.AvoidWhy}'");
+        AIPlayerSpikeMod.Log($"COMBAT-SCRIPT engage fight=#{st.FightN} e={st.HeldId} {f.Foe} rule={(call.Rule == "" ? "-" : call.Rule)} call={(call.Decided ? (call.Fight ? "fight" : "leave") : "none")}{(call.Decided && !call.Fight ? $" acted={(acts ? 1 : 0)}{(acts ? (call.NoFlee ? " (ranged option: " + arms + ")" : ef.CannotFlee ? " (cannot flee: " + st.CannotFleeWhy + " — let go)" : " (taken to run away)") : " (a leave for a health reason waits for InterimReleaseOn: taken)")}" : "")} cannotFlee={(ef.CannotFlee ? 1 : 0)}{(ef.Pursued ? " pursued=1" : "")}{(AICombatFlee.UsePlanned(st.FleePlanned, st.FightN, now) ? $" flight={st.FleePlanned.Kind}:'{st.FleePlanned.Label}' ({st.FleePlanned.Dest.x},{st.FleePlanned.Dest.y}) contact={(st.FleePlanned.Contact ? 1 : 0)}" : "")} why='{call.Why}' {(f.Ok ? AICombatFacts.Text(f) : "facts: not read")} avoidWhy='{f.AvoidWhy}'");
         if (call.Decided && !call.Fight && !acts) st.HeldBackSaid = true;
         why = $"{call.Why} (규칙 {call.Rule})";
         flee = acts && !ef.CannotFlee && !call.NoFlee; fleeHealth = call.Health;
+        if (flee && call.Rule == "recovery-wait-flee") AIBrain.CombatScriptNoteRecoveryFlee(server, player, held, f.Foe, f.MyHp, f.MyMaxHp, f.HitsICanTake, now);
         return acts;   // with no way to run and no melee weapon the hook's own release says so
     }
 
@@ -258,7 +667,9 @@ public static class AICombatRules
         var f = Of(server, player, target, sense, st, now, many ? seenOf(target.E.Index) : -1);
         if (!f.Ok) return CombatCall.None;
         st.HitsICanTakeNow = f.HitsICanTake;   // 원거리 R2 (4.3 row 5): the body's careful mode reads it
-        var xf = new CombatEscapeFacts { Threats = st.Threats, TargetHitsToKill = f.HitsToKill, WorstHitsICanTake = f.HitsICanTake, SumHitsToKill = f.HitsToKill, WeaponBroken = f.WeaponBroken, OtherWeapon = f.OtherWeapon, Pursued = PursuedNow(server, player, sense, st, now, seenOf), CannotFlee = CannotFleeNow(sense, st, now) };
+        bool hasClock = st.EngageStartedAt >= 0f;
+        float elapsed = hasClock ? Math.Max(0f, now - st.EngageStartedAt) : 0f;
+        var xf = new CombatEscapeFacts { Threats = st.Threats, TargetHitsToKill = f.HitsToKill, WorstHitsICanTake = f.HitsICanTake, SumHitsToKill = f.HitsToKill, WeaponBroken = f.WeaponBroken, OtherWeapon = f.OtherWeapon, Pursued = PursuedNow(server, player, sense, st, now, seenOf), CannotFlee = CannotFleeNow(sense, st, now), HasEngageClock = hasClock, EngageElapsed = elapsed, NewFoeOneHitDown = st.NewFoeOneHitDown };
         string worst = ""; bool targetDone = false;
         if (others != null && others.Count > 0)
         {
@@ -290,9 +701,15 @@ public static class AICombatRules
             }
         }
         var call = AICombatDecide.Escape(xf, P);
-        // review-2cp 중-2: in the health flight's rest the health leave is not decided (nor recorded, nor logged) — it would not act
-        if (call.Decided && !call.Fight && call.Health && st.RestNoHealthLeave) return CombatCall.None;
-        if (!call.Decided) return call;
+        if (!call.Decided)
+        {
+            if (xf.HasEngageClock && xf.EngageElapsed < P.MinEngageSeconds && xf.WorstHitsICanTake != int.MaxValue && xf.WorstHitsICanTake <= P.EscapeMaxHitsToLeave && now - st.MinHoldLogAt >= 1f)
+            {
+                st.MinHoldLogAt = now;
+                AIPlayerSpikeMod.Log($"COMBAT-SCRIPT min-hold fight=#{st.FightN} e={st.HeldId} elapsed={AIFmt.F(xf.EngageElapsed, 1)}s/{AIFmt.F(P.MinEngageSeconds, 0)}s worstHitsICanTake={xf.WorstHitsICanTake}");
+            }
+            return call;
+        }
         bool acts = AICombatDecide.Acts(call, P);
         st.LeaveRule = AICombatDecide.LeaveRuleAfter(st.LeaveRule, call, acts);   // 2b 실기 낮-2: a leave that acts is kept for the round line (a later stay does not clear it)
         if (AICombatDecide.RetreatRecord(ref st.RetreatSaid, call, acts, out bool answer))

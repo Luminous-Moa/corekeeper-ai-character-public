@@ -163,7 +163,7 @@ public static class FarmMemory3dTests
             var vEmpty = AIAreaVerdict.Of(0, cutFromEmpty, null, (x, y) => x == 3 && y == 3);
             var vBare = AIAreaVerdict.Of(0, cutFromBare, null, (x, y) => x == 3 && y == 3);
             var resBare = AIStepResult.Decide(new StepEndIn { Path = StepPath.AreaEnd, AreaStep = true, DoneN = vBare.DoneN, GroundCut = vBare.Ground.Count, CutTiles = vBare.Ground });
-            bool bareWiring = farm.Contains("AIFarmSeedGround.Note(server, player, request.Item, snap.bare.FindAll(t => area.Contains(t)), snap);")
+            bool bareWiring = farm.Contains("AIFarmSeedGround.Note(server, player, request.Item, snap.bare.FindAll(t => area.Contains(t)), snap)")
                 && farm.Contains("NoteAreaGroundMismatch(server, player, request.Item, snap.bare.FindAll(t => area.Contains(t)));")
                 && farm.Contains("NoteEmptyGroundMismatch(w, p, request.Item, snap.bare.FindAll(t => InWhere(t, request.Where) && InWhere(t, upper)), key);")
                 && fsr.Contains("AIFarmSeedGround.Cut(server, player, seed, snap.bare.FindAll(t => area.Contains(t)), out _);")
@@ -406,9 +406,12 @@ public static class FarmMemory3dTests
             bool wordsOk = words == ", 큰 뿌리 못 캔 칸 (16,-5) 캐기 못 함(곡괭이 없음)" && !words.Contains("셈에서 뺌");
             string farm = Src("AIFarm.cs");
             string roots = Src("AIFarmRoots.cs");
-            bool wiring = farm.Contains("string heldText = held.Count > 0 ?")
-                && farm.Contains("if (rootToCut.Count > 0) return AIFarmPlotOrder.AreaEnd.No;")
-                && farm.Contains("RangeRootCandidates(w, p, o, curKey, request, read, result);")
+            string obsCore = Src("Core/AIReportObs.cs");
+            bool wiring = farm.Contains("string heldDetail = held.Count > 0 ?")
+                && obsCore.Contains("if (f.HeldTiles.Length > 0)")
+                && farm.Contains("if (rootToCut.Count > 0)")
+                && Src("AIBrain.FarmScript.cs").Contains("var covered = AIFarm.RangeRootsForScript(server, player, o.pos, mode, request.Item, request.Where, snap, out string noHand);")
+                && Src("AIBrain.FarmScript.cs").Contains("AIFarmRoots.ScriptCandidatesFor(server, player, o, curKey, covered, noHand, rootCands);")
                 && roots.Contains("public static void Sort(IEnumerable<int2> covered, string noHand, List<int2> cut, List<(int2 t, string why)> left)");
             Program.Check(doneHeld && wordsOk && wiring,
                 $"FM-C3. AreaDone rootLeft->DoneHeld ({doneHeld}), RangeBlocked wording ({wordsOk}), AreaJudge held.Count>0 & wiring ({wiring})");

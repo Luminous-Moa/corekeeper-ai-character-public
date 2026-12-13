@@ -182,7 +182,7 @@ public static partial class SmeltOrderTests
         Program.Check(ov.Contains("if (AIShare.SmeltOrderOn) { AIShare.Order.OpenHold(AIAgent.Cur.Name, station, output, (long)(nowU * 1000)); AIShare.OrderForce();")
             && Src("AIShare.SmeltOrder.cs").Contains("Order.HoldsOf(me), PickupOf, hereSt, hereOut)"),
             "SORD-REL K1Defer opens the deferred hold (on only), and the hold is part of my signal (시설 보유 b)");
-        Program.Check(ov.Contains("if (AIShare.SmeltOrderOn) lines.AddRange(OrderHoldLines(lines));") && so.Contains("h.Told = true;") && so.Contains("if (left + moved <= 0)"),
+        Program.Check(ov.Contains("if (AIShare.SmeltOrderOn) rows.AddRange(OrderHoldRows(listedKeys));") && so.Contains("h.Told = true;") && so.Contains("if (left + moved <= 0)"),
             "SORD-DEF (하4) while a hold is open its smelt_deferred line goes on (after its batch ended too) and says it; a hold of nothing closes (impl.md 편차 4)");
     }
     static HashSet<string> AIPlannerCloser()
@@ -201,7 +201,7 @@ public static partial class SmeltOrderTests
         var sh = Src("AIShare.cs"); var so = Src("AIShare.SmeltOrder.cs"); var sm = Src("AISmelt.cs"); var pso = Src("AIPlanner.SmeltOrder.cs");
         var rows = new (string what, bool ok)[]
         {
-            ("#6 NoteOwed", sm.Contains("owedText = AIShare.SmeltOrderOn && took != null ? AIShare.NoteOwedOrder(x.Output, took, x.Key, x.DepChest) : AIShare.NoteOwed(x.Output, owed, x.Key, x.DepChest, x.Mode == \"clear\");")),
+            ("#6 NoteOwed", sm.Contains("owedBatch = AIShare.SmeltOrderOn && took != null ? AIShare.NoteOwedOrder(x.Output, took, x.Key, x.DepChest) : AIShare.NoteOwed(x.Output, owed, x.Key, x.DepChest, x.Mode == \"clear\");")),
             ("#7 · #7b herewait", sm.Contains("if (!AIShare.SmeltOrderOn || v == null || v.OutputN <= 0 || string.IsNullOrEmpty(v.OutputItem)) return false;")),
             ("#8 put GoalDone", sm.Contains("if (AIShare.SmeltOrderOn && sp.owedItems.Count > 0)")),
             ("#10 Publish (Keep null off)", so.Contains("private static HashSet<string> OrderKeep() => SmeltOrderOn && Order.Signals.TryGetValue(AIAgent.Cur.Name, out var s) ? new HashSet<string>(s.Keep, StringComparer.Ordinal) : null;")),

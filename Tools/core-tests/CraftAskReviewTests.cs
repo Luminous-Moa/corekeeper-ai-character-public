@@ -11,13 +11,14 @@ public static class CraftAskReviewTests
     public static void RunB1()
     {
         var c = new K1TakeCarry();
-        var h = new K1TakeHeld { Key = "take|CopperBar|station:Furnace@0,0", PutUnits = 0, Received = 4, OwedNote = "CopperBar 2" };
+        var h = new K1TakeHeld { Key = "take|CopperBar|station:Furnace@0,0", PutUnits = 0, Received = 4 };
+        h.OwedBatches.Add(new OwedBatchSnap("CopperBar", 2, new[] { new OwedPartSnap("Claude", 2, false, false) }));
         h.Cleared.Add(("TinBar", 1)); h.OwedItems.Add(("CopperBar", 2));
         Program.Check(c.Hold(h) && c.Holding, "K1R B1: a take with 4 of 12 taken is held when a later step goes first");
-        int put = 9, rec = 0; string owed = ""; var cleared = new List<(string item, int n)> { ("x", 9) }; var owedItems = new List<(string item, int n)>();
+        int put = 9, rec = 0; var owed = new List<OwedBatchSnap>(); var cleared = new List<(string item, int n)> { ("x", 9) }; var owedItems = new List<(string item, int n)>();
         var back = c.Take("take|CopperBar|station:Furnace@0,0");
-        back?.CopyTo(ref put, ref rec, cleared, ref owed, owedItems);
-        Program.Check(back != null && rec == 4 && put == 0 && owed == "CopperBar 2" && cleared.Count == 1 && cleared[0].item == "TinBar" && owedItems.Count == 1 && !c.Holding,
+        back?.CopyTo(ref put, ref rec, cleared, owed, owedItems);
+        Program.Check(back != null && rec == 4 && put == 0 && AISmeltRules.FormatOwedBatches(owed) == "CopperBar 2(Claude 2)" && cleared.Count == 1 && cleared[0].item == "TinBar" && owedItems.Count == 1 && !c.Holding,
             "K1R B1: the same take set again gets took 4, what it took out first and what it made owed back (not 0)");
         c.Hold(h);
         Program.Check(c.Take("put|CopperBar|station:Furnace@0,0") == null && c.Take("take|CopperBar|station:Furnace@0,0") == null, "K1R B1: another smelt goal set first drops the hold (never given to a later take)");

@@ -181,9 +181,9 @@ public static class WaitProbeTests
             int pf = fp.IndexOf("$\"; page faults +{dPf}\"", StringComparison.Ordinal), fl = fp.IndexOf("AIWaitProbe.Fields(in _waitPrev, in _waitNow", StringComparison.Ordinal), sec = fp.IndexOf("$\" | sections:", StringComparison.Ordinal);
             Program.Check(take > 0 && take < dt && pf > 0 && pf < fl && fl < sec && fp.Contains("_waitPrev = _waitNow; _waitInit = true;") && fp.Contains("if (!_waitInit) AIWaitProbe.StartCalibration();"),
                 "WP9a. FrameEnd: one snapshot per frame end (into fields), the fields built only into a HITCH line, after page faults and before ' | sections'");
-            Program.Check(Regex.Matches(dec, "using \\(AIFrameProf\\.S\\(\"decision\\.(post\\.new|post\\.send|read\\.text|read\\.dispose)\"\\)\\)").Count == 4
-                && dec.Contains("using (AIFrameProf.S(\"decision.post.send\")) req.SendWebRequest();") && dec.Contains("using (AIFrameProf.S(\"decision.read.dispose\")) req.Dispose();"),
-                "WP9b. AIDecisionsApi: decision.post.new / decision.post.send, decision.read.text / decision.read.dispose");
+            Program.Check(Regex.Matches(dec, "using \\(AIFrameProf\\.S\\(\"decision\\.(read\\.text|read\\.dispose)\"\\)\\)").Count == 2
+                && dec.Contains("using (AIFrameProf.S(\"decision.read.dispose\")) req.Dispose();"),
+                "WP9b. shared response timing records both text and disposal");
             Program.Check(tile.Contains("if (s.Has) using (new AIFrameProf.Scope(ProfGetBuf)) s.Layers = _em.GetBuffer<SubMapLayerBuffer>(sub, true).AsNativeArray();")
                 && tile.Contains("using (new AIFrameProf.Scope(ProfRegistry))") && tile.Contains("AIFrameProf.Id(\"tile.getbuf\")") && tile.Contains("AIFrameProf.Id(\"tile.registry\")"),
                 "WP9c. AITileReader: tile.getbuf around a sub map's GetBuffer, tile.registry around the registry singleton (ids made once)");

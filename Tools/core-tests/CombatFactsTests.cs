@@ -95,9 +95,9 @@ public static class CombatFactsTests
         Program.Check(c.Decided && c.Fight && c.Rule == "two-swings" && !AICombatDecide.EngageRule(E(2, 2, CombatAvoid.Unavoidable), P).Decided, "engage: two swings left and two hits to take — fight; not against one that cannot be dodged (design 2.4: only 'one swing' / 'cannot flee')");
         var ecf = E(4, 2, CombatAvoid.Unavoidable); ecf.CannotFlee = true;
         Program.Check(AICombatDecide.EngageRule(ecf, P).Rule == "cannot-flee" && AICombatDecide.EngageRule(ecf, P).Fight, "engage: cannot flee — fight (2a-2 makes the fact)");
-        var g1 = E(4, 3); g1.OnlyOthers = true; g1.HpRatio = 0.6f; var g2 = E(5, 3); g2.OnlyOthers = true; var g3 = E(4, 3); g3.OnlyOthers = true; g3.HpRatio = 0.5f;
+        var g1 = E(10, 3); g1.OnlyOthers = true; g1.HpRatio = 0.5f; var g2 = E(2, 2); g2.OnlyOthers = true; var g3 = E(4, 3); g3.OnlyOthers = true; g3.RecoveryWait = true; g3.MaxHpHitsICanTake = 4; g3.HpRatio = 0.95f;
         Program.Check(AICombatDecide.EngageRule(g1, P).Rule == "guard-help" && AICombatDecide.EngageRule(g2, P).Rule == "guard-avoid" && AICombatDecide.EngageRule(g3, P).Rule == "guard-avoid" && !AICombatDecide.EngageRule(g3, P).Health,
-            "engage: only after the host or a mate — help when ≤ 4 swings, health ≥ 60 %, ≥ 3 hits to take; else avoid (the conservative rule; stage 5 takes such fights)");
+            "engage: only after the host or a mate — hits-to-down single axis (3+ helps regardless of swings/hp%; 2 avoids; recovery-wait requires RecoveryAllows)");
         Program.Check(!AICombatDecide.EngageRule(E(4, 2), P).Decided, "engage: four swings, two hits to take — no rule (the question's place)");
         c = AICombatDecide.Engage(E(4, 2), P); var cu = AICombatDecide.Engage(E(4, 2, CombatAvoid.Unknown), P); var cx = AICombatDecide.Engage(E(4, 2, CombatAvoid.Unavoidable), P);
         Program.Check(c.Fight && c.Rule == "interim" && cu.Fight && cu.Rule == "interim" && !cx.Fight && cx.Rule == "unavoidable" && cx.Health && AICombatDecide.Acts(cx, P) && !AICombatDecide.Acts(cx, P0),
@@ -135,32 +135,30 @@ public static class CombatFactsTests
             Program.Check(Strict(hj) && hj.Contains("\"acted\":false") && hj.Contains("\"heldBack\":true") && aj.Contains("\"acted\":true") && aj.Contains("\"heldBack\":false"), "record facts: acted and heldBack carried (the data for deciding InterimReleaseOn)");
         }
 
-        // ---- the hook's pass branch (검수 S5): the engage decision's leave before taking
+        // ---- the hook's pass branch (C3): defensive fallback via CannotFleeAnswer, never releases to decider
         {
             var st = new CombatScriptState(5); int obs = 0;
-            Func<bool, CombatObserved> observe = taking => { obs++; return new CombatObserved { FightOn = true, FightN = 1, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, SafetyWhy = "", Pass = taking, PassWhy = "보스 (규칙 boss)" }; };
-            CombatHookIn In(float now, bool ev) => new CombatHookIn { SwitchOn = true, Supported = true, FightOn = true, FightN = 1, Event = ev, Candidate = true, LightThreat = true, Now = now };
+            Func<bool, CombatObserved> observe = taking => { obs++; return new CombatObserved { FightOn = true, FightN = 1, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, SafetyWhy = "", Category = CombatFightCategory.Boss, Pass = taking, PassWhy = "보스 (규칙 boss)" }; };
+            CombatHookIn In(float now, bool ev) => new CombatHookIn { Supported = true, FightOn = true, FightN = 1, Event = ev, Candidate = true, LightThreat = true, Now = now };
             var o = AICombatScript.Hook(In(1f, false), st, P, observe, () => true, () => false);
-            Program.Check(obs == 1 && o.ReleasedNow && !o.Start && !o.Handled && st.Released && !st.InCharge && st.ReleaseWhy == "안 맡음 — 보스 (규칙 boss)",
-                "hook pass: the engage leave at the taking observation — not taken, released with '안 맡음 — <why>', the brain's flow goes on");
-            var o2 = AICombatScript.Hook(In(2f, true), st, P, observe, () => true, () => false);
-            Program.Check(obs == 1 && !o2.Start && !o2.Handled, "hook pass: after it the fight is the model's — no more observation or taking in that fight");
+            Program.Check(obs == 1 && !o.ReleasedNow && o.Start && o.Handled && o.Answered && !st.Released && st.InCharge && st.PassAnswer == CombatHandAnswer.FleeRetry,
+                "hook pass (C3): engage leave without flee falls back to CannotFleeAnswer (FleeRetry for Boss), never released");
             var st2 = new CombatScriptState(6);
-            Func<bool, CombatObserved> noPass = taking => new CombatObserved { FightOn = true, FightN = 1, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, SafetyWhy = "" };
-            Func<bool, CombatObserved> passAlways = taking => new CombatObserved { FightOn = true, FightN = 1, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, SafetyWhy = "", Pass = true, PassWhy = "x" };
+            Func<bool, CombatObserved> noPass = taking => new CombatObserved { FightOn = true, FightN = 1, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, SafetyWhy = "", Category = CombatFightCategory.Melee1 };
+            Func<bool, CombatObserved> passAlways = taking => new CombatObserved { FightOn = true, FightN = 1, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, SafetyWhy = "", Category = CombatFightCategory.Melee1, Pass = true, PassWhy = "x" };
             var t1 = AICombatScript.Hook(In(1f, false), st2, P, noPass, () => true, () => false);
             var t2h = AICombatScript.Hook(In(1.5f, true), st2, P, passAlways, () => true, () => false);
             Program.Check(t1.Start && t1.StartWhy == "takeover" && st2.InCharge && t2h.Observed && !t2h.ReleasedNow && !st2.Released && t2h.Handled,
-                "hook pass: a Pass seen while the script already holds the fight (not taking) is ignored — only the taking observation can pass");
+                "hook pass: a Pass seen while the script already holds the fight (not taking) is ignored");
             var st3 = new CombatScriptState(7);
-            Func<bool, CombatObserved> both = taking => new CombatObserved { FightOn = true, FightN = 1, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, SafetyWhy = "", NoMelee = true, Pass = true, PassWhy = "x" };
-            AICombatScript.Hook(In(1f, false), st3, P, both, () => true, () => false);
-            Program.Check(st3.Released && st3.ReleaseWhy.Contains("근접 무기"), "hook pass: no melee weapon comes first (its own reason)");
+            Func<bool, CombatObserved> both = taking => new CombatObserved { FightOn = true, FightN = 1, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, SafetyWhy = "", Category = CombatFightCategory.Melee1, NoMelee = true, Pass = true, PassWhy = "x" };
+            var o3 = AICombatScript.Hook(In(1f, false), st3, P, both, () => true, () => false);
+            Program.Check(o3.Start && !st3.Released && st3.InCharge && st3.HoldNoStrike && st3.PassAnswer == CombatHandAnswer.Hold, "hook pass (C3): no melee weapon falls back to Hold (never released)");
         }
 
         // ---- 2026-11-15 (사용자 결정 "켬", InterimReleaseOn on): a leave for a health reason ACTS at both decision points
         {
-            CombatHookIn HIn(float now) => new CombatHookIn { SwitchOn = true, Supported = true, FightOn = true, FightN = 1, Event = false, Candidate = true, LightThreat = true, Now = now };
+            CombatHookIn HIn(float now) => new CombatHookIn { Supported = true, FightOn = true, FightN = 1, Event = false, Candidate = true, LightThreat = true, Now = now };
             // engage: one-hit-down (a rule) and unavoidable (the interim rule) — acts; with a way to run the hook takes the fight
             // to run away (FleeOrder, a health flight), as AICombatRules.Engage hands it on (flee = WouldFlee, fleeHealth = Health)
             foreach (var ef in new[] { E(3, 1), E(4, 2, CombatAvoid.Unavoidable) })
@@ -197,7 +195,7 @@ public static class CombatFactsTests
             // flee / fleeHealth to the hook
             string sk = Src("AICombatScriptSkill.cs"), ru = Src("AICombatRules.cs");
             Program.Check(sk.Contains("if (AICombatDecide.Acts(call, P)) return Leave(server, player, sense, target, \"이탈 규칙 — \" + call.Why + \" (규칙 \" + call.Rule + \")\", now, call.Health);")
-                && sk.Contains("{ _st.FleeOrder = true; _st.FleeHealth = health; _st.FleeWhy = why ?? \"\"; return BodyInput.Idle; }")
+                && sk.Contains("_st.FleeOrder = true; _st.FleeHealth = health; _st.FleeWhy = why ?? \"\";")
                 && sk.Contains("if ((health || _st.LeaveTaken || _st.BossFlee || _st.Category == CombatFightCategory.Jump || !_st.HasArm) && _st.CannotFlee(now)) return CannotFleeAnswer(why, now);")   // P1a (3.5.1-4): the answer table (with a melee weapon: fights on, as before)
                 && ru.Contains("flee = acts && !ef.CannotFlee && !call.NoFlee; fleeHealth = call.Health;"),
                 "InterimReleaseOn on, wiring: escape → Leave(…, call.Health) → a health flight (or fights on when it cannot flee); engage → the hook's flee / fleeHealth");
@@ -216,24 +214,52 @@ public static class CombatFactsTests
             Program.Check(AICombatDecide.Engage(full, PU).Fight && AICombatDecide.Engage(full, PU).Rule == "interim" && AICombatDecide.Engage(unknown, PU).Fight
                 && AICombatDecide.InterimRule(weak, PU).Rule == "unavoidable" && AICombatDecide.InterimRule(weak, PU).Health,
                 "중1 UnavoidableLeaveMaxHitsICanTake = 1: two hits to take (or unknown) → the interim fight; one hit can down me → the unavoidable leave (health)");
-            // 중5: no second health flight from the same enemy soon after one escaped, with my health not risen
-            Program.Check(P.HealthFleeRestSeconds == 30f && AICombatFlee.FleeRest(7, 10f, 80, 7, 80, 30f, P) && AICombatFlee.FleeRest(7, 10f, 80, 7, 60, 40f, P)
-                && !AICombatFlee.FleeRest(7, 10f, 80, 7, 81, 20f, P) && !AICombatFlee.FleeRest(7, 10f, 80, 8, 60, 20f, P) && !AICombatFlee.FleeRest(7, 10f, 80, 7, 60, 40.1f, P)
-                && !AICombatFlee.FleeRest(-1, -99f, 0, 7, 60, 20f, P) && !AICombatFlee.FleeRest(7, 10f, 80, -1, 60, 20f, P),
-                "중5 FleeRest: the same enemy within 30 s of a health escape from it and my health not above it then → rest; health risen, another enemy, later, none → as before");
-            // … the hook with that answer (pass, no flee): not taken, released with the reason — the decision model's, no second flight
+            // Re-entry after health escape is governed by RecoveryWait (4-hit or strong-foe 95% HP computed from HP and one-hit damage).
+            int maxHp = 100, normalOne = 33, strongOne = 35;
+            var rwBlock = new CombatEngageFacts
+            {
+                HasWeapon = true, HitsToKill = 4,
+                HitsICanTake = AICombatFacts.HitsICanTake(95, normalOne),
+                MaxHpHitsICanTake = AICombatFacts.HitsICanTake(maxHp, normalOne),
+                HpRatio = 95f / maxHp, RecoveryWait = true
+            };
+            var rwStay = new CombatEngageFacts
+            {
+                HasWeapon = true, HitsToKill = 4,
+                HitsICanTake = AICombatFacts.HitsICanTake(100, normalOne),
+                MaxHpHitsICanTake = AICombatFacts.HitsICanTake(maxHp, normalOne),
+                HpRatio = 100f / maxHp, RecoveryWait = true
+            };
+            var rwStrong = new CombatEngageFacts
+            {
+                HasWeapon = true, HitsToKill = 4,
+                HitsICanTake = AICombatFacts.HitsICanTake(95, strongOne),
+                MaxHpHitsICanTake = AICombatFacts.HitsICanTake(maxHp, strongOne),
+                HpRatio = 95f / maxHp, RecoveryWait = true
+            };
+            var rwStrongLow = new CombatEngageFacts
+            {
+                HasWeapon = true, HitsToKill = 4,
+                HitsICanTake = AICombatFacts.HitsICanTake(94, strongOne),
+                MaxHpHitsICanTake = AICombatFacts.HitsICanTake(maxHp, strongOne),
+                HpRatio = 94f / maxHp, RecoveryWait = true
+            };
+            Program.Check(!AICombatDecide.EngageRule(rwStay, P).Decided && !AICombatDecide.EngageRule(rwStrong, P).Decided
+                && AICombatDecide.EngageRule(rwBlock, P).Rule == "recovery-wait-flee" && AICombatDecide.EngageRule(rwBlock, P).Health
+                && AICombatDecide.EngageRule(rwStrongLow, P).Rule == "recovery-wait-flee",
+                "RecoveryWait re-entry: computed from HP/oneHit — allows 4+ hits or strong-foe >=95% HP, blocks normal foe at 3 hits and strong foe under 95%");
+            // C3: hook with Pass && !Flee takes via fallback CannotFleeAnswer (never releases)
             var st = new CombatScriptState(12);
-            CombatHookIn RIn(float now) => new CombatHookIn { SwitchOn = true, Supported = true, FightOn = true, FightN = 1, Candidate = true, LightThreat = true, Now = now };
-            Func<bool, CombatObserved> rest = taking => new CombatObserved { FightOn = true, FightN = 1, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, SafetyWhy = "", Pass = taking, Flee = false, FleeHealth = true, PassWhy = "한 대에 쓰러질 수 있고 (규칙 one-hit-down) — 같은 적에게서 체력 이유로 달아난 지 12초, 체력 그대로: 다시 달아나지 않음" };
+            CombatHookIn RIn(float now) => new CombatHookIn { Supported = true, FightOn = true, FightN = 1, Candidate = true, LightThreat = true, Now = now };
+            Func<bool, CombatObserved> rest = taking => new CombatObserved { FightOn = true, FightN = 1, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, SafetyWhy = "", Category = CombatFightCategory.Melee1, Pass = taking, Flee = false, FleeHealth = true, PassWhy = "회복 대기 중 — 도주 불가" };
             var ro = AICombatScript.Hook(RIn(1f), st, P, rest, () => true, () => false);
-            Program.Check(ro.ReleasedNow && !ro.Start && !st.FleeOrder && st.Released && st.ReleaseWhy.StartsWith("안 맡음 — ") && st.ReleaseWhy.Contains("다시 달아나지 않음"),
-                "중5 hook: the rested health leave is not taken (no FleeOrder) — released '안 맡음 — … 다시 달아나지 않음', the decision model's");
-            string bh = Src("AIBrain.CombatScript.cs"), kit = Src("AICombatScriptSkill.Kit.cs"), fl = Src("AICombatScriptSkill.Flee.cs"), sk2 = Src("AICombatScriptSkill.cs");
+            Program.Check(!ro.ReleasedNow && ro.Start && ro.Answered && !st.FleeOrder && !st.Released && st.InCharge && st.PassAnswer == CombatHandAnswer.FightOn,
+                "C3 hook: Pass without Flee takes via fallback CannotFleeAnswer (FightOn), never released");
+            string bh = Src("AIBrain.CombatScript.cs"), kit = Src("AICombatScriptSkill.Kit.cs"), fl = Src("AICombatScriptSkill.Flee.cs"), sk2 = Src("AICombatScriptSkill.cs"), ru2 = Src("AICombatRules.cs");
             int engAt = bh.IndexOf("pass = AICombatRules.Engage(server, player, now, run.St, run.Held, noMelee, out passWhy, out flee, out fleeHealth);", StringComparison.Ordinal);
-            int restAt = bh.IndexOf("if (pass && flee && fleeHealth && AICombatFlee.FleeRest(run.HealthEscFoe, run.HealthEscAt, run.HealthEscHp, run.St.HeldId, AICombatSense.Cur.Hp, now, CombatScriptParams.Default))", StringComparison.Ordinal);
-            Program.Check(engAt > 0 && restAt > engAt && bh.IndexOf("flee = false; run.FleeRests++;", restAt, StringComparison.Ordinal) > restAt && bh.Contains("COMBAT-SCRIPT fleerest fight=#")
-                && bh.Contains("if (end == CombatFlightEnd.Escaped && run.St != null && run.St.FleeHealth) { run.HealthEscFoe = ep.FoeId; run.HealthEscAt = now;"),
-                "중5 wiring: a health flight that escaped is remembered (enemy, time, health); the engage observation then turns the rested health leave into a pass without flight (one fleerest line)");
+            Program.Check(engAt > 0 && bh.Contains("SetCombatRecoveryWait(true, \"engage-health-flee\")") && sk2.Contains("AIBrain.SetCombatRecoveryWait(true, \"health-flee-start\")")
+                && ru2.Contains("RecoveryWait = AIBrain.CombatScriptRecoveryWait") && !ru2.Contains("SetCombatRecoveryWait(") && !bh.Contains("CombatScriptFleeRestNow"),
+                "RecoveryWait wiring: Engage reads CombatScriptRecoveryWait; health flee sets RecoveryWait only when flight starts (not inside Escape)");
             // 중2: an eat under way is dropped by a leave and by the way back to the fight after a flight that could not be made
             int leaveAt = sk2.IndexOf("private BodyInput Leave(", StringComparison.Ordinal), dropAt = sk2.IndexOf("DropEat(\"leave\", now);", StringComparison.Ordinal), fleeOrderAt = sk2.IndexOf("_st.FleeOrder = true; _st.FleeHealth = health;", StringComparison.Ordinal);
             int fcAt = fl.IndexOf("private BodyInput FleeCannot(", StringComparison.Ordinal), fcDrop = fl.IndexOf("DropEat(\"cannotflee\", now);", StringComparison.Ordinal), fcFight = fl.IndexOf("return Fight(server, player, now);", fcAt, StringComparison.Ordinal);
@@ -275,7 +301,7 @@ public static class CombatFactsTests
         foreach (var f in System.IO.Directory.GetFiles(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), "*.cs", System.IO.SearchOption.AllDirectories))
             if (System.Text.RegularExpressions.Regex.IsMatch(System.IO.File.ReadAllText(f), @"AICombatRules\.[A-Z]")) callers.Add(System.IO.Path.GetFileName(f));
         callers.Sort(StringComparer.Ordinal);
-        Program.Check(string.Join(",", callers) == "AIApproachRules.cs,AIBody.Commands.cs,AIBrain.CombatScript.cs,AICombatArms.cs,AICombatScriptSkill.Commit.cs,AICombatScriptSkill.Flee.cs,AICombatScriptSkill.Many.cs,AICombatScriptSkill.Shoot.cs,AICombatScriptSkill.cs", /* ⑥r 2026-11-26: the many body's escape with others; 2d-1a review: the charge body reads my armour; 재실기 3: the test command hp onehit (testcmds.on only) reads my effects */ "wiring: only the combat script's own files (and the hp onehit test command) call AICombatRules (switch off: never reached): " + string.Join(",", callers));
+        Program.Check(string.Join(",", callers) == "AIApproachRules.cs,AIBody.Commands.cs,AIBrain.CombatScript.cs,AICombatArms.cs,AICombatScriptSkill.Commit.cs,AICombatScriptSkill.Flee.cs,AICombatScriptSkill.GuardApproach.cs,AICombatScriptSkill.Many.cs,AICombatScriptSkill.Shoot.cs,AICombatScriptSkill.cs,AIEdge.Reach.cs", /* ⑥r 2026-11-26: the many body's escape with others; 2d-1a review: the charge body reads my armour; 재실기 3: the test command hp onehit (testcmds.on only) reads my effects; C2 guard-help evaluation in AIEdge.Reach; guard-breach C4 re-evaluation in AICombatScriptSkill.GuardApproach */ "wiring: only the combat script's own files (and the hp onehit test command) call AICombatRules (switch off: never reached): " + string.Join(",", callers));
 
         // ---- the per-kind measure tally (design 2.3, 9.3-5): the lunge and the hit's delay per kind, kept over fights
         var m = new CombatMeasure();

@@ -185,17 +185,15 @@ public static class PrepBudgetTests
             // each pair: the ahead line, then the ask it measures for (the same file, the ahead first and close before it)
             var pairs = new (string file, string ahead, string ask)[]
             {
-                ("AIBrain.Candidates.cs", "if (l != null) foreach (var c in l.ToArray()) if (c.kind == \"dig\") foreach (var step in AheadPlan(c.tile)) yield return step;", "var alist = AICandidateAssembler.Select(ain,"),
+                ("AIBrain.Candidates.cs", "if (l != null) foreach (var c in l.ToArray()) if (c.kind == \"dig\") foreach (var step in AheadPlan(c.tile)) yield return step;", "alist = AICandidateAssembler.Select(ain,"),
                 ("AIBrain.Candidates.cs", "foreach (var step in AheadPlan(aback[ac].tile)) yield return step;", "string fact = oc.kind == \"dig\" ? (oc.digEdgeOk == null ? AIPlaceGoal.EdgeText(PlanC(server, player, oc.tile, out _)).Trim()"),
                 ("AIBrain.Candidates.cs", "if (c.kind == \"dig\" && AIInventory.IsAreaRepresentativeWalk(c.key)) foreach (var step in AheadPlan(c.tile)) yield return step;", "list.RemoveAll(c => c.kind == \"dig\" && AIInventory.IsAreaRepresentativeWalk(c.key) && PlanC(server, player, c.tile, out _) == null);"),
                 ("AIBrain.Candidates.cs", "foreach (var step in AheadPlan(c.tile, noExplosive: true)) yield return step;", "var round = PlanC(server, player, c.tile, out _, noExplosive: true);"),
-                ("AIBrain.Candidates.Combat.cs", "if (!prefetch && cur is RetreatSkill rsAhead) foreach (var step in AheadOpen(rsAhead.Point)) yield return step;", "var rp0 = TunnelPlan.RetreatWalk(OpenPlanC(server, player, rs.Point, out _), null);"),
-                ("AIBrain.Candidates.Combat.cs", "foreach (var step in AheadOpen(et)) yield return step;", "var openWay = OpenPlanC(server, player, et, out _);"),
-                ("AIBrain.Candidates.Combat.cs", "foreach (var step in AheadOpen(nt)) yield return step;", "var nw = OpenPlanC(server, player, nt, out _);"),
+                ("AIBrain.Candidates.Combat.cs", "foreach (var step in AheadRetreat(spawn)) yield return step;", "var rp = OpenPlanC(server, player, spawn, out string rwhy);"),
                 ("AIBrain.Candidates.Gather.cs", "foreach (var step in AheadOpen(s)) yield return step;", "var ow = OpenPlanC(server, player, s, out _);"),
                 ("AIBrain.Candidates.Gather.cs", "if (plan != null && plan.walls.Count > 0) foreach (var step in AheadBesides(t, plan)) yield return step;", "BreaksBesideOpenWay(server, player, t, plan)) continue;"),
-                ("AIBrain.Candidates.Explore.cs", "foreach (var step in AheadPlan(f.t, noExplosive: blind)) yield return step;", "try { plan = blind ? AIBrain.MoveScriptBlindPlan(server, player, f.t, out planWhy) : PlanC(server, player, f.t, out planWhy); }"),
-                ("AIBrain.Loop.Build.cs", "foreach (var step in TimedSteps(b.CombatRetreatAhead(), \"cand.combat\")) yield return step;", "using (AIFrameProf.S(\"cand.combat\")) b.CombatOptions();"),
+                ("AIBrain.Candidates.Explore.cs", "foreach (var step in AheadPlan(f.t, noExplosive: true, allowEdge: trappedNow, closeWall: trappedNow ? null : placedCloser, strictEdge: !trappedNow, maxFills: maxFills)) yield return step;", "try { plan = AIBrain.MoveScriptBlindPlan(server, player, f.t, trappedNow, placedCloser, out planWhy, maxFills: maxFills); blockKind = AITunnel.LastBlockKind; }"),
+                ("AIBrain.Loop.Build.cs", "foreach (var step in TimedSteps(b.CombatRetreatAhead(), \"cand.combat\")) yield return step;", "using (AIFrameProf.S(\"cand.combat\")) b.RetreatOptions();"),
             };
             var bad = new List<string>();
             foreach (var (file, ahead, ask) in pairs)
@@ -209,9 +207,9 @@ public static class PrepBudgetTests
                 && combat.Contains("if ((math.distance(o.pos.xz, (float2)spawn) > 4f || baseIn && !meIn) && $\"retreat:{spawn.x},{spawn.y}\" != curKey)")
                 && combat.Contains("if ((math.distance(o.pos.xz, (float2)spawn) > 4f || baseIn && !meIn) && k != curKey)");
             bool infra = prep.Contains("if (shared) yield break;")
-                && prep.Contains("bool took = owner != null && owner.TakePrewarmed(target, walkOnly, noExplosive, !single, out pw);");
+                && prep.Contains("bool took = owner != null && owner.TakePrewarmed(target, policy, !single, out pw, maxFills);");
             Program.Check(bad.Count == 0 && retreatSame && infra,
-                $"PF10. S2: each candidate site that asked a route whole in its step measures it ahead right before the ask (AssembleSteps 4, Enemies 3, the retreat option, breakables, items, dig-out); the retreat ahead reads the same point and condition as CombatOptions; shared-tree queries are not measured ahead; PlanC takes an ahead plan of the ask's kind{(bad.Count > 0 ? ": missing " + string.Join(" / ", bad) : "")}");
+                $"PF10. S2: each candidate site that asked a route whole in its step measures it ahead right before the ask (AssembleSteps 4, the retreat option, breakables, items, dig-out); the retreat ahead reads the same point and condition as RetreatOptions; shared-tree queries are not measured ahead; PlanC takes an ahead plan of the ask's kind{(bad.Count > 0 ? ": missing " + string.Join(" / ", bad) : "")}");
         }
         // ---------------------------------------------------------------- PF9 the wiring (source)
         {

@@ -583,7 +583,7 @@ public static partial class YesNoTests
         Console.WriteLine($"  [note] files using AIYesNo besides its own: {(users.Count == 0 ? "none" : string.Join(", ", users))}");
         Program.Check(game.Contains("new UnityWebRequest(AIDecisionsApi.Settings().Url, \"POST\")") && game.Contains("\"Bearer \" + AIDecisionsApi.ApiKey()") && game.Contains("AIDecisionsApi.Read(req)") && game.Contains("AIDecisionsApi.AddUsage(tokens, usd)") && game.Contains("AIDecisionsApi.Settings().model") && game.Contains("AIDecisionsApi.KeyMissing") && game.Contains("monthlyCapUsd")
             && !game.Contains("GetEnvironmentVariable") && game.Contains("op.completed +=") && !game.Contains("File.Exists("),
-            "wiring (source): the game side uses the existing decision call code for the address, the key, reading the answer, the model, the usage count and the cost cap (the request itself is made as AIDecisionsApi.Post makes it, with the completion time noted); it reads no key of its own");
+            "wiring (source): shared API supplies the address, key, response reader, model, usage and cap. The yes/no request records its own completion time.");
     }
 
     // a caller's loop: every step it asks and reads the handle it just got (the documented tick form)

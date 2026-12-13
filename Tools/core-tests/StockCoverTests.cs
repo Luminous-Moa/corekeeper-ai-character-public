@@ -123,13 +123,21 @@ public static class StockCoverTests
                 $"STK-cover C5 on a running take (4 of 6 moved, outpost {outpost}): its rest 2 is filled ({string.Join(" | ", put.ConvertAll(s => s.Text))}), the take restarts with nothing left (Covered {take.Covered})");
         }
         string share = NoComments(Src("AIPlanner.Share.cs")), mat = NoComments(Src("AIPlanner.Materials.cs")), k3 = NoComments(Src("AIPlanner.CraftK3.cs"));
-        Program.Check(Count(share + mat + k3, "PlanFrom(server, player, ") == 5 && Body(mat, "private static bool C5Fill(").Contains("var rest = PlanFrom(server, player, i, ref w);")
-                      && Body(mat, "private static void ReceiveFill(").Contains("var plan = PlanFrom(server, player, 0, ref w);")
-                      && Body(share, "private static void PublishShareWalk(").Contains("var rest = PlanFrom(server, player, at, ref w);")
+        bool Scoped(string body, string start, string calculation, bool publish = false)
+        {
+            string owner = publish ? "w == null ? new AITunnel.MaterialPlans() : null" : "new AITunnel.MaterialPlans()";
+            return Regex.Replace(body, @"\s+", " ").Contains($"using (var materialPlans = {owner}) {{ {start}, ref w, materialPlans); {calculation}; }}");
+        }
+        Program.Check(Count(share + mat + k3, "PlanFrom(server, player, ") == 5
+                      && Scoped(Body(mat, "private static bool C5Fill("), "var rest = PlanFrom(server, player, i", "f = AIPlanMaterials.Fill(rest, w)")
+                      && Scoped(Body(mat, "private static void ReceiveFill("), "var plan = PlanFrom(server, player, 0", "f = AIPlanMaterials.Fill(plan, w)")
+                      && Scoped(Body(share, "private static void PublishShareWalk("), "var rest = PlanFrom(server, player, at", "r = AIPlanMaterials.Walk(rest, w, at)", publish: true)
                       && Body(share, "internal static bool EmptyTakeRecheck(").Contains("var rest = PlanFrom(server, player, i + 1, ref w);")
-                      && k3.Contains("var rest = PlanFrom(server, player, i, ref w);") && Count(share + mat + k3, "WalkSteps(") == 2
+                      && Scoped(Body(k3, "private static K3Facts K3Collect("), "var rest = PlanFrom(server, player, i", "fill = AIPlanMaterials.Fill(rest, w)")
+                      && Count(share + mat + k3, "WalkSteps(") == 2
+                      && Body(share, "private static List<PlanStep> PlanFrom(").Contains("if (w == null) w = PlanWorldNow(server, player, rest.FindAll(x => x != null), materialPlans);")
                       && Body(share, "private static List<PlanStep> PlanFrom(").Contains("rest[0] = AIPlanShare.Remaining(cur, done,"),
-            "STK-cover one place makes the plan from a step as walks count it (PlanFrom: the running step as its rest) — P1 · P2, C5, the share walk, K3 and the empty take all use it");
+            "STK-cover PlanFrom counts the running step's rest. Only receive, C5, K3 and a new share world own material plans through Fill/Walk. Empty take stays independent.");
 
         // ---- one place puts a Fill's steps in and marks the take (AIPlanQueue.InsertFill): a step not in the plan gets nothing
         steps = Plan(out take); f = AIPlanMaterials.Fill(steps, World(0, 10));
@@ -147,7 +155,7 @@ public static class StockCoverTests
         Program.Check(prep.Contains("if (CoveredTakeGate(server, player, st) || ChestStepGate(") && prep.Contains("CheckGoal(server, player, st.Do, st.Item, st.GoalCount,")
                       && Body(pl, "private static void StartNextStep(").Contains("SetGoalFrom(server, player, st.Do, st.Item, st.GoalCount,")
                       && Body(pm, "private static void StartCurrentStep(").Contains("SetGoalFrom(server, player, st.Do, st.Item, st.GoalCount,")
-                      && Body(pm, "private static bool CoveredTakeGate(").Contains("if (S.Plan.HasNext) { AddEvent(ev, true); S._planNext = true; return true; }"),
+                      && Body(pm, "private static bool CoveredTakeGate(").Contains("if (S.Plan.HasNext) { AddEventRecord(EventRecord.CraftMaterialsCoveredPass("),
             "STK-cover the step start: a take with nothing left is passed over (CoveredTakeGate), any other step is checked and set with GoalCount");
     }
 

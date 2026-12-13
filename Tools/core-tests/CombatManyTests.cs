@@ -52,9 +52,8 @@ public static partial class CombatManyTests
         Program.Check(AICombatHandoff.ScriptTakes(CombatFightCategory.ManyRanged) && !AICombatHandoff.ScriptTakes(CombatFightCategory.Many) && AICombatHandoff.HasBody(CombatFightCategory.ManyRanged) && AICombatHandoff.Word(CombatFightCategory.ManyRanged) == "⑥r-manyRanged",
             "CMY ⑥r: the script takes ⑥r (a body, the word ⑥r-manyRanged); ⑥many stays refused");
         Program.Check(AICombatHandoff.Answer(CombatHandBranch.Stuck, CombatFightCategory.ManyRanged) == CombatHandAnswer.Flee && AICombatHandoff.Answer(CombatHandBranch.NonHealthCannotFlee, CombatFightCategory.ManyRanged) == CombatHandAnswer.FightOn
-            && AICombatHandoff.Answer(CombatHandBranch.SafetyRefused, CombatFightCategory.ManyRanged) == CombatHandAnswer.SafetyHold && AICombatHandoff.Answer(CombatHandBranch.Emergency, CombatFightCategory.ManyRanged) == CombatHandAnswer.HandBack
-            && AICombatHandoff.Answer(CombatHandBranch.FleeRest, CombatFightCategory.ManyRanged) == CombatHandAnswer.Hold,
-            "CMY ⑥r: Answer — no progress runs away, cannot flee fights on, refused holds, emergency hands back, the rest holds (never the decision model)");
+            && AICombatHandoff.Answer(CombatHandBranch.SafetyRefused, CombatFightCategory.ManyRanged) == CombatHandAnswer.None && AICombatHandoff.Answer(CombatHandBranch.Emergency, CombatFightCategory.ManyRanged) == CombatHandAnswer.HandBack,
+            "CMY ⑥r (C3): Answer — no progress runs away, cannot flee fights on, refused is None (no hold), emergency hands back");
         var two = new List<CombatThreatInfo> { cav, slime };
         Program.Check(AICombatScript.ManyBodyOk(two, true, true, P, out bool r1, out _) && r1 && AICombatScript.ManyBodyOk(new List<CombatThreatInfo> { cav, slime, brute, cav, cav, slime, slime, cav, cav, slime, slime }, true, true, P, out _, out _),
             "CMY many body: melee + jump with a ranged weapon is ⑥r; eleven of melee / jump / charge (no upper limit)");
@@ -89,7 +88,7 @@ public static partial class CombatManyTests
         public readonly CombatScriptState St = new CombatScriptState(7);
         public CombatScriptParams Pm = new CombatScriptParams();
         public CombatSafety Safety = CombatSafety.Ok; public int Mine = 1; public CombatFightCategory Cat = CombatFightCategory.Jump;
-        public CombatHookOut Run(float now, bool dodging = false, bool mine = true) => AICombatScript.Hook(new CombatHookIn { SwitchOn = true, Supported = true, FightOn = true, FightN = 1, SkillMine = mine, Event = true, Candidate = true, LightThreat = true, Now = now, Dodging = dodging }, St, Pm,
+        public CombatHookOut Run(float now, bool dodging = false, bool mine = true) => AICombatScript.Hook(new CombatHookIn { Supported = true, FightOn = true, FightN = 1, SkillMine = mine, Event = true, Candidate = true, LightThreat = true, Now = now, Dodging = dodging }, St, Pm,
             taking => new CombatObserved { FightOn = true, FightN = 1, Threats = Mine, Mine = Mine, Safety = Safety, SafetyWhy = "why", Category = Cat }, () => true, () => false);
     }
     static void Hook()
@@ -100,10 +99,10 @@ public static partial class CombatManyTests
         h.Mine = 2; h.Cat = CombatFightCategory.ManyRanged; var o2 = h.Run(2f);
         Program.Check(took && o2.Shifted && o2.ShiftFrom == CombatFightCategory.Jump && o2.ShiftTo == CombatFightCategory.ManyRanged && h.St.Category == CombatFightCategory.ManyRanged && h.St.Retakes == 0 && !h.St.SafetyHeld && h.St.InCharge && !o2.Start,
             "CMY hook: 1:1 (⑦b) in charge, a second slime → shift to ⑥r at the next heavy observation (no retake, no hold, not started again)");
-        // the switch off: the observation says ⑥many / ManyThreats → held as before
+        // C3: safety refusal while in charge stays in charge (no SafetyHold, no decider hand-off)
         var off = new HFake(); off.Run(1f); off.Mine = 2; off.Cat = CombatFightCategory.Many; off.Safety = CombatSafety.ManyThreats; var oo = off.Run(2f);
-        Program.Check(oo.HeldNow && off.St.SafetyHeld && !off.St.InCharge && off.St.Category == CombatFightCategory.Jump && !oo.Shifted,
-            "CMY hook off: combatmanyranged.off — the same SafetyHold as before (no shift)");
+        Program.Check(!oo.HeldNow && !off.St.SafetyHeld && off.St.InCharge && oo.Handled && off.St.Category == CombatFightCategory.Jump && !oo.Shifted,
+            "CMY hook (C3): safety refusal while in charge keeps script in charge (no SafetyHold, no shift)");
         // 2 ↔ 1 blinks 0.3 s apart: stays ⑥r
         int shifts0 = h.St.CategoryShifts;
         for (int k = 0; k < 5; k++) { h.Mine = 1; h.Cat = CombatFightCategory.Jump; h.Run(3f + k * 0.6f); h.Mine = 2; h.Cat = CombatFightCategory.ManyRanged; h.Run(3.3f + k * 0.6f); }
@@ -119,9 +118,9 @@ public static partial class CombatManyTests
         // N2: ⑥r and the observation sees nobody targeting me (None) — no shift (the fight's tail)
         h.Mine = 0; h.Cat = CombatFightCategory.None; h.Run(13f); h.Run(14f);
         Program.Check(h.St.Category == CombatFightCategory.ManyRanged, "CMY hook N2: ⑥r with nobody targeting me (None) — no shift");
-        // R3 (가): the ranged weapon lost — the observation is ⑥many / ManyThreats → SafetyHold (as the decision model's before)
+        // C3: ranged weapon lost / ManyThreats while in charge stays in charge (no SafetyHold)
         h.Mine = 2; h.Cat = CombatFightCategory.Many; h.Safety = CombatSafety.ManyThreats; var r3 = h.Run(15f);
-        Program.Check(r3.HeldNow && h.St.SafetyHeld && !h.St.InCharge, "CMY hook R3 (가): ⑥r and the ranged weapon gone — the valve holds the fight (SafetyHold)");
+        Program.Check(!r3.HeldNow && !h.St.SafetyHeld && h.St.InCharge && r3.Handled, "CMY hook R3 (C3): ManyThreats while in charge keeps script in charge (no SafetyHold)");
         // the take of ⑥r itself: category ⑥r at the take
         var t = new HFake { Mine = 3, Cat = CombatFightCategory.ManyRanged }; var to = t.Run(1f);
         Program.Check(to.Start && t.St.Category == CombatFightCategory.ManyRanged && t.St.InCharge, "CMY hook: a ⑥r observation is taken as ⑥r");
@@ -135,8 +134,16 @@ public static partial class CombatManyTests
         var many = AICombatDecide.ManyEscape(one, 1, 4, 1);
         var call = AICombatDecide.EscapeRule(many, P);
         var callOne = AICombatDecide.EscapeRule(one, P);
-        Program.Check(many.WorstHitsICanTake == 1 && many.SumHitsToKill == 4 && many.TargetHitsToKill == 4 && call.Decided && !call.Fight && call.Rule == "one-hit-down" && callOne.Fight && callOne.Rule == "one-swing-left",
-            "CMY escape R1: the target one swing left but the caveling's hit downs me — with others the 'one swing left' row is not taken and the dying target is left out (the caveling's 4 swings): leave (1:1 the same facts stay)");
+        var two = new CombatEscapeFacts { Threats = 2, TargetHitsToKill = 2, WorstHitsICanTake = 2, SumHitsToKill = 2 };
+        var manyTwo = AICombatDecide.ManyEscape(two, 1, 4, 1);
+        var callTwo = AICombatDecide.EscapeRule(manyTwo, P);
+        var manyGone = AICombatDecide.ManyEscape(one, 1, 4, 1, targetGone: true);
+        var callGone = AICombatDecide.EscapeRule(manyGone, P);
+        Program.Check(many.WorstHitsICanTake == 1 && many.SumHitsToKill == 4 && many.TargetHitsToKill == 1 && call.Fight && call.Rule == "one-swing-left"
+            && callOne.Fight && callOne.Rule == "one-swing-left"
+            && manyTwo.TargetHitsToKill == 2 && callTwo.Decided && !callTwo.Fight && callTwo.Rule == "one-hit-down"
+            && manyGone.TargetHitsToKill == 4 && callGone.Decided && !callGone.Fight && callGone.Rule == "one-hit-down",
+            "CMY escape: target 1-swing-left keeps actual TargetHitsToKill (one-swing-left); 2 swings left or target gone leaves");
         var none = AICombatDecide.ManyEscape(one, 0, 0, 0);
         Program.Check(none.Equals(one), "CMY escape: no others — the facts as before (1:1 unchanged)");
         var sat = AICombatDecide.ManyEscape(new CombatEscapeFacts { Threats = 2, TargetHitsToKill = int.MaxValue, SumHitsToKill = int.MaxValue, WorstHitsICanTake = 3 }, 5, int.MaxValue, 1);
@@ -252,7 +259,7 @@ public static partial class CombatManyTests
                 "CMY 재검수 2 차단 1: ⑥r with no other threat and after ⑥r → 1:1 — the target by its own record (leave at 30 against a reckoned 33); SetHeld puts the new one's record into st.OneHitSeen");
         }
         // 중요 1 / 사소 4
-        Program.Check(!AICombatMany.EngagePass(true, false) && AICombatMany.EngagePass(true, true) && !AICombatMany.EngagePass(false, true) && brain.Contains("if (!AICombatMany.EngagePass(lc.Leave, canFlee)) return;") && brain.Contains("now, true);   // 검수 1 사소 4"),
+        Program.Check(!AICombatMany.EngagePass(true, false) && AICombatMany.EngagePass(true, true) && !AICombatMany.EngagePass(false, true) && brain.Contains("if (!AICombatMany.EngagePass(lc.Leave || recLeave, canFlee)) return;") && brain.Contains("now, true);   // 검수 1 사소 4"),
             "CMY 검수 1 중요 1 / 사소 4: a ⑥r take's health leave with no way to run is taken (no Release); the engage leave sums the swings (R1)");
         // 중요 2: the corner's no-gain reads the longest way that does not go deeper, not the way picked
         var g = Ground(0f, 0f, (x, y) => x == -2 && y == 0);
@@ -331,6 +338,7 @@ public static partial class CombatManyTests
     {
         public string Name; public int Runs; public Func<int, Random, List<Foe>> Make; public Func<int, int, bool> Wall = (x, y) => false; public bool Melee = true; public Func<float, float, bool> Block = (x, y) => false; public float StartHp = 100f; public float MeX, MeY; public float Seconds = 60f; public bool Lunge;
         public Func<int, int, bool> Slow; public float SlowK = 0.5f;   // 검수 4 중요 3: slime floor (null: none — the old scenes unchanged), its walk factor
+        public bool UseEngageClock; public float ClockOffset;        // production engage-clock mode for ManyEscape simulation checks
     }
     sealed class Tally { public int Downs, Hits, Overlap, Kills, Runs, Escapes, Shots, Corners, Switches, Reopens, MeleeRuns, UnknownIn, FoesTotal; public float Time, DodgeTime, Flips, ShotHits; public int SecondShotHits; public int ReopenRuns; public int Swings, RelaxedSwings, SwingRuns, RelaxedRuns, StuckCornerRuns, ShortWayCornerRuns, StuckSeenRuns, StandShots;
         // 결함 1 (orbit-measure): Zone 안 시간, 벽 1.75칸 안 시간, 출발점 최대 거리 합, 적 옆 비집기, kite 걸음 종류, FreeRun 수, Frame 시간(ticks)
@@ -409,13 +417,29 @@ public static partial class CombatManyTests
                     }
                     T.Add(t);
                 }
-                // the escape (the product's rows): the worst one hit of all, the swings summed
-                int worstTake = int.MaxValue, sum = 0, tg0 = mem.TargetId; int tHits = 1; int cnt = 0;
-                foreach (var f in foes) { if (!f.Alive || f.Kind == ManyKind.Unknown || !f.OnMe) continue; cnt++; int take = AICombatFacts.HitsICanTake((int)hp, f.Dmg); worstTake = Math.Min(worstTake, take); sum += (f.Hp + 31) / 32; if (f.Id == tg0) tHits = (f.Hp + 31) / 32; }
-                if (cnt > 0)
+                // Escape rows using production target/others separation (actual TargetHitsToKill, no sum - tHits underflow).
+                Foe escTgt = null; float escBestD = float.MaxValue;
+                foreach (var f in foes)
                 {
-                    var one = new CombatEscapeFacts { Threats = cnt, TargetHitsToKill = tHits, WorstHitsICanTake = worstTake, SumHitsToKill = tHits };
-                    var xf = cnt > 1 ? AICombatDecide.ManyEscape(new CombatEscapeFacts { Threats = cnt, TargetHitsToKill = tHits, WorstHitsICanTake = worstTake, SumHitsToKill = tHits }, worstTake, sum - tHits, cnt - 1) : one;
+                    if (!f.Alive || f.Kind == ManyKind.Unknown || !f.OnMe) continue;
+                    if (f.Id == mem.TargetId) { escTgt = f; break; }
+                    float fd = Dist(meX, meY, f.X, f.Y);
+                    if (fd < escBestD) { escBestD = fd; escTgt = f; }
+                }
+                if (escTgt != null)
+                {
+                    int tHits = (escTgt.Hp + 31) / 32;
+                    int tTake = AICombatFacts.HitsICanTake((int)hp, escTgt.Dmg);
+                    int otherWorst = int.MaxValue, otherSum = 0, otherCnt = 0;
+                    foreach (var f in foes)
+                    {
+                        if (f == escTgt || !f.Alive || f.Kind == ManyKind.Unknown || !f.OnMe) continue;
+                        otherCnt++;
+                        otherWorst = Math.Min(otherWorst, AICombatFacts.HitsICanTake((int)hp, f.Dmg));
+                        otherSum += (f.Hp + 31) / 32;
+                    }
+                    var one = new CombatEscapeFacts { Threats = 1 + otherCnt, TargetHitsToKill = tHits, WorstHitsICanTake = tTake, SumHitsToKill = tHits, HasEngageClock = sc.UseEngageClock, EngageElapsed = sc.ClockOffset + now };
+                    var xf = otherCnt > 0 ? AICombatDecide.ManyEscape(one, otherWorst, otherSum, otherCnt) : one;
                     var call = AICombatDecide.EscapeRule(xf, P);
                     if (call.Decided && !call.Fight && call.Health) { ta.Escapes++; escaped = true; break; }
                 }
@@ -616,6 +640,8 @@ public static partial class CombatManyTests
         Program.Check(s13.Corners == 0 && s13.Shots > 0, $"CMY model corner, no melee weapon: the bow stays (shots, no switch) — {res[res.Count - 1]}");
         var s14 = Do(new Scene { Name = "weak start caveling1 slime2", Runs = 10, StartHp = 45f, Make = (i, r) => new List<Foe> { new Foe { Id = 1, Kind = ManyKind.Melee, X = 7f, Y = 0f, Chase = 4.8f, Dmg = 50 }, new Foe { Id = 2, Kind = ManyKind.Jump, X = -5f, Y = 1f, Chase = 1.5f, Dmg = 12, Hp = 40 }, new Foe { Id = 3, Kind = ManyKind.Jump, X = -5f, Y = -1f, Chase = 1.5f, Dmg = 12, Hp = 40 } } });
         Program.Check(s14.Downs == 0 && s14.Escapes >= 1, $"CMY model the strong one not the target (B2/R1): the leave by the caveling's one hit, down 0 — {res[res.Count - 1]}");
+        var s14Clock = Do(new Scene { Name = "clocked low-hits many", Runs = 5, StartHp = 80f, UseEngageClock = true, ClockOffset = 10f, Make = (i, r) => new List<Foe> { new Foe { Id = 1, Kind = ManyKind.Melee, X = 7f, Y = 0f, Chase = 4.8f, Dmg = 45, Hp = 120 }, new Foe { Id = 2, Kind = ManyKind.Jump, X = -5f, Y = 1f, Chase = 1.5f, Dmg = 12, Hp = 60 } } });
+        Program.Check(s14Clock.Downs == 0 && s14Clock.Escapes == s14Clock.Runs, $"CMY model clocked low-hits escape: after 10s with 2-hit non-target and 2-hit target, escapes every run — {res[res.Count - 1]}");
         foreach (var l in res) Console.WriteLine("    CMY " + l);
     }
 
@@ -627,13 +653,13 @@ public static partial class CombatManyTests
         int iMany = skill.IndexOf("if (ManyShiftSeen(server, player, sense, target, now)) return ManyFight(server, player, now, sense, target);", StringComparison.Ordinal);
         int iRetry = skill.IndexOf("if (_st.FleeRetry)\n", StringComparison.Ordinal); if (iRetry < 0) iRetry = skill.IndexOf("if (_st.FleeRetry)\r\n", StringComparison.Ordinal);
         Program.Check(iHold > 0 && iMany > iHold && iRetry > iMany, "CMY wiring R2: the many body's branch right after HoldRetryGo, before the 1:1 flight-retry block");
-        Program.Check(brain.Contains("AICombatScript.ManyBodyOk(run.Mine, hasRanged, AICombatSwitch.ManyRanged") && brain.Contains("run.Many = true; safety = CombatSafety.Ok; why = run.ManyWhy;") && brain.Contains("ManyBody = run.Many")
-            && brain.IndexOf("if (run.St.Ranged) noMelee = false;", StringComparison.Ordinal) > brain.IndexOf("CombatScriptManyTake(server, player, run);", StringComparison.Ordinal) && brain.Contains("if (!AICombatSwitch.Ranged || run.Mine.Count != 1) return;"),
-            "CMY wiring 2.2: the ranged read before the valve, the '유효 safety' (why = ManyWhy, N4), the category input, the :606 skip only with the ranged weapon set (N5); the 1:1 ranged take untouched");
+        Program.Check(brain.Contains("AICombatScript.ManyBodyOk(run.Mine, hasRanged, true") && brain.Contains("run.Many = true; safety = CombatSafety.Ok; why = run.ManyWhy;") && brain.Contains("ManyBody = !anyBoss && run.Many")
+            && brain.IndexOf("if (run.St.Ranged) noMelee = false;", StringComparison.Ordinal) > brain.IndexOf("CombatScriptManyTake(server, player, run);", StringComparison.Ordinal) && brain.Contains("if (run.Mine.Count != 1) return;"),
+            "CMY wiring 2.2: the ranged read before the valve, the '유효 safety' (why = ManyWhy, N4), the !anyBoss-guarded category input, the skip only with the ranged weapon set (N5); the 1:1 ranged take untouched");
         Program.Check(!shoot.Contains("ManyArmLost") && !many.Contains("ManyArmLost") && shoot.Contains("_st.Category != CombatFightCategory.ManyRanged && _shStretchShots > 0") && many.Contains("bool noArmHold = _st.HoldNoStrike && !_st.Ranged && _st.MeleeSlot < 0;"),
             "CMY wiring (근접여러마리 설계 1.2) / I5: no ranged weapon left in ⑥r — the melee one (ToMelee, ⑥m), no melee either: the weapon leave; the no-weapon hold dodges and walks away; the 1:1 no-progress row skipped in ⑥r");
-        Program.Check(sw.Contains("combatmanyranged.off") && rules.Contains("IList<AICombatSense.Foe> others = null") && rules.Contains("AICombatDecide.ManyEscape(") && many.Contains("AICombatRules.Escape(server, player, target, sense, _st, now, others, AIBrain.CombatScriptSeen)"),
-            "CMY wiring: the switch file combatmanyranged.off; the escape with the other threats only from the many body (others = null elsewhere)");
+        Program.Check(!sw.Contains("combatmanyranged.off") && rules.Contains("IList<AICombatSense.Foe> others = null") && rules.Contains("AICombatDecide.ManyEscape(") && many.Contains("AICombatRules.Escape(server, player, target, sense, _st, now, others, AIBrain.CombatScriptSeen)"),
+            "CMY wiring: combatmanyranged.off removed (always enabled); the escape with the other threats only from the many body (others = null elsewhere)");
         Program.Check(many.Contains("_st.Progress(-2,") && many.Contains("RangedStuckSeconds") && many.Contains("ManyAllOff(now, P)"),
             "CMY wiring 3.8: the progress over every threat (id −2), 8 s no damage → leave, OffTarget = all threats");
     }

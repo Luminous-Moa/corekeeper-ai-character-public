@@ -107,10 +107,17 @@ public static class AIPlaceSpot
         return OptionsOn(g, item, out note);
     }
     private static List<PlaceOption> OptionsOn(PlaceGridInput g, ObjectID item, out string note)
+        => OptionsOn(g, item, out note, out _);
+    private static List<PlaceOption> OptionsOn(PlaceGridInput g, ObjectID item, out string note, out string noteShape)
     {
         var all = AIPlaceGrid.All(g, out int looked, out int impossible);
         note = $"{item} 놓을 수 있는 자리 {all.Count}곳({SearchR}칸 안 {looked}곳 중 {impossible}곳은 놓을 수 없음: 막힘·물건·물·코어 스폰 받침·내 칸·못 감·게임이 잠시 거절)";
-        if (!g.onLand) { string wn = AIPlaces.WaterOnlyNote(item.ToString(), all.Count, SearchR); if (wn != "") note += "; " + wn; }   // 실게임3 R-b
+        noteShape = $"{item} 놓을 수 있는 자리 #곳(#칸 안 #곳 중 #곳은 놓을 수 없음: 막힘·물건·물·코어 스폰 받침·내 칸·못 감·게임이 잠시 거절)";
+        if (!g.onLand)
+        {
+            string wn = AIPlaces.WaterOnlyNote(item.ToString(), all.Count, SearchR);
+            if (wn != "") { note += "; " + wn; noteShape += "; " + AIPlaces.WaterOnlyNoteShape(item.ToString(), all.Count); }
+        }
         return all;
     }
 
@@ -122,13 +129,18 @@ public static class AIPlaceSpot
     // A spot without a decision (PlaceSkill without a tile, e.g. the test command): AIPlaceGrid.Best — a clean spot
     // when there is one; a spot with a consequence is not left out, its facts are logged.
     public static bool Choose(World server, Entity player, ObjectID item, HashSet<int2> badAnchors, out Spot spot, out string note)
+        => Choose(server, player, item, badAnchors, out spot, out note, out _, out _);
+    internal static bool Choose(World server, Entity player, ObjectID item, HashSet<int2> badAnchors, out Spot spot, out string note, out string noteShape, out string noteTarget)
     {
-        spot = null;
-        var all = AllOptions(server, player, item, badAnchors, out string allNote);
+        spot = null; noteTarget = null;
+        var g = Grid(server, player, item, 0, out _, null);
+        if (badAnchors != null) foreach (var a in badAnchors) g.refused.Add(PlaceGridInput.Key(a.x, a.y));
+        var all = OptionsOn(g, item, out string allNote, out string allNoteShape);
         var best = AIPlaceGrid.Best(all);
-        if (best == null) { note = $"{item} 놓을 자리 없음: {allNote}"; return false; }
+        if (best == null) { note = $"{item} 놓을 자리 없음: {allNote}"; noteShape = $"{item} 놓을 자리 없음: {allNoteShape}"; return false; }
         spot = ToSpot(best);
         note = $"{item} 놓을 자리 ({spot.anchor.x},{spot.anchor.y}) {spot.size.x}x{spot.size.y}: {best.Facts}; 설 칸 ({spot.stand.x},{spot.stand.y}); {allNote}";
+        noteShape = note;
         return true;
     }
 
@@ -283,19 +295,18 @@ public static class AIPlaceSpot
     // why the game never takes this tile (the spawn pad, an immune tile), or null
     public static string NoPlaceText(AITileReader tr, int2 t) =>
         AIPlaceGrid.SpawnPad(t.x, t.y) ? "코어 스폰 받침(3x3)이라 게임이 놓기를 받지 않음(실측)" : IsImmune(tr, t) ? "보호 구역(immune)이라 게임이 놓기를 받지 않음" : null;
+    public static string NoPlaceShape(AITileReader tr, int2 t) =>
+        AIPlaceGrid.SpawnPad(t.x, t.y) ? "코어 스폰 받침(#x#)이라 게임이 놓기를 받지 않음(실측)" : IsImmune(tr, t) ? "보호 구역(immune)이라 게임이 놓기를 받지 않음" : null;
 
-    // 코어-안전지대 단계 1: a spot on a given tile (the caller chose it, e.g. a gap of the base edge, so the passage
-    // checks of Choose do not apply). The footprint must not be a tile the game never takes (the spawn pad, immune),
-    // hold a wall or an object, or be water for an item that cannot go there. The stand (review F1): `preferStand` (the
-    // stand the chosen option stated, so the facts and the walk agree) while the AI still walks to it without crossing
-    // the footprint, else the tile it reaches that way with the shortest walk (AIPlaceGrid.StandFor), skipping
-    // `badStands`.
     public static bool ForTile(World server, Entity player, ObjectID item, int2 anchor, bool allowImmune, HashSet<int2> badStands, int2? preferStand, out Spot spot, out string note, bool standOnly = false)
         => ForTile(server, player, item, anchor, allowImmune, badStands, preferStand, out spot, out note, out _, standOnly);
 
     internal static bool ForTile(World server, Entity player, ObjectID item, int2 anchor, bool allowImmune, HashSet<int2> badStands, int2? preferStand, out Spot spot, out string note, out bool noStand, bool standOnly = false, bool fillMode = false, bool groundFix = false)
+        => ForTile(server, player, item, anchor, allowImmune, badStands, preferStand, out spot, out note, out _, out _, out noStand, standOnly, fillMode, groundFix);
+
+    internal static bool ForTile(World server, Entity player, ObjectID item, int2 anchor, bool allowImmune, HashSet<int2> badStands, int2? preferStand, out Spot spot, out string note, out string noteShape, out string noteTarget, out bool noStand, bool standOnly = false, bool fillMode = false, bool groundFix = false)
     {
-        spot = null; noStand = false;
+        spot = null; noStand = false; noteShape = null; noteTarget = null;
         var tr = new AITileReader(server);
         int2 size = SizeOf(item);
         int2 meT = AIEdge.StandTile(server, AIBody.Pos(server, player));   // 재실측 결함 2
@@ -306,6 +317,8 @@ public static class AIPlaceSpot
         if (g.wallAccess != null && !(groundFix && fillMode && GroundFixPress(tr, anchor, item)) && g.wallAccess.Blocks(anchor.x, anchor.y, size.x, size.y))
         {
             note = $"({anchor.x},{anchor.y})는 {AIBaseWiden.KeepOpenWhy}라 비워 둠";
+            noteShape = $"(#,#)는 {AIBaseWiden.KeepOpenWhy}라 비워 둠";
+            noteTarget = $"({anchor.x},{anchor.y})";
             return false;
         }
         for (int fx = 0; fx < size.x; fx++)
@@ -313,71 +326,69 @@ public static class AIPlaceSpot
             {
                 int2 f = anchor + new int2(fx, fy);
                 string np = NoPlaceText(tr, f);
-                if (!allowImmune && np != null) { note = $"{item} 놓을 칸 ({f.x},{f.y})은 {np}"; return false; }
-                if (tr.HasWall(f, out _, out _, out _)) { note = $"{item} 놓을 칸 ({f.x},{f.y})에 이미 벽이 있음"; return false; }
-                if (blocked.Contains(f) || occupiedF.Contains(f)) { note = $"{item} 놓을 칸 ({f.x},{f.y})에 이미 물건이 있음"; return false; }
-                // crossfill X3 (2026-11-24 물건너기 설계 M10): a fill of the route takes a water / pit / lava tile the item fills — not one over ground
-                // or a bridge (a press there stands a wall: M2) — before the water rule below (which refuses a pit and lava)
-                if (fillMode) { string fw = FillFault(tr, f, item, groundFix); if (fw != null) { note = fw; return false; } }
+                if (!allowImmune && np != null) { note = $"{item} 놓을 칸 ({f.x},{f.y})은 {np}"; noteShape = $"{item} 놓을 칸 (#,#)은 {NoPlaceShape(tr, f)}"; noteTarget = $"({f.x},{f.y})"; return false; }
+                if (tr.HasWall(f, out _, out _, out _)) { note = $"{item} 놓을 칸 ({f.x},{f.y})에 이미 벽이 있음"; noteShape = $"{item} 놓을 칸 (#,#)에 이미 벽이 있음"; noteTarget = $"({f.x},{f.y})"; return false; }
+                if (blocked.Contains(f) || occupiedF.Contains(f)) { note = $"{item} 놓을 칸 ({f.x},{f.y})에 이미 물건이 있음"; noteShape = $"{item} 놓을 칸 (#,#)에 이미 물건이 있음"; noteTarget = $"({f.x},{f.y})"; return false; }
+                if (fillMode) { string fw = FillFault(tr, f, item, groundFix); if (fw != null) { note = fw; noteShape = fw; return false; } }
                 else {
                 bool water = AIFarm.IsWater(tr, f) && !IsLava(tr, f);
-                if (water && !CanGoOnWater(item)) { note = $"{item}은(는) 물 위에 놓을 수 없음(게임 설정) — ({f.x},{f.y})"; return false; }
-                if (!water && !CanGoOnLand(item)) { note = $"{item}은(는) 물 위에만 놓임 — ({f.x},{f.y})는 물 칸이 아님"; return false; }
-                if (!tr.Walkable(f) && !water) { note = $"{item} 놓을 칸 ({f.x},{f.y})이 걷는 칸이 아님({tr.Top(f).tileType})"; return false; }
+                if (water && !CanGoOnWater(item)) { note = $"{item}은(는) 물 위에 놓을 수 없음(게임 설정) — ({f.x},{f.y})"; noteShape = $"{item}은(는) 물 위에 놓을 수 없음(게임 설정) — (#,#)"; noteTarget = $"({f.x},{f.y})"; return false; }
+                if (!water && !CanGoOnLand(item)) { note = $"{item}은(는) 물 위에만 놓임 — ({f.x},{f.y})는 물 칸이 아님"; noteShape = $"{item}은(는) 물 위에만 놓임 — (#,#)는 물 칸이 아님"; noteTarget = $"({f.x},{f.y})"; return false; }
+                if (!tr.Walkable(f) && !water) { var tt = tr.Top(f).tileType; note = $"{item} 놓을 칸 ({f.x},{f.y})이 걷는 칸이 아님({tt})"; noteShape = $"{item} 놓을 칸 (#,#)이 걷는 칸이 아님({tt})"; noteTarget = $"({f.x},{f.y})"; return false; }
                 }
-                // 합치기 전 수정 1: an object whose body overlaps the tile's 0.9 box (a grave next to it) — the game refuses it
-                if (OverlapAt(server, player, f, out string ov)) { note = $"{item} {ov}"; return false; }
+                if (OverlapAt(server, player, f, out string ov, out string ovShape)) { note = $"{item} {ov}"; noteShape = $"{item} {ovShape}"; noteTarget = $"({f.x},{f.y})"; return false; }
             }
         var bad = new HashSet<long>();
         if (badStands != null) foreach (var b in badStands) bad.Add(PlaceGridInput.Key(b.x, b.y));
         long? prefer = preferStand.HasValue ? PlaceGridInput.Key(preferStand.Value.x, preferStand.Value.y) : (long?)null;
         if (!AIPlaceGrid.StandFor(g, anchor.x, anchor.y, size.x, size.y, bad, prefer, out int sX, out int sY))
         {
-            // 합치기 전 수정 1: the stand of a "from this side only" option reached only through the tile to place (an AI
-            // outside a fallen door with the outside stand taken): the same through-walk as below, not "no stand"
-            // (22-짧은확인 t=666.0 "no stand reached" from (-4,-9))
             if (standOnly && preferStand.HasValue && AIPlaceGrid.StandFor(g, anchor.x, anchor.y, size.x, size.y, bad, prefer, out int tx, out int ty, true) && tx == preferStand.Value.x && ty == preferStand.Value.y)
             {
                 bool outsideP = AIBaseInside.Shape() != null && !AIBaseInside.InShape(preferStand.Value);
                 spot = new Spot { anchor = anchor, size = size, stand = preferStand.Value, score = 0f, why = "지정한 칸" };
                 note = $"{item} 지정한 칸 ({anchor.x},{anchor.y}) {size.x}x{size.y}; 설 칸 ({tx},{ty}) ({AIPlaceGrid.ThroughStandNote(outsideP)})";
+                noteShape = note;
                 return true;
             }
             noStand = true;
-            // 검수 D5: a diagonal the walk reaches is left out by the rule, not because it cannot be reached — said so
-            string diag = AIPlaceGrid.DiagonalStand(g, anchor.x, anchor.y, size.x, size.y, bad, out int dx, out int dy) ? "; " + AIPlaceGrid.DiagonalLeftOutNote(dx, dy) : "";
+            bool hasDiag = AIPlaceGrid.DiagonalStand(g, anchor.x, anchor.y, size.x, size.y, bad, out int dx, out int dy);
+            string diag = hasDiag ? "; " + AIPlaceGrid.DiagonalLeftOutNote(dx, dy) : "";
+            string diagShape = hasDiag ? "; " + AIPlaceGrid.DiagonalLeftOutShape : "";
             note = $"{item} 놓을 칸 ({anchor.x},{anchor.y}) 옆(4방향)에 놓을 칸을 지나지 않고 갈 수 있는 설 칸이 없음{(bad.Count > 0 ? $"(못 간 설 칸 {bad.Count}개 뺌)" : "")}{diag}";
+            noteShape = $"{item} 놓을 칸 (#,#) 옆(#방향)에 놓을 칸을 지나지 않고 갈 수 있는 설 칸이 없음{(bad.Count > 0 ? "(못 간 설 칸 #개 뺌)" : "")}{diagShape}";
+            noteTarget = $"({anchor.x},{anchor.y})";
             return false;
         }
         int2 stand = new int2(sX, sY);
         bool asOption = preferStand.HasValue && math.all(preferStand.Value == stand);
         if (standOnly && !asOption)
         {
-            // recheck N2: an AI on the other side reaches the chosen stand only through the tile to close (still open):
-            // allowed — it walks through it and places from there. 재실측 N-e: the side is the stand's (an outside
-            // stand of a ':out' option is no "inside")
             bool outsideStand = AIBaseInside.Shape() != null && !AIBaseInside.InShape(preferStand.Value);
             string sideW = outsideStand ? "바깥" : "안쪽";
             if (AIPlaceGrid.StandFor(g, anchor.x, anchor.y, size.x, size.y, bad, prefer, out int cx, out int cy, true) && cx == preferStand.Value.x && cy == preferStand.Value.y)
             {
                 spot = new Spot { anchor = anchor, size = size, stand = preferStand.Value, score = 0f, why = "지정한 칸" };
                 note = $"{item} 지정한 칸 ({anchor.x},{anchor.y}) {size.x}x{size.y}; 설 칸 ({cx},{cy}) ({AIPlaceGrid.ThroughStandNote(outsideStand)})";
+                noteShape = note;
                 return true;
             }
-            note = $"{item} 놓을 칸 ({anchor.x},{anchor.y})은 {sideW} ({preferStand.Value.x},{preferStand.Value.y})에서만 놓는데 그 칸으로 갈 수 없음"; spot = null; return false;
+            note = $"{item} 놓을 칸 ({anchor.x},{anchor.y})은 {sideW} ({preferStand.Value.x},{preferStand.Value.y})에서만 놓는데 그 칸으로 갈 수 없음";
+            noteShape = $"{item} 놓을 칸 (#,#)은 {sideW} (#,#)에서만 놓는데 그 칸으로 갈 수 없음";
+            noteTarget = $"({anchor.x},{anchor.y})";
+            spot = null; return false;
         }
         spot = new Spot { anchor = anchor, size = size, stand = stand, score = 0f, why = "지정한 칸" };
         note = $"{item} 지정한 칸 ({anchor.x},{anchor.y}) {size.x}x{size.y}; 설 칸 ({stand.x},{stand.y}){(preferStand.HasValue ? (asOption ? " (후보의 설 칸)" : $" (후보의 설 칸 ({preferStand.Value.x},{preferStand.Value.y})은 지금 못 감)") : " (길로 가장 가까운 칸)")}";
+        noteShape = note;
         return true;
     }
 
-    // 합치기 전 수정 1: an object whose collider box overlaps the 0.9 box at the tile's centre (AIPlaceGrid.OverlapsPlaceBox,
-    // the game's PlacementHandler check). Left out as the game does: tiles, pets, minions, critters; also players and
-    // enemies (they move: not a lasting reason) and dropped items (whether the game's cast hits them is not read) — but a person standing
-    // still on the tile is (K1 실기 결함 4, StillBodies).
     public static bool OverlapAt(World server, Entity player, int2 t, out string note)
+        => OverlapAt(server, player, t, out note, out _);
+    public static bool OverlapAt(World server, Entity player, int2 t, out string note, out string noteShape)
     {
-        note = "";
+        note = ""; noteShape = "";
         try
         {
             var em = server.EntityManager;
@@ -393,11 +404,11 @@ public static class AIPlaceSpot
                     if (!pc.IsValid) continue;
                     var box = pc.Value.Value.CalculateAabb(new Unity.Mathematics.RigidTransform(lt.Rotation, lt.Position));
                     if (!AIPlaceGrid.OverlapsPlaceBox(t.x, t.y, box.Min.x, box.Min.z, box.Max.x, box.Max.z)) continue;
-                    note = AIPlaceGrid.OverlapNote(em.GetComponentData<ObjectDataCD>(e).objectID.ToString(), lt.Position.x, lt.Position.z, t.x, t.y);
+                    string what = em.GetComponentData<ObjectDataCD>(e).objectID.ToString();
+                    note = AIPlaceGrid.OverlapNote(what, lt.Position.x, lt.Position.z, t.x, t.y);
+                    noteShape = AIPlaceGrid.OverlapNoteShape(what);
                     return true;
                 }
-            // K1 실기 결함 4 (l4b): a person (the host or another member) standing still on the tile — on hold, waiting — is a body there
-            // after StillBodies.StillSeconds (the game refused 39 presses in 31 s); one passing by is not
             using (var pq = em.CreateEntityQuery(ComponentType.ReadOnly<PlayerGhost>(), ComponentType.ReadOnly<LocalTransform>()))
             using (var ps = pq.ToEntityArray(Allocator.Temp))
                 foreach (var e in ps)
@@ -408,6 +419,7 @@ public static class AIPlaceSpot
                     float still = _stillBodies.Still(((long)e.Index << 32) | (uint)e.Version, p.x, p.z, Time.realtimeSinceStartup);
                     if (still < StillBodies.StillSeconds) continue;
                     note = StillBodies.Note(p.x, p.z, t.x, t.y, still);
+                    noteShape = StillBodies.NoteShape;
                     return true;
                 }
         }
@@ -605,8 +617,8 @@ public class PlaceSkill : AISkill
     private readonly HashSet<Entity> _chestsBefore = new HashSet<Entity>();   // chests in view before placing (a chest: the new one becomes this character's)
     private readonly HashSet<int2> _badAnchors = new HashSet<int2>();
     private AIPlaceSpot.Spot _spot;
-    private readonly AINavigator _nav = new AINavigator();
-    private bool _navOn;
+    private readonly AIWalkStep _walk = new AIWalkStep();
+    public override bool HoldsDoor => _walk.HoldsDoor;
     // 코어-안전지대 단계 1: a given tile (AIPlaceSpot.ForTile) instead of a chosen spot; a failed stand is dropped and the
     // next one is tried (3 stands); the tile itself is not changed.
     private readonly int2? _target;
@@ -615,7 +627,7 @@ public class PlaceSkill : AISkill
     private HashSet<Entity> _sameBefore = new HashSet<Entity>();   // entities of this item around the spot before placing (an object: the new one is not among them)
     private HashSet<(int2, TileType, int)> _layersBefore;            // the footprint's tile layers before placing (a tile item: a new layer of its type)
     private readonly int2? _stand;                                   // the stand the chosen option stated (review F1)
-    public PlaceSkill(ObjectID item) { Name = "놓기"; _item = item; Key = $"place:{item}"; }
+    public PlaceSkill(ObjectID item) { Name = "놓기"; _item = item; SetWorkKey($"place:{item}", FailureWorkKeyFact.Plain($"place:{item}")); }
     public int Presses => _presses;   // 기지 넓히기 1차 X3: read only — the seal counts a tile the game does not take after 4 presses as a failure (the skill itself keeps pressing)
     public bool PlanSlot;
     public bool DebtFill;
@@ -635,7 +647,8 @@ public class PlaceSkill : AISkill
     private readonly bool _standOnly;   // 단계 2: only the given stand (the tile that closes a gap is placed from inside)
     public PlaceSkill(ObjectID item, int2 tile, bool allowImmune = false, int2? stand = null, bool standOnly = false)
     {
-        Name = "놓기"; _item = item; _target = tile; _allowImmune = allowImmune; _stand = stand; _standOnly = standOnly && stand.HasValue; Key = $"place:{item}@{tile.x},{tile.y}";
+        Name = "놓기"; _item = item; _target = tile; _allowImmune = allowImmune; _stand = stand; _standOnly = standOnly && stand.HasValue;
+        SetWorkKey($"place:{item}@{tile.x},{tile.y}", FailureWorkKeyFact.AtTile($"place:{item}@#,#", tile.x, tile.y));
     }
 
     public override bool Start(World server, Entity player, float now)
@@ -646,7 +659,7 @@ public class PlaceSkill : AISkill
         _slot = AICraft.HotbarSlotFor(server, player, _item, out string swap);
         if (!string.IsNullOrEmpty(swap)) { Facts.Add(swap); AIPlayerSpikeMod.Log($"SKILL 놓기: {swap}"); }
         if (_slot < 0) { Status = SkillStatus.Failed; Reason = "손 칸으로 옮길 자리가 없음"; return false; }
-        if (!Pick(server, player, out string why)) { Status = SkillStatus.Failed; Reason = why; TileFault = true; return false; }
+        if (!Pick(server, player, out string why, out string whyShape, out string whyTarget)) { Status = SkillStatus.Failed; SetFailure(FailureReasonFact.Fixed(why, whyShape ?? why, whyTarget)); TileFault = true; return false; }
         // 상자분류정리 K3 3-7 2: the store goal's chest-path place line was taken — asked again now; allowed: the base's placing mark begins here
         // (offering the line only checks), skipped meanwhile: not placed
         if (!Judged && AITestSwitches.ChestSortActive && AIBrain.Goal.kind == GoalKind.Store && !AIShare.ChestPrepPlaceTaken(server, player, _item, out string chestWhy)) { Status = SkillStatus.Failed; Reason = chestWhy; return false; }
@@ -660,14 +673,14 @@ public class PlaceSkill : AISkill
         return true;
     }
 
-    private bool Pick(World server, Entity player, out string note)
+    private bool Pick(World server, Entity player, out string note, out string noteShape, out string noteTarget)
     {
         ReleaseWallPress();
         _blocksPassage = AIPlaceSpot.BlocksPassage(_item);
         _spots++;
         bool ok = _target.HasValue
-            ? AIPlaceSpot.ForTile(server, player, _item, _target.Value, _allowImmune, _badStands, _stand, out _spot, out note, out _, _standOnly, FillMode, GroundFix)
-            : AIPlaceSpot.Choose(server, player, _item, _badAnchors, out _spot, out note);
+            ? AIPlaceSpot.ForTile(server, player, _item, _target.Value, _allowImmune, _badStands, _stand, out _spot, out note, out noteShape, out noteTarget, out _, _standOnly, FillMode, GroundFix)
+            : AIPlaceSpot.Choose(server, player, _item, _badAnchors, out _spot, out note, out noteShape, out noteTarget);
         AIPlayerSpikeMod.Log($"SKILL 놓기: {note}");
         Facts.Add(note);
         _presses = 0; _pressAt = -1f; _pressSent = false; _settleOn = false; _press = null; _debtSettleStart = -1f;
@@ -675,13 +688,27 @@ public class PlaceSkill : AISkill
         return ok;
     }
 
-    private BodyInput Retry(World server, Entity player, string why)
+    private WalkFailWords _lastWalk;
+    private SkillEnd _lastEnd;
+
+    private BodyInput Retry(World server, Entity player, string why, WalkFailWords walk = null, SkillEnd end = SkillEnd.None)
     {
+        _lastWalk = walk;
+        _lastEnd = end;
         AIPlayerSpikeMod.Log($"SKILL 놓기: {(_target.HasValue ? $"stand ({_spot.stand.x},{_spot.stand.y}) for" : "spot")} ({_spot.anchor.x},{_spot.anchor.y}) dropped: {why}");
         if (_target.HasValue) _badStands.Add(_spot.stand); else _badAnchors.Add(_spot.anchor);
-        if (_navOn) { _nav.Dispose(server); _navOn = false; }
+        _walk.Stop();
         if (_spots >= 3) ObserveOnce("place-spots", _target.HasValue ? $"({_spot.anchor.x},{_spot.anchor.y})에 설 칸 3곳에서 놓지 못함(마지막: {why})" : $"놓을 자리 3곳에 놓지 못함(마지막: {why})");
-        if (!Pick(server, player, out string note)) return Finish(SkillStatus.Failed, note);
+        if (!Pick(server, player, out string note, out string noteShape, out string noteTarget))
+        {
+            if (_lastWalk != null)
+            {
+                string finalReason = NoteWalk(WalkFailWords.Of(note + " · ", _lastWalk.Reason, _lastWalk.Key, _lastWalk.Head, "", _lastWalk.NavFail, _lastWalk.NoWay,
+                    (noteShape ?? note) + " · ", _lastWalk.KeyShape, _lastWalk.KeyShape, "", noteTarget ?? _lastWalk.ReasonTarget));
+                return Finish(SkillStatus.Failed, finalReason, _lastEnd);
+            }
+            return Finish(SkillStatus.Failed, FailureReasonFact.Fixed(note, noteShape ?? note, noteTarget));
+        }
         return BodyInput.Idle;
     }
 
@@ -708,13 +735,13 @@ public class PlaceSkill : AISkill
                         AIPlacedWallBook.NoteFallback(server, actualWall, _target.Value);
                     return Placed($"{_item} 놓음({_target.Value.x},{_target.Value.y})");
                 }
-                return Finish(SkillStatus.Failed, cut);
+                return Finish(SkillStatus.Failed, FailureReasonFact.Fixed(cut, DigFillRules.FillWatchCutShape(_presses, pressingNow, DigFillRules.FillElapsed(_debtSettleStart, now))));
             }
         }
         if (have < _before && FillMode && _target.HasValue) return FillTick(server, now);   // crossfill X3
         if (have < _before)
         {
-            if (_navOn) { _nav.Dispose(server); _navOn = false; }
+            _walk.Stop();
             // a chest has no recipe list: judged by a new chest of that kind in view within 3 tiles (not one that stood
             // there before, e.g. the host's), which becomes this character's own chest (AIBase, 생활-기지)
             if (AIBase.IsChestItem(server, _item))
@@ -777,15 +804,15 @@ public class PlaceSkill : AISkill
         bool pressing = _pressAt >= 0f && now - _pressAt <= 0.8f && reach;
         if (!pressing)
         {
-            if (!_settleOn && !reach)
+            if (!_settleOn && (!reach || _walk.Active))
             {
-                if (!_navOn) { _nav.Start(server, player, _spot.stand, 0.35f, now); _navOn = true; }
-                var ns = _nav.Tick(server, player, now, out float2 move);
-                if (ns == NavStatus.Failed) return Retry(server, player, "설 칸으로 못 감: " + _nav.FailReason);
+                if (!_walk.Active) _walk.Start(server, player, _spot.stand, 0.35f, now);
+                var ns = _walk.Step(server, player, now, out var walkIn, arriveNow: !_settleOn && reach, holdSlot: _slot);
+                if (ns == WalkStatus.Failed) return Retry(server, player, "설 칸으로 못 감: " + _walk.FailReason, _walk.Words("설 칸으로 못 감: "), _walk.FailCode);
                 if (now - _lastLog >= 1f) { _lastLog = now; AIPlayerSpikeMod.Log($"SKILL 놓기: walking to stand ({_spot.stand.x},{_spot.stand.y}) for ({_spot.anchor.x},{_spot.anchor.y})"); }
-                if (ns != NavStatus.Arrived) return new BodyInput { move = math.lengthsq(move) > 1e-4f ? move : float2.zero, slot = _slot };
+                if (ns != WalkStatus.Arrived) return walkIn;
+                _walk.Stop();
             }
-            if (_navOn) { _nav.Dispose(server); _navOn = false; }
             if (!_settleOn) { _settleOn = true; _press = new PlacePressState(); if (_debtSettleStart < 0f) _debtSettleStart = now; }
             if (!reach && math.distance(me.xz, (float2)_spot.stand) > 1.5f) { _settleOn = false; return new BodyInput { slot = _slot }; }   // pushed away: walk again
             var po = AIPlaceGrid.PressStep(_press, _spot.anchor.x, _spot.anchor.y, _spot.size.x, _spot.size.y, _spot.stand.x, _spot.stand.y, me.x, me.z, sideOk, now);
@@ -813,7 +840,7 @@ public class PlaceSkill : AISkill
         {
             // crossfill X3 (M2): read right before the press — someone filled it (or my last press shows late): done, no press (a press on the
             // ground just made stands a wall: the game allows a wall right after a ground)
-            if (GroundFix && WaterTop(server)) { WaterStop = true; ReleaseWallPress(); return Finish(SkillStatus.Failed, $"({_target.Value.x},{_target.Value.y})에 물이 참 — 메우지 않음"); }
+            if (GroundFix && WaterTop(server)) { WaterStop = true; ReleaseWallPress(); return Finish(SkillStatus.Failed, FailureReasonFact.Fixed($"({_target.Value.x},{_target.Value.y})에 물이 참 — 메우지 않음", "(#,#)에 물이 참 — 메우지 않음", $"({_target.Value.x},{_target.Value.y})")); }
             var pv = FillNow(server);
             if (pv == AIFillCross.Press.AlreadyFilled) { ReleaseWallPress(true); return Finish(SkillStatus.Done, AIFillCross.PressWords(pv)); }
             if (pv != AIFillCross.Press.Press) { TileFault = true; ReleaseWallPress(); return Finish(SkillStatus.Failed, AIFillCross.PressWords(pv)); }
@@ -859,15 +886,13 @@ public class PlaceSkill : AISkill
     // wall, a goal's or a design slot's placing); a wall stood there: failed (the next plan digs it); else wait (the watch cuts: TunnelSkill)
     private BodyInput FillTick(World server, float now)
     {
-        if (_navOn) { _nav.Dispose(server); _navOn = false; }
+        _walk.Stop();
         var t = _target.Value;
         new AITileReader(server).Read(t, out var c);
         if (AIFillCross.Filled(c.Walkable, c.HasWall)) { ReleaseWallPress(true); return Finish(SkillStatus.Done, $"{_item}(으)로 ({t.x},{t.y}) 메움"); }
-        if (c.HasWall) { ReleaseWallPress(); FillCellFault = true; return Finish(SkillStatus.Failed, $"메운 칸 ({t.x},{t.y})에 벽이 섬(바닥 뒤 다시 누름 또는 바닥 위 물)"); }
-        // 검수 I3 (가): the bag shows the block gone and the tile is still no walkable tile SettleSeconds on — failed now (lava left, the block
-        // went elsewhere), not after the walk's 40 s watch
+        if (c.HasWall) { ReleaseWallPress(); FillCellFault = true; return Finish(SkillStatus.Failed, FailureReasonFact.Fixed($"메운 칸 ({t.x},{t.y})에 벽이 섬(바닥 뒤 다시 누름 또는 바닥 위 물)", "메운 칸 (#,#)에 벽이 섬(바닥 뒤 다시 누름 또는 바닥 위 물)", $"({t.x},{t.y})")); }
         if (_lessAt < 0f) _lessAt = now;
-        if (AIFillCross.SettleFailed(now - _lessAt, false)) { ReleaseWallPress(); FillCellFault = true; return Finish(SkillStatus.Failed, $"블록이 줄었으나 {AIFillCross.SettleSeconds:0.#}초 안에 ({t.x},{t.y})가 걷는 칸이 되지 않음(용암이 남았거나 다른 칸에 놓임)"); }
+        if (AIFillCross.SettleFailed(now - _lessAt, false)) { ReleaseWallPress(); FillCellFault = true; return Finish(SkillStatus.Failed, FailureReasonFact.Fixed($"블록이 줄었으나 {AIFillCross.SettleSeconds:0.#}초 안에 ({t.x},{t.y})가 걷는 칸이 되지 않음(용암이 남았거나 다른 칸에 놓임)", "블록이 줄었으나 #초 안에 (#,#)가 걷는 칸이 되지 않음(용암이 남았거나 다른 칸에 놓임)", $"({t.x},{t.y})")); }
         if (now - _pressAt > 2f) ObserveOnce("pending-fill", $"가방에서 {_item}이 줄었으나 ({t.x},{t.y})가 아직 걷는 칸이 아님");
         return BodyInput.Idle;
     }
@@ -894,5 +919,5 @@ public class PlaceSkill : AISkill
         _wallPressWorld = null;
     }
 
-    public override void Cleanup(World server) { ReleaseWallPress(); _nav.Dispose(server); }
+    public override void Cleanup(World server) { ReleaseWallPress(); _walk.Stop(); }
 }

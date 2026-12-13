@@ -76,25 +76,57 @@ public sealed class AIAvoidList
         return sb.Append(']').ToString();
     }
 
-    // Keep the entries whose place has a tile and whose radius is a positive integer; the others are named in `dropped`.
-    // A place given twice keeps its first entry.
-    public static List<AvoidZone> Valid(List<AvoidInput> next, out string dropped)
+    // Keep the entries whose place has a tile and whose radius is a positive integer; the others are in `dropped`, in the answer's
+    // order. A place given twice keeps its first entry.
+    public static List<AvoidZone> Valid(List<AvoidInput> next, out List<AvoidDrop> dropped)
     {
-        var ok = new List<AvoidZone>(); var bad = new List<string>();
+        var ok = new List<AvoidZone>(); dropped = new List<AvoidDrop>();
         foreach (var e in next ?? new List<AvoidInput>())
         {
             string at = e?.At == null ? null : e.At.Trim();
-            if (e == null || string.IsNullOrEmpty(at)) { bad.Add("?(at 없음)"); continue; }
-            if (!AIPlaces.Parse(at, out var r, out string err)) { bad.Add($"{at}({err})"); continue; }
-            if (!r.HasTile && r.Kind != "core") { bad.Add($"{at}(칸이 있는 장소가 아님: tile:x,y·ore:/station:/chest:/pot:<ID>@x,y·water:x,y·core)"); continue; }
-            if (e.R < 1) { bad.Add($"{at}(r은 양의 정수)"); continue; }
+            if (e == null || string.IsNullOrEmpty(at)) { dropped.Add(new AvoidDrop(at, AvoidDropKind.NoAt, e?.R ?? 0)); continue; }
+            if (!AIPlaces.Read(at, out var r, out PlaceError perr)) { dropped.Add(new AvoidDrop(at, AvoidDropKind.Place, e.R, perr)); continue; }
+            if (!r.HasTile && r.Kind != "core") { dropped.Add(new AvoidDrop(at, AvoidDropKind.NoTile, e.R)); continue; }
+            if (e.R < 1) { dropped.Add(new AvoidDrop(at, AvoidDropKind.BadRadius, e.R)); continue; }
             string norm = AIPlaces.Format(r);
-            if (ok.Exists(z => z.At == norm)) { bad.Add($"{at}(중복)"); continue; }
+            if (ok.Exists(z => z.At == norm)) { dropped.Add(new AvoidDrop(at, AvoidDropKind.Duplicate, e.R)); continue; }
             ok.Add(new AvoidZone { At = norm, X = r.X, Y = r.Y, R = e.R, Why = e.Why ?? "" });
         }
-        dropped = bad.Count == 0 ? "" : string.Join(", ", bad);
         return ok;
     }
+
+    // The entries left out, as the model reads them: the place as written and why.
+    public static string DropText(IReadOnlyList<AvoidDrop> dropped)
+    {
+        if (dropped == null || dropped.Count == 0) return "";
+        var parts = new string[dropped.Count];
+        for (int i = 0; i < dropped.Count; i++)
+        {
+            var d = dropped[i];
+            switch (d.Kind)
+            {
+                case AvoidDropKind.NoAt: parts[i] = "?(at 없음)"; break;
+                case AvoidDropKind.Place: parts[i] = $"{d.At}({AIPlaces.ErrorText(d.PlaceError)})"; break;
+                case AvoidDropKind.NoTile: parts[i] = $"{d.At}(칸이 있는 장소가 아님: tile:x,y·ore:/station:/chest:/pot:<ID>@x,y·water:x,y·core)"; break;
+                case AvoidDropKind.BadRadius: parts[i] = $"{d.At}(r은 양의 정수)"; break;
+                default: parts[i] = $"{d.At}(중복)"; break;
+            }
+        }
+        return string.Join(", ", parts);
+    }
+}
+
+public enum AvoidDropKind { NoAt, Place, NoTile, BadRadius, Duplicate }
+
+// One entry of an answer's "avoid" left out: the place as written (trimmed; null when none), why, its radius and, when the place
+// could not be read, what of it.
+public sealed class AvoidDrop
+{
+    public string At { get; }
+    public AvoidDropKind Kind { get; }
+    public int R { get; }
+    public PlaceError PlaceError { get; }
+    public AvoidDrop(string at, AvoidDropKind kind, int r, PlaceError placeError = null) { At = at; Kind = kind; R = r; PlaceError = placeError; }
 }
 
 // 기록 쪽 엮기 M2 L8 (2026-11-15, design work/2026-11/2026-11-15-기억앞단-전호출 5-1): what one change of the list did, zone by

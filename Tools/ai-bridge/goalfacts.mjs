@@ -1,35 +1,174 @@
-// goalfacts.mjs — reads the mod's body.goal_facts side value (Core/AIReportGoal.BridgeJson; never in the prompt):
-// the running goal (including slot), the last end, remaining plan steps, and host orders.
-//   {v:3, now:{do,item,count,count_is,mode,slot}|null,
-//    last:{do,item,mode,slot}|null,
-//    plan:[{do,item,count,count_is,mode,where,slot,at:"next"|"held"|"left"}],
-//    orders:[{id,state,goal:{do,item,count}|null}]}
-// Missing or mismatched version returns known: false with a warning and never falls back to report text.
+// goalfacts.mjs — reads the mod's body.goal_facts v5 side value (Core/AIReportGoal.BridgeJson; never in the prompt):
+// the running goal (including slot), the last end (with pointer span, move_blocked, and items), stopped plan metadata,
+// active plan current step, first recent ended entry, last decision values, plan steps, latest order id, and host orders.
+//   {v:5,
+//    now:{do,item,count,mode,slot}|null,
+//    last:{do,item,mode,slot,answer_report,ptr_pre,ptr_post,move_blocked,items}|null,
+//    stopped:{at_do,at_item,answer_report,ptr_pre,ptr_post,move_blocked,items}|null,
+//    plan_now:{do,item}|null,
+//    recent_first:{do,item}|null,
+//    last_decision:{report,head,why}|null,
+//    plan:[{do,item,count,count_is,mode,slot,at:"next"|"held"|"left"}],
+//    latest_order_id:int,
+//    orders:[{id,state,text,is_cmd,ago_s,unix,goal:{do,item,count}|null}]}
+// Missing, mismatched version, or malformed fields return known: false with a warning and never fall back to report text.
 
-import { readSide } from './sidefacts.mjs';
+import { readSide, markSide } from './sidefacts.mjs';
 
-export const GOAL_FACTS_V = 3;
+export const GOAL_FACTS_V = 5;
 
-const str = (x) => (typeof x === 'string' ? x : '');
-const int = (x) => (Number.isInteger(x) ? x : 0);
-const goalOf = (g) => ({ do: str(g.do), item: str(g.item), count: int(g.count) });
+const isStr = (x) => typeof x === 'string';
+const isInt = (x) => Number.isInteger(x);
+const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
+const isBool = (x) => typeof x === 'boolean';
+const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const isNonEmptyStrList = (x) => Array.isArray(x) && x.every((s) => typeof s === 'string' && s.length > 0);
+const isNonNegIntList = (x) => Array.isArray(x) && x.every((n) => Number.isInteger(n) && n >= 0);
+const VALID_PLAN_AT = new Set(['next', 'left', 'held']);
+
+function readOptionalMaintFields(src, dst, allowRepairSlots) {
+  if ('slots' in src && src.slots !== undefined) {
+    if (!isNonNegIntList(src.slots)) return false;
+    dst.slots = [...src.slots];
+  }
+  if ('all' in src && src.all !== undefined) {
+    if (!isBool(src.all)) return false;
+    dst.all = src.all;
+  }
+  if (allowRepairSlots && 'repair_slots' in src && src.repair_slots !== undefined) {
+    if (!isNonNegIntList(src.repair_slots)) return false;
+    dst.repair_slots = [...src.repair_slots];
+  }
+  return true;
+}
 
 export function readGoalFacts(goalFacts) {
-  const r = readSide({ goal_facts: goalFacts }, 'goal_facts', { v: GOAL_FACTS_V, unknown: 'goal values not known', parse: (x) => {
-    if (x.now !== null && (typeof x.now !== 'object' || Array.isArray(x.now) || !Number.isInteger(x.now.slot))) return { why: 'has no now' };
-    if (!('last' in x) || (x.last !== null && (typeof x.last !== 'object' || Array.isArray(x.last)))) return { why: 'has no last' };
-    if (!Array.isArray(x.plan)) return { why: 'has no plan list' };
-    if (!Array.isArray(x.orders)) return { why: 'has no orders list' };
-    const now = x.now ? { ...goalOf(x.now), count_is: str(x.now.count_is), mode: str(x.now.mode), slot: x.now.slot } : null;
-    const last = x.last ? { do: str(x.last.do), item: str(x.last.item), mode: str(x.last.mode), slot: Number.isInteger(x.last.slot) ? x.last.slot : -1 } : null;
-    for (const s of x.plan) {
-      if (!s || typeof s !== 'object' || Array.isArray(s) || !Number.isInteger(s.slot)) return { why: 'has invalid plan step slot' };
-    }
-    const plan = x.plan.filter((s) => s && typeof s === 'object' && (s.at === 'next' || s.at === 'left' || s.at === 'held'))
-      .map((s) => ({ ...goalOf(s), count_is: str(s.count_is), mode: str(s.mode), where: str(s.where), slot: s.slot, at: s.at }));
-    const orders = new Map(x.orders.filter((o) => o && typeof o === 'object' && Number.isInteger(o.id))
-      .map((o) => [o.id, { id: o.id, state: str(o.state), goal: o.goal && typeof o.goal === 'object' ? goalOf(o.goal) : null }]));
-    return { value: { now, plan, orders, last } };
-  } });
-  return r.known ? { known: true, ...r.value, warning: '' } : { known: false, now: null, plan: [], orders: new Map(), last: null, warning: r.warning };
+  const r = readSide({ goal_facts: goalFacts }, 'goal_facts', {
+    v: GOAL_FACTS_V,
+    unknown: 'goal values not known',
+    parse: (x) => {
+      if (!('now' in x) || (x.now !== null && (!isObj(x.now) || !isStr(x.now.do) || !isStr(x.now.item) || !isInt(x.now.count) || !isStr(x.now.mode) || !isInt(x.now.slot)))) {
+        return { why: 'has no now' };
+      }
+      if (!('last' in x) || (x.last !== null && (!isObj(x.last) || !isStr(x.last.do) || !isStr(x.last.item) || !isStr(x.last.mode) || !isInt(x.last.slot) || !isInt(x.last.answer_report) || !isStr(x.last.ptr_pre) || !isStr(x.last.ptr_post) || !isBool(x.last.move_blocked) || !isNonEmptyStrList(x.last.items)))) {
+        return { why: 'has no last' };
+      }
+      if (!('stopped' in x) || (x.stopped !== null && (!isObj(x.stopped) || !isStr(x.stopped.at_do) || !isStr(x.stopped.at_item) || !isInt(x.stopped.answer_report) || !isStr(x.stopped.ptr_pre) || !isStr(x.stopped.ptr_post) || !isBool(x.stopped.move_blocked) || !isNonEmptyStrList(x.stopped.items)))) {
+        return { why: 'has invalid stopped' };
+      }
+      if (!('plan_now' in x) || (x.plan_now !== null && (!isObj(x.plan_now) || !isStr(x.plan_now.do) || !isStr(x.plan_now.item)))) {
+        return { why: 'has invalid plan_now' };
+      }
+      if (!('recent_first' in x) || (x.recent_first !== null && (!isObj(x.recent_first) || !isStr(x.recent_first.do) || !isStr(x.recent_first.item)))) {
+        return { why: 'has invalid recent_first' };
+      }
+      if (!('last_decision' in x) || (x.last_decision !== null && (!isObj(x.last_decision) || !isInt(x.last_decision.report) || !isStr(x.last_decision.head) || !isStr(x.last_decision.why)))) {
+        return { why: 'has invalid last_decision' };
+      }
+      if (!Array.isArray(x.plan)) return { why: 'has no plan list' };
+      if (!('latest_order_id' in x) || !isInt(x.latest_order_id)) return { why: 'has invalid latest_order_id' };
+      if (!Array.isArray(x.orders)) return { why: 'has no orders list' };
+
+      const now = x.now
+        ? { do: x.now.do, item: x.now.item, count: x.now.count, mode: x.now.mode, slot: x.now.slot }
+        : null;
+      if (now && !readOptionalMaintFields(x.now, now, true)) return { why: 'has no now' };
+      const last = x.last
+        ? {
+            do: x.last.do,
+            item: x.last.item,
+            mode: x.last.mode,
+            slot: x.last.slot,
+            answer_report: x.last.answer_report,
+            ptr_pre: x.last.ptr_pre,
+            ptr_post: x.last.ptr_post,
+            move_blocked: x.last.move_blocked,
+            items: [...x.last.items],
+          }
+        : null;
+      if (last && !readOptionalMaintFields(x.last, last, false)) return { why: 'has no last' };
+      const stopped = x.stopped
+        ? {
+            at_do: x.stopped.at_do,
+            at_item: x.stopped.at_item,
+            answer_report: x.stopped.answer_report,
+            ptr_pre: x.stopped.ptr_pre,
+            ptr_post: x.stopped.ptr_post,
+            move_blocked: x.stopped.move_blocked,
+            items: [...x.stopped.items],
+          }
+        : null;
+      const plan_now = x.plan_now
+        ? { do: x.plan_now.do, item: x.plan_now.item }
+        : null;
+      const recent_first = x.recent_first
+        ? { do: x.recent_first.do, item: x.recent_first.item }
+        : null;
+      const last_decision = x.last_decision
+        ? {
+            report: x.last_decision.report,
+            head: x.last_decision.head,
+            why: x.last_decision.why,
+          }
+        : null;
+
+      const plan = [];
+      for (const s of x.plan) {
+        if (!isObj(s) || !isStr(s.do) || !isStr(s.item) || !isInt(s.count) || !isStr(s.count_is) || !isStr(s.mode) || !isInt(s.slot) || !isStr(s.at) || !VALID_PLAN_AT.has(s.at)) {
+          return { why: 'has invalid plan step' };
+        }
+        const entry = {
+          do: s.do,
+          item: s.item,
+          count: s.count,
+          count_is: s.count_is,
+          mode: s.mode,
+          slot: s.slot,
+          at: s.at,
+        };
+        if (!readOptionalMaintFields(s, entry, false)) return { why: 'has invalid plan step' };
+        plan.push(entry);
+      }
+
+      const orders = new Map();
+      for (const o of x.orders) {
+        if (!isObj(o) || !isInt(o.id) || !isStr(o.state) || !isStr(o.text) || !isBool(o.is_cmd) || !isNum(o.ago_s) || !isNum(o.unix) || !('goal' in o)) {
+          return { why: 'has invalid order entry' };
+        }
+        let goal = null;
+        if (o.goal !== null) {
+          if (!isObj(o.goal) || !isStr(o.goal.do) || !isStr(o.goal.item) || !isInt(o.goal.count)) {
+            return { why: 'has invalid order entry' };
+          }
+          goal = { do: o.goal.do, item: o.goal.item, count: o.goal.count };
+        }
+        orders.set(o.id, {
+          id: o.id,
+          state: o.state,
+          text: o.text,
+          is_cmd: o.is_cmd,
+          ago_s: o.ago_s,
+          unix: o.unix,
+          goal,
+        });
+      }
+
+      return { value: { now, last, stopped, plan_now, recent_first, last_decision, plan, latest_order_id: x.latest_order_id, orders } };
+    },
+  });
+  return markSide('goal_facts', r.known
+    ? { known: true, ...r.value, warning: '' }
+    : {
+        known: false,
+        now: null,
+        last: null,
+        stopped: null,
+        plan_now: null,
+        recent_first: null,
+        last_decision: null,
+        plan: [],
+        latest_order_id: 0,
+        orders: new Map(),
+        warning: r.warning,
+      }, { provided: goalFacts != null });
 }

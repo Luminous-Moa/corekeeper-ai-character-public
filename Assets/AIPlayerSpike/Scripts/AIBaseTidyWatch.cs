@@ -10,8 +10,6 @@
 //                          walk, at a seek's start): the counts, the bags, a drop round the tile read now, AIBasePlanMove.Gone, then done
 //                          as it says
 //   CarrierDown(member, t) the member went down: each move it carries → grave at t (a line); AICombat.Down, BaseMoveSkill.Cleanup, Watch
-//   TakeOffer(…)           AIGoalFeatures: a member in the main base, no danger, room in the bag — the take of a chest wait's object out
-//                          of its chest (the action LLM chooses it; no goal progress)
 using System;
 using System.Collections.Generic;
 using Unity.Collections;
@@ -447,38 +445,5 @@ public static class AIBaseTidyWatch
             }
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: grave note failed", e); }
-    }
-
-    // ------------------------------------------------------------------ the take out of the chest
-
-    /// <summary>The take of the first chest wait's object out of its main base chest, for this member: the switches on, this base point, the
-    /// member in the main base, no danger, room in the bag. One of it, no goal progress, kept among the choices (its own life selection).</summary>
-    public static List<AICandidate> TakeOffer(World server, Entity player, AIObservation o, string curKey)
-    {
-        var res = new List<AICandidate>();
-        if (!AIBasePlan.On || !AIBasePlan.MoveOn) return res;
-        var rec = AIBasePlan.MoveRecord(); if (rec == null) return res;
-        var m = rec.Moves.Find(x => AIBasePlanMove.ChestOf(x, out _, out _));
-        if (m == null || !Enum.TryParse(m.Item, out ObjectID item)) return res;
-        AIBasePlanMove.ChestOf(m, out int cx, out int cy);
-        if (!AIBasePlanPlace.InMain(AIBody.TileOf(AIBody.Pos(server, player)))) return res;
-        if (AIBaseTidyRun.Danger(server, player, Time.realtimeSinceStartup) || !AIBody.BagHasRoomFor(server, player, item)) return res;
-        var em = server.EntityManager; var tile = new int2(cx, cy);
-        foreach (var e in AIBaseStockReader.ChestEntities(server))
-        {
-            if (!math.all(AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position) == tile)) continue;
-            var v = AIBase.View(server, e, float3.zero);
-            if (v == null) continue;
-            v.items.TryGetValue(item, out int has);
-            foreach (var c in AIBase.TakeFromChest(server, player, o, curKey, v.id, tile, item, has, $"기지 설계 자리에 놓을 {AIBasePlanAsk.NameWith(m.Item, "가")} 이 상자에 들어가 있음", false))
-            {
-                c.itemCount = 1;
-                c.life = AIBasePlanMove.TakeLife(m.Item, AIGoals.GoalRevision);
-                c.desc = AIBasePlanAsk.MoveTakeWords(m.Item, c.kind == "take") + c.desc;
-                res.Add(c);
-            }
-            break;
-        }
-        return res;
     }
 }

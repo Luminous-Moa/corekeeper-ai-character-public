@@ -58,7 +58,7 @@ public sealed partial class GatherScriptState
             if (byItself.Count > 0) { _more.NoTargetSince = -1f; return take(byItself[0], "M-저절로들어올것", "목표 수에 닿아 이어 캐기: 저절로 들어올 거리의 물건뿐이라 그쪽으로 감", CatTarget, "visible"); }
         }
         int resting = 0;
-        foreach (var r in rows) if (r.More && Excluded(r.ExKey, now) && _excl[r.ExKey].until - now <= P.FailExcludeSeconds) resting++;
+        foreach (var r in rows) if (r.More && TryGetDefer(r.ExKey, now, out var ex) && ex.Until - now <= P.FailExcludeSeconds) resting++;
         if (!targetsOk) foreach (var r in rows) if (r.More && TargetKind(r.Kind) && !Excluded(r.ExKey, now) && string.IsNullOrEmpty(r.MoreOut)) resting++;
         if (_more.NoTargetSince < 0f) _more.NoTargetSince = now;
         int idle = wait >= 0 ? wait : cont;

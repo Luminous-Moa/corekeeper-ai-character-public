@@ -141,13 +141,13 @@ public sealed class AIWorldBaseSet
     }
 
     // "본 기지 (x,y), 호스트가 정함 · 전초기지 2곳: (x,y), (x,y)"
-    public string Text()
+    public string Text() => AIWorldBaseRules.BasesText(Snapshot());
+    // the bases now, copied: what a change or a report keeps of them
+    public WorldBasesFact Snapshot()
     {
-        string s = "본 기지 " + MainText();
-        if (Outposts.Count == 0) return s + " · 전초기지 없음";
-        var l = new List<string>();
-        foreach (var o in Outposts) l.Add($"({o.X},{o.Y})");
-        return s + $" · 전초기지 {Outposts.Count}곳: " + string.Join(", ", l);
+        var o = new (int x, int y)[Outposts.Count];
+        for (int i = 0; i < o.Length; i++) o[i] = (Outposts[i].X, Outposts[i].Y);
+        return new WorldBasesFact(MainSet, Main.X, Main.Y, Main.By, o);
     }
 
     public string Write()
@@ -438,14 +438,25 @@ public static class AIWorldBaseRules
     // instructions (OrderKey) base actions were applied for already, by any member. null: yes; else why not (the next
     // report's last_answer_rejected). One host instruction changes the bases once. noticeOpen: the instruction came while the mod's
     // range notice was open (AIBaseArea.NoticeOpen) — its words need no base word then.
-    public static string Gate(HostOrder from, ICollection<string> applied, bool noticeOpen = false)
+    public static BaseGate Gate(HostOrder from, ICollection<string> applied, bool noticeOpen = false)
     {
-        if (from == null) return "base(기지 행동)는 호스트가 말한 지시를 이 답의 order·orders로 follow나 done으로 둘 때만 적용 — 이번 답은 그렇지 않아 기지를 바꾸지 않음";
-        string t = from.Text ?? "";
-        if (t.Length > 60) t = t.Substring(0, 60) + "…";
-        if (!noticeOpen && !TalksOfBase(from.Text)) return $"따르는 호스트 지시 #{from.Id} '{t}'에 기지 말(기지·전초·거점·본진·범위·인식)이 없음 — 기지 행동은 기지를 정하라는 호스트 지시에만 적용해 바꾸지 않음";
-        if (applied != null && applied.Contains(OrderKey(from))) return $"호스트 지시 #{from.Id} '{t}'로 이미 기지를 바꿈 — 한 지시에 한 번만 적용해 이번 기지 행동은 바꾸지 않음";
+        if (from == null) return new BaseGate(BaseGateKind.NotFollowing, 0, "");
+        if (!noticeOpen && !TalksOfBase(from.Text)) return new BaseGate(BaseGateKind.NoBaseWord, from.Id, from.Text);
+        if (applied != null && applied.Contains(OrderKey(from))) return new BaseGate(BaseGateKind.AppliedOnce, from.Id, from.Text);
         return null;
+    }
+    // why the base actions were not applied, as the model reads it (the instruction's words cut at 60)
+    public static string GateText(BaseGate g)
+    {
+        if (g == null) return null;
+        string t = g.OrderText ?? "";
+        if (t.Length > 60) t = t.Substring(0, 60) + "…";
+        switch (g.Kind)
+        {
+            case BaseGateKind.NotFollowing: return "base(기지 행동)는 호스트가 말한 지시를 이 답의 order·orders로 follow나 done으로 둘 때만 적용 — 이번 답은 그렇지 않아 기지를 바꾸지 않음";
+            case BaseGateKind.NoBaseWord: return $"따르는 호스트 지시 #{g.OrderId} '{t}'에 기지 말(기지·전초·거점·본진·범위·인식)이 없음 — 기지 행동은 기지를 정하라는 호스트 지시에만 적용해 바꾸지 않음";
+            default: return $"호스트 지시 #{g.OrderId} '{t}'로 이미 기지를 바꿈 — 한 지시에 한 번만 적용해 이번 기지 행동은 바꾸지 않음";
+        }
     }
 
     public static bool ParseAt(string at, out BaseAt r, out string err)
@@ -469,34 +480,165 @@ public static class AIWorldBaseRules
     // One base action's change, as the host's /ai base would make it. at = the resolved tile. removeR: how far from at an
     // outpost may be to be the one removed (the host's command: any; the answer: StandRadius). Returns the words of what
     // changed (null: nothing changed, why says so).
-    public static string Apply(AIWorldBaseSet set, string act, int x, int y, bool core, long unix, string by, float removeR, out string why, out bool changed)
+    public static BaseChange Apply(AIWorldBaseSet set, string act, int x, int y, bool core, long unix, string by, float removeR)
     {
-        why = null; changed = false;
+        var before = set.Snapshot();
         switch (act)
         {
             case MoveMain:
-                if (core) { changed = set.ClearMain(); if (!changed) why = "본 기지가 이미 귀환 지점 (0,0)"; return changed ? "본 기지를 코어 구역 귀환 지점 (0,0)으로 되돌림" : null; }
-                changed = set.SetMain(x, y, unix, by);
-                if (!changed) why = $"본 기지가 이미 ({x},{y})";
-                return changed ? $"본 기지를 ({x},{y})로 옮김" : null;
+                if (core) return set.ClearMain() ? BaseChange.Done(act, BaseChangeKind.MainToCore, 0, 0, before, set) : BaseChange.Kept(act, BaseKeepKind.MainAtCore, x, y, before);
+                return set.SetMain(x, y, unix, by) ? BaseChange.Done(act, BaseChangeKind.MainMoved, x, y, before, set) : BaseChange.Kept(act, BaseKeepKind.MainAt, x, y, before);
             case AddOutpost:
             {
                 var mb = set.MainBase();
-                if (mb.x == x && mb.y == y) { why = $"({x},{y})는 본 기지 자리"; return null; }
+                if (mb.x == x && mb.y == y) return BaseChange.Kept(act, BaseKeepKind.AtMain, x, y, before);
                 var e = set.AddOutpost(x, y, unix, by, out var near);
-                if (e == null) { why = $"({x},{y}) {AIWorldBaseSet.OutpostSameR:F0}칸 안에 전초기지 ({near.X},{near.Y})가 이미 있음"; return null; }
-                changed = true;
-                return $"전초기지를 ({x},{y})에 더함(전초기지 {set.Outposts.Count}곳)";
+                if (e == null) return BaseChange.Kept(act, BaseKeepKind.OutpostNear, x, y, before, near.X, near.Y);
+                return BaseChange.Done(act, BaseChangeKind.OutpostAdded, x, y, before, set);
             }
             case RemoveOutpost:
             {
                 var e = set.NearestOutpost(x, y, removeR);
-                if (e == null) { why = set.Outposts.Count == 0 ? "전초기지가 없음" : $"({x},{y}){(removeR < float.MaxValue ? $" {removeR:F0}칸 안" : "")}에 전초기지가 없음(전초기지: {string.Join(", ", set.Outposts.ConvertAll(o => AIWorldBaseSet.OutpostId(o.X, o.Y)))})"; return null; }
-                set.RemoveOutpost(e); changed = true;
-                return $"전초기지 ({e.X},{e.Y})를 뺌(남은 전초기지 {set.Outposts.Count}곳)";
+                if (e == null) return BaseChange.Kept(act, set.Outposts.Count == 0 ? BaseKeepKind.NoOutposts : BaseKeepKind.NoOutpostNear, x, y, before, removeR: removeR);
+                set.RemoveOutpost(e);
+                return BaseChange.Done(act, BaseChangeKind.OutpostRemoved, e.X, e.Y, before, set);
             }
         }
-        why = $"모르는 기지 행동 '{act}'(move_main·add_outpost·remove_outpost)";
-        return null;
+        return BaseChange.Kept(act, BaseKeepKind.UnknownAction, x, y, before);
     }
+
+    // what changed, as the model and the host read it (null: nothing changed)
+    public static string DoneText(BaseChange c)
+    {
+        if (c == null || !c.Changed) return null;
+        switch (c.Kind)
+        {
+            case BaseChangeKind.MainToCore: return "본 기지를 코어 구역 귀환 지점 (0,0)으로 되돌림";
+            case BaseChangeKind.MainMoved: return $"본 기지를 ({c.X},{c.Y})로 옮김";
+            case BaseChangeKind.OutpostAdded: return $"전초기지를 ({c.X},{c.Y})에 더함(전초기지 {c.After.Outposts.Count}곳)";
+            default: return $"전초기지 ({c.X},{c.Y})를 뺌(남은 전초기지 {c.After.Outposts.Count}곳)";
+        }
+    }
+
+    // why nothing changed (null: it changed)
+    public static string KeepText(BaseChange c)
+    {
+        if (c == null || c.Changed) return null;
+        int x = c.X, y = c.Y;
+        switch (c.Keep)
+        {
+            case BaseKeepKind.NoWorld: return "월드 정보를 아직 읽지 못함";
+            case BaseKeepKind.NotLoaded: return "기지 파일(bases.json)을 읽지 못해 바꾸지 않음(원래 파일을 덮어쓰지 않음, 조금 뒤 다시 읽음)";
+            case BaseKeepKind.MainAtCore: return "본 기지가 이미 귀환 지점 (0,0)";
+            case BaseKeepKind.MainAt: return $"본 기지가 이미 ({x},{y})";
+            case BaseKeepKind.AtMain: return $"({x},{y})는 본 기지 자리";
+            case BaseKeepKind.OutpostNear: return $"({x},{y}) {AIWorldBaseSet.OutpostSameR:F0}칸 안에 전초기지 ({c.NearX},{c.NearY})가 이미 있음";
+            case BaseKeepKind.NoOutposts: return "전초기지가 없음";
+            case BaseKeepKind.NoOutpostNear:
+            {
+                var ids = new List<string>();
+                foreach (var o in c.Before.Outposts) ids.Add(AIWorldBaseSet.OutpostId(o.x, o.y));
+                return $"({x},{y}){(c.RemoveR < float.MaxValue ? $" {c.RemoveR:F0}칸 안" : "")}에 전초기지가 없음(전초기지: {string.Join(", ", ids)})";
+            }
+            default: return $"모르는 기지 행동 '{c.Act}'(move_main·add_outpost·remove_outpost)";
+        }
+    }
+
+    public static string AtText(BaseAtFact a)
+    {
+        if (a == null) return "";
+        switch (a.Kind)
+        {
+            case BaseAtKind.HostAtOrder: return $"호스트가 지시 #{a.OrderId}를 말할 때 선 자리 ({a.X},{a.Y})";
+            case BaseAtKind.HostNow: return $"호스트 자리 ({a.X},{a.Y}, 지시 때 자리 기록 없음)";
+            case BaseAtKind.Me: case BaseAtKind.Member: return $"{a.Name} 자리 ({a.X},{a.Y})";
+            case BaseAtKind.Core: return "코어 구역 귀환 지점 (0,0)";
+            case BaseAtKind.Tile: return $"({a.X},{a.Y})";
+            case BaseAtKind.HostAbsent: return "호스트가 월드에 없음";
+            default: return $"'{a.Name}' — 월드에 있는 호스트나 멤버의 이름이 아님";
+        }
+    }
+
+    public static string BasesText(WorldBasesFact b)
+    {
+        if (b == null) return "";
+        string s = "본 기지 " + AIWorldBaseSet.MainText(b.MainSet, b.MainX, b.MainY, b.MainBy);
+        if (b.Outposts.Count == 0) return s + " · 전초기지 없음";
+        var l = new List<string>();
+        foreach (var o in b.Outposts) l.Add($"({o.x},{o.y})");
+        return s + $" · 전초기지 {b.Outposts.Count}곳: " + string.Join(", ", l);
+    }
+}
+
+// The world's bases at one moment: the main base (set by the host or the core return point by default, who set it) and the outposts
+// in the order added.
+public sealed class WorldBasesFact
+{
+    public bool MainSet { get; }
+    public int MainX { get; }
+    public int MainY { get; }
+    public string MainBy { get; }
+    public IReadOnlyList<(int x, int y)> Outposts { get; }
+    public WorldBasesFact(bool mainSet, int mainX, int mainY, string mainBy, IReadOnlyList<(int x, int y)> outposts)
+    {
+        MainSet = mainSet; MainX = mainX; MainY = mainY; MainBy = mainBy ?? "";
+        var o = new (int x, int y)[outposts?.Count ?? 0];
+        for (int i = 0; i < o.Length; i++) o[i] = outposts[i];
+        Outposts = Array.AsReadOnly(o);
+    }
+}
+
+public enum BaseChangeKind { MainMoved, MainToCore, OutpostAdded, OutpostRemoved }
+public enum BaseKeepKind { None, NoWorld, NotLoaded, MainAtCore, MainAt, AtMain, OutpostNear, NoOutposts, NoOutpostNear, UnknownAction }
+
+// One base action of the host (/ai base or a host instruction's base action) as it ended: the action, whether the bases changed,
+// how (the tile: where the main base or the added outpost went, the removed outpost's tile) or why not, and the bases before and
+// after (after = before when nothing changed).
+public sealed class BaseChange
+{
+    public string Act { get; }
+    public bool Changed { get; }
+    public BaseChangeKind Kind { get; }
+    public BaseKeepKind Keep { get; }
+    public int X { get; }
+    public int Y { get; }
+    public int NearX { get; }
+    public int NearY { get; }
+    public float RemoveR { get; }
+    public WorldBasesFact Before { get; }
+    public WorldBasesFact After { get; }
+    private BaseChange(string act, bool changed, BaseChangeKind kind, BaseKeepKind keep, int x, int y, int nearX, int nearY, float removeR, WorldBasesFact before, WorldBasesFact after)
+    { Act = act ?? ""; Changed = changed; Kind = kind; Keep = keep; X = x; Y = y; NearX = nearX; NearY = nearY; RemoveR = removeR; Before = before; After = after ?? before; }
+    public static BaseChange Done(string act, BaseChangeKind kind, int x, int y, WorldBasesFact before, AIWorldBaseSet now)
+        => new BaseChange(act, true, kind, BaseKeepKind.None, x, y, 0, 0, 0f, before, now.Snapshot());
+    public static BaseChange Kept(string act, BaseKeepKind keep, int x, int y, WorldBasesFact before, int nearX = 0, int nearY = 0, float removeR = 0f)
+        => new BaseChange(act, false, default, keep, x, y, nearX, nearY, removeR, before, null);
+}
+
+public enum BaseGateKind { NotFollowing, NoBaseWord, AppliedOnce }
+
+// Why the base actions of an answer were not applied: the answer follows no host instruction, the instruction has no base word, or
+// that instruction changed the bases already; with the instruction's number and words as the host wrote them.
+public sealed class BaseGate
+{
+    public BaseGateKind Kind { get; }
+    public int OrderId { get; }
+    public string OrderText { get; }
+    public BaseGate(BaseGateKind kind, int orderId, string orderText) { Kind = kind; OrderId = orderId; OrderText = orderText ?? ""; }
+}
+
+public enum BaseAtKind { HostAtOrder, HostNow, Me, Core, Tile, Member, HostAbsent, UnknownName }
+
+// Where a base action of an answer was resolved to: the host's tile when it said the instruction (OrderId), the host's tile now
+// (no tile kept with the instruction), the member's own tile, the core, a tile given, a named member's tile; or why it could not be
+// (the host not in the world, a name that is no one's). Name: the member's name shown, or the name as the answer wrote it.
+public sealed class BaseAtFact
+{
+    public BaseAtKind Kind { get; }
+    public int X { get; }
+    public int Y { get; }
+    public int OrderId { get; }
+    public string Name { get; }
+    public bool Resolved => Kind != BaseAtKind.HostAbsent && Kind != BaseAtKind.UnknownName;
+    public BaseAtFact(BaseAtKind kind, int x = 0, int y = 0, int orderId = 0, string name = "") { Kind = kind; X = x; Y = y; OrderId = orderId; Name = name ?? ""; }
 }

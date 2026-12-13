@@ -179,7 +179,7 @@ public static class ChestSortDS1Tests
         Check(Body(share, "private static void DepositsPassed(").Contains("                DeferDepositFailed(it);   // 상자분류정리 D-S1"), "R3: a plan's deposit step passed with nothing stored counts as a carried failure (the line whole)");
         // review-ds1 C7: no deposit chest — a carried item only (no owed of it) is mine
         Check(AIChestSortDefer.NoChestWho(true) == "내가 기지에 넣기로 미룬" && AIChestSortDefer.NoChestWho(false) == "가방의 남의 몫·남는 것", "C7: the no-chest words' owner");
-        Check(dep.Contains("AIPlanner.AddEvent($\"share_deposit: {DeferNoChestWho(kv.Key, owed.Exists(o => o.Item == kv.Key))} {kv.Key} {n}개를") && d.Contains("internal static string DeferNoChestWho(string item, bool owedOf) => DeferActive && !owedOf && _defer.Count(AIAgent.Cur.Name, item) > 0 ? AIChestSortDefer.NoChestWho(true) : AIChestSortDefer.NoChestWho(false)"),
+        Check(dep.Contains("AIPlanner.AddEventRecord(EventRecord.StorageDepositNoChest(DeferCarriedOnly(kv.Key, owed.Exists(o => o.Item == kv.Key)), kv.Key, n,") && d.Contains("internal static bool DeferCarriedOnly(string item, bool owedOf) => DeferActive && !owedOf && _defer.Count(AIAgent.Cur.Name, item) > 0;"),
             "C7: the no-chest event says '내가 기지에 넣기로 미룬' for a carried-only item; off / an owed item: the words as before");
     }
 
@@ -192,9 +192,9 @@ public static class ChestSortDS1Tests
         Check(!f.Fail("Claude", "Wood") && f.Of("Gemma", "Wood") == 0, "C4: a put between them starts again; per member");
         var b = new DeferBook(); b.Add("Claude", new[] { ("Wood", 5), ("Fiber", 2) });
         Check(b.Remove("Claude", "Wood") && !b.Remove("Claude", "Wood") && b.Count("Claude", "Fiber") == 2 && AIChestSortDefer.FailMax == 3, "C4: let go → off the list, the rest stays");
-        Check(AIChestSortDefer.LetGoText("Wood") == "share_deposit: 넣을 용도 상자에 자리가 없거나 길이 없어 Wood을 그냥 들고 있음", "C4: the event words");
+        Check(AIChestSortDefer.LetGoText("Wood") == "넣을 용도 상자에 자리가 없거나 길이 없어 Wood을 그냥 들고 있음", "C4: the event words");
         string d = Src("AIShare.ChestSortDefer.cs"), df = Body(d, "internal static void DeferDepositFailed(");
-        Check(Early(df, "DeferActive") && df.Contains("if (_defer.Count(me, item) <= 0) return;") && df.Contains("if (!_deferFails.Fail(me, item))") && df.Contains("_defer.Remove(me, item); _deferDirty = true; DeferSave();") && df.Contains("AIPlanner.AddEvent(AIChestSortDefer.LetGoText(item), true);"),
+        Check(Early(df, "DeferActive") && df.Contains("if (_defer.Count(me, item) <= 0) return;") && df.Contains("if (!_deferFails.Fail(me, item))") && df.Contains("_defer.Remove(me, item); _deferDirty = true; DeferSave();") && df.Contains("AIPlanner.AddEventRecord(EventRecord.StorageDeferLetGo(item), force: true);"),
             "C4: a carried item only; the 3rd → off the list, the file, one event");
         string share = Src("AIShare.Deposits.cs"), dp = Body(share, "private static void DepositsPassed(");
         Check(dp.IndexOf("DeferDepositFailed(it);", StringComparison.Ordinal) > 0 && dp.IndexOf("DeferDepositFailed(it);", StringComparison.Ordinal) < dp.IndexOf("Registry.DropSurplus(me, it)", StringComparison.Ordinal), "C4: a plan's deposit step passed with nothing stored (B-1's watch) counts");
@@ -228,7 +228,7 @@ public static class ChestSortDS1Tests
         const string route = "share defer-deposit chest-return route-return owed-routed check-routed-dirty goal-routed";
         Check(PlannerStartScene.Run("next", "replace") == "advance " + route && PlannerStartScene.Run("moved", "replace") == route,
             "규칙 6: StartNextStep and StartMovedStep — after the leave deposit, before the chest and store gates");
-        int sf = pl.IndexOf("        ShareSetFront(server, player);\n        DeferReturnFront(server, player);", StringComparison.Ordinal), rf = pl.IndexOf("if (StoreRouteFirst(server, player, now))", StringComparison.Ordinal);
+        int sf = pl.IndexOf("            ShareSetFront(server, player);\n            DeferReturnFront(server, player);", StringComparison.Ordinal), rf = pl.IndexOf("if (StoreRouteFirst(server, player, now))", StringComparison.Ordinal);
         Check(sf > 0 && rf > sf, "규칙 6: a new plan — after the deposit at the front, before step 1's store check");
         // R5-가방가득 (the gather script): it stops the gather and asks the upper LLM — the return is put in only when a step starts or a plan comes, never inside the gather
         Check(!Src("Core/AIGatherScript.cs").Contains("AIChestSortDefer") && !Src("AIBrain.GatherScript.cs").Contains("DeferReturn"), "R5-가방가득 untouched: the gather script stops and asks; the return waits for the next step / the new plan");
@@ -269,14 +269,15 @@ public static class ChestSortDS1Tests
         var many = new List<(string item, int n)>(); for (int i = 0; i < 7; i++) many.Add(("Item" + i, i + 1));
         Check(AIChestSortDefer.ListText(many) == "Item0 1, Item1 2, Item2 3, Item3 4, Item4 5 외 2종", "a long list: the first 5 and 외 n종");
         string pr = Src("AIPlanner.StoreRoute.cs"), g = Body(pr, "private static bool StoreDeferGate(");
-        Check(g.Contains("AddEvent(\"store: \" + text, true); S._planNext = true;") && g.Contains("OnGoalEnded(server, player, \"goal_done\", st.Text + \" (미룸)\", text, S.Plan.Source);"),
+        Check(g.Contains("AddEventRecord(EventRecord.StorageStoreDeferDone(items, S.Plan.Source), force: true); S._planNext = true;") && g.Contains("OnGoalEnded(server, player, \"goal_done\", st.Text + \" (미룸)\", text, S.Plan.Source);"),
             "규칙 2: a step in the middle — one store: line and the next step; the last — goal_done with the words");
         Check(g.Contains("if (items == null) return false;"), "규칙 2: nothing to put → the old path (its 넣을 것 없음 words, as before)");
         Check(g.Contains("if (pick == DeferPick.GoNow) {") && Body(g, "if (pick == DeferPick.GoNow)").Contains("return false;"), "규칙 6: the bag full → on to the A path (StoreRouteExpand below)");
         string rep = Src("AIPlanReport.cs");
-        Check(rep.Contains("{AIShare.SortCarryJson(Esc)}{AIShare.DeferJson(Esc)}\\\"enemies_in_view\\\""), "규칙 7: me.bag_defer beside me.bag_sort");
-        string dj = Body(Src("AIShare.ChestSortDefer.cs"), "internal static string DeferJson(");
-        Check(dj.Contains("return text == \"\" ? \"\" : $\"\\\"bag_defer\\\":"), "nothing carried → no field (the report as before)");
+        string gear = Src("Core/AIReportGear.cs");
+        Check(rep.Contains("AIReportGear.MeField(f.Me, f.Vitals, f.Gear, Esc)") && gear.IndexOf("\\\"bag_defer\\\"", StringComparison.Ordinal) > gear.IndexOf("\\\"bag_sort\\\"", StringComparison.Ordinal) && gear.IndexOf("\\\"enemies_in_view\\\"", StringComparison.Ordinal) > gear.IndexOf("\\\"bag_defer\\\"", StringComparison.Ordinal), "규칙 7: me.bag_defer beside me.bag_sort");
+        string dj = Body(Src("AIShare.ChestSortDefer.cs"), "internal static List<MeBagDeferEntry> CaptureDeferCarry(");
+        Check(dj.Contains("if (raw == null || raw.Count == 0) return null;"), "nothing carried → no field (the report as before)");
     }
 
     // ---- the whole run on the Core parts: carried twice outside, some used, the bag full → the A path, the rest put in the main base
@@ -309,7 +310,7 @@ public static class ChestSortDS1Tests
     {
         string d = Src("AIShare.ChestSortDefer.cs");
         var entries = new[] { "internal static DeferPick StoreDeferPick(", "internal static List<(string item, int n)> StoreDefer(", "internal static List<(string item, int n)> DeferDeposits(", "private static void DeferStored(",
-            "internal static List<PlanStep> DeferReturnSteps(", "internal static string DeferJson(", "internal static void DeferTick(" };
+            "internal static List<PlanStep> DeferReturnSteps(", "internal static List<MeBagDeferEntry> CaptureDeferCarry(", "internal static void DeferTick(" };
         var late = new List<string>(); foreach (var e in entries) { string body = Body(d, e); if (!(Early(body, "ChestSortActive") || Early(body, "DeferActive"))) late.Add(e); }
         Check(late.Count == 0, $"규칙 8: every D-S1 entry returns first when chestsort is not active ({entries.Length}; late: {string.Join(" ", late)})");
         var late2 = new List<string>(); foreach (var e in entries) { string body = Body(d, e); if (!(Early(body, "ChestSortDefer") || Early(body, "DeferActive"))) late2.Add(e); }
@@ -329,7 +330,7 @@ public static class ChestSortDS1Tests
         string share = Src("AIShare.cs");
         Check(share.Contains("        DeferTick(server, player);   // 상자분류정리 D-S1") && share.IndexOf("DeferTick(server, player);", StringComparison.Ordinal) > share.IndexOf("SortTick(server, player);", StringComparison.Ordinal), "the tick's line after K7's");
         Check(!d.Contains("ErrandRoute(") && !d.Contains("new InventorySkill") && !d.Contains("ChestRoom(") && !d.Contains("DepositChestIn("), "공통감사: no new walk / transfer / chest pick — the deposit's DepositChestIn and the A path's StoreRouteExpand only");
-        Check(Count(d, "AIPlanner.AddEvent") == 1 && d.Contains("AIPlanner.AddEvent(AIChestSortDefer.LetGoText(item), true);"), "one event from the game side: a carried item let go (C4); the step's end words are the planner's, the rest is me.bag_defer");
+        Check(Count(d, "AIPlanner.AddEventRecord") == 1 && d.Contains("AIPlanner.AddEventRecord(EventRecord.StorageDeferLetGo(item), force: true);"), "one event from the game side: a carried item let go (C4); the step's end words are the planner's, the rest is me.bag_defer");
         Check(Body(pr, "private static bool StoreDeferGate(").Contains("var pick = AIShare.StoreDeferPick(server, player, st, AIPlanRules.IsHostTrigger(S.PlanTrigger));"), "C6: the gate passes whether the plan answers the host");
         // review-ds1 C8: the bones read whole (M4 · M5 · M9 · M19 · M6 · M7)
         string pk = Body(d, "internal static DeferPick StoreDeferPick(");
@@ -352,8 +353,8 @@ public static class ChestSortDS1Tests
         string first = Body(pr, "private static bool StoreRouteFirst(");
         Check(first.Contains("{(defer ? \"no where, outside every base — carried until the main base (D-S1)\" : r.Why)}") && first.Contains("if (!defer && r == null) return false;"), "규칙 8: step 1 not carried → the same branches and words as before");
         // the report: "" when off or nothing carried — the bytes of the me line as before (SORT-K6 43 runs the report bytes)
-        string dj = Body(Src("AIShare.ChestSortDefer.cs"), "internal static string DeferJson(");
-        Check(dj.Contains("if (!AITestSwitches.ChestSortActive || !AITestSwitches.ChestSortDefer) return \"\";"), "규칙 8: me.bag_defer \"\" while either is off");
+        string dj = Body(Src("AIShare.ChestSortDefer.cs"), "internal static List<MeBagDeferEntry> CaptureDeferCarry(");
+        Check(dj.Contains("if (!AITestSwitches.ChestSortActive || !AITestSwitches.ChestSortDefer) return null;"), "규칙 8: me.bag_defer omitted while either is off");
         // a fresh book (off from the start, nothing read) gives no words, no file text
         var b = new DeferBook();
         Check(AIChestSortDefer.BagText(b.Of("Claude")) == "" && b.Write() == "" && AIChestSortDefer.Pick(F(on: false)) == DeferPick.AsBefore && AIChestSortDefer.Pick(F(deferOn: false, bag: 0)) == DeferPick.AsBefore,

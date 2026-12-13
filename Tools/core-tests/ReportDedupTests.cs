@@ -24,7 +24,7 @@ public static class TileFailureTests
             "TF1 / I5. one cause once with what was met, every tile after it in order, a tile once, the detail once, and where it stood once (example tiles, not a box): " + text);
         var b = new TileFailures("일굴 칸");
         b.Add(1, 1, Cause, "다른 세부", (9, 9), new[] { (8, 8) }, Key, "작은 생물"); b.Add(-2, -2, Cause, "또 다른 세부", null, null, Key, "아직 못 본 땅");
-        Program.Check(a.Shape == b.Shape && a.Shape == AIFailureText.NumberShape(Key) && b.Summary() == "가지 못함: 길 없음(막는 것: 작은 생물·아직 못 본 땅)",
+        Program.Check(a.Shape == b.Shape && a.Shape == Key && b.Summary() == "가지 못함: 길 없음(막는 것: 작은 생물·아직 못 본 땅)",
             "TF2 / N1·I6. the key is the structure's (a critter or unseen ground does not part it), the words say what was met: " + a.Shape + " | " + b.Summary());
         var c = new TileFailures(); c.Add(1, 1, Cause, "x", null, null, "가지 못함: 길 없음[물]", "물");
         var d = new TileFailures(); d.Add(1, 1, "옆에 설 칸 없음");
@@ -45,17 +45,22 @@ public static class TileFailureTests
         foreach (var t in new[] { (22, 7), (22, 8), (22, 9), (21, 7), (21, 8), (20, 7) }) second.Add(t.Item1, t.Item2, Cause, "다른 세부", null, null, Key, "아직 못 본 땅");
         var r37 = new Facts(second);
         var buf = new FailureReportBuffer();
-        buf.Add("밭 일구기", "farm:hoe:21,9", "이번 실행: … · " + a.Text(), "g", 1, r36);
-        buf.Add("밭 일구기", "farm:hoe:22,7", "이번 실행: … · " + second.Text(), "g", 2, r37);
+        buf.AddStructured("밭 일구기", "farm:hoe:#,#", r36.FailShape, "이번 실행: … · " + a.Text(), r36.FailTargets, "g", 1);
+        buf.AddStructured("밭 일구기", "farm:hoe:#,#", r37.FailShape, "이번 실행: … · " + second.Text(), r37.FailTargets, "g", 2);
         var g = buf.Take(out _, out _);
         Program.Check(g.Count == 1 && g[0].Count == 2 && g[0].Targets.Count == AIFailureText.MaxTargets && g[0].ExtraTargets == 9,
             $"TF7. two runs failing on other tiles behind other kinds of land are one group (count 2), every tile a target (3 shown + {(g.Count > 0 ? g[0].ExtraTargets : -1)} more)");
-        // I1: a skill with no structure — its target is the tile its key names, else the reason's first tile (TextFailureFacts reads the
-        // reason as its key reads it, AISkill.FailKey)
+        // I1: structured target priority — the work key's tile, else the reason's own target (never a walk's reached/blocking tile), else the raw key
         var plain = new FailureReportBuffer();
-        plain.Add("걷기", "goto:22,9", "길 없음(막는 것: 벽) — 내가 보거나 지나간 칸으로는 (24,7)까지 갈 수 있고", "", 1, TextFailureFacts.Of("goto:22,9", "…", "길 없음[막힘]", "길 없음(막는 것: 벽)"));
-        plain.Add("상자 열기", "chest", "상자로 가지 못함: 길 없음(막는 것: 벽) — (5,6)까지", "", 2, TextFailureFacts.Of("chest", "…", "상자로 가지 못함: 길 없음[막힘]", "상자로 가지 못함: 길 없음(막는 것: 벽)"));
-        plain.Add("걷기 2", "x", "(3,4)에서 멈춤: 길 없음", "", 3);
+        var wk1 = FailureWorkKeyFact.AtTile("goto:#,#", 22, 9);
+        var rf1 = WalkFailWords.Of("", "길 없음(막는 것: 벽) — 내가 보거나 지나간 칸으로는 (24,7)까지 갈 수 있고", "길 없음[막힘]", "길 없음(막는 것: 벽)").ToFailureFact("길 없음(막는 것: 벽) — 내가 보거나 지나간 칸으로는 (24,7)까지 갈 수 있고");
+        var wk2 = FailureWorkKeyFact.Plain("chest");
+        var rf2 = WalkFailWords.Of("상자로 가지 못함: ", "길 없음(막는 것: 벽) — (5,6)까지", "길 없음[막힘]", "길 없음(막는 것: 벽)").ToFailureFact("상자로 가지 못함: 길 없음(막는 것: 벽) — (5,6)까지");
+        var wk3 = FailureWorkKeyFact.Plain("x");
+        var rf3 = FailureReasonFact.Fixed("(3,4)에서 멈춤: 길 없음", "(#,#)에서 멈춤: 길 없음", "(3,4)");
+        plain.AddStructured("걷기", wk1.NormalizedKey, rf1.Shape, rf1.Text, new[] { wk1.ResolveTarget(rf1.ReasonTarget) }, "", 1);
+        plain.AddStructured("상자 열기", wk2.NormalizedKey, rf2.Shape, rf2.Text, new[] { wk2.ResolveTarget(rf2.ReasonTarget) }, "", 2);
+        plain.AddStructured("걷기 2", wk3.NormalizedKey, rf3.Shape, rf3.Text, new[] { wk3.ResolveTarget(rf3.ReasonTarget) }, "", 3);
         var pg = plain.Take(out _, out _);
         string T(string skill) => pg.Find(q => q.Skill == skill)?.Targets.FirstOrDefault() ?? "none";
         Program.Check(T("걷기") == "(22,9)" && T("상자 열기") == "chest" && T("걷기 2") == "(3,4)",
@@ -87,7 +92,6 @@ public static class ReportDedupTests
         Trims();
         Pending();
         Craft();
-        Cut();
         Wiring();
     }
 
@@ -172,11 +176,15 @@ public static class ReportDedupTests
         var stuck = Diag((0, 0), (5, 0), 0.45f, t => t == (5, 0), t => (NoWayBlock.Critter, "Firefly", "보이는 것"));
         WalkFailWords Walk(NoWayFacts f, string lead, string tail = "") { string words = f.Reason("길 없음"); return WalkFailWords.Of(lead, words, f.KeyWords, f.VisibleHead, tail); }
         var w = new[] { Walk(seen, "상자로 가지 못함: ", " (길찾기 mod-astar)"), Walk(remembered, "상자로 가지 못함: ", " (길찾기 mod-astar)"), Walk(stuck, "상자로 가지 못함: ", " (길찾기 mod-astar)") };
-        var keys = w.Select(x => AIFailureText.NormalizeReason(x.KeyFor(x.Reason))).Distinct().ToList();
+        var keys = w.Select(x => x.ToFailureFact(x.Reason).Shape).Distinct().ToList();
         Program.Check(keys.Count == 1 && keys[0] == "상자로 가지 못함: 길 없음[막힘] (길찾기 mod-astar)" && w[2].HeadFor(w[2].Reason) == "상자로 가지 못함: 길 없음(막는 것: 작은 생물) (길찾기 mod-astar)",
             "WK1 / B1·N1. the life repeat key: a seen wall, the same wall remembered at other (negative) tiles, stuck behind a critter — one reason; the critter is shown as a critter: " + string.Join(" | ", keys));
         var buf = new FailureReportBuffer();
-        for (int i = 0; i < 3; i++) buf.Add("상자 열기", "chest:-3,4", w[i].Reason, "", i + 1, TextFailureFacts.Of("chest:-3,4", w[i].Reason, w[i].KeyFor(w[i].Reason), w[i].HeadFor(w[i].Reason)));
+        for (int i = 0; i < 3; i++)
+        {
+            var ff = w[i].ToFailureFact(w[i].Reason);
+            buf.AddStructured("상자 열기", "chest:#,#", ff.Shape, ff.Text, new[] { "(-3,4)" }, "", i + 1);
+        }
         var g = buf.Take(out _, out _);
         Program.Check(g.Count == 1 && g[0].Count == 3 && g[0].Targets.SequenceEqual(new[] { "(-3,4)" }) && g[0].Reason == AIFailureText.CleanReason(w[2].Reason),
             "WK2 / B1·I1. recent_failures: one group of three, its target the chest the key names, its reason the last words as they were");
@@ -207,32 +215,35 @@ public static class ReportDedupTests
         foreach (var (f, t) in new[] { (seen, (5, 6)), (remembered, (5, 7)), (stuck, (6, 6)) })
         {
             string why = "설 칸까지 못 감: " + f.Reason("길 없음"), text = $"({t.Item1},{t.Item2}) {why}";
-            wb.Add("기지 넓히기", $"basedig:{t.Item1},{t.Item2}", text, "", 1f, TextFailureFacts.Of($"basedig:{t.Item1},{t.Item2}", text, $"({t.Item1},{t.Item2}) 설 칸까지 못 감: {f.KeyWords}", text));
+            wb.AddStructured("기지 넓히기", "basedig:#,#", $"(#,#) 설 칸까지 못 감: {f.KeyWords}", text, new[] { $"({t.Item1},{t.Item2})" }, "", 1f);
         }
         var wg = wb.Take(out _, out _);
         Program.Check(wg.Count == 1 && wg[0].Count == 3 && wg[0].Targets.Count == 3, "WK5 / M2. the base widening's walk failures behind the same land block are one group, every tile a target");
         var water = Diag((0, 0), (-5, 0), 0.45f, t => t.x >= 0 && t.x <= 2 && Math.Abs(t.y) <= 1 || t == (-5, 0), t => t == (-1, 0) ? (NoWayBlock.Water, "", "기억") : (NoWayBlock.Unseen, "", ""));
         var ww = Walk(water, "상자로 가지 못함: ", " (길찾기 mod-astar)");
-        Program.Check(AIFailureText.NormalizeReason(ww.KeyFor(ww.Reason)) != keys[0] && WalkFailWords.Of("x: ", "막혀 멈춤", null, null).KeyFor("x: 막혀 멈춤") == "x: 막혀 멈춤",
+        Program.Check(ww.ToFailureFact(ww.Reason).Shape != keys[0] && WalkFailWords.Of("x: ", "막혀 멈춤", null, null).KeyFor("x: 막혀 멈춤") == "x: 막혀 멈춤",
             "WK6. water beside the reach is another reason; a walk end with no no-way facts reads as itself");
         // every walk failure reason a skill makes goes through AINavigator.FailWords, every step's end inside a parent through Carry
         var scripts = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
         var bad = new List<string>();
         foreach (var file in Directory.GetFiles(scripts, "*.cs"))
         {
-            // AIEdgeSkills.cs and AIPickupSkill.cs are pinned byte for byte by their own features (BASEWIDENSTEP: EdgeFillSkill untouched;
-            // BASEPLANGAME: the base's edgepickup) — their walk failures keep their words as keys
-            string name = Path.GetFileName(file); if (name == "AINavigator.cs" || name == "AIEdgeSkills.cs" || name == "AIPickupSkill.cs") continue;
+            string name = Path.GetFileName(file); if (name == "AIWalkStep.cs") continue;
             foreach (var line in File.ReadAllLines(file))
-                if (Regex.IsMatch(line, @"(?<![A-Za-z])(Finish|ErrandEnd|Fail|End)\([^;]*_nav\.FailReason")) bad.Add(name + ": " + line.Trim());
+                if (Regex.IsMatch(line, @"(?<![A-Za-z])(Finish|ErrandEnd|Fail|End)\([^;]*_walk\.FailReason")) bad.Add(name + ": " + line.Trim());
                 // a step's failed reason moved into a parent's failed reason goes through Carry (its walk facts with it)
                 else if (Regex.IsMatch(line, @"(Finish|ErrandEnd|ErrandWalkFailed|Summary)\([^;]*\b(_child|walk|c|s|sub|_move|_store|_errandSub|_errandWalk|kid|ended|_mine|r)\.Reason") && (line.Contains("SkillStatus.Failed") || line.Contains("ErrandWalkFailed(")) && !line.Contains("Carry(") && !line.Contains("NoteWalk(")) bad.Add(name + ": " + line.Trim());
         }
         string src = string.Join("\n", Directory.GetFiles(scripts, "*.cs").Select(File.ReadAllText));
-        int words = Regex.Matches(src, @"_nav\.FailWords\(this,").Count;
-        Program.Check(bad.Count == 0 && words >= 16 && !src.Contains("AIWalkFail.") && Src("AITunnelSkill.cs").Contains("Carry(c, lead, full.Substring(lead.Length + (c.Reason ?? \"\").Length))") && Src("AIAgents.cs").Contains("Carry(c, \"걷기 실패: \")") && Src("AICombat.cs").Contains("Carry(ended, \"걷기 실패: \")") && Src("AIInventory.cs").Contains("WalkFailWords.Carry(walk.Walk, walk.Reason,") && Src("AIBaseWidenRun.cs").Contains("\"캐기 실패: \" + whyKey") && !Src("Core/AINoWay.cs").Contains("ConditionalWeakTable") && Src("AIShortSkills.cs").Contains("Carry(s, $\"{_i + 1}단계 {s.Name} 실패: \")")
-            && Src("AIGathering.cs").Contains("Carry(ended, $\"선택 묶음") && Src("AIBaseWidenSteps.cs").Contains("s.FailKey") && Src("AIBaseWidenRun.cs").Contains("_nav.FailKey"),
-            $"WK7. wiring: every walk failure reason goes through FailWords ({words} places), steps through Carry, the base widening by FailKey; no text search is left: " + string.Join(" | ", bad));
+        int words = Regex.Matches(src, @"(?:FinishWalkFail\((?:_walk|_segWalk\.Walk),|NoteWalk\(_walk\.Words\()").Count;
+        Program.Check(bad.Count == 0 && words >= 18 && !src.Contains("AIWalkFail.")
+            && Src("AITunnelSkill.cs").Contains("Carry(c, lead, tail, leadShape, tailShape, leadTarget)")
+            && Src("AITunnelSkill.cs").Contains("NoteWalk(WalkFailWords.Carry(res.FailWords, reason, lead, tail,")
+            && Src("AIAgents.cs").Contains("Carry(c, \"걷기 실패: \")") && Src("AICombat.cs").Contains("Carry(ended, \"걷기 실패: \")")
+            && Src("AIInventory.cs").Contains("WalkFailWords.Carry(walk.Walk, walk.Reason,")
+            && Src("AIBaseWidenRun.cs").Contains("\"캐기 실패: \" + mf.Shape") && !Src("Core/AINoWay.cs").Contains("ConditionalWeakTable")
+            && Src("AIGathering.cs").Contains("Carry(ended, $\"선택 묶음") && Src("AIBaseWidenSteps.cs").Contains("s.ResolveFailure().Shape") && Src("AIBaseWidenRun.cs").Contains("_walk.FailReasonShape"),
+            $"WK7. wiring: every walk failure reason goes through FinishWalkFail/Words ({words} places), steps through Carry, the base widening by structured Shape; no text search is left: " + string.Join(" | ", bad));
     }
 
     // 구조 검수 I1: the out-of-view chest errand — InventorySkill → TunnelSkill → GotoSkill. The walk's words go up two steps (the tunnel's
@@ -246,17 +257,19 @@ public static class ReportDedupTests
         WalkFailWords Errand(NoWayFacts f, int walls)
         {
             var go = WalkFailWords.Of("", f.Reason("길 없음"), f.KeyWords, f.VisibleHead, " (길찾기 mod-astar)");
-            string lead = "(3,4)에 서서 (9,9) 쪽으로 가다가 같은 곳에서 실행 실패: ", full = lead + go.Reason + $" · 벽 {walls}개 뚫음 · 가방 변화 없음";
-            var tunnel = WalkFailWords.Carry(go, go.Reason, lead, full.Substring(lead.Length + go.Reason.Length));
-            var inv = WalkFailWords.Carry(tunnel, tunnel.Reason, "기억한 상자 chest:9,9로 가지 못함: ");
-            string With(string s) => s == null ? null : AIErrandLook.WithWords(s, 1, "");
-            return new WalkFailWords { Reason = With(inv.Reason), Key = With(inv.Key), Head = With(inv.Head) };
+            string lead = "(3,4)에 서서 (9,9) 쪽으로 가다가 같은 곳에서 실행 실패: ";
+            string leadShape = "(#,#)에 서서 (#,#) 쪽으로 가다가 같은 곳에서 실행 실패: ";
+            string tail = $" · 벽 {walls}개 뚫음 · 가방 변화 없음";
+            string tailShape = " · 벽 #개 뚫음";
+            var tunnel = WalkFailWords.Carry(go, go.Reason, lead, tail, leadShape, tailShape, "(3,4)");
+            return WalkFailWords.Carry(tunnel, tunnel.Reason, "기억한 상자 chest:9,9로 가지 못함: ", "", "기억한 상자 chest:#,#로 가지 못함: ", "");
         }
         var a = Errand(one, 0); var b = Errand(many, 2);
-        string ka = AIFailureText.NormalizeReason(a.KeyFor(a.Reason)), kb = AIFailureText.NormalizeReason(b.KeyFor(b.Reason));
+        var fa = a.ToFailureFact(a.Reason); var fb = b.ToFailureFact(b.Reason);
+        string ka = fa.Shape, kb = fb.Shape;
         var buf = new FailureReportBuffer();
-        buf.Add("가방 조작", "inventory:errand_take:9,9", a.Reason, "", 1, TextFailureFacts.Of("inventory:errand_take:9,9", a.Reason, a.KeyFor(a.Reason), a.HeadFor(a.Reason)));
-        buf.Add("가방 조작", "inventory:errand_take:9,9", b.Reason, "", 2, TextFailureFacts.Of("inventory:errand_take:9,9", b.Reason, b.KeyFor(b.Reason), b.HeadFor(b.Reason)));
+        buf.AddStructured("가방 조작", "inventory:errand_take:#,#", fa.Shape, fa.Text, new[] { "(9,9)" }, "", 1);
+        buf.AddStructured("가방 조작", "inventory:errand_take:#,#", fb.Shape, fb.Text, new[] { "(9,9)" }, "", 2);
         var g = buf.Take(out _, out _);
         var mem = new AIWayMemory(); WayFail e = null;
         foreach (var (w, t) in new[] { (a, 1f), (b, 2f) })
@@ -325,24 +338,83 @@ public static class ReportDedupTests
         string oneLeft = "채집: " + walk + "; 앞선 관측 1건 생략; 막힘 (5,6)에서 2초", expected = oneLeft.Length <= AIFieldText.ResultChars ? oneLeft : "채집: " + walk + "; 앞선 관측 2건 생략";
         Program.Check(r == expected && !r.Contains("…") && ("채집: " + walk + "; 문 (3,4) 지나기 확인 / 막힘 (5,6)에서 2초").Length > AIFieldText.ResultChars,
             "TR1 / I3. the expedition's last result over its size: the walk reason whole, the oldest observations go whole (counted): " + r);
-        string lifeSrc = "실패 이유: " + string.Join(" ", Enumerable.Range(0, 60).Select(i => $"({i},{-i})")), life = AIFailureText.AppendLifeReason("결과", true, 0, 1, lifeSrc, false);
+        string lifeSrc = "실패 이유: " + string.Join(" ", Enumerable.Range(0, 60).Select(i => $"({i},{-i})"));
+        string life = AIReportObs.RenderLifeResult(new LifeResultFact("farm", "hoe", true, 1, 1, 0, 0, 1, "changed_tiles", AIReportObs.ClassifyLifeOutcome(true, 0, 1, false, lifeSrc), lifeSrc));
         Program.Check(lifeSrc.Length > 300 && life.EndsWith(lifeSrc) && !life.Contains("…"), $"TR2. a life reason is said whole ({lifeSrc.Length} chars, no cut): …" + life.Substring(Math.Max(0, life.Length - 20)));
     }
 
     static void Pending()
     {
         var p = new PendingReports();
-        p.Add(null); p.Add(""); p.Add("a"); p.Add("a"); p.Add("b");
+        var f1 = new LifeRepeatFailureFact("가방 조작", "inventory", "take", "Wood#v1", "chest:1,2", "길 없음", 2, 7, 3);
+        var f1Dup = new LifeRepeatFailureFact("가방 조작", "inventory", "take", "Wood#v9", "chest:1,2", "길 없음", 2, 9, 4);
+        var f2 = new LifeRepeatFailureFact("가방 조작", "inventory", "store", "Wood", "chest:1,2", "상자 가득", 2, 7, 5);
+        string first = AILifeWords.RepeatFailureText(f1);
+        string second = AILifeWords.RepeatFailureText(f2);
+        p.Add(null);
+        p.Add(new LifeRepeatFailureFact("", "", "", "", "", "", 0, 7, 2));
+        p.Add(new LifeRepeatFailureFact("가방 조작", "inventory", "take", "Wood", "", "길 없음", 0, 7, 2));
+        p.Add(f1); p.Add(f1Dup); p.Add(f2);
         var t = p.TakeAll();
-        Program.Check(t.SequenceEqual(new[] { "a", "b" }) && p.TakeAll().Count == 0, "PR1. reports kept in order, empty ones not, the same one once; taken once");
-        for (int i = 0; i < 6; i++) p.Add("r" + i);
-        Program.Check(p.TakeAll().SequenceEqual(new[] { "r2", "r3", "r4", "r5" }), "PR2. at most four (the oldest goes first)");
-        string ft = MenuRepeatHold.FailText(AILifeWords.Run("밭 일구기", "farm", "hoe", "", "rect:19,7,22,9"), 2, "가지 못함: 길 없음(막는 것: 벽)");
-        Program.Check(ft == "생활 목록에서 고른 '밭 일구기'(농사 · 일구기 · (19,7)~(22,9) 범위)가 같은 이유(가지 못함: 길 없음(막는 것: 벽))로 2번 연달아 실패함. 자세한 이유와 안 된 대상은 같은 보고의 life_observation(실패 이유)과 recent_failures에 있음. 지금 생활 목록은 닫혀 있음(목표는 그대로)"
-            && !ft.Contains("farm/") && !ft.Contains("rect:") && !ft.Contains("이(가)"), "PR3 / 선택 4. the repeated failure says the new fact and the reason in short (what was met), the full reason is in the same report: " + ft);
-        string es = EmptyStepHold.Text("일구기 · (19,7)~(22,9) 범위: 범위 안 새로 일굴 칸 0");
-        Program.Check(es.StartsWith("농사 단계에 지금 할 칸이 없음(바로 고를 실행 없음): 일구기 · (19,7)~(22,9) 범위") && es.EndsWith("행동 판단기에 생활 목록 열기를 내지 않음(이 사실이 바뀌거나 120초가 지나면 다시 냄)") && !es.Contains("직접 후보") && !es.Contains("입구"),
-            "PR4 / 10-2 (라). the empty farm step's words: " + es);
+        Program.Check(t.Count == 2
+            && t[0].GoalRev == 7 && t[0].Run == 3 && AILifeWords.RepeatFailureText(t[0]) == first
+            && t[1].GoalRev == 7 && t[1].Run == 5 && AILifeWords.RepeatFailureText(t[1]) == second
+            && p.TakeAll().Count == 0,
+            "PR1. repeated failures retain the first run and goal revision, omit empty entries and drain once in order");
+        // Alias (clear/clearout), rect normalization, empty-part omission, and tail separation in DisplayEquals
+        var aliasA = new LifeRepeatFailureFact("요리", "cook", "clear", "", "pot:CookingPot@1,2", "솥 소실", 2, 3, 20);
+        var aliasB = new LifeRepeatFailureFact("요리", "cook", "clearout", "", "pot:CookingPot@1,2", "솥 소실", 2, 4, 21);
+        var rectA = new LifeRepeatFailureFact("밭 일구기", "farm", "hoe", "", "rect:5,9,1,2", "길 없음", 2, 3, 22);
+        var rectB = new LifeRepeatFailureFact("밭 일구기", "farm", "hoe", "", "rect:1,2,5,9", "길 없음", 2, 3, 23);
+        var bagA = new LifeRepeatFailureFact("가방 조작", "inventory", "store", "Wood", "chest:1,2", "실패 · 가방 변화 없음", 2, 3, 24);
+        var bagB = new LifeRepeatFailureFact("가방 조작", "inventory", "store", "Wood", "chest:1,2", "실패 · 가방 Wood +1", 2, 3, 25);
+        p.Add(aliasA); p.Add(aliasB); p.Add(rectA); p.Add(rectB);
+        var aliasRows = p.TakeAll();
+        p.Add(bagA); p.Add(bagB);
+        var bagRows = p.TakeAll();
+        Program.Check(aliasA.DisplayEquals(aliasB) && rectA.DisplayEquals(rectB) && !bagA.DisplayEquals(bagB)
+            && aliasRows.Count == 2 && aliasRows[0].Run == 20 && aliasRows[0].GoalRev == 3 && aliasRows[1].Run == 22
+            && bagRows.Count == 2 && bagRows[0].Run == 24 && bagRows[1].Run == 25,
+            "PR1b. DisplayEquals collapses clear/clearout aliases and reversed rect bounds while preserving first attribution and separating bag tails");
+        for (int i = 0; i < 6; i++)
+            p.Add(new LifeRepeatFailureFact("제작", "craft", "", "Wood", "", "r" + i, 2, 8, 10 + i));
+        var four = p.TakeAll();
+        Program.Check(four.Count == 4
+            && four[0].SameReason == "r2" && four[0].GoalRev == 8 && four[0].Run == 12
+            && four[1].SameReason == "r3" && four[1].GoalRev == 8 && four[1].Run == 13
+            && four[2].SameReason == "r4" && four[2].GoalRev == 8 && four[2].Run == 14
+            && four[3].SameReason == "r5" && four[3].GoalRev == 8 && four[3].Run == 15,
+            "PR2. at most four failures, oldest evicted first without changing attribution");
+        var zeroFact = new LifeRepeatFailureFact("제작", "craft", "", "Wood", "", "작업대가 닿지 않음", 2, 0, 31);
+        var queue = new EventQueue();
+        queue.Add(EventRecord.ExecLifeRepeat(f1).WithTiming(100, f1.GoalRev));
+        queue.Add(EventRecord.ExecLifeRepeat(zeroFact).WithReplanContext("llm:a#7", true).WithTiming(101, zeroFact.GoalRev));
+        var sent0 = queue.Take();
+        queue.Lost();
+        var sent = queue.Take();
+        var p0 = sent[0].Payload as LifeRepeatFailurePayload;
+        var p1 = sent[1].Payload as LifeRepeatFailurePayload;
+        string zeroText = AILifeWords.RepeatFailureText(zeroFact);
+        Program.Check(sent.Count == 2
+            && sent.All(e => e.Kind == EventKind.ExecutionObserved && e.SubKind == (int)ExecEventKind.General && e.ObsText == "")
+            && sent[0].Seq == sent0[0].Seq && sent[1].Seq == sent0[1].Seq
+            && sent[0].GoalRev == 7 && p0 != null && p0.Failure.GoalRev == 7 && p0.Failure.Run == 3 && !sent[0].Subject.Flag
+            && sent[1].GoalRev == 0 && p1 != null && p1.Failure.GoalRev == 0 && p1.Failure.Run == 31 && sent[1].Subject.Flag && sent[1].CauseId == "llm:a#7"
+            && AIReportEvents.EventsField(new ReportEventsFacts(sent, 0, 0), s => s)
+                == $"\"events\":[\"실행 관측({first})\",\"실행 관측({zeroText})\"],"
+            && AIReportEvents.BridgeJson(new ReportEventsFacts(sent, 0, 0), null, s => s)
+                == "{\"v\":1,\"events\":[{\"answer_report\":0,\"ptr_pre\":\"\",\"ptr_post\":\"\"},{\"answer_report\":0,\"ptr_pre\":\"\",\"ptr_post\":\"\"}],\"chat\":[]}",
+            "PR3. ExecLifeRepeat carries immutable LifeRepeatFailurePayload across WithReplanContext/WithTiming/Copy/WithSeq/Lost, preserves GoalRev 0 and Run, and renders byte-identical events and events_facts");
+        // the empty farm step's words are EmptyFacts' own facts (the mode and range in words, why, the count); no list or entry words
+        string farmSrc = Src("AIFarm.cs");
+        int efAt = farmSrc.IndexOf("private static bool EmptyFacts(", StringComparison.Ordinal);
+        string ef = efAt < 0 ? "" : farmSrc.Substring(efAt, Math.Max(0, farmSrc.IndexOf("private static List<SeedSlot> SeederSlots(", efAt, StringComparison.Ordinal) - efAt));
+        string es = $"{AILifeWords.Mode("farm", "hoe")} · {AILifeWords.Where("rect:22,9,19,7")}: 범위 안 새로 일굴 칸 0";
+        Program.Check(es == "일구기 · (19,7)~(22,9) 범위: 범위 안 새로 일굴 칸 0"
+            && ef.Contains("text = $\"{AILifeWords.Mode(\"farm\", request.Mode)}{(string.IsNullOrEmpty(request.Item) ? \"\" : \" \" + request.Item)} · {(string.IsNullOrEmpty(request.Where) ? \"범위 정하지 않음\" : AILifeWords.Where(request.Where))}: {why}.")
+            && ef.Contains("request.Mode == \"hoe\" ? \"범위 안 새로 일굴 칸 0\"")
+            && !ef.Contains("생활 목록") && !ef.Contains("직접 후보") && !ef.Contains("입구") && !ef.Contains("행동 판단기"),
+            "PR4 / 10-2 (라). the empty farm step's words are EmptyFacts' facts (mode and range in words, why), no list words: " + es);
         var mem = new AIWayMemory();
         IWayNow At(float s) => new FarmTestNow { T = s };
         mem.NoteFarmTile(At(0f), 1, 1, WayReason.FarmHold, "hoe", 255, "가지 못함: 길 없음(막는 것: 벽)", "가지 못함: 길 없음(막는 것: 벽): 사이를 막는 것 벽 WallDirtBlock(…)");
@@ -353,12 +425,6 @@ public static class ReportDedupTests
         Program.Check(ht.StartsWith("가지 못함: 길 없음(막는 것: 벽) 2칸, 옆에 설 칸 없음 1칸; ") && ht.Contains("120초 뒤 다시 고름") && ht.Contains("둘레 지도가 바뀌면")
             && mem.FarmHeldText("hoe", held, At(25f)) == ht && mem.FarmHeldText("hoe", held, At(31f)).Contains("90초 뒤 다시 고름"),
             "PR5 / N1·사소 7. the held tiles by what blocked them, how long and when they come back — rounded up to 30 s, the words stay while nothing changes: " + ht);
-        string at = mem.FarmAvoidedText("hoe", "일구기", held, At(20f));
-        var many = Enumerable.Range(0, 80).Select(i => (i, 0)).ToList();
-        Program.Check(at != null && at.StartsWith("일구기 칸 3개는 최근 실패해 잠시 빼 둠(") && at.Contains("— (1,1) (1,2) / 옆에 설 칸 없음 — (2,2)")
-            && !mem.FarmAvoidedText("hoe", "일구기", many, At(20f)).Contains("까닭 기록 없음 — (79,0)")
-            && mem.FarmAvoidedText("hoe", "일구기", many, At(20f)).Length <= AIWayMemory.FarmAvoidedChars,
-            "PR6 / N2·S2·S3. the options' line says each cause once with its tiles, causes apart with ' / ', within its length: " + at);
     }
 
     static void Craft()
@@ -380,36 +446,38 @@ public static class ReportDedupTests
         var sure = F(); sure.MaterialShort = true; sure.ShortText = "CopperBar 1/2(가방 1, 제작대 곁 상자 0)"; sure.StationKnown = true; sure.StationNote = "목표가 정한 제작대: station:CopperAnvil@1,-10(막힌 때 내 위치에서 거리 87칸, 화면 밖이라 기억으로 앎)";
         Program.Check(new CraftScriptState(1).Decide(new List<CraftRow>(), sure, P).BlockedWhy.EndsWith("목표가 정한 제작대: station:CopperAnvil@1,-10(막힌 때 내 위치에서 거리 87칸, 화면 밖이라 기억으로 앎) — 제작대는 있었으나 그때 재료가 모자라 만들 수 없었음"),
             "CB4 / N3. short for sure (371) with a where: the station the where names (whose chests were counted), not the nearest");
-        string cs = Src("AIBrain.CraftScript.cs");
-        Program.Check(cs.Contains("CraftStationFacts(server, player, o, read, hand, where, memTile, f);") && cs.Contains("const string named = \"목표가 정한 제작대\";") && cs.Contains("if (seen != null && seen.dist <= memDist)")
-            && cs.Contains("목표가 만들 곳 where를 정하지 않아 상자는 셈에 넣지 않음"),
+        string cs = Src("AIBrain.CraftScript.cs"), craftCore = Src("Core/AICraftScript.cs");
+        Program.Check(cs.Contains("CraftStationFacts(server, player, o, read, hand, where, memTile, memId, f);") && cs.Contains("const string named = \"목표가 정한 제작대\";") && cs.Contains("if (seen != null && seen.dist <= memDist)")
+            && cs.Contains("AICraftShortage.Evaluate(") && craftCore.Contains("목표가 만들 곳 where를 정하지 않아 상자는 셈에 넣지 않음"),
             "CB5 / N3. wiring: a where names its own station (seen, else its remembered tile — the chests' station); no where: the nearer of the seen and the remembered");
-    }
-
-    static void Cut()
-    {
-        string notice = "생활 목록 닫힘. 고른 생활 실행이 진척 없이 실패해 프로그램이 생활 목록을 닫음(같은 선택을 바로 다시 고르지 않게). 목표 유지. 농사 · 일구기 결과: 목표 요청 12칸 / … · 실패 이유: 안 된 칸 6곳";
-        string cut = AIChoiceTails.Cut("목표: x\n" + notice + "\n다른 줄");
-        Program.Check(cut == "목표: x\n생활 목록: 고른 생활 실행이 진척 없이 실패해 프로그램이 생활 목록을 닫음(같은 선택을 바로 다시 고르지 않게). 목표 유지\n다른 줄", "CT1. the closed life line: the program's close notice stays, the rest goes (as before): " + cut.Replace("\n", " / "));
-        Program.Check(AIChoiceTails.Cut("목표: x\n생활 목록 닫힘. 농사 · 일구기 결과: …\n다른 줄") == "목표: x\n다른 줄" && AIChoiceTails.Cut("생활 목록 열림: 농사 > 일구기, 1쪽(…).") == "생활 목록 열림: 농사 > 일구기, 1쪽(…).",
-            "CT2. a closed line without a notice goes, an open one stays");
     }
 
     static void Wiring()
     {
-        string rep = Src("AIPlanReport.cs"), life = Src("AILife.cs"), exp = Src("AIExpedition.cs"), nav = Src("AINavigator.cs"), farm = Src("AIFarm.cs"), menu = Src("AIInventoryMenu.cs"), browse = Src("Core/AIListBrowse.cs");
-        Program.Check(!rep.Contains("\\\"life\\\":\\\"{Esc(AILife.Report())}\\\"") && Regex.Matches(rep, @"AILife\.Report\(\)").Count == 1 && rep.Contains("if (AILife.HasReport()) sb.Append($\"\\\"life_observation\\\":\\\"{Esc(AILife.Report())}\\\",\");"),
-            "RW1. goal_now has no life; life_observation once, only when there is a life goal, list or result (선택 2)");
-        Program.Check(!life.Contains("목표 count=") && !life.Contains("현재 경로") && life.Contains("AILifeWords.Result(") && life.Contains("public static bool HasReport()"), "RW2. the life report repeats none of the goal's fields and says its codes in words");
-        Program.Check(!browse.Contains("\"장비: \"") && !rep.Contains("AIStallText.Replan"), "RW3. no gear line in the re-plan / stall facts");
-        Program.Check(exp.Contains("var stalls = AIInventoryMenu.TakeStallReports(); stalls.AddRange(AILife.TakeStallReports());") && exp.Contains("if (i < stalls.Count - 1) AIPlanner.AddEvent(stalls[i], true);") && exp.Contains("else AIPlanner.RequestReplan(s.Server, s.Player, stalls[i]);")
-            && !life.Contains("StallReport =") && !menu.Contains("stallReport =") && Regex.Matches(life, @"look\.Stall\.Add\(|L\.Stall\.Add\(").Count == 4,
-            "RW4. the life list's and the bag menu's reports are kept as a list and all sent in one re-plan (Player.log 2767 is not lost)");
+        string rep = Src("AIPlanReport.cs"), life = Src("AILife.cs"), nav = Src("AIWalkStep.cs"), farm = Src("AIFarm.cs"), farmSkills = Src("AIFarm.Skills.cs"), obsCore = Src("Core/AIReportObs.cs");
+        Program.Check(!rep.Contains("\\\"life\\\":\\\"{Esc(AILife.Report())}\\\"") && !rep.Contains("AILife.Report()") && rep.Contains("AIReportObs.LifeField(obs.Life, Esc)") && life.Contains("internal static LifeObsFact PeekUpperObs()") && !life.Contains("public static string Report()") && !life.Contains("public static bool HasReport()")
+            && Src("AIReportObsGather.cs").Contains("var life = AILife.PeekUpperObs();"),
+            "RW1. goal_now has no life; AIPlanReport renders life_observation via AIReportObs.LifeField from the read-only PeekUpperObs result fact (no AILife.Report)");
+        Program.Check(!life.Contains("목표 count=") && !life.Contains("현재 경로") && life.Contains("AIReportObs.RenderLifeResult(result)") && obsCore.Contains("AILifeWords.Result("), "RW2. the life report repeats none of the goal's fields and says its codes in words");
+        var lifeRoot = RoslynRules.Parse("AILife.cs");
+        var bagRoot = RoslynRules.Parse("AIInventoryMenu.cs");
+        var handoff = RoslynRules.FindMethod(RoslynRules.Parse("AIExpedition.cs"), "ChoicesSent");
+        Program.Check(RoslynRules.CountCalls(lifeRoot, "s.ExecutionFailures.Add") == 1
+            && RoslynRules.HasCall(RoslynRules.FindMethod(lifeRoot, "Ended"), "s.ExecutionFailures.Add")
+            && RoslynRules.CountCalls(lifeRoot, "Sync().ExecutionFailures.TakeAll") == 1
+            && !RoslynRules.HasCall(lifeRoot, "AIPlanner.RequestReplan") && !RoslynRules.HasCall(bagRoot, "AIPlanner.RequestReplan"),
+            "RW3. only an ended life execution queues a repeated failure on the member's state (one take); AILife itself never requests a replan");
+        Program.Check(RoslynRules.CountCalls(handoff, "AILife.TakeExecutionFailures") == 1
+            && RoslynRules.HasCall(handoff, "EventRecord.ExecLifeRepeat")
+            && !RoslynRules.HasCall(handoff, "EventRecord.ExecObserved")
+            && RoslynRules.HasCall(handoff, "AIPlanner.AddEventRecord")
+            && RoslynRules.CountCalls(handoff, "AIPlanner.RequestReplan") == 1,
+            "RW4. final choices drain the execution queue through ExecLifeRepeat, AddEventRecord and RequestReplan");
         Program.Check(nav.Contains("FailReason = NoWay.Reason(\"길 없음\", \"내 문을 지난 뒤에도 \");") && nav.Contains("FailReason = NoWay.Reason(\"길 없음\", _doorsPassed > 0 ? $\"문 {_doorsPassed}개를 지난 뒤에도 \" : \"\");")
-            && nav.Contains("FailReason = NoWay.Reason(\"목적지로 이어지는 길을 찾지 못함\");") && nav.Contains("bool reused = AINoWay.Reusable(_noWayReach, (from.x, from.y), (Target.x, Target.y), rule, now);") && !nav.Contains("NoteNoWay") && nav.Contains("var w = WalkFailWords.Of(lead, FailReason, NoWay?.KeyWords, NoWay?.VisibleHead, tail, NavFail, NoWay);") && nav.Contains("if (!AIVision.CanSee(pos, new float2(t.x, t.y))) return AITravel.MapWhy(v) == AIMapWhy.Wall;") && nav.Contains("return AINoWay.Unread((from.x, from.y), (Target.x, Target.y));")
+            && nav.Contains("FailReason = NoWay.Reason(\"목적지로 이어지는 길을 찾지 못함\");") && nav.Contains("bool reused = AINoWay.Reusable(_noWayReach, (from.x, from.y), (Target.x, Target.y), rule, now);") && !nav.Contains("NoteNoWay") && nav.Contains("=> WalkFailWords.Of(lead, FailReason, NoWay?.KeyWords, NoWay?.VisibleHead, tail, NavFail, NoWay,") && nav.Contains("bool seen = AIVision.CanSee(pos, (float2)n);") && nav.Contains("switch (AITravel.MapWhy(n))") && nav.Contains("return AINoWay.Unread((from.x, from.y), (Target.x, Target.y));")
             && nav.Contains("placed = AIWayLayer.PlacedWallCloser(server, player);") && !nav.Contains("BasePlanMap"), "RW5 / I4·N1. the walk's no-way words carry the map's facts after the '길 없음' head (Q2: the tile A*'s own end keeps its head); the skill keeps the facts with its reason (FailWords); one reach per tile and rule, one wall reader (out of view: memory only); placed-wall closer from AIWayLayer");
-        Program.Check(farm.Contains("public partial class FarmSkill : AISkill, ILifeResult, IFarmGame, IFailureFacts") && farm.Contains("WalkFail(t, \"가지 못함: 길 없음\", nw.ShortText(), facts ? (nw.Reached > 1 ? nw.Closest : nw.Start) : ((int, int)?)null, facts ? nw.BlockTiles : null, \"가지 못함: 길 없음[\" + nw.KeyKind + \"]\", facts ? nw.KindWords : \"\");")
-            && farm.Contains("string avoidedText = FarmAvoidedText(request.Mode, avoided);") && !farm.Contains("아는 물") && farm.Contains("public bool PartlyFailed => _detail != null && _fails.Count > 0;") && !farm.Contains("main inventory 확보 {ConfirmedReceived}개") && !farm.Contains("미충족 {"),
+        Program.Check(farmSkills.Contains("public partial class FarmSkill : AISkill, ILifeResult, IFarmGame, IFailureFacts") && farmSkills.Contains("WalkFail(t, \"가지 못함: 길 없음\", nw.ShortText(), facts ? (nw.Reached > 1 ? nw.Closest : nw.Start) : ((int, int)?)null, facts ? nw.BlockTiles : null, \"가지 못함: 길 없음[\" + nw.KeyKind + \"]\", facts ? nw.KindWords : \"\");")
+            && !farm.Contains("아는 물") && !farmSkills.Contains("아는 물") && farmSkills.Contains("public bool PartlyFailed => _detail != null && _fails.Count > 0;") && !farmSkills.Contains("main inventory 확보 {ConfirmedReceived}개") && !farm.Contains("main inventory 확보 {ConfirmedReceived}개") && !farmSkills.Contains("미충족 {") && !farm.Contains("미충족 {"),
             "RW6. the farm skill gives its failed tiles as structure and its summary in the game's words");
     }
 }

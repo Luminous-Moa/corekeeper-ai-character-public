@@ -55,6 +55,22 @@ public static class AIActLog
 
     static void Write(List<(string run, Held item)> list) { foreach (var h in list) AIExperience.Act(h.item.W, h.item.P, h.run, h.item.Fact); }
 
+    internal static void FacilityBlocked(World w, Entity p, AIGoal goal, string why, (int id, int x, int y) way)
+    {
+        try
+        {
+            if (!On || goal == null || goal.byCode || !goal.whereExplicit || !GoalSource.IsLlm(goal.source)
+                || !goal.source.StartsWith("llm:" + AIAgent.Cur.Id + "#", StringComparison.Ordinal)
+                || AIExperience.FacilityRun(goal) == null) return;
+            string item = goal.item == ObjectID.None ? "" : goal.item.ToString();
+            string second = goal.kind == GoalKind.Cook && goal.mode == "put" && !string.IsNullOrEmpty(goal.second)
+                && AIBrain.TryItemPublic(AIActFact.ItemName(goal.second), out var id, out _) && id != ObjectID.None ? id.ToString() : "";
+            var fact = AIFacilityAct.Failure(goal.kind, goal.mode, item, second, goal.where, why, way);
+            if (fact != null) WriteNow(w, p, fact, once: true);
+        }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("actlog: facility access failed", e); }
+    }
+
     /// <summary>A range failure or a ground fix, written at once on the run open now. once: a range failure is written once per
     /// (run, act, item, where, why_code); false when it was already written for this run.</summary>
     public static bool WriteNow(World w, Entity p, AIActFact f, bool once)

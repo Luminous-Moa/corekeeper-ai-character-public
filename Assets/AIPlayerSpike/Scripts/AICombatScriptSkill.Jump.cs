@@ -52,6 +52,11 @@ public sealed partial class CombatScriptSkill
         if (_jKeepSince >= 0f && now - _jKeepSince >= CombatScriptParams.Default.JumpKeepAwayFleeSeconds)
         {
             float kept = now - _jKeepSince; _jKeepSince = now;   // asked again only after the same stretch
+            if (_st.GuardOnly)
+            {
+                AIPlayerSpikeMod.Log($"COMBAT-SCRIPT jump keepaway-end fight=#{_st.FightN} e={target.E.Index} after {AIFmt.F(kept, 1)}s (guardOnly) — end guard help");
+                return EndGuardHelp($"동료 돕기 중단 — 점프 몸 {AIFmt.F(kept, 0)}초 물러나기");
+            }
             AIPlayerSpikeMod.Log($"COMBAT-SCRIPT jump keepaway-flee fight=#{_st.FightN} e={target.E.Index} after {kept:F1}s of keeping away (walk {o.WalkHere:F2}, slow me {sense.MySlow:F2}) — run away (검수 1 B2)");
             return Leave(server, player, sense, target, $"점프 몸 — 걷기로 착지를 비킬 수 없어 {kept:F0}초 물러나기만 함", now, false, true);
         }

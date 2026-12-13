@@ -18,7 +18,9 @@
     "give",
     "maintain",
     "smelt",
-    "recover_grave"
+    "recover_grave",
+    "sleep",
+    "use"
   ],
   "hostWords": {
     "None": [],
@@ -88,7 +90,9 @@
     "Grave": [
       "무덤",
       "recover_grave"
-    ]
+    ],
+    "Sleep": [],
+    "Use": []
   },
   "cases": [
     {
@@ -552,6 +556,199 @@
         "where": 5
       },
       "bridgeError": "recover_grave where must be a string"
+    },
+    {
+      "name": "valid sleep (the verb alone)",
+      "goal": {
+        "do": "sleep"
+      },
+      "bridgeError": null,
+      "max": 0
+    },
+    {
+      "name": "valid use of a named item",
+      "goal": {
+        "do": "use",
+        "item": "HealingPotion"
+      },
+      "bridgeError": null
+    },
+    {
+      "name": "valid use from an exact bag slot",
+      "goal": {
+        "do": "use",
+        "item": "HealingPotion",
+        "slot": 3
+      },
+      "bridgeError": null
+    },
+    {
+      "name": "valid use from slot 0 with count 1",
+      "goal": {
+        "do": "use",
+        "item": "HealingPotion",
+        "slot": 0,
+        "count": 1
+      },
+      "bridgeError": null,
+      "max": 1
+    },
+    {
+      "name": "sleep rejects an item",
+      "goal": {
+        "do": "sleep",
+        "item": "Bed"
+      },
+      "bridgeError": "sleep takes no arguments"
+    },
+    {
+      "name": "sleep rejects a count",
+      "goal": {
+        "do": "sleep",
+        "count": 1
+      },
+      "bridgeError": "sleep takes no arguments"
+    },
+    {
+      "name": "sleep rejects a slot",
+      "goal": {
+        "do": "sleep",
+        "slot": 0
+      },
+      "bridgeError": "sleep takes no arguments"
+    },
+    {
+      "name": "sleep rejects a where",
+      "goal": {
+        "do": "sleep",
+        "where": "bed:Bed@1,2"
+      },
+      "bridgeError": "sleep takes no arguments"
+    },
+    {
+      "name": "sleep rejects keep",
+      "goal": {
+        "do": "sleep",
+        "keep": 1
+      },
+      "bridgeError": "sleep takes no arguments"
+    },
+    {
+      "name": "sleep rejects slots",
+      "goal": {
+        "do": "sleep",
+        "slots": [
+          1
+        ]
+      },
+      "bridgeError": "sleep takes no arguments"
+    },
+    {
+      "name": "sleep rejects all",
+      "goal": {
+        "do": "sleep",
+        "all": false
+      },
+      "bridgeError": "sleep takes no arguments"
+    },
+    {
+      "name": "use needs an item",
+      "goal": {
+        "do": "use",
+        "slot": 3
+      },
+      "bridgeError": "use needs item"
+    },
+    {
+      "name": "use rejects a non-string item",
+      "goal": {
+        "do": "use",
+        "item": 5
+      },
+      "bridgeError": "use needs item"
+    },
+    {
+      "name": "use rejects count 2",
+      "goal": {
+        "do": "use",
+        "item": "HealingPotion",
+        "count": 2
+      },
+      "bridgeError": "use count must be 1"
+    },
+    {
+      "name": "use rejects count 0",
+      "goal": {
+        "do": "use",
+        "item": "HealingPotion",
+        "count": 0
+      },
+      "bridgeError": "use count must be 1"
+    },
+    {
+      "name": "use rejects a string count",
+      "goal": {
+        "do": "use",
+        "item": "HealingPotion",
+        "count": "1"
+      },
+      "bridgeError": "use count must be 1"
+    },
+    {
+      "name": "use rejects a negative slot",
+      "goal": {
+        "do": "use",
+        "item": "HealingPotion",
+        "slot": -1
+      },
+      "bridgeError": "use slot must be a nonnegative integer"
+    },
+    {
+      "name": "use rejects a fractional slot",
+      "goal": {
+        "do": "use",
+        "item": "HealingPotion",
+        "slot": 1.5
+      },
+      "bridgeError": "use slot must be a nonnegative integer"
+    },
+    {
+      "name": "use rejects a where",
+      "goal": {
+        "do": "use",
+        "item": "HealingPotion",
+        "where": "chest:1,2"
+      },
+      "bridgeError": "use does not accept where/keep/slots/all"
+    },
+    {
+      "name": "use rejects keep",
+      "goal": {
+        "do": "use",
+        "item": "HealingPotion",
+        "keep": 1
+      },
+      "bridgeError": "use does not accept where/keep/slots/all"
+    },
+    {
+      "name": "use rejects slots",
+      "goal": {
+        "do": "use",
+        "item": "HealingPotion",
+        "slots": [
+          3
+        ]
+      },
+      "bridgeError": "use does not accept where/keep/slots/all"
+    },
+    {
+      "name": "use rejects all false",
+      "goal": {
+        "do": "use",
+        "item": "HealingPotion",
+        "all": false
+      },
+      "bridgeError": "use does not accept where/keep/slots/all"
     }
   ],
   "experience": [
@@ -626,6 +823,18 @@
       "item": "None",
       "hasItem": false,
       "key": "recover_grave"
+    },
+    {
+      "kind": 21,
+      "item": "None",
+      "hasItem": false,
+      "key": "sleep"
+    },
+    {
+      "kind": 22,
+      "item": "HealingPotion",
+      "hasItem": true,
+      "key": "use:HealingPotion"
     }
   ]
 }

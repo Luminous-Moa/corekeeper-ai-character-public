@@ -24,7 +24,9 @@ public class MineSkill : AISkill
     private bool _wallOre;
     private int _hp, _reduction;
     private ObjectID _wallObj;
-    private readonly AINavigator _nav = new AINavigator();
+    private readonly AIWalkStep _walk = new AIWalkStep();
+    public override bool CanDigOrFill => true;
+    public override bool HoldsDoor => _walk.HoldsDoor;
     private enum Phase { Approach, Equip, Swing }
     private Phase _phase;
     private float _phaseStart;
@@ -69,10 +71,12 @@ public class MineSkill : AISkill
             Status = SkillStatus.Failed; Reason = $"이 벽(tileset {(Tileset)_wallTileset})의 데이터를 읽을 수 없음(부술 수 없는 벽일 수 있음)"; return false;
         }
         Key = $"mine:{_target.x},{_target.y}";
-        string limit = AIGathering.WallLimit(server, player, _target, "MineSkill.Start");
-        if (limit != null) { ObserveOnce("explicit-max", limit); Status = SkillStatus.Failed; Reason = limit; return false; }
+        WorkKey = FailureWorkKeyFact.AtTile("mine:#,#", _target.x, _target.y);
+        var limit = AIGathering.WallLimitFact(server, player, _target, "MineSkill.Start");
+        if (limit.HasValue) { ObserveOnce("explicit-max", limit.Value.Text); Status = SkillStatus.Failed; SetFailure(limit.Value); return false; }
         // 레일 보호 검수 H1: an explosive wall with a rail in its blast reach is not mined (it would blow up)
         string railBlast = AIDetonate.MineRail(server, _target, now);
+        if (railBlast != null) Failure = FailureReasonFact.Fixed(railBlast, AIDetonateRules.MineRailShape, $"({_target.x},{_target.y})");
         if (railBlast != null) { AIPlayerSpikeMod.Log($"SKILL 캐기: {railBlast}"); Status = SkillStatus.Failed; Reason = railBlast; return false; }
         _slot = AIBody.HandSlot(server, player, true, out _tool, out string handSwap);
         if (!string.IsNullOrEmpty(handSwap)) Facts.Add(handSwap);
@@ -81,7 +85,7 @@ public class MineSkill : AISkill
         _invBefore = AIBody.InventoryCounts(server, player);
         _slotSince = AIBody.HeldSlot == _slot ? now - 1f : now;
         Facts.Add($"target=({_target.x},{_target.y}) wall={(Tileset)_wallTileset} obj={_wallObj} hp={_hp} reduction={_reduction} ore={_wallOre} stand=({_stand.x},{_stand.y}) tool={_tool} slot={_slot}");
-        _nav.Start(server, player, _stand, AIMineAim.Arrive, now);
+        _walk.Start(server, player, _stand, AIMineAim.Arrive, now);
         _phase = Phase.Approach;
         _phaseStart = now;
         return true;
@@ -113,24 +117,24 @@ public class MineSkill : AISkill
         {
             return Done(server, player, now, tr);
         }
-        string limit = AIGathering.WallLimit(server, player, _target, "MineSkill.Tick 파괴 입력 전");
-        if (limit != null) { ObserveOnce("explicit-max", limit); return Finish(SkillStatus.Failed, limit); }
+        var limit = AIGathering.WallLimitFact(server, player, _target, "MineSkill.Tick 파괴 입력 전");
+        if (limit.HasValue) { ObserveOnce("explicit-max", limit.Value.Text); return Finish(SkillStatus.Failed, limit.Value); }
         string handChanged = _hand.Check(server, player, out bool handReady);
         if (handChanged != null) return Finish(SkillStatus.Failed, handChanged);
         switch (_phase)
         {
             case Phase.Approach:
             {
-                var st = _nav.Tick(server, player, now, out float2 move);
-                if (st == NavStatus.Failed) return Finish(SkillStatus.Failed, _nav.FailWords(this, "다가가기 실패: "));
-                if (st == NavStatus.Arrived)
+                var st = _walk.Step(server, player, now, out var walkIn, holdSlot: _slot);
+                if (st == WalkStatus.Failed) return FinishWalkFail(_walk, "다가가기 실패: ");
+                if (st == WalkStatus.Arrived)
                 {
-                    _nav.Dispose(server);
+                    _walk.Stop();
                     _phase = Phase.Equip;
                     _phaseStart = now;
                     return new BodyInput { face = face, slot = _slot };
                 }
-                return new BodyInput { move = move, slot = _slot };
+                return walkIn;
             }
             case Phase.Equip:
             {
@@ -143,10 +147,14 @@ public class MineSkill : AISkill
                 Facts.Add($"precheck: est damage {est} (20 + Mining effect {eff}) vs reduction {_reduction}; holding {held}");
                 if (est <= _reduction)
                 {
-                    return Finish(SkillStatus.Failed, $"도구 부족: 추정 피해 {est} ≤ 벽 감소 {_reduction} ({_wallObj})");
+                    return Finish(SkillStatus.Failed, FailureReasonFact.Fixed($"도구 부족: 추정 피해 {est} ≤ 벽 감소 {_reduction} ({_wallObj})", $"도구 부족: 추정 피해 # ≤ 벽 감소 # ({_wallObj})"));
                 }
+                _estHit = math.max(1, est - _reduction);
                 _tileHpFirst = AIWallData.TileEntityHealth(server, _target);
                 _tileHpLast = _tileHpFirst;
+                _swingSeqAtStart = AIMotion.SwingSeq;
+                _swingObserved = false;
+                _damagedWall = false;
                 _lastHpChange = now;
                 _phase = Phase.Swing;
                 _phaseStart = now;
@@ -159,8 +167,15 @@ public class MineSkill : AISkill
                 float3 pos = AIBody.Pos(server, player);
                 float2 move = float2.zero;
                 if (AIMineAim.NeedStepBack(pos.x, pos.z, _stand.x, _stand.y)) move = AIBody.DirTo(pos, (float2)_stand); // pushed away: step back (0.35, was 0.45: the aimed hit keeps 0.1 of room)
+                if (AIMotion.SwingSeq != _swingSeqAtStart) _swingObserved = true;
                 int hp = AIWallData.TileEntityHealth(server, _target);
-                if (hp != _tileHpLast) { _tileHpLast = hp; _lastHpChange = now; }
+                if (hp != _tileHpLast)
+                {
+                    if (_swingObserved && ((_tileHpLast > 0 && hp >= 0 && hp < _tileHpLast) || (_tileHpLast < 0 && hp >= 0 && hp < _hp)))
+                        _damagedWall = true;
+                    _tileHpLast = hp;
+                    _lastHpChange = now;
+                }
                 if (now - _lastLog >= 1f)
                 {
                     _lastLog = now;
@@ -185,6 +200,7 @@ public class MineSkill : AISkill
         if (_goneAt <= 0f)
         {
             _goneAt = now;
+            if (_phase == Phase.Swing && AIMotion.SwingSeq != _swingSeqAtStart) _swingObserved = true;
             // 쓰러진 원인 (2026-11-11): an explosive wall this AI broke — its own swings only (검수 1-6: a wall that went while
             // the AI was still walking to it was not broken by this AI; AIVitals sees it vanish)
             if (_phase == Phase.Swing) AIVitals.NoteMined(server, _target, _wallObj, now);
@@ -208,14 +224,19 @@ public class MineSkill : AISkill
     }
 
     private float _goneAt;
+    private int _swingSeqAtStart;
+    private bool _swingObserved;
+    private bool _damagedWall;
     internal bool WallBroken => _goneAt > 0f;
+    // True only when wall HP dropped during this swing phase or an observed swing could break the wall in one hit.
+    internal bool DugByMe => _phase == Phase.Swing && (_damagedWall || (_swingObserved && _estHit >= (_tileHpFirst > 0 ? _tileHpFirst : _hp)));
     private float _slotSince;
     // A wall on the way (tunnel): go on to the next wall at once instead of standing until the drop is picked up
     // (measured 0.5 s standing per wall); the drop still flies in by auto-pickup, the tunnel reports the total.
     public bool NoPickupWait;
     private int _estHit = -1;
 
-    public override void Cleanup(World server) { _nav.Dispose(server); }
+    public override void Cleanup(World server) { _walk.Stop(); }
 
     public override string Progress(World server, Entity player)
     {
@@ -225,17 +246,5 @@ public class MineSkill : AISkill
         if (_phase == Phase.Approach) return $"벽 {_wallObj} ({_target.x},{_target.y})로 다가가는 중 {d:F1}칸{risk}";
         int hp = AIWallData.TileEntityHealth(server, _target);
         return $"벽 {_wallObj} ({_target.x},{_target.y}) 캐는 중, 벽 체력 {(hp >= 0 ? hp : _hp)}/{_hp}{risk}";
-    }
-
-    // ~0.3 s left when one more hit should break the wall (estimated damage per hit, observed tile health); the pickup
-    // wait after the wall is gone counts as ending.
-    public override float EtaSeconds(World server, Entity player)
-    {
-        if (_goneAt > 0f) return 0.2f;
-        if (_phase != Phase.Swing) return -1f;
-        if (_estHit < 0) _estHit = math.max(1, AIWallData.EstimateMiningDamage(server, player, out _) - _reduction);
-        int hp = AIWallData.TileEntityHealth(server, _target);
-        if (hp < 0) hp = _hp;
-        return hp > 0 && hp <= _estHit ? 0.3f : -1f;
     }
 }

@@ -168,6 +168,49 @@ public static class AIRareFinds
         }
         return string.Join(", ", parts);
     }
+    public static string FormatGains(IReadOnlyList<FindGainFact> gains)
+    {
+        if (gains == null || gains.Count == 0) return "";
+        var parts = new List<string>(gains.Count);
+        for (int i = 0; i < gains.Count; i++)
+        {
+            var g = gains[i];
+            if (g == null || g.Count <= 0) continue;
+            string label = string.IsNullOrEmpty(g.NameKo) ? g.ItemId : g.NameKo;
+            if (string.IsNullOrEmpty(label)) continue;
+            parts.Add($"{label} {g.Count}개");
+        }
+        return parts.Count == 0 ? "" : string.Join(", ", parts);
+    }
+
+    public static string FormatEventFact(FindAlertEvent ev)
+    {
+        if (ev == null) return "";
+        if (ev.Kind == FindAlertKind.Seen)
+            return SeenFact(ev.ObjectKey, ev.ObjectId, new int2(ev.X, ev.Y), new int2(ev.W, ev.H), ev.BaseSet, new int2(ev.BaseX, ev.BaseY));
+        return GotFact(ev.ObjectKey, ev.ObjectId, new int2(ev.X, ev.Y), FormatGains(ev.Gains), ev.DroppedNear);
+    }
+
+    public static string FormatEventSay(FindAlertEvent ev)
+    {
+        if (ev == null) return "";
+        if (ev.Kind == FindAlertKind.Seen)
+            return SeenSay(ev.ObjectKey, new int2(ev.X, ev.Y), ev.BaseSet, new int2(ev.BaseX, ev.BaseY));
+        return GotSay(ev.ObjectKey, new int2(ev.X, ev.Y), FormatGains(ev.Gains), ev.DroppedNear);
+    }
+
+    public static string FormatBundleSay(FindAlertBundle bundle)
+    {
+        if (bundle?.Items == null || bundle.Items.Count == 0) return null;
+        var parts = new List<string>(bundle.Items.Count);
+        for (int i = 0; i < bundle.Items.Count; i++)
+        {
+            string t = FormatEventSay(bundle.Items[i]);
+            if (!string.IsNullOrEmpty(t)) parts.Add(t);
+        }
+        return Bundle(parts);
+    }
+
     // the fixed lines said in the member's name while the upper LLM is off (TEST ONLY /ai upper off; HEAD Q2): plain, "얻었어"
     public static string SeenSay(string name, int2 tile, bool baseSet, int2 baseTile) => $"{Ko(name)} 봤어 ({tile.x},{tile.y}), {FromBase(tile, baseSet, baseTile)}.";
     public static string GotSay(string name, int2 tile, string gain, bool droppedNear)
@@ -275,20 +318,188 @@ public sealed class AIFindTold
     }
 }
 
-// 검수 중요 3: one member's keys on their way, mirroring its ReportAlert (FindAlert): Queue (the bundle window) → Alert (the next
-// report's words) → Flight (the report on the way). Answered: the flight's keys are told; Lost: back to Alert; Reset: all dropped.
-public sealed class AIFindTellKeys
+// Single structured queue for one member's rare-find alerts and their confirmation keys across staged, pending, and in-flight lifetimes.
+public sealed class FindAlertQueue
 {
-    public string World;   // the world the keys belong to
-    public readonly List<(int id, int x, int y)> Queue = new List<(int, int, int)>(), Alert = new List<(int, int, int)>(), Flight = new List<(int, int, int)>();
-    public int Count => Queue.Count + Alert.Count + Flight.Count;
-    public void ToAlert() { Alert.AddRange(Queue); Queue.Clear(); }
-    public List<(int id, int x, int y)> TakeQueue() { var q = new List<(int, int, int)>(Queue); Queue.Clear(); return q; }
-    // ReportAlert.Take: what was on the way and not settled goes again with the waiting words
-    public void Take() { Flight.AddRange(Alert); Alert.Clear(); }
-    public List<(int id, int x, int y)> Answered() { var f = new List<(int, int, int)>(Flight); Flight.Clear(); return f; }
-    public void Lost() { Flight.AddRange(Alert); Alert.Clear(); Alert.AddRange(Flight); Flight.Clear(); }
-    public List<(int id, int x, int y)> ReleaseAll() { var a = new List<(int, int, int)>(Queue); a.AddRange(Alert); a.AddRange(Flight); Queue.Clear(); Alert.Clear(); Flight.Clear(); return a; }
+    public string World;
+    private readonly List<FindAlertEvent> _staged = new List<FindAlertEvent>();
+    private readonly AlertEventQueue<FindAlertBundle> _bundles = new AlertEventQueue<FindAlertBundle>();
+
+    public int StagedCount => _staged.Count;
+    public bool HasPending => _bundles.HasPending;
+    public bool HasInFlight => _bundles.HasInFlight;
+    public IReadOnlyList<FindAlertBundle> PendingBundles => _bundles.Pending;
+    public IReadOnlyList<FindAlertBundle> InFlightBundles => _bundles.InFlight;
+
+    public bool HasPendingSeenKeys
+    {
+        get
+        {
+            var pending = _bundles.Pending;
+            for (int i = 0; i < pending.Count; i++)
+                if (HasBundleSeenKeys(pending[i])) return true;
+            return false;
+        }
+    }
+
+    public int TotalKeyCount
+    {
+        get
+        {
+            int count = 0;
+            for (int i = 0; i < _staged.Count; i++)
+                if (_staged[i] != null && _staged[i].HasToldKey) count++;
+            count += CountKeys(_bundles.Pending);
+            count += CountKeys(_bundles.InFlight);
+            return count;
+        }
+    }
+
+    public void Stage(FindAlertEvent ev)
+    {
+        if (ev == null) return;
+        _staged.Add(ev);
+    }
+
+    public bool RemoveStaged(FindAlertEvent ev) => ev != null && _staged.Remove(ev);
+
+    public FindAlertBundle FlushStagedToPending()
+    {
+        if (_staged.Count == 0) return null;
+        var bundle = new FindAlertBundle(_staged);
+        _staged.Clear();
+        _bundles.Add(bundle);
+        return bundle;
+    }
+
+    public List<(int id, int x, int y)> FlushStagedForSay(out FindAlertBundle bundle)
+    {
+        var keys = new List<(int id, int x, int y)>();
+        if (_staged.Count == 0) { bundle = null; return keys; }
+        bundle = new FindAlertBundle(_staged);
+        _staged.Clear();
+        CollectBundleKeys(bundle, keys);
+        return keys;
+    }
+
+    public List<FindAlertBundle> Take()
+    {
+        Lost();
+        return _bundles.Take(b => b.Clone());
+    }
+
+    public List<(int id, int x, int y)> Answered()
+    {
+        var keys = new List<(int id, int x, int y)>();
+        CollectKeys(_bundles.InFlight, keys);
+        _bundles.Answered();
+        return keys;
+    }
+
+    // Preserves pending self-fold before joining InFlight ahead of Pending.
+    public void Lost()
+    {
+        if (!_bundles.HasInFlight) return;
+        var inFlight = _bundles.InFlight;
+        var pending = _bundles.Pending;
+        if (pending.Count == 0)
+        {
+            _bundles.Lost();
+            return;
+        }
+        var inFlightGroup = FindAlertBundle.Combine(inFlight);
+        var pendingGroup = FindAlertBundle.Combine(pending);
+        var combined = FindAlertBundle.Combine(new[] { inFlightGroup, pendingGroup });
+        _bundles.Answered();
+        _bundles.ReplacePending(new[] { combined });
+    }
+
+    public List<(int id, int x, int y)> DropPendingOnHoldRelease()
+    {
+        var keys = new List<(int id, int x, int y)>();
+        CollectKeys(_bundles.Pending, keys);
+        _bundles.ReplacePending(null);
+        return keys;
+    }
+
+    public List<(int id, int x, int y)> ReleaseAll(out string world)
+    {
+        world = World;
+        var keys = new List<(int id, int x, int y)>();
+        for (int i = 0; i < _staged.Count; i++)
+            if (_staged[i] != null && _staged[i].HasToldKey) keys.Add((_staged[i].ToldId, _staged[i].ToldX, _staged[i].ToldY));
+        CollectKeys(_bundles.Pending, keys);
+        CollectKeys(_bundles.InFlight, keys);
+        _staged.Clear();
+        _bundles.Clear();
+        World = null;
+        return keys;
+    }
+
+    private static bool HasBundleSeenKeys(FindAlertBundle bundle)
+    {
+        if (bundle == null) return false;
+        if (bundle.IsGroup)
+        {
+            for (int i = 0; i < bundle.Parts.Count; i++)
+                if (HasBundleSeenKeys(bundle.Parts[i])) return true;
+            return false;
+        }
+        var items = bundle.Items;
+        if (items == null) return false;
+        for (int i = 0; i < items.Count; i++)
+            if (items[i] != null && items[i].HasToldKey) return true;
+        return false;
+    }
+
+    private static int CountKeys(IReadOnlyList<FindAlertBundle> bundles)
+    {
+        int count = 0;
+        for (int i = 0; i < bundles.Count; i++)
+            count += CountBundleKeys(bundles[i]);
+        return count;
+    }
+
+    private static int CountBundleKeys(FindAlertBundle bundle)
+    {
+        if (bundle == null) return 0;
+        if (bundle.IsGroup)
+        {
+            int c = 0;
+            for (int i = 0; i < bundle.Parts.Count; i++) c += CountBundleKeys(bundle.Parts[i]);
+            return c;
+        }
+        var items = bundle.Items;
+        if (items == null) return 0;
+        int count = 0;
+        for (int i = 0; i < items.Count; i++)
+            if (items[i] != null && items[i].HasToldKey) count++;
+        return count;
+    }
+
+    private static void CollectKeys(IReadOnlyList<FindAlertBundle> bundles, List<(int id, int x, int y)> dst)
+    {
+        for (int i = 0; i < bundles.Count; i++)
+            CollectBundleKeys(bundles[i], dst);
+    }
+
+    private static void CollectBundleKeys(FindAlertBundle bundle, List<(int id, int x, int y)> dst)
+    {
+        if (bundle == null) return;
+        if (bundle.IsGroup)
+        {
+            for (int i = 0; i < bundle.Parts.Count; i++)
+                CollectBundleKeys(bundle.Parts[i], dst);
+            return;
+        }
+        var items = bundle.Items;
+        if (items == null) return;
+        for (int i = 0; i < items.Count; i++)
+        {
+            var ev = items[i];
+            if (ev != null && ev.HasToldKey) dst.Add((ev.ToldId, ev.ToldX, ev.ToldY));
+        }
+    }
 }
 
 // One member's remembered rare finds (AIMemory's State holds one).

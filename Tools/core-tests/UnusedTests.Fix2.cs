@@ -21,7 +21,7 @@ public static partial class UnusedTests
         // ---- 중-1 the step's start: the four and the guards again
         var mv = new GearMove { Key = GearJudged.BagKey("Grok", 7, "CopperMiningPick", 0), Item = "CopperMiningPick", Variation = 0, Slot = 7, Dur = 12, Max = 100, Value = Judge.Unused, To = "chest:5,3", ToKey = K(5, 3) };
         var same = Bag("CopperMiningPick", 7, 12); var better = Bag("CopperMiningPick", 7, 100); var other = Bag("WoodMiningPick", 7, 12);
-        var held = Bag("CopperMiningPick", 7, 12); held.Guard = true; var plan = Bag("CopperMiningPick", 7, 12); plan.PlanUse = "남은 단계 give CopperMiningPick";
+        var held = Bag("CopperMiningPick", 7, 12); held.Guard = true; var plan = Bag("CopperMiningPick", 7, 12); plan.PlanUse = GearPlanUse.Step("give", "CopperMiningPick");
         Check(AIUnusedMove.StepCheck(mv, same, true) == AIUnusedMove.StepWhy.Go && AIUnusedMove.StepCheck(mv, better, true) == AIUnusedMove.StepWhy.Changed
             && AIUnusedMove.StepCheck(mv, other, true) == AIUnusedMove.StepWhy.Gone && AIUnusedMove.StepCheck(mv, null, true) == AIUnusedMove.StepWhy.Gone
             && AIUnusedMove.StepCheck(mv, held, true) == AIUnusedMove.StepWhy.Guarded && AIUnusedMove.StepCheck(mv, plan, true) == AIUnusedMove.StepWhy.PlanUse,
@@ -65,7 +65,7 @@ public static partial class UnusedTests
             && mv.Contains("keepWhere = !AIUnusedMove.Repick(mv);") && mv.Contains("var why = read ? AIUnusedMove.StepCheck(mv, now, room) : AIUnusedMove.StepWhy.Gone;")
             && mv.Contains("if (mv.Value == Judge.Share && !string.IsNullOrEmpty(st.Where)) mv.To = st.Where;"),
             "FIX2 wiring 중-1 · 중-2: a tidy step's start asks UnusedStepGate (StepCheck) before CodeStoreRecheck; an 안씀 step is never re-picked; a 나눔 step done says where it went");
-        Check(un.Contains("j.Look(f.Pieces, f.Me, true, unusedChests, unix, f.NotRead);") && mv.Contains("j.Look(f.Pieces, f.Me, false, null, unix, f.NotRead);") && facts.Contains("unread.Add(AIPlaces.ObjectId(\"chest\"")
+        Check(un.Contains("j.LookNotes(f.Pieces, f.Me, true, unusedChests, unix, f.NotRead);") && mv.Contains("j.LookNotes(f.Pieces, f.Me, false, null, unix, f.NotRead);") && facts.Contains("unread.Add(AIPlaces.ObjectId(\"chest\"")
             && carry.Contains("if (j == null || j.Get(key) == null) {") && carry.Contains("_unusedTakeFail.TryGetValue(k.Key, out long at) && ms - at < AIChestSort.PingPongMs")
             && sort.Contains("AIPlanner.UnusedTakeFailed(d.Sort.GearKey);") && sort.Contains("else AIPlanner.UnusedTakeFailed(t.GearKey);")
             && mv.Contains("if (!UnusedHasMarks(j, me)) { if (j != null) UnusedWaitBoard.Shared.Set("),

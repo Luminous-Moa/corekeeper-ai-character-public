@@ -40,6 +40,7 @@ public static class AIHandCapabilities
     // said) instead of going on: the live run continued 20 times after "12초 동안 휘둘러도 안 캐짐".
     public const float RootNoProgressSeconds = 12f;
     public static string RootNoProgressText(string tool, int x, int y) => $"{RootNoProgressSeconds:F0}초 동안 휘둘러도 큰 뿌리 ({x},{y})가 안 캐짐(손 {(string.IsNullOrEmpty(tool) ? "맨손" : tool)}) — 이 손으로는 이 뿌리를 못 캘 수 있음";
+    public static string RootNoProgressShape(string tool) => $"#초 동안 휘둘러도 큰 뿌리 (#,#)가 안 캐짐(손 {(string.IsNullOrEmpty(tool) ? "맨손" : tool)}) — 이 손으로는 이 뿌리를 못 캘 수 있음";
     // 검수 1 s2: the no-progress clock of a root cut. It runs only while swinging in reach: leaving reach (pushed back by an
     // enemy, a knock-back) starts it again on return, and a drop of the root's health (hp >= 0 when the game shows a damaged
     // root tile entity; -1 unknown) starts it again too, so a weak pick still cutting a hard root is not stopped.

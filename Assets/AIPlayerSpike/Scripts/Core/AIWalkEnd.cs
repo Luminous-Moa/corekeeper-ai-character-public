@@ -8,7 +8,7 @@ using System;
 
 public enum WalkEndStatus { Done, Failed, Cancelled, Halted }
 
-// how the navigator failed (AINavigator sets it with its FailReason)
+// how the walk driver failed (AIWalkStep sets it with its FailReason)
 public enum NavFail { None, SearchNone /* the first path search found none */, DoorStep /* a door step failed */, NoWay /* searched again: no way */ }
 
 // a walk's own stop

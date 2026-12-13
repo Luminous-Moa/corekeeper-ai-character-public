@@ -28,8 +28,12 @@ namespace UnityEngine { public class Object { } }
 public enum SkillStatus { Running, Done }
 public class AISkill { public string Name = "공격", Key = "attack:1", Tag = "t"; public int Run = 2; public float StartTime = 1.5f; public SkillStatus Status = SkillStatus.Running; }
 public class AICandidate { public string kind = "continue", key = "k1", value = "c1", desc = "계속하기 \"따옴표\""; }
+public class AIGoal
+{
+    public int[] hostOrders;
+    [NonSerialized] internal int[] ordersBeforeTransfer;
+}
 public class AITileReader { }
-public static class AISceneLog { public static string RefOf(AICandidate c) => c != null && c.key == "known" ? "scene-1|known" : null; }
 
 class Node { public int id; public Node next; public List<Node> kids = new List<Node>(); public string name = "n"; }
 struct Pair { public int a; public float b; public string s; }
@@ -48,7 +52,7 @@ class Bag
     public Pair pair; public Mixed mixed;
     public float f = -0f; public double nan = double.NaN; public float inf = float.PositiveInfinity;
     public SkillStatus st = SkillStatus.Done;
-    public AICandidate cand = new AICandidate(); public AICandidate known = new AICandidate { key = "known" };
+    public AICandidate cand = new AICandidate();
     public AISkill skill = new AISkill();
     public Unity.Entities.World world = new Unity.Entities.World();
     public Unity.Entities.Entity ent = new Unity.Entities.Entity { Index = 7, Version = 2 };
@@ -66,6 +70,12 @@ static class FreezeCheck
     {
         int fail = 0;
         void Check(bool ok, string w) { Console.WriteLine((ok ? "  [OK] " : "  [FAIL] ") + w); if (!ok) fail++; }
+        var goal = new AIGoal { hostOrders = new[] { 7 }, ordersBeforeTransfer = new[] { 8 } };
+        string direct = AIWText.Of(goal);
+        var captured = AIWText.Freeze(goal);
+        goal.hostOrders[0] = 9;
+        Check(direct == "{\"hostOrders\":[7]}" && AIWText.Of(captured) == direct,
+            "B6 the direct and frozen goal preserve hostOrders and exclude ordersBeforeTransfer");
         var rnd = new System.Random(20261109);
         var b = new Bag();
         for (int i = 0; i < 300; i++) b.offers["candidate:" + rnd.Next(100000) + ":" + i] = (rnd.Next(-500, 500), rnd.Next(-500, 500));
@@ -89,7 +99,7 @@ static class FreezeCheck
         object[] values =
         {
             b, b.offers, b.trail, b.seen, b.intervals, b.sorted, b.q, b.words, b.arr, b.pair, b.mixed, b.f, b.nan, b.st,
-            b.cand, b.known, b.skill, b.world, b.ent, b.fn, b.boxed, b.chain, deep, b.byPlayer, b.dupText, b.floatKeys,
+            b.cand, b.skill, b.world, b.ent, b.fn, b.boxed, b.chain, deep, b.byPlayer, b.dupText, b.floatKeys,
             new List<Node> { n1, n1, n2 }, new Dictionary<string, Node> { ["a"] = n1, ["b"] = n1 }, (object)null, "text", 3.25f,
             new List<object> { 1, "s", null, new int2(1, 2), new List<int> { 1 } }, new Dictionary<int2, bool> { [new int2(1, 1)] = true },
         };

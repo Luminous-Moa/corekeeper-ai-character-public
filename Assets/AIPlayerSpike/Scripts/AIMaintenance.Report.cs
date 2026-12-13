@@ -16,7 +16,7 @@ public static partial class AIMaintenance
         var goal = AIGoals.Goal;
         bool runs = goal != null && goal.IsReal, cost = AIMaintenanceRules.CostGoal(runs && goal.kind == GoalKind.Maintenance, goal?.mode);
         int use = AIMaintenanceRules.LastResultUse(s.LastResultRev, AIGoals.GoalRevision, runs, cost, false);
-        if (use == AIMaintenanceRules.LastRecheck)
+        if (use == AIMaintenanceRules.LastRecheck && !AIBrain.MaintenanceScriptOwnsCandidates)
         {
             try { ExactCandidate(world, player, null, "", AILife.ForGoal(goal)); }
             catch (Exception e) { AIPlayerSpikeMod.LogError("maintenance: report recheck failed", e); }

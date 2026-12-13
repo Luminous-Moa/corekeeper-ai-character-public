@@ -333,8 +333,8 @@ public static class StationIntentTests
         Check(StationIntentRules.Builds(made)[0] == "WoodenWorkBench 만듦·가방(놓는 단계 없음)", "SI14 made, in the bag");
         var sb = new ShareBoard();
         sb.PutMember(new BoardMember { Name = "Claude", Index = 0, Goal = "g", Now = "n", Where = "기지 1칸" });
-        var t = AIShareBoard.BuildTeam(sb, "Gemini", null, new List<ShareBase> { AIShareBases.Core }, 0, 0, null, "", null, 1, null, m => m == "Claude" ? b : null);
-        string j = AIShareBoard.TeamJson(t, x => x);
+        var t = AIShareBoard.BuildTeam(sb, "Gemini", null, new List<ShareBase> { AIShareBases.Core }, 0, 0, null, null, null, 1, null, m => m == "Claude" ? b : null);
+        string j = AIShareBoard.RenderTeamJson(t, x => x);
         Check(t.Members[0].Builds.Count == 3 && j.Contains("\"builds\":\"WoodenWorkBench 만들기(1/5단계) · CopperAnvil 만들기(3/5단계) · ") && !j.Contains("\"next\""),
             "SI14 team.members[].builds in the report, no next: " + j);
     }
@@ -350,7 +350,7 @@ public static class StationIntentTests
             && pl.Contains("StationIntentTaken(server, player, now, SiAt.LimitAsk);") && pl.Contains("StationIntentTaken(server, player, now, SiAt.OverlapKeep);")
             && pl.IndexOf("StationIntentTaken(server, player, now, SiAt.Set, ref cutNote);", StringComparison.Ordinal) > pl.IndexOf("S.Plan.Set(src, steps); S.PlanTrigger = _reqTrigger;", StringComparison.Ordinal),
             "SI wiring: the words in every path the answer ends (refused, plan-limit re-ask, overlap keep, set after Plan.Set)");
-        Check(pl.Contains("if (AITestSwitches.CraftScript) TickStationIntent(server, player, now);") && pl.Contains("        StationIntentReset();")
+        Check(pl.Contains("        TickStationIntent(server, player, now);") && pl.Contains("        StationIntentReset();")
             && pl.Contains("public readonly StationIntentState SI = new StationIntentState();"),
             "SI wiring: the tick, the reset, the one State field");
         Check(Src("AIShare.cs").Contains("AIPlanner.StationBoard.Remove(member);") && Src("AIPlayerSpikeMod.cs").Contains("AIPlanner.StationBoard.Clear();")
@@ -366,7 +366,7 @@ public static class StationIntentTests
             && si.Contains("|{S.SI.Placed.Count}\";") && si.Contains("var p = StationIntentRules.OnPlaced(StationBoard.Row(me), source, index, kind, at.x, at.y, SiNowMs, AIShare.StationsOfKind(kind));"),
             "SI wiring: the place record is taken in NotePlaced, and the place count in the row's signature puts the row again on the next tick");
         Check(pl.Contains("private static bool PendingFree => _pendingTrigger == null || _pendingTrigger == SmeltOverlap.Trigger || _pendingTrigger == StationIntentParams.Trigger;")
-            && si.Contains("si.CallQueued = true;") && si.Contains("bool sent = _req != null && _reqTrigger == StationIntentParams.Trigger;") && si.Contains("if (sent) StationIntentRules.NoteCall(si.Calls, ms / 1000.0);"),
+            && si.Contains("si.CallQueued = true;") && si.Contains("bool sent = HasWaitingRequest && S.Delivery.Trigger == StationIntentParams.Trigger;") && si.Contains("if (sent) StationIntentRules.NoteCall(si.Calls, ms / 1000.0);"),
             "SI wiring: a waiting station_taken leaves the inbox free; a call is counted when it is sent, not when another trigger took its place");
         Check(!si.Contains("EntityManager") && !si.Contains("AIBody."), "SI wiring: no direct ECS read in the partial (the position from AIShare, the bag through BagCount)");
         string br = Brief();

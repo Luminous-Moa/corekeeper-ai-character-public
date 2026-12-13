@@ -85,6 +85,21 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
   ok(pairsOf('닳음(내구도 81/400, 20%) · 1.5,2.5').length === 0 && pairsOf('station:X@-1,-4 (2,0) 타일 1, 52').length === 3, 'coordinate pairs: not "81/400, 20%" nor decimals; "@-1,-4", "(2,0)", "1, 52" yes');
   const rl = reportLines({ goal_now: { where: 'w' }, plan: { next: ['a', 'b'] }, me: { bag: { CopperBar: 3 } } });
   ok(rl.map((l) => l.at).join() === 'goal_now.where,plan.next#0,plan.next#1,me.bag.CopperBar' && rl[3].text === 'CopperBar: 3', `reportLines: key paths, one line per list item, the key in a field line (${rl.map((l) => l.at).join()})`);
+  const rlExpObj = reportLines({
+    expedition_observation: {
+      at: '15,-4',
+      near: ['Wood(큰 뿌리) 6곳(최소 3칸, 대표 16,-7)', 'WallDirtBlock 4곳(최소 1칸)'],
+      limits: [{ order: 1, item: 'CopperOre', acquired: 0, max: 15 }],
+    },
+  });
+  ok(rlExpObj.map((l) => l.at).join() === 'expedition_observation.at,expedition_observation.near#0,expedition_observation.near#1,expedition_observation.limits#0'
+    && rlExpObj[0].text === 'at: 15,-4'
+    && rlExpObj[1].text === 'Wood(큰 뿌리) 6곳(최소 3칸, 대표 16,-7)'
+    && rlExpObj[3].text.includes('"CopperOre"'),
+    `reportLines: object expedition_observation expands at, near#i, limits#i (${rlExpObj.map((l) => l.at).join()})`);
+  const rlExpStr = reportLines({ expedition_observation: '원정: x; 마지막 현장 관측(1,2) A / B' });
+  ok(rlExpStr.map((l) => l.at).join() === 'expedition_observation~0,expedition_observation~1,expedition_observation~2',
+    `reportLines: legacy string expedition_observation still splits for old log replay (${rlExpStr.map((l) => l.at).join()})`);
 }
 
 // ---- 3. S11-like (b): a T1 chest line, and two blocked takes of that tile: no_place by a path cause, no_source

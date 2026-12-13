@@ -56,8 +56,8 @@ public static class AIChestSortPlan
         if (st == null || d == null || !d.Checked) return;
         if (!d.Allow)
         {
-            st.ChestSkip = d.Why ?? "";
-            if (later != null) foreach (var l in later) if (l != null) l.ChestSkip = "";
+            st.ChestSkip = d.Fact ?? ChestSkipNote.Silent;
+            if (later != null) foreach (var l in later) if (l != null) l.ChestSkip = ChestSkipNote.Silent;
             return;
         }
         int one = Math.Max(1, d.Count);
@@ -68,7 +68,7 @@ public static class AIChestSortPlan
             {
                 if (l == null) continue;
                 if (placeLeft && kindOf != null && kindOf(l) == ChestStepKind.Place) { placeLeft = false; l.ChestSkip = null; if (l.Count > one) l.Count = one; continue; }
-                l.ChestSkip = "";
+                l.ChestSkip = ChestSkipNote.Silent;
             }
     }
 
@@ -97,32 +97,23 @@ public static class AIChestSortPlan
     // 재검수 B'10: a marked step is not walked (the virtual bag does not spend the wood of a chest craft passed over)
     public static bool OutOfWalk(PlanStep st, bool active) => active && st != null && st.ChestSkip != null;
 
-    // 검수 C7: the event words with the repeat count — "… 건너뜀(이 기지에서 30분 안 4번째) — …" (n < 2: as they are)
-    public static string WithRepeat(string why, int n)
+    // Held Allow whose base placing mark was taken by another member becomes a skip.
+    public static ChestPlaceDecision PlacingLost(ChestPlaceDecision d, string item, bool host)
     {
-        if (string.IsNullOrEmpty(why) || n < 2) return why ?? "";
-        const string at = " 건너뜀 — ";
-        int i = why.IndexOf(at, StringComparison.Ordinal);
-        string tag = $"(이 기지에서 30분 안 {n}번째)";
-        return i < 0 ? why + " " + tag : why.Substring(0, i) + " 건너뜀" + tag + " — " + why.Substring(i + at.Length);
+        var fact = new ChestSkipNote(
+            ChestPlaceEventKind.PlacingLost,
+            who: host ? ChestPlaceWho.Host : ChestPlaceWho.Llm,
+            item: item ?? "");
+        return new ChestPlaceDecision
+        {
+            Allow = false, Checked = true, Count = 0, Group = -1, Empty = 1, BaseId = d?.BaseId ?? "",
+            Fact = fact,
+            Why = AIChestSort.FormatPlace(fact),
+            Log = $"CHEST-SKIP {item}: another member's placing at {d?.BaseId} (the held go lost its mark)",
+        };
     }
-    // 검수 review-k34 A2: a held Allow whose base's '놓는 중' another member holds now (it renewed its own and found it taken) — a skip
-    public static ChestPlaceDecision PlacingLost(ChestPlaceDecision d, string item, bool host) => new ChestPlaceDecision
-    {
-        Allow = false, Checked = true, Count = 0, Group = -1, Empty = 1, BaseId = d?.BaseId ?? "",
-        Why = $"share_place: {(host ? "호스트 요청 — " : "")}place {item} 건너뜀 — 다른 멤버가 이 기지에 상자를 놓는 중. 가방의 {item}는 그대로 둠",
-        Log = $"CHEST-SKIP {item}: another member's placing at {d?.BaseId} (the held go lost its mark)",
-    };
-    // 검수 review-k34 B3: a shape place of a chest allowed puts down one tile (the decision held: Checked and Allow)
     public static bool ShapeOne(ChestPlaceDecision held) => held != null && held.Checked && held.Allow;
     public static string OneOfShape(string item) => $"{item} 1개 놓음 — 상자는 한 목표에 1개만(모양의 나머지 칸은 놓지 않음)";
-    // the words without the event head ("share_place: …" → "…"): a goal's end words
-    public static string Bare(string why)
-    {
-        if (string.IsNullOrEmpty(why)) return "";
-        int i = why.IndexOf(": ", StringComparison.Ordinal);
-        return i > 0 && i < 16 && why.StartsWith("share_", StringComparison.Ordinal) ? why.Substring(i + 2) : why;
-    }
 }
 
 // 검수 C7: chest place / craft skips at one base (all members, the same process) within 30 minutes

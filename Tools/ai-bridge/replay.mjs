@@ -22,7 +22,6 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { AIPLAYERS } from './memory.mjs';
-import { withAnswerWhy } from './front.mjs';
 import { readConfig, makeTable } from './llm/table.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -192,13 +191,32 @@ function table(dir = opt('set')) {
   const t = L.join('\n'); console.log(t); return t;
 }
 
+function formatReplayReport(report) {
+  const r = report || {}, what = String(r.last_decision?.what ?? ''), sep = what.indexOf(' — ');
+  const why = sep < 0 ? '' : what.slice(sep + 3);
+  if (!why) return r;
+  const swap = (s) => {
+    if (typeof s !== 'string') return s;
+    const mark = '까닭은 last_decision(보고 #';
+    let out = '', pos = 0, a;
+    while ((a = s.indexOf(mark, pos)) >= 0) {
+      const b = s.indexOf(' 답)', a + mark.length);
+      if (b < 0) break;
+      out += s.slice(pos, a) + why;
+      pos = b + 3;
+    }
+    return pos === 0 ? s : out + s.slice(pos);
+  };
+  return { ...r, why_ended: swap(r.why_ended), ...(r.plan?.stopped ? { plan: { ...r.plan, stopped: { ...r.plan.stopped, why: swap(r.plan.stopped.why) } } } : {}), ...(Array.isArray(r.events) ? { events: r.events.map(swap) } : {}) };
+}
+
 function judge() {
   const dir = opt('set'), outFile = opt('out', path.join(dir, 'judge.md'));
   const set = JSON.parse(fs.readFileSync(path.join(dir, 'set.json'), 'utf8'));
   const all = runs(dir);
   const L = ['# 재생 비교 판정용: 보고별 답', '', '목표 적합성 판정은 하지 않았다. 각 보고의 요약, 실제 게임에서 그때 나온 답(logged), 모델·모드별 답과 쓴 질의·결과 앞부분이다.', ''];
   for (const s of set) {
-    const r = withAnswerWhy(s.report);   // an answer's pointer (why_ended, events) read as last_decision's why
+    const r = formatReplayReport(s.report);
     const gather = r.can_do?.gather || [], craftRaw = r.can_do?.craft || [], craft = (Array.isArray(craftRaw) ? craftRaw : Object.values(craftRaw).flat()).map((x) => String(x).split(':')[0]);   // 제작대-놓기: grouped by station (an object) since place-s1
     L.push(`## ${s.char} #${s.report_id} (${s.trigger}, 플레이 ${(s.send_play / 3600).toFixed(2)}시간)`);
     // goal.now (재실기 확인): goal is the running goal and last_ended the one why_ended refers to

@@ -1,8 +1,4 @@
-// Scene replay S0w (설계 3판 2.3 W층, 2.4, 2.5, 2.10, 3.5): the journals (revisions, values at a revision, reset, hash,
-// line round trip), the W record version 2 (tiles, previous-scene references, marks), the replay window over the
-// journals (a tile in view at the observation, outside at its first read, an override; a memory key at memRev; a state
-// field left out at its default), a play file read in order (AIScenePlay) whose scenes verify with the play's journals,
-// the data table, the wide key kinds, an older scene version, and the size estimate of a synthetic play.
+// State, tile and memory journals, observation records, calculation data and gzip file size.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -15,7 +11,7 @@ public static class SceneJournalTests
     {
         Journal();
         Record();
-        Replay();
+        Revisions();
         Play();
         Data();
         Size();
@@ -78,8 +74,7 @@ public static class SceneJournalTests
         // (a state field is in the state journal, not in the scene)
         r.Obs["w.me.pos"] = "[1.5,0,2.25]";
         r.TileOverride["20,0"] = "1.2";
-        r.Prev["skill"] = "gemini-11-x|goto:5,2";
-        r.Marks.Add("prev-text"); r.Marks.Add("cache(areas)");
+        r.Marks.Add("cache(areas)");
         return r;
     }
 
@@ -91,8 +86,8 @@ public static class SceneJournalTests
         var sb2 = new StringBuilder(); back.WriteJson(sb2);
         var cp = new StringBuilder(); r.Copy().WriteJson(cp);
         Program.Check(sb.ToString() == sb2.ToString() && sb.ToString() == cp.ToString() && back.TileRevEnd == 9 && back.X0 == -10 && back.Y1 == 5
-            && back.Prev["skill"] == "gemini-11-x|goto:5,2" && back.Marks.Contains("cache(areas)") && back.TileOverride["20,0"] == "1.2",
-            "SCENE-J W v2: tiles (rect, revisions, overrides), previous-scene references and marks round-trip; Copy is the same record");
+            && back.Prev.Count == 0 && back.Marks.Contains("cache(areas)") && back.TileOverride["20,0"] == "1.2",
+            "SCENE-J W v2: tiles (rect, revisions, overrides), and marks round-trip without previous-scene references; Copy is the same record");
         var narrow = new AIWorldRecord { MemRev = 3 };
         var nb = new StringBuilder(); narrow.WriteJson(nb);
         Program.Check(!nb.ToString().Contains("tiles") && !nb.ToString().Contains("prev") && !nb.ToString().Contains("marks"),
@@ -104,7 +99,7 @@ public static class SceneJournalTests
             "SCENE-J keys: s: and w. are snapshot keys, mem: is mod state (memRev), a tile key parses (pinned by the view rule)");
     }
 
-    static AIJournals Journals()
+    static void Revisions()
     {
         var js = new AIJournals();
         var t1 = new AIJournal.Line { Kind = "tile", Rev = 7, Reset = true };
@@ -116,7 +111,7 @@ public static class SceneJournalTests
         t2.Changes.Add(new KeyValuePair<string, string>("15,0", "5.1"));     // a first read outside the view
         js.Apply(t2);
         var t3 = new AIJournal.Line { Kind = "tile", Rev = 9 };
-        t3.Changes.Add(new KeyValuePair<string, string>("20,0", "9.9"));     // changed again by another observation before the send
+        t3.Changes.Add(new KeyValuePair<string, string>("20,0", "9.9"));     // changed again by another observation
         js.Apply(t3);
         var m1 = new AIJournal.Line { Kind = "mem", Agent = "gemini", Rev = 4, Reset = true };
         m1.Changes.Add(new KeyValuePair<string, string>("AIMemory.State._seen|[1,2]", "1"));
@@ -125,96 +120,71 @@ public static class SceneJournalTests
         m2.Changes.Add(new KeyValuePair<string, string>("AIMemory.State._seen|[1,3]", "1"));   // during the preparation: not in its view
         js.Apply(m2);
         var sd = new AIJournal.Line { Kind = "sdef" };
-        sd.Changes.Add(new KeyValuePair<string, string>("s:AIBrain.State._onlyWait", "0"));
+        sd.Changes.Add(new KeyValuePair<string, string>("s:AIBrain.State._needCall", "false"));
         js.Apply(sd);
         var s1 = new AIJournal.Line { Kind = "state", Agent = "gemini", Rev = 3, Reset = true };
         s1.Changes.Add(new KeyValuePair<string, string>("s:AIBrain.State._needReason", "\"기술 끝\""));
         js.Apply(s1);
         var s2 = new AIJournal.Line { Kind = "state", Agent = "gemini", Rev = 4 };
-        s2.Changes.Add(new KeyValuePair<string, string>("s:AIBrain.State._needReason", null));   // back at its default after this scene
+        s2.Changes.Add(new KeyValuePair<string, string>("s:AIBrain.State._needReason", null));   // back at its default after this observation
         js.Apply(s2);
-        return js;
-    }
-
-    static void Replay()
-    {
-        var w = new AIReplayWorld(Wide(), Journals(), "gemini");
-        Program.Check(w.Get("tile:0,0") == "1.2,7.2" && w.Get("tile:15,0") == "5.1" && w.Get("tile:20,0") == "1.2",
-            "SCENE-J replay: a tile in view answers the observation's revision, one outside it its first read (the journal at the send), an override wins");
-        Program.Check(w.Get("mem:AIMemory.State._seen|[1,2]") == "1" && w.Get("mem:AIMemory.State._seen|[1,3]") == "" && w.Get("mem:AIMemory.State._seen|[9,9]") == "",
-            "SCENE-J replay: a memory key answers the journal at memRev (a change during the preparation is not seen; absent = \"\")");
-        Program.Check(w.Get("s:AIBrain.State._onlyWait") == "0" && w.Get("s:AIBrain.State._needReason") == "\"기술 끝\"" && w.Missing.Count == 0
-            && new AIReplayWorld(new AIWorldRecord { MemRev = 4, StateRev = 4 }, Journals(), "gemini").Get("s:AIBrain.State._needReason") == null,
-            "SCENE-J replay: a state field answers the state journal at the observation's revision; one not there its default (or missing when it has none)");
-        Program.Check(w.Get("tile:99,99") == null && w.Get("s:AIBrain.State._nope") == null && w.Missing.Contains("tile:99,99") && w.Missing.Contains("s:AIBrain.State._nope"),
-            "SCENE-J replay: a tile never seen or read and an unknown state field are missing (leak / unrecorded-read)");
-        var alone = new AIReplayWorld(Wide());
-        Program.Check(alone.Get("tile:0,0") == null && alone.Get("mem:AIMemory.State._seen|[1,2]") == null && alone.Get("w.me.pos") == "[1.5,0,2.25]",
-            "SCENE-J replay: a scene read without its play's journals answers only what it holds itself");
-        var other = new AIReplayWorld(Wide(), Journals(), "gpt");
-        Program.Check(other.Get("mem:AIMemory.State._seen|[1,2]") == null, "SCENE-J replay: another agent's memory journal is not this scene's");
-    }
-
-    static AIScene SceneAt(string id, long memRev, long tileRev, long tileEnd, string input)
-    {
-        var s = new AIScene { Id = id, Agent = "gemini", Name = "ai2", Model = "celeris-1", LegacyInput = input, Req = 1 };
-        for (int i = 0; i < 3; i++) { s.LegacyValues.Add(AIRequestText.Value(i)); s.LegacyDescs.Add("선택 " + i); s.Sent.Add(new AIScene.SentChoice { Value = AIRequestText.Value(i), Kind = "k", Key = "k" + i }); }
-        s.Body = AIRequestText.Body(s.Model, s.Name, s.LegacyInput, s.LegacyValues, s.LegacyDescs);
-        s.Seal();
-        s.W = new AIWorldRecord { MemRev = memRev, StateRev = memRev, TileRev = tileRev, TileRevEnd = tileEnd, X0 = -2, Y0 = -2, X1 = 2, Y1 = 2 };
-        s.W.Obs["w.me.pos"] = "[0,0,0]";
-        s.MemRev = memRev;
-        return s;
+        var w = Wide();
+        Program.Check(w.InView(0, 0) && !w.InView(15, 0) && js.Tiles.At("0,0", w.TileRev) == "1.2,7.2"
+            && js.Tiles.At("0,0", w.TileRevEnd) == "1.2" && js.Tiles.At("15,0", w.TileRev) == null
+            && js.Tiles.At("15,0", w.TileRevEnd) == "5.1" && js.Tiles.At("20,0", w.TileRevEnd) == "9.9" && w.TileOverride["20,0"] == "1.2",
+            "SCENE-J tiles: the view revision survives mining and later reads outside the view");
+        var mem = js.MemOf("gemini");
+        Program.Check(mem.KnownAt(w.MemRev) && mem.At("AIMemory.State._seen|[1,2]", w.MemRev) == "1"
+            && mem.At("AIMemory.State._seen|[1,3]", w.MemRev) == null && mem.At("AIMemory.State._seen|[1,3]", 5) == "1"
+            && !js.Mem.ContainsKey("gpt"),
+            "SCENE-J memory: one agent's observation excludes later changes and other agents");
+        var state = js.StateOf("gemini");
+        Program.Check(js.SDef.Current("s:AIBrain.State._needCall") == "false" && state.At("s:AIBrain.State._needReason", w.StateRev) == "\"기술 끝\""
+            && state.KnownAt(4) && state.At("s:AIBrain.State._needReason", 4) == null && state.At("s:AIBrain.State._nope", 4) == null,
+            "SCENE-J state: defaults, the observation revision and a removal are preserved separately");
     }
 
     static void Play()
     {
-        // a play file in the writer's order: defaults, journal revisions, scenes after the revisions they name, events, a calculation
+        // Two observations in writer order with a corrected memory entry and a calculation.
         var lines = new List<string>();
-        var sd = new AIJournal.Line { Kind = "sdef" }; sd.Changes.Add(new KeyValuePair<string, string>("s:AIBrain.State._onlyWait", "0")); lines.Add(sd.ToJson());
-        var t1 = new AIJournal.Line { Kind = "tile", Rev = 1, Reset = true }; t1.Changes.Add(new KeyValuePair<string, string>("0,0", "1.2")); lines.Add(t1.ToJson());
-        var m1 = new AIJournal.Line { Kind = "mem", Agent = "gemini", Rev = 1, Reset = true }; m1.Changes.Add(new KeyValuePair<string, string>("F|a", "1")); lines.Add(m1.ToJson());
+        var sd = new AIJournal.Line { Kind = "sdef" }; sd.Changes.Add(new KeyValuePair<string, string>("s:AIBrain.State._needCall", "false")); lines.Add(sd.ToJson());
         var st1 = new AIJournal.Line { Kind = "state", Agent = "gemini", Rev = 1, Reset = true }; st1.Changes.Add(new KeyValuePair<string, string>("s:X.State.a", "7")); lines.Add(st1.ToJson());
-        var s1 = SceneAt("gemini-1-x", 1, 1, 1, "입력 하나");
-        lines.Add(s1.ToJson());
-        lines.Add(AIScene.EventJson("answer", s1.Id, AIScene.F("value", "c1")));
-        var t2 = new AIJournal.Line { Kind = "tile", Rev = 2 }; t2.Changes.Add(new KeyValuePair<string, string>("0,0", "1.3")); lines.Add(t2.ToJson());
-        var m2 = new AIJournal.Line { Kind = "mem", Agent = "gemini", Rev = 2 }; m2.Changes.Add(new KeyValuePair<string, string>("F|a", null)); lines.Add(m2.ToJson());
+        var m1 = new AIJournal.Line { Kind = "mem", Agent = "gemini", Rev = 1, Reset = true }; m1.Changes.Add(new KeyValuePair<string, string>("F|a", "1")); lines.Add(m1.ToJson());
+        var t1 = new AIJournal.Line { Kind = "tile", Rev = 1, Reset = true }; t1.Changes.Add(new KeyValuePair<string, string>("0,0", "1.2")); lines.Add(t1.ToJson());
         var st2 = new AIJournal.Line { Kind = "state", Agent = "gemini", Rev = 2 }; st2.Changes.Add(new KeyValuePair<string, string>("s:X.State.a", "8")); lines.Add(st2.ToJson());
+        var m2 = new AIJournal.Line { Kind = "mem", Agent = "gemini", Rev = 2 }; m2.Changes.Add(new KeyValuePair<string, string>("F|a", null)); lines.Add(m2.ToJson());
+        lines.Add(AIScene.EventJson("memcheck", "", AIScene.F("field", "F"), AIScene.F("fixed", 1), AIScene.F("rev", 2L)));
+        var t2 = new AIJournal.Line { Kind = "tile", Rev = 2 }; t2.Changes.Add(new KeyValuePair<string, string>("0,0", "1.3")); lines.Add(t2.ToJson());
         var calc = new AICalcRecord { Id = "gemini-explore.frontier-1-x", Kind = "explore.frontier", Agent = "gemini", TStart = 10f, MemRev = 1 };
+        calc.World.MemRev = 1;
         calc.Args["result"] = "[[1,2,\"동\",3,4]]"; calc.Args["exact"] = "0";
         lines.Add(calc.ToJson());
-        lines.Add(AIScene.EventJson("memcheck", s1.Id, AIScene.F("field", "F"), AIScene.F("fixed", 1)));
-        var s2 = SceneAt("gemini-2-x", 2, 2, 2, "입력 둘");
-        s2.W.Calc.Add(new AICalcRef { Id = calc.Id, Age = 1.5f, Moved = 1f });
-        lines.Add(s2.ToJson());
         // through a real play file (gzip members of 2 lines) and back
         var ms = new MemoryStream();
         using (var wtr = new AISceneFile.Writer(ms, 2)) foreach (var l in lines) wtr.Line(l);
         var read = AISceneFile.ReadLines(new MemoryStream(ms.ToArray()), out bool broken);
         var p = AIScenePlay.Read(read);
-        Program.Check(!broken && p.Errors.Count == 0 && p.Scenes.Count == 2 && p.Events.Count == 2 && p.JournalLines == 6 && p.SdefLines == 1 && p.CalcLines == 1 && p.MemChecks.Count == 1,
-            $"SCENE-J play: a play file reads in order — scenes, events, journal revisions, defaults, a calculation record, a memcheck event (errors {p.Errors.Count})");
-        bool ok1 = p.Rebuild(p.Scenes[0]).Ok, ok2 = p.Rebuild(p.Scenes[1]).Ok;
-        Program.Check(ok1 && ok2 && p.Scenes[0].Verify(p.Journals).Ok, "SCENE-J play: every scene of the play verifies with the play's journals (the sent body again)");
-        var w1 = new AIReplayWorld(p.Scenes[0].W, p.Journals, "gemini");
-        var w2 = new AIReplayWorld(p.Scenes[1].W, p.Journals, "gemini");
-        Program.Check(w1.Get("tile:0,0") == "1.2" && w2.Get("tile:0,0") == "1.3" && w1.Get("mem:F|a") == "1" && w2.Get("mem:F|a") == "" && w1.Get("s:AIBrain.State._onlyWait") == "0" && w1.Get("s:X.State.a") == "7" && w2.Get("s:X.State.a") == "8",
-            "SCENE-J play: after the whole file is read, each scene still answers its own revisions (the tile, the memory entry and the state field changed between them)");
-        Program.Check(p.Journals.Calcs.TryGetValue(calc.Id, out var back) && back.Args["result"] == calc.Args["result"] && p.Scenes[1].W.Calc[0].Id == calc.Id,
-            "SCENE-J play: the calculation record is found by the id the scene names (2.5 (나))");
-        Program.Check(p.Scenes[1].Marks().Contains("noTiles") == false && !p.Scenes[1].Marks().Contains("narrowW") && !p.Scenes[1].Marks().Contains("noMem"),
-            "SCENE-J marks: a scene with the wide W has no narrowW / noMem mark");
-        // an S0b (version 2) scene line still reads: W version 1 without the wide parts, marked narrowW
-        string v2 = s1.ToJson().Replace("{\"v\":{\"scene\":" + AIScene.SceneVersion + ",\"W\":" + AIScene.WVersion + ",", "{\"v\":{\"scene\":2,\"W\":1,");
-        var old = AISceneReader.Read(v2, out _);
-        Program.Check(old != null && old.ReadSceneVersion == 2 && old.Marks().Contains("narrowW") && old.Verify().Ok,
-            "SCENE-J reader: a version-2 scene (S0b) reads with its W as version 1 (narrowW) and verifies");
-        string newer = s1.ToJson().Replace("{\"v\":{\"scene\":" + AIScene.SceneVersion + ",", "{\"v\":{\"scene\":9,");
-        bool refused = false; try { AISceneReader.Read(newer, out _); } catch (FormatException) { refused = true; }
+        Program.Check(!broken && read.SequenceEqual(lines) && p.Errors.Count == 0 && p.Events.Count == 1 && p.JournalLines == 6
+            && p.SdefLines == 1 && p.CalcLines == 1 && p.MemChecks.SequenceEqual(new[] { "F" }),
+            $"SCENE-J play: gzip preserves the journal revisions, defaults, calculation and memory check in order (errors {p.Errors.Count})");
+        var ev = p.Events.Single();
+        Program.Check(ev["id"] as string == "" && AISceneJson.GetI(ev, "fixed") == 1 && AISceneJson.GetL(ev, "rev") == 2,
+            "SCENE-J play: a memory correction records its revision and count with an empty id");
+        var js = p.Journals;
+        var mem = js.MemOf("gemini");
+        var state = js.StateOf("gemini");
+        Program.Check(js.Tiles.At("0,0", 1) == "1.2" && js.Tiles.At("0,0", 2) == "1.3" && mem.At("F|a", 1) == "1"
+            && mem.KnownAt(2) && mem.At("F|a", 2) == null && js.SDef.Current("s:AIBrain.State._needCall") == "false"
+            && state.At("s:X.State.a", 1) == "7" && state.At("s:X.State.a", 2) == "8",
+            "SCENE-J play: the first observation retains its tile, memory and state values after the second");
+        Program.Check(js.Calcs.TryGetValue(calc.Id, out var back) && back.Args["result"] == calc.Args["result"]
+            && back.World.MemRev == back.MemRev && mem.At("F|a", back.MemRev) == "1",
+            "SCENE-J play: a calculation still refers to the memory it used");
         var jnew = new AIJournal.Line { Kind = "tile", Rev = 1 }.ToJson().Replace("\"v\":1", "\"v\":9");
         var pn = AIScenePlay.Read(new[] { jnew });
-        Program.Check(refused && pn.Errors.Count == 1, "SCENE-J reader: a scene or a journal line newer than this code is refused, not misread");
+        Program.Check(pn.Errors.Count == 1 && pn.Errors[0].StartsWith("line 1: journal: version 9") && pn.JournalLines == 0 && pn.Journals.Tiles.Base == -1,
+            "SCENE-J reader: a newer journal version is reported and never applied");
     }
 
     static void Data()
@@ -225,20 +195,18 @@ public static class SceneJournalTests
         string text = t.ToJson();
         var back = AIDataTable.FromJson(text);
         Program.Check(back.ToJson() == text && back.Enums["Day"].Count == 7 && back.Enums["Day"][1].Value == "Monday" && text.IndexOf("\"Cmp\"", StringComparison.Ordinal) < text.IndexOf("\"Day\"", StringComparison.Ordinal),
-            "SCENE-J data table: enum names by type in value order, ordinal type order, round-trips (the scene header's dataHash names it)");
+            "SCENE-J data table: enum names by type in value order, ordinal type order, round-trips");
         var ids = new AIDataTable();
         ids.Enums["ObjectID"] = new List<KeyValuePair<long, string>> { new KeyValuePair<long, string>(0, "None"), new KeyValuePair<long, string>(23, "WoodSword") };
         ids.LoadIds();
-        Program.Check(AIIds.Name(23) == "WoodSword" && AIIds.TableHash != "", "SCENE-J data table: the object names load into AIIds for the replay");
+        Program.Check(AIIds.Name(23) == "WoodSword" && AIIds.TableHash != "", "SCENE-J data table: the object names load into AIIds");
     }
 
-    // ---- 2.11 size: a synthetic play of 650 decisions (one AI), written as the game writes it (gzip members of 32 lines).
-    // The texts are shaped like the game's (JSON of names and numbers); a change edits a few numbers, as a timer or a
-    // count does (the live play's SCENE-STATS bytes is the measurement; this only checks the design is in budget).
+    // 650 observations of one agent, with timer, inventory, terrain and memory changes.
     static void Size()
     {
         var rnd = new Random(20261109);
-        var lines = new List<(string kind, string line)>();
+        var lines = new List<string>();
         string[] names = { "CopperOre", "WoodSword", "Mushroom", "Slime", "goto", "explore:동", "dig", "기술 끝", "캐기", "걷기" };
         string Shape(int len, int seed)
         {
@@ -247,7 +215,7 @@ public static class SceneJournalTests
             return sb.Append(']').ToString();
         }
         string Edit(string s, Random r) { var c = s.ToCharArray(); for (int k = 0; k < 3; k++) { int i = r.Next(c.Length); if (char.IsDigit(c[i])) c[i] = (char)('0' + r.Next(10)); } return new string(c); }
-        // the S fields: ~430, ~170 not at their default: 140 short (30 change every decision: times, counts), 25 medium, 5 big
+        // the S fields: ~430, ~170 not at their default: 140 short (30 change every observation: times, counts), 25 medium, 5 big
         var fields = new List<(string key, int len, double change)>();
         for (int i = 0; i < 140; i++) fields.Add(("s:Owner" + (i % 20) + ".State.f" + i, 3 + rnd.Next(14), i < 30 ? 1.0 : 0.1));
         for (int i = 0; i < 25; i++) fields.Add(("s:Owner" + (i % 20) + ".State.m" + i, 80 + rnd.Next(250), 0.3));
@@ -260,10 +228,8 @@ public static class SceneJournalTests
         string Layers(int x, int y) => ((x * 31 + y * 17) % 7 == 0) ? "1.2,7.2" : ((x + y) % 5 == 0 ? "2.2" : "1.2");
         var ores = new List<string>();
         for (int k = 0; k < 20; k++) ores.Add("[" + rnd.Next(-200, 200) + "," + rnd.Next(-200, 200) + "]");
-        string input = Shape(2400, 1), bag = Shape(700, 2), objects = Shape(600, 3);
         var sd = new AIJournal.Line { Kind = "sdef" }; for (int i = 0; i < 430; i++) sd.Changes.Add(new KeyValuePair<string, string>("s:Owner" + (i % 20) + ".State.d" + i, "0"));
-        lines.Add(("j", sd.ToJson()));
-        var descs = Enumerable.Range(0, 25).Select(i => "탐험 — " + Shape(90 + (i * 13) % 80, i)).ToList();
+        lines.Add(sd.ToJson());
         for (int n = 0; n < 650; n++)
         {
             px += rnd.Next(-2, 3); py += rnd.Next(-1, 2);
@@ -275,12 +241,10 @@ public static class SceneJournalTests
                     if (rnd.NextDouble() < 0.002) v = "1.2";   // mined
                     if (!tiles.TryGetValue(e, out var had) || had != v) { tiles[e] = v; t.Changes.Add(new KeyValuePair<string, string>(e, v)); }
                 }
-            lines.Add(("j", t.ToJson()));
             var m = new AIJournal.Line { Kind = "mem", Agent = "gemini", Rev = ++memRev, Reset = n == 0 };
             foreach (var k in ores) m.Changes.Add(new KeyValuePair<string, string>("AIMemory.State._ores|" + k, "{\"ore\":\"CopperOre\",\"seenUnix\":" + (1762700000 + n * 3) + ",\"tileset\":2}"));
             for (int k = 0; k < 2; k++) m.Changes.Add(new KeyValuePair<string, string>("AIMemory.State._seen|[" + (px / 4 + k) + "," + (py / 4) + "]", "1"));
             for (int k = 0; k < 3; k++) m.Changes.Add(new KeyValuePair<string, string>("AITravel.State.Map|{\"X\":" + (px + k) + ",\"Y\":" + py + "}", "true"));
-            lines.Add(("j", m.ToJson()));
             var sl = new AIJournal.Line { Kind = "state", Agent = "gemini", Rev = ++stateRev, Reset = n == 0 };
             for (int i = 0; i < fields.Count; i++)
             {
@@ -288,43 +252,18 @@ public static class SceneJournalTests
                 cur[i] = fields[i].len < 20 ? rnd.Next(100000).ToString() : Edit(cur[i], rnd);
                 if (state.Apply(stateRev, fields[i].key, cur[i])) sl.Changes.Add(new KeyValuePair<string, string>(fields[i].key, cur[i]));
             }
-            lines.Add(("j", sl.ToJson()));
-            // the scene: the legacy input (a few numbers change), 25 choices (some change), the body, the W (common keys, w.* facts)
-            input = Edit(input, rnd);
-            if (n % 2 == 0) descs[rnd.Next(25)] = "탐험 — " + Shape(120, n);
-            var s = new AIScene { Id = "gemini-" + n + "-20261109-170000", Agent = "gemini", Name = "ai2", Model = "celeris-1", LegacyInput = input, Req = n, Build = "b", World = "w", Code = "c84feb4f0000@scene" };
-            for (int i = 0; i < 25; i++) { s.LegacyValues.Add(AIRequestText.Value(i)); s.LegacyDescs.Add(descs[i]); s.Sent.Add(new AIScene.SentChoice { Value = AIRequestText.Value(i), Kind = "explore", Key = "goto:" + i + "," + n % 7 }); }
-            s.Body = AIRequestText.Body(s.Model, s.Name, s.LegacyInput, s.LegacyValues, s.LegacyDescs);
-            s.Seal();
-            s.W = new AIWorldRecord { MemRev = memRev, StateRev = stateRev, TileRev = tileRev, TileRevEnd = tileRev, X0 = px - 15, X1 = px + 15, Y0 = py - 9, Y1 = py + 9 };
-            for (int i = 0; i < 23; i++) s.W.Obs["c" + i] = (i * n % 97).ToString();
-            if (n % 10 == 0) bag = Edit(bag, rnd);
-            if (n % 3 == 0) objects = Shape(600, n);
-            s.W.Obs["w.me.pos"] = "[" + px + ".25,0," + py + ".5]"; s.W.Obs["w.me.hp"] = (80 + n % 20).ToString(); s.W.Obs["w.bag"] = bag;
-            s.W.Obs["w.ent.enemies"] = Shape(180, n); s.W.Obs["w.ent.objects"] = objects; s.W.Obs["w.ent.items"] = Shape(120, n / 5);
-            s.W.Obs["w.time.wallMs"] = (1762700000000L + n * 3100).ToString(); s.W.Obs["w.me.conds"] = "[[\"HealthRegen\",2,12.5]]";
-            lines.Add(("s", s.ToJson()));
-            lines.Add(("e", AIScene.EventJson("answer", s.Id, AIScene.F("value", "c3"), AIScene.F("ms", 812))));
-            lines.Add(("e", AIScene.EventJson("next", s.Id, AIScene.F("next", "x"), AIScene.F("trigger", "기술 끝"))));
+            lines.Add(sl.ToJson());
+            lines.Add(m.ToJson());
+            lines.Add(t.ToJson());
         }
-        long Gz(IEnumerable<string> ls) { var ms = new MemoryStream(); using (var w = new AISceneFile.Writer(ms, 32)) foreach (var l in ls) w.Line(l); return ms.Length; }
-        long all = Gz(lines.Select(x => x.line));
-        // the S0a part alone (scene without W, events): the measured real figure was 3.1 KB per decision (S0a 보고)
-        long s0a = Gz(lines.Where(x => x.kind != "j").Select(x => x.kind == "s" ? StripW(x.line) : x.line));
-        long jOnly = Gz(lines.Where(x => x.kind == "j").Select(x => x.line));
-        double perAll = all / 650.0 / 1024, perS0a = s0a / 650.0 / 1024, perJ = jOnly / 650.0 / 1024;
-        double wPart = perAll - perS0a;
-        double estimate = (3.1 + wPart) * 650 / 1024;   // the real S0a figure plus the synthetic W and journal part
-        string F(double v) => v.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
-        Console.WriteLine($"    size (synthetic, 650 decisions): all {F(all / 1048576.0)} MB = {F(perAll)} KB/decision; S0a part {F(perS0a)} KB, journals alone {F(perJ)} KB, W+journals {F(wPart)} KB/decision → with the real S0a 3.1 KB: ~{F(estimate)} MB per play");
-        Program.Check(estimate < 5.0, $"SCENE-J size: a synthetic 650-decision play with the wide W and the journals is about {F(estimate)} MB (S0a real 3.1 KB + W/journals {F(wPart)} KB per decision; target ≤ 5 MB; the live play measures it)");
-    }
-
-    // the scene line without its W (the S0a part)
-    static string StripW(string line)
-    {
-        var s = AISceneReader.Read(line, out _);
-        s.W = null;
-        return s.ToJson();
+        var ms = new MemoryStream();
+        using (var w = new AISceneFile.Writer(ms, 32)) foreach (var line in lines) w.Line(line);
+        double mb = ms.Length / 1048576.0;
+        var read = AISceneFile.ReadLines(new MemoryStream(ms.ToArray()), out bool broken);
+        var play = AIScenePlay.Read(read);
+        Program.Check(!broken && read.SequenceEqual(lines) && play.Errors.Count == 0 && play.JournalLines == 650 * 3
+            && play.Journals.StateOf("gemini").ContentHash == state.ContentHash && play.Journals.Tiles.Rev == tileRev
+            && play.Journals.MemOf("gemini").Rev == memRev && mb < 5.0,
+            $"SCENE-J size: 650 observations retain all three journals and the final state hash in {mb:F2} MB (limit 5 MB)");
     }
 }

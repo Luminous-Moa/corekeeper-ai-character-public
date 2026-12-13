@@ -358,18 +358,15 @@ export function g4(fileStore, dbStore, nowSec = Date.now() / 1000, opts = {}) {
     }
     for (const [key, q] of fb) if (!fa.has(key)) { if (ahead(q)) { out.db_ahead++; continue; } const j = k === 'exits' ? h8(q, null) : false; if (j === true) add('H8'); else if (j !== 'counted') { out.mismatch++; out.first ??= `${k} ${key} in the database only`; } }
   }
-  // the cells (B13 live G4): memory.json is saved every 30 s, the database has a new cell at once — a seen or visited cell in the
-  // database only whose first time (spatial_cells.first_utc) is after memory.json's last save (B13 R2, HEAD) is db_ahead; an older
-  // one, or one of no known time, is a mismatch (fix-review 중요-1: a cell the file never gets must show); cells in the files
-  // only are a mismatch (one per part each)
+  // Observed tiles (1x1 seen): travel-memory.json is saved every 10 s / move end, while the database gets new tiles on observe.
   const cellAt = dbStore.cellTimes?.() || new Map();
-  for (const part of ['seen', 'visited']) {
-    const fa = a[part] || new Set(), fb = b[part] || new Set();
+  {
+    const fa = a.seen || new Set(), fb = b.seen || new Set();
     const old = [];
-    for (const c of fb) if (!fa.has(c)) { const j = judge(cellAt.get(`${part}|${c}`) ?? null, 'mem', `cells ${part} ${c}`); if (j === true) out.db_ahead++; else if (j !== 'counted') old.push(c); }
-    if (old.length) { out.mismatch++; out.first ??= `cells ${part} ${old[0]} in the database only before memory.json's save (${old.length})`; }
+    for (const c of fb) if (!fa.has(c)) { const j = judge(cellAt.get(`seen|${c}`) ?? null, 'travel', `cells seen ${c}`); if (j === true) out.db_ahead++; else if (j !== 'counted') old.push(c); }
+    if (old.length) { out.mismatch++; out.first ??= `cells seen ${old[0]} in the database only before travel-memory.json's save (${old.length})`; }
     const only = [...fa].filter((c) => !fb.has(c));
-    if (only.length) { out.mismatch++; out.first ??= `cells ${part} ${only[0]} in the files only (${only.length})`; }
+    if (only.length) { out.mismatch++; out.first ??= `cells seen ${only[0]} in the files only (${only.length})`; }
   }
   if (!!a.findsKept !== !!b.findsKept) { out.mismatch++; out.first ??= 'findsKept'; }
   let ha, hb;

@@ -4,7 +4,7 @@
 // (AIPerf.Frame, the end of the mod's Update) this frame's table is compared with the time since the previous end (a
 // Stopwatch; 6-끊김수정.md — Unity's unscaledDeltaTime came a frame late). A frame longer than HitchMs gets one HITCH line: the frame,
 // the mod's own share (the per-AI ticks + the UI frames), GC collections in that frame, the largest sections, each AI's
-// state (decision request on the way, preparation running, upper-LLM report on the way) and short notes (a slow
+// state (preparation running, upper-LLM report on the way) and short notes (a slow
 // preparation step with its phase). The 30 s PERF line gets the window's hitch counts.
 // The upper LLM runs in the bridge (another process); what it costs in the game is its report building and answer
 // handling, which are the "planner" sections.
@@ -29,8 +29,7 @@ public static class AIFrameProf
         public readonly long[] bytes = new long[MaxSections];   // 모드성능2 R0 G0: bytes allocated inside (AllocSource; inclusive like ms)
         public readonly List<string> notes = new List<string>(MaxNotes);
         public readonly string[] agent = new string[MaxAgents];
-        public readonly bool[] dec = new bool[MaxAgents], prep = new bool[MaxAgents], plan = new bool[MaxAgents];
-        public readonly float[] decAge = new float[MaxAgents];
+        public readonly bool[] prep = new bool[MaxAgents], plan = new bool[MaxAgents];
         public int agents, logLines, logChars;
         public void Clear()
         {
@@ -172,11 +171,11 @@ public static class AIFrameProf
     public static Scope EcsFirst() { _ecsFirstOpen = false; if (_ecsFirstId < 0) _ecsFirstId = Id("ecs.first"); return new Scope(_ecsFirstId); }
 
     // each AI's state at the end of its tick this frame
-    public static void AgentState(string name, bool decisionOnTheWay, float decisionAge, bool preparing, bool plannerOnTheWay)
+    public static void AgentState(string name, bool preparing, bool plannerOnTheWay)
     {
         var f = _cur; if (f.agents >= MaxAgents) return;
         int k = f.agents++;
-        f.agent[k] = name; f.dec[k] = decisionOnTheWay; f.decAge[k] = decisionAge; f.prep[k] = preparing; f.plan[k] = plannerOnTheWay;
+        f.agent[k] = name; f.prep[k] = preparing; f.plan[k] = plannerOnTheWay;
     }
 
     // Once a frame at the end of the mod's Update. Returns the HITCH line to log, or null.
@@ -235,7 +234,7 @@ public static class AIFrameProf
                 }
                 var ag = new List<string>();
                 for (int k = 0; k < f.agents; k++)
-                    ag.Add($"{f.agent[k]}: decision {(f.dec[k] ? $"on the way {f.decAge[k]:F2}s" : "none")}, prep {(f.prep[k] ? "running" : "none")}, planner {(f.plan[k] ? "on the way" : "none")}");
+                    ag.Add($"{f.agent[k]}: prep {(f.prep[k] ? "running" : "none")}, planner {(f.plan[k] ? "on the way" : "none")}");
                 string atNow = DateTime.Now.ToString("HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture);   // the probe's at= (HITCHPF joins by it)
                 line = $"HITCH frame {dtMs:F1}ms: mod {mod:F1}ms, outside the mod {Math.Max(0, dtMs - mod):F1}ms; GC gen0+{d0} gen1+{d1} gen2+{d2}; log {f.logLines} lines {f.logChars} chars"
                     + $"{(_hitchesSinceLine > 0 ? $"; {_hitchesSinceLine} more hitch(es) since the last line" : "")}"

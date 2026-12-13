@@ -75,10 +75,10 @@ public static partial class BaseWidenTests
         var o = new AIHostOrders(); o.Add(new HostOrder { Id = 3, Text = "@모두 안녕", At = 100f, State = "받음" }, null);
         Program.Check(AIBaseWiden.HostAsked(o, 101f, 2) && !AIBaseWiden.HostAsked(o, 101f, 3) && !AIBaseWiden.HostAsked(o, 101f, 7) && AIBaseWiden.HostAsked(o, 101f),
             "BASEWIDENFIX3 하2: a received instruction stops counting once an answer came to a report that carried it (seq ≥ its id), an order in the answer or not; a report sent before it (seq < id) does not end it");
-        string pl = NoComments(Src("AIPlanner.cs")), apply = Body(pl, "private static void Apply(World server, Entity player, float now, PlanReply reply, float secs)");
+        string pl = NoComments(Src("AIPlanner.cs")), plDel = NoComments(Src("AIPlanner.Delivery.cs")), apply = Body(pl, "private static void Apply(World server, Entity player, float now, PlanReply reply, float secs)");
         string ex = Body(NoComments(Src("AIExpedition.cs")), "public static void UpperAnswered(int reportId)"), run = NoComments(Src("AIBaseWidenRun.cs"));
         Program.Check(apply.IndexOf("AIExpedition.UpperAnswered(_reqReport);", StringComparison.Ordinal) is int ua && ua >= 0 && ua < apply.IndexOf("CheckReason(", StringComparison.Ordinal)
-                      && ex.Contains("AIBaseWidenRun.UpperAnswered();") && pl.Contains("S._reqOrderSeq = S.HostOrderSeq;") && !pl.Contains("AnsweredOrderSeq")
+                      && ex.Contains("AIBaseWidenRun.UpperAnswered();") && plDel.Contains("OrderSeq = S.HostOrderSeq,") && plDel.Contains("S._reqOrderSeq = d.OrderSeq;") && !pl.Contains("AnsweredOrderSeq") && !plDel.Contains("AnsweredOrderSeq")
                       && Body(run, "internal static void UpperAnswered()").Contains("if (p != null && p._reqOrderSeq > AnsweredSeq(p)) _answered[Me] = (p, p._reqOrderSeq);")
                       && run.Contains("static int AnsweredSeq(object st) => _answered.TryGetValue(Me, out var v) && ReferenceEquals(v.st, st) ? v.seq : 0;"),
             "BASEWIDENFIX3 하2 wired: every answer applied (set, hold, talk, rejected or stale alike — AIPlanner.Apply's first line, AIExpedition.UpperAnswered) marks the instructions its report carried as answered, kept with that planner state; a failed call does not (180 s then)");

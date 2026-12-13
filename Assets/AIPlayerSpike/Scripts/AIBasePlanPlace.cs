@@ -36,7 +36,7 @@ using Unity.Entities;
 using Unity.Mathematics;
 using UnityEngine;
 
-public static class AIBasePlanPlace
+public static partial class AIBasePlanPlace
 {
     public const string WalkLabel = "기지 설계 계획 자리";
     /// <summary>

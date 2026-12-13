@@ -66,10 +66,10 @@ public static class CandidateTileTests
     // DEAD
     static void DeadPieces()
     {
-        string nav = Src("AINavigator.cs"), goals = Src("AIGoals.cs"), loop = Src("AIBrain.Loop.cs");
+        string nav = Src("AIWalkStep.cs"), goals = Src("AIGoals.cs"), loop = Src("AIBrain.Loop.cs");
         bool gone = !nav.Contains("_searchRetryAt") && !goals.Contains("ExploreNoPath") && !goals.Contains("public float FailMemorySeconds;")
             && !loop.Contains("ExploreNoPath = ") && !loop.Contains("FailMemorySeconds = FailMemorySeconds");
-        Program.Check(gone, "DEAD the pieces nothing read are gone: AINavigator._searchRetryAt, GoalBuildFacts.ExploreNoPath and FailMemorySeconds");
+        Program.Check(gone, "DEAD the pieces nothing read are gone: AIWalkStep._searchRetryAt, GoalBuildFacts.ExploreNoPath and FailMemorySeconds");
         string obj = Src("AIObjects.cs"), fields = Src(Path.Combine("Core", "AIWFields.cs")), cand = Src("AIBrain.Candidates.cs"), explore = Src("AIBrain.Candidates.Explore.cs");
         var left = new List<string>();
         foreach (var w in new[] { "NoteStuck", "StuckAt", "StuckSeconds", "_stuck", "StuckOnly(" }) if (obj.Contains(w)) left.Add("AIObjects " + w);

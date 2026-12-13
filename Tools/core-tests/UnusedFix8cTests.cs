@@ -17,30 +17,30 @@ public static class UnusedFix8cTests
         // the live plan (#17, mn9 ChatGPT): craft new pants, then wear them
         var left = new List<PlanStep> { new PlanStep("craft", "WoodPantsArmor", 1, null), new PlanStep("equip", "WoodPantsArmor", 1, null) };
         var broken = Pants(12, 0);
-        string u = AIUnusedGear.PlanUseOf(broken, left, null, false);
+        string u = AIUnusedGear.PlanUseOf(broken, left, null, false).Text;
         Check(u == "", $"D the broken pants (slot 12) are not the plan's: its equip is for the pair the plan crafts — unused may be answered (live: refused, '남은 단계 equip WoodPantsArmor') — got '{u}'");
         // a usable pair already in the bag: the equip by name is for that one
         var noCraft = new List<PlanStep> { new PlanStep("equip", "WoodPantsArmor", 1, null) };
-        Check(AIUnusedGear.PlanUseOf(broken, noCraft, null, true) == "", "a usable pair of the item there: an equip by name is not the broken one's");
+        Check(AIUnusedGear.PlanUseOf(broken, noCraft, null, true).Text == "", "a usable pair of the item there: an equip by name is not the broken one's");
         // no usable pair and none made: the equip by name can only mean the broken one (as before, keep only)
-        Check(AIUnusedGear.PlanUseOf(broken, noCraft, null, false) == "남은 단계 equip WoodPantsArmor", "no usable pair and no craft of it: the equip by name binds the broken one, as before");
+        Check(AIUnusedGear.PlanUseOf(broken, noCraft, null, false).Text == "남은 단계 equip WoodPantsArmor", "no usable pair and no craft of it: the equip by name binds the broken one, as before");
         // a step naming the piece's slot binds it; another slot does not
         var bySlot = new List<PlanStep> { new PlanStep("craft", "WoodPantsArmor", 1, null), new PlanStep("equip", "WoodPantsArmor", 1, null, slot: 12) };
         var other = new List<PlanStep> { new PlanStep("equip", "WoodPantsArmor", 1, null, slot: 9) };
-        Check(AIUnusedGear.PlanUseOf(broken, bySlot, null, true) == "남은 단계 equip WoodPantsArmor" && AIUnusedGear.PlanUseOf(broken, other, null, false) == "",
+        Check(AIUnusedGear.PlanUseOf(broken, bySlot, null, true).Text == "남은 단계 equip WoodPantsArmor" && AIUnusedGear.PlanUseOf(broken, other, null, false).Text == "",
             "a step naming the slot binds that piece (even with a craft or a usable pair); a step naming another slot does not");
         // a usable piece: as before (the name binds it)
-        Check(AIUnusedGear.PlanUseOf(Pants(12, 80), left, null, true) == "남은 단계 equip WoodPantsArmor", "a usable piece: an equip by name binds it, as before");
+        Check(AIUnusedGear.PlanUseOf(Pants(12, 80), left, null, true).Text == "남은 단계 equip WoodPantsArmor", "a usable piece: an equip by name binds it, as before");
         // give / store / place by name: as before (the rule is the equip / hold steps')
         var give = new List<PlanStep> { new PlanStep("craft", "WoodPantsArmor", 1, null), new PlanStep("give", "WoodPantsArmor", 1, "member:Grok") };
-        Check(AIUnusedGear.PlanUseOf(broken, give, null, true) == "남은 단계 give WoodPantsArmor", "a give by name: as before");
+        Check(AIUnusedGear.PlanUseOf(broken, give, null, true).Text == "남은 단계 give WoodPantsArmor", "a give by name: as before");
         // this plan's take (code-review-8c 하-1): the record is by name — it binds a usable piece (what the take brought), never the broken one
         var takenRec = new Dictionary<string, int> { ["WoodPantsArmor"] = 1 };
-        Check(AIUnusedGear.PlanUseOf(broken, null, takenRec, true) == "" && AIUnusedGear.PlanUseOf(Pants(13, 90), null, takenRec, true) == "이번 계획 take가 꺼낸 WoodPantsArmor",
+        Check(AIUnusedGear.PlanUseOf(broken, null, takenRec, true).Text == "" && AIUnusedGear.PlanUseOf(Pants(13, 90), null, takenRec, true).Text == "이번 계획 take가 꺼낸 WoodPantsArmor",
             "하-1 this plan's take record: the usable (taken) pair bound, the broken one not");
         // take → equip, before the take: the take from a chest brings a usable pair — the broken one is not the equip's
         var takeThenEquip = new List<PlanStep> { new PlanStep("take", "WoodPantsArmor", 1, "chest:-79,35"), new PlanStep("equip", "WoodPantsArmor", 1, null) };
-        Check(AIUnusedGear.PlanUseOf(broken, takeThenEquip, null, false) == "", "하-1 take → equip before the take: the plan brings a usable pair, the broken one is not bound");
+        Check(AIUnusedGear.PlanUseOf(broken, takeThenEquip, null, false).Text == "", "하-1 take → equip before the take: the plan brings a usable pair, the broken one is not bound");
         // the wiring: the game side gives the piece and whether another usable one of the item is mine
         string us = BagTidyTests.Src("AIShare.Unused.cs");
         Check(us.Contains("p.PlanUse = AIUnusedGear.PlanUseOf(p, left, taken, pieces.Exists(q => q != p && q.Owner == name && q.At != GearAt.Chest && q.Item == p.Item && q.Usable));"),
@@ -116,12 +116,11 @@ public static class UnusedFix8cRepairTests
         string brief = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
         Check(brief.Contains("gear_broken이면 수리(maintain repair: 분해 및 수리 작업대에서 폐품 조각으로)할지, 대체 장비를 마련할지(craft) 정한다") && !brief.Contains("gear_broken이면 바로 대체 장비를 마련할지 정한다"), "V2 brief.md: gear_broken — repair or a replacement (sim-repair V2)");
         // the wiring (game files, read as text)
-        string gs = BagTidyTests.Src("AIGearState.cs"), su = BagTidyTests.Src("AIShare.Unused.cs"), mt = BagTidyTests.Src("AIMaintenance.cs"), mf = BagTidyTests.Src("AIMaintenance.Facts.cs"), rg = BagTidyTests.Src("Core/AIReportGear.cs"), pr = BagTidyTests.Src("AIPlanReport.cs"), pl = BagTidyTests.Src("AIPlanner.cs"), lp = BagTidyTests.Src("AIBrain.Loop.Input.cs");
-        Check(!gs.Contains("Repair") && pr.Contains("AIReportGear.GearSummary(f.Gear)")
+        string gs = BagTidyTests.Src("AIGearState.cs"), su = BagTidyTests.Src("AIShare.Unused.cs"), mt = BagTidyTests.Src("AIMaintenance.cs"), mf = BagTidyTests.Src("AIMaintenance.Facts.cs"), rg = BagTidyTests.Src("Core/AIReportGear.cs"), pr = BagTidyTests.Src("AIPlanReport.cs"), pl = BagTidyTests.Src("AIPlanner.cs");
+        Check(!gs.Contains("Repair") && pr.Contains("AIReportGear.MeField(f.Me, f.Vitals, f.Gear, Esc)") && rg.Contains("GearSummary(gear)")
             && !pl.Contains("AIMaintenance.WithRepair(") && pl.Contains("S.Gear.TryTakeEvents(AIBrain.InCombatNow, items, out string trigger, out var evItems)")
-            && lp.Contains("gearTrouble = AIGearWear.TroubleSummary(AIGearState.Read(server, player));")
             && !su.Contains("AIMaintenance.RepairWords(") && mf.Contains("RepairCostOf(server, player, item, slot, p.Max, liveStation, stTile, out _)"),
-            "중-3 wiring: AIGearState.Read fills nothing; report render reads one RepairStationSnapshot in Gather/GearFactsGather; TickGear stores events only; the action model reads the plain list");
+            "중-3 wiring: AIGearState.Read fills nothing; report render reads one RepairStationSnapshot in Gather/GearFactsGather; TickGear stores events only");
         var plainList = new List<GearItem> { new GearItem(4, "WoodSword", 0, GearRole.Melee, 0, 88, true) };
         Check(AIGearWear.TroubleSummary(plainList) == "쓸 수 있는 근접 무기 없음 — 가진 1개이 부서짐; 공격은 맨손 수준: WoodSword[슬롯 4, 손] 부서짐(내구도 0/최대 88) · 무기 피해 모름",
             "중-3 the action model's 장비 상태 from a plain read: as before, no repair facts");
@@ -154,15 +153,15 @@ public static class UnusedFix8cRepairTests
         Check(pn.TakeKey == "" && pn.Take == 0 && pn.Still == 3 && pn.Total == 0, "나 a chest it may not take from (another member's share, reserved — ShareTakeCap 0): not taken");
         Check(AIRepairFacts.PlanScrap(chests, 0, 0, 0, 0, 0).Take == 0, "나 not short: no take");
         Check(mt.Contains("var fetch = ScrapFetch(world, player, observation, currentKey, request, tile, out string still);") && mt.Contains("if (why != null && chosen.Mode == \"repair\")")
-            && mt.Contains("int may = AIInventory.ShareTakeCap(m.tile, ObjectID.ScrapPart, seen, seen);") && mt.Contains("AIInventoryMenu.IdleTakeRow(world, player, observation, ObjectID.ScrapPart, take, c.Key, currentKey)")
+            && mt.Contains("int may = AIInventory.ShareTakeCap(m.tile, ObjectID.ScrapPart, seen, seen);") && mt.Contains("AIInventoryMenu.IdleTakeRow(world, player, observation, ObjectID.ScrapPart, take, c.Key, currentKey, customHead: AIRepairFacts.FetchWords(take, c.Key, shortBy))")
             && mt.Contains("if (still != \"\") why += \"; \" + still;") && mt.Contains("AIReportGear.ShortageHint(chosen.Mode, scrapShort)"),
             "나 wiring: repair only (upgrade as before); the known chests seen holding ScrapPart, what ShareTakeCap lets it take, the chest take errand with no goal; still short: the stop with ShortageHint");
         // 재검수 하-a1 · 하-a2 · 하-a3
         Check(pe.Order.Count == 2 && pe.Order[0].Key == "chest:-79,33" && pe.Order[1].Key == "chest:-70,30" && pn.Order.Count == 0, "하-a2 the chests it may take from, in order (beside the station first; a chest it may not take from out) — the next one is tried when no row is made for the first");
-        string idleDesc = AIRepairFacts.IdleHead + "상자 chest:-79,33에서 ScrapPart 4개 꺼내기";
-        Check(AIRepairFacts.FetchWords(4, "chest:-79,33", 4) + AIRepairFacts.WithoutIdleHead(idleDesc) == "수리에 쓸 폐품 조각 4개를 공용 상자 chest:-79,33에서 꺼냄(가방에 4개 더 필요) — 상자 chest:-79,33에서 ScrapPart 4개 꺼내기"
-            && BagTidyTests.Src("AIInventoryMenu.cs").Contains("leaf.desc = \"" + AIRepairFacts.IdleHead + "\" + leaf.desc;"), "하-a1 the repair take row says the repair's reason only (the idle sort's head, as IdleTakeRow writes it, taken off)");
-        Check(AIRepairFacts.StillShortWords(4, 0) == "공용 상자에서 꺼낼 수 있는 폐품 조각 0개, 그 뒤에도 4개 모자람" && mt.Contains("foreach (var c in plan.Order)") && mt.Contains("still = AIRepairFacts.StillShortWords(shortBy, 0);"),
+        Check(AIRepairFacts.FetchWords(4, "chest:-79,33", 4) + "상자 chest:-79,33에서 ScrapPart 4개 꺼내기" == "수리에 쓸 폐품 조각 4개를 공용 상자 chest:-79,33에서 꺼냄(가방에 4개 더 필요) — 상자 chest:-79,33에서 ScrapPart 4개 꺼내기"
+            && !mt.Contains("WithoutIdleHead")
+            && BagTidyTests.Src("AIInventoryMenu.cs").Contains("leaf.desc = (customHead ?? \"대기 중 정리(제자리 아닌 물건을 용도 상자로 옮기려고 꺼냄) — \") + leaf.desc;"), "하-a1 the repair take row passes customHead directly to IdleTakeRow without attaching/stripping the idle sort head");
+        Check(AIRepairFacts.StillShortWords(4, 0) == "공용 상자에서 꺼낼 수 있는 폐품 조각 0개, 그 뒤에도 4개 모자람" && mt.Contains("foreach (var c in plan.Order)") && mt.Contains("still = AIRepairFacts.StillShortWords(firstShortBy, 0);"),
             "하-a2 no chest could be used: what stays short is all of it (not 'N개, 그 뒤에도 0개')");
         Check(AIRepairFacts.KeepFor(true, "repair", true, 4) == 4 && AIRepairFacts.KeepFor(true, "upgrade", true, 4) == 0 && AIRepairFacts.KeepFor(false, "repair", true, 4) == 0 && AIRepairFacts.KeepFor(true, "repair", false, 4) == 0 && AIRepairFacts.KeepFor(true, "repair", true, -1) == 0,
             "하-a3 tidy keeps the ScrapPart only for the open repair goal it was read under (not upgrade, not another goal, not an old revision)");

@@ -22,11 +22,11 @@ public static class FarmPlanViewTests
         bool skip = FarmPlanView.NearestZoneTile(rects, 0, 1, (x, y) => x <= 11, out var b);
         bool none = FarmPlanView.NearestZoneTile(rects, 0, 1, (x, y) => true, out _);
         string farm = NoComments(Src("AIFarm.cs")), plan = BasePlanSources.Farm;
-        string exact = Body(farm, "public static AICandidate ExactCandidate(World w, Entity p, AIObservation o, string curKey, LifeSelection request)");
+        string script = NoComments(Src("AIBrain.FarmScript.cs"));
         string zr = Body(plan, "public static List<(int x1, int y1, int x2, int y2)> FarmZoneRects(Unity.Mathematics.int2 meTile)");
         Program.Check(far && a == (10, 1) && skip && b == (12, 1) && !none && !FarmPlanView.NearestZoneTile(null, 0, 0, null, out _)
-                      && exact.Contains("if (snap.plan == null && snap.zoneOnly != null && request.Mode == \"hoe\" && snap.Want > 0)")
-                      && exact.Contains("FarmPlanView.NearestZoneTile(AIBasePlan.FarmZoneRects(me), me.x, me.y, (x, y) => AIVision.CanSee(o.pos, new int2(x, y)), out var zt)")
+                      && script.Contains("if (!designated && snap.plan == null && snap.zoneOnly != null && snap.Want > 0)")
+                      && script.Contains("FarmPlanView.NearestZoneTile(AIBasePlan.FarmZoneRects(meTile), meTile.x, meTile.y, (x, y) => AIVision.CanSee(o.pos, new int2(x, y)), out var zt)")
                       && zr.Contains("if (rec == null) return null;") && zr.Contains("if (rec.Farm != null && rec.Farm.Total > 0) return null;")
                       && zr.Contains("if (AIBasePlanFlow.FirstFarmReady(rec, null) != true) return new List<") && zr.Contains("(FarmRects(rec))"),
             "FARMVIEW HEAD 추가 고침: a design and no farm plan (judging, resting, total 0) with nothing to till in view — walk to the farm zone tile nearest out of view, not stand waiting; all in view: no walk");
@@ -301,7 +301,7 @@ public static class FarmPlanViewTests
         string farm = NoComments(Src("AIFarm.cs")), plan = BasePlanSources.Farm, flow = NoComments(File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "Core", "AIBasePlanFlow.cs")));
         string take = Body(farm, "public static Snap Take(World server, Entity player, float3 me)"), pt = Body(farm, "static void PlanTake(World server, Entity player, float3 me, Snap s, AITileReader tr)");
         string npt = Body(farm, "private static List<int2> NewPlotTiles(World server, Entity player, float3 me, int n, out List<int2> avoided, Snap snap = null, bool designated = false)"), can = Body(farm, "public static string CanFarm(Snap s)");
-        string cands = Body(farm, "public static List<AICandidate> Candidates(World w, Entity p, AIObservation o, string curKey)");
+        string script = NoComments(Src("AIBrain.FarmScript.cs"));
         string recAt = Body(plan, "static BasePlanRecord FarmRecAt(Unity.Mathematics.int2 meTile, out BasePlanLook l)"), zo = Body(plan, "public static Func<int, int, bool> FarmZoneOnly(Unity.Mathematics.int2 meTile)");
         string at = Body(plan, "public static FarmPlanNow FarmPlanAt(World server, Entity player, Unity.Mathematics.int2 meTile)"), widen = Body(plan, "public static string FarmWidenLine(Unity.Mathematics.int2 me)");
         string activeRec = Body(plan, "internal static BasePlanRecord ActiveMainRecord(out BasePlanLook l)");
@@ -316,13 +316,14 @@ public static class FarmPlanViewTests
         Program.Check(at.Contains("if (rec.Farm.Refit)") && at.Contains("AIBasePlanFlow.RefitFarm(rec.Farm, fit);") && at.Contains("FarmPlanView.SettleGrounds(n.Grounds)")
                       && flow.Contains("if (same && prev.Farm != null && prev.Farm.Patches.Count > 0 && FarmPlanView.ZonesDiffer(prev, r)) { prev.Farm.Patches.Clear(); prev.Farm.Refit = true; }"),
             "FARMVIEW review-b11 확인 5 · 꼭 3: a same point design that moved the farm zones drops the patches and the fit is made again at the next read; every list empty: not known");
-        string fetchSrc = NoComments(Src("AIFarmSeedFetch.cs"));
+        string fetchSrc = NoComments(Src("AIFarmSeedFetch.cs")), farmFetchSrc = NoComments(Src("AIFarmFetch.cs"));
         Program.Check(pt.Contains("var chest = AIFarmSeedFetch.CountedSeeds(plan);") && pt.Contains("input.Bag[k] = b;") && !pt.Contains("OwnChests()") && !Regex.IsMatch(farm + plan, @"\bnow\.Chest\b|ChestSeeds\(")
                       && fetchSrc.Contains("public static bool Counted(AIBase.ChestMem c) => c != null && c.openedUnix != 0 && AIBasePlanPlace.InMain(c.tile);")
                       && fetchSrc.Contains("public static bool CountedReachable(AIBase.ChestMem c) => Counted(c) && !AIChestWay.Of(c.tile).NoWay;")
                       && fetchSrc.Contains("foreach (var c in AIBase.KnownChests())") && fetchSrc.Contains("if (!Counted(c)) continue;")
-                      && fetchSrc.Contains("AIBase.ItemTakeCandidates(w, p, o, curKey, id => fetch.Contains(id.ToString()), 10,") && fetchSrc.Contains(", true, Counted, out bool anyRunning, out bool budgetExhausted, out string noRouteWhy);")
-                      && cands.Contains("if (byPlan && !snap.plan.IsPlanSeed(seed.item.objectID.ToString())) continue;") && cands.Contains("if (byPlan) AIFarmSeedFetch.Candidates(w, p, o, curKey, snap, result);")
+                      && farmFetchSrc.Contains("AIBase.ItemTakeCandidates(w, p, o, curKey,") && farmFetchSrc.Contains("(!planOnly || AIFarmSeedFetch.Counted(c)),") && farmFetchSrc.Contains("out bool run, out bool bud, out string noRouteWhy);")
+                      && script.Contains("var rawChestSeeds = AIFarmSeedFetch.CountedChestSeeds(server, planOnly: box.FarmPlanExists);") && script.Contains("goalItem, box.FarmPlanExists, snap.plan != null, snap.plan?.Order,")
+                      && script.Contains("AIFarmFetch.SeedFetchCandidates(server, player, o, curKey, ranked, box.FarmPlanExists, seedOffers,")
                       && !farm.Contains("planBag") && !farm.Contains("planChest"),
             "FARMVIEW review-b11 확인 6 · 8: the plan seeds counted are my bag's and the counted main base chests' — the chests the fetch takes from (known, opened, in the main base; one with no route lately leaves the count); with the plan only plan seeds are planted, and what is fetched is the plan view's Fetch");
         Program.Check(Regex.IsMatch(can, @"if \(s\.plan != null\) return !AIFarmPlotBook\.PlanEnds\(s, FieldSeen\(s\)\) \? null :") && can.IndexOf("s.plan != null", StringComparison.Ordinal) < can.IndexOf("s.SeedsAvail) return null;", StringComparison.Ordinal)
@@ -334,11 +335,11 @@ public static class FarmPlanViewTests
     {
         string farm = NoComments(Src("AIFarm.cs")), plan = BasePlanSources.Farm;
         string take = Body(farm, "public static Snap Take(World server, Entity player, float3 me)"), pt = Body(farm, "static void PlanTake(World server, Entity player, float3 me, Snap s, AITileReader tr)");
-        string done = Body(farm, "public static bool GoalDone(World server, Entity player, out string text)"), npt = Body(farm, "private static List<int2> NewPlotTiles(World server, Entity player, float3 me, int n, out List<int2> avoided, Snap snap = null, bool designated = false)");
-        string elig = Body(farm, "private static List<int2> Eligible(World w, Entity p, float3 me, LifeSelection request, Snap snap, out List<int2> avoided, bool bound = true)"), life = Body(farm, "public static List<AILife.Entry> LifeEntries(");
-        string exact = Body(farm, "public static AICandidate ExactCandidate(World w, Entity p, AIObservation o, string curKey, LifeSelection request)");
+        string done = Body(farm, "public static bool GoalDone(World server, Entity player, out FarmGoalDoneFact fact)"), npt = Body(farm, "private static List<int2> NewPlotTiles(World server, Entity player, float3 me, int n, out List<int2> avoided, Snap snap = null, bool designated = false)");
+        string elig = Body(farm, "private static List<int2> Eligible(World w, Entity p, float3 me, LifeSelection request, Snap snap, out List<int2> avoided, bool bound = true)");
+        string script = NoComments(Src("AIBrain.FarmScript.cs"));
         string at = Body(plan, "public static FarmPlanNow FarmPlanAt(World server, Entity player, Unity.Mathematics.int2 meTile)"), widen = Body(plan, "public static string FarmWidenLine(Unity.Mathematics.int2 me)");
-        int nothing = done.IndexOf("if (AIFarmPlotBook.PlanEnds(s, FieldSeen(s)))", StringComparison.Ordinal), plots = done.IndexOf("if (s.plots == 0 || !FieldSeen(s)) return false;", StringComparison.Ordinal);
+        int nothing = done.IndexOf("if (AIFarmPlotBook.PlanEnds(s, FieldSeen(s)))", StringComparison.Ordinal), plots = done.IndexOf("if (s.plots == 0 || !FieldSeen(s))", StringComparison.Ordinal);
         string recAt = Body(plan, "static BasePlanRecord FarmRecAt(Unity.Mathematics.int2 meTile, out BasePlanLook l)");   // review-b11 확인 7: the conditions in one place
         string activeRec = Body(plan, "internal static BasePlanRecord ActiveMainRecord(out BasePlanLook l)");
         string inBase = Between(plan, "internal static bool InBaseOrFarm(", "public static Func<Unity.Mathematics.int2, bool> MainFarmZonePred()");
@@ -350,10 +351,9 @@ public static class FarmPlanViewTests
             "FARMVIEW wired: the plan only with the switch on, a design and farm plan of the base point now and the member in the main base (M7); Take lays it over last (null: the snapshot as before); the room by the one rule (H9)");
         Program.Check(nothing > 0 && plots > nothing && npt.Contains("if (snap?.plan != null)\n") && npt.Contains("foreach (var h in snap.plan.Hoe)") && npt.Contains("if (snap.planNow.InZone(k.x, k.y)) zonePlots.Add(k);")
                       && elig.Contains("NewPlotTiles(w, p, me, count, out var hoeHeld, snap, designated)") && elig.Contains("snap.plan.PlantOn((t.x, t.y)") && elig.Contains("else tiles.AddRange(snap.emptyAll ?? snap.empty);")
-                      && life.Contains("bool byPlan = snap.plan != null && !ExplicitItem(request);") && life.Contains("if (byPlan && !snap.plan.Order.Contains(seed.item.objectID.ToString())) continue;")
-                      && life.Contains("var ps = AIBasePlan.On ? Take(w, p, o.pos) : null;")
-                      && exact.Contains("if (snap.plan != null && request.Mode == \"hoe\" && snap.plan.Want > 0 && snap.plan.Hoe.Count == 0 && snap.plan.RoomOut.Count > 0)"),
-            "FARMVIEW wired: the end of nothing left before the plots-in-view rule (N4); the hoe's candidates are the plan's tiles in view, ordered against the zones' plots (M6); plant on the item's patch, an explicit item anywhere (Q6); the seeds listed by the plan; the walk to the zone (G8); the widen line only with the switch on");
+                      && script.Contains("if (!designated && box.HasHoe && snap.plan != null && snap.plan.Want > 0 && snap.plan.RoomOut.Count > 0)")
+                      && script.Contains("LoadPlanRoomOutWalks(server, player, o.pos, snap.plan.RoomOut, curKey, ref searchBudget, box, IsExcl, AddCand);"),
+            "FARMVIEW wired: the end of nothing left before the plots-in-view rule (N4); the hoe's candidates are the plan's tiles in view, ordered against the zones' plots (M6); plant on the item's patch, an explicit item anywhere (Q6); the walk to the zone (G8)");
         Program.Check(widen.Contains("d.State != BasePlanDig.Planned && d.State != BasePlanDig.Doing && d.State != BasePlanDig.Paused") && widen.Contains("_brain.Pending(AIBasePlanFlow.BasePlan, l.BaseId)")
                       && Regex.IsMatch(widen, @"\{\s*if \(!On \|\|"),
             "FARMVIEW wired: the widen line takes planned · doing · paused dig jobs (N3), else the widen judgement on its way (G9); nothing with the switch off");

@@ -66,7 +66,7 @@ public static class AIExperience
     public static string KeyOf(AIGoal g)
     {
         if (g == null) return "";
-        return AIGoalKinds.ExperienceKey(g.kind, g.item.ToString(), g.item != ObjectID.None);
+        return AIGoalKinds.ExperienceKey(g.kind, g.item.ToString(), g.item != ObjectID.None, g.mode);
     }
 
     private static bool Alive(World server, Entity player) => server != null && server.IsCreated && server.EntityManager.Exists(player);
@@ -154,8 +154,9 @@ public static class AIExperience
             c.coreDist = (int)math.round(math.length(pos.xz));
             c.area = BiomeAt(server, t);
             c.mates = AITeammates.Last.Count;
-            AIMemory.Load();   // this world's memory read before its counts (SeenCount does not load by itself)
-            c.seen = AIMemory.SeenCount;
+            AIMemory.Load();
+            c.seen = AITravel.ObservedCount;
+            c.seenUnit = 1;
             var far = new float3(1e7f, 0f, 1e7f);   // RememberedStations leaves out the ones in view: from far away it is all of them
             c.stations = AIMemory.RememberedStations(far).Select(x => x.id).Distinct().Count();
             if (em.HasBuffer<ContainedObjectsBuffer>(player))
@@ -222,7 +223,7 @@ public static class AIExperience
             bool acts = AITestSwitches.ActLog && g.kind == GoalKind.Farm;   // the interaction record: a farm goal's mode and where on its goal lines
             var run = r.GoalStart(g, p, KeyOf(g), g.kind.ToString().ToLowerInvariant(),
                 g.item == ObjectID.None ? "" : g.item.ToString(), g.count, g.source, Cond(server, player), g.startCount, to,
-                p != null && r.Open != null && KeyOf(p) != KeyOf(g) ? EndExtra(s, r, p) : null,   // 기억 정비 R2·R4: a replaced run's values
+                p != null && r.Open != null && KeyOf(p) != KeyOf(g) ? EndExtra(s, r, p, recordOrders: true) : null,
                 acts ? g.mode ?? "" : null, acts ? g.where ?? "" : null);
             if (s.runOf != run.run) { s.runOf = run.run; s.runAreas.Clear(); }
             AIPlayerSpikeMod.Log($"EXP: goal run {run.run} {(run.resets > 0 ? "goes on (same goal set again)" : "started")}: {run.key} x{run.count} ({g.source})");
@@ -230,9 +231,8 @@ public static class AIExperience
         catch (Exception e) { AIPlayerSpikeMod.LogError("exp: goal start failed", e); }
     }
 
-    // AIBrain.ClearGoal, with the goal that ends and why (end.Why; end.Outcome / end.Cls are compared with the classified sentence,
-    // refactor S2).
-    public static void GoalEnding(AIGoal g, GoalEnd end)
+    // Records the end of a goal run with its explicit outcome, class, and reason.
+    public static void GoalEnding(AIGoal g, GoalEnd end, bool started = true)
     {
         string why = end.Why;
         try
@@ -242,7 +242,7 @@ public static class AIExperience
             var r = Rec(s.server, s.player);
             if (r == null || r.Open == null || g == null) return;
             var c = Cond(s.server, s.player);
-            var x = EndExtra(s, r, g);   // 기억 정비 R2·R4: got / took / moved / tile, the same for every end (blocked included)
+            var x = started ? EndExtra(s, r, g, recordOrders: true, stopOrders: end.Orders) : new ExpEndExtra();
             x.by = end.By;
             if (end.Result != null && end.Result.DoneM >= 0) { x.doneN = end.Result.DoneN; x.doneM = end.Result.DoneM; }   // a range farm step's n/m
             int got = x.got;
@@ -250,7 +250,7 @@ public static class AIExperience
                 c.ore = AIMemory.CountOres(g.item);   // ores are measured directly (remembered ore tiles); other items are not
             if (g.kind == GoalKind.Craft && Alive(s.server, s.player)) { var cs = CraftState(s.server, s.player, g.item); r.Open.craftMissing = cs.miss; r.Open.craftStation = cs.st; }
             string run = r.Open.run;
-            if (r.GoalEnd(g, why, end.Outcome, end.Cls, got, c, WorkArea(s), AITestSwitches.Test, x))
+            if (r.GoalEnd(g, why, end.Outcome, end.Cls, got, c, WorkArea(s), x))
             {
                 s.lastEndedKey = KeyOf(g);
                 var row = r.Book.Rows[r.Book.Rows.Count - 1];
@@ -271,7 +271,7 @@ public static class AIExperience
             AIBrain.TryItemPublic(st.Item ?? "", out ObjectID id, out string nm);
             var g = new AIGoal { kind = kind, item = id, itemName = nm ?? "", count = Math.Max(0, st.Count), source = result.Source, where = st.Where ?? "", mode = st.Mode ?? "", second = st.Second ?? "", startCount = -1 };
             GoalStarting(server, player, null, g);
-            GoalEnding(g, result.ToGoalEnd());
+            GoalEnding(g, result.ToGoalEnd(), started: false);
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("exp: step not started failed", e); }
     }
@@ -280,12 +280,18 @@ public static class AIExperience
     // got: gather / craft, 목표 수 규칙 (goalcount-fix 2) — the same bag as the step's completion and its start count
     // (AIGoalCount.Have.Bag: no broken things, no worn gear, not the cursor). took: smelt outputs taken (AISmelt). moved:
     // give / take / drop (AIInventory). tile: where it stands. Each part -1 / null when it cannot be read. Never throws.
-    private static ExpEndExtra EndExtra(State s, ExpRecorder r, AIGoal g)
+    private static ExpEndExtra EndExtra(State s, ExpRecorder r, AIGoal g, bool recordOrders = false, int[] stopOrders = null)
     {
         var x = new ExpEndExtra();
         if (g == null) return x;
         try
         {
+            if (recordOrders)
+            {
+                bool sameRun = g.IsReal && ReferenceEquals(g, AIGoals.Goal) && ReferenceEquals(g, r.OpenToken) && r.Open?.key == KeyOf(g);
+                var carried = sameRun && stopOrders == null && g.ordersBeforeTransfer == null ? AIPlanner.CarriedIds(g.source) : null;
+                x.SelectOrders(sameRun, g.hostOrders, stopOrders, g.ordersBeforeTransfer, carried);
+            }
             if (!Alive(s.server, s.player)) return x;
             if (g.kind == GoalKind.Gather || g.kind == GoalKind.Craft)
             {
@@ -470,10 +476,7 @@ public static class AIExperience
     // "바꾼 사건은 기록", 검수 작은 지적 4).
     // about: the answer's "about" keys when the answer itself changed the instruction (AIPlanner); null for a change the
     // game made (/ai stop, a goal's end).
-    // 접속 끝 지시 처리 (2026-11-15, Core/AIJoinEnd): src, extra (more d fields after the place) and noLoad are for the close at
-    // the join's end (src "game", trigger session_end); their defaults write the event as before, byte for byte
-    // (AIJoinEnd.OrderD). noLoad: only the recorder this join already has (s.rec of this world) — a reset never loads one
-    // (that would write a stray session_start, design 권고 2).
+    // extra adds the instruction id and, on join end, the close details. noLoad uses only this world's held recorder.
     public static void Order(string instruction, string was, string now, string why, int report, string trigger, IList<string> about = null,
         string src = "llm", string extra = null, bool noLoad = false)
     {
@@ -499,6 +502,29 @@ public static class AIExperience
 
     // ------------------------------------------------------------------ the interaction record (AIActLog)
 
+    private static ExpRecorder FacilityRecorder(AIGoal goal)
+    {
+        var r = RecHeld();
+        return goal != null && goal.IsReal && ReferenceEquals(goal, AIGoals.Goal)
+            && ReferenceEquals(goal, r?.OpenToken) && r.Open?.key == KeyOf(goal) ? r : null;
+    }
+
+    internal static ExpRun FacilityRun(AIGoal goal) => FacilityRecorder(goal)?.Open;
+
+    internal static void FacilityOk(AIGoal goal, string mode, string item, string where)
+    {
+        try
+        {
+            if (!AIActLog.On || string.IsNullOrEmpty(item)) return;
+            var r = FacilityRecorder(goal);
+            if (r == null || !AILifeGoalForm.Facility(where, goal.kind == GoalKind.Cook ? "pot" : "station")
+                || !WayNotes.WhereTile(where, out int x, out int y)) return;
+            string act = AIFacilityAct.Act(goal.kind, mode);
+            if (act != "") r.ActOk(act, item, where, x, y, "");
+        }
+        catch (Exception e) { ActFailed(S, e); }
+    }
+
     // the goal run open now (null: none, or no memory this join)
     internal static ExpRun OpenRun(World server, Entity player)
     {
@@ -517,6 +543,7 @@ public static class AIExperience
             if (r == null || f == null) return;
             var ents = new List<string>();
             if (!string.IsNullOrEmpty(f.Item)) ents.Add("item:" + f.Item);
+            if (!string.IsNullOrEmpty(f.Second) && f.Second != f.Item) ents.Add("item:" + f.Second);
             if (f.HasTile)
             {
                 ents.Add($"cell:{(int)math.floor(f.X / 16f)},{(int)math.floor(f.Y / 16f)}");

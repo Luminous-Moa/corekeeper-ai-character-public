@@ -132,28 +132,11 @@ static void WarehouseLayout(bool packed){
  bool handed=mine.Any(m=>!m.tile.Equals(new int2(1,0))&&after.Any(c=>c.key==$"dig:{m.tile.x},{m.tile.y}"||c.inventory?.chest!=null&&c.inventory.chest!=chest&&c.key.Contains("inspect")));
  Check(mine.Count<=1||handed,$"review-5 G1 ({tag}): after the live chest is seen full, another chest of its small area ({mine.Count} chests) is offered instead");
  Check(!after.Any(c=>c.inventory?.mode=="inspect"&&c.inventory.chest==chest),$"review-5 G1 ({tag}): the full open chest no longer represents its area");
- // every chest through the life tree (take branch), each step within the split size
- var reached=new System.Collections.Generic.HashSet<string>();int widest=0;var queue=new System.Collections.Generic.Queue<string>();queue.Enqueue("");
- while(queue.Count>0){var where=queue.Dequeue();var entries=AIInventory.LifeEntries(w,p,Observe(w,p),"",new LifeSelection{Branch="inventory",Mode="take",Where=where});widest=System.Math.Max(widest,entries.Count);foreach(var e in entries){if(e.Op!="where")continue;if(e.Id.StartsWith("area:"))queue.Enqueue(e.Id);else reached.Add(e.Id);}}
- Check(reached.Count==300&&widest<=AIChestAreas.SplitAbove,$"review-4 ({tag}): the life tree reaches all 300 chests, widest step {widest}");
 }
-// Review I3: a 300-chest shared warehouse is reached through area steps; no step is near the 255-choice request limit, no
-// chest is cut, and a few chests are still listed directly.
+// Review I3: a 300-chest shared warehouse goes to the upper report as areas.
 static void WarehouseCases(){
  var(w,p,b)=Setup();
  for(int i=0;i<300;i++)AIBase.Memories.Add(new(){id=ObjectID.Chest,tile=new(-20+(i%25)*3,-10+(i/25)*4)});
- var reached=new System.Collections.Generic.HashSet<string>();int widest=0,steps=0;
- var queue=new System.Collections.Generic.Queue<string>();queue.Enqueue("");
- while(queue.Count>0){
-  var where=queue.Dequeue();steps++;
-  var entries=AIInventory.LifeEntries(w,p,Observe(w,p),"",new LifeSelection{Branch="inventory",Mode="take",Where=where});
-  widest=System.Math.Max(widest,entries.Count);
-  foreach(var e in entries){if(e.Op!="where")continue;if(e.Id.StartsWith("area:"))queue.Enqueue(e.Id);else reached.Add(e.Id);}
- }
- Check(widest<=AIChestAreas.SplitAbove&&steps>1,"review I3: every life storage step for a 300-chest warehouse stays within "+AIChestAreas.SplitAbove+" choices (widest "+widest+")");
- Check(reached.Count==300,"review I3: all 300 chests stay reachable through the area tree (reached "+reached.Count+")");
- var top=AIInventory.LifeEntries(w,p,Observe(w,p),"",new LifeSelection{Branch="inventory",Mode="take"});
- Check(top.All(e=>e.Id.StartsWith("area:")&&e.Text.Contains("상자 묶음")),"review I3: the first step names areas with their chest count, not chests");
  Check(AIInventory.ReportJson(w,p).Contains("\"chest_ids\":[{\"id\":\"area:")&&!AIInventory.ReportJson(w,p).Contains("own_chests"),"review I3/L12: the upper report sends areas for a big warehouse under chest_ids (not the top-level chests)");
  // Review-3 R1: an area id from chest_ids is accepted as an upper-plan take/store where and leads to the real take.
  (w,p,b)=Setup();var(rc,rbox)=Chest(w);rbox[0]=Item(ObjectID.Wood,0,10);
@@ -177,8 +160,5 @@ static void WarehouseCases(){
  Check(AILife.Resolve(new LifeSelection{Branch="inventory",Mode="store",Where="chest:1,0"}).MatchesGoal,"review-5 G5/F5: a reachable chest at base inside the base area counts toward the base-area goal");
  Check(!AILife.Resolve(new LifeSelection{Branch="inventory",Mode="store",Where="chest:50,50"}).MatchesGoal,"review-5 G5/F5: a chest inside the area but outside the base context is a separate action");
  Check(AILife.Resolve(new LifeSelection{Branch="inventory",Mode="store",Where="base:area:0,0,16"}).MatchesGoal,"review-5 G5/F5: a smaller base area step inside it counts toward the goal");
- (w,p,b)=Setup();for(int i=0;i<5;i++)AIBase.Memories.Add(new(){id=ObjectID.Chest,tile=new(i*2,0)});
- var few=AIInventory.LifeEntries(w,p,Observe(w,p),"",new LifeSelection{Branch="inventory",Mode="take"});
- Check(few.Count==5&&few.All(e=>e.Id.StartsWith("chest:")),"review I3: a few chests are still listed directly");
 }
 }

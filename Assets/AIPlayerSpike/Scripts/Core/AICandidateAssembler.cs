@@ -1,11 +1,5 @@
-// AICandidateAssembler — the final assembly of a candidate build (refactor S6b, moved from AIBrain.BuildCandidates):
-// regroup the running action, choose the set (no goal / close fight / all), drop what the body cannot do (Select), mark
-// the reversals (Mark; the failures are the member's failure memory's, AIWayLayer.Choices), keep every viable choice, add "wait"
-// and give choice values (Finish). Unity-free (Tools/core-tests
-// replays the L1 assembly records of the old code against it, AssemblerReplayTests). The coordinator (AIBrain.BuildCandidates)
-// maps its candidates to AsmCand by object identity, evaluates the two body predicates for it, and keeps what lies
-// between the stages (block notes, gather facts, the tool-short rebuild).
-// (If Scripts/Core is ever flattened, this file becomes Scripts/AICoreCandidateAssembler.cs: a rename only.)
+// Stable row order and target keys for script choices. The caller maps each AsmCand
+// to one AICandidate and owns the body checks, failure notes and tool-short rebuild.
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -28,18 +22,16 @@ public sealed class AsmCand
     public bool noSkip;                        // Goal-designated target: keep in candidate list with failure facts only
 }
 
-// What Select reads besides the candidate lists (the coordinator fills it from the build; the replay from ASM-IN).
+// Candidate lists and current observation consumed by Select.
 public sealed class AsmInput
 {
     public GoalKind goal;
     public bool free, closeFight, closeFightOff;
-    public bool combat;             // an enemy within combat range (combat stage 2: no cut to Limit, see LimitFor)
-    public bool curCombat;          // the running skill is an attack, keep-away, retreat or eat (self-defence keeps "continue")
+    public bool curCombat;   // A retreat that fills gaps keeps its running dig row, too.
     public string curKey = "";
     public int near6;               // enemies within 6 tiles
     public string enemy0 = "", enemy0Dist = "";   // the nearest enemy and its distance as the build wrote it ({dist:F1})
-    public List<AsmCand> lCont, lFollow, lEnemy, lCombat, lCraft, lLife, lMine, lDig, lRemember, lItem, lExplore, lDigExplore, lOther;
-    public List<AsmCand> lBrute = new List<AsmCand>();   // combat stage 2: close-fight options against a charging enemy (fixed order, right after the attacks)
+    public List<AsmCand> lCont, lFollow, lCombat, lCraft, lLife, lMine, lDig, lRemember, lItem, lDigExplore, lOther;
     // review F1 (2026-11-06): closing an own door that stands open (the last step of open -> through -> close): in every
     // set — no goal (self-defence), close fight, all — right after the combat options
     public List<AsmCand> lDoor = new List<AsmCand>();
@@ -59,49 +51,44 @@ public static class AICandidateAssembler
 
     // Regroup, choose the set, drop what the body cannot do. The lists in a are changed as the build changed them.
     // Doable / BodyCan are the build's predicates (called exactly where and as often as the build called them).
-    public static List<AsmCand> Select(AsmInput a, Func<AsmCand, bool> Doable, Func<AsmCand, bool> BodyCan, out string setLog, out bool closeSet, out int noBody)
+    public static List<AsmCand> Select(AsmInput a, Func<AsmCand, bool> Doable, Func<AsmCand, bool> BodyCan, out int noBody)
     {
         var runningChoice = a.lCont.Find(c => c.kind == "continue");
-        var lCont = a.lCont; var lFollow = a.lFollow; var lEnemy = a.lEnemy; var lCombat = a.lCombat; var lCraft = a.lCraft; var lLife = a.lLife;
-        var lMine = a.lMine; var lDig = a.lDig; var lRemember = a.lRemember; var lItem = a.lItem; var lExplore = a.lExplore; var lDigExplore = a.lDigExplore; var lOther = a.lOther;
-        var foodPicks = a.foodPicks; bool free = a.free; string curKey = a.curKey;
+        var lCont = a.lCont; var lFollow = a.lFollow; var lCombat = a.lCombat; var lCraft = a.lCraft; var lLife = a.lLife;
+        var lMine = a.lMine; var lDig = a.lDig; var lRemember = a.lRemember; var lItem = a.lItem; var lDigExplore = a.lDigExplore; var lOther = a.lOther;
+        bool free = a.free; string curKey = a.curKey;
         var lDoor = a.lDoor ?? new List<AsmCand>(); var lEdge = a.lEdge ?? new List<AsmCand>();
         foreach (var c in lEdge) c.edge = !a.edgeGoal;
         // recheck N2: what the edge share never takes the place of
-        foreach (var l in new[] { lCont, lEnemy, a.lBrute, lCombat, lLife, lDoor }) if (l != null) foreach (var c in l) c.keep = true;
+        foreach (var l in new[] { lCont, lCombat, lLife, lDoor }) if (l != null) foreach (var c in l) c.keep = true;
         // recheck N4: a breach call puts the repairs and door re-hangs first (in the order and in the share)
         if (a.breachCall && lEdge.Count > 1)
         {
             var rep = lEdge.FindAll(IsRepair); var rest = lEdge.FindAll(c => !IsRepair(c));
             lEdge.Clear(); lEdge.AddRange(rep); lEdge.AddRange(rest);
         }
-        string _setLog; bool _closeSet;
-        // Stable list (2026-11-04, user: few chances to waver between similar options): the running action keeps its own
-        // place and its own choice value ("keep doing X" instead of a separate first entry), so the same action has the
-        // same value and position on every ~0.3 s call whether it is running or not. (With positional values c1..cN the
-        // model answered "c4" call after call while c4 alternated between attack and retreat, ai2 run stab1.)
+        // Retain the position of a running retreat, meal or follow among the matching rows.
         if (lCont.Count == 1)
         {
             var cc = lCont[0];
-            if (curKey.StartsWith("attack:")) { lEnemy.Add(cc); lEnemy.Sort((a1, b) => EntityOrder(a1).CompareTo(EntityOrder(b))); lCont.Clear(); }
-            else if (curKey.StartsWith("away:") || curKey.StartsWith("retreat:") || curKey.StartsWith("eat:"))
+            if (curKey.StartsWith("away:", StringComparison.Ordinal)
+                || curKey.StartsWith("retreat:", StringComparison.Ordinal)
+                || curKey.StartsWith("eat:", StringComparison.Ordinal))
             {
                 lCombat.Add(cc);
                 lCombat.Sort((a1, b) => CombatOrder(a1).CompareTo(CombatOrder(b)));
                 lCont.Clear();
             }
-            else if (curKey.StartsWith("follow:")) { lFollow.Insert(0, cc); lCont.Clear(); }
+            else if (curKey.StartsWith("follow:", StringComparison.Ordinal)) { lFollow.Insert(0, cc); lCont.Clear(); }
         }
         var list = new List<AsmCand>();
-        _closeSet = false; _setLog = "";
+        bool closeSet = false;
         if (a.goal == GoalKind.None)
         {
-            // self-defence: only combat options (and wait); "continue" only for a running combat action
             if (a.curCombat) list.AddRange(lCont);
-            list.AddRange(lEnemy); list.AddRange(a.lBrute); list.AddRange(lCombat); list.AddRange(lDoor);
-
+            list.AddRange(lCombat); list.AddRange(lDoor);
         }
-        else if (a.closeFight && a.closeFightOff) { _setLog = " set=all(close-fight off)"; list.AddRange(lCont); list.AddRange(lFollow); list.AddRange(lEnemy); list.AddRange(a.lBrute); list.AddRange(lCombat); list.AddRange(lDoor); list.AddRange(lCraft); list.AddRange(lEdge); }
+        else if (a.closeFight && a.closeFightOff) { list.AddRange(lCont); list.AddRange(lFollow); list.AddRange(lCombat); list.AddRange(lDoor); list.AddRange(lCraft); list.AddRange(lEdge); }
         else if (a.closeFight)
         {
             // Close fight still puts combat first. Every executable goal-progress alternative follows, so the
@@ -113,7 +100,7 @@ public static class AICandidateAssembler
             // auto-pickup radius) is not "continuing the goal" — offered as the one goal-side option it told the model
             // that leaving the fight for an item that arrives anyway was goal work (combat polish 2, ab3 #1579 #2196).
             // Such pickups are left out of the goal side; walking to a farther item stays (that is real goal work).
-            goalSide.AddRange(lItem.FindAll(c => !c.comesByItself)); goalSide.AddRange(lExplore); goalSide.AddRange(lDigExplore);
+            goalSide.AddRange(lItem.FindAll(c => !c.comesByItself)); goalSide.AddRange(lDigExplore);
             if (a.goal != GoalKind.Follow) goalSide.AddRange(lFollow);
             goalSide.AddRange(lOther);
             // U.breakoff-nongoal-pickup (2026-11-04 막힘-멈춤-정리): "break off and continue the goal" is only a real goal
@@ -127,7 +114,7 @@ public static class AICandidateAssembler
             // quota hid valid targets even after the final count cut was removed.
             var continuingGoal = goalSide.Find(c => c.kind == "continue");
             if (continuingGoal != null) { goalSide.Remove(continuingGoal); goalSide.Insert(0, continuingGoal); }
-            list.AddRange(lEnemy); list.AddRange(a.lBrute); list.AddRange(lCombat); list.AddRange(lDoor);
+            list.AddRange(lCombat); list.AddRange(lDoor);
             if (a.goal != GoalKind.Follow && lFollow.Exists(c => c.kind == "continue")) list.AddRange(lFollow.FindAll(c => c.kind == "continue"));   // a running teammate follow stays as "continue"
             foreach (var keep in goalSide)
             {
@@ -143,22 +130,20 @@ public static class AICandidateAssembler
                     : $"싸움을 끊고 목표 계속하기 — {keep.desc} 이것을 고르면 싸우지도 피하지도 않고 목표 일을 함: 가는 동안 공격하지 않고, 6칸 안 적 {a.near6}마리(가장 가까운 {a.enemy0} {a.enemy0Dist}칸)는 따라오거나 칠 수 있음.";
                 list.Add(keep);
             }
-            if (goalSide.Count == 0) _setLog = " set=close-fight(no goal step to break off for)";
-            _closeSet = true; if (_setLog == "") _setLog = " set=close-fight";
+            closeSet = true;
         }
-        else { list.AddRange(lCont); list.AddRange(lFollow); list.AddRange(lEnemy); list.AddRange(a.lBrute); list.AddRange(lCombat); list.AddRange(lDoor); list.AddRange(lCraft); if (a.edgeGoal) list.AddRange(lEdge); list.AddRange(lLife); }
-        if (!_closeSet)
+        else { list.AddRange(lCont); list.AddRange(lFollow); list.AddRange(lCombat); list.AddRange(lDoor); list.AddRange(lCraft); if (a.edgeGoal) list.AddRange(lEdge); list.AddRange(lLife); }
+        if (!closeSet)
         {
             list.AddRange(lMine); list.AddRange(lDig);
             // free time: no pickups except hunger food while the bag has none (먹거리 자급 1; breaking a ripe plant for
             // hunger comes in lMine the same way)
-            list.AddRange(lRemember); list.AddRange(lItem); list.AddRange(lExplore); list.AddRange(lDigExplore); list.AddRange(lOther);
+            list.AddRange(lRemember); list.AddRange(lItem); list.AddRange(lDigExplore); list.AddRange(lOther);
             if (!a.edgeGoal) list.AddRange(lEdge);   // edge options follow the goal's own choices without displacing them
         }
         // Selection policy does not hide other executable actions in None or combat states.
-        foreach (var group in new[] { a.lCont, a.lFollow, a.lMine, a.lDig, a.lRemember, a.lItem, a.lExplore, a.lDigExplore, a.lOther, a.lCraft, a.lLife, a.lEdge })
+        foreach (var group in new[] { a.lCont, a.lFollow, a.lMine, a.lDig, a.lRemember, a.lItem, a.lDigExplore, a.lOther, a.lCraft, a.lLife, a.lEdge })
             if (group != null) foreach (var c in group) if (!list.Contains(c)) list.Add(c);
-        if (free) _setLog += " set=free-time";
         // what the body cannot do (no pick / weapon and no hand slot that can be made empty): not offered, said once
         noBody = list.RemoveAll(c => !BodyCan(c));
         if (runningChoice != null && !list.Contains(runningChoice) && BodyCan(runningChoice))
@@ -166,7 +151,6 @@ public static class AICandidateAssembler
             runningChoice.desc += $" 주변 적 {a.near6}마리. 현재 동작을 계속할지 직접 선택.";
             list.Add(runningChoice);
         }
-        setLog = _setLog; closeSet = _closeSet;
         return list;
     }
 
@@ -182,15 +166,36 @@ public static class AICandidateAssembler
         foreach (var c in list) if (c.hasTile && !string.IsNullOrEmpty(c.key)) offer[c.key] = (c.tx, c.ty);
     }
 
+    // Registers candidate target tiles into the offer map; checkCap=false adds incrementally within the same build.
+    public static void OfferTiles(IList<(string key, int x, int y)> items, IDictionary<string, (int x, int y)> offer, bool checkCap = true)
+    {
+        if (checkCap && offer.Count > OfferTilesMax) offer.Clear();
+        if (items == null) return;
+        for (int i = 0; i < items.Count; i++)
+        {
+            var it = items[i];
+            if (!string.IsNullOrEmpty(it.key)) offer[it.key] = (it.x, it.y);
+        }
+    }
+
+    // Returns the 3-second recent-abandonment note for a candidate, or empty string.
+    public static string LeftNote(string kind, string key, float tnow, IList<(string key, float t)> left)
+    {
+        if (kind == "continue" || left == null) return "";
+        var lf = FindLast(left, key);
+        return lf.key != null && tnow - lf.t <= 3f
+            ? $" 이 행동은 {tnow - lf.t:F1}초 전에 하다가 그만둔 것(다시 고르면 처음부터)."
+            : "";
+    }
+
     // an action this character left less than 3 s ago (a reversal would start it again from the beginning) — the failures are the
     // member's failure memory's (AIWayLayer.Choices.Mark asks it first)
     public static void Mark(List<AsmCand> list, float tnow, IList<(string key, float t)> left)
     {
         foreach (var c in list)
         {
-            if (c.kind == "continue") continue;
-            var lf = FindLast(left, c.key);
-            if (lf.key != null && tnow - lf.t <= 3f) c.desc += $" 이 행동은 {tnow - lf.t:F1}초 전에 하다가 그만둔 것(다시 고르면 처음부터).";
+            string note = LeftNote(c.kind, c.key, tnow, left);
+            if (note.Length > 0) c.desc += note;
         }
     }
 
@@ -204,9 +209,6 @@ public static class AICandidateAssembler
     // Keep all viable candidates, add "wait" (the coordinator's object), give each a choice value from its target key (the same
     // action keeps its value between calls).
     public static void Finish(List<AsmCand> list, AsmCand wait) => Finish(list, wait, Limit);
-
-    // Candidate count limits are removed by the 2026-11-07 user decision. Old settings remain readable but do not cut.
-    public static int LimitFor(bool combat, int combatMax) => 0;
 
     // Historical field retained for source compatibility. No separate edge quota or reallocation remains.
     public const int EdgeShare = 0; // compatibility only: all edge options are retained
@@ -269,7 +271,6 @@ public static class AICandidateAssembler
         return sb.ToString();
     }
 
-    public static int EntityOrder(AsmCand c) => c.key.StartsWith("attack:") && int.TryParse(c.key.Substring(7), out int i) ? i : int.MaxValue;
     public static int CombatOrder(AsmCand c)
     {
         string k = c.key;

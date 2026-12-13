@@ -34,12 +34,18 @@ public static class AvoidZoneTests
             new AvoidInput { At = "tile:9,9", R = -2 },
             new AvoidInput { At = "tile:54,5", R = 2 },
             null,
-        }, out string dropped);
+        }, out var drops);
+        string dropped = AIAvoidList.DropText(drops);
         Program.Check(ok.Count == 3 && ok[0].At == "tile:54,5" && ok[0].X == 54 && ok[0].Y == 5 && ok[0].R == 6 && ok[0].Why == "브루트"
             && ok[1].At == "ore:CopperOre@56,10" && ok[1].X == 56 && ok[1].Y == 10 && ok[2].At == "core" && ok[2].X == 0 && ok[2].Y == 0,
             "valid: tile / ore / core kept with their tile, normalised");
         Program.Check(dropped.Contains("base(") && dropped.Contains("rect:1,1,2,2(") && dropped.Contains("tile:x,1(") && dropped.Contains("tile:9,9(r은 양의 정수)")
             && dropped.Contains("tile:54,5(중복)") && dropped.Contains("?(at 없음)"), "valid: base, a shape, a bad form, bad r, a duplicate and a null entry named: " + dropped);
+        Program.Check(drops.Count == 6 && drops[0].Kind == AvoidDropKind.NoTile && drops[0].At == "base" && drops[1].Kind == AvoidDropKind.NoTile
+            && drops[2].Kind == AvoidDropKind.Place && drops[2].PlaceError.Kind == PlaceErrorKind.NotXY && drops[2].At == "tile:x,1"
+            && drops[3].Kind == AvoidDropKind.BadRadius && drops[3].R == -2 && drops[4].Kind == AvoidDropKind.Duplicate && drops[5].Kind == AvoidDropKind.NoAt
+            && dropped == "base(칸이 있는 장소가 아님: tile:x,y·ore:/station:/chest:/pot:<ID>@x,y·water:x,y·core), rect:1,1,2,2(칸이 있는 장소가 아님: tile:x,y·ore:/station:/chest:/pot:<ID>@x,y·water:x,y·core), tile:x,1('tile:x,1' — tile:x,y 꼴이 아님), tile:9,9(r은 양의 정수), tile:54,5(중복), ?(at 없음)",
+            "valid: the entries left out are values in the answer's order (place as written, why, r, the place error); their words as before");
 
         // replace: the whole list; the same zone keeps its set time; [] clears; no expiry with time
         var list = new AIAvoidList();
@@ -101,28 +107,30 @@ public static class AvoidZoneTests
         Program.Check(rows[0].removed && !rows[1].removed && rows[2].note != "" && !rows[2].removed, "rule: radius 6 holds (60,5), not (61,5); the own grave inside stays as the only goal option");
         rows = new List<AvoidRow> { Row("dig", 56, 10, true) };
         Program.Check(AIAvoidRules.Apply(rows, new List<AvoidZone>()) == "" && !rows[0].removed && rows[0].note == "", "rule: no zones -> nothing changes");
-        TreeOpen(z);
+        AfterFilter(z);
     }
 
-    // 검수 작은 것 5: with the gather/move list open, "another way outside" counts only what the open tree offers (the
-    // avoid rule runs after TreeOnly): a direct walk outside that TreeOnly leaves out does not drop the leaves inside
-    static void TreeOpen(List<AvoidZone> z)
+    // 검수 작은 것 5: "another way outside" counts only the options the goal filter keeps (the avoid rule runs after it):
+    // an unrelated dirt-wall group outside the zone that the goal refinement leaves out does not drop the goal ore inside
+    static void AfterFilter(List<AvoidZone> z)
     {
-        var offered = new List<(string kind, string key, string tree, AvoidRow row)>
+        var g = new FieldGoal { kind = GoalKind.Gather, item = "CopperOre" }; g.wanted.Add("CopperOre");
+        var fl = new List<FieldChoice>
         {
-            ("explore", "explore:30,30", "", Row("explore", 30, 30)),              // a direct walk outside the zone (not a tree entry)
-            ("mine", "mine:55,6", "exp", Row("mine", 55, 6)),                      // the open list's leaves, all inside the zone
-            ("dig", "dig:56,10", "exp", Row("dig", 56, 10, false, "기억한 광석 CopperOre")),
-            ("expedition_nav", "expedition_nav:0:back:", "exp", Row("expedition_nav", 0, 0)),
+            new FieldChoice { kind = "mine", key = "mine:55,6", desc = "mine CopperOre", visible = true, products = { "CopperOre" } },          // the goal ore, inside the zone
+            new FieldChoice { kind = "gather_group", key = "gather:mine:30,30", desc = "dirt walls", visible = true, products = { "WallDirtBlock" } },   // unrelated, outside
         };
-        var tree = offered.ConvertAll(r => (r.kind, r.key, r.tree));
-        AIFieldChoices.TreeOnly(tree, true, false, false, false, 100, out bool[] keep);
-        var rows = new List<AvoidRow>(); for (int i = 0; i < offered.Count; i++) if (keep[i]) rows.Add(offered[i].row);
+        var avoid = new List<AvoidRow> { Row("mine", 55, 6), Row("gather_group", 30, 30) };
+        AIFieldChoices.Refine(fl, g);
+        var rows = new List<AvoidRow>(); for (int i = 0; i < fl.Count; i++) if (!fl[i].removed) rows.Add(avoid[i]);
         AIAvoidRules.Apply(rows, z);
-        Program.Check(rows.Count == 3 && rows.TrueForAll(r => !r.removed) && rows[0].note != "" && rows[1].note != "" && rows[2].note == "",
-            "rule (검수 작은 것 5): list open, its leaves all inside a zone -> they stay with the fact (the direct walk outside is not offered)");
-        string loop = Repo.Read(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Loop.cs"));
-        int t = loop.IndexOf("candidates = TreeOnly(o, candidates);", StringComparison.Ordinal), a = loop.IndexOf("candidates = AvoidZones(candidates);", StringComparison.Ordinal);
-        Program.Check(t > 0 && a > t, "wiring (검수 작은 것 5): the avoid rule runs on the options left after TreeOnly");
+        Program.Check(rows.Count == 1 && rows[0].kind == "mine" && !rows[0].removed && rows[0].note != "",
+            "rule (검수 작은 것 5): the goal filter left out the only option outside, so the goal ore inside the zone stays with the fact");
+        var before = new List<AvoidRow> { Row("mine", 55, 6), Row("gather_group", 30, 30) };
+        AIAvoidRules.Apply(before, z);
+        Program.Check(before[0].removed, "rule (검수 작은 것 5): judged before the goal filter, the unrelated group outside would have dropped it");
+        var filter = RoslynRules.FindMethod(RoslynRules.Parse("AIBrain.Loop.Build.cs"), "FilterCandidateChoices", "AIBrain");
+        Program.Check(RoslynRules.OrderOk(filter, n => RoslynRules.CallSpan(n, "RefineForGoal"), n => RoslynRules.CallSpan(n, "InstantDoneHold"), n => RoslynRules.CallSpan(n, "AvoidZones")),
+            "wiring (검수 작은 것 5): the avoid rule runs on the options left after the goal refinement and the instant-done hold");
     }
 }

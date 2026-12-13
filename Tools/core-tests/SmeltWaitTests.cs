@@ -51,11 +51,11 @@ public static class SmeltWaitTests
 
         // wiring
         string pl = Src("AIPlanner.cs"), sm = Src("AISmelt.cs");
-        Program.Check(pl.IndexOf("if (AITestSwitches.CraftScript) SmeltWaitNote(server, player, S.Plan.Steps());") > pl.IndexOf("if (drop != null) DropNote(drop, cut, src);") && pl.IndexOf("if (drop != null) DropNote(drop, cut, src);") > pl.IndexOf("string limitOwner = AIExpedition.BindPlanLimits(steps, carry);"),
+        Program.Check(pl.IndexOf("            SmeltWaitNote(server, player, S.Plan.Steps());") > pl.IndexOf("if (drop != null) DropNote(drop, cut, src);") && pl.IndexOf("if (drop != null) DropNote(drop, cut, src);") > pl.IndexOf("var limitReject = AIExpedition.BindPlanLimits(steps, carry);"),
             "received: the event after BindPlanLimits passed and the plan is set (지킬 것 3), behind the switch; the plan is not cut (지킬 것 15)");
-        Program.Check(pl.Contains("if (AITestSwitches.CraftScript) TickSmeltWait(server, player, now);") && !pl.Contains("_smeltWaitTold"),
-            "take: the 2 s look at the take's wait stays behind the switch; its once-per-put upper LLM call is replaced by K1 (제작 Celeris, K1C)");
-        Program.Check(sm.Contains("float leftNow = k.view == null ? 0f : AISmeltRules.RemainingNow(k.view, r, Now);") && sm.Contains("AISmeltRules.RecipeText(r, bag, chests, word, room, leftNow, unseen)"),
-            "can_do.smelt: the time is a fact, with craftscript.off too (지킬 것 15)");
+        Program.Check(pl.Contains("        TickSmeltWait(server, player, now);") && !pl.Contains("_smeltWaitTold"),
+            "take: the 2 s look at the take's wait is enabled for craft steps; its once-per-put upper LLM call is replaced by K1 (제작 Celeris, K1C)");
+        Program.Check(Src("AISmelt.Facts.cs").Contains("float leftNow = k.view == null ? 0f : AISmeltRules.RemainingNow(k.view, r, Now);") && Src(Path.Combine("Core", "AIReportWorld.cs")).Contains("AISmeltRules.RecipeText(r.Recipe, r.Bag, r.Chests, AIStockScope.NearLabel(r.ChestScope), r.InputRoom, r.LeftNow, AIStockScope.UnseenWords(r.Unseen))"),
+            "can_do.smelt: the time is a fact (지킬 것 15)");
     }
 }

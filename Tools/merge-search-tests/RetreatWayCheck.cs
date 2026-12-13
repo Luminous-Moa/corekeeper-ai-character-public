@@ -17,25 +17,26 @@ using Unity.Mathematics;
 
 public static partial class CrossFillCheck
 {
+    internal static void Pocket(bool water, bool tall = false, bool north = false)
+    {
+        Sim.Map = new Dictionary<int2, SimCell>(); Sim.Breakables = new Dictionary<int2, (int, int, ObjectID, int, int)>(); Sim.Gen = null;
+        Sim.Walls = new Dictionary<int, (bool, int, int, ObjectID)> { [1] = (true, 10, 0, ObjectID.DirtWall) };
+        Sim.Roots = new Dictionary<int, (bool, int, int, ObjectID)>(); Sim.Explosive = new HashSet<ObjectID>();
+        Sim.ThrowAt = null; Sim.ThrowAlways = false; Sim.Reads.Clear(); Sim.EdgeAsks.Clear(); Sim.PlaceLog.Clear();
+        Sim.ViewRadius = 200f; Sim.EdgeActive = false; Sim.Effect = 0; Sim.Pos = new float3(5, 0, 0);
+        for (int x = -70; x <= 50; x++)
+            for (int y = -45; y <= 45; y++)
+            {
+                var c = new SimCell { Kind = K.Wall, Tileset = 9, Mem = true, Map = AITravel.MapWalk };   // (tileset 9: no wall data — shut)
+                bool row = tall ? y >= -1 && y <= 1 : y == 0;
+                if (row && x <= 10) c.Kind = water && x >= -6 && x <= -4 ? K.Water : K.Open;
+                if (north && x == 8 && y >= 0) c.Kind = K.Open;   // C10c: a corridor north past the window's edge (y 40)
+                Sim.Map[new int2(x, y)] = c;
+            }
+    }
+
     static partial void RetreatPocket()
     {
-        void Pocket(bool water, bool tall = false, bool north = false)
-        {
-            Sim.Map = new Dictionary<int2, SimCell>(); Sim.Breakables = new Dictionary<int2, (int, int, ObjectID, int, int)>(); Sim.Gen = null;
-            Sim.Walls = new Dictionary<int, (bool, int, int, ObjectID)> { [1] = (true, 10, 0, ObjectID.DirtWall) };
-            Sim.Roots = new Dictionary<int, (bool, int, int, ObjectID)>(); Sim.Explosive = new HashSet<ObjectID>();
-            Sim.ThrowAt = null; Sim.ThrowAlways = false; Sim.Reads.Clear(); Sim.EdgeAsks.Clear(); Sim.PlaceLog.Clear();
-            Sim.ViewRadius = 200f; Sim.EdgeActive = false; Sim.Effect = 0; Sim.Pos = new float3(5, 0, 0);
-            for (int x = -70; x <= 50; x++)
-                for (int y = -45; y <= 45; y++)
-                {
-                    var c = new SimCell { Kind = K.Wall, Tileset = 9, Mem = true, Map = AITravel.MapWalk };   // (tileset 9: no wall data — shut)
-                    bool row = tall ? y >= -1 && y <= 1 : y == 0;
-                    if (row && x <= 10) c.Kind = water && x >= -6 && x <= -4 ? K.Water : K.Open;
-                    if (north && x == 8 && y >= 0) c.Kind = K.Open;   // C10c: a corridor north past the window's edge (y 40)
-                    Sim.Map[new int2(x, y)] = c;
-                }
-        }
         var rt = new int2(-60, 0);
         var two = new List<Program.Ask> { new Program.Ask { T = rt, Damage = -1 }, new Program.Ask { T = rt, Damage = -1, WalkOnly = true } };
         List<(string line, TunnelPlan plan, long cost, AITunnel.PlanJob job)> optPlans = null;   // the last Option's plans (their batch, for the edge leg's check)

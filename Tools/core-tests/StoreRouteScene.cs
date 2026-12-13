@@ -14,7 +14,6 @@ namespace StoreRouteScene
     public static class AITestSwitches
     {
         public static bool ChestSortActive = true;
-        public static bool CraftScript = true;
     }
 
     public static class AIAgent
@@ -32,7 +31,11 @@ namespace StoreRouteScene
     public static class AIPlanner
     {
         public static readonly List<string> Events = new List<string>();
-        public static void AddEvent(string line, bool immediate = false) => Events.Add(line);
+        public static long AddEventRecord(EventRecord draft, bool force = true, bool preserveGoalRev = false)
+        {
+            if (draft != null) Events.Add(AIReportEvents.RenderEvent(draft, 0, 0));
+            return Events.Count;
+        }
     }
 
     public static class AIBody
@@ -169,7 +172,6 @@ namespace StoreRouteScene
             AIPlayerSpikeMod.Errors.Clear();
             AIPlanner.Events.Clear();
             AITestSwitches.ChestSortActive = true;
-            AITestSwitches.CraftScript = true;
             AIBody.PosValue = float3.zero;
             NowMs = nowMs;
             AIChestSortBase.Ver = ver;

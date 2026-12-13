@@ -40,28 +40,24 @@ public sealed class AIBagStash
     // 재검수 5 중요-1: the short words of the stash_kept line (the minutes left follow)
     public static string ShortWords(int keep) => keep == AllStay ? "넣지 않음" : keep == 0 ? "전부" : $"{keep}개 남김";
 
-    // 재검수 5 중요-1: the carried (unbound) names still alive for items in the bag (inBag), by name — "Item 전부(42분) · …",
-    // cut at cap with " 외 n가지"; "" none. sig: the items and values only (not the minutes), for the report's throttle
-    public string KeptLine(Func<string, bool> inBag, float now, int cap, out string sig)
+    // Copies carried (unbound) entries currently in the bag as structured rows and builds the report throttle signature without minutes.
+    public List<AIBagTidy.KeptRow> KeptRows(Func<string, bool> inBag, float now, out string sig)
     {
-        var rows = new List<(string item, string text)>(); var s = new List<string>();
+        var rows = new List<AIBagTidy.KeptRow>(); var s = new List<string>();
         foreach (var kv in _names)
         {
             var e = kv.Value; if (e.Plan != "" || now - e.At > UnboundSeconds || inBag != null && !inBag(kv.Key)) continue;
             int left = (int)Math.Ceiling((UnboundSeconds - (now - e.At)) / 60f); if (left < 1) left = 1;
-            rows.Add((kv.Key, $"{kv.Key} {ShortWords(e.Keep)}({left}분)")); s.Add(kv.Key + ":" + e.Keep);
+            rows.Add(new AIBagTidy.KeptRow { Item = kv.Key, Keep = e.Keep, LeftMinutes = left });
+            s.Add(kv.Key + ":" + e.Keep);
         }
         sig = string.Join(",", s);
-        if (rows.Count == 0) return "";
-        var parts = new List<string>(); int len = 0;
-        for (int i = 0; i < rows.Count; i++)
-        {
-            string t = rows[i].text; int add = (parts.Count > 0 ? 3 : 0) + t.Length;
-            if (parts.Count > 0 && len + add + (i < rows.Count - 1 ? 8 : 0) > cap) return string.Join(" · ", parts) + $" 외 {rows.Count - i}가지";
-            parts.Add(t); len += add;
-        }
-        return string.Join(" · ", parts);
+        return rows;
     }
+
+    // Formats carried (unbound) names for items in the bag ("Item 전부(42분) · …"), capped at cap with " 외 n가지".
+    public string KeptLine(Func<string, bool> inBag, float now, int cap, out string sig)
+        => AIBagTidy.KeptLine(KeptRows(inBag, now, out sig), cap);
     // the stash_kept line's throttle (with the report that carries put / tidy_ask / stash_hint it always goes; alone: when it changed)
     public string KeptSig = ""; string _pKeptSig = ""; public int KeptReport = -1;
     public void KeptTold(int report, string sig) { _pKeptSig = KeptSig; KeptSig = sig ?? ""; KeptReport = report; }

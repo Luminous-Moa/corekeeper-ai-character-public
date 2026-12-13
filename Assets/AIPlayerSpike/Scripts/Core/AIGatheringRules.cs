@@ -43,6 +43,15 @@ public static class AIGatheringRules
         if (nextMaximum > left) return $"명시 상한까지 {left}개 남지만 다음 단일 물품은 최대 {nextMaximum}개. 부분 회수가 보장되지 않아 실행 보류";
         return null;
     }
+    public static string LimitReasonShape(int maximum, long acquired, int nextMaximum)
+    {
+        if (maximum < 0) return null;
+        long left = (long)maximum - acquired;
+        if (left <= 0) return "명시 확보 상한 #개에 도달함(관측 #). 새 채집 대상 시작 보류";
+        if (nextMaximum < 0) return "명시 상한까지 #개 남음. 다음 단일 채집의 최대 산출량을 확인하지 못해 초과하지 않는다고 보장할 수 없음: 실행 보류";
+        if (nextMaximum > left) return "명시 상한까지 #개 남지만 다음 단일 물품은 최대 #개. 부분 회수가 보장되지 않아 실행 보류";
+        return null;
+    }
     // Same or touching grid cells of one family form one visible patch, including diagonal neighbours. The groups come in the
     // order of their first candidate, each group's members in breadth-first order from it, a member's unseen neighbours in
     // ascending candidate order (AIGathering re-sorts a group by distance with an unstable sort, so this order is kept exactly).

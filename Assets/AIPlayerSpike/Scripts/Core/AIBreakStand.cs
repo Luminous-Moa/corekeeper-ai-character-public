@@ -129,9 +129,13 @@ public static class AIBreakStand
 
     public static string GoneNotMineText(string id, int hp0, int hp, float stalledSeconds, bool pulledToOther)
         => $"{GoneOtherMark}: {id} 없어졌지만 " + (pulledToOther ? "떨어진 것이 다른 이에게 끌려감" : $"내가 {stalledSeconds:F0}초 휘두르는 동안 체력이 줄지 않았고(체력 {hp0}→{hp}) 근처에 새로 떨어진 것도 없음") + " · 가방 변화 없음 — 내가 부순 것이 아님";
+    public static string GoneNotMineShape(string id, bool pulledToOther)
+        => $"{GoneOtherMark}: {id} 없어졌지만 " + (pulledToOther ? "떨어진 것이 다른 이에게 끌려감" : "내가 #초 휘두르는 동안 체력이 줄지 않았고(체력 #→#) 근처에 새로 떨어진 것도 없음");
 
     public static string FailText(string id, int hp0, int hp, int stands, float seconds)
         => $"{id}: 선 자리 {stands}곳에서 {NoHitMark}(체력 {hp0}→{hp}, 마지막 자리에서 첫 휘두름부터 {seconds:F0}초) — 이 손·자리로는 맞지 않음";
+    public static string FailShape(string id)
+        => $"{id}: 선 자리 #곳에서 {NoHitMark}(체력 #→#, 마지막 자리에서 첫 휘두름부터 #초) — 이 손·자리로는 맞지 않음";
 
     public static string RestandText(int fromX, int fromY, int toX, int toY, float seconds, bool diagonal)
         => $"({fromX},{fromY})에서 {seconds:F1}초 휘둘러도 체력이 줄지 않아{(diagonal ? "(대상이 대각선 칸)" : "")} 옆 칸 ({toX},{toY})로 옮겨 침";

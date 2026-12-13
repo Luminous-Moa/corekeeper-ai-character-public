@@ -9,7 +9,7 @@
 //   OwedHostStore   the host's '/ai goal 보관' with no where (HEAD 결정 2): into the base chest (marked: OwedHostIs), else not started
 // The item is read as the executor reads it (AIGoals.TryItemPublic: any case, the aliases — 검수 중-1). A check that fails once another's
 // share is known holds (검수 하-4: never the old path, which may be a chest outside the bases).
-// Off (craftscript.off: no ledger) or no owed for others in my bag: AsBefore, nothing read beyond the ledger, nothing logged.
+// With no debt to others in my bag, return AsBefore without further reads or logging.
 using System;
 using System.Collections.Generic;
 using Unity.Entities;
@@ -24,7 +24,7 @@ public static partial class AIShare
     internal static OwedStorePick OwedStoreTurn(World server, Entity player, PlanStep st, string kind, out ShareChestSpot spot, out OwedSplit split)
     {
         spot = null; split = null;
-        if (!AITestSwitches.CraftScript || st == null || server == null || st.Do != "store" || kind != null || !AIOwedStore.NoWhere(st.Where)) return OwedStorePick.AsBefore;
+        if (st == null || server == null || st.Do != "store" || kind != null || !AIOwedStore.NoWhere(st.Where)) return OwedStorePick.AsBefore;
         bool owedKnown = false;
         try
         {
@@ -51,7 +51,7 @@ public static partial class AIShare
                     row.OwedAll = Registry.OwedCount(me, row.Item);
                     if (Enum.TryParse(row.Item, out ObjectID rid)) row.BaseChest = DepositChestIn(server, player, rid, p.x, p.z, b)?.Key;
                 }
-                split = AIOwedStore.Split(true, st.Do, false, st.Where, st.Item, st.Slot, bag);
+                split = AIOwedStore.Split(st.Do, false, st.Where, st.Item, st.Slot, bag);
                 return split == null ? OwedStorePick.AsBefore : split.Steps.Count == 0 ? OwedStorePick.Held : OwedStorePick.Split;
             }
             if (id == ObjectID.None) return OwedStorePick.AsBefore;
@@ -60,7 +60,7 @@ public static partial class AIShare
             if (others <= 0) return OwedStorePick.AsBefore;   // a store of my own only: as before
             int bagN = AIInventory.Available(server, player, id);
             if (bagN > 0) spot = DepositChestIn(server, player, id, p.x, p.z, b);
-            return AIOwedStore.Pick(new OwedStoreFacts { On = true, Do = st.Do, CodeStep = false, Where = st.Where, Item = it, Bag = bagN, OwedOthers = others, BaseChest = spot != null });
+            return AIOwedStore.Pick(new OwedStoreFacts { Do = st.Do, CodeStep = false, Where = st.Where, Item = it, Bag = bagN, OwedOthers = others, BaseChest = spot != null });
         }
         catch (Exception e)
         {
@@ -83,20 +83,19 @@ public static partial class AIShare
         foreach (var s in order) l.Add((s.X, s.Y));
         return l;
     }
-    // " — 길을 못 찾은 기지 상자: (2,-12)(빈 칸 있다고 봄, 미룸 5분 전 봄) · …" (the deposit's own order of the chests it would try: the first
-    // MaxPlans each found no way, the rest counted as not measured); none: " — 빈 칸 있다고 본 기지 상자 없음"
-    static string TriedBaseChests(World server, Entity player, ObjectID item)
+    // the deposit's own order of the chests it would try: the first MaxPlans each found no way (with what memory saw in them now), the
+    // rest counted as not measured (OwedTriedChests renders them)
+    static OwedTriedChests TriedBaseChests(World server, Entity player, ObjectID item)
     {
-        var known = AIBase.KnownChests(); long now = NowMs / 1000; var l = new List<(int x, int y, string seen)>();
+        var known = AIBase.KnownChests(); long now = NowMs / 1000; var l = new List<OwedTriedChest>();
         var order = OwedStoreOrder(server, player, item);
         for (int i = 0; i < order.Count && i < MaxPlans; i++)
         {
             var (x, y) = order[i];
             var m = known.Find(k => k.tile.x == x && k.tile.y == y);
-            l.Add((x, y, m == null ? "" : AIStockWords.SeenWords(m.openedUnix != 0, m.openedUnix, true, m.free, item.ToString(), m.items.TryGetValue(item, out int n) ? n : 0, now, "미룸")));
+            l.Add(m == null ? new OwedTriedChest(x, y, false) : new OwedTriedChest(x, y, true, m.openedUnix != 0, m.openedUnix, m.free, m.items.TryGetValue(item, out int n) ? n : 0));
         }
-        if (l.Count == 0) return " — 빈 칸 있다고 본 기지 상자 없음";
-        return " — " + AIStockWords.OtherChestsWords(l, "길을 못 찾은 기지 상자") + (order.Count > l.Count ? $" · 그 밖에 길을 재 보지 않은 기지 상자 {order.Count - l.Count}곳" : "");
+        return OwedTriedChests.Of(item.ToString(), now, l, order.Count - l.Count);
     }
     // the host's store set into a base chest by this rule (its where filled by OwedHostStore): its blocked words are this rule's
     internal static bool OwedHostIs(string item, string where) => _owedBook.IsHostRouted(AIAgent.Cur.Name, item, where);
@@ -106,7 +105,7 @@ public static partial class AIShare
     internal static string OwedHostBlocked(World server, Entity player, ObjectID item, int count, int keep, int slot, ExpandResult r, string where)
     {
         string me = AIAgent.Cur.Name;
-        string why = OwedStoreHeld(server, player, new PlanStep("store", item.ToString(), count, null, keep, slot), null, AIOwedStore.TableFullWords(StoreTableAge(server, player, where), AIStoreRoute.FullAtWords(r)));
+        string why = AIOwedStore.FormatHeldFact(OwedStoreHeldOf(server, player, new PlanStep("store", item.ToString(), count, null, keep, slot), null, OwedStoreHeldKind.SingleTableFull, StoreTableAge(server, player, where), StoreFullChests.Of(r)));
         AIPlayerSpikeMod.Log($"OWED-STORE {me}: host store {item} — its base chest has no room by the table (K5: 넣을 상자 없음) — held, not started: {why}");
         return why;
     }
@@ -117,23 +116,26 @@ public static partial class AIShare
         string item = _owedBook.Ended(me, cur);
         if (item != null && !done) AIPlayerSpikeMod.Log($"OWED-STORE {me}: the store of {item} into a base chest ended not done (held; asked again it is tried again)");
     }
-    // the held words: a named item (or slot) — its count and my part; a split — its held items; none known (a failed check) — the plain words
-    internal static string OwedStoreHeld(World server, Entity player, PlanStep st, OwedSplit split, string why = AIOwedStore.NoChestWords)
+    // Structured held fact shared by event records, step end reasons, and host replies.
+    internal static OwedStoreHeldFact OwedStoreHeldOf(World server, Entity player, PlanStep st, OwedSplit split, OwedStoreHeldKind kind = OwedStoreHeldKind.SingleNoChest, ChestTableAge tableAge = null, StoreFullChests fullAt = null)
     {
         try
         {
-            if (split != null) return AIOwedStore.HeldText(split.Held);
+            if (split != null) return new OwedStoreHeldFact(OwedStoreHeldKind.ListNoChest, list: split.Held);
             ObjectID id = ObjectID.None;
-            if (!string.IsNullOrEmpty(st.Item) && st.Item != "null" && st.Item != "none") { if (!AIGoals.TryItemPublic(st.Item, out id, out _)) id = ObjectID.None; }   // 검수 중-1
+            if (!string.IsNullOrEmpty(st.Item) && st.Item != "null" && st.Item != "none") { if (!AIGoals.TryItemPublic(st.Item, out id, out _)) id = ObjectID.None; }
             else if (st.Slot >= 0 && AIInventory.Read(server, player, st.Slot, out var sx)) id = sx.objectID;
-            if (id == ObjectID.None) return AIOwedStore.FailedText;
+            if (id == ObjectID.None) return OwedStoreHeldFact.Error;
             string me = AIAgent.Cur.Name, it = id.ToString();
             int bag = AIInventory.Available(server, player, id), held = AIOwedStore.HeldCount(Registry.OwedCount(me, it), bag);
-            if (why == AIOwedStore.NoChestWords) why += TriedBaseChests(server, player, id);   // the base chests the deposit would try, what was seen of each and when
-            return AIOwedStore.HeldText(it, held, AIOwedStore.OwnLeft(st.Count, st.Keep, bag, held), why);
+            int own = AIOwedStore.OwnLeft(st.Count, st.Keep, bag, held);
+            var tried = kind == OwedStoreHeldKind.SingleNoChest ? TriedBaseChests(server, player, id) : OwedTriedChests.None;
+            return new OwedStoreHeldFact(kind, it, held, own, tableAge: tableAge, fullAt: fullAt, tried: tried);
         }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("share: owed held words failed (the plain words)", e); return AIOwedStore.FailedText; }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("share: owed held words failed (the plain words)", e); return OwedStoreHeldFact.Error; }
     }
+    internal static string OwedStoreHeld(World server, Entity player, PlanStep st, OwedSplit split)
+        => AIOwedStore.FormatHeldFact(OwedStoreHeldOf(server, player, st, split));
     // HEAD 결정 2: the host's '/ai goal 보관 [item]' with no where — the same rule. Not this case: true, where untouched. ToBaseChest: true,
     // where = that base chest. Held, or a store naming no item with another's share among the bag (a goal cannot be split): false, why =
     // the words for the host (the owed stays)

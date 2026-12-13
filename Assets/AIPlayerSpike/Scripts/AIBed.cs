@@ -10,8 +10,8 @@
 // - Sleep.EnterState adds HealOverTimePercentage 20 (more with ExtraHealFromSleepPercentage) while asleep; after 2 s the
 //   quality-sleep timer may add buffs (BuffsFromQualitySleep). Sleep.UpdateState pops the state when the player moves
 //   (targetMovementVelocity > 0.1 after 0.3 s) or leaves the spot, so the next action that walks wakes the character.
-// The judgment model chooses the bed and when to stop (another choice); the skill only walks onto the spot, stands still
-// and reports what the game state shows (asleep or not, health).
+// A sleep goal goes to the nearest visible bed that is mine or free (SleepBed, the one row ScriptSleepRow gives); the skill
+// only walks onto the spot, stands still and reports what the game state shows (asleep or not, health).
 using System;
 using System.Collections.Generic;
 using PlayerState;
@@ -30,8 +30,6 @@ public static class AIBed
     {
         public Entity entity; public ObjectID id; public float3 pos, point; public int2 tile; public float dist;
         public bool claimed, mine;
-        public string Key => $"bed:{id}@{tile.x},{tile.y}";
-        public string State => mine ? "내 침대(내가 차지함)" : claimed ? "다른 플레이어가 차지한 침대 — 게임 규칙상 잘 수 없음" : "빈 침대(누우면 내 침대가 됨)";
     }
 
     private static bool Guid(World w, Entity e, out Unity.Entities.Hash128 guid)
@@ -86,40 +84,31 @@ public static class AIBed
         return res;
     }
 
+    // The bed a sleep goal goes to: the first of BedsInView that is mine or free (AIBedChoice.First); null and why when none
+    // is. The report's can_do.sleep reads the same choice.
+    public static BedView SleepBed(World w, Entity player, out string why)
+    {
+        var beds = BedsInView(w, player);
+        int i = AIBedChoice.First(beds.ConvertAll(b => (b.claimed, b.mine)), out why);
+        return i < 0 ? null : beds[i];
+    }
+
+    // The sleep goal's one row: the bed SleepBed chooses (kind sleep, the skill's key, progress). None for another goal (why
+    // null) or when no bed is chosen (why: AIBedChoice's absence reason).
+    public static AICandidate ScriptSleepRow(World w, Entity player, out string why)
+    {
+        why = null;
+        if (AIGoals.Goal?.kind != GoalKind.Sleep) return null;
+        var bed = SleepBed(w, player, out why);
+        if (bed == null) return null;
+        return new AICandidate { kind = "sleep", key = $"sleep:{bed.entity.Index}:{bed.entity.Version}", entity = bed.entity, tile = bed.tile, progress = true,
+            desc = $"침대에서 자기 — {bed.id}@{bed.tile.x},{bed.tile.y} {bed.dist:F1}칸, {(bed.mine ? "내 침대" : "빈 침대(누우면 내 침대가 됨)")}. 지금 {HealthText(w, player)}. 잠자리에 서면 게임이 재움(자는 동안 체력 회복). 15칸 안에 적이 있으면 잠들지 못함(게임 규칙). 체력이 차고 잠든 지 {QualitySleepSeconds:F0}초가 넘거나 {MaxSleepSeconds:F0}초가 지나면 끝" };
+    }
+
     public static string HealthText(World w, Entity player)
     {
         if (!w.EntityManager.HasComponent<HealthCD>(player)) return "체력 모름";
         var h = w.EntityManager.GetComponentData<HealthCD>(player); return $"체력 {h.health}/{h.maxHealth}";
-    }
-
-    public static List<AILife.Entry> LifeEntries(World w, Entity p, AIObservation o, string currentKey, LifeSelection s)
-    {
-        var entries = new List<AILife.Entry>();
-        var beds = BedsInView(w, p);
-        if (string.IsNullOrEmpty(s.Where))
-        {
-            foreach (var bed in beds)
-            {
-                if (bed.claimed && !bed.mine) { entries.Add(new AILife.Entry { Text = $"{bed.Key} {bed.dist:F1}칸: {bed.State}" }); continue; }
-                entries.Add(new AILife.Entry { Op = "where", Id = bed.Key, Text = $"{bed.Key} {bed.dist:F1}칸 — {bed.State}" });
-            }
-            if (beds.Count == 0) entries.Add(new AILife.Entry { Text = "현재 보이는 침대 없음" });
-            return entries;
-        }
-        var candidate = ExactCandidate(w, p, o, currentKey, s);
-        if (candidate != null) entries.Add(new AILife.Entry { Id = candidate.key, Text = candidate.desc, Candidate = candidate });
-        else entries.Add(new AILife.Entry { Text = "선택한 침대가 지금 보이지 않거나 다른 플레이어가 차지함" });
-        return entries;
-    }
-
-    public static AICandidate ExactCandidate(World w, Entity p, AIObservation o, string currentKey, LifeSelection s)
-    {
-        if (s == null || string.IsNullOrEmpty(s.Where)) return null;
-        var bed = BedsInView(w, p).Find(b => b.Key == s.Where);
-        if (bed == null || bed.claimed && !bed.mine) return null;
-        string key = $"sleep:{bed.entity.Index}:{bed.entity.Version}";
-        return new AICandidate { kind = "sleep", key = key, entity = bed.entity, tile = bed.tile, life = s.Copy(), progress = false,
-            desc = $"침대에서 자기 — {bed.Key} {bed.dist:F1}칸, {bed.State}. 지금 {HealthText(w, p)}. 잠자리에 서면 게임이 재움(자는 동안 체력 회복). 15칸 안에 적이 있으면 잠들지 못함(게임 규칙). 체력이 차고 잠든 지 {QualitySleepSeconds:F0}초가 넘거나 {MaxSleepSeconds:F0}초가 지나면 끝; 다른 행동을 고르면 일어남." };
     }
 
     public static string Stale(World w, Entity p, AICandidate c)
@@ -128,7 +117,12 @@ public static class AIBed
         return bed == null ? "선택한 침대가 지금 보이지 않음" : bed.claimed && !bed.mine ? "선택한 침대를 다른 플레이어가 차지함" : null;
     }
 
-    public static AISkill Make(AICandidate c) => new SleepSkill(c.entity) { Key = c.key };
+    public static AISkill Make(AICandidate c)
+    {
+        var s = new SleepSkill(c.entity);
+        if (!string.IsNullOrEmpty(c.key)) s.SetWorkKey(c.key, FailureWorkKeyFact.Named(c.key, "sleep:#:#"));
+        return s;
+    }
 
     public static bool Asleep(World w, Entity player) =>
         w.EntityManager.HasComponent<PlayerStateCD>(player) && w.EntityManager.GetComponentData<PlayerStateCD>(player).HasAnyState(PlayerStateEnum.Sleep);
@@ -136,72 +130,78 @@ public static class AIBed
 
 // Walk next to the bed, step onto its sleeping point and stand still; the game claims the bed and puts the character to
 // sleep. Done when health is full or MaxSleepSeconds pass asleep; the result says whether the game state showed sleep.
+// SawSleep stays true once the game state showed Sleep, whatever ends the skill after (a cancel too). Every end's reason,
+// a cancel's or a start failure's too, is made at the body's cleanup: whether sleep was seen and the health at start and end
+// ("모름" when not read).
 public class SleepSkill : AISkill, ILifeResult
 {
     private readonly Entity _bed;
-    private readonly AINavigator _nav = new AINavigator();
-    private bool _navOn, _wasAsleep;
+    private readonly AIWalkStep _walk = new AIWalkStep();
+    private bool _wasAsleep, _ended;
     private float _onPointAt = -1f, _asleepAt = -1f, _stepAt = -1f;
-    private int _hp0;
+    private int _hp0 = -1;
+    private Entity _player;
+    public bool SawSleep => _wasAsleep;
     public int ConfirmedWork { get; private set; }
     public int ConfirmedReceived => 0;
     public int RequestedWork => 1;
     public string ResultStage { get; private set; } = "not_asleep";
-    public SleepSkill(Entity bed) { _bed = bed; Name = "침대에서 자기"; Key = $"sleep:{bed.Index}:{bed.Version}"; }
+    public SleepSkill(Entity bed) { _bed = bed; Name = "침대에서 자기"; SetWorkKey($"sleep:{bed.Index}:{bed.Version}", FailureWorkKeyFact.Named($"sleep:{bed.Index}:{bed.Version}", "sleep:#:#")); }
 
     public override bool Start(World server, Entity player, float now)
     {
         var em = server.EntityManager;
-        if (!em.Exists(_bed) || !em.HasComponent<LocalTransform>(_bed)) { Status = SkillStatus.Failed; Reason = "침대가 없음"; return false; }
-        _hp0 = em.HasComponent<HealthCD>(player) ? em.GetComponentData<HealthCD>(player).health : 0;
+        _player = player;
+        if (!em.Exists(_bed) || !em.HasComponent<LocalTransform>(_bed)) { Status = SkillStatus.Failed; SetFailure(FailureReasonFact.Fixed("침대가 없음")); return false; }
+        _hp0 = em.HasComponent<HealthCD>(player) ? em.GetComponentData<HealthCD>(player).health : -1;
         var point = AIBed.Point(server, _bed);
         Facts.Add($"침대 {_bed.Index}:{_bed.Version} 잠자리 ({point.x:F1},{point.z:F1}), {AIBed.HealthText(server, player)}");
         if (math.distance(AIBody.Pos(server, player).xz, point.xz) > 1.5f)
-        { _nav.Start(server, player, AIBody.TileOf(em.GetComponentData<LocalTransform>(_bed).Position), 1.2f, now, _bed); _navOn = true; }
+            _walk.Start(server, player, AIBody.TileOf(em.GetComponentData<LocalTransform>(_bed).Position), 1.2f, now);
         return true;
     }
 
-    private BodyInput End(World w, Entity p, SkillStatus status, string why)
+    // the end's reason: why it ended, whether sleep was seen, the health at start and now
+    private FailureReasonFact EndFact(World w, FailureReasonFact whyFact)
     {
-        int hp = w.EntityManager.HasComponent<HealthCD>(p) ? w.EntityManager.GetComponentData<HealthCD>(p).health : 0;
-        string text = $"{why} — 잠듦 확인 {(_wasAsleep ? "예" : "아니오")}, 체력 {_hp0}→{hp}{(w.EntityManager.HasComponent<HealthCD>(p) ? "/" + w.EntityManager.GetComponentData<HealthCD>(p).maxHealth : "")}";
-        Facts.Add(text);
-        return Finish(status, text);
+        var em = w.EntityManager;
+        bool hasHp = em.Exists(_player) && em.HasComponent<HealthCD>(_player);
+        string now = hasHp ? $"{em.GetComponentData<HealthCD>(_player).health}/{em.GetComponentData<HealthCD>(_player).maxHealth}" : "모름";
+        string hp0 = _hp0 >= 0 ? _hp0.ToString() : "모름";
+        string tail = $"잠듦 확인 {(_wasAsleep ? "예" : "아니오")}, 체력 {hp0}→{now}";
+        string tailShape = $"잠듦 확인 {(_wasAsleep ? "예" : "아니오")}, 체력 {(_hp0 >= 0 ? "#" : "모름")}→{(hasHp ? "#/#" : "모름")}";
+        return whyFact.AppendBodyTail(" — ", FailureReasonFact.Fixed(tail, tailShape));
     }
 
     public override BodyInput Tick(World w, Entity p, float now)
     {
         var em = w.EntityManager;
-        if (!em.Exists(_bed) || !em.HasComponent<LocalTransform>(_bed)) return End(w, p, _wasAsleep ? SkillStatus.Done : SkillStatus.Failed, "침대가 사라짐");
+        if (!em.Exists(_bed) || !em.HasComponent<LocalTransform>(_bed)) return Finish(_wasAsleep ? SkillStatus.Done : SkillStatus.Failed, "침대가 사라짐");
         bool asleep = AIBed.Asleep(w, p);
         if (asleep && !_wasAsleep) { _wasAsleep = true; _asleepAt = now; ConfirmedWork = 1; ResultStage = "asleep"; Facts.Add($"게임 상태 Sleep 확인 ({AIBed.HealthText(w, p)})"); }
         if (_wasAsleep)
         {
             var h = em.HasComponent<HealthCD>(p) ? em.GetComponentData<HealthCD>(p) : default;
-            if (!asleep) return End(w, p, SkillStatus.Done, "잠에서 깸(게임 상태 Sleep 해제)");
+            if (!asleep) return Finish(SkillStatus.Done, "잠에서 깸(게임 상태 Sleep 해제)");
             // Review L10: the game may give quality-sleep buffs only after 2 s asleep, so a full-health sleep lasts that long.
-            if (h.maxHealth > 0 && h.health >= h.maxHealth && now - _asleepAt >= AIBed.QualitySleepSeconds) return End(w, p, SkillStatus.Done, "체력 가득(잠든 뒤 " + AIBed.QualitySleepSeconds.ToString("F0") + "초 이상)");
-            if (now - _asleepAt >= AIBed.MaxSleepSeconds) return End(w, p, SkillStatus.Done, $"{AIBed.MaxSleepSeconds:F0}초 잠");
+            if (h.maxHealth > 0 && h.health >= h.maxHealth && now - _asleepAt >= AIBed.QualitySleepSeconds) return Finish(SkillStatus.Done, "체력 가득(잠든 뒤 " + AIBed.QualitySleepSeconds.ToString("F0") + "초 이상)");
+            if (now - _asleepAt >= AIBed.MaxSleepSeconds) return Finish(SkillStatus.Done, $"{AIBed.MaxSleepSeconds:F0}초 잠");
             return new BodyInput { slot = -1 };   // stand still: any move would wake
         }
         float3 me = AIBody.Pos(w, p);
         float3 point = AIBed.Point(w, _bed);
         float d = math.distance(me.xz, point.xz);
-        if (_navOn)
+        if (_walk.Active)
         {
-            if (d <= 1.5f) { _nav.Dispose(w); _navOn = false; }
-            else
-            {
-                var st = _nav.Tick(w, p, now, out float2 move);
-                if (st == NavStatus.Failed) return End(w, p, SkillStatus.Failed, _nav.FailWords(this, "침대로 가지 못함: "));
-                if (st == NavStatus.Moving) return new BodyInput { move = move, slot = -1 };
-                _nav.Dispose(w); _navOn = false;
-            }
+            var st = _walk.Step(w, p, now, out var walkIn, arriveNow: d <= 1.5f, holdSlot: -1);
+            if (st == WalkStatus.Failed) { NoteWalk(_walk.Words("침대로 가지 못함: ")); return Finish(SkillStatus.Failed, Failure, _walk.FailCode); }
+            if (st == WalkStatus.Moving) return walkIn;
+            _walk.Stop();
         }
         if (d > AIBed.SleepPoint)
         {
             if (_stepAt < 0f) _stepAt = now;
-            if (now - _stepAt > 4f) return End(w, p, SkillStatus.Failed, $"잠자리에 올라서지 못함(남은 거리 {d:F2}칸)");
+            if (now - _stepAt > 4f) return Finish(SkillStatus.Failed, FailureReasonFact.Fixed($"잠자리에 올라서지 못함(남은 거리 {d:F2}칸)", "잠자리에 올라서지 못함(남은 거리 #칸)"));
             _onPointAt = -1f;
             return new BodyInput { move = math.normalize(point.xz - me.xz), slot = -1 };
         }
@@ -211,11 +211,21 @@ public class SleepSkill : AISkill, ILifeResult
             bool claimedByOther = false;
             if (em.HasComponent<ClaimedByPlayerGuidCD>(_bed) && em.HasComponent<PlayerGuidCD>(p))
             { var c = em.GetComponentData<ClaimedByPlayerGuidCD>(_bed); claimedByOther = c.isClaimed && !c.playerGuid.Equals(em.GetComponentData<PlayerGuidCD>(p).Value); }
-            return End(w, p, SkillStatus.Failed, claimedByOther ? "다른 플레이어가 차지한 침대라 잠들지 않음" : "잠자리에 5초 서 있었으나 잠들지 않음(근처 적 등 게임 조건 미충족 가능)");
+            return Finish(SkillStatus.Failed, claimedByOther
+                ? FailureReasonFact.Fixed("다른 플레이어가 차지한 침대라 잠들지 않음")
+                : FailureReasonFact.Fixed("잠자리에 5초 서 있었으나 잠들지 않음(근처 적 등 게임 조건 미충족 가능)", "잠자리에 #초 서 있었으나 잠들지 않음(근처 적 등 게임 조건 미충족 가능)"));
         }
         return new BodyInput { slot = -1 };
     }
 
-    public override string Progress(World server, Entity player) => _wasAsleep ? $"자는 중, {AIBed.HealthText(server, player)}" : _navOn ? "침대로 가는 중" : "잠자리에 서는 중";
-    public override void Cleanup(World server) { _nav.Dispose(server); }
+    public override string Progress(World server, Entity player) => _wasAsleep ? $"자는 중, {AIBed.HealthText(server, player)}" : _walk.Active ? "침대로 가는 중" : "잠자리에 서는 중";
+    public override void Cleanup(World server)
+    {
+        _walk.Stop();
+        if (_ended) return;
+        _ended = true;
+        var merged = EndFact(server, ResolveFailure());
+        SetFailure(merged);
+        Facts.Add(merged.Text);
+    }
 }

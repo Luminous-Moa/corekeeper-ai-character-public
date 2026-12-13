@@ -15,7 +15,7 @@
 #      → flee start … health=1 → fight spot … kind=Health why=Escaped. ④ 줄(cannotflee … why='④ …')은 없어야 한다.
 #   2. R-I3(통과 조건): 그 뒤 새 싸움 번호에서 "COMBAT-SCRIPT many take fight=#n foes=1 … why='여러 마리 싸움에 있던 적 — 여럿 몸이 맡음'" 한 줄.
 #      tp 전에 페스트가 쫓아와 도망친 자리에서 새 싸움이 열려도 같은 줄이면 통과다.
-#   3. safetyheld 0, COMBAT-CHOICE 0.
+#   3. 복귀 후 새로 맡은 싸움의 round와 쓰러짐 여부를 확인한다. safetyheld 0.
 #   돌아갔을 때 슬라임이 남아 foes>=2로 맡으면 R-I3는 '확인 못함'(통과 아님). tp 뒤 'EDGE threat AFPestElectric … has not noticed this AI'면 페스트가 노림을 푼 것이다.
 # hold 중에는 페스트가 멈춘 G를 치므로 tp 앞뒤 hold는 1초로 짧게 두고 hold off 앞에 hp full을 한 번 더 한다.
 # 미확인: 8초 안에 슬라임 둘이 처치되는지, hold 중(약 1초) 페스트 점프에 체력이 버티는지(hold off 앞에 hp full), 도망 뒤 페스트(쫓기 2)가 tp 자리 5칸 안에 있는지.

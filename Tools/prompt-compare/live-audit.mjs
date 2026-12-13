@@ -3,15 +3,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { seatCheck } from './seatcheck.mjs';
-import { parsePrompt } from './facts.mjs';
+import { parsePrompt, EXEC_LOWER_LEAK_7B_PATTERNS, LIFE_MENU_LEAK_7B_PATTERNS, hasExecLowerLeak7b, findReplanNoise7b, hasReplanNoise7b, hasLifeMenuLeak7b } from './facts.mjs';
 import { metricsSingle } from './metrics.mjs';
 
 export const SIDE_WARNING_KEYS = [
   'stock_warning',
   'goal_facts_warning',
+  'events_facts_warning',
   'gear_facts_warning',
   'vitals_facts_warning',
   'world_facts_warning',
+  'obs_facts_warning',
   'goal_warning',
   'gear_warning',
   'vitals_warning',
@@ -57,6 +59,76 @@ export const PHRASE_CHECKS = [
     mode: 'expect_absent',
     eligible: ({ sel }) => sel != null,
     match: ({ sel }) => Boolean(sel?.error),
+  },
+  {
+    id: 'e2_lower_leak',
+    pattern: 'E2 아래층 잡음 누출 0건',
+    mode: 'expect_absent',
+    eligible: ({ report, lowerEvidence }) => {
+      if (!report || typeof report !== 'object') return false;
+      const eo = typeof report.execution_observation === 'string' ? report.execution_observation.trim() : '';
+      if (eo && eo !== '없음') return true;
+      return (lowerEvidence?.e2_lower || 0) > 0;
+    },
+    match: ({ report }) => hasExecLowerLeak7b(report),
+  },
+  {
+    id: 'e3_replan_noise',
+    pattern: 'E3 재계획 잡음 0건',
+    mode: 'expect_absent',
+    eligible: ({ report }) => {
+      if (!report || typeof report !== 'object') return false;
+      if (report.trigger === 'action_replan') return true;
+      const evs = Array.isArray(report.events) ? report.events : [];
+      return evs.some((e) => /^(?:호스트 따라가기 실패|행동 판단기가 재계획 요청:|진척 없는 반복|채집·이동 목록을 몸 행동 없이|현장 이탈 선택 전에 미검토 자원 기회:|현재 채집 전제 상실|정비 장비를 잃음|자동 가공 꺼내기 정체|원래 부탁 #.*완료 선언을 보류함|가기:|탐험:|이동:|귀환:|무덤:|따라가기:|지목 상자 접근:|상자 접근:|제작대 접근:|가공 시설 접근:|놓기 자리 접근:|요리 솥 접근:|농사 자리 접근:|정비 시설 접근:)/.test(String(e ?? '')));
+    },
+    match: ({ report }) => hasReplanNoise7b(report),
+  },
+  {
+    id: 'e3_replan_move_hp',
+    pattern: 'E3 이동·상자 접근 재계획 체력·배고픔 0건',
+    mode: 'expect_absent',
+    eligible: ({ report }) => {
+      if (!report || typeof report !== 'object') return false;
+      const evs = Array.isArray(report.events) ? report.events : [];
+      if (evs.some((e) => /^(?:탐험|가기|이동|귀환|무덤|따라가기|지목 상자 접근|상자 접근|제작대 접근|가공 시설 접근|놓기 자리 접근|요리 솥 접근|농사 자리 접근|정비 시설 접근):/.test(String(e ?? '')))) return true;
+      const why = typeof report.why_ended === 'string' ? report.why_ended : '';
+      return /(?:지목 상자|상자|제작대|가공 시설|놓기 자리|요리 솥|농사 자리|정비 시설) 접근:/.test(why);
+    },
+    match: ({ report }) => findReplanNoise7b(report).some((h) => h.tag === 'move_hp'),
+  },
+  {
+    id: 'e3_replan_rare_tail',
+    pattern: 'E3 현장 이탈 미검토 자원 기회 안내 꼬리 0건',
+    mode: 'expect_absent',
+    eligible: ({ report }) => {
+      if (!report || typeof report !== 'object') return false;
+      const evs = Array.isArray(report.events) ? report.events : [];
+      return evs.some((e) => String(e ?? '').startsWith('현장 이탈 선택 전에 미검토 자원 기회:'));
+    },
+    match: ({ report }) => findReplanNoise7b(report).some((h) => h.tag === 'rare_tail'),
+  },
+  {
+    id: 'e3_replan_goal_rev',
+    pattern: 'E3 원래 부탁 완료 선언 보류 목표 세대 0건',
+    mode: 'expect_absent',
+    eligible: ({ report }) => {
+      if (!report || typeof report !== 'object') return false;
+      const evs = Array.isArray(report.events) ? report.events : [];
+      return evs.some((e) => /^원래 부탁 #.*완료 선언을 보류함/.test(String(e ?? '')));
+    },
+    match: ({ report }) => findReplanNoise7b(report).some((h) => h.tag === 'goal_rev'),
+  },
+  {
+    id: 'life_menu_leak',
+    pattern: '생활 목록 메뉴 상태 누출 0건',
+    mode: 'expect_absent',
+    eligible: ({ report, lowerEvidence }) => {
+      if (!report || typeof report !== 'object') return false;
+      if (hasLifeMenuLeak7b(report)) return true;
+      return (lowerEvidence?.life_menu || 0) > 0;
+    },
+    match: ({ report }) => hasLifeMenuLeak7b(report),
   },
 ];
 
@@ -146,12 +218,57 @@ export function auditPlayerLog(playerLog) {
   return { status: ok ? 'pass' : 'fail', ok, lines: rawLines.length, http_checked, exceptions, compile_errors, http_errors };
 }
 
+const RE_LOWER_E2_EXTRA = /명시 확보 조건으로 추가 몸 입력 보류:/;
+const RE_LOWER_LIFE_MENU_EXTRA = /\bLIFE VIEW:|\bLIFE:\s*list\s+(?:closed|open\s+held)\b/;
+
+export function scanLowerEvidence({ playerLog = null, lowerLogs = [], lowerLines = [] } = {}) {
+  let e2_lower = 0;
+  let life_menu = 0;
+  let sources = 0;
+  const missing_files = [];
+
+  const scanText = (text) => {
+    const lines = String(text ?? '').replace(/\r\n/g, '\n').split('\n');
+    for (const line of lines) {
+      if (!line) continue;
+      if (EXEC_LOWER_LEAK_7B_PATTERNS.some((p) => line.includes(p.text)) || RE_LOWER_E2_EXTRA.test(line)) {
+        e2_lower++;
+      }
+      if (LIFE_MENU_LEAK_7B_PATTERNS.some((p) => line.includes(p.text)) || RE_LOWER_LIFE_MENU_EXTRA.test(line)) {
+        life_menu++;
+      }
+    }
+  };
+
+  if (playerLog && fs.existsSync(playerLog)) {
+    sources++;
+    scanText(fs.readFileSync(playerLog, 'utf8'));
+  }
+  const logList = Array.isArray(lowerLogs) ? lowerLogs : (lowerLogs ? [lowerLogs] : []);
+  for (const lf of logList) {
+    if (!lf) continue;
+    if (!fs.existsSync(lf)) {
+      missing_files.push(lf);
+      continue;
+    }
+    sources++;
+    scanText(fs.readFileSync(lf, 'utf8'));
+  }
+  if (Array.isArray(lowerLines) && lowerLines.length > 0) {
+    sources++;
+    scanText(lowerLines.join('\n'));
+  }
+  return { e2_lower, life_menu, sources, missing_files };
+}
+
 export async function liveAudit({
   promptsDir,
   plan,
   stage = null,
   judge = null,
   playerLog = null,
+  lowerLogs = [],
+  lowerLines = [],
   repo = null,
   rev = 'HEAD',
   baseline = null,
@@ -261,9 +378,13 @@ export async function liveAudit({
     });
   }
 
-  // Player.log (optional)
+  // Player.log (optional) and lower-layer occurrence evidence
   const player = auditPlayerLog(playerLog);
   if (!player.ok) failures.push({ check: 'player_log', reason: player.status === 'missing_file' ? 'missing Player.log' : `exceptions=${player.exceptions.length}, compile=${player.compile_errors.length}, http=${player.http_errors.length}` });
+  const lowerEvidence = scanLowerEvidence({ playerLog, lowerLogs, lowerLines });
+  if (lowerEvidence.missing_files.length > 0) {
+    failures.push({ check: 'lower_logs', reason: `missing lower log file(s): ${lowerEvidence.missing_files.join(', ')}` });
+  }
 
   // Optional static rereads check via dynamic import only when repo is specified
   let rereadsInfo = null;
@@ -294,9 +415,10 @@ export async function liveAudit({
     let eligible_turns = 0;
     let matched_turns = 0;
     for (const d of parsedDumps) {
-      if (pc.eligible(d)) {
+      const ctx = { ...d, lowerEvidence };
+      if (pc.eligible(ctx)) {
         eligible_turns++;
-        if (pc.match(d)) matched_turns++;
+        if (pc.match(ctx)) matched_turns++;
       }
     }
     let status;
@@ -338,6 +460,7 @@ export async function liveAudit({
     },
     side_warnings: { ok: warnings.length === 0, count: warnings.length, items: warnings },
     player_log: player,
+    lower_evidence: lowerEvidence,
     metrics,
     phrases,
     required_phrases,

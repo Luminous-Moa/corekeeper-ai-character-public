@@ -402,6 +402,14 @@ public static class AIShareRules
             parts.Add(x.OthersHeld > 0 ? $"{x.Item} 모자람 {x.Short}(곁 상자 {x.NearChests} 중 남의 계획 몫으로 잡힌 수 {x.OthersHeld})" : $"{x.Item} 모자람 {x.Short}(가방 {x.Bag}·곁 상자 {x.NearChests}, 필요 {x.Need})");
         return string.Join(", ", parts);
     }
+    public static string DrawShortShape(IList<DrawShort> s)
+    {
+        if (s == null || s.Count == 0) return "";
+        var parts = new List<string>();
+        foreach (var x in s)
+            parts.Add(x.OthersHeld > 0 ? $"{x.Item} 모자람 #(곁 상자 # 중 남의 계획 몫으로 잡힌 수 #)" : $"{x.Item} 모자람 #(가방 #·곁 상자 #, 필요 #)");
+        return string.Join(", ", parts);
+    }
 
     // ---- 2-3 (I11): the shared bases are the world's bases (§11 여러 기지, 2026-11-13: AIBase.WorldBases — the main base, the
     // host's or the core, and the outposts; AIShareBases). No member's own base record is read any more.
@@ -463,6 +471,27 @@ public struct ShareBase
     public ShareBase(string id, bool main, int x, int y) { Id = id ?? ""; Main = main; X = x; Y = y; }
     // team.base's line head and the event words: "본 기지" / "전초기지 tile:x,y"
     public string Label => Main ? "본 기지" : "전초기지 " + Id;
+}
+// A base as an event names it: the base (its id, whether it is the main base, its tile) and whether an outpost was listed at that time
+// (only then do the words name 본 기지 / 전초기지; else "기지").
+public sealed class ShareBaseWord
+{
+    public bool Outposts { get; }
+    public string Id { get; }
+    public bool Main { get; }
+    public int X { get; }
+    public int Y { get; }
+
+    public ShareBaseWord(bool outposts, ShareBase b)
+    {
+        Outposts = outposts;
+        Id = b.Id ?? "";
+        Main = b.Main;
+        X = b.X;
+        Y = b.Y;
+    }
+
+    public string Text => !Outposts ? "기지" : Main ? "본 기지" : "전초기지 " + Id;
 }
 public static class AIShareBases
 {
@@ -539,7 +568,9 @@ public static class AIShareBases
         return false;
     }
     // 검수 L2: the words of base b in an event ("… {Word} 상자 없음"): "기지" as before when there is no outpost, else its label
-    public static string Word(IList<ShareBase> bases, ShareBase b) => HasOutposts(bases) ? b.Label : "기지";
+    public static string Word(IList<ShareBase> bases, ShareBase b) => WordOf(bases, b).Text;
+    // the same as a value: base b and whether an outpost was listed then
+    public static ShareBaseWord WordOf(IList<ShareBase> bases, ShareBase b) => new ShareBaseWord(HasOutposts(bases), b);
     // 검수 L2: /ai share's main base words: "공용 기지" as before when there is no outpost, else "본 기지"
     public static string MainWord(IList<ShareBase> bases) => HasOutposts(bases) ? "본 기지" : "공용 기지";
     // a shared place: inside any base

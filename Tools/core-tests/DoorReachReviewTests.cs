@@ -23,7 +23,7 @@ public static class DoorReachReviewTests
         g.cell[g.Idx(-4, -6)] = doorOpen ? GuardCell.Open : GuardCell.OwnDoor;
         return g;
     }
-    // "nothing between" as the attack asks it: the touch of the facts, from the AI's stand tile to the enemy's
+    // "nothing between" as the reach check sees it: the actual reach, from the AI's stand tile to the enemy's
     static bool Touch(float ax, float ay, float ex, float ey, bool open)
     {
         var g = Base(open);
@@ -32,80 +32,46 @@ public static class DoorReachReviewTests
         return AIBaseGuard.ReachOf(m, AIBaseGuard.StandTile(ex, ey, stand)).touch;
     }
 
-    sealed class Run2 { public bool swungShut, swung, done, shut; public float tOpen = -1f, tPass = -1f, tNote = -1f, tSwing = -1f, t; public int hits, presses; public string note = "", fail = "", observation = ""; }
-    // The attack's walk out through the door with the enemy standing still at (ex, ey). rule: 0 = as 61f57e6 (in reach and
-    // the door not held: swing), 1 = now (SwingNow: nothing between too); bodyBlock: the enemy's body keeps the AI 0.6 off
-    // and hits it every second (10); hitNowOnNote: the model takes "hit now" as soon as the blocked fact is there
-    static Run2 RunAttack(float ax, float ay, float ex, float ey, int rule, bool bodyBlock, bool hitNowOnNote)
+    // Another body occupies the far press spot during an ordinary door crossing.
+    static void BlockedPassage()
     {
         float doorX = -4f, doorY = -6f;
-        var r = new Run2(); var s = new DoorPassState();
+        const float ax = -4f, ay = -4.5f;
+        var s = new DoorPassState();
+        string observation = "";
         var b = new RemeasureTests.Body { x = ax, y = ay };
-        bool open = false, pressDone = true, hitNow = false; float t = 0f, nextHit = -1f; int hp = 100, hpOpen = -1;
+        bool open = false, pressDone = true;
+        const float ex = -4f, ey = -6.63f;
+        float t = 0f;
         for (int k = 0; k < 600; k++, t += RemeasureTests.Body.Dt)
         {
-            float dx = ex - b.x, dy = ey - b.y, d = (float)Math.Sqrt(dx * dx + dy * dy);
-            bool holds = AIDoorPass.HoldsDoor(s);
-            bool swing = rule == 0 ? d <= 1.3f && !holds : AIDoorPass.SwingNow(d, 1.3f, Touch(b.x, b.y, ex, ey, open), holds, hitNow);
-            if (swing) { r.swung = true; r.swungShut = !open; r.tSwing = t; break; }
-            if (s.phase == DoorPhase.Done) { r.done = true; break; }
-            if (s.phase == DoorPhase.Failed) { r.fail = s.fail; break; }
+            if (s.phase == DoorPhase.Done || s.phase == DoorPhase.Failed) break;
             var o = AIDoorPass.Step(s, DoorKind.Manual, doorX, doorY, 0f, -1f, b.x, b.y, open, pressDone, t);
-            if (o.observation != null) r.observation = o.observation;
-            if (s.phase == DoorPhase.Failed) { r.fail = s.fail; break; }   // the walk ends with it
+            if (o.observation != null) observation = o.observation;
+            if (s.phase == DoorPhase.Failed) break;
             if (!pressDone) pressDone = true;
-            if (o.press) { pressDone = false; r.presses++; if (RemeasureTests.Taken(b.x, b.y, o.fx, o.fy, doorX, doorY)) open = !open; }
-            if (open && hpOpen < 0) { hpOpen = hp; r.tOpen = t; }
-            if (s.phase == DoorPhase.Pass && r.tPass < 0f) r.tPass = t;
-            string note = AIDoorPass.BlockedNote(s, -4, -6, 0f, -1f, open, new List<(float x, float y)> { (ex, ey) }, hpOpen, hp);
-            if (note != "" && r.tNote < 0f) { r.tNote = t; r.note = note; if (hitNowOnNote) hitNow = true; }
-            float fx = dx / d, fy = dy / d;
-            bool shutNow = !open;
-            var sm = AIDoorPass.SkillMove(o.mx, o.my, () => DirectOk(b.x, b.y, fx, fy, shutNow), fx, fy);
+            if (o.press) { pressDone = false; if (RemeasureTests.Taken(b.x, b.y, o.fx, o.fy, doorX, doorY)) open = !open; }
+            var sm = AIDoorPass.SkillMove(o.mx, o.my, () => DirectOk(b.x, b.y, 0f, -1f, !open), 0f, -1f);
             var mv = AIDoorPass.BodyMove(true, o.mx, o.my, sm.x, sm.y);
             b.Step(mv.x, mv.y, doorX, doorY, false, !open);
-            if (bodyBlock)
-            {
-                float bx = b.x - ex, by = b.y - ey, bl = (float)Math.Sqrt(bx * bx + by * by);
-                if (bl < 0.6f) { b.x = ex + bx / Math.Max(bl, 1e-3f) * 0.6f; b.y = ey + by / Math.Max(bl, 1e-3f) * 0.6f; b.vx = b.vy = 0f; }
-                if (open && d <= 1.3f && t >= nextHit) { hp -= 10; r.hits++; nextHit = t + 1f; }
-            }
+            float bx = b.x - ex, by = b.y - ey, bl = (float)Math.Sqrt(bx * bx + by * by);
+            if (bl < 0.6f) { b.x = ex + bx / Math.Max(bl, 1e-3f) * 0.6f; b.y = ey + by / Math.Max(bl, 1e-3f) * 0.6f; b.vx = b.vy = 0f; }
         }
-        r.shut = !open; r.t = t;
-        return r;
+        Program.Check(open && s.phase != DoorPhase.Failed && observation.Contains("지나가지 못함"),
+            $"R2a. the blocked passage remains open and reports the obstruction: {observation}");
     }
 
     static void Recheck()
     {
-        // R1 (Ng5): the enemy pressed on the far side of the shut door (-4,-6) at (-4,-6.45); the AI comes from inside
-        var before = RunAttack(-4f, -4f, -4f, -6.45f, 0, false, false);
-        Program.Check(before.swungShut && before.presses == 0, $"R1a. (as 61f57e6) in reach at the inner press spot the attack swung at the shut door ({before.t:F1} s, no press)");
-        var after = RunAttack(-4f, -4f, -4f, -6.45f, 1, false, false);
-        // (in the model the AI passes the enemy's place; the first swing comes once both are on the far side, the door shut behind)
-        Program.Check(after.presses >= 2 && after.shut && after.fail == "" && (after.done || after.swung), $"R1b. now: no swing through the shut door; the door step opens, passes and closes first ({after.t:F1} s, {after.presses} presses, then {(after.swung ? "the swing" : "done")})");
         Program.Check(!Touch(-4f, -5.37f, -4f, -6.45f, false) && Touch(-4f, -5.37f, -4f, -6.45f, true), "R1c. 'nothing between' is the facts' touch: false through the shut door, true once it is open");
         // an enemy against an object next to the AI (its rounded tile the object's): nothing between (the 4-neighbour rule)
         var og = GuardGrid.Make(-5, -5, 11, GuardCell.Open); og.cell[og.Idx(1, 0)] = GuardCell.Closed;
         Program.Check(AIBaseGuard.ReachOf(AIBaseGuard.Reach(og, (0, 0)), (1, 0)).touch, "R1d. an enemy whose tile is an object's next to the AI: nothing between (the swing is not lost)");
 
-        // R2b: the door opened, the enemy's body on the far press spot (-4,-6.63) keeps the AI in the doorway and hits it
-        var wait = RunAttack(-4f, -4.5f, -4f, -6.63f, 1, true, false);
-        Program.Check(!wait.swung && !wait.shut && wait.hits >= 5 && wait.fail == "" && wait.observation.Contains("지나가지 못함"), $"R2a. a blocked passage reports '{wait.observation}' while preserving the choice until the model switches ({wait.hits} hits, door open)");
-        var offer = RunAttack(-4f, -4.5f, -4f, -6.63f, 1, true, true);
-        Program.Check(offer.tNote >= 0f && offer.tNote - offer.tPass < 0.2f && offer.note.Contains("먼 쪽 누를 자리를 막음") && offer.swung && offer.tSwing - offer.tNote < 0.3f && offer.hits <= 1,
-            $"R2b. the blocked fact is there {offer.tNote - offer.tPass:F2} s into the pass ('{offer.note}'); taking 'hit now' swings {offer.tSwing - offer.tNote:F2} s later ({offer.hits} hits)");
-        var ps = new DoorPassState { phase = DoorPhase.Close };
-        string hurt = AIDoorPass.BlockedNote(ps, -4, -6, 0f, -1f, true, new List<(float x, float y)> { (-8f, -10f) }, 100, 90);
-        string inDoor = AIDoorPass.BlockedNote(ps, -4, -6, 0f, -1f, true, new List<(float x, float y)> { (-4f, -6.1f) }, 100, 100);
-        string free = AIDoorPass.BlockedNote(ps, -4, -6, 0f, -1f, true, new List<(float x, float y)> { (-8f, -10f) }, 100, 100);
-        Program.Check(hurt.Contains("문을 연 뒤 맞음(체력 100→90)") && inDoor.Contains("문 칸에 있음") && free == "" && AIDoorPass.BlockedNote(new DoorPassState(), -4, -6, 0f, -1f, false, null, 100, 50) == "",
-            $"R2c. blocked: hit since the door opened ('{hurt}'), an enemy in the door tile ('{inDoor}'); nothing: no fact (and none before the door opened)");
-        Program.Check(AIDoorPass.SwingNow(1f, 1.3f, true, true, true) && !AIDoorPass.SwingNow(1f, 1.3f, true, true, false) && !AIDoorPass.SwingNow(1f, 1.3f, false, false, true) && AIDoorPass.SwingNow(1f, 1.3f, true, false, false),
-            "R2d. the swing: nothing between always; while the door step holds the door only after 'hit now'");
-        // R2a: the order is a fact on the attack option through a door and on the running step
+        BlockedPassage();
         var st = new DoorPassState { phase = DoorPhase.Pass };
         Program.Check(AIDoorPass.StepNote(st, -4, -6, true, true).Contains("닫기 전에는 치지 않음") && !AIDoorPass.StepNote(st, -4, -6, true, false).Contains("치지 않음") && AIDoorPass.NoSwingNote.Contains("최대 12초"),
-            $"R2e. '{AIDoorPass.NoSwingNote}' on the running attack's step and on the attack option through a door");
+            $"R2e. '{AIDoorPass.NoSwingNote}' on a step marked as waiting to swing");
 
         // R3: the last looks survive a restart (memory.json): a hole seen open is still open out of view
         var shape = Room(true, true).shape;

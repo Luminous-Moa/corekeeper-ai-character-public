@@ -16,46 +16,47 @@ public static class ReportPathTests
     // AIPlanner: Take when a report is built, Answered when its answer is applied, Lost on drop / failure / hold / stop.
     private static void Alerts()
     {
-        var g = new ReportAlert();
-        g.Add("곡괭이(slot 0) 내구도 25% — 닳음");
-        string r9 = g.Take();
-        Program.Check(r9 == "곡괭이(slot 0) 내구도 25% — 닳음" && g.Pending == null && g.InFlight == r9, "D8: the report takes the words; they ride with it");
-        g.Lost();   // #9's answer dropped
-        string r10 = g.Take();
-        Program.Check(r10 == r9, "D8: the answer was dropped: the next report carries the same words again");
+        var g = new AlertEventQueue<string>();
+        g.Add("곡괭이(slot 0) 내구도 25% — 닳음", s => s);
+        var r9 = g.Take(keyOf: s => s);
+        Program.Check(r9.Count == 1 && r9[0] == "곡괭이(slot 0) 내구도 25% — 닳음" && !g.HasPending && g.HasInFlight && g.InFlight[0] == r9[0], "D8: the report takes the words; they ride with it");
+        g.Lost(s => s);   // #9's answer dropped
+        var r10 = g.Take(keyOf: s => s);
+        Program.Check(r10.Count == 1 && r10[0] == r9[0], "D8: the answer was dropped: the next report carries the same words again");
         g.Answered();   // #10's answer applied
-        Program.Check(g.Take() == null && g.Pending == null && g.InFlight == null, "D8: once an answer is taken the words do not come again");
+        Program.Check(g.Take(keyOf: s => s).Count == 0 && !g.HasPending && !g.HasInFlight, "D8: once an answer is taken the words do not come again");
 
         // the request is cut (/ai hold) while a newer call came meanwhile: the older words go first, both once
-        var h = new ReportAlert();
-        h.Add("곡괭이 25%");
-        h.Take();
-        h.Add("검 0% — 부서짐");
-        h.Lost();
-        Program.Check(h.Pending == "곡괭이 25% / 검 0% — 부서짐" && h.InFlight == null, "D8: a cut report puts its words back in front of newer ones");
-        Program.Check(h.Take() == "곡괭이 25% / 검 0% — 부서짐", "D8: the report after the cut carries both");
-        h.Lost(); h.Lost();
-        Program.Check(h.Take() == "곡괭이 25% / 검 0% — 부서짐", "D8: lost twice: still one copy of each, never joined twice");
+        var h = new AlertEventQueue<string>();
+        h.Add("곡괭이 25%", s => s);
+        h.Take(keyOf: s => s);
+        h.Add("검 0% — 부서짐", s => s);
+        h.Lost(s => s);
+        Program.Check(string.Join(" / ", h.Pending) == "곡괭이 25% / 검 0% — 부서짐" && !h.HasInFlight, "D8: a cut report puts its words back in front of newer ones");
+        Program.Check(string.Join(" / ", h.Take(keyOf: s => s)) == "곡괭이 25% / 검 0% — 부서짐", "D8: the report after the cut carries both");
+        h.Lost(s => s); h.Lost(s => s);
+        Program.Check(string.Join(" / ", h.Take(keyOf: s => s)) == "곡괭이 25% / 검 0% — 부서짐", "D8: lost twice: still one copy of each, never joined twice");
         h.Answered();
 
         // an unsettled report (built but never sent, e.g. a throw): the next Take still carries its words
-        var u = new ReportAlert();
-        u.Add("a");
-        u.Take();
-        Program.Check(u.Take() == "a" && u.InFlight == "a", "D8: words of a report never settled go with the next one");
+        var u = new AlertEventQueue<string>();
+        u.Add("a", s => s);
+        u.Take(keyOf: s => s);
+        var u2 = u.Take(keyOf: s => s);
+        Program.Check(u2.Count == 1 && u2[0] == "a" && u.HasInFlight && u.InFlight[0] == "a", "D8: words of a report never settled go with the next one");
         u.Answered();
-        Program.Check(u.Take() == null, "D8: nothing left after the answer");
+        Program.Check(u.Take(keyOf: s => s).Count == 0, "D8: nothing left after the answer");
 
-        Program.Check(ReportAlert.Join(null, "x") == "x" && ReportAlert.Join("x", null) == "x" && ReportAlert.Join("", "") == null, "Join: empty sides");
-        Program.Check(ReportAlert.Join("x / y", "y") == "x / y" && ReportAlert.Join("y", "x / y") == "x / y", "Join: the same words are not added twice");
-
-        // the smelt words use the same carrier
-        var s = new ReportAlert();
-        s.Add("station:Furnace@36,-12 CopperBar 4개 다 됨");
-        s.Take(); s.Lost();
-        Program.Check(s.Take() == "station:Furnace@36,-12 CopperBar 4개 다 됨", "D8: smelt_alert comes back after a lost report too");
-        s.Clear();
-        Program.Check(s.Pending == null && s.InFlight == null, "Clear (world reset): nothing left");
+        // the smelt events use the same structured carrier
+        var sq = new AlertEventQueue<SmeltAlertEvent>();
+        var se = new SmeltAlertEvent { StationKey = "station:Furnace@36,-12", Output = "CopperBar", Expected = 4, PutUnix = 1000, AlertedAtUnix = 1030 };
+        sq.Add(se, e => e.DedupKey);
+        sq.Take(e => e.Clone(), e => e.DedupKey);
+        sq.Lost(e => e.DedupKey);
+        var back = sq.Take(e => e.Clone(), e => e.DedupKey);
+        Program.Check(back.Count == 1 && AIReportWorld.RenderSmeltAlert(back).Contains("station:Furnace@36,-12: 내가 넣어 둔 CopperBar 4개분"), "D8: smelt_alert comes back after a lost report too");
+        sq.Clear();
+        Program.Check(!sq.HasPending && !sq.HasInFlight, "Clear (world reset): nothing left");
     }
 
     // D3: report #3 (host_said '용광로에 구리 주괴 4개 제련할 재료 넣어 줘') answered set smelt put + order follow; the step was
@@ -91,7 +92,7 @@ public static class ReportPathTests
     private static void SameWordsAgain()
     {
         var changes = new List<string>();
-        OrderChanged cb = (o, was, why) => changes.Add($"#{o.Id} {was}->{o.State}: {why}");
+        OrderChanged cb = (o, was, why, _) => changes.Add($"#{o.Id} {was}->{o.State}: {why}");
         const string line = "@Gemini 용광로에 구리 주괴 4개 제련할 재료 넣어 줘";
         var b = new AIHostOrders();
         var o2 = new HostOrder { Id = 2, Text = line, At = 427f, State = "받음" }; b.Add(o2, cb);

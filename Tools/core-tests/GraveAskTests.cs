@@ -311,7 +311,7 @@ public static class GraveAskTests
 
         // wiring (text; the Unity side is not compiled here)
         string vit = N(Src("AICombat.cs") + Src("AIVitals.Report.cs")), plan = N(Src("AIPlanner.cs")), rep = N(Src("AIPlanReport.cs")), gat = N(Src("AIReportGather.cs")), chat = N(Src("AIPlayerSpikeMod.Chat.cs"));
-        Program.Check(plan.Contains("        if (!string.IsNullOrEmpty(a.say))\n        {\n            Say(a.say);\n            try { AIVitals.GraveHelpSaid(a.decision, a.say, an != null && an.HelpGrave); }")
+        Program.Check(plan.Contains("        if (!string.IsNullOrEmpty(a.say))\n        {\n            S._ansTaken = true;\n            Say(a.say);\n            try { AIVitals.GraveHelpSaid(a.decision, a.say, an != null && an.HelpGrave); }")
                 && plan.Contains("catch (Exception e) { AIPlayerSpikeMod.LogError(\"GRAVE: asking whether the say is a help request failed; the answer is applied as it is\", e); }")
                 && !plan.Contains("sayHeld") && !plan.Contains("GraveHelpSay("),
             "wiring (2026-11-23): the answer's say is always said at once, then asked about (with the help mark for the log; a failure is logged and the answer goes on — 검수 1-2); nothing held, nothing dropped from the answer");
@@ -357,14 +357,14 @@ public static class GraveAskTests
             Program.Check(orLine.Contains("\"kind\": \"field\"") && !orLine.Contains("\"fixed\""),
                 "brief (review HEAD C2): the open_requests line is a field section shown only with open requests — not in the cached fixed part");
         }
-        int gate = plan.IndexOf("        if (!string.IsNullOrEmpty(a.say))\n        {\n            Say(a.say);\n            try { AIVitals.GraveHelpSaid("), askBranch = plan.IndexOf("if (a.decision == \"keep\" || a.decision == \"ask\")");
+        int gate = plan.IndexOf("        if (!string.IsNullOrEmpty(a.say))\n        {\n            S._ansTaken = true;\n            Say(a.say);\n            try { AIVitals.GraveHelpSaid("), askBranch = plan.IndexOf("if (a.decision == \"keep\" || a.decision == \"ask\")");
         Program.Check(gate > 0 && askBranch > gate, "wiring (2026-11-19 item 4): every decision's say, ask included, is asked about before the decision's branch");
         Program.Check(plan.Contains("AIVitals.GraveHelpHeard(text, direct);") && plan.Contains("public static void OnHostSaid(World server, Entity player, string text, int lineSeq = 0, bool direct = true)"),
             "wiring: the host's line comes with whether it names this member");
         Program.Check(chat.Contains("AIPlanner.OnHostSaid(server, _serverPlayer, said, hostLine.Seq, AIMention.Spans(text, MentionNames).Exists(s => s.Name.Id == a.Id));"),
             "wiring (review fix): direct = the line names this member (not only @모두)");
-        int settled = plan.IndexOf("private static void AlertsSettled(bool taken)");
-        Program.Check(settled > 0 && plan.IndexOf("AIVitals.GraveHelpAnswered(taken);", settled) > settled && plan.IndexOf("AIVitals.GraveHelpAnswered(taken);", settled) < plan.IndexOf("if (taken) {", settled),
+        int settled = plan.IndexOf("private static void AlertsSettled(int reportId, bool taken)");
+        Program.Check(settled > 0 && plan.IndexOf("AIVitals.GraveHelpAnswered(taken);", settled) > settled && plan.IndexOf("AIVitals.GraveHelpAnswered(taken);", settled) < plan.IndexOf("FindTold(S.FindAlert.Answered());", settled),
             "wiring (review fix): the answer taken or lost settles the carried reply (with the report's alerts)");
         Program.Check(gat.Contains("AIVitals.SettleAsks(F.Unix);") && rep.Contains("string openReq = AIReportVitals.OpenRequestsField(f.Vitals, Esc);") && rep.Contains("if (openReq != \"\") sb.Append(openReq);")
             && gat.IndexOf("AIVitals.SettleAsks(") > gat.IndexOf("AIVitals.PruneLosses(F.NowT);") && gat.IndexOf("AIVitals.PruneLosses(F.NowT);") > 0

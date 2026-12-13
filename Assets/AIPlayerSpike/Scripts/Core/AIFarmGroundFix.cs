@@ -109,6 +109,12 @@ public sealed class GroundFixDig
         if (_first >= 0f && now - _first > AIFarmGroundFix.PressSeconds) return $"{AIFarmGroundFix.PressSeconds:0}초 안에 깨지지 않음";
         return null;
     }
+    public string CutShape(float now)
+    {
+        if (Presses >= Limit) return "#번 눌러도 깨지지 않음";
+        if (_first >= 0f && now - _first > AIFarmGroundFix.PressSeconds) return "#초 안에 깨지지 않음";
+        return null;
+    }
 }
 
 /// <summary>The ground fix's memory of tiles left out and lines said, one a world (not saved).</summary>
@@ -243,15 +249,6 @@ public static class AIFarmGroundFix
         if (OpenRow(grounds) != null) return "기지에 메우지 않은 구덩이가 있음";
         return "";
     }
-
-    /// <summary>The take of one block for a fix tile out of a base chest (AIFarmGroundFixRun.Offer): a life selection of its own — inventory /
-    /// take the block, 1, not the goal's (MatchesGoal false: no goal progress, never satisfied) — so the choice surface keeps it among the
-    /// choices (a take with no life selection goes to the bag menu only).</summary>
-    public static LifeSelection TakeLife(string item, int goalRevision)
-        => new LifeSelection { Branch = "inventory", Mode = "take", Item = item ?? "", RequestedCount = 1, OfferedCount = 1, GoalRevision = goalRevision, Goal = null, MatchesGoal = false };
-    /// <summary>The words the take's option starts with: the chest in view — the take; out of view — the walk to it.</summary>
-    public static string TakeWords(string item, bool inView)
-        => inView ? $"밭 바닥 고르기 준비: 상자에서 {item} 꺼냄 — " : $"밭 바닥 고르기 준비: {item}을(를) 꺼낼 상자로 가기 — ";
 
     /// <summary>A block of the tileset in my bag or a base chest.</summary>
     public static bool HasBlock(IList<GroundFixBlock> blocks, string tileset)
@@ -511,5 +508,31 @@ public static class AIFarmGroundFix
         if (blockShort != null && blockShort.Count > 0) parts.Add("블록 모자람: " + string.Join(", ", blockShort));
         if (water != null) parts.AddRange(water);
         return string.Join(" · ", parts);
+    }
+}
+
+/// <summary>Batch-fetch sizing and chest ordering for ground-fix blocks.</summary>
+public static class FarmGroundFixBatchRules
+{
+    public static int AskCount(int needCount, int bagRoom, out bool bagFull)
+    {
+        if (bagRoom <= 0)
+        {
+            bagFull = true;
+            return 0;
+        }
+        bagFull = false;
+        return Math.Max(1, Math.Min(needCount, bagRoom));
+    }
+
+    public static int CompareChestPriority(int cntA, float distA, int ax, int ay, int cntB, float distB, int bx, int by, int ask)
+    {
+        bool fullA = cntA >= ask;
+        bool fullB = cntB >= ask;
+        if (fullA != fullB) return fullA ? -1 : 1;
+        int cmp = distA.CompareTo(distB);
+        if (cmp != 0) return cmp;
+        if (ax != bx) return ax.CompareTo(bx);
+        return ay.CompareTo(by);
     }
 }

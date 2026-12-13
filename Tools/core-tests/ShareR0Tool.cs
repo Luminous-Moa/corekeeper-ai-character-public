@@ -55,7 +55,7 @@ public static class ShareR0Tool
             }
             board.RemoveMember(me);
             var (bx, by) = BaseOf(r);
-            var team = AIShareBoard.BuildTeam(board, me, mine, bx, by, new List<TeamSharedRow>(), "", x => Ago(ms - x), ms);
+            var team = AIShareBoard.BuildTeam(board, me, mine, bx, by, new List<TeamSharedRow>(), null, x => Ago(ms - x), ms);
             var nr = NewForm(r, team);
             string cid = $"c{++n:000}";
             oldW.Append("{\"id\":\"").Append(cid).Append("\",\"member\":\"").Append(me).Append("\",\"report_id\":").Append(id).Append(",\"report\":").Append(Json(r)).Append("}\n");
@@ -151,7 +151,7 @@ public static class ShareR0Tool
     }
 
     // the new form: team after smelt_stations; places / smelt_stations / chests less what team.base carried; doing left out for members
-    static Dictionary<string, object> NewForm(Dictionary<string, object> r, TeamText team)
+    static Dictionary<string, object> NewForm(Dictionary<string, object> r, TeamFacts team)
     {
         var o = new Dictionary<string, object>(StringComparer.Ordinal);
         bool has = AIShareBoard.HasTeam(team);
@@ -159,19 +159,19 @@ public static class ShareR0Tool
         foreach (var kv in r)
         {
             object v = kv.Value;
-            if (has && kv.Key == "places") v = Strs(r, "places").FindAll(p => { if (p.Contains("구역의 상자")) return true; int sp = p.IndexOf(' '); string key = sp < 0 ? p : p.Substring(0, sp); return !team.ShownIds.Contains(key); }).ConvertAll(x => (object)x);
+            if (has && kv.Key == "places") v = Strs(r, "places").FindAll(p => { if (p.Contains("구역의 상자")) return true; int sp = p.IndexOf(' '); string key = sp < 0 ? p : p.Substring(0, sp); return !team.HasShownId(key); }).ConvertAll(x => (object)x);
             else if (has && kv.Key == "smelt_stations")
             {
                 var l = new List<object>();
                 foreach (var s in Strs(r, "smelt_stations"))
                 {
                     var a = Smelt.Match(s);
-                    if (!a.Success || !team.ShownIds.Contains(a.Groups[1].Value)) { l.Add(s); continue; }
+                    if (!a.Success || !team.HasShownId(a.Groups[1].Value)) { l.Add(s); continue; }
                     var ld = LoadRe.Match(s); if (ld.Success) l.Add(AIShareBoard.SmeltLoadOnly(a.Groups[1].Value, ld.Groups[1].Value, int.Parse(ld.Groups[2].Value)));
                 }
                 v = l;
             }
-            else if (has && kv.Key == "chests") v = Strs(r, "chests").FindAll(c => { var ch = ChestText.Match(c); return !ch.Success || !team.ShownIds.Contains(AIShareBoard.ChestKey(ch.Groups[1].Value, int.Parse(ch.Groups[2].Value), int.Parse(ch.Groups[3].Value))); }).ConvertAll(x => (object)x);
+            else if (has && kv.Key == "chests") v = Strs(r, "chests").FindAll(c => { var ch = ChestText.Match(c); return !ch.Success || !team.HasShownId(AIShareBoard.ChestKey(ch.Groups[1].Value, int.Parse(ch.Groups[2].Value), int.Parse(ch.Groups[3].Value))); }).ConvertAll(x => (object)x);
             else if (has && kv.Key == "visible_players" && v is List<object> vp)
             {
                 var l = new List<object>();
@@ -179,7 +179,7 @@ public static class ShareR0Tool
                 v = l;
             }
             o[kv.Key] = v;
-            if (has && kv.Key == "smelt_stations") o["team"] = ExpJson.Parse("{" + AIShareBoard.TeamJson(team, Esc) + "}") is Dictionary<string, object> tj ? tj["team"] : null;
+            if (has && kv.Key == "smelt_stations") o["team"] = ExpJson.Parse("{" + AIShareBoard.RenderTeamJson(team, Esc) + "}") is Dictionary<string, object> tj ? tj["team"] : null;
         }
         return o;
     }

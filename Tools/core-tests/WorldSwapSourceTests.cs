@@ -57,11 +57,16 @@ public static class WorldSwapSourceTests
         string brain = Body(Src("AIBrain.cs"), "public static void Reset()"), goals = Src("AIGoals.cs");
         string widen = Body(Src("AIBasePlan.Widen.cs"), "static void LeaveWidenSession()"), store = Src("AIBaseWidenStoreRun.cs");
         Check(brain.Contains("AIGoals.ResetObservation();") && brain.IndexOf("AIGoals.ResetObservation();", StringComparison.Ordinal) > brain.IndexOf("Goal = new AIGoal();", StringComparison.Ordinal)
-              && goals.Contains("public static void ResetObservation() { var s = S; s.Completion = s.Blocked = s.CompletionReview = s.CompletionGuidance = \"\"; }"),
-            "AIBrain.Reset clears the goal's observation words (completion, blocked, review, guidance; the judge's rev count kept) with the goal");
+              && goals.Contains("public static void ResetObservation() { var s = S; s.Completion = s.Blocked = \"\"; s.CompletionFact = GoalCompletionFact.Empty; s.BlockedFact = GoalBlockedFact.Empty; }"),
+            "AIBrain.Reset clears the goal's observation fields (completion, blocked; the judge's rev count kept) with the goal");
         string reset = Body(Src("AIPlanner.cs"), "public static void Reset(string why = \"reset\")");
-        Check(reset.Contains("S.LastEnd = null; S.LastEventLine = null; S.LastEventOf = null; S.DownGoal = null;") && reset.Contains("S.LastDecision = null;"),
-            "AIPlanner.Reset clears the last goal (its text, time, why, source), the last end and the last decision (프롬프트 구조 2단계): the next join's first report has no goal, why_ended or last_decision of the last world");
+        Check(reset.Contains("S.LastEnd = null; S.DownGoal = null;")
+              && reset.Contains("ClearEvents(resetSeq: true);")
+              && reset.Contains("S.Delivery = null;")
+              && reset.Contains("S.DownGoalGen = 0;")
+              && reset.Contains("S.LastAnsweredReportId = 0; S.LastAnsweredReportUnix = 0; S.LastAnsweredEventSeq = 0;")
+              && reset.Contains("S.LastDecision = null;"),
+            "AIPlanner.Reset clears the last goal (its text, time, why, source), the last end, delivery, event queue, interval boundary and the last decision (프롬프트 구조 2·8a단계): the next join's first report has no stale state of the last world");
         Check(widen.Contains("AIBaseWidenStoreRun.Forget();") && store.Contains("internal static void Forget() { _noMake.Clear(); _hostSince.Clear(); }"),
             "the widen session left (a world left): the chests' 'no chest can be made' and host-wait times forgotten (the next world's d1 is another job)");
     }

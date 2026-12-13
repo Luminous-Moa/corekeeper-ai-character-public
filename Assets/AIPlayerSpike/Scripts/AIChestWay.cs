@@ -24,12 +24,12 @@ public static class AIChestWay
 
     // A check that may search: a NoWay record answers; else AIInventory.ErrandRoute (a plan that reaches the chest writes Found there);
     // no plan at all → NotFound here, from where the member stands, with the walk's words. A first leg (partial) is no record either way.
-    internal static ChestWay Check(World world, Entity player, AIBase.ChestMem chest)
+    internal static ChestWay Check(World world, Entity player, AIBase.ChestMem chest, AITunnel.MaterialPlans materialPlans = null)
     {
         if (chest == null) return default(ChestWay);
         var known = Of(chest.tile);
         if (known.NoWay) return known;
-        AIInventory.ErrandRoute(world, player, chest, out int steps, out string why);
+        AIInventory.ErrandRoute(world, player, chest, out int steps, out string why, materialPlans: materialPlans);
         if (steps >= 0) return Of(chest.tile);
         NotFound(chest.tile, AIBody.TileOf(AIBody.Pos(world, player)), why);
         return Of(chest.tile);

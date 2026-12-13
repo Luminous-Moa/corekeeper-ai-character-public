@@ -94,7 +94,7 @@ public static class Combat2bFixTests
             && sense.Contains("st.PrevHp = hp; st.Hp = hp; st.PrevMax = maxNow;")
             && sense.Contains("HpIsHit = st.HurtNow"),
             "낮-4 wiring: the sense reads this frame's max with conditions and takes the hit from Core's HitDrop (the measure's HpIsHit and the hook's hitValues follow it)");
-        int iSet = cmds.IndexOf("em.SetComponentData(player, h);"), iNote = cmds.IndexOf("if (AITestSwitches.CombatScript) AICombatSense.NoteTestHp(hpv);");
+        int iSet = cmds.IndexOf("em.SetComponentData(player, h);"), iNote = cmds.IndexOf("AICombatSense.NoteTestHp(hpv);");
         Program.Check(iSet > 0 && iNote > iSet && iNote - iSet < 120 && sense.Contains("public static void NoteTestHp(int hp) { var s = Cur; s.TestHpTo = hp; s.TestHpFrame = Time.frameCount; }"),
             "낮-4 wiring: the test command 'hp' notes the value it set (only with the combat script on), per member, with the frame");
     }
@@ -117,7 +117,7 @@ public static class Combat2bFixTests
         var f1 = f0; f1.BuffLeft = 7.5f;
         var c0 = AICombatDecide.EatRule(f0, P); var c1 = AICombatDecide.EatRule(f1, P);
         Program.Check(c0.Eat && !c1.Eat && c1.Rule == "buff", "낮-1 buff: on the fresh read (7.5 s left) the rows say buff (no eat), where the cached 0.0 said eat — " + c0.Rule + " / " + c1.Rule);
-        // 검수 낮-9: the decision model ate LarvaMeat at 10.00; the script's rows at 10.10 read buffLeft 0 (not on yet, even read again)
+        // 검수 낮-9: the member ate LarvaMeat at 10.00; the script's rows at 10.10 read buffLeft 0 (not on yet, even read again)
         // → held; at 10.35 still held; at 10.60 the buff is on (19.5 s) → buff, no eat. Without the hold 10.10 ate a second one.
         {
             float ateAt = 10f; var calls = new List<string>();

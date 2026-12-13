@@ -117,8 +117,8 @@ public static class HomeFleeTests
                 && canStart.IndexOf("if (plan.Pending)", StringComparison.Ordinal) < canStart.IndexOf("st.LatchCannotFlee(\"① \" + plan.Why, now, P);", StringComparison.Ordinal)
                 && fl.Contains("if (!ft.Done) { lastWayPending = true; return (null, \"물러날 곳 쪽 길을 창 안에서 계산하는 중(전투 차선)\"); }") && fl.Contains("}, out bool exact, () => lastWayPending);")
                 && fl.Contains("if (pending) _st.LatchFleePending(why, now, P); else _st.LatchCannotFlee(why, now, P);") && fl.Contains("_fPending = !plan.Ok && plan.Pending;")
-                && fl.Contains("if (pending && table == CombatHandAnswer.LetGo && _st.HasArm) fight = true;")
-                && sk.Contains("if (_st.FleeRetry || _st.FleePending(now)) bin.NoStrike = true;") && sk.Contains("if (_st.FleePending(now)) return BodyInput.Idle;")
+                && fl.Contains("if (pending && table == CombatHandAnswer.None && _st.HasArm) fight = true;")
+                && sk.Contains("if (_st.FleeRetry || _st.FleePending(now)) bin.NoStrike = true;") && sk.Contains("if (_st.FleePending(now)) { _st.EngageClockPending = true; return BodyInput.Idle; }")
                 && sk.Contains("{ if (!_st.FleePending(now)) _st.LatchCannotFlee(_st.CannotFleeWhy, now, P); return false; }");
             Program.Check(!wait.Ok && wait.Pending && ex1 && !none.Ok && !none.Pending && ex2 && done.Ok && !done.Pending && ex3 && !old.Pending && ex4 && shortWait && longHold && wired,
                 $"HF7 (검수 3 M4). the last way still searched on the combat lane: the plan is Pending (not 'no way': {wait.Why}), and 'cannot flee' holds {P.FleePendingSeconds:F2}s, not {P.CannotFleeHoldSeconds:F0}s — the leave is judged again then and takes the finished way; a real 'no way' still holds 15 s; the body dodges with no strike meanwhile and a non-health leave is not let go ({wired})");
@@ -136,7 +136,7 @@ public static class HomeFleeTests
             int nl = cb.IndexOf("private bool NextLeg(", StringComparison.Ordinal), ol = cb.IndexOf("private bool OldLeg(", StringComparison.Ordinal);
             bool retreat = nl > 0 && ol > nl && cb.Substring(nl, ol - nl).Contains("AIHomePath.Ask(server, me, _point, legTiles + 1, pos, blocked)") && !cb.Substring(nl, ol - nl).Contains("AITunnel.Plan(")
                 && cb.Contains("int legTiles = AIRetreatWaypoint.LegTiles;") && cb.Contains("var t = home.Way[math.min(home.Way.Count, legTiles) - 1];")
-                && cb.Contains("wp = GotoSkill.RangeEnd(this, $\"SKILL {Name}: {Key}\", server, player, new int2(t.x, t.y), blocked, out _);");
+                && cb.Contains("wp = TunnelSkill.RangeEnd(this, $\"SKILL {Name}: {Key}\", server, player, new int2(t.x, t.y), blocked, out _);");
             int worker = mod.IndexOf("AIPathWorker.Frame(server)", StringComparison.Ordinal), members = mod.IndexOf("foreach (var a in AIAgent.All)\n        {\n            using (AIAgent.Enter(a))\n            {\n                long t0", StringComparison.Ordinal);
             bool frame = worker > 0 && members > worker && hp.Contains("AIBrain.PrepBorrow(frame, Lanes.Borrowed);") && pr.Contains("internal static void PrepBorrow(int frame, double ms) => _prepQueue.Borrow(frame, ms);")
                 && ag.Contains("AIPathWorker.Window.LineAndReset(secs, AIHomePath.TailAndReset()") && tv.Contains("if (s.HomeChanges.Count < HomeChangesMax) s.HomeChanges.Add(key); else s.HomeOverflow = true;")

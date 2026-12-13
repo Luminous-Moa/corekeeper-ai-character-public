@@ -474,6 +474,7 @@ public static class AIDetonateRules
     }
     public static string MineRailText((int x, int y) wall, (int x, int y) at, float dist, float radius)
         => AIRail.Refuse($"폭발 벽 ({wall.x},{wall.y})을 캐면 터지는데 레일 ({at.x},{at.y})이 무리에서 {AIFmt.F(dist, 1)}칸(한도 {AIFmt.F(RLink(radius) + 1f, 2)}칸) — 캐지 않음");
+    public static string MineRailShape => AIRail.Refuse("폭발 벽 (#,#)을 캐면 터지는데 레일 (#,#)이 무리에서 #칸(한도 #칸) — 캐지 않음");
 
     public static bool Judge(Facts f, out string why)
     {

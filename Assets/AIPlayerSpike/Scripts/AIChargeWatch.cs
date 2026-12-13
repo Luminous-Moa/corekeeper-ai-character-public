@@ -1,6 +1,4 @@
-// AIChargeWatch — the charge state of charging enemies (now: MushroomBrute) read from the server, for the close-fight
-// observation, options and the emergency "anticipation started" trigger (combat stage 2,
-// work/2026-11/2026-11-05-전투-적용-계획.md). Read only: the game state is never written.
+// Charge state read once a frame for the combat script and its measurement logs.
 // Source of the reading: the stage-0 probe (combat-s0 AIBruteProbe.cs): StateInfoCD.currentState == Charge and
 // ChargeAttackStateCD.internalState / targetEntity / targetDirection / chargeConnected / cooldownTimer. Phase lengths are
 // counted in server ticks seen by this watch (the timers read outside the system were ~0.14 s off, 2-측정.md §3 — read then
@@ -25,8 +23,7 @@ using UnityEngine;
 
 public static class AIChargeWatch
 {
-    // Measured prediction profile only. Generic hit/approach/step and weapon-use controls are offered separately by
-    // AICombatOptions to every observed enemy, including enemies without a readable/measured charge profile.
+    // Measured prediction profile for charging enemies.
     public static bool IsCharger(ObjectID id) => id == ObjectID.MushroomBrute;
     // (live-2d1a-2 결함 B: the end line's HIT is AICombatCommit.WatchHit on one frame's drop — MinHit 1 counted hunger)
 
@@ -48,10 +45,6 @@ public static class AIChargeWatch
     private static int _frame = -1;
     private static uint _tick; private static float _rate = 20f;
     private static World _world;
-    // anticipation-start events (emergency trigger): sequence, brute, its target. The sequence is never reset (the
-    // characters keep the last one they saw).
-    private static int _seq;
-    private static readonly List<(int seq, Entity brute, int idx, int n, Entity target, float t)> _events = new List<(int, Entity, int, int, Entity, float)>();
     private static readonly List<V2> _ais = new List<V2>();
 
     public static float Seconds(uint ticks) => ticks / _rate;
@@ -59,11 +52,11 @@ public static class AIChargeWatch
     // Measurement lines only with the test switch (review F1).
     private static void MLog(string s) { if (AITestSwitches.Test) AIPlayerSpikeMod.Log(s); }
 
-    // The world changed (or is unloading): forget every charger and event of the old one.
+    // The world changed (or is unloading): forget every charger of the old one.
     public static void Reset(string why)
     {
-        if (_brutes.Count > 0 || _events.Count > 0) using (AIAgent.Enter(null)) MLog($"CHARGE watch reset ({why}): forgot {_brutes.Count} charger(s), {_events.Count} event(s)");
-        _brutes.Clear(); _events.Clear(); _frame = -1; _tick = 0; _world = null;
+        if (_brutes.Count > 0) using (AIAgent.Enter(null)) MLog($"CHARGE watch reset ({why}): forgot {_brutes.Count} charger(s)");
+        _brutes.Clear(); _frame = -1; _tick = 0; _world = null;
     }
 
     // Once per frame, from the decision loop of a character whose AI is on (AIBrain.Tick).
@@ -168,7 +161,6 @@ public static class AIChargeWatch
                 b.chargeN++; b.antStart = now; b.antPos = b.pos; b.target = c.targetEntity; b.picks.Clear(); b.firstMove = -1f; b.connectRun = -1f;
                 b.targetHp0 = b.target != Entity.Null && em.Exists(b.target) && em.HasComponent<HealthCD>(b.target) ? em.GetComponentData<HealthCD>(b.target).health : -1;
                 b.targetHpLast = b.targetHp0; b.hitDrop = 0; b.hitSeen = false;
-                _seq++; _events.Add((_seq, b.e, b.idx, b.chargeN, b.target, now)); while (_events.Count > 16) _events.RemoveAt(0);
             }
             if (ph == ChargePhase.Vulnerable && old != ChargePhase.Vulnerable) { b.connectTick = tick; b.connectRun = math.distance(b.pos.xz, b.antPos.xz); }
             if (ph == ChargePhase.Ready && old != ChargePhase.Ready) { b.exitTick = tick; b.exited = true; End(em, b, old, now); }
@@ -228,31 +220,6 @@ public static class AIChargeWatch
         return v;
     }
 
-    // One anticipation aimed at a character (the emergency trigger).
-    public struct Anticipation { public Entity brute; public int idx, n; public float at; }
-
-    // The anticipations that started since `seen` and target this player (oldest first). Moves `seen` on.
-    public static void NewAnticipations(Entity player, ref int seen, List<Anticipation> into)
-    {
-        foreach (var ev in _events)
-        {
-            if (ev.seq <= seen) continue;
-            if (ev.target == player) into.Add(new Anticipation { brute = ev.brute, idx = ev.idx, n = ev.n, at = ev.t });
-        }
-        if (_events.Count > 0) seen = math.max(seen, _events[_events.Count - 1].seq);
-    }
-
-    // That charge (brute, its charge number) is still under way (anticipation or charging); pos: where the brute is now.
-    public static bool ChargeStillOn(Entity brute, int n, out V2 pos)
-    {
-        pos = default;
-        if (!_brutes.TryGetValue(brute, out var b)) return false;
-        pos = new V2(b.pos.x, b.pos.z);
-        return b.chargeN == n && (b.phase == ChargePhase.Anticipation || b.phase == ChargePhase.Charging);
-    }
-
-    public static int Seq => _seq;
-
     // A choice applied during a charge aimed at this player (for the CHARGE end line).
     public static void NotePick(Entity player, int req, string key, string pred, float now)
     {
@@ -261,7 +228,7 @@ public static class AIChargeWatch
                 b.picks.Add($"#{req} {key} pred={pred} @+{now - b.antStart:F2}s phase={b.phase}");
     }
 
-    // The first move of a short move during a charge aimed at this player.
+    // First movement of the dodge during a charge aimed at this player.
     public static void NoteMove(Entity player, float now)
     {
         foreach (var b in _brutes.Values)

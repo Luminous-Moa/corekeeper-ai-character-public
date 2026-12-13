@@ -13,7 +13,6 @@
 //   closes the host goal it replaces. A 멈춤 instruction is closed for good.
 using System;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using System.Text;
 
 public sealed class HostOrder
@@ -21,6 +20,7 @@ public sealed class HostOrder
     public int Id;          // 1, 2, … per member (AIPlanner.State.HostOrderSeq)
     public string Text;     // the chat line or "/ai goal …"
     public float At;        // when it was given (realtime seconds)
+    public long Unix;       // when it was given (UTC Unix seconds)
     public string State;    // 받음 / 따름 / 미룸 / 막힘 (open) · 포기 / 끝남 / 답함 / 멈춤 / 밀려남 (closed)
     // why it is in that state, as a value drawn when a report is built (AIHostOrders.NoteText): the fixed words (Note), the result
     // that changed it (NoteResult: AIStepResult.OrderNote), or the answer that changed it (NoteReport: its report number, NoteWhy:
@@ -35,10 +35,38 @@ public sealed class HostOrder
     // 제작쪽 검수 2 N1: the host's chat line or command this instruction came from, the same for every member it went to
     // ("chat#<seq>" of AIPlanner.Chat, "cmd#<n>" of a /ai command); "" when not known (then the key falls back to At)
     public string Line = "";
+    public int ChatSeq;
+    public bool IsCmd;
     // the goal a /ai goal instruction set, as values (AIPlanner.OnHostGoal); null for a chat line. The bridge reads it beside the
     // report (body goal_facts.orders[].goal, Core/AIReportGoal.BridgeJson)
     public OrderGoal Goal;
     public bool Open => AIHostOrders.IsOpen(State);
+
+    public HostOrder Copy() => CopyOf(this);
+
+    public static HostOrder CopyOf(HostOrder src)
+    {
+        if (src == null) return null;
+        var copy = new HostOrder();
+        copy.Id = src.Id;
+        copy.Text = src.Text;
+        copy.At = src.At;
+        copy.Unix = src.Unix;
+        copy.State = src.State;
+        copy.Note = src.Note;
+        copy.NoteResult = StepResult.CopyOf(src.NoteResult);
+        copy.NoteReport = src.NoteReport;
+        copy.NoteWhy = src.NoteWhy;
+        copy.Source = src.Source;
+        copy.HasHostTile = src.HasHostTile;
+        copy.HostX = src.HostX;
+        copy.HostY = src.HostY;
+        copy.Line = src.Line;
+        copy.ChatSeq = src.ChatSeq;
+        copy.IsCmd = src.IsCmd;
+        copy.Goal = OrderGoal.CopyOf(src.Goal);
+        return copy;
+    }
 }
 
 // The goal values a /ai goal instruction set: its kind's wire word (craft, gather, …), its item ("" for none) and its count
@@ -46,10 +74,22 @@ public sealed class OrderGoal
 {
     public string Do = "", Item = "";
     public int Count;
+
+    public OrderGoal Copy() => CopyOf(this);
+
+    public static OrderGoal CopyOf(OrderGoal src)
+    {
+        if (src == null) return null;
+        var copy = new OrderGoal();
+        copy.Do = src.Do;
+        copy.Item = src.Item;
+        copy.Count = src.Count;
+        return copy;
+    }
 }
 
-// A state change that happened (the order already has its new state): was, why.
-public delegate void OrderChanged(HostOrder o, string was, string why);
+// A state change that happened (the order already has its new state): was, why, and the source carried before the change.
+public delegate void OrderChanged(HostOrder o, string was, string why, string wasSource);
 
 // The note a state change leaves (HostOrder's note values): fixed words, a result, or an answer (its report number and why)
 public struct OrderNoteValue
@@ -93,9 +133,10 @@ public sealed partial class AIHostOrders
     {
         if (o == null || st == null || st == o.State) return false;
         string was = o.State;
+        string wasSource = o.Source ?? "";
         o.State = st; SetNote(o, note);
         if (st != "따름") o.Source = null;
-        cb?.Invoke(o, was, why);
+        cb?.Invoke(o, was, why, wasSource);
         return true;
     }
     static void SetNote(HostOrder o, OrderNoteValue n) { o.Note = n.Words; o.NoteResult = n.Result; o.NoteReport = n.Report; o.NoteWhy = n.Why; }
@@ -119,17 +160,6 @@ public sealed partial class AIHostOrders
             return $"네 지난 답(보고 #{o.NoteReport})의 까닭: {o.NoteWhy}";
         }
         return o.Note;
-    }
-
-    // The reason of an order event ("호스트 지시 #k을 {state}({…})"), the change just made: an answer's change (its note is that answer's)
-    // points to last_decision, which carries the answer's why, keeping the words before the why ("hold"); other changes their words.
-    // The event goes with the next report, built after that answer was applied as last_decision.
-    public static string EventWhy(HostOrder o, string why)
-    {
-        string w = why ?? "";
-        if (o == null || o.NoteReport <= 0 || string.IsNullOrEmpty(o.NoteWhy) || !w.EndsWith(o.NoteWhy, StringComparison.Ordinal)) return w;
-        string head = w.Substring(0, w.Length - o.NoteWhy.Length).TrimEnd(' ', ':');
-        return (head == "" ? "" : head + ", ") + AIStepResult.AnswerPointer(o.NoteReport);
     }
 
     // A new instruction becomes the latest. Earlier open ones stay; past MaxOpen open the oldest open is pushed out.
@@ -187,6 +217,17 @@ public sealed partial class AIHostOrders
     }
 
     public void Clear() => _list.Clear();
+
+    public AIHostOrders Clone() => CloneOf(this);
+
+    public static AIHostOrders CloneOf(AIHostOrders src)
+    {
+        if (src == null) return null;
+        var copy = new AIHostOrders();
+        for (int i = 0; i < src._list.Count; i++)
+            copy._list.Add(HostOrder.CopyOf(src._list[i]));
+        return copy;
+    }
 
     // Tracks host orders explicitly given "follow" in this answer and those newly switched to "따름" by it.
     public sealed class KeepFollowTargets
@@ -381,36 +422,60 @@ public sealed partial class AIHostOrders
         => $"{{\"id\":{o.Id},\"text\":\"{esc(o.Text)}\",\"ago_s\":{(int)(now - o.At)},\"state\":\"{esc(o.State)}\"{(string.IsNullOrEmpty(note) ? "" : $",\"note\":\"{esc(note)}\"")}}}";
 }
 
-// The order events an answer's change wrote with a pointer to last_decision (AIPlanner.AddOrderEvent, AIHostOrders.EventWhy): by the
-// line, that answer's report number and the line with its why in full. A report built later shows the pointer while that answer is
-// its last_decision, else the line in full (AIReportGather: the pending events it takes).
-public static class AIOrderEvents
+// Structured outcome of /ai stop: why, closed host order IDs (defensively copied), and whether a plan/owed trigger was cleared.
+public sealed class PlanStopResult
 {
-    static readonly ConditionalWeakTable<string, Tuple<int, string>> Full = new ConditionalWeakTable<string, Tuple<int, string>>();
-    public static void Note(string line, int report, string full)
+    public string Why { get; }
+    public IReadOnlyList<int> ClosedIds { get; }
+    public bool HadPlan { get; }
+
+    public PlanStopResult(string why, IReadOnlyList<int> closedIds, bool hadPlan)
     {
-        if (line == null || full == null || line == full || report <= 0) return;
-        Full.Remove(line); Full.Add(line, Tuple.Create(report, full));
+        Why = why ?? "";
+        if (closedIds == null || closedIds.Count == 0)
+        {
+            ClosedIds = Array.AsReadOnly(new int[0]);
+        }
+        else
+        {
+            var copy = new int[closedIds.Count];
+            for (int i = 0; i < closedIds.Count; i++) copy[i] = closedIds[i];
+            ClosedIds = Array.AsReadOnly(copy);
+        }
+        HadPlan = hadPlan;
     }
-    public static List<string> For(List<string> events, int lastDecisionReport)
-        => events?.ConvertAll(e => e != null && Full.TryGetValue(e, out var f) && f.Item1 != lastDecisionReport ? f.Item2 : e);
 }
 
-// /ai stop (재검수 R1): what goes and what closes, in one place. The plan and its stopped record go, the owed plan call
-// goes (it must not come back with the next answer), the hold watch goes, and every open host instruction closes as 멈춤.
-// Returns the event line for the next report (null when nothing was open or running).
+// /ai stop: clears the plan, stopped record, owed plan call, hold watch, and closes every open host instruction as 멈춤.
 public static class AIPlanStop
 {
-    public static string Apply(AIPlanQueue plan, AIHostOrders orders, string why, OrderChanged cb,
-        ref string owedTrigger, ref string endedSource, ref bool planNext, ref bool heldWatch)
+    public static PlanStopResult Apply(AIPlanQueue plan, AIHostOrders orders, string why, OrderChanged cb,
+        ref string owedTrigger, ref string endedSource, ref bool planNext, ref bool heldWatch, out bool any)
     {
         bool hadPlan = plan.Active || plan.IsHeld || owedTrigger != null;
         plan.Clear(); plan.ForgetStopped();
         owedTrigger = null; endedSource = null; planNext = false; heldWatch = false;
         var ids = new List<int>();
-        int closed = orders.CloseAll("멈춤", $"호스트가 {why}로 멈춤", why, (o, was, w) => { ids.Add(o.Id); cb?.Invoke(o, was, w); });
-        if (closed == 0 && !hadPlan) return null;
-        return $"호스트가 멈춤({why}{(closed > 0 ? $", 열린 지시 {closed}개 닫음: {Ids(ids)}" : "")}{(hadPlan ? ", 계획 버림" : "")})";
+        int closed = orders.CloseAll("멈춤", $"호스트가 {why}로 멈춤", why, (o, was, w, ws) => { ids.Add(o.Id); cb?.Invoke(o, was, w, ws); });
+        any = closed > 0 || hadPlan;
+        return new PlanStopResult(why, ids, hadPlan);
     }
-    static string Ids(List<int> ids) => string.Join(" ", ids.ConvertAll(i => "#" + i));
+
+    public static string EventText(string why, IReadOnlyList<int> closedIds, bool hadPlan)
+    {
+        int closed = closedIds == null ? 0 : closedIds.Count;
+        if (closed == 0 && !hadPlan) return null;
+        return $"호스트가 멈춤({why}{(closed > 0 ? $", 열린 지시 {closed}개 닫음: {Ids(closedIds)}" : "")}{(hadPlan ? ", 계획 버림" : "")})";
+    }
+
+    static string Ids(IReadOnlyList<int> ids)
+    {
+        var sb = new StringBuilder();
+        for (int i = 0; i < ids.Count; i++)
+        {
+            if (i > 0) sb.Append(' ');
+            sb.Append('#').Append(ids[i]);
+        }
+        return sb.ToString();
+    }
 }

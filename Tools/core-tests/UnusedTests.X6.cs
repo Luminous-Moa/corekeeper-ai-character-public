@@ -29,28 +29,28 @@ public static partial class UnusedTests
         var g = new Dictionary<string, string> { [uBag7] = "unused", [uBag8] = "share", [uWood] = "keep", [uChestCu] = "share", [uTin] = "unused", ["u9"] = "keep" };
         var r = AIUnusedAsk.Take(asked, 41, g, new List<string> { "x1" }, Now);
         Judge V(string u) => r.Taken.First(t => t.u == u).v;
-        Check(V(uBag7) == Judge.Unused && V(uBag8) == Judge.Share && V(uWood) == Judge.Use && V(uChestCu) == Judge.Use && V(uTin) == Judge.Unused && r.Refused.Any(x => x.u == "u9" && x.why == "이 보고 번호 아님") && r.Refused.Any(x => x.u == "x1"),
+        Check(V(uBag7) == Judge.Unused && V(uBag8) == Judge.Share && V(uWood) == Judge.Use && V(uChestCu) == Judge.Use && V(uTin) == Judge.Unused && r.Refused.Any(x => x.U == "u9" && x.Why == "이 보고 번호 아님") && r.Refused.Any(x => x.U == "x1"),
             $"X6-1 · 10 · Q3 (a): bag keep · share · unused taken (씀 · 나눔 · 안씀), a chest piece's share = keep, the kind's best (Tin +60) taken as unused, u9 not this report's: {r.Event}");
         Check(r.Event.StartsWith("gear: ") && r.Event.Contains(" 받음(옮김 기다림)") && r.Event.Contains($"{uChestCu} 나눔 = 그대로 둠") && r.Event.Contains($"{uWood} 씀") && r.Event.Contains("u9 거절(이 보고 번호 아님)") && r.NoAnswer.Count == 0,
             "X6-10 the event: the marks '받음(옮김 기다림)' (묶음 ③), keep 씀, a chest share 그대로 둠, the refused by number and why");
         // 2 another member's numbers (another report) — every one refused, nothing judged
         var r2 = AIUnusedAsk.Take(asked, 42, new Dictionary<string, string> { ["u1"] = "unused" }, null, Now);
-        Check(r2.Taken.Count == 0 && r2.Refused.Single().why == "이 보고 번호 아님" && r2.NoAnswer.Count == 0, "X6-2 an answer to another report (another member's numbers): refused, nothing judged");
+        Check(r2.Taken.Count == 0 && r2.Refused.Single().Why == "이 보고 번호 아님" && r2.NoAnswer.Count == 0, "X6-2 an answer to another report (another member's numbers): refused, nothing judged");
         // 3 the piece changed: gone, or its durability above the shown one (another piece came into the slot)
         var f3 = Scene3(); f3.Pieces.Add(P("TinMiningPick", "MiningPick", 60, GearAt.Chest, "", 4, 100, 100, Box, -5, -1));
         f3.Pieces.RemoveAll(p => p.At == GearAt.Bag && p.Slot == 7 && p.Owner == "Grok"); f3.Pieces.Find(p => p.At == GearAt.Bag && p.Slot == 9 && p.Owner == "Grok").Amount = 95;
         var r3 = AIUnusedAsk.Take(asked, 41, new Dictionary<string, string> { [uBag7] = "unused", [uWood] = "unused" }, null, ap => f3.Pieces.Find(p => p.Key == ap.Key && (ap.AtChest ? p.At == GearAt.Chest : p.At == GearAt.Bag)));
-        Check(r3.Taken.Count == 0 && r3.Refused.Any(x => x.u == uBag7 && x.why == "그 칸에 없음") && r3.Refused.Any(x => x.u == uWood && x.why.StartsWith("다른 조각")) && r3.NoAnswer.Count == 3,
+        Check(r3.Taken.Count == 0 && r3.Refused.Any(x => x.U == uBag7 && x.Why == "그 칸에 없음") && r3.Refused.Any(x => x.U == uWood && x.Why.StartsWith("다른 조각")) && r3.NoAnswer.Count == 3,
             $"X6-3 the piece gone or its durability up: refused; the shown ones not answered are 'no answer' ({r3.NoAnswer.Count})");
         // 4 a guarded piece (now in hand) or a plan's piece: keep only; keep taken
         var f4 = Scene3(); f4.Pieces.Add(P("TinMiningPick", "MiningPick", 60, GearAt.Chest, "", 4, 100, 100, Box, -5, -1));
-        f4.Pieces.Find(p => p.At == GearAt.Bag && p.Slot == 8 && p.Owner == "Grok").Guard = true; f4.Pieces.Find(p => p.At == GearAt.Bag && p.Slot == 9 && p.Owner == "Grok").PlanUse = "남은 단계 give WoodMiningPick";
+        f4.Pieces.Find(p => p.At == GearAt.Bag && p.Slot == 8 && p.Owner == "Grok").Guard = true; f4.Pieces.Find(p => p.At == GearAt.Bag && p.Slot == 9 && p.Owner == "Grok").PlanUse = GearPlanUse.Step("give", "WoodMiningPick");
         var r4 = AIUnusedAsk.Take(asked, 41, new Dictionary<string, string> { [uBag8] = "unused", [uWood] = "share", [uBag7] = "keep" }, null, ap => f4.Pieces.Find(p => p.Key == ap.Key && (ap.AtChest ? p.At == GearAt.Chest : p.At == GearAt.Bag)));
-        Check(r4.Refused.Any(x => x.u == uBag8 && x.why.Contains("keep만")) && r4.Refused.Any(x => x.u == uWood && x.why == "남은 단계 give WoodMiningPick가 씀 — keep만") && r4.Taken.Single().u == uBag7 && r4.Taken.Single().v == Judge.Use,
+        Check(r4.Refused.Any(x => x.U == uBag8 && x.Why.Contains("keep만")) && r4.Refused.Any(x => x.U == uWood && x.Why == "남은 단계 give WoodMiningPick가 씀 — keep만") && r4.Taken.Single().u == uBag7 && r4.Taken.Single().v == Judge.Use,
             "X6-4 · 2-7: a piece now guarded (in hand) or a plan's piece refuses share / unused (keep only); keep taken");
         // the cap: 21st on refused
         var many = new Dictionary<string, string>(); for (int i = 1; i <= 22; i++) many["u" + i] = "keep";
-        Check(AIUnusedAsk.Take(asked, 41, many, null, Now).Refused.Count(x => x.why == "20개 넘음") == 2, "X6 the 21st gear entry on is refused (20 at most)");
+        Check(AIUnusedAsk.Take(asked, 41, many, null, Now).Refused.Count(x => x.Why == "20개 넘음") == 2, "X6 the 21st gear entry on is refused (20 at most)");
         // 5 the asking member (Q6 (a))
         var lease = new UnusedAskLease(); long t = 1_000_000;
         bool first = lease.Try("main", "Gemini", t), second = lease.Try("main", "Grok", t + 1);

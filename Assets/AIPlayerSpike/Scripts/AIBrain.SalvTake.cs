@@ -49,6 +49,8 @@ public static partial class AIBrain
 
     // 검수 중-2: AIBody's '/ai stop' (this member, after the goal is cleared): the code's take is let go (its cancel is no failure)
     // and no take is started until a new goal is set — the host said "stand still", as the base-design hooks' HostStop
+    internal static bool SalvTakeHostStopped => _stRuns.TryGetValue(AIAgent.Cur?.Id ?? "", out var r) && r.HostStopRev == AIGoals.GoalRevision;
+
     internal static void SalvTakeHostStop()
     {
         try
@@ -105,7 +107,7 @@ public static partial class AIBrain
             }
             if (!boundary && now < run.NextLook) return false;
             run.NextLook = now + SalvTakeLookSeconds;
-            bool busy = running || S._inCombat || AICombatChoices.On || AIInventoryMenu.Active || AILife.Cursor.Open || AIExpedition.Active || AIDetonate.Waiting || AITestControl.Held;
+            bool busy = running || S._inCombat || AICombatChoices.On || AIDetonate.Waiting || AITestControl.Held;
             bool hostStopped = run.HostStopRev == AIGoals.GoalRevision;
             // 중-1 · 재검수 하-R3: the danger read (an observation, cached 0.5 s by AIBaseTidyRun) only when a take would start; its own verdict "danger" and words
             var c = AIMaintenance.AutoTake(server, player, now, AITestSwitches.SalvTake, busy, hostStopped, () => AIBaseTidyRun.Danger(server, player, now), out string verdict, out long prun);

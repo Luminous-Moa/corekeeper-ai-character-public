@@ -1,30 +1,26 @@
-// select-retrieve.mjs — the condition search of prompt selection (2026-11-10 프롬프트선별-구현; no model call).
-// 1. what is wanted: only from structure — the running goal's item (experience.running / the goal text the mod
-//    writes), the plan's craft/smelt/gather steps, and in an open host order the object of a verb of obtaining
-//    (만들·제작·제련·가공 / 캐·모아·구해·가져). A name used as a place or a means ("상자에 든", "용광로에 넣어"), a
-//    part of another name and anything unclear give nothing: no fact line is better than a wrong one.
-// 2. conditions: the wanted object's recipe (materials, amounts, where) from the game knowledge graph, as far as it is
-//    open to this character (kg.mjs recipeOf with the character's view: known.json + what this report shows it has).
-//    Every material is checked against this report's bag and the sum of every known chest; only what is still
-//    lacking after both is opened further. Stops: met / met with the chests / nothing known.
-// 3. situations: the bridge table (select-bridge.json) turns a trigger or a state of the report into goal kinds.
-// 4. open host orders: what an order led to (the answer that took it up, the goals it set, their results) is read
-//    from the character's memory graph (orderInGraph; memgraph.mjs), not guessed from the report's text. The record
-//    lines of the same item in experience.recent are only kept in the cut list, wherever they are.
-// Out: goal kinds (-> brief sections), list lines to keep when a list is cut, and short fact lines. A fact line says
-// which of these it means: 없음 / 아직 모름 / 이번 입력에서 생략됨(이번 입력에 없음) / 조회하지 않음.
-// Not here on purpose (not shown to help in the 2026-11-10 tests): embeddings, the behaviour graph's texts.
+// select-retrieve.mjs — condition search and host knowledge lookup for prompt selection (no model call).
+// 1. what is wanted: from structured body.goal_facts (running goal, remaining plan steps, open host orders; chat orders
+//    parsed by orderVerb). A name used as a place/means or anything unclear gives nothing.
+// 2. conditions: the wanted object's recipe (materials, amounts, where) from the game knowledge graph, as far as open
+//    to this character (kg.mjs recipeOf with the character's view). Materials are checked against the bag and known
+//    chests; only still-lacking items expand further. Stops: met / chest / unknown / depth.
+// 3. situations: select-bridge.json maps triggers and structured states to goal kinds.
+// 4. open host orders: what an order led to is read from the character's memory graph (orderInGraph), not report text.
+// Out: goal kinds (-> brief sections), list lines to keep when a list is cut, and short fact lines.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as kg from '../knowledge/kg.mjs';
 import { listItems } from './select-report.mjs';
 import { withMemoryStore, orderLinker, runLine, atTime } from './memory.mjs';
+import { makeSideBundle, isSideBundle } from './sidefacts.mjs';
 import { readStock, inKnow, knowText, judge, stationsOf, placedOf } from './stock.mjs';
 import { readGoalFacts } from './goalfacts.mjs';
+import { readEventsFacts } from './eventsfacts.mjs';
 import { readGearFacts } from './gearfacts.mjs';
 import { readVitalsFacts, hpRatio, downsNearFromVitals } from './vitalsfacts.mjs';
 import { readWorldFacts, smeltOf } from './worldfacts.mjs';
+import { readObsFacts } from './obsfacts.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const loadTable = (f = path.join(HERE, 'select-bridge.json')) => {
@@ -82,20 +78,46 @@ export function findMentions(game, text) {
   return out.sort((a, b) => a.at - b.at);
 }
 
+function sideOrdersFromValidated(F) {
+  if (!F?.known) return { F: F || { known: false, orders: new Map(), plan: [] }, latest: null, earlierOpen: [], all: [] };
+  const latest = F.latest_order_id > 0 ? F.orders.get(F.latest_order_id) || null : null;
+  const earlierOpen = [...F.orders.values()].filter((o) => o.id !== F.latest_order_id && OPEN_STATES.has(o.state)).reverse();
+  const all = [latest, ...earlierOpen].filter((o) => o && (o.text || o.goal));
+  return { F, latest, earlierOpen, all };
+}
+
 // ---------------------------------------------------------------- what the host said
-// The host's words of this report: the order it carries (host_order: on host_said the new words), the orders still
-// open, and on host_said the newest host line of the chat. Not a teammate's words, not the character's own.
-// fresh: the words this call is about — on host_said, the order the report carries and the newest host line. An order
-// that stays open is in every later report: its words are no longer fresh (hostKnowledge says them once).
-export function hostWords(r) {
+// The host's words of this report from body.goal_facts.orders and body.events_facts.chat:
+// the latest order (fresh on host_said), earlier open orders, and on host_said the newest host chat line.
+// Order entries carry source: 'order' with C#'s is_cmd flag; chat-only lines carry source: 'chat'.
+function hostWordsFromValidated(r, gf, ef) {
   const out = [], said = r.trigger === 'host_said';
-  const add = (t, fresh) => { t = String(t || '').trim(); if (!t) return; const o = out.find((x) => x.text === t); if (o) o.fresh ||= fresh; else out.push({ text: t, fresh }); };
-  if (r.host_order?.text) add(r.host_order.text, said);
-  for (const o of Array.isArray(r.host_orders_open) ? r.host_orders_open : []) if (o?.text && OPEN_STATES.has(o.state)) add(o.text, false);
-  if (said && Array.isArray(r.chat)) { const c = [...r.chat].reverse().find((x) => x?.host === true && x.text); if (c) add(c.text, true); }
+  const add = (t, fresh, { source, isCmd = false }) => {
+    t = String(t || '').trim();
+    if (!t) return;
+    const o = out.find((x) => x.text === t);
+    if (o) {
+      o.fresh ||= fresh;
+      o.isCmd ||= isCmd;
+      if (source === 'order') o.source = 'order';
+    } else {
+      out.push({ text: t, fresh, source, isCmd });
+    }
+  };
+  const { latest, earlierOpen } = sideOrdersFromValidated(gf);
+  if (latest?.text) add(latest.text, said, { source: 'order', isCmd: !!latest.is_cmd });
+  for (const o of earlierOpen) if (o?.text && OPEN_STATES.has(o.state)) add(o.text, false, { source: 'order', isCmd: !!o.is_cmd });
+  if (said && ef?.known) {
+    const c = [...ef.chat].reverse().find((x) => x.host === true && x.text);
+    if (c) add(c.text, true, { source: 'chat', isCmd: false });
+  }
   return out;
 }
-export const hostTexts = (r) => hostWords(r).map((x) => x.text);
+export function hostWords(r, goalFacts = null, eventsFacts = null, validatedSide = null) {
+  const S0 = isSideBundle(validatedSide) ? validatedSide : null;
+  return hostWordsFromValidated(r, S0 ? S0.goal : readGoalFacts(goalFacts), S0 ? S0.events : readEventsFacts(eventsFacts, r));
+}
+export const hostTexts = (r, goalFacts = null, eventsFacts = null, validatedSide = null) => hostWords(r, goalFacts, eventsFacts, validatedSide).map((x) => x.text);
 // What must follow a Korean name in the host's sentence for it to be taken as that thing: a particle and then a
 // non-letter ("수리대는", "고철이 나와", "상자들을"), the end or a punctuation mark, an amount or a bracket ("상자 15개",
 // "용광로(39,-13)"), or a verb said of a thing ("수리대 놓아 줘", "고철 있어?"; a verb of obtaining only as an order to
@@ -108,7 +130,7 @@ const EVERYDAY = new Set(['그림', '표지', '곡물', '도도', '고치', '랩
 const HANDLES = /만들|제작|제련|가공|캐(?=[\s서줘와고러]|$)|모아|모으|구해|가져|놓아|놓고|놓을|설치|보관|넣|꺼내|챙겨|수리|분해|고쳐|장착|착용|사용|먹어|먹고|심어|버려|버리/;
 const AMOUNT = /^\s*\d+\s*(?:개|자루|벌|장)/;
 // A name that is also (a word of) a monster's name ("슬라임", "폭탄" of 폭탄 딱정벌레) in a sentence about fighting or
-// danger is the monster, and a monster is never taken (nor opened) by its name (user decision 2026-11-10).
+// danger is the monster, and a monster is never taken (nor opened) by its name.
 const FIGHTS = /잡|죽|처치|싸우|싸워|공격|때려|때리|사냥|조심|피해|도망|몰려|나타|쫓|막아|물리|물러|터지|덤벼|위험/;
 const MW = new WeakMap();
 const monsterWords = (game) => {
@@ -123,16 +145,17 @@ const isMonster = (n) => n?.type === 'Creature' || (n?.role || []).includes('cre
 // "포털로 와", "수리대 옆에 서", "상자에 든 광석".
 const AS_PLACE = /^(?:들)?(?:에|에서|에다|에는|에도|으로|로)(?![가-힣A-Za-z0-9])|^\s*(?:옆|근처|앞|뒤|안|위|밑|쪽|주변)/;
 // The sentence forbids, refuses or only asks back about it: "수리대는 만들지 마", "수리대 필요 없어", "수리대로 가지 말고",
-// and a question with a verb of obtaining that orderVerb (review 2) does not take as an order ("만들었어?", "제련했어?").
+// and a question with a verb of obtaining that orderVerb does not take as an order ("만들었어?", "제련했어?").
 // A statement about the thing is not denied ("수리대를 만들면 수리돼").
 const DENIED = /지\s*(?:마|말|않|못)|안\s*해도|필요\s*없|그만|금지|하지\s*마/;
 // The game things the host's words name, each resolved to one object: ObjectID spelling (of a thing that has a game
 // name: not None, Player, Water, Lava and other bare values), the game's Korean name, an alias — as a whole word. A name
 // several objects share, an everyday or monster word used otherwise, and a monster give nothing. In the order they
 // are said, each object once: {k, w, fresh (said in this call's new words), place, denied}.
-export function hostMentions(game, r) {
+export function hostMentions(game, r, goalFacts = null, eventsFacts = null, validatedSide = null) {
   const ni = nameIndex(game), mw = monsterWords(game), out = new Map();
-  for (const { text, fresh } of hostWords(r)) {
+  for (const { text, fresh, source, isCmd } of hostWords(r, goalFacts, eventsFacts, validatedSide)) {
+    const cmd = source === 'order' ? !!isCmd : text.startsWith('/ai ');
     for (const m of findMentions(game, text)) {
       const n = game.nodes[m.k];
       if (!n || !(n.id > 0) || m.k === 'o:6000' || !n.ko || isMonster(n)) continue;
@@ -144,7 +167,7 @@ export function hostMentions(game, r) {
         if (mw.has(m.w) && FIGHTS.test(sent)) continue;
         if (EVERYDAY.has(m.w) && !(AMOUNT.test(rest) || HANDLES.test(tail))) continue;
       }
-      const o = { k: m.k, w: m.w, around: `${text.slice(from, m.at)} ${tail}`, fresh, cmd: text.startsWith('/ai '), place: AS_PLACE.test(rest), denied: DENIED.test(tail) || (!asked && AFTER.test(rest) && stop >= 0 && rest[stop] === '?') };
+      const o = { k: m.k, w: m.w, around: `${text.slice(from, m.at)} ${tail}`, fresh, cmd, place: AS_PLACE.test(rest), denied: DENIED.test(tail) || (!asked && AFTER.test(rest) && stop >= 0 && rest[stop] === '?') };
       const had = out.get(m.k);
       // said twice: the fresh saying counts, and among equals the one that is not a ban
       if (!had || (o.fresh && !had.fresh) || (o.fresh === had.fresh && had.denied && !o.denied)) out.set(m.k, o);
@@ -171,19 +194,24 @@ const modTexts = (r) => [r.can_do, r.maintenance_observation, r.gear_alert, r.sm
 // What this report adds to the character's view (one rule for the fact lines and for recall's game queries):
 //   seen: what it holds (bag, hand, worn) and has in sight or memory (stations, chests and their contents, the grave,
 //         the stations whose recipes can_do.craft lists) — opened as known.json's seen/held are (a station with its list)
-//   named: what the mod's wording names and what the host said — the object itself only (kg.widenView named)
-export function reportKeys(game, r) {
+//   named: what the mod's wording names, structured craft_needed shortages omitted via obs_facts, and what the host said — the object itself only (kg.widenView named)
+export function reportKeys(game, r, goalFacts = null, eventsFacts = null, obsFacts = null, validatedSide = null) {
   const craft = r.can_do?.craft && typeof r.can_do.craft === 'object' && !Array.isArray(r.can_do.craft) ? Object.keys(r.can_do.craft) : [];
   const seen = [...idsIn(game, J([r.me?.bag, r.me?.hand, r.inventory_actions])), ...idsIn(game, J([r.places, r.smelt_stations, r.chests, r.can_do?.stations_in_view, r.can_do?.smelt, r.lost_on_down, craft]))];
   // (a monster is never opened by its name: what the character saw of it is in known.json)
   const notMonster = (k) => game.nodes[k]?.type !== 'Creature' && !(game.nodes[k]?.role || []).includes('creature');
-  const named = [...idsIn(game, modTexts(r).filter(filled).map(J).join('\n')).filter(notMonster), ...hostMentions(game, r).map((m) => m.k)];
+  const S0 = isSideBundle(validatedSide) ? validatedSide : null;
+  const of = S0 ? S0.obs : readObsFacts(obsFacts);
+  const suppressed = of.known
+    ? of.suppressedCraftItems.map((nm) => game.byName?.get(nm) || nameIndex(game).en.get(nm)).filter((k) => k && notMonster(k))
+    : [];
+  const named = [...idsIn(game, modTexts(r).filter(filled).map(J).join('\n')).filter(notMonster), ...suppressed, ...hostMentions(game, r, goalFacts, eventsFacts, S0).map((m) => m.k)];
   return { seen, named };
 }
 // The character's view for this call: known.json's view plus what this report shows (reportKeys). plan.mjs gives the
 // same view to recall (memgraph ctx.view) and to the fact lines; applying it twice changes nothing.
-export function viewForCall(game, view, r) {
-  const { seen, named } = reportKeys(game, r);
+export function viewForCall(game, view, r, goalFacts = null, eventsFacts = null, obsFacts = null, validatedSide = null) {
+  const { seen, named } = reportKeys(game, r, goalFacts, eventsFacts, obsFacts, validatedSide);
   return kg.widenView(game, view || kg.openView(game, EMPTY_KNOWN), seen, named);
 }
 
@@ -191,15 +219,16 @@ export function viewForCall(game, view, r) {
 // The chests' counts come from the mod's chest stock beside the report (body.stock, stock.mjs): the know scope (아는 상자 합(남의 몫
 // 포함), the chests a take with no where takes from; a chest with no way left out and said by place, a chest no one read inside said
 // by place). No report text is read for them; no stock: nothing counted, the words say the contents were not asked.
-export function stateOf(r, game, stock = null, gearFacts = null, worldFacts = null) {
+export function stateOf(r, game, stock = null, gearFacts = null, worldFacts = null, validatedSide = null) {
   const ni = nameIndex(game);
   const bag = { ...(r.me?.bag && typeof r.me.bag === 'object' ? r.me.bag : {}) };
-  const gf = readGearFacts(gearFacts), wornOnly = new Set();
+  const S0 = isSideBundle(validatedSide) ? validatedSide : null;
+  const gf = S0 ? S0.gear : readGearFacts(gearFacts), wornOnly = new Set();
   if (gf.known) {
     for (const m of [gf.hand.item, ...gf.worn]) if (m && !(m in bag) && ni.en.has(m)) { bag[m] = 1; wornOnly.add(m); }
   }
-  const st = readStock(stock);
-  const wf = readWorldFacts(worldFacts);
+  const st = S0 ? S0.stock : readStock(stock);
+  const wf = S0 ? S0.world : readWorldFacts(worldFacts);
   const S = { bag, stock: st.has, placesShort: filled(r.places_more) };
   S.have = (nm) => +bag[nm] || 0;
   S.smelt = (nm) => smeltOf(wf, nm);
@@ -229,11 +258,12 @@ export const STATES = {
 
 // The goal kinds (-> brief sections) of this report: what the goal, the plan, the last decision, the reject reason and
 // the last answers name, and the situations of the bridge table. No game graph needed.
-export function situationsOf(r, table, lastKinds = [], gearFacts = null, vitalsFacts = null, worldFacts = null) {
+export function situationsOf(r, table, lastKinds = [], gearFacts = null, vitalsFacts = null, worldFacts = null, validatedSide = null) {
   const goals = new Map(), situations = [];
-  const gf = readGearFacts(gearFacts);
-  const vf = readVitalsFacts(vitalsFacts);
-  const wf = readWorldFacts(worldFacts);
+  const S0 = isSideBundle(validatedSide) ? validatedSide : null;
+  const gf = S0 ? S0.gear : readGearFacts(gearFacts);
+  const vf = S0 ? S0.vitals : readVitalsFacts(vitalsFacts);
+  const wf = S0 ? S0.world : readWorldFacts(worldFacts);
   const goal = (g, why) => { if (table.goals[g] && !goals.has(g)) goals.set(g, why); };
   const said = J([r.goal?.text, r.goal_now?.text, r.last_ended?.text, r.plan, r.last_decision?.what, r.last_answer_rejected, r.experience?.running]);
   for (const [re, g] of table.templateRe) if (re.test(said)) goal(g, '목표·계획·지난 답의 문구');
@@ -273,7 +303,7 @@ const amountAfter = (text, m) => { const x = text.slice(m.end, m.end + 24).match
 // The words of a chat order (a host order that set no goal): the object of a verb of obtaining (orderVerb, W rules). A /ai command
 // says nothing here.
 function orderWords(game, o, text, from, put, isProcess) {
-  if (text.startsWith('/ai ')) return;
+  if (o.is_cmd) return;
   for (const m of findMentions(game, text)) {
     const v = orderVerb(text, m);
     if (!v) continue;
@@ -281,12 +311,11 @@ function orderWords(game, o, text, from, put, isProcess) {
     put(m.k, { n: v.n, kind: v.vk === 'gather' ? 'gather' : 'make', from, more: v.more, order: o });
   }
 }
-// What is wanted, and how many: the running goal and remaining plan steps from body.goal_facts,
-// plus open host chat orders parsed from the host's own text. When goal_facts is unknown, goal/plan
-// parsing is skipped while host chat orders still parse and return.
+// What is wanted, and how many: running goal, remaining plan steps, and open host orders read solely from body.goal_facts v5.
 const MAKES = new Set(['craft', 'smelt', 'gather']);
-export function wants(r, game, view, goalFacts = null) {
-  const F = readGoalFacts(goalFacts);
+export function wants(r, game, view, goalFacts = null, validatedSide = null) {
+  const S0 = isSideBundle(validatedSide) ? validatedSide : null;
+  const { F, all: orders } = sideOrdersFromValidated(S0 ? S0.goal : readGoalFacts(goalFacts));
   const ni = nameIndex(game), out = new Map();
   let closed = 0;
   const put = (k, o) => { if (!k || out.has(k)) return; if (view && !view.open.has(k)) { closed++; return; } out.set(k, { k, ...o }); };
@@ -307,13 +336,12 @@ export function wants(r, game, view, goalFacts = null) {
         put(ni.en.get(s.item), { n, kind: made(s.do), from: at === 'next' ? '계획 단계' : '멈춘 계획의 남은 단계', goal: true });
       }
     }
-  }
-  const orders = [r.host_order, ...(Array.isArray(r.host_orders_open) ? r.host_orders_open : [])].filter((o) => o?.text);
-  for (const o of orders) {
-    if (!OPEN_STATES.has(o.state)) continue;
-    const from = `지시 ${o.id}`, og = F.known ? F.orders.get(o.id)?.goal : null;
-    if (og) { if ((og.do === 'craft' || og.do === 'gather') && og.item) put(ni.en.get(og.item), { n: og.count, kind: made(og.do), from, order: o }); continue; }
-    orderWords(game, o, String(o.text), from, put, isProcess);
+    for (const o of orders) {
+      if (!OPEN_STATES.has(o.state)) continue;
+      const from = `지시 ${o.id}`, og = o.goal;
+      if (og) { if ((og.do === 'craft' || og.do === 'gather') && og.item) put(ni.en.get(og.item), { n: og.count, kind: made(og.do), from, order: o }); continue; }
+      orderWords(game, o, String(o.text), from, put, isProcess);
+    }
   }
   return { list: [...out.values()], orders, closed };
 }
@@ -322,9 +350,10 @@ export function wants(r, game, view, goalFacts = null) {
 // The record kinds that carry out what an order says of a name: making -> craft, or smelt for what an automatic
 // station makes; gathering -> gather.
 const actsOf = (game, view, k, vk) => (vk === 'gather' ? ['gather'] : vk === 'process' || kg.recipeOf(game, k, view).at.some((a) => a.kind === 'process') ? ['smelt'] : ['craft']);
-// Links host orders to report.experience.recent indices solely from body.world_facts v2 (no report-text fallback).
-export function linkOrderRecords(r, game, orders, worldFacts = null) {
-  const wf = worldFacts?.known !== undefined ? worldFacts : readWorldFacts(worldFacts);
+// Links host orders to report.experience.recent indices solely from body.world_facts v3 (no report-text fallback).
+export function linkOrderRecords(r, game, orders, worldFacts = null, validatedSide = null) {
+  const S0 = isSideBundle(validatedSide) ? validatedSide : null;
+  const wf = S0 ? S0.world : readWorldFacts(worldFacts);
   const rec = wf.known ? wf.experience.recent : [];
   if (!rec.length) return [];
   const ni = nameIndex(game), out = [];
@@ -380,8 +409,11 @@ function linkerOf(store) {
 }
 export function orderInGraph(o, ctx, nowSec) {
   const mem = withMemoryStore(ctx);
-  if (!mem?.store || !o?.text || typeof o.ago_s !== 'number' || !Number.isFinite(nowSec)) return null;
-  const store = mem.store, text = String(o.text), given = nowSec - o.ago_s, cmd = /^\/ai goal\b/.test(text);
+  if (!mem?.store || !o?.text) return null;
+  const hasUnix = Number.isFinite(o.unix) && o.unix > 0;
+  const hasAgo = typeof o.ago_s === 'number' && Number.isFinite(nowSec);
+  if (!hasUnix && !hasAgo) return null;
+  const store = mem.store, text = String(o.text), given = hasUnix ? o.unix : nowSec - o.ago_s, cmd = o.is_cmd === true;
   const all = store.rows({ kinds: ['order'], utcFrom: given - GIVEN_SLACK }).filter((e) => e.text === text);
   if (!all.length) return null;
   const sess = all[all.length - 1].sess, same = all.filter((e) => e.sess === sess);
@@ -468,10 +500,19 @@ function graphWords(mem, G, nm, must = []) {
 // mem: this character's memory context (memgraph context(): store, play, cond — null when the memory cannot be read);
 // nowSec: the clock when the report came in (epoch seconds). With both, what a host order led to is read from the
 // memory graph (orderInGraph); without, nothing is said about it.
-// goalFacts: body.goal_facts, the mod's goal values the seeds are taken from (wants; none: the report's words as before).
-export function retrieve(r, { game, view, table, lastKinds = [], conditions = true, mem = null, nowSec = null, stock = null, goalFacts = null, gearFacts = null, vitalsFacts = null, worldFacts = null }) {
-  const { goals, situations } = situationsOf(r, table, lastKinds, gearFacts, vitalsFacts, worldFacts);
-  const vf = readVitalsFacts(vitalsFacts);
+// goalFacts: body.goal_facts v5 (none: unknown, no report-text fallback). side: optional pre-validated bundle.
+export function retrieve(r, { game, view, table, lastKinds = [], conditions = true, mem = null, nowSec = null, stock = null, goalFacts = null, eventsFacts = null, gearFacts = null, vitalsFacts = null, worldFacts = null, side = null }) {
+  const S0 = isSideBundle(side) ? side : makeSideBundle({
+    stock: conditions && game ? readStock(stock) : null,
+    goal: conditions && game ? readGoalFacts(goalFacts) : null,
+    events: conditions && game ? readEventsFacts(eventsFacts, r) : null,
+    gear: readGearFacts(gearFacts),
+    vitals: readVitalsFacts(vitalsFacts),
+    world: readWorldFacts(worldFacts),
+    obs: null,
+  });
+  const { goals, situations } = situationsOf(r, table, lastKinds, null, null, null, S0);
+  const vf = S0.vitals;
   const R = { seeds: [], trees: [], holds: [], names: new Set(), goals, situations, closed: 0, stops: { met: 0, chest: 0, unknown: 0, depth: 0 }, facts: [], forced: new Map(), orderRecords: [], orderGraph: { asked: 0, found: 0 }, orderNotes: [] };
   if (!conditions) return R;
   const goal = (g, why) => { if (table.goals[g] && !R.goals.has(g)) R.goals.set(g, why); };
@@ -482,8 +523,8 @@ export function retrieve(r, { game, view, table, lastKinds = [], conditions = tr
     force('recent_downs', indexes.slice(-CAP.recent_downs));
   }
   if (!game) { R.facts = factLines(null, R, null, dn); return R; }   // no game graph: the table and the report's own state only
-  const S = stateOf(r, game, stock, gearFacts, worldFacts);
-  const W = wants(r, game, view, goalFacts); R.closed += W.closed;
+  const S = stateOf(r, game, null, null, null, S0);
+  const W = wants(r, game, view, null, S0); R.closed += W.closed;
   const chestIdx = new Set();
   // one material (or the wanted thing itself): need q, the bag, every chest; what is still lacking is opened
   const expand = (k, q, d, top = null) => {
@@ -532,7 +573,7 @@ export function retrieve(r, { game, view, table, lastKinds = [], conditions = tr
   }
   // an order with a wanted thing whose answers' goals have ended in the graph, and no line above says them: one line of them
   for (const [id, G] of graphs) if (G && !told.has(id) && G.rs.length) R.orderNotes.push(`지시 ${id} — ${graphWords(mem, G, null, musts.get(id) || [])}`);
-  R.orderRecords = linkOrderRecords(r, game, W.orders, worldFacts);
+  R.orderRecords = linkOrderRecords(r, game, W.orders, null, S0);
   // list lines to keep when the list is cut
   const names = [...R.names];
   force('chests', [...chestIdx].slice(0, CAP.chests));
@@ -543,7 +584,7 @@ export function retrieve(r, { game, view, table, lastKinds = [], conditions = tr
     if (id === 'places') { const dist = (t) => { const m = t.match(/, (\d+)칸/); return m ? +m[1] : 1e9; }; const st = (t) => (/^(station|pot):/.test(t) ? 0 : 1); hit = hit.sort((a, b) => st(a.t) - st(b.t) || dist(a.t) - dist(b.t)); }   // the stations of the conditions first, then the nearest
     force(id, hit.slice(0, Math.max(0, CAP[id] - (R.forced.get(id)?.size || 0))).map((x) => x.i));
   }
-  R.hostKnow = view ? hostKnowledge(r, game, view, S, R, goalFacts, gearFacts) : [];
+  R.hostKnow = view ? hostKnowledge(r, game, view, S, R, null, null, null, S0) : [];
   if (R.lack?.length) goal('maintain', '모드가 정비 재료가 모자란다고 보고함');   // the maintain section (repair, salvage) goes with those lines
   R.facts = factLines(game, R, S, dn);
   return R;
@@ -583,19 +624,28 @@ export function retrieve(r, { game, view, table, lastKinds = [], conditions = tr
 // the lacking lines); 1,560 when nothing is lacking. Under 12% of the average report turn (23,400) at the worst.
 export const HOST_THINGS = 2, HOST_LINE = 360, HOST_RULES = 2, HOST_RULE = 420;
 const clip = (s, max, tail = '…') => (s.length > max ? `${s.slice(0, max - tail.length)}${tail}` : s);
-// Maintenance repair/upgrade goal and active shortages read from body.goal_facts (v3) and body.gear_facts (v2).
-export function maintainGoal(r, goalFacts = null) {
-  const F = readGoalFacts(goalFacts);
+// Maintenance repair/upgrade goal and active shortages read from body.goal_facts (v5) and body.gear_facts (v2).
+export function maintainGoal(r, goalFacts = null, validatedSide = null) {
+  const S0 = isSideBundle(validatedSide) ? validatedSide : null;
+  const F = S0 ? S0.goal : readGoalFacts(goalFacts);
   if (!F.known) return null;
   const isMaint = (x) => !!x && x.do === 'maintain' && (x.mode === 'repair' || x.mode === 'upgrade');
   const g = isMaint(F.now) ? F.now
     : isMaint(F.last) ? F.last
     : F.plan.find((s) => s.at === 'held' && isMaint(s));
-  return g ? { mode: g.mode, item: g.item, slot: g.slot >= 0 ? String(g.slot) : '' } : null;
+  return g ? {
+    mode: g.mode,
+    item: g.item,
+    slot: g.slot >= 0 ? String(g.slot) : '',
+    slots: Array.isArray(g.slots) ? [...g.slots] : null,
+    all: g.all === true,
+    repair_slots: Array.isArray(g.repair_slots) ? [...g.repair_slots] : null,
+  } : null;
 }
-export function currentShortages(game, r, goalFacts = null, gearFacts = null) {
-  const goal = maintainGoal(r, goalFacts);
-  const gf = readGearFacts(gearFacts);
+export function currentShortages(game, r, goalFacts = null, gearFacts = null, validatedSide = null) {
+  const S0 = isSideBundle(validatedSide) ? validatedSide : null;
+  const goal = maintainGoal(r, goalFacts, S0);
+  const gf = S0 ? S0.gear : readGearFacts(gearFacts);
   if (!goal || !gf.known || !gf.shortages?.list?.length) return { goal, list: [] };
   if (goal.mode && gf.shortages.mode && goal.mode !== gf.shortages.mode) return { goal, list: [] };
   if (goal.slot && gf.shortages.slot >= 0 && String(gf.shortages.slot) !== goal.slot) return { goal, list: [] };
@@ -617,21 +667,23 @@ export function currentShortages(game, r, goalFacts = null, gearFacts = null) {
 // not legendary), from inventory_actions.bag_slots — broken ones first, then kinds held more than once, then the rest.
 // Not the slot the running repair / upgrade goal is about.
 const LEGENDARY = 4;
-export function salvageable(game, r, goalFacts = null, gearFacts = null) {
+export function salvageable(game, r, goalFacts = null, gearFacts = null, validatedSide = null) {
+  const S0 = isSideBundle(validatedSide) ? validatedSide : null;
   const ni = nameIndex(game), slots = Array.isArray(r.inventory_actions?.bag_slots) ? r.inventory_actions.bag_slots : [];
-  const target = maintainGoal(r, goalFacts)?.slot ?? '';
-  const gf = readGearFacts(gearFacts);
-  const list = slots.filter((s) => { const n = game.nodes[ni.en.get(s?.item)]; return n && n.stack === false && n.lv >= 0 && !(n.rarity >= LEGENDARY) && String(s.slot) !== target; });
+  const mg = maintainGoal(r, goalFacts, S0);
+  const excluded = new Set();
+  if (mg?.repair_slots?.length) for (const s of mg.repair_slots) excluded.add(String(s));
+  else if (mg?.slots?.length) for (const s of mg.slots) excluded.add(String(s));
+  else if (mg?.slot) excluded.add(mg.slot);
+  const gf = S0 ? S0.gear : readGearFacts(gearFacts);
+  const list = slots.filter((s) => { const n = game.nodes[ni.en.get(s?.item)]; return n && n.stack === false && n.lv >= 0 && !(n.rarity >= LEGENDARY) && !excluded.has(String(s.slot)); });
   const count = (it) => list.filter((s) => s.item === it).length;
   const broken = (s) => (gf.known ? gf.brokenSlots.has(s.slot) : false);
   return list.map((s, i) => ({ s, i })).sort((a, b) => broken(b.s) - broken(a.s) || (count(b.s.item) > 1) - (count(a.s.item) > 1) || a.i - b.i).map((x) => x.s);
 }
 export const LACK_THINGS = 2, SALVAGE_SHOW = 4;
 
-// The bag's salvage candidates as one line of at most HOST_LINE characters. The fixed part — what the mod refuses and
-// that a salvaged thing is gone for good — is always whole at the end (lackfix 2026-11-15, review L1: the line was cut at
-// 360 and lost "분해한 물건은 사라짐(되돌릴 수 없음)"): candidates that do not fit are left out whole, and the count says
-// how many are shown. -> '' when there are none.
+// The bag's salvage candidates as one line of at most HOST_LINE characters, keeping SALVAGE_TAIL intact at the end.
 export const SALVAGE_TAIL = ' · 모드가 분해를 거절하는 것: 착용 중인 장비, 손에 든 물건, 지금 주 도구로 쓰는 곡괭이·무기, 하나뿐인 쓸 수 있는 곡괭이·무기 · 분해한 물건은 사라짐(되돌릴 수 없음)';
 export function salvageLine(can, max = HOST_LINE) {
   if (!can.length) return '';
@@ -642,24 +694,22 @@ export function salvageLine(can, max = HOST_LINE) {
   return `${clip(`${head(1)}${items[0]}`, Math.max(1, max - SALVAGE_TAIL.length))}${SALVAGE_TAIL}`;   // one candidate alone too long: it is cut, the tail is not
 }
 
-// The knowledge lines after the making lines: of what the mod reports lacking now (currentShortages: under the running
-// repair / upgrade goal and not yet in the bag — whatever the trigger and whoever asked for the work), then of what the
-// host named.
-//   - a lacking thing: how many the mod says are lacking with its own count (본 가방+파우치, at its judgement), the bag of
-//     this report (본 가방), the known chests, the game's description, and the rules that say how it is obtained (topic
-//     "얻는 법": r:salvage-scrap for scrap parts)
-//   - when that thing is what a facility works with (scrap parts of the repair station), once a call: when the report
-//     carries the mod's maintain_options (since 1e64d399: its salvage candidates, the slots the mod refuses already left
-//     out, with the scrap each gives), a pointer to that list and no list of the bridge's own (review M2: two different
-//     lists of what may be salvaged, which cannot be undone); without that field, the bag's things the salvage rule seems
-//     to cover, SALVAGE_SHOW of them by slot and state, and what the mod refuses to take (salvageLine) — as facts; no
-//     line says to salvage anything.
-// LACK_THINGS lacking things a call; the lines and the rule lines keep the caps below.
-export function hostKnowledge(r, game, view, S, R, goalFacts = null, gearFacts = null) {
+// Knowledge lines after the making lines: active maintenance shortages (currentShortages), then host-named items.
+// LACK_THINGS lacking things a call; lines and rule lines keep the caps above.
+export function hostKnowledge(r, game, view, S, R, goalFacts = null, gearFacts = null, eventsFacts = null, validatedSide = null) {
+  const S0 = isSideBundle(validatedSide) ? validatedSide : makeSideBundle({
+    stock: null,
+    goal: readGoalFacts(goalFacts),
+    events: readEventsFacts(eventsFacts, r),
+    gear: readGearFacts(gearFacts),
+    vitals: null,
+    world: null,
+    obs: null,
+  });
   const L = [], rules = [];
   R.lack = [];
-  const lacking = currentShortages(game, r, goalFacts, gearFacts).list.filter((x) => view.open.has(x.k)).slice(0, LACK_THINGS);
-  const gf = readGearFacts(gearFacts);
+  const lacking = currentShortages(game, r, null, null, S0).list.filter((x) => view.open.has(x.k)).slice(0, LACK_THINGS);
+  const gf = S0.gear;
   const modList = gf.known ? gf.maintainOptions.shown : false;
   let salvageSaid = false;
   for (const x of lacking) {
@@ -670,7 +720,7 @@ export function hostKnowledge(r, game, view, S, R, goalFacts = null, gearFacts =
     for (const q of (game.in[x.k]?.rule_about || []).map((e) => e[1])) if (!game.nodes[q]?.facts && (game.nodes[q]?.topics || []).includes('얻는 법') && !rules.includes(q)) rules.push(q);
     if (works && !modList && !salvageSaid) {
       salvageSaid = true;
-      const l = salvageLine(salvageable(game, r, goalFacts, gearFacts));
+      const l = salvageLine(salvageable(game, r, null, null, S0));
       if (l) L.push(l);
     }
   }
@@ -680,7 +730,7 @@ export function hostKnowledge(r, game, view, S, R, goalFacts = null, gearFacts =
   const isFac = (k) => (game.in[k]?.crafted_at || []).length > 0 || kg.isFacility(game, k);
   // the things with a rule first, then facilities, then the rest; in each the order they were said
   const rank = (k) => (rulesOf(k).length ? 0 : isFac(k) ? 1 : 2);
-  const said = hostMentions(game, r).filter((m) => !m.denied && !m.cmd && (m.fresh || ordered.has(m.k))).map((m, i) => ({ ...m, i })).sort((a, b) => rank(a.k) - rank(b.k) || a.i - b.i);
+  const said = hostMentions(game, r, null, null, S0).filter((m) => !m.denied && !m.cmd && (m.fresh || ordered.has(m.k))).map((m, i) => ({ ...m, i })).sort((a, b) => rank(a.k) - rank(b.k) || a.i - b.i);
   // where it knows a placed one: read directly from body.stock.stations / body.stock.chests (no report text regex).
   let things = 0;
   for (const m of said) {

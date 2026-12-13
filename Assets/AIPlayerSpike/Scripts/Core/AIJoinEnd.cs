@@ -75,7 +75,7 @@ public static class AIJoinEnd
         var before = new Dictionary<HostOrder, string>();
         foreach (var o in orders.OpenAll()) before[o] = AIHostOrders.NoteText(o, 0) ?? "";   // the note as it stood (an answer's: its why in full)
         string why = Why(reason);
-        orders.CloseAll(State, Note, why, (o, was, w) =>
+        orders.CloseAll(State, Note, why, (o, was, w, _src) =>
         {
             var c = new Closed { Id = o.Id, Text = o.Text ?? "", Was = was ?? "", Note = before.TryGetValue(o, out var n) ? n : "", Why = w ?? why, AgoS = Math.Max(0.0, now - o.At) };
             r.Add(c);
@@ -89,11 +89,13 @@ public static class AIJoinEnd
     public static string OrderD(string text, string was, string now, string why, int report, string trigger, string host, string place, string extra, string aboutJson)
         => $"{{\"text\":{ExpJson.S(ExpRun.Trim(text, 160))},\"was\":{ExpJson.S(was)},\"now\":{ExpJson.S(now)},\"why\":{ExpJson.S(ExpRun.Trim(why, 160))},\"report\":{report},\"trigger\":{ExpJson.S(trigger)},\"host\":{ExpJson.S(host)}{place}{extra}{aboutJson}}}";
 
+    public static string OrderIdExtra(int id) => id > 0 ? ",\"id\":" + id.ToString(CultureInfo.InvariantCulture) : "";
+
     // The extra fields of a close at the join's end: the instruction's id (unique within one process only), the note of
     // the state it was in (cut here to NoteMax), seconds since given, and the last report built (_reportId; report keeps
     // its old meaning, the last report sent).
     public static string CloseExtra(Closed c, int lastReport)
-        => $",\"id\":{c.Id},\"note\":{ExpJson.S(Cut(c.Note, NoteMax))},\"ago_s\":{ExpJson.N(Math.Round(c.AgoS))},\"last_report\":{lastReport}";
+        => $"{OrderIdExtra(c.Id)},\"note\":{ExpJson.S(Cut(c.Note, NoteMax))},\"ago_s\":{ExpJson.N(Math.Round(c.AgoS))},\"last_report\":{lastReport}";
 
     // The session_end event's d: why the join ended, the last report built, how many closed and their ids.
     public static string SessionEndD(string reason, int lastReport, IList<int> closedIds)

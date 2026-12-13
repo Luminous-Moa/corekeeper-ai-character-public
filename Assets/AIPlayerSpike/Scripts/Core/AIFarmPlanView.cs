@@ -12,7 +12,7 @@
 //                new plot worth asking a hoe for when no tile of the crop can be tilled, or for a crop I have no seed of). Hoe · RoomOut: the
 //                Room tiles of the groups with a Want only
 //   Fix          a fix tile not of its target ground yet: none of tiles / tilled / empty / room; GroundTodo · GroundHere · GroundOut the
-//                ones this member can do now (FixDo) — the hoe step's ground fix (AIFarmGroundFixRun.Offer)
+//                ones this member can do now (FixDo) — the hoe step's ground fix (AIFarmGroundFixRun.OfferForScript)
 //   Plantable    an empty plan tile of the field — in view, or out of view and seen empty in this goal step (EmptyOut) — whose group's
 //                seed I have: in my bag, or in the main base chests counted (the ones the take path fetches from)
 //   PlantOut     the EmptyOut tiles whose group's seed is in my bag (the walk there to plant)
@@ -101,6 +101,96 @@ public sealed class FarmPlanView
         : Room == 0 && Left > 0 ? (widenOnWay ? FarmStuck.None : FarmStuck.NoRoom) : Room == 0 ? FarmStuck.Tilled : FarmStuck.Room;
     /// <summary>A plan crop's seed (one with tiles).</summary>
     public bool IsPlanSeed(string seed) => seed != null && _plan.Contains(seed);
+
+    /// <summary>Counts observed out-of-view empty plan tiles matching the given seed and optional area filter.</summary>
+    public int EmptyOutCountForSeed(string seed, Func<int, int, bool> inWhere = null)
+    {
+        if (EmptyOut.Count == 0 || string.IsNullOrEmpty(seed)) return 0;
+        int n = 0;
+        for (int i = 0; i < EmptyOut.Count; i++)
+        {
+            var pt = EmptyOut[i];
+            if (inWhere != null && !inWhere(pt.x, pt.y)) continue;
+            if (PlantOn(pt, seed)) n++;
+        }
+        return n;
+    }
+
+    /// <summary>Determines whether a seeder selection must obey the farm plan patch predicate.</summary>
+    public static bool SeederPlanRequired(bool isFarmGoal, bool hasExplicitItem, bool hasPlanView, bool scriptInCharge, bool planExistsOrPending)
+        => isFarmGoal && !hasExplicitItem && (hasPlanView || (scriptInCharge && planExistsOrPending));
+
+    /// <summary>Structural equality key for a farm plan snapshot (independent of object reference identity).</summary>
+    public static string StructuralKey(BasePlanFarm farm, IReadOnlyList<(int x1, int y1, int x2, int y2)> zones = null, string baseId = "", long recUnix = 0)
+    {
+        if (farm == null) return "";
+        var sb = new System.Text.StringBuilder(160);
+        sb.Append(baseId ?? "").Append('|').Append(recUnix).Append('|')
+          .Append(farm.Unix).Append('|').Append(farm.Total).Append('|').Append(farm.Patches.Count);
+        for (int i = 0; i < farm.Crops.Count; i++)
+        {
+            var c = farm.Crops[i];
+            if (c != null && c.Tiles > 0) sb.Append(';').Append(c.Seed).Append('=').Append(c.Tiles);
+        }
+        for (int i = 0; i < farm.Patches.Count; i++)
+        {
+            var p = farm.Patches[i];
+            if (p == null) continue;
+            sb.Append('#').Append(p.Seed).Append(':').Append(p.Runs.Count);
+            for (int j = 0; j < p.Runs.Count; j++)
+            {
+                var r = p.Runs[j];
+                sb.Append('(').Append(r.x0).Append(',').Append(r.x1).Append(',').Append(r.y).Append(')');
+            }
+        }
+        if (zones != null)
+        {
+            for (int i = 0; i < zones.Count; i++)
+            {
+                var z = zones[i];
+                sb.Append('@').Append(z.x1).Append(',').Append(z.y1).Append(',').Append(z.x2).Append(',').Append(z.y2);
+            }
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>Returns a per-tile patch predicate for a seeder run under a farm plan. Never returns null when a plan is required; returns false for all tiles if patch data cannot be confirmed.</summary>
+    public static Func<(int x, int y), bool> SeedPatchPredicate(
+        BasePlanFarm farm,
+        IReadOnlyList<(int x, int y, string seed)> planTiles,
+        string seedName,
+        FarmPlanView cachedView = null,
+        string cachedKey = null,
+        string currentKey = null)
+    {
+        if (farm == null || farm.Total <= 0 || string.IsNullOrEmpty(seedName)) return _ => false;
+        if (cachedView != null && !string.IsNullOrEmpty(cachedKey) && string.Equals(cachedKey, currentKey, StringComparison.Ordinal))
+            return t => cachedView.PlantOn(t, seedName);
+
+        var planSeeds = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < farm.Crops.Count; i++)
+        {
+            var c = farm.Crops[i];
+            if (c != null && c.Tiles > 0 && !string.IsNullOrEmpty(c.Seed)) planSeeds.Add(c.Seed);
+        }
+        if (!planSeeds.Contains(seedName) || planTiles == null || planTiles.Count == 0) return _ => false;
+
+        var noPatch = new HashSet<string>(NoPatchCrops(farm), StringComparer.Ordinal);
+        var seedOf = new Dictionary<(int x, int y), string>(planTiles.Count);
+        for (int i = 0; i < planTiles.Count; i++)
+        {
+            var pt = planTiles[i];
+            var coord = (pt.x, pt.y);
+            if (!seedOf.ContainsKey(coord)) seedOf[coord] = pt.seed ?? Any;
+        }
+        return t =>
+        {
+            if (!seedOf.TryGetValue(t, out var g)) return false;
+            return g == Any ? planSeeds.Contains(seedName)
+                : g == NoPatch ? noPatch.Contains(seedName)
+                : g == seedName && planSeeds.Contains(seedName);
+        };
+    }
 
     /// <summary>The plan crops (tiles &gt; 0) that have no patch while others do — their tiles are the zone's tiles no patch holds (좋음 9).</summary>
     public static List<string> NoPatchCrops(BasePlanFarm f)
@@ -320,12 +410,15 @@ public sealed class FarmFetchBook
 
     int _rev = int.MinValue;
     readonly Dictionary<string, List<string>> _fetchKeys = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+    readonly Dictionary<string, (string seed, int cx, int cy)> _fetchSingle = new Dictionary<string, (string, int, int)>(StringComparer.Ordinal);
     readonly Dictionary<string, (int x, int y)> _walkKeys = new Dictionary<string, (int x, int y)>(StringComparer.Ordinal);
     readonly Dictionary<string, NoFetchEntry> _noFetch = new Dictionary<string, NoFetchEntry>(StringComparer.Ordinal);
+    readonly Dictionary<(string seed, int cx, int cy), NoFetchEntry> _noFetchChest = new Dictionary<(string, int, int), NoFetchEntry>();
     readonly Dictionary<(int x, int y), string> _noWalk = new Dictionary<(int x, int y), string>();
-    void Rev(int revision) { if (revision != _rev) { _rev = revision; _fetchKeys.Clear(); _walkKeys.Clear(); _noFetch.Clear(); _noWalk.Clear(); } }
+    void Rev(int revision) { if (revision != _rev) { _rev = revision; _fetchKeys.Clear(); _fetchSingle.Clear(); _walkKeys.Clear(); _noFetch.Clear(); _noFetchChest.Clear(); _noWalk.Clear(); } }
 
     public void OfferFetch(int revision, string key, IEnumerable<string> seeds) { Rev(revision); if (!string.IsNullOrEmpty(key)) _fetchKeys[key] = new List<string>(seeds); }
+    public void OfferFetch(int revision, string key, string seed, int cx, int cy) { Rev(revision); if (!string.IsNullOrEmpty(key) && !string.IsNullOrEmpty(seed)) _fetchSingle[key] = (seed, cx, cy); }
     public void OfferWalk(int revision, string key, (int x, int y) t) { Rev(revision); if (!string.IsNullOrEmpty(key)) _walkKeys[key] = t; }
     public void NoFetch(int revision, string seed, string why) => NoFetch(revision, seed, why, false, 0, 0);
     public void NoFetch(int revision, string seed, string why, bool isRoute, int mapRev, int chestWayVer)
@@ -335,25 +428,64 @@ public sealed class FarmFetchBook
         if (_noFetch.TryGetValue(seed, out var existing) && !(existing.IsRoute && (mapRev > existing.MapRev || chestWayVer > existing.ChestWayVer))) return;
         _noFetch[seed] = new NoFetchEntry { Why = isRoute ? WhyRoute(why) : Why(why), IsRoute = isRoute, MapRev = mapRev, ChestWayVer = chestWayVer };
     }
+    public void NoFetchChest(int revision, string seed, int cx, int cy, string why, bool isRoute = false, int mapRev = 0, int chestWayVer = 0)
+    {
+        if (cx == int.MinValue) { NoFetch(revision, seed, why, isRoute, mapRev, chestWayVer); return; }
+        Rev(revision);
+        if (string.IsNullOrEmpty(seed)) return;
+        var k = (seed, cx, cy);
+        if (_noFetchChest.TryGetValue(k, out var existing) && !(existing.IsRoute && (mapRev > existing.MapRev || chestWayVer > existing.ChestWayVer))) return;
+        _noFetchChest[k] = new NoFetchEntry { Why = isRoute ? WhyRoute(why) : Why(why), IsRoute = isRoute, MapRev = mapRev, ChestWayVer = chestWayVer };
+    }
+    public bool IsChestBlocked(int revision, string seed, int cx, int cy, int mapRev = 0, int chestWayVer = 0)
+    {
+        if (revision != _rev || string.IsNullOrEmpty(seed)) return false;
+        if (mapRev > 0 || chestWayVer > 0) ReleaseRouteFails(revision, mapRev, chestWayVer);
+        return _noFetch.ContainsKey(seed) || _noFetchChest.ContainsKey((seed, cx, cy));
+    }
     public int ReleaseRouteFails(int revision, int mapRev, int chestWayVer)
     {
-        if (revision != _rev || _noFetch.Count == 0) return 0;
-        List<string> gone = null;
-        foreach (var kv in _noFetch)
-            if (kv.Value.IsRoute && (mapRev > kv.Value.MapRev || chestWayVer > kv.Value.ChestWayVer))
-                (gone ?? (gone = new List<string>())).Add(kv.Key);
-        if (gone == null) return 0;
-        foreach (var k in gone) _noFetch.Remove(k);
-        return gone.Count;
+        if (revision != _rev || (_noFetch.Count == 0 && _noFetchChest.Count == 0)) return 0;
+        int removed = 0;
+        if (_noFetch.Count > 0)
+        {
+            List<string> gone = null;
+            foreach (var kv in _noFetch)
+                if (kv.Value.IsRoute && (mapRev > kv.Value.MapRev || chestWayVer > kv.Value.ChestWayVer))
+                    (gone ?? (gone = new List<string>())).Add(kv.Key);
+            if (gone != null) { foreach (var k in gone) _noFetch.Remove(k); removed += gone.Count; }
+        }
+        if (_noFetchChest.Count > 0)
+        {
+            List<(string seed, int cx, int cy)> goneC = null;
+            foreach (var kv in _noFetchChest)
+                if (kv.Value.IsRoute && (mapRev > kv.Value.MapRev || chestWayVer > kv.Value.ChestWayVer))
+                    (goneC ?? (goneC = new List<(string, int, int)>())).Add(kv.Key);
+            if (goneC != null) { foreach (var k in goneC) _noFetchChest.Remove(k); removed += goneC.Count; }
+        }
+        return removed;
     }
     public void NoWalk(int revision, (int x, int y) t, string why) { Rev(revision); if (!_noWalk.ContainsKey(t)) _noWalk[t] = Why(why); }
-    /// <summary>An action ended failed: when it was a fetch or a walk offered in this step, its seeds or its tile leave the count (true).</summary>
-    public bool Failed(int revision, string key, string why)
+    /// <summary>Consumes any offered fetch/walk binding for this key without recording failure (on Done or Cancelled).</summary>
+    public void Consume(int revision, string key)
+    {
+        if (revision != _rev || string.IsNullOrEmpty(key)) return;
+        _fetchSingle.Remove(key);
+        _fetchKeys.Remove(key);
+        _walkKeys.Remove(key);
+    }
+    /// <summary>Classifies whether a skill failure is a route/approach failure that should release when map or chest route versions change.</summary>
+    public static bool IsRouteSkillFailure(bool isTunnel, bool isWalkSkill, bool hasWalkFail, SkillEnd end, WalkStop stop)
+        => isTunnel || isWalkSkill || hasWalkFail || end == SkillEnd.NoPath || end == SkillEnd.Stuck || end == SkillEnd.Timeout || stop != WalkStop.None;
+    /// <summary>An action ended failed: when it was a fetch or a walk offered in this step, its seeds or its tile leave the count (true) and the binding is consumed.</summary>
+    public bool Failed(int revision, string key, string why) => Failed(revision, key, why, false, 0, 0);
+    public bool Failed(int revision, string key, string why, bool isRoute, int mapRev, int chestWayVer)
     {
         if (revision != _rev || string.IsNullOrEmpty(key)) return false;
         bool hit = false;
-        if (_fetchKeys.TryGetValue(key, out var seeds)) { foreach (var s in seeds) NoFetch(revision, s, why); hit = true; }
-        if (_walkKeys.TryGetValue(key, out var t)) { NoWalk(revision, t, why); hit = true; }
+        if (_fetchSingle.TryGetValue(key, out var single)) { _fetchSingle.Remove(key); NoFetchChest(revision, single.seed, single.cx, single.cy, why, isRoute, mapRev, chestWayVer); hit = true; }
+        if (_fetchKeys.TryGetValue(key, out var seeds)) { _fetchKeys.Remove(key); foreach (var s in seeds) NoFetch(revision, s, why, isRoute, mapRev, chestWayVer); hit = true; }
+        if (_walkKeys.TryGetValue(key, out var t)) { _walkKeys.Remove(key); NoWalk(revision, t, why); hit = true; }
         return hit;
     }
     public void Fill(int revision, FarmPlanViewInput i)
@@ -377,10 +509,12 @@ public sealed class FarmFetchBook
     /// <summary>This step's failures for the end words: ", 꺼내기 실패: BombPepperSeed(가방에 넣을 자리 없음)" and the walks; "" with none.</summary>
     public string Words(int revision)
     {
-        if (revision != _rev || _noFetch.Count == 0 && _noWalk.Count == 0) return "";
+        if (revision != _rev || (_noFetch.Count == 0 && _noFetchChest.Count == 0 && _noWalk.Count == 0)) return "";
         var parts = new List<string>();
         foreach (var kv in _noFetch)
             parts.Add(kv.Value.IsRoute ? $"꺼내기 실패: {kv.Value.Why}" : $"꺼내기 실패: {kv.Key}({kv.Value.Why})");
+        foreach (var kv in _noFetchChest)
+            parts.Add(kv.Value.IsRoute ? $"꺼내기 실패: {kv.Value.Why}" : $"꺼내기 실패: {kv.Key.seed}@({kv.Key.cx},{kv.Key.cy})({kv.Value.Why})");
         foreach (var kv in _noWalk) parts.Add($"빈 계획 칸 ({kv.Key.x},{kv.Key.y})로 가지 못함({kv.Value})");
         return ", " + string.Join(", ", parts);
     }

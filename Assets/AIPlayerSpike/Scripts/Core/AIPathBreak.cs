@@ -8,6 +8,7 @@
 // stay impassable (doors keep their own door rule). Execution breaks it when the route reaches it (TunnelSkill:
 // RootSkill for a root tile, BreakSkill for an object), the same pattern as mining a wall.
 using System;
+using System.Collections.Generic;
 
 // crossfill X2 (2026-11-24 물건너기 설계 3-1): Fill — a water / pit / lava tile filled with a block on the way (AIFillCross; never in
 // TunnelPlan.walls: TunnelPlan.fills). Only when the plan batch has fill caps; without them no tile is Fill.
@@ -55,4 +56,22 @@ public static class AIPathBreak
     // mining damage (a beam weapon's too). damage is the plan's damage (planDamage) or a TEST ONLY override kept as given.
     public static int TileDamage(PathBreak kind, int damage, int planDamage, int rootDamage, int breakDamage)
         => kind == PathBreak.Object ? breakDamage : kind == PathBreak.RootTile ? (damage == planDamage ? rootDamage : damage) : damage;
+
+    // Records one tile of a blocking object's footprint into breakable or unbreakable sets; critters never enter unbreakable.
+    public static void RecordFootprint<TTile, TBreak>(
+        TTile tile, bool critter, bool naturalBreakable, TBreak entry,
+        IDictionary<TTile, TBreak> breakable, HashSet<TTile> unbreakable)
+    {
+        if (breakable == null) return;
+        if (naturalBreakable) breakable[tile] = entry;
+        else if (!critter && unbreakable != null) unbreakable.Add(tile);
+    }
+
+    // Removes any tile covered by a non-critter unbreakable object from the breakable map.
+    public static void RemoveUnbreakable<TTile, TBreak>(
+        IDictionary<TTile, TBreak> breakable, HashSet<TTile> unbreakable)
+    {
+        if (breakable == null || unbreakable == null) return;
+        foreach (var u in unbreakable) breakable.Remove(u);
+    }
 }

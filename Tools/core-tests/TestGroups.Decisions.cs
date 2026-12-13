@@ -16,10 +16,12 @@ internal static partial class TestGroups
         ("SM", SmeltRulesTests.Run),
         ("IT", NonCombatTrimTests.Run),
         ("R1", GoalContractTests.Run),
+        ("SU6", SleepUseSkillTests.Run),   // sleep row and SleepSkill (AIBed.cs compiled on doubles), the use input wiring
     };
 
     static readonly (string, Action)[] DecisionSafety =
     {
+        ("JD5", ScriptOnlyTests.Run),
         ("D1", PrepRestartTests.Run),
         ("D2", FirstStrikeTests.Run),
         ("AV", AvoidZoneTests.Run),
@@ -31,6 +33,7 @@ internal static partial class TestGroups
         ("RELIVE", ReliveFixTests.Run),
         ("UP", UpperPlanFixTests.Run),
         ("SRES", StepResultTests.Run),   // 막힘 결과 (the name SR is the smelt_ready group): the step result in one place, the held plan, the real-clock words
+        ("SR7B", StepResult7bTests.Run),
         ("L3", LiveThreeTests.Run),
         ("FACT", FactFixTests.Run),
         ("FINAL2", FinalWordingTests.Run),

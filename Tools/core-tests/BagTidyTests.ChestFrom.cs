@@ -80,8 +80,8 @@ public static partial class BagTidyTests
               && bas.Contains("return AIChestSort.SourceTakes(r, rows, tried);")
               && bas.Contains("AIChestSort.ChestSource(0, true, StoredRows(ci, out var tried), tried, out _) == AIChestSort.FromChest;") && bas.Contains("c => StoredChestOk(c, ci)))")
               && bas.Contains("r.MayTake = AIShare.ChestTakeAllowed(r.Item, x, y, n, 1, out _);") && bas.Contains("if (r.MayTake > 0) r.HostUsing = AIHostUse.Using(AIBaseTidyRun.HostUse(), x, y, 1, 1);")
-              && bas.Contains("if (st == NavStatus.Failed) { AIBase.StoredTakeNoRoute(server, _item, _tile); return Finish(SkillStatus.Failed, _nav.FailWords(this, \"상자로 가지 못함: \")); }")
-              && bas.Contains("if (!AITestSwitches.ChestSortActive || !IsChestItem(server, item)) return;")
+              && bas.Contains("if (st == WalkStatus.Failed) { PreRecordedWayId = AIBase.StoredTakeNoRoute(server, _item, _tile, _walk.Words(\"상자로 가지 못함: \"), _walk.FailCode, Key); return FinishWalkFail(_walk, \"상자로 가지 못함: \"); }")
+              && bas.Contains("if (!AITestSwitches.ChestSortActive || !IsChestItem(server, item)) return -1;")
               && bas.Contains("if (chestOk != null && !chestOk(c)) continue;"),
             "CF-4 store goal: ChestTarget makes no chest while a main-base chest holds one (on only); the take line (on only) before it; the bag's place line as it was");
         Check(widen.Contains("var stored = AITestSwitches.ChestSortActive && _chestItem != ObjectID.None ? AIBaseWidenStoreRun.StoredChest(server, player, _chestItem, _takeTried) : null;")

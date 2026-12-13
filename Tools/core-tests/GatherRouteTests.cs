@@ -364,10 +364,11 @@ public static class GatherRouteTests
         string gs = Src("AIBrain.GatherScript.cs"), cand = Src("AIBrain.Candidates.cs"), core = Src(Path.Combine("Core", "AIGatherScript.cs"));
         Program.Check(gs.Contains("r.X = t.tile.x; r.Y = t.tile.y; r.HasPos = true;") && gs.Contains("prepared.Context.Plans.TryGetValue(((long)t.tile.x << 32) ^ (uint)t.tile.y, out var planned)") && gs.Contains("r.Walk = planned.plan.path.Count; r.Walls = planned.plan.walls.Count;"),
             "wiring: a row gets its place, and a dig the way this build planned to it (only the build's own plans are read)");
-        int at = cand.IndexOf("if (AIBrain.GatherScriptInCharge && !AIInventoryMenu.Active && !AILife.BlocksInventoryView(server, player))", StringComparison.Ordinal);
+        int at = cand.IndexOf("if (AIBrain.GatherScriptInCharge)\n", StringComparison.Ordinal);
         Program.Check(at > 0 && cand.IndexOf("goalRoutes.Clear();", at, StringComparison.Ordinal) > at && cand.IndexOf("for (int i = 0; i < near.Count && i < GoalRoutePlans; i++) goalRoutes.Add(near[i]);", at, StringComparison.Ordinal) > at
-            && cand.Contains("var cands = deferredRoutes.FindAll(r => !query.ShouldPrepare(r.Key) && !query.IsExcluded(r.Key) && !AIExpedition.PlanCached(r.Key) && query.GoalItemOf(query.Find(r.Key)) != null);"),
-            "wiring: while the script decides, the nearest goal ways are planned in every build (a way planned a moment ago is no longer skipped — its target stays a choice); the model's flow keeps its line");
+            && cand.Contains("var cands = deferredRoutes.FindAll(r => !query.IsExcluded(r.Key) && !AIExpedition.PlanCached(r.Key) && query.GoalItemOf(query.Find(r.Key)) != null);")
+            && cand.Contains("_building.RouteCountHint = goalRoutes.Count;") && cand.Contains("if (!goalRoutes.Contains(route)) continue;") && !cand.Contains("ShouldPrepare") && !cand.Contains("query.Seal("),
+            "wiring: while the script decides, the nearest goal ways are planned in every build (a way planned a moment ago is no longer skipped — its target stays a choice); the model's flow keeps its line; only the chosen goal ways are planned (no list pages)");
         Program.Check(core.Contains("public bool RouteOrder = true;") && core.Contains("if (P.RouteOrder && visible.Count > 0)") && core.Contains("if (visible.Count > 0) return Take(Weighted(rows, visible, P, pick), \"R6a-보이는대상\""),
             "wiring: the route order is on by default; the choosing as it was stays behind RouteOrder = false");
     }

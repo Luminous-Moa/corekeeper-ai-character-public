@@ -1,115 +1,196 @@
-// 모드성능2 R2 (impl-7-r2.md): the big synchronous blocks of a decision preparation get split points (yield return R2Split).
-// The same results: the new sources with every R2 line taken out (and the one moved line put back where it was) are byte for byte
-// the 9dacf6f6 sources — so the build does the same work in the same order, only with more places where the frame budget may end
-// a slice. Where two parts read the same changing state together, no split point stands between them (compose and filter: the open
-// menus; the expedition's static ExtraGoalItems / KeepGoalDirect inside ComposeCandidateMenus, which is no iterator). The scheduler's
-// part (a combat preparation runs through the split points, a field one stops there) is path-preparation-tests R2a-d.
+// 모드성능2 R2: structural invariants and R2Sig execution scene for decision-preparation split points (yield return R2Split).
+// Legacy R2S1 9dacf6f6 SHA-256 file pins were retired in 걷기-실행-통합 단계 1a (e67b09e7d);
+// R2S1 guards 0-split files + BuildCandidateSteps >= 1 split point, R2S2-R2S5 run via Roslyn AST + R2Sig scene.
 using System;
 using System.Collections.Generic;
-using System.IO;
-using System.Security.Cryptography;
-using System.Text;
+using System.Linq;
+using System.Reflection;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 public static class R2SplitTests
 {
-    const string Mark = "모드성능2 R2";
-    static string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n").TrimStart('﻿');
-    static string Sha(string s) { using (var h = SHA256.Create()) { var b = h.ComputeHash(Encoding.UTF8.GetBytes(s)); var sb = new StringBuilder(); foreach (var x in b) sb.Append(x.ToString("x2")); return sb.ToString(); } }
+    static IEnumerable<YieldStatementSyntax> R2Splits(SyntaxNode node)
+        => node.DescendantNodes().OfType<YieldStatementSyntax>()
+            .Where(y => y.IsKind(SyntaxKind.YieldReturnStatement)
+                && y.Expression is IdentifierNameSyntax id
+                && id.Identifier.ValueText == "R2Split");
 
-    // the sources at 9dacf6f6 (git show 9dacf6f6:Assets/AIPlayerSpike/Scripts/<file>, CR removed), SHA-256
-    static readonly (string file, string sha, int splits)[] Old =
-    {
-        // crossfill (합침용 옮김 2026-11-25): Preparation · Candidates — the 9dacf6f6 sources with the crossfill lines (crossfill-20261124 at 0e4ee3a1, on
-        // 9dacf6f6): the R2 lines taken out give that source byte for byte (was c63b2134… / 67038462…, 9dacf6f6 alone)
-        ("AIBrain.Preparation.cs", "bbcd70f956d36da18e10dc5c63da326a6ca40aaa0bfee36a12f48a4e03466b21", 1),
-        ("AIBrain.Loop.Build.cs", "4eb6f0ac97199bf6a026dce1469a84b26b79cf86a4439d7ed9011500a637af55", 11),
-        ("AIBrain.Loop.Cycle.cs", "eda32ecf319688e36dd9fcc384f2a98167415ed3e41f03c72c661f8c3df8d3d6", 3),
-        ("AIBrain.Candidates.cs", "f15285815f11e0785d9d7a7402a61720c302564d6de8465c8c631863bdb3f05a", 0),
-        ("AIBrain.Candidates.Combat.cs", "56313670e2dc83fcf3c011fa3204321d1992da2ca631ebbea062d0513d5a64b3", 1),
-        ("AIBrain.Candidates.Explore.cs", "87ab48b84f20117e81d0958152fee16c274eaa7a83002a9dfde580cbfdb1612f", 1),
-        ("Core/AIWFields.cs", "b2723e711cec3151f7423d92d66d5639be8fe03827f26a33eba28dde1017a747", 0),   // AIPlanner.State field inventory
-    };
-    const string TravelLine = "        using (AIFrameProf.S(\"cand.compose.travel\")) AITravel.Compose(server, player, o, candidates);";
-    const string ComposeHead = "    private static List<AICandidate> ComposeCandidateMenus(World server, Entity player, AIObservation o, CandBuild b, List<AICandidate> candidates)";
-
-    // the source without its R2 lines; in AIBrain.Loop.cs the travel compose line goes back to the head of ComposeCandidateMenus
-    static string WithoutR2(string file, string text, out int marked, out bool movedBack)
-    {
-        var lines = new List<string>(text.Split('\n'));
-        marked = 0; movedBack = file != "AIBrain.Loop.Build.cs";
-        string moved = null;
-        for (int i = lines.Count - 1; i >= 0; i--)
-        {
-            if (!lines[i].Contains(Mark)) continue;
-            marked++;
-            int c = lines[i].IndexOf("   // " + Mark, StringComparison.Ordinal);
-            if (c > 0 && lines[i].Substring(0, c) == TravelLine) moved = lines[i].Substring(0, c);
-            lines.RemoveAt(i);
-        }
-        if (file == "AIBrain.Loop.Build.cs" && moved != null)
-        {
-            int h = lines.IndexOf(ComposeHead);
-            if (h >= 0 && h + 1 < lines.Count && lines[h + 1] == "    {") { lines.Insert(h + 2, moved); movedBack = true; }
-        }
-        return string.Join("\n", lines);
-    }
-
-    static int Count(string s, string what) { int n = 0, at = 0; while ((at = s.IndexOf(what, at, StringComparison.Ordinal)) >= 0) { n++; at += what.Length; } return n; }
-    static string Between(string s, string a, string b) { int i = s.IndexOf(a, StringComparison.Ordinal); int j = i < 0 ? -1 : s.IndexOf(b, i, StringComparison.Ordinal); return i < 0 || j < 0 ? null : s.Substring(i, j - i); }
+    static bool InsideUsing(SyntaxNode node)
+        => node.Ancestors().OfType<UsingStatementSyntax>().Any();
 
     public static void Run()
     {
-        // R2S1: the old sources come back
-        foreach (var (file, sha, splits) in Old)
+        // R2S1: 0-split files stay split-free, and BuildCandidateSteps keeps at least one split point (A7)
+        foreach (var noSplitFile in new[] { "AIBrain.Loop.cs", "AIBrain.Loop.Motion.cs" })
         {
-            string now = Src(file);
-            string back = WithoutR2(file, now, out int marked, out bool movedBack);
-            int split = Count(now, "yield return R2Split;");
-            Program.Check(marked > 0 && movedBack && Sha(back) == sha && split == splits,
-                $"R2S1 {file}: without its {marked} R2 lines{(file == "AIBrain.Loop.Build.cs" ? " (the travel compose line put back at the head of ComposeCandidateMenus)" : "")} the source is 9dacf6f6's ({Sha(back).Substring(0, 12)} / {sha.Substring(0, 12)}); split points {split} (want {splits})");
-        }
-        foreach (var noSplitFile in new[] { "AIBrain.Loop.cs", "AIBrain.Loop.Motion.cs", "AIBrain.Loop.Input.cs" })
-        {
-            int n = Count(Src(noSplitFile), "yield return R2Split;");
+            int n = R2Splits(RoslynRules.Parse(noSplitFile)).Count();
             Program.Check(n == 0, $"R2S1 {noSplitFile}: split points {n} (want 0)");
         }
-        string lp = Src("AIBrain.Loop.Build.cs"), prep = Src("AIBrain.Preparation.cs"), cd = Src("AIBrain.Candidates.cs");
-        // R2S2: every split point is a statement of its own line (never inside a one-line using / if), and none is in the scope of a section
-        bool own = true;
-        foreach (var f in new[] { "AIBrain.Preparation.cs", "AIBrain.Loop.Build.cs", "AIBrain.Loop.Cycle.cs", "AIBrain.Candidates.Combat.cs", "AIBrain.Candidates.Explore.cs" })
-            foreach (var l in Src(f).Split('\n'))
-                if (l.Contains("yield return R2Split;") && !l.TrimStart().StartsWith("yield return R2Split;", StringComparison.Ordinal)) own = false;
-        Program.Check(own, "R2S2: each split point is a statement on its own line (not inside a using / if / try of one line)");
-        // R2S3: the parts that read the same changing state stay in one piece
-        string composeToFilter = Between(lp, "using (AIFrameProf.S(\"cand.compose\")) candidates = ComposeCandidateMenus(", "candidates = FilterCandidateChoices(");
-        string composeBody = Between(lp, ComposeHead, "    private static List<AICandidate> FilterCandidateChoices(");
-        string prepA = Between(cd, "        public void Prep()", "        public void PrepGoal()");
-        string sig = Between(lp, "    private static long R2Sig(Preparation job)", "    private static CandBuild PrepareCandidateBuild(");   // 검수 M1: what a step's pieces must read alike
-        Program.Check(composeToFilter != null && !composeToFilter.Contains("R2Split") && composeBody != null && !composeBody.Contains("yield")
-            && composeBody.Contains("AIExpedition.ExtraGoalItems.Clear();") && composeBody.Contains("finally { AIExpedition.KeepGoalDirect = false; }")
-            && prepA != null && prepA.Contains("AIObjects.BlockedInView(server, player, out string objNote)") && prepA.Contains("reach = ReachableInView(tr, o, me, objBlocked);")
-            && sig != null && sig.Contains("AICombatChoices.On") && sig.Contains("S._inCombat") && sig.Contains("AIInventoryMenu.Active") && sig.Contains("AILife.Cursor.Open") && sig.Contains("AIExpedition.Active") && sig.Contains("_stepAreas[i].InCharge()")
-            && prep.Contains("if (job.R2Sig != long.MinValue && R2Sig(job) != job.R2Sig) { CancelPreparation(") && prep.Contains("job.R2Sig = S.Preparation == job && !job.Finished && job.Steps != null && job.Steps.Current == R2Split ? R2Sig(job) : long.MinValue;"),
-            "R2S3: one piece each — the rest of compose with the filter (both read the open menus), ComposeCandidateMenus (the static ExtraGoalItems / KeepGoalDirect), the objects blocked in view with the in-view reach (Prep ①); 검수 M1: across every split point the combat mode, the fight, the open lists and each script in charge (R2Sig) must not change — a preparation standing at one is dropped when they did (path-preparation-tests R2e)");
-        // R2S4: the four parts of Prep in their old order, all before the enemies; the travel compose before the rest of compose
-        int pb = lp.IndexOf("var b = PrepareCandidateBuild(server, player, o, prefetch, breachCall);", StringComparison.Ordinal),
-            pg = lp.IndexOf("b.PrepGoal();", StringComparison.Ordinal), pe = lp.IndexOf("b.PrepEdge();", StringComparison.Ordinal), ph = lp.IndexOf("b.PrepHold();", StringComparison.Ordinal),
-            cc = lp.IndexOf("foreach (var step in CollectCandidateSteps(b, result => candidates = result)) yield return step;", StringComparison.Ordinal),
-            tv = lp.IndexOf(TravelLine, StringComparison.Ordinal), cm = lp.IndexOf("candidates = ComposeCandidateMenus(server, player, o, b, candidates);", StringComparison.Ordinal),
-            rb = lp.IndexOf("if (b.Rebuilt) { complete(candidates); yield break; }", StringComparison.Ordinal),
-            vw = lp.IndexOf("using (AIFrameProf.S(\"cand.compose.view\")) AITravel.ObserveView(server, player);", StringComparison.Ordinal);
-        string tv0 = Src("AITravel.cs");
-        string compose = Between(tv0, "    public static List<AICandidate> Compose(World server, Entity player, AIObservation observation, List<AICandidate> candidates)", "candidates.RemoveAll(c => c.kind == \"explore\");");
-        string view = Between(tv0, "    internal static void ObserveView(World server, Entity player, bool force = false)", "var pos = AIBody.Pos(server, player);");
-        Program.Check(pb > 0 && pb < pg && pg < pe && pe < ph && ph < cc && rb < vw && vw < tv && tv < cm && Count(lp, "AITravel.Compose(") == 1
-            && compose != null && compose.Contains("ObserveView(server, player);") && view != null && view.Contains("if (!force && now < s.NextObserve) return;") && view.Contains("s.NextObserve = now + 0.5f;")
-            && cd.IndexOf("public void Prep()", StringComparison.Ordinal) < cd.IndexOf("public void PrepGoal()", StringComparison.Ordinal)
-            && cd.IndexOf("public void PrepGoal()", StringComparison.Ordinal) < cd.IndexOf("public void PrepEdge()", StringComparison.Ordinal)
-            && cd.IndexOf("public void PrepEdge()", StringComparison.Ordinal) < cd.IndexOf("public void PrepHold()", StringComparison.Ordinal),
-            "R2S4: Prep ① (in PrepareCandidateBuild) then ② ③ ④ right after it, before the candidate steps; the view scan ahead (Compose's own ObserveView returns at once within 0.5 s), then the travel compose once, after the rebuilt check and before the rest of compose");
-        // R2S5: the scheduler runs through split points only for a combat preparation (전투 준비 먼저: its frames as before)
-        Program.Check(prep.Contains("while (more && R2Through(job) && job.Steps.Current == R2Split)") && prep.Contains("private static bool R2Through(Preparation job) => job.Combat || AICombatChoices.On;") && prep.Contains("internal const int R2Split = 2;")
-            && Count(Src("AIBrain.Preparation.cs") + Src("AIBrain.Loop.cs") + Src("AIBrain.Loop.Motion.cs") + Src("AIBrain.Loop.Cycle.cs") + lp + Src("AIBrain.Loop.Input.cs") + cd + Src("AIBrain.Candidates.Combat.cs") + Src("AIBrain.Candidates.Explore.cs"), "yield return 2;") == 0,
-            "R2S5: the split point's value is its own (2; no other step yields it) and only a combat preparation or one with the combat mode on runs on through it (검수 M2)");
+        var buildRoot = RoslynRules.Parse("AIBrain.Loop.Build.cs");
+        var buildMethod = RoslynRules.FindMethod(buildRoot, "BuildCandidateSteps", "AIBrain");
+        int buildSplits = R2Splits(buildMethod).Count();
+        Program.Check(buildSplits >= 1, $"R2S1 BuildCandidateSteps keeps >= 1 yield return R2Split ({buildSplits})");
+
+        // R2S2: every split point is outside any using-statement scope
+        var splitFiles = new[] { "AIBrain.Preparation.cs", "AIBrain.Loop.Build.cs", "AIBrain.Loop.Cycle.cs", "AIBrain.Candidates.Combat.cs", "AIBrain.Candidates.Follow.cs", "AIBrain.Candidates.Explore.cs" };
+        var badUsing = new List<string>();
+        foreach (var f in splitFiles)
+            foreach (var y in R2Splits(RoslynRules.Parse(f)))
+                if (InsideUsing(y)) badUsing.Add($"{f}:{y.GetLocation().GetLineSpan().StartLinePosition.Line + 1}");
+        Program.Check(badUsing.Count == 0,
+            $"R2S2: every yield return R2Split sits outside using scopes{(badUsing.Count > 0 ? ": " + string.Join(", ", badUsing) : "")}");
+
+        // R2S3: ComposeCandidateMenus -> FilterCandidateChoices has no R2Split between them; ComposeCandidateMenus has no yield,
+        // clears ExtraGoalItems, and resets KeepGoalDirect in finally; Prep() pairs BlockedInView with ReachableInView; R2Sig scene executes.
+        int composeCall = RoslynRules.CallSpan(buildMethod, "ComposeCandidateMenus");
+        int filterCall = RoslynRules.CallSpan(buildMethod, "FilterCandidateChoices");
+        bool noSplitBetween = composeCall > 0 && filterCall > composeCall
+            && !R2Splits(buildMethod).Any(y => y.SpanStart > composeCall && y.SpanStart < filterCall);
+
+        var composeMethod = RoslynRules.FindMethod(buildRoot, "ComposeCandidateMenus", "AIBrain");
+        bool composeNoYield = !composeMethod.DescendantNodes().OfType<YieldStatementSyntax>().Any();
+        bool composeClear = RoslynRules.HasCall(composeMethod, "AIExpedition.ExtraGoalItems.Clear");
+        bool composeFinally = composeMethod.DescendantNodes().OfType<FinallyClauseSyntax>()
+            .Any(f => RoslynRules.HasAssignmentTo(f, "AIExpedition.KeepGoalDirect"));
+
+        var candRoot = RoslynRules.Parse("AIBrain.Candidates.cs");
+        var prepA = RoslynRules.FindMethod(candRoot, "Prep", "CandBuild");
+        bool prepAOks = RoslynRules.HasCall(prepA, "AIObjects.BlockedInView") && RoslynRules.HasCall(prepA, "ReachableInView");
+
+        var prepRoot = RoslynRules.Parse("AIBrain.Preparation.cs");
+        bool prepSigWired = RoslynRules.HasCall(prepRoot, "R2Sig") && RoslynRules.HasCall(prepRoot, "CancelPreparation");
+
+        Program.Check(noSplitBetween && composeNoYield && composeClear && composeFinally && prepAOks && prepSigWired,
+            $"R2S3 AST: no R2Split compose->filter ({noSplitBetween}), ComposeCandidateMenus no yield/clear/finally ({composeNoYield}/{composeClear}/{composeFinally}), Prep BlockedInView+ReachableInView ({prepAOks}), Preparation R2Sig+Cancel ({prepSigWired})");
+
+        RunR2SigScene();
+
+        // R2S4: Prep order in BuildCandidateSteps and CandBuild; ObserveView -> Travel.Compose -> ComposeCandidateMenus after b.Rebuilt
+        bool buildOrder = RoslynRules.OrderOk(buildMethod,
+            n => RoslynRules.CallSpan(n, "PrepareCandidateBuild"),
+            n => RoslynRules.CallSpan(n, "b.PrepGoal"),
+            n => RoslynRules.CallSpan(n, "b.PrepEdge"),
+            n => RoslynRules.CallSpan(n, "b.PrepHold"),
+            n => RoslynRules.CallSpan(n, "CollectCandidateSteps"));
+        bool composeOrder = RoslynRules.OrderOk(buildMethod,
+            n => RoslynRules.MemberAccessSpan(n, "b.Rebuilt"),
+            n => RoslynRules.CallSpan(n, "AITravel.ObserveView"),
+            n => RoslynRules.CallSpan(n, "AITravel.Compose"),
+            n => RoslynRules.CallSpan(n, "ComposeCandidateMenus"));
+        bool travelOnce = RoslynRules.CountCalls(buildMethod, "AITravel.Compose") == 1;
+
+        var travelRoot = RoslynRules.Parse("AITravel.cs");
+        var travelCompose = RoslynRules.FindMethod(travelRoot, "Compose", "AITravel");
+        var travelObserve = RoslynRules.FindMethod(travelRoot, "ObserveView", "AITravel");
+        bool travelCallsObserve = RoslynRules.HasCall(travelCompose, "ObserveView");
+        bool observeGuard = RoslynRules.HasMemberAccess(travelObserve, "s.NextObserve")
+            && RoslynRules.HasAssignmentTo(travelObserve, "s.NextObserve");
+
+        var prepGoal = RoslynRules.FindMethod(candRoot, "PrepGoal", "CandBuild");
+        var prepEdge = RoslynRules.FindMethod(candRoot, "PrepEdge", "CandBuild");
+        var prepHold = RoslynRules.FindMethod(candRoot, "PrepHold", "CandBuild");
+        bool declOrder = prepA.SpanStart < prepGoal.SpanStart && prepGoal.SpanStart < prepEdge.SpanStart && prepEdge.SpanStart < prepHold.SpanStart;
+
+        Program.Check(buildOrder && composeOrder && travelOnce && travelCallsObserve && observeGuard && declOrder,
+            $"R2S4 AST: Prep build order ({buildOrder}), Rebuilt->ObserveView->Compose->Menus ({composeOrder}, travelOnce={travelOnce}), Travel.Compose calls ObserveView ({travelCallsObserve}), NextObserve guard ({observeGuard}), CandBuild decl order ({declOrder})");
+
+        // R2S5: R2Split == 2 constant, R2Through checks job.Combat || AICombatChoices.On, and no literal `yield return 2;` in brain files
+        var r2SplitField = prepRoot.DescendantNodes().OfType<VariableDeclaratorSyntax>()
+            .FirstOrDefault(v => v.Identifier.ValueText == "R2Split");
+        bool r2Const2 = r2SplitField?.Initializer?.Value is LiteralExpressionSyntax lit && lit.Token.Value is int iv && iv == 2;
+        var r2Through = RoslynRules.FindMethod(prepRoot, "R2Through", "AIBrain");
+        bool r2ThroughOk = RoslynRules.HasMemberAccess(r2Through, "job.Combat")
+            && RoslynRules.HasMemberAccess(r2Through, "AICombatChoices.On")
+            && RoslynRules.HasCall(prepRoot, "R2Through");
+
+        var allBrainFiles = new[]
+        {
+            "AIBrain.Preparation.cs", "AIBrain.Loop.cs", "AIBrain.Loop.Motion.cs", "AIBrain.Loop.Cycle.cs",
+            "AIBrain.Loop.Build.cs", "AIBrain.Candidates.cs",
+            "AIBrain.Candidates.Combat.cs", "AIBrain.Candidates.Follow.cs", "AIBrain.Candidates.Explore.cs"
+        };
+        int literalTwo = 0;
+        foreach (var f in allBrainFiles)
+            literalTwo += RoslynRules.Parse(f).DescendantNodes().OfType<YieldStatementSyntax>()
+                .Count(y => y.IsKind(SyntaxKind.YieldReturnStatement)
+                    && y.Expression is LiteralExpressionSyntax l && l.Token.Value is int v && v == 2);
+
+        Program.Check(r2Const2 && r2ThroughOk && literalTwo == 0,
+            $"R2S5 AST: R2Split=2 ({r2Const2}), R2Through ({r2ThroughOk}), literal yield return 2 count={literalTwo}");
+    }
+
+    // 원문: AIBrain.Loop.Build.cs R2Sig(Preparation) / 드라이버: AICombatChoices·S·AITestControl·_stepAreas 스텁 (no menu state)
+    static void RunR2SigScene()
+    {
+        string r2SigSrc = RoslynScene.Method("AIBrain.Loop.Build.cs", "AIBrain", "R2Sig", 1);
+        string driver = @"
+using System;
+
+namespace R2SigSceneNS
+{
+    public class Preparation { }
+    public static class AICombatChoices { public static bool On; }
+    public static class AITestControl { public static bool Held; }
+    public class StepArea { public Func<bool> InCharge; }
+    public class BrainState { public bool _inCombat; }
+
+    public static class AIBrain
+    {
+        public static BrainState S = new BrainState();
+        public static bool Area0InCharge, Area1InCharge;
+        static readonly StepArea[] _stepAreas = new[]
+        {
+            new StepArea { InCharge = () => Area0InCharge },
+            new StepArea { InCharge = () => Area1InCharge },
+        };
+
+        " + r2SigSrc + @"
+
+        public static long Call() => R2Sig(new Preparation());
+        public static void Reset()
+        {
+            AICombatChoices.On = false; S._inCombat = false;
+            AITestControl.Held = false;
+            Area0InCharge = false; Area1InCharge = false;
+        }
+        public static bool RunChecks(out string detail)
+        {
+            Reset();
+            long baseSig = Call();
+            if (baseSig != 0L) { detail = $""baseline={baseSig}""; return false; }
+
+            var sigs = new System.Collections.Generic.HashSet<long> { baseSig };
+            void Flip(string name, Action setOn, Action setOff)
+            {
+                setOn();
+                long v = Call();
+                setOff();
+                long back = Call();
+                if (back != baseSig) throw new Exception($""{name}: did not return to baseline"");
+                if (!sigs.Add(v)) throw new Exception($""{name}: sig {v} collided or unchanged"");
+            }
+
+            try
+            {
+                Flip(""AICombatChoices.On"", () => AICombatChoices.On = true, () => AICombatChoices.On = false);
+                Flip(""S._inCombat"", () => S._inCombat = true, () => S._inCombat = false);
+                Flip(""AITestControl.Held"", () => AITestControl.Held = true, () => AITestControl.Held = false);
+                Flip(""Area0 InCharge"", () => { Area0InCharge = true; }, () => { Area0InCharge = false; });
+                Flip(""Area1 InCharge"", () => { Area1InCharge = true; }, () => { Area1InCharge = false; });
+                detail = $""{sigs.Count - 1} distinct bit flips verified"";
+                return true;
+            }
+            catch (Exception ex) { detail = ex.Message; return false; }
+        }
+    }
+}
+";
+        var asm = RoslynScene.Compile("R2SigScene", driver);
+        var mi = asm.GetType("R2SigSceneNS.AIBrain").GetMethod("RunChecks", BindingFlags.Public | BindingFlags.Static);
+        var args = new object[] { null };
+        bool ok = (bool)mi.Invoke(null, args);
+        Program.Check(ok, $"R2S3 scene R2Sig: 3 flags + stepAreas each flip a distinct bit, no menu state read ({args[0]})");
     }
 }

@@ -7,9 +7,17 @@ import { openMemory, createMemoryOpener } from '../memctx.mjs';
 import { createMemoryOpener as createDecisionOpener } from '../memory.mjs';
 import { NEAR_SHOW, runQuery } from '../memquery.mjs';
 import * as graph from '../memgraph.mjs';
-import { opusSystemAll } from '../front.mjs';
+import { querySystemAll } from '../front.mjs';
+import { DbIndex } from '../memstore-db.mjs';
+import { actOf, asStore } from '../memstore.mjs';
+import { outWord, runLine } from '../memrender.mjs';
 import { vitalsFrom } from './vitals-fixture.mjs';
 
+const potFail = actOf({ act: 'cook.put', second: 'BombPepper', state: { way_id: 42, way_at: [3, -7] } });
+assert.equal(potFail.second, 'BombPepper');
+assert.equal(potFail.state.wayId, 42);
+assert.deepEqual(potFail.state.wayAt, [3, -7]);
+assert.equal(actOf({ state: { way_id: 42 } }).state.wayId, undefined);
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'memstore-'));
 const world = 'w', member = 'one', dir = path.join(root, world, member);
 const game = {
@@ -149,7 +157,7 @@ try {
   assert(!defaultOpen({ ...call, includeReportView: false }).view.open.has('o:7'));
   assert(!called.store.known().view.open.has('o:7'));
   assert(!openMemory({ ...call, includeReportView: false }).view.open.has('o:7'));
-  for (const match of opusSystemAll('one').matchAll(/"show"\s*:\s*(\[[^\]]*\])/g)) {
+  for (const match of querySystemAll('one').matchAll(/"show"\s*:\s*(\[[^\]]*\])/g)) {
     assert(JSON.parse(match[1]).every(name => NEAR_SHOW.includes(name)));
   }
   // B7a (기억 SQLite design-v3 3.1): the LINKS sections read the store's lists — spatial(), heard(), base() — never the
@@ -158,17 +166,27 @@ try {
   fs.mkdirSync(d2, { recursive: true });
   fs.writeFileSync(path.join(d2, 'events.jsonl'), events.map(e => JSON.stringify(e)).join('\n') + '\n');
   fs.writeFileSync(path.join(d2, 'memory.json'), JSON.stringify({ stationId: [3], stationXY: [1, 1], stationSeen: [5], potId: [3], potXY: [1, 1], potSeen: [500],
-    chestId: [7], chestXY: [2, 2], chestOpened: [300], chestSlots: [9, 4], chestItems: [0, 3, 2], waterXY: [5, 5], waterSeen: [100], seen: [0, 0], baseSet: 1, baseXY: [4, 4] }));
-  fs.writeFileSync(path.join(d2, 'travel-memory.json'), JSON.stringify({ exitKeys: ['g:3,3:N'], exitOutcomes: ['고른 출구가 막힘'], exitVisits: [2], exitSteps: [5], exitSeq: [1] }));
+    chestId: [7], chestXY: [2, 2], chestOpened: [300], chestSlots: [9, 4], chestItems: [0, 3, 2], waterXY: [5, 5], waterSeen: [100], seen: [99, 99], visited: [88, 88], baseSet: 1, baseXY: [4, 4] }));
+  fs.writeFileSync(path.join(d2, 'travel-memory.json'), JSON.stringify({ version: 5, xy: [0, 0, 5, 5, 9, 9], walk: [true, false], exitKeys: ['g:3,3:N'], exitOutcomes: ['고른 출구가 막힘'], exitVisits: [2], exitSteps: [5], exitSeq: [1] }));
   fs.writeFileSync(path.join(d2, 'avoid-zones.json'), JSON.stringify({ zones: [{ x: 6, y: 6, r: 2, why: 'w', set: 9 }, { x: 'a' }] }));
   const b7a = { root, world: w2, member: 'b7a', game, tile: [0, 0] }, s2 = openMemory(b7a).store, sp = s2.spatial();
-  assert.deepEqual(Object.keys(sp), ['stations', 'ores', 'chests', 'farm', 'water', 'seen', 'visited', 'finds', 'findsKept', 'noDamage', 'exits', 'avoid']);
+  assert.deepEqual(Object.keys(sp), ['stations', 'ores', 'chests', 'farm', 'water', 'seen', 'exits', 'avoid', 'finds', 'findsKept', 'noDamage']);
   assert.deepEqual([sp.finds, sp.findsKept, sp.noDamage], [[], false, []]);   // 희귀 자연 채집물: an older memory file keeps no find places
   assert.deepEqual(sp.farm, []);   // the field is the world's farm-plots.json: none here yet
   assert.deepEqual(sp.stations.map(p => [p.kind, p.id, p.key, p.x, p.y, p.seen, p.placed]), [['station', 3, 'o:3', 1, 1, 500, false]]);
   assert.deepEqual(sp.chests.map(c => [c.id, c.x, c.y, c.opened, c.slots, c.free, c.items]), [[7, 2, 2, 300, 9, 4, [{ key: 'o:3', n: 2 }]]]);
   assert.deepEqual(sp.water, [{ x: 5, y: 5, t: 100 }]);
-  assert.deepEqual([[...sp.seen], [...sp.visited]], [['0,0'], []]);
+  assert.deepEqual([...sp.seen], ['0,0', '5,5']);
+  assert.equal('visited' in sp, false);
+  // Deleting travel-memory.json clears cached travel state and savedAt returns 0
+  const trFile = path.join(d2, 'travel-memory.json');
+  const trRaw = fs.readFileSync(trFile, 'utf8');
+  assert(s2.savedAt('travel-memory.json') > 0);
+  fs.unlinkSync(trFile);
+  assert.equal(s2.savedAt('travel-memory.json'), 0);
+  assert.deepEqual([...s2.spatial().seen], []);
+  assert.deepEqual(s2.exits(), []);
+  fs.writeFileSync(trFile, trRaw);
   assert.deepEqual(sp.exits, [{ key: 'g:3,3:N', x: 3, y: 3, dir: 'N', outcome: '고른 출구가 막힘', steps: 5, visits: 2, seq: 1 }]);
   assert.deepEqual(sp.avoid, [{ x: 6, y: 6, r: 2, why: 'w', set: 9 }]);
   assert.deepEqual(s2.base(), { world: null, own: [4, 4] });
@@ -218,6 +236,66 @@ try {
     const src = fs.readFileSync(new URL('../' + name + '.mjs', import.meta.url), 'utf8');
     assert.doesNotMatch(src, name.startsWith('mem') ? /\bidx\./ : /\.idx\./);
     if (name.startsWith('mem')) assert.doesNotMatch(src, /from ['"](?:node:)?(?:fs|sqlite)['"]/);
+  }
+  // F1-41: goal_end.by overrides cause on both file (MemIndex) and SQLite (DbIndex) paths; legacy rows without by fall back to cause.
+  {
+    const cases = [
+      // Mismatched by vs cause: by always wins
+      { run: 'f41.1', by: 'hold', cause: '/ai stop', wantBy: 'hold', wantWord: '내려놓음(hold)' },
+      { run: 'f41.2', by: 'host', cause: 'upper LLM hold: W', wantBy: 'host', wantWord: '호스트가 취소' },
+      { run: 'f41.3', by: 'code', cause: '/ai stop', wantBy: 'code', wantWord: '코드가 바꿈' },
+      { run: 'f41.4', by: 'upper', cause: '/ai stop', wantBy: 'upper', wantWord: '코드가 바꿈' },
+      { run: 'f41.5', by: 'replace', cause: '/ai stop', wantBy: 'replace', wantWord: '코드가 바꿈' },
+      // Empty string by (key present): C# symmetry -> EndBy.None -> 코드가 바꿈 (never re-parses cause)
+      { run: 'f41.6', by: '', cause: '/ai stop', wantBy: '', wantWord: '코드가 바꿈' },
+      // Legacy rows without by key: fallback to legacyCancelledWord(cause)
+      { run: 'f41.7', cause: '/ai stop', wantBy: undefined, wantWord: '호스트가 취소' },
+      { run: 'f41.8', cause: '/ai goal gather Wood 5', wantBy: undefined, wantWord: '호스트가 취소' },
+      { run: 'f41.9', cause: 'upper LLM hold: 기다림', wantBy: undefined, wantWord: '내려놓음(hold)' },
+      { run: 'f41.10', cause: '내부 재시작', wantBy: undefined, wantWord: '코드가 바꿈' },
+    ];
+    const wf = 'w-f41', mf = 'f41', df = path.join(root, wf, mf);
+    fs.mkdirSync(df, { recursive: true });
+    const fileLines = [];
+    const dbIdx = new DbIndex(df, game);
+    cases.forEach((tc, i) => {
+      const payloadObj = {
+        run: tc.run,
+        key: 'gather:Wood',
+        item: 'Wood',
+        outcome: 'cancelled',
+        cause: tc.cause,
+        got: 0,
+        count: 5,
+        secs: 60,
+        downs: 0,
+        down_by: [],
+        ...(Object.hasOwn(tc, 'by') ? { by: tc.by } : {}),
+      };
+      const id = i + 1;
+      fileLines.push(JSON.stringify({ id, sess: 's41', t: 1000 + id, play: 100 + id, kind: 'goal_end', run: tc.run, d: payloadObj, ents: [] }));
+      dbIdx.addDb({
+        sid: id, seq: id, sess: 's41', t: 1000 + id, play: 100 + id,
+        kind: 'goal_end', run: tc.run, src: 'game', schema: 'goal_end/1',
+        payload: JSON.stringify(payloadObj), ents: [], about: [], plan: [], place: null,
+      });
+    });
+    fs.writeFileSync(path.join(df, 'events.jsonl'), `${fileLines.join('\n')}\n`);
+    const fileCtx = openMemory({ root, world: wf, member: mf, game, tile: [0, 0] });
+    const dbStore = asStore(dbIdx);
+    const dbCtx = { store: dbStore, game, member: mf, play: 200, cond: null };
+    for (const tc of cases) {
+      const uFile = fileCtx.store.run(tc.run);
+      const uDb = dbStore.run(tc.run);
+      assert.equal(uFile.by, tc.wantBy, `file store.run(${tc.run}).by`);
+      assert.equal(uDb.by, tc.wantBy, `sqlite store.run(${tc.run}).by`);
+      assert.equal(outWord(uFile.outcome, uFile.cause, uFile.by), tc.wantWord, `file outWord(${tc.run})`);
+      assert.equal(outWord(uDb.outcome, uDb.cause, uDb.by), tc.wantWord, `sqlite outWord(${tc.run})`);
+      const lFile = runLine(fileCtx, uFile);
+      const lDb = runLine(dbCtx, uDb);
+      assert.ok(lFile.includes(`→ ${tc.wantWord}`), `file runLine(${tc.run}): ${lFile}`);
+      assert.equal(lDb, lFile, `file and sqlite runLine(${tc.run}) match byte-for-byte`);
+    }
   }
   console.log('MEMSTORE CHECKS OK');
 } finally {

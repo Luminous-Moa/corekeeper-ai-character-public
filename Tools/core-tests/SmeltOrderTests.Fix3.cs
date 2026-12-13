@@ -131,7 +131,7 @@ public static partial class SmeltOrderTests
         var so = Src("AIShare.SmeltOrder.cs"); var sh = Src("AIShare.Deposits.cs"); var pso = Src("AIPlanner.SmeltOrder.cs");
         Program.Check(so.Contains(".Prune(LiveStep);") && so.Contains("return SmeltOrderOn ? SmeltOrderChestTake.Of(s, Order.LinesOf(AIAgent.Cur.Name)) : null;")
             && sh.Contains("PickupNow(item.ToString(), out pst, out pout, false);") && sh.Contains("Order.PickedUp(AIAgent.Cur.Name, pst, pout, orderCut);")
-            && pso.Contains("smelt take나 그 몫이 든 상자에서 take로 꺼내기로 답하면"),
+            && Src("Core/AIReportWorld.cs").Contains("smelt take나 그 몫이 든 상자에서 take로 꺼내기로 답하면"),
             "SORD-FIX3 wiring: links per member (pruned every tick, gone with the member), the chest take as a pickup hold and its take's order, the book given back by the order part, the hold line says the chest take keeps it");
     }
 }

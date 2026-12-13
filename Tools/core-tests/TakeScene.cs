@@ -50,10 +50,11 @@ namespace TakeScene
     public static class AIChestWay
     {
         public static readonly HashSet<int2> NoWay = new HashSet<int2>(), CheckNone = new HashSet<int2>();
+        public static string LastWhy = "";
         public static ChestWay Of(int2 t) => NoWay.Contains(t) ? new ChestWay(true, 1000, true, 0, 0, "길 못 찾음") : default(ChestWay);
         public static ChestWay Check(World w, Entity p, AIBase.ChestMem m) => NoWay.Contains(m.tile) || CheckNone.Contains(m.tile) ? new ChestWay(true, 1000, true, 0, 0, "길 못 찾음") : default(ChestWay);
         // a take's plan that did not stand: the way not found (PlanNone) at the chest's cell
-        public static void NotFound(int2 tile, int2? from, string why) { NoWay.Add(tile); AIWayLayer.Memory.Rank[tile] = 2; }
+        public static void NotFound(int2 tile, int2? from, string why) { NoWay.Add(tile); LastWhy = why ?? ""; AIWayLayer.Memory.Rank[tile] = 2; }
     }
     public static partial class AIShare
     {
@@ -109,7 +110,8 @@ namespace TakeScene
     public static class AIApproach
     {
         public static bool Stands = true;   // false: no plan stands
-        public static TunnelPlan FirstCached(World w, Entity p, IList<int2> stands, out int2 stand, out string why) { stand = stands[0]; why = Stands ? "" : "벽으로 막힘"; return Stands ? new TunnelPlan() : null; }
+        public static string FailWhy = "벽으로 막힘";
+        public static TunnelPlan FirstCached(World w, Entity p, IList<int2> stands, out int2 stand, out string why) { stand = stands[0]; why = Stands ? "" : FailWhy; return Stands ? new TunnelPlan() : null; }
         public static AICandidate WalkCandidate(int2 stand, string what, bool progress, string description, WalkTargetKind walkTarget = WalkTargetKind.None) => new AICandidate { kind = "walk", key = $"dig:{stand.x},{stand.y}", tile = stand, walkTarget = walkTarget, progress = progress, desc = description };
     }
     public sealed class AICandidate { public string kind = "", key = "", desc = ""; public Entity entity; public int2 tile; public ObjectID itemId; public int itemCount; public WalkTargetKind walkTarget; public bool progress; }
@@ -142,8 +144,8 @@ namespace TakeScene
         }
         static void Reset()
         {
-            AIBase.Known.Clear(); AIChestWay.NoWay.Clear(); AIChestWay.CheckNone.Clear(); AIShare.Allowed.Clear(); AIBasePlanPlace.Main.Clear();
-            AIInventory.HasNamed = false; AIInventory.Routes = 0; AIInventory.RouteNone.Clear(); AIInventory.VisibleChests.Clear(); AIWayLayer.Memory.Rank.Clear(); AIWayLayer.Memory.Facts.Clear(); AIApproach.Stands = true; AIBaseTidyRun.Sight = null;
+            AIBase.Known.Clear(); AIChestWay.NoWay.Clear(); AIChestWay.CheckNone.Clear(); AIChestWay.LastWhy = ""; AIShare.Allowed.Clear(); AIBasePlanPlace.Main.Clear();
+            AIInventory.HasNamed = false; AIInventory.Routes = 0; AIInventory.RouteNone.Clear(); AIInventory.VisibleChests.Clear(); AIWayLayer.Memory.Rank.Clear(); AIWayLayer.Memory.Facts.Clear(); AIApproach.Stands = true; AIApproach.FailWhy = "벽으로 막힘"; AIBaseTidyRun.Sight = null;
             AIBody.At = new float3(0, 0, 0); AITestSwitches.ChestSortActive = true;
         }
         static string Note(ObjectID item)
@@ -229,6 +231,25 @@ namespace TakeScene
                 me.M.T = 100f; bool gone = !m.ChestWayAt(me, 8, 8).NoWay && !m.FactsFor(WayPlace.Tile(8, 8), me).Exists(x => x.Live);
                 C(two && gone, $"TK2-9 the failure memory: a chest's walk failure again while it holds is one record, Count 2 ({two}); let go after its seconds ({gone})");
             }
+            // FirstCached returning null with the search-cap reason still counts as noRoute in TakeOrGo so the route budget is spent.
+            {
+                Reset();
+                const string CappedWhy = "이번 검색 예산 안에 열린 길을 찾지 못함(탐색 상한, 길 없음은 미확정)";
+                var cappedChest = Chest(6, 6, ObjectID.WoodenChest, 1); AIBasePlanPlace.Main.Add(cappedChest.tile);
+                AIApproach.Stands = false;
+                AIApproach.FailWhy = CappedWhy;
+                try
+                {
+                    var rowsCap = new List<AICandidate>();
+                    bool offeredCap = AIBase.Offer(cappedChest, ObjectID.WoodenChest, rowsCap, out bool noRouteCap);
+                    C(!offeredCap && noRouteCap && rowsCap.Count == 0 && AIChestWay.NoWay.Contains(cappedChest.tile) && AIChestWay.LastWhy == CappedWhy,
+                        $"TK2-10 FirstCached null with CappedWhy spends route budget in TakeOrGo (offered {offeredCap}, noRoute {noRouteCap}, why {AIChestWay.LastWhy})");
+                }
+                finally
+                {
+                    Reset();
+                }
+            }
 
             // TK3 the deposit's order (PickByWay with an order list): the pick's own chests in its order, no way planned
             Reset();
@@ -277,8 +298,8 @@ namespace TakeScene
                 "TK4-4 unconfirmed named chest opens on take; confirmed or unnamed does not");
             string cs = global::NoProgressTests.Src("AIBrain.CraftScript.cs"), menu = global::NoProgressTests.Src("AIInventoryMenu.cs");
             C(cs.Contains("TakeOthersWords(server, player, t, nowUnix, \"where 없이 시키면 고를 상자\", item)") && cs.Contains("TakeOthersWords(server, player, t, nowUnix, \"아직 안 가 본 상자\", item)")
-                  && menu.Contains("if (g.kind == GoalKind.Take && Remembered(memory, it) <= 0) continue;") && menu.Contains("int unseen = seen <= 0 ? AIBaseStockTake.UnseenNamedTakeCount(directNamed, confirmed, g.count, AIInventory.MovedForGoal(g)) : -1;"),
-                "TK4-5 wiring: the tried take's words (named and where-less) are these; the where-less pick takes only chests seen holding it, a named unconfirmed chest is gone to");
+                  && menu.Contains("bool unopened = vis == Entity.Null && memory.openedUnix == 0;") && menu.Contains("int unseen = seen <= 0 ? AIBaseStockTake.UnseenNamedTakeCount(allowUnopened, confirmed, g.count, AIInventory.MovedForGoal(g)) : -1;"),
+                "TK4-5 wiring: the tried take's words (named and where-less) are these; the where-less pick tries chests seen holding it then unopened chests, and a named unconfirmed chest is gone to");
         }
     }
 }

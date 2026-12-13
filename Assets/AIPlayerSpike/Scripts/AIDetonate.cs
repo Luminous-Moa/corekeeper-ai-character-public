@@ -992,13 +992,13 @@ public class DetonateSkill : AISkill
     private enum Phase { Approach, Announce, Swing, Retreat }
     private Phase _phase;
     private float _phaseStart, _swingAt, _slotSince, _stuckSince, _lastMoveCheck;
-    private readonly AINavigator _nav = new AINavigator();
+    private readonly AIWalkStep _walk = new AIWalkStep();
     private int _slot = -1; private AIHandLease _hand;
     private int _pathIdx; private bool _greedy; private (int x, int y) _greedyCell;
     private float3 _lastPos, _stuckAnchor; private int _tileHpFirst = -2; private bool _firstDamage; private float _moveStartAt = -1f;
     private float2 _face;
 
-    public DetonateSkill(int2 e) { Name = "폭발벽터뜨리기"; _e = e; Key = $"detonate:{e.x},{e.y}"; }
+    public DetonateSkill(int2 e) { Name = "폭발벽터뜨리기"; _e = e; SetWorkKey($"detonate:{e.x},{e.y}", FailureWorkKeyFact.AtTile("detonate:#,#", e.x, e.y)); }
     // TEST ONLY (2차 X12, F1): '/ai <member> detonate x z failswing' — the skill fails right after its swing (as an
     // exception would), so the dodge takes the walk out over
     public bool FailAfterSwing;
@@ -1018,7 +1018,7 @@ public class DetonateSkill : AISkill
         _face = math.normalize(new float2(_e.x - st.x, _e.y - st.y));
         AIPlayerSpikeMod.Log($"DETONATE plan E=({_e.x},{_e.y}) cluster={_plan.Cluster.Count} [{Cells(_plan.Cluster)}] S=({st.x},{st.y}) Q path=[{Cells(_plan.Retreat)}] R={_plan.Radius:F1} T_run={AIDetonateRules.TRun:F1} T_wait={AIDetonateRules.TWait(0f):F1}");
         Facts.Add($"E=({_e.x},{_e.y}) wall={_plan.Wall} cluster={_plan.Cluster.Count} stand=({st.x},{st.y}) retreat={_plan.Retreat.Count} tiles");
-        _nav.Start(server, player, new int2(st.x, st.y), 0.3f, now);
+        _walk.Start(server, player, new int2(st.x, st.y), 0.3f, now);
         _phase = Phase.Approach; _phaseStart = now;
         return true;
     }
@@ -1038,10 +1038,10 @@ public class DetonateSkill : AISkill
         {
             case Phase.Approach:
             {
-                var stn = _nav.Tick(server, player, now, out float2 move);
-                if (stn == NavStatus.Failed) return Finish(SkillStatus.Failed, _nav.FailWords(this, "치는 자리로 못 감: "));
-                if (stn != NavStatus.Arrived) return new BodyInput { move = move };
-                _nav.Dispose(server);
+                var stn = _walk.Step(server, player, now, out var walkIn, holdSlot: 0);
+                if (stn == WalkStatus.Failed) return FinishWalkFail(_walk, "치는 자리로 못 감: ");
+                if (stn != WalkStatus.Arrived) return walkIn;
+                _walk.Stop();
                 // the second look at the stand (people's approach now has a history)
                 if (!AIDetonate.Judge(server, player, _e, now, _plan, out _plan, out string why)) return Finish(SkillStatus.Failed, "취소: " + why);
                 _slot = AICraft.HotbarSlotFor(server, player, ObjectID.CopperMiningPick, out string swap);
@@ -1059,7 +1059,7 @@ public class DetonateSkill : AISkill
             {
                 string handChanged = _hand.Check(server, player, out bool handReady);
                 if (handChanged != null) return Finish(SkillStatus.Failed, "취소: " + handChanged);
-                if (now - _phaseStart > 5f) return Finish(SkillStatus.Failed, "취소: 알림 뒤 5초 안에 손 칸이 준비되지 않음");   // 좋을 것 8 (before the lock)
+                if (now - _phaseStart > 5f) return Finish(SkillStatus.Failed, FailureReasonFact.Fixed("취소: 알림 뒤 5초 안에 손 칸이 준비되지 않음", "취소: 알림 뒤 #초 안에 손 칸이 준비되지 않음"));   // 좋을 것 8 (before the lock)
                 // one second after the warning (the approach of people is measured over it) and the tool held for 0.6 s
                 if (now - _phaseStart < 1.0f || !handReady || now - _slotSince < 0.6f) return new BodyInput { face = _face, slot = _slot };
                 if (!AIDetonate.Judge(server, player, _e, now, _plan, out _plan, out string why)) return Finish(SkillStatus.Failed, "취소(알림 뒤): " + why);
@@ -1146,7 +1146,7 @@ public class DetonateSkill : AISkill
 
     public override void Cleanup(World server)
     {
-        try { _nav.Dispose(server); } catch { }
+        try { _walk.Stop(); } catch { }
         AIDetonate.SetRetreatWalking(0);
         // ended any other way while locked (down, exception): the lock goes; the zone keeps watching
         if (AIDetonate.Locked && Status != SkillStatus.Running)
@@ -1164,7 +1164,7 @@ public class DetProbeSkill : AISkill
     private int _slot = -1; private AIHandLease _hand; private float _slotSince, _swingAt = -1f; private float2 _face;
     private int _frames;
 
-    public DetProbeSkill(int2 t, string mode) { Name = "폭발벽탐침"; _t = t; _mode = mode; Key = $"detprobe:{t.x},{t.y}"; }
+    public DetProbeSkill(int2 t, string mode) { Name = "폭발벽탐침"; _t = t; _mode = mode; SetWorkKey($"detprobe:{t.x},{t.y}", FailureWorkKeyFact.AtTile("detprobe:#,#", t.x, t.y)); }
 
     public override bool Start(World server, Entity player, float now)
     {
@@ -1216,7 +1216,7 @@ public class DodgeSkill : AISkill
     public DodgeSkill(List<int> ids, (int x, int y) first, string cut)
     {
         Name = "폭발피하기"; _ids = new List<int>(ids); _first = first; _cut = cut ?? "";
-        Key = $"dodge:{first.x},{first.y}";
+        SetWorkKey($"dodge:{first.x},{first.y}", FailureWorkKeyFact.AtTile("dodge:#,#", first.x, first.y));
     }
 
     private List<AIBlastWatch.Lit> Lits()
@@ -1359,7 +1359,10 @@ public class DodgeSkill : AISkill
         float dist = float.MaxValue; foreach (var l in AIBlastWatch.Open) if (_ids.Contains(l.Id)) dist = Math.Min(dist, l.MinDist(pos.x, pos.z));
         float walked = math.distance(pos.xz, _startPos.xz);
         AIPlayerSpikeMod.Log($"DODGE done {how} dist={(dist == float.MaxValue ? "-" : dist.ToString("F2"))} walked={walked:F1} +{now - _start:F2}s{(_greedy ? " greedy" : "")}");
-        var res = Finish(st, $"{(st == SkillStatus.Failed ? how + ": " : "")}({_first.x},{_first.y}) 폭발 벽 전조(무리 {_ids.Count}, 남은 약 {_leftAtStart:F1}초) — 물러남 {walked:F1}칸{(how == "무리 끝남" ? "(무리가 끝나 그침)" : "")}, 끊은 기술 '{(_cut == "" ? "없음" : _cut)}'");
+        string text = $"{(st == SkillStatus.Failed ? how + ": " : "")}({_first.x},{_first.y}) 폭발 벽 전조(무리 {_ids.Count}, 남은 약 {_leftAtStart:F1}초) — 물러남 {walked:F1}칸{(how == "무리 끝남" ? "(무리가 끝나 그침)" : "")}, 끊은 기술 '{(_cut == "" ? "없음" : _cut)}'";
+        string shape = $"{(st == SkillStatus.Failed ? how + ": " : "")}(#,#) 폭발 벽 전조(무리 #, 남은 약 #초) — 물러남 #칸{(how == "무리 끝남" ? "(무리가 끝나 그침)" : "")}, 끊은 기술 '{(_cut == "" ? "없음" : _cut)}'";
+        if (st == SkillStatus.Failed) PrepareFailure(shape, $"({_first.x},{_first.y})");
+        var res = Finish(st, text);
         AIDetonate.Unlock(server, player, now, why);
         return res;
     }

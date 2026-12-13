@@ -39,8 +39,8 @@ internal static partial class AIWayLayer
         catch (Exception x) { AIPlayerSpikeMod.LogError("move rules: take end failed", x); }
     }
 
-    // a skill end: its value, put on the skill (offered: the tile the choice was offered for, if the brain kept one)
-    internal static WalkEnd Ended(AISkill s, float now, (int x, int y)? offered)
+    // Records a skill end into WalkEnd (stored on AISkill.EndValue) and updates failure memory.
+    internal static WalkEnd Ended(AISkill s, float now, (int x, int y)? offered = null, (int x, int y, string key)? dest = null)
     {
         var e = Value(s, now, offered);
         s.EndValue = e;
@@ -51,9 +51,9 @@ internal static partial class AIWayLayer
             e.Member = m.Id ?? ""; e.Goal = AIGoals.Goal.kind; e.InFight = InFight(e.Member);
             var server = Manager.ecs != null ? Manager.ecs.ServerWorld : null; var player = AIPlayerSpikeMod.ServerPlayerOf(m);
             if (server != null && server.IsCreated && player != Entity.Null && server.EntityManager.Exists(player)) { var t = AIBody.TileOf(AIBody.Pos(server, player)); e.At = (t.x, t.y); e.AtKnown = true; }
-            bool shortAct = s is StepSkill || s is HitOnceSkill || s is ApproachSkill || s is HoldSkill || s is ComboSkill;
-            if (!shortAct && !(s is LookSkill) && !(s is InvSkill)) AIPlayerSpikeMod.Log(WalkEnds.Line(e));
-            Memory.FromEnd(e, s, shortAct || s is LookSkill || s is InvSkill, now);
+            bool observation = s is LookSkill || s is InvSkill;
+            if (!observation) AIPlayerSpikeMod.Log(WalkEnds.Line(e));
+            Memory.FromEnd(e, s, observation, now, dest);
         }
         catch (Exception x) { AIPlayerSpikeMod.LogError("way layer: end failed", x); }
         return e;

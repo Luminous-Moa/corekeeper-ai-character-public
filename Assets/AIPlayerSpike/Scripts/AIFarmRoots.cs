@@ -49,26 +49,37 @@ public static class AIFarmRoots
     /// <summary>The covered plots in view still to cut in this goal step.</summary>
     public static List<int2> ToCut(AIFarm.Snap s) { var l = new List<int2>(); Sort(s, l, null); return l; }
 
+    /// <summary>Captures covered plots left out of this goal step and crop plots with roots as structured lists.</summary>
+    public static void LeftAndCrops(AIFarm.Snap s, out List<(int2 t, string why)> left, out List<int2> rootCrops)
+    {
+        left = new List<(int2 t, string why)>();
+        rootCrops = new List<int2>();
+        if (s == null) return;
+        Sort(s, null, left);
+        if (s.rootCrops != null && s.rootCrops.Count > 0) rootCrops.AddRange(s.rootCrops);
+    }
+
     /// <summary>The covered plots left out of this goal step and why, and the crop plots with a root, for the end words; "" with none.</summary>
     public static string LeftFact(AIFarm.Snap s)
     {
         if (s == null) return "";
-        var left = new List<(int2 t, string why)>();
-        Sort(s, null, left);
-        return FarmRootWords.Left(left) + FarmRootWords.OnCrop(s.rootCrops);
+        LeftAndCrops(s, out var left, out var crops);
+        return FarmRootWords.Left(left) + FarmRootWords.OnCrop(crops);
     }
 
-    /// <summary>The cut options of the covered plots still to cut, nearest first (the farm goal with no mode).</summary>
-    public static void Candidates(World w, Entity p, AIObservation o, string curKey, AIFarm.Snap s, List<AICandidate> result)
-    {
-        EmitCandidates(w, p, o, curKey, ToCut(s), result);
-    }
-
-    public static void CandidatesFor(World w, Entity p, AIObservation o, string curKey, IEnumerable<int2> covered, string noHand, List<AICandidate> result)
+    // Script-path root candidate builder: does not mark Offered during candidate build;
+    // NoteOffered is called only when the RootSkill actually starts.
+    internal static void ScriptCandidatesFor(World w, Entity p, AIObservation o, string curKey, IEnumerable<int2> covered, string noHand, List<AICandidate> result)
     {
         var cut = new List<int2>();
         Sort(covered, noHand, cut, null);
         EmitCandidates(w, p, o, curKey, cut, result);
+    }
+
+    internal static void NoteOffered(int2 t)
+    {
+        if (AIAgent.Cur == null) return;
+        Book.Offered(AIGoals.GoalRevision, t);
     }
 
     static void EmitCandidates(World w, Entity p, AIObservation o, string curKey, List<int2> cut, List<AICandidate> result)
@@ -83,7 +94,7 @@ public static class AIFarmRoots
             if (n >= MaxOptions) break;
             string key = $"root:{t.x},{t.y}";
             if (key == curKey || result.Exists(c => c.key == key)) continue;
-            b.Offered(rev, t); n++;
+            n++;
             result.Add(new AICandidate { kind = "root", key = key, tile = t, progress = true,
                 desc = $"밭 칸 위 큰 뿌리 캐기 — ({t.x},{t.y}) {AIFmt.F(math.distance(o.pos.xz, (float2)t), 1)}칸, {tool}. 까닭: 판 땅을 큰 뿌리가 덮어 물 주기·심기를 못 함 — 캐면 그 칸에서 밭 일을 이어 감. 이 단계에서 이 칸을 캔 횟수 {b.Cuts(rev, t)}/{AIFarmRootRule.MaxCuts}" });
         }

@@ -53,18 +53,19 @@ public static class MoveCloseC2Tests
             && w3 == "HeartBerrySeed 10개는 상자 (12,-4) 외 2곳에 있으나 가는 길 없음(벽 막힘), 꺼낼 수 있는 상자 0개";
 
         string fetch = Src("AIFarmSeedFetch.cs");
+        string farmFetch = Src("AIFarmFetch.cs");
         string fix = Src("AIFarmGroundFixRun.cs");
         string bas = Src("AIBase.cs");
         bool wired = fetch.Contains("public static bool Counted(AIBase.ChestMem c) => c != null && c.openedUnix != 0 && AIBasePlanPlace.InMain(c.tile);")
             && fetch.Contains("public static bool CountedReachable(AIBase.ChestMem c) => Counted(c) && !AIChestWay.Of(c.tile).NoWay;")
-            && fetch.Contains("FarmFetchBook.RouteBlockedWords(seed, have, chests, firstTile.x, firstTile.y")
+            && farmFetch.Contains("FarmFetchBook.RouteBlockedWords(ch.Seed, ch.Count, 1, cx, cy, noRouteWhy)")
             && fix.Contains("AIFarmSeedFetch.CountedReachable(c)")
-            && fix.Contains("AIFarmSeedFetch.CountedReachable)")
+            && farmFetch.Contains("c => c != null && c.tile.x == cx && c.tile.y == cy && AIFarmSeedFetch.CountedReachable(c),")
             && bas.Contains("bool na = AIChestWay.Of(a.c.tile).NoWay, nb = AIChestWay.Of(b.c.tile).NoWay;")
             && bas.Contains("var cw = AIChestWay.Of(b.c.tile);")
             && bas.Contains("if (cw.NoWay)")
             && bas.Contains("out bool anyRunning, out bool budgetExhausted, out string noRouteWhy")
-            && fetch.Contains("else if (!anyRunning && !budgetExhausted)");
+            && farmFetch.Contains("else if (!run && !bud)");
 
         Check(bothHeld && wordsCarryAll && releasedOnMap && releasedOnChestVer && multiWordsOk && wired,
             $"1-3 FarmFetchBook route release & multi-chest words (held={bothHeld}, words={wordsCarryAll}, mapRel={releasedOnMap}, chestVerRel={releasedOnChestVer}, multi={multiWordsOk}, wired={wired})");
@@ -96,11 +97,11 @@ public static class MoveCloseC2Tests
         int afterSecondAttempt = mem.Live[0].Count;
 
         string farmMem = Src("AIFarm.Memory.cs");
-        string farm = Src("AIFarm.cs");
+        string farmSkills = Src("AIFarm.Skills.cs");
         string coreFarm = Src("Core/AIWayMemory.Farm.cs");
         bool noLegacyGate = !farmMem.Contains("EmptyGround =") && !coreFarm.Contains("FarmRevKeyGate")
             && farmMem.Contains("internal static void BumpFarmAttempt()")
-            && farm.Contains("AIFarm.BumpFarmAttempt();");
+            && farmSkills.Contains("AIFarm.BumpFarmAttempt();");
 
         Check(afterTenTicks == 1 && newTileRecorded && afterSecondAttempt == 2 && noLegacyGate,
             $"P1 FarmGroundGate: 10 ticks={afterTenTicks}, newTile={newTileRecorded}, 2ndAttempt={afterSecondAttempt}, noLegacy={noLegacyGate}");

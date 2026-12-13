@@ -50,6 +50,7 @@ public static class GoalContractTests
             Program.Check(AIGoalKinds.ExperienceKey(kind, c.GetProperty("item").GetString(), c.GetProperty("hasItem").GetBoolean())
                 == c.GetProperty("key").GetString(), "experience key compatibility: " + c.GetProperty("key").GetString());
         }
+        SleepUse(planner: File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlanner.cs")));
         // Preserve distinct boundary semantics in the production callers, not a new test-only validator.
         string planner = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlanner.cs"));
         string form = planner.Substring(planner.IndexOf("private static string StepForm"));
@@ -59,5 +60,68 @@ public static class GoalContractTests
             "later place step keeps the upper bound only; world-start validation stays separate");
         Program.Check(form.Contains("s.Count < 1 || s.Count > hi") && planner.Contains("AIPlaceGoal.CheckPlace(server, player, item, count, where)"),
             "inventory step lower bound and actual place-start validation are preserved");
+    }
+
+    static PlanAnswer Goal(string goalJson) => AIPlanProtocol.Read("{\"ok\":true,\"answer\":{\"decision\":\"set\",\"goal\":" + goalJson + "}}").Answer;
+    static PlanStep Step(string stepJson) => AIPlanProtocol.Read("{\"ok\":true,\"answer\":{\"decision\":\"set\",\"plan\":[{\"do\":\"home\"}," + stepJson + "]}}").Answer.Plan[1];
+
+    // sleep / use: the table rows, the strict field reading and the use form; the sleep form and the item lookup are the planner's
+    // StepForm (run against the real StepForm in the execution tests)
+    static void SleepUse(string planner)
+    {
+        var sleep = AIGoalKinds.Of(GoalKind.Sleep); var use = AIGoalKinds.Of(GoalKind.Use);
+        Program.Check((int)GoalKind.Sleep == 21 && (int)GoalKind.Use == 22 && (int)GoalKind.Grave == 20
+            && sleep.ItemMode == GoalItemMode.None && sleep.PlannerMaxCount == 0 && sleep.Completion == GoalCompletion.Feature && sleep.Feature == GoalFeature.None && sleep.NeedsProgress && sleep.ExperienceItem == GoalExperienceItem.None && sleep.HostWords.Count == 0
+            && use.ItemMode == GoalItemMode.Required && use.PlannerMaxCount == 1 && use.Completion == GoalCompletion.Feature && use.Feature == GoalFeature.Inventory && use.NeedsProgress && use.ExperienceItem == GoalExperienceItem.Always && use.HostWords.Count == 0
+            && AIGoalKinds.IsInventory(GoalKind.Use) && !AIGoalKinds.IsInventory(GoalKind.Sleep)
+            && AIGoalKinds.TryWire("sleep", out var ks) && ks == GoalKind.Sleep && AIGoalKinds.TryWire("use", out var ku) && ku == GoalKind.Use,
+            "sleep / use rows: after Grave (numbers kept), no host words, use is an inventory kind and sleep is not");
+        Program.Check(AIInventoryGoalForm.CountFor(GoalKind.Use, -1) == 1 && AIInventoryGoalForm.CountFor(GoalKind.Use, 1) == 1 && AIInventoryGoalForm.CountFor(GoalKind.Sleep, -1) == -1,
+            "use counts one when left out; sleep keeps no count");
+
+        var g = Goal("{\"do\":\"use\",\"item\":\"HealingPotion\",\"slot\":3}");
+        var g0 = Goal("{\"do\":\"use\",\"item\":\"HealingPotion\",\"slot\":null,\"count\":null,\"where\":null}");
+        var gBad = Goal("{\"do\":\"use\",\"item\":5,\"slot\":-1,\"count\":0,\"where\":3,\"keep\":1.5}");
+        var gSleep = Goal("{\"do\":\"sleep\",\"item\":\"Bed\",\"count\":1,\"slot\":\"2\"}");
+        var gSleepEmpty = Goal("{\"do\":\"sleep\",\"item\":\"\",\"where\":\"null\"}");
+        var gSleepNull = Goal("{\"do\":\"sleep\",\"item\":null,\"where\":null}");
+        var gUseEmpty = Goal("{\"do\":\"use\",\"item\":\"\",\"where\":\"\"}");
+        var gUseNullStr = Goal("{\"do\":\"use\",\"item\":\"null\",\"where\":\"null\"}");
+        Program.Check(g.GoalItem == "HealingPotion" && g.GoalSlot == 3 && g.GoalCount == -1 && g.GoalWhere == null && g.GoalKeep == -1
+            && g0.GoalSlot == -1 && g0.GoalCount == -1 && g0.GoalWhere == null
+            && gBad.GoalItem == AILifeGoalForm.InvalidSelector && gBad.GoalSlot == -2 && gBad.GoalCount == -2 && gBad.GoalWhere == AILifeGoalForm.InvalidSelector && gBad.GoalKeep == -2
+            && gSleep.GoalItem == "Bed" && gSleep.GoalCount == 1 && gSleep.GoalSlot == -2
+            && gSleepEmpty.GoalItem == AILifeGoalForm.InvalidSelector && gSleepEmpty.GoalWhere == AILifeGoalForm.InvalidSelector
+            && gSleepNull.GoalItem == null && gSleepNull.GoalWhere == null
+            && gUseEmpty.GoalItem == AILifeGoalForm.InvalidSelector && gUseEmpty.GoalWhere == AILifeGoalForm.InvalidSelector
+            && gUseNullStr.GoalItem == AILifeGoalForm.InvalidSelector && gUseNullStr.GoalWhere == AILifeGoalForm.InvalidSelector,
+            "sleep / use goal fields: item/where reject empty/\"null\" as InvalidSelector while allowing JSON null omission; slot/keep/count strict");
+
+        var ok = new[] { "{\"do\":\"use\",\"item\":\"HealingPotion\"}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"slot\":0,\"count\":1}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"slot\":null,\"where\":null,\"all\":null,\"slots\":null}" };
+        var bad = new[] { "{\"do\":\"use\"}", "{\"do\":\"use\",\"item\":7}", "{\"do\":\"use\",\"item\":\"\"}", "{\"do\":\"use\",\"item\":\"null\"}",
+            "{\"do\":\"use\",\"item\":\"HealingPotion\",\"where\":\"\"}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"where\":\"null\"}",
+            "{\"do\":\"use\",\"item\":\"HealingPotion\",\"count\":2}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"count\":0}",
+            "{\"do\":\"use\",\"item\":\"HealingPotion\",\"slot\":-1}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"slot\":1.5}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"where\":\"chest:1,2\"}",
+            "{\"do\":\"use\",\"item\":\"HealingPotion\",\"keep\":0}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"slots\":[3]}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"slots\":\"3\"}",
+            "{\"do\":\"use\",\"item\":\"HealingPotion\",\"all\":false}", "{\"do\":\"use\",\"item\":\"HealingPotion\",\"all\":\"yes\"}" };
+        var pFirstBad = AIPlanProtocol.Read("{\"ok\":true,\"answer\":{\"decision\":\"set\",\"plan\":[{\"do\":\"use\",\"item\":\"HealingPotion\",\"where\":\"\"},{\"do\":\"sleep\",\"item\":\"null\"}]}}").Answer.Plan;
+        Program.Check(ok.All(j => AIInventoryGoalForm.Check(Step(j)) == null) && bad.All(j => AIInventoryGoalForm.Check(Step(j)) == AIInventoryGoalForm.UseFormError)
+            && AIInventoryGoalForm.Check(pFirstBad[0]) == AIInventoryGoalForm.UseFormError
+            && pFirstBad[1].Item == AILifeGoalForm.InvalidSelector,
+            $"use/sleep plan step form: empty/\"null\" forbidden fields rejected on standalone goal, first plan step, and later plan steps");
+
+        string form = planner.Substring(planner.IndexOf("private static string StepForm"));
+        string check = planner.Substring(planner.IndexOf("private static string CheckGoal("));
+        int direct = check.IndexOf("if (d == AIGoalKinds.Of(GoalKind.Sleep).WireName || d == AIGoalKinds.Of(GoalKind.Use).WireName) return StepForm(formStep);");
+        int inventory = check.IndexOf("if (AIGoalKinds.TryWire(d, out var ik) && (AIGoalKinds.IsInventory(ik)");
+        Program.Check(direct > 0 && inventory > direct && form.IndexOf("GoalKind.Use).WireName") < form.IndexOf("AIGoalKinds.IsInventory(ik)")
+            && form.Contains("\"잠자기는 인자를 받지 않음\"") && form.Contains("AIInventoryGoalForm.Check(s) ?? (AIBrain.TryDeclaredItemPublic(s.Item ?? \"\", out _, out _) ? null : $\"모르는 품목 '{s.Item}'\")"),
+            "CheckGoal sends sleep / use to StepForm with the whole step before the inventory check (no world check at acceptance); StepForm: the sleep form, the use form then strict declared ObjectID item");
+
+        Program.Check(AIBedChoice.First(new List<(bool, bool)>(), out string w0) == -1 && w0 == AIBedChoice.NoneInView
+            && AIBedChoice.First(new List<(bool, bool)> { (true, false), (true, false) }, out string w1) == -1 && w1 == AIBedChoice.AllTaken
+            && AIBedChoice.First(new List<(bool, bool)> { (true, false), (false, false), (true, true) }, out string w2) == 1 && w2 == null
+            && AIBedChoice.First(new List<(bool, bool)> { (true, false), (true, true), (false, false) }, out _) == 1,
+            "bed choice: the first (nearest) bed that is mine or free; no bed in view and all claimed by others are told apart");
     }
 }

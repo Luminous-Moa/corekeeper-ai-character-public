@@ -9,7 +9,7 @@ import { recallSummary } from './recall-loop.mjs';
 // an "orders" entry; each removal is told (drops → shape_dropped).
 export const ORDER_VALUES = ['follow', 'defer', 'drop', 'done', 'answered'];
 export const PLAN_MAX = Infinity;   // the bridge's own bound; the mod does not cut plans either (upperPlanMaxSteps is a legacy field, default 0: AIDecisions.cs)
-const GOAL_DO = ['gather', 'explore', 'follow', 'craft', 'store', 'home', 'farm', 'cook', 'goto', 'place', 'equip', 'unequip', 'hold', 'take', 'drop', 'give', 'maintain', 'smelt', 'recover_grave'];
+const GOAL_DO = ['gather', 'explore', 'follow', 'craft', 'store', 'home', 'farm', 'cook', 'goto', 'place', 'equip', 'unequip', 'hold', 'take', 'drop', 'give', 'maintain', 'smelt', 'recover_grave', 'sleep', 'use'];
 const INVENTORY_DO = ['equip', 'unequip', 'hold', 'take', 'drop', 'give'];
 // 목표 수 규칙 (2026-11-12, goalcount-design.md 2-1 F8·R1): count_is is "total" / "more" on a gather / craft step only.
 // Anything else is removed from that step (never a reason to drop the answer) and named in warn for the bridge log
@@ -38,11 +38,15 @@ function goalShape(g, warn, at = 'goal') {
     if (g.max_count == null) return 'max_order requires max_count';
   }
   for (const k of ['mode', 'second']) {
-    if (g[k] === null || g[k] === '') delete g[k];
+    if (g[k] === null || g[k] === '' || (g.do === 'explore' && g[k] === 'null')) delete g[k];
     else if (g[k] != null && typeof g[k] !== 'string') return k + ' must be a string';
   }
-  if (!['farm', 'cook', 'craft', 'store', 'take', 'maintain', 'smelt'].includes(g.do) && (g.mode != null || g.second != null)) return 'mode/second are only for life goals';
+  if (!['farm', 'cook', 'craft', 'store', 'take', 'maintain', 'smelt', 'explore'].includes(g.do) && (g.mode != null || g.second != null)) return 'mode/second are only for life goals';
   if (['craft', 'store', 'take'].includes(g.do) && (g.mode != null || g.second != null)) return g.do + ' does not accept mode/second';
+  if (g.do === 'explore') {
+    if (g.second != null) return 'explore does not accept second';
+    if (g.mode != null && g.mode !== 'dig') return 'explore mode must be dig';
+  }
   if (g.do === 'craft' && g.where != null && typeof g.where !== 'string') return 'craft where must be a string';
   if (g.do === 'maintain') {
     if (!['repair', 'upgrade', 'recover', 'salvage'].includes(g.mode)) return 'maintain mode must be repair/upgrade/recover/salvage';
@@ -50,6 +54,33 @@ function goalShape(g, warn, at = 'goal') {
     if (g.keep != null || g.second != null) return 'maintain does not accept keep/second';
     for (const k of ['item', 'where']) if (g[k] != null && typeof g[k] !== 'string') return 'maintain ' + k + ' must be a string';
     if (g.slot != null && (!Number.isInteger(g.slot) || g.slot < 0 || g.slot > 2147483647)) return 'maintain slot must be a nonnegative integer';
+    if (Object.hasOwn(g, 'all') && g.all === null) delete g.all;
+    else if (g.all !== undefined) {
+      if (typeof g.all !== 'boolean') return 'maintain all must be a boolean';
+      if (g.mode !== 'repair') return 'maintain all is only for repair';
+      if (g.all === false) delete g.all;
+    }
+    if (Object.hasOwn(g, 'slots') && g.slots === null) delete g.slots;
+    else if (g.slots !== undefined) {
+      if (g.mode !== 'repair') return 'maintain slots is only for repair';
+      if (!Array.isArray(g.slots) || g.slots.length === 0 || g.slots.length > 64) return 'maintain slots must be an array of 1..64 nonnegative integers';
+      const seenSlots = new Set();
+      for (const s of g.slots) {
+        if (!Number.isInteger(s) || s < 0 || s > 2147483647) return 'maintain slots must contain nonnegative integers';
+        if (seenSlots.has(s)) return 'maintain slots must not contain duplicate slots';
+        seenSlots.add(s);
+      }
+      if (g.slot != null) return 'maintain repair cannot specify both slot and slots';
+      if (g.item != null && g.item !== '' && g.item !== 'null') return 'maintain repair에서 slots와 item은 함께 쓸 수 없음 — slots 또는 item 중 하나만 남기세요';
+      if (Object.hasOwn(g, 'count') && g.count != null) return 'maintain repair cannot specify count with slots';
+      if (g.all === true) return 'maintain repair cannot specify both slots and all';
+    }
+    if (g.all === true) {
+      if (g.slot != null) return 'maintain repair cannot specify slot with all';
+      if (g.slots != null) return 'maintain repair cannot specify both slots and all';
+      if (Object.hasOwn(g, 'count') && g.count != null) return 'maintain repair cannot specify count with all';
+    }
+    if (g.mode === 'upgrade' && (!g.item || g.item === 'null' || g.slot == null)) return 'maintain upgrade needs both item and slot';
     // 분해 (2026-11-11): it cannot be undone, so the item and the exact bag slot are both named (AIMaintenanceRules.SalvageForm)
     if (g.mode === 'salvage' && (!g.item || g.item === 'null' || g.slot == null)) return 'maintain salvage needs both item and slot (the exact bag slot and the name of the item in it)';
     // unusedfix-8c (사용자 결정 2026-11-20; a live-like reply put the equipment slot there: "where":"legs"): a where that is no station word at all
@@ -98,6 +129,16 @@ function goalShape(g, warn, at = 'goal') {
   if (g.do === 'recover_grave') {
     if (g.where != null && g.where !== 'null' && typeof g.where !== 'string') return 'recover_grave where must be a string';
     for (const k of ['item', 'count', 'keep', 'slot']) if (g[k] != null) return 'recover_grave takes where only';
+  }
+  // sleep: the verb alone (the mod picks the bed). use: one use of a bag item, the slot optional; a count is 1 or left out
+  if (g.do === 'sleep') {
+    for (const k of ['item', 'count', 'slot', 'where', 'keep', 'slots', 'all']) if (g[k] != null) return 'sleep takes no arguments';
+  }
+  if (g.do === 'use') {
+    for (const k of ['where', 'keep', 'slots', 'all']) if (g[k] != null) return 'use does not accept where/keep/slots/all';
+    if (typeof g.item !== 'string' || !g.item || g.item === 'null') return 'use needs item';
+    if (g.count != null && g.count !== 1) return 'use count must be 1';
+    if (g.slot != null && (!Number.isInteger(g.slot) || g.slot < 0 || g.slot > 2147483647)) return 'use slot must be a nonnegative integer';
   }
   if (g.do === 'store' && g.item != null && typeof g.item !== 'string') return 'store item must be a string';
   if ((g.do === 'gather' || g.do === 'craft') && (typeof g.item !== 'string' || !Number.isInteger(g.count))) return g.do + ' needs item and integer count';

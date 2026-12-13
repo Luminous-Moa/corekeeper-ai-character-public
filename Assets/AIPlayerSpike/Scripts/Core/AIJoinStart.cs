@@ -45,17 +45,15 @@ public static class AIJoinStart
 
     /// <summary>What the owed start does now. Every answer but None and Wait decides it (the caller clears the mark).</summary>
     /// <param name="switchOn">no joinstart.off</param>
-    /// <param name="keyMissing">the decision model's key is missing (the gate "/ai goal" has before 알아서)</param>
     /// <param name="auto">auto is on already (the host's command came first)</param>
     /// <param name="requestOnTheWay">a report is on the way (the host spoke first)</param>
     /// <param name="reportedThisJoin">a report was sent since the join began</param>
-    public static Go Decide(Mark mark, float now, bool switchOn, bool keyMissing, bool auto, bool requestOnTheWay, bool reportedThisJoin, out string why)
+    public static Go Decide(Mark mark, float now, bool switchOn, bool auto, bool requestOnTheWay, bool reportedThisJoin, out string why)
     {
         why = "";
         if (mark == null || !mark.Owed) return Go.None;
         if (now - mark.At < SettleSeconds) return Go.Wait;
         if (!switchOn) { why = OffFile; return Go.Skip; }
-        if (keyMissing) { why = "the decision model's key is missing"; return Go.Skip; }
         if (auto) { why = "auto is on already"; return Go.Skip; }
         if (requestOnTheWay) { why = "a report is on the way"; return Go.On; }
         if (reportedThisJoin) { why = "a report was sent already"; return Go.On; }

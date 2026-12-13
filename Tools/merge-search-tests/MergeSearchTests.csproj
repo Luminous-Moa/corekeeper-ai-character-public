@@ -14,6 +14,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs;Stubs.cs;AllocBench.cs" />
+    <Compile Include="MaterialPlanCheck.cs" Condition="Exists('$(TunnelSource)') And $([System.IO.File]::ReadAllText('$(TunnelSource)').Contains('PlanMaterial'))" />
     <Compile Include="$(TunnelSource)" Link="AITunnel.cut.cs" />
     <Compile Include="$(TunnelBatchSource)" Link="AITunnel.Batch.cs" Condition="'$(TunnelBatchSource)' != '' And Exists('$(TunnelBatchSource)')" />
     <Compile Include="$(TunnelJobSource)" Link="AITunnel.Job.cs" Condition="'$(TunnelJobSource)' != '' And Exists('$(TunnelJobSource)')" />
@@ -27,6 +28,12 @@
     <!-- mapwhy (2026-11-25 막힘까닭 설계 6-2): why a remembered tile was blocked (when the tree has it; run.sh copies it) and its check C11 (a tree whose FillCaps has StaleWhy) -->
     <Compile Include="$(CoreDir)\AIMapWhy.cs" Link="Core\AIMapWhy.cs" Condition="Exists('$(CoreDir)\AIMapWhy.cs')" />
     <Compile Include="$(CoreDir)\AIWayRules.Cell.cs" Link="Core\AIWayRules.Cell.cs" Condition="Exists('$(CoreDir)\AIWayRules.Cell.cs')" />
+    <Compile Include="$(CoreDir)\AIWayRules.Reach.cs" Link="Core\AIWayRules.Reach.cs" Condition="Exists('$(CoreDir)\AIWayRules.Reach.cs')" />
+    <Compile Include="$(CoreDir)\AIOutcomes.cs" Link="Core\AIOutcomes.cs" Condition="Exists('$(CoreDir)\AIOutcomes.cs')" />
+    <Compile Include="$(CoreDir)\AIViewRect.cs" Link="Core\AIViewRect.cs" Condition="Exists('$(CoreDir)\AIViewRect.cs')" />
+    <Compile Include="$(CoreDir)\AITravelRules.cs" Link="Core\AITravelRules.cs" Condition="Exists('$(CoreDir)\AITravelRules.cs')" />
+    <Compile Include="$(CoreDir)\AIMoveBlind.cs" Link="Core\AIMoveBlind.cs" Condition="Exists('$(CoreDir)\AIMoveBlind.cs')" />
+    <Compile Include="FrontierCheck.cs" Condition="Exists('$(CoreDir)\AITravelRules.cs') And Exists('$(CoreDir)\AIMoveBlind.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AITravelRules.cs').Contains('CountConnectedUnknown'))" />
     <Compile Include="MapWhyCheck.cs" Condition="Exists('$(CoreDir)\AIMapWhy.cs') And Exists('$(CoreDir)\AIFillCross.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AIFillCross.cs').Contains('StaleWhy')) And $([System.IO.File]::ReadAllText('$(CoreDir)\AIFillCross.cs').Contains('KindOff'))" />
     <!-- (crossfill2 F1·F2: its C10, the retreat options' rules — a tree whose TunnelPlan has ShutLeg; 검수5 I1: and RetreatWalk) -->
     <Compile Include="RetreatWayCheck.cs" Condition="Exists('$(CoreDir)\AIFillCross.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AIFillCross.cs').Contains('KindOff')) And $([System.IO.File]::ReadAllText('$(TunnelSource)').Contains('RetreatWalk'))" />

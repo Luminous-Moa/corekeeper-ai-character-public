@@ -75,7 +75,7 @@ AIBase.cs	18bdbf60a95e09f9	if (hs > 0 && !(em.HasComponent<DontDropSelfCD>(e) &&
 AIBase.cs	18bdbf60a95e09f9	if (hs > 0 && !(em.HasComponent<DontDropSelfCD>(e) && em.IsComponentEnabled<DontDropSelfCD>(e)))
 AIBase.cs	966be9475dde872c	if (inView.Exists(x => math.all(AIBody.TileOf(x.pos) == m.tile))) continue;
 AIBase.cs	966be9475dde872c	if (inView.Exists(x => math.all(AIBody.TileOf(x.pos) == m.tile))) continue;
-AIBase.cs	da905d8be0382f79	if (knownOnly && !(AIVision.CanSee(me, t) || AIMemory.SeenTile(t)) || !tr.Walkable(t)) continue;
+AIBase.cs	904f8e4635cb2190	if (knownOnly && !(AIVision.CanSee(me, t) || AITravel.Known(t)) || !tr.Walkable(t) || objects.Contai
 AIBase.cs	af01efe6eb53630a	if (math.distance(AIBody.Pos(server, player).xz, cp.xz) <= AIBase.ChestReach) { _nav.Dispose(server)
 AIBase.cs	af01efe6eb53630a	if (math.distance(AIBody.Pos(server, player).xz, cp.xz) <= AIBase.ChestReach) { _nav.Dispose(server)
 AIBase.cs	a405a45656bd81b9	if (math.distance(AIBody.Pos(server, player).xz, cp.xz) > AIBase.ChestReach)
@@ -212,26 +212,14 @@ AIBed.cs	8df35cfa66e11af8	{ var c = em.GetComponentData<ClaimedByPlayerGuidCD>(_
 AIBed.cs	8df35cfa66e11af8	{ var c = em.GetComponentData<ClaimedByPlayerGuidCD>(_bed); claimedByOther = c.isClaimed && !c.playe
 AIBrain.Candidates.Combat.cs	fb92ed7db2cacd00	AIPlayerSpikeMod.Log($"TEST-ONLY charge stop predicted near the brute: e={brute.entity.Index} #{bCha
 AIBrain.Candidates.Combat.cs	274d5c7eedd0649f	desc = brute != null ? $"거리 벌리기(짧게, 싸움터에 남음) — 3초 동안 보이는 적 모두에게서 5칸 이상 떨어져 있기: 먼저 열린 칸 ({to.x},{to.y
-AIBrain.Candidates.Combat.cs	955fc6b9da163d24	doorBlocked = AIBody.DoorBlockedNote(pos, o.health);
 AIBrain.Candidates.Combat.cs	39569c0212cc0db4	else if (cur is FollowSkill && curKey.StartsWith("follow:")) { var mt = mates.Find(p => "follow:" + 
 AIBrain.Candidates.Combat.cs	e28e83d97774c018	factTail = AIItems.RunningTail(server, player, hi.id, hi.variation, runningFx) is string rt && rt !=
 AIBrain.Candidates.Combat.cs	e28e83d97774c018	factTail = AIItems.RunningTail(server, player, hi.id, hi.variation, runningFx) is string rt && rt !=
 AIBrain.Candidates.Combat.cs	774143b4e2954996	foreach (var hi in AIItems.HealingInInventory(server, player))
 AIBrain.Candidates.Combat.cs	6932aacfd6f5e34e	if (!cmemo.TryGetValue(t, out bool bl)) { bl = blockedV(p) && !(trr.Walkable(t) && AIObjects.Critter
-AIBrain.Candidates.Combat.cs	7b890103b90e3f3d	if (ends.Exists(x => (x - dest).Len < 0.01f)) continue;
-AIBrain.Candidates.Combat.cs	8c4cd8a08bf5be16	if (weapon != ObjectID.None && AIVitals.WeaponData(server, weapon, out int dmg, out _)) return $"약 {
 AIBrain.Candidates.Combat.cs	6e5e495bb3f44fe4	mates = AITeammates.Visible(server, player, o.enemies);
 AIBrain.Candidates.Combat.cs	9b66f2a35fb1972e	return AIObjects.ObjectAt(player, t, out ObjectID id) ? new AIChargeMath.StopWhat(AIChargeMath.StopK
-AIBrain.Candidates.Combat.cs	2f6067a2b5bae006	string mate = AITeammates.NearEnemyNote(e.pos);
-AIBrain.Candidates.Combat.cs	e256fa4c567c5bbf	var c = new AICandidate { kind = "approach", key = "approach:" + e.entity.Index, entity = e.entity, 
-AIBrain.Candidates.Combat.cs	f5ec8e03ddc139a9	var c = new AICandidate { kind = "combo", combo = "approach-hit", key = "combo:approach-hit", entity
-AIBrain.Candidates.Combat.cs	8cc0d38dccfb8fad	var c = new AICandidate { kind = "combo", combo = "hit-move", key = "combo:hit-" + k.Substring(5), e
-AIBrain.Candidates.Combat.cs	85da32db6dfe63ca	var c = new AICandidate { kind = "combo", combo = "move-hit", key = "combo:" + kv.Key.Substring(5) +
-AIBrain.Candidates.Combat.cs	038c0adb12731efb	var c = new AICandidate { kind = "hit", key = "hit:" + e.entity.Index, entity = e.entity, tile = AIB
-AIBrain.Candidates.Combat.cs	5adb5b323b6e3a70	var c = new AICandidate { kind = "hit", key = AIRunGate.HitAgainPrefix + e.entity.Index, entity = e.
 AIBrain.Candidates.Combat.cs	c785509e27fe349c	var runningFx = AIItems.RunningConditions(server, player);
-AIBrain.Candidates.Combat.cs	d7c41aac1bdd1860	weapon = AIBody.FindWeapon(server, player, out bool wBroken); _weaponBroken = wBroken;
-AIBrain.Candidates.Explore.cs	08397c4dfcdd2af5	bool fight = o.enemies.Exists(x => x.dist <= Settings().combatRange);
 AIBrain.Candidates.Follow.cs	b1fa95de43fe1eb6	desc = $"{(p.isAi ? "동료" : "호스트")} 따라가기 — {p.role} {p.name} ({p.pos.x:F0},{p.pos.z:F0}) {p.dir}쪽 {p.
 AIBrain.Candidates.Follow.cs	63da88332790f3e7	if (Goal.kind == GoalKind.Follow && !mates.Exists(p => !p.isAi) && AITeammates.Host(server, player, 
 AIBrain.Candidates.Follow.cs	63da88332790f3e7	if (Goal.kind == GoalKind.Follow && !mates.Exists(p => !p.isAi) && AITeammates.Host(server, player, 
@@ -292,7 +280,6 @@ AIBrain.Loop.Motion.cs	80cce0b3f2f4642b	bool hurt = AIVitals.HurtRecently(AIBase
 AIBrain.Loop.cs	5a5104d7f625abd7	else if (AIVitals.LostSince(_hpAtLastCall, hpNow) >= Settings().hpDropTrigger)
 AIBrain.Loop.Motion.cs	2b3705d6785e2c16	float d = math.distance(em.GetComponentData<LocalTransform>(e).Position.xz, me.xz);
 AIBrain.Loop.Motion.cs	fb7c931c00bd3dee	float3 me = em.GetComponentData<LocalTransform>(player).Position;
-AIBrain.Loop.cs	600d6c4eaf8aff57	float3 mp = em.GetComponentData<LocalTransform>(player).Position;
 AIBrain.Loop.cs	29d535693113de08	foreach (var item in o.items) { var t = AIBody.TileOf(item.pos); visible.Add((item.id.ToString(), t.
 AIBrain.Loop.Input.cs	3658b2709e1849b0	foreach (var kv in AIBody.MainCounts(server, player)) invs.Add((kv.Key.ToString(), kv.Value));
 AIBrain.Loop.cs	4a3e934ab46069c8	foreach (var obj in o.objects) { if (!obj.breakable) continue; var t = AIBody.TileOf(obj.pos); visib
@@ -344,7 +331,6 @@ AIBrain.Loop.Build.cs	e539f8ee2c5a41f1	try { g.bagFull = !AIBody.BagHasRoomFor(s
 AIBrain.Loop.Input.cs	96a11103834a3443	try { return AIItems.RunningStateLine(server, player); }
 AIBrain.Loop.Motion.cs	bdfedaa73f2f5e7e	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<EnemyCD>(), ComponentType.ReadOnly<Health
 AIBrain.Loop.Input.cs	de4673ef96aecd83	using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<TileWithTilesetToObjectDataMapCD>()))
-AIBrain.Loop.cs	1bb2ec672fd55f83	var em = server.EntityManager;
 AIBrain.Loop.cs	1bb2ec672fd55f83	var em = server.EntityManager;
 AIBrain.Loop.cs	1bb2ec672fd55f83	var em = server.EntityManager;
 AIBrain.Loop.cs	1bb2ec672fd55f83	var em = server.EntityManager;
@@ -517,19 +503,6 @@ AICombat.cs	33af7c771e08c933	var ts = em.GetComponentData<PlayerState.Teleportin
 AICombat.cs	76ac6fb14db2a72e	{ if (!_reached) AIVitals.NoteAway(_id, d >= _minDist); return Finish(SkillStatus.Done, d < float.Ma
 AICombat.cs	ba8249119f7d0930	{ if (!_reached) AIVitals.NoteAway(_id, false); return Finish(st == NavStatus.Failed ? SkillStatus.F
 AICombat.cs	b008b4c4ffb2409d	{ if (q.CalculateEntityCount() == 1) rate = q.GetSingleton<Unity.NetCode.ClientServerTickRate>(); el
-AICombatOptions.cs	ad4115d4b4fe29df	bool canFight = AIBody.CanHold(world, player, false, out _, out _);
-AICombatOptions.cs	8e3bbe8bc0740a0b	bool hurt = AIVitals.HurtRecently(AIBaseGuard.HurtSeconds, now)
-AICombatOptions.cs	03ad437a386a2805	bool inView = mate != MateTarget.None && AIVision.CanSee(AIBody.Pos(world, player), enemy.pos.xz);
-AICombatOptions.cs	03ad437a386a2805	bool inView = mate != MateTarget.None && AIVision.CanSee(AIBody.Pos(world, player), enemy.pos.xz);
-AICombatOptions.cs	da9892402e9c1506	if (!AIVision.CanSee(observation.pos, t) || !tiles.Walkable(t) || blocked.Contains(t)) return false;
-AICombatOptions.cs	2fcb0a6fbc5d86ff	if (observation.enemies.Exists(e => math.distance(destination, e.pos.xz) < 0.9f) || !Clear(destinati
-AICombatOptions.cs	404fe461d6fddcef	if (prefab != Entity.Null && world.EntityManager.HasComponent<SecondaryUseCD>(prefab))
-AICombatOptions.cs	404fe461d6fddcef	if (prefab != Entity.Null && world.EntityManager.HasComponent<SecondaryUseCD>(prefab))
-AICombatOptions.cs	37c20e4762a1747b	var blocked = AIObjects.BlockedInView(world, player, out _);
-AICombatOptions.cs	b541eceda5c5b1a8	var weapon = AIBody.FindWeapon(world, player);
-AICombatOptions.cs	9ed2be4656536110	void Add(AICandidate candidate) { if (candidate.key != currentKey && !result.Exists(c => c.key == ca
-AICombatOptions.cs	4c7a89e3e8b27de0	{ secondary = world.EntityManager.GetComponentData<SecondaryUseCD>(prefab); hasSecondary = secondary
-AICombatOptions.cs	4c7a89e3e8b27de0	{ secondary = world.EntityManager.GetComponentData<SecondaryUseCD>(prefab); hasSecondary = secondary
 AICook.cs	c72ce8b534e3cc70	AIBody.InventoryCounts(server, player).TryGetValue(pi, out int have);
 AICook.cs	c72ce8b534e3cc70	AIBody.InventoryCounts(server, player).TryGetValue(pi, out int have);
 AICook.cs	8273c50eb569b6cf	_request = AICook.ExactCandidate(server, player, new AIObservation { pos = AIBody.Pos(server, player
@@ -624,7 +597,7 @@ AICraft.cs	c25a5c3e0c938624	float3 position = em.GetComponentData<LocalTransform
 AICraft.cs	6e44efc37361be7a	float3 position = server.EntityManager.GetComponentData<LocalTransform>(_station).Position;
 AICraft.cs	6e44efc37361be7a	float3 position = server.EntityManager.GetComponentData<LocalTransform>(_station).Position;
 AICraft.cs	a1a07ba0461b9a58	foreach (var s in AIMemory.RememberedStations(AIBody.Pos(server, player)))
-AICraft.cs	b59d23ac0449e8ca	if (!(AIVision.CanSee(me, t) || AIMemory.SeenTile(t)) || !tr.Walkable(t)) continue;
+AICraft.cs	c8ca543bbdf7d64b	if (!(AIVision.CanSee(me, t) || AITravel.Known(t)) || !(walls ? tr.HasWall(t, out _, out _, out _) :
 AICraft.cs	d018563082f28240	if (!AIVision.CanSee(me, (float2)t)) continue;
 AICraft.cs	1187688c31fff02e	if (!AIVision.CanSee(me, p.xz)) continue;
 AICraft.cs	1187688c31fff02e	if (!AIVision.CanSee(me, p.xz)) continue;
@@ -899,7 +872,7 @@ AIFarm.cs	081767e713c4069c	float3 p = em.GetComponentData<LocalTransform>(c.e).P
 AIFarm.cs	e590ef1b1a9ef2ed	float3 p = em.GetComponentData<LocalTransform>(e).Position;
 AIFarm.cs	6fcda41dedcf9110	foreach (var tile in S.plots.Keys) if (!AIVision.CanSee(o.pos, tile)) result.Add(new AILife.Entry { 
 AIFarm.cs	4556cfde854c6cec	if (!AIBody.CanHold(w, p, false, out _, out _)) return null;
-AIFarm.cs	1cff4d7a6f9122a0	if (!AIEdge.StandOk(tr, n, blocked, shut) || !(AIVision.CanSee(me, n) || AIMemory.SeenTile(n))) cont
+AIFarm.cs	5f70d4a01b4c0edb	if (!AIEdge.StandOk(tr, n, blocked, shut) || !(AIVision.CanSee(me, n) || AITravel.Known(n))) continu
 AIFarm.cs	27b7f4304c844a0f	if (!AIFarm.CropsInView(server, AIBody.Pos(server, player)).TryGetValue(t, out var crop) || crop.har
 AIFarm.cs	8d0d1a72e62a1689	if (!AIVision.CanSee(me, before.Tile)) return "선택한 작업 칸이 화면 밖으로 바뀜";
 AIFarm.cs	4d9083219bfbde81	if (!AIVision.CanSee(me, before.Tile)) return $"선택한 칸 ({before.Tile.x},{before.Tile.y})이 현재 안 보임";
@@ -915,7 +888,7 @@ AIFarm.cs	dbb4422693eab755	if (!em.HasComponent<LocalTransform>(e)) return false
 AIFarm.cs	f33e0eb67ddf3957	if (!em.HasComponent<ObjectPropertiesCD>(current)) return false;
 AIFarm.cs	c84f678180f5dc8f	if (!em.HasComponent<PlantCD>(e) && !em.HasComponent<GrowingCD>(e)) return false;
 AIFarm.cs	c84f678180f5dc8f	if (!em.HasComponent<PlantCD>(e) && !em.HasComponent<GrowingCD>(e)) return false;
-AIFarm.cs	d29b20a0e766c184	if ((AIVision.CanSee(me, t) || AIMemory.SeenTile(t)) && tr.Walkable(t) && !blocked.Contains(t)) stan
+AIFarm.cs	b66507424f5f5517	if ((AIVision.CanSee(me, t) || AITravel.Known(t)) && tr.Walkable(t) && !blocked.Contains(t)) stands.
 AIFarm.cs	021a50e550c3cda9	if (AIVision.CanSee(me, best))
 AIFarm.cs	38a043844a6e71a4	if (_act == "plant") { AIBody.InventoryCounts(server, player).TryGetValue(_item, out int c); return 
 AIFarm.cs	05ab2e54673d1541	if (_attackSlot < 0) { Status = SkillStatus.Failed; Reason = AIBody.CanHold(server, player, false, o
@@ -1618,7 +1591,7 @@ AITunnel.Batch.cs	dd8d7f2d89547014	Position = capturedPos ?? AIBody.Pos(server, 
 AITunnel.cs	ccec27cbf25814ef	_pos = AIBody.Pos(server, player);
 AITunnel.Batch.cs	9e779b79b0ccc523	else { breakables = new Dictionary<int2, AIObjects.Breakable>(); objBlocked = AIObjects.BlockedInVie
 AITunnel.Batch.cs	42538e28d0d46a7d	f.Seen = AIVision.CanSee(Position, t);
-AITunnel.cs	ebfe1e941d63935a	if (!(AIVision.CanSee(_pos, t) || AIMemory.SeenTile(t))) return -1;
+AITunnel.cs	5b6f8949377f3092	if (!(AIVision.CanSee(_pos, t) || AITravel.Known(t))) return -1;
 AITunnel.cs	762ac80c0896cd81	if (!AIBody.CanHold(server, player, true, out string tool, out _)) tool = "맨손";
 AITunnel.cs	9255ae57e36da229	if (!em.HasComponent<EquippedObjectCD>(player)) return;
 AITunnel.Batch.cs	0fbd2083f1c824dd	if ((checkMovement && !math.all(AIBody.Pos(server, player) == Position)) ||

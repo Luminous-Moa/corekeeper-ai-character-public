@@ -7,16 +7,14 @@ using Unity.Entities;
 
 public static partial class AIPlanner
 {
-    // 하4: my open deferred holds as smelt_deferred lines — one not listed by its batch any more (the batch closed, the station emptied by a
-    // move) goes on while my share is still held; a hold of nothing (no line left, no moved share open) closes. Every hold said is Told
-    // (an answer to this report may take it off).
-    private static List<string> OrderHoldLines(List<string> listed)
+    // Collects open deferred-hold rows for smelt_deferred and marks every non-empty hold Told.
+    private static List<SmeltDeferredRowFact> OrderHoldRows(HashSet<(string station, string output)> listedKeys)
     {
-        var res = new List<string>(); string me = AIAgent.Cur.Name;
+        var res = new List<SmeltDeferredRowFact>(); string me = AIAgent.Cur.Name;
         foreach (var h in AIShare.Order.HoldsOf(me))
         {
             int left = AIShare.Order.LeftOf(me, h.Station, h.Output), moved = AIShare.Order.MovedOpenOf(me, h.Station, h.Output);
-            AIShare.OrderReserved(h.Output, h.Station, out var dep, out int bagN, out _); int there = AIShare.Whole(dep) + bagN;   // 고침 1 (하7): what of the moved share is really reserved
+            AIShare.OrderReserved(h.Output, h.Station, out var dep, out int bagN, out _); int there = AIShare.Whole(dep) + bagN;
             if (left + moved <= 0)
             {
                 AIShare.Order.CloseHolds(me, x => ReferenceEquals(x, h)); AIShare.OrderForce();
@@ -24,9 +22,22 @@ public static partial class AIPlanner
                 continue;
             }
             h.Told = true;
-            if (listed.Exists(l => l.StartsWith(h.Station + " " + h.Output + " ", StringComparison.Ordinal)) || PlanTakesSmelt(h.Station, h.Output)) continue;
-            res.Add(DeferRule.Line(h.Station, h.Output, left + moved, new SmeltWaitEst { W = -1f, Model = SmeltOverlap.Unknown }, -1)
-                + $" (넣은 순서 장부: 시설에 {left}개{(moved > 0 ? there > 0 ? $", 남이 상자로 옮겨 둔 {Math.Min(moved, there)}개" : $", 옮겨진 {moved}개는 행방 모름(예약 없음)" : "")}{(left > 0 || there > 0 ? " — smelt take나 그 몫이 든 상자에서 take로 꺼내기로 답하면 그 단계가 끝날 때까지 내 예약, 꺼내지 않기로 하면 공용" : "")})");   // 고침 2 (review-impl-2 하-5): no reservation, no tail
+            if ((listedKeys != null && listedKeys.Contains((h.Station, h.Output))) || PlanTakesSmelt(h.Station, h.Output)) continue;
+            res.Add(new SmeltDeferredRowFact
+            {
+                StationKey = h.Station ?? "",
+                Output = h.Output ?? "",
+                MineCount = left + moved,
+                WaitKnown = false,
+                WaitSec = -1f,
+                WaitModel = SmeltOverlap.Unknown,
+                SeenUnixMs = 0,
+                NowUnixMs = 0,
+                IsOrderHold = true,
+                OrderLeft = left,
+                OrderMoved = moved,
+                OrderReserved = there,
+            });
         }
         return res;
     }
@@ -85,7 +96,7 @@ public static partial class AIPlanner
         if (put.Count == 0) return;
         S._shareWalkDirty = true; AIShare.OrderForce();
         AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: inserted by=code:pickup after '{goalText}': {string.Join(" → ", put.ConvertAll(x => x.Text))}");
-        AddEvent($"share_pickup: {pk.Station}의 내 {pk.Output} 몫은 남이 공용 상자로 옮겨 둠 — 상자에서 꺼내는 단계를 넣음({string.Join(", ", put.ConvertAll(x => x.Text))})", true);
+        AddEventRecord(EventRecord.CraftSharePickupInserted(pk.Station, pk.Output, StepRefFact.List(put), S.Plan.Source), force: true);
     }
     // a pickup step: take <item> <n> chest:x,y (the chest's board key turned into the step's where); null when the check refuses it
     private static PlanStep PickupStep(World server, Entity player, string item, int n, string chest, bool bagPart = false)

@@ -112,7 +112,7 @@ public static class BaseAreaCoreTests
     static void Game()
     {
         string s = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBaseArea.cs")).Replace("\r\n", "\n");
-        int stop = s.IndexOf("public static List<string> StopArea(string by, out bool changed)", StringComparison.Ordinal);
+        int stop = s.IndexOf("public static BaseAreaReply StopArea(string by)", StringComparison.Ordinal);
         Check(s.Contains("if (!add && z == AIBaseAreaMap.AlwaysBase(m)) { foreach (var line in AIBaseAreaRecheck.CoreRefused(place, z.Area)) AIPlayerSpikeMod.Reply(line); Log($\"pins drop refused: zone {z.id} is the core room\"); return; }")
               && s.IndexOf("pins drop refused", StringComparison.Ordinal) < s.IndexOf("if (!rec.Pins.PinZone(z.tiles, add, \"호스트\", UnixSec))", StringComparison.Ordinal)
               && s.Contains("var range = AIBaseAreaRules.WithPins(m, baseRange, rec.Pins, warnings, DugCodes(rec.Pins, m));") && s.Contains("AIBaseAreaRecheck.DiskPinned(place, z.Area, tiles)")

@@ -36,11 +36,9 @@ public static class AssemblerReplayTests
             : d.StartsWith("기지 문 달기") ? EdgeCandidateRole.DoorPlace
             : d.StartsWith("기지 안 횃불") ? EdgeCandidateRole.TorchPlace : EdgeCandidateRole.None;
     }
-    // Replays one IN/OUT pair; returns null when equal, else the first difference. limit: the cut given to Finish
-    // (14 = the old code; LimitFor(...) now returns no cut). An old build whose
-    // list was cut by the old code is compared as "the old list is a prefix of the new one (before wait)".
-    public static string Replay(Dictionary<string, object> inp, Dictionary<string, object> outp) => Replay(inp, outp, AICandidateAssembler.Limit, out _);
-    public static string Replay(Dictionary<string, object> inp, Dictionary<string, object> outp, int limit, out int longer)
+    // Project the retained rows before comparing recorded calls, order, assigned values and text.
+    static string Replay(Dictionary<string, object> inp, Dictionary<string, object> outp) => Replay(inp, outp, out _);
+    static string Replay(Dictionary<string, object> inp, Dictionary<string, object> outp, out int longer)
     {
         longer = 0;
         var byId = new Dictionary<int, AsmCand>();
@@ -54,22 +52,33 @@ public static class AssemblerReplayTests
         var lists = ExpJson.GetO(inp, "lists");
         var L = new Dictionary<string, List<AsmCand>>();
         foreach (var n in ListNames) L[n] = Arr(lists, n).Select(x => C((Dictionary<string, object>)x)).ToList();
+        var lDigExplore = new List<AsmCand>(L["explore"].Count + L["digExplore"].Count);
+        lDigExplore.AddRange(L["explore"]);
+        lDigExplore.AddRange(L["digExplore"]);
+        var retired = new HashSet<int>();
+        foreach (var c in L["enemy"].Concat(L["brute"])) retired.Add(c.id);
+        foreach (var c in L["combat"].Concat(L["cont"]))
+            if (c.key.StartsWith("attack:", StringComparison.Ordinal)) retired.Add(c.id);
+        L["combat"].RemoveAll(c => retired.Contains(c.id));
+        L["cont"].RemoveAll(c => retired.Contains(c.id));
         string cur = ExpJson.GetS(inp, "cur");
         var a = new AsmInput
         {
+            curCombat = cur == "KeepAwaySkill" || cur == "RetreatSkill" || cur == "EatSkill",
             goal = (GoalKind)Enum.Parse(typeof(GoalKind), ExpJson.GetS(inp, "goal")),
             free = B(inp, "free"), closeFight = B(inp, "closeFight"), closeFightOff = B(inp, "closeFightOff"),
-            // the old test was `cur is AttackSkill || cur is KeepAwaySkill || cur is RetreatSkill || cur is EatSkill`; none has a subclass
-            curCombat = cur == "AttackSkill" || cur == "KeepAwaySkill" || cur == "RetreatSkill" || cur == "EatSkill",
             curKey = ExpJson.GetS(inp, "curKey"),
             near6 = ExpJson.GetI(inp, "near6"), enemy0 = ExpJson.GetS(inp, "enemy0"), enemy0Dist = ExpJson.GetS(inp, "enemy0Dist"),
-            lCont = L["cont"], lFollow = L["follow"], lEnemy = L["enemy"], lCombat = L["combat"], lCraft = L["craft"], lLife = L["life"],
-            lMine = L["mine"], lDig = L["dig"], lRemember = L["remember"], lItem = L["item"], lExplore = L["explore"], lDigExplore = L["digExplore"], lOther = L["other"],
-            lBrute = L["brute"], lDoor = L["door"], lEdge = L["edge"], combat = Combat(inp),
+            lCont = L["cont"], lFollow = L["follow"], lCombat = L["combat"], lCraft = L["craft"], lLife = L["life"],
+            lMine = L["mine"], lDig = L["dig"], lRemember = L["remember"], lItem = L["item"], lDigExplore = lDigExplore, lOther = L["other"],
+            lDoor = L["door"], lEdge = L["edge"],
             foodPicks = new HashSet<AsmCand>(Arr(inp, "foodPicks").Select(x => byId[(int)(double)x])),
         };
-        var expectedProjection = Arr(outp, "list").Cast<Dictionary<string, object>>().ToList();
-        var bodyRec = ExpJson.GetO(outp, "bodyCan"); var doRec = ExpJson.GetO(outp, "doable");
+        var recorded = Arr(outp, "list");
+        var expectedProjection = recorded.Cast<Dictionary<string, object>>().Where(c => !retired.Contains(ExpJson.GetI(c, "id"))).ToList();
+        Dictionary<string, object> Calls(string field) => ExpJson.GetO(outp, field)
+            .Where(kv => !retired.Contains(int.Parse(kv.Key))).ToDictionary(kv => kv.Key, kv => kv.Value);
+        var bodyRec = Calls("bodyCan"); var doRec = Calls("doable");
         var askedBody = new List<int>(); var askedDo = new List<int>();
         string missing = null;
         bool Rec(Dictionary<string, object> rec, List<int> asked, AsmCand c)
@@ -87,12 +96,11 @@ public static class AssemblerReplayTests
             missing = missing ?? $"asked for a value the old code did not evaluate: id {c.id}";
             return true;
         }
-        var list = AICandidateAssembler.Select(a, c => Rec(doRec, askedDo, c), c => Rec(bodyRec, askedBody, c), out string setLog, out bool closeSet, out int noBody);
+        var list = AICandidateAssembler.Select(a, c => Rec(doRec, askedDo, c), c => Rec(bodyRec, askedBody, c), out int noBody);
         if (missing != null) return missing;
         string Ids(IEnumerable<int> s) => string.Join(",", s.OrderBy(x => x));
         if (Ids(askedDo) != Ids(doRec.Keys.Select(int.Parse)) || askedDo.Count != doRec.Count) return $"Doable asked for [{Ids(askedDo)}], the old code evaluated [{Ids(doRec.Keys.Select(int.Parse))}]";
         if (Ids(askedBody) != Ids(bodyRec.Keys.Select(int.Parse)) || askedBody.Count != bodyRec.Count) return $"BodyCan asked for [{Ids(askedBody)}], the old code evaluated [{Ids(bodyRec.Keys.Select(int.Parse))}]";
-        if (setLog != ExpJson.GetS(outp, "setLog") && !(setLog.StartsWith(" set=close-fight") && ExpJson.GetS(outp, "setLog").StartsWith(" set=close-fight"))) return $"setLog '{setLog}' vs '{ExpJson.GetS(outp, "setLog")}'";
         if (noBody != ExpJson.GetI(outp, "noBody")) return $"noBody {noBody} vs {ExpJson.GetI(outp, "noBody")}";
 
         // Compare only the old output surface; newly eligible alternatives are covered separately below.
@@ -116,20 +124,20 @@ public static class AssemblerReplayTests
         string skippedNote = skipped.Count == 0 ? "" : string.Join(", ", skipped);
         if (skippedNote != ExpJson.GetS(outp, "skipped")) return $"skipped '{skippedNote}' vs '{ExpJson.GetS(outp, "skipped")}'";
 
-        var exp = Arr(outp, "list").Cast<Dictionary<string, object>>().ToList();
+        var exp = expectedProjection;
         var w = exp.Count > 0 ? exp[exp.Count - 1] : null;
         if (w == null || ExpJson.GetS(w, "kind") != "wait") return "the old list does not end with wait";
         var wait = new AsmCand { id = ExpJson.GetI(w, "id"), kind = "wait", key = "wait", desc = ExpJson.GetS(w, "desc") };   // the wait text comes from the settings (not an assembly input)
-        AICandidateAssembler.Finish(list, wait, limit);
+        AICandidateAssembler.Finish(list, wait);
         // Preserve the old non-current ordering while explicitly checking the new continue contract below.
         list.RemoveAll(c => c.kind == "continue" && !exp.Exists(e => ExpJson.GetI(e, "id") == c.id));
         list.RemoveAll(c => c.progress && c.desc.StartsWith("싸움을 끊고") && !exp.Exists(e => ExpJson.GetI(e, "id") == c.id));
-        if (list.Count > exp.Count && exp.Count == HistoricalLimit + 1)
+        if (list.Count > exp.Count && recorded.Count == HistoricalLimit + 1)
         {
-            // the old code cut this list at 14: the first 14 are the same, the new one goes on, wait is last
+            // Only the projected prefix and the final wait were observed before the old count cut.
             if (list[list.Count - 1].kind != "wait") return "the new list does not end with wait";
             longer = list.Count - exp.Count;
-            var head = list.GetRange(0, HistoricalLimit); head.Add(list[list.Count - 1]);
+            var head = list.GetRange(0, exp.Count - 1); head.Add(list[list.Count - 1]);
             list = head;
         }
         if (list.Count != exp.Count) return $"list length {list.Count} vs {exp.Count}";
@@ -145,21 +153,21 @@ public static class AssemblerReplayTests
     static void ContinuingNonGoalAction()
     {
         var current = new AsmCand { id = 1, kind = "continue", key = "edgerepair:2", desc = "계속 보수", progress = false };
-        var enemy = new AsmCand { id = 2, kind = "attack", key = "attack:3", desc = "공격" };
+        var heal = new AsmCand { id = 2, kind = "eat", key = "eat:berry", desc = "회복" };
         AsmInput Input() => new AsmInput
         {
             goal = GoalKind.Gather, closeFight = true, near6 = 1, enemy0 = "Slime", enemy0Dist = "2.0",
-            curKey = current.key, lCont = new List<AsmCand> { current }, lEnemy = new List<AsmCand> { enemy },
-            lFollow = new List<AsmCand>(), lCombat = new List<AsmCand>(), lCraft = new List<AsmCand>(),
+            curKey = current.key, lCont = new List<AsmCand> { current },
+            lFollow = new List<AsmCand>(), lCombat = new List<AsmCand> { heal }, lCraft = new List<AsmCand>(),
             lLife = new List<AsmCand>(), lMine = new List<AsmCand>(), lDig = new List<AsmCand>(),
-            lRemember = new List<AsmCand>(), lItem = new List<AsmCand>(), lExplore = new List<AsmCand>(),
+            lRemember = new List<AsmCand>(), lItem = new List<AsmCand>(),
             lDigExplore = new List<AsmCand>(), lOther = new List<AsmCand>(), foodPicks = new HashSet<AsmCand>()
         };
-        var list = AICandidateAssembler.Select(Input(), c => true, c => true, out _, out _, out _);
+        var list = AICandidateAssembler.Select(Input(), c => true, c => true, out _);
         Program.Check(list.Contains(current) && (current.desc.Contains("주변 적") || current.desc.Contains("적 1마리")), "non-goal repair keeps an explicit continue with danger facts in close combat");
         AICandidateAssembler.Finish(list, new AsmCand { kind = "wait", key = "wait", desc = "기다림" }, 1);
-        Program.Check(list.Contains(current) && !string.IsNullOrEmpty(current.value), "candidate cap preserves current continue and assigns a real model choice value");
-        var unavailable = AICandidateAssembler.Select(Input(), c => true, c => c != current, out _, out _, out _);
+        Program.Check(list.Contains(current) && !string.IsNullOrEmpty(current.value), "candidate cap preserves current continue and assigns a distinct action value");
+        var unavailable = AICandidateAssembler.Select(Input(), c => true, c => c != current, out _);
         Program.Check(!unavailable.Contains(current), "an actually unavailable body action is not restored as a viable continue");
     }
 
@@ -195,21 +203,21 @@ public static class AssemblerReplayTests
         var current = C("mine:running"); current.kind = "continue";
         var first = C("mine:first"); var second = C("mine:second"); var blocked = C("mine:blocked");
         var automatic = C("pickup:auto"); automatic.kind = "pickup"; automatic.comesByItself = true;
-        var filler = C("mine:filler", false); var enemy = C("attack:1", false); enemy.kind = "attack";
+        var filler = C("mine:filler", false); var heal = C("eat:berry", false); heal.kind = "eat";
         var a = new AsmInput
         {
             goal = GoalKind.Gather, closeFight = true, curKey = current.key, near6 = 1,
-            lCont = new List<AsmCand> { current }, lEnemy = new List<AsmCand> { enemy },
+            lCont = new List<AsmCand> { current },
             lMine = new List<AsmCand> { first, second, blocked, filler }, lItem = new List<AsmCand> { automatic },
-            lFollow = new List<AsmCand>(), lCombat = new List<AsmCand>(), lCraft = new List<AsmCand>(),
+            lFollow = new List<AsmCand>(), lCombat = new List<AsmCand> { heal }, lCraft = new List<AsmCand>(),
             lLife = new List<AsmCand>(), lDig = new List<AsmCand>(), lRemember = new List<AsmCand>(),
-            lExplore = new List<AsmCand>(), lDigExplore = new List<AsmCand>(), lOther = new List<AsmCand>(),
+            lDigExplore = new List<AsmCand>(), lOther = new List<AsmCand>(),
             foodPicks = new HashSet<AsmCand>()
         };
-        var list = AICandidateAssembler.Select(a, c => true, c => c != blocked, out _, out bool close, out int noBody);
-        Program.Check(close && list.Contains(current) && list.Contains(first) && list.Contains(second)
-            && list.IndexOf(enemy) < list.IndexOf(current) && list.IndexOf(current) < list.IndexOf(first),
-            "close-fight retains every qualified goal-side action after combat, with current goal action first");
+        var list = AICandidateAssembler.Select(a, c => true, c => c != blocked, out int noBody);
+        Program.Check(list.Contains(heal) && list.Contains(current) && list.Contains(first) && list.Contains(second)
+            && list.IndexOf(heal) < list.IndexOf(current) && list.IndexOf(current) < list.IndexOf(first),
+            "close-fight retains every qualified goal-side action after healing, with current goal action first");
         Program.Check(noBody == 1 && !list.Contains(blocked) && list.Contains(automatic) && list.Contains(filler),
             "removing the close-fight one-goal quota preserves physical eligibility while exposing optional and automatic pickups");
     }
@@ -242,13 +250,11 @@ public static class AssemblerReplayTests
             if (o == "recursed") { recursed++; continue; }
             var inp = ExpJson.Parse(kv.Value) as Dictionary<string, object>; var outp = ExpJson.Parse(o) as Dictionary<string, object>;
             if (inp == null || outp == null) { incomplete++; continue; }
-            string r = Replay(inp, outp);
+            string r = Replay(inp, outp, out int longer);
             if (r == null) same++; else { diff++; if (firstDiffs.Count < 3) firstDiffs.Add($"#{kv.Key}: {r}"); }
-            // combat stage 2: the default cut (none in combat, 14 out of combat)
-            bool combat = Combat(inp);
-            string r2 = Replay(ExpJson.Parse(kv.Value) as Dictionary<string, object>, ExpJson.Parse(o) as Dictionary<string, object>, AICandidateAssembler.LimitFor(combat, 0), out int longer);
-            if (!combat) { if (r2 == null) peaceSame++; else { peaceDiff++; if (firstDiffs.Count < 3) firstDiffs.Add($"#{kv.Key} (no cut setting, peace): {r2}"); } }
-            else { if (r2 == null) { combatOk++; if (longer > 0) { combatLonger++; maxLonger = Math.Max(maxLonger, longer); } } else { combatBad++; if (firstDiffs.Count < 3) firstDiffs.Add($"#{kv.Key} (no cut setting, combat): {r2}"); } }
+            if (!Combat(inp)) { if (r == null) peaceSame++; else peaceDiff++; }
+            else if (r != null) combatBad++;
+            else { combatOk++; if (longer > 0) { combatLonger++; maxLonger = Math.Max(maxLonger, longer); } }
             if (ExpJson.GetS(outp, "setLog").Contains("close-fight")) closeSets++;
             if (Arr(outp, "list").Count == 15) over14++;
             if (Arr(inp, "fails").Count > 0) withFails++;
@@ -256,59 +262,46 @@ public static class AssemblerReplayTests
             if (ExpJson.GetS(inp, "goal") == "None") goalNone++;
         }
         Program.Check(ins.Count == 864 && recursed == 10 && incomplete == 0, $"L1 corpus: {ins.Count} builds, {recursed} recursed, {incomplete} incomplete (expected 864 / 10 / 0)");
-        Program.Check(diff == 0 && same == 854, $"L1 historical projection: {same} recorded builds retain the recorded choices and fields, {diff} different{(firstDiffs.Count > 0 ? ": " + string.Join(" | ", firstDiffs) : "")}");
+        Program.Check(diff == 0 && same == 854, $"L1 historical projection: {same} recorded builds retain the recorded choices and fields of live rows, {diff} different{(firstDiffs.Count > 0 ? ": " + string.Join(" | ", firstDiffs) : "")}");
         Console.WriteLine($"    (covered: close-fight set {closeSets}, 15 items after the cut {over14}, failure memory {withFails}, recent switch {withLeft}, no goal {goalNone})");
-        // combat stage 2 (user decision 2026-11-05): the replay above passes the old cut 14 (setting combatMaxCandidates =
-        // 14 gives the old behaviour); with the default (no cut in combat) the out-of-combat builds are exactly the old
-        // ones and the combat builds keep the old list as their first 14 items
-        Program.Check(peaceDiff == 0 && peaceSame > 0, $"L1 corpus, default cut: {peaceSame} out-of-combat historical projections retain the old recorded fields, {peaceDiff} different");
-        Program.Check(combatBad == 0 && combatOk > 0, $"L1 corpus, default cut: {combatOk} combat builds keep the old list as their head ({combatLonger} longer than the old cut, up to +{maxLonger}), {combatBad} different");
-        Program.Check(AICandidateAssembler.LimitFor(true, 0) == 0 && AICandidateAssembler.LimitFor(true, 14) == 0 && AICandidateAssembler.LimitFor(false, 0) == 0 && AICandidateAssembler.LimitFor(false, 30) == 0, "LimitFor: old combat and peace candidate settings no longer cut choices");
+        Program.Check(peaceDiff == 0 && peaceSame > 0, $"L1 corpus, projected rows: {peaceSame} out-of-combat historical projections retain the old recorded fields, {peaceDiff} different");
+        Program.Check(combatBad == 0 && combatOk > 0, $"L1 corpus, projected rows: {combatOk} combat builds retain the surviving prefix ({combatLonger} longer than the old cut, up to +{maxLonger}), {combatBad} different");
         {
-            var l = new List<AsmCand>(); for (int i = 0; i < 25; i++) l.Add(new AsmCand { id = i + 1, kind = "step", key = "step:x:" + i, desc = "d" });
+            var l = new List<AsmCand>(); for (int i = 0; i < 25; i++) l.Add(new AsmCand { id = i + 1, kind = "mine", key = "mine:x:" + i, desc = "d" });
             var w = new AsmCand { id = 99, kind = "wait", key = "wait", desc = "w" };
             var l2 = new List<AsmCand>(l);
             AICandidateAssembler.Finish(l, w, 0); AICandidateAssembler.Finish(l2, w, 14);
             Program.Check(l.Count == 26 && l[25].kind == "wait" && l2.Count == 26 && l2[25].kind == "wait"
                 && l.Select(c => c.key).SequenceEqual(l2.Select(c => c.key)) && l2.Select(c => c.value).Distinct().Count() == 26,
-                $"Finish: all 25 choices plus wait survive even a legacy limit14 argument ({l.Count}/{l2.Count}), with distinct model values");
+                $"Finish: all 25 choices plus wait survive even a legacy limit14 argument ({l.Count}/{l2.Count}), with distinct action values");
         }
 
         // ---- hand records: BodyCan / Doable false (never in L1). Expected OUT worked out from the old code:
-        // H1 gather, no close fight: list = cont, follow, enemy, combat, craft, life, then mine, dig, remember, item, explore,
-        //    digExplore, other = [4 attack, 1 mine, 2 dig, 3 pickup]; RemoveAll(!BodyCan) with 1, 2 false (no pick, no free
-        //    hand slot) drops 2 -> noBody 2, [4, 3]; no failures; + wait; values KeyLabel(key).
+        // H1: BodyCan must check and drop both unavailable rows while keeping healing and pickup in order.
         Hand("H1 BodyCan false drops mine and dig",
-            "{\"b\":1,\"depth\":0,\"goal\":\"Gather\",\"free\":false,\"closeFight\":false,\"closeFightOff\":false,\"cur\":\"\",\"curKey\":\"\",\"prefetch\":false,\"near6\":0,\"enemy0\":\"\",\"enemy0Dist\":\"\",\"canMine\":false,\"canFight\":true,\"noMine\":\"곡괭이 없음\",\"noFight\":\"\",\"tnow0\":100,\"failMemory\":30,"
-            + "\"lists\":{\"cont\":[],\"follow\":[],\"enemy\":[" + J(4, "attack", "attack:100", "공격 A") + "],\"combat\":[],\"craft\":[],\"life\":[],\"mine\":[" + J(1, "mine", "mine:3,4", "캐기 B", true) + "],\"dig\":[" + J(2, "dig", "dig:5,6", "파기 C", true) + "],\"remember\":[],\"item\":[" + J(3, "pickup", "pickup:7,8", "줍기 D", true) + "],\"explore\":[],\"digExplore\":[],\"other\":[]},\"foodPicks\":[],\"fails\":[],\"left\":[]}",
+            "{\"b\":1,\"depth\":0,\"goal\":\"Gather\",\"free\":false,\"closeFight\":false,\"closeFightOff\":false,\"cur\":\"\",\"curKey\":\"\",\"near6\":0,\"enemy0\":\"\",\"enemy0Dist\":\"\",\"canMine\":false,\"canFight\":true,\"noMine\":\"곡괭이 없음\",\"noFight\":\"\",\"tnow0\":100,\"failMemory\":30,"
+            + "\"lists\":{\"cont\":[],\"follow\":[],\"combat\":[" + J(4, "eat", "eat:berry", "회복 A") + "],\"craft\":[],\"life\":[],\"mine\":[" + J(1, "mine", "mine:3,4", "캐기 B", true) + "],\"dig\":[" + J(2, "dig", "dig:5,6", "파기 C", true) + "],\"remember\":[],\"item\":[" + J(3, "pickup", "pickup:7,8", "줍기 D", true) + "],\"explore\":[],\"digExplore\":[],\"other\":[]},\"foodPicks\":[],\"fails\":[],\"left\":[]}",
             "{\"b\":1,\"tnow\":100,\"setLog\":\"\",\"skipped\":\"\",\"noBody\":2,\"blockNote\":\"\",\"bodyCan\":{\"4\":true,\"1\":false,\"2\":false,\"3\":true},\"doable\":{},"
-            + "\"list\":[" + O(4, "attack", "attack:100", "attack_100", "공격 A") + "," + O(3, "pickup", "pickup:7,8", "pickup_7_8", "줍기 D") + "," + O(5, "wait", "wait", "wait", "기다리기 — 3초") + "]}");
-        // H2 gather, close fight: goalSide = cont, craft, mine [3], dig, remember, item not by itself [4], explore,
-        //    digExplore, follow, other; RemoveAll(!progress || !Doable) asks Doable(3) = false (left out), Doable(4) = true
-        //    -> keep = 4 (no continue); list = enemy [1], combat [2], keep [4] with the break-off text (near6 2, Slime 3.2);
-        //    set=close-fight; BodyCan 1, 2, 4 true. Marks at tnow 105: attack:50 failed once at 100 (5 s <= 30) -> one
-        //    failure note; away:0 left at 103.5 (1.5 s <= 3) -> reversal note "1.5초"; + wait; values.
+            + "\"list\":[" + O(4, "eat", "eat:berry", "eat_berry", "회복 A") + "," + O(3, "pickup", "pickup:7,8", "pickup_7_8", "줍기 D") + "," + O(5, "wait", "wait", "wait", "기다리기 — 3초") + "]}");
+        // H2: the next doable goal step follows healing, with prior failure and recent reversal kept on separate rows.
         string keepDesc = "싸움을 끊고 목표 계속하기 — 줍기 D 이것을 고르면 싸우지도 피하지도 않고 목표 일을 함: 가는 동안 공격하지 않고, 6칸 안 적 2마리(가장 가까운 Slime 3.2칸)는 따라오거나 칠 수 있음.";
         Hand("H2 Doable false leaves the next goal step as the break-off option",
-            "{\"b\":2,\"depth\":0,\"goal\":\"Gather\",\"free\":false,\"closeFight\":true,\"closeFightOff\":false,\"cur\":\"AttackSkill\",\"curKey\":\"\",\"prefetch\":false,\"near6\":2,\"enemy0\":\"Slime\",\"enemy0Dist\":\"3.2\",\"canMine\":true,\"canFight\":true,\"noMine\":\"\",\"noFight\":\"\",\"tnow0\":105,\"failMemory\":30,"
-            + "\"lists\":{\"cont\":[],\"follow\":[],\"enemy\":[" + J(1, "attack", "attack:50", "공격 A") + "],\"combat\":[" + J(2, "away", "away:0", "거리 벌리기 B") + "],\"craft\":[],\"life\":[],\"mine\":[" + J(3, "mine", "mine:1,1", "캐기 C", true) + "],\"dig\":[],\"remember\":[],\"item\":[" + J(4, "pickup", "pickup:2,2", "줍기 D", true) + "],\"explore\":[],\"digExplore\":[],\"other\":[]},\"foodPicks\":[],"
-            + "\"fails\":[{\"key\":\"attack:50\",\"count\":1,\"last\":100,\"reason\":\"막힘\"}],\"left\":[{\"key\":\"away:0\",\"t\":103.5}]}",
+            "{\"b\":2,\"depth\":0,\"goal\":\"Gather\",\"free\":false,\"closeFight\":true,\"closeFightOff\":false,\"cur\":\"\",\"curKey\":\"\",\"near6\":2,\"enemy0\":\"Slime\",\"enemy0Dist\":\"3.2\",\"canMine\":true,\"canFight\":true,\"noMine\":\"\",\"noFight\":\"\",\"tnow0\":105,\"failMemory\":30,"
+            + "\"lists\":{\"cont\":[],\"follow\":[],\"combat\":[" + J(1, "eat", "eat:berry", "회복 A") + "," + J(2, "away", "away:0", "거리 벌리기 B") + "],\"craft\":[],\"life\":[],\"mine\":[" + J(3, "mine", "mine:1,1", "캐기 C", true) + "],\"dig\":[],\"remember\":[],\"item\":[" + J(4, "pickup", "pickup:2,2", "줍기 D", true) + "],\"explore\":[],\"digExplore\":[],\"other\":[]},\"foodPicks\":[],"
+            + "\"fails\":[{\"key\":\"eat:berry\",\"count\":1,\"last\":100,\"reason\":\"막힘\"}],\"left\":[{\"key\":\"away:0\",\"t\":103.5}]}",
             "{\"b\":2,\"tnow\":105,\"setLog\":\" set=close-fight\",\"skipped\":\"\",\"noBody\":0,\"blockNote\":\"\",\"bodyCan\":{\"1\":true,\"2\":true,\"4\":true},\"doable\":{\"3\":false,\"4\":true},"
-            + "\"list\":[" + O(1, "attack", "attack:50", "attack_50", "공격 A 최근 이 대상에서 실패 1회: 막힘.") + "," + O(2, "away", "away:0", "away_0", "거리 벌리기 B 이 행동은 " + 1.5f.ToString("F1") + "초 전에 하다가 그만둔 것(다시 고르면 처음부터).") + ","
+            + "\"list\":[" + O(1, "eat", "eat:berry", "eat_berry", "회복 A 최근 이 대상에서 실패 1회: 막힘.") + "," + O(2, "away", "away:0", "away_0", "거리 벌리기 B 이 행동은 " + 1.5f.ToString("F1") + "초 전에 하다가 그만둔 것(다시 고르면 처음부터).") + ","
             + O(4, "pickup", "pickup:2,2", "pickup_2_2", keepDesc) + "," + O(5, "wait", "wait", "wait", "기다리기 — 3초") + "]}");
-        // H3 explore, close fight, the only goal step not doable: goalSide [3] -> Doable(3) = false -> keep null ->
-        //    "set=close-fight(no goal step to break off for)"; list = enemy [1]; BodyCan(1) true; a second failure of
-        //    attack:50 within 30 s leaves it out -> list empty, skipped "attack:50(막힘)"; + wait.
-        Hand("H3 Doable false everywhere: no break-off option, then a twice-failed attack left out",
-            "{\"b\":3,\"depth\":0,\"goal\":\"Explore\",\"free\":false,\"closeFight\":true,\"closeFightOff\":false,\"cur\":\"\",\"curKey\":\"\",\"prefetch\":false,\"near6\":1,\"enemy0\":\"Slime\",\"enemy0Dist\":\"2.0\",\"canMine\":true,\"canFight\":true,\"noMine\":\"\",\"noFight\":\"\",\"tnow0\":110,\"failMemory\":30,"
-            + "\"lists\":{\"cont\":[],\"follow\":[],\"enemy\":[" + J(1, "attack", "attack:50", "공격 A") + "],\"combat\":[],\"craft\":[],\"life\":[],\"mine\":[],\"dig\":[],\"remember\":[],\"item\":[],\"explore\":[" + J(3, "explore", "explore:9,9", "탐험 C", true) + "],\"digExplore\":[],\"other\":[]},\"foodPicks\":[],"
-            + "\"fails\":[{\"key\":\"attack:50\",\"count\":2,\"last\":100,\"reason\":\"막힘\"}],\"left\":[]}",
-            "{\"b\":3,\"tnow\":110,\"setLog\":\" set=close-fight(no goal step to break off for)\",\"skipped\":\"attack:50(막힘)\",\"noBody\":0,\"blockNote\":\"\",\"bodyCan\":{\"1\":true},\"doable\":{\"3\":false},"
+        Hand("H3 Doable false everywhere, then twice-failed healing left out",
+            "{\"b\":3,\"depth\":0,\"goal\":\"Explore\",\"free\":false,\"closeFight\":true,\"closeFightOff\":false,\"cur\":\"\",\"curKey\":\"\",\"near6\":1,\"enemy0\":\"Slime\",\"enemy0Dist\":\"2.0\",\"canMine\":true,\"canFight\":true,\"noMine\":\"\",\"noFight\":\"\",\"tnow0\":110,\"failMemory\":30,"
+            + "\"lists\":{\"cont\":[],\"follow\":[],\"combat\":[" + J(1, "eat", "eat:berry", "회복 A") + "],\"craft\":[],\"life\":[],\"mine\":[],\"dig\":[],\"remember\":[],\"item\":[],\"explore\":[" + J(3, "explore", "explore:9,9", "탐험 C", true) + "],\"digExplore\":[],\"other\":[]},\"foodPicks\":[],"
+            + "\"fails\":[{\"key\":\"eat:berry\",\"count\":2,\"last\":100,\"reason\":\"막힘\"}],\"left\":[]}",
+            "{\"b\":3,\"tnow\":110,\"setLog\":\" set=close-fight(no goal step to break off for)\",\"skipped\":\"eat:berry(막힘)\",\"noBody\":0,\"blockNote\":\"\",\"bodyCan\":{\"1\":true},\"doable\":{\"3\":false},"
             + "\"list\":[" + O(4, "wait", "wait", "wait", "기다리기 — 3초") + "]}");
         // the check itself: a record whose old Doable value is missing must fail the replay (the assembler may only read
         // what the old code evaluated)
-        var badIn = ExpJson.Parse("{\"b\":4,\"depth\":0,\"goal\":\"Explore\",\"free\":false,\"closeFight\":true,\"closeFightOff\":false,\"cur\":\"\",\"curKey\":\"\",\"near6\":1,\"enemy0\":\"Slime\",\"enemy0Dist\":\"2.0\",\"failMemory\":30,\"lists\":{\"enemy\":[" + J(1, "attack", "attack:50", "공격 A") + "],\"explore\":[" + J(3, "explore", "explore:9,9", "탐험 C", true) + "]},\"foodPicks\":[],\"fails\":[],\"left\":[]}") as Dictionary<string, object>;
-        var badOut = ExpJson.Parse("{\"b\":4,\"tnow\":110,\"setLog\":\" set=close-fight(no goal step to break off for)\",\"skipped\":\"\",\"noBody\":0,\"bodyCan\":{\"1\":true},\"doable\":{},\"list\":[" + O(1, "attack", "attack:50", "attack_50", "공격 A") + "," + O(4, "wait", "wait", "wait", "w") + "]}") as Dictionary<string, object>;
+        var badIn = ExpJson.Parse("{\"b\":4,\"depth\":0,\"goal\":\"Explore\",\"free\":false,\"closeFight\":true,\"closeFightOff\":false,\"cur\":\"\",\"curKey\":\"\",\"near6\":1,\"enemy0\":\"Slime\",\"enemy0Dist\":\"2.0\",\"failMemory\":30,\"lists\":{\"combat\":[" + J(1, "eat", "eat:berry", "회복 A") + "],\"explore\":[" + J(3, "explore", "explore:9,9", "탐험 C", true) + "]},\"foodPicks\":[],\"fails\":[],\"left\":[]}") as Dictionary<string, object>;
+        var badOut = ExpJson.Parse("{\"b\":4,\"tnow\":110,\"setLog\":\" set=close-fight(no goal step to break off for)\",\"skipped\":\"\",\"noBody\":0,\"bodyCan\":{\"1\":true},\"doable\":{},\"list\":[" + O(1, "eat", "eat:berry", "eat_berry", "회복 A") + "," + O(4, "wait", "wait", "wait", "w") + "]}") as Dictionary<string, object>;
         string bad = Replay(badIn, badOut);
         Program.Check(bad != null && bad.StartsWith("asked for a value the old code did not evaluate"), $"replay refuses a value the old code did not evaluate ({bad})");
     }

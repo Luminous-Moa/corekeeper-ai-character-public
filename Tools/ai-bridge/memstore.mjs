@@ -4,7 +4,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import * as kg from '../knowledge/kg.mjs';
 import {
-  BIOME_KO, EXTRA_KINDS, HEARD_ROLES, NOTICE_KEEP, OMIT_KINDS, TALK_KINDS, areaOf, cellOf, heardRow, hostName, mealsOf, placeOf, planGoalKeys, roundEven, talkNames
+  BIOME_KO, EXTRA_KINDS, HEARD_ROLES, NOTICE_KEEP, OMIT_KINDS, TALK_KINDS, areaOf, cellOf, heardRow, hostName, mealsOf, observedCount, placeOf, planGoalKeys, roundEven, talkNames
 } from './memderive.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -188,7 +188,8 @@ export class MemIndex {
       case 'problem': r.text = String(d.text || ''); break;   // the upper LLM's problem report (자연어 명령)
       case 'order': r.text = String(d.text || ''); r.was = d.was || ''; r.now = d.now || ''; r.why = String(d.why || ''); r.host = d.host || ''; this.seeHost(r.host);   // the host instruction changed (검수 작은 지적 4)
         // 접속 끝 지시 처리: closed because the join ended (the game's fact, not the character's reading); only while joinEnd
-        if (d.trigger === 'session_end' || d.now === END_STATE) { r.atEnd = true; r.oid = Number.isFinite(+d.id) ? +d.id : null; r.note = String(d.note || ''); r.agoS = +d.ago_s || 0; }
+        if (Object.hasOwn(d, 'id')) r.oid = orderId(d.id) ? d.id : null;
+        if (d.trigger === 'session_end' || d.now === END_STATE) { r.atEnd = true; r.oid ??= null; r.note = String(d.note || ''); r.agoS = +d.ago_s || 0; }
         break;
       case 'session_end': r.reason = String(d.reason || ''); r.closed = d.closed | 0; r.orders = Array.isArray(d.orders) ? d.orders : []; r.lastReport = d.last_report ?? null; break;   // 접속 끝 (only while joinEnd)
       case 'chat': r.from = String(d.from || ''); r.role = d.role || ''; r.text = String(d.text || ''); r.to = d.to || []; r.all = !!d.all; r.trigger = d.trigger || ''; r.host = d.host || ''; if (r.role === 'host') this.seeHost(r.from); this.seeHost(r.host); break;   // a line of talk (호스트-기억)
@@ -220,10 +221,12 @@ export class MemIndex {
       case 'act': Object.assign(r, actOf(d)); break;
       case 'goal_end': {
         r.key = d.key;
-        this.runs.set(d.run, { run: d.run, key: d.key, item: d.item, outcome: d.outcome, cls: d.cls || '', cause: String(d.cause || ''), got: d.got, count: d.count, secs: +d.secs || 0, downs: d.downs | 0,
+        this.runs.set(d.run, { run: d.run, key: d.key, item: d.item, outcome: d.outcome, by: typeof d.by === 'string' ? d.by : undefined, cls: d.cls || '', cause: String(d.cause || ''), got: d.got, count: d.count, secs: +d.secs || 0, downs: d.downs | 0,
           downBy: (d.down_by || []).map((n) => this.objKey(n)), area: d.area || '', source: d.source || '', srcRaw: d.source_raw || '', to: d.to || '', sess: d.sess || String(d.run || '').split('.')[0] || e.sess || '',   // the run's own session: a run whose end the next session's load writes carries that later session on its event (review4 B1)
           c: r.c, c0: d.c0 ? { t: d.c0.tlv, w: d.c0.wlv, a: d.c0.alv, hp: d.c0.hp } : null, doneN: d.done_n ?? -1, doneM: d.done_m ?? -1, play0: +d.play0 || 0, play1: +d.play1 || r.play, t0: +d.t0 || 0, t1: +d.t1 || +e.t || 0, ev: e.id,
-          ...runActsOf(d) });
+          start: d.start, resets: d.resets, took: d.took, moved: d.moved,
+          ...((d.done_n !== undefined || d.done_m !== undefined) && (!observedCount(d.done_n) || !observedCount(d.done_m) || d.done_n > d.done_m) ? { invalidRange: true } : {}),
+          ordersSet: orderIds(d.orders_set), ordersEnd: orderIds(d.orders_end), ...runActsOf(d) });
         if (!this.byKey.has(d.key)) this.byKey.set(d.key, []);
         this.byKey.get(d.key).push(d.run);
         break;
@@ -416,12 +419,13 @@ export function extraOf(c) {
   return lines;
 }
 
-const travelCache = new Map();   // file -> {mt, size, exits}: travel-memory.json is 0.5 MB, mostly the walk map not read here
-function readTravel(file) {
-  let st; try { st = fs.statSync(file); } catch { return []; }
+const travelCache = new Map();   // file -> {mt, size, exits, seen}
+function readTravelData(file) {
+  let st; try { st = fs.statSync(file); } catch { travelCache.delete(file); return { mt: 0, exits: [], seen: new Set() }; }
   const c = travelCache.get(file);
-  if (c && c.mt === st.mtimeMs && c.size === st.size) return c.exits;
+  if (c && c.mt === st.mtimeMs && c.size === st.size) return c;
   let exits = [];
+  const seen = new Set();
   try {
     const d = readJson(file), keys = d.exitKeys || [];
     for (let i = 0; i < keys.length; i++) {
@@ -429,10 +433,16 @@ function readTravel(file) {
       if (!m) continue;
       exits.push({ key: String(keys[i]), x: +m[1], y: +m[2], dir: m[3], outcome: String((d.exitOutcomes || [])[i] || ''), steps: +(d.exitSteps || [])[i] || 0, visits: +(d.exitVisits || [])[i] || 0, seq: +(d.exitSeq || [])[i] || 0 });
     }
-  } catch { exits = []; }
-  travelCache.set(file, { mt: st.mtimeMs, size: st.size, exits });
-  return exits;
+    const xy = d.xy, walk = d.walk;
+    if (Array.isArray(xy) && Array.isArray(walk)) {
+      for (let i = 0; i < walk.length && i * 2 + 1 < xy.length; i++) seen.add(`${xy[i * 2]},${xy[i * 2 + 1]}`);
+    }
+  } catch { exits = []; seen.clear(); }
+  const entry = { mt: st.mtimeMs, size: st.size, exits, seen };
+  travelCache.set(file, entry);
+  return entry;
 }
+function readTravel(file) { return readTravelData(file).exits; }
 
 // known.json as the view of the game knowledge it opens and the times (the last good view kept per character)
 function readKnownState(ck, game) {
@@ -480,8 +490,11 @@ export function actOf(d) {
   const cut = s.cut && typeof s.cut === 'object' && !Array.isArray(s.cut) ? Object.fromEntries(Object.entries(s.cut).map(([k, v]) => [k, +v || 0])) : null;
   return {
     act: str(d.act), key: str(d.key), item: str(d.item), stepItem: str(d.step_item), res: str(d.res),
+    ...(d.act === 'cook.put' && typeof d.second === 'string' ? { second: d.second } : {}),
     target: { type: str(tg.type), name: str(tg.name), where: str(tg.where), rect: Array.isArray(tg.rect) && tg.rect.length === 4 ? tg.rect.map(Number) : null },
     state: {
+      ...(tileAxis(s.way_id) && s.way_id > 0 && Array.isArray(s.way_at) && s.way_at.length === 2 && s.way_at.every(tileAxis)
+        ? { wayId: s.way_id, wayAt: s.way_at } : {}),
       tileset: typeof s.tileset === 'string' ? s.tileset : null, was: typeof s.was === 'string' ? s.was : null, crop: typeof s.crop === 'string' ? s.crop : null,
       cut, cutTiles: Array.isArray(s.cut_tiles) ? s.cut_tiles.filter((t) => tileOf(t)).map((t) => [+t[0], +t[1], str(t[2])]) : [], cutMore: +s.cut_more || 0,
       seedGrounds: Array.isArray(s.seed_grounds) ? s.seed_grounds.map(String) : null,
@@ -489,15 +502,39 @@ export function actOf(d) {
     why: str(d.why), whyCode: str(d.why_code), detail: str(d.detail),
   };
 }
+const orderId = (n) => observedCount(n) && n > 0;
+// undefined: older record, null: malformed, []: the goal was known to carry no order.
+const orderIds = (ids) => ids === undefined ? undefined
+  : Array.isArray(ids) && ids.every(orderId) ? [...new Set(ids)].sort((a, b) => a - b) : null;
+const tileAxis = (n) => Number.isInteger(n) && n >= -0x80000000 && n <= 0x7fffffff;
+
+function actSumOf(a) {
+  const sum = { act: str(a.act), item: str(a.item), where: str(a.where), ok: +a.ok || 0, fail: +a.fail || 0,
+    tiles: [], tilesMore: +a.tiles_more || 0, tilesets: a.tilesets && typeof a.tilesets === 'object' ? { ...a.tilesets } : {} };
+  if (!observedCount(a.ok)) sum.okUnknown = true;
+  if (!observedCount(a.fail)) sum.failUnknown = true;
+  if (a.tiles === undefined) sum.tilesMissing = true;
+  if (a.tiles_more !== undefined && !observedCount(a.tiles_more)) sum.moreUnknown = true;
+  // Keep fail-recheck's normalised array. Recall must not turn null, a string or a fraction into a successful tile.
+  if (Array.isArray(a.tiles)) for (const t of a.tiles) {
+    const valid = Array.isArray(t) && tileAxis(t[0]) && tileAxis(t[1]);
+    const pair = tileOf(t);
+    if (!pair) { sum.skippedTiles = (sum.skippedTiles || 0) + 1; continue; }
+    if (!valid) (sum.invalidTiles ??= []).push(sum.tiles.length);
+    if (t.length > 2) pair.push(str(t[2]));
+    sum.tiles.push(pair);
+  }
+  return sum;
+}
+
 // a goal_end's d -> the run's mode, where, acts (each only when written: an older run reads as before)
 export function runActsOf(d) {
   const o = {};
   if (typeof d.mode === 'string') o.mode = d.mode;
   if (typeof d.where === 'string') o.where = d.where;
-  if (Array.isArray(d.acts)) o.acts = d.acts.filter((a) => a && typeof a === 'object' && a.act).map((a) => ({ act: str(a.act), item: str(a.item), where: str(a.where), ok: +a.ok || 0, fail: +a.fail || 0,
-    tiles: Array.isArray(a.tiles) ? a.tiles.filter((t) => tileOf(t)).map((t) => (t.length > 2 ? [+t[0], +t[1], str(t[2])] : [+t[0], +t[1]])) : [], tilesMore: +a.tiles_more || 0,
-    tilesets: a.tilesets && typeof a.tilesets === 'object' ? { ...a.tilesets } : {} }));
+  if (Array.isArray(d.acts)) o.acts = d.acts.filter((a) => a && typeof a === 'object' && a.act).map(actSumOf);
   if (Number.isFinite(+d.acts_fail_more) && +d.acts_fail_more > 0) o.actsFailMore = +d.acts_fail_more;
+  if (o.actsFailMore && !observedCount(d.acts_fail_more)) o.failMoreUnknown = true;
   return o;
 }
 
@@ -511,7 +548,7 @@ export function readFarmPlots(dir) {
   for (const r of (d && Array.isArray(d.plots) ? d.plots : [])) if (Array.isArray(r) && r.length >= 3 && Number.isFinite(+r[0]) && Number.isFinite(+r[1])) l.push({ x: +r[0], y: +r[1], t: +r[2] || 0 });
   return l.sort((a, b) => a.x - b.x || a.y - b.y);
 }
-// memory.json -> {stations, ores, chests, farm, water, seen, visited} (the arrays as the mod writes them, AIMemory.cs)
+// memory.json -> {stations, ores, chests, farm, water, finds, findsKept, noDamage} (the arrays as the mod writes them, AIMemory.cs)
 function memSpatial(m) {
   const pts = (ids, xy, seen, placed, kind) => (ids || []).map((id, i) => ({ kind, id: +id, key: `o:${id}`, x: num(xy, 2 * i), y: num(xy, 2 * i + 1), seen: num(seen, i), placed: num(placed, i) !== 0, i })).filter((p) => Array.isArray(xy) && Number.isFinite(+xy[2 * p.i + 1]));
   // 검수 중-1: a seen cooking pot is in both lists (AICook's known pots and AIMemory's stations) — one thing per id and tile,
@@ -527,14 +564,13 @@ function memSpatial(m) {
   for (let i = 0; i + 2 < ci.length; i += 3) { const c = chests.find((x) => x.i === +ci[i]); if (c && +ci[i + 2] > 0) c.items.push({ key: `o:${ci[i + 1]}`, n: +ci[i + 2] }); }
   for (const c of chests) c.items.sort((a, b) => b.n - a.n || +a.key.slice(2) - +b.key.slice(2));
   const tiles = (xy, t) => { const o = []; for (let i = 0; Array.isArray(xy) && 2 * i + 1 < xy.length; i++) o.push({ x: +xy[2 * i], y: +xy[2 * i + 1], t: num(t, i) }); return o; };
-  const cells = (a) => { const s = new Set(); for (let i = 0; Array.isArray(a) && i + 1 < a.length; i += 2) s.add(`${a[i]},${a[i + 1]}`); return s; };
   // 희귀 자연 채집물 (AIRareFinds): {kind 'find', id, key, x, y (base tile), w, h, first, seen}; findsKept: the file has the
   // arrays (this mod keeps where they were seen — an older file does not); noDamage: objects hit without damage {id, x, y, t}
   const finds = (Array.isArray(m.findId) ? m.findId : []).map((id, i) => ({ kind: 'find', id: +id, key: `o:${id}`, x: num(m.findXY, 2 * i), y: num(m.findXY, 2 * i + 1),
     w: Math.max(1, num(m.findWH, 2 * i)), h: Math.max(1, num(m.findWH, 2 * i + 1)), first: num(m.findFirst, i), seen: num(m.findSeen, i), placed: false, i }))
     .filter((p) => Array.isArray(m.findXY) && Number.isFinite(+m.findXY[2 * p.i + 1]));
   const noDamage = (Array.isArray(m.noDmgId) ? m.noDmgId : []).map((id, i) => ({ id: +id, x: num(m.noDmgXY, 2 * i), y: num(m.noDmgXY, 2 * i + 1), t: num(m.noDmgSeen, i) }));
-  return { stations, ores, chests, farm: [], water: tiles(m.waterXY, m.waterSeen), seen: cells(m.seen), visited: cells(m.visited), finds, findsKept: Array.isArray(m.findId), noDamage };
+  return { stations, ores, chests, farm: [], water: tiles(m.waterXY, m.waterSeen), finds, findsKept: Array.isArray(m.findId), noDamage };
 }
 
 // the heard lines of one member (memory.mjs heardOf reads them): per member and chat file state, kept while neither the
@@ -685,7 +721,7 @@ export class FileStore {
   meals() { return mealsOf(this); }
   exits() { return readTravel(path.join(this.dir, 'travel-memory.json')); }
   // (B13 R2: when the files read were saved — unix s, 0 none; travel-memory.json's from readTravel's stat before its read)
-  savedAt(name) { if (name === 'memory.json') return this.state.memSaved || 0; if (name === 'travel-memory.json') { this.exits(); return (travelCache.get(path.join(this.dir, name))?.mt || 0) / 1000; } return 0; }
+  savedAt(name) { if (name === 'memory.json') return this.state.memSaved || 0; if (name === 'travel-memory.json') return readTravelData(path.join(this.dir, name)).mt / 1000; return 0; }
   avoidZones() {
     try { return readJson(path.join(this.dir, 'avoid-zones.json')).zones || []; }
     catch { return []; }
@@ -701,13 +737,11 @@ export class FileStore {
   // distance, find's latest-first exits when seq is the same).
   spatial() {
     const sp = memSpatial(this.mem() || {});
-    sp.farm = readFarmPlots(this.dir);   // the field is the world's, not a member's memory
+    const farm = readFarmPlots(this.dir);   // the field is the world's, not a member's memory
     let avoid = [];
     try { avoid = this.avoidZones().filter((z) => z && Number.isFinite(+z.x) && Number.isFinite(+z.y)).map((z) => ({ x: +z.x, y: +z.y, r: +z.r || 0, why: String(z.why || ''), set: +z.set || 0 })); } catch { avoid = []; }
-    // (a copy of each record: the exits are kept per file between decisions, and the query marks the dead ends on what it
-    // gets — B13 live G4: a near query left `home` on the kept records, so every later shadow decision saw the exit differ
-    // from the database's until travel-memory.json was read again; DbStore.spatial copies each record the same way)
-    return sortSpatial({ ...sp, exits: this.exits().map((e) => ({ ...e })), avoid });
+    const tr = readTravelData(path.join(this.dir, 'travel-memory.json'));
+    return sortSpatial({ stations: sp.stations, ores: sp.ores, chests: sp.chests, farm, water: sp.water, seen: tr.seen, exits: tr.exits.map((e) => ({ ...e })), avoid, finds: sp.finds, findsKept: sp.findsKept, noDamage: sp.noDamage });
   }
   // B7a (design-v3 3.1-3): the world talk lines this member was there for — null without the world talk file, else
   // {lines [{h, n, play}] (h the line as read, n its place in the file, play this member's play then; file order),

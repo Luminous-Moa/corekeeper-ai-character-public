@@ -8,6 +8,8 @@ using System.Collections.Generic;
 
 public static class AITunnelSearch
 {
+    public enum PlanBlockKind : byte { None = 0, BaseEdge = 1, Explosive = 2, Other = 3, FillLimit = 4 }
+
     public const int DoorStepCost = 2;   // 실게임 D1: an own / my door tile on a dig route (the open / close time)
     // the pop cap of every route search (FindJob, the shared trees, AITunnelMerge's expansions): a search that reaches it is
     // "not found within the search", not "no way" (재검수 G3)
@@ -147,6 +149,7 @@ public static class AITunnelSearch
         private readonly Func<int, int, int> _cost;
         private readonly Func<int, int, bool> _opensEdge;
         private readonly int _guardMax;
+        private readonly bool _strictEdge;
         private readonly HashSet<(int, int)> _closed = new HashSet<(int, int)>();
         private readonly Dictionary<(int, int), bool> _edgeMemo = new Dictionary<(int, int), bool>();
         private readonly FindJob _firstJob;
@@ -166,17 +169,17 @@ public static class AITunnelSearch
         public FindJob FirstSearch => _firstJob;
         public FindJob SecondSearch => _secondJob;
 
-        public FindAvoidingEdgeJob((int x, int y) start, (int x, int y) target, (int x, int y) lo, (int x, int y) hi, Func<int, int, int> cost, Func<int, int, bool> opensEdge, int guardMax = GuardMax)
+        public FindAvoidingEdgeJob((int x, int y) start, (int x, int y) target, (int x, int y) lo, (int x, int y) hi, Func<int, int, int> cost, Func<int, int, bool> opensEdge, int guardMax = GuardMax, bool strictEdge = false)
         {
             _start = start; _target = target; _lo = lo; _hi = hi; _cost = cost; _opensEdge = opensEdge;
-            _guardMax = guardMax;
+            _guardMax = guardMax; _strictEdge = strictEdge;
             _firstJob = new FindJob(start, target, lo, hi, ClosedCost, guardMax);
         }
 
         private int ClosedCost(int x, int y)
         {
             int k = _cost(x, y);
-            if (k >= 0 && (x, y) != _target)
+            if (k >= 0 && (_strictEdge || (x, y) != _target))
             {
                 if (!_edgeMemo.TryGetValue((x, y), out bool opens)) _edgeMemo[(x, y)] = opens = _opensEdge(x, y);
                 if (opens) { _closed.Add((x, y)); return -1; }
@@ -210,7 +213,7 @@ public static class AITunnelSearch
                 LastStepWork++;
                 if (_phase == 1)
                 {
-                    if (_first != null || _closed.Count == 0) { AllCapped = _first == null && FirstCapped; Finish(_first); }
+                    if (_first != null || _closed.Count == 0 || _strictEdge) { AllCapped = _first == null && FirstCapped; Finish(_first); }
                     else StartSecond();
                 }
                 else

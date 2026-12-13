@@ -109,7 +109,7 @@ const ln = (W, id, kind, play, o = {}) => JSON.stringify({ id, sess: o.sess || '
 const WHY = '접속이 끝나 지시 목록을 비움(left the hosted game)';
 const CU = '@Gemini 구리 광석 10개 캐 와', BOX = '@Gemini 상자 하나 만들어 줘', WOOD = '/ai goal 나무(Wood) 3개';
 // keep: the lines of the old records; end: the join-end records (the mod writes them whatever the switch)
-function fixture(W, { withEnd = true, more = [] } = {}) {
+function fixture(W, { withEnd = true, more = [], incomplete = false } = {}) {
   const L = (id, kind, play, o) => ({ id, line: ln(W, id, kind, play, o), end: false });
   const X = (id, kind, play, o) => ({ id, line: ln(W, id, kind, play, o), end: true });
   const rows = [
@@ -117,8 +117,8 @@ function fixture(W, { withEnd = true, more = [] } = {}) {
     L(2, 'chat', 50, { src: 'host', ents: ['player:Luminous'], d: { role: 'host', from: 'Luminous', text: CU, to: ['gemini'] } }),
     L(3, 'order', 60, { src: 'llm', ents: ['player:Luminous'], d: { text: CU, was: '받음', now: '따름', why: '구리부터 캔다', report: 3, trigger: 'host_said', host: 'Luminous' } }),
     L(4, 'plan_result', 60, { src: 'llm', d: { result: 'accepted', report: 3, trigger: 'host_said', decision: 'set', goal: 'gather CopperOre 10', why: '구리부터', say: '네', reason: '', secs: 3 } }),
-    L(5, 'goal_start', 70, { run: 's.5', src: 'llm', ents: ['item:CopperOre'], d: { key: 'gather:CopperOre', count: 10, source: 'llm' } }),
-    L(6, 'goal_end', 200, { run: 's.5', ents: ['item:CopperOre'], d: { run: 's.5', key: 'gather:CopperOre', item: 'CopperOre', count: 10, outcome: 'blocked', cls: '', cause: '막힘', got: 3, secs: 130, downs: 0, down_by: [], area: 'Slime', source: 'llm', source_raw: 'llm:gemini#3', play0: 70, play1: 200 } }),
+    L(5, 'goal_start', 70, { run: 's.5', src: 'llm', ents: ['item:CopperOre'], d: { key: 'gather:CopperOre', count: 10, source: incomplete ? 'llm' : 'llm:gemini#3' } }),
+    L(6, 'goal_end', 200, { run: 's.5', ents: ['item:CopperOre'], d: { run: 's.5', key: 'gather:CopperOre', item: 'CopperOre', count: 10, outcome: 'blocked', cls: '', cause: '막힘', start: incomplete ? undefined : 0, got: 3, secs: 130, downs: 0, down_by: [], area: 'Slime', source: 'llm', source_raw: 'llm:gemini#3', play0: 70, play1: 200 } }),
     L(7, 'chat', 280, { src: 'host', ents: ['player:Luminous'], d: { role: 'host', from: 'Luminous', text: BOX, to: ['gemini'] } }),
     X(8, 'order', 300, { ents: ['player:Luminous'], d: { text: CU, was: '따름', now: '접속끝', why: WHY, report: 3, trigger: 'session_end', host: 'Luminous', id: 1, note: '구리부터 캔다', ago_s: 240, last_report: 4 } }),
     X(9, 'order', 300, { ents: ['player:Luminous'], d: { text: BOX, was: '받음', now: '접속끝', why: WHY, report: 3, trigger: 'session_end', host: 'Luminous', id: 2, note: '', ago_s: 20, last_report: 4 } }),
@@ -182,11 +182,26 @@ console.log('3. the memory index, switch on');
 // the same-sess re-join: an attempt of the next join (same sess) is no longer counted under the followed instruction
 {
   const WC = 'c'.repeat(32);
-  const dC = fixture(WC, { more: [[13, 'goal_start', 400, { run: 's.13', src: 'llm', ents: ['item:TinOre'], d: { key: 'gather:TinOre', count: 5, source: 'llm' } }],
+  const dC = fixture(WC, { incomplete: true, more: [[13, 'goal_start', 400, { run: 's.13', src: 'llm', ents: ['item:TinOre'], d: { key: 'gather:TinOre', count: 5, source: 'llm' } }],
     [14, 'goal_end', 500, { run: 's.13', ents: ['item:TinOre'], d: { run: 's.13', key: 'gather:TinOre', item: 'TinOre', count: 5, outcome: 'completed', cls: '', cause: '', got: 5, secs: 100, downs: 0, down_by: [], area: 'Slime', source: 'llm', source_raw: 'llm:gemini#9', play0: 400, play1: 500 } }]] });
-  const off = M.runQueries(M.context({ root: ROOT, world: WC, member: 'gemini', game, index: new M.MemIndex(dC, game), tile: null }), [{ q: 'about', target: 'p:Luminous' }]).text;
-  const on = M.runQueries(M.context({ root: ROOT, world: WC, member: 'gemini', game, index: new M.MemIndex(dC, game, { joinEnd: true }), tile: null }), [{ q: 'about', target: 'p:Luminous' }]).text;
-  ok(off.includes('따르는 동안 이어 세운 목표 1개') && !on.includes('따르는 동안 이어 세운 목표'), 'on only: the follow span ends at the close (orderChains), the next join\'s attempt is not the copper instruction\'s', `off:\n${off}\non:\n${on}`);
+  // The raw candidate window still closes only when joinEnd is on. Recall also requires
+  // a continuous visible history and an accepted step tied to the actual start.
+  for (const joinEnd of [false, true]) {
+    const index = new M.MemIndex(dC, game, { joinEnd });
+    const ctx = M.context({ root: ROOT, world: WC, member: 'gemini', game, index, tile: null });
+    const { byRun, byGroup } = M.orderChains(index);
+    const key = 's|' + CU;
+    ok(byRun.get('s.5')?.key === key && (joinEnd ? !byRun.has('s.13') : byRun.get('s.13')?.key === key)
+      && byGroup.get(key)?.map(u => u.run).join() === (joinEnd ? 's.5' : 's.5,s.13'), `orderChains: joinEnd=${joinEnd} controls the raw follow span`);
+    const about = M.runQuery(ctx, { q: 'about', target: 'p:Luminous' });
+    ok(!about.err && about.text.includes(CU) && !about.text.includes('따르는 동안 이어 세운 목표')
+      && !about.text.includes('r:s.13') && !about.text.includes('결과: [r:s.5]'), `incomplete history: joinEnd=${joinEnd} claims neither attempt`, about.text);
+    for (const [item, run, amount] of [['CopperOre', 's.5', '3/10'], ['TinOre', 's.13', '5/5']]) {
+      const result = M.runQuery(ctx, { q: 'goal', key: 'g:gather:' + item });
+      ok(!result.err && result.text.includes('[r:' + run + ']') && !result.text.includes(amount) && !result.text.includes('· 지시 '),
+        `incomplete history: joinEnd=${joinEnd} retains ${item} without claiming a gain or an instruction`, result.text);
+    }
+  }
 }
 
 // ---------------------------------------------------------------- 4. plan.mjs
@@ -224,6 +239,7 @@ const OFF = { lastJoin: { on: () => false, maxGapHours: () => 72 } };
   await b.call(WB, 10); await b.call(WB, 11, { ...REPORT, trigger: 'periodic' });
   await b0.call(WB, 10); await b0.call(WB, 11, { ...REPORT, trigger: 'periodic' });
   ok(a.turns.length === 4 && a.turns[1].includes('(1) {"q":"find","text":"구리"}'), 'off: the calls ran with recall results (find, about, when) and the front block', a.turns.length);
+  ok(a.turns[1].includes('결과: [r:s.5] gather:CopperOre×10 → 막힘 3/10'), 'off: sourced start and inventory baseline preserve the old copper result');
   ok(JSON.stringify(strip(a.turns)) === JSON.stringify(strip(b.turns)), 'F1 off: with the join-end records = without them, byte for byte (brief, turn, recall, front, memoryIndex)');
   ok(JSON.stringify(strip(b0.turns)) === JSON.stringify(strip(b.turns)), 'off: lastJoin absent = lastJoin off');
   ok(a.logs.every((o) => !('last_join' in o)) && !a.turns.some((t) => t.includes('지난 접속에서 못 끝낸')), 'off: no block, no last_join field in the plan log');

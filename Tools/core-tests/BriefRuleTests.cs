@@ -87,10 +87,11 @@ public static class BriefRuleTests
         string bagTidyGame = Read("Assets", "AIPlayerSpike", "Scripts", "AIPlanner.BagTidy.cs");
         string reportGear = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIReportGear.cs");
         Check(!bagTidy.Contains("HowBag") && !bagTidy.Contains("HowGear") && !bagTidy.Contains("StashHint") && !bagTidy.Contains("OpenGraves")
+              && !bagTidy.Contains("MoveHint")
               && !bagTidyGame.Contains("stash_hint") && !bagTidyGame.Contains("OpenGraves")
               && !reportGear.Contains("\\\"how\\\":")
-              && bagTidy.Contains("public const string MoveHint = \"이동은 물·구덩이를 가방의 블록(다리가 있으면 다리)으로 메우고 지나갈 수 있다. 기지 안 물은 메우지 않는다. 블록이 모자라면 그 사실이 온다.\";"),
-            "BR-4 bag tidy report code drops stash_hint/tidy_ask.how/OpenGraves while preserving MoveHint");
+              && bagLine.Contains("블록은 건너기용으로 200개까지 들고 다님"),
+            "BR-4 bag tidy report code drops stash_hint/tidy_ask.how/OpenGraves/MoveHint");
 
         // BR-5: farm game rule moved from farm.note to brief.md; AIFarm.Rule and PromptLine kept intact
         string farmLine = Line("- farm:");
@@ -189,5 +190,36 @@ public static class BriefRuleTests
               && gearAlertLine.Contains("'수리됨'") && gearAlertLine.Contains("'교체됨'")
               && gearAlertLine.Contains("'지금은 이 칸 내구도가 … 상태로 바뀜'"),
             "BR-12 brief.md reflects updated report fields, answer-why prefix, handling words, gear_alert cleared forms, and first_repair rule");
+
+        // BR-13: last_decision.report field in brief.md:22 matches Core/AIReportGoal.cs
+        string lastDecisionLine = Line("- last_decision:");
+        string reportGoalSrc = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIReportGoal.cs");
+        Check(lastDecisionLine.Contains("report 그 답이 응답한 보고 번호")
+              && reportGoalSrc.Contains("\\\"last_decision\\\":{{\\\"report\\\":{g.LastDecision.Report},"),
+            "BR-13 brief.md last_decision line documents report number and Core/AIReportGoal.cs emits last_decision.report");
+
+        // BR-14: script ownership, sleep/use goals, batch repair (slots/all 60%), strict upgrade item+slot, and base facility sync
+        string briefSelect = Read("Tools", "ai-bridge", "brief-select.md");
+        string roleLine = Line("너의 일은");
+        string goalDoLine = Line("- goal.do:");
+        Check(roleLine.Contains("채집·제작·이동·농사·정비·전투 규칙")
+              && roleLine.Contains("따라가기는 이동 규칙, 해제·잠자기·물품 사용은 제작 규칙이 맡는다.")
+              && roleLine.Contains("들고 다니는 칸이 모두 차면 프로그램이 안전할 때 한 번 가방을 정렬한다.")
+              && !brief.Contains("행동 판단기")
+              && goalDoLine.Contains("sleep(인자 없음)")
+              && goalDoLine.Contains("use(item 필수, slot 선택, 한 번)")
+              && goalDoLine.Contains("maintain은 프로그램(정비 규칙)이")
+              && maintLine.Contains("slots([slot1, slot2, ...]")
+              && maintLine.Contains("all:true")
+              && maintLine.Contains("잔여 내구도 60% 미만")
+              && maintLine.Contains("upgrade는 item과 slot을 둘 다 필수로 지정한다")
+              && maintLine.Contains("기지 안 정비 시설은 항시 동기화되어 자동 인식되며")
+              && maintLine.Contains("업그레이드 칸 분실 자동 포기나 분해대 소실 통보는 지금 목표와 무관한 사실 알림일 수 있다")
+              && modeLine.Contains("maintain은 정비 규칙이 맡아 할 수 없을 때 막힘으로 끝나 goal_stalled로 온다")
+              && briefSelect.Contains("slots·all로 복수 수리 가능")
+              && briefSelect.Contains("업그레이드·분해에는 item과 slot 둘 다")
+              && briefSelect.Contains("- 잠자기(sleep):")
+              && briefSelect.Contains("- 사용(use):"),
+            "BR-14 brief.md and brief-select.md reflect script ownership, auto-sort, sleep/use goals, batch repair slots/all 60%, strict upgrade item+slot, and auto-exit notice");
     }
 }

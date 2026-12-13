@@ -18,8 +18,8 @@ public sealed partial class CombatScriptSkill
 {
     private CommitBodyState _cmSaid = CommitBodyState.Idle; private bool _cmStarted; private int _cmPunishSwings; private readonly List<int> _cmDmg = new List<int>(); private int _cmHp = -1; private int _cmHand = -2; private string _cmShotSaid = ""; private float _cmShotAt = -99f;
 
-    // the target is a kind the charge body takes (design-2d.md 4.7: MushroomBrute, combatcommit.off not there)
-    internal static bool CommitKind(AICombatSense.Foe f) => f != null && AICombatSwitch.Commit && AICombatCommit.Takes(f.Id.ToString());
+    // Returns true when the target is a kind handled by the charge body (MushroomBrute).
+    internal static bool CommitKind(AICombatSense.Foe f) => f != null && AICombatCommit.Takes(f.Id.ToString());
 
     // AIChargeWatch's view of it (null: not tracked by the watch)
     internal static ChargeView CommitView(AICombatSense.Foe f, Entity player, out int chargeN)
@@ -97,6 +97,7 @@ public sealed partial class CombatScriptSkill
         // 제안 7 (정함): no open spot — run away from this fight (a non-health leave; no way to run: fight on, the count starts over)
         if (o.NoPlace)
         {
+            if (_st.GuardOnly) return EndGuardHelp("동료 돕기 중단 — 피할 수 없는 자리: " + o.RelWhy);
             AIPlayerSpikeMod.Log($"COMBAT-SCRIPT relocate fight=#{_st.FightN} e={target.E.Index} none why='{o.RelWhy}' relocations={m.Relocations} forcedInFight={m.ForcedTotal} — 피할 수 없는 자리: the fight is run away from (design-2d 4.8; no way to run: fights on)");
             var lv = Leave(server, player, sense, target, "피할 수 없는 자리 — " + o.RelWhy, now, false, true);
             if (_st.FleeOrder || _st.Released) return lv;

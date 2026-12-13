@@ -268,4 +268,22 @@ public static class AIGraveAsk
         }
         return sb.Append(']').ToString();
     }
+
+    /// <summary>Pure renderer for immutable GraveAskFact snapshots, "" when none.</summary>
+    public static string Json(IReadOnlyList<GraveAskFact> asks, long unix, Func<string, string> esc)
+    {
+        if (asks == null || asks.Count == 0 || esc == null) return "";
+        var sb = new StringBuilder("[");
+        int written = 0;
+        for (int i = 0; i < asks.Count; i++)
+        {
+            var a = asks[i];
+            if (a == null) continue;
+            if (written++ > 0) sb.Append(',');
+            sb.Append($"{{\"about\":\"grave\",\"grave\":\"{a.GraveTile ?? ""}\",\"asked_ago_s\":{Math.Max(0, unix - a.AskedUnix)},\"said_ago_s\":{Math.Max(0, unix - a.SaidUnix)},\"times\":{a.Times},\"downs\":{a.Downs},\"said\":\"{esc(a.Said ?? "")}\",");
+            if (a.Heard) sb.Append($"\"reply\":\"{esc(a.Reply ?? "")}\",\"reply_ago_s\":{Math.Max(0, unix - a.ReplyUnix)}}}");
+            else sb.Append("\"reply\":null}");
+        }
+        return written == 0 ? "" : sb.Append(']').ToString();
+    }
 }

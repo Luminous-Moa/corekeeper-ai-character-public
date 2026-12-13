@@ -45,43 +45,37 @@ public static class MainFileTests
     {
         string sw = Src("AICombatSwitch.cs");
         string swCode = Code(Body(sw, "public static void Refresh(string dir, bool test)"));
-        // MF1: the switch files through the snapshot; the measure file read only when its length / time changed
-        // hitchport (2026-11-23): official made the switch combatscript.off (기본 켬) and added combatcommit.off, combatrange.off,
-        // combatranged.off beside it — every one of them through the snapshot too
-        bool a1 = swCode.Contains("on = !AIFileFlags.Exists(Path.Combine(dir, \"combatscript.off\"));")
-            && swCode.Contains("commit = !AIFileFlags.Exists(Path.Combine(dir, \"combatcommit.off\"));")
-            && swCode.Contains("range = !AIFileFlags.Exists(Path.Combine(dir, \"combatrange.off\"));")
-            && swCode.Contains("ranged = !AIFileFlags.Exists(Path.Combine(dir, \"combatranged.off\"));")
-            && swCode.Contains("watch = AIFileFlags.Exists(Path.Combine(dir, \"combatwatch.on\"));")
+        // MF1: remaining combat switch files (combatorbit.on, combatmeasure.on) through the snapshot; the measure file read only when its length / time changed
+        bool a1 = swCode.Contains("orbit = AIFileFlags.Exists(Path.Combine(dir, \"combatorbit.on\"));")
             && swCode.Contains("var st = AIFileFlags.Get(p);")
             && swCode.Contains("else if (_rawStat.Exists && st.Length == _rawStat.Length && st.WriteUtc == _rawStat.WriteUtc) raw = _raw;")
             && swCode.Contains("else { raw = File.ReadAllText(p); if (raw.Length > 200) raw = raw.Substring(0, 200); _rawStat = st; }")
             && Count(swCode, "File.ReadAllText(") == 1 && !Regex.IsMatch(swCode, @"(?<!AIFileFlags\.)\bFile\.(?!ReadAllText\()")
-            && swCode.Contains("catch { raw = null; _rawStat = default; }") && swCode.Contains("else _rawStat = default;");
-        Program.Check(a1, "MF1. AICombatSwitch.Refresh: combatscript.off / combatcommit.off / combatrange.off / combatranged.off / combatwatch.on / combatmeasure.on are read from the switch snapshot (no File.Exists); the measure file's text is read only when its length or write time changed (or after it was gone / not honoured / a failed read)");
+            && swCode.Contains("catch { raw = null; _rawStat = default; }") && swCode.Contains("else _rawStat = default;")
+            && !swCode.Contains("combatscript.off") && !swCode.Contains("combatwatch.on");
+        Program.Check(a1, "MF1. AICombatSwitch.Refresh: combatorbit.on / combatmeasure.on are read from the switch snapshot (no File.Exists); deleted switches absent; measure file read only when length or write time changed");
 
         // MF3 (fake slow disk, FW5 / LQ8 style): every look stalls 80 ms on the poll thread; the reads Refresh makes each
-        // second (the combat files) stay short, and the measure file's (length, time) — what Refresh
-        // compares — is the same while untouched (no read) and changes when it is written again (read once)
+        // second stay short, and the measure file's (length, time) is read again only when rewritten
         string d = NewDir("ai");
-        string script = Path.Combine(d, "combatscript.off"), commit = Path.Combine(d, "combatcommit.off"), range = Path.Combine(d, "combatrange.off"), ranged = Path.Combine(d, "combatranged.off"), watch = Path.Combine(d, "combatwatch.on"), measure = Path.Combine(d, "combatmeasure.on");
-        File.WriteAllText(measure, "stand");   // no combatscript.off: the switch is on (기본 켬)
+        string orbit = Path.Combine(d, "combatorbit.on"), measure = Path.Combine(d, "combatmeasure.on");
+        File.WriteAllText(measure, "stand");
         var w = new AIFileWatch { PollMs = 5 };
-        var first = w.Get(measure); w.Exists(script); w.Exists(commit); w.Exists(range); w.Exists(ranged); w.Exists(watch);   // first looks: on the calling thread (as File.Exists)
+        var first = w.Get(measure); w.Exists(orbit);   // first looks: on the calling thread (as File.Exists)
         w.Probe = p => { Thread.Sleep(80); return AIFileWatch.Look(p); };
         double max = 0; int reads = 0; var last = first;
         for (int i = 0; i < 60; i++)
         {
             long t0 = Stopwatch.GetTimestamp();
-            bool on = !w.Exists(script), wa = on && w.Exists(watch), co = !w.Exists(commit), rg = !w.Exists(range), rd = !w.Exists(ranged); var st = w.Get(measure);
+            bool orb = w.Exists(orbit); var st = w.Get(measure);
             max = Math.Max(max, Ms(Stopwatch.GetTimestamp() - t0));
-            if (st.Exists && !(st.Length == last.Length && st.WriteUtc == last.WriteUtc)) { reads++; last = st; }   // Refresh's rule
+            if (st.Exists && !(st.Length == last.Length && st.WriteUtc == last.WriteUtc)) { reads++; last = st; }
             if (i == 20) File.WriteAllText(measure, "back 2");
             Thread.Sleep(10);
         }
         w.WaitRound(5000);
         var end = w.Get(measure); if (!(end.Length == last.Length && end.WriteUtc == last.WriteUtc)) reads++;
-        double slow; { long t0 = Stopwatch.GetTimestamp(); w.Probe(script); slow = Ms(Stopwatch.GetTimestamp() - t0); }
+        double slow; { long t0 = Stopwatch.GetTimestamp(); w.Probe(orbit); slow = Ms(Stopwatch.GetTimestamp() - t0); }
         Console.WriteLine($"  [bench] switch reads of AICombatSwitch while every look stalls 80 ms: read max {max * 1000:F1} us; a direct look {slow:F0} ms; measure file read {reads} time(s) after the first");
         Program.Check(max < 5 && slow >= 70 && reads == 1 && first.Exists,
             $"MF3. with every look stalling 80 ms, the per-second switch reads stay short (max {max:F2} ms, a direct look {slow:F0} ms); the measure file is read again only once, after it was written ({reads})");
@@ -193,7 +187,7 @@ public static class MainFileTests
         // hitchport (2026-11-23): on the official branch Bases() is AIWorldBaseCache.Ensure (Core/AIWorldBaseCache.cs); the read
         // ahead is the cache's load (TakeBasesRead), the posts its save, a failed post SaveFailed
         string bases = Code(Body(ab, "private static AIWorldBaseSet Bases()")), take = Code(Body(ab, "private static AIWorldBaseSet TakeBasesRead(string w, bool strict)")), start = Code(Body(ab, "private static AIReadAhead<BasesRead> StartBasesRead(string w, bool strict)"));
-        string change = Code(Body(ab, "internal static string ChangeWorldBase(")), cache = Src("Core/AIWorldBaseCache.cs");
+        string change = Code(Body(ab, "internal static BaseChange ChangeWorldBase(")), cache = Src("Core/AIWorldBaseCache.cs");
         int retryNoWait = take.IndexOf("if (fails > 0 && !ra.Done) return AIWorldBaseCache.Pending;", StringComparison.Ordinal), takeAt = take.IndexOf("ra.TryTake(AIRecords.Writer, fails > 0 ? 0 : BasesTakeWaitMs, out double waited, out string why)", StringComparison.Ordinal);
         bool wired = !bases.Contains("System.IO") && !bases.Contains("File.") && !bases.Contains("BaseFiles(") && bases.Contains("var set = WorldBaseCache.Ensure(w);")
             && !take.Contains("System.IO") && !take.Contains("File.") && !take.Contains("BaseFiles(") && retryNoWait > 0 && takeAt > retryNoWait

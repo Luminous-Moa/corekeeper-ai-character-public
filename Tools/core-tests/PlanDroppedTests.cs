@@ -2,12 +2,13 @@
 // count, the event, the report key plan_dropped and its life, and the Apply wiring (the order 지킬 것 1~3, 10~12).
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 public static class PlanDroppedTests
 {
-    static string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
     static PlanStep S(string d, string item, int n = 0, string where = null, string mode = null) => new PlanStep(d, item, n, where, mode: mode);
     static string T(List<PlanStep> l) => string.Join(" | ", l.Select(x => x.Text));
     static string Esc(string s) => (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
@@ -27,12 +28,21 @@ public static class PlanDroppedTests
         d = AIPlanDropped.DroppedBySet(o, null, n, -1, out _, out _);
         string ev = AIPlanDropped.EventText(AIPlanDropped.FromPlan, d.ConvertAll(x => x.Text), null);
         Program.Check(d.Count == 3 && ev.StartsWith("이 답으로 원래 계획에서 빠진 단계 3개: smelt CopperBar 25 station:Furnace@0,-2 mode=put → "), "a plan's rest left out: the event lists them in order: " + ev);
-        // the event and plan_dropped say the step that ran in one form: "(빠질 때 …)" (the event takes PlanDroppedNote.StepTexts)
+        // the event and plan_dropped say the step that ran in one form: "(빠질 때 …)" (the event keeps PlanDroppedNote's step values:
+        // StepRefs, RunningAt, Progress)
         var pn = new PlanDroppedNote(); pn.Set(AIPlanDropped.FromPlan, 3, d, d[0], "6개 꺼냄", "llm:a#2");
         string ev2 = AIPlanDropped.EventText(AIPlanDropped.FromPlan, pn.StepTexts(), null), pj = pn.Json(s => s);
-        string plDrop = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlanner.cs"));
+        var dropEv = EventRecord.PlanDropped(AIPlanDropped.FromPlan, pn.StepRefs(), pn.RunningAt(), pn.Progress, StepRefFact.None, "llm:a#2", 3);
+        d[0].Count = 1; d[0].Where = "station:Furnace@9,9";   // the plan's step changes after the event was made
+        string ev3 = AIReportEvents.RenderEvent(dropEv, 0, 0);
+        var pl = RoslynRules.Parse("AIPlanner.cs");
+        var dropNote = RoslynRules.FindMethod(pl, "DropNote");
+        bool dropNoteEvent = dropNote.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(inv =>
+            RoslynRules.MatchesCall(inv, "AddEventRecord")
+            && RoslynRules.HasCall(inv.ArgumentList, "EventRecord.PlanDropped")
+            && RoslynRules.HasCall(inv.ArgumentList, "S.PlanDrop.StepRefs") && RoslynRules.HasCall(inv.ArgumentList, "S.PlanDrop.RunningAt"));
         Program.Check(ev2.Contains("smelt CopperBar 25 station:Furnace@0,-2 mode=put (빠질 때 6개 꺼냄) → ") && pj.Contains("smelt CopperBar 25 station:Furnace@0,-2 mode=put (빠질 때 6개 꺼냄)")
-                      && plDrop.Contains("AddEvent(AIPlanDropped.EventText(v.From, S.PlanDrop.StepTexts(), v.HostGoal), true);"),
+                      && ev3 == ev2 && dropNoteEvent,
             "the dropped steps' event and plan_dropped: one form of the running step's progress (빠질 때 …): " + ev2);
         // a smelt put vs take is another step (mode)
         Program.Check(!AIPlanDropped.Alike(S("smelt", "CopperBar", 5, "station:F", "put"), S("smelt", "CopperBar", 5, "station:F", "take")), "alike: smelt put and take differ (mode)");
@@ -72,25 +82,60 @@ public static class PlanDroppedTests
             "life: carried on every report while the plan runs (an answer taken then does not end it), the plan_done report is the last, a lost answer carries it again, cleared once that answer is taken");
 
         // ---- the Apply wiring (지킬 것 1~3, 10~12)
-        string pl = Src("AIPlanner.cs"), rep = Src("AIPlanReport.cs");
-        int snap = pl.IndexOf("DropView drop = AITestSwitches.CraftScript && a.decision == \"set\" && steps != null ? DropSnapshot(steps) : null;"), forget = pl.IndexOf("S.Plan.ForgetStopped();   // a stopped plan was shown in this answer's report");
-        int cutAt = pl.IndexOf("if (cut > 0) { steps.RemoveRange(cut, steps.Count - cut);"), bind = pl.IndexOf("string limitOwner = AIExpedition.BindPlanLimits(steps, carry);"), setAt = pl.IndexOf("        S.Plan.Set(src, steps);"), carryAt = pl.IndexOf("foreach (var o in carry) o.Source = src;"), note7 = pl.IndexOf("if (drop != null) DropNote(drop, cut, src);");
-        Program.Check(snap > 0 && snap < forget && forget < cutAt && cutAt < bind && bind < setAt && setAt < carryAt && carryAt < note7,
+        var rep = RoslynRules.Parse("AIPlanReport.cs");
+        var apply = RoslynRules.FindMethod(pl, "Apply");
+        var dropSnap = RoslynRules.FindMethod(pl, "DropSnapshot");
+        var resetM = RoslynRules.FindMethod(pl, "Reset");
+        bool orderOk = RoslynRules.OrderOk(apply,
+            n => RoslynRules.CallSpan(n, "DropSnapshot"),
+            n => RoslynRules.CallSpan(n, "S.Plan.ForgetStopped"),
+            n => RoslynRules.CallSpan(n, "steps.RemoveRange"),
+            n => RoslynRules.CallSpan(n, "AIExpedition.BindPlanLimits"),
+            n => RoslynRules.CallSpan(n, "S.Plan.Set"),
+            n =>
+            {
+                var fe = n.DescendantNodes().OfType<ForEachStatementSyntax>()
+                    .FirstOrDefault(f => RoslynRules.Compact(f.Expression) == "carry" && RoslynRules.HasAssignmentTo(f.Statement, "o.Source"));
+                return fe == null ? -1 : fe.SpanStart;
+            },
+            n => RoslynRules.CallSpan(n, "DropNote"));
+        Program.Check(orderOk,
             "order (지킬 것 1·2): O · N are noted before ForgetStopped (and before the cut); the event and plan_dropped come after BindPlanLimits, Set and carry");
-        Program.Check(pl.Contains("var v = new DropView { N = new List<PlanStep>(steps), ByCode = new HashSet<PlanStep>(S.Plan.ByCode) };")
-            && pl.Contains("if (v.O == null)") && pl.Contains("S.PlanDrop.Clear();"),
+        Program.Check(RoslynRules.HasMemberAccess(dropSnap, "S.Plan.ByCode")
+            && RoslynRules.HasMemberAccess(dropNote, "v.O") && RoslynRules.HasCall(dropNote, "S.PlanDrop.Clear"),
             "N as written (copied before the cut and before P2), the code's steps; nothing to compare with → the earlier plan_dropped cleared (지킬 것 10)");
-        Program.Check(pl.Contains("if (S.Plan.Paused == null && S.Plan.Current != null) { v.O.Add(S.Plan.Current); v.Running = S.Plan.Current; }") && pl.Contains("else if (g.IsReal && GoalSource.IsHost(g.source))")
-            && pl.Contains("else if (S.Plan.IsHeld)") && pl.Contains("v.From = AIPlanDropped.FromStopped; v.O = new List<PlanStep> { S.Plan.HeldStep };"),
+        Program.Check(RoslynRules.HasMemberAccess(dropSnap, "S.Plan.Paused") && RoslynRules.HasMemberAccess(dropSnap, "S.Plan.Current")
+            && RoslynRules.HasCall(dropSnap, "GoalSource.IsHost")
+            && RoslynRules.HasMemberAccess(dropSnap, "S.Plan.IsHeld")
+            && RoslynRules.HasMemberAccess(dropSnap, "AIPlanDropped.FromStopped") && RoslynRules.HasMemberAccess(dropSnap, "S.Plan.HeldStep"),
             "O: 1 the plan running (its step now unless Paused) · 2 a plan held at its blocked step (stopped_plan) · 3 the host's goal");
-        string part = Src("Core/AIReportGoal.cs");   // 프롬프트 구조 2단계: plan, plan_dropped, plan_max drawn by Core/AIReportGoal.PlanPart (Render calls it)
-        int planKey = part.IndexOf("sb.Append($\"\\\"plan\\\":{g.Plan.ReportJson(esc, heldWhy, g.LastDecision?.Report ?? 0, g.PlanShort)},\");"), dropKey = part.IndexOf("string dropped = g.Dropped?.Json(esc); if (dropped != null) sb.Append($\"\\\"plan_dropped\\\":{dropped},\");"), maxKey = part.IndexOf("sb.Append($\"\\\"plan_max\\\":{0},\");");
-        planKey = rep.Contains("sb.Append(AIReportGoal.PlanPart(f.Goal, Esc));") ? planKey : -1;
-        Program.Check(planKey > 0 && dropKey > planKey && dropKey < maxKey, "report: the top-level key plan_dropped right after plan, left out when there is nothing (지킬 것 11)");
-        Program.Check(pl.Contains("S.PlanDrop.Mark(reportId, S.PlanDrop.OwnerLive(S.Plan));") && Src("AIReportGather.cs").Contains("AIPlanner.DroppedMark(F.ReportId);")
-            && pl.Contains("if (S.PlanDrop.Settled(_reqReport, taken))") && pl.Contains("S.Idle.Stop(\"초기화\"); S.PlanDrop.Clear();"),
+        var part = RoslynRules.Parse("Core/AIReportGoal.cs");
+        var planPart = RoslynRules.FindMethod(part, "PlanPart");
+        bool reportOrder = RoslynRules.HasCall(rep, "AIReportGoal.PlanPart")
+            && RoslynRules.OrderOk(planPart,
+                n => RoslynRules.CallSpan(n, "g.Plan.ReportJson"),
+                n =>
+                {
+                    var lit = n.DescendantNodes().OfType<InterpolatedStringTextSyntax>()
+                        .FirstOrDefault(t => t.TextToken.ValueText.Contains("\"plan_dropped\":"));
+                    return lit == null ? -1 : lit.SpanStart;
+                },
+                n =>
+                {
+                    var lit = n.DescendantNodes().OfType<InterpolatedStringTextSyntax>()
+                        .FirstOrDefault(t => t.TextToken.ValueText.Contains("\"plan_max\":"));
+                    return lit == null ? -1 : lit.SpanStart;
+                });
+        Program.Check(reportOrder, "report: the top-level key plan_dropped right after plan, left out when there is nothing (지킬 것 11)");
+        var rg = RoslynRules.Parse("AIReportGather.cs");
+        Program.Check(RoslynRules.HasCall(pl, "S.PlanDrop.Mark") && RoslynRules.HasCall(pl, "S.PlanDrop.OwnerLive")
+            && RoslynRules.HasCall(rg, "AIPlanner.DroppedMark")
+            && RoslynRules.HasCall(pl, "S.PlanDrop.Settled")
+            && RoslynRules.HasCall(resetM, "S.Idle.Stop") && RoslynRules.HasCall(resetM, "S.PlanDrop.Clear"),
             "life (지킬 것 12): the last report is the one built once the plan is neither running nor held, cleared when its answer is taken (AlertsSettled), cleared by the reset");
-        Program.Check(Src("Core/AIPlanDropped.cs").Contains("public static List<PlanStep> DroppedBySet(") && !pl.Contains("steps.Add(") && !pl.Contains("steps.Insert("),
+        var coreDrop = RoslynRules.Parse("Core/AIPlanDropped.cs");
+        Program.Check(RoslynRules.FindMethod(coreDrop, "DroppedBySet") != null
+            && !RoslynRules.HasCall(pl, "steps.Add") && !RoslynRules.HasCall(pl, "steps.Insert"),
             "위쪽 LLM 원칙: the answer's steps are only counted — none is added or rewritten");
     }
 }

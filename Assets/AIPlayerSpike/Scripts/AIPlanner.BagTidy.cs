@@ -123,8 +123,8 @@ public static partial class AIPlanner
 
 
     // ---------------------------------------------------------------- X2b: the report and the answer (design 2-4 · 2-8 · 4-2 · 4-3)
-    // Builds tidy_ask, tidy_put, and stash_kept for the current report (top level, after lost_on_down).
-    internal static BagTidyDraft BagTidyGather(World server, Entity player, string trigger, int reportId, Func<string, string> esc)
+    // Captures tidy_ask, tidy_put, and stash_kept rows and throttle state for the current report (top level, after lost_on_down).
+    internal static BagTidyDraft BagTidyGather(World server, Entity player, string trigger, int reportId)
     {
         if (!AITestSwitches.ChestSortActive) return null;
         try
@@ -137,15 +137,21 @@ public static partial class AIPlanner
             List<AIBagTidy.Row> bag = null, soon = null, put = inMain ? new List<AIBagTidy.Row>() : null;
             if (inMain) AIShare.TidyAskRows(server, player, S.Plan.Active ? S.Plan.Source : "", out bag, out soon, put);
             string psig = put != null && put.Count > 0 ? AIBagTidy.Sig(put) : null;
-            string keptLine = "", ksig = "";
+            List<AIBagTidy.KeptRow> keptRows = null;
+            string ksig = "";
             if (inMain)
             {
                 var have = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var kv in AIBody.InventoryCounts(server, player)) if (kv.Value > 0) have.Add(kv.Key.ToString());
-                keptLine = led.KeptLine(have.Contains, now, AIBagTidy.KeptChars, out ksig);
-                if (keptLine == "") led.KeptEmpty();
+                keptRows = led.KeptRows(have.Contains, now, out ksig);
+                if (keptRows.Count == 0) led.KeptEmpty();
             }
-            string Kept() { if (keptLine == "") return ""; led.KeptTold(reportId, ksig); return AIBagTidy.KeptJson(keptLine, esc); }
+            IReadOnlyList<AIBagTidy.KeptRow> TakeKept()
+            {
+                if (keptRows == null || keptRows.Count == 0) return BagTidyDraft.CopyKept(null);
+                led.KeptTold(reportId, ksig);
+                return BagTidyDraft.CopyKept(keptRows);
+            }
             if (inMain && !HostHoldOpen && kind != null)
             {
                 string sig = AIBagTidy.Sig(bag);
@@ -154,7 +160,6 @@ public static partial class AIPlanner
                 int gearCount = gear != null ? gear.KindOrder.Count : 0;
                 if (showBag || showSoon || gearCount > 0)
                 {
-                    string bagLine = showBag ? AIBagTidy.Line(bag, AIBagTidy.BagChars) : "", soonLine = showSoon ? AIBagTidy.Line(soon, AIBagTidy.SoonChars) : "";
                     led.Asked(reportId, showBag ? sig : null, showSoon ? soon.ConvertAll(x => x.Item) : null, showBag ? bag.Count : 0, now, trigger);
                     AIPlayerSpikeMod.Log($"BAGTIDY {AIAgent.Cur.Name}: report #{reportId} {trigger} carries tidy_ask{(ga ? " (가)" : na ? " (나)" : " (retry)")}: bag {(showBag ? bag.Count : 0)}, soon {(showSoon ? soon.Count : 0)}{(gearCount > 0 ? $", gear {gearCount} lines" : "")}");
                     if (psig != null) { AIShare.PutRowsTo(server, player, put); led.PutTold(reportId, psig, now); }
@@ -162,11 +167,11 @@ public static partial class AIPlanner
                     {
                         HasTidyAsk = true,
                         ShowBag = showBag,
-                        BagLine = bagLine,
+                        BagRows = showBag ? BagTidyDraft.CopyRows(bag) : BagTidyDraft.CopyRows(null),
                         ShowSoon = showSoon,
-                        SoonLine = soonLine,
-                        PutPartJson = AIBagTidy.PutPart(put, esc),
-                        KeptJson = Kept(),
+                        SoonRows = showSoon ? BagTidyDraft.CopyRows(soon) : BagTidyDraft.CopyRows(null),
+                        PutRows = BagTidyDraft.CopyRows(put),
+                        KeptRows = TakeKept(),
                         UnusedGear = gear,
                     };
                 }
@@ -174,14 +179,14 @@ public static partial class AIPlanner
             bool putDue = psig != null && led.PutShows(psig, trigger == "host_said", now);
             if (!putDue)
             {
-                if (keptLine == "" || !led.KeptAlone(ksig, trigger == "host_said")) return null;
+                if (keptRows == null || keptRows.Count == 0 || !led.KeptAlone(ksig, trigger == "host_said")) return null;
                 AIPlayerSpikeMod.Log($"BAGTIDY {AIAgent.Cur.Name}: report #{reportId} {trigger} carries stash_kept ({ksig})");
-                return new BagTidyDraft { FallbackJson = Kept() };
+                return new BagTidyDraft { Fallback = BagTidyFallbackKind.KeptOnly, KeptRows = TakeKept() };
             }
             AIShare.PutRowsTo(server, player, put);
             led.PutTold(reportId, psig, now);
             AIPlayerSpikeMod.Log($"BAGTIDY {AIAgent.Cur.Name}: report #{reportId} {trigger} carries tidy_put ({put.Count})");
-            return new BagTidyDraft { FallbackJson = AIBagTidy.PutTopJson(put, esc) + Kept() };
+            return new BagTidyDraft { Fallback = BagTidyFallbackKind.PutAndKept, PutRows = BagTidyDraft.CopyRows(put), KeptRows = TakeKept() };
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: tidy_ask failed (none in this report)", e); return null; }
     }
@@ -209,28 +214,28 @@ public static partial class AIPlanner
             }
             if (refusedAll)
             {
-                if (given) AddEvent("stash: 계획이 거절되어 지정도 받지 않음", true);
+                if (given) AddEventRecord(EventRecord.StorageStashPlanRefused(_reqReport), force: true);
                 if (mine) { AskLog(led, given ? "yes" : "no"); led.AskTaken(given, now); }
                 return;
             }
-            var taken = new Dictionary<string, int>(StringComparer.Ordinal); var refused = new List<(string item, string why)>();
-            if (an?.StashBad != null) foreach (var b in an.StashBad) refused.Add((b, "이름·값 꼴이 아님"));
+            var taken = new Dictionary<string, int>(StringComparer.Ordinal); var refused = new List<StashRefusal>();
+            if (an?.StashBad != null) foreach (var b in an.StashBad) refused.Add(new StashRefusal(b, StashRefuseKind.BadForm));
             if (an?.Stash != null)
             {
                 var keys = new List<string>(an.Stash.Keys); keys.Sort(string.CompareOrdinal);
                 foreach (var k in keys)
                 {
-                    if (taken.Count >= AIPlanProtocol.StashMax) { refused.Add((k, $"{AIPlanProtocol.StashMax}개 넘음")); continue; }
-                    if (Enum.TryParse(k, out ObjectID id) && id != ObjectID.None && AIShare.KindOn(server, id) == ShareKind.Tool) { refused.Add((k, "장비는 gear로")); continue; }
+                    if (taken.Count >= AIPlanProtocol.StashMax) { refused.Add(new StashRefusal(k, StashRefuseKind.OverAnswerMax, AIPlanProtocol.StashMax)); continue; }
+                    if (Enum.TryParse(k, out ObjectID id) && id != ObjectID.None && AIShare.KindOn(server, id) == ShareKind.Tool) { refused.Add(new StashRefusal(k, StashRefuseKind.Gear)); continue; }
                     taken[k] = an.Stash[k];
                 }
             }
             if (decision == "set") led.PendingSet = taken;
             // 재검수 6 사소-B: carry by the plan really running first (a Refuse hold keeps it) — the unbound add itself carries nothing
-            else if (taken.Count > 0) { led.Carry(S.Plan.KeepsSource, now); var over = led.Add(decision == "hold" || !S.Plan.Keeps ? "" : S.Plan.KeepsSource ?? "", taken, $"{decision} #{_reqReport}", now, AIShare.TidyIdleSource); foreach (var o in over) refused.Add((o, $"{AIBagStash.MaxItems}개 넘음")); }
+            else if (taken.Count > 0) { led.Carry(S.Plan.KeepsSource, now); var over = led.Add(decision == "hold" || !S.Plan.Keeps ? "" : S.Plan.KeepsSource ?? "", taken, $"{decision} #{_reqReport}", now, AIShare.TidyIdleSource); foreach (var o in over) refused.Add(new StashRefusal(o, StashRefuseKind.OverLedgerMax, AIBagStash.MaxItems)); }
             var words = new List<(string item, int keep)>(); foreach (var kv in taken) words.Add((kv.Key, kv.Value));
             string ev = AIBagTidy.StashEvent(words, refused);
-            if (ev != null) { AddEvent(ev, true); AIPlayerSpikeMod.Log($"BAGTIDY {AIAgent.Cur.Name}: report #{_reqReport} {decision} {ev}"); }
+            if (ev != null) { AddEventRecord(EventRecord.StorageStashApplied(_reqReport, words, refused), force: true); AIPlayerSpikeMod.Log($"BAGTIDY {AIAgent.Cur.Name}: report #{_reqReport} {decision} {ev}"); }
             if (mine && decision != "set") { AskLog(led, taken.Count > 0 ? "yes" : "no"); led.AskTaken(taken.Count > 0, now); }
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: the answer's stash failed", e); }

@@ -1,7 +1,7 @@
 // gearfacts.mjs — reads the mod's body.gear_facts side value (Core/AIReportGear.BridgeJson) under sidefacts.mjs.
 // Missing or mismatched version returns known: false with a warning and never falls back to report text.
 
-import { readSide } from './sidefacts.mjs';
+import { readSide, markSide } from './sidefacts.mjs';
 
 export const GEAR_FACTS_V = 2;
 
@@ -86,5 +86,5 @@ export function readGearFacts(gearFacts) {
       return { value: { hand, worn, usablePicks: x.usable_picks, brokenSlots, hasDamagedGear: x.has_damaged_gear, alert, repairStation, maintainOptions, maintenance, shortages, firstRepair } };
     },
   });
-  return r.known ? { known: true, ...r.value, warning: '' } : { ...EMPTY(), warning: r.warning };
+  return markSide('gear_facts', r.known ? { known: true, ...r.value, warning: '' } : { ...EMPTY(), warning: r.warning }, { provided: gearFacts != null });
 }

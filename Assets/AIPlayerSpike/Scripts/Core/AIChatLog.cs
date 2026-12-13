@@ -13,8 +13,10 @@ public sealed class ChatLine
 {
     public int Seq;
     public float At;            // seconds (the caller's clock, Time.realtimeSinceStartup in the mod)
+    public long Unix;           // wall-clock UTC seconds captured once at Add
     public string FromId;       // "host" or a member id
     public string From;         // shown name: the host's character name ("호스트" while it is unknown) / Claude …
+    public bool FromReal;       // true when From is a known character name rather than the unknown-host fallback
     public List<string> To;     // member ids the line names (empty for an AI's say); all members for @모두
     public bool ToAll;
     public string Text;
@@ -25,6 +27,7 @@ public sealed class ChatLine
 
 public sealed class AIChatLog
 {
+    public const string HostFallbackName = "호스트";
     private readonly List<ChatLine> _lines = new List<ChatLine>();
     private int _seq;
     public int LastSeq => _seq;
@@ -41,9 +44,11 @@ public sealed class AIChatLog
     public static bool Heard(ChatLine l, string meId) => l.Present == null || l.FromId == meId || l.Present.Contains(meId);
 
     // extra: what only the file keeps (the whole say, the speaker's tile, the members' play seconds); null: the line as it is.
-    public ChatLine Add(float at, string fromId, string from, List<string> to, bool toAll, string text, ChatFileExtra extra = null)
+    public ChatLine Add(float at, string fromId, string from, List<string> to, bool toAll, string text, ChatFileExtra extra = null, long unix = 0, bool? fromReal = null)
     {
-        var l = new ChatLine { Seq = ++_seq, At = at, FromId = fromId, From = from, To = to ?? new List<string>(), ToAll = toAll, Text = text ?? "" };
+        long u = unix > 0 ? unix : (File?.Clock?.Invoke() ?? System.DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        bool isReal = fromReal ?? (!string.IsNullOrEmpty(from) && (fromId != "host" || from != HostFallbackName));
+        var l = new ChatLine { Seq = ++_seq, At = at, Unix = u, FromId = fromId, From = from, FromReal = isReal, To = to ?? new List<string>(), ToAll = toAll, Text = text ?? "" };
         try { l.Present = PresentNow?.Invoke(); } catch { l.Present = null; }
         _lines.Add(l);
         File?.Write(l, extra);   // never throws; a failed write never stops the line (nor any other record)
@@ -53,33 +58,52 @@ public sealed class AIChatLog
     // The world closed: its lines go (검수 F5); the next world's lines are a new file session (AIChatFile.Sess).
     public void Clear() { _lines.Clear(); File?.NewSession(); }
 
-    // The "chat" array of a report for member meId: all lines, oldest first. seenSeq: the last line this
-    // member's previous report carried (lines after it are "new"). esc: the report's string escaper.
-    // (기억고침묶음 2: the lines it heard only — Heard)
-    public string ReportJson(float now, string meId, int seenSeq, System.Func<string, string> esc, System.Func<string, string> nameOf)
+    // Captures an immutable chat snapshot for member meId at nowT with a single upper bound MaxSeq = LastSeq (G11).
+    public ReportChatFacts Capture(float nowT, string meId, int seenSeq, bool slim, ICollection<int> pinSeqs = null)
     {
-        var sb = new StringBuilder("[");
-        int n = 0;
+        var list = new List<ChatLineSnapshot>();
+        int heard = 0, k = 0;
+        if (slim)
+            for (int i = 0; i < _lines.Count; i++) if (Heard(_lines[i], meId)) heard++;
         for (int i = 0; i < _lines.Count; i++)
         {
             var l = _lines[i];
             if (!Heard(l, meId)) continue;
-            if (n++ > 0) sb.Append(',');
-            string to = l.ToAll ? "모두" : l.To.Count == 0 ? "" : string.Join(",", l.To.ConvertAll(id => nameOf(id)));
             bool me = l.FromId == meId;
-            bool toMe = l.ToAll || l.To.Contains(meId);
-            sb.Append("{\"from\":\"").Append(esc(me ? l.From + "(나)" : l.From)).Append('"');
-            if (to.Length > 0) sb.Append(",\"to\":\"").Append(esc(to)).Append('"');
-            if (toMe && !me && l.FromId == "host") sb.Append(",\"to_me\":true");
-            sb.Append(",\"ago_s\":").Append(System.Math.Max(0, (int)(now - l.At)));
-            if (l.Seq > seenSeq && !me) sb.Append(",\"new\":true");
-            sb.Append(",\"text\":\"").Append(esc(l.Text)).Append('"');
-            if (l.FromId == "host") sb.Append(",\"host\":true");   // from is the host's character name (호스트-기억)
-            sb.Append('}');
+            bool toMe = l.ToAll || (l.To != null && l.To.Contains(meId));
+            if (slim)
+            {
+                k++;
+                bool keep = k > heard - SlimLast || l.Seq > seenSeq
+                    || me && nowT - l.At <= SlimHostSec
+                    || l.FromId == "host" && toMe && nowT - l.At <= SlimHostSec
+                    || pinSeqs != null && pinSeqs.Contains(l.Seq);
+                if (!keep) continue;
+            }
+            list.Add(new ChatLineSnapshot(
+                seq: l.Seq,
+                at: l.At,
+                unix: l.Unix,
+                fromId: l.FromId,
+                from: l.From,
+                toIds: l.To,
+                toAll: l.ToAll,
+                isHost: l.FromId == "host",
+                isMe: me,
+                toMe: toMe,
+                isNew: l.Seq > seenSeq && !me,
+                text: l.Text,
+                fromReal: l.FromReal));
         }
-        sb.Append(']');
-        return sb.ToString();
+        int more = slim ? heard - list.Count : 0;
+        return new ReportChatFacts(list, more, _seq, nowT);
     }
+
+    // The "chat" array of a report for member meId: all lines, oldest first. seenSeq: the last line this
+    // member's previous report carried (lines after it are "new"). esc: the report's string escaper.
+    // (기억고침묶음 2: the lines it heard only — Heard)
+    public string ReportJson(float now, string meId, int seenSeq, System.Func<string, string> esc, System.Func<string, string> nameOf)
+        => AIReportEvents.ChatJson(Capture(now, meId, seenSeq, false, null), nameOf, esc);
 
     // 보고 줄이기 M1 (AITestSwitches.ReportSlim, Core/AIReportSlim): the slim "chat" — every line new to this member, the last
     // SlimLast, the host's lines that named this member within SlimHostSec and the lines of its open host orders (pinSeqs:
@@ -90,43 +114,9 @@ public sealed class AIChatLog
     // (기억고침묶음 2: of the lines it heard only — Heard; the last SlimLast and chat_more count those)
     public string ReportJsonSlim(float now, string meId, int seenSeq, System.Func<string, string> esc, System.Func<string, string> nameOf, ICollection<int> pinSeqs, out int more)
     {
-        var sb = new StringBuilder("[");
-        int n = 0, heard = 0, k = 0;
-        foreach (var x in _lines) if (Heard(x, meId)) heard++;
-        for (int i = 0; i < _lines.Count; i++)
-        {
-            var l = _lines[i];
-            if (!Heard(l, meId)) continue;
-            k++;
-            bool me = l.FromId == meId;
-            bool toMe = l.ToAll || l.To.Contains(meId);
-            bool keep = k > heard - SlimLast || l.Seq > seenSeq
-                || me && now - l.At <= SlimHostSec
-                || l.FromId == "host" && toMe && now - l.At <= SlimHostSec
-                || pinSeqs != null && pinSeqs.Contains(l.Seq);
-            if (!keep) continue;
-            if (n++ > 0) sb.Append(',');
-            string to = l.ToAll ? "모두" : l.To.Count == 0 ? "" : string.Join(",", l.To.ConvertAll(id => nameOf(id)));
-            sb.Append("{\"from\":\"").Append(esc(me ? l.From + "(나)" : l.From)).Append('"');
-            if (to.Length > 0) sb.Append(",\"to\":\"").Append(esc(to)).Append('"');
-            if (toMe && !me && l.FromId == "host") sb.Append(",\"to_me\":true");
-            sb.Append(",\"ago_s\":").Append(System.Math.Max(0, (int)(now - l.At)));
-            if (l.Seq > seenSeq && !me) sb.Append(",\"new\":true");
-            sb.Append(",\"text\":\"").Append(esc(l.Text)).Append('"');
-            if (l.FromId == "host") sb.Append(",\"host\":true");
-            sb.Append('}');
-        }
-        more = heard - n;
-        sb.Append(']');
-        return sb.ToString();
-    }
-
-    // the chat seqs of host orders' lines ("chat#<seq>", HostOrder.Line); other forms are left out
-    public static List<int> OrderSeqs(IEnumerable<string> lines)
-    {
-        var r = new List<int>();
-        if (lines != null) foreach (var s in lines) if (s != null && s.StartsWith("chat#") && int.TryParse(s.Substring(5), out int q)) r.Add(q);
-        return r;
+        var facts = Capture(now, meId, seenSeq, true, pinSeqs);
+        more = facts.More;
+        return AIReportEvents.ChatJson(facts, nameOf, esc);
     }
 }
 
@@ -282,7 +272,8 @@ public sealed class AIChatFile
             string id = inTalk ? _sess + "." + l.Seq : _sess + ".n" + (++_n);
             var append = Append;
             string path = System.IO.Path.Combine(dir, FileName);
-            long unix = Clock();
+            long unix = l.Unix > 0 ? l.Unix : Clock();
+            if (l.Unix <= 0) l.Unix = unix;
             string json = Json(l, x, _sess, w, unix, ClockText() ?? "", NameOf, role, inTalk, id, more);
             string line = json + "\n";
             var wrote = Wrote;

@@ -165,6 +165,14 @@ public static class WindowCheck
     static readonly List<double> farRatio = new List<double>();
     static int tilesMax, tilesOldMax, bodyAsks;
 
+    static AITunnel.PlanJob InvokeBodyPlan(MethodInfo body, Program.Ask a, AILegHint legHint)
+    {
+        var args = body.GetParameters().Length >= 12
+            ? new object[] { Program.Server, Program.Player, Sim.Pos, a.T, a.Damage, a.AllowEdge, a.WalkOnly, a.NoExplosive, null, legHint, null, -1 }
+            : new object[] { Program.Server, Program.Player, Sim.Pos, a.T, a.Damage, a.AllowEdge, a.WalkOnly, a.NoExplosive, null, legHint, null };
+        return (AITunnel.PlanJob)body.Invoke(null, args);
+    }
+
     // farleg 검수 L2 (`bodylines`, run.sh --compare-body <rev>): the walk's own plans (AITunnel.BeginBodyPlan with an EMPTY AILegHint, as the
     // dig walk passes before a trip — the old code read it as none) on the window caves, half of them fogged past a square round the
     // start: one line each (the plan, its first leg's gate / rest / turn). The far-leg rule off (its default) must give the old lines.
@@ -185,7 +193,7 @@ public static class WindowCheck
             for (int i = 0; i < asks.Count; i++)
             {
                 var a = asks[i];
-                var j = (AITunnel.PlanJob)body.Invoke(null, new object[] { Program.Server, Program.Player, Sim.Pos, a.T, a.Damage, a.AllowEdge, a.WalkOnly, a.NoExplosive, null, new AILegHint(), null });
+                var j = InvokeBodyPlan(body, a, new AILegHint());
                 while (!j.Step(32)) { }
                 var p = j.Result;
                 string l = Program.Describe(j, a, i) + (p == null ? "" : $" partial {p.partial} gate {p.gate.x},{p.gate.y} rest {p.estRestTiles} turned {p.legTurned} taboo {p.legTaboo} cut {p.windowCut}");
@@ -225,7 +233,7 @@ public static class WindowCheck
                     var a = asks[i];
                     var sj = AITunnel.BeginPlan(Program.Server, Program.Player, a.T, a.Damage, allowEdge: a.AllowEdge, walkOnly: a.WalkOnly, noExplosive: a.NoExplosive);
                     sj.RunUntilDone();
-                    var bj = (AITunnel.PlanJob)bodyNew.Invoke(null, new object[] { Program.Server, Program.Player, Sim.Pos, a.T, a.Damage, a.AllowEdge, a.WalkOnly, a.NoExplosive, null, null, null });
+                    var bj = InvokeBodyPlan(bodyNew, a, null);
                     while (!bj.Step(32)) { }
                     bodyAsks++;
                     string sl = Program.Describe(sj, a, i), bl = Program.Describe(bj, a, i);

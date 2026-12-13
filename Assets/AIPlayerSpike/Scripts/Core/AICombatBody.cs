@@ -31,7 +31,7 @@ public struct CombatBodyIn
     public bool TargetsMe;            // it targets me now (the sense's value)
     public float SwingLeft, SwingLen; // my swing: seconds left of the running one (0 none), a swing's length
     public bool HandReady;            // the melee weapon is in the hand
-    public bool NoStrike;             // 2c-p (design-2c.md 8.3 fleerest): hold the place — the strike gate never opens (dodge and bait only)
+    public bool NoStrike;             // hold the place without striking (cannot-flee without weapon, retry, or pending flight)
     public CombatGround Ground;       // the walk map (null: everything is open)
     // 원거리 R1 (전투 전종 설계 4절, design-2c 5.2 · 5.4): the ranged form — the danger block (the dodge back) is the same; the strike is a
     // shot from where I stand (no approach: the Caveling walks 0.82 × my walk, it is not outrun), only with the line open, within

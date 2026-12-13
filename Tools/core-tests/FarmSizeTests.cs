@@ -62,14 +62,14 @@ public static class FarmSizeTests
             lossless &= !excluded || !f;
             lossless &= f == (!excluded && (!hasSp || sp >= ground));
         }
-        string tr = Src("AITileReader.cs"), src = Src("AIFarm.cs");
+        string tr = Src("AITileReader.cs"), src = Src("AIFarm.cs"), skills = Src("AIFarm.Skills.cs");
         int a = tr.IndexOf("public static class AIFarmCellRead", StringComparison.Ordinal);
         string cell = a >= 0 ? tr.Substring(a) : "";
         bool code = cell.Contains("static readonly ComponentType[] DigQueryNone = { ComponentType.ReadOnly<TileCD>(), ComponentType.ReadOnly<PlantCD>(), ComponentType.ReadOnly<GrowingCD>(), ComponentType.ReadOnly<DestructibleObjectCD>(), ComponentType.ReadOnly<RootPlantCD>() };")
             && cell.Contains("All = new[] { ComponentType.ReadOnly<DiggableCD>(), ComponentType.ReadOnly<LocalTransform>() }, None = DigQueryNone")
             && Count(new List<string>(cell.Split('\n')), "q.ToComponentDataArray<LocalTransform>(Allocator.Temp)") == 4 && !cell.Contains("GetComponentData<LocalTransform>")
-            && src.Contains("using (AIFrameProf.S(\"farm.size\")) return PressRead(server, player, s, k);") && src.Contains("using (AIFrameProf.S(\"farm.size\")) return PressCtx(server, player, t, ht.Max);")
-            && src.Contains("using (AIFrameProf.S(\"farm.recheck\")) return cells = PressRead(server, player, plan.S, plan.K);") && src.Contains("using (AIFrameProf.S(\"farm.recheck\")) return PressCtx(server, player, t, ht.Max);")
+            && skills.Contains("using (AIFrameProf.S(\"farm.size\")) return PressRead(server, player, s, k);") && skills.Contains("using (AIFrameProf.S(\"farm.size\")) return PressCtx(server, player, t, ht.Max);")
+            && skills.Contains("using (AIFrameProf.S(\"farm.recheck\")) return cells = PressRead(server, player, plan.S, plan.K);") && skills.Contains("using (AIFrameProf.S(\"farm.recheck\")) return PressCtx(server, player, t, ht.Max);")
             && src.Contains("if (ex != null) { cell.Immune = c.HasImmune;") && !src.Contains("            cell.Immune = c.HasImmune;\n");
         Program.Check(same && lossless && code, $"FF44. review M-1: the diggable objects by the filtered query = the C4 read's ({sets} random sets, {found} found) {same}; each left-out component alone makes HoeTakesObject false {lossless}; source: None list, positions by ToComponentDataArray, no per-entity LocalTransform read, farm.size / farm.recheck sections, IM only on the size's reads (L-3) {code}");
     }
@@ -291,16 +291,16 @@ public static class FarmSizeTests
     // through AIFarmTurn, the recheck before the hold-back, the plan on the press line, the rail read's one place
     static void FF43()
     {
-        string src = Src("AIFarm.cs"), fl = Src("Core/AIFarmFlow.cs"), cmd = Src("AIBody.Commands.cs"), tr = Src("AITileReader.cs");
+        string src = Src("AIFarm.cs"), skills = Src("AIFarm.Skills.cs"), fl = Src("Core/AIFarmFlow.cs"), cmd = Src("AIBody.Commands.cs"), tr = Src("AITileReader.cs");
         bool flow = fl.Contains("var check = g.Recheck(now);\n        if (check == FarmCheck.Wait) return FarmAct.Aimed(false);\n        if (check == FarmCheck.Hold) { TileAt = now; return FarmAct.Aimed(false); }\n        if (check == FarmCheck.Skip) return Next(g, now);\n        // farmfix B")
             && fl.Contains("if (g.HoldBack()) return Next(g, now);\n        Presses++;");
-        bool skill = src.Contains("var st = sz.Size(t, ht, (s, k) => { using (AIFrameProf.S(\"farm.size\")) return PressRead(server, player, s, k); }, () => { using (AIFrameProf.S(\"farm.size\")) return PressCtx(server, player, t, ht.Max); }, () => AIFarmTurn.Obs(server, sz.Asked, now, _lastPressAt));") && src.Contains("try { return AIFarm.ReadRange(server, player, s, k, PressRemovable, true); }")
-            && src.Contains("if (st.Drop) AIFarmTurn.Drop(\"크기가 이미 맞음\", now);")
-            && src.Contains("var c = _sizer.Recheck(now, ht, read, () => { using (AIFrameProf.S(\"farm.recheck\")) return PressCtx(server, player, t, ht.Max); }, r.GameStartRead, r.GameStart, r.GameCanPlace, out string why);")
-            && src.Contains("if (_sizer != null && _sizer.HasPlan && _rangeExact) _rangeNote += $\" | {_sizer.Current.Note}\";")
-            && src.Contains("if (_flow.PressAt >= 0f) _lastPressAt = _flow.PressAt;")
-            && src.Contains("if (_sizer != null && _sizer.Turning) AIFarmTurn.Drop(\"다음 칸으로 감\", _now);\n        _sizer?.NewTile();")
-            && src.Contains("if (!RangeAct) return FarmSize.Ready;   // a hit, planting by hand: no area");
+        bool skill = skills.Contains("var st = sz.Size(t, ht, (s, k) => { using (AIFrameProf.S(\"farm.size\")) return PressRead(server, player, s, k); }, () => { using (AIFrameProf.S(\"farm.size\")) return PressCtx(server, player, t, ht.Max); }, () => AIFarmTurn.Obs(server, sz.Asked, now, _lastPressAt));") && skills.Contains("try { return AIFarm.ReadRange(server, player, s, k, PressRemovable, true); }")
+            && skills.Contains("if (st.Drop) AIFarmTurn.Drop(\"크기가 이미 맞음\", now);")
+            && skills.Contains("var c = _sizer.Recheck(now, ht, read, () => { using (AIFrameProf.S(\"farm.recheck\")) return PressCtx(server, player, t, ht.Max); }, r.GameStartRead, r.GameStart, r.GameCanPlace, out string why);")
+            && skills.Contains("if (_sizer != null && _sizer.HasPlan && _rangeExact) _rangeNote += $\" | {_sizer.Current.Note}\";")
+            && skills.Contains("if (_flow.PressAt >= 0f) _lastPressAt = _flow.PressAt;")
+            && skills.Contains("if (_sizer != null && _sizer.Turning) AIFarmTurn.Drop(\"다음 칸으로 감\", _now);\n        _sizer?.NewTile();")
+            && skills.Contains("if (!RangeAct) return FarmSize.Ready;   // a hit, planting by hand: no area");
         bool reads = src.Contains("cell.Rail = top.tileType == TileType.rail;") && src.Contains("cell.Immune = c.HasImmune;")
             && src.Contains("var ex = extras ? AIFarmCellRead.Read(w, p, s, k) : null;")
             && src.Contains("return new AIFarmSpotField(new FallbackField(AIFarmCellRead.Doors(w, s, k), AIFarmCellRead.Objects(w, p, s, k)), AIFarmPlotBook.Spots(w, p, AIBody.TileOf(AIBody.Pos(w, p))));")

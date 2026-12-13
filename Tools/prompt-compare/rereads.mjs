@@ -21,16 +21,41 @@ export function listAt({ repo, rev }) {
   try { return JSON.parse(execFileSync('git', ['-C', repo, 'show', `${rev}:Tools/prompt-compare/rereads.json`], { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] })); } catch { return loadList(); }
 }
 
+// lists every .cs file under scripts for either a working folder or a git revision
+export function listCsFiles({ root = null, repo = null, rev = null, scripts = 'Assets/AIPlayerSpike/Scripts' } = {}) {
+  if (rev) {
+    try {
+      return execFileSync('git', ['-C', repo, 'ls-tree', '-r', '--name-only', rev, '--', scripts], { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] })
+        .split('\n').map((s) => s.trim()).filter((f) => f.endsWith('.cs'));
+    } catch { return []; }
+  }
+  if (!root) return [];
+  const start = path.join(root, scripts);
+  if (!fs.existsSync(start)) return [];
+  const out = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(path.join(root, d), { withFileTypes: true })) {
+      const r = `${d}/${e.name}`;
+      if (e.isDirectory()) walk(r);
+      else if (r.endsWith('.cs')) out.push(r);
+    }
+  };
+  walk(scripts);
+  return out.sort();
+}
+
 // a reader of files: a folder (the repository root or a tree) or a commit of a repository
 export function readerOf({ root = null, repo = null, rev = null }) {
   const cache = new Map();
-  return (rel) => {
+  const read = (rel) => {
     if (cache.has(rel)) return cache.get(rel);
     let t = null;
     try { t = rev ? execFileSync('git', ['-C', repo, 'show', `${rev}:${rel}`], { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] }) : fs.readFileSync(path.join(root, rel), 'utf8'); } catch { t = null; }
     cache.set(rel, t);
     return t;
   };
+  read.listCs = (scripts = 'Assets/AIPlayerSpike/Scripts') => listCsFiles({ root, repo, rev, scripts });
+  return read;
 }
 const filesOf = (item) => item.files || (item.file ? [{ file: item.file, anchors: item.anchors || [] }] : []);
 
@@ -48,6 +73,136 @@ export function checkAnchors(read, list = loadList()) {
   return { checked, missing, absent };
 }
 const present = (read, it) => !it.absent && filesOf(it).some((f) => { const t = read(f.file); return t != null && (f.anchors || []).some((a) => t.includes(a)); });
+
+export const STAGE8B_ABSENT_IDS = ['R15', 'R20', 'R27', 'R28', 'R29', 'M3', 'C8', 'C10', 'C23'];
+export const STAGE7A_ABSENT_IDS = ['C1', 'C17', 'C19'];
+export const STAGE7B_ABSENT_IDS = ['R22', 'R23'];
+export const STAGE9A_ABSENT_IDS = ['C11', 'C21', 'C22'];
+export const STAGE9B_ABSENT_IDS = ['C6', 'C7'];
+export const DEFAULT_ABSENT_IDS = [...STAGE8B_ABSENT_IDS, ...STAGE7A_ABSENT_IDS, ...STAGE7B_ABSENT_IDS, ...STAGE9A_ABSENT_IDS, ...STAGE9B_ABSENT_IDS];
+const W1_CHAT_ANCHOR = "!String(c.from).includes('(나)')";
+const FRONT_EVENTS_LAST_ANCHOR = 'evLines(r, 1)[0]';
+const FRONT_STOP_PARSE_FORBIDDEN = [
+  { id: 'R22', name: 'stopWhy', re: /\bstopWhy\b/ },
+  { id: 'R22', name: 'MOVE_RE', re: /\bMOVE_RE\b/ },
+  { id: 'R23', name: 'namedItems', re: /\bnamedItems\b/ },
+];
+const STAGE8C_CS_LEGACY_EXEMPT = new Set(['Assets/AIPlayerSpike/Scripts/AICombatSense.cs']);
+export const STAGE8C_CS_FORBIDDEN = [
+  { name: 'EventKind.LegacyNote', re: /\bEventKind\.LegacyNote\b/ },
+  { name: 'LegacyText', re: /\bLegacyText\b/ },
+  { name: 'FromLegacy', re: /\bFromLegacy\b/ },
+  { name: 'AIPlanner.AddEvent(', re: /\bAIPlanner\.AddEvent\s*\(/ },
+];
+export const STAGE9B_CS_FORBIDDEN = [
+  { id: 'C6', name: 'FarmWhyCode', re: /\bFarmWhyCode\b/ },
+  { id: 'C6', name: 'farm why_code string inference', re: /\.(?:Contains|IndexOf|StartsWith)\s*\(\s*"(?:바뀌지 않음|변화 없음|범위 누름이)"/ },
+  { id: 'C7', name: 'bag tail cut ("· 가방")', re: /\.(?:IndexOf|LastIndexOf|Split|Contains)\s*\(\s*"· 가방"/ },
+  { id: 'C7', name: 'NumberShape regex', re: /\(\?<!\\d\)-\?\\d\+\(\?:\\\.\\d\+\)\?/ },
+  { id: 'C7', name: 'coord (x,y) regex', re: /\\\(-\?\\d\+\\s\*,\\s\*-\?\\d\+\\\)/ },
+  { id: 'C7', name: 'removed failure parser helper', re: /\b(?:NormalizeReason|NormalizeKey|NumberShape|TextFailureFacts)\b/ },
+];
+export const ACTIVE_FLOOR = { bridge: 16, csharp: 3, effects: 58, calls: 55 };
+
+// Audits a tree/reader: every active anchor in rereads.json must exist, every id of absentIds must be a row of the list marked
+// absent with its anchors (a row taken out or made active again fails), no removed parser anchor in absentIds may be revived, the W1 chat "(나)" anchor must stay removed, memrender.mjs outWord must prioritize goal_end.by
+// before falling back to legacyCancelledWord, front.mjs must not revive evLines(r, 1)[0], and Scripts/**/*.cs
+// (except AICombatSense.cs) must not revive legacy event adapter tokens or unqualified AddEvent(.
+export function audit(target, { list = loadList(), absentIds = DEFAULT_ABSENT_IDS } = {}) {
+  const read = typeof target === 'function' ? target : typeof target === 'string' ? readerOf({ root: target }) : readerOf(target || {});
+  const anchors = checkAnchors(read, list);
+  const byId = new Map([...list.bridge, ...list.csharp].map((x) => [x.id, x]));
+  const revived = [];
+  const guards_failed = [];
+  const activeBridge = list.bridge.filter((x) => !x.absent).length;
+  const activeCsharp = list.csharp.filter((x) => !x.absent).length;
+  const activeEffects = list.effects.filter((x) => !x.absent).length;
+  const activeCalls = list.effects.filter((x) => !x.absent && x.call && (x.call.anchors || []).length > 0).length;
+  for (const [kind, actual, min] of [
+    ['bridge', activeBridge, ACTIVE_FLOOR.bridge],
+    ['csharp', activeCsharp, ACTIVE_FLOOR.csharp],
+    ['effects', activeEffects, ACTIVE_FLOOR.effects],
+    ['calls', activeCalls, ACTIVE_FLOOR.calls],
+  ]) {
+    if (actual < min) {
+      guards_failed.push({ id: `FLOOR:${kind}`, file: 'Tools/prompt-compare/rereads.json', why: `active ${kind} count ${actual} dropped below floor ${min}` });
+    }
+  }
+  for (const id of absentIds || []) {
+    const it = byId.get(id);
+    if (!it) { guards_failed.push({ id, file: 'Tools/prompt-compare/rereads.json', why: 'a removed re-reading row is no longer in the list' }); continue; }
+    if (!it.absent) { guards_failed.push({ id, file: 'Tools/prompt-compare/rereads.json', why: 'a removed re-reading row is active again (absent dropped)' }); continue; }
+    if (!filesOf(it).some((f) => (f.anchors || []).length)) { guards_failed.push({ id, file: 'Tools/prompt-compare/rereads.json', why: 'a removed re-reading row has no anchors to guard' }); continue; }
+    for (const f of filesOf(it)) {
+      const text = read(f.file);
+      if (text == null) continue;
+      for (const a of f.anchors || []) {
+        if (text.includes(a)) revived.push({ id, file: f.file, anchor: a });
+      }
+    }
+  }
+  const briefText = read('Tools/ai-bridge/select-brief.mjs');
+  if (briefText != null && briefText.includes(W1_CHAT_ANCHOR)) {
+    guards_failed.push({ id: 'W1', file: 'Tools/ai-bridge/select-brief.mjs', why: 'removed chat "(나)" self-check revived' });
+  }
+  const frontText = read('Tools/ai-bridge/front.mjs');
+  if (frontText != null) {
+    if (frontText.includes(FRONT_EVENTS_LAST_ANCHOR)) {
+      guards_failed.push({ id: 'R22', file: 'Tools/ai-bridge/front.mjs', why: 'removed events[last] evLines(r, 1)[0] revived in stopWhy' });
+    }
+    for (const pat of FRONT_STOP_PARSE_FORBIDDEN) {
+      if (pat.re.test(frontText)) {
+        guards_failed.push({ id: pat.id, file: 'Tools/ai-bridge/front.mjs', why: `removed parser token ${pat.name} revived` });
+      }
+    }
+  }
+  const memText = read('Tools/ai-bridge/memrender.mjs');
+  if (memText != null) {
+    const m = memText.match(/export function outWord\s*\([^)]*\)\s*\{([\s\S]*?)\n\}/);
+    const body = m ? m[1] : '';
+    const byGuard = /if\s*\(\s*by\s*!==\s*undefined\s*\)\s*return\s+CANCEL_BY_KO\[by\]/.test(body);
+    const directCauseParse = /\/ai stop|\/ai goal|upper LLM hold:/.test(body);
+    if (!m || !byGuard || directCauseParse) {
+      guards_failed.push({ id: 'M3', file: 'Tools/ai-bridge/memrender.mjs', why: 'outWord must check goal_end.by before legacyCancelledWord fallback' });
+    }
+  }
+  const csFiles = typeof read.listCs === 'function' ? read.listCs() : [];
+  for (const rel of csFiles) {
+    const normRel = rel.replace(/\\/g, '/');
+    const text = read(normRel);
+    if (text == null) continue;
+    for (const pat of STAGE9B_CS_FORBIDDEN) {
+      if (pat.re.test(text)) {
+        guards_failed.push({ id: pat.id, file: normRel, why: `removed ${pat.id} pattern (${pat.name}) revived` });
+      }
+    }
+    if (STAGE8C_CS_LEGACY_EXEMPT.has(normRel)) continue;
+    for (const pat of STAGE8C_CS_FORBIDDEN) {
+      if (pat.re.test(text)) {
+        guards_failed.push({ id: 'E4', file: normRel, why: `removed legacy event token ${pat.name} revived` });
+      }
+    }
+    const withoutPlannerAdd = text.replace(/\bAIPlanner\.AddEvent\s*\(/g, '');
+    if (/\bAddEvent\s*\(/.test(withoutPlannerAdd)) {
+      guards_failed.push({ id: 'E4', file: normRel, why: 'removed legacy event token AddEvent( revived' });
+    }
+  }
+  const allowText = read('Tools/prompt-compare/render-writes-allow.json');
+  if (allowText != null) {
+    try {
+      const parsedAllow = parseAllowList(JSON.parse(allowText));
+      for (const [k, v] of parsedAllow.entries) {
+        if (v.defer === 'stage9') {
+          guards_failed.push({ id: 'P-014', file: 'Tools/prompt-compare/render-writes-allow.json', why: `removed defer:"stage9" entry revived: ${k}` });
+        }
+      }
+    } catch (e) {
+      guards_failed.push({ id: 'P-014', file: 'Tools/prompt-compare/render-writes-allow.json', why: `invalid render-writes-allow.json: ${e.message}` });
+    }
+  }
+  const ok = anchors.missing.length === 0 && revived.length === 0 && guards_failed.length === 0;
+  return { ok, anchors, counts: counts(read, list), revived, guards_failed };
+}
 
 export function counts(read, list = loadList()) {
   const b = list.bridge.filter((it) => present(read, it));
@@ -156,6 +311,8 @@ export const DEFAULT_ROOTS = [
   'AIPlanner.PlanShortGather',
   'AIVitals.VitalsFactsGather',
   'AIReportWorldGather.WorldFactsGather',
+  'AIPlanner.EventsFactsGather',
+  'AIReportObsGather.ObsFactsGather',
 ];
 export const CHANGING_NAMES = new Set([
   'Add', 'AddRange', 'Remove', 'RemoveAt', 'RemoveAll', 'RemoveWhere', 'Clear', 'TryAdd', 'Insert', 'Take',

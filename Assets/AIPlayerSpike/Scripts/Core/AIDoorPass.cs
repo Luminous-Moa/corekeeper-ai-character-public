@@ -24,7 +24,9 @@ public sealed class DoorPassState : SettleState
     public float pressAt = -1f;  // when the last press was asked
     public int pressReq;         // id of the last press asked (the body sends it for one server tick)
     public string fail = "";
+    public string failShape = "";
     public string facts = "";
+    public string factsShape = "";
     public DoorPhase? reportedPhase;  // the runtime relayed an execution observation for this phase
     // 2026-11-06 재실측 N-a: the press is made only from the press window, with the body standing still there (its
     // velocity, standing still and the correction pulses: SettleState, one place with the placing's stand, 합치기 전 수정 1)
@@ -36,9 +38,13 @@ public sealed class DoorPassState : SettleState
     public override void Note(float now, string what) { if (trace.Length < 700) trace += $"{(startAt >= 0f ? now - startAt : 0f):F2}s {what}; "; }
     // C2 (합치기 전 수정): a press the body dropped unsent (its wait ran out) — said on the step's fail
     public string dropped = "";
+    public string droppedShape = "";
     // 이동탐험 커밋 5 호스트 문: KeepOpen — a door that is found open is left open after passing (someone else's door: closed only when
     // it was shut); LeftOpen — it was (default false: every door as before)
     public bool KeepOpen, LeftOpen;
+    // Combat guard breach options (default false — ordinary walks unchanged).
+    public bool SkipClose;
+    public bool FailOnUnopened;
 }
 
 // What the body should do this frame.
@@ -112,7 +118,7 @@ public static class AIDoorPass
         {
             case DoorPhase.Approach:
                 if (kind == DoorKind.Auto) { Next(s, DoorPhase.Pass, now); goto case DoorPhase.Pass; }
-                if (open) { s.facts += "문이 이미 열려 있음; "; if (s.KeepOpen) s.LeftOpen = true; Next(s, DoorPhase.Pass, now); goto case DoorPhase.Pass; }
+                if (open) { s.facts += "문이 이미 열려 있음; "; s.factsShape += "문이 이미 열려 있음; "; if (s.KeepOpen) s.LeftOpen = true; Next(s, DoorPhase.Pass, now); goto case DoorPhase.Pass; }
                 {
                     float sx = doorX - dirX * PressAim, sy = doorY - dirY * PressAim;
                     if (InPressWindow(-along, -side) || Dist(meX, meY, sx, sy) <= NearSpot + 0.15f) { Next(s, DoorPhase.Open, now); goto case DoorPhase.Open; }
@@ -123,18 +129,23 @@ public static class AIDoorPass
                 }
             case DoorPhase.Open:
                 Face(ref o, meX, meY, doorX, doorY, dirX, dirY);   // look at the door
-                if (open) { s.facts += $"열림(누름 {s.presses}번{PressNote(s)}); "; Next(s, DoorPhase.Pass, now); goto case DoorPhase.Pass; }
+                if (open) { s.facts += $"열림(누름 {s.presses}번{PressNote(s)}); "; s.factsShape += $"열림(누름 #번{PressNoteShape(s)}); "; Next(s, DoorPhase.Pass, now); goto case DoorPhase.Pass; }
                 if (now - s.stepAt > StepTimeout) o.observation = $"문 열기 {StepTimeout:F0}초 넘음(누름 {s.presses}번{(pressDone ? "" : ", 마지막 누름이 아직 안 보내짐")}{WhereNote(s, -along, -side)})";
                 if (Pressing(s, pressDone, now)) return o;   // a press in flight or just made: stand still and watch the door
-                if (s.presses >= MaxPresses) o.observation = $"{MaxPresses}번 눌러도 문이 열리지 않음(누른 자리 문 중심에서 {s.pressDist:F2}칸)";
+                if (s.presses >= MaxPresses)
+                {
+                    o.observation = $"{MaxPresses}번 눌러도 문이 열리지 않음(누른 자리 문 중심에서 {s.pressDist:F2}칸)";
+                    if (s.FailOnUnopened && kind == DoorKind.Manual) return Fail(s, "수동문 2회 누름 후에도 열리지 않음", "수동문 #회 누름 후에도 열리지 않음");
+                }
                 if (!Hold(s, ref o, doorX, doorY, -dirX, -dirY, meX, meY, now)) return o;   // into the press window first (too close: back off)
                 Press(s, ref o, pressDone, now, -along, -side);
                 return o;
             case DoorPhase.Pass:
                 if (along >= PastDoor && Math.Abs(side) < 0.45f)
                 {
-                    if (kind == DoorKind.Auto) { s.facts += "자동문: 지나감; "; Next(s, DoorPhase.Done, now); return o; }
-                    if (s.LeftOpen) { s.facts += "열려 있던 남의 문이라 그대로 둠; "; Next(s, DoorPhase.Done, now); return o; }
+                    if (kind == DoorKind.Auto) { s.facts += "자동문: 지나감; "; s.factsShape += "자동문: 지나감; "; Next(s, DoorPhase.Done, now); return o; }
+                    if (s.LeftOpen) { s.facts += "열려 있던 남의 문이라 그대로 둠; "; s.factsShape += "열려 있던 남의 문이라 그대로 둠; "; Next(s, DoorPhase.Done, now); return o; }
+                    if (s.SkipClose) { s.facts += "닫기 생략(기지 밖 전투 진입); "; s.factsShape += "닫기 생략(기지 밖 전투 진입); "; Next(s, DoorPhase.Done, now); return o; }
                     Next(s, DoorPhase.Close, now); goto case DoorPhase.Close;
                 }
                 if (!open && kind == DoorKind.Manual && along < 0f) return Fail(s, "지나가기 전에 문이 닫힘");
@@ -144,7 +155,7 @@ public static class AIDoorPass
                 return o;
             case DoorPhase.Close:
                 Face(ref o, meX, meY, doorX, doorY, -dirX, -dirY);   // look back at the door
-                if (!open) { s.facts += $"닫힘(누름 {s.presses}번{PressNote(s)})"; Next(s, DoorPhase.Done, now); return o; }
+                if (!open) { s.facts += $"닫힘(누름 {s.presses}번{PressNote(s)})"; s.factsShape += $"닫힘(누름 #번{PressNoteShape(s)})"; Next(s, DoorPhase.Done, now); return o; }
                 if (now - s.stepAt > StepTimeout) o.observation = $"문 닫기 {StepTimeout:F0}초 넘음(누름 {s.presses}번{WhereNote(s, along, side)})";
                 if (Pressing(s, pressDone, now)) return o;
                 if (s.presses >= MaxPresses) o.observation = $"지나간 뒤 {MaxPresses}번 눌러도 문이 닫히지 않음(열린 채; 누른 자리 문 중심에서 {s.pressDist:F2}칸)";
@@ -165,6 +176,7 @@ public static class AIDoorPass
         return $", 문 중심에서 {d:F2}칸 — {at}";
     }
     private static string PressNote(DoorPassState s) => s.pressDist >= 0f ? $", 문 중심에서 {s.pressDist:F2}칸" : "";
+    private static string PressNoteShape(DoorPassState s) => s.pressDist >= 0f ? ", 문 중심에서 #칸" : "";
 
     // a press in flight, or made less than WaitOpen ago: the body stands and the door is watched
     // (실측결함수정3 N5: a press still waiting to be sent — the body holds it while the player's state takes no interact
@@ -177,10 +189,11 @@ public static class AIDoorPass
 
     // 합치기 전 수정 C2: the body dropped this step's last press unsent (PressQueue.Drop; why = its sentence, "" none):
     // it does not count as a press (the step may press again within its own time limits) and the fail says so
-    public static void PressDropped(DoorPassState s, string why, float now)
+    public static void PressDropped(DoorPassState s, string why, float now, string whyShape = null)
     {
         if (string.IsNullOrEmpty(why) || s.dropped == why) return;
         s.dropped = why;
+        s.droppedShape = whyShape ?? why;
         if (s.presses > 0) s.presses--;
         s.pressAt = now - WaitOpen;
         s.Note(now, "press dropped");
@@ -233,7 +246,7 @@ public static class AIDoorPass
     // owed and its 'left open' said at the skill's end). Not a door found open (LeftOpen), not an auto door (it shuts by itself),
     // not an own door (KeepOpen false: owed by AIEdge.TrackDoor), not while it is shut. openNow = the variation Step was given
     public static bool OwesClose(DoorPassState s, DoorKind kind, bool openNow)
-        => s != null && s.KeepOpen && !s.LeftOpen && kind == DoorKind.Manual && openNow;
+        => s != null && !s.SkipClose && s.KeepOpen && !s.LeftOpen && kind == DoorKind.Manual && openNow;
 
     // 검수 S3: the door may be open because of this step (a press made, passing, closing): the walk does not end
     // "arrived" in the middle of it (open -> through -> close is one bundle)
@@ -256,45 +269,16 @@ public static class AIDoorPass
     // it says, in a few words, that choosing it leaves that door open (the close of that door is no option of its own:
     // it is the end of the running action — a separate "close" option was chosen twice and broke the attack off)
     public static string LeftOpenNote(int doorX, int doorY) => $" 고르면 지금 지나는 문 ({doorX},{doorY})이 열린 채 남음.";
-    // the options that get it: all but going on with the running action and "hit now" (it says the door stays open)
     public static bool GetsLeftOpenNote(string kind, string key, string curKey)
-        => kind != "continue" && kind != "attacknow" && key != curKey;
+        => kind != "continue" && key != curKey;
 
-    // 재검수 R2a: the order inside the bundle, as a fact (the attack option through a door, the running attack / clearing)
+    // Clearing a pickup waits until the door has closed.
     public static readonly string NoSwingNote = $"문을 연 뒤 닫기 전에는 치지 않음(닫기를 먼저 마치고 침; 보통 1초 안팎, 막히면 문 지나기 전체 최대 {PassTimeout:F0}초).";
 
-    // 재검수 R1/R2: whether an attack (or a clearing) swings now. In reach and nothing shut between (a closed door or a wall
-    // between: the walk and its door step go on — "문으로 나가서 치기" swung at the shut door from inside, Ng5); while the
-    // walk's door step holds the door open the close comes first, unless the model chose to hit now (the door left open).
-    public static bool SwingNow(float dist, float reach, bool nothingBetween, bool holdsDoor, bool hitNowChosen)
-        => dist <= reach && nothingBetween && (!holdsDoor || hitNowChosen);
-
-    // 재검수 R2b: the close is not getting on — an enemy's body in the door tile or on the far press spot the step walks
-    // to, or the AI hit since the door opened. The code does not end the wait itself: this fact goes to the model with a
-    // "hit now (the door left open)" option. "" when nothing blocks. enemies = positions of the enemies in view.
     public const float BodyBlock = 0.6f;
-    public static string BlockedNote(DoorPassState s, int doorX, int doorY, float dirX, float dirY, bool open, IList<(float x, float y)> enemies, int hpOpen, int hpNow)
-    {
-        if (s == null || !open || s.phase != DoorPhase.Pass && s.phase != DoorPhase.Close) return "";
-        var why = new List<string>();
-        float spX = doorX + dirX * PressAim, spY = doorY + dirY * PressAim;
-        bool inDoor = false, onSpot = false;
-        if (enemies != null)
-            foreach (var e in enemies)
-            {
-                if (Dist(e.x, e.y, doorX, doorY) < BodyBlock) inDoor = true;
-                else if (s.phase == DoorPhase.Pass && Dist(e.x, e.y, spX, spY) < BodyBlock) onSpot = true;
-            }
-        if (inDoor) why.Add("적의 몸이 문 칸에 있음(문이 닫히지 않음)");
-        if (onSpot) why.Add("적의 몸이 먼 쪽 누를 자리를 막음(지나가지 못함)");
-        if (hpOpen > 0 && hpNow < hpOpen) why.Add($"문을 연 뒤 맞음(체력 {hpOpen}→{hpNow})");
-        return why.Count == 0 ? "" : $"문 ({doorX},{doorY}) 닫기가 막힘: {string.Join(", ", why)}.";
-    }
 
-    // 검수 F1: one owner of the move input. A skill's own move: the walk's direction, else its straight step toward the
-    // target when that step is allowed (directOk is asked only then). While a door step runs, it alone holds the move —
-    // a skill's straight step (attack, pick-up, root) between the door step's stand-still frames pushed the body off the
-    // press spot again and again, and the close timed out with the door open.
+    // Returns the walk's direction when non-zero, else the straight direct step toward the target when directOk allows it.
+    // While a door step runs, AIWalkStep returns the door step's BodyInput directly without invoking SkillMove.
     public static (float x, float y) SkillMove(float navX, float navY, Func<bool> directOk, float faceX, float faceY)
     {
         if (navX * navX + navY * navY > 1e-4f) return (navX, navY);
@@ -302,7 +286,7 @@ public static class AIDoorPass
     }
     public static (float x, float y) BodyMove(bool doorStep, float doorX, float doorY, float skillX, float skillY)
         => doorStep ? (doorX, doorY) : (skillX, skillY);
-    private static DoorStepOut Fail(DoorPassState s, string why) { s.phase = DoorPhase.Failed; s.fail = why + (s.dropped != "" ? $" — {s.dropped}" : ""); s.trace += "failed"; return new DoorStepOut(); }
+    private static DoorStepOut Fail(DoorPassState s, string why, string whyShape = null) { s.phase = DoorPhase.Failed; s.fail = why + (s.dropped != "" ? $" — {s.dropped}" : ""); s.failShape = (whyShape ?? why) + (s.dropped != "" ? $" — {(string.IsNullOrEmpty(s.droppedShape) ? s.dropped : s.droppedShape)}" : ""); s.trace += "failed"; return new DoorStepOut(); }
 
     // open/closed from the door's variation (6-문-여닫기.md 1절)
     public static bool IsOpen(int variation) => variation == 1 || variation == 3;
@@ -310,7 +294,7 @@ public static class AIDoorPass
     // 2/3 vertical (passage east-west)
     public static bool PassageEastWest(int variation) => variation == 2 || variation == 3;
 
-    // What a walk (AINavigator) does when the game's path search found no path (단계 3 review F2). The own door comes
+    // What a walk (AIWalkStep) does when path search finds no path. The own door comes
     // first: the short tile-A* hop treats every door tile as blocked, so with the target 1-3 tiles past an own door
     // ("go out of the door and hit", "back into the base" from just outside) it found no way and the walk failed before
     // the door branch was reached. One door per walk (N1): past a door, no second door branch.
@@ -325,7 +309,7 @@ public static class AIDoorPass
     public const int MaxDoorsPerWalk = 3;
     public const float DoorStepBudget = 20f;
     public static bool MoreDoors(int passed) => passed < MaxDoorsPerWalk;
-    // 호스트 문 모든 걸음 검수 2 중A: a walk re-aimed (AINavigator.Retarget: the follow walk's host moved) keeps the doors used / passed
+    // A re-targeted walk (AIWalkStep.Retarget) keeps the doors used / passed
     // and its tries only while a door step runs or a door is being walked to; otherwise the new target is a fresh way (the host
     // went out and back through the same gate: the gate is passable again)
     public static bool RetargetKeepsDoors(bool inDoorStep, bool doorsPassable) => inDoorStep || doorsPassable;
@@ -353,7 +337,7 @@ public static class AIDoorPass
     // as the near own door is. Once per walk; never when a door is already being walked to or was passed
     public static bool WayDoorWanted(NoPathStep next, bool doorsPassable, bool passedDoor, bool tried)
         => next == NoPathStep.Fail && !doorsPassable && !passedDoor && !tried;
-    // a tile the walk's tile search may step on (AINavigator's `allowed`): known walkable, or — with doors passable — a door it may
+    // a tile the walk's tile search may step on (AIWalkStep's `allowed`): known walkable, or — with doors passable — a door it may
     // pass that the stored map does not hold walkable (not its own: an own door is written walkable, K6); a tile known at the
     // start when the search walks known tiles only; not an object's footprint now unless it is the target or a door it may pass
     public static bool WalkTile(bool knownWalkable, bool passDoor, bool ownDoor, bool doors, bool knownOk, bool isTarget, bool objBlocked)
@@ -363,7 +347,7 @@ public static class AIDoorPass
     // 이동 문 고침 review-1 R2 · R3: the way door search's bounds and its doors. It runs only when a closed door it may pass is there
     // now (WaySearchWanted); its doors are a set taken once (DoorsNow: the doors present now — a door object at the tile — within
     // WayDoorRange of the AI that PassDoorTile accepts; a door only remembered, gone since, is none); it takes at most
-    // WayDoorMaxCells cells off its queue (AINavigator.AStar's guard; ~ the open cells within WayDoorRange)
+    // WayDoorMaxCells cells off its queue (AIWalkStep's guard; ~ the open cells within WayDoorRange)
     public const int WayDoorMaxCells = 20000;
     public const int WayDoorRange = 80;
     public static HashSet<(int x, int y)> DoorsNow(IEnumerable<(int x, int y)> present, Func<(int x, int y), bool> pass)
@@ -380,7 +364,7 @@ public static class AIDoorPass
     }
     // review-1 R3: the walk went to a door (_segGoal with doors passable, no door step running) and stands by its tile, but no door is
     // there now (removed, broken): that door is marked used and the walk takes its next try — not stuck → plan → the same way again
-    public const float DoorBeside = 1.6f;   // AINavigator.DoorStep's reach to a door of the path
+    public const float DoorBeside = 1.6f;   // AIWalkStep.TryStartDoorStep's reach to a door of the path
     public static bool StaleSegDoor(bool doorsPassable, bool hasSegGoal, bool inDoorStep, float dist, bool doorThere)
         => doorsPassable && hasSegGoal && !inDoorStep && dist <= DoorBeside && !doorThere;
     // the first door on the way that the walk may pass and that blocks now (closed: an object's footprint, or held blocked in the

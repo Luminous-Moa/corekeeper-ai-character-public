@@ -190,8 +190,8 @@ public static class BaseRetreatTests
         // 9. the callers on AIBaseInside (source): no retreat point or 'inside' of an AI's own edge plan left in them
         string S(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
         string combat = S("AIBrain.Candidates.Combat.cs"), arena = S("AICombat.cs"), places = S("AIPlaces.cs"), flee = S("AICombatScriptSkill.Flee.cs"), home = S("AIHomePath.cs");
-        string ahead = Slice(combat, "public IEnumerable<int> CombatRetreatAhead()", "public void CombatOptions()");
-        string opts = Slice(combat, "public void CombatOptions()", "\n        public ");
+        string ahead = Slice(combat, "public IEnumerable<int> CombatRetreatAhead()", "public void RetreatOptions()");
+        string opts = Slice(combat, "public void RetreatOptions()", "\n        public ");
         string retreat = Slice(arena, "public class RetreatSkill", "\npublic ");
         string arrived = Slice(places, "public static bool Arrived(", "\n    public static ");
         string counts = Slice(places, "private static bool CountsIn(", "\n    }\n");
@@ -203,6 +203,6 @@ public static class BaseRetreatTests
             && ahead.Contains("AIBaseInside.RetreatPoint(") && opts.Contains("AIBaseInside.RetreatPoint(") && retreat.Contains("AIBaseInside.InShape(")
             && !flee.Contains("AIEdge.RetreatPoint") && !home.Contains("AIEdge.RetreatPoint") && !home.Contains("AIEdge.FarRetreatPoint")
             && flee.Contains("AIBaseInside.RetreatPoint(") && home.Contains("AIBaseInside.FarRetreatPoint("),
-            "BRT9. wiring: the combat options, the retreat skill, the flight and the home map read AIBaseInside; Arrived / CountsIn have no edge plan branch");
+            "BRT9. wiring: the retreat options, the retreat skill, the flight and the home map read AIBaseInside; Arrived / CountsIn have no edge plan branch");
     }
 }

@@ -354,8 +354,8 @@ public sealed class AIMemFeed : IExpSink
         Writer.Post(b); Posted++;
     }
 
-    // Cells newly seen / stood in (pairs x, y of cellSize-tile cells)
-    public void Cells(string state, IList<int> cells, long utc, int cellSize = 4)
+    // Cells newly seen in view (pairs x, y of cellSize-tile cells)
+    public void Cells(string state, IList<int> cells, long utc, int cellSize = 1)
     {
         if (cells == null || cells.Count < 2) return;
         var b = Batch("cells", out bool own);

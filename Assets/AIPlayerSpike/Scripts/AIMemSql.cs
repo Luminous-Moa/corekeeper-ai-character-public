@@ -50,8 +50,8 @@ public static partial class AIMemSql
     {
         public AIMemFeed feed;
         public bool observing;
-        public readonly HashSet<long> cellsSeen = new HashSet<long>(), cellsVisited = new HashSet<long>();
-        public readonly List<int> newSeen = new List<int>(), newVisited = new List<int>();
+        public readonly HashSet<long> cellsSeen = new HashSet<long>();
+        public readonly List<int> newSeen = new List<int>();
         public readonly HashSet<int> kindsSeen = new HashSet<int>(), kindsHeld = new HashSet<int>();
         public readonly HashSet<string> tilesKnown = new HashSet<string>(), dropsKnown = new HashSet<string>();
         public readonly List<string> newTiles = new List<string>(), newDrops = new List<string>();
@@ -197,7 +197,8 @@ public static partial class AIMemSql
     public static void Flush(string why, int timeoutMs)
     {
         var w = _writer; if (w == null) return;
-        try { foreach (var m in _members.Values) if (m.observing) { m.observing = false; m.feed.End(); } } catch { }
+        long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        foreach (var m in _members.Values) { try { FlushCells(m, nowUnix); if (m.observing) { m.observing = false; m.feed.End(); } } catch { } }
         bool ok = w.Flush(timeoutMs);
         if (!ok) AIPlayerSpikeMod.Log($"MEMSQL: flush ({why}) NOT finished: {w.StatusLine()}");
         w.Pump(l => AIPlayerSpikeMod.Log(l), AckFlush);
@@ -219,6 +220,8 @@ public static partial class AIMemSql
     private static void StopWriter(string why, int timeoutMs = 3000, int joinMs = 1000)
     {
         var w = _writer; if (w == null) return;
+        long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        foreach (var m in _members.Values) { try { FlushCells(m, nowUnix); if (m.observing) { m.observing = false; m.feed.End(); } } catch { } }
         try { Life.Stop(w, why, l => AIPlayerSpikeMod.Log(l), AckSay, timeoutMs, joinMs); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("MEMSQL: stop failed", e); }
         _writer = null; _world = null; _members.Clear(); _talkOwed.Clear(); _server = null; _worldFeed = null;

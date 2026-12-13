@@ -65,6 +65,7 @@ internal static class Program
         AIGatheringRules.Observe(previous,new Dictionary<ObjectID,int>{{ObjectID.CopperOre,4}},received);
         Check(received[ObjectID.CopperOre]==5,"observed gain survives spending and accumulates next pickup");
         PlacedWallCheck();
+        DestApproachWalkOnlyForBodyCheck();
         Console.WriteLine($"PASS {checks} production gathering sequence checks");return 0;
     }
     private static void PlacedWallCheck()
@@ -98,6 +99,76 @@ internal static class Program
             AITileReader.Walls.Remove(tDoorSide);
             AITileReader.Walls.Remove(tNatural);
         }
+    }
+    // Delta-1 N3/C1: AIGatherSkill reports CanDigOrFill for destructive targets/children and aborts on first body tick with 0 child starts/ticks under DestApproachWalkOnlyForBody.
+    private static void DestApproachWalkOnlyForBodyCheck()
+    {
+        var w = new World();
+        try
+        {
+            // 1) CanDigOrFill is true for mine/root/break targets and false for pickup-only targets.
+            var fw = new FakeWorld(); fw.Alive.Add("m1"); fw.Alive.Add("p1");
+            var mineSkill = new AIGatherSkill(new AIGatherSelection(Player, "gather:mine:1,0", new[] { Target("m1", 1, "mine") }), fw);
+            var pickupSkill = new AIGatherSkill(new AIGatherSelection(Player, "gather:pickup:2,0", new[] { Target("p1", 2, "pickup") }), fw);
+            Check(mineSkill.CanDigOrFill && !pickupSkill.CanDigOrFill, "W5a-N3/C1 gather CanDigOrFill true for mine and false for pickup");
+
+            // 2) DestApproachWalkOnlyForBody=true prevents new destructive child start on first Tick (0 child starts & 0 ticks).
+            AIBrain.DestApproachWalkOnly = true;
+            AIBrain.DestApproachWalkOnlyForBody = true;
+            var fwNew = new FakeWorld(); fwNew.Alive.Add("m1");
+            var sNew = Start(fwNew, Target("m1", 1, "mine"));
+            var inpNew = sNew.Tick(w, Player, 1f);
+            Check(sNew.Status == SkillStatus.Failed && fwNew.Trace.Count == 0 && !inpNew.primary && !inpNew.secondary,
+                "W5a-N3/C1 gather:mine fails on first tick under DestApproachWalkOnlyForBody with 0 child starts");
+
+            // 3) Already-running MineSkill child is closed before ticking when DestApproachWalkOnlyForBody turns true mid-run.
+            AIBrain.DestApproachWalkOnlyForBody = false;
+            var mineChild = new CountingMineSkill(new int2(3, 0));
+            var rtHold = new CustomChildRuntime(mineChild);
+            var sRun = new AIGatherSkill(new AIGatherSelection(Player, "gather:mine:3,0", new[] { Target("m3", 3, "mine") }), rtHold);
+            Check(sRun.Start(w, Player, 0f), "W5a-N3/C1 gather mid-run start");
+            sRun.Tick(w, Player, 1f);
+            int ticksBefore = mineChild.Ticks;
+            Check(ticksBefore == 1 && sRun.Status == SkillStatus.Running, "W5a-N3/C1 gather mid-run child ticked once while body guard off");
+            AIBrain.DestApproachWalkOnlyForBody = true;
+            var inpMid = sRun.Tick(w, Player, 2f);
+            Check(sRun.Status == SkillStatus.Failed && mineChild.Ticks == ticksBefore && mineChild.Cleaned == 1 && !inpMid.primary && !inpMid.secondary,
+                "W5a-N3/C1 gather mid-run destructive child aborted with 0 extra ticks under DestApproachWalkOnlyForBody");
+
+            // 4) Real AIGatherRuntime.Begin refuses mine/root/break when DestApproachWalkOnlyForBody=true, allows when false (even if DestApproachWalkOnly=true).
+            var realRt = new AIGatherRuntime();
+            Check(realRt.Begin(Target("m4", 4, "mine")) == null && realRt.Begin(Target("r4", 4, "root")) == null && realRt.Begin(Target("b4", 4, "break")) == null,
+                "W5a-N3/C1 AIGatherRuntime.Begin returns null for mine/root/break under DestApproachWalkOnlyForBody");
+            AIBrain.DestApproachWalkOnlyForBody = false;
+            Check(realRt.Begin(Target("m4", 4, "mine")) is MineSkill,
+                "W5a-N3/C1 AIGatherRuntime.Begin allows MineSkill when DestApproachWalkOnlyForBody=false even with DestApproachWalkOnly=true");
+        }
+        finally
+        {
+            AIBrain.DestApproachWalkOnly = false;
+            AIBrain.DestApproachWalkOnlyForBody = false;
+        }
+    }
+    private sealed class CountingMineSkill : MineSkill
+    {
+        public int Ticks, Cleaned;
+        public CountingMineSkill(int2 tile) : base(tile, false) { }
+        public override bool Start(World server, Entity player, float now) => true;
+        public override BodyInput Tick(World server, Entity player, float now) { Ticks++; return new BodyInput { primary = true }; }
+        public override void Cleanup(World server) { Cleaned++; }
+    }
+    private sealed class CustomChildRuntime : IAIGatherRuntime
+    {
+        private readonly AISkill _child;
+        public CustomChildRuntime(AISkill child) { _child = child; }
+        public string Check(World w, Entity p, AIGatherTarget t) => null;
+        public AISkill Begin(AIGatherTarget t) => _child;
+        public AISkill Recovery(World w, Entity p, AIGatherTarget t) => null;
+        public Dictionary<ObjectID, int> Counts(World w, Entity p) => new Dictionary<ObjectID, int>();
+        public float3 Position(World w, Entity p) => default;
+        public bool DropLeft(World w, Entity p, AIGatherTarget t) => false;
+        public bool MayJoin(World w, Entity p, AIGatherTarget t) => false;
+        public bool RootGoal(World w, Entity p, out long count, out long progress, out long flying) { count = 0; progress = 0; flying = 0; return false; }
     }
     private static void ExplicitLimits()
     {
@@ -200,6 +271,16 @@ internal static class Program
         var candidate=choices.Find(c=>c.kind=="gather_group");
         Check(choices.Count==4&&candidate.gather.Count==2,"production producer preserves individuals and groups only visible eligible inputs");
         Check(candidate.itemId==ObjectID.CopperOre && choices[0].itemId==ObjectID.CopperOre,"ore patch classified by observed ore instead of wall drop");
+        Check(!candidate.explosiveWall,"a group of plain walls is not explosive");
+        var risky=new List<AICandidate>();
+        for(int i=0;i<2;i++)
+        {
+            var tile=new int2(i,7);AITileReader.Walls[tile]=new AITileReader.Wall{tileset=2,ore=true,oreTileset=4};
+            risky.Add(new AICandidate{kind="mine",key="mine:"+i+",7",tile=tile,desc="observed copper",progress=true,explosiveWall=i==1});
+        }
+        AIGathering.AddCandidates(world,Player,new AIObservation(),risky);
+        var riskyGroup=risky.Find(c=>c.kind=="gather_group");
+        Check(riskyGroup!=null&&riskyGroup.explosiveWall&&!riskyGroup.desc.Contains("폭발"),"one explosive member makes the group explosive from the member field, not from the words");
         Check(AIGathering.Stale(world,Player,candidate)==null,"production exact-target stale gate accepts observed targets");
         AITileReader.Walls[new int2(3,0)]=new AITileReader.Wall{tileset=2,ore=true,oreTileset=4};
         var skill=(AIGatherSkill)AIGathering.Make(candidate);skill.Start(world,Player,0);

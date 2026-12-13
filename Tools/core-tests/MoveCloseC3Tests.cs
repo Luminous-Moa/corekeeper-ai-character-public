@@ -141,7 +141,7 @@ public static class MoveCloseC3Tests
         bool noKoreanParse = !sw.Contains("why.Contains(\"가지 못함\")") && !sw.Contains("why.Contains(\"다 들어가지 않음\")")
             && !sw.Contains("why.StartsWith(\"열어 보니 기억과 다름\"");
         bool invWired = inv.Contains("손 닿는 곳에 상자가 보이지 않음(부서졌거나 옮겨졌을 수 있음)\", ErrandFailKind.Other)")
-            && inv.Contains("AIErrandLook.StopCut), _errandGoal, false, ErrandFailKind.None)")
+            && !inv.Contains("AIErrandLook")
             && inv.Contains("ErrandFailKind.WalkBlocked")
             && inv.Contains("ErrandFailKind.MissingItem")
             && inv.Contains("ErrandFailKind.ChestFull")

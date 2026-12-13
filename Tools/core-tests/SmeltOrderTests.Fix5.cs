@@ -26,7 +26,7 @@ public static partial class SmeltOrderTests
     static void Words5()
     {
         var sm = Src("AISmelt.cs"); var pso = Src("AIPlanner.SmeltOrder.cs");
-        Program.Check(sm.Contains("초 더 보이지 않으면 '옮겨진 뒤 행방 모름'으로 이 단계는 끝남)") && pso.Contains("{(left > 0 || there > 0 ? \" — smelt take나 그 몫이 든 상자에서 take로"),
+        Program.Check(sm.Contains("초 더 보이지 않으면 '옮겨진 뒤 행방 모름'으로 이 단계는 끝남)") && Src("Core/AIReportWorld.cs").Contains("{(left > 0 || there > 0 ? \" — smelt take나 그 몫이 든 상자에서 take로"),
             "SORD-FIX5 (하-4 · 하-5) the Unsure wait says its own end; a deferred hold line with no reservation has no 'still mine' tail");
     }
 }

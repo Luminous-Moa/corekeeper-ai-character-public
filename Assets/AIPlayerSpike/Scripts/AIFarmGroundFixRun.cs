@@ -4,10 +4,8 @@
 //   Mark       AIFarm.PlanTake: a plan tile in the fix tiles whose ground is not its target yet — FarmPlanTile.Fix, and FixDo when this member
 //              can do it now (the switch, in the main base, a 1×1 shovel, a block of the target in its bag or a counted base chest, no open
 //              pit in the base, not left out by the book)
-//   Offer      AIFarm's hoe step with no tile to till or walk to: the first doable fix tile in view in bed order (its block in a chest: the
-//              take of one first, with its own life selection so it stays among the choices; else the skill), or the nearest out of view
-//              (the walk, AIFarm.GoOption)
-//   HoeText    the hoe mode line's "(바닥 고르기 n칸 포함)"
+//   OfferForScript  the farm script's hoe step: every doable fix tile in view with its block in the bag (the skill), the fetch of a
+//              block out of a counted chest (AIFarmFetch), and the walk to the nearest fix tile out of view
 //   Owns       AIBrain.Tick right after AIBaseWidenRun.Owns: this member's look of itself every tick; its ground fix skill runs → hold (down,
 //              a fight, danger, the host's work: let go, the row kept); else once a second at its step boundary the base's open row —
 //              Core Turn (the owner, taking over, the filler) → the fill skill. Whatever the goal, baseplan-ground.off or a shovel
@@ -35,10 +33,10 @@ public static class AIFarmGroundFixRun
     static readonly Dictionary<string, (float at, GroundFixMember m)> _self = new Dictionary<string, (float at, GroundFixMember m)>(StringComparer.Ordinal);
     static readonly Dictionary<string, float> _nextLook = new Dictionary<string, float>(StringComparer.Ordinal);
     static readonly Dictionary<string, (int frame, string why, List<GroundFixBlock> blocks)> _me = new Dictionary<string, (int frame, string why, List<GroundFixBlock> blocks)>(StringComparer.Ordinal);
-    static readonly Dictionary<string, (int frame, float at, int n)> _todo = new Dictionary<string, (int frame, float at, int n)>(StringComparer.Ordinal);
     static int _cropsFrame = -1; static Dictionary<(int x, int y), (ObjectID id, ObjectID harvest)> _crops; static bool _cropsSaid;
     static int _occFrame = -1; static Entity _occWho; static HashSet<int2> _occ;
     static readonly List<string> _notes = new List<string>();   // the report's lines not said yet (water, a block not taken, a pit not filled)
+    static readonly Dictionary<string, List<string>> _inFlightByMember = new Dictionary<string, List<string>>(StringComparer.Ordinal);
     static string Me => AIAgent.Cur?.Name ?? "";
     internal static void Log(string s) => AIPlayerSpikeMod.Log("GROUNDFIX " + s);
 
@@ -46,7 +44,7 @@ public static class AIFarmGroundFixRun
     internal static GroundFixBook Book(BasePlanRecord rec)
     {
         string w = AIPlayerSpikeMod.WorldId ?? "";
-        if (w != _bookWorld) { _bookWorld = w; _book = new GroundFixBook(); _judgedUnix = -1; _notes.Clear(); }
+        if (w != _bookWorld) { _bookWorld = w; _book = new GroundFixBook(); _judgedUnix = -1; _notes.Clear(); _inFlightByMember.Clear(); }
         if (rec?.Farm != null && rec.Farm.Unix != _judgedUnix) { if (_judgedUnix >= 0) _book.Judged(); _judgedUnix = rec.Farm.Unix; }
         return _book;
     }
@@ -166,7 +164,6 @@ public static class AIFarmGroundFixRun
     internal static void Mark(World server, Entity player, BasePlanFarm farm, int2 t, AITileReader tr, ref FarmPlanTile ft)
     {
         ft.Fix = false; ft.FixDo = false;
-        if (!_todo.TryGetValue(Me, out var seen) || seen.frame != Time.frameCount) _todo[Me] = (Time.frameCount, Time.realtimeSinceStartup, 0);   // a new plan read counts from 0
         try
         {
             if (farm == null || farm.Fixes.Count == 0 || ft.Crop) return;
@@ -182,59 +179,109 @@ public static class AIFarmGroundFixRun
             // in view: the tile itself too (crop, near water, something on it …) — the one place 'can I do it now' is decided; Offer reads it
             if (ft.FixDo && ft.InView && AIFarmGroundFix.TileWhy(Read(server, player, tr, t), farm.Fixes[i].To) != "") ft.FixDo = false;
             if (ft.FixDo && Book(rec).StoppedBy(Me, t.x, t.y, AIBasePlan.Unix)) ft.FixDo = false;   // the host stopped me at this tile lately (HostStopSeconds)
-            if (ft.FixDo) { var c = _todo[Me]; _todo[Me] = (c.frame, Time.realtimeSinceStartup, c.n + 1); }
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("groundfix: the fix tile read failed (not a fix tile now)", e); ft.Fix = false; ft.FixDo = false; }
     }
 
-    /// <summary>The hoe mode line's part: "(바닥 고르기 n칸 포함)" — n the last plan read's FixDo tiles (its frame's count: the plan view's
-    /// GroundTodo; the mode line is made before this decision's plan view); "" none.</summary>
-    internal static string HoeText() => _todo.TryGetValue(Me, out var c) && Time.realtimeSinceStartup - c.at < 5f && c.n > 0 ? $"(바닥 고르기 {c.n}칸 포함)" : "";
+    static AICandidate MakeFixCandidate(FarmBedFix f)
+        => new AICandidate { kind = "groundfix", key = $"groundfix:{f.X},{f.Y}", tile = new int2(f.X, f.Y), desc = $"밭 바닥 고르기 — ({f.X},{f.Y}) {f.Was}→{f.To}" };
 
-    /// <summary>AIFarm's hoe step with no tile to till and none to walk to: the ground fix's option — c the skill (or the take of its block
-    /// out of a counted chest), or c null and walkTo the nearest doable fix tile out of view (AIFarm walks there). False: none.</summary>
-    internal static bool Offer(World server, Entity player, AIObservation o, FarmPlanView plan, string curKey, out AICandidate c, out int2 walkTo)
+    internal sealed class ScriptOffer
     {
-        c = null; walkTo = default;
-        try
+        public AICandidate Candidate;
+        public FarmFetchOffer FetchOffer;
+        public bool IsWalkOut;
+        public int2 WalkTile;
+    }
+
+    // Script-path ground-fix offer: does not pre-block on Hoe or exhausted RoomOut,
+    // supplies all doable bag fixes, chest block fetches (via AIFarmFetch), and out-of-view walk target.
+    // Propagates exceptions to FarmScriptLoad so box.LoadFailed is recorded cleanly.
+    internal static void OfferForScript(World server, Entity player, AIObservation o, FarmPlanView plan, string curKey, List<ScriptOffer> offers, out bool anyRunning, out bool budgetExhausted)
+    {
+        anyRunning = false;
+        budgetExhausted = false;
+        if (plan == null || plan.GroundTodo == 0) return;
+        var rec = AIBasePlan.WidenRecord();
+        var farm = rec?.Farm;
+        if (farm == null) return;
+        var book = Book(rec); long unix = AIBasePlan.Unix;
+        var blocks = MeNow(server, player, rec).blocks;
+        var needByTileset = new Dictionary<string, int>(StringComparer.Ordinal);
+        var seenNeed = new HashSet<(int, int)>();
+        foreach (var f in farm.Fixes)
         {
-            if (plan == null || plan.Hoe.Count > 0 || plan.RoomOut.Count > 0 || plan.GroundTodo == 0) return false;
-            var rec = AIBasePlan.WidenRecord();
-            var farm = rec?.Farm;
-            if (farm == null) return false;
-            var book = Book(rec); long unix = AIBasePlan.Unix;
-            var blocks = MeNow(server, player, rec).blocks;
-            foreach (var f in farm.Fixes)   // bed order; GroundHere: the tiles Mark found this member can do now (the tile read too)
-            {
-                if (!plan.GroundHere.Contains((f.X, f.Y))) continue;
-                var t = new int2(f.X, f.Y);
-                // a block of the target in my bag: the fix now; else the take of one out of a counted chest
-                if (!blocks.Exists(b => !b.InChest && b.N > 0 && b.Tileset == f.To))
-                {
-                    var order = AIFarmGroundFix.TakeOrder(blocks, f.To);
-                    if (order.Count == 0 || !Enum.TryParse(order[0].Name, out ObjectID want)) continue;
-                    if (!AIBody.BagHasRoomFor(server, player, want))
-                    {
-                        book.Ban(f.X, f.Y, unix);
-                        if (book.SayOnce($"bagfull|{want}")) Note($"바닥 고르기: 가방이 꽉 차 {order[0].Name}을(를) 꺼내지 못함(칸 ({f.X},{f.Y}) 등)");
-                        continue;
-                    }
-                    var takes = AIBase.ItemTakeCandidates(server, player, o, curKey, id => id == want, 1, $"밭 바닥 고르기 ({f.X},{f.Y})에 쓸 {order[0].Name}이 기지 상자에 있음", true, AIFarmSeedFetch.CountedReachable);
-                    if (takes.Count == 0) { book.Ban(f.X, f.Y, unix); continue; }   // no take now (no route, the chest not seen …): left 3 min, out of GroundTodo
-                    c = takes[0]; c.itemCount = 1;
-                    c.life = AIFarmGroundFix.TakeLife(order[0].Name, AIGoals.GoalRevision);   // kept among the choices, not only in the bag menu
-                    c.desc = AIFarmGroundFix.TakeWords(order[0].Name, c.kind == "take") + c.desc;
-                    return true;
-                }
-                c = new AICandidate { kind = "groundfix", key = $"groundfix:{f.X},{f.Y}", tile = t, desc = $"밭 바닥 고르기 — ({f.X},{f.Y}) {f.Was}→{f.To}" };
-                return true;
-            }
-            if (plan.GroundOut.Count == 0) return false;
-            float nd = float.MaxValue;
-            foreach (var g in plan.GroundOut) { float d = math.distance(o.pos.xz, new float2(g.x, g.y)); if (d < nd) { nd = d; walkTo = new int2(g.x, g.y); } }
-            return true;
+            if (!plan.GroundHere.Contains((f.X, f.Y)) && !plan.GroundOut.Contains((f.X, f.Y))) continue;
+            if (!seenNeed.Add((f.X, f.Y))) continue;
+            string ts = f.To ?? "";
+            needByTileset.TryGetValue(ts, out int curNeed);
+            needByTileset[ts] = curNeed + 1;
         }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("groundfix: the hoe step's option failed (none offered)", e); c = null; return false; }
+        var bagByTileset = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (blocks != null)
+        {
+            for (int i = 0; i < blocks.Count; i++)
+            {
+                var b = blocks[i];
+                if (b.InChest || b.N <= 0 || string.IsNullOrEmpty(b.Tileset)) continue;
+                bagByTileset.TryGetValue(b.Tileset, out int curBag);
+                bagByTileset[b.Tileset] = curBag + b.N;
+            }
+        }
+        var handledFix = new HashSet<(int, int)>();
+        var fetchByTileset = new Dictionary<string, (bool ok, bool run, bool bud, bool bagFull)>(StringComparer.Ordinal);
+        foreach (var f in farm.Fixes)
+        {
+            bool here = plan.GroundHere.Contains((f.X, f.Y));
+            bool outTile = !here && plan.GroundOut.Contains((f.X, f.Y));
+            if (!here && !outTile) continue;
+            if (!handledFix.Add((f.X, f.Y))) continue;
+            string ts = f.To ?? "";
+            if (bagByTileset.TryGetValue(ts, out int bagCount) && bagCount > 0)
+            {
+                if (here) offers.Add(new ScriptOffer { Candidate = MakeFixCandidate(f) });
+                continue;
+            }
+            bool ok, run, bud, bagFull;
+            if (fetchByTileset.TryGetValue(ts, out var cached))
+            {
+                ok = cached.ok;
+                run = cached.run;
+                bud = cached.bud;
+                bagFull = cached.bagFull;
+            }
+            else
+            {
+                var t = new int2(f.X, f.Y);
+                int wantCount = needByTileset.TryGetValue(ts, out int needN) && needN > 0 ? needN : 1;
+                ok = AIFarmFetch.GroundFixBlockCandidate(server, player, o, curKey, t, ts, blocks, out var fetchOffer, out run, out bud, out bagFull, needCount: wantCount);
+                fetchByTileset[ts] = (ok, run, bud, bagFull);
+                if (run) anyRunning = true;
+                if (bud) budgetExhausted = true;
+                if (ok) offers.Add(new ScriptOffer { Candidate = fetchOffer.Candidate, FetchOffer = fetchOffer });
+            }
+            if (ok) continue;
+            if (run || bud) continue;
+            if (bagFull)
+            {
+                book.Ban(f.X, f.Y, unix);
+                if (book.SayOnce($"bagfull|{ts}")) Note($"바닥 고르기: 가방이 꽉 차 {ts} 바닥 블록을 꺼내지 못함(칸 ({f.X},{f.Y}) 등)");
+            }
+            else
+            {
+                book.Ban(f.X, f.Y, unix);
+            }
+        }
+        if (plan.GroundOut.Count > 0)
+        {
+            int2 walkTo = default; float nd = float.MaxValue;
+            foreach (var g in plan.GroundOut)
+            {
+                float d = math.distance(o.pos.xz, new float2(g.x, g.y));
+                if (d < nd) { nd = d; walkTo = new int2(g.x, g.y); }
+            }
+            offers.Add(new ScriptOffer { IsWalkOut = true, WalkTile = walkTo });
+        }
     }
 
     /// <summary>AIActions' "groundfix": the skill of the candidate's tile.</summary>
@@ -368,12 +415,27 @@ public static class AIFarmGroundFixRun
     /// <summary>A line for the farm report, said once there (a pit with water, a block not taken, a pit not filled).</summary>
     internal static void Note(string line) { if (!string.IsNullOrEmpty(line)) { _notes.Add(line); Log(line); } }
 
-    /// <summary>The notes not said yet (water, a block not taken, a pit not filled), taken: the report says them once.</summary>
-    internal static List<string> TakeNotes()
+    /// <summary>The notes not said yet (water, a block not taken, a pit not filled), taken for one member's in-flight report.</summary>
+    internal static List<string> TakeNotes(string meId)
     {
+        string key = meId ?? "";
+        if (_inFlightByMember.TryGetValue(key, out var prev) && prev.Count > 0)
+        {
+            _notes.InsertRange(0, prev);
+            _inFlightByMember.Remove(key);
+        }
         var n = new List<string>(_notes);
         _notes.Clear();
+        if (n.Count > 0) _inFlightByMember[key] = new List<string>(n);
         return n;
+    }
+
+    internal static void NotesSettled(string meId, bool taken)
+    {
+        string key = meId ?? "";
+        if (!_inFlightByMember.TryGetValue(key, out var held)) return;
+        _inFlightByMember.Remove(key);
+        if (!taken && held.Count > 0) _notes.InsertRange(0, held);
     }
 
     /// <summary>The farm report's ground fix part (" · …" after the plan's line; "" none): the fix tiles left, the crops cut for blocks, a
@@ -400,16 +462,18 @@ public partial class GroundFixSkill : AISkill
 {
     enum Ph { Walk, Dig, Fill, Mine }
     const float WalkSeconds = 60f, Hold = 0.12f, Gap = 0.55f, TouchEvery = 1f;
+    static readonly StallPolicy WalkPolicy = StallPolicy.HardSeconds(WalkSeconds);
     readonly int2 _t; readonly bool _fillOnly;
     string _to = "", _was = "";
     bool _written, _putBack;
     IReadOnlyList<int2> _wayChecked;   // the planned way last read (a new one: read again)
     Ph _ph, _after;
     int2 _stand;
-    readonly AINavigator _nav = new AINavigator(); bool _navOn;
-    float _walkAt, _touchAt, _pressAt = -1f, _placeAt;
+    readonly AIWalkStep _walk = new AIWalkStep();
+    float _touchAt, _pressAt = -1f, _placeAt;
     GroundFixDig _dig; int _shovelSlot = -1;
     PlaceSkill _place; MineSkill _mine;
+    WalkFailWords _childWalk; SkillEnd _childEnd; WalkStop _childStop; WalkStopFacts _childStopFacts;
     readonly List<ObjectID> _fills = new List<ObjectID>(); int _fillTry;
     string Me => AIAgent.Cur?.Name ?? "";
 
@@ -417,36 +481,47 @@ public partial class GroundFixSkill : AISkill
     {
         _t = tile; _fillOnly = fillOnly;
         Name = fillOnly ? "밭 구덩이 메우기" : "밭 바닥 고르기";
-        Key = (fillOnly ? "groundfill:" : "groundfix:") + $"{tile.x},{tile.y}";
+        string pfx = fillOnly ? "groundfill:" : "groundfix:";
+        SetWorkKey(pfx + $"{tile.x},{tile.y}", FailureWorkKeyFact.AtTile(pfx + "#,#", tile.x, tile.y));
     }
 
     BasePlanRecord Rec => _fillOnly ? AIBasePlan.MoveRecordAny() : AIBasePlan.WidenRecord();
     BasePlanGround Row { get { var r = Rec; return r?.Grounds.Find(g => g.X == _t.x && g.Y == _t.y && AIFarmGroundFix.IsOpen(g)); } }
     GroundFixBook Book => AIFarmGroundFixRun.Book(Rec);
     void Saved(string what) => AIBasePlan.WidenChanged($"GROUNDFIX ({_t.x},{_t.y}) {Me}: {what}");
-    bool Fail(string why) { Status = SkillStatus.Failed; Reason = why; return false; }
+    bool Fail(string why, string shape = null) { Status = SkillStatus.Failed; SetFailure(FailureReasonFact.Fixed(why, shape ?? why)); return false; }
 
     void Subs(World server)
     {
         if (_place != null) { _place.Status = SkillStatus.Cancelled; _place.Cleanup(server); _place = null; }
         if (_mine != null) { _mine.Status = SkillStatus.Cancelled; _mine.Cleanup(server); _mine = null; }
-        if (_navOn) { _nav.Dispose(server); _navOn = false; }
+        _walk.Stop();
+    }
+
+    // Nearest walkable 4-neighbor stand tile beside target.
+    internal static bool TryNearestStand(World server, Entity player, AITileReader tr, float3 pos, int2 target, out int2 stand)
+    {
+        stand = target;
+        float best = float.MaxValue;
+        bool ok = false;
+        var shut = AIEdge.ShutDoorsNear(server, target, 8);
+        HashSet<int2> blocked; try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { blocked = null; }
+        foreach (var dv in new[] { new int2(1, 0), new int2(-1, 0), new int2(0, 1), new int2(0, -1) })
+        {
+            var n = target + dv;
+            if (!AIEdge.StandOk(tr, n, blocked, shut)) continue;
+            float d = math.distance(pos.xz, (float2)n);
+            if (d < best) { best = d; stand = n; ok = true; }
+        }
+        return ok;
     }
 
     // a stand beside the tile: a 4-next tile one can stand on, the nearest
     bool StandFor(World server, Entity player, AITileReader tr, float3 pos)
     {
-        float best = float.MaxValue; bool ok = false;
-        var shut = AIEdge.ShutDoorsNear(server, _t, 8);
-        HashSet<int2> blocked; try { blocked = AIObjects.BlockedInView(server, player, out _); } catch { blocked = null; }
-        foreach (var dv in new[] { new int2(1, 0), new int2(-1, 0), new int2(0, 1), new int2(0, -1) })
-        {
-            var n = _t + dv;
-            if (!AIEdge.StandOk(tr, n, blocked, shut)) continue;
-            float d = math.distance(pos.xz, (float2)n);
-            if (d < best) { best = d; _stand = n; ok = true; }
-        }
-        return ok;
+        if (!TryNearestStand(server, player, tr, pos, _t, out int2 stand)) return false;
+        _stand = stand;
+        return true;
     }
 
     public override bool Start(World server, Entity player, float now)
@@ -474,7 +549,7 @@ public partial class GroundFixSkill : AISkill
             if (why != "") return Fail(why);
             var read = AIFarmGroundFixRun.Read(server, player, tr, _t);
             why = AIFarmGroundFix.TileWhy(read, _to);
-            if (why != "") { if (read.Player || read.Thing) Book.Ban(_t.x, _t.y, unix); return Fail($"({_t.x},{_t.y}) {why}"); }
+            if (why != "") { if (read.Player || read.Thing) Book.Ban(_t.x, _t.y, unix); return Fail($"({_t.x},{_t.y}) {why}", $"(#,#) {why}"); }
             if (AIFarmGroundFix.TakeOrder(AIFarmGroundFixRun.BlocksOf(server, player, false), _to).Count == 0) return Fail($"가방에 {_to} 블록 없음");
             _shovelSlot = AICraft.HotbarSlotFor(server, player, shovelId, out string swap);
             if (!string.IsNullOrEmpty(swap)) Facts.Add(swap);
@@ -490,8 +565,8 @@ public partial class GroundFixSkill : AISkill
             _written = true;
             Saved($"pit row {_was}→{_to} (presses {_dig.Expected}+{AIFarmGroundFix.PressSlack})");
         }
-        _ph = Ph.Walk; _walkAt = now;
-        _nav.Start(server, player, _stand, 0.45f, now); _navOn = true;
+        _ph = Ph.Walk;
+        _walk.Start(server, player, _stand, 0.45f, now, WalkPolicy);
         Facts.Add($"({_t.x},{_t.y}) {_was}→{_to} stand ({_stand.x},{_stand.y})");
         return true;
     }
@@ -574,13 +649,12 @@ public partial class GroundFixSkill : AISkill
         {
             case Ph.Walk:
             {
-                bool there = math.distance(me.xz, new float2(_stand.x, _stand.y)) <= 0.6f;
-                NavStatus ns = NavStatus.Moving; float2 mv = default;
-                if (!there) { ns = _nav.Tick(server, player, now, out mv); there = ns == NavStatus.Arrived; }
-                if (there) { if (_navOn) { _nav.Dispose(server); _navOn = false; } _ph = _after; return BodyInput.Idle; }
+                float2 dir = AIBody.DirTo(me, new float2(_stand.x, _stand.y));
+                var ns = _walk.Step(server, player, now, out var walkIn, arriveNow: math.distance(me.xz, new float2(_stand.x, _stand.y)) <= 0.6f, holdSlot: 0, directOk: () => AIEdge.DirectStepOk(server, me, dir), directDir: dir);
+                if (ns == WalkStatus.Arrived) { _walk.Stop(); _ph = _after; return BodyInput.Idle; }
                 // the walk stays in the base (the main base or a farm zone of the record): a planned way through a tile outside is not walked
                 // (the tile left: a new tile 3 min, a pit left by this member at the stop, its report line once); a way planned again is read again
-                var way = _navOn ? _nav.PathTiles : null;
+                var way = _walk.Active ? _walk.PathTiles : null;
                 if (way != null && !ReferenceEquals(way, _wayChecked))
                 {
                     _wayChecked = way;
@@ -592,18 +666,16 @@ public partial class GroundFixSkill : AISkill
                         string text = $"({_t.x},{_t.y})까지 가는 길이 기지 밖 ({p.x},{p.y})을(를) 지남 — 가지 않음";
                         if (!_fillOnly) Book.Ban(_t.x, _t.y, unix);
                         else if (Book.SayOnce($"way|{_t.x}|{_t.y}")) AIFarmGroundFixRun.Note("바닥 고르기 구덩이 " + text);
-                        return Finish(SkillStatus.Failed, text);
+                        return Finish(SkillStatus.Failed, FailureReasonFact.Fixed(text, "(#,#)까지 가는 길이 기지 밖 (#,#)을(를) 지남 — 가지 않음", $"({_t.x},{_t.y})"));
                     }
                 }
-                if (ns == NavStatus.Failed || now - _walkAt > WalkSeconds)
+                if (ns == WalkStatus.Failed)
                 {
                     Subs(server);
                     if (!_fillOnly) Book.Ban(_t.x, _t.y, unix);
-                    return Finish(SkillStatus.Failed, ns == NavStatus.Failed ? _nav.FailWords(this, "설 칸까지 못 감: ") : "설 칸까지 못 감: 60초 안에 못 감");
+                    return FinishWalkFail(_walk, "설 칸까지 못 감: ");
                 }
-                float2 dir = AIBody.DirTo(me, new float2(_stand.x, _stand.y));
-                var sm = AIDoorPass.SkillMove(mv.x, mv.y, () => AIEdge.DirectStepOk(server, me, dir), dir.x, dir.y);
-                return new BodyInput { move = new float2(sm.x, sm.y) };
+                return walkIn;
             }
             case Ph.Dig:
             {
@@ -622,11 +694,15 @@ public partial class GroundFixSkill : AISkill
                     if (cut != null)
                     {
                         bool skip = Book.Cut(_t.x, _t.y, unix);
-                        return Finish(SkillStatus.Failed, $"({_t.x},{_t.y}) {cut} — {(skip ? "이 칸은 건너뜀(땅이 단단함·도구 부족)" : "3분 뒤 다시")}");
+                        string cutShape = _dig.CutShape(now) ?? cut;
+                        return Finish(SkillStatus.Failed, FailureReasonFact.Fixed(
+                            $"({_t.x},{_t.y}) {cut} — {(skip ? "이 칸은 건너뜀(땅이 단단함·도구 부족)" : "3분 뒤 다시")}",
+                            $"(#,#) {cutShape} — {(skip ? "이 칸은 건너뜀(땅이 단단함·도구 부족)" : "#분 뒤 다시")}",
+                            $"({_t.x},{_t.y})"));
                     }
                     bool inBag = AIFarmGroundFix.TakeOrder(AIFarmGroundFixRun.BlocksOf(server, player, false), _to).Count > 0;
                     string why = AIFarmGroundFix.PressWhy(row, Me, read, _to, inBag);
-                    if (why != "") { if (read.Player || read.Thing) Book.Ban(_t.x, _t.y, unix); return Finish(SkillStatus.Failed, $"({_t.x},{_t.y}) {why}"); }
+                    if (why != "") { if (read.Player || read.Thing) Book.Ban(_t.x, _t.y, unix); return Finish(SkillStatus.Failed, FailureReasonFact.Fixed($"({_t.x},{_t.y}) {why}", $"(#,#) {why}", $"({_t.x},{_t.y})")); }
                     _pressAt = now; _dig.Pressed(now);
                 }
                 var aim = new float2(_t.x, _t.y);
@@ -647,23 +723,38 @@ public partial class GroundFixSkill : AISkill
                     var item = _fills[_fillTry++];
                     _place = new PlaceSkill(item, _t, false, _stand) { FillMode = true, GroundFix = true, Key = $"groundfix-place:{_t.x},{_t.y}", StartTime = now, StartPos = me };
                     _placeAt = now;
-                    if (!_place.Start(server, player, now)) { Facts.Add($"fill {item}: {_place.Reason}"); _place = null; return Failed(server, player); }
+                    if (!_place.Start(server, player, now))
+                    {
+                        var place = _place; _place = null;
+                        Facts.Add($"fill {item}: {place.Reason}");
+                        KeepChildWalk(place, "구덩이를 메우지 못함: ");
+                        return Failed(server, player);
+                    }
                     return BodyInput.Idle;
                 }
                 var bi = _place.Tick(server, player, now);
                 if (_place.Status == SkillStatus.Running && now - _placeAt <= AIFarmGroundFix.FillSeconds) return bi;
-                bool water = _place.WaterStop; string why2 = _place.Reason;
+                var endedPlace = _place;
+                bool water = endedPlace.WaterStop; string why2 = endedPlace.Reason;
+                bool placeWalkFail = endedPlace.Status == SkillStatus.Failed && endedPlace.Walk != null && endedPlace.Walk.Owns(why2);
+                var epf = endedPlace.ResolveFailure();
+                WalkFailWords pw = placeWalkFail ? WalkFailWords.Carry(endedPlace.Walk, why2, "구덩이를 메우지 못함: ", "", null, null, null, null, epf.Shape, epf.ReasonTarget) : null;
+                SkillEnd pe = placeWalkFail ? endedPlace.End : SkillEnd.None;
+                WalkStop ps = placeWalkFail ? endedPlace.Stop : WalkStop.None;
+                WalkStopFacts pf = placeWalkFail ? endedPlace.StopFacts : null;
                 Subs(server);
                 var read = AIFarmGroundFixRun.Read(server, player, tr, _t);
-                if (water) { Settle(server, player, AIFarmGroundFix.Step.Water, out _); return Finish(Status, Reason); }
+                if (water) { ClearChildWalk(); Settle(server, player, AIFarmGroundFix.Step.Water, out _); return Finish(Status, Reason); }
                 var after = AIFarmGroundFix.AfterFill(read, _to, AIFarmGroundFix.FillSeconds + 1f);
-                if (after == AIFarmGroundFix.After.Done || after == AIFarmGroundFix.After.Misfit) { Settle(server, player, AIFarmGroundFix.Step.Done, out _, $"({_t.x},{_t.y})을(를) {_to}(으)로 메움"); return Finish(Status, Reason); }
+                if (after == AIFarmGroundFix.After.Done || after == AIFarmGroundFix.After.Misfit) { ClearChildWalk(); Settle(server, player, AIFarmGroundFix.Step.Done, out _, $"({_t.x},{_t.y})을(를) {_to}(으)로 메움"); return Finish(Status, Reason); }
                 if (after == AIFarmGroundFix.After.WallStood)
                 {
+                    ClearChildWalk();
                     if (!Settle(server, player, AIFarmGroundFix.Step.Wall, out string ww)) return Finish(SkillStatus.Failed, ww);
                     _ph = _after; return BodyInput.Idle;
                 }
                 Facts.Add($"fill failed: {why2}");
+                _childWalk = pw; _childEnd = pe; _childStop = ps; _childStopFacts = pf;
                 return Failed(server, player);
             }
             default:
@@ -671,14 +762,33 @@ public partial class GroundFixSkill : AISkill
                 if (_mine == null)
                 {
                     _mine = new MineSkill(_t, false) { StartTime = now, StartPos = me };
-                    if (!_mine.Start(server, player, now)) { string why = _mine.Reason; _mine = null; Saved("a wall — not mined: " + why); AIFarmGroundFix.WallStood(row, false); return Finish(SkillStatus.Failed, "벽을 캐지 못함: " + why); }
+                    if (!_mine.Start(server, player, now))
+                    {
+                        var mine = _mine; _mine = null;
+                        Saved("a wall — not mined: " + mine.Reason);
+                        AIFarmGroundFix.WallStood(row, false);
+                        return Finish(SkillStatus.Failed, Carry(mine, "벽을 캐지 못함: "));
+                    }
                     return BodyInput.Idle;
                 }
                 var bi = _mine.Tick(server, player, now);
                 if (_mine.Status == SkillStatus.Running) return bi;
+                var endedMine = _mine;
+                bool mineWalkFail = endedMine.Status == SkillStatus.Failed && endedMine.Walk != null && endedMine.Walk.Owns(endedMine.Reason);
+                var emf = endedMine.ResolveFailure();
+                WalkFailWords mw0 = mineWalkFail ? WalkFailWords.Carry(endedMine.Walk, endedMine.Reason, "벽을 캐지 못함: ", "", null, null, null, null, emf.Shape, emf.ReasonTarget) : null;
+                SkillEnd me0 = mineWalkFail ? endedMine.End : SkillEnd.None;
+                WalkStop ms0 = mineWalkFail ? endedMine.Stop : WalkStop.None;
+                WalkStopFacts mf0 = mineWalkFail ? endedMine.StopFacts : null;
                 _mine.Cleanup(server); _mine = null;
                 var look = AIFarmGroundFix.Look(AIFarmGroundFixRun.Read(server, player, tr, _t));
-                if (look == AIFarmGroundFix.Step.Wall) { AIFarmGroundFix.WallStood(row, false); Saved("the wall still there — the row set to wall"); return Finish(SkillStatus.Failed, "벽이 남음"); }
+                if (look == AIFarmGroundFix.Step.Wall)
+                {
+                    AIFarmGroundFix.WallStood(row, false);
+                    Saved("the wall still there — the row set to wall");
+                    if (mineWalkFail) { Stop = ms0; StopFacts = mf0; return Finish(SkillStatus.Failed, NoteWalk(mw0), me0); }
+                    return Finish(SkillStatus.Failed, "벽이 남음");
+                }
                 if (look == AIFarmGroundFix.Step.Done) { Settle(server, player, look, out _, $"({_t.x},{_t.y}) 벽을 캐 땅이 됨"); return Finish(Status, Reason); }
                 if (!Settle(server, player, look, out string mw)) return Finish(SkillStatus.Failed, mw);
                 if (Status != SkillStatus.Running) return Finish(Status, Reason);
@@ -687,11 +797,23 @@ public partial class GroundFixSkill : AISkill
         }
     }
 
+    void ClearChildWalk() { _childWalk = null; _childEnd = SkillEnd.None; _childStop = WalkStop.None; _childStopFacts = null; }
+    void KeepChildWalk(AISkill child, string lead)
+    {
+        if (child != null && child.Walk != null && child.Walk.Owns(child.Reason))
+        {
+            var cf = child.ResolveFailure();
+            _childWalk = WalkFailWords.Carry(child.Walk, child.Reason, lead, "", null, null, null, null, cf.Shape, cf.ReasonTarget);
+            _childEnd = child.End; _childStop = child.Stop; _childStopFacts = child.StopFacts;
+        }
+        else ClearChildWalk();
+    }
+
     // a fill failed: the next block of the list, then (once) the put back; none — Stopped
     BodyInput Failed(World server, Entity player)
     {
-        if (_fillTry < _fills.Count) return BodyInput.Idle;
-        if (!_putBack) { _putBack = true; FillsFrom(server, player); if (_fills.Count > 0) { Saved("fill failed — put back"); return BodyInput.Idle; } }
+        if (_fillTry < _fills.Count) { ClearChildWalk(); return BodyInput.Idle; }
+        if (!_putBack) { _putBack = true; FillsFrom(server, player); if (_fills.Count > 0) { ClearChildWalk(); Saved("fill failed — put back"); return BodyInput.Idle; } }
         return Stopped();
     }
 
@@ -702,6 +824,7 @@ public partial class GroundFixSkill : AISkill
         Saved("not filled — the row stays open");
         var book = Book;
         if (book.SayOnce($"stop|{_t.x}|{_t.y}")) { AIBaseTidyRun.Tell(AIFarmGroundFix.StopText(_t.x, _t.y)); AIFarmGroundFixRun.Note(AIFarmGroundFix.StopText(_t.x, _t.y)); }
+        if (_childWalk != null) { Stop = _childStop; StopFacts = _childStopFacts; return Finish(SkillStatus.Failed, NoteWalk(_childWalk), _childEnd); }
         return Finish(SkillStatus.Failed, "구덩이를 메우지 못함");
     }
 

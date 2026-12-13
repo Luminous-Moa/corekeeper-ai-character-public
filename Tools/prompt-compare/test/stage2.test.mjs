@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { scriptsOf, renderWrites, READ_NAME, CREATES } from '../rereads.mjs';
 import { metrics, judge } from '../metrics.mjs';
+import { makePrompt as p } from './test-inputs.mjs';
 
 const S = 'Assets/AIPlayerSpike/Scripts';
 const tree = (files) => {
@@ -55,7 +56,6 @@ test('stage rules: the rule words; metrics at stage 2 judges (a)(b) by the words
   assert.equal(judge('zero_kept', 0, 0), 'pass'); assert.equal(judge('zero_kept', 0, 1), 'fail'); assert.match(judge('zero_kept', 2, 0), /^person/);
   assert.equal(judge('zero_or_down', 2, 1), 'pass'); assert.equal(judge('record', 1, 9), 'record');
   const run = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-metrics2-'));
-  const p = (r) => `===== BRIEF =====\n안내\n===== TURN =====\n이번 구간 보고(JSON):\n${JSON.stringify(r)}\n\n보고 번호 1, 목표 수정 번호 2.\n`;
   const sc = (id, o, n, chunks) => { const d = path.join(run, 'prompts', id); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'old.txt'), p(o)); fs.writeFileSync(path.join(d, 'new.txt'), p(n)); if (chunks) fs.writeFileSync(path.join(d, 'meta.json'), JSON.stringify({ id, brief_chunks: chunks })); };
   // s1: the ended job differs from recent[0] in the old prompt, not in the new; s2: the goal text said twice in the old one only
   sc('s1', { last_ended: { text: '구리 광석(CopperOre) 5개 모으기', ago_s: 3 }, goal_now: { text: '탐험' }, experience: { recent: ['방금 home(LLM) → 완료, 3초'] } },

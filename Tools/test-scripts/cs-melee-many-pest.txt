@@ -13,7 +13,7 @@
 #      lead= gate= swingLeft=, 전조 중에는 shut …(windup). (unknown)·(landed+low)가 잦으면 타이머를 못 읽는 것이다.
 #      페스트 체력이 내려가고(many end damage=) 처치되면 COMBAT-SCRIPT killed … e=<페스트>, many end … kills=.
 #   6. 진척: 페스트가 든 싸움이 'answer … branch=stuck … 진척 없음 15초'로 끝나지 않음. 처치 뒤 15초 안에 stuck이 나지 않음.
-#   7. safetyheld 0, COMBAT-CHOICE 0, 쓰러짐 0(end cause=Down 없음).
+#   7. safetyheld 0, 쓰러짐 0(end cause=Down 없음).
 # 미확인: 페스트의 체력(foehp 300으로 맞춤)과 점프 한 대(자료 122, 철 갑옷 뒤 값은 kind 줄의 oneHit로 본다), 착지 뒤 창(멈춤 0.5 + 쿨다운 1초) 안에
 #   다가가 한 번 휘두를 수 있는지(점프 회피 뒤 4~5칸에서 다시 다가감).
 /ai upper off

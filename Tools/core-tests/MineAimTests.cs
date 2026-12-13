@@ -74,7 +74,7 @@ public static class MineAimTests
             "MAIM wiring: the first press (end of Equip) aims too");
         Program.Check(m.Contains("if (AIMineAim.NeedStepBack(pos.x, pos.z, _stand.x, _stand.y)) move = AIBody.DirTo(pos, (float2)_stand);") && !m.Contains("> 0.45f) move"),
             "MAIM wiring: the step back while swinging is AIMineAim.NeedStepBack (0.35), not the old 0.45");
-        Program.Check(m.Contains("_nav.Start(server, player, _stand, AIMineAim.Arrive, now);"), "MAIM wiring: the arrival radius is AIMineAim.Arrive (0.3, as before)");
+        Program.Check(m.Contains("_walk.Start(server, player, _stand, AIMineAim.Arrive, now);"), "MAIM wiring: the arrival radius is AIMineAim.Arrive (0.3, as before)");
         // the aim is not lost on the way out: the parents return the child's input as it is, AIBody.Emit sends bi.aim
         string body = BagTidyTests.Src("AIBody.cs"), tun = BagTidyTests.Src("AITunnelSkill.cs"), gat = BagTidyTests.Src("AIGathering.cs");
         Program.Check(body.Contains("ci.wasAiming = bi.aim;") && body.Contains("ci.aimDirection = _lastFace;") && tun.Contains("try { bi = _child.Tick(server, player, now); }") && tun.Contains("return bi;")

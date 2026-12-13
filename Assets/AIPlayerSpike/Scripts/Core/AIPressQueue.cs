@@ -11,7 +11,7 @@ public sealed class PressQueue
     public int asked, done;      // the id asked, the id sent
     public uint tick;            // the server tick it is being sent on (0 = not yet)
     public float askedAt = -1f;  // when it was asked
-    public int lastDropId; public string lastDropWhy = "";
+    public int lastDropId; public string lastDropWhy = ""; public string lastDropWhyShape = "";
     // 2.5 s: the Release wait of 실측결함수정3 N5 took 1.4 s (test N5a) and the door step's wait for the state change is
     // WaitOpen (1 s); an estimate, the longest state that takes no press is not measured
     public const float WaitMax = 2.5f;
@@ -39,18 +39,20 @@ public sealed class PressQueue
     }
 
     // drops the press not sent yet; the log line, or null when there was none (a press being sent goes on)
-    public string Drop(string why, float now)
+    public string Drop(string why, float now, string whyShape = null)
     {
         if (!Waiting) return null;
         lastDropId = asked;
         lastDropWhy = $"누름 #{asked}을 보내지 못하고 버림({why}, {now - askedAt:F1}초 기다림)";
+        lastDropWhyShape = $"누름 ##을 보내지 못하고 버림({whyShape ?? why}, #초 기다림)";
         done = asked;
         return $"BODY: interact-with-object press #{asked} dropped unsent: {why} (waited {now - askedAt:F1}s)";
     }
 
     // the wait's limit (state = what the body was in, for the fact)
     public string CheckWait(float now, string state)
-        => Waiting && now - askedAt > WaitMax ? Drop($"{WaitMax:F1}초 동안 게임이 누름을 받는 상태가 아님: {state}", now) : null;
+        => Waiting && now - askedAt > WaitMax ? Drop($"{WaitMax:F1}초 동안 게임이 누름을 받는 상태가 아님: {state}", now, $"#초 동안 게임이 누름을 받는 상태가 아님: {state}") : null;
 
     public string DroppedWhy(int id) => id != 0 && id == lastDropId ? lastDropWhy : "";
+    public string DroppedWhyShape(int id) => id != 0 && id == lastDropId ? lastDropWhyShape : "";
 }

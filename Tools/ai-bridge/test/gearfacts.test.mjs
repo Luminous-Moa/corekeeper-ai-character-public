@@ -1,35 +1,18 @@
 // gearfacts.test.mjs — tests body.gear_facts (v1), sidefacts no-fallback rules, wants() host-speech preservation,
 // R2/R7/R13/R14 value switches in select-retrieve.mjs, b.do.maintain + hints in select-brief.mjs, and R21/R24 in front.mjs.
 // Run: node test/gearfacts.test.mjs   (needs KG_DATA or Tools/knowledge/data)
-import { readGearFacts, GEAR_FACTS_V } from '../gearfacts.mjs';
-import { GOAL_FACTS_V } from '../goalfacts.mjs';
+import { readGearFacts } from '../gearfacts.mjs';
 import { findGame } from '../memory.mjs';
 import { stateOf, STATES, wants, maintainGoal, currentShortages, salvageable, hostKnowledge, retrieve, viewForCall, loadTable } from '../select-retrieve.mjs';
 import { dropRules, splitBrief, composeBrief } from '../select-brief.mjs';
 import { fallbackQueries, codeQueries } from '../front.mjs';
 import { createSelector } from '../select.mjs';
 import { briefRawOf } from './assemble-drive.mjs';
+import { gearFacts as GF, goalFacts as GL } from './report-fixture.mjs';
 import * as kg from '../../knowledge/kg.mjs';
 
 let fails = 0, checks = 0;
 const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${extra}` : ''}`); } else console.log(`  [OK] ${what}`); };
-
-const GF = (o = {}) => ({
-  v: GEAR_FACTS_V,
-  hand: { item: '', slot: -1, wear: 'none', broken: false, worn: false },
-  worn: [],
-  usable_picks: 2,
-  broken_bag_slots: [],
-  has_damaged_gear: false,
-  alert: { has: false, trigger: '', items: [] },
-  repair_station: { known: false, x: 0, y: 0, in_bag: false, in_base: false },
-  maintain_options: { shown: false, count: 0 },
-  maintenance: { has_pending: false, pending_kind: '', has_salvage: false, has_repair: false },
-  shortages: null,
-  first_repair: { shown: false, field: '' },
-  ...o,
-});
-const GL = (o = {}) => ({ v: GOAL_FACTS_V, now: null, last: null, plan: [], orders: [], ...o });
 
 // 1. readGearFacts v1 parsing and missing/bad version -> known: false + warning (no fallback)
 {
@@ -79,7 +62,7 @@ if (!game) { console.log('gearfacts: needs the game graph (KG_DATA)'); process.e
 const table = loadTable();
 const briefRaw = briefRawOf();
 
-// 2. wants() with unknown goal_facts preserves host chat orderWords and orders while skipping goal/plan//ai goal
+// 2. wants() with unknown goal_facts does not fall back to report text; v4 goal_facts reads host chat orders while skipping /ai goal without structured goal
 {
   const r = {
     experience: { running: 'craft:CopperMiningPick×2(호스트) 1초째' },
@@ -89,10 +72,20 @@ const briefRaw = briefRawOf();
     host_orders_open: [{ id: 4, text: '/ai goal 나무(Wood) 5개 모으기', ago_s: 10, state: '따름' }],
     me: { bag: {} },
   };
-  const w = wants(r, game, null, undefined);
+  const wNo = wants(r, game, null, undefined);
+  ok(wNo.list.length === 0 && wNo.orders.length === 0,
+    `wants() !F.known has zero report-text fallback (${wNo.list.length}, ${wNo.orders.length})`);
+  const gfV5 = {
+    v: 5, now: null, last: null, stopped: null, plan_now: null, recent_first: null, last_decision: null, plan: [], latest_order_id: 5,
+    orders: [
+      { id: 4, state: '따름', text: '/ai goal 나무(Wood) 5개 모으기', is_cmd: true, ago_s: 10, unix: 0, goal: null },
+      { id: 5, state: '받음', text: '@Claude 구리 주괴 3개 만들어 줘', is_cmd: false, ago_s: 2, unix: 0, goal: null },
+    ],
+  };
+  const w = wants(r, game, null, gfV5);
   const names = w.list.map((x) => `${x.from}:${game.nodes[x.k].name}×${x.n}`);
   ok(names.length === 1 && names[0] === '지시 5:CopperBar×3' && w.orders.length === 2,
-    `wants() !F.known keeps host chat orderWords & orders, skips goal/plan//ai goal (${names.join(', ')})`);
+    `wants() v5 goal_facts reads host chat orderWords & orders, skips /ai goal with null goal (${names.join(', ')})`);
 }
 
 // 3. R2: stateOf reads hand + all worn GearSlots from gear_facts (no text fallback)
@@ -126,7 +119,7 @@ const briefRaw = briefRawOf();
   };
   const gfShort = GF({ maintain_options: { shown: false, count: 0 }, shortages: { mode: 'repair', item: 'CopperMiningPick', slot: 0, list: [{ item: 'ScrapPart', need: 3, have: 0, lack: 3 }] } });
   const gfShown = GF({ maintain_options: { shown: true, count: 1 }, shortages: { mode: 'repair', item: 'CopperMiningPick', slot: 0, list: [{ item: 'ScrapPart', need: 3, have: 0, lack: 3 }] } });
-  const glMaint = GL({ now: { do: 'maintain', item: 'CopperMiningPick', count: 1, count_is: '', mode: 'repair', slot: 0 } });
+  const glMaint = GL({ now: { do: 'maintain', item: 'CopperMiningPick', count: 1, mode: 'repair', slot: 0 } });
   const vAll = { open: new Set(Object.keys(game.nodes)) };
   const sMod = stateOf(rMod, game, null, gfShort);
   const hkFalse = hostKnowledge(rMod, game, vAll, sMod, {}, glMaint, gfShort);
@@ -152,8 +145,8 @@ const briefRaw = briefRawOf();
       ],
     },
   };
-  const glNow = GL({ now: { do: 'maintain', item: 'CopperMiningPick', count: 1, count_is: '', mode: 'repair', slot: 14 } });
-  const glLast = GL({ last: { do: 'maintain', item: 'CopperMiningPick', mode: 'repair', slot: 14 } });
+  const glNow = GL({ now: { do: 'maintain', item: 'CopperMiningPick', count: 1, mode: 'repair', slot: 14 } });
+  const glLast = GL({ last: { do: 'maintain', item: 'CopperMiningPick', mode: 'repair', slot: 14, answer_report: 0, ptr_pre: '', ptr_post: '', move_blocked: false, items: [] } });
   const gfShort = GF({
     broken_bag_slots: [4],
     shortages: { mode: 'repair', item: 'CopperMiningPick', slot: 14, list: [{ item: 'ScrapPart', need: 5, have: 1, lack: 4 }] },
@@ -167,6 +160,14 @@ const briefRaw = briefRawOf();
   const salv = salvageable(game, r, glNow, gfShort);
   ok(salv.map((s) => s.slot).join(',') === '4,5',
     `R14 salvageable sorts by gear_facts.broken_bag_slots (slot 4 before slot 5 despite text) and excludes target slot 14: ${salv.map((s) => s.slot).join(',')}`);
+  const glRepairSlots = GL({ now: { do: 'maintain', item: '', count: 1, mode: 'repair', slot: -1, all: true, repair_slots: [4, 14] } });
+  const salvRepairSlots = salvageable(game, r, glRepairSlots, gfShort);
+  ok(salvRepairSlots.map((s) => s.slot).join(',') === '5',
+    `salvageable excludes goal_facts.now.repair_slots [4,14] for all:true repair without JS 60% recalculation: ${salvRepairSlots.map((s) => s.slot).join(',')}`);
+  const glBatchSlots = GL({ now: { do: 'maintain', item: '', count: 1, mode: 'repair', slot: -1, slots: [5, 14] } });
+  const salvBatchSlots = salvageable(game, r, glBatchSlots, gfShort);
+  ok(salvBatchSlots.map((s) => s.slot).join(',') === '4',
+    `salvageable falls back to goal_facts.now.slots [5,14] when repair_slots is absent: ${salvBatchSlots.map((s) => s.slot).join(',')}`);
 }
 
 // 6. select-brief.mjs dropRules b.do.maintain (gear_facts + goal_facts + hostSpeech + hints)

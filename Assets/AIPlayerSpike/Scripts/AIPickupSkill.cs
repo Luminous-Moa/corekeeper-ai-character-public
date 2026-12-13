@@ -19,11 +19,12 @@ public class PickupSkill : AISkill
     private readonly int2 _tile; private readonly int2? _to, _stand; private readonly bool _standOnly;
     private Entity _obj; private ObjectID _item; private int _slot; private bool _melee; private string _tool = "";
     private readonly PickupState _st = new PickupState();
-    private readonly AINavigator _nav = new AINavigator(); private bool _navOn;
+    private readonly AIWalkStep _walk = new AIWalkStep();
     private PlaceSkill _place; private bool _forgot; private float _lastLog;
     public PickupSkill(int2 tile, int2? to, int2? stand, bool standOnly)
     {
-        Name = to.HasValue ? "옮기기" : "치우기"; _tile = tile; _to = to; _stand = stand; _standOnly = standOnly; Key = $"edgepickup:{tile.x},{tile.y}";
+        Name = to.HasValue ? "옮기기" : "치우기"; _tile = tile; _to = to; _stand = stand; _standOnly = standOnly;
+        SetWorkKey($"edgepickup:{tile.x},{tile.y}", FailureWorkKeyFact.AtTile("edgepickup:#,#", tile.x, tile.y));
         _st.replace = to.HasValue;
     }
 
@@ -39,7 +40,7 @@ public class PickupSkill : AISkill
     public override bool Start(World server, Entity player, float now)
     {
         _obj = AIEdge.PlacedAt(server, _tile, out _item);
-        if (_obj == Entity.Null) { Status = SkillStatus.Failed; Reason = $"({_tile.x},{_tile.y})에 놓은 물체가 없음"; return false; }
+        if (_obj == Entity.Null) { Status = SkillStatus.Failed; SetFailure(FailureReasonFact.Fixed($"({_tile.x},{_tile.y})에 놓은 물체가 없음", "(#,#)에 놓은 물체가 없음", $"({_tile.x},{_tile.y})")); return false; }
         _slot = AIBody.HandSlot(server, player, true, out _tool, out string swap, bareBeforeBroken: true, wall: false);   // review S3; 실기결함 1: a placed object is hit with a pick, never a beam weapon
         if (!string.IsNullOrEmpty(swap)) Facts.Add(swap);
         var em = server.EntityManager;
@@ -61,7 +62,8 @@ public class PickupSkill : AISkill
             var pb = _place.Tick(server, player, now);
             if (_place.Status == SkillStatus.Running) return pb;
             var r = _place; _place = null; r.Cleanup(server);
-            return r.Status == SkillStatus.Done ? Finish(SkillStatus.Done, $"{_item} ({_tile.x},{_tile.y})에서 회수해 ({_to.Value.x},{_to.Value.y})에 다시 놓음({_st.facts.Trim()}; {r.Reason})") : Finish(SkillStatus.Failed, $"{_item} 회수했으나 다시 놓기 실패: {r.Reason} ({_st.facts.Trim()})");
+            return r.Status == SkillStatus.Done ? Finish(SkillStatus.Done, $"{_item} ({_tile.x},{_tile.y})에서 회수해 ({_to.Value.x},{_to.Value.y})에 다시 놓음({_st.facts.Trim()}; {r.Reason})")
+                : Finish(SkillStatus.Failed, Carry(r, $"{_item} 회수했으나 다시 놓기 실패: ", $" ({_st.facts.Trim()})", $"{_item} 회수했으나 다시 놓기 실패: ", $" ({_st.factsShape.Trim()})"));
         }
         if (now - StartTime > 40f) ObserveOnce("pending-1", $"40초 안에 못 끝냄({_st.phase}; {_st.facts.Trim()})");
         bool there = Alive(em, out float3 tp, out int hp);
@@ -73,35 +75,48 @@ public class PickupSkill : AISkill
         if (!_forgot && AIBaseGuard.ShouldForget(_st)) { _forgot = true; AIEdge.ForgetPlaced(_tile); }
         if (_st.phase == PickupPhase.Failed) return Finish(SkillStatus.Failed, _st.fail);
         if (_st.phase == PickupPhase.Done) return Finish(SkillStatus.Done, $"{_item} ({_tile.x},{_tile.y}) 회수: {_st.facts.Trim()}");
+        // Finish a held door step before starting placement or while waiting in Collect.
+        if (!((o.walk || o.swing) && there) && _walk.Active && _walk.HoldsDoor)
+        {
+            var dns = _walk.Step(server, player, now, out var dIn, arriveNow: true, holdSlot: _slot);
+            if (dns == WalkStatus.Failed) return FinishWalkFail(_walk, "다가가기 실패: ");
+            if (dns == WalkStatus.Moving) return dIn;
+            _walk.Stop();
+        }
         if (o.place && _to.HasValue)
         {
-            _nav.Dispose(server); _navOn = false;
+            _walk.Stop();
             _place = new PlaceSkill(_item, _to.Value, false, _stand, _standOnly);
             _place.StartTime = now; _place.StartPos = me;
-            if (!_place.Start(server, player, now)) { string why = _place.Reason; _place = null; return Finish(SkillStatus.Failed, $"{_item} 회수했으나 다시 놓기 시작 실패: {why}"); }
+            if (!_place.Start(server, player, now)) { var r = _place; _place = null; return Finish(SkillStatus.Failed, Carry(r, $"{_item} 회수했으나 다시 놓기 시작 실패: ")); }
             return BodyInput.Idle;
         }
-        // 검수 F1: in reach while the walk's door step holds the door open: the walk goes on to the close first
-        if (o.swing && !(_navOn && _nav.HoldsDoor))
+        if (o.swing && !_walk.Active)
         {
-            if (_navOn) { _nav.Dispose(server); _navOn = false; }
             float2 face = AIBody.DirTo(me, tp.xz);
             bool press = (now - _st.hitSince) % 0.5f < 0.3f;
             return new BodyInput { face = face, slot = _slot, primary = press, aim = true };
         }
         if ((o.walk || o.swing) && there)
         {
-            if (!_navOn) { _nav.Start(server, player, _tile, 1.2f, now, _obj); _navOn = true; }
-            var ns = _nav.Tick(server, player, now, out float2 mv);
-            if (ns == NavStatus.Failed) return Finish(SkillStatus.Failed, "다가가기 실패: " + _nav.FailReason);
-            // live-run fix 2: the direct step only when it does not press into a shut door; 검수 F1: AIDoorPass.SkillMove (a
-            // door step of the walk holds the move input itself, AIBody.Tick)
+            if (!_walk.Active) _walk.Start(server, player, _tile, 1.2f, now);
             float2 dir = AIBody.DirTo(me, tp.xz);
-            var sm = AIDoorPass.SkillMove(mv.x, mv.y, () => AIEdge.DirectStepOk(server, me, dir), dir.x, dir.y);
-            return new BodyInput { move = new float2(sm.x, sm.y), slot = _slot };
+            var ns = _walk.Step(server, player, now, out var walkIn, arriveNow: o.swing, holdSlot: _slot, directOk: () => AIEdge.DirectStepOk(server, me, dir), directDir: dir);
+            if (ns == WalkStatus.Failed) return FinishWalkFail(_walk, "다가가기 실패: ");
+            if (ns == WalkStatus.Arrived)
+            {
+                _walk.Stop();
+                if (o.swing)
+                {
+                    bool press = (now - _st.hitSince) % 0.5f < 0.3f;
+                    return new BodyInput { face = dir, slot = _slot, primary = press, aim = true };
+                }
+                return new BodyInput { slot = _slot };
+            }
+            return walkIn;
         }
         return new BodyInput { slot = _slot };
     }
 
-    public override void Cleanup(World server) { _nav.Dispose(server); if (_place != null) { _place.Cleanup(server); _place = null; } }
+    public override void Cleanup(World server) { _walk.Stop(); if (_place != null) { _place.Cleanup(server); _place = null; } }
 }

@@ -437,38 +437,36 @@ export function foldExits(events, max = MAX_EXIT_RECORDS) {
   return out;
 }
 
-// The seen / visited cells (4x4) and each one's first time, kept in the row cache and read on by rowid (기억DB 빠르게, 조사
-// 2.4-A): the writer adds a cell row or updates its last_* only (AIMemApply Cells / SnapCells: ON CONFLICT … last_event … or DO
-// NOTHING), never its first_*, never removes one; a new row's rowid is past every row read before (no deletes). The Sets and
-// the times keep the old read's order — the primary key's (cx, cy) within the member, coord_sys and cell size (the read used
-// that index): the new cells are merged into the sorted lists, and the Sets made again only when a cell came.
+// Observed tiles (1x1, state='seen') and each tile's first time, kept in the row cache and read on by rowid.
+// A delta turn merges new rows in primary-key (cx, cy) order and rebuilds Set/Map immutably so earlier decisions stay untouched.
 function readCells(db, c, member) {
-  // (each state's cells one flat sorted list cx, cy, first time, … — 65,000 cells on 100 h of play)
-  const cc = c.cells ??= { rid: 0, seen: [], visited: [], sets: null };
-  const add = { seen: [], visited: [] };
-  const rows = cc.rid ? stmt(db, `SELECT rowid AS rid, cx, cy, state, first_utc FROM spatial_cells WHERE rowid > ? AND +member_id = ? AND cell_size = 4 AND coord_sys = 'world'`).all(cc.rid, member)
-    : stmt(db, `SELECT rowid AS rid, cx, cy, state, first_utc FROM spatial_cells WHERE member_id = ? AND cell_size = 4 AND coord_sys = 'world'`).all(member);
-  for (const r of rows) if (add[r.state]) add[r.state].push([Number(r.cx), Number(r.cy), r.first_utc == null ? null : Number(r.first_utc)]);
-  // (the next read: the rows past the newest of the table now — a later row of the member with another cell size or system is not read)
+  let cc = c.cells;
+  if (!cc || cc.cellSize !== 1) cc = c.cells = { cellSize: 1, rid: 0, seen: [], sets: null };
+  const add = [];
+  const rows = cc.rid
+    ? stmt(db, `SELECT rowid AS rid, cx, cy, first_utc FROM spatial_cells WHERE rowid > ? AND +member_id = ? AND cell_size = 1 AND coord_sys = 'world' AND state = 'seen'`).all(cc.rid, member)
+    : stmt(db, `SELECT rowid AS rid, cx, cy, first_utc FROM spatial_cells WHERE member_id = ? AND cell_size = 1 AND coord_sys = 'world' AND state = 'seen'`).all(member);
+  for (const r of rows) add.push([Number(r.cx), Number(r.cy), r.first_utc == null ? null : Number(r.first_utc)]);
   const max = stmt(db, 'SELECT MAX(rowid) AS m FROM spatial_cells').get().m;
   if (max != null && max > cc.rid) cc.rid = max;
-  if (!cc.sets || add.seen.length || add.visited.length) {
-    for (const st of ['seen', 'visited']) {
-      if (!add[st].length) continue;
-      const a = cc[st], b = add[st].sort((u, v) => u[0] - v[0] || u[1] - v[1]), out = [];
+  if (!cc.sets || add.length) {
+    if (add.length) {
+      const a = cc.seen, b = add.sort((u, v) => u[0] - v[0] || u[1] - v[1]), out = [];
       let i = 0, j = 0;
       while (i < a.length || j < b.length) {
-        if (j >= b.length || (i < a.length && (a[i] - b[j][0] || a[i + 1] - b[j][1]) <= 0)) { out.push(a[i], a[i + 1], a[i + 2]); i += 3; }
+        if (i < a.length && j < b.length && a[i] === b[j][0] && a[i + 1] === b[j][1]) { out.push(a[i], a[i + 1], a[i + 2]); i += 3; j++; }
+        else if (j >= b.length || (i < a.length && (a[i] - b[j][0] || a[i + 1] - b[j][1]) < 0)) { out.push(a[i], a[i + 1], a[i + 2]); i += 3; }
         else { out.push(b[j][0], b[j][1], b[j][2]); j++; }
       }
-      cc[st] = out;
+      cc.seen = out;
     }
-    const cellAt = new Map(), sets = { cellAt };
-    for (const st of ['seen', 'visited']) {
-      const s = sets[st] = new Set(), a = cc[st];
-      for (let i = 0; i < a.length; i += 3) { const k = `${a[i]},${a[i + 1]}`; s.add(k); if (a[i + 2] != null) cellAt.set(`${st}|${k}`, a[i + 2]); }
+    const cellAt = new Map(), seen = new Set(), a = cc.seen;
+    for (let i = 0; i < a.length; i += 3) {
+      const k = `${a[i]},${a[i + 1]}`;
+      seen.add(k);
+      if (a[i + 2] != null) cellAt.set(`seen|${k}`, a[i + 2]);
     }
-    cc.sets = sets;
+    cc.sets = { seen, cellAt };
   }
   return cc.sets;
 }
@@ -520,7 +518,7 @@ function readSpatial(db, c, member, game, S, P) {
   }
   const { water } = markLists(P), farm = [];   // the field: the world's farm-plots.json (DbStore.spatial)
   // (B13 fix-review 중요-1: each cell's first time beside the sets — G4's db_ahead window, cellTimes())
-  const { seen, visited, cellAt } = readCells(db, c, member);
+  const { seen, cellAt } = readCells(db, c, member);
   // B11 review 사소-1: the member's last travel snapshot (up to S) and the takes / results after it only — never every snapshot
   const lastTravel = db.prepare(`SELECT MAX(event_id) AS id FROM events WHERE member_id = ? AND source = 'mem' AND kind = 'state_snapshot' AND json_extract(payload_json, '$.part') = 'travel' AND committed_sequence <= ?`).get(member, S)?.id ?? 0;
   // 기억DB 빠르게 (조사 2.4-B): after the snapshot by the events' own id range (the old WHERE took ix_events_run's member part
@@ -571,7 +569,7 @@ function readSpatial(db, c, member, game, S, P) {
     const n = { id: Number(r.id), x: Number(r.x), y: Number(r.y), t }; ndAt.set(k, n); noDamage.push(n);
   }
   const exitAt = exits.at;
-  const sp = sortSpatial({ stations, ores, chests, farm, water, seen, visited, exits, avoid, finds, findsKept: !!kept?.a || Number(kept?.b) === 1, noDamage });
+  const sp = sortSpatial({ stations, ores, chests, farm, water, seen, exits, avoid, finds, findsKept: !!kept?.a || Number(kept?.b) === 1, noDamage });
   sp.exits.at = exitAt;
   Object.defineProperty(sp, 'cellAt', { value: cellAt, enumerable: false });
   Object.defineProperty(sp, 'changeAt', { value: changeAt, enumerable: false });   // not part of the lists (never copied or serialised)

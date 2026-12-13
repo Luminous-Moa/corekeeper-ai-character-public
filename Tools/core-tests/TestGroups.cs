@@ -17,5 +17,6 @@ internal static partial class TestGroups
         BaseWidening, FarmPlans, RootGathering, ChestSorting, GatheringAndBaseWalls,
         OrdersAndMemoryDatabase, DigFill, BagTidyingAndUnusedGear, RailProtection,
         new (string, Action)[] { ("DESIG-C1", DesignatedOrderTests.RunC1), ("DESIG-C2", DesignatedOrderTests.RunC2), ("DESIG-C3", DesignatedOrderTests.RunC3), ("DESIG-C4", DesignatedOrderTests.RunC4) },
+        new (string, Action)[] { ("NONE", NoneScriptTests.Run) },
     }.SelectMany(block => block);
 }

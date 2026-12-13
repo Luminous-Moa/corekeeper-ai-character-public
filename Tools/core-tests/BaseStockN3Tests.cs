@@ -11,8 +11,8 @@ using System.IO;
 public static class BaseStockN3Tests
 {
     static string Src(string rel) { string p = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", rel); return File.Exists(p) ? File.ReadAllText(p).Replace("\r\n", "\n") : ""; }
-    static OwedStoreFacts F(int others, bool baseChest, string where = null, string item = "CopperBar", bool code = false, bool on = true, int bag = 4, string d = "store")
-        => new OwedStoreFacts { On = on, Do = d, CodeStep = code, Where = where, Item = item, Bag = bag, OwedOthers = others, BaseChest = baseChest };
+    static OwedStoreFacts F(int others, bool baseChest, string where = null, string item = "CopperBar", bool code = false, int bag = 4, string d = "store")
+        => new OwedStoreFacts { Do = d, CodeStep = code, Where = where, Item = item, Bag = bag, OwedOthers = others, BaseChest = baseChest };
 
     public static void Run()
     {
@@ -31,7 +31,6 @@ public static class BaseStockN3Tests
                 && AIOwedStore.Pick(F(4, false, where: "null")) == OwedStorePick.Held     // "null" is no where
                 && AIOwedStore.Pick(F(4, false, code: true)) == OwedStorePick.AsBefore     // a deposit / tidy step code put in (it names its chest anyway)
                 && AIOwedStore.Pick(F(4, false, item: "")) == OwedStorePick.AsBefore       // no item named (stop: the mixed bag store, left as before)
-                && AIOwedStore.Pick(F(4, false, on: false)) == OwedStorePick.AsBefore      // craftscript.off: no ledger
                 && AIOwedStore.Pick(F(4, false, bag: 0)) == OwedStorePick.AsBefore         // nothing of it in the bag: the old path says so
                 && AIOwedStore.Pick(F(4, false, d: "take")) == OwedStorePick.AsBefore
                 && AIOwedStore.Pick(null) == OwedStorePick.AsBefore;
@@ -71,7 +70,8 @@ public static class BaseStockN3Tests
         // N3-mixed: one item, another's share and mine — the held count is the ledger's (DepositSteps puts it), my part stays in the bag
         {
             int held = AIOwedStore.HeldCount(4, 6), own = AIOwedStore.OwnLeft(0, -1, 6, held);
-            string t = AIOwedStore.HeldText("CopperBar", held, own), tr = AIOwedStore.HeldText("CopperBar", 4, 0, AIOwedStore.TableFullWords("", "")), tf = AIOwedStore.HeldText("CopperBar", 4, 0, AIOwedStore.TableFullWords("3분 전", ": (2,-12)[광물] · (5,-12)여분 · 외 2곳"));
+            string t = AIOwedStore.HeldText("CopperBar", held, own), tr = AIOwedStore.HeldText("CopperBar", 4, 0, AIOwedStore.TableFullWords(ChestTableAge.None, StoreFullChests.None)),
+                tf = AIOwedStore.HeldText("CopperBar", 4, 0, AIOwedStore.TableFullWords(new ChestTableAge(true, 1_000, 181_000), new StoreFullChests(new[] { (2, -12, ChestRoleFact.Group(ChestGroup.Mineral)), (5, -12, ChestRoleFact.Spare) }, 4)));
             bool ok = held == 4 && own == 2 && AIOwedStore.OwnLeft(4, -1, 6, 4) == 0 && AIOwedStore.OwnLeft(5, -1, 6, 4) == 1 && AIOwedStore.OwnLeft(0, 1, 6, 4) == 1
                 && AIOwedStore.HeldCount(4, 3) == 3 && AIOwedStore.HeldCount(-1, 3) == 0
                 && t == "아직 안 넣음 — 넣을 수 있는 기지 상자(길과 자리가 있는 것)가 없어 들고 있음, 닿으면 넣음: CopperBar 4(가방의 남의 몫), 내 몫 2은 가방에 둠 — 이미 미뤄 둠, 다시 store를 부르지 않아도 됨"
@@ -88,16 +88,15 @@ public static class BaseStockN3Tests
                 new OwedBagItem { Item = "Wood", Bag = 10 },
                 new OwedBagItem { Item = "CopperBar", Bag = 6, OwedOthers = 4, OwedAll = 4, BaseChest = "chest:-76,38" },
                 new OwedBagItem { Item = "TinBar", Bag = 3, OwedOthers = 2, OwedAll = 2 } };
-            var s = AIOwedStore.Split(true, "store", false, null, null, -1, bag);
+            var s = AIOwedStore.Split("store", false, null, null, -1, bag);
             string steps = s == null ? "null" : string.Join(" → ", s.Steps.ConvertAll(x => x.Text));
             string held = s == null ? "" : AIOwedStore.HeldText(s.Held);
             bool rule = steps == "store Wood → store CopperBar 4 chest:-76,38 → store CopperBar" && s.Routed.Count == 1 && s.Routed[0] == "CopperBar"
                 && held == "아직 안 넣음 — 넣을 수 있는 기지 상자(길과 자리가 있는 것)가 없어 들고 있음, 닿으면 넣음: TinBar 2(가방의 남의 몫), 내 몫 1은 가방에 둠 — 이미 미뤄 둠, 다시 store를 부르지 않아도 됨"
-                && AIOwedStore.Split(true, "store", false, null, null, -1, new List<OwedBagItem> { new OwedBagItem { Item = "Wood", Bag = 10 } }) == null   // no owed: as before
-                && AIOwedStore.Split(true, "store", false, null, "Wood", -1, bag) == null && AIOwedStore.Split(true, "store", false, null, null, 3, bag) == null   // an item / a slot named: Pick's
-                && AIOwedStore.Split(true, "store", false, "chest:-87,55", null, -1, bag) == null && AIOwedStore.Split(true, "store", true, null, null, -1, bag) == null
-                && AIOwedStore.Split(false, "store", false, null, null, -1, bag) == null;
-            var only = AIOwedStore.Split(true, "store", false, null, "none", -1, new List<OwedBagItem> { new OwedBagItem { Item = "TinBar", Bag = 2, OwedOthers = 2, OwedAll = 2, BaseChest = null } });
+                && AIOwedStore.Split("store", false, null, null, -1, new List<OwedBagItem> { new OwedBagItem { Item = "Wood", Bag = 10 } }) == null   // no owed: as before
+                && AIOwedStore.Split("store", false, null, "Wood", -1, bag) == null && AIOwedStore.Split("store", false, null, null, 3, bag) == null   // an item / a slot named: Pick's
+                && AIOwedStore.Split("store", false, "chest:-87,55", null, -1, bag) == null && AIOwedStore.Split("store", true, null, null, -1, bag) == null;
+            var only = AIOwedStore.Split("store", false, null, "none", -1, new List<OwedBagItem> { new OwedBagItem { Item = "TinBar", Bag = 2, OwedOthers = 2, OwedAll = 2, BaseChest = null } });
             bool allHeld = only != null && only.Steps.Count == 0 && only.Held.Count == 1 && AIOwedStore.HeldText(only.Held).StartsWith("아직 안 넣음 — " + AIOwedStore.NoChestWords, StringComparison.Ordinal);
             // the queue: the split's later steps go right after the step as the LLM's own (no code kind); the running index stays on it
             var a = new PlanStep("store", null, 0); var z = new PlanStep("craft", "CopperMiningPick", 1);
@@ -120,7 +119,7 @@ public static class BaseStockN3Tests
             bool a4 = AIOwedStore.Gate(OwedStorePick.Held, () => r++, () => sp++, () => h++) == true && r == 1 && sp == 1 && h == 1;
             // off equal end to end: a bag with no another's share — Pick and Split as before, so the gate starts the step (S2b's store Wood)
             var own = new List<OwedBagItem> { new OwedBagItem { Item = "Wood", Bag = 8 }, new OwedBagItem { Item = "CopperBar", Bag = 4 } };
-            bool off = !AIOwedStore.Gate(AIOwedStore.Pick(F(0, false, item: "Wood")), null, null, () => h += 100) && AIOwedStore.Split(true, "store", false, null, null, -1, own) == null && h == 1;
+            bool off = !AIOwedStore.Gate(AIOwedStore.Pick(F(0, false, item: "Wood")), null, null, () => h += 100) && AIOwedStore.Split("store", false, null, null, -1, own) == null && h == 1;
             // the routed watch (OwedStoreBook): a base chest step is watched until it ends (its blocked words are this rule's), no rest after;
             // per member; the host's store set into a base chest is marked by its item and where
             var book = new OwedStoreBook(); var s1 = new PlanStep("store", "CopperBar", 4, "chest:-76,38"); var s2 = new PlanStep("store", "Wood", 0);
@@ -131,7 +130,7 @@ public static class BaseStockN3Tests
             bool w3 = book.IsHostRouted("Grok", "CopperBar", "chest:-76,38") && !book.IsHostRouted("Grok", "CopperBar", "chest:1,1") && !book.IsHostRouted("Claude", "CopperBar", "chest:-76,38");
             bool w4 = true;
             // the split's base chest steps watched — the first is the original step's object
-            var sp1 = AIOwedStore.Split(true, "store", false, null, null, -1, new List<OwedBagItem> {
+            var sp1 = AIOwedStore.Split("store", false, null, null, -1, new List<OwedBagItem> {
                 new OwedBagItem { Item = "CopperBar", Bag = 6, OwedOthers = 4, OwedAll = 4, BaseChest = "chest:-76,38" }, new OwedBagItem { Item = "Wood", Bag = 3 },
                 new OwedBagItem { Item = "TinBar", Bag = 2, OwedOthers = 2, OwedAll = 2, BaseChest = "chest:-80,37" } });
             var orig = new PlanStep("store", null, 0); var ro = AIOwedStore.RoutedOf(sp1, orig);
@@ -147,7 +146,7 @@ public static class BaseStockN3Tests
         {
             // merge-bs (합칠 때 할 일 5): the order — ShareSetFront → DeferReturnFront → StoreRouteFirst's block → OwedStoreFirst's block → pa.goal;
             // at each start the K5 gate (D-S1 → N3 inside it) comes before this outer N3 line
-            int ssf = planner.IndexOf("        ShareSetFront(server, player);\n        DeferReturnFront(server, player);", StringComparison.Ordinal), srf = planner.IndexOf("if (StoreRouteFirst(server, player, now))", Math.Max(0, ssf), StringComparison.Ordinal);
+            int ssf = planner.IndexOf("            ShareSetFront(server, player);\n            DeferReturnFront(server, player);", StringComparison.Ordinal), srf = planner.IndexOf("if (StoreRouteFirst(server, player, now))", Math.Max(0, ssf), StringComparison.Ordinal);
             int front = planner.IndexOf("if (OwedStoreFirst(server, player, now))", Math.Max(0, srf), StringComparison.Ordinal), goal = planner.IndexOf("using (AIFrameProf.S(\"pa.goal\"))", Math.Max(0, front), StringComparison.Ordinal);
             const string held = "chest-store route-store owed-routed";
             bool starts = PlannerStartScene.Run("next", "owed") == "advance share defer-store " + held
@@ -166,25 +165,26 @@ public static class BaseStockN3Tests
                 && share.Contains("string item = _owedBook.Ended(me, cur);")
                 && share.Contains("if (!owedKnown) { AIPlayerSpikeMod.LogError(\"share: owed store check failed (as before)\", e); return OwedStorePick.AsBefore; }")
                 && share.Contains("return OwedStorePick.Held;\n        }")   // 검수 하-4: a failure once the owed is known holds
-                && plan.Contains("try { OwedStoreHeldEnd(server, player, st, AIOwedStore.FailedText); return true; }")
+                && plan.Contains("try { OwedStoreHeldEnd(server, player, st, OwedStoreHeldFact.Error); return true; }")
                 && share.Contains("int others = Registry.OwedForOthers(me, it);\n            if (others <= 0) return OwedStorePick.AsBefore;")
                 && share.Contains("var b = AIShareBases.Standing(SharedBases(), p.x, p.z);")
                 && share.Contains("spot = DepositChestIn(server, player, id, p.x, p.z, b);")
                 && share.Contains("row.BaseChest = DepositChestIn(server, player, rid, p.x, p.z, b)?.Key;")
-                && share.Contains("split = AIOwedStore.Split(true, st.Do, false, st.Where, st.Item, st.Slot, bag);")
+                && share.Contains("split = AIOwedStore.Split(st.Do, false, st.Where, st.Item, st.Slot, bag);")
+                && !share.Contains("On = true") && typeof(OwedStoreFacts).GetField("On") == null
                 && share.Contains("return AIOwedStore.Pick(new OwedStoreFacts {")
-                && share.Contains("if (!AITestSwitches.CraftScript || st == null || server == null || st.Do != \"store\" || kind != null || !AIOwedStore.NoWhere(st.Where)) return OwedStorePick.AsBefore;")
+                && share.Contains("if (st == null || server == null || st.Do != \"store\" || kind != null || !AIOwedStore.NoWhere(st.Where)) return OwedStorePick.AsBefore;")
                 && !share.Contains("IsHostTrigger") && !plan.Contains("IsHostTrigger");
             bool acts = plan.Contains("st.Where = spot.Key; AIShare.OwedStoreRouted(st, st.Item);")
-                && plan.Contains("return AIOwedStore.Gate(pick, () => OwedStoreRoute(st, spot), () => OwedStoreSplit(st, split), () => OwedStoreHeldEnd(server, player, st, AIShare.OwedStoreHeld(server, player, st, split)));")
+                && plan.Contains("return AIOwedStore.Gate(pick, () => OwedStoreRoute(st, spot), () => OwedStoreSplit(st, split), () => OwedStoreHeldEnd(server, player, st, AIShare.OwedStoreHeldOf(server, player, st, split)));")
                 && plan.Contains("bool held = AIOwedStore.Gate(pick, () => OwedStoreRoute(c, spot), () => OwedStoreSplit(c, split), () => OwedStoreFirstHeld(server, player, c, now));")
                 && plan.Contains("foreach (var (rs, ri) in AIOwedStore.RoutedOf(split, st)) AIShare.OwedStoreRouted(rs, ri);")
-                && plan.Contains("S.Plan.InsertAfterAsOwn(st, rest);") && plan.Contains("if (held != \"\") AddEvent(\"store: \" + held, true);")
+                && plan.Contains("S.Plan.InsertAfterAsOwn(st, rest);") && plan.Contains("if (split.Held.Count > 0) AddEventRecord(EventRecord.StorageOwedStoreSplitHeld(split.Held, S.Plan.Source), force: true);")
                 && goals.Contains("if (parts.Length < 4) { string w0 = null; if (!AIShare.OwedHostStore(server, player, ObjectID.None, 0, -1, -1, ref w0, out string owedWhy0)) { AIPlayerSpikeMod.Reply(\"보관: \" + owedWhy0); return; } }")
                 && goals.Contains("if (!AIShare.OwedHostStore(server, player, item, n, keep, slot, ref destination, out string owedWhy)) { AIPlayerSpikeMod.Reply(\"보관: \" + owedWhy); return; }")
                 && goals.IndexOf("ref destination, out string owedWhy", StringComparison.Ordinal) < goals.IndexOf("string bad = AIInventory.CheckGoal(server, player, kind, item, n, destination, keep, slot);", StringComparison.Ordinal)
-                && plan.Contains("if (!S.Plan.IsFirst(st) && AIPlanShare.AfterSoft(S.Plan.HasNext) == AIPlanShare.SoftNext.NextStep) { AddEvent(\"store: \" + text, true); S._planNext = true; return; }")
-                && plan.Contains("OnGoalEnded(server, player, \"goal_done\", st.Text + \" (미룸)\", text, S.Plan.Source);")
+                && plan.Contains("if (!S.Plan.IsFirst(st) && AIPlanShare.AfterSoft(S.Plan.HasNext) == AIPlanShare.SoftNext.NextStep) { AddEventRecord(EventRecord.StorageOwedStoreHeld(fact, S.Plan.Source), force: true); S._planNext = true; return; }")
+                && plan.Contains("OnGoalEnded(server, player, \"goal_done\", st.Text + \" (미룸)\", text, S.Plan.Source, goalRev);")
                 && plan.Contains("S._startCurrent = true;");
             Program.Check(starts && ends && facts && acts, $"N3-wiring. the gate at StartNextStep · StartMovedStep · StartCurrentStep (after ShareBeforeStep, before CheckGoal) and Apply's step 1; the end watched; the rest ended by a base store; facts from the ledger and DepositChestIn, not behind basestock / host{(starts ? "" : " — starts FAILED")}{(ends ? "" : " — ends FAILED")}{(facts ? "" : " — facts FAILED")}{(acts ? "" : " — acts FAILED")}");
         }

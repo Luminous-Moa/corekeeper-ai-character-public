@@ -27,13 +27,17 @@ const RUNNING = {
     grok: { way: 'codex-cli', model: 'gpt-6.1-terra', effort: 'low' },
   },
   roles: {
-    front: { way: 'claude-cli', model: 'claude-opus-5-5', effort: 'low' },
+    front: { way: 'claude-cli', model: 'claude-sonnet-5-5', effort: 'low' },
     roleCheck: { way: 'claude-cli', model: 'claude-sonnet-5-5', effort: 'low' },
   },
 };
 ok(same({ characters: defaults().characters, roles: defaults().roles }, RUNNING), 'defaults.json = the running values');
-ok(same(wayDefault('characters', 'gpt', 'claude-cli'), { model: 'claude-sonnet-5-5', effort: 'low' }) && same(wayDefault('characters', 'claude', 'openai-api'), { model: 'gpt-6.1-terra', effort: 'low' }), 'way defaults: a claude model for the Anthropic ways, a gpt model for the OpenAI ways');
-ok(same(wayDefault('roles', 'front', 'anthropic-api'), { model: 'claude-opus-5-5', effort: 'low' }) && same(wayDefault('roles', 'front', 'codex-cli'), { model: 'gpt-6.1-terra', effort: 'low' }) && same(wayDefault('roles', 'roleCheck', 'claude-cli'), { model: 'claude-sonnet-5-5', effort: 'low' }), 'role way defaults: front an Opus on the Anthropic ways, roleCheck a Sonnet');
+for (const way of WAYS) {
+  const model = ['claude-cli', 'anthropic-api'].includes(way) ? 'claude-sonnet-5-5' : 'gpt-6.1-terra';
+  const expected = { model, effort: 'low' };
+  ok(same(wayDefault('characters', 'gpt', way), expected) && same(wayDefault('roles', 'front', way), expected)
+    && same(wayDefault('roles', 'roleCheck', way), expected), `characters and roles on ${way} default to ${model} low`);
+}
 ok(WAYS.every((w) => !makeTable({ characters: { gpt: { way: w, ...wayDefault('characters', 'gpt', w) } } }).x) && WAYS.every((w) => modelWarning({ way: w, ...wayDefault('characters', 'gpt', w) }) === null), 'every way default passes the checks and has no warning');
 ok(/Anthropic/.test(modelWarning({ way: 'claude-cli', model: 'gpt-6.1-terra' })) && /OpenAI/.test(modelWarning({ way: 'openai-api', model: 'claude-opus-5-5' })) && modelWarning({ way: 'codex-cli', model: 'gpt-6.1-terra' }) === null, 'modelWarning: a model of the other company is flagged (not refused)');
 ok(!makeTable({ characters: { gpt: { way: 'claude-cli' } } }).characters.gpt.model.startsWith('claude'), 'makeTable itself still keeps fields left out (set is what fills the way default)');
@@ -46,7 +50,7 @@ ok(defaults().characters.gpt.model === 'gpt-6.1-terra', 'defaults() is a fresh c
   const t = makeTable({ characters: { gpt: { model: 'gpt-6.2' }, grok: { way: 'claude-cli', model: 'claude-sonnet-5-5', effort: 'max' } }, roles: { front: { way: 'anthropic-api' } }, port: 1 });
   ok(same(t.characters.gpt, { way: 'codex-cli', model: 'gpt-6.2', effort: 'low' }), 'one field of a character replaced, the others kept');
   ok(same(t.characters.grok, { way: 'claude-cli', model: 'claude-sonnet-5-5', effort: 'max' }) && same(t.characters.claude, RUNNING.characters.claude) && same(t.characters.gemini, RUNNING.characters.gemini), 'a whole character replaced; the characters not named stay');
-  ok(same(t.roles.front, { way: 'anthropic-api', model: 'claude-opus-5-5', effort: 'low' }) && same(t.roles.roleCheck, RUNNING.roles.roleCheck), 'a role\'s way replaced, its model and effort kept');
+  ok(same(t.roles.front, { way: 'anthropic-api', model: 'claude-sonnet-5-5', effort: 'low' }) && same(t.roles.roleCheck, RUNNING.roles.roleCheck), 'a role\'s way replaced, its model and effort kept');
   ok(same(waysOf(t).sort(), ['anthropic-api', 'claude-cli', 'codex-cli']), 'waysOf: each way the table uses once');
   ok(same(makeTable({ characters: { gpt: { way: 'openai-api', effort: 'none' } } }).characters.gpt, { way: 'openai-api', model: 'gpt-6.1-terra', effort: 'none' }), 'openai-api takes effort none');
 }

@@ -129,7 +129,7 @@ public static class C5ChestMemTests
         string Between(string s, string a, string b) { int i = s.IndexOf(a, StringComparison.Ordinal); if (i < 0) return ""; int j = s.IndexOf(b, i + a.Length, StringComparison.Ordinal); return j < 0 ? s.Substring(i) : s.Substring(i, j - i); }
         string facts = Between(Src("AIBrain.CraftScript.cs"), "private static void CraftMaterialFacts(", "\n    }\n");
         string craftOf = Between(Src("AIPlanner.Materials.cs"), "PlanCraftCost CraftOf(string item, string where)", "crafts[k] = c; return c;");
-        string sm = Src("AISmelt.cs"), mats = Between(sm, "internal static void Materials(World w, Entity p, Known k, ObjectID id,", "\n    }\n");
+        string sm = Src("AISmelt.cs"), mats = Between(sm, "internal static void MaterialsSeen(World w, Entity p, Known k, ObjectID id,", "\n    }\n");
         // 보고 사실 층 상자 재료 S5: the chests beside a station are the report's chest stock's near scope (AIChestStock.Near: the table's base
         // chests, the memory outside) in view or not; a chest no one read inside is unseen (the walk goes to look)
         Program.Check(facts.Contains("var near = chestsCounted ? AIChestStock.Near(at, hand ? \"hand\" : where, kind) : null;") && facts.Contains("if (near != null && near.Unseen.Count > 0) f.ChestUnknown = true;") && !facts.Contains("NewestChestCount"),
@@ -142,7 +142,7 @@ public static class C5ChestMemTests
             "C5M-1 wiring: the chests a C5 take may come from are the chest stock's opened ones (the take's errand lists what KnownChests holds)");
         string atShare = Between(Src("AICraft.cs"), "internal static string ShareDrawShortAt(", "\n    }\n");
         Program.Check(facts.Contains("string share = AICraft.ShareDrawShortAt(memTile.Value, counted);") && facts.IndexOf("if (!f.MaterialShort && remembered)") > facts.IndexOf("string share = AICraft.ShareDrawShort(server, player, sel);")
-            && atShare.Contains("AIPlanShare.Need(h.item, h.need, h.bag, owed, h.chests, h.chests - AIShare.NearShared(h.item, tile.x, tile.y, h.chests))") && atShare.Contains("AIShare.ChestDrawCheck(needs)") && atShare.Contains("if (!AITestSwitches.CraftScript"),
+            && atShare.Contains("AIPlanShare.Need(h.item, h.need, h.bag, owed, h.chests, h.chests - AIShare.NearShared(h.item, tile.x, tile.y, h.chests))") && atShare.Contains("AIShare.ChestDrawCheck(needs)") && atShare.Contains("if (have == null || have.Count == 0) return null;"),
             "C5M-M1 wiring: out of view the ① rules make the in-view share check on the remembered counts (read-only share API), after the in-view one");
         string obs = Between(sm,"public static void Observe(World server, Entity player, float3 pos, long unix)", "\n    }\n");
         Program.Check(obs.IndexOf("if (AISmeltRules.EndedEarly(l, unix))") > 0 && obs.IndexOf("if (AISmeltRules.EndedEarly(l, unix))") < obs.IndexOf("seen with none of it") && obs.Contains("expected out in {l.ReadyUnix - unix}s)"),

@@ -51,7 +51,7 @@ public static class MushroomBreakTests
         Program.Check(c.Restands == 0 && c.Stalled(1f) == 0f && c.Tick(true, 10, true, 1f, 1) == AIBreakStand.Verdict.Swing && c.Tick(true, 10, true, 1.1f, 2) == AIBreakStand.Verdict.Swing && c.Tick(true, 10, true, 3.2f, 6) == AIBreakStand.Verdict.Restand,
             "BRS first: the first move is not counted as a restand; the side cell still gets its 2 s and the MaxRestands moves");
         string b = BagTidyTests.Src("AIBreakSkills.cs");
-        int first = b.IndexOf("if (_clock != null && inReach && !_firstChecked)", StringComparison.Ordinal), swing = b.IndexOf("primary = press, aim = true", StringComparison.Ordinal);
+        int first = b.IndexOf("if (_clock != null && inReach && !_firstChecked && !_walk.HoldsDoor)", StringComparison.Ordinal), swing = b.IndexOf("primary = press, aim = true", StringComparison.Ordinal);
         Program.Check(first > 0 && first < swing && b.Contains("AIBreakStand.FirstStand(tp.x - me.x, tp.z - me.z, SideCells(server, player, me, tp), out var to)") && b.Contains("_clock.Restart();")
             && b.Contains("Facts.Add(AIBreakStand.FirstStandNoneText);"),
             "BRS first wiring: the diagonal check comes before the swing input, walks to the side cell, else swings in place");
@@ -236,7 +236,7 @@ public static class MushroomBreakTests
         var onlyA = AIBreakStand.SideCells(10, 1, 9f, 0f, (x, y) => (x, y) == a || (x, y) == b, new List<(int x, int y)> { (9, 0), b }, later);
         Program.Check(onlyA.Count == 1 && onlyA[0] == a && AIBreakStand.UnreachTries == 2, "BRS r2 A/B: B stood at and given up — A (blocked once) is tried once more (하9), not a third time (UnreachTries 2)");
         string bs = BagTidyTests.Src("AIBreakSkills.cs");
-        Program.Check(bs.Contains("if (n < AIBreakStand.UnreachTries) _tried.Remove(c);") && bs.Contains("tried, _unreach.Keys);") && bs.Contains("UnreachableStand(); _nav.Dispose(server);"),
+        Program.Check(bs.Contains("if (n < AIBreakStand.UnreachTries) _tried.Remove(c);") && bs.Contains("tried, _unreach.Keys);") && bs.Contains("UnreachableStand(); _walk.Stop();"),
             "BRS r2 wiring: a failed walk keeps the cell for later (once), the side cells read it");
 
         var c = new AIBreakStand.Clock(10);
@@ -256,7 +256,7 @@ public static class MushroomBreakTests
     static void Wiring()
     {
         string b = BagTidyTests.Src("AIBreakSkills.cs"), g = BagTidyTests.Src("AIBrain.GatherScript.cs"), gs = BagTidyTests.Src("AIGathering.cs");
-        Program.Check(b.Contains("_clock.Tick(inReach, hp, _sides == null || _sides.Count > 0, now, AIMotion.SwingSeq)") && b.Contains("AIBreakStand.Verdict.Restand") && b.Contains("_nav.Start(server, player, _stand, 0.3f, now)"),
+        Program.Check(b.Contains("_clock.Tick(inReach, hp, _sides == null || _sides.Count > 0, now, AIMotion.SwingSeq)") && b.Contains("AIBreakStand.Verdict.Restand") && b.Contains("_walk.Start(server, player, _stand, 0.3f, now)"),
             "BRS wiring: BreakSkill runs the no-damage clock and walks to a side cell on Restand");
         Program.Check(b.Contains("return Finish(SkillStatus.Failed, AIBreakStand.FailText(") && b.Contains("AIBreakStand.WhoseBreak(_clock.Damaged, diff != \"변화 없음\", dropMine, dropOther, _goneStalled) == AIBreakStand.Gone.Other"),
             "BRS wiring: no stand left fails; a target gone without its health taken and no bag change fails (not '부숨')");

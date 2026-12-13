@@ -1007,6 +1007,54 @@
         "planKeys": [],
         "at": null
       }
+    },
+    {
+      "name": "plan_result: explore mode=dig maps to explore:dig",
+      "kind": "plan_result",
+      "ents": [],
+      "d": {
+        "result": "ok",
+        "goal": "explore mode=dig"
+      },
+      "how": {
+        "tile": null,
+        "cell": null
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": null,
+        "planKeys": [
+          "explore:dig"
+        ],
+        "at": null
+      }
+    },
+    {
+      "name": "plan_result: multi-step plan with explore mode=dig",
+      "kind": "plan_result",
+      "ents": [],
+      "d": {
+        "result": "ok",
+        "goal": "gather Wood 10 → explore mode=dig → home"
+      },
+      "how": {
+        "tile": null,
+        "cell": null
+      },
+      "js": {
+        "keys": [],
+        "about": [],
+        "tile": null,
+        "cell": null,
+        "planKeys": [
+          "gather:Wood",
+          "explore:dig",
+          "home"
+        ],
+        "at": null
+      }
     }
   ]
 }

@@ -3,18 +3,13 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 
 public static class ReportStockTests
 {
     static void Check(bool cond, string msg) => Program.Check(cond, msg);
-    static string Esc(string s)
-    {
-        var t = (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", " ");
-        var c = t.ToCharArray();
-        for (int i = 0; i < c.Length; i++) if (c[i] < ' ') c[i] = ' ';
-        return new string(c);
-    }
+    static string Esc(string s) => TestReportInputs.Esc(s);
     static string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
 
     public static void Run()
@@ -25,6 +20,98 @@ public static class ReportStockTests
         PlanShortRender();
         HostEventWiring();
         TidyAskJsonValidity();
+        Stage9bStockValues();
+    }
+
+    // 9b-A19 (P-095 A-H2): the stock / base / inventory pieces are values rendered in Core. Each render is held to the words the old
+    // producer wrote (AIChestAreas.Text, the chest_ids desc, AIGearState.SlotFacts / SlotState, AIInventory.WornText, the places chest
+    // line, AIBaseAreaReport.Fields), and a fact made from a source keeps its words when the source changes after.
+    static void Stage9bStockValues()
+    {
+        // 1 a chest area: "상자 묶음 {id} — 타일 (x,y)~(x+s-1,y+s-1)의 상자 n개, 가장 가까운 것 {near:F0}칸[. 고르면 그 안의 상자를 봄]"
+        var area = new ChestAreaFact { Id = "area:-32,-32,32", MinX = -32, MinY = -32, Size = 32, Count = 45, Near = 31.6f };
+        var fa = new ReportStockFacts { AsOfUnix = 100, ChestAreaLines = new List<StockChestAreaLine> { new StockChestAreaLine { Area = area, OpenedCount = 3, FoodChests = 1, Foods = new List<string> { "Carrot" } } } };
+        var al = AIReportStock.ChestLines(fa, Esc);
+        Check(AIReportStock.AreaText(area, false) == "상자 묶음 area:-32,-32,32 — 타일 (-32,-32)~(-1,-1)의 상자 45개, 가장 가까운 것 32칸"
+              && AIReportStock.AreaText(area, true) == "상자 묶음 area:-32,-32,32 — 타일 (-32,-32)~(-1,-1)의 상자 45개, 가장 가까운 것 32칸. 고르면 그 안의 상자를 봄"
+              && al.Count == 1 && al[0] == "\"상자 묶음 area:-32,-32,32 — 타일 (-32,-32)~(-1,-1)의 상자 45개, 가장 가까운 것 32칸 — 열어 본 것 3개, 마지막으로 열었을 때 음식이 든 상자 1개(Carrot); 상자별 내용은 그 구역에 가서 봄\"",
+            "9b-A19 1. a chest area value renders the old AIChestAreas.Text words (choice and the chests line): " + string.Join("|", al));
+
+        // 2 chest_ids desc: a chest (opened or not), an area, a base pick
+        var ids = new List<StockChestIdRow>
+        {
+            new StockChestIdRow { Id = "chest:2,-2", Kind = StockChestIdKind.Chest, ObjectId = "InventoryChest", Opened = true },
+            new StockChestIdRow { Id = "chest:5,5", Kind = StockChestIdKind.Chest, ObjectId = "CopperChest", Opened = false },
+            new StockChestIdRow { Id = "area:-32,-32,32", Kind = StockChestIdKind.Area, AreaCount = 45 },
+            new StockChestIdRow { Id = "base:main", Kind = StockChestIdKind.Base, Main = true, X = 10, Y = 10, Dist = 34 },
+            new StockChestIdRow { Id = "base:tile:-52,23", Kind = StockChestIdKind.Base, Main = false, X = -52, Y = 23, Dist = 5 },
+        };
+        Check(AIReportStock.ChestIdsJson(ids, Esc) == "[{\"id\":\"chest:2,-2\",\"desc\":\"InventoryChest\"},{\"id\":\"chest:5,5\",\"desc\":\"CopperChest, 안 열어 봄\"},{\"id\":\"area:-32,-32,32\",\"desc\":\"구역 상자 45개\"},{\"id\":\"base:main\",\"desc\":\"본 기지 (10,10) 34칸\"},{\"id\":\"base:tile:-52,23\",\"desc\":\"전초기지 (-52,23) 5칸\"}]",
+            "9b-A19 2. chest_ids desc from the row's values: the chest's id and ', 안 열어 봄', '구역 상자 n개', AIBasePick.Desc");
+
+        // 3 bag slot state: durability (StateFacts), fill, none (no state key)
+        var inv = new StockInventoryFacts
+        {
+            BagSlots = new List<StockBagSlotFact>
+            {
+                new StockBagSlotFact { Slot = 10, Item = "CopperPickaxe", Variation = 0, Amount = 12, MaxDurability = 120, Count = 1 },
+                new StockBagSlotFact { Slot = 11, Item = "WateringCan", Variation = 0, Amount = 3, MaxFullness = 10, Count = 1 },
+                new StockBagSlotFact { Slot = 12, Item = "Wood", Variation = 0, Amount = 15, Count = 15 },
+            },
+            // 4 worn slots: the full wear words with the role's meaning (as SlotState), a fill, none; then the tail as said
+            Worn = new List<StockWornSlotFact>
+            {
+                new StockWornSlotFact { Name = "head", Slot = 42, Item = "CopperHelm", Variation = 0, Amount = 0, MaxDurability = 120, Role = GearRole.Armor, Count = 1 },
+                new StockWornSlotFact { Name = "offhand", Slot = 48, Item = "WateringCan", Variation = 1, Amount = 3, MaxFullness = 10, Count = 1 },
+                new StockWornSlotFact { Name = "lantern", Slot = 50, Item = "Lantern", Variation = 0, Amount = 1, Count = 1 },
+            },
+            EquipmentTail = ". 착용 프리셋 1/2. 가방 조작 가능",
+        };
+        string invJson = AIReportStock.InventoryActionsJson(new ReportStockFacts { Inventory = inv }, Esc);
+        string worn0 = "head[42]=CopperHelm(변형 0, " + AIGearWear.StateText(0, 120, GearRole.Armor) + ", 개수 1)";
+        Check(invJson.StartsWith("{\"bag_slots\":[{\"slot\":10,\"item\":\"CopperPickaxe\",\"variation\":0,\"state\":\"닳음(내구도 12/120, 10%)\",\"count\":1},{\"slot\":11,\"item\":\"WateringCan\",\"variation\":0,\"state\":\"채움 3/10\",\"count\":1},{\"slot\":12,\"item\":\"Wood\",\"variation\":0,\"count\":15}],")
+              && AIReportStock.WornText(inv.Worn) == "착용: " + worn0 + ", offhand[48]=WateringCan(변형 1, 채움 3/10, 개수 1), lantern[50]=Lantern(변형 0, 개수 1)"
+              && invJson.Contains("\"equipment\":\"착용: " + worn0 + ", offhand[48]=WateringCan(변형 1, 채움 3/10, 개수 1), lantern[50]=Lantern(변형 0, 개수 1). 착용 프리셋 1/2. 가방 조작 가능\"")
+              && AIReportStock.WornText(new List<StockWornSlotFact>()) == "착용: 없음" && AIReportStock.WornText(null) == "착용: 없음",
+            "9b-A19 3·4. bag slot state (StateFacts / 채움 / none) and the worn slots (StateText with the role / 채움 / none, '착용: 없음') from values, the tail after them: " + invJson);
+
+        // 5 places chest lines: a chest seen 2 minutes before the report, a chest never seen, an area's nearest chest in the main base
+        var fp = new ReportStockFacts
+        {
+            AsOfUnix = 1000,
+            PlaceChests = new List<StockPlaceChestRow>
+            {
+                new StockPlaceChestRow { Key = "chest:InventoryChest@2,-2", Dist = 3.4f, InMain = true, SeenUnix = 880 },
+                new StockPlaceChestRow { Key = "chest:CopperChest@9,9", Dist = 12.6f },
+                new StockPlaceChestRow { Key = "chest:CopperChest@-32,-1", IsChestArea = true, Dist = 32f, AreaId = "area:-32,-32,32", AreaCount = 45, InMain = true },
+            },
+        };
+        var pl = AIReportStock.PlacesChestLines(fp);
+        Check(pl.Count == 3 && pl[0].Text == "chest:InventoryChest@2,-2 공용 상자, 3칸, 기지 안, 2분 전에 봄" && pl[1].Text == "chest:CopperChest@9,9 공용 상자, 13칸"
+              && pl[2].Text == "chest:CopperChest@-32,-1 공용 상자, 32칸 — area:-32,-32,32 구역의 상자 45개 중 가장 가까운 것, 기지 안" && pl[2].IsChestArea && pl[0].Key == "chest:InventoryChest@2,-2",
+            "9b-A19 5. places chest lines from the row's values and the report's time: " + string.Join("|", pl.ConvertAll(x => x.Text)));
+
+        // 6 the base area fields: the fact read off the record renders Fields' bytes, inside base after the outposts; the record changed
+        // after the read leaves the fact's words as they were
+        var rec = new AreaRecord { Source = "llm", Member = "claude", Unix = 1000 };
+        rec.ZonesChosen.AddRange(new[] { "A", "B" }); rec.SetInside(new[] { (0, 0), (1, 0), (2, 0) });
+        rec.Asks.Add(new AreaAsk { No = "①", Place = "북쪽 \"작은\" 공간", More = "밭 옆", Short = "북쪽 밭", State = AIBaseAreaAsk.StOpen, X0 = 6, Y0 = 21, X1 = 12, Y1 = 25, N = 30 });
+        string old = AIBaseAreaReport.Fields(rec, 1600, "기지 벽 3칸 열려 있음", Esc, null, ("범위를 다시 봤어.", 42));
+        var bf = BaseAreaFact.Of(rec, 1600, "기지 벽 3칸 열려 있음", null, ("범위를 다시 봤어.", 42));
+        rec.Member = "gemini"; rec.Asks.Clear(); rec.ZonesChosen.Add("C");
+        var fb = new ReportStockFacts { Base = new StockBaseFacts { HasWhere = true, Distance = 3, Area = bf } };
+        Check(old == ",\"area\":\"본 기지 범위: 구역 2개 3칸, 10분 전 claude 판단 · 호스트에게 물음: ① 북쪽 밭(답 기다림 — 답은 모드가 번호로 읽음, 네 말로는 범위가 그대로임 — 범위를 다시 보라는 말이면 base area_redo) · 기지 벽 3칸 열려 있음\",\"area_notice\":{\"said\":\"범위를 다시 봤어.\",\"ago_s\":42},\"area_ask\":[{\"no\":\"①\",\"place\":\"북쪽 \\\"작은\\\" 공간\",\"more\":\"밭 옆\",\"box\":\"x6~12 y21~25\"}]"
+              && AIBaseAreaReport.FieldsOf(bf, Esc) == old && AIReportStock.BaseJson(fb, Esc).EndsWith(",\"distance\":3" + old + "}")
+              && AIBaseAreaReport.FieldsOf(null, Esc) == "" && AIReportStock.BaseJson(new ReportStockFacts(), Esc) == "\"base\":{\"where\":\"\",\"distance\":0}",
+            "9b-A19 6. base area fields from the fact read at Gather equal Fields' bytes, sit after outposts, and keep their words when the record changes: " + AIReportStock.BaseJson(fb, Esc));
+
+        // 7 the producers hand values over (no words made in Gather for these pieces)
+        string facts = Src("AIBase.Facts.cs"), invSrc = Src("AIInventory.cs"), areas = Src("AIChestAreas.cs");
+        Check(facts.Contains("Area = AIChestAreas.Fact(a, c => new int2(c.X, c.Y), pos.xz),") && !facts.Contains("AreaText =") && !facts.Contains("Desc =") && !facts.Contains("Text = $")
+              && facts.Contains("var inv = new StockInventoryFacts { Worn = AIInventory.WornFacts(server, player), EquipmentTail = AIInventory.EquipmentTail(server, player) };")
+              && invSrc.Contains("var inv = new StockInventoryFacts { Worn = WornFacts(world, player), EquipmentTail = EquipmentTail(world, player) };") && !invSrc.Contains("PromptLine(World world, Entity player)")
+              && areas.Contains("=> AIReportStock.AreaText(Fact(a, tile, pos), choice);"),
+            "9b-A19 7. AIBase.Facts / AIInventory.ReportJson hand over area, chest_ids, bag slot and worn slot values; AIChestAreas.Text renders through the same Core words");
     }
 
     static ReportStockFacts Sample()
@@ -63,8 +150,6 @@ public static class ReportStockTests
             Scope = "base:base",
             Label = AIStockScope.BaseMainLabel,
             Summed = 1,
-            Read = true,
-            ReadMs = (unix - 2) * 1000L,
             Stale = false,
             Items = new Dictionary<string, int>(StringComparer.Ordinal) { ["CopperOre"] = 25, ["CarrotSeed"] = 4 },
         };
@@ -77,25 +162,28 @@ public static class ReportStockTests
         };
         var inv = new StockInventoryFacts
         {
-            Equipment = "착용: 없음. 가방 조작 가능\tOK",
-            BagSlots = new List<StockBagSlotFact> { new StockBagSlotFact { Slot = 0, Item = "Wood", Variation = 0, Count = 15 } },
+            EquipmentTail = ". 가방 조작 가능\tOK",
+            BagSlots = new List<StockBagSlotFact> { new StockBagSlotFact { Slot = 0, Item = "Wood", Variation = 0, Count = 15 }, new StockBagSlotFact { Slot = 3, Item = "HealingPotion", Variation = 0, Count = 2, Usable = true } },
             ChestIds = new List<StockChestIdRow>
             {
-                new StockChestIdRow { Id = "chest:2,-2", Desc = "InventoryChest" },
-                new StockChestIdRow { Id = "chest:-32,-1", Desc = "CopperChest" },
-                new StockChestIdRow { Id = "base:main", Desc = "본 기지 (0,0), 3칸" },
+                new StockChestIdRow { Id = "chest:2,-2", Kind = StockChestIdKind.Chest, ObjectId = "InventoryChest", Opened = true },
+                new StockChestIdRow { Id = "chest:-32,-1", Kind = StockChestIdKind.Chest, ObjectId = "CopperChest", Opened = true },
+                new StockChestIdRow { Id = "base:main", Kind = StockChestIdKind.Base, Main = true, X = 0, Y = 0, Dist = 3 },
             },
         };
         return new ReportStockFacts
         {
             AsOfUnix = unix,
-            AsOfUnixMs = unix * 1000L,
             Base = new StockBaseFacts
             {
-                Where = "코어 (0,0)",
+                HasWhere = true,
+                MainSet = false,
+                MainX = 0,
+                MainY = 0,
+                MainBy = "",
                 Distance = 3,
                 Outposts = new List<StockOutpostFact> { new StockOutpostFact { Id = "tile:100,0", By = "호스트", X = 100, Y = 0, Dist = 100f, Standing = false } },
-                AreaPart = "",
+                Area = null,
             },
             Chests = new List<StockChestRow> { baseChest, outChest },
             OutsideLines = new List<StockOutsideLine>
@@ -104,11 +192,11 @@ public static class ReportStockTests
             },
             Stations = new List<StockStationRow>
             {
-                new StockStationRow { Key = "station:Furnace@2,1", Kind = "station", Id = "Furnace", X = 2, Y = 1, HasTile = true, InView = true },
-                new StockStationRow { Key = "station:CopperWorkbench@-1,2", Kind = "station", Id = "CopperWorkbench", X = -1, Y = 2, HasTile = true, InView = false },
-                new StockStationRow { Key = "station:SalvageAndRepairStation@3,2", Kind = "station", Id = "SalvageAndRepairStation", X = 3, Y = 2, HasTile = true, InView = false },
-                new StockStationRow { Key = "pot:CookingPot@-1,3", Kind = "pot", Id = "CookingPot", X = -1, Y = 3, HasTile = true, InView = false },
-                new StockStationRow { Key = "", Kind = "station", Id = "TinWorkbench", X = 0, Y = 0, HasTile = false, InView = true },
+                new StockStationRow { Key = "station:Furnace@2,1", Kind = "station", Id = "Furnace", X = 2, Y = 1, InView = true },
+                new StockStationRow { Key = "station:CopperWorkbench@-1,2", Kind = "station", Id = "CopperWorkbench", X = -1, Y = 2, InView = false },
+                new StockStationRow { Key = "station:SalvageAndRepairStation@3,2", Kind = "station", Id = "SalvageAndRepairStation", X = 3, Y = 2, InView = false },
+                new StockStationRow { Key = "pot:CookingPot@-1,3", Kind = "pot", Id = "CookingPot", X = -1, Y = 3, InView = false },
+                new StockStationRow { Key = "", Kind = "station", Id = "TinWorkbench", X = 0, Y = 0, InView = true },
             },
             Scopes = new List<StockPart> { basePart, knowPart },
             BagStorable = new List<StockBagStorable> { new StockBagStorable { Item = "Wood", Count = 15 } },
@@ -117,8 +205,8 @@ public static class ReportStockTests
             FarmSeedsInChests = 6,
             PlaceChests = new List<StockPlaceChestRow>
             {
-                new StockPlaceChestRow { Key = "chest:InventoryChest@2,-2", IsChestArea = false, Dist = 3f, Text = "chest:InventoryChest@2,-2 공용 상자, 3칸, 기지 안" },
-                new StockPlaceChestRow { Key = "chest:CopperChest@-32,-1", IsChestArea = true, Dist = 32f, Text = "chest:CopperChest@-32,-1 공용 상자, 32칸 — area:-32,-32,32 구역의 상자 45개 중 가장 가까운 것" },
+                new StockPlaceChestRow { Key = "chest:InventoryChest@2,-2", IsChestArea = false, Dist = 3f, InMain = true },
+                new StockPlaceChestRow { Key = "chest:CopperChest@-32,-1", IsChestArea = true, Dist = 32f, AreaId = "area:-32,-32,32", AreaCount = 45 },
             },
         };
     }
@@ -128,7 +216,7 @@ public static class ReportStockTests
         var f = Sample();
         string frag = "{" + AIReportStock.BaseAndChestsFields(f, Esc) + ",\"inventory_actions\":" + AIReportStock.InventoryActionsJson(f, Esc) + "}";
         var doc = JsonDocument.Parse(frag).RootElement;
-        Check(doc.GetProperty("base").GetProperty("where").GetString() == "코어 (0,0)"
+        Check(doc.GetProperty("base").GetProperty("where").GetString() == "코어 구역 귀환 지점 (0,0), 기본값"
               && doc.GetProperty("base").GetProperty("distance").GetInt32() == 3
               && doc.GetProperty("base").GetProperty("outposts").GetArrayLength() == 1,
             "RG4-1 base renders where, distance and outposts from ReportStockFacts");
@@ -141,11 +229,24 @@ public static class ReportStockTests
         var inv = doc.GetProperty("inventory_actions");
         Check(inv.GetProperty("equipment").GetString() == "착용: 없음. 가방 조작 가능 OK"
               && inv.GetProperty("chest_ids").GetArrayLength() == 3
-              && inv.GetProperty("bag_slots").GetArrayLength() == 1,
+              && inv.GetProperty("bag_slots").GetArrayLength() == 2,
             "RG4-4 inventory_actions renders chest_ids and escapes control chars via unified Esc");
+        string invJson = AIReportStock.InventoryActionsJson(f, Esc);
+        var ops = inv.GetProperty("operations").EnumerateArray().Select(x => x.GetString()).ToArray();
+        Check(invJson.Contains("{\"slot\":0,\"item\":\"Wood\",\"variation\":0,\"count\":15}")
+              && invJson.Contains("{\"slot\":3,\"item\":\"HealingPotion\",\"variation\":0,\"count\":2,\"usable\":true}")
+              && ops.SequenceEqual(new[] { "equip", "unequip", "hold", "store", "take", "drop", "give", "use" }),
+            "RG4-4b a bag slot of a usable kind adds usable:true after count (none on the others); operations end with use");
+        string gather = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBase.Facts.cs"));
+        string invSrc = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIInventory.cs"));
+        string reportJson = invSrc.Substring(invSrc.IndexOf("public static string ReportJson("));
+        Check(gather.Contains("usable: AIInventory.UseKind(AIInventory.Info(a))") && !reportJson.Contains("Usable") && !reportJson.Contains("usable:"),
+            "RG4-4c the usable mark is read from the main bag slot in StockFactsGather (UseKind of its Info); the separate inventory ReportJson does not set it");
         Check(AIReportStock.FarmSeedsCount(f) == 6, "RG4-5 FarmSeedsCount returns int seed total");
         var pls = AIReportStock.PlacesChestLines(f);
-        Check(pls.Count == 2 && pls[0].Key == "chest:InventoryChest@2,-2" && !pls[0].IsChestArea && pls[1].IsChestArea,
+        Check(pls.Count == 2 && pls[0].Key == "chest:InventoryChest@2,-2" && !pls[0].IsChestArea && pls[1].IsChestArea
+              && pls[0].Text == "chest:InventoryChest@2,-2 공용 상자, 3칸, 기지 안"
+              && pls[1].Text == "chest:CopperChest@-32,-1 공용 상자, 32칸 — area:-32,-32,32 구역의 상자 45개 중 가장 가까운 것",
             "RG4-6 PlacesChestLines preserves PlaceLine.Key and IsChestArea flags");
 
         // When team rendering fails (teamShown == null), includeTeamShown: true restores ShownInTeam chests and all-chest area summaries
@@ -156,15 +257,15 @@ public static class ReportStockTests
               && allChests[1].GetString().Contains("CopperChest (-32,-1)"),
             "RG4-6b includeTeamShown restores ShownInTeam base chests when team rendering fails");
         var fArea = Sample();
-        fArea.ChestAreaLines = new List<StockChestAreaLine> { new StockChestAreaLine { AreaText = "area:outside", OpenedCount = 1 } };
-        fArea.ChestAreaLinesAll = new List<StockChestAreaLine> { new StockChestAreaLine { AreaText = "area:all", OpenedCount = 5 } };
+        fArea.ChestAreaLines = new List<StockChestAreaLine> { new StockChestAreaLine { Area = new ChestAreaFact { Id = "area:outside", MinX = -32, MinY = -32, Size = 32, Count = 1, Near = 32f }, OpenedCount = 1 } };
+        fArea.ChestAreaLinesAll = new List<StockChestAreaLine> { new StockChestAreaLine { Area = new ChestAreaFact { Id = "area:all", MinX = -32, MinY = -32, Size = 64, Count = 5, Near = 3f }, OpenedCount = 5 } };
         var normArea = AIReportStock.ChestLines(fArea, Esc, includeTeamShown: false);
         var fullArea = AIReportStock.ChestLines(fArea, Esc, includeTeamShown: true);
         string repSrc = Src("AIPlanReport.cs");
         Check(normArea.Count == 1 && normArea[0].Contains("area:outside")
               && fullArea.Count == 1 && fullArea[0].Contains("area:all")
-              && repSrc.Contains("AIReportStock.BaseAndChestsFields(f.Stock, Esc, includeTeamShown: teamShown == null)"),
-            "RG4-6c area mode switches to ChestAreaLinesAll when includeTeamShown is true, wired from AIPlanReport.Render");
+              && repSrc.Contains("AIReportStock.BaseAndChestsFields(f.Stock, Esc, team)"),
+            "RG4-6c area mode switches to ChestAreaLinesAll when includeTeamShown is true, wired from AIPlanReport.Render via Core TeamRenderResult");
     }
 
     static void BridgeV2()
@@ -173,9 +274,10 @@ public static class ReportStockTests
         string json = AIReportStock.BridgeJson(f);
         var root = JsonDocument.Parse(json).RootElement;
         Check(root.GetProperty("v").GetInt32() == 2, "RG4-7 body.stock v2 sets v=2");
-        Check(root.GetProperty("scopes").GetProperty("base:base").GetProperty("read_ago_s").GetInt32() == 2
+        var baseScope = root.GetProperty("scopes").GetProperty("base:base");
+        Check(!baseScope.TryGetProperty("read_ago_s", out _) && baseScope.GetProperty("stale").ValueKind == JsonValueKind.False
               && root.GetProperty("scopes").GetProperty("know").GetProperty("items").GetProperty("CarrotSeed").GetInt32() == 6,
-            "RG4-8 body.stock v2 includes scopes with base read_ago_s/stale and know items");
+            "RG4-8 body.stock v2 includes scopes with base stale (no read_ago_s: the bridge does not read it) and know items");
         var ol = root.GetProperty("outside_lines");
         Check(ol.GetArrayLength() == 1 && ol[0].GetProperty("line").GetInt32() == 0 && ol[0].GetProperty("items").GetProperty("Wood").GetInt32() == 9,
             "RG4-9 body.stock v2 serializes outside_lines from ReportStockFacts");
@@ -233,18 +335,20 @@ public static class ReportStockTests
 
         string mat = Src("AIPlanner.Materials.cs");
         int rf = mat.IndexOf("private static void ReceiveFill(", StringComparison.Ordinal);
-        string rfBody = rf > 0 ? mat.Substring(rf, Math.Min(1200, mat.Length - rf)) : "";
+        int rfEnd = rf > 0 ? mat.IndexOf("\n    }\n", rf, StringComparison.Ordinal) : -1;
+        string rfBody = rf > 0 ? mat.Substring(rf, rfEnd > rf ? rfEnd - rf : mat.Length - rf) : "";
         Check(!rfBody.Contains("AIPlanMaterials.ShortText(") && rfBody.Contains("f.NoRoute.Count > 0"),
             "RG4-20 ReceiveFill omits ShortText from events and keeps only NoRoute");
     }
 
     static void HostEventWiring()
     {
-        string pl = Src("AIPlanner.cs"), goals = Src("AIGoals.cs"), sr = Src("AIShare.StoreRoute.cs"), places = Src("AIPlaces.cs"), gat = Src("AIReportGather.cs");
+        string pl = Src("AIPlanner.cs") + "\n" + Src("AIPlanner.Events.cs") + "\n" + Src("AIPlanner.Delivery.cs"), goals = Src("AIGoals.cs"), sr = Src("AIShare.StoreRoute.cs"), places = Src("AIPlaces.cs"), gat = Src("AIReportGather.cs");
         Check(pl.Contains("public bool ChestHostEvent;")
               && pl.Contains("internal static void NoteChestHostEvent() { S.ChestHostEvent = true; S._chestHostGen++; }")
-              && pl.Contains("internal static void ClearEvents() { _events.Clear(); S.ChestHostEvent = false; }")
-              && pl.Contains("S.Failures.Clear(); _events.Clear(); S.ChestHostEvent = false;"),
+              && pl.Contains("internal static void ClearEvents(bool resetSeq = false)")
+              && pl.Contains("S.ChestHostEvent = false;")
+              && pl.Contains("S.Failures.Clear(); ClearEvents();"),
             "RG4-21 AIPlanner stores, versions and clears ChestHostEvent flag");
         Check(goals.Contains("AIPlanner.NoteChestHostEvent();")
               && sr.Contains("AIPlanner.NoteChestHostEvent();")
@@ -263,12 +367,16 @@ public static class ReportStockTests
         Check(!putPart.StartsWith(",", StringComparison.Ordinal) && putPart.StartsWith("\"put\":", StringComparison.Ordinal),
             "RG4-24 PutPart emits no leading comma");
 
+        var bagRows = BagTidyDraft.CopyRows(new List<AIBagTidy.Row> { new AIBagTidy.Row { Item = "Mushroom", N = 4, To = "[음식] -2,1", Word = "음식" } });
+        var soonRows = BagTidyDraft.CopyRows(new List<AIBagTidy.Row> { new AIBagTidy.Row { Item = "Torch", N = 5, To = "[설치물] -1,2", Word = "횃불" } });
+        var putCopy = BagTidyDraft.CopyRows(putRows);
+        var keptCopy = BagTidyDraft.CopyKept(new List<AIBagTidy.KeptRow> { new AIBagTidy.KeptRow { Item = "Wood", Keep = 0, LeftMinutes = 50 } });
         var cases = new[]
         {
-            new BagTidyDraft { HasTidyAsk = true, ShowBag = true, BagLine = "Mushroom 4→[음식] -2,1 (음식)" },
-            new BagTidyDraft { HasTidyAsk = true, ShowSoon = true, SoonLine = "Torch 5→[설치물] -1,2 (횃불)" },
-            new BagTidyDraft { HasTidyAsk = true, PutPartJson = putPart },
-            new BagTidyDraft { HasTidyAsk = true, ShowBag = true, BagLine = "Mushroom 4→[음식] -2,1", ShowSoon = true, SoonLine = "Torch 5→[설치물] -1,2", PutPartJson = putPart, KeptJson = AIBagTidy.KeptJson("Wood 전부(50분)", Esc) },
+            new BagTidyDraft { HasTidyAsk = true, ShowBag = true, BagRows = bagRows },
+            new BagTidyDraft { HasTidyAsk = true, ShowSoon = true, SoonRows = soonRows },
+            new BagTidyDraft { HasTidyAsk = true, PutRows = putCopy },
+            new BagTidyDraft { HasTidyAsk = true, ShowBag = true, BagRows = bagRows, ShowSoon = true, SoonRows = soonRows, PutRows = putCopy, KeptRows = keptCopy },
         };
         for (int i = 0; i < cases.Length; i++)
         {

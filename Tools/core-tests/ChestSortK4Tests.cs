@@ -161,11 +161,11 @@ public static class ChestSortK4Tests
             clear = Body(share, "public static void ChestSortClear("), cmd = Body(share, "private static void RolesCommand(");
         string taken = Body(share, "public static void ChestTaken("), mark = Body(Src("AIPlanner.ChestSort.cs"), "private static ChestPlaceDecision ChestMarkPlan("),
             markTaken = Body(Src("AIPlanner.ChestSort.cs"), "private static void ChestMarkTaken("), roles = Body(share, "private static ChestRoleStore Roles("), save = Body(share, "private static void SaveRoles(");
-        Check(judge.Contains("var roles = RolesFor(server, b, rows, live);") && judge.Contains("Roles = roles,") && !judge.Contains("TakeSpare")
+        Check(judge.Contains("RolesFor(server, b, rows, live)") && judge.Contains("Roles = roles,") && !judge.Contains("TakeSpare")
               && judge.IndexOf("ChestSortActive", StringComparison.Ordinal) < judge.IndexOf("RolesFor(", StringComparison.Ordinal),
             "3-1 the check on the roles (behind ChestSortActive); the check itself gives no spare a group (review-k34 B1)");
         Check(taken.Contains("if (t != null && AIChestSort.TakeSpare(t, d.Assign, d.AssignGroup, Unix))") && !mark.Contains("ChestTaken(") && markTaken.Contains("AIShare.ChestTaken(d);")
-              && Src("AIPlaces.cs").Contains("if (!cd.Allow) { if (fresh) { AIPlanner.AddEvent(cd.Why, true); if (host) AIPlanner.NoteChestHostEvent(); AIShare.ChestTaken(cd); } }")
+              && Src("AIPlaces.cs").Contains("if (!cd.Allow) { if (fresh) { AIPlanner.AddEventRecord(EventRecord.StorageChestPlace(cd.Fact, host ? \"host\" : g.source), force: true); if (host) AIPlanner.NoteChestHostEvent(); AIShare.ChestTaken(cd); } }")
               && Src("AIGoals.cs").Contains("AIShare.ChestTaken(d);   // review-k34 B1: a skip taken") && Src("AIBody.Commands.cs").Contains("AIShare.ChestTaken(d);   // the test command taken"),
             "review-k34 B1 wiring: a spare takes the group only when the decision is taken (a place goal, a plan set, the host / test command) — never when a plan is only judged or an answer dropped");
         Check(rolesFor.Contains("if (ScopeOfBase(b) != ChestSortScope.Full) return null;") && cmd.Contains("if (ScopeOfBase(b) != ChestSortScope.Full)")

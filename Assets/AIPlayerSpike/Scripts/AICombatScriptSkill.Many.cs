@@ -46,7 +46,7 @@ public sealed partial class CombatScriptSkill
             if (cat == CombatFightCategory.ManyRanged)
             {
                 // 1:1 → ⑥r: the ranged weapon in the hand (ManySlot of the observation, else a pick now)
-                if (!_st.Ranged && AICombatSwitch.ManyRanged && AICombatSwitch.Ranged) { int k = AICombatArms.PickRanged(server, player, _st, "many", out var arm); if (k >= 0) { _st.RangedSlot = k; _st.RangedRecoil = arm.Recoil; _st.Ranged = true; _st.Wields++; _shSwapAt = now; _st.SwapAt = now; } }
+                if (!_st.Ranged) { int k = AICombatArms.PickRanged(server, player, _st, "many", out var arm); if (k >= 0) { _st.RangedSlot = k; _st.RangedRecoil = arm.Recoil; _st.Ranged = true; _st.Wields++; _shSwapAt = now; _st.SwapAt = now; } }
                 if (_st.Ranged) _st.RangedWhy = "many";
                 if (target != null) AIBrain.CombatScriptSetHeld(target.E);   // 재검수 2 차단 1: the held one's own record from the shift on
                 _shSeeking = false; _st.RangedFirst = false;
@@ -86,6 +86,7 @@ public sealed partial class CombatScriptSkill
         // the flight tried again (재검수 R2): first; meanwhile no shot, walk away and dodge (the frame's NoStrike)
         if (_st.FleeRetry && FleeRetryGo(server, player, sense, target, now)) { ManyEnd(now, "flee"); return Flee(server, player, now); }
         ManyThreats(server, player, now, sense, hurt);
+        if (_st.GuardOnly && GuardOnlyStep(server, player, sense, ref target, now, out var guardOut)) { ManyEnd(now, "guard"); return guardOut; }
         // OffTarget of a hold / a flight tried again: nobody of the threats has targeted me for HoldOffTargetSeconds
         if ((_st.FleeRetry || _st.HoldNoStrike) && ManyAllOff(now, P))
         {
@@ -97,46 +98,40 @@ public sealed partial class CombatScriptSkill
         foreach (var ge in sense.Gone)
             if (_mm.Foes.ContainsKey(ge.Index)) { try { if (AITargetEnd.How(em, ge, 0, out _) == SkillEnd.Killed) _mm.Killed(ge.Index, now); } catch { } }
         _st.Progress(-2, (int)Math.Min(int.MaxValue, _mm.DamageSum), hurt, now);
-        if (_st.Stuck(now, P))
+        if (!GuardApproachActive && _st.Stuck(now, P))
         {
-            string sw = $"진척 없음 {_st.StuckFor(now):F0}초(여럿: 어느 위협 체력도 그대로이고 처치도 없고 나도 안 맞음)";
-            if (AICombatScript.StuckAnswerDue(_st.StuckAnswers, _st.Category, P))
-            {
-                _st.StuckAnswers++; ManyEnd(now, "stuck");
-                AIPlayerSpikeMod.Log($"COMBAT-SCRIPT answer fight=#{_st.FightN} branch=stuck answer=flee why='{sw}' cat={AICombatHandoff.Word(_st.Category)} (⑥r)");
-                return Leave(server, player, sense, target, sw, now, false, true);
-            }
+            string sw = $"진척 없음 {AIFmt.F(_st.StuckFor(now), 0)}초(여럿: 어느 위협 체력도 그대로이고 처치도 없고 나도 안 맞음)";
+            ManyEnd(now, "stuck");
+            return HandleStuck(server, player, sense, target, sw, now);
         }
         // 3.8 / 검수 1 중요 4: RangedStuckSeconds from the first shot after the last damage on any threat, with a shot in it and none still flying
         _mm.NoteShots(_st.Shots, now);
         if (_st.Ranged && _mm.RangedStuck(now, _shots.Count > 0, P))
         {
             ManyEnd(now, "noProgress");
+            if (_st.GuardOnly) return EndGuardHelp($"동료 돕기 중단 — 원거리 진척 없음(여럿) {AIFmt.F(P.RangedStuckSeconds, 0)}초");
             return Leave(server, player, sense, target, $"원거리 진척 없음(여럿) {P.RangedStuckSeconds:F0}초", now, false, true);
         }
-        // the hold (fleerest): ends at a hit or HoldMaxSeconds; the rest: as the fighting body's
         if (_st.HoldNoStrike && _st.HasArm && (hurt || now - _st.HoldStartAt >= P.HoldMaxSeconds)) { _st.EndHold(now); AIPlayerSpikeMod.Log($"COMBAT-SCRIPT hold end fight=#{_st.FightN} why={(hurt ? "hit" : "cap")} (⑥r)"); }
-        if (_st.RestNoHealthLeave && now - _holdAt >= P.RuleSeconds)
+        if (!_st.GuardOnly)
         {
-            _holdAt = now;
-            if (!AIBrain.CombatScriptFleeRestNow(_st.HeldId, sense.Hp, now)) { _st.EndHold(now); _st.RestNoHealthLeave = false; }
+            string noArm = _st.Ranged ? KeepRanged(server, player, sense, target, now) : KeepWeapon(server, player, target, now);
+            if (noArm != null) { ManyEnd(now, "weapon"); return Leave(server, player, sense, target, "무기 — " + noArm, now); }
         }
-        // the weapon (KeepRanged: no ranged weapon left → the melee one, ⑥m from then on)
-        string noArm = _st.Ranged ? KeepRanged(server, player, sense, target, now) : KeepWeapon(server, player, target, now);
-        if (noArm != null) { ManyEnd(now, "weapon"); return Leave(server, player, sense, target, "무기 — " + noArm, now); }
         // the target (3.7) — PickTarget is the frame's; the held enemy follows it
         // the escape rows with the other threats (3.10)
-        if (target != null && now - _interimAt >= P.RuleSeconds)
+        EnsureEngageClock(now);
+        if (!_st.GuardOnly && target != null && now - _interimAt >= P.RuleSeconds)
         {
             _interimAt = now;
             var others = new List<AICombatSense.Foe>();
             foreach (var f in _mF) if (f.E != target.E && f.TargetsMe && ManyKindOf(server, f) != ManyKind.Unknown) others.Add(f);   // a guessed kind too (its hit estimated when not read)
             var call = AICombatRules.Escape(server, player, target, sense, _st, now, others, AIBrain.CombatScriptSeen);   // 검수 1 차단 1: each enemy's own seen hit
-            if (call.Health && _st.RestNoHealthLeave) call = CombatCall.None;
             if (call.Health && (_st.FleeRetry || _st.HoldNoStrike && !_st.HasArm && _st.CannotFlee(now))) call = CombatCall.None;
             if (AICombatDecide.Acts(call, P)) { ManyEnd(now, "leave"); return Leave(server, player, sense, target, "이탈 규칙(여럿) — " + call.Why + " (규칙 " + call.Rule + ")", now, call.Health); }
         }
         var eat = EatStep(server, player, sense, target, now);
+        if (GuardApproachTick(server, player, now, sense, target, eat, out var gaIn)) return gaIn;
 
         // ---- the frame
         uint st0 = 0; float cdLeft = _st.Ranged ? RangedLeft(server, player, out st0) : 0f;
@@ -213,8 +208,9 @@ public sealed partial class CombatScriptSkill
         {
             if (f.Hp <= 0 || f.Dist > P.ManyDropTiles) continue;
             bool on = f.TargetsMe || AICombatScript.HitTargetsMe(false, f.HitMeAt > -900f ? now - f.HitMeAt : -1f, P);
-            bool lately = now - f.TargetsMeAt < P.HoldOffTargetSeconds;   // 검수 1 사소 2: a target that blinks stays in the list (its gate waits NotTargetingOpenSeconds)
-            if (!on && !lately && !(f.Dist <= P.ManyThreatTiles && AIBrain.CombatScriptIsThreat(f.E))) continue;
+            bool lately = now - f.TargetsMeAt < P.HoldOffTargetSeconds;
+            bool guardT = _st.GuardOnly && AIBrain.EntityKey(f.E) == _st.GuardTarget;
+            if (!on && !lately && !guardT && !(f.Dist <= P.ManyThreatTiles && AIBrain.CombatScriptIsThreat(f.E))) continue;
             var k = ManyKindOf(server, f);
             var t = new ManyThreat { Id = f.E.Index, Name = f.Name, Kind = k, X = f.Pos.x, Y = f.Pos.z, Dist = f.Dist, Hp = f.Hp, TargetsMe = on, HitIn = 99f };
             t.Chase = f.Kind != null && f.Kind.Chase > 0f ? f.Kind.Chase : P.FoeChaseFallback;
@@ -295,9 +291,7 @@ public sealed partial class CombatScriptSkill
     private ManyKind ManyKindOf(World server, AICombatSense.Foe f)
     {
         if (_mKind.TryGetValue(f.E, out var k)) return k;
-        bool charge = false;
-        try { var th = AICombatSense.ThreatOf(server.EntityManager, f.E, f.Id); k = AICombatMany.KindOf(th); charge = th.Charge || (th.OtherAttacks ?? "") == "charge"; if (k == ManyKind.Guess && (!th.Known || !th.Melee)) _mGuessBlind.Add(f.E); if (AICombatMany.GuessJump(th)) GuessJumpSeen(f); if (AICombatMany.GuessShot(th)) GuessShotSeen(f); } catch { k = ManyKind.Guess; _mGuessBlind.Add(f.E); }
-        if ((k == ManyKind.Charge || k == ManyKind.Guess && charge) && !AICombatSwitch.Commit) { k = ManyKind.Unknown; _mGuessBlind.Remove(f.E); }   // the charge kind with its body off: kept out of, never struck
+        try { var th = AICombatSense.ThreatOf(server.EntityManager, f.E, f.Id); k = AICombatMany.KindOf(th); if (k == ManyKind.Guess && (!th.Known || !th.Melee)) _mGuessBlind.Add(f.E); if (AICombatMany.GuessJump(th)) GuessJumpSeen(f); if (AICombatMany.GuessShot(th)) GuessShotSeen(f); } catch { k = ManyKind.Guess; _mGuessBlind.Add(f.E); }
         _mKind[f.E] = k; return k;
     }
     // the line to one threat: the target's every FireLineSeconds (FireNow), the others' every 0.3 s

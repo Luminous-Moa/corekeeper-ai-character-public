@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using PugTilemap;
 using Unity.Entities;
@@ -5,46 +6,88 @@ using Unity.Mathematics;
 
 public static partial class AIBrain
 {
-    // 못 본 곳 파기 (사용자 결정 2026-11-15 "파고 들어가게 고치자", MoveRunParams.DigBlindMaxWalls): the build's one entry (AIBrain.Candidates.Explore.cs
-    // BlindDigWhy / DigOutSteps blind) — wanted while the move rules are in charge of an exploration or of a dest step with no walk
-    // to its destination (MoveScriptDestDigs), DigBlindMaxWalls > 0 (0: 비활성); the order of the remembered exploration
-    // ends (MoveBlindRules.Order: toward the destination / the most not-seen ground); why a planned way is not offered (the limits,
-    // the base's own edge, or in-base placed walls).
-    internal static bool MoveScriptBlindWanted(List<AICandidate> lCraft) => MoveScriptInCharge && MoveRunParams.For(AIAgent.Cur.Id).DigBlindMaxWalls > 0
-        && (Goal.kind == GoalKind.Explore || (MoveRunState.IsDest(Goal.kind) || ChestApproachOn) && MoveScriptDestDigs(lCraft));
-    internal static MoveBlindRules.Queue MoveScriptBlindQueue(World server, Entity player, List<(int x, int y, int novelty, int cost)> ends, int2 me, List<(int x, int y, int r)> avoid)
+    internal static bool IsDigExploreMode => !DestApproachOn && Goal.IsReal && Goal.kind == GoalKind.Explore && Goal.mode == "dig";
+
+    private static MoveRunParams BlindParams(bool fromWatch, bool digMode)
+        => MoveBlindRules.EffectiveParams(MoveRunParams.For(AIAgent.Cur.Id), fromWatch, digMode);
+
+    private static MoveRunParams BlindParams(bool fromWatch)
+        => BlindParams(fromWatch, IsDigExploreMode);
+
+    internal static int BlindMaxFills(bool fromWatch) => Math.Max(0, BlindParams(fromWatch).DigBlindMaxFills);
+
+    internal static bool ExploreBlindWanted(List<AICandidate> lCraft, bool judgedNow)
     {
-        bool hasDest = false; int2 dest = default; var P = MoveRunParams.For(AIAgent.Cur.Id);
-        if (MoveRunState.IsDest(Goal.kind) || ChestApproachOn) hasDest = MoveDest(server, player, out dest, out _);
-        // 호스트문채집 검수 1 M2 (HEAD 결정 (가)): a dest step's ends past the rules' fence (the nearest + DriftTiles, or the body now) are left
-        // out of both orders — no route plan for an end the rules would not pick; digging behind the body stays within the fence
-        float fence = -1f;
-        if (hasDest)
+        var p = MoveRunParams.For(AIAgent.Cur.Id);
+        if (p.DigBlindMaxWalls <= 0 && p.DigBlindMaxFills <= 0) return false;
+        if (MoveScriptInCharge && (Goal.kind == GoalKind.Explore || (MoveRunState.IsDest(Goal.kind) || (DestApproachOn && !DestApproachWalkOnly)) && MoveScriptDestDigs(lCraft) || Goal.kind == GoalKind.Follow && judgedNow)) return true;
+        if (GatherScriptInCharge && judgedNow) return true;
+        return false;
+    }
+
+    internal static MoveBlindRules.Queue MoveScriptBlindQueue(World server, Entity player, List<(int x, int y, int novelty, int cost)> ends, int2 me, List<(int x, int y, int r)> avoid,
+        IList<(int x, int y, float until, int r, MoveBlindRules.BlindRejectKind kind)> blindAvoid, bool fromWatch, ref MoveBlindRules.BlindRejectCounts rejects, int fillAvail = 0, bool digMode = false, FollowHostState followHost = default)
+    {
+        bool hasDest = false; bool useFence = false; int2 dest = default; var P = BlindParams(fromWatch, digMode);
+        if (MoveRunState.IsDest(Goal.kind) || (DestApproachOn && !DestApproachWalkOnly))
         {
-            // 호스트문채집 검수 2 L1: the run of this step only (a step before's St kept its nearest: home reached at 0, the next home step
-            // from 150 got a fence of 150, not the 166 its own first look makes) — none yet: from the body, as the rules' first look
+            hasDest = MoveDest(server, player, out dest, out _);
+            useFence = hasDest;
+        }
+        else if (Goal.kind == GoalKind.Follow && followHost.Known && !followHost.Visible)
+        {
+            hasDest = true;
+            dest = new int2((int)math.round(followHost.X), (int)math.round(followHost.Y));
+        }
+        float fence = -1f;
+        if (useFence)
+        {
             float bodyLine = math.distance((float2)me, (float2)dest);
             fence = _msRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var run) && run.St != null && run.GoalRev == AIGoals.GoalRevision
                 ? run.St.BuildFence(dest.x, dest.y, bodyLine, P) : MoveBlindRules.FenceLine(bodyLine, bodyLine, P);
         }
-        // 검수 1 K1: the unreachable and the avoided left out first; 재검수 K3: two plans for the ends nearest the body, the rest in Pick's order
-        return MoveBlindRules.BuildQueue(ends, me.x, me.y, P, avoid, hasDest, dest.x, dest.y, fence);
+        for (int i = 0; i < ends.Count; i++)
+        {
+            if (!MoveBlindRules.Reachable(me.x, me.y, ends[i].x, ends[i].y, P, fillAvail)) { rejects.OutOfRange++; continue; }
+            if (!MoveBlindRules.InFence(ends[i].x, ends[i].y, hasDest, dest.x, dest.y, fence)) continue;
+            if (MoveBlindRules.Covered(ends[i].x, ends[i].y, avoid) && MoveBlindRules.TryAvoidRejectKind(ends[i].x, ends[i].y, blindAvoid, out var ak))
+                rejects.Add(ak);
+        }
+        return MoveBlindRules.BuildQueue(ends, me.x, me.y, P, avoid, hasDest, dest.x, dest.y, fence, fillAvail);
     }
-    // heap (재검수 K2): the refusal holds for the neighbours too (the base's edge) — not the walls / walked tiles limits
-    internal static string MoveScriptBlindNo(TunnelPlan plan, out bool heap)
+
+    internal static string MoveScriptBlindNo(TunnelPlan plan, bool fromWatch, bool allowEdge, out bool heap, out MoveBlindRules.BlindRejectKind rejectKind, bool isWallEnd = false, bool digMode = false)
     {
         heap = false;
-        string no = MoveBlindRules.WayNo(plan.walls.Count, plan.path.Count, MoveRunParams.For(AIAgent.Cur.Id));
-        if (no != null) return no;
-        heap = true;
-        foreach (var w in plan.walls)
+        rejectKind = MoveBlindRules.BlindRejectKind.None;
+        bool pureWall = isWallEnd && plan.fills.Count == 0;
+        var P = BlindParams(fromWatch, digMode);
+        string no = MoveBlindRules.WayNo(plan.walls.Count, plan.fills.Count, plan.path.Count, P, pureWallEnd: pureWall);
+        if (no != null)
         {
-            if (AIEdge.AnyPlanActive && AIEdge.OpensEdge(w.p)) return $"기지 가장자리 벽 ({w.p.x},{w.p.y})를 지남";
+            rejectKind = !(P.DigBlindUnlimitedWalls && pureWall) && plan.walls.Count > Math.Max(0, P.DigBlindMaxWalls) ? MoveBlindRules.BlindRejectKind.WallLimit
+                : plan.fills.Count > Math.Max(0, P.DigBlindMaxFills) ? MoveBlindRules.BlindRejectKind.FillLimit
+                : MoveBlindRules.BlindRejectKind.WalkLimit;
+            return no;
         }
+        heap = true;
+        if (!allowEdge)
+            foreach (var w in plan.walls)
+            {
+                if (AIEdge.AnyPlanActive && AIEdge.OpensEdge(w.p))
+                {
+                    rejectKind = MoveBlindRules.BlindRejectKind.BaseEdge;
+                    return $"기지 가장자리 벽 ({w.p.x},{w.p.y})를 지남";
+                }
+            }
         return null;
     }
-    // the way planned round explosive walls (none: no way), walked with them closed; the dig walk stops at a base edge wall it was not told of
-    internal static TunnelPlan MoveScriptBlindPlan(World server, Entity player, int2 t, out string why) => PlanC(server, player, t, out why, noExplosive: true);
+
+    // Plans a blind dig under the active trapped or normal safety policy with fill cap.
+    internal static TunnelPlan MoveScriptBlindPlan(World server, Entity player, int2 t, bool trapped, Func<int2, ObjectID, bool> placedCloser, out string why, int maxFills = -1)
+        => trapped
+            ? PlanC(server, player, t, out why, noExplosive: true, allowEdge: true, maxFills: maxFills)
+            : PlanC(server, player, t, out why, noExplosive: true, allowEdge: false, closeWall: placedCloser, strictEdge: true, maxFills: maxFills);
+
     internal static void MoveScriptBlindMark(AICandidate c) { c.digBlind = true; c.digAvoidExplosive = true; c.digEdgeOk = new List<int2>(); }
-    internal static string MoveScriptBlindLimits { get { var P = MoveRunParams.For(AIAgent.Cur.Id); return $"벽 {P.DigBlindMaxWalls}개·걷기 {P.DigBlindMaxWalkTiles}칸"; } }
 }

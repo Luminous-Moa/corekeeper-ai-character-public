@@ -18,7 +18,7 @@ public static class AIMineAim
     public const float FaceReach = 0.6f;   // the hit without aiming (position + facing × 0.6)
     // While swinging, the body walks back toward the stand's centre once it is farther than this (pushed by an enemy / another
     // player). With the aim the hit stays on the target up to 0.45 back (0.95 − 0.45 = 0.5 rounds to the next cell); 0.35
-    // keeps 0.1 of room. The arrival radius (0.3, AINavigator) is inside it, so an arrival never starts with a step back.
+    // keeps 0.1 of room. The arrival radius (0.3, AIWalkStep) is inside it, so an arrival never starts with a step back.
     public const float StepBack = 0.35f;
     public const float Arrive = 0.3f;
 

@@ -1,7 +1,7 @@
 // APR: 늦은 감지 · 낮은 체력 (2026-11-28, 설계 4판) — the walk past (Core/AIPassBy.cs), the pre-strike while gathering
 // (Core/AIPreStrike.cs), their ends (Core/AIApproachEnd.cs), the threat history's noWay (Core/AIThreatHistory.cs), the step
 // rules' R1 / R3 with the new enemy distances at the 35 % line (Core/AIStepScript.cs), low_hp (Core/AILowHpTell.cs) and the
-// report priorities (Core/AIPlanInbox.cs). Unity-free; the wiring is read as text.
+// report priorities (Core/AIPlanInbox.cs). RetreatRows runs the game-side producers with a small map.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -13,7 +13,7 @@ public static class ApproachTests
 
     public static void Run()
     {
-        PassBy(); PreStrike(); Ends(); History(); StepRules(); LowHp(); Inbox(); Wiring();
+        PassBy(); PreStrike(); Ends(); History(); StepRules(); RetreatRows(); LowHp(); Inbox(); Wiring();
     }
 
     static PassByIn Slime(float gap = 5f, float remain = 20f) => new PassByIn
@@ -192,6 +192,156 @@ public static class ApproachTests
         Program.Check(p.Rule == "R1-위급물러남", "APR step: the new distances not filled → EnemyDist as before: " + p.Rule);
     }
 
+    // Exercise the game-side row producers on a short corridor. Only the map, observation and body are scene inputs.
+    static void RetreatRows()
+    {
+        const string cb = "AIBrain.Candidates.Combat.cs";
+        string source = @"
+using System;
+using System.Collections.Generic;
+using Unity.Mathematics;
+public class RetreatBuild
+{
+    class SeenEnemy { public int id = 1, entity = 1; public float dist; }
+    class AICandidate
+    {
+        public string kind, key, desc, targetLabel;
+        public int2 tile;
+        public int run;
+        public bool retreatInside, progress, digFillOnly;
+        public (int2, List<int2>) retreatRoute;
+    }
+    class TunnelSkill { public bool IsFastWalk, FillRetreat; public string Key; }
+    class TunnelPlan
+    {
+        public List<int2> path, walls = new List<int2>(), breaks = new List<int2>(), fills = new List<int2>();
+        public bool partial, walkOnly, shutEdge, ShutLeg;
+        public int2 gate;
+        public string frontWords;
+        public int staleOpen, estRestTiles, totalHits;
+        public TunnelPlan edgeLeg;
+        public string FarNote(bool dig) => """";
+        public int BlockCount() => walls.Count;
+        " + RoslynScene.Property("AITunnel.cs", "TunnelPlan", "Open")
+          + RoslynScene.Property("AITunnel.cs", "TunnelPlan", "EstimatedSeconds")
+          + RoslynScene.Property("AITunnel.cs", "TunnelPlan", "RetreatLeg")
+          + RoslynScene.Method("AITunnel.cs", "TunnelPlan", "WalkOpen")
+          + RoslynScene.Method("AITunnel.cs", "TunnelPlan", "RetreatWalk")
+          + RoslynScene.Method("AITunnel.cs", "TunnelPlan", "FillRetreat") + @"
+    }
+    readonly int2 me = new int2(0, 0);
+    object player, tr, objB, cur;
+    RetreatBuild server => this;
+    int left;
+    bool Walkable(int x, int y) => y == 0 && x >= left && x <= 0;
+    TunnelPlan OpenPlanC(RetreatBuild w, object p, int2 to, out string why)
+    {
+        var path = AITunnelSearch.Find((0,0), (to.x,to.y), (-9,-1), (1,1), (x,y) => Walkable(x,y) ? 1 : -1);
+        why = path == null ? ""closed"" : """";
+        return path == null ? null : new TunnelPlan { path = path.ConvertAll(t => new int2(t.x,t.y)) };
+    }
+    TunnelPlan PlanC(RetreatBuild w, object p, int2 to, out string why, bool walkOnly = false) => OpenPlanC(w,p,to,out why);
+    TunnelPlan HomeWayPlan(int2 from, int2 to) => throw new InvalidOperationException();
+    static class AIBaseInside
+    {
+        public static int2 RetreatPoint(RetreatBuild w, object p, out string label, out EnemyReach reach)
+        { label = ""home""; reach = default; return new int2(-8,0); }
+        public static bool InShape(int2 pos) => false;
+    }
+    static class RetreatSkill
+    {
+        public static bool NeedsKnownFirstLeg(float3 pos, int2 to) => false;
+        public static bool TryKnownWaypoint(object w, object tr, float3 pos, object obj, int2 me, (int2,List<int2>) route, out int2 step)
+            => throw new InvalidOperationException();
+    }
+    static class KeepAwaySkill
+    {
+        " + RoslynScene.Field("AICombat.cs", "KeepAwaySkill", "NearKey")
+          + RoslynScene.Field("AICombat.cs", "KeepAwaySkill", "FarKey")
+          + RoslynScene.Field("AICombat.cs", "KeepAwaySkill", "FarDist") + @"
+        public static bool PickTile(RetreatBuild w, object p, float min, out int2 to, out float gain, out List<(int x,int y)> way)
+        {
+            var foes = w.o.enemies.ConvertAll(e => new KeepAwayFoe(e.dist,0,2));
+            bool ok = AIKeepAwayPick.Pick((0,0),0,0,w.Walkable,foes,min,out var cell,out gain,out way);
+            to = new int2(cell.x,cell.y);
+            return ok;
+        }
+    }
+    readonly AIThreatHistory<int> seen = new AIThreatHistory<int>();
+    RetreatBuild AIEdge => this;
+    int observations;
+    void ObserveAnyThreat(RetreatBuild w, object p, List<SeenEnemy> enemies, float range)
+    { observations++; foreach (var e in enemies) seen.Record(e.entity, false, true); }
+    bool LastAssessedNoWay(int entity) => seen.LastAssessedNoWay(entity);
+    static class AIApproachRules { public static bool IsPassing(int e) => false; }
+    static class AICombatChoices { public const bool On = false; }
+    static class AIFrameProf { public static IDisposable S(string key) => null; }
+    static class AIVitals { public static string AwayNote(int id) => """"; public static int Defense(object w, object p) => 0; }
+    static class AIBody { public const float WalkSpeed = AIMoveEstimate.WalkSpeed; }
+    float combatRange = 8;
+    RetreatBuild Settings() => this;
+    string TakenNote(int id, int defense, int max) => """";
+    string Toward(object obs, int2 tile) => """";
+    (float3 pos, int health, int maxHealth, List<SeenEnemy> enemies) o;
+    readonly List<string> blocks = new List<string>();
+    readonly List<AICandidate> lCombat = new List<AICandidate>(), lCont = new List<AICandidate>();
+    bool inCombat;
+    string curKey;
+    RetreatBuild Window(object w, object p) => this;
+    bool B(string key) => key == AIWorldKeys.Common.SkillOn && curKey.Length > 0;
+    string S(string key) => key == AIWorldKeys.Common.SkillKey || key == AIWorldKeys.Common.RunKey ? curKey : """";
+    int I(string key) => 1;
+    float F(string key) => 0;
+    " + RoslynScene.Method("AIBrain.Candidates.cs", "CandBuild", "Continue")
+      + RoslynScene.Field(cb, "CandBuild", "_stepP")
+      + RoslynScene.Method(cb, "CandBuild", "CombatAwayFar")
+      + RoslynScene.Method(cb, "CandBuild", "RetreatOptions") + @"
+    static AsmCand Row(AICandidate c) => new AsmCand { kind = c.kind, key = c.key, desc = c.desc, progress = c.progress };
+    public static List<GatherRow> Build(int left, float dist, int hp, string running)
+    {
+        var b = new RetreatBuild { left = left, curKey = running,
+            o = (float3.zero, hp, 100, new List<SeenEnemy> { new SeenEnemy { dist = dist } }) };
+        b.Continue(); b.RetreatOptions();
+        if (b.observations != 1 || b.inCombat) throw new InvalidOperationException(""unexpected threat update"");
+        var a = new AsmInput
+        {
+            goal = GoalKind.Gather, curKey = running, curCombat = running.Length > 0,
+            lCont = b.lCont.ConvertAll(Row), lCombat = b.lCombat.ConvertAll(Row),
+            lFollow = new List<AsmCand>(), lCraft = new List<AsmCand>(), lLife = new List<AsmCand>(),
+            lMine = new List<AsmCand>(), lDig = new List<AsmCand>(), lRemember = new List<AsmCand>(),
+            lItem = new List<AsmCand>(), lDigExplore = new List<AsmCand>(), lOther = new List<AsmCand>()
+        };
+        return AICandidateAssembler.Select(a, c => true, c => true, out _)
+            .ConvertAll(c => new GatherRow { Kind = c.kind, Key = c.key, ExKey = c.key, Progress = c.progress });
+    }
+}";
+        var build = (Func<int, float, int, string, List<GatherRow>>)RoslynScene.Compile("RetreatBuild", source)
+            .GetType("RetreatBuild").GetMethod("Build").CreateDelegate(typeof(Func<int, float, int, string, List<GatherRow>>));
+        bool CheckRoute(int left, float dist, string key)
+        {
+            var st = new GatherScriptState(1);
+            var p = GatherScriptParams.Default;
+            var rows = build(left, dist, 35, "");
+            rows.Add(Mine());
+            var first = st.Decide(rows, F(0, 35, way: dist, aware: -1f, unaware: true), p);
+            if (first.Rule != "R1-위급물러남" || first.Index < 0 || rows[first.Index].Key != key) return false;
+            var running = build(left, dist, 35, key);
+            var next = st.Decide(running, F(1, 35, way: dist, aware: -1f, unaware: true, running: key), p);
+            if (next.Rule != "R1-물러남유지" || next.Index < 0 || running[next.Index].Kind != "continue"
+                || running.FindAll(r => r.Key == key).Count != 1) return false;
+            st.NoteEnd(key, 0, "", 4f, p);
+            var recovered = build(left, 13f, 50, "");
+            recovered.Add(Mine());
+            var back = st.Decide(recovered, F(5, 50, way: 13f, aware: -1f, unaware: true), p);
+            return !st.Careful && !st.Fleeing && back.Index >= 0 && recovered[back.Index].Key == "mine:2,0";
+        }
+        bool retreat = CheckRoute(-8, 6f, "retreat:-8,0");
+        bool far = CheckRoute(-7, 6f, "away:far"), near = CheckRoute(-7, 4f, "away:near");
+        bool closed = build(0, 6f, 35, "").Count == 0 && build(-7, 6f, 36, "").Count == 0;
+        Program.Check(retreat && far && near && closed,
+            $"APR produced R1 rows, continue and return to work (open={retreat} far={far} near={near} unavailable={closed})");
+    }
+
     static void LowHp()
     {
         var t = new AILowHpTell();
@@ -247,7 +397,7 @@ public static class ApproachTests
             "APR wiring I11: the threat reading only reads the states; an enemy walked past is no threat and not 'cannot come'");
         Program.Check(rules.Contains("if (modeOn || sense == null) return;") && rules.Contains("try { Tidy(server, player, sense, now, modeOn, gathering, run, A); }") && rules.IndexOf("Tidy(server", StringComparison.Ordinal) < rules.IndexOf("if (modeOn || sense == null) return;", StringComparison.Ordinal),
             "APR wiring N1 · N4: the ends every frame (also in the mode), the new judging only with the mode off");
-        Program.Check(sw.Contains("\"passby.off\"") && sw.Contains("\"prestrike.off\""), "APR wiring: the two switch files passby.off and prestrike.off");
+        Program.Check(!sw.Contains("\"passby.off\"") && !sw.Contains("\"prestrike.off\""), "APR wiring: passby.off and prestrike.off removed (always enabled)");
         Program.Check(exp.Contains("!AIApproachRules.ExcludeFromFight(e.entity)"), "APR wiring M6: an enemy walked past opens no fight record");
         Program.Check(pl.Contains("TickLowHp(server, player, now);") && pl.Contains("LowHpFightEnded(server, player, Watching && AIFightLog.ShouldReport(f, downTold));") && pl.Contains("else PendingPut(value);"),
             "APR wiring: AIPlanner.cs carries three lines only (the tick, the fight end, the waiting report's lines)");
@@ -255,8 +405,10 @@ public static class ApproachTests
             Program.Check(Src(f).Contains("AIApproachRules.FillStepEnemies(o, f, P);"), $"APR wiring: {f} fills the step facts' enemy distances in one place");
         Program.Check(rules.Contains("if (IsPassing(e.entity)) continue;") && !rules.Contains("if (ExcludeFromFight(e.entity)) continue;") && rules.Contains("now - at <= ApproachParams.Default.PassedKeepSeconds"),
             "APR wiring I-4: the step facts leave out only an enemy being walked past now (fresh); the ended-pass memory is the fight record's only, for 30 s");
-        Program.Check(sw.Contains("if (!on) AIApproachRules.ClearAll();") && rules.Contains("r.World == (AIPlayerSpikeMod.WorldId ?? \"\")") && Src("AIPlanner.LowHp.cs").Contains("r.World != world"),
-            "APR wiring I-4 · S-4: combatscript.off clears the states; the states (and low_hp) start over in another world");
+        Program.Check(rules.Contains("r.World != world) _runs[id] = r = new Run { World = world };")
+            && rules.Contains("r.World == (AIPlayerSpikeMod.WorldId ?? \"\")")
+            && Src("AIPlanner.LowHp.cs").Contains("r.World != world) _lowHp[id] = r = new LowHpRun { World = world };"),
+            "APR wiring I-4 · S-4: a world change invalidates previous approach checks and starts fresh approach and low-health states");
         Program.Check(Src("AIPlanner.LowHp.cs").Contains("LowHpFoods.Count(AICombatArms.Foods(") && !Src("AIPlanner.LowHp.cs").Contains("IsMedicine(x.Id)"), "APR wiring I-3: low_hp counts the bag with the Medicine judgement R3 uses");
         Program.Check(rules.Contains("if (run.Bans.Banned(f.E, now))") && rules.Contains("if (ban) run.Bans.Ban(kv.Key, now, A.PreStrikeBanSeconds, A.MemoryCap);") && rules.Contains("AIEdge.TargetsMate(server, f.E, player) != MateTarget.None"),
             "APR wiring I-1 · S-5: a let-go pre-strike enemy is banned; an enemy after a mate is the guard rule's, not pre-struck");

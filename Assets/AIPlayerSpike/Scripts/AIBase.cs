@@ -70,17 +70,49 @@ public static partial class AIBase
         public string homeBlocked = "";                         // 선택지 사실 결함 ⑦: why this build offers no walk home ("" = offered / not asked)
         public int chestVer = AIStamp.Next();                   // 기지 자원 동기화 (review-indep 2, G-6a-1): a new stamp at every change of this member's chest memory and for every new state (KnownChests' cache key; never reused)
         // the last chest errand that did not end done: its chest, its words, the goal it started under, whether it ended failed (not only cut)
-        public bool errandFailHas, errandFailed; public int2 errandFailTile; public string errandFailWhy = ""; public AIGoal errandFailGoal; public ErrandFailKind errandFailKind;
+        public bool errandFailHas, errandFailed, errandFailUnseen; public int2 errandFailTile; public string errandFailWhy = "", errandFailKey = ""; public AIGoal errandFailGoal; public ErrandFailKind errandFailKind;
         public readonly PrepChestMark prepChest = new PrepChestMark();   // the chest the store goal's chest preparation took out
     }
-    // a chest errand that ended failed (InventorySkill.ErrandEnd: failed) or was cut while it looked (its words only, not a failure) — kept
-    // for the goal it started under: the ① rules end that store / take blocked after one failed errand (CraftFacts.ErrandFailed) and say
-    // the chest and why; a goal set again is another goal (tried anew)
-    internal static void ErrandEnded(int2 tile, string why, AIGoal startedUnder, bool failed, ErrandFailKind kind = ErrandFailKind.Other) { S.errandFailHas = true; S.errandFailTile = tile; S.errandFailWhy = why ?? ""; S.errandFailGoal = startedUnder; S.errandFailed = failed; S.errandFailKind = failed ? kind : ErrandFailKind.None; }
+    // Records the last failed or interrupted chest errand bound to the goal, chest tile, errand key, and structured unseen-terrain flag.
+    internal static void ErrandEnded(int2 tile, string why, AIGoal startedUnder, bool failed, ErrandFailKind kind = ErrandFailKind.Other, string errandKey = "", bool unseen = false)
+    {
+        S.errandFailHas = true;
+        S.errandFailTile = tile;
+        S.errandFailWhy = why ?? "";
+        S.errandFailGoal = startedUnder;
+        S.errandFailed = failed;
+        S.errandFailKind = failed ? kind : ErrandFailKind.None;
+        S.errandFailKey = failed ? (errandKey ?? "") : "";
+        S.errandFailUnseen = failed && kind == ErrandFailKind.WalkBlocked && unseen;
+    }
     internal static bool ErrandFailedFor(AIGoal g) => S.errandFailHas && S.errandFailed && g != null && ReferenceEquals(S.errandFailGoal, g);
     internal static int2 ErrandFailTile => S.errandFailTile;
     internal static string ErrandFailWords => S.errandFailWhy;
     internal static ErrandFailKind ErrandFailKind => S.errandFailKind;
+    internal static string ErrandFailKey => S.errandFailKey;
+    internal static bool ErrandFailUnseen => S.errandFailUnseen;
+    internal static bool TryMatchErrandUnseenFail(AIGoal g, int2 tile, out string failKey)
+    {
+        if (ErrandFailedFor(g) && S.errandFailKind == ErrandFailKind.WalkBlocked && S.errandFailUnseen && math.all(S.errandFailTile == tile))
+        {
+            failKey = S.errandFailKey ?? "";
+            return true;
+        }
+        failKey = "";
+        return false;
+    }
+    internal static bool ClearErrandFailFor(AIGoal g, int2 tile)
+    {
+        if (!ErrandFailedFor(g) || !math.all(S.errandFailTile == tile)) return false;
+        S.errandFailHas = false;
+        S.errandFailed = false;
+        S.errandFailUnseen = false;
+        S.errandFailWhy = "";
+        S.errandFailKey = "";
+        S.errandFailGoal = null;
+        S.errandFailKind = ErrandFailKind.None;
+        return true;
+    }
     // a take finished (TakeSkill): the chest preparation's when it is the stored chest take row offered under this goal
     internal static void TakeDone(string key, ObjectID item, int got) => S.prepChest.Took(AIBrain.Goal, key, item.ToString(), got, AIPlayerSpikeMod.WorldId);
     // the bag's chest ci is the one a store goal's chest preparation took out and that is still in the bag (AIShare.ChestPrepPlaceOk /
@@ -135,6 +167,7 @@ public static partial class AIBase
     // 공용생활 (design.md 2-3, I11): this member's base as remembered (set, who set it, tile, when) — the raw per-member value
     // as before (it only seeds the world's main base the first time; 공용 다기지 2026-11-13: AIShare reads the world's bases, not this)
     internal static (bool set, string by, int x, int y, long unix) BaseFact() { var s = S; return (s.baseSet, s.baseBy ?? "", s.baseTile.x, s.baseTile.y, s.baseUnix); }
+    internal static (bool set, int x, int y, string by) MainBaseFacts() { var b = Bases(); return b.MainSet ? (true, b.Main.X, b.Main.Y, b.Main.By ?? "") : (false, 0, 0, ""); }
     public static string BaseText => Bases().MainText();
 
     // ---- the world's bases (AIWorldBaseSet): the main base (the host's, else the core) and the outposts
@@ -261,20 +294,19 @@ public static partial class AIBase
     }
 
     // The host's change of the world's bases (/ai base … or the upper LLM's base action of a host instruction): act one of
-    // AIWorldBaseRules.Actions at the tile `at` (core: move_main back to the core). Recorded by "호스트". Returns the words
-    // of what changed, or null (why: nothing changed and why). The member's own record (BaseFact) is left as it was; the
-    // base_set event goes to this member's experience.
-    internal static string ChangeWorldBase(World server, Entity player, string act, int2 at, bool core, float removeR, string how, out string why)
+    // AIWorldBaseRules.Actions at the tile `at` (core: move_main back to the core). Recorded by "호스트". Returns what came of it
+    // (changed, or why not; the bases before and after). The member's own record (BaseFact) is left as it was; the base_set event
+    // goes to this member's experience.
+    internal static BaseChange ChangeWorldBase(World server, Entity player, string act, int2 at, bool core, float removeR, string how)
     {
-        why = null;
         string w = AIPlayerSpikeMod.WorldId;
-        if (string.IsNullOrEmpty(w)) { why = "월드 정보를 아직 읽지 못함"; return null; }
-        if (!BasesLoaded(w)) { why = "기지 파일(bases.json)을 읽지 못해 바꾸지 않음(원래 파일을 덮어쓰지 않음, 조금 뒤 다시 읽음)"; return null; }
+        if (string.IsNullOrEmpty(w)) return BaseChange.Kept(act, BaseKeepKind.NoWorld, at.x, at.y, null);
+        if (!BasesLoaded(w)) return BaseChange.Kept(act, BaseKeepKind.NotLoaded, at.x, at.y, null);
         var set = Bases();
         long unix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var before = set.Outposts.ConvertAll(o => o);
-        string done = AIWorldBaseRules.Apply(set, act, at.x, at.y, core, unix, "호스트", removeR, out why, out bool changed);
-        if (!changed) { AIPlayerSpikeMod.Log($"BASE: world bases unchanged ({how}, {act} at ({at.x},{at.y})): {why}"); return null; }
+        var c = AIWorldBaseRules.Apply(set, act, at.x, at.y, core, unix, "호스트", removeR);
+        if (!c.Changed) { AIPlayerSpikeMod.Log($"BASE: world bases unchanged ({how}, {act} at ({at.x},{at.y})): {AIWorldBaseRules.KeepText(c)}"); return c; }
+        string done = AIWorldBaseRules.DoneText(c);
         AIShare.BasesChanged();   // 공용 다기지 검수 L4: AIShare's per-frame copy of the list is read again
         AIBaseStockReader.BasesChanged();
         WorldBaseCache.SaveChange(w, set); _basesRetrySeq = 0;   // mainfile A5: posted to the record writer (the cache: not dirty); a write that fails comes back to BasesNotSaved (the "changed in memory but not saved — saved again in 5 s" line, a retry from Bases())
@@ -287,11 +319,10 @@ public static partial class AIBase
         // 기지 설계 B8a (P2, plan-b8 2장 (나)): after S4's T2 — base_plan · farm_plan bumped, open dig jobs stopped; nothing with baseplan.off
         if (act == AIWorldBaseRules.MoveMain) { try { AIBasePlan.BaseMoved(core ? 0 : at.x, core ? 0 : at.y); } catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: base moved failed", e); } }
         AIPlayerSpikeMod.Log($"BASE: world bases — {done} ({how}, by {AIAgent.Cur.Name}); now {set.Text()}");
-        int2 tile = at;
-        if (act == AIWorldBaseRules.RemoveOutpost) { var gone = before.Find(o => !set.Outposts.Contains(o)); if (gone != null) tile = new int2(gone.X, gone.Y); }
+        int2 tile = act == AIWorldBaseRules.RemoveOutpost ? new int2(c.X, c.Y) : at;
         string which = act == AIWorldBaseRules.MoveMain ? (core ? "main_core" : "main") : act == AIWorldBaseRules.AddOutpost ? "outpost" : "outpost_removed";
         AIExperience.BaseSet(server, player, core ? int2.zero : tile, "호스트", which);   // experience memory: base_set event
-        return done;
+        return c;
     }
     public static float BaseDist(float3 pos) => math.distance(pos.xz, (float2)BaseTile);
     public static bool AtBase(float3 pos) => BaseDist(pos) <= HomeArrive;
@@ -458,6 +489,8 @@ public static partial class AIBase
     // 검수 작은 것 10: when the remembered contents were read, said as it happened
     internal static string ContentsWhen(ChestMem c) => c.fromTable ? AIBaseStock.ContentsWords(AIMemory.Ago(c.openedUnix), c.tableLive, c.tableStale)   // 기지 자원 동기화 K3: a table row (only with basestock.on)
         : $"{AIMemory.Ago(c.openedUnix)}에 {(c.reread ? "열지 않고 다시 읽었을 때(근처 레시피 버튼 사용 뒤)" : "열었을 때")}";
+    internal static string ContentsWhenShape(ChestMem c) => c.fromTable ? AIBaseStock.ContentsWords(AIMemory.AgoShape(c.openedUnix), c.tableLive, c.tableStale)
+        : $"{AIMemory.AgoShape(c.openedUnix)}에 {(c.reread ? "열지 않고 다시 읽었을 때(근처 레시피 버튼 사용 뒤)" : "열었을 때")}";
     private static bool SameItems(Dictionary<ObjectID, int> a, Dictionary<ObjectID, int> b)
     {
         if (a == null || b == null) return a == b;
@@ -646,6 +679,14 @@ public static partial class AIBase
         return parts.Count == 0 ? "없음" : string.Join(", ", parts);
     }
 
+    public static string StorableShape(List<(int slot, ObjectID id, int amount)> l)
+    {
+        var d = new Dictionary<ObjectID, int>();
+        foreach (var x in l) { d.TryGetValue(x.id, out int c); d[x.id] = c + x.amount; }
+        var parts = new List<string>(); foreach (var kv in d) parts.Add($"{kv.Key} #");
+        return parts.Count == 0 ? "없음" : string.Join(", ", parts);
+    }
+
     private static bool MayStackStored(World server, Entity player, ChestMem memory, (int slot, ObjectID id, int amount) item)
     {
         if (!memory.items.ContainsKey(item.id)) return false;
@@ -676,10 +717,21 @@ public static partial class AIBase
         return parts.Count == 0 ? "비어 있음" : string.Join(", ", parts) + (d.Count > max ? " 외" : "");
     }
 
+    private static string ItemsShape(Dictionary<ObjectID, int> d, int max = 6)
+    {
+        var parts = new List<string>();
+        foreach (var kv in d) { if (parts.Count >= max) break; parts.Add($"{kv.Key} #"); }
+        return parts.Count == 0 ? "비어 있음" : string.Join(", ", parts) + (d.Count > max ? " 외" : "");
+    }
+
     // 상자분류정리 K6 (재검수 C'6): a role chest of the main base has its role word ahead ("[광물] ") — only while chestsort is active ("" off)
     public static string ChestText(ChestMem c, float3 pos) =>
         $"{AIShare.ChestRoleWord(c.id, c.tile.x, c.tile.y)}{c.id} ({c.tile.x},{c.tile.y}) {math.distance(pos.xz, (float2)c.tile):F0}칸: " +
         (c.openedUnix == 0 ? "안을 아직 못 봄" : $"{ContentsWhen(c)} 빈 칸 {c.free}/{c.slots}, 든 것 {ItemsText(c.items)}");
+
+    public static string ChestShape(ChestMem c) =>
+        $"{AIShare.ChestRoleWord(c.id, c.tile.x, c.tile.y)}{c.id} (#,#) #칸: " +
+        (c.openedUnix == 0 ? "안을 아직 못 봄" : $"{ContentsWhenShape(c)} 빈 칸 #/#, 든 것 {ItemsShape(c.items)}");
 
     public static List<ChestMem> OwnChests() => new List<ChestMem>(S.chests.Values);
     // Monotonic stamp incremented on each change to this member's chest memory.
@@ -755,6 +807,8 @@ public static partial class AIBase
     // ------------------------------------------------------------------ crafting materials (from AIBrain.WantedItems)
 
     public static void ResetMissing() { S.missing.Clear(); S.missingFor.Clear(); }
+    internal static List<(ObjectID id, int n)> MissingMaterialsCopy() => new List<(ObjectID id, int n)>(S.missing);
+    internal static string MissingMaterialFor(ObjectID id) => S.missingFor.TryGetValue(id, out string s) ? s : "";
     public static void NoteMissing(ObjectID id, int n, string forWhat = null)
     {
         if (n <= 0) return;
@@ -903,11 +957,12 @@ public static partial class AIBase
     // A take of a stored chest item that could not walk to the chest: a walk failure at the chest's cell in the member's failure memory
     // (StoredRow's NoRoute reads it: the take line and ChestTarget take from that chest after the others for a while; a take inside another
     // run too). Sorting on only (off: as before)
-    internal static void StoredTakeNoRoute(World server, ObjectID item, int2 tile)
+    internal static int StoredTakeNoRoute(World server, ObjectID item, int2 tile, WalkFailWords walk = null, SkillEnd end = SkillEnd.None, string logKey = null)
     {
-        if (!AITestSwitches.ChestSortActive || !IsChestItem(server, item)) return;
-        AIWayLayer.Memory.NoteTakeWalk(tile, "상자로 가지 못함");
+        if (!AITestSwitches.ChestSortActive || !IsChestItem(server, item)) return -1;
+        int id = AIWayLayer.Memory.NoteTakeWalk(tile, walk != null ? walk.Reason : "상자로 가지 못함", walk, end, logKey);
         AIPlayerSpikeMod.Log($"BASE: stored {item} at chest ({tile.x},{tile.y}): no way there — left out for a while");
+        return id;
     }
 
     // ------------------------------------------------------------------ goals
@@ -967,7 +1022,7 @@ public static partial class AIBase
                 {
                     if (math.max(math.abs(x), math.abs(y)) != r) continue;
                     var t = centre + new int2(x, y);
-                    if (knownOnly && !(AIVision.CanSee(me, t) || AIMemory.SeenTile(t)) || !tr.Walkable(t) || objects.Contains(t) && !AIEdge.IsWalkDoorTile(t)) continue;
+                    if (knownOnly && !(AIVision.CanSee(me, t) || AITravel.Known(t)) || !tr.Walkable(t) || objects.Contains(t) && !AIEdge.IsWalkDoorTile(t)) continue;
                     float d = math.distance(me.xz, (float2)t);
                     if (d < best) { best = d; stand = t; found = true; }
                 }
@@ -986,6 +1041,52 @@ public static partial class AIBase
         l.Sort((a, b) => math.distance(pos.xz, (float2)a.tile).CompareTo(math.distance(pos.xz, (float2)b.tile)));
         return l;
     }
+    // Read-only check for whether a non-named store goal has a chest-prep or base-plan alternative ready without mutating state.
+    internal static bool HasStorePrepAlternative(World server, Entity player, AIObservation o, AIGoal g)
+    {
+        if (g == null || !g.IsReal || g.kind != GoalKind.Store || AIChestAreas.GoalChest(g.where, out _)) return false;
+        try
+        {
+            var bag = Storable(server, player, g.item);
+            if (bag.Count == 0) return false;
+            float3 pos = o != null ? o.pos : AIBody.Pos(server, player);
+            bool baseWords = AIInventory.IsBaseWhere(g.where);
+            if (StoreAwayFromBase(g, pos))
+            {
+                if (BaseStand(server, player, out int2 stand) && AIBrain.PlanC(server, player, stand, out _) != null)
+                    return true;
+                return false;
+            }
+            ObjectID ci = ChestItem(server, player);
+            if (ci == ObjectID.None) return false;
+            AIBody.InventoryCounts(server, player).TryGetValue(ci, out int haveChest);
+            var inView = ChestsInView(server, player);
+            bool baseRoom = BaseRoomForStore(server, player, bag, g.where, () => StoreRoomChests(g.where).Exists(m2 => !AIChestWay.Of(m2.tile).NoWay && MayStoreKnownChest(server, player, m2, bag, inView)));
+            if (baseRoom) return false;
+            if (!AIShare.ChestPrepPlaceOk(server, player, ci)) return false;
+            if (haveChest > 0)
+            {
+                var pp = AIBasePlanPlace.ProbePlanSlot(server, player, ci);
+                if (pp.Handled) return pp.CanActNow || pp.RouteSteps >= 0 || pp.Waiting;
+                var boundary = baseWords ? StoreSpotTiles(AIBody.TileOf(pos), AIPlaceSpot.SearchR + 3, InMainBase) : null;
+                var opts = AIPlaceSpot.Candidates(server, player, ci, "상자 놓기", "", true, out _, out _, false, null, false, null, false, boundary, baseWords ? "본 기지 범위" : null);
+                if (opts.Count > 0) return true;
+            }
+            if (AITestSwitches.ChestSortActive && AIChestSort.ChestFrom(haveChest, true, StoredChestKnown(ci)) == AIChestSort.FromChest)
+            {
+                foreach (var c in KnownChests())
+                {
+                    if (!StoredChestOk(c, ci)) continue;
+                    if (InViewChest(inView, c)) return true;
+                    AIInventory.ErrandRoute(server, player, c, out int steps, recordFound: false);
+                    if (steps >= 0) return true;
+                }
+            }
+            return false;
+        }
+        catch { return false; }
+    }
+
     public static List<AICandidate> Candidates(World server, Entity player, AIObservation o, string curKey, AIGoal asGoal = null)
     {
         var res = new List<AICandidate>();
@@ -1286,19 +1387,6 @@ public static partial class AIBase
         return res;
     }
 
-    // One of item out of the chest of kind chestKind at tile, its contents just read on the server (has of item): the take when it is in
-    // view, else the walk to it (TakeOrGo). Not noted as a need of the chest tree. Empty when neither could be offered.
-    public static List<AICandidate> TakeFromChest(World server, Entity player, AIObservation o, string curKey, ObjectID chestKind, int2 tile, ObjectID item, int has, string why, bool progress)
-    {
-        var res = new List<AICandidate>();
-        if (has <= 0) return res;
-        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var c = new ChestMem { id = chestKind, tile = tile, placed = true, seenUnix = now, openedUnix = now };
-        c.items[item] = has;
-        TakeOrGo(server, player, c, item, 1, has, ChestsInView(server, player), o.pos, curKey, why, progress, res, out _);
-        return res;
-    }
-
     private const int PromptChestsMax = 8;   // chests detailed on the action-selection line (as ItemsText's items)
     // One line for the action-selection input (only when base or chests matter for this decision).
     public static string PromptLine(World server, Entity player, AIObservation o)
@@ -1344,8 +1432,8 @@ public static partial class AIBase
         {
             string act = outpost ? (here ? AIWorldBaseRules.AddOutpost : AIWorldBaseRules.RemoveOutpost) : AIWorldBaseRules.MoveMain;
             int2 h = AIBody.TileOf(AIBody.HostPosition(server, player));
-            string done = ChangeWorldBase(server, player, act, h, !outpost && off, float.MaxValue, $"/ai base by the host at ({h.x},{h.y})", out string why);
-            AIPlayerSpikeMod.Reply(done != null ? $"월드 기지: {done} — {WorldBasesText}" : $"월드 기지 그대로({why}) — {WorldBasesText}");
+            var c = ChangeWorldBase(server, player, act, h, !outpost && off, float.MaxValue, $"/ai base by the host at ({h.x},{h.y})");
+            AIPlayerSpikeMod.Reply(c.Changed ? $"월드 기지: {AIWorldBaseRules.DoneText(c)} — {WorldBasesText}" : $"월드 기지 그대로({AIWorldBaseRules.KeepText(c)}) — {WorldBasesText}");
             return;
         }
         var bc = BaseChests();
@@ -1468,8 +1556,8 @@ public static class AIFood
             string d = $"{AIChoiceTails.EatHead(f.id.ToString(), f.hunger, f.heal, f.count)} 지금 배고픔 {h}/100: {Meaning(h)}. {Rule}. 먹는 데 약 0.5~1초, 그동안 하던 일은 멈춤(목표 일은 다시 골라야 이어짐)." + AIItems.OtherEffects(server, f.id, f.variation) + AIVitals.AteHarmText(f.id, Time.realtimeSinceStartup);
             string tail = AIItems.RunningTail(server, player, f.id, f.variation, running);
             var dup = combat.Find(c => c.key == k);
-            if (dup != null) { dup.desc = d; dup.factTail = tail; continue; }
-            res.Add(new AICandidate { kind = "eat", key = k, itemId = f.id, itemVariation = f.variation, desc = d, factTail = tail });
+            if (dup != null) { dup.desc = d; dup.factTail = tail; dup.healOverTime = AIItems.HealOverTime(server, f.id, f.variation); continue; }
+            res.Add(new AICandidate { kind = "eat", key = k, itemId = f.id, itemVariation = f.variation, healOverTime = AIItems.HealOverTime(server, f.id, f.variation), desc = d, factTail = tail });
         }
         {
             try { res.AddRange(AIBase.FoodTakeCandidates(server, player, o, curKey, $"현재 배고픔 {h}/100({Meaning(h)}), 가방의 먹거리 종류 {food.Count}개. 음식 비축을 더 꺼내거나 해당 상자로 이동할 수 있음.")); }
@@ -1494,7 +1582,7 @@ public static class AIFood
 // play, test plan E2). Wild ripe plants seen on screen are what a player sees (fruit on the bush).
 public static class AIFoodSource
 {
-    public struct Info { public bool plant, ripe; public ObjectID harvest, food; public int n, hunger; public string how; }
+    public struct Info { public bool plant, ripe; public ObjectID harvest, food; public int n, hunger; public FoodSourceLook look; public string how => look?.Text; }
 
     public static Info Of(World server, Entity e, ObjectID id)
     {
@@ -1510,16 +1598,16 @@ public static class AIFoodSource
             if (r.ripe && h > 0)
             {
                 r.food = r.harvest; r.n = math.max(1, pc.numberOfPlantsToDrop); r.hunger = h;
-                r.how = $"다 자란 {id}(열매가 보임) — 부수면 {r.harvest} {r.n}개(하나에 배고픔 +{h})";
+                r.look = new FoodSourceLook { Kind = FoodSourceKind.RipeFood, Id = id.ToString(), Harvest = r.harvest.ToString(), N = r.n, Hunger = h };
             }
-            else r.how = r.ripe ? $"다 자란 {id}(부수면 {r.harvest})" : $"덜 자란 {id}(아직 열매 없음)";
+            else r.look = new FoodSourceLook { Kind = r.ripe ? FoodSourceKind.RipeNoFood : FoodSourceKind.Unripe, Id = id.ToString(), Harvest = r.harvest.ToString() };
             return r;
         }
         int hs = AIFood.HungerAdd(server, id, 0);
         if (hs > 0 && !(em.HasComponent<DontDropSelfCD>(e) && em.IsComponentEnabled<DontDropSelfCD>(e)))
         {
             r.food = id; r.n = 1; r.hunger = hs;
-            r.how = $"땅에 난 {id} — 부수면 {id}가 떨어짐(배고픔 +{hs})";
+            r.look = new FoodSourceLook { Kind = FoodSourceKind.Ground, Id = id.ToString(), Harvest = id.ToString(), N = 1, Hunger = hs };
         }
         return r;
     }
@@ -1560,14 +1648,14 @@ public class StoreSkill : AISkill
 {
     private readonly Entity _chest;
     private readonly ObjectID _filter;
-    private readonly AINavigator _nav = new AINavigator();
-    private bool _navOn, _opened;
+    private readonly AIWalkStep _walk = new AIWalkStep();
+    private bool _opened;
     private float _lastSend = -1f, _doneSendingAt = -1f;
     private int _sent;
-    private string _stopWhy = "";
+    private string _stopWhy = "", _stopWhyShape = "";
     private Dictionary<ObjectID, int> _before;
     private int2 _tile;
-    public StoreSkill(Entity chest, ObjectID filter) { Name = "상자에 넣기"; _chest = chest; _filter = filter; Key = "store:" + chest.Index; }
+    public StoreSkill(Entity chest, ObjectID filter) { Name = "상자에 넣기"; _chest = chest; _filter = filter; string rawKey = "store:" + chest.Index; SetWorkKey(rawKey, FailureWorkKeyFact.Named(rawKey, "store:#")); }
 
     public override bool Start(World server, Entity player, float now)
     {
@@ -1579,10 +1667,7 @@ public class StoreSkill : AISkill
         _tile = AIBody.TileOf(cp);
         Facts.Add($"chest at ({cp.x:F1},{cp.z:F1}); storable {AIBase.StorableText(AIBase.Storable(server, player, _filter))}");
         if (math.distance(AIBody.Pos(server, player).xz, cp.xz) > AIBase.ChestReach)
-        {
-            _nav.Start(server, player, AIBody.TileOf(cp), AIBase.ChestReach - 0.4f, now, _chest);
-            _navOn = true;
-        }
+            _walk.Start(server, player, AIBody.TileOf(cp), AIBase.ChestReach - 0.4f, now);
         return true;
     }
 
@@ -1604,18 +1689,14 @@ public class StoreSkill : AISkill
     public override BodyInput Tick(World server, Entity player, float now)
     {
         var em = server.EntityManager;
-        if (!em.Exists(_chest) || !em.HasBuffer<ContainedObjectsBuffer>(_chest)) { AIBase.Forget(_tile, "gone while storing"); return Finish(_sent > 0 ? SkillStatus.Done : SkillStatus.Failed, Summary(server, player, "상자가 사라짐")); }
+        if (!em.Exists(_chest) || !em.HasBuffer<ContainedObjectsBuffer>(_chest)) { AIBase.Forget(_tile, "gone while storing"); return Finish(_sent > 0 ? SkillStatus.Done : SkillStatus.Failed, SummaryFact(server, player, "상자가 사라짐", "상자가 사라짐")); }
         float3 cp = em.GetComponentData<LocalTransform>(_chest).Position;
-        if (_navOn)
+        if (_walk.Active)
         {
-            if (math.distance(AIBody.Pos(server, player).xz, cp.xz) <= AIBase.ChestReach) { _nav.Dispose(server); _navOn = false; }
-            else
-            {
-                var st = _nav.Tick(server, player, now, out float2 move);
-                if (st == NavStatus.Failed) return Finish(SkillStatus.Failed, _nav.FailWords(this, "상자로 가지 못함: "));
-                if (st == NavStatus.Arrived) { _nav.Dispose(server); _navOn = false; }
-                else return new BodyInput { move = move, slot = -1 };
-            }
+            var st = _walk.Step(server, player, now, out var walkIn, arriveNow: math.distance(AIBody.Pos(server, player).xz, cp.xz) <= AIBase.ChestReach, holdSlot: -1);
+            if (st == WalkStatus.Failed) return FinishWalkFail(_walk, "상자로 가지 못함: ");
+            if (st == WalkStatus.Arrived) _walk.Stop();
+            else return walkIn;
         }
         if (!_opened)
         {
@@ -1634,6 +1715,7 @@ public class StoreSkill : AISkill
             if (pick < 0)
             {
                 _stopWhy = bag.Count == 0 ? "넣을 것을 모두 넣음" : $"상자에 자리가 없음(남은 것 {AIBase.StorableText(bag)})";
+                _stopWhyShape = bag.Count == 0 ? "넣을 것을 모두 넣음" : $"상자에 자리가 없음(남은 것 {AIBase.StorableShape(bag)})";
                 _doneSendingAt = now;
             }
             else
@@ -1652,14 +1734,19 @@ public class StoreSkill : AISkill
         // the last move takes a tick or two to land
         if (now - _doneSendingAt < 0.5f) return BodyInput.Idle;
         AIBase.NoteOpened(server, _chest);
-        if (_sent == 0) return Finish(SkillStatus.Failed, Summary(server, player, _stopWhy));
+        if (_sent == 0) return Finish(SkillStatus.Failed, SummaryFact(server, player, _stopWhy, _stopWhyShape));
         return Finish(SkillStatus.Done, Summary(server, player, _stopWhy));
     }
 
     private string Summary(World server, Entity player, string why) => $"{why} · 가방 {AIBody.InventoryDiff(_before ?? new Dictionary<ObjectID, int>(), AIBody.InventoryCounts(server, player))}";
+    private FailureReasonFact SummaryFact(World server, Entity player, string why, string whyShape)
+    {
+        string text = Summary(server, player, why);
+        return new FailureReasonFact(text, string.IsNullOrEmpty(whyShape) ? (why ?? "") : whyShape, text, null, false);
+    }
 
-    public override string Progress(World server, Entity player) => _navOn ? "상자로 가는 중" : $"{_sent}칸 넣음";
-    public override void Cleanup(World server) { _nav.Dispose(server); }
+    public override string Progress(World server, Entity player) => _walk.Active ? "상자로 가는 중" : $"{_sent}칸 넣음";
+    public override void Cleanup(World server) { _walk.Stop(); }
 }
 
 // Walks next to a chest, opens it and takes `amount` of an item into the bag (Create.MoveOrDropAmount from the chest
@@ -1669,13 +1756,14 @@ public class TakeSkill : AISkill
     private readonly Entity _chest;
     private readonly ObjectID _item;
     private readonly int _amount;
-    private readonly AINavigator _nav = new AINavigator();
-    private bool _navOn, _sent;
+    private readonly AIWalkStep _walk = new AIWalkStep();
+    private bool _sent;
     private float _sentAt;
     private int _before, _expect;
     private Dictionary<ObjectID, int> _invBefore;
     private int2 _tile;
-    public TakeSkill(Entity chest, ObjectID item, int amount) { Name = "상자에서 꺼내기"; _chest = chest; _item = item; _amount = math.max(1, amount); Key = $"take:{chest.Index}:{item}"; }
+    internal int PreRecordedWayId = -1;
+    public TakeSkill(Entity chest, ObjectID item, int amount) { Name = "상자에서 꺼내기"; _chest = chest; _item = item; _amount = math.max(1, amount); string rawKey = $"take:{chest.Index}:{item}"; SetWorkKey(rawKey, FailureWorkKeyFact.Named(rawKey, $"take:#:{item}")); }
 
     public override bool Start(World server, Entity player, float now)
     {
@@ -1687,10 +1775,7 @@ public class TakeSkill : AISkill
         _tile = AIBody.TileOf(cp);
         Facts.Add($"take {_item} x{_amount} from chest at ({cp.x:F1},{cp.z:F1}); bag had {_before}");
         if (math.distance(AIBody.Pos(server, player).xz, cp.xz) > AIBase.ChestReach)
-        {
-            _nav.Start(server, player, AIBody.TileOf(cp), AIBase.ChestReach - 0.4f, now, _chest);
-            _navOn = true;
-        }
+            _walk.Start(server, player, AIBody.TileOf(cp), AIBase.ChestReach - 0.4f, now);
         return true;
     }
 
@@ -1699,23 +1784,19 @@ public class TakeSkill : AISkill
         var em = server.EntityManager;
         if (!em.Exists(_chest) || !em.HasBuffer<ContainedObjectsBuffer>(_chest)) { AIBase.Forget(_tile, "gone while taking"); return Finish(SkillStatus.Failed, "상자가 사라짐"); }
         float3 cp = em.GetComponentData<LocalTransform>(_chest).Position;
-        if (_navOn)
+        if (_walk.Active)
         {
-            if (math.distance(AIBody.Pos(server, player).xz, cp.xz) <= AIBase.ChestReach) { _nav.Dispose(server); _navOn = false; }
-            else
-            {
-                var st = _nav.Tick(server, player, now, out float2 move);
-                if (st == NavStatus.Failed) { AIBase.StoredTakeNoRoute(server, _item, _tile); return Finish(SkillStatus.Failed, _nav.FailWords(this, "상자로 가지 못함: ")); }   // review.md 사소-1
-                if (st == NavStatus.Arrived) { _nav.Dispose(server); _navOn = false; }
-                else return new BodyInput { move = move, slot = -1 };
-            }
+            var st = _walk.Step(server, player, now, out var walkIn, arriveNow: math.distance(AIBody.Pos(server, player).xz, cp.xz) <= AIBase.ChestReach, holdSlot: -1);
+            if (st == WalkStatus.Failed) { PreRecordedWayId = AIBase.StoredTakeNoRoute(server, _item, _tile, _walk.Words("상자로 가지 못함: "), _walk.FailCode, Key); return FinishWalkFail(_walk, "상자로 가지 못함: "); }
+            if (st == WalkStatus.Arrived) _walk.Stop();
+            else return walkIn;
         }
         if (!_sent)
         {
             var m = AIBase.NoteOpened(server, _chest);
             if (m == null) return Finish(SkillStatus.Failed, "상자로 열어 볼 수 없음");
             m.items.TryGetValue(_item, out int has);
-            if (has <= 0) return Finish(SkillStatus.Failed, $"열어 보니 상자에 {_item}이(가) 없음({AIBase.ChestText(m, AIBody.Pos(server, player))})");
+            if (has <= 0) return Finish(SkillStatus.Failed, FailureReasonFact.Fixed($"열어 보니 상자에 {_item}이(가) 없음({AIBase.ChestText(m, AIBody.Pos(server, player))})", $"열어 보니 상자에 {_item}이(가) 없음({AIBase.ChestShape(m)})", $"({m.tile.x},{m.tile.y})"));
             int out_ = em.HasComponent<CraftingCD>(player) ? em.GetComponentData<CraftingCD>(player).outputSlotIndex : 50;
             var inv = em.GetBuffer<InventoryBuffer>(_chest, true);
             var buf = em.GetBuffer<ContainedObjectsBuffer>(_chest, true);
@@ -1751,6 +1832,6 @@ public class TakeSkill : AISkill
         return BodyInput.Idle;
     }
 
-    public override string Progress(World server, Entity player) => _navOn ? "상자로 가는 중" : "꺼내는 중";
-    public override void Cleanup(World server) { _nav.Dispose(server); }
+    public override string Progress(World server, Entity player) => _walk.Active ? "상자로 가는 중" : "꺼내는 중";
+    public override void Cleanup(World server) { _walk.Stop(); }
 }

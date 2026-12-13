@@ -14,11 +14,11 @@ public static class Review1Tests
         // M1: the where rule and the goal where kept at SetGoal
         var one = new List<string> { "station:UpgradeForge@-46,16", "station:SalvageAndRepairStation@1,1" };
         var two = new List<string> { "station:UpgradeForge@-46,16", "station:UpgradeForge@3,3" };
-        Program.Check(AIMaintenanceRules.GoalWhere("station:UpgradeForge", "UpgradeForge", one) == "station:UpgradeForge@-46,16"
+        Program.Check(AIMaintenanceRules.GoalWhere("station:UpgradeForge", "UpgradeForge", one) == "station:UpgradeForge"
             && AIMaintenanceRules.GoalWhere("station:UpgradeForge", "UpgradeForge", two) == "station:UpgradeForge"
             && AIMaintenanceRules.GoalWhere("station:UpgradeForge", "UpgradeForge", new List<string>()) == "station:UpgradeForge"
             && AIMaintenanceRules.GoalWhere("", "UpgradeForge", one) == "" && AIMaintenanceRules.GoalWhere("station:UpgradeForge@3,3", "UpgradeForge", one) == "station:UpgradeForge@3,3",
-            "BF2R1 M1a. a kind-only goal where takes the one known station's tile; several / none keep the kind; full and left-out stay");
+            "BF2R1 M1a. a kind-only goal where stays bare so execution selects stations dynamically; full and left-out stay");
         Program.Check(AIMaintenanceRules.WhereMatches("station:UpgradeForge", "station:UpgradeForge@3,3") && !AIMaintenanceRules.WhereMatches("station:UpgradeForge@-46,16", "station:UpgradeForge@3,3")
             && !AIMaintenanceRules.WhereMatches("station:UpgradeForge", "station:SalvageAndRepairStation@1,1") && AIMaintenanceRules.WhereMatches(null, "station:UpgradeForge@3,3"),
             "BF2R1 M1b. a kind-only where matches every station of that kind, a full one only itself");
@@ -29,9 +29,9 @@ public static class Review1Tests
             "BF2R1 M1c. wiring: the life match, the recovery and the recover goal check use the one where rule; SetGoal keeps the resolved where");
         F1();
         // F2 / s3: the object hand is one rule (AIBody.ObjectHitSlot, run on the production slice in life-inventory-tests)
-        string farm = Src("AIFarm.cs"), brk = Src("AIBreakSkills.cs"), cand = Src("AIBrain.Candidates.cs"), guard = Src("AIEdge.Guard.cs");
-        Program.Check(farm.Contains("_attackSlot = AIBody.ObjectHitSlot(server, player, out with, out string swap, out string beamFact);") && farm.Contains("if (!AIBody.CanHitObject(w, p, out _, out _)) return null;")
-            && brk.Contains("_slot = AIBody.ObjectHitSlot(server, player, out tool, out string swap, out string beamFact);")   /* 첫채집 2026-11-27: tool is declared before (the pick-hand branch for the rare grind materials) */ && !farm.Contains("AIBody.WeaponSlotForAttack("),
+        string farm = Src("AIFarm.cs"), farmSkills = Src("AIFarm.Skills.cs"), brk = Src("AIBreakSkills.cs"), cand = Src("AIBrain.Candidates.cs"), guard = Src("AIEdge.Guard.cs");
+        Program.Check(farmSkills.Contains("_attackSlot = AIBody.ObjectHitSlot(server, player, out with, out string swap, out string beamFact);") && farm.Contains("if (!AIBody.CanHitObject(w, p, out _, out _)) return null;")
+            && brk.Contains("_slot = AIBody.ObjectHitSlot(server, player, out tool, out string swap, out string beamFact);")   /* 첫채집 2026-11-27: tool is declared before (the pick-hand branch for the rare grind materials) */ && !farm.Contains("AIBody.WeaponSlotForAttack(") && !farmSkills.Contains("AIBody.WeaponSlotForAttack("),
             "BF2R1 F2. wiring: the farm's hit harvest and BreakSkill take the object hand (no beam weapon); the harvest option is offered on the same check");
         Program.Check(cand.Contains("canRoot = AIBody.CanHold(server, player, true, out _, out noRoot, wall: false);") && cand.Contains("canBreak = AIBody.CanHitObject(server, player, out _, out noBreak);")
             && cand.Contains("&& (c.kind != \"root\" || canRoot) && (c.kind != \"break\" || (c.pickHand ? canRoot : canBreak)));")   /* 첫채집 2026-11-27: a pick-hand break takes the root hand */ && guard.Contains("AIBody.CanHold(server, player, true, out holdWhat, out _, wall: false);"),
@@ -61,9 +61,9 @@ public static class Review1Tests
         var beamBroken = new List<GearItem> { new GearItem(6, "LaserDrillTool", 0, GearRole.MiningWeapon, 0, 250, true, 839, 76) };
         Program.Check(AIGearWear.Summary(beamBroken).StartsWith("곡괭이 없음 — 캐기는 맨손 수준"), "BF2R1 s7b. a broken mining weapon mines nothing: bare hands as before");
         string pl = Src("AIPlaces.cs");
-        Program.Check(pl.Contains("if (Arrived(server, player, t, out _)) { s.LastWhy = $\"이미 {t.Label}에 있음\"; return res; }") && pl.Contains(": \"모양의 남은 칸이 없음(모두 놓임)\"; return res; }")
-            && pl.Contains("AIInventoryMenu.NotePlaceChoice(placeNow, placeNow ? \"\" : running && curKey.StartsWith(\"dig\", StringComparison.Ordinal) ? \"놓을 곳으로 걸어가는 중(도착하면 놓기 선택지)\" : has ? \"먼저 걸어가기 선택지로 놓을 곳에 가야 함\" : s.NoChoice);"),
-            "BF2R1 s6 / 검수 2 n3. wiring: an arrived goto and a finished shape set their own reason (no older one); the bag menu says \"지금 있음\" only for a place choice, and a running walk as such");
+        Program.Check(pl.Contains("if (Arrived(server, player, t, out _)) { s.LastWhy = new PlaceNoChoiceFact(true, PlaceNoChoiceKind.AlreadyArrived, $\"이미 {t.Label}에 있음\"); return res; }") && pl.Contains(": \"모양의 남은 칸이 없음(모두 놓임)\"); return res; }")
+            && !pl.Contains("NotePlaceChoice"),
+            "BF2R1 s6 / 검수 2 n3. wiring: an arrived goto and a finished shape set their own reason (no older one); no bag menu note is kept");
         string mt = Src("AIMaintenance.cs"), body = Src("AIBody.cs");
         Program.Check(mt.Contains("if (mode == \"recover\")") && mt.Contains("? st.Pending.Request.Where : where;"),
             "BF2R2 n1. wiring: a kind-only recover goal keeps the pending's forge as its where (never another forge known now)");

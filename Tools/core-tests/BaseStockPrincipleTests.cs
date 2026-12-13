@@ -7,9 +7,8 @@ using System.IO;
 // words too (1b · 1c), a take's "base" is every main-base table chest (③-1), a take naming a base chest goes on to the other table chests
 // of that base once it holds none (③-2 (나)), the hunger / seed / chest preparation paths read the table (1-2), the bag menu's entry says
 // what the base chests hold (2-3 3), and a take / store naming no chest gets the ① rules' errand on the menu's first screen (③-4 (가)).
-// The changed places are game files (not built here): their source text is pinned, the off words stay as they were; the words of the
-// base chests' sum are Core (AIBaseStock.SumLine) and run here, and so are the take rules (AIBaseStockTake: ③-1 · ③-2, 검수 review-fix
-// 중-4) with the P1 walk of a named take (BSTP-take); BSTP-base · BSTP-onward pin only that the game asks them.
+// The changed places are game files (not built here): their source text is pinned, the off words stay as they were; the take rules
+// (AIBaseStockTake: ③-1 · ③-2, 검수 review-fix 중-4) run here with the P1 walk of a named take (BSTP-take); BSTP-base · BSTP-onward pin only that the game asks them.
 public static class BaseStockPrincipleTests
 {
     static string Src(string rel) { string p = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", rel); return File.Exists(p) ? File.ReadAllText(p).Replace("\r\n", "\n") : ""; }
@@ -18,47 +17,33 @@ public static class BaseStockPrincipleTests
 
     public static void Run()
     {
-        string menu = Src("AIInventoryMenu.cs"), inv = Src("AIInventory.cs"), bas = Src("AIBase.cs"), life = Src("AILife.cs");
+        string menu = Src("AIInventoryMenu.cs"), inv = Src("AIInventory.cs"), bas = Src("AIBase.cs");
 
-        // BSTP-1b (principle-gap 1-2 · cause 1-4 1b): the bag menu's lists, counts, signature and words read the chests KnownChests gives
-        // (= OwnChests while basestock.on is off); a table copy's words are no memory's, the off words are as before
+        // BSTP-1b (principle-gap 1-2 · cause 1-4 1b): the chest errand rows' words read the chests KnownChests gives (= OwnChests while
+        // basestock.on is off); a table copy's words are no memory's, the off words are as before
         {
-            string look = Body(menu, "private static string LookSignature("), needs = Body(menu, "private static string NeedsInChests("), facts = Body(menu, "private static string ChestFacts(");
             Program.Check(Count(menu, "AIBase.OwnChests()") == 0
-                && look.Contains("foreach (var chest in AIBase.KnownChests()) kinds.Add($\"상자 {chest.tile.x},{chest.tile.y}\");")
-                && needs.Contains("var chests = AIBase.KnownChests();") && needs.Contains("가 {ChestsWord} {holding.Count}곳에 있음")
-                && menu.Contains("int knownChests = AIBase.KnownChests().Count;") && menu.Contains("— {ChestsWord} {knownChests}개에서 상자와 물품·수량을 고르면")
-                && menu.Contains("var memories = AIChestAreas.Within(AIBase.KnownChests(), AIInventory.ChestTile, frame.chestArea); memories.Sort((a, b) =>")
-                && menu.Contains("|| AIBase.KnownChests().Count == 0 || AIInventory.Gate(world, player) != null) continue;")
-                && menu.Contains("if (g.kind == GoalKind.Take && AIBase.KnownChests().Count > 0) words.Add(\"상자에서 꺼내기\");")
-                && menu.Contains("private const string ChestsWord = \"아는 상자(기지 상자는 표)\";")
                 && menu.Contains("private static string MemoryWord(AIBase.ChestMem m) => m != null && m.fromTable ? \"\" : \"기억 \";")
                 && menu.Contains("private static string ThanWord(AIBase.ChestMem m) => m != null && m.fromTable ? \"표보다\" : \"기억보다\";")
-                && facts.Contains("{(memory.fromTable ? \"아는 내용\" : \"기억한 내용\")}({AIBase.ContentsWhen(memory)})") && facts.Contains("(memory.fromTable ? \"(표)\" : \"(기억)\")")
-                && Count(menu, "{MemoryWord(memory)}{item} {Remembered(memory, item)}개(") == 3 && Count(menu, "도착해 {ThanWord(memory)} 적으면") == 3
-                && menu.Contains("넣음. {MemoryWord(memory)}빈 칸 {memory.free}/{memory.slots}") && menu.Contains("$\"꺼낼 물품 {kv.Key} — {MemoryWord(memory)}{kv.Value}개(")
-                && menu.Contains("(chestMemory != null && chestMemory.fromTable ? \"상자의 전량\" : \"기억한 전량\")")
+                && Count(menu, "{MemoryWord(memory)}{item} {Remembered(memory, item)}개(") == 1 && Count(menu, "도착해 {ThanWord(memory)} 적으면") == 1
+                && menu.Contains("넣음. {MemoryWord(memory)}빈 칸 {memory.free}/{memory.slots}")
                 && !menu.Contains("기억 {item} ") && !menu.Contains("기억한 상자 {") && !menu.Contains("도착해 기억보다"),
-                "BSTP-1b. the bag menu's lists · counts · signature · words read KnownChests (no OwnChests left); '아는 상자(기지 상자는 표)' with basestock.on, a table copy's contents are no memory ('n개', '표보다', '아는 내용', '상자의 전량'); off: the words as before");
+                "BSTP-1b. the chest errand rows' words: no OwnChests left; a table copy's contents are no memory ('n개', '표보다'); off: the words as before");
         }
 
-        // BSTP-1c (principle-gap 1-2 · cause 1-4 1c): the life list's signature, the take / store goal's flat candidates (ChestCandidates) and
+        // BSTP-1c (principle-gap 1-2 · cause 1-4 1c): the take / store goal's flat candidates (ChestCandidates) and
         // the old base candidates' areas and material takes read KnownChests; a table chest's walk says its contents are the table's (so it
         // is no open row of the ① rules); the remembered-chest store walk (AIBase.cs '기억한 상자로 넣으러 가기') reads KnownChests too (검수
-        // review-fix 중-2: the set BaseChests counts for placing / making a chest; its order by base is 상자 분류정리 K5's);
-        // the life tree's base branch (#11) keeps the chests in reach
+        // review-fix 중-2: the set BaseChests counts for placing / making a chest; its order by base is 상자 분류정리 K5's)
         {
             string cc = Body(inv, "private static List<AICandidate> ChestCandidates(");
-            Program.Check(life.Contains("foreach (var chest in AIBase.KnownChests()) kinds.Add($\"상자 {chest.tile.x},{chest.tile.y}\");")
-                && cc.Contains("var visible = AIBase.ChestsInView(world, player); var memories = AIBase.KnownChests();")
+            Program.Check(cc.Contains("var visible = AIBase.ChestsInView(world, player); var memories = AIBase.KnownChests();")
                 && cc.Contains("string seen = memory.fromTable ? $\"기지 상자 chest:{memory.tile.x},{memory.tile.y}로 가기 — 내용은 기지 상자 표\" : $\"기억한 상자 chest:{memory.tile.x},{memory.tile.y}로 가서 확인 — 지금 내용은 모름\";")
                 && cc.Contains("true, $\"{seen}. {AIBase.ChestText(memory, observation.pos)}.{areaNote}")
                 && !Src("AIBrain.CraftScript.cs").Contains("지금 내용은 모름")   // the ① rules load no chest to open (a take with no errand row ends blocked)
-                && inv.Contains("고르면 이 상자의 {(memory.fromTable ? \"아는 내용(기지 상자 표)\" : \"기억한 내용\")}으로")
                 && bas.Contains("AIChestAreas.Split(KnownChests(), c => c.tile, null)") && bas.Contains("foreach (var c in NearestFirst(KnownChests(), pos))")
-                && bas.Contains("foreach (var m in NearestFirst(KnownChests(), pos))   // every known (shared) chest, nearest first") && !bas.Contains("NearestFirst(OwnChests(), pos)")
-                && inv.Contains("var inRange = AIBase.KnownChests().FindAll(memory => BaseWhereChest(world, player, storeMode, memory.tile));"),   // a store lists the known main-base chests, a take the known chests in reach at the core (#11)
-                "BSTP-1c. life signature · ChestCandidates · the base candidates' areas and material takes read KnownChests; a table chest's walk: '내용은 기지 상자 표' (no '지금 내용은 모름', no open row); the remembered-chest store walk reads KnownChests too (검수 중-2: the set BaseChests counts); #11 the base list reads the known chests");
+                && bas.Contains("foreach (var m in NearestFirst(KnownChests(), pos))   // every known (shared) chest, nearest first") && !bas.Contains("NearestFirst(OwnChests(), pos)"),
+                "BSTP-1c. ChestCandidates · the base candidates' areas and material takes read KnownChests; a table chest's walk: '내용은 기지 상자 표' (no '지금 내용은 모름', no open row); the remembered-chest store walk reads KnownChests too (검수 중-2: the set BaseChests counts)");
         }
 
         // BSTP-base (principle-gap ③-1, HEAD 결정 'take만'): a take's "base" / "base:area:" also holds every main-base chest of the table —
@@ -78,8 +63,7 @@ public static class BaseStockPrincipleTests
                 && inv.Contains("private static bool BaseTableTake(AIBase.ChestMem chest, ObjectID takeItem) => chest != null && takeItem != ObjectID.None && AIBaseStockTake.BaseTableTake(true, true, chest.fromTable, AIShare.SharedBases(), chest.tile.x, chest.tile.y);")
                 && inv.Contains("internal static ObjectID TakeItem(AIGoal g) => g != null && g.kind == GoalKind.Take ? g.item : ObjectID.None;")
                 && menu.Contains("AIInventory.ChestWhere(world, player, g.where, memory, g.item);")
-                && menu.Contains(": AIInventory.ChestWhere(world, player, g.where, memory, mode == \"errand_take\" ? item : ObjectID.None, mode == \"errand_store\"));")
-                && menu.Contains("AIInventory.ChestWhere(world, player, goal.where, chestMemory, frame.mode == \"errand_take\" ? item : ObjectID.None, frame.mode == \"errand_store\"))")
+                && menu.Contains("bool inWhere = goalKind && AIInventory.ChestWhere(world, player, g.where, memory, mode == \"errand_take\" ? item : ObjectID.None, mode == \"errand_store\");")
                 && inv.Contains("if (memory == null || !ChestWhere(world, player, g.where, memory, TakeItem(g), g.kind == GoalKind.Store)) return null;")
                 && inv.Contains("var scope = memories.FindAll(memory => ChestWhere(world, player, g.where, memory, TakeItem(g), g.kind == GoalKind.Store));")
                 && inv.Contains("if (openMemory != null && ChestWhere(world, player, g.where, openMemory, TakeItem(g), g.kind == GoalKind.Store))")
@@ -98,7 +82,6 @@ public static class BaseStockPrincipleTests
                 && !inv.Contains("OnwardTake") && !inv.Contains("SpentTableChest") && !inv.Contains("TakeOnward")
                 && !script.Contains("TakeOnward")
                 && Body(menu, "internal static List<AIBase.ChestMem> ScriptChestOrder(").Contains("if (named) chests = chests.FindAll(m => math.all(m.tile == tile));")
-                && inv.Contains("new GoalPlaceMarks(g.where, TakeItem(g))") && inv.Contains("if (!ChestWhere(world, player, where, memory, takeItem)) return OutsideOnce();")
                 && cs.Contains("if (mem != null && mem.fromTable) { string why = AIInventory.TakeUnusedWhy(server, player, Goal, mem, c.Items[item]); if (why != null) held.Add($\"상자 ({c.X},{c.Y})에 {item} {c.Items[item]} 있으나 {why}\"); }")
                 && inv.Contains("if (!ChestWhere(world, player, g.where, m, TakeItem(g))) return $\"목표 장소({g.where}) 밖\";")
                 && CraftScriptState.TakeNoChestWhy(2, 4, note) == "꺼낼 상자 없음 — 이번 단계에 2/4개는 꺼내 가방에 있음, 나머지 2개: " + note,
@@ -150,34 +133,16 @@ public static class BaseStockPrincipleTests
                 "BSTP-paths. hunger food · seed takes and the chest preparation path (BaseChests: ChestTarget, placing a chest) read KnownChests with basestock.on (a base chest is the table's); off: the memory; the place-chest line itself unchanged");
         }
 
-        // BSTP-sum (principle-gap 2-3 3, HEAD 결정 '최대 12종, 켬에서만'): the bag menu entry's line of what the base table chests hold —
-        // the needed items first (in order), then the most held, the name on a tie; 12 kinds at most, the rest counted; nothing held: no line
-        {
-            var sum = new Dictionary<string, int> { ["Wood"] = 44, ["CopperBar"] = 6, ["Stone"] = 120, ["Fiber"] = 2, ["Torch"] = 2, ["Dirt"] = 0 };
-            string a = AIBaseStock.SumLine(3, "12초 전", false, sum, new List<string> { "CopperBar" });
-            var many = new Dictionary<string, int>(); for (int i = 0; i < 15; i++) many["Item" + (char)('A' + i)] = 100 - i;
-            string b = AIBaseStock.SumLine(18, "3분 전", true, many, new List<string> { "ItemO", "Nothing" });
-            string c = AIBaseStock.SumLine(2, "1초 전", false, new Dictionary<string, int> { ["Wood"] = 0 }, null);
-            string head = "기지 상자 합(표, 상자 18개, 가장 오래된 값 3분 전, 일부는 기지가 멀어 그 뒤로 못 읽음): ItemO 86·ItemA 100·ItemB 99";
-            string entry = Body(menu, "private static string BaseSumNote(");
-            Program.Check(a == "기지 상자 합(표, 상자 3개, 가장 오래된 값 12초 전): CopperBar 6·Stone 120·Wood 44·Fiber 2·Torch 2"
-                && b.StartsWith(head, StringComparison.Ordinal) && b.EndsWith("·ItemK 90 외 3종", StringComparison.Ordinal) && b.Split('·').Length == 12 && c == "" && AIBaseStock.SumKinds == 12
-                && menu.Contains("+ NeedsInChests(world, player) + BaseSumNote(), new AIInventoryMenuFrame { source = player });")
-                && entry.IndexOf("AIBase.KnownChests()", StringComparison.Ordinal) > 0
-                && entry.Contains("if (!c.fromTable || c.openedUnix <= 0 || c.items == null) continue;") && entry.Contains("AIBaseStock.SumLine(chests, AIMemory.Ago(oldest), stale, sum, first);"),
-                $"BSTP-sum. the base chests' sum line: needs first, then the most held, 12 kinds at most ({a} / {b}); none held: none; the bag menu entry adds it with basestock.on only");
-        }
-
-        // BSTP-entry (principle-gap ③-4 (가)): a take / store naming no chest gets the ① rules' errand (ScriptChestErrand) as the menu's
-        // first-screen direct row (GoalChestDirect, before the entry, DirectHead — the choice list puts it first) with basestock.on; a goal
-        // naming its chest keeps its own errand first; off: GoalChestDirect as before (no item or no named chest: none)
+        // BSTP-entry (principle-gap ③-4 (가)): a take / store naming no chest gets the ① rules' errand (ScriptChestErrand) as the first
+        // supply's row (GoalChestDirect, marked goalChestDirect — the choice list puts it first) with basestock.on; a goal naming its chest
+        // keeps its own errand first; off: GoalChestDirect as before (no item or no named chest: none)
         {
             string direct = Body(menu, "private static AICandidate GoalChestDirect(");
             int own = direct.IndexOf("var direct = g.item == ObjectID.None ? null : GoalChestErrand(world, player, observation, currentKey, g);", StringComparison.Ordinal);
             int then = direct.IndexOf("if (direct == null) direct = ScriptChestErrand(world, player, observation, currentKey);", StringComparison.Ordinal);
             Program.Check(direct.Contains("if (!AIInventory.OwnsGoal(g) || g.kind != GoalKind.Store && g.kind != GoalKind.Take) return null;") && own > 0 && then > own && direct.Contains("return direct;")
-                && menu.Contains("var chestDirect = GoalChestDirect(world, player, observation, currentKey);") && menu.Contains("leaf.desc = DirectHead + (leaf.desc.StartsWith(confirm, StringComparison.Ordinal)"),
-                "BSTP-entry. a take / store naming no chest: the ① rules' errand is the bag menu's first-screen direct row (basestock.on); a named chest's own errand first; off as before");
+                && menu.Contains("var direct = GoalChestDirect(world, player, observation, currentKey);\n        if (direct != null) direct.goalChestDirect = true;"),
+                "BSTP-entry. a take / store naming no chest: the ① rules' errand is the first supply's row (basestock.on); a named chest's own errand first; off as before");
         }
 
         // BSTP-facility (s015-check 2026-11-15: the repair station is no crafting station — no recipe list — so the board left it out and

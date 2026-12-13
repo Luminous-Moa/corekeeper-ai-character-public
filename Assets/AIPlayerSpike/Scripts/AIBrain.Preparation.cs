@@ -38,6 +38,7 @@ public static partial class AIBrain
     private static readonly Dictionary<object, Dictionary<string, double>> _r2Est = new Dictionary<object, Dictionary<string, double>>();   // 모드성능2 R2: per member, the last ms of the piece after each split point
     private static double R2Estimate(string key) => key != null && _r2Est.TryGetValue(S, out var d) && d.TryGetValue(key, out double ms) ? ms : -1;   // 모드성능2 R2
     private static void R2Learn(string key, double ms) { if (key == null) return; if (!_r2Est.TryGetValue(S, out var d)) _r2Est[S] = d = new Dictionary<string, double>(StringComparer.Ordinal); if (d.Count < 256 || d.ContainsKey(key)) d[key] = ms; }   // 모드성능2 R2
+    internal enum PlanPolicy : byte { Plain = 0, WalkOnly = 1, NoExplosive = 2, BlindNormal = 3, BlindTrapped = 4 }
     private const long NoExplosiveAheadBit = 0x1000000000000000L;
     private sealed class PrewarmMemory
     {
@@ -49,24 +50,15 @@ public static partial class AIBrain
     private static readonly Dictionary<object, PrewarmMemory> _prewarmMemory = new Dictionary<object, PrewarmMemory>();
     private static Preparation _buildingJob;
     // 검수 F1 / S6: a failed build or a reset forgets the character's prewarm targets (the next build plans as before)
-    private static void ForgetPrewarm() { if (S != null) { _prewarmMemory.Remove(S); _prewarmMemory.Remove(new PrewarmKeyTrim(S)); } }
-    // 전투 판단지연 ① 검수 S3: a trimmed combat build asks other searches than a full one, so each kind keeps its own memory
-    // (the full builds' targets outlive a fight; a fight's first build does not prewarm the field targets it will not ask)
-    private static PrewarmMemory PrewarmFor(bool trimmed, bool create)
+    private static void ForgetPrewarm() { if (S != null) _prewarmMemory.Remove(S); }
+    private static PrewarmMemory PrewarmFor(bool create)
     {
-        object key = trimmed ? (object)new PrewarmKeyTrim(S) : S;
-        if (!_prewarmMemory.TryGetValue(key, out var m) && create) _prewarmMemory[key] = m = new PrewarmMemory();
+        if (!_prewarmMemory.TryGetValue(S, out var m) && create) _prewarmMemory[S] = m = new PrewarmMemory();
         return m;
-    }
-    private sealed class PrewarmKeyTrim
-    {
-        readonly object s; public PrewarmKeyTrim(object s) { this.s = s; }
-        public override bool Equals(object o) => o is PrewarmKeyTrim k && ReferenceEquals(k.s, s);
-        public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(s) ^ 0x5bd1e995;
     }
     private static void RememberPrewarm(Preparation job)
     {
-        var m = PrewarmFor(S._cmTrimmed, true);
+        var m = PrewarmFor(true);
         var stable = new List<(int2 t, bool walkOnly)>();
         foreach (var x in job.SyncAsked)
         {
@@ -79,24 +71,31 @@ public static partial class AIBrain
     private static bool SameAsk((int2 t, bool walkOnly) a, (int2 t, bool walkOnly) b)
         => a.t.x == b.t.x && a.t.y == b.t.y && a.walkOnly == b.walkOnly;
     private static long PrewarmKey(int2 t, bool walkOnly, bool noExplosive = false)
+        => PrewarmKey(t, walkOnly ? PlanPolicy.WalkOnly : noExplosive ? PlanPolicy.NoExplosive : PlanPolicy.Plain);
+    private static long PrewarmKey(int2 t, PlanPolicy policy, int maxFills = -1)
     {
-        if (noExplosive) return (((long)t.x << 32) ^ (uint)t.y) ^ NoExplosiveAheadBit;
         long k = ((long)t.x << 32) ^ (uint)t.y;
-        return walkOnly ? WalkOnlyKey(k) : k;
+        switch (policy)
+        {
+            case PlanPolicy.WalkOnly: k = WalkOnlyKey(k); break;
+            case PlanPolicy.NoExplosive: k ^= NoExplosiveAheadBit; break;
+            case PlanPolicy.BlindNormal: k = BlindNormalKey(k); break;
+            case PlanPolicy.BlindTrapped: k = BlindTrappedKey(k); break;
+        }
+        return MoveBlindRules.PlanKeyWithFills(k, maxFills);
     }
 
     private sealed class Preparation : IDisposable
     {
         public readonly World World;
         public readonly Entity Player;
-        public readonly string Key;
         public string Trigger;   // D1: a change kept while preparing (AIPrepRestart) puts the latest emergency reason here
-        public readonly bool Prefetch, Breach, Combat;
+        public readonly bool Breach, Combat;
         public bool Emergency;
-        public readonly bool Urgent;   // D1: the urgent re-ask for a charge anticipation; no change of danger drops it
+        public bool OwnerMissing;
         public readonly string NeedReason;
         public int KeptChanges;   // D1: one bit per PrepChange kept (each logged once); any bit asks the next decision at once
-        public readonly int GoalRevision, ExecutionRevision;
+        public readonly int GoalRevision, ExecutionRevision, IssueSeq;
         public readonly AISkill Running;   // 사실 수정 2026-11-09: the running action the choices are built around ("계속하기", "지금 하는 …과 같음")
         public readonly float Started;
         public readonly BuildContext Context = new BuildContext();
@@ -109,6 +108,9 @@ public static partial class AIBrain
         public double ObserveHookMs; public int ObserveGc0, ObserveGc2;
         public readonly HashSet<Entity> Threats = new HashSet<Entity>();
         public List<AICandidate> Candidates;
+        internal FarmBuildBox FarmBox;
+        internal MaintBuildBox MaintBox;
+        internal FollowHostState FollowHost;
         public IEnumerator<int> Steps;
         public int Frames;
         public double MaxSliceMs;
@@ -118,11 +120,8 @@ public static partial class AIBrain
         public string Merge = "0/0/0/0";   // mergesearch: AITunnel.PlanBatch.MergeSummary (PREP merge=)
         public float LastProgressLogAt;
         public bool Finished;
-        public bool PrefetchCompleted;
         internal bool Disposed;
         internal int LastTickFrame;
-        // 3-지연.md: where the time between an answer and the next request goes
-        public float AnswerGap = -1f;   // the last answer -> this preparation's start (s); -1 when it did not follow an answer
         public int BudgetWaits;         // frames this preparation waited for the shared frame budget (no step ran)
         public readonly Dictionary<string, double> PhaseMs = new Dictionary<string, double>(StringComparer.Ordinal);
         public int SlowSteps;           // single steps over SlowStepMs (each one is a frame-profiler note)
@@ -134,7 +133,7 @@ public static partial class AIBrain
         // before the candidates; PlanC then takes the finished plan instead of running the same search in one frame.
         public (int2 t, bool walkOnly)[] PrewarmTargets;
         public readonly List<(int2 t, bool walkOnly)> SyncAsked = new List<(int2, bool)>();
-        public readonly Dictionary<long, (TunnelPlan plan, string why, int red, bool shared, bool ahead)> Prewarmed = new Dictionary<long, (TunnelPlan, string, int, bool, bool)>();
+        public readonly Dictionary<long, (TunnelPlan plan, string why, int red, AITunnelSearch.PlanBlockKind block, bool unseen, bool shared, bool ahead)> Prewarmed = new Dictionary<long, (TunnelPlan, string, int, AITunnelSearch.PlanBlockKind, bool, bool, bool)>();
         public int AheadHits, AheadRuns, AheadFailed;
         public double AheadMs;
         public bool HasPrewarmed(int2 t, bool walkOnly, bool noExplosive, bool shared)
@@ -151,32 +150,24 @@ public static partial class AIBrain
             foreach (var x in SyncAsked) if (SameAsk(x, (t, walkOnly))) return;
             SyncAsked.Add((t, walkOnly));
         }
-        public bool TakePrewarmed(int2 t, bool walkOnly, out (TunnelPlan plan, string why, int red, bool shared, bool ahead) pw)
-            => TakePrewarmed(t, walkOnly, false, false, out pw);
-        public bool TakePrewarmed(int2 t, bool walkOnly, bool noExplosive, bool shared, out (TunnelPlan plan, string why, int red, bool shared, bool ahead) pw)
+        public bool TakePrewarmed(int2 t, bool walkOnly, out (TunnelPlan plan, string why, int red, AITunnelSearch.PlanBlockKind block, bool unseen, bool shared, bool ahead) pw)
+            => TakePrewarmed(t, walkOnly ? PlanPolicy.WalkOnly : PlanPolicy.Plain, false, out pw);
+        public bool TakePrewarmed(int2 t, bool walkOnly, bool noExplosive, bool shared, out (TunnelPlan plan, string why, int red, AITunnelSearch.PlanBlockKind block, bool unseen, bool shared, bool ahead) pw)
+            => TakePrewarmed(t, walkOnly ? PlanPolicy.WalkOnly : noExplosive ? PlanPolicy.NoExplosive : PlanPolicy.Plain, shared, out pw);
+        public bool TakePrewarmed(int2 t, PlanPolicy policy, bool shared, out (TunnelPlan plan, string why, int red, AITunnelSearch.PlanBlockKind block, bool unseen, bool shared, bool ahead) pw, int maxFills = -1)
         {
-            long pk = PrewarmKey(t, walkOnly, noExplosive);
+            long pk = PrewarmKey(t, policy, maxFills);
             if (!Prewarmed.TryGetValue(pk, out pw) || pw.shared != shared) return false;
             Prewarmed.Remove(pk);
             if (pw.ahead) AheadHits++; else PrewarmHits++;
             return true;
         }
-        public string Timeline(float now)
+        public Preparation(World world, Entity player, float now, string trigger, bool emergency, bool breach)
         {
-            var top = new List<KeyValuePair<string, double>>(PhaseMs);
-            top.Sort((a, b) => b.Value.CompareTo(a.Value));
-            var parts = new List<string>();
-            for (int i = 0; i < top.Count && i < 5; i++) parts.Add($"{top[i].Key} {top[i].Value:F1}");
-            float wall = now - Started;
-            return $"timeline[answer->prep {(AnswerGap >= 0f ? $"{AnswerGap * 1000f:F0}ms" : "-")}, prep wall {wall * 1000f:F0}ms, answer->send {(AnswerGap >= 0f ? $"{(AnswerGap + wall) * 1000f:F0}ms" : "-")}, frames {Frames}, budget waits {BudgetWaits}, work {Work.Elapsed.TotalMilliseconds:F1}ms, max step slice {MaxSliceMs:F1}ms, slow steps {SlowSteps}, phases {string.Join(" ", parts)}, planner {(AIPlanner.OnTheWay ? "on-the-way" : "none")}]";
-        }
-        public Preparation(World world, Entity player, float now, string trigger, bool prefetch, bool emergency, bool breach, string key)
-        {
-            World = world; Player = player; Started = now; LastProgressLogAt = now; Trigger = trigger; Key = key;
-            Prefetch = prefetch; Emergency = emergency; Breach = breach;
-            GoalRevision = Revision; ExecutionRevision = S.ExecutionRevision; Combat = _inCombat; NeedReason = _needReason;
+            World = world; Player = player; Started = now; LastProgressLogAt = now; Trigger = trigger;
+            Emergency = emergency; Breach = breach;
+            GoalRevision = Revision; ExecutionRevision = S.ExecutionRevision; IssueSeq = S._issueSeq; Combat = _inCombat; NeedReason = _needReason;
             Running = AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running ? AIBody.Current : null;
-            Urgent = S._reqUrgentNext && !prefetch;
             Turn = _prepQueue.Add(Combat, Time.frameCount);
         }
         public void Dispose()
@@ -186,8 +177,12 @@ public static partial class AIBrain
             _prepQueue.Remove(Turn);
             Steps?.Dispose();
             Steps = null;
+            FarmBox = null;
+            MaintBox = null;
             Context.Plans.Clear();
             Context.PlanToolRed.Clear();
+            Context.PlanBlock.Clear();
+            Context.PlanUnseen.Clear();
             Prewarmed.Clear();
             if (Context.Batch != null)
             {
@@ -209,8 +204,8 @@ public static partial class AIBrain
     // nothing done is lost, and before the split the observation ran in the frame the preparation was created. (검수 1 M1 read it
     // from the first observe stage on, which still missed that case for 30 frames.) A health drop needs an observation's health:
     // the one taken at stage 1 (published at stage 3) — healthDropped is false until then (DangerObservation null).
-    private static PrepChange DangerChange(Preparation p, bool urgentCharge, bool needBreach, bool inCombat, bool healthDropped, bool needEmergency, bool reasonChanged)
-        => AIPrepRestart.Danger(urgentCharge, needBreach, p.Breach, true, p.Combat, inCombat, healthDropped, needEmergency, reasonChanged);
+    private static PrepChange DangerChange(Preparation p, bool needBreach, bool inCombat, bool healthDropped, bool needEmergency, bool reasonChanged)
+        => AIPrepRestart.Danger(needBreach, p.Breach, true, p.Combat, inCombat, healthDropped, needEmergency, reasonChanged);
     private static AIObservation DangerObservation(Preparation p) => p.Observation ?? p.Observed;
 
     private static void CancelPreparation(string why)
@@ -221,29 +216,24 @@ public static partial class AIBrain
         job.Dispose();
         _needCall = true;
         AIPlayerSpikeMod.Log($"BRAIN: preparation cancelled ({why}), frames {job.Frames}, work {job.Work.Elapsed.TotalMilliseconds:F1}ms");
-        // scene replay (설계 3판 5절 restart): after the agent's last scene; the next scene starts a new pinned window
-        SceneEvent("restart", AIScene.F("why", why), AIScene.F("frames", job.Frames));
     }
 
-    // D1: a change seen while preparing drops the preparation only where AIPrepRestart allows it (none for an urgent
-    // re-ask or for the changes of the same fight, at most MaxRestarts others between two requests). Otherwise the
-    // preparation goes on: an emergency reason becomes its trigger and the next decision is asked right after this one.
-    // True when the preparation was dropped (a later tick starts it again).
+    // A retained change updates the trigger and schedules another observation after this one.
     private static bool PrepChanged(PrepChange change, string why, float now)
     {
         var job = S.Preparation;
         if (job == null || change == PrepChange.None) return false;
-        if (AIPrepRestart.Restart(change, job.Urgent, job.Combat, S.PrepRestarts))
+        if (AIPrepRestart.Restart(change, job.Combat, S.PrepRestarts))
         {
-            if (change != PrepChange.Charge && change != PrepChange.Breach) S.PrepRestarts++;
-            CancelPreparation($"{why}: {change}, restarts since the last request {S.PrepRestarts}");
+            if (change != PrepChange.Breach) S.PrepRestarts++;
+            CancelPreparation($"{why}: {change}, restarts since the last pick {S.PrepRestarts}");
             return true;
         }
-        if (S._needEmergency && !job.Prefetch) { job.Trigger = _needReason; job.Emergency = true; }
+        if (S._needEmergency) { job.Trigger = _needReason; job.Emergency = true; }
         _needCall = true;
         int bit = 1 << (int)change;
         if ((job.KeptChanges & bit) == 0)
-            AIPlayerSpikeMod.Log($"BRAIN: preparation kept ({why}: {change}; {(job.Urgent ? "urgent re-ask" : job.Combat ? "same fight" : $"{S.PrepRestarts} restarts since the last request")}), frames {job.Frames}, age {now - job.Started:F2}s, trigger '{job.Trigger}'; the next decision follows this one");
+            AIPlayerSpikeMod.Log($"BRAIN: preparation kept ({why}: {change}; {(job.Combat ? "same fight" : $"{S.PrepRestarts} restarts since the last pick")}), frames {job.Frames}, age {now - job.Started:F2}s, trigger '{job.Trigger}'; another observation follows");
         job.KeptChanges |= bit;
         return false;
     }
@@ -255,9 +245,7 @@ public static partial class AIBrain
         job.LastTickFrame = Time.frameCount;
         if (job.World != server || job.Player != player || job.GoalRevision != Revision || job.ExecutionRevision != S.ExecutionRevision)
         { CancelPreparation("world, goal or execution changed"); return; }
-        // 사실 수정 2026-11-09 (재실기 #411): another action started while preparing (a held answer applied at the boundary,
-        // retreat -> follow): the choices said "계속하기 — 물러나기" while the input said "지금 하는 일: 따라가기 0초째". The
-        // build starts again around the new action (an action that only ends keeps the build: a prefetch is made for that).
+        // A different running skill needs a new observation. The original skill may have finished.
         var running = AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running ? AIBody.Current : null;
         if (running != null && !ReferenceEquals(running, job.Running))
         { CancelPreparation($"running action changed while preparing: {job.Running?.Key ?? "none"} -> {running.Key}"); return; }
@@ -289,8 +277,8 @@ public static partial class AIBrain
         try
         {
             // 모드성능 S2 (설계 3-② 2): the observation before the build in four frames (each one stage, then the slice ends):
-            // 0 AIMemory.Observe, 1 AIObservation.Take, 2 ObserveWindow (the scene record), 3 guidance, threats and the steps.
-            // The build's position is the observation's (stage 1); a terrain change between the stages is the validation's.
+            // 0 AIMemory.Observe, 1 AIObservation.Take, 2 ObserveWindow, 3 threats and the steps.
+            // The captured position is fixed by stage 1.
             bool resumed = job.Steps != null;   // 모드성능2 R2: this slice goes on with the build (not an observe stage)
             bool observeStage = job.Steps == null;
             if (observeStage)
@@ -303,6 +291,8 @@ public static partial class AIBrain
                         AIFrameProf.Phase = "start:memory";
                         double hook0 = AIWState.HookMs;
                         job.ObserveGc0 = GC.CollectionCount(0); job.ObserveGc2 = GC.CollectionCount(GC.MaxGeneration);
+                        try { AITravel.ObserveView(server, player, true); }
+                        catch (Exception e) { AIPlayerSpikeMod.LogError("travel: observe before decision failed", e); }
                         try { AIMemory.Observe(server, player, now, true); }
                         catch (Exception e) { AIPlayerSpikeMod.LogError("memory: observe before decision failed", e); }
                         job.ObserveHookMs = AIWState.HookMs - hook0;
@@ -320,15 +310,14 @@ public static partial class AIBrain
                         AIFrameProf.Phase = "start:window";
                         double hookMs = job.ObserveHookMs;
                         // scene replay S0b (설계 3판 2.4, 결정 5): the read window's snapshot keys are pinned at this observation
-                        try { job.Context.World = ObserveWindow(server, player, job.Prefetch, job.Observed.time, job.Observed); }
+                        try { job.Context.World = ObserveWindow(server, player, job.Observed.time, job.Observed); }
                         catch (Exception e) { AIPlayerSpikeMod.LogError("window: observe failed", e); }
                         var wide = job.Context.World?.Capture;
                         if (wide != null) wide.HookMs = hookMs;
                         recordingMs = wide?.Ms ?? 0;   // (the hooks' time was left out of stage 0's slice)
-                        // re-check N4: counted at every observation, also one whose preparation is cancelled before a send
-                        if (AISceneLog.On) AISceneLog.ObservationCost(AIAgent.Cur?.Id, hookMs + recordingMs + (job.Context.World?.SnapMs ?? 0));
                         // S0 formal run: an observation whose recording took more than 5 ms says where (the 62.8 ms max had no detail)
                         double obsMs = hookMs + recordingMs + (job.Context.World?.SnapMs ?? 0);
+                        if (AISceneLog.On) AISceneLog.ObservationCost(obsMs);
                         if (AISceneLog.On && obsMs > 5 && ++_slowLogged <= 20)
                             AIPlayerSpikeMod.Log("SCENE-SLOW observation " + AIFmt.F(obsMs, 2) + " ms: snap " + AIFmt.F(job.Context.World?.SnapMs ?? 0, 2)
                                 + " state " + AIFmt.F(wide?.StateMs ?? 0, 2) + " mem " + AIFmt.F(wide?.MemMs ?? 0, 2) + " tile " + AIFmt.F(wide?.TileMs ?? 0, 2)
@@ -341,13 +330,11 @@ public static partial class AIBrain
                     {
                         AIFrameProf.Phase = "start:observe";
                         AILiveWorld.Active = job.Context.World;
-                        AIGoals.RefreshGuidance(server, player);   // 검수 F3: the current item/menu relation for this judgment
                         foreach (var enemy in job.Observed.enemies)
                             if (enemy.dist <= Settings().combatRange && !AIEdge.LastAssessedCannotCome(enemy.entity)) job.Threats.Add(enemy.entity);
                         job.Observation = job.Observed;
                         bool breach = job.Breach || AIEdge.PlanActive && AIEdge.BreachPending;
-                        // 6-끊김수정.md; 검수 S3: the memory of the kind this build will likely be (the combat mode on: trimmed)
-                        job.PrewarmTargets = PrewarmFor(AICombatChoices.On && !AITestSwitches.TrimOff, false)?.Stable;
+                        job.PrewarmTargets = PrewarmFor(false)?.Stable;
                         job.Steps = PreparationSteps(job, breach).GetEnumerator();
                         StepTimed(job, "start:observe", ts);
                         break;
@@ -365,22 +352,22 @@ public static partial class AIBrain
             {
                 // 3-지연.md: each step is timed under the phase it started in (a slow one is a frame-profiler note)
                 string phase = AIFrameProf.Phase; long t0 = Stopwatch.GetTimestamp();
-                bool more = job.Steps.MoveNext();
+                bool more = job.Steps != null && job.Steps.MoveNext();
                 bool through = false;   // 모드성능2 R2
-                while (more && R2Through(job) && job.Steps.Current == R2Split) { through = true; more = job.Steps.MoveNext(); }   // 모드성능2 R2 검수 M3: the run through is the one step timed below
+                while (more && job.Steps != null && !job.Disposed && R2Through(job) && job.Steps.Current == R2Split) { through = true; more = job.Steps.MoveNext(); }   // 모드성능2 R2 검수 M3: the run through is the one step timed below
                 StepTimed(job, phase == AIFrameProf.Phase ? phase : phase + ">" + AIFrameProf.Phase, t0);
                 if (!through) R2Learn(job.R2Next, (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency);   // 모드성능2 R2
+                if (job.Disposed || job.Steps == null || S.Preparation != job) break;
                 bool atSplit = more && job.Steps.Current == R2Split;   // 모드성능2 R2
                 job.R2Index = atSplit ? job.R2Index + 1 : 0; job.R2Next = atSplit ? AIFrameProf.Phase + "#" + job.R2Index : null;   // 모드성능2 R2
                 if (atSplit) { double est = R2Estimate(job.R2Next), used = slice.Elapsed.TotalMilliseconds - recordingMs; if (est > 0 && used + est > Math.Min(frameLeft, sliceCap) + R2FitSlackMs) break; }   // 모드성능2 R2: the next piece in the next frame
                 if (more) continue;
-                // The request still belongs to the original goal/execution. Actual actions
-                // retain their existing live target/resource/route checks when selected.
+                // A script pick is checked against the live target, resources and route before it starts.
                 job.Finished = true;
                 RememberPrewarm(job);   // 6-끊김수정.md: targets searched whole in this build and the last one are prewarmed next
                 S.Preparation = null;
                 job.Dispose();
-                BuildFinished();   // N1: the run of failed builds ends (AIBuildFallback)
+                if (!job.OwnerMissing) BuildFinished();
                 break;
             }
         }
@@ -391,11 +378,13 @@ public static partial class AIBrain
         }
         catch (Exception e)
         {
-            CancelPreparation("preparation failed");
-            ForgetPrewarm();   // 검수 F1: the next build (or the N1 minimal set) runs without prewarm
             AIPlayerSpikeMod.LogError("brain: incremental preparation failed", e);
-            _retryAt = now + Settings().waitSeconds;
-            BuildFailed(e, now);   // N1: counted; from the 2nd in a row the next build is the minimal set (AIBuildFallback)
+            if (S.Preparation != job) return;
+            CancelPreparation("preparation failed");
+            if (job.GoalRevision != Revision) return;
+            ForgetPrewarm();
+            _retryAt = Math.Max(now, Time.realtimeSinceStartup) + Settings().waitSeconds;
+            BuildFailed(server, player, e);
         }
         finally
         {
@@ -454,7 +443,7 @@ public static partial class AIBrain
             foreach (var step in PrewarmPlans(job)) yield return step;
         }
         AIFrameProf.Phase = "cands";
-        foreach (var step in BuildCandidateSteps(job.World, job.Player, job.Observation, job.Prefetch, breach, value => job.Candidates = value)) yield return step;
+        foreach (var step in BuildCandidateSteps(job.World, job.Player, job.Observation, breach, value => job.Candidates = value)) yield return step;
         AIFrameProf.Phase = "complete";
         foreach (var step in CompletePreparationSteps(job.World, job.Player, Time.realtimeSinceStartup, job)) yield return step;
     }
@@ -498,7 +487,7 @@ public static partial class AIBrain
                     yield break;
                 }
                 if (pj.Changed) throw new PreparationChanged(pj.Reason);
-                job.Prewarmed[pk] = (pj.Result, pj.Reason, AITunnel.LastToolShortRed, false, false);
+                job.Prewarmed[pk] = (pj.Result, pj.Reason, AITunnel.LastToolShortRed, pj.BlockKind, pj.Result == null && pj.UnseenBlocked, false, false);
                 yield return 1;
             }
         }
@@ -508,14 +497,6 @@ public static partial class AIBrain
     private sealed class PreparationChanged : Exception
     {
         public PreparationChanged(string reason) : base(reason) { }
-    }
-
-    private static IEnumerable<int> ValidatePreparation(Preparation job)
-    {
-        var batch = job.Context.Batch;
-        batch.BeginValidation();
-        while (!batch.StepValidation(32)) yield return 1;
-        if (batch.Changed) throw new PreparationChanged(batch.Reason);
     }
 
     // The expensive candidate loops warm their route before consuming it. The second
@@ -534,6 +515,9 @@ public static partial class AIBrain
         {
             plans[key] = (Time.realtimeSinceStartup, batch.Start, pw.plan, pw.why);
             AITunnel.LastToolShortRed = pw.red; _building.PlanToolRed[key] = pw.red;
+            AITunnel.LastBlockKind = pw.block; _building.PlanBlock[key] = pw.block;
+            bool pwUnseen = pw.plan == null && pw.unseen;
+            AITunnel.LastUnseenBlocked = pwUnseen; _building.PlanUnseen[key] = pwUnseen;
             _nPlans++;
             yield return 1;
             yield break;
@@ -542,20 +526,15 @@ public static partial class AIBrain
             : batch.SearchesReady ? batch.BeginPlan(target)
             : batch.BeginSinglePlan(target);
         int2 from = batch != null ? batch.Start : AIEdge.StandTile(server, AIBody.Pos(server, player));
-        var sw = new Stopwatch();
-        while (true)
-        {
-            sw.Start();
-            bool done = job.Step(32);
-            sw.Stop();
-            if (done) break;
-            yield return 1;
-        }
+        while (!job.Step(32)) yield return 1;
         if (job.Changed) throw new PreparationChanged(job.Reason);
         plans[key] = (Time.realtimeSinceStartup, from, job.Result, job.Reason);
         _building.PlanToolRed[key] = AITunnel.LastToolShortRed;
+        _building.PlanBlock[key] = job.BlockKind;
+        bool jobUnseen = job.Result == null && job.UnseenBlocked;
+        AITunnel.LastUnseenBlocked = jobUnseen;
+        _building.PlanUnseen[key] = jobUnseen;
         _nPlans++;
-        _msPlans += sw.Elapsed.TotalMilliseconds;
         yield return 1;
     }
 
@@ -602,38 +581,37 @@ public static partial class AIBrain
     // a read that keeps failing throws at PlanC's site exactly as before (the same plans before it, the same exception);
     // one that failed once gives the plan of a run with no failure (merge-search-tests slice, L1).
     private static Preparation AheadOwner() => _building?.Batch != null && _buildingJob != null && ReferenceEquals(_buildingJob.Context, _building) ? _buildingJob : null;
-    private static void AheadNormalize(ref bool walkOnly, bool noExplosive)
-    {
-        if (noExplosive) walkOnly = false;
-    }
-    internal static bool AheadPeek(int2 target, bool walkOnly, bool noExplosive, out TunnelPlan plan)
+    internal static bool AheadPeek(int2 target, bool walkOnly, bool noExplosive, out TunnelPlan plan, bool allowEdge = false, bool strictEdge = false, bool hasCloseWall = false, int maxFills = -1)
     {
         plan = null;
         var owner = AheadOwner(); if (owner == null) return false;
-        AheadNormalize(ref walkOnly, noExplosive);
-        long k = ((long)target.x << 32) ^ (uint)target.y;
-        long ck = noExplosive ? NoExplosiveKey(k) : walkOnly ? WalkOnlyKey(k) : k;
+        var policy = ResolvePlanPolicy(walkOnly, noExplosive, allowEdge, strictEdge, hasCloseWall);
+        long ck = PlanKey(target, policy, maxFills);
         if (_building.Plans.TryGetValue(ck, out var c)) { plan = c.plan; return true; }
-        bool shared = !walkOnly && !noExplosive && _building.Batch.SearchesReady;
-        if (owner.Prewarmed.TryGetValue(PrewarmKey(target, walkOnly, noExplosive), out var pw) && pw.shared == shared) { plan = pw.plan; return true; }
+        bool shared = policy == PlanPolicy.Plain && maxFills < 0 && _building.Batch.SearchesReady;
+        if (owner.Prewarmed.TryGetValue(PrewarmKey(target, policy, maxFills), out var pw) && pw.shared == shared) { plan = pw.plan; return true; }
         return false;
     }
-    internal static IEnumerable<int> AheadPlan(int2 target, bool walkOnly = false, bool noExplosive = false)
+    internal static IEnumerable<int> AheadPlan(int2 target, bool walkOnly = false, bool noExplosive = false, bool allowEdge = false, Func<int2, ObjectID, bool> closeWall = null, bool strictEdge = false, int maxFills = -1)
     {
         var owner = AheadOwner(); if (owner == null) yield break;
         var build = _building; var batch = build.Batch;
-        AheadNormalize(ref walkOnly, noExplosive);
-        if (AheadPeek(target, walkOnly, noExplosive, out _)) yield break;
-        bool shared = !walkOnly && !noExplosive && batch.SearchesReady;
+        var policy = ResolvePlanPolicy(walkOnly, noExplosive, allowEdge, strictEdge, closeWall != null);
+        if (policy != PlanPolicy.Plain && policy != PlanPolicy.WalkOnly) walkOnly = false;
+        if (AheadPeek(target, walkOnly, noExplosive, out _, allowEdge, strictEdge, closeWall != null, maxFills)) yield break;
+        bool shared = policy == PlanPolicy.Plain && maxFills < 0 && batch.SearchesReady;
         if (shared) yield break;
         AITunnel.PlanJob job = null; bool failed = false, done = false;
         int red0 = AITunnel.LastToolShortRed;
+        var block0 = AITunnel.LastBlockKind;
         long t0 = Stopwatch.GetTimestamp();
         try
         {
-            job = noExplosive ? batch.BeginSinglePlan(target, noExplosive: true)
-                : walkOnly ? batch.BeginSinglePlan(target, walkOnly: true)
-                : batch.BeginSinglePlan(target);
+            job = policy == PlanPolicy.BlindNormal || policy == PlanPolicy.BlindTrapped
+                ? batch.BeginSinglePlan(target, allowEdge: allowEdge, noExplosive: noExplosive, closeWall: closeWall, strictEdge: strictEdge, maxFills: maxFills)
+                : policy == PlanPolicy.WalkOnly ? batch.BeginSinglePlan(target, walkOnly: true, maxFills: maxFills)
+                : policy == PlanPolicy.NoExplosive ? batch.BeginSinglePlan(target, noExplosive: true, maxFills: maxFills)
+                : batch.BeginSinglePlan(target, maxFills: maxFills);
         }
         catch (Exception) { failed = true; }
         owner.AheadRuns++;
@@ -651,11 +629,13 @@ public static partial class AIBrain
             if (failed) { try { job?.Abandon(); } catch (Exception) { } }
             owner.AheadFailed++;
             AITunnel.LastToolShortRed = red0;
+            AITunnel.LastBlockKind = block0;
             yield break;
         }
         if (ReferenceEquals(_building, build))
-            owner.Prewarmed[PrewarmKey(target, walkOnly, noExplosive)] = (job.Result, job.Reason, AITunnel.LastToolShortRed, shared, true);
+            owner.Prewarmed[PrewarmKey(target, policy, maxFills)] = (job.Result, job.Reason, AITunnel.LastToolShortRed, job.BlockKind, job.Result == null && job.UnseenBlocked, shared, true);
         AITunnel.LastToolShortRed = red0;
+        AITunnel.LastBlockKind = block0;
         yield return 1;
     }
     internal static IEnumerable<int> AheadOpen(int2 target)
@@ -690,20 +670,66 @@ public static partial class AIBrain
     }
 
 
-    internal static long WalkOnlyKey(long k) => k ^ unchecked((long)0x4000000000000000L);   // 검수 F1: its own cache slot
+    internal static long WalkOnlyKey(long k) => k ^ unchecked((long)0x4000000000000000L);
+    internal static long NoExplosiveKey(long k) => k ^ unchecked((long)0x2000000000000000L);
+    internal static long BlindNormalKey(long k) => k ^ unchecked((long)0x0800000000000000L);
+    internal static long BlindTrappedKey(long k) => k ^ unchecked((long)0x0400000000000000L);
 
-    internal static long NoExplosiveKey(long k) => k ^ unchecked((long)0x2000000000000000L);   // 폭발 벽 2차 C4: its own cache slot
-
-    // 모드성능 S0: callerFile / callerLine name the call site of a whole search inside a build (PREP-MISS) or outside one (PLAN-SYNC)
-    internal static TunnelPlan PlanC(World server, Entity player, int2 target, out string why, bool walkOnly = false, bool noExplosive = false,
-        [CallerFilePath] string callerFile = "", [CallerLineNumber] int callerLine = 0)
+    internal static PlanPolicy ResolvePlanPolicy(bool walkOnly, bool noExplosive, bool allowEdge, bool strictEdge, bool hasCloseWall)
     {
-        var sw = System.Diagnostics.Stopwatch.StartNew();
+        if (strictEdge || hasCloseWall) return PlanPolicy.BlindNormal;
+        if (allowEdge && noExplosive) return PlanPolicy.BlindTrapped;
+        if (walkOnly) return PlanPolicy.WalkOnly;
+        if (noExplosive) return PlanPolicy.NoExplosive;
+        return PlanPolicy.Plain;
+    }
+
+    internal static long PlanKey(int2 target, PlanPolicy policy)
+    {
+        long k = ((long)target.x << 32) ^ (uint)target.y;
+        switch (policy)
+        {
+            case PlanPolicy.WalkOnly: return WalkOnlyKey(k);
+            case PlanPolicy.NoExplosive: return NoExplosiveKey(k);
+            case PlanPolicy.BlindNormal: return BlindNormalKey(k);
+            case PlanPolicy.BlindTrapped: return BlindTrappedKey(k);
+            default: return k;
+        }
+    }
+
+    internal static long PlanKey(int2 target, PlanPolicy policy, int maxFills)
+        => MoveBlindRules.PlanKeyWithFills(PlanKey(target, policy), maxFills);
+
+    internal static bool TryBlindCachedPlan(Dictionary<long, (float at, int2 from, TunnelPlan plan, string why)> plans, int2 target, bool trapped, out TunnelPlan plan, int maxFills = -1)
+    {
+        plan = null;
+        if (plans == null) return false;
+        long k = PlanKey(target, trapped ? PlanPolicy.BlindTrapped : PlanPolicy.BlindNormal, maxFills);
+        if (!plans.TryGetValue(k, out var c) || c.plan == null) return false;
+        plan = c.plan;
+        return true;
+    }
+
+    internal static TunnelPlan PlanC(World server, Entity player, int2 target, out string why, bool walkOnly = false, bool noExplosive = false,
+        bool allowEdge = false, Func<int2, ObjectID, bool> closeWall = null, bool strictEdge = false, int maxFills = -1,
+        [CallerFilePath] string callerFile = "", [CallerLineNumber] int callerLine = 0, AITunnel.MaterialPlans materialPlans = null)
+        => PlanCCore(server, player, target, out why, out _, walkOnly, noExplosive, allowEdge, closeWall, strictEdge, maxFills, callerFile, callerLine, materialPlans);
+
+    internal static TunnelPlan PlanCWithUnseen(World server, Entity player, int2 target, out string why, out bool unseenBlocked,
+        bool walkOnly = false, bool noExplosive = false, bool allowEdge = false, Func<int2, ObjectID, bool> closeWall = null,
+        bool strictEdge = false, int maxFills = -1, [CallerFilePath] string callerFile = "", [CallerLineNumber] int callerLine = 0)
+        => PlanCCore(server, player, target, out why, out unseenBlocked, walkOnly, noExplosive, allowEdge, closeWall, strictEdge, maxFills, callerFile, callerLine);
+
+    private static TunnelPlan PlanCCore(World server, Entity player, int2 target, out string why, out bool unseenBlocked, bool walkOnly, bool noExplosive,
+        bool allowEdge, Func<int2, ObjectID, bool> closeWall, bool strictEdge, int maxFills, string callerFile, int callerLine, AITunnel.MaterialPlans materialPlans = null)
+    {
+        unseenBlocked = false;
         float now = Time.realtimeSinceStartup;
         int2 me = AIEdge.StandTile(server, AIBody.Pos(server, player));
-        long k = ((long)target.x << 32) ^ (uint)target.y;
-        if (walkOnly) k = WalkOnlyKey(k);
-        if (noExplosive) { k = NoExplosiveKey(k); walkOnly = false; }
+        var policy = ResolvePlanPolicy(walkOnly, noExplosive, allowEdge, strictEdge, closeWall != null);
+        if (policy != PlanPolicy.Plain && policy != PlanPolicy.WalkOnly) walkOnly = false;
+        long k = PlanKey(target, policy);
+        if (maxFills >= 0) k = MoveBlindRules.PlanKeyWithFills(k, maxFills);
         var plans = _building != null ? _building.Plans : S._plans;
         TunnelPlan plan;
         bool okC = plans.TryGetValue(k, out var c);
@@ -711,53 +737,76 @@ public static partial class AIBrain
         {
             _nPlansCached++;
             AITunnel.LastToolShortRed = _building.PlanToolRed.TryGetValue(k, out int red) ? red : c.plan?.toolShortRed ?? 0;
+            AITunnel.LastBlockKind = _building.PlanBlock.TryGetValue(k, out var bk) ? bk : AITunnelSearch.PlanBlockKind.None;
+            unseenBlocked = c.plan == null && _building.PlanUnseen.TryGetValue(k, out bool ub) && ub;
+            AITunnel.LastUnseenBlocked = unseenBlocked;
             why = c.why;
             return c.plan;
         }
         if (okC && c.plan == null && now - c.at < 10f && math.cmax(math.abs(c.from - me)) <= math.max(6, (int)(math.distance((float2)me, (float2)target) / 8f)))
         {
             plan = null; why = c.why; _nPlansCached++;
+            unseenBlocked = S._planUnseen.TryGetValue(k, out bool ub) && ub;
+            AITunnel.LastUnseenBlocked = unseenBlocked;
         }
         else if (okC && now - c.at < (_inCombat ? 2f : 5f) && math.cmax(math.abs(c.from - me)) <= math.max(2, (c.plan != null ? c.plan.path.Count : 0) / 10))
         {
             plan = c.plan; why = c.why; _nPlansCached++;
+            unseenBlocked = plan == null && S._planUnseen.TryGetValue(k, out bool ub) && ub;
+            AITunnel.LastUnseenBlocked = unseenBlocked;
         }
         else
         {
             if (_building?.Batch != null)
             {
-                bool single = walkOnly || noExplosive || !_building.Batch.SearchesReady;
+                bool single = policy != PlanPolicy.Plain || maxFills >= 0 || !_building.Batch.SearchesReady;
                 var owner = _buildingJob != null && ReferenceEquals(_buildingJob.Context, _building) ? _buildingJob : null;
-                (TunnelPlan plan, string why, int red, bool shared, bool ahead) pw = default;
-                bool took = owner != null && owner.TakePrewarmed(target, walkOnly, noExplosive, !single, out pw);
-                if (single && owner != null && !noExplosive && !(took && pw.ahead)) owner.NoteSyncAsk(target, walkOnly);
+                (TunnelPlan plan, string why, int red, AITunnelSearch.PlanBlockKind block, bool unseen, bool shared, bool ahead) pw = default;
+                bool took = owner != null && owner.TakePrewarmed(target, policy, !single, out pw, maxFills);
+                if (single && owner != null && (policy == PlanPolicy.Plain || policy == PlanPolicy.WalkOnly) && maxFills < 0 && !(took && pw.ahead)) owner.NoteSyncAsk(target, walkOnly);
                 if (took)
                 {
-                    plan = pw.plan; why = pw.why; AITunnel.LastToolShortRed = pw.red;
+                    plan = pw.plan; why = pw.why; AITunnel.LastToolShortRed = pw.red; AITunnel.LastBlockKind = pw.block;
+                    unseenBlocked = plan == null && pw.unseen;
+                    AITunnel.LastUnseenBlocked = unseenBlocked;
                 }
                 else
                 {
                     if (single && owner != null) owner.PrewarmMisses++;
-                    var batchJob = noExplosive ? _building.Batch.BeginSinglePlan(target, noExplosive: true)
-                        : walkOnly ? _building.Batch.BeginSinglePlan(target, walkOnly: true)
-                        : _building.Batch.SearchesReady
+                    var batchJob = policy == PlanPolicy.BlindNormal || policy == PlanPolicy.BlindTrapped
+                        ? _building.Batch.BeginSinglePlan(target, allowEdge: allowEdge, noExplosive: noExplosive, closeWall: closeWall, strictEdge: strictEdge, maxFills: maxFills)
+                        : policy == PlanPolicy.WalkOnly ? _building.Batch.BeginSinglePlan(target, walkOnly: true, maxFills: maxFills)
+                        : policy == PlanPolicy.NoExplosive ? _building.Batch.BeginSinglePlan(target, noExplosive: true, maxFills: maxFills)
+                        : maxFills < 0 && _building.Batch.SearchesReady
                         ? _building.Batch.BeginPlan(target)
-                        : _building.Batch.BeginSinglePlan(target);
+                        : _building.Batch.BeginSinglePlan(target, maxFills: maxFills);
                     long u0 = Stopwatch.GetTimestamp();
                     using (AIFrameProf.S("plan.unsliced")) batchJob.RunUntilDone();
                     owner?.Misses.Add(AISiteTally.SiteOf(callerFile, callerLine), (Stopwatch.GetTimestamp() - u0) * 1000.0 / Stopwatch.Frequency);
                     if (batchJob.Changed) throw new PreparationChanged(batchJob.Reason);
                     plan = batchJob.Result;
                     why = batchJob.Reason;
+                    AITunnel.LastBlockKind = batchJob.BlockKind;
+                    unseenBlocked = plan == null && batchJob.UnseenBlocked;
+                    AITunnel.LastUnseenBlocked = unseenBlocked;
                 }
             }
-            else plan = AITunnel.Plan(server, player, target, out why, walkOnly: walkOnly, noExplosive: noExplosive, callerFile: callerFile, callerLine: callerLine);
+            else
+            {
+                if (materialPlans != null && !materialPlans.Closed && _building == null && policy == PlanPolicy.Plain &&
+                    !allowEdge && maxFills == -1 && !AITunnel.PlanBatch.WindowOff && !AITunnel.PlanBatch.MergeOff &&
+                    !AIWindowLeg.Inside((me.x, me.y), AIWindowLeg.Radius, (target.x, target.y)))
+                    plan = AITunnel.PlanMaterial(server, player, target, out why, materialPlans, callerFile, callerLine);
+                else
+                    plan = AITunnel.Plan(server, player, target, out why, allowEdge: allowEdge, walkOnly: policy == PlanPolicy.WalkOnly, noExplosive: policy != PlanPolicy.WalkOnly && noExplosive, closeWall: closeWall, strictEdge: strictEdge, maxFills: maxFills, callerFile: callerFile, callerLine: callerLine);
+                unseenBlocked = plan == null && AITunnel.LastUnseenBlocked;
+            }
             if (_building == null) PrunePlans(plans);
             plans[k] = (now, me, plan, why);
-            if (_building != null) _building.PlanToolRed[k] = AITunnel.LastToolShortRed;
+            if (_building != null) { _building.PlanToolRed[k] = AITunnel.LastToolShortRed; _building.PlanBlock[k] = AITunnel.LastBlockKind; _building.PlanUnseen[k] = unseenBlocked; }
+            else S._planUnseen[k] = unseenBlocked;
             _nPlans++;
         }
-        _msPlans += sw.Elapsed.TotalMilliseconds;
         return plan;
     }
 
@@ -767,5 +816,6 @@ public static partial class AIBrain
         long oldest = 0; float at = float.MaxValue;
         foreach (var pair in plans) if (pair.Value.at < at) { at = pair.Value.at; oldest = pair.Key; }
         plans.Remove(oldest);
+        S._planUnseen.Remove(oldest);
     }
 }

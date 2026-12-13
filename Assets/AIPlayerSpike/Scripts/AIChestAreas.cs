@@ -76,13 +76,13 @@ public static class AIChestAreas
         return p.Length == 2 && int.TryParse(p[0], out tile.x) && int.TryParse(p[1], out tile.y);
     }
     public static bool Holds(string area, int2 tile) => Parse(area, out var min, out int size) && tile.x >= min.x && tile.x < min.x + size && tile.y >= min.y && tile.y < min.y + size;
-    public static string GoalAreaNote(string goalWhere) => $" · 현재 목표 상자 {goalWhere} 있음";
-    public const string GoalChestNote = " · 현재 목표 상자";
     private static int FloorDiv(int a, int b) => a >= 0 ? a / b : -((-a + b - 1) / b);
-    public static string Text<T>(Area<T> a, Func<T, int2> tile, float2 pos, bool choice = true)
+    public static string Text<T>(Area<T> a, Func<T, int2> tile, float2 pos, bool choice = true) => AIReportStock.AreaText(Fact(a, tile, pos), choice);
+    // the area as a value: its id and tile square, its chest count, the nearest chest's distance from pos
+    public static ChestAreaFact Fact<T>(Area<T> a, Func<T, int2> tile, float2 pos)
     {
         float near = float.MaxValue;
         foreach (var c in a.items) near = math.min(near, math.distance(pos, (float2)tile(c)));
-        return $"상자 묶음 {a.id} — 타일 ({a.min.x},{a.min.y})~({a.min.x + a.size - 1},{a.min.y + a.size - 1})의 상자 {a.items.Count}개, 가장 가까운 것 {near:F0}칸{(choice ? ". 고르면 그 안의 상자를 봄" : "")}";
+        return new ChestAreaFact { Id = a.id, MinX = a.min.x, MinY = a.min.y, Size = a.size, Count = a.items.Count, Near = near };
     }
 }

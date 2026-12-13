@@ -6,6 +6,58 @@ using Unity.Mathematics;
 
 public static partial class AITunnel
 {
+    internal sealed class MaterialPlans : IDisposable
+    {
+        private PlanBatch batch;
+        internal bool Closed { get; private set; }
+
+        private void DropBatch() { batch?.Release(); batch = null; }
+        public void Dispose() { Closed = true; DropBatch(); }
+
+        internal PlanJob Run(World server, Entity player, int2 target)
+        {
+            if (Closed) throw new ObjectDisposedException(nameof(MaterialPlans));
+            PlanBatch capture = null;
+            PlanJob job = null;
+            try
+            {
+                capture = new PlanBatch(server, player, null, checkMovement: true, pooled: true);
+                while (!capture.StepCapture(4096)) { }
+                bool reuse = batch != null;
+                if (!(batch ?? capture).TryBeginMaterial(capture, target, out job))
+                {
+                    DropBatch();
+                    job = new PlanJob(capture, target, -1, false, validateOnCompletion: true, useShared: false);
+                    job.RunUntilDone();
+                    return job;
+                }
+                if (!reuse) { batch = capture; capture = null; }
+
+                int red = LastToolShortRed;
+                var block = LastBlockKind;
+                bool unseen = LastUnseenBlocked;
+                job.RunUntilDone();
+                if (!job.Changed) return job;
+                if (!reuse) { DropBatch(); return job; }
+
+                Dispose();
+                LastToolShortRed = red;
+                LastBlockKind = block;
+                LastUnseenBlocked = unseen;
+                job = BeginPlan(server, player, target);
+                job.RunUntilDone();
+                return job;
+            }
+            catch
+            {
+                job?.Abandon();
+                Dispose();
+                throw;
+            }
+            finally { capture?.Release(); }
+        }
+    }
+
     // Main-thread only. Lazy facts span an observation interval, without an atomic world/epoch guarantee.
     // The owner withholds every batch result until the unique read set validates without Changed.
     public sealed class PlanBatch
@@ -74,7 +126,7 @@ public static partial class AITunnel
             internal readonly Dictionary<int2, int> Costs = new Dictionary<int2, int>();   // A7: the first shared trees' cost table
             internal bool CostsTaken;
             /// <summary>At most this many idle tables (4 members' live preparations); one grown past KeepMaxTiles is dropped.</summary>
-            internal const int PoolMax = 4, KeepMaxTiles = 1 << 15;
+            internal const int PoolMax = 4, KeepMaxTiles = 1 << 16;
             static readonly Stack<TileScratch> _pool = new Stack<TileScratch>();
             internal static int Pooled => _pool.Count;
             internal static long Taken, Reused;   // diagnostics (tests)
@@ -125,16 +177,57 @@ public static partial class AITunnel
         // when the batch is captured (FillCapsFor: the game's AIFillCrossGame.Capture, set by AIDecisions with the switch; null: none, every
         // tile as before). The tiles' kinds and the base test are asked of this value only (no read per tile).
         public static Func<World, Entity, float3, FillCaps> FillCapsFor;
+        private Func<World, Entity, float3, FillCaps> capturedCapsFor;
         public FillCaps FillCaps { get; private set; }
+        private readonly bool _blockWaterOverGround;
 
-        internal PlanBatch(World server, Entity player, float3? capturedPos, bool checkMovement, bool pooled = false)
+        internal PlanBatch(World server, Entity player, float3? capturedPos, bool checkMovement, bool pooled = false, bool blockWaterOverGround = false)
         {
             this.server = server; this.player = player; this.capturedPos = capturedPos; this.checkMovement = checkMovement;
+            _blockWaterOverGround = blockWaterOverGround;
             WindowRadius = WindowOff ? 0 : AIWindowLeg.Radius;
             Pooled = pooled;
             var s = pooled ? TileScratch.Take() : new TileScratch();
             if (pooled) scratch = s;
             tileFacts = s.Facts; readTiles = s.Read; edgeFacts = s.Edge;
+        }
+
+        // Captures a single-step pooled snapshot for frontier search sharing ReadFact and CostOf, optionally reusing or capturing FillCaps.
+        internal static PlanBatch ForFrontier(World server, Entity player, bool allowEdge, bool useFillCaps = true, FillCaps existingFillCaps = null)
+        {
+            var b = new PlanBatch(server, player, null, false, pooled: true, blockWaterOverGround: true);
+            try
+            {
+                b.Position = AIBody.Pos(server, player);
+                b.Start = AIEdge.StandTile(server, b.Position);
+                b.edgeActive = !allowEdge && AIEdge.AnyPlanActive;
+                b.edgeVer = AIEdge.PlanMutationVer;
+                b.Damage = PlannedDamage(server, player, out b.MiningEffect, out b.DamageNote);
+                bool canRoot = AIBody.CanHold(server, player, true, out _, out _, wall: false);
+                b.RootDamage = canRoot ? PlannedDamage(server, player, out _, out b.RootNote, wall: false) : 0;
+                bool canBreak = AIBody.CanHitObject(server, player, out _, out _);
+                b.BreakDamage = canBreak ? PlannedBreakDamage(server, player, b.RootDamage, out b.BreakNote) : 0;
+                try { b.objBlocked = AIObjects.BlockedInView(server, player, out _); b.breakables = AIObjects.BreakableInView(server, player); }
+                catch { b.objBlocked = new HashSet<int2>(); b.breakables = null; }
+                if (useFillCaps)
+                {
+                    if (existingFillCaps != null) b.FillCaps = existingFillCaps.WithoutStaleWhy();
+                    else if (FillCapsFor != null)
+                    {
+                        try { b.FillCaps = FillCapsFor(server, player, b.Position); if (b.FillCaps != null) b.FillCaps.StaleWhy = false; }
+                        catch { b.FillCaps = null; }
+                    }
+                    else b.FillCaps = null;
+                }
+                else b.FillCaps = null;
+                b.Ready = true;
+                return b;
+            }
+            catch
+            {
+                b.Release();
+                throw;
+            }
         }
         internal bool Pooled { get; }
         // alloc1 A7: the shared trees' cost table — the pooled one for the first damage of a pooled batch, else a new one
@@ -172,8 +265,8 @@ public static partial class AITunnel
                         }
                         catch { objBlocked = new HashSet<int2>(); breakables = null; MarkChanged("장애물 관측 실패"); }
                         // crossfill X2: the fill caps once (null with no hook: the test tools)
-                        var capsFor = FillCapsFor;
-                        if (capsFor != null) { try { FillCaps = capsFor(server, player, Position); } catch { FillCaps = null; } }
+                        capturedCapsFor = FillCapsFor;
+                        if (capturedCapsFor != null) { try { FillCaps = capturedCapsFor(server, player, Position); } catch { FillCaps = null; } }
                         Ready = true;
                         break;
                 }
@@ -210,10 +303,46 @@ public static partial class AITunnel
 
         // Small synchronous consumers can use the captured batch facts without warming the whole map.
         // The batch still owns final validation, just as it does for shared-tree plans.
-        public PlanJob BeginSinglePlan(int2 target, int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, Func<int2, bool> banFill = null)
+        public PlanJob BeginSinglePlan(int2 target, int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, Func<int2, bool> banFill = null, bool strictEdge = false, int maxFills = -1)
         {
             if (validationStarted) throw new InvalidOperationException("Batch validation has already started.");
-            return new PlanJob(this, target, damageOverride, allowEdge, false, false, walkOnly, noExplosive, closeWall, null, false, banFill);
+            return new PlanJob(this, target, damageOverride, allowEdge, false, false, walkOnly, noExplosive, closeWall, null, false, banFill, strictEdge, maxFills);
+        }
+
+        internal bool TryBeginMaterial(PlanBatch capture, int2 target, out PlanJob job)
+        {
+            job = null;
+            if (!Ready || Released || pendingJobs != 0 || Changed || capture.Changed ||
+                (capture.capturedCapsFor != null && capture.FillCaps == null)) return false;
+            if (!ReferenceEquals(this, capture) && (!ValidationCompleted || !SameMaterialInputs(capture))) return false;
+            ValidationCompleted = false;
+            job = new PlanJob(this, target, -1, false, validateOnCompletion: true, useShared: false, material: true);
+            return true;
+        }
+
+        private bool SameMaterialInputs(PlanBatch other) =>
+            ReferenceEquals(server, other.server) && player == other.player &&
+            math.all(Position == other.Position) && math.all(Start == other.Start) &&
+            WindowRadius == other.WindowRadius && WinLo == other.WinLo && WinHi == other.WinHi &&
+            edgeActive == other.edgeActive && edgeVer == other.edgeVer &&
+            Damage == other.Damage && MiningEffect == other.MiningEffect && DamageNote == other.DamageNote &&
+            RootDamage == other.RootDamage && RootNote == other.RootNote &&
+            BreakDamage == other.BreakDamage && BreakNote == other.BreakNote &&
+            ReferenceEquals(objBlocked, other.objBlocked) && ReferenceEquals(breakables, other.breakables) &&
+            ReferenceEquals(capturedCapsFor, other.capturedCapsFor) && SameFillCaps(FillCaps, other.FillCaps);
+
+        private static bool SameFillCaps(FillCaps a, FillCaps b)
+        {
+            if (a == null || b == null) return a == b;
+            if (a.StaleWhy != b.StaleWhy || a.BanHash != b.BanHash || a.Items.Count != b.Items.Count) return false;
+            for (int i = 0; i < a.Items.Count; i++)
+            {
+                var x = a.Items[i]; var y = b.Items[i];
+                if (x.Id != y.Id || x.N != y.N || x.Bridge != y.Bridge ||
+                    x.OnWater != y.OnWater || x.OnPit != y.OnPit || x.OnLava != y.OnLava) return false;
+            }
+            return a.Can(FillKind.Water) == b.Can(FillKind.Water) && a.Can(FillKind.Pit) == b.Can(FillKind.Pit) &&
+                a.Can(FillKind.Lava) == b.Can(FillKind.Lava);
         }
 
         internal SharedTrees Trees(int damage)
@@ -283,8 +412,6 @@ public static partial class AITunnel
             if (tr == null) tr = new AITileReader(server);
             f = ReadFact(t, objBlocked, true);
             tileFacts.Add(t, f); readTiles.Add(t);
-            // scene replay 7.2 (TEST ONLY worldprobe.on): the read window's bookkeeping for this fact, timed and dropped
-            if (AITestSwitches.WorldProbe) AILiveWorld.Active?.ProbeTile(t.x, t.y, f.Tileset, f.Hp, f.Red, (f.Wall ? 1 : 0) | (f.Walkable ? 2 : 0) | (f.Seen ? 4 : 0) | ((int)f.Object << 3));
             return f;
         }
         internal bool TryFact(int2 t, out TileFact f) => tileFacts.TryGetValue(t, out f);
@@ -306,7 +433,7 @@ public static partial class AITunnel
             var f = new TileFact { Cost = -1, Risk = "" };
             f.Seen = AIVision.CanSee(Position, t);
             f.Mapped = f.Seen ? AITravel.MapUnknown : mapped ?? AITravel.MapState(t);
-            f.Known = AIWayRules.IsCellKnown(f.Seen, f.Mapped, !f.Seen && f.Mapped == AIWayRules.MapUnknown && AIMemory.SeenTile(t));
+            f.Known = AIWayRules.IsCellKnown(f.Seen, f.Mapped);
             if (!f.Known) return f;
             // 칸 읽기 빠른 길 (tileread-impl-1.md): one pass over the layers gives the wall, the walkable top and the first big
             // root (was HasWall, Walkable and a Layers list: up to three sub map lookups and two lists per cell)
@@ -337,7 +464,7 @@ public static partial class AITunnel
             f.Walkable = cell.Walkable;
             // crossfill2 C3 (실기 P1:4955·5009, 1-5): water over ground (no bridge) reads walkable by its top, but the body stops at it (13.7 s) and
             // a press there stands a wall — with fill caps it is no way at all (the plan and the walk read it alike: blocked)
-            if (f.Walkable && FillCaps != null && cell.HasWater && !cell.HasBridge) { f.Walkable = false; f.WaterOverGround = true; return f; }
+            if (f.Walkable && (FillCaps != null || _blockWaterOverGround) && cell.HasWater && !cell.HasBridge) { f.Walkable = false; f.WaterOverGround = true; return f; }
             if (!f.Walkable)
             {
                 // 2026-11-08 (AIPathBreak): a big root on the tile is broken on the way, priced like a wall from its game data
@@ -363,7 +490,7 @@ public static partial class AITunnel
                 return f;
             }
             // 실기 D4 (2026-11-09): out of view, an open tile is open for the route only when this character observed that
-            // tile itself walkable (AITravel, the map GotoSkill and AINavigator walk on). A 4x4 seen cell only says the cell
+            // tile itself walkable (AITravel, the map AIFastWalkRunner and AIWalkStep walk on). A 4x4 seen cell only says the cell
             // centre was in view, and the live tile is not what the AI saw: without its own observation the tile is not
             // known (the walk refused such a segment end at once, 6 times on one chest). Observed blocked stays blocked.
             // 이동탐험 커밋 5 재검수 4 K6: a host door the move rules let through, out of view (its stored map value is blocked as before): the

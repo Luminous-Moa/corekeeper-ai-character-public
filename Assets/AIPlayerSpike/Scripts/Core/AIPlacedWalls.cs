@@ -155,24 +155,30 @@ public sealed class AIBatchWriter
     readonly object _gate = new object(), _io = new object();
     readonly int _delayMs;
     readonly Action<string, string> _write;   // path, text; throws on a failure
-    string _path, _text;
-    long _ver, _written;
+    string _path, _text, _latestPath, _latestText;
+    long _ver, _written, _errVer;
     bool _scheduled;
+    readonly HashSet<long> _inFlightVers = new HashSet<long>();
     Exception _error;
     public int Writes { get; private set; }
+    public long LastErrorVersion { get { lock (_gate) return _errVer; } }
     public Action<Action> Queue = a => ThreadPool.QueueUserWorkItem(_ => a());
     public Action<int> Sleep = ms => Thread.Sleep(ms);
+    // Optional test hook invoked on the worker after popping text from _gate and before acquiring _io.
+    public Action BeforeIo;
 
     public AIBatchWriter(int delayMs, Action<string, string> write) { _delayMs = delayMs; _write = write; }
 
     public void Post(string path, string text, Action<Exception> onError = null)
     {
         Exception e;
-        lock (_gate) { e = _error; _error = null; }
+        lock (_gate) { e = _error; _error = null; _errVer = 0; }
         if (e != null) onError?.Invoke(e);
         lock (_gate)
         {
-            _path = path; _text = text; _ver++;
+            _path = path; _text = text;
+            _latestPath = path; _latestText = text;
+            _ver++;
             if (_scheduled) return;
             _scheduled = true;
         }
@@ -181,44 +187,193 @@ public sealed class AIBatchWriter
 
     void Run()
     {
-        try
+        try { Sleep(_delayMs); }
+        catch (Exception e) { lock (_gate) { _error = e; _errVer = _ver; _scheduled = false; Monitor.PulseAll(_gate); } return; }
+        string p, t; long v;
+        lock (_gate)
         {
-            Sleep(_delayMs);
-            string p, t; long v;
-            lock (_gate) { p = _path; t = _text; v = _ver; _text = null; _scheduled = false; }
-            if (t == null) return;
-            lock (_io)
-            {
-                if (v <= _written) return;
-                _write(p, t);
-                _written = v; Writes++;
-            }
+            p = _path; t = _text; v = _ver; _text = null; _scheduled = false;
+            if (t == null || v <= _written) { Monitor.PulseAll(_gate); return; }
+            _inFlightVers.Add(v);
         }
-        catch (Exception e) { lock (_gate) { _error = e; _scheduled = false; } }
+        WriteVersion(p, t, v, runBeforeIo: true);
     }
 
-    // 검수 G6 (review-b1-b4.md): the text waiting is written now on the caller's thread (the world is left: its last batch is not
-    // lost to the next world's posts); the worker queued before finds nothing left. A failure (and one kept before) goes to onError.
+    void WriteVersion(string p, string t, long v, bool runBeforeIo)
+    {
+        try
+        {
+            if (runBeforeIo) BeforeIo?.Invoke();
+            lock (_io)
+            {
+                lock (_gate) { if (v <= _written) return; }
+                _write(p, t);
+                lock (_gate)
+                {
+                    if (v > _written) _written = v;
+                    if (_written >= _ver) _latestText = null;
+                    if (_errVer > 0 && _written >= _errVer) { _error = null; _errVer = 0; }
+                }
+                Writes++;
+            }
+        }
+        catch (Exception e)
+        {
+            lock (_gate)
+            {
+                if (v > _written && v >= _errVer) { _error = e; _errVer = v; }
+            }
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _inFlightVers.Remove(v);
+                Monitor.PulseAll(_gate);
+            }
+        }
+    }
+
+    // Immediate non-blocking flush preserving legacy book exit latency (sync write only if unpopped text waits).
     public void Flush(Action<Exception> onError = null)
     {
         string p, t; long v; Exception e;
-        lock (_gate) { e = _error; _error = null; p = _path; t = _text; v = _ver; _text = null; }
+        lock (_gate)
+        {
+            e = _error; _error = null; _errVer = 0;
+            p = _path; t = _text; v = _ver; _text = null;
+        }
         if (e != null) onError?.Invoke(e);
         if (t == null) return;
         try
         {
             lock (_io)
             {
-                if (v <= _written) return;
+                lock (_gate) { if (v <= _written) return; }
                 _write(p, t);
-                _written = v; Writes++;
+                lock (_gate)
+                {
+                    if (v > _written) _written = v;
+                    if (_written >= _ver) _latestText = null;
+                    if (_errVer > 0 && _written >= _errVer) { _error = null; _errVer = 0; }
+                    Monitor.PulseAll(_gate);
+                }
+                Writes++;
             }
         }
-        catch (Exception x) { onError?.Invoke(x); }
+        catch (Exception x)
+        {
+            lock (_gate) { if (v > _written && v >= _errVer) { _error = x; _errVer = v; } }
+            onError?.Invoke(x);
+        }
     }
 
-    // tests: a write is waiting
-    public bool Pending { get { lock (_gate) return _scheduled; } }
+    // Bounded completion flush with monotonic Stopwatch deadline; preserves latest unwritten text across failures for retry.
+    public bool FlushComplete(Action<Exception> onError = null, int waitMs = 3000, Action<long, Exception> onVersionError = null)
+    {
+        long startTs = System.Diagnostics.Stopwatch.GetTimestamp();
+        long maxTicks = (long)(Math.Max(0, waitMs) * (System.Diagnostics.Stopwatch.Frequency / 1000.0));
+        long targetVer;
+        string launchPath = null, launchText = null;
+        lock (_gate)
+        {
+            targetVer = _ver;
+            if (_error != null && _written >= _errVer) { _error = null; _errVer = 0; }
+            if (targetVer == 0) return true;
+            if (_written < targetVer && !_inFlightVers.Contains(targetVer))
+            {
+                string t = _text ?? _latestText;
+                string p = _text != null ? _path : _latestPath;
+                _text = null;
+                if (t != null)
+                {
+                    launchPath = p; launchText = t;
+                    _inFlightVers.Add(targetVer);
+                    if (_errVer == targetVer) { _error = null; _errVer = 0; }
+                }
+            }
+        }
+        if (launchText != null)
+        {
+            string lp = launchPath, lt = launchText; long lv = targetVer;
+            // Always run immediate flush on the thread pool so a test Queue override (simulating a suspended delayed batch worker) never swallows FlushComplete.
+            ThreadPool.QueueUserWorkItem(_ => WriteVersion(lp, lt, lv, runBeforeIo: false));
+        }
+
+        Exception err = null; long errVer = 0; bool done;
+        lock (_gate)
+        {
+            while (_written < targetVer && (_inFlightVers.Contains(targetVer) || _inFlightVers.Count > 0))
+            {
+                if (_error != null && _errVer == targetVer && !_inFlightVers.Contains(targetVer)) break;
+                long elapsed = System.Diagnostics.Stopwatch.GetTimestamp() - startTs;
+                long remTicks = maxTicks - elapsed;
+                if (remTicks <= 0) break;
+                int remMs = Math.Max(1, (int)(remTicks * 1000L / System.Diagnostics.Stopwatch.Frequency));
+                Monitor.Wait(_gate, remMs);
+            }
+            if (_error != null && _errVer >= targetVer && _written < targetVer)
+            {
+                err = _error; errVer = _errVer; _error = null; _errVer = 0;
+            }
+            done = _written >= targetVer;
+        }
+        if (err != null) { onVersionError?.Invoke(errVer, err); onError?.Invoke(err); }
+        return done && err == null;
+    }
+
+    // Non-blocking flush check and background retry trigger; never blocks the caller thread on I/O.
+    public bool IsFlushed { get { lock (_gate) return _written >= _ver && _inFlightVers.Count == 0 && _text == null; } }
+
+    public bool TryFlushAsync(Action<Exception> onError = null, Action<bool> onCompleted = null)
+    {
+        long targetVer;
+        string launchPath = null, launchText = null;
+        lock (_gate)
+        {
+            targetVer = _ver;
+            if (targetVer == 0 || (_written >= targetVer && _inFlightVers.Count == 0 && _text == null))
+            {
+                onCompleted?.Invoke(true);
+                return true;
+            }
+            if (_inFlightVers.Count > 0) return false;
+            string t = _text ?? _latestText;
+            string p = _text != null ? _path : _latestPath;
+            _text = null;
+            if (t == null)
+            {
+                bool ok = _written >= targetVer;
+                if (ok) onCompleted?.Invoke(true);
+                return ok;
+            }
+            launchPath = p; launchText = t;
+            _inFlightVers.Add(targetVer);
+            if (_errVer == targetVer) { _error = null; _errVer = 0; }
+        }
+        string lp = launchPath, lt = launchText; long lv = targetVer;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            WriteVersion(lp, lt, lv, runBeforeIo: false);
+            Exception err = null;
+            bool ok;
+            lock (_gate)
+            {
+                if (_error != null && _errVer >= lv && _written < lv)
+                {
+                    err = _error; _error = null; _errVer = 0;
+                }
+                ok = _written >= lv && err == null;
+            }
+            if (err != null) onError?.Invoke(err);
+            onCompleted?.Invoke(ok);
+        });
+        return false;
+    }
+
+    // tests: a write is waiting or unwritten snapshot remains
+    public bool Pending { get { lock (_gate) return _scheduled || _inFlightVers.Count > 0 || (_ver > _written && _latestText != null); } }
+    public bool HasUnwritten { get { lock (_gate) return _ver > _written && _latestText != null; } }
 }
 
 public struct HostPlacementSnap

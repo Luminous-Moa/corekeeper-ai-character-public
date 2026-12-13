@@ -1,9 +1,5 @@
 // AIBrain — the no-progress watch's wiring (반복오류 2026-11-11, Core/AINoProgress.cs has the rule and its numbers).
-// Every usable answer is noted where the answer is read (HandleResponse: applied, navigated, queued and stale answers
-// alike — the corridor restart of the live run was dropped as stale 18 times in a row). The verdict is read once per
-// choice build: repeated choices go to the end of the list with the fact, an exploration / movement goal (or repeated
-// exploration moves under any goal) gets the "dig out" choice in front, and the facts go to the upper LLM once.
-// Nothing is removed: the model may still pick a repeated choice.
+// Script choices update the watch. Each build uses its verdict to order choices and mark repeats.
 using System;
 using System.Collections.Generic;
 using Unity.Entities;
@@ -31,7 +27,8 @@ public static partial class AIBrain
     {
         get
         {
-            if (ChestApproachOn) return AINoProgress.DigOutWanted(NoProgressNow, Goal.kind, true);
+            if (DestApproachOn && DestApproachWalkOnly) return false;
+            if (DestApproachOn && !DestApproachWalkOnly) return AINoProgress.DigOutWanted(NoProgressNow, Goal.kind, true);
             return AINoProgress.DigOutWanted(NoProgressNow, Goal.kind);
         }
     }
@@ -47,7 +44,7 @@ public static partial class AIBrain
             f.bag = bag;
         }
         catch { f.bag = null; }
-        try { f.seenCells = AIMemory.SeenCount; } catch { f.seenCells = -1; }
+        try { f.seenCells = AITravel.ProgressBucketCount; } catch { f.seenCells = -1; }
         // 검수 1 고칠 것 4: the running action's own confirmed work (tiles of a farm batch, items cooked / crafted / moved)
         try { var cur = AIBody.Current; if (cur != null && cur.Status == SkillStatus.Running && cur is ILifeResult lr) { f.run = cur.Run; f.runWork = lr.ConfirmedWork; } } catch { }
         return f;
@@ -80,8 +77,9 @@ public static partial class AIBrain
             var m = NpInstant; var pos = AIBody.Pos(server, player); float now = Time.realtimeSinceStartup;
             foreach (var c in m.Hold(candidates, c => c.kind == "dig", c => c.key, pos.x, pos.z, now))
             {
-                string fact = InstantDoneMemory.Fact(c.key, math.distance(pos.xz, (float2)c.tile));
-                if (AIInputTrim.LogChanged(ref m.Logged, fact)) { AIPlayerSpikeMod.Log("NOPROGRESS: " + fact); try { AIPlanner.AddEvent(fact); } catch { } }
+                float dist = math.distance(pos.xz, (float2)c.tile);
+                string fact = InstantDoneMemory.Fact(c.key, dist);
+                if (AIInputTrim.LogChanged(ref m.Logged, fact)) { AIPlayerSpikeMod.Log("NOPROGRESS: " + fact); try { AIPlanner.AddInstantDoneEvent(c.key, dist); } catch { } }
             }
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("brain: instant-done hold failed", e); }
@@ -107,28 +105,9 @@ public static partial class AIBrain
         catch (Exception e) { AIPlayerSpikeMod.LogError("brain: no-progress combat observe failed", e); }
     }
 
-    // Called for every usable answer (chosen known), before it is applied, held, queued or dropped.
-    private static void NoProgressNote(World server, Entity player, float now, AICandidate chosen)
-    {
-        if (chosen == null) return;
-        try
-        {
-            var w = NpWatch;
-            var pos = AIBody.Pos(server, player);
-            w.Note(now, pos.x, pos.z, chosen.kind, chosen.key, NpFacts(server, player));
-            var v = w.Verdict(now);
-            if (!w.TakeReport(v, now)) return;
-            string text = AINoProgress.ReportText(v, Goal.Text, AIPlanner.RecentFailuresSummary(3));
-            AIPlayerSpikeMod.Log($"NOPROGRESS: {text}");
-            AIPlanner.RequestReplan(server, player, text);
-        }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("brain: no-progress note failed", e); }
-    }
-
     // At the start of a choice build: the verdict this build's choices are ordered and marked by.
     private static void NoProgressBegin(World server, Entity player)
     {
-        UpdateChestApproach(server, player, null);
         NoProgressVerdict v = null;
         try { v = NpWatch.Verdict(Time.realtimeSinceStartup, NpFacts(server, player)); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("brain: no-progress verdict failed", e); }

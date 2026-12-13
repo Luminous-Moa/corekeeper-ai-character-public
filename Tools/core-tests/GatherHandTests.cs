@@ -532,17 +532,29 @@ public static class GatherHandTests
     // 커밋 2 검수: no check held that condition), not a target line 1 holds (A5)
     static void Pull()
     {
-        string Why(string leaveWhy, int pick, int hits)
+        string Why(string leaveWhy, int pick, int hits, string failReason = null)
         {
             var st = new GatherScriptState(111);
             var target = Rem(60, 0, 100, 10, hits);
-            if (leaveWhy != null) st.Leave(target.ExKey, 60f, leaveWhy, 9f);
+            if (failReason != null)
+            {
+                st.CommitKey = target.ExKey;
+                st.CommitRunKey = target.Key;
+                st.CommitCat = GatherScriptState.CatTarget;
+                st.NoteEnd(target.Key, 1, failReason, 9f, P);
+            }
+            else if (leaveWhy != null)
+            {
+                st.Leave(target.ExKey, 60f, leaveWhy, 9f);
+            }
             var rows = new List<GatherRow> { target, Exit(3, 0, 3, 20, 20f, 0f, "e"), Exit(-3, 0, 3, 18, -20f, 0f, "w"), Ctl("wait") };
             return st.Decide(rows, F(10f, 0f, 0f, pick: pick), P).Why;
         }
-        string other = Why("시험: 다른 까닭", 400, 20), tool = Why("실패: 도구 부족(구리 곡괭이 필요)", 400, 20);
-        Program.Check(other.Contains("기억한 목표 대상 쪽") && !tool.Contains("기억한 목표 대상 쪽"),
-            $"GHR-pull: a remembered target left out for another reason pulls the exploration ('{Cut(other)}'); one left out for a tool-short wall does not ('{Cut(tool)}')");
+        string other = Why("시험: 다른 까닭", 400, 20);
+        string staleToolText = Why("실패: 도구 부족(구리 곡괭이 필요)", 400, 20);
+        string tool = Why(null, 400, 20, failReason: "도구 부족(구리 곡괭이 필요)");
+        Program.Check(other.Contains("기억한 목표 대상 쪽") && staleToolText.Contains("기억한 목표 대상 쪽") && !tool.Contains("기억한 목표 대상 쪽"),
+            $"GHR-pull: a remembered target left out as Stale still pulls ('{Cut(other)}' / '{Cut(staleToolText)}'); one deferred as HardFail via NoteEnd does not ('{Cut(tool)}')");
         string far = Why(null, 400, 20), held = Why(null, 10, 20);
         Program.Check(far.Contains("기억한 목표 대상 쪽") && !held.Contains("기억한 목표 대상 쪽"),
             $"GHR-pull (A5): with the hand rules a target Q1 says no to by line 3 still pulls ('{Cut(far)}'); one held by line 1 (the pick wears out first) does not ('{Cut(held)}')");

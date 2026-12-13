@@ -68,6 +68,8 @@ public static partial class AIFirstRepair
             }
             else if (f.LedgerKnown)
             {
+                f.BoardStationInBase = rs != null && rs.BoardStationInBase;
+                f.MemoryStationInBase = rs != null && rs.MemoryStationInBase;
                 var states = new List<string>();
                 if (orders != null) foreach (var o in orders.All) states.Add(o?.State);
                 var g = AIGoals.Goal;
@@ -82,7 +84,7 @@ public static partial class AIFirstRepair
             var p = AIFirstRepairRules.Decide(f);
             St.Sent(id, reportId, now, p.Carry);
             if (St.WhyChanged(id, p.Why)) AIPlayerSpikeMod.Log($"FIRSTREPAIR {(p.Carry ? "carry" : p.Form == 'N' ? "note" : "skip")} {me?.Name} report #{reportId} {trigger}: {p.Why}");
-            return new FirstRepairSnapshot { Form = p.Form, Field = p.Field, Why = p.Why, ChestKey = f.ChestKey ?? "", ChestN = f.ChestN };
+            return new FirstRepairSnapshot { Form = p.Form, ChestKey = f.ChestKey ?? "", ChestN = f.ChestN };
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("FIRSTREPAIR: report gather failed (none)", e); return empty; }
     }
@@ -133,7 +135,8 @@ public static partial class AIFirstRepair
     internal static bool MemoryStationInBase()
     {
         var bases = Bases();
-        foreach (var s in AIMemory.AllStations()) if (s.id == Station && AIFirstRepairRules.NearBase(s.tile.x, s.tile.y, bases)) return true;
+        foreach (var s in AIMemory.AllStations())
+            if (s.id == Station && !AIShare.IsBaseGone(AIPlaces.ObjectId("station", s.id.ToString(), s.tile.x, s.tile.y), s.seenUnix) && AIFirstRepairRules.NearBase(s.tile.x, s.tile.y, bases)) return true;
         return false;
     }
 
@@ -149,6 +152,12 @@ public static partial class AIFirstRepair
     {
         try { if (!On) return; Sync(); St.Answered(AIAgent.Cur?.Id); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("FIRSTREPAIR: answered failed", e); }
+    }
+
+    public static void Lost(string memberId, int reportId)
+    {
+        try { if (!On) return; Sync(); St.Lost(memberId, reportId); }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("FIRSTREPAIR: lost failed", e); }
     }
 
     // 중-A: from AIGoals.ClearGoal (every kind of goal ends there), beside AIExperience.GoalEnding

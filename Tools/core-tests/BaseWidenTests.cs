@@ -470,7 +470,7 @@ public static partial class BaseWidenTests
     static void Wired()
     {
         string loop = NoComments(Src("AIBrain.Loop.cs")), run = NoComments(Src("AIBaseWidenRun.cs")), plan = BasePlanSources.Commands;
-        int cs = loop.IndexOf("if (AITestSwitches.CombatScript && CombatScriptTick(server, player, now)) return;", StringComparison.Ordinal);
+        int cs = loop.IndexOf("if (CombatScriptTick(server, player, now)) return;", StringComparison.Ordinal);
         int tidy = loop.IndexOf("if (AIBaseTidyRun.Owns(server, player, now)) return;", StringComparison.Ordinal), widen = loop.IndexOf("if (AIBaseWidenRun.Owns(server, player, now)) return;", StringComparison.Ordinal);
         Program.Check(cs > 0 && tidy > cs && widen > tidy && loop.Substring(tidy, widen - tidy).Split('\n').Length == 2 && Regex.Matches(loop, @"AIBaseWidenRun\.").Count == 1,
             "BASEWIDEN wired (2.1): one brain line, right after the move's (after the self-defence, down, emergency, goal end and combat script lines)");
@@ -485,7 +485,7 @@ public static partial class BaseWidenTests
         string tick = Body(run, "public override BodyInput Tick(World server, Entity player, float now)"), next = Body(run, "bool Next(World server, Entity player, float now, out string why)");   // R 고침 2: the body behind the depth cap
         int ended = tick.IndexOf("if (d == null || !d.Open || d.Phase != AIBaseWiden.PhDig) { Subs(server); return Finish(SkillStatus.Cancelled,", StringComparison.Ordinal), sw = tick.IndexOf("switch (_ph)", StringComparison.Ordinal);
         int rc = next.IndexOf("AIBaseDigRules.Recheck(c, (x, y) => AIBaseWidenRun.Live(tr, x, y), t.x, t.y, jobTiles)", StringComparison.Ordinal), stand = next.IndexOf("StandFor(server, player, tr, p, pos, out _stand)", StringComparison.Ordinal);
-        string dug = Body(run, "void DugTile(World server, BasePlanDig d, (int x, int y) t, string how)");
+        string dug = Body(run, "void DugTile(World server, BasePlanDig d, (int x, int y) t, string how, bool directDig)");
         int dg = dug.IndexOf("AIBaseWiden.Dug(d, ws, t, Me, AIBasePlan.Unix)", StringComparison.Ordinal), pin = dug.IndexOf("AIBasePlan.PinDug(d, new List<(int y, int x0, int x1)> { (t.y, t.x, t.x) });", StringComparison.Ordinal), ch = dug.IndexOf("progress: true", StringComparison.Ordinal);
         Program.Check(ended > 0 && sw > ended && rc > 0 && stand > rc && next.Contains("if (!AIBasePlan.DigOn) {") && dg > 0 && pin > dg && ch > pin
                       && run.Contains("_mine = new MineSkill(new int2(_t.x, _t.y), false)") && !run.Contains("BandGuard") && Regex.Matches(run, @"new MineSkill\(").Count == 1
@@ -500,9 +500,9 @@ public static partial class BaseWidenTests
                       && dhc.Contains("var ids = AIBaseWiden.HostStop(rec, _widen, UnixSec, sealedNow);") && dhc.Contains("WidenEnded(rec.Dig(id));")
                       && plan.Contains("public const string Usage = \"[시험용] 사용법: /ai baseplan judge [멤버] | show | clear | reload | clock +25h | ore <x> <y> [품목] [수] | move <x> <y> [구역] | dig <x1> <y1> <x2> <y2> | widen seal <일감 id> | groundpit <x> <y> <바닥>\";")
                       && cmd.Contains("\"move\", \"dig\", \"widen\", \"groundpit\" }, sub)") && cmd.Contains("case \"dig\":") && cmd.Contains("if (!DigOn) {") && cmd.Contains("AIBaseWidenRun.TestJob(server, player, rec, dx1, dy1, dx2, dy2, out var dj);")
-                      && actions.Contains("[\"basedig\"] = new AIAction { Make = c => new BaseDigSkill(c.key.Substring(\"basedig:\".Length)) },") && Array.IndexOf(AICombatMode.SkippedInCombat, "basedig") >= 0
-                      && AIPostExit.WalkKind("basedig") && NoComments(Src("Core/AICandidateAssembler.cs")).Contains("case \"basedig\": return \"기지 넓히기\";"),
-            "BASEWIDEN commands (2.8 · H8): '/ai stop' lets this member's hold go (after the move's); '/ai base 캐기 [멈춤]' behind the switch stops every open job; the test command dig (testcmds.on: under /ai baseplan; digging off: none); the four tables name 'basedig'");
+                      && actions.Contains("[\"basedig\"] = new AIAction { Make = c => new BaseDigSkill(c.key.Substring(\"basedig:\".Length)) },")
+                      && NoComments(Src("Core/AICandidateAssembler.cs")).Contains("case \"basedig\": return \"기지 넓히기\";"),
+            "BASEWIDEN commands (2.8 · H8): '/ai stop' lets this member's hold go (after the move's); '/ai base 캐기 [멈춤]' behind the switch stops every open job; the test command dig (testcmds.on: under /ai baseplan; digging off: none); 'basedig' is registered and labeled");
         string frame = Body(BasePlanSources.World, "public static void Frame(World server, JudgeFlow flow)"), look = Body(BasePlanSources.Widen, "static void WidenLook(BasePlanRecord rec, BasePlanLook l)");
         Program.Check(frame.Contains("WidenLook(rec, l);") && look.Contains("string ch = AIBaseWiden.Clock(job, _widen, unix, DigOn, _widenSince, rec);") && look.Contains("foreach (var d in rec.Digs) PinDug(d, d.Dug);")
                       && Body(BasePlanSources.Judge, "static void Apply(JudgeDo d)").Contains("if (ended) RememberJudgedDig(rec, read);"),

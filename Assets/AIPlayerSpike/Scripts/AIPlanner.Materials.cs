@@ -1,5 +1,4 @@
 // AIPlanner — P1 · P2 · C5 (실행층 정비 ① 설계 5-1 · 5-2 · 5-3, 커밋 5; the walk and the words are Core/AIPlanMaterials.cs).
-// Only with AITestSwitches.CraftScript: with craftscript.off none of this runs and a plan is taken as before.
 //  - receiving a set (Apply, 지킬 것 1~6): after Set and carry the plan is walked once (P1) and the preparation steps put in
 //    (P2, the queue's InsertBefore, marked by=code); the first step is checked again (a short first step was not cut); the
 //    events (P1 shortage, P2 steps) go before the 5-6 / 5-7 ones; a first step that still cannot start ends the goal that ran
@@ -17,7 +16,7 @@ using UnityEngine;
 public static partial class AIPlanner
 {
     // ---- the world for one walk (the items the steps name, their recipes' materials, the smelt inputs of those)
-    private static PlanWorld PlanWorldNow(World server, Entity player, IList<PlanStep> steps)
+    private static PlanWorld PlanWorldNow(World server, Entity player, IList<PlanStep> steps, AITunnel.MaterialPlans materialPlans = null)
     {
         AIBaseStockReader.ReadDue(server, "plan");
         var w = new PlanWorld { ChestRange = AICraft.CraftChestRange };
@@ -54,7 +53,7 @@ public static partial class AIPlanner
                 var sel = AICraft.StepRecipe(server, player, iid, at, out Entity read);
                 Entity station = at != null && at != CraftStepRecipe.Hand ? read : Entity.Null;   // the chests beside the named station (no where: the bag alone, as before)
                 if (at != null && at != CraftStepRecipe.Hand && station == Entity.Null)
-                    foreach (var m in AIMemory.RememberedStations(AIBody.Pos(server, player))) if (AIPlaces.ObjectId("station", m.id.ToString(), m.tile.x, m.tile.y) == at) { memTile = m.tile; break; }
+                    foreach (var m in AICraft.KnownMemoryAndBaseStations(AIBody.Pos(server, player))) if (AIPlaces.ObjectId("station", m.id.ToString(), m.tile.x, m.tile.y) == at) { memTile = m.tile; break; }
                 c = new PlanCraftCost();
                 PlanCraftCost seenBefore = null;
                 if (sel != null)
@@ -95,13 +94,16 @@ public static partial class AIPlanner
             var have = AIGoalCountSources.Have(server, player, id, default, false);
             w.BagMaterial[name] = have.Material; w.BagTotal[name] = have.Total;   // 검수 M2: the total leaves the cursor slot out
         }
+        var baseKeys = materialPlans == null ? null : new HashSet<string>(StringComparer.Ordinal);
         foreach (var ch in AIChestStock.Chests())
         {
             if (!ch.Opened) { w.Unseen.Add($"{ch.X},{ch.Y}"); continue; }
             if (!AIBaseStockTake.ConfirmedTable(ch.FromTable, ch.Fresh, 1)) w.Unseen.Add($"{ch.X},{ch.Y}");
             var pc = new PlanChest { Key = $"{ch.X},{ch.Y}", X = ch.X, Y = ch.Y };
             foreach (var kv in ch.Items) if (kv.Value > 0) pc.Items[kv.Key] = kv.Value;
-            if (pc.Items.Count > 0) w.Chests.Add(pc);
+            if (pc.Items.Count == 0) continue;
+            w.Chests.Add(pc);
+            if (!string.IsNullOrEmpty(ch.BaseId)) baseKeys?.Add(pc.Key);
         }
         // a take's chests as the executor picks them for its where (AIChestStock.TakeIn → AIInventory.ChestWhere), asked once per where and item
         var takeIn = new Dictionary<string, Func<PlanChest, bool>>(StringComparer.Ordinal);
@@ -143,7 +145,7 @@ public static partial class AIPlanner
         w.Craft = (item, where) => CraftOf(item, where);
         w.Smelt = (output, where) => SmeltOf(output, where);
         w.Grave = where => GraveLost(where);
-        ShareWorld(server, player, w, items);   // 공용생활 R7 · R3 3 (AIPlanner.Share.cs): the budget, the items another member holds, what I owe
+        ShareWorld(server, player, w, items, baseKeys, baseKeys?.Count >= 2 ? materialPlans : null);
         return w;
     }
 
@@ -172,13 +174,18 @@ public static partial class AIPlanner
     }
 
     // ---- receiving a set (Apply): P1 + P2 on the plan just set. Returns the events (P2 put in, P1 shortage) to leave.
-    private static void ReceiveFill(World server, Entity player, PlanStep first, out string p2Event, out string p1Event)
+    private static void ReceiveFill(World server, Entity player, PlanStep first, out EventRecord p2Event, out EventRecord p1Event)
     {
         p2Event = p1Event = null;
         try
         {
-            PlanWorld w = null; var plan = PlanFrom(server, player, 0, ref w);
-            var f = AIPlanMaterials.Fill(plan, w);
+            PlanWorld w = null;
+            PlanFillResult f;
+            using (var materialPlans = new AITunnel.MaterialPlans())
+            {
+                var plan = PlanFrom(server, player, 0, ref w, materialPlans);
+                f = AIPlanMaterials.Fill(plan, w);
+            }
             foreach (var ins in f.Inserts)
             {
                 if (!S.Plan.InsertFill(f, ins.before, ins.steps)) continue;
@@ -187,8 +194,12 @@ public static partial class AIPlanner
             if (first != null) S._c5Used.Add(first);   // 5-3: the first step had its P1 · P2 here (C5 does not run again for it)
             PublishShareWalk(server, player, w);   // 공용생활 (검수 impl-1 A4): the walk record after Fill
             S._lastShortRaw.Clear(); foreach (var r in f.ShortRaw) S._lastShortRaw.Add(r);
-            p2Event = AIPlanMaterials.InsertText(f);
-            if (f.NoRoute.Count > 0) p1Event = $"{AIStockScope.NoWayMark}에서도 꺼내러 감(길 있는 상자 뒤): {string.Join("; ", f.NoRoute)}.";
+            if (f.Inserted)
+            {
+                AIPlanMaterials.ExtractInserted(f.Inserts, out var stepRefs, out var whys);
+                p2Event = EventRecord.CraftMaterialsInserted(stepRefs, whys, _reqReport, S.Plan.Source);
+            }
+            if (f.NoRoute.Count > 0) p1Event = EventRecord.CraftMaterialsNoRoute(false, f.NoRoute, StepRefFact.None, _reqReport, S.Plan.Source);
             AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: {AIPlanMaterials.LogLine(f)}");
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: P1/P2 failed", e); }
@@ -217,27 +228,27 @@ public static partial class AIPlanner
         try
         {
             var plan = S.Plan.Steps(); int i = plan.IndexOf(st); if (i < 0) return false;
-            PlanWorld w = null; var rest = PlanFrom(server, player, i, ref w);   // the running step as its rest
-            var f = AIPlanMaterials.Fill(rest, w);
+            PlanWorld w = null;
+            PlanFillResult f;
+            using (var materialPlans = new AITunnel.MaterialPlans())
+            {
+                var rest = PlanFrom(server, player, i, ref w, materialPlans);
+                f = AIPlanMaterials.Fill(rest, w);
+            }
             // 실기 craftbase-1 s7: a chest with the item and no known way — said (taken from after the chests with a way)
-            if (f.NoRoute.Count > 0 && S._noRouteSaid.Add(string.Join("; ", f.NoRoute))) AddEvent($"재료를 {AIStockScope.NoWayMark}에서도 꺼내러 감 — 길 있는 상자 뒤: {string.Join("; ", f.NoRoute)}({st.Text})", true);
+            if (f.NoRoute.Count > 0 && S._noRouteSaid.Add(PlanNoWayChest.Join(f.NoRoute))) AddEventRecord(EventRecord.CraftMaterialsNoRoute(true, f.NoRoute, StepRefFact.Of(st), causeId: S.Plan.Source), force: true);
             var mine = f.Inserts.FindAll(x => ReferenceEquals(x.before.Origin, st));
             var all = AIPlanReceive.C5Inserts(f, st, out bool filled);   // 검수 반영 7: 'filled' is a Core value
             S._lastShortRaw.Clear(); foreach (var r in f.ShortRaw) S._lastShortRaw.Add(r);
             if (!filled) { AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: C5 recheck of '{st.Text}' ({why}): no way to fill — {AIPlanMaterials.LogLine(f)}"); return false; }
             S.Plan.InsertFill(f, mine[0].before, all);   // the walk's step for st (its rest while it runs): what it moved counts as covered
             PublishShareWalk(server, player, w);   // 공용생활 (A4): after an insert
-            string ev = AIPlanMaterials.InsertText(new PlanFillResultView(mine).Result);
+            AIPlanMaterials.ExtractInserted(mine, out var stepRefs, out var whys);
             AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: C5 recheck of '{st.Text}' ({why}): prep inserted: {string.Join(" → ", all.ConvertAll(x => x.Text))} before {st.Text}");
-            if (ev != null) AddEvent(ev, true);
+            if (stepRefs.Count > 0) AddEventRecord(EventRecord.CraftMaterialsInserted(stepRefs, whys, causeId: S.Plan.Source), force: true);
             return true;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: C5 failed", e); return false; }
-    }
-    private sealed class PlanFillResultView
-    {
-        public readonly PlanFillResult Result = new PlanFillResult();
-        public PlanFillResultView(List<(PlanStep before, List<PlanStep> steps, string why)> ins) { foreach (var x in ins) Result.Inserts.Add(x); }
     }
 
     // the plan's current step starts (after code put steps in front of it): checked like a step that starts, without Advance
@@ -248,7 +259,7 @@ public static partial class AIPlanner
         if (outcome == StepStart.Handled) return;
         if (outcome == StepStart.Rejected) { StepCannotStart(server, player, now, st, bad, false); return; }
         AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: step {S.Plan.Index + 1}/{S.Plan.Count} '{st.Text}' starts (put in by code)");
-        SetGoalFrom(server, player, st.Do, st.Item, st.GoalCount, S.Plan.Source, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder, st.CountIs);
+        SetGoalFrom(server, player, st.Do, st.Item, st.GoalCount, S.Plan.Source, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder, st.CountIs, st.Slots, st.All);
         ApplyStepExtras(st);   // 채집 손 규칙 K1
     }
 
@@ -258,11 +269,12 @@ public static partial class AIPlanner
     {
         if (st == null || !st.TakeCovered) return false;
         int k = S.Plan.Index + 1, n = S.Plan.Count;
-        if (st.GoalCount > 0) { AddEvent(AIPlanMaterials.CoveredRestText(k, n, st), true); return false; }
-        string ev = AIPlanMaterials.CoveredPassText(k, n, st, BagTotalOf(server, player, st.Item));
+        if (st.GoalCount > 0) { AddEventRecord(EventRecord.CraftMaterialsCoveredRest(k, n, StepRefFact.Of(st), st.Covered, st.GoalCount, S.Plan.Source), force: true); return false; }
+        int bagTotal = BagTotalOf(server, player, st.Item);
+        string ev = AIPlanMaterials.CoveredPassText(k, n, st, bagTotal);
         AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: step {k}/{n} '{st.Text}' passed over: {st.Covered} {st.Item} counted as filled before it");
         S._shareWalkDirty = true;
-        if (S.Plan.HasNext) { AddEvent(ev, true); S._planNext = true; return true; }
+        if (S.Plan.HasNext) { AddEventRecord(EventRecord.CraftMaterialsCoveredPass(k, n, StepRefFact.Of(st), st.Item, st.Covered, bagTotal, S.Plan.Source), force: true); S._planNext = true; return true; }
         OnGoalEnded(server, player, "goal_done", st.Text + " (앞 단계에서 채움)", ev, S.Plan.Source);
         return true;
     }
@@ -277,7 +289,7 @@ public static partial class AIPlanner
     // true: preparation put in before it; the step was put down (not ended) and the first of them starts.
     internal static bool BlockedRecheck(World server, Entity player, float now, string why)
     {
-        if (!AITestSwitches.CraftScript || !S.Plan.Active || !S.Plan.Owns(AIBrain.Goal.source)) return false;
+        if (!S.Plan.Active || !S.Plan.Owns(AIBrain.Goal.source)) return false;
         var st = S.Plan.Current;
         if (S.Plan.IsFirst(st)) return false;   // 제작 Celeris K1 (3-5): a step done first is chosen as doable now — it goes back (OnGoalEnded) instead of growing
         if (AIPlanShare.Soft(S.Plan.KindOf(st))) return false;   // 공용생활 큐 R1: a deposit / tidy gets no C5 (it ends not done → passed over)

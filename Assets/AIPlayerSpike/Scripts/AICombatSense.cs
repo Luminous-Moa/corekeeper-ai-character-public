@@ -1,5 +1,4 @@
-// AICombatSense — 전투 스크립트 1a · 1b-1: what the combat script reads every frame (design 2.2). New reads only:
-// AIEnemyTell.Read (the model's attack-tell sentences) is not touched, so the off path's facts stay as they were.
+// AICombatSense — 전투 스크립트 1a · 1b-1: what the combat script reads every frame (design 2.2).
 //  - enemies within CombatScriptParams.SenseTiles: position, health, and for a kind with a melee attack its attack state
 //    every frame (StateInfoCD compared by StateID, MeleeAttackStateCD's inner state / timer / hitDone, the cooldown timer),
 //    when its last wind-up ended; whether it targets me and whether a wall is between us every 0.2 s
@@ -18,7 +17,7 @@
 // The reads go into the measure (Core/AICombatMeasure.cs), whose lines are logged here as COMBAT-MEASURE.
 // The state is per member id (not in the skill): the brain hook reads it while a door-closing tail keeps the skill's Tick
 // from running (review 2, 2.1-7).
-// Runs unless AIPlayers/combatscript.off exists (기본 켬; AIBrain.CombatScriptTick, CombatScriptSkill).
+// Runs from AIBrain.CombatScriptTick and CombatScriptSkill.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -32,7 +31,7 @@ using UnityEngine;
 
 public static class AICombatSense
 {
-    // prefab property keys of the melee attack (game code MeleeAttackStateSystem; the first three as AIEnemyTell reads them)
+    // prefab property keys of the melee attack (game code MeleeAttackStateSystem)
     private const int MeleeRange = 645227842, MeleeAnticipation = -1905185935, MeleeHitAt = 545957351;
     private const int MeleeAttackLen = 1367151486;    // the attack phase's length (decompiled :233)
     private const int MeleeLungeSpeed = 1170370443;   // the speed set at the wind-up's end (decompiled :235, :246-256)
@@ -124,7 +123,7 @@ public static class AICombatSense
     }
 
     private static readonly Dictionary<string, Reads> _states = new Dictionary<string, Reads>(StringComparer.Ordinal);
-    private static readonly Dictionary<ObjectID, KindInfo> _kinds = new Dictionary<ObjectID, KindInfo>();
+    private static readonly Dictionary<(ObjectID id, int variation), KindInfo> _kinds = new Dictionary<(ObjectID, int), KindInfo>();
     // P1a (3.5.1-2 ⑤): the known kinds seen in the sense — their ③ value and when (any member's sense: the kinds of this area)
     private static readonly Dictionary<ObjectID, (int v, float at)> _near = new Dictionary<ObjectID, (int, float)>();
     public static int NearData(float now, CombatScriptParams P)
@@ -134,7 +133,7 @@ public static class AICombatSense
         return best;
     }
     // a kind whose read threw: not kept for good — read again after KindRetrySeconds (구현 검수 1b-1 B7)
-    private static readonly Dictionary<ObjectID, (KindInfo k, float at)> _kindFailed = new Dictionary<ObjectID, (KindInfo, float)>();
+    private static readonly Dictionary<(ObjectID id, int variation), (KindInfo k, float at)> _kindFailed = new Dictionary<(ObjectID, int), (KindInfo, float)>();
     private const float KindRetrySeconds = 5f;
     private static float _groundErrAt = -99f;
     private static EntityQuery _foeQ, _timeQ, _critterQ; private static World _qWorld;
@@ -184,12 +183,21 @@ public static class AICombatSense
         try { return math.max(0f, t.GetRemainingTime(now)); } catch { return -1f; }
     }
 
-    // What an enemy kind attacks with and its melee numbers, read once per kind from an entity of it.
+    internal static bool IsBossEntity(EntityManager em, Entity e, ObjectID id)
+    {
+        if (e != Entity.Null && em.Exists(e) && em.HasComponent<BossCD>(e)) return true;
+        return id != ObjectID.None && AICombatHandoff.IsBossName(id.ToString());
+    }
+
+    // What an enemy kind attacks with and its melee numbers, read once per (id, variation) from an entity of it.
     public static KindInfo KindOf(EntityManager em, Entity e, ObjectID id)
     {
-        if (_kinds.TryGetValue(id, out var k)) return k;
+        int variation = 0;
+        try { if (e != Entity.Null && em.Exists(e) && em.HasComponent<ObjectDataCD>(e)) variation = em.GetComponentData<ObjectDataCD>(e).variation; } catch { }
+        var key = (id, variation);
+        if (_kinds.TryGetValue(key, out var k)) return k;
         float nowK = Time.realtimeSinceStartup;
-        if (_kindFailed.TryGetValue(id, out var bad) && nowK - bad.at < KindRetrySeconds) return bad.k;
+        if (_kindFailed.TryGetValue(key, out var bad) && nowK - bad.at < KindRetrySeconds) return bad.k;
         k = new KindInfo { Id = id };
         string facts = "data: not read";
         try
@@ -218,7 +226,6 @@ public static class AICombatSense
                     k.NoAimWindup = pr.Has(NoAimInWindup); k.AimFixed = pr.Has(AimFixedInAttack); k.LungeAlways = pr.Has(AlwaysLunges); k.AxisAim = pr.Has(AimToAxis);
                 }
             }
-            int variation = em.HasComponent<ObjectDataCD>(e) ? em.GetComponentData<ObjectDataCD>(e).variation : 0;
             var hit = AIGameFacts.Monster((int)id, variation, out var gm);
             k.Facts = hit;
             facts = $"data: {hit}";
@@ -253,17 +260,20 @@ public static class AICombatSense
                 facts += $" oneHitData {k.OneHitData}{(k.OneHitKind != "" ? "(" + k.OneHitKind + ")" : "")}";
                 facts += $" chase {N(gm.chaseTilesPerSec)} boss {(gm.isBoss == true ? 1 : 0)} attacks [{string.Join(",", gm.attacks.ConvertAll(x => x.kind))}] otherAttacks [{k.OtherAttacks}]";
             }
+            k.Boss = k.Boss || IsBossEntity(em, e, id);
             try { if (em.HasComponent<LevelCD>(e)) k.Level0 = em.GetComponentData<LevelCD>(e).level; } catch { }   // P1a (7절 측정: is the enemy's level read)
             k.Known = true;
         }
         catch (Exception ex)
         {
             AIPlayerSpikeMod.Log($"COMBAT-SCRIPT kind {id}: read failed ({ex.GetType().Name}: {ex.Message}); read again in {KindRetrySeconds:F0} s (until then the kind is unknown: not taken)");
-            k = new KindInfo { Id = id }; _kindFailed[id] = (k, nowK);
+            k = new KindInfo { Id = id };
+            try { k.Boss = IsBossEntity(em, e, id); } catch { k.Boss = id != ObjectID.None && AICombatHandoff.IsBossName(id.ToString()); }
+            _kindFailed[key] = (k, nowK);
             return k;
         }
-        _kindFailed.Remove(id);
-        _kinds[id] = k;
+        _kindFailed.Remove(key);
+        _kinds[key] = k;
         AIPlayerSpikeMod.Log($"COMBAT-SCRIPT kind {id}: known={(k.Known ? 1 : 0)} melee={(k.Melee ? 1 : 0)} jump={(k.Jump ? 1 : 0)} range={(k.Range ? 1 : 0)} charge={(k.Charge ? 1 : 0)} touch={(k.Touch ? 1 : 0)} boss={(k.Boss ? 1 : 0)}"
             + $" | game now: reach {k.Reach:F2} anticipation {k.Anticipation:F3} hitAt {k.HitAt:F3} attackLen {k.AttackLen:F3} hitCentre {k.Centre:F2} hitRadius {k.Radius:F2} hitBox {k.BoxA:F2}x{k.BoxB:F2} hitOffset {(k.HasOffset ? $"({k.Offset.x:F2},{k.Offset.y:F2},{k.Offset.z:F2})" : "-")} pushback {k.Pushback:F2} lungeSpeed {k.LungeSpeed:F2} noAimInWindup={(k.NoAimWindup ? 1 : 0)} aimFixedInAttack={(k.AimFixed ? 1 : 0)} aimToAxis={(k.AxisAim ? 1 : 0)} alwaysLunges={(k.LungeAlways ? 1 : 0)} meleeDamage {k.MeleeDamage} (-1 = not read) level={k.Level0}"
             + $" | {facts}" + KindAvoidText(k));
@@ -288,8 +298,8 @@ public static class AICombatSense
         bool off = false;
         try { if (k.Melee && em.HasComponent<MeleeAttackStateCD>(e)) off = em.GetComponentData<MeleeAttackStateCD>(e).isDisabled; } catch { }
         return new CombatThreatInfo { Name = id.ToString(), Known = k.Known, Melee = k.Melee, Jump = k.Jump, Range = k.Range, Charge = k.Charge, Touch = k.Touch, Boss = k.Boss, MeleeDisabled = off, Facts = k.Facts, OtherAttacks = k.OtherAttacks,
-            CommitKnown = AICombatSwitch.Commit && AICombatCommit.Takes(id.ToString()), JumpTell = k.JumpP != null ? k.JumpP.Tell : 0f,
-            RangeKnown = AICombatSwitch.Range && k.RangeP != null && k.RangeP.Straight && AIRangeRead.StraightOf(em, e) };   // R 몸 (3.3 R)   // 2d-1a (design-2d.md 4.7); 검수 1 I1
+            CommitKnown = AICombatCommit.Takes(id.ToString()), JumpTell = k.JumpP != null ? k.JumpP.Tell : 0f,
+            RangeKnown = k.RangeP != null && k.RangeP.Straight && AIRangeRead.StraightOf(em, e) };
     }
 
     // a wall tile on the straight line (the game starts an attack only with nothing between; the same test as the tell reads use)
@@ -399,7 +409,7 @@ public static class AICombatSense
                 float d = math.distance(trs[i].Position.xz, st.Me.xz);
                 // ace247e3 실기 결함 2 (held #5: escaped by the aggro end 15.8 tiles from the take, shot from 12 tiles a second later — the
                 // Shaman was past the sense's 12 tiles, so RangedNear could not see it): a ranged kind is read to RangedSenseTiles
-                if (d > P.SenseTiles && !(d <= P.RangedSenseTiles && RangedKindAt(em, ents[i]))) continue;
+                if (d > P.SenseTiles && !(d <= P.RangedSenseTiles && RangedKindAt(em, ents[i])) && !AIBrain.CombatScriptIsGuarding(ents[i])) continue;
                 var e = ents[i];
                 int ehp = em.GetComponentData<HealthCD>(e).health;
                 if (ehp <= 0) continue;
@@ -483,7 +493,7 @@ public static class AICombatSense
         st.Measure.Frame(new CombatMeSample { T = st.T, Tick = st.Tick, TickRate = st.TickRate, Hp = hp, HpIsHit = st.HurtNow, X = st.Me.x, Y = st.Me.z }, st.Samples);
         if (st.Measure.LastHitFoe >= 0)
         {
-            foreach (var f in st.Foes) if (f.E.Index == st.Measure.LastHitFoe) f.HitMeAt = now;
+            foreach (var f in st.Foes) if (f.E.Index == st.Measure.LastHitFoe) { f.HitMeAt = now; AIApproachRules.CheckStuckPassHitRelease(f.E, now); }
             if (!st.HurtNow) { st.LastHurtAt = now; st.AddEvent("hitrec"); }   // a recorded hit my health did not show
         }
     }
@@ -670,5 +680,51 @@ public static class AICombatSense
         string what = CombatGround.WhyWord(why);
         if (why == CombatGround.Tile) { try { what += "=" + new AITileReader(server).Top(new int2(x, y)).tileType; } catch { } }
         return $"({x},{y}):{what}";
+    }
+}
+
+// Classification and attack-zone size used by damage attribution and the safe spacing walk.
+public static class AIEnemyTell
+{
+    private enum TellKind { None, Melee, Jump, Range, Charge }
+    private struct Kind { public TellKind kind; public float range, touch; }
+    private static readonly Dictionary<ObjectID, Kind> _kinds = new Dictionary<ObjectID, Kind>();
+    private const int MeleeRange = 645227842, JumpRangeSq = -1114162272;
+
+    public static bool IsRanged(EntityManager em, Entity e, ObjectID id) => KindOf(em, e, id).kind == TellKind.Range;
+
+    private static Kind KindOf(EntityManager em, Entity e, ObjectID id)
+    {
+        if (_kinds.TryGetValue(id, out var k)) return k;
+        k = new Kind { kind = TellKind.None, range = -1f };
+        try
+        {
+            bool hasPr = em.HasComponent<ObjectPropertiesCD>(e);
+            var pr = hasPr ? em.GetComponentData<ObjectPropertiesCD>(e) : default;
+            if (em.HasComponent<ChargeAttackStateCD>(e)) k.kind = TellKind.Charge;
+            else if (em.HasComponent<MeleeAttackStateCD>(e))
+            {
+                k.kind = TellKind.Melee;
+                if (hasPr && pr.TryGet<float>(MeleeRange, out float r)) k.range = r;
+            }
+            else if (em.HasComponent<JumpAttackStateCD>(e))
+            {
+                k.kind = TellKind.Jump;
+                if (hasPr && pr.TryGet<float>(JumpRangeSq, out float r2) && r2 > 0f) k.range = math.sqrt(r2);
+            }
+            else if (em.HasComponent<RangeAttackStateCD>(e)) k.kind = TellKind.Range;
+            if (em.HasComponent<TouchAttackCD>(e)) k.touch = math.max(0.1f, em.GetComponentData<TouchAttackCD>(e).hitRadius);
+        }
+        catch (Exception ex) { AIPlayerSpikeMod.Log($"TELL {id}: kind read failed ({ex.GetType().Name})"); }
+        _kinds[id] = k;
+        return k;
+    }
+
+    // 전투-근접결함 review fix 8: the keep-away zone from the kind and reach only (KindOf, no state reads); a read failure is the
+    // default zone
+    public static float ZoneRadius(EntityManager em, Entity e, ObjectID id)
+    {
+        try { var k = KindOf(em, e, id); return AIKeepAwayPick.ZoneRadius(k.kind == TellKind.Melee || k.kind == TellKind.Jump, k.range, k.touch); }
+        catch (Exception) { return AIKeepAwayPick.ZoneRadius(false, 0f, 0f); }
     }
 }

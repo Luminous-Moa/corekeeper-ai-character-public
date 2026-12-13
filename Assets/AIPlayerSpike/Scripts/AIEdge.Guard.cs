@@ -118,6 +118,7 @@ public static partial class AIEdge
 
     // Shared wall protection fact for a mine / dig / gather target.
     public static EdgeWallFact WallFact(int2 t) => SharedWallFact(t);
+    public static bool IsBaseDoor(int2 t) => AIBase.InWorldBase(t) || AnyIsEdgeTile(t) || AnyIsInside(t);
     public static bool IsProtectedWall(int2 t) => AIBaseGuard.IsProtectedWall(WallFact(t));
     public static string EdgeWallNote(int2 t) => WallFact(t).Text;
     public static bool OpensEdge(int2 t) => WallFact(t).OpensEdge;
@@ -189,8 +190,7 @@ public static partial class AIEdge
         return scan;
     }
 
-    // A trigger for the action model (단계 3): the broken parts in view grew since the last look (checked once a second
-    // while a plan is set and a goal runs). The reason names them; null when nothing new.
+    // The regular edge watch reports increases in the number of breaches on this plan.
     public static string NewBreach(World server, Entity player, float now)
     {
         var s = S;
@@ -200,7 +200,22 @@ public static partial class AIEdge
         return AIBaseGuard.BreachTrigger(s.breachWatch, s.planVersion, scan?.list);   // review S4: a new plan counts again
     }
 
-    // live-run fix 7: the breach reason still waiting is added to the trigger of the call being built (once)
+    // A goal ended with an outstanding breach. Refresh its description without taking it from the watch.
+    internal static string RecheckPendingBreach(World server, Entity player)
+    {
+        var s = S;
+        if (!s.planSet || !BreachPending) return null;
+        var scan = BreachesNow(server, player, out _);
+        if (scan == null || !BreachPending) return null;
+        s.breachWatch.count = 0;
+        if (scan.list.Count == 0)
+        {
+            WithPendingBreach("");
+            return null;
+        }
+        return AIBaseGuard.BreachTrigger(s.breachWatch, s.planVersion, scan.list);
+    }
+
     public static string WithPendingBreach(string trigger) => AIBaseGuard.TakePending(S.breachWatch, trigger, S.planVersion);   // review S5: only this plan's
 
     // ------------------------------------------------------------------ an own door passed is closed after (fix 3)
@@ -220,17 +235,18 @@ public static partial class AIEdge
         if (!s.planSet && s.myDoors.Count == 0 && !s.owe.host) { s.owe.door = null; return; }   // (이동탐험 커밋 5 재검수 4: a host door the walk opened is owed too)
         float3 pos = AIBody.Pos(server, player);
         int2 t = AIBody.TileOf(pos);
-        // 33-재검수 N3: the tile the AI stood on before it came into the door (the side it came from)
-        if (IsWalkDoorTile(t) && math.all(StandTile(server, pos) == t))
+        // Skip extra StandTile ECS query on ordinary frames when no door-track suppression is active.
+        bool suppressed = AIBody.HasOwnDoorTrackSuppression && AIBody.IsOwnDoorTrackSuppressed(t, StandTile(server, pos));
+        if (!suppressed && IsWalkDoorTile(t) && math.all(StandTile(server, pos) == t))
         {
             // 이동탐험 커밋 5 검수 5: an own door written over a host door's owed close — that host door, still open, is said left open first;
             // the owed door is then the own one (not a host door: no host left-open for it)
             if (s.owe.host && s.owe.door.HasValue && (s.owe.door.Value.x != t.x || s.owe.door.Value.y != t.y) && !s.owe.tail && DoorAt(server, new int2(s.owe.door.Value.x, s.owe.door.Value.y), pos) is DoorView hv && AIDoorPass.IsOpen(hv.variation))
-                HostDoorLeftOpen(server, s.owe.door.Value, $"자기 문 ({t.x},{t.y})을 지나며 닫기 빚이 바뀜");
+                HostDoorLeftOpen(server, new HostDoorLeftOpenPayload(s.owe.door.Value.x, s.owe.door.Value.y, HostDoorOpenWhyKind.ReplacedOwn, otherX: t.x, otherY: t.y));
             AIBaseGuard.NoteDoorTile(s.owe, (t.x, t.y), true, s.offDoorSet ? (s.offDoor.x, s.offDoor.y) : ((int, int)?)null);
             s.owe.host = false;
         }
-        else if (!IsWalkDoorTile(t)) { s.offDoor = t; s.offDoorSet = true; }
+        else if (!suppressed && !IsWalkDoorTile(t)) { s.offDoor = t; s.offDoorSet = true; }
         if (s.owe.door.HasValue && !s.owe.tail && now - s.oweCheckAt >= 0.25f)
         {
             s.oweCheckAt = now;
@@ -243,7 +259,7 @@ public static partial class AIEdge
 
     // 이동탐험 커밋 5 재검수 4 (사용자: 기지 안전): a door someone else placed that a walk opened (it was shut) is owed a close as an
     // own door is (the walk's door step closes it; cut in the middle — a fight — the skill's end closes it: TailStart). Only the
-    // walk of a host door (호스트 문 모든 걸음: any walk — follow, farm, craft, a fight), or of a team door, calls this (AINavigator.DoorStep). The enemy reach is not changed
+    // walk of a host door (호스트 문 모든 걸음: any walk — follow, farm, craft, a fight), or of a team door, calls this (AIWalkStep.RunDoorStep). The enemy reach is not changed
     public static void OweHostDoor(World server, float3 pos, int2 t, int2? from)
     {
         var s = S;
@@ -252,15 +268,15 @@ public static partial class AIEdge
         // takes its place (one owed door at a time) — said left open first
         if (s.owe.host && s.owe.door.HasValue && (s.owe.door.Value.x != t.x || s.owe.door.Value.y != t.y)
             && DoorAt(server, new int2(s.owe.door.Value.x, s.owe.door.Value.y), pos) is DoorView pv && pv.kind != DoorKind.Auto && AIDoorPass.IsOpen(pv.variation))
-            HostDoorLeftOpen(server, s.owe.door.Value, $"다른 남의 문 ({t.x},{t.y})을 지나며 닫기 빚이 바뀜");
+            HostDoorLeftOpen(server, new HostDoorLeftOpenPayload(s.owe.door.Value.x, s.owe.door.Value.y, HostDoorOpenWhyKind.ReplacedHost, otherX: t.x, otherY: t.y));
         s.owe.door = (t.x, t.y); s.owe.host = true;
         s.owe.from = from.HasValue && math.max(math.abs(from.Value.x - t.x), math.abs(from.Value.y - t.y)) == 1 ? (from.Value.x, from.Value.y) : ((int, int)?)null;
     }
     // a host door owed a close that could not be closed: one line and an event upward
-    private static void HostDoorLeftOpen(World server, (int x, int y) d, string why)
+    private static void HostDoorLeftOpen(World server, HostDoorLeftOpenPayload p)
     {
-        AIPlayerSpikeMod.Log($"EDGE door owed: someone else's door ({d.x},{d.y}) left open — {why} (left-open)");
-        try { AIPlanner.AddEvent($"남의 문 ({d.x},{d.y})를 열어 둔 채 남김({why})"); } catch (Exception e) { AIPlayerSpikeMod.LogError("edge: host door event failed", e); }
+        AIPlayerSpikeMod.Log($"EDGE door owed: someone else's door ({p.X},{p.Y}) left open — {AIReportEvents.FormatHostDoorWhy(p)} (left-open)");
+        try { AIPlanner.AddEventRecord(EventRecord.BaseWorldHostDoorLeftOpen(p), force: false); } catch (Exception e) { AIPlayerSpikeMod.LogError("edge: host door event failed", e); }
     }
 
     // at a skill's end: start closing the owed door from the AI's side (true: the skill's end waits for it)
@@ -282,7 +298,7 @@ public static partial class AIEdge
             if (s.owe.host && dv.kind != DoorKind.Auto && AIDoorPass.IsOpen(dv.variation))
             {
                 if (AIBaseGuard.HostOweKept(down, hd)) AIPlayerSpikeMod.Log($"EDGE door owed: someone else's door ({d.x},{d.y}) still open {hd:F1} tiles off after '{sk.Name}' — owe kept, the close is offered (within {AIBaseGuard.HostOweKeepTiles:F0} tiles)");
-                else { HostDoorLeftOpen(server, d, down ? "쓰러짐" : $"끊긴 뒤 문에서 {hd:F1}칸 떨어짐"); s.owe.door = null; s.owe.host = false; }
+                else { HostDoorLeftOpen(server, down ? new HostDoorLeftOpenPayload(d.x, d.y, HostDoorOpenWhyKind.Down) : new HostDoorLeftOpenPayload(d.x, d.y, HostDoorOpenWhyKind.TooFar, dist: hd)); s.owe.door = null; s.owe.host = false; }
             }
             return false;
         }
@@ -317,14 +333,17 @@ public static partial class AIEdge
 
     // one frame of the closing tail; done: the fact for the skill's end
     public static BodyInput TailTick(World server, Entity player, float now, out bool done, out string fact)
+        => TailTick(server, player, now, out done, out fact, out _, out _);
+
+    public static BodyInput TailTick(World server, Entity player, float now, out bool done, out string fact, out string factShape, out string factTarget)
     {
-        var s = S; done = false; fact = "";
+        var s = S; done = false; fact = ""; factShape = ""; factTarget = null;
         float3 pos = AIBody.Pos(server, player);
         var d = s.owe.door.Value;
         var dv = DoorAt(server, new int2(d.x, d.y), pos);
-        if (dv == null) { done = true; fact = $"지난 문 ({d.x},{d.y})이 없어짐"; s.owe.tail = false; s.owe.door = null; return BodyInput.Idle; }
+        if (dv == null) { done = true; fact = $"지난 문 ({d.x},{d.y})이 없어짐"; factShape = "지난 문 (#,#)이 없어짐"; factTarget = $"({d.x},{d.y})"; s.owe.tail = false; s.owe.door = null; return BodyInput.Idle; }
         bool pressDone = s.oweUse == 0 || AIBody.UseDone >= s.oweUse;
-        if (s.owe.st != null) AIDoorPass.PressDropped(s.owe.st, AIBody.UseDroppedWhy(s.oweUse), now);   // 합치기 전 수정 C2
+        if (s.owe.st != null) AIDoorPass.PressDropped(s.owe.st, AIBody.UseDroppedWhy(s.oweUse), now, AIBody.UseDroppedWhyShape(s.oweUse));   // 합치기 전 수정 C2
         var o = AIBaseGuard.TailStep(s.owe, AIDoorPass.IsOpen(dv.variation), pressDone, pos.x, pos.z, now, out done);
         if (!string.IsNullOrEmpty(o.observation) && s.owe.st != null && s.owe.st.reportedPhase != s.owe.st.phase)
         {
@@ -337,9 +356,12 @@ public static partial class AIEdge
             // 실측결함수정3 N5: a close that failed says what stood in the door tile then (the door read open at that
             // moment is the fact; t=1566.1 it was open, the next tail closed it at t=1567.7)
             if (s.owe.st != null && s.owe.st.phase == DoorPhase.Failed && EnemyBodyIn(server, new int2(d.x, d.y), AIDoorPass.BodyBlock) is string who)
-                s.owe.fact += $" (그때 문 칸에 {who}의 몸이 있음)";
-            if (s.owe.host && s.owe.st != null && s.owe.st.phase == DoorPhase.Failed && DoorAt(server, new int2(d.x, d.y), pos) is DoorView lv && AIDoorPass.IsOpen(lv.variation)) HostDoorLeftOpen(server, d, "닫기 실패: " + s.owe.st.fail);   // 이동탐험 커밋 5 재검수 4
-            fact = s.owe.fact; AIPlayerSpikeMod.Log($"EDGE door owed: {fact}"); return BodyInput.Idle;
+            {
+                string bodyNote = $" (그때 문 칸에 {who}의 몸이 있음)";
+                s.owe.fact += bodyNote;
+                s.owe.factShape += bodyNote;
+            }
+            fact = s.owe.fact; factShape = s.owe.factShape; factTarget = s.owe.factTarget; AIPlayerSpikeMod.Log($"EDGE door owed: {fact}"); return BodyInput.Idle;
         }
         return new BodyInput { move = new float2(o.mx, o.my), face = new float2(o.fx, o.fy), slot = -1, usePress = s.oweUse != 0 && AIBody.UseDone < s.oweUse ? s.oweUse : 0, nudge = o.nudge };
     }

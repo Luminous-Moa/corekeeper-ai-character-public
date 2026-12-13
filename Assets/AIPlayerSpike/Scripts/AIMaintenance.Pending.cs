@@ -22,13 +22,15 @@ public static partial class AIMaintenance
         public InventoryChangeData Change { get; private set; }
         public AIInventoryMove PutMove, TakeMove;
         public string Observation = "";
+        public int RetainRunId;
         public readonly Dictionary<ObjectID, int> MaterialsBefore = new Dictionary<ObjectID, int>();
-        // The material fact frozen when the level change was seen: a later repair or pickup does not enter it.
-        public string MaterialFact;
+        // Material deltas frozen when the level change was seen so a later repair or pickup does not enter them.
+        public MaintenanceMaterialDelta[] MaterialDeltas;
         // Recovery became impossible as seen now (the player's own upgrade slot no longer holds the item; D5 2026-11-10:
         // the item never sits in the forge, so a missing forge does not lose it).
         public string Lost;
-        public List<string> LostPlayers;
+        // True only when the most recent observation directly confirmed loss rather than holding due to read or slot mismatch.
+        public bool LostFresh;
         // A repair was posted while this upgrade's level change was not seen yet: its material use may be in MaterialFact.
         public bool RepairBeforeLevel;
         // Review-2 N4: the own take was processed and the item came to this player but the exact receipt slot no longer
@@ -64,10 +66,15 @@ public static partial class AIMaintenance
             PostedTick = tick;
             PostedKind = kind;
         }
+        internal void SetObservation(string obs)
+        {
+            Observation = obs ?? "";
+            RetainRunId = 0;
+        }
         internal void RetainSalvageInput()
         {
             PostedKind = "put";
-            Observation = "분해 요청 처리 뒤에도 분해대 칸에 넣은 그대로 있음; 되찾기 가능";
+            SetObservation("분해 요청 처리 뒤에도 분해대 칸에 넣은 그대로 있음; 되찾기 가능");
         }
         internal void ConfirmForgePut(World world)
         {
@@ -78,7 +85,7 @@ public static partial class AIMaintenance
         internal void ConfirmSalvagePut(ContainedObjectsBuffer put, string seenOnlyInStation = null)
         {
             PutConfirmed = true; Current = put;
-            Observation = seenOnlyInStation ?? "투입의 가방 칸 감소/분해대 칸 증가1 확인";
+            SetObservation(seenOnlyInStation ?? "투입의 가방 칸 감소/분해대 칸 증가1 확인");
             if (Request != null) NoteGearMove(Request.SourceSlot, Request.BeforeItem, GearSlotChangeKind.MovedToStation);
         }
         internal bool ConfirmForgeTake(World world, AIInventoryMove move)

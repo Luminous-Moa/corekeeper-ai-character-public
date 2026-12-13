@@ -183,6 +183,14 @@ public static partial class AIShare
         run.TakeEnded(ok, now);
         AIPlayerSpikeMod.Log($"SORT {AIAgent.Cur.Name}: take {(t == null ? "?" : $"{t.Item} from {from}")} {(ok ? "done" : "failed: " + (reason ?? ""))}; carry [{SortCarryText(AIAgent.Cur.Name)}]{(run.FailRestUntil > now ? $"; 2 failures in a row: rests {AIChestSort.FailRestMs / 1000} s" : "")}");
     }
+    internal static void SortYield()
+    {
+        if (!AITestSwitches.ChestSortActive) return;
+        var run = SortRunOf(AIAgent.Cur.Name);
+        run.Taking = null;
+        run.TakingFrom = "";
+        run.TakingKey = "";
+    }
 
     // ---------------------------------------------------------------- the ledger and the chests' touches
     // NoteTaken's line: every confirmed take notes the chest (a member's take explains its change, 5-4); the sort's own take becomes a Sort row
@@ -284,18 +292,17 @@ public static partial class AIShare
         var l = new List<string>(); foreach (var r in Registry.SortRows(me)) if (r.Count > 0) l.Add($"{r.Item} {r.Count}");
         return string.Join(", ", l);
     }
-    // the report's me.bag_sort ('정리 운반 중', 5-1 검수 B10): "" when off or nothing carried (the report as before)
-    internal static string SortCarryJson(Func<string, string> esc)
+    internal static List<MeBagSortEntry> CaptureSortCarry()
     {
-        if (!AITestSwitches.ChestSortActive || !_sortEver) return "";
+        if (!AITestSwitches.ChestSortActive || !_sortEver) return null;
         try
         {
-            var l = new List<string>(); foreach (var r in Registry.SortRows(AIAgent.Cur.Name)) if (r.Count > 0) l.Add($"{r.Item} {r.Count}");
-            if (l.Count == 0) return "";
-            string text = $"{string.Join("·", l)} — 정리 운반 중(용도 상자에 넣을 것, 쓰거나 착용하지 않음)";
-            return $"\"bag_sort\":\"{(esc == null ? text : esc(text))}\",";
+            var list = new List<MeBagSortEntry>();
+            foreach (var r in Registry.SortRows(AIAgent.Cur.Name))
+                if (r.Count > 0) list.Add(new MeBagSortEntry(r.Item, r.Count));
+            return list.Count == 0 ? null : list;
         }
-        catch { return ""; }
+        catch { return null; }
     }
 
     // ---------------------------------------------------------------- AIShare.Tick's line

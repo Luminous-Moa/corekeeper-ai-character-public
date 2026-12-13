@@ -11,6 +11,7 @@ internal static partial class TestGroups
         ("TAKE-SCENE", TakeScene.TakeSceneTests.Run),   // TakeScene.cs (cut by srccut): the where-less take's seen-none words, a stored chest item in a no-way chest taken after the others and a tried one left out, the deposit's order (PickByWay)
         ("LOADAREA", LoadAreaTests.Run),   // share-review-k2 고칠 것 1: the KeepAreaLoadedCD circles (Core/AILoadArea, shared with 기지범위), the table's none-found safety, the everyone-left scene
         ("BSTR", BaseStockReportTests.Run),
+        ("BSTN", BaseStationSyncTests.Run),
         ("STK-scope", StockScopeTests.RunScopes),   // 보고 사실 층 상자 재료 S2: the named scopes over one snapshot (STK-1 · STK-2)
         ("STK-judge", StockScopeTests.RunJudge),   // S2: the judge table shared with the bridge (STK-4)
         ("STK-names", StockScopeTests.RunNames),   // S2: one name, one scope, explained once in brief.md (STK-5)

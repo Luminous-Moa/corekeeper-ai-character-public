@@ -35,7 +35,6 @@ static partial class PlannerStartScene
     private static class AIBody { public static void Stop(World w, Entity e, float now, string why, bool hard) => Mark(why + "-" + hard); }
     private static class AIAgent { internal class Agent { public string Name => "Claude"; } public static Agent Cur = new Agent(); }
     private static class AIDetonate { public static bool LockedFor(object agent) => false; }
-    private static class AITestSwitches { public static bool CraftScript => true; }
     private static class AIPlayerSpikeMod { public static void Log(string message) { } }
 
     private static string scenario;
@@ -47,7 +46,11 @@ static partial class PlannerStartScene
     private static PlanStep DeferReturnBefore(World w, Entity e, PlanStep st)
     { Mark("defer-" + st.Item); return scenario == "replace" ? new PlanStep("store", "return", 1) : st; }
     // CoveredTakeGate is the planner's own (SrcCut); what it calls:
-    private static void AddEvent(string text, bool force = false) => Mark("event:" + text);
+    private static long AddEventRecord(EventRecord draft, bool force = true, bool preserveGoalRev = false)
+    {
+        if (draft != null) Mark("event:" + AIReportEvents.RenderEvent(draft, 0, 0));
+        return 1;
+    }
     private static void OnGoalEnded(World w, Entity e, string trigger, string goalText, string why, string source) => Mark("ended-" + trigger + ":" + why);
     private static int BagTotalOf(World w, Entity e, string item) => 6;
     private static bool ChestStepGate(World w, Entity e, PlanStep st) { Mark("chest-" + st.Item); return scenario == "chest"; }
@@ -63,7 +66,7 @@ static partial class PlannerStartScene
     }
     private static bool C5Fill(World w, Entity e, PlanStep st, string bad) { Mark("fill-" + bad); return false; }
     private static void SoftSkip(World w, Entity e, PlanStep st, string kind, string reason) => Mark("skip-" + st.Item);
-    private static bool K1PutBack(World w, Entity e, float now, string reason, string why) { Mark("back"); return true; }
+    private static bool K1PutBack(World w, Entity e, float now, string reason, K1PutBackKind kind, double elapsedSec = 0d, double leftAtStartSec = 0d, string trigger = "", string detail = "", bool orphaned = false) { Mark("back"); return true; }
     private static void StepCannotStart(World w, Entity e, float now, PlanStep st, string bad, bool queue) => Mark("fail-" + bad);
     private static void SetGoalFrom(World w, Entity e, string action, string item, params object[] args) => Mark("goal-" + item + (action == "take" ? "-" + args[0] : ""));
     private static void ApplyStepExtras(PlanStep st) { }

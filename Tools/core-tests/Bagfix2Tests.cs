@@ -22,7 +22,9 @@ public static class Bagfix2Tests
         Program.Check(AIMaintenanceRules.ResolveWhere("", "UpgradeForge", one, out string w1) == "station:UpgradeForge@-46,16" && w1 == null, "BF2 2b. no where + one forge known → that forge");
         Program.Check(AIMaintenanceRules.ResolveWhere("station:UpgradeForge", "UpgradeForge", one, out _) == "station:UpgradeForge@-46,16", "BF2 2c. the kind alone + one forge known → that forge");
         var two = new List<string> { "station:UpgradeForge@-46,16", "station:UpgradeForge@3,4", "station:UpgradeForge@-46,16" };
-        Program.Check(AIMaintenanceRules.ResolveWhere(null, "UpgradeForge", two, out string w2) == null && w2.Contains("2곳") && w2.Contains("@3,4"), "BF2 2d. two forges (a duplicate counted once) → no where, the reason lists them: " + w2);
+        Program.Check(AIMaintenanceRules.ResolveWhere(null, "UpgradeForge", two, out string w2) == "station:UpgradeForge" && w2 == null
+            && AIMaintenanceRules.ResolveWhere("station:UpgradeForge", "UpgradeForge", two, out string w2b) == "station:UpgradeForge" && w2b == null,
+            "BF2 2d. two forges with omitted or bare where pass through as bare kind without error: " + w2);
         Program.Check(AIMaintenanceRules.ResolveWhere("", "UpgradeForge", new List<string>(), out string w3) == null && w3.Contains("없음"), "BF2 2e. no forge known → the reason: " + w3);
         Program.Check(AIMaintenanceRules.ResolveWhere("station:SalvageAndRepairStation", "UpgradeForge", one, out string w4) == null && w4.Contains("종류"), "BF2 2f. another kind → the reason: " + w4);
         Program.Check(AIMaintenanceRules.ResolveWhere("station:UpgradeForge@9,9", "UpgradeForge", one, out _) == "station:UpgradeForge@9,9", "BF2 2g. a full where stays as given (CheckGoal judges it)");
@@ -31,9 +33,6 @@ public static class Bagfix2Tests
         Program.Check(changed != null && changed.Contains("CopperHelm") && changed.Contains("IronHelm") && changed.Contains("12"), "BF2 2h. the slot now holds another item → no maintenance of it, the fact: " + changed);
         Program.Check(AIMaintenanceRules.SlotItemChanged("IronHelm", "IronHelm", 12) == null && AIMaintenanceRules.SlotItemChanged("IronHelm#v2", "IronHelm", 12) == null && AIMaintenanceRules.SlotItemChanged("", "CopperHelm", 12) == null,
             "BF2 2i. the same item (a variation suffix aside) or no goal item → no objection");
-        // 2j: the life list's open entry says the goal's branch is in it
-        Program.Check(LifeGoalPath.EntryGoalNote("장비 정비 upgrade 1회 · IronHelm · slot=12", "장비 정비").Contains("장비 정비") && LifeGoalPath.EntryGoalNote("탐험", "") == "",
-            "BF2 2j. the open entry names the goal's branch only when the goal has one");
 
         // 3: the live run's place goal tile:-40,10 (area 3): the AI 3.34 tiles away was given only the walk to the centre
         Program.Check(AIPlaces.PlaceFromHere(3.34f, 3f, 5) && AIPlaces.PlaceFromHere(2f, 3f, 5) && !AIPlaces.PlaceFromHere(8.5f, 3f, 5) && !AIPlaces.PlaceFromHere(1f, 0f, 5),
@@ -43,23 +42,6 @@ public static class Bagfix2Tests
         Program.Check(AIPlaces.Covers(-40, 10, 1, 1, -40, 10) && !AIPlaces.Covers(-41, 10, 1, 1, -40, 10) && AIPlaces.Covers(-41, 9, 2, 2, -40, 10), "BF2 3c. a footprint covers the centre (1x1, 2x2)");
         string ns = AIPlaces.NoStandText("칸 (-40,10)", 3f, 12, "InventoryChest 12");
         Program.Check(ns.Contains("반경 3") && ns.Contains("InventoryChest 12") && !ns.Contains("벽"), "BF2 3d. no stand says the area is filled with objects (not a wall reason): " + ns);
-
-        // 5: the menu repeat hold (MenuRepeatHold on ListBrowseMemory)
-        var m = new ListBrowseMemory(); var hold = new MenuRepeatHold();
-        for (int i = 0; i < 3; i++) { m.Opened(i, "A|B"); m.Saw("분류 목록(착용 장비)"); m.Closed(i + 0.5f); }
-        string rep = hold.Check(m, "A|B", 4f, 7, "가방 메뉴", out bool held);
-        Program.Check(held && rep != null && rep.Contains("3번"), "BF2 5a. three empty looks in a row hold the entry and report once: " + rep);
-        Program.Check(hold.Check(m, "A|B", 5f, 7, "가방 메뉴", out held) == null && held, "BF2 5b. the hold stays with the same contents, no second report");
-        Program.Check(hold.Check(m, "A|B|C", 6f, 7, "가방 메뉴", out held) == null && !held && hold.LastRelease == "내용 바뀜" && !m.Repeated, "BF2 5c. new contents release it and the count starts over");
-        for (int i = 0; i < 3; i++) { m.Opened(10 + i, "A|B|C"); m.Closed(10.5f + i); }
-        hold.Check(m, "A|B|C", 14f, 7, "가방 메뉴", out held); hold.Answered();
-        Program.Check(held && hold.Check(m, "A|B|C", 15f, 7, "가방 메뉴", out bool held2) == null && !held2 && hold.LastRelease == "위쪽 답", "BF2 5d. an upper answer releases it");
-        for (int i = 0; i < 3; i++) { m.Opened(20 + i, "A|B|C"); m.Closed(20.5f + i); }
-        Program.Check(hold.Check(m, "A|B|C", 24f, 7, "가방 메뉴", out held) == null && held, "BF2 5e. the same goal and contents held again: no repeated report");
-        Program.Check(hold.Check(m, "A|B|C", 24f + MenuRepeatHold.MaxSeconds + 1f, 7, "가방 메뉴", out held) == null && !held, "BF2 5f. the hold ends after MaxSeconds");
-        var m2 = new ListBrowseMemory(); var hold2 = new MenuRepeatHold();
-        for (int i = 0; i < 3; i++) { m2.Opened(i, "A"); m2.Closed(i + 0.5f); m2.BodyAction(); }
-        Program.Check(hold2.Check(m2, "A", 4f, 7, "생활 목록", out held) == null && !held, "BF2 5g. a body action between looks: no hold");
 
         // 8: the PERF line's watched sections — values without a long frame, 0 calls said, a fresh window after the line
         var w = new AIPerfWatch();

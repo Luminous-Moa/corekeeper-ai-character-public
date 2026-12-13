@@ -226,9 +226,9 @@ public static class Repo
         string F(string n) => File.ReadAllText(Path.Combine(dir, n));
         if (name == "AIBrain.Loop.cs")
         {
-            var parts = new[] { "AIBrain.Loop.cs", "AIBrain.Loop.Motion.cs", "AIBrain.Loop.Cycle.cs", "AIBrain.Loop.Build.cs", "AIBrain.Loop.Input.cs", "AIBrain.Candidates.Explore.cs" };
+            var parts = new[] { "AIBrain.Loop.cs", "AIBrain.Loop.Motion.cs", "AIBrain.Loop.Cycle.cs", "AIBrain.Loop.Build.cs", "AIBrain.Candidates.Explore.cs" };
             var sb = new System.Text.StringBuilder();
-            foreach (var p in parts) { string fp = Path.Combine(dir, p); if (File.Exists(fp)) sb.Append(File.ReadAllText(fp)).Append('\n'); }
+            foreach (var p in parts) sb.Append(F(p)).Append('\n');
             return sb.ToString();
         }
         if (name != "AIBrain.Candidates.cs") return File.ReadAllText(path);
@@ -236,7 +236,7 @@ public static class Repo
         int at = main.IndexOf("        public IEnumerable<int> AssembleSteps(", StringComparison.Ordinal);
         if (at < 0) throw new InvalidOperationException("AssembleSteps not found in " + path);
         var areas = new[] { "Combat", "Food", "Gather", "Follow", "Explore" };
-        return F("AIBrain.Candidates.Life.cs") + "\n" + main.Substring(0, at)
+        return main.Substring(0, at)
             + string.Join("\n", Array.ConvertAll(areas, a => F("AIBrain.Candidates." + a + ".cs"))) + "\n" + main.Substring(at);
     }
 }

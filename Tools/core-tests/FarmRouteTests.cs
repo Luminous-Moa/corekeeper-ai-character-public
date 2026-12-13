@@ -107,8 +107,8 @@ public static class FarmRouteTests
             && go.Contains("AIWayLayer.Memory.Planned(at, WayPlanSays.Found,")
             && go.Contains("AIWayLayer.Memory.Planned(at, WayPlanSays.None,")
             && !farm.Contains("FarmRouteBook") && !farm.Contains("RouteTool");
-        int searches = 0; for (int k = farm.IndexOf("AIApproach.FirstImmediate(", StringComparison.Ordinal); k >= 0; k = farm.IndexOf("AIApproach.FirstImmediate(", k + 1, StringComparison.Ordinal)) searches++;
+        int searches = 0; for (int k = farm.IndexOf("AIApproach.FirstCached(", StringComparison.Ordinal); k >= 0; k = farm.IndexOf("AIApproach.FirstCached(", k + 1, StringComparison.Ordinal)) searches++;
         bool one = searches == 1 && !farm.Contains("AITunnel.Plan(");
-        Program.Check(wired && one, $"FR4. AIFarm.GoOption uses AIWayMemory PlanNoneOut/Planned (code skips, designated runs), FirstImmediate {searches} in AIFarm, no FarmRouteBook (wired {wired})");
+        Program.Check(wired && one, $"FR4. AIFarm.GoOption uses AIWayMemory PlanNoneOut/Planned (code skips, designated runs), FirstCached {searches} in AIFarm, no FarmRouteBook (wired {wired})");
     }
 }

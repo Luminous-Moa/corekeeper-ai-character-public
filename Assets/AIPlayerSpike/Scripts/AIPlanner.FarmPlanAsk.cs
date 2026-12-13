@@ -16,8 +16,8 @@ public static partial class AIPlanner
         }
         var mine = new System.Collections.Generic.List<string>();   // the asking member's own seeds: the words of a refused ask name them
         foreach (var x in AIFarm.SeedsInBag(server, player)) if (x.count > 0 && !mine.Contains(x.id.ToString())) mine.Add(x.id.ToString());
-        string done = AIBasePlan.FarmMemberAsk(server, AIAgent.Cur, mine);
-        AIPlayerSpikeMod.Log($"PLANNER: report #{_reqReport} farm_plan again: {done}");
-        AddEvent(done, true);
+        var done = AIBasePlan.FarmMemberAsk(server, AIAgent.Cur, mine);
+        AIPlayerSpikeMod.Log($"PLANNER: report #{_reqReport} farm_plan again: {BasePlanFarmWords.AskText(done)}");
+        AddEventRecord(EventRecord.PolicyFarmPlanAsk(done, _reqReport, UnixNow, AIBrain.GoalRevision), force: true);
     }
 }

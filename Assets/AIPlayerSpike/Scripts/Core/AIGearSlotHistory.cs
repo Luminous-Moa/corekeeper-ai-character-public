@@ -26,6 +26,20 @@ public struct GearSlotChange
     public long Unix;
 }
 
+public enum SlotDepartureKind
+{
+    Unknown,
+    DepartedBag,
+    MovedInBag,
+}
+
+public struct SlotDepartureResolution
+{
+    public SlotDepartureKind Kind;
+    public int DestinationSlot;
+    public GearSlotChange Change;
+}
+
 public sealed class GearSlotHistorySnapshot
 {
     public List<GearSlotChange> Entries = new List<GearSlotChange>();
@@ -254,6 +268,121 @@ public static class AIGearSlotHistory
 
     private static bool CompatibleAmount(GearSlotChange c, GearAlertItemFact it)
         => c.Amount < 0 || c.Amount <= it.AmountAtEvent;
+
+    private static bool IsPairedSwapPartnerAt(GearSlotChange outflow, GearSlotChange next, int slot, int maxAmount)
+    {
+        if (next.Unix != outflow.Unix) return false;
+        if (next.Amount < 0 || next.Amount <= maxAmount) return false;
+        if (outflow.Kind == GearSlotChangeKind.MovedInBag && next.Kind == GearSlotChangeKind.MovedInBag)
+            return outflow.OtherSlot >= 0 && next.Slot == outflow.OtherSlot && next.OtherSlot == slot;
+        if (outflow.Kind == GearSlotChangeKind.StoredToChest && next.Kind == GearSlotChangeKind.TakenFromChest)
+            return next.Slot == slot;
+        return false;
+    }
+
+    // Resolves what happened to an alerted slot that no longer holds the alerted item.
+    public static SlotDepartureResolution ResolveSlotDeparture(GearAlertItemFact it, GearSlotHistorySnapshot snap)
+    {
+        if (it == null || it.Slot < 0 || snap == null || snap.Entries == null)
+            return new SlotDepartureResolution { Kind = SlotDepartureKind.Unknown, DestinationSlot = -1 };
+        if (snap.EvictedMaxSeq > 0 && snap.EvictedMaxSeq >= it.DetectedSeq)
+            return new SlotDepartureResolution { Kind = SlotDepartureKind.Unknown, DestinationSlot = -1 };
+
+        var entries = snap.Entries;
+        int count = entries.Count;
+        int trackedSlot = it.Slot;
+        long afterSeq = it.DetectedSeq;
+        int maxAmount = it.AmountAtEvent;
+        bool moved = false;
+        GearSlotChange lastMove = default;
+
+        for (int hop = 0; hop < count; hop++)
+        {
+            int outIndex = -1;
+            for (int i = 0; i < count; i++)
+            {
+                var c = entries[i];
+                if (c.Seq <= afterSeq) continue;
+                if (moved
+                    && c.Seq == lastMove.Seq + 1
+                    && c.Unix == lastMove.Unix
+                    && c.Kind == GearSlotChangeKind.MovedInBag
+                    && c.Slot == lastMove.OtherSlot
+                    && c.OtherSlot == lastMove.Slot)
+                {
+                    continue;
+                }
+                if (c.Slot == trackedSlot)
+                {
+                    if (c.Kind == GearSlotChangeKind.Repaired || IsIncoming(c.Kind))
+                        return new SlotDepartureResolution { Kind = SlotDepartureKind.Unknown, DestinationSlot = -1 };
+                    if (IsOutgoing(c.Kind))
+                    {
+                        bool sameItem = string.Equals(c.ItemId, it.ItemId, StringComparison.Ordinal)
+                            && c.Variation == it.Variation
+                            && (c.Amount < 0 || c.Amount <= maxAmount);
+                        if (!sameItem)
+                            return new SlotDepartureResolution { Kind = SlotDepartureKind.Unknown, DestinationSlot = -1 };
+                        outIndex = i;
+                        break;
+                    }
+                    continue;
+                }
+                if (c.Kind == GearSlotChangeKind.MovedInBag && c.OtherSlot == trackedSlot)
+                {
+                    bool pairedBagSwap = i + 1 < count
+                        && entries[i + 1].Unix == c.Unix
+                        && entries[i + 1].Kind == GearSlotChangeKind.MovedInBag
+                        && entries[i + 1].Slot == trackedSlot
+                        && entries[i + 1].OtherSlot == c.Slot;
+                    if (!pairedBagSwap)
+                        return new SlotDepartureResolution { Kind = SlotDepartureKind.Unknown, DestinationSlot = -1 };
+                }
+            }
+            if (outIndex < 0)
+            {
+                return moved
+                    ? new SlotDepartureResolution { Kind = SlotDepartureKind.MovedInBag, DestinationSlot = trackedSlot, Change = lastMove }
+                    : new SlotDepartureResolution { Kind = SlotDepartureKind.Unknown, DestinationSlot = -1 };
+            }
+
+            var outflow = entries[outIndex];
+            if (outflow.Kind == GearSlotChangeKind.StoredToChest
+                || outflow.Kind == GearSlotChangeKind.Dropped
+                || outflow.Kind == GearSlotChangeKind.MovedToStation)
+            {
+                for (int j = outIndex + 1; j < count; j++)
+                {
+                    var later = entries[j];
+                    if (later.Seq <= outflow.Seq) continue;
+                    if (later.Kind == GearSlotChangeKind.Repaired && later.Slot == trackedSlot)
+                        return new SlotDepartureResolution { Kind = SlotDepartureKind.Unknown, DestinationSlot = -1 };
+                    bool inflowToSlot = (IsIncoming(later.Kind) && later.Slot == trackedSlot)
+                        || (later.Kind == GearSlotChangeKind.MovedInBag && later.OtherSlot == trackedSlot);
+                    if (!inflowToSlot) continue;
+                    if (j == outIndex + 1 && IsPairedSwapPartnerAt(outflow, later, trackedSlot, maxAmount)) continue;
+                    return new SlotDepartureResolution { Kind = SlotDepartureKind.Unknown, DestinationSlot = -1 };
+                }
+                return new SlotDepartureResolution { Kind = SlotDepartureKind.DepartedBag, DestinationSlot = -1, Change = outflow };
+            }
+
+            if (outflow.Kind == GearSlotChangeKind.MovedInBag && outflow.OtherSlot >= 0)
+            {
+                trackedSlot = outflow.OtherSlot;
+                afterSeq = outflow.Seq;
+                if (outflow.Amount >= 0 && outflow.Amount < maxAmount) maxAmount = outflow.Amount;
+                moved = true;
+                lastMove = outflow;
+                continue;
+            }
+
+            return new SlotDepartureResolution { Kind = SlotDepartureKind.Unknown, DestinationSlot = -1 };
+        }
+
+        return moved
+            ? new SlotDepartureResolution { Kind = SlotDepartureKind.MovedInBag, DestinationSlot = trackedSlot, Change = lastMove }
+            : new SlotDepartureResolution { Kind = SlotDepartureKind.Unknown, DestinationSlot = -1 };
+    }
 
     // Resolves why an alerted slot holds a healthy matching item at report time.
     // Falls back to ObservedOnly when history is missing, possibly evicted, or lacks attribution evidence.

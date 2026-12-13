@@ -40,7 +40,7 @@ public static partial class SmeltOrderTests
         var s7 = SmeltOrderRules.Signal("Claude", new List<PlanStep> { Take(null, F) }, 0, mine, null, null, F, null);
         Program.Check(s7.HereAt(F, Bar) && s7.HereAt(F, Iron) && !s7.HereAt(F2, Bar), "SORD3 a running take naming no result is Here for that station's results");
         var so = Src("AIShare.SmeltOrder.cs"); var sm = Src("AISmelt.cs");
-        Program.Check(so.Contains("if (AISmelt.HereAt(server, player, g.where)) { hereSt = g.where; hereOut = item; }") && sm.Contains("Now - v.SeenUnix > 2) return false;")
+        Program.Check(so.Contains("if (AISmelt.HereAt(server, player, smeltWhere)) { hereSt = smeltWhere; hereOut = item; }") && sm.Contains("Now - v.SeenUnix > 2) return false;")
             && sm.Contains("return math.distance(p.xz, new float2(x, y)) <= AIBase.ChestReach + 0.5f;") && Src("AIShare.cs").IndexOf("OrderSignalTick(server, player);") < Src("AIShare.cs").IndexOf("if (m.Gate.Due(sig, look, now) == null) return;"),
             "SORD3 (중1) HereAt in the owner's own tick, before its gate: the running take, the station seen within 2 s, within the take's reach (walking there is not Here)");
     }
@@ -199,7 +199,7 @@ public static partial class SmeltOrderTests
             ("#4 TakeShareOf", sm.Contains("int othersPub = -1;\n            if (AIShare.SmeltOrderOn)\n            {\n                var oa = AIShare.OrderAlloc(k.key, output, t.OutN, t.Coming, transit);") && sm.Contains("else\n            {\n                AIShare.BackedAt(output, k.key, out t.MyNow, out t.MyComing, out t.OthersNow, out t.OthersComing);")),
             ("#5 SmeltTakeFresh othersNowPublished -1 off", sm.Contains("AIShare.MyPublishedNow(output, k.key), othersPub);")),
             ("#14 SmeltLineNow / WaitModel", ov.Contains("if (n > 0 && !AIShare.SmeltOrderOn) line.Add(") && ov.Contains("if (AIShare.SmeltOrderOn)\n            foreach (var e in AIShare.Order.Lines(station, output))")),
-            ("#15 words", ov.Contains("int mineN = AIShare.SmeltOrderOn ?") && sm.Contains("if (!AIShare.SmeltOrderOn) return \"\";") && ov.Contains("Order = AIShare.SmeltOrderOn,")),
+            ("#15 words", ov.Contains("int mineN = AIShare.SmeltOrderOn ?") && sm.Contains("if (!AIShare.SmeltOrderOn) { left = 0; moved = 0; return; }") && ov.Contains("Order = AIShare.SmeltOrderOn,")),
             ("#17 signal", so.Contains("if (!SmeltOrderOn) { Order.Signals.Remove(me); return; }")),
             ("#18 ShareLookSig", sm.Contains("if (AIShare.SmeltOrderOn) foreach (var e in AIShare.Order.LinesOf(AIAgent.Cur.Name)) h += SharePublishGate.LoadPart(")),
         };

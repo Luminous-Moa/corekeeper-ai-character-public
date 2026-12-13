@@ -117,6 +117,7 @@ public static class AIPlaceGrid
     public static bool DiagonalStand(PlaceGridInput g, int ax, int ay, int sx, int sy, HashSet<long> bad, out int standX, out int standY)
         => StandSearch(g, ax, ay, sx, sy, bad, null, out standX, out standY, false, true);
     public static string DiagonalLeftOutNote(int x, int y) => $"대각 칸 ({x},{y})은 갈 수 있으나 설 칸으로 쓰지 않음(대각 자리에서 누른 놓기가 실측에서 2번 다 거절됨, 20-실측 run2 t=267.5·335.9; 게임의 놓기 범위로는 대각도 닿지만 그 거절의 원인은 못 가림)";
+    public static string DiagonalLeftOutShape => "대각 칸 (#,#)은 갈 수 있으나 설 칸으로 쓰지 않음(대각 자리에서 누른 놓기가 실측에서 #번 다 거절됨, #-실측 run# t=#·#; 게임의 놓기 범위로는 대각도 닿지만 그 거절의 원인은 못 가림)";
 
     private static bool StandSearch(PlaceGridInput g, int ax, int ay, int sx, int sy, HashSet<long> bad, long? prefer, out int standX, out int standY, bool crossFootprint, bool diagonalOnly)
     {
@@ -474,6 +475,8 @@ public static class AIPlaceGrid
         => maxX > x - PlaceBoxHalf + 0.01f && minX < x + PlaceBoxHalf - 0.01f && maxY > y - PlaceBoxHalf + 0.01f && minY < y + PlaceBoxHalf - 0.01f;
     public static string OverlapNote(string what, float ox, float oy, int x, int y)
         => $"놓을 칸 ({x},{y})에 {what}({ox:F1},{oy:F1})의 몸이 겹침 — 게임은 놓을 칸 가운데 0.9칸 상자에 물체가 겹치면 놓지 않음(먼저 치워야 놓임)";
+    public static string OverlapNoteShape(string what)
+        => $"놓을 칸 (#,#)에 {what}(#,#)의 몸이 겹침 — 게임은 놓을 칸 가운데 #칸 상자에 물체가 겹치면 놓지 않음(먼저 치워야 놓임)";
 
     // 4-neighbour pieces of walkable tiles (excluding `cut`); 0 = not walkable
     private static int[] Label(bool[] pass, int n, HashSet<long> cut, PlaceGridInput g)
@@ -550,4 +553,5 @@ public sealed class StillBodies
     public bool Blocks(long id, float x, float z, float now) => Still(id, x, z, now) >= StillSeconds;
     public static string Note(float ox, float oy, int x, int y, float still)
         => $"놓을 칸 ({x},{y})에 {still:F0}초째 멈춰 선 사람({ox:F1},{oy:F1})의 몸이 겹침 — 게임은 놓을 칸 가운데 0.9칸 상자에 몸이 겹치면 놓지 않음(비켜야 놓임)";
+    public static string NoteShape => "놓을 칸 (#,#)에 #초째 멈춰 선 사람(#,#)의 몸이 겹침 — 게임은 놓을 칸 가운데 #칸 상자에 몸이 겹치면 놓지 않음(비켜야 놓임)";
 }

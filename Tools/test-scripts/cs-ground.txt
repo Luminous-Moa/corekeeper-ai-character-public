@@ -1,6 +1,6 @@
 # cs-ground — 전투 스크립트 시험 자리 고르기: AI를 후보 좌표에 세우고 걷는 칸 지도 한 줄만 찍는다 (2026-11-13).
 # 적을 만들지 않는다. 읽는 법: 작업 세션 폴더의 work/2026-11/2026-11-13-전투스크립트-설계/measure-1b2.md 1절
-# 준비: AIPlayers\testcmds.on, combatscript.off 없음(기본 켬), AIPlayers\combatmeasure.on(첫 줄 ground).
+# 준비: AIPlayers\testcmds.on, AIPlayers\combatmeasure.on(첫 줄 ground).
 # ★ 후보 좌표는 아래 "arena go" 한 줄에서 바꾼다. 조건: 채집 회귀 장면 구역(x -100~-60, y 14~50) 밖(x > -55 또는 y > 55),
 #   기지·시설에서 떨어진 곳. 로그의 "COMBAT-SCRIPT ground probe at (…): open cells N/225 …; closed: tiles … objects … doors …;
 #   nearest closed […]; free runs … E … NE … N … NW … W … SW … S … SE …" 한 줄로 고른다(여덟 방향 6칸 이상이면 좋다).

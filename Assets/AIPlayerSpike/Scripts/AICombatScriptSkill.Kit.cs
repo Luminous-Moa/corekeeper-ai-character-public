@@ -213,9 +213,11 @@ public sealed partial class CombatScriptSkill
         if (_st.Stance == "싸움: 먹기") _st.Stance = "싸움";
     }
 
-    // the user's no-waste rule: the missing health (max with conditions − health, the game's cap for a heal), the foods on hand
-    // with their full heal, the largest that fits (AICombatDecide.PickFoodOrPotion: food first, a potion only under its line), and only for that one the running heal buff
+    // Builds eat-decision facts (missing HP, best food/potion, heal buff left, threat attachment, and gap).
     private CombatEatFacts EatFacts(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, float now, out ObjectID id, out int variation, out int slot, out string foods)
+        => BuildEatFacts(server, player, sense, target, now, out id, out variation, out slot, out foods, checkAttached: true);
+
+    internal static CombatEatFacts BuildEatFacts(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, float now, out ObjectID id, out int variation, out int slot, out string foods, bool checkAttached = true)
     {
         var P = CombatScriptParams.Default;
         var em = server.EntityManager;
@@ -229,20 +231,40 @@ public sealed partial class CombatScriptSkill
         var parts = new System.Collections.Generic.List<string>(); f.SmallestHeal = 0;
         foreach (var x in list) { parts.Add(x.Id + ":" + x.Heal); if (f.SmallestHeal == 0 || x.Heal < f.SmallestHeal) f.SmallestHeal = x.Heal; }
         foods = string.Join(",", parts);
-        int k = AICombatDecide.PickFoodOrPotion(list, hp, max, f.Missing, P, out f.PotionWhy, () => AICombatArms.HealBuffLeft(server, player, new CombatFood { HealsOverTime = true }, now));   // 전투 물약 (2026-11-25): a potion at once at or under its line (an instant one first; 재검수 2 P1), else food (the potions kept)
+        int k = AICombatDecide.PickFoodOrPotion(list, hp, max, f.Missing, P, out f.PotionWhy, () => AICombatArms.HealBuffLeft(server, player, new CombatFood { HealsOverTime = true }, now));
         if (k >= 0)
         {
             var food = list[k];
             f.FoodHeal = food.Heal; slot = food.Slot; variation = food.Variation; Enum.TryParse(food.Id, out id);
-            f.BuffLeft = AICombatArms.HealBuffLeft(server, player, food, now);   // read only when a food fits
-            f.FoodHot = food.HealsOverTime;   // 실기 결함 5: the line says buffLeft only for a heal-over-time pick
+            f.BuffLeft = AICombatArms.HealBuffLeft(server, player, food, now);
+            f.FoodHot = food.HealsOverTime;
         }
-        // attached: the nearest threat (the hook's) or the target, this near with no wall between
-        var near = sense.Nearest(x => AIBrain.CombatScriptIsThreat(x.E)) ?? target;
-        f.Attached = near != null && near.Dist <= P.EatNearTiles && !near.Blocked;
+        if (checkAttached)
+        {
+            var near = sense.Nearest(x => AIBrain.CombatScriptIsThreat(x.E)) ?? target;
+            f.Attached = near != null && near.Dist <= P.EatNearTiles && !near.Blocked;
+        }
+        else f.Attached = false;
         if (target != null) f.Gap = AICombatDecide.EatGap(AICombatSense.ReadOf(target, sense, now), target.Zone, P, out f.GapWhy);
         else { f.Gap = true; f.GapWhy = "대상 없음"; }
         return f;
+    }
+
+    // Decides and stages a single non-combat recovery food/potion into the hotbar.
+    internal static bool PrepareNonCombatEat(World server, Entity player, AICombatSense.Reads sense, float now, CombatScriptParams P, int keepSlot, out ObjectID id, out int variation, out int eatSlot)
+    {
+        eatSlot = -1;
+        var f = BuildEatFacts(server, player, sense, null, now, out id, out variation, out int slot, out _, checkAttached: false);
+        var c = AICombatDecide.EatRule(f, P);
+        if (f.FoodHeal > 0 && AICombatDecide.EatReadBuffAgain(c, AICombatArms.BuffReadAge(now), P))
+        {
+            AICombatArms.ForgetBuff();
+            f = BuildEatFacts(server, player, sense, null, now, out id, out variation, out slot, out _, checkAttached: false);
+            c = AICombatDecide.EatRule(f, P);
+        }
+        if (!c.Eat || AICombatDecide.EatJustAte(AIVitals.LastAteAgo(now), P)) return false;
+        eatSlot = AICombatArms.ToHotbar(server, player, slot, keepSlot, -1, out _);
+        return eatSlot >= 0;
     }
 
     // ---- after an eat: the first swing (the attack lockout). bodyOut / handReady: this frame's fighting body.

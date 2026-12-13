@@ -51,7 +51,7 @@ public static partial class AIPlanner
             bool unusedOk = roles != null && live && rows != null;
             var f = AIUnusedGearFacts.Read(server, player, false, out _);
             long unix = UnusedUnix;
-            var ev = j.Look(f.Pieces, f.Me, false, null, unix, f.NotRead);   // 고침 2 (하-1): my bag not read → my marks are left
+            var ev = j.LookNotes(f.Pieces, f.Me, false, null, unix, f.NotRead);
             Func<SortChest> unusedTo = null;
             if (unusedOk) unusedTo = AIUnusedMove.UnusedTo(new UnusedRoom(rows, roles, at.x, at.z), () => AIShare.UnusedTakeSpare(mainId, rows, roles));
             var main = AIShareBases.Main(AIShare.SharedBases());
@@ -61,15 +61,14 @@ public static partial class AIPlanner
                 var spot = AIShare.DepositChestIn(server, player, id, at.x, at.z, main);
                 return spot?.Key;
             };
-            var deferred = new List<string>();
-            int before = ev.Count;
-            var moves = AIUnusedMove.BagMoves(j, f.Pieces, f.Me, unusedTo, shareTo, failed, ev, out int waiting, deferred);
+            var deferred = new List<GearMoveDeferredNote>();
+            var moves = AIUnusedMove.BagMovesStructured(j, f.Pieces, f.Me, unusedTo, shareTo, failed, ev, out int waiting, deferred);
             if (!unusedOk) waiting = 0;   // the roles not read: no [안 씀] judged — nothing waits for a chest
-            if (ev.Count > 0) { foreach (var e in ev) AddEvent(e, true); _unusedWorld.Dirty = true; UnusedSave(); }
+            if (ev.Count > 0) { foreach (var e in ev) AddEventRecord(EventRecord.StorageGearMarkCleared(e), force: true); _unusedWorld.Dirty = true; UnusedSave(); }
             var run = UMove;
-            foreach (var d in deferred) if (run.Said.Add(d)) AddEvent(d, true);
+            foreach (var d in deferred) if (run.Said.Add(AIUnusedMove.FormatDeferred(d))) AddEventRecord(EventRecord.StorageGearMoveDeferred(d), force: true);
             if (mainId != null) UnusedWaitBoard.Shared.Set(mainId, me, waiting, ms);
-            if (waiting > 0) { if (run.Said.Add("wait:" + waiting)) { AddEvent(AIUnusedMove.WaitEvent(waiting), true); AIPlayerSpikeMod.Log($"UNUSED-MOVE {me}: {waiting} 안씀 piece(s) wait — no [안 씀] room, no empty spare (Q5 (a): one chest may be placed)"); } }
+            if (waiting > 0) { if (run.Said.Add("wait:" + waiting)) { AddEventRecord(EventRecord.StorageUnusedNoRoom(waiting), force: true); AIPlayerSpikeMod.Log($"UNUSED-MOVE {me}: {waiting} 안씀 piece(s) wait — no [안 씀] room, no empty spare (Q5 (a): one chest may be placed)"); } }
             else run.Said.RemoveWhere(s => s.StartsWith("wait:", StringComparison.Ordinal));
             if (moves.Count > 0) AIPlayerSpikeMod.Log($"UNUSED-MOVE {me} {label}: {string.Join(" · ", moves.ConvertAll(m => m.Text))}");
             return moves;
@@ -126,13 +125,12 @@ public static partial class AIPlanner
             var j = UnusedJudged();
             if (j != null && read)
             {
-                var ev = j.Look(f.Pieces, f.Me, false, null, UnusedUnix, f.NotRead);
-                if (why == AIUnusedMove.StepWhy.Guarded && j.Get(mv.Key)?.Value == mv.Value) { j.Forget(mv.Key); ev.Add($"gear: {mv.Item} 가방 칸 {mv.Slot} 표시 지움 — 손·고른 손·하나뿐인 도구·정리 운반이라 옮기지 않음"); }
-                foreach (var e in ev) AddEvent(e, true);
+                var ev = j.LookNotes(f.Pieces, f.Me, false, null, UnusedUnix, f.NotRead);
+                if (why == AIUnusedMove.StepWhy.Guarded && j.Get(mv.Key)?.Value == mv.Value) { j.Forget(mv.Key); ev.Add(new GearMarkClearedNote(GearClearReason.Guarded, mv.Item, true, mv.Slot)); }
+                foreach (var e in ev) AddEventRecord(EventRecord.StorageGearMarkCleared(e), force: true);
                 if (ev.Count > 0) { _unusedWorld.Dirty = true; UnusedSave(); }
             }
-            string word = AIUnusedMove.StepWord(why) + (why == AIUnusedMove.StepWhy.UnusedFull || why == AIUnusedMove.StepWhy.PlanUse || !read ? "(표시 남김, 다음 정리 때 다시)" : "");
-            AddEvent($"gear: {mv.Item} 가방 칸 {mv.Slot} 넣지 않음 — {word}", true);
+            AddEventRecord(EventRecord.StorageGearStepSkipped(mv.Item, mv.Slot, why, read), force: true);
             AIPlayerSpikeMod.Log($"UNUSED-MOVE {f.Me}: step '{st.Text}' passed over at its start — {why}{(read ? "" : " (my bag not read)")}");
             S._shareWalkDirty = true;
             if (AIPlanShare.AfterSoft(S.Plan.HasNext) == AIPlanShare.SoftNext.NextStep) { S._planNext = true; return true; }
@@ -180,6 +178,11 @@ public static partial class AIPlanner
         if (mv == null || !AIGoalCountSources.Current(out var server, out var player)) return;
         UnusedMoved(server, player, mv, ok, false);   // the tidy event said where it went
     }
+    internal static void UnusedRowYield()
+    {
+        if (!AITestSwitches.ChestSortActive) return;
+        UMove.Doing = null;
+    }
 
     // a move ended: done → 안씀 the mark ends (4-4: a [안 씀] chest's pieces have no record); 나눔 the chest's piece (the same item, variation,
     // durability, no record of its own first) is 씀(나눔), the bag record goes (2-7). Not done: the mark stays (the next tidy tries again)
@@ -196,14 +199,14 @@ public static partial class AIPlanner
             if (mv.Value == Judge.Unused)
             {
                 j.Forget(mv.Key);
-                if (say) AddEvent($"gear: {mv.Item} 가방 칸 {mv.Slot} → [안 씀] {tile} 넣음", true);
+                if (say) AddEventRecord(EventRecord.StorageGearMoved(mv.Item, mv.Slot, tile, false), force: true);
             }
             else
             {
                 var f = AIUnusedGearFacts.Read(server, player, true, out _);
                 var cp = AIUnusedMove.SharedPiece(f.Pieces, x, y, mv.Item, mv.Variation, mv.Dur, j);
                 if (cp != null) j.SharedInto(mv.Key, cp, AIUnusedGear.KindBest(f.Pieces, cp.Kind), unix); else j.Forget(mv.Key);
-                if (say) AddEvent($"gear: {mv.Item} 가방 칸 {mv.Slot} 나눔 → 장비 상자 {tile} 넣음(씀(나눔))", true);
+                if (say) AddEventRecord(EventRecord.StorageGearMoved(mv.Item, mv.Slot, tile, true), force: true);
                 if (cp == null) AIPlayerSpikeMod.Log($"UNUSED-MOVE {me}: {mv.Item} shared into {tile} but no piece of it found there — the bag record goes (no 씀(나눔))");
             }
             _unusedWorld.Dirty = true; UnusedSave();

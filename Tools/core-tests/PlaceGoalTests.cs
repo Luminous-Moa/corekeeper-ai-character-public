@@ -231,22 +231,22 @@ public static class PlaceGoalTests
 
         // 21. edge options kept with other options
         AsmCand C(string k, bool prog = false) => new AsmCand { kind = k.StartsWith("dig") ? "dig" : "x", key = k, desc = k, progress = prog };
-        AsmInput In(List<AsmCand> craft, List<AsmCand> dig, List<AsmCand> edgeL, List<AsmCand> other, bool combat = false) => new AsmInput
+        AsmInput In(List<AsmCand> craft, List<AsmCand> dig, List<AsmCand> edgeL, List<AsmCand> other) => new AsmInput
         {
-            goal = GoalKind.Home, curKey = "", combat = combat, lCont = new List<AsmCand>(), lFollow = new List<AsmCand>(), lEnemy = new List<AsmCand>(), lCombat = new List<AsmCand>(), lCraft = craft, lLife = new List<AsmCand>(),
-            lMine = new List<AsmCand>(), lDig = dig, lRemember = new List<AsmCand>(), lItem = new List<AsmCand>(), lExplore = new List<AsmCand>(), lDigExplore = new List<AsmCand>(), lOther = other, lEdge = edgeL, foodPicks = new HashSet<AsmCand>(),
+            goal = GoalKind.Home, curKey = "", lCont = new List<AsmCand>(), lFollow = new List<AsmCand>(), lCombat = new List<AsmCand>(), lCraft = craft, lLife = new List<AsmCand>(),
+            lMine = new List<AsmCand>(), lDig = dig, lRemember = new List<AsmCand>(), lItem = new List<AsmCand>(), lDigExplore = new List<AsmCand>(), lOther = other, lEdge = edgeL, foodPicks = new HashSet<AsmCand>(),
         };
         var craft21 = new List<AsmCand> { C("dig:1,1", true) };
         var other21 = new List<AsmCand>(); for (int i = 0; i < 12; i++) other21.Add(C("explore:" + i));
         var edge21 = new List<AsmCand> { C("edgefill:a"), C("edgefill:b") };
-        var sel = AICandidateAssembler.Select(In(craft21, new List<AsmCand>(), edge21, other21), c => true, c => true, out _, out _, out _);
+        var sel = AICandidateAssembler.Select(In(craft21, new List<AsmCand>(), edge21, other21), c => true, c => true, out _);
         Program.Check(sel[0].key == "dig:1,1", "21a. the craft dig keeps its place");
         AICandidateAssembler.Finish(sel, C("wait"), 14, out var cut21);
         Program.Check(sel.Exists(c => c.key == "dig:1,1") && sel.FindAll(c => c.key.StartsWith("edgefill")).Count == 2 && cut21.Count == 0, "21b. over fourteen, craft and edge options all remain");
-        var many2 = new List<AsmCand>(); for (int i = 0; i < 16; i++) many2.Add(C("attackish:" + i));
-        var sel3 = AICandidateAssembler.Select(In(new List<AsmCand>(), new List<AsmCand> { C("dig:9,9", true) }, new List<AsmCand>(), many2, true), c => true, c => true, out _, out _, out _);
+        var many2 = new List<AsmCand>(); for (int i = 0; i < 16; i++) many2.Add(C("explore:" + i));
+        var sel3 = AICandidateAssembler.Select(In(new List<AsmCand>(), new List<AsmCand> { C("dig:9,9", true) }, new List<AsmCand>(), many2), c => true, c => true, out _);
         AICandidateAssembler.Finish(sel3, C("wait"), 15, out _);
-        Program.Check(sel3.Exists(c => c.key == "dig:9,9") && sel3.Count == many2.Count + 2, "21d. a legacy positive combat cap no longer drops options");
+        Program.Check(sel3.Exists(c => c.key == "dig:9,9") && sel3.Count == many2.Count + 2, "21d. a legacy positive cap no longer drops options");
 
         // 24. 실게임2 P2: every dig / mine option whose way opens the edge says so (once)
         string edgeFact = AIBaseGuard.DigEdgeText(new List<((int x, int y) t, string note)> { ((-10, 3), AIBaseGuard.EdgeWallText) }).Trim();

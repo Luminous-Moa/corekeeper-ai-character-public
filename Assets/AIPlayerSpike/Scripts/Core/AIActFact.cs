@@ -13,6 +13,8 @@ public sealed class AIActFact
     public const int MaxActs = 20;       // the failure events of one run; the rest are counted on its goal_end (acts_fail_more)
 
     public string Act = "", Key = "", Item = "", StepItem = "", Res = "fail";
+    public string Second = "";
+    public (int id, int x, int y) Way;
     public string TargetType = "", TargetName = "", Where = "";
     public int[] Rect;                   // area: the bounds of the failed tiles (shown only, never judged by)
     public bool HasTile; public int X, Y;
@@ -32,6 +34,7 @@ public sealed class AIActFact
         var b = new StringBuilder(256);
         b.Append("{\"v\":").Append(V).Append(",\"act\":").Append(S(Act)).Append(",\"key\":").Append(S(Key)).Append(",\"item\":").Append(S(Item))
          .Append(",\"step_item\":").Append(S(StepItem)).Append(",\"res\":").Append(S(Res));
+        if (Act == "cook.put" && Second != "") b.Append(",\"second\":").Append(S(Second));
         b.Append(",\"target\":{\"type\":").Append(S(TargetType)).Append(",\"name\":").Append(S(TargetName)).Append(",\"where\":").Append(S(Where));
         if (Rect != null && Rect.Length == 4) b.Append(",\"rect\":[").Append(Rect[0]).Append(',').Append(Rect[1]).Append(',').Append(Rect[2]).Append(',').Append(Rect[3]).Append(']');
         b.Append('}');
@@ -39,6 +42,7 @@ public sealed class AIActFact
         b.Append(",\"state\":{");
         int n0 = b.Length;
         void Sep() { if (b.Length > n0) b.Append(','); }
+        if (Way.id > 0) { Sep(); b.Append("\"way_id\":").Append(Way.id).Append(",\"way_at\":[").Append(Way.x).Append(',').Append(Way.y).Append(']'); }
         if (Tileset != null) { Sep(); b.Append("\"tileset\":").Append(S(Tileset)); }
         if (Was != null) { Sep(); b.Append("\"was\":").Append(S(Was)); }
         if (Dug.HasValue) { Sep(); b.Append("\"dug\":").Append(Dug.Value ? "true" : "false"); }
@@ -76,20 +80,6 @@ public sealed class AIActFact
         if (string.IsNullOrEmpty(itemKey)) return "";
         int i = itemKey.IndexOf("#v", StringComparison.Ordinal);
         return i < 0 ? itemKey : itemKey.Substring(0, i);
-    }
-
-    /// <summary>The kind of a farm tile failure from the farm skill's cause words: no_change (pressed, nothing changed), harm (the press's
-    /// range would hurt a tile), size (every tool size blocked), hold (stopped before the press), no_hand (nothing to hit with), else
-    /// no_reach (the walk to the tile).</summary>
-    public static string FarmWhyCode(string cause)
-    {
-        string c = cause ?? "";
-        if (c.Contains("바뀌지 않음") || c.Contains("변화 없음")) return "no_change";
-        if (c.Contains("범위 누름이")) return "harm";
-        if (c.Contains("크기 1~")) return "size";
-        if (c.Contains("멈춰 건너뜀")) return "hold";
-        if (c.Contains("손 칸")) return "no_hand";
-        return "no_reach";
     }
 
     /// <summary>The tiles a ground left out, kept to those inside the step's range (inStep: the step's own where and the goal's bound,
@@ -193,20 +183,26 @@ public sealed class ExpActSum
     {
         var s = Of(list, act, item, where);
         if (!s._seen.Add(K(x, y))) return;
-        s.ok++;
+        if (s.ok >= 0) s.ok++;
         if (s.tiles.Count < MaxTiles) s.tiles.Add((x, y, ground)); else s.tilesMore++;
         if (!string.IsNullOrEmpty(tileset)) s.tilesets[tileset] = (s.tilesets.TryGetValue(tileset, out int c) ? c : 0) + 1;
     }
 
-    public static void AddFail(List<ExpActSum> list, string act, string item, string where) => Of(list, act, item, where).fail++;
+    public static void AddFail(List<ExpActSum> list, string act, string item, string where)
+    {
+        var s = Of(list, act, item, where);
+        if (s.fail >= 0) s.fail++;
+    }
 
-    public static int Fails(List<ExpActSum> list) { int n = 0; foreach (var s in list) n += s.fail; return n; }
+    public static int Fails(List<ExpActSum> list) { int n = 0; foreach (var s in list) if (s.fail > 0) n += s.fail; return n; }
 
     public string ToJson()
     {
         var b = new StringBuilder(64);
-        b.Append("{\"act\":").Append(AIActFact.S(act)).Append(",\"item\":").Append(AIActFact.S(item)).Append(",\"where\":").Append(AIActFact.S(where))
-         .Append(",\"ok\":").Append(ok).Append(",\"fail\":").Append(fail).Append(",\"tiles\":[");
+        b.Append("{\"act\":").Append(AIActFact.S(act)).Append(",\"item\":").Append(AIActFact.S(item)).Append(",\"where\":").Append(AIActFact.S(where));
+        if (ok >= 0) b.Append(",\"ok\":").Append(ok);
+        if (fail >= 0) b.Append(",\"fail\":").Append(fail);
+        b.Append(",\"tiles\":[");
         for (int i = 0; i < tiles.Count; i++)
         {
             var t = tiles[i];
@@ -215,7 +211,8 @@ public sealed class ExpActSum
             b.Append(']');
         }
         b.Append(']');
-        if (tilesMore > 0) b.Append(",\"tiles_more\":").Append(tilesMore);
+        if (tilesMore < 0) b.Append(",\"tiles_more\":null");
+        else if (tilesMore > 0) b.Append(",\"tiles_more\":").Append(tilesMore);
         if (tilesets.Count > 0)
         {
             var keys = new List<string>(tilesets.Keys); keys.Sort(StringComparer.Ordinal);
@@ -238,15 +235,20 @@ public sealed class ExpActSum
     {
         if (d == null) return null;
         string Str(string k) => d.TryGetValue(k, out var v) && v is string s ? s : "";
-        int Int(string k) => d.TryGetValue(k, out var v) && v is double x ? (int)x : 0;
-        var r = new ExpActSum { act = Str("act"), item = Str("item"), where = Str("where"), ok = Int("ok"), fail = Int("fail"), tilesMore = Int("tiles_more") };
+        var r = new ExpActSum
+        {
+            act = Str("act"), item = Str("item"), where = Str("where"),
+            ok = ExpJson.ReadCount(d, "ok"), fail = ExpJson.ReadCount(d, "fail"),
+            tilesMore = ExpJson.ReadCount(d, "tiles_more", missing: 0),
+        };
         if (r.act == "") return null;
-        if (d.TryGetValue("tiles", out var tv) && tv is List<object> tl)
+        // An omitted overflow count means zero on disk. An invalid one cannot certify any of these coordinates.
+        if (r.tilesMore >= 0 && d.TryGetValue("tiles", out var tv) && tv is List<object> tl)
             foreach (var o in tl)
             {
-                if (!(o is List<object> p) || p.Count < 2 || !(p[0] is double px) || !(p[1] is double py)) continue;
-                r.tiles.Add(((int)px, (int)py, p.Count > 2 ? p[2] as string : null));
-                r._seen.Add(K((int)px, (int)py));
+                if (!(o is List<object> p) || p.Count < 2 || !ExpJson.TryInt32(p[0], out var px) || !ExpJson.TryInt32(p[1], out var py)) continue;
+                r.tiles.Add((px, py, p.Count > 2 ? p[2] as string : null));
+                r._seen.Add(K(px, py));
             }
         if (d.TryGetValue("tilesets", out var sv) && sv is Dictionary<string, object> sd)
             foreach (var kv in sd) if (kv.Value is double c) r.tilesets[kv.Key] = (int)c;

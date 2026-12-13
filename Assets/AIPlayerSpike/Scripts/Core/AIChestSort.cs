@@ -98,14 +98,65 @@ public sealed class ChestRoleTable
     public bool Roled { get { foreach (var kv in Map) if (!kv.Value.Keep) for (int g = 1; g <= ChestGroup.Count; g++) if (kv.Value.R[g] > 0) return true; return false; } }
     public int MaxRank(int g) { int m = 0; foreach (var kv in Map) if (!kv.Value.Keep && kv.Value.R[g] > m) m = kv.Value.R[g]; return m; }
     // the report's word for a chest: [광물], [광물2], [광물·블록] (a bundle), [뺌], 여분
-    public string Label(string key)
+    public string Label(string key) => RoleOf(key).Text;
+    // the chest's role as a value: spare, left out, [안 씀] and its place among them, or its groups and the last group's rank
+    public ChestRoleFact RoleOf(string key)
     {
         var r = Get(key);
-        if (r == null || r.Spare) return "여분";
-        if (r.Keep) { if (!IsUnused(key)) return "[뺌]"; int n = UnusedKeys().IndexOf(key) + 1; return n <= 1 ? "[안 씀]" : $"[안 씀{n}]"; }   // X3: [안 씀], [안 씀2] …
-        var parts = new List<string>(); int rank = 1;
-        for (int g = 1; g <= ChestGroup.Count; g++) if (r.R[g] > 0) { parts.Add(ChestGroup.Name(g)); rank = r.R[g]; }
-        return "[" + string.Join("·", parts) + (parts.Count == 1 && rank > 1 ? rank.ToString() : "") + "]";
+        if (r == null || r.Spare) return ChestRoleFact.Spare;
+        if (r.Keep) return IsUnused(key) ? ChestRoleFact.UnusedAt(UnusedKeys().IndexOf(key) + 1) : ChestRoleFact.Keep;   // X3: [안 씀], [안 씀2] …
+        var groups = new List<int>(); int rank = 1;
+        for (int g = 1; g <= ChestGroup.Count; g++) if (r.R[g] > 0) { groups.Add(g); rank = r.R[g]; }
+        return ChestRoleFact.Groups(groups, rank);
+    }
+}
+
+public enum ChestRoleKind { None = 0, Spare = 1, Keep = 2, Unused = 3, Groups = 4 }
+
+// A chest's role as the table gave it at that time. None: no role word (no roles, not a sorted base); the rest render as ChestRoleTable.Label.
+public sealed class ChestRoleFact
+{
+    private static readonly IReadOnlyList<int> NoGroups = Array.AsReadOnly(new int[0]);
+    public static readonly ChestRoleFact None = new ChestRoleFact(ChestRoleKind.None, 0, null, 1);
+    public static readonly ChestRoleFact Spare = new ChestRoleFact(ChestRoleKind.Spare, 0, null, 1);
+    public static readonly ChestRoleFact Keep = new ChestRoleFact(ChestRoleKind.Keep, 0, null, 1);
+
+    public ChestRoleKind Kind { get; }
+    public int UnusedNo { get; }                 // Unused: its place among the [안 씀] chests (1 = the first)
+    public IReadOnlyList<int> GroupList { get; } // Groups: the groups it holds, in group order
+    public int Rank { get; }                     // Groups: the rank of the last group (shown when it holds one group)
+
+    private ChestRoleFact(ChestRoleKind kind, int unusedNo, IList<int> groups, int rank)
+    {
+        Kind = kind;
+        UnusedNo = unusedNo;
+        if (groups == null || groups.Count == 0) GroupList = NoGroups;
+        else { var copy = new int[groups.Count]; groups.CopyTo(copy, 0); GroupList = Array.AsReadOnly(copy); }
+        Rank = rank;
+    }
+
+    public static ChestRoleFact UnusedAt(int no) => new ChestRoleFact(ChestRoleKind.Unused, no, null, 1);
+    public static ChestRoleFact Groups(IList<int> groups, int rank) => new ChestRoleFact(ChestRoleKind.Groups, 0, groups, rank);
+    public static ChestRoleFact Group(int group, int rank = 1) => Groups(new[] { group }, rank);
+
+    public string Text
+    {
+        get
+        {
+            switch (Kind)
+            {
+                case ChestRoleKind.Spare: return "여분";
+                case ChestRoleKind.Keep: return "[뺌]";
+                case ChestRoleKind.Unused: return UnusedNo <= 1 ? "[안 씀]" : $"[안 씀{UnusedNo}]";
+                case ChestRoleKind.Groups:
+                {
+                    var parts = new string[GroupList.Count];
+                    for (int i = 0; i < GroupList.Count; i++) parts[i] = ChestGroup.Name(GroupList[i]);
+                    return "[" + string.Join("·", parts) + (parts.Length == 1 && Rank > 1 ? Rank.ToString() : "") + "]";
+                }
+                default: return "";
+            }
+        }
     }
 }
 
@@ -139,6 +190,7 @@ public sealed class ChestPlaceDecision
     public string Assign;                            // an empty spare given the wanted group (its key), or null
     public int AssignGroup = -1;                     // review-k12 C9: the group the Assign spare gets (Group is only the new chest's role)
     public string Why = "", Log = "";
+    public ChestSkipNote Fact;
     public int Empty, Unknown;
     public string BaseId = "";                       // K3: the base judged (ChestPlaceFacts.BaseId; "" when nothing was judged)
 }
@@ -156,7 +208,7 @@ public sealed class StoreAsk
 // 검수 review2 B'3: what a store may put — the game side's storable list (AIBase.Storable: no tools, weapons, food …), one row per bag
 // slot, with its group and stack size (not the raw bag)
 public sealed class StoreItem { public string Item = ""; public int N; public int Stack; public int Group; public int Slot = -1; }   // Stack 0 = not given → 1 (review-k12 A3)
-public sealed class RouteStep { public string Item = ""; public int Count; public int Keep = -1; public int Slot = -1; public string Chest = ""; public int X, Y, Rank, Group; public string Label = ""; }
+public sealed class RouteStep { public string Item = ""; public int Count; public int Keep = -1; public int Slot = -1; public string Chest = ""; public int X, Y, Rank, Group; public ChestRoleFact Role = ChestRoleFact.None; public string Label => Role.Text; }
 // 검수 review2 새3: why nothing was expanded — then the step must not run as a 'base' store (any chest, keep chests too): it ends blocked
 // NoRoles (review-k12 B1): the roles not made yet, or a base with no roles (one chest): Expand makes none (the first roles are Assign's,
 // once, by majority) — the old path, as NoTable
@@ -172,13 +224,14 @@ public sealed class ExpandResult
     public Dictionary<string, int> Left = new Dictionary<string, int>(StringComparer.Ordinal);   // what no chest takes (stays in the bag)
     // NoRoom: the chests the first item no chest takes would go to by the roles, all full by the table (their rank order, FullAtMax at
     // most) and how many there are — the blocked words name them
-    public List<(int x, int y, string label)> FullAt = new List<(int x, int y, string label)>(); public int FullAtAll;
+    public List<(int x, int y, ChestRoleFact role)> FullAt = new List<(int x, int y, ChestRoleFact role)>(); public int FullAtAll;
     public const int FullAtMax = 3;
     // K5 (review-k12 B5): what the caps (3 chests an item, 8 steps) left of an item while a chest still had room — not 'no room'; the
     // caller expands it once more after the steps (재검수 B'4), as Over
     public Dictionary<string, int> Capped = new Dictionary<string, int>(StringComparer.Ordinal);
     public List<(string key, int g)> RoleChanges = new List<(string key, int g)>();   // 검수 review2 새1: spares a share made g's next chest (the caller saves them when the put is confirmed)
-    public string Named = ""; public string NamedKey; public string NamedLabel = "";
+    public string Named = ""; public string NamedKey; public ChestRoleFact NamedRole = ChestRoleFact.None;   // the named chest's role as the table gave it
+    public string NamedLabel => NamedRole.Text;
     // Run: start the steps · OldPath (NoTable / NoRoles): the step as it was, its where as named, no event (HEAD 결정) · Blocked (NoRoom):
     // the step ends blocked, never as a 'base' store · Done (NothingToStore): the step is done
     public ExpandNext Next => AIChestSort.NextOf(this);
@@ -634,6 +687,53 @@ public static partial class AIChestSort
     // 안씀 pieces wait) the [안 씀] want is asked: every [안 씀] chest full (or none), no chest unseen and no chest [안 씀] could take empty (an
     // empty spare, or another member's chest on its way — an empty chest with a role is not counted: no role is taken away) → one chest, and
     // it becomes [안 씀] (Group PlacedMark). A place the base already allows (another role full) keeps its own role (its intent is not taken)
+    // Formats a chest craft/place judgement without internal prefixes so events, replies, and step end reasons share one text source.
+    public static string FormatPlace(ChestSkipNote n)
+    {
+        if (n == null || n.IsSilent) return "";
+        string who = n.Who == ChestPlaceWho.Host ? "호스트 요청 — " : n.Who == ChestPlaceWho.Test ? "시험 명령 — " : "";
+        if (n.Kind == ChestPlaceEventKind.PlacingLost)
+            return $"{who}place {n.Item} 건너뜀 — 다른 멤버가 이 기지에 상자를 놓는 중. 가방의 {n.Item}는 그대로 둠";
+        if (n.Kind == ChestPlaceEventKind.Allowed)
+        {
+            string act = n.IsCraft ? "만듦" : "놓음";
+            if (n.AllowKind == ChestAllowKind.UnusedWait)
+                return $"{who}{n.Item} {n.Count}개 {act} — {(n.RoledEmpty > 0 ? $"빈 여분 없고(용도 있는 빈 상자 {n.RoledEmpty}개는 [안 씀]이 받지 않음)" : "빈 상자 없고")} [안 씀] 상자에 자리 없음(안 쓰는 장비 {n.UnusedWaiting}개 기다림). 새 상자는 [안 씀]";
+            if (n.AllowKind == ChestAllowKind.GroupFull && n.Group >= 1)
+                return $"{who}{n.Item} {n.Count}개 {act} — 빈 상자 없고 [{ChestGroup.Name(n.Group)}]·여분·[{ChestGroup.Name(Pair(n.Group))}] 상자가 모두 가득. 새 상자는 [{ChestGroup.Name(n.Group)}]";
+            return $"{who}{n.Item} {n.Count}개 {act} — 빈 상자 없고 기지 상자가 모두 가득({n.FullItem})";
+        }
+        string verb = n.IsCraft ? "craft" : "place";
+        string repeat = n.RepeatCount >= 2 ? $"(이 기지에서 30분 안 {n.RepeatCount}번째)" : "";
+        string skipTail = n.IsCraft ? $" 재료를 쓰지 않음. 뒤의 place {n.Item}도 건너뜀" : $" 가방의 {n.Item}는 그대로 둠";
+        string reason;
+        switch (n.SkipKind)
+        {
+            case ChestSkipKind.HasEmpty:
+            {
+                var shown = new List<string>(n.EmptyCoords.Count + (n.EmptyMore ? 1 : 0));
+                for (int i = 0; i < n.EmptyCoords.Count; i++) shown.Add(n.EmptyCoords[i]);
+                if (n.EmptyMore) shown.Add("…");
+                string placing = n.PlacingCount > 0 ? $"{(n.EmptyCoords.Count > 0 ? ", " : "")}다른 멤버가 놓는 중 {n.PlacingCount}" : "";
+                reason = $"기지에 빈 상자 {n.EmptyTotal}개({string.Join("·", shown)}{placing}). 정리는 물건 옮기기라 상자를 더 놓지 않음";
+                break;
+            }
+            case ChestSkipKind.Unknown:
+                reason = $"못 본 상자 {n.UnknownCount}개 — 먼저 열어 봄";
+                break;
+            case ChestSkipKind.NoWant:
+                reason = "넣을 것 없음";
+                break;
+            case ChestSkipKind.HasRoom:
+                reason = $"{(n.RoomRole.Kind == ChestRoleKind.None ? "기지" : n.RoomRole.Text)} 상자 {n.RoomX},{n.RoomY}에 빈 칸 {n.RoomFree}({n.RoomItem}). 그쪽에 넣음";
+                break;
+            default:
+                reason = "";
+                break;
+        }
+        return $"{who}{verb} {n.Item} 건너뜀{repeat} — {reason}.{skipTail}";
+    }
+
     public static ChestPlaceDecision PlaceAllowed(ChestPlaceFacts f)
     {
         var d = PlaceBase(f);
@@ -641,13 +741,16 @@ public static partial class AIChestSort
         var chests = new List<SortChest>(); foreach (var c in f.Chests) if (c != null && !f.Roles.Keep(c.Key)) chests.Add(c);
         var empty = chests.FindAll(c => c.Empty);
         if (chests.Exists(c => !c.Opened) || empty.Exists(c => f.Roles.Spare(c.Key)) || f.Placing > 0 || AIUnusedMove.HasRoom(f.Chests, f.Roles)) return d;
-        string ev = f.Craft ? "share_craft" : "share_place", who = f.Host ? "호스트 요청 — " : f.Test ? "시험 명령 — " : "";
+        var who = f.Host ? ChestPlaceWho.Host : f.Test ? ChestPlaceWho.Test : ChestPlaceWho.Llm;
         string logHead = f.Craft ? "CHEST-CRAFT-" : "CHEST-";
         var want = f.Want ?? new List<ChestWant>();
         string tail = $"{f.Item} ({(f.Host ? "host" : f.Test ? "test" : "llm")}): empty {d.Empty} unknown {d.Unknown} want {(want.Count == 0 ? "-" : string.Join(" ", want.ConvertAll(w => $"{ChestGroup.Short(w.Group)}:{w.N}")))}";
         int roledEmpty = empty.Count;
         var u = new ChestPlaceDecision { Checked = true, Allow = true, Count = f.Count >= 1 ? 1 : 0, Group = AIUnusedMove.PlacedMark, Empty = d.Empty, Unknown = d.Unknown, BaseId = d.BaseId };
-        u.Why = $"{ev}: {who}{f.Item} {u.Count}개 {(f.Craft ? "만듦" : "놓음")} — {(roledEmpty > 0 ? $"빈 여분 없고(용도 있는 빈 상자 {roledEmpty}개는 [안 씀]이 받지 않음)" : "빈 상자 없고")} [안 씀] 상자에 자리 없음(안 쓰는 장비 {f.UnusedWaiting}개 기다림). 새 상자는 [안 씀]";
+        u.Fact = new ChestSkipNote(
+            ChestPlaceEventKind.Allowed, who: who, isCraft: f.Craft, item: f.Item, count: u.Count,
+            allowKind: ChestAllowKind.UnusedWait, group: AIUnusedMove.PlacedMark, unusedWaiting: f.UnusedWaiting, roledEmpty: roledEmpty);
+        u.Why = FormatPlace(u.Fact);
         u.Log = logHead + "GO " + tail + $" unused {f.UnusedWaiting}{(roledEmpty > 0 ? $" roled-empty {roledEmpty}" : "")} count {f.Count}→{u.Count}";
         return u;
     }
@@ -660,14 +763,12 @@ public static partial class AIChestSort
         if (live) foreach (var c in f.Chests) if (c == null || !c.Live) { live = false; break; }
         if (!live)
         {
-            // 17a: no table yet (game just started, Stale, Seed rows only) — counting 'empty' / 'full' from memory would be wrong
             d.Pass = true;
             d.Log = $"CHEST-PASS {f.BaseId}: 상자 표를 아직 못 읽음 — 검사 없이 지나감";
             return d;
         }
         d.Checked = true;
-        string ev = f.Craft ? "share_craft" : "share_place", verb = f.Craft ? "craft" : "place";
-        string who = f.Host ? "호스트 요청 — " : f.Test ? "시험 명령 — " : "";
+        var who = f.Host ? ChestPlaceWho.Host : f.Test ? ChestPlaceWho.Test : ChestPlaceWho.Llm;
         var chests = new List<SortChest>(); foreach (var c in f.Chests) if (c != null && !(f.Roles?.Keep(c.Key) ?? false)) chests.Add(c);
         var empty = chests.FindAll(c => c.Empty); var unknown = chests.FindAll(c => !c.Opened);
         d.Empty = empty.Count + Math.Max(0, f.Placing); d.Unknown = unknown.Count;
@@ -675,33 +776,36 @@ public static partial class AIChestSort
         string wantText = want.Count == 0 ? "-" : string.Join(" ", want.ConvertAll(w => $"{ChestGroup.Short(w.Group)}:{w.N}"));
         string logHead = (f.Craft ? "CHEST-CRAFT-" : "CHEST-");
         string tail = $"{f.Item} ({(f.Host ? "host" : f.Test ? "test" : "llm")}): empty {d.Empty} unknown {d.Unknown} want {wantText}";
-        string skipTail = f.Craft ? $" 재료를 쓰지 않음. 뒤의 place {f.Item}도 건너뜀" : $" 가방의 {f.Item}는 그대로 둠";
-        ChestPlaceDecision Skip(string why)
+        ChestPlaceDecision Skip(ChestSkipNote note)
         {
             d.Allow = false; d.Count = 0; d.Group = -1;
-            d.Why = $"{ev}: {who}{verb} {f.Item} 건너뜀 — {why}.{skipTail}";
+            d.Fact = note;
+            d.Why = FormatPlace(note);
             d.Log = logHead + "SKIP " + tail;
             return d;
         }
         if (d.Empty > 0)
         {
-            var shown = empty.ConvertAll(Xy); if (shown.Count > 3) { shown = shown.GetRange(0, 3); shown.Add("…"); }
-            string placing = f.Placing > 0 ? $"{(empty.Count > 0 ? ", " : "")}다른 멤버가 놓는 중 {f.Placing}" : "";
-            var firstG = want.Find(w => w != null && w.Group >= 1);   // review-k12 C9: the first want of a group (not want[0] only)
-            // K4 검수 review-k34 B1 (HEAD 결정): not when a chest of that group (an empty one too) still has room for the item — the spares are
-            // not used up by one group while its own chests take it
+            var shown = empty.ConvertAll(Xy);
+            bool more = shown.Count > 3;
+            if (more) shown = shown.GetRange(0, 3);
+            var firstG = want.Find(w => w != null && w.Group >= 1);
             bool gRoom = f.Roled && firstG != null && chests.Exists(c => f.Roles.Rank(c.Key, firstG.Group) > 0 && Room(c, firstG.Item, StackOrOne(firstG.Stack)) > 0);
             if (f.Roled && firstG != null && !gRoom)
             {
                 SortChest spare = null; foreach (var c in empty) if (f.Roles.Spare(c.Key) && (spare == null || string.CompareOrdinal(c.Key, spare.Key) < 0)) spare = c;
                 if (spare != null) { d.Assign = spare.Key; }
             }
-            var r = Skip($"기지에 빈 상자 {d.Empty}개({string.Join("·", shown)}{placing}). 정리는 물건 옮기기라 상자를 더 놓지 않음");
-            if (d.Assign != null) { d.AssignGroup = firstG.Group; d.Log += $" assign {d.Assign}→{ChestGroup.Short(d.AssignGroup)}"; }   // C9: Group stays the new chest's role (-1)
+            var r = Skip(new ChestSkipNote(
+                ChestPlaceEventKind.Skipped, who: who, isCraft: f.Craft, item: f.Item, skipKind: ChestSkipKind.HasEmpty,
+                emptyTotal: d.Empty, emptyCoords: shown, emptyMore: more, placingCount: Math.Max(0, f.Placing)));
+            if (d.Assign != null) { d.AssignGroup = firstG.Group; d.Log += $" assign {d.Assign}→{ChestGroup.Short(d.AssignGroup)}"; }
             return r;
         }
-        if (d.Unknown > 0) return Skip($"못 본 상자 {d.Unknown}개 — 먼저 열어 봄");
-        if (want.Count == 0) return Skip("넣을 것 없음");
+        if (d.Unknown > 0)
+            return Skip(new ChestSkipNote(ChestPlaceEventKind.Skipped, who: who, isCraft: f.Craft, item: f.Item, skipKind: ChestSkipKind.Unknown, unknownCount: d.Unknown));
+        if (want.Count == 0)
+            return Skip(new ChestSkipNote(ChestPlaceEventKind.Skipped, who: who, isCraft: f.Craft, item: f.Item, skipKind: ChestSkipKind.NoWant));
         bool roled = f.Roled;
         ChestWant full = null; SortChest roomAt = null; ChestWant roomFor = null;
         foreach (var w in want)
@@ -717,18 +821,25 @@ public static partial class AIChestSort
         }
         if (full == null)
         {
-            string where = roled ? $"{f.Roles.Label(roomAt.Key)} 상자 {Xy(roomAt)}" : $"기지 상자 {Xy(roomAt)}";
-            return Skip($"{where}에 빈 칸 {roomAt.Free}({roomFor.Item}). 그쪽에 넣음");
+            return Skip(new ChestSkipNote(
+                ChestPlaceEventKind.Skipped, who: who, isCraft: f.Craft, item: f.Item, skipKind: ChestSkipKind.HasRoom,
+                roomRole: roled ? f.Roles.RoleOf(roomAt.Key) : ChestRoleFact.None, roomX: roomAt.X, roomY: roomAt.Y, roomFree: roomAt.Free, roomItem: roomFor.Item));
         }
         d.Allow = true; d.Count = f.Count >= 1 ? 1 : 0;
-        string fullWhat;
         if (roled && full.Group >= 1)
         {
             d.Group = full.Group;
-            fullWhat = $"[{ChestGroup.Name(full.Group)}]·여분·[{ChestGroup.Name(Pair(full.Group))}] 상자가 모두 가득. 새 상자는 [{ChestGroup.Name(full.Group)}]";
+            d.Fact = new ChestSkipNote(
+                ChestPlaceEventKind.Allowed, who: who, isCraft: f.Craft, item: f.Item, count: d.Count,
+                allowKind: ChestAllowKind.GroupFull, group: full.Group);
         }
-        else fullWhat = $"기지 상자가 모두 가득({full.Item})";
-        d.Why = $"{ev}: {who}{f.Item} {d.Count}개 {(f.Craft ? "만듦" : "놓음")} — 빈 상자 없고 {fullWhat}";
+        else
+        {
+            d.Fact = new ChestSkipNote(
+                ChestPlaceEventKind.Allowed, who: who, isCraft: f.Craft, item: f.Item, count: d.Count,
+                allowKind: ChestAllowKind.AllFull, fullItem: full.Item);
+        }
+        d.Why = FormatPlace(d.Fact);
         d.Log = logHead + "GO " + tail + $" count {f.Count}→{d.Count}";
         return d;
     }
@@ -753,7 +864,7 @@ public static partial class AIChestSort
         if (ask == null) { res.Status = ExpandStatus.NothingToStore; return res; }
         if (!tableOk || t == null || chests == null) { res.Status = ExpandStatus.NoTable; return res; }
         if (!t.Assigned || !t.Roled) { res.Status = ExpandStatus.NoRoles; return res; }   // review-k12 B1: no roles made here
-        if (ask.NamedKey != null) res.NamedLabel = t.Label(ask.NamedKey);
+        if (ask.NamedKey != null) res.NamedRole = t.RoleOf(ask.NamedKey);
         // the rows to put: by slot, by item (its slots summed), or every storable (summed per item, in the first slot's order)
         var put = new List<StoreItem>();
         foreach (var it in items ?? new List<StoreItem>())
@@ -797,7 +908,7 @@ public static partial class AIChestSort
                 var (c, rank) = order[0];
                 int n = Math.Min(left, Room(c, it.Item, stack)); if (n <= 0) break;
                 if (rank == 3 && g >= 1 && TakeSpare(roles, c.Key, g)) res.RoleChanges.Add((c.Key, g));
-                shares.Add(new RouteStep { Item = it.Item, Count = n, Slot = it.Slot, Chest = c.Key, X = c.X, Y = c.Y, Rank = rank, Group = g, Label = roles.Label(c.Key) });
+                shares.Add(new RouteStep { Item = it.Item, Count = n, Slot = it.Slot, Chest = c.Key, X = c.X, Y = c.Y, Rank = rank, Group = g, Role = roles.RoleOf(c.Key) });
                 int before = Slots(c.Has(it.Item), stack); c.Items[it.Item] = c.Has(it.Item) + n;
                 if (c.Opened) c.Free = Math.Max(0, c.Free - (Slots(c.Has(it.Item), stack) - before));
                 // K5 (review-k12 C4): a chest not seen takes this one share only (its room is not known) — the copy counts it as seen with no
@@ -808,7 +919,7 @@ public static partial class AIChestSort
             if (shares.Count == 0)
             {
                 res.Left[it.Item] = a; if (unusedNamed && g == ChestGroup.Gear) res.UnusedFull = true;
-                if (res.FullAtAll == 0) { var full = unusedNamed && g == ChestGroup.Gear ? new List<(SortChest c, int rank)>() : RoleOrder(view, roles, g, it.Item, stack, fromX, fromY, anyRoom: true); res.FullAtAll = full.Count; for (int i = 0; i < full.Count && i < ExpandResult.FullAtMax; i++) res.FullAt.Add((full[i].c.X, full[i].c.Y, roles.Label(full[i].c.Key))); }
+                if (res.FullAtAll == 0) { var full = unusedNamed && g == ChestGroup.Gear ? new List<(SortChest c, int rank)>() : RoleOrder(view, roles, g, it.Item, stack, fromX, fromY, anyRoom: true); res.FullAtAll = full.Count; for (int i = 0; i < full.Count && i < ExpandResult.FullAtMax; i++) res.FullAt.Add((full[i].c.X, full[i].c.Y, roles.RoleOf(full[i].c.Key))); }
                 continue;
             }
             // K5 (review-k12 B5): the caps ended the shares while a chest still takes it → Capped (expanded once more), not 'no room'
@@ -844,57 +955,143 @@ public static partial class AIChestSort
             default: return ExpandNext.OldPath;
         }
     }
-    // 4-3-5: one line for the stores of one plan (or one host goal); "" when every item went where it was named / into its role chest
-    public static string RouteText(IList<ExpandResult> stores, bool host)
+    // Immutable snapshot of one notable routed store step.
+    public sealed class RouteStepSnap
     {
-        if (stores == null) return "";
-        ExpandResult namedDiff = null; bool overflow = false, nogroup = false;
-        var notes = new List<RouteStep>(); var left = new List<string>(); int over = 0;
-        foreach (var r in stores)
+        public string Item { get; }
+        public int Count { get; }
+        public int Keep { get; }
+        public ChestRoleFact Role { get; }
+        public string Label => Role.Text;
+        public int X { get; }
+        public int Y { get; }
+        public int Rank { get; }
+        public int Group { get; }
+
+        public RouteStepSnap(string item, int count, int keep, ChestRoleFact role, int x, int y, int rank, int group)
         {
-            if (r == null || r.Unchanged) continue;
-            bool diff = false;
-            foreach (var s in r.Steps)
-            {
-                bool tell = false;
-                if (r.NamedKey != null && s.Chest != r.NamedKey) { diff = true; tell = true; }
-                if (s.Rank >= 3 && s.Group >= 1) { overflow = true; tell = true; }
-                if (s.Group < 1) { nogroup = true; tell = true; }
-                if (tell) notes.Add(s);
-            }
-            if (diff && namedDiff == null) namedDiff = r;
-            foreach (var kv in r.Left) left.Add($"{kv.Key} {kv.Value}");
-            over += r.Over.Count + r.Capped.Count;   // K5 (review-k12 B5): capped is 'not this time', never 'no room'
+            Item = item ?? "";
+            Count = count;
+            Keep = keep;
+            Role = role ?? ChestRoleFact.None;
+            X = x;
+            Y = y;
+            Rank = rank;
+            Group = group;
         }
-        if (notes.Count == 0 && left.Count == 0 && over == 0) return "";
+    }
+
+    // Immutable deep snapshot of ExpandResult list fields rendered into a store route summary line.
+    public sealed class StoreRouteSnap
+    {
+        private static readonly IReadOnlyList<RouteStepSnap> EmptySteps = Array.AsReadOnly(new RouteStepSnap[0]);
+        private static readonly IReadOnlyList<(string Item, int Count)> EmptyLeft = Array.AsReadOnly(new (string, int)[0]);
+
+        public bool HasNamedDiff { get; }
+        public string Named { get; }
+        public ChestRoleFact NamedRole { get; }
+        public string NamedLabel => NamedRole.Text;
+        public bool Overflow { get; }
+        public bool NoGroup { get; }
+        public IReadOnlyList<RouteStepSnap> Notes { get; }
+        public IReadOnlyList<(string Item, int Count)> Left { get; }
+        public int Over { get; }
+        public bool IsEmpty => Notes.Count == 0 && Left.Count == 0 && Over == 0;
+
+        public StoreRouteSnap(
+            bool hasNamedDiff,
+            string named,
+            ChestRoleFact namedRole,
+            bool overflow,
+            bool noGroup,
+            IReadOnlyList<RouteStepSnap> notes,
+            IReadOnlyList<(string Item, int Count)> left,
+            int over)
+        {
+            HasNamedDiff = hasNamedDiff;
+            Named = named ?? "";
+            NamedRole = namedRole ?? ChestRoleFact.None;
+            Overflow = overflow;
+            NoGroup = noGroup;
+            if (notes == null || notes.Count == 0) Notes = EmptySteps;
+            else
+            {
+                var copy = new RouteStepSnap[notes.Count];
+                for (int i = 0; i < notes.Count; i++) copy[i] = notes[i] ?? new RouteStepSnap("", 0, -1, ChestRoleFact.None, 0, 0, 0, 0);
+                Notes = Array.AsReadOnly(copy);
+            }
+            if (left == null || left.Count == 0) Left = EmptyLeft;
+            else
+            {
+                var copy = new (string, int)[left.Count];
+                for (int i = 0; i < left.Count; i++) copy[i] = (left[i].Item ?? "", left[i].Count);
+                Left = Array.AsReadOnly(copy);
+            }
+            Over = over;
+        }
+
+        public static StoreRouteSnap From(IList<ExpandResult> stores)
+        {
+            if (stores == null) return new StoreRouteSnap(false, "", ChestRoleFact.None, false, false, null, null, 0);
+            ExpandResult namedDiff = null; bool overflow = false, nogroup = false;
+            var notes = new List<RouteStepSnap>(); var left = new List<(string, int)>(); int over = 0;
+            foreach (var r in stores)
+            {
+                if (r == null || r.Unchanged) continue;
+                bool diff = false;
+                foreach (var s in r.Steps)
+                {
+                    bool tell = false;
+                    if (r.NamedKey != null && s.Chest != r.NamedKey) { diff = true; tell = true; }
+                    if (s.Rank >= 3 && s.Group >= 1) { overflow = true; tell = true; }
+                    if (s.Group < 1) { nogroup = true; tell = true; }
+                    if (tell) notes.Add(new RouteStepSnap(s.Item, s.Count, s.Keep, s.Role, s.X, s.Y, s.Rank, s.Group));
+                }
+                if (diff && namedDiff == null) namedDiff = r;
+                foreach (var kv in r.Left) left.Add((kv.Key, kv.Value));
+                over += r.Over.Count + r.Capped.Count;
+            }
+            return new StoreRouteSnap(namedDiff != null, namedDiff?.Named ?? "", namedDiff?.NamedRole ?? ChestRoleFact.None, overflow, nogroup, notes, left, over);
+        }
+    }
+
+    public static string RouteText(IList<ExpandResult> stores, bool host)
+        => FormatStoreRoute(StoreRouteSnap.From(stores), host);
+
+    public static string FormatStoreRoute(StoreRouteSnap snap, bool host)
+    {
+        if (snap == null || snap.IsEmpty) return "";
         var sb = new StringBuilder("store: ");
         if (host) sb.Append("호스트 요청 — ");
-        if (namedDiff != null) sb.Append($"지목 {namedDiff.Named}({(namedDiff.NamedLabel == "" ? "여분" : namedDiff.NamedLabel)}) 대신 용도 상자에 넣음 — ");
-        else if (overflow) sb.Append("용도 상자 가득 — ");
-        else if (nogroup) sb.Append("분류 못 한 물건 — ");
-        // the tail (what stays, what is over the cap), then as many items (three at most) as fit in 100 characters with '외 n종'
+        if (snap.HasNamedDiff) sb.Append($"지목 {snap.Named}({(snap.NamedLabel == "" ? "여분" : snap.NamedLabel)}) 대신 용도 상자에 넣음 — ");
+        else if (snap.Overflow) sb.Append("용도 상자 가득 — ");
+        else if (snap.NoGroup) sb.Append("분류 못 한 물건 — ");
         var tails = new List<string>();
-        if (left.Count > 0) tails.Add($"넣을 곳 없어 가방에 둠 {string.Join(", ", left)}");
-        if (over > 0) tails.Add($"외 {over}종은 이번에 넣지 않음");
+        if (snap.Left.Count > 0)
+        {
+            var leftParts = new string[snap.Left.Count];
+            for (int i = 0; i < snap.Left.Count; i++) leftParts[i] = $"{snap.Left[i].Item} {snap.Left[i].Count}";
+            tails.Add($"넣을 곳 없어 가방에 둠 {string.Join(", ", leftParts)}");
+        }
+        if (snap.Over > 0) tails.Add($"외 {snap.Over}종은 이번에 넣지 않음");
         string head = sb.ToString();
         string Build(int k)
         {
             var shown = new List<string>();
             for (int i = 0; i < k; i++)
             {
-                var s = notes[i];
-                shown.Add($"{s.Item} {AmountText(s)}→{(s.Label == "" ? "여분" : s.Label)} {s.X},{s.Y}{(s.Rank >= 3 && s.Group >= 1 ? "(넘침)" : "")}");
+                var s = snap.Notes[i];
+                shown.Add($"{s.Item} {AmountText(s.Count, s.Keep)}→{(s.Label == "" ? "여분" : s.Label)} {s.X},{s.Y}{(s.Rank >= 3 && s.Group >= 1 ? "(넘침)" : "")}");
             }
-            string items = string.Join(", ", shown) + (notes.Count > k && k > 0 ? $" 외 {notes.Count - k}종" : notes.Count > k ? $"{notes.Count}종" : "");
+            string items = string.Join(", ", shown) + (snap.Notes.Count > k && k > 0 ? $" 외 {snap.Notes.Count - k}종" : snap.Notes.Count > k ? $"{snap.Notes.Count}종" : "");
             var all = new List<string>(); if (items != "") all.Add(items); all.AddRange(tails);
             return head + string.Join("; ", all);
         }
         string text = Build(0);
-        for (int k = Math.Min(RouteItems, notes.Count); k >= 1; k--) { string t = Build(k); if (t.Length <= RouteTextMax) { text = t; break; } }
+        for (int k = Math.Min(RouteItems, snap.Notes.Count); k >= 1; k--) { string t = Build(k); if (t.Length <= RouteTextMax) { text = t; break; } }
         return text.Length <= RouteTextMax ? text : text.Substring(0, RouteTextMax - 1) + "…";
     }
-    // a share's amount in the line — K5 (review-k12 C5): the last share with a count and keep both says both ("4(keep 5)")
-    static string AmountText(RouteStep s) => s.Keep >= 0 ? (s.Count > 0 ? $"{s.Count}(keep {s.Keep})" : "keep " + s.Keep) : s.Count.ToString();
+    static string AmountText(int count, int keep) => keep >= 0 ? (count > 0 ? $"{count}(keep {keep})" : "keep " + keep) : count.ToString();
 
     // ---------------------------------------------------------------- 5 the sort (what one trip takes)
     // X3 (design 3-2): in a [안 씀] chest gear is always in place and any other item is not

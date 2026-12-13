@@ -13,7 +13,7 @@ public static class DoorSettleTests
 {
     public static void Run()
     {
-        Repro(); Starts(); Variants(); Other(); Place();
+        Repro(); Starts(); Variants(); Other(); Place(); GuardDoorOptions();
     }
 
     internal sealed class DoorRun
@@ -446,5 +446,63 @@ public static class DoorSettleTests
         var a = PlaceSweep(1f); var f = PlaceSweep(1.3f);
         Program.Check(a.ok == a.n && f.ok == f.n && a.maxTicks <= 1 && f.maxTicks <= 1,
             $"D4a. the placing's press (the same settle): {a.ok}/{a.n} walks to the stand (14 start offsets x {Phases} tick phases x north / south / side) press standing still in the window, the slowest after {a.worst:F2} s; steps x1.3 {f.ok}/{f.n} ({f.worst:F2} s); at most {Math.Max(a.maxTicks, f.maxTicks)} tick a correction{a.bad}{f.bad}");
+    }
+
+    static void GuardDoorOptions()
+    {
+        // 1) SkipClose: Pass -> Done without Close; OwesClose == false even on KeepOpen manual door.
+        {
+            var s = new DoorPassState { SkipClose = true, KeepOpen = true, phase = DoorPhase.Pass, stepAt = 0f, startAt = 0f };
+            var o = AIDoorPass.Step(s, DoorKind.Manual, 0f, 0f, 1f, 0f, AIDoorPass.PastDoor + 0.1f, 0f, open: true, pressDone: true, now: 1f);
+            Program.Check(s.phase == DoorPhase.Done && !o.press && !AIDoorPass.OwesClose(s, DoorKind.Manual, true),
+                "GB-C1 SkipClose: Pass transitions straight to Done without Close and OwesClose is false");
+        }
+        // 2) SkipClose=false (base door): Pass -> Close -> Done and OwesClose == true.
+        {
+            var s = new DoorPassState { SkipClose = false, KeepOpen = true, phase = DoorPhase.Pass, stepAt = 0f, startAt = 0f };
+            AIDoorPass.Step(s, DoorKind.Manual, 0f, 0f, 1f, 0f, AIDoorPass.PastDoor + 0.1f, 0f, open: true, pressDone: true, now: 1f);
+            Program.Check(s.phase == DoorPhase.Close && AIDoorPass.OwesClose(s, DoorKind.Manual, true),
+                "GB-C1 BaseDoor: SkipClose=false enters Close and owes close on manual door");
+        }
+        // 3) FailOnUnopened: 2 confirmed presses + WaitOpen -> Failed; late open -> Pass; dropped press -> does not count; Auto -> Pass.
+        {
+            var s = new DoorPassState { FailOnUnopened = true, phase = DoorPhase.Open, stepAt = 0f, startAt = 0f, presses = 2, pressAt = 0f, pressReq = 2 };
+            AIDoorPass.Step(s, DoorKind.Manual, 0f, 0f, 1f, 0f, -0.63f, 0f, open: false, pressDone: true, now: AIDoorPass.WaitOpen + 0.05f);
+            Program.Check(s.phase == DoorPhase.Failed, "GB-C1 FailOnUnopened: 2 presses + WaitOpen still shut -> Failed");
+
+            var sLate = new DoorPassState { FailOnUnopened = true, phase = DoorPhase.Open, stepAt = 0f, startAt = 0f, presses = 2, pressAt = 0f, pressReq = 2 };
+            AIDoorPass.Step(sLate, DoorKind.Manual, 0f, 0f, 1f, 0f, -0.63f, 0f, open: true, pressDone: true, now: AIDoorPass.WaitOpen + 0.05f);
+            Program.Check(sLate.phase == DoorPhase.Pass, "GB-C1 FailOnUnopened: late open -> Pass (not Failed)");
+
+            var sDrop = new DoorPassState { FailOnUnopened = true, phase = DoorPhase.Open, stepAt = 0f, startAt = 0f, presses = 2, pressAt = 0f, pressReq = 2 };
+            AIDoorPass.PressDropped(sDrop, "dropped", 0.5f);
+            AIDoorPass.Step(sDrop, DoorKind.Manual, 0f, 0f, 1f, 0f, -0.63f, 0f, open: false, pressDone: true, now: AIDoorPass.WaitOpen + 1f);
+            Program.Check(sDrop.phase == DoorPhase.Open, "GB-C1 FailOnUnopened: dropped press decrements presses and does not fail early");
+
+            var sAuto = new DoorPassState { FailOnUnopened = true, phase = DoorPhase.Approach, stepAt = 0f, startAt = 0f };
+            AIDoorPass.Step(sAuto, DoorKind.Auto, 0f, 0f, 1f, 0f, -0.63f, 0f, open: false, pressDone: true, now: 1f);
+            Program.Check(sAuto.phase == DoorPhase.Pass, "GB-C1 FailOnUnopened: Auto door skips Open and enters Pass");
+        }
+        // 4) Wiring checks for G5: _doorsDone dedicated set, _blockedDoors outermost before KnownWalkable, member-scoped AIBody suppression.
+        {
+            string nav = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIWalkStep.cs")).Replace("\r\n", "\n");
+            string body = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBody.cs")).Replace("\r\n", "\n");
+            string guard = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIEdge.Guard.cs")).Replace("\r\n", "\n");
+
+            int iBlkAhead = nav.IndexOf("if (_blockedDoors.Contains(_path[i]))", StringComparison.Ordinal);
+            int iWalkAhead = nav.IndexOf("if (AITravel.KnownWalkable(_path[i]) && (math.all(_path[i] == Target) || !ob.Contains(_path[i]))) continue;", StringComparison.Ordinal);
+            Program.Check(iBlkAhead > 0 && iWalkAhead > iBlkAhead
+                && nav.Contains("w = !_blockedDoors.Contains(t) && AITravel.KnownWalkable(t) && !_objBlockedNow.Contains(t);")
+                && nav.Contains("if (_blockedDoors.Contains(_doorTile))")
+                && nav.Contains("allowed = n => !_blockedDoors.Contains(n) && baseAllowed(n);")
+                && nav.Contains("bool mustDoorPending = _mustPassDoor.HasValue && !_doorsDone.Contains(_mustPassDoor.Value);")
+                && nav.Contains("_doorsDone.Add(_doorTile);"),
+                "GB-C1 G5 wiring: _blockedDoors precedes KnownWalkable ahead-check, blocks Clear/allowed/RunDoorStep, and _doorsDone locks mustPassDoor");
+            Program.Check(body.Contains("public int2? suppressOwnDoorTrackTile;")
+                && body.Contains("internal static bool HasOwnDoorTrackSuppression => S.suppressOwnDoorTrackTile.HasValue;")
+                && body.Contains("internal static bool IsOwnDoorTrackSuppressed(int2 tileOfPos, int2 standTile)")
+                && guard.Contains("bool suppressed = AIBody.HasOwnDoorTrackSuppression && AIBody.IsOwnDoorTrackSuppressed(t, StandTile(server, pos));"),
+                "GB-C1 H4 wiring: member-scoped AIBody.State suppression persists until body leaves door tile");
+        }
     }
 }

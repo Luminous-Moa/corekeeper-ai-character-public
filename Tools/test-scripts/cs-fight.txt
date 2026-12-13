@@ -4,8 +4,8 @@
 #   임시 값이다 — cs-ground 장면으로 고른 좌표로 바꾼 뒤 쓴다. 조건: 채집 회귀 장면 구역(x -100~-60, y 14~50) 밖
 #   (x > -55 또는 y > 55), 기지·시설에서 떨어진 곳, 사방 7칸쯤 열린 곳. (-32,32)는 시설 한가운데라 못 쓴다.
 #   실기에서는 저장소 파일이 아니라 AIPlayers\scripts\에 복사한 파일의 좌표를 바꾼다(measure-1b2.md 1-1의 명령).
-# 켬 판: AIPlayers\testcmds.on, combatscript.off 없음(기본 켬)                     (combatmeasure.on · combatwatch.on 없음)
-# 끔 판: 같은 장면, AIPlayers\testcmds.on + combatwatch.on(combatscript.off 없음)   (판단모델이 싸우고 같은 줄로 센다)
+# AIPlayers\testcmds.on을 두고 combatmeasure.on 없이 실행한다.
+# COMBAT-SCRIPT take와 round의 싸움 번호를 맞춰 인수 시점과 처치·피격·쓰러짐을 확인한다.
 # 멤버 gemini가 월드에 들어와 있을 것. 다른 멤버는 손으로 hold on(이 장면은 gemini만 멈춘다), 호스트는 시험장에서 떨어져 있을 것.
 # 실행: /ai run cs-fight   (한 판 약 60초. 10판 = 10번 실행, 판 사이 5초 이상)   멈추기: /ai run stop
 # 주의: equip 세 줄과 give … slot=0은 입고 있던 장비와 핫바 0번 칸의 물품을 덮어써 없앤다(시험용 캐릭터로만).
@@ -34,8 +34,7 @@ wait 1
 /ai gemini hp full
 wait hp gemini full 5
 
-# 장면: 동굴인 1마리. 적이 AI를 노릴 틈 4초(1b-1 측정: 이 월드에서는 생긴 뒤 2~4초 걸린다 — 그 전에 풀면 판단모델이
-# 자리를 떠난다)를 준 뒤 AI를 푼다
+# 동굴인이 AI를 노릴 때까지 4초 기다린 뒤 AI를 푼다. 이 월드에서는 생성 후 2~4초가 걸린다.
 mark begin cs-fight
 /ai gemini arena spawn 1 Caveling 5
 wait enemies>=1 5

@@ -204,25 +204,25 @@ public static class GuardTests
         var a = new AsmInput
         {
             goal = GoalKind.Gather, closeFight = true, curKey = "",
-            lCont = new List<AsmCand>(), lFollow = new List<AsmCand>(), lEnemy = new List<AsmCand> { C("attack", "attack:7") },
+            lCont = new List<AsmCand>(), lFollow = new List<AsmCand>(),
             lCombat = new List<AsmCand> { C("retreat", "retreat:7,2") },
             lCraft = new List<AsmCand> { C("edgerepair", "edgerepair:1,4"), C("edgemat", "edgemat:9,9"), C("edgepickup", "edgepickup:8,2"), C("edgefill", "edgefill:0:8,1") },
             lLife = new List<AsmCand>(), lMine = new List<AsmCand>(), lDig = new List<AsmCand>(), lRemember = new List<AsmCand>(), lItem = new List<AsmCand>(),
-            lExplore = new List<AsmCand>(), lDigExplore = new List<AsmCand>(), lOther = new List<AsmCand>(), foodPicks = new HashSet<AsmCand>(),
+            lDigExplore = new List<AsmCand>(), lOther = new List<AsmCand>(), foodPicks = new HashSet<AsmCand>(),
             enemy0 = "SlimeBlob", enemy0Dist = "3.0", near6 = 1,
         };
-        var sel = AICandidateAssembler.Select(a, c => true, c => true, out string setLog, out bool closeSet, out _);
-        Program.Check(closeSet && sel.Exists(c => c.desc.StartsWith("싸움을 끊고 다른 일 하기(목표 진척 아님)")) && !sel.Exists(c => c.desc.Contains("목표 계속하기")), $"G6b. close fight: base options remain selectable in close combat, said as other work, never as continuing the goal (사실 수정 2026-11-09) ({setLog})");
+        var sel = AICandidateAssembler.Select(a, c => true, c => true, out int noBody);
+        Program.Check(noBody == 0 && sel[0].kind == "retreat" && sel.Exists(c => c.desc.StartsWith("싸움을 끊고 다른 일 하기(목표 진척 아님)")) && !sel.Exists(c => c.desc.Contains("목표 계속하기")), $"G6b. close fight: base options remain selectable in close combat, said as other work, never as continuing the goal (사실 수정 2026-11-09) (no body={noBody})");
         Program.Check(!sel.Exists(c => c.progress), "G6c. no progress candidate in the set: the gather goal's stall check still sees 'nothing moves the goal'");
         var a2 = new AsmInput
         {
             goal = GoalKind.Gather, closeFight = false, curKey = "",
-            lCont = new List<AsmCand>(), lFollow = new List<AsmCand>(), lEnemy = new List<AsmCand> { C("attack", "attack:8") }, lCombat = new List<AsmCand>(),
+            lCont = new List<AsmCand>(), lFollow = new List<AsmCand>(), lCombat = new List<AsmCand>(),
             lCraft = new List<AsmCand> { C("edgerepair", "edgerepair:2,4"), C("edgemat", "edgemat:9,8") },
             lLife = new List<AsmCand>(), lMine = new List<AsmCand>(), lDig = new List<AsmCand>(), lRemember = new List<AsmCand>(), lItem = new List<AsmCand>(),
-            lExplore = new List<AsmCand>(), lDigExplore = new List<AsmCand>(), lOther = new List<AsmCand>(), foodPicks = new HashSet<AsmCand>(),
+            lDigExplore = new List<AsmCand>(), lOther = new List<AsmCand>(), foodPicks = new HashSet<AsmCand>(),
         };
-        var sel2 = AICandidateAssembler.Select(a2, c => true, c => true, out _, out _, out _);
+        var sel2 = AICandidateAssembler.Select(a2, c => true, c => true, out _);
         Program.Check(sel2.Exists(c => c.kind == "edgerepair") && !sel2.Exists(c => c.progress), "G6d. calm: the base options are offered and none of them is progress");
 
         Review3(rb, scan, rbs);

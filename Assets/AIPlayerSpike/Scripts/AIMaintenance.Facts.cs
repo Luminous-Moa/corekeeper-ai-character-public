@@ -8,19 +8,23 @@ public static partial class AIMaintenance
 {
     private static readonly Dictionary<string, string> _optSig = new Dictionary<string, string>(StringComparer.Ordinal);
 
-    internal static bool UpdateOptionsSig(World world, Entity player, List<GearItem> items)
+    internal static bool PeekOptionsSigChanged(World world, Entity player, List<GearItem> items, out string nextSig)
     {
         string me = AIAgent.Cur?.Name ?? "";
         var worn = items == null ? new List<GearItem>() : items.FindAll(g => g.Max > 0 && !AIGearWear.Good(g));
-        if (worn.Count == 0) { _optSig[me] = ""; return false; }
+        if (worn.Count == 0) { nextSig = ""; return false; }
         var place = PlaceKindBySlot(world, player);
         var cases = new List<GearCase>(worn.Count);
         foreach (var g in worn)
             cases.Add(new GearCase { Id = g.Id, Place = AIReportGear.PlaceText(place.TryGetValue(g.Slot, out string pk) ? pk : "bag", g.Slot), Amount = g.Amount, Max = g.Max, Armor = g.Role == GearRole.Armor });
-        string sig = AIGearCompare.StateSig(cases);
-        bool changed = !_optSig.TryGetValue(me, out string was) || was != sig;
-        _optSig[me] = sig;
-        return changed;
+        nextSig = AIGearCompare.StateSig(cases);
+        return !_optSig.TryGetValue(me, out string was) || was != nextSig;
+    }
+
+    internal static void CommitOptionsSig(string me, string sig)
+    {
+        if (sig == null) return;
+        _optSig[me ?? ""] = sig;
     }
 
     internal static RepairStationSnapshot GatherRepairStation(World world, Entity player, Dictionary<ObjectID, int> invAll, out Entity liveStation, out int2 liveTile)
@@ -38,20 +42,10 @@ public static partial class AIMaintenance
                 bool found = false;
                 float bestSq = float.MaxValue;
                 int bx = 0, by = 0;
-                foreach (var st in AIMemory.AllStations())
+                foreach (var st in KnownStationsFor(world, player, "repair"))
                 {
-                    if (st.id != ObjectID.SalvageAndRepairStation) continue;
                     float dSq = math.distancesq(pos.xz, new float2(st.tile.x, st.tile.y));
                     if (!found || dSq < bestSq) { found = true; bestSq = dSq; bx = st.tile.x; by = st.tile.y; }
-                }
-                if (!found)
-                {
-                    foreach (var st in AIShare.Board.Stations.Values)
-                    {
-                        if (st == null || !string.Equals(st.Kind, "SalvageAndRepairStation", StringComparison.Ordinal)) continue;
-                        float dSq = math.distancesq(pos.xz, new float2(st.X, st.Y));
-                        if (!found || dSq < bestSq) { found = true; bestSq = dSq; bx = st.X; by = st.Y; }
-                    }
                 }
                 if (found) { rs.HasKnown = true; rs.KnownX = bx; rs.KnownY = by; }
             }
@@ -103,7 +97,7 @@ public static partial class AIMaintenance
 
     internal static MaintainOptionsSnapshot GatherMaintainOptionsData(World world, Entity player, ReportFacts f)
     {
-        var snap = new MaintainOptionsSnapshot { StateChanged = f.MaintChanged };
+        var snap = new MaintainOptionsSnapshot();
         try
         {
             var items = f.GearItems ?? new List<GearItem>();
@@ -237,7 +231,6 @@ public static partial class AIMaintenance
     {
         var gear = new ReportGearFacts
         {
-            Unix = f.Unix,
             AlertEvents = f.GearAlertEvents ?? new List<GearAlertEvent>(),
             Hand = ReadHandSnapshot(server, player, f.O),
             Inventory = ReadInventorySnapshot(server, player, f.GearItems, f.LiveRepairStation, f.LiveRepairTile),
@@ -382,7 +375,7 @@ public static partial class AIMaintenance
         catch { return null; }
     }
 
-    private static MaintenanceStateSnapshot ReadMaintenanceState(int use, IList<SideStep> planSteps, out MaintenanceShortageFact shortage)
+    private static MaintenanceStateSnapshot ReadMaintenanceState(int use, IReadOnlyList<SideStep> planSteps, out MaintenanceShortageFact shortage)
     {
         shortage = null;
         var snap = new MaintenanceStateSnapshot();
@@ -392,7 +385,7 @@ public static partial class AIMaintenance
         snap.Repair = SnapshotOf(s.Repair, "repair");
         snap.Salvage = SnapshotOf(s.Salvage, "salvage");
         if (use == AIMaintenanceRules.LastShow)
-            snap.LastResult = s.LastResult ?? "";
+            snap.Result = AIMaintenanceFacts.CopyResult(s.LastResultFact);
         if (s.LastShortage != null && s.LastShortage.GoalRev == s.LastResultRev
             && AIReportGear.ShouldCarryShortage(use, s.LastShortage, s.LastResultRev, planSteps))
             shortage = s.LastShortage.Clone();
@@ -438,6 +431,34 @@ public static partial class AIMaintenance
         catch { }
     }
 
+    internal static MaintenanceItemFact ItemFactOf(ContainedObjectsBuffer cur)
+    {
+        if (cur.objectID == ObjectID.None) return MaintenanceItemFact.Empty;
+        int max = AIGearState.MaxDurability(cur);
+        int fillAmt = 0, fillMax = 0;
+        if (max <= 0)
+        {
+            try
+            {
+                if (PugDatabase.TryGetComponent<FullnessCD>(new ObjectDataCD { objectID = cur.objectID, variation = cur.variation, amount = 1 }, out var full) && full.maxFullness > 0)
+                {
+                    fillAmt = cur.amount;
+                    fillMax = full.maxFullness;
+                }
+            }
+            catch { }
+        }
+        return new MaintenanceItemFact(
+            cur.objectID.ToString(),
+            cur.variation,
+            cur.amount,
+            max,
+            AIInventory.Quantity(cur),
+            max > 0 ? AIGearState.RoleOf(cur) : GearRole.None,
+            fillAmt,
+            fillMax);
+    }
+
     private static MaintenanceSlotFact SnapshotOf(Pending p, string defaultKind)
     {
         if (p == null) return null;
@@ -459,7 +480,6 @@ public static partial class AIMaintenance
         }
         return new MaintenanceSlotFact
         {
-            Run = p.Run,
             Kind = string.IsNullOrEmpty(req?.Mode) ? defaultKind : req.Mode,
             Mode = req?.Mode ?? "",
             Where = req?.Where ?? "",
@@ -477,10 +497,10 @@ public static partial class AIMaintenance
             Upgraded = p.Upgraded,
             TakeConfirmed = p.TakeConfirmed,
             Posted = p.Posted,
-            PostedKind = p.PostedKind ?? "",
             Observation = p.Observation ?? "",
             Lost = p.Lost,
             AutoNote = p.AutoNote ?? "",
+            RetainRunId = p.RetainRunId,
         };
     }
 }

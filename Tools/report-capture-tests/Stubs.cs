@@ -144,11 +144,11 @@ public static partial class AISmelt
     public static long Now = 1000;
     public static Func<World, ObjectID, IEnumerable<ObjectID>> OnStationRecipes;
     public static Func<World, ObjectID, ObjectID, SmeltRecipe> OnRecipe;
-    public static Func<World, ObjectID, ObjectID, string> OnUnsupportedWhy;
+    public static Func<World, ObjectID, ObjectID, SmeltUnsupported> OnUnsupported;
     public static Func<World, Entity, int, int, int> OnSlotRoom;
     public static Func<World, ObjectID, SmeltView, SmeltRecipe> OnInputRecipe;
     public static int SlotRoomCalls;
-    public static Func<Known, ObjectID, (int bag, int chests, string word, string unseen)> OnMaterials;
+    public static Func<Known, ObjectID, (int bag, int chests, List<StockChest> unseen)> OnMaterials;
 
     public static void Reset()
     {
@@ -157,7 +157,7 @@ public static partial class AISmelt
         SlotRoomCalls = 0;
         OnStationRecipes = null;
         OnRecipe = null;
-        OnUnsupportedWhy = null;
+        OnUnsupported = null;
         OnSlotRoom = null;
         OnInputRecipe = null;
         OnMaterials = null;
@@ -169,8 +169,8 @@ public static partial class AISmelt
     static SmeltRecipe Recipe(World server, ObjectID id, ObjectID item) =>
         OnRecipe != null ? OnRecipe(server, id, item) : null;
 
-    static string UnsupportedWhy(World server, ObjectID id, ObjectID item) =>
-        OnUnsupportedWhy != null ? OnUnsupportedWhy(server, id, item) : null;
+    static SmeltUnsupported Unsupported(World server, ObjectID id, ObjectID item) =>
+        OnUnsupported != null ? OnUnsupported(server, id, item) : null;
 
     static ObjectID Id(string name) => Enum.TryParse(name, out ObjectID id) ? id : ObjectID.None;
     static int Unit(ObjectID mat) => 1;
@@ -181,15 +181,15 @@ public static partial class AISmelt
         return OnSlotRoom != null ? OnSlotRoom(server, entity, slot, unit) : 0;
     }
 
-    static void Materials(World server, Entity player, Known k, ObjectID mat, out int bag, out int chests, out string word, out string unseen)
+    static void MaterialsSeen(World server, Entity player, Known k, ObjectID mat, out int bag, out int chests, out List<StockChest> unseen)
     {
         if (OnMaterials != null)
         {
             var r = OnMaterials(k, mat);
-            bag = r.bag; chests = r.chests; word = r.word; unseen = r.unseen;
+            bag = r.bag; chests = r.chests; unseen = r.unseen;
             return;
         }
-        bag = 0; chests = 0; word = AIStockScope.NearSmeltLabel; unseen = "";
+        bag = 0; chests = 0; unseen = new List<StockChest>();
     }
 
     static SmeltLoad LoadAt(string key) => S.loads.TryGetValue(key, out var l) ? l : null;
@@ -217,10 +217,9 @@ public static partial class AICook
         public int2 tile;
         public int outN;
         public bool Empty;
-        public string Text = "";
-        public PotUseKind useKind = PotUseKind.Use;
+        public PotLook Look;
+        public PotUse use = new PotUse { Kind = PotUseKind.Use };
         public bool outputMine;
-        public string avoidText = "";
     }
 
     public sealed class PotMem
@@ -228,13 +227,11 @@ public static partial class AICook
         public ObjectID id = ObjectID.CookingPot;
         public int2 tile;
         public long seenUnix;
-        public string last = "";
-        public string avoid = "";
+        public PotLook lastLook;
+        public PotUse avoidUse;
         public int outN;
         public bool busy;
     }
-
-    public sealed class UseInfo { public PotUseKind Kind; }
 
     public sealed class State
     {
@@ -257,9 +254,8 @@ public static partial class AICook
     static bool IsIngredient(World server, ObjectID id) => Ingredients.Contains(id);
     static Pair Predict(World server, ObjectID a, ObjectID b) => OnPredict != null ? OnPredict(a, b) : null;
     static List<PotView> KnownPotsInView(World server, Entity player) => new List<PotView>(InViewPotsList);
-    static UseInfo UseOf(PotView v) => new UseInfo { Kind = v.useKind };
+    static PotUse UseOf(PotView v) => v.use;
     static bool OutputMine(PotView v) => v.outputMine;
-    static string AvoidText(PotView v) => v.avoidText ?? "";
 }
 
 public static class AIInventory
@@ -348,11 +344,10 @@ public sealed class AIObservation
 
 public static class AIFoodSource
 {
-    public sealed class Info { public ObjectID food; }
+    public sealed class Info { public ObjectID food; public FoodSourceLook look; }
     public sealed class Entry
     {
         public Info info = new Info();
-        public string how = "";
         public float3 pos;
         public float dist;
     }
@@ -426,20 +421,24 @@ public sealed class SeenPlayer
     public string name = "";
     public bool isAi;
     public float dist;
-    public string dir = "";
+    public Compass heading;
     public int health, maxHealth;
-    public string doing = "";
+    public MateDoing seenDoing;
 }
 
 #pragma warning disable 0649
 internal sealed class ReportFacts
 {
+    public List<(int id, int x, int y)> NoPathLive;
     public long Unix;
     public AIObservation O = new AIObservation();
     public float3 Host;
     public List<string> Gather = new List<string>();
-    public string SmeltAlert, FindAlert, OverlapAlert, SmeltDeferred;
-    public string BoundaryText;
+    public List<SmeltAlertEvent> SmeltAlertEvents;
+    public FindEventFacts FindAlertFacts;
+    public List<OverlapAlertEvent> OverlapAlertEvents;
+    public List<SmeltDeferredRowFact> SmeltDeferredRows;
+    public BaseBoundaryFacts BoundaryFacts;
     public IReadOnlyList<AvoidZone> AvoidZones;
     public MemoryFacts MemoryCounts;
     public List<CanDoCraftGroupFact> CraftGroups;
@@ -448,6 +447,7 @@ internal sealed class ReportFacts
     public int CraftMore, PlaceMore;
     public AIFarm.Snap Farm;
     public string CanFarmWhy;
+    public bool CanSleep;
     public CookFacts CookSnap;
     public List<SmeltCanDoStationFact> SmeltCanDoFacts;
     public List<SmeltStationFact> SmeltStationFacts;
@@ -462,6 +462,7 @@ internal sealed class ReportFacts
     public List<DroppedFoodFact> DroppedFoods;
     public List<LearnedFoodFact> LearnedFoods;
     public bool VisibleFoodFailed, LearnedFoodFailed;
+    public List<string> FarmFixNotes;
     public string FarmPlanText;
     public List<FarmTileFailFact> FarmTileFails;
     public int FarmWaterKnown;
@@ -483,17 +484,56 @@ internal sealed class ReportFacts
     public GearSlotHistorySnapshot GearSlotHistory;
     public Entity LiveRepairStation = Entity.Null;
     public int2 LiveRepairTile;
+    public List<ExpeditionLimitFact> PreparedExpeditionLimits;
+    public bool PlanShortActiveOwnsGoal;
+    public Dictionary<string, int> PlanShortCurrentMissing;
 }
 
 public sealed class AIAgent { public string Name = "fixture"; public static AIAgent Cur = new AIAgent(); }
 public sealed class AIGoal { public bool IsReal; public GoalKind kind; public ObjectID item; }
-public static class AIBrain { public static AIGoal Goal = new AIGoal(); }
+public static class AIBrain
+{
+    public static AIGoal Goal = new AIGoal();
+    public static DigExploreFact DigExploreResult = DigExploreFact.Inactive;
+    public static ExecutionObsFact ExecutionObsResult;
+    public static CraftPrepFacts PrepFactsResult;
+    internal static DigExploreFact DigExploreSummary(World server, Entity player) => DigExploreResult;
+    internal static ExecutionObsFact PeekExecutionObs(DigExploreFact dig)
+        => ExecutionObsResult != null
+            ? new ExecutionObsFact(ExecutionObsResult.Reason, ExecutionObsResult.SkillName, ExecutionObsResult.Key, ExecutionObsResult.IsLifeResult,
+                ExecutionObsResult.GoalRev, ExecutionObsResult.GoalRef, ExecutionObsResult.Run, ExecutionObsResult.Unix,
+                ExecutionObsResult.CurrentGoalRev, ExecutionObsResult.ActiveGoalRev, ExecutionObsResult.ActiveGoalRef,
+                ExecutionObsResult.ActiveRun, ExecutionObsResult.ActiveSkillName, ExecutionObsResult.ActiveObservations, dig)
+            : new ExecutionObsFact("", "", "", false, -1, StepRefFact.None, 0, 0, 0, -1, StepRefFact.None, 0, "", null, dig);
+    internal static CraftPrepFacts PeekPrepFacts(bool activePlanOwnsGoal, IReadOnlyDictionary<string, int> planShortCurrentMissing)
+        => PrepFactsResult != null
+            ? new CraftPrepFacts(PrepFactsResult.HasRealGoal, PrepFactsResult.GoalRev, PrepFactsResult.CurrentGoalRev, PrepFactsResult.Entries, activePlanOwnsGoal, planShortCurrentMissing)
+            : CraftPrepFacts.Empty;
+    public static void ResetObsStub() { DigExploreResult = DigExploreFact.Inactive; ExecutionObsResult = null; PrepFactsResult = null; }
+}
+public static class AIExpedition
+{
+    public static ExpeditionObsFact UpperObsResult = ExpeditionObsFact.Empty;
+    internal static ExpeditionObsFact PeekUpperObs(HashSet<string> planItems, List<ExpeditionLimitFact> limits) => UpperObsResult ?? ExpeditionObsFact.Empty;
+}
+public static class AILife
+{
+    public static LifeObsFact UpperObsResult = LifeObsFact.Empty;
+    internal static LifeObsFact PeekUpperObs() => UpperObsResult ?? LifeObsFact.Empty;
+}
+public static class AIGoals
+{
+    public static GoalObsFact ObsResult = GoalObsFact.Empty;
+    internal static GoalObsFact PeekObs() => ObsResult ?? GoalObsFact.Empty;
+}
 public static class AIPlanner
 {
     public sealed class State { public AIPlanQueue Plan = new AIPlanQueue(); public AIHostOrders Orders = new AIHostOrders(); }
     public static State Cur = new State();
     public static GearSlotHistoryRing History = new GearSlotHistoryRing();
+    public static List<string> PlanAndExtraItems = new List<string>();
     public static void RecordGearSlotHistory(Action<GearSlotHistoryRing, long> record) => record?.Invoke(History, 1000);
+    internal static IReadOnlyList<string> PeekPlanAndExtraItems() => PlanAndExtraItems;
 }
 public static class AITunnel { public static bool KnownBonus(World w, ObjectID id, int v, out int bonus, out string note) { bonus = 0; note = ""; return false; } }
 public static class AIVitals { public static bool WeaponData(World w, ObjectID id, out int dmg, out string note, int v = 0) { dmg = 0; note = ""; return false; } }
@@ -535,17 +575,19 @@ public static partial class AIMaintenance
         public ContainedObjectsBuffer Current;
         public bool PutConfirmed, Upgraded, TakeConfirmed, Posted;
         public string PostedKind = "", Observation = "", Lost, AutoNote = "";
+        public int RetainRunId;
     }
     public sealed class State
     {
         public Pending Pending, Repair, Salvage;
-        public string LastResult = "";
         public int LastResultRev = -1;
         public MaintenanceShortageFact LastShortage;
+        public MaintenanceResultFact LastResultFact;
     }
     public static readonly Dictionary<AIAgent, State> States = new Dictionary<AIAgent, State>();
     public static void Reset() { States.Clear(); _optSig.Clear(); }
     static Entity RepairStationKnown(World w, Entity p, out int2 tile) { tile = default; return Entity.Null; }
+    internal static List<(string where, ObjectID id, int2 tile, Entity visibleEntity, bool inView, long seenUnix)> KnownStationsFor(World w, Entity p, string mode) => new List<(string, ObjectID, int2, Entity, bool, long)>();
     static ScrapHave ScrapHad(World w, Entity p) => new ScrapHave();
     static List<SalvageOption> SalvageOptions(World w, Entity p) => new List<SalvageOption>();
     static int RepairCostOf(World w, Entity p, ContainedObjectsBuffer item, int slot, int max, Entity st, int2 tile, out bool byGame) { byGame = false; return -1; }

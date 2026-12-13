@@ -65,12 +65,15 @@ public class MoveScriptParams : StepScriptParams
     // remembered goal target; the name is kept) + BackTiles for the exit picked two picks ago (within BackSeconds) +
     // GiveUpTiles near a head given up
     public float VisitTiles = 8f, DirTiles = 10f, ResTiles = 15f, BackTiles = 20f, BackSeconds = 20f, GiveUpTiles = 1000f;   // BackSeconds: at most LoopWindowSeconds (the pick record)
+    public float DigFasterMarginSeconds = 1.5f;
 }
 
 // The row fields of a walking exit and of a dig the map verdict offers (as they were in GatherRow).
 public class MoveRow : StepRow
 {
-    public bool Progress, DigOut;
+    public bool Progress, DigOut, Blind, DigWall, HasFill, WalkOnly;
+    public bool IsPureWallMass => Kind == "dig" && Blind && DigWall && !HasFill;
+    public float EstSeconds = -1f;
     public int ExitMark, DigMark;      // AIExploreJudge.ExitNew / ExitKnown, DigNew / DigOut (0: not such a choice)
     public bool DeadEnd;               // a walking exit that ends in a dead end by the map's shape with no record (the record is the failure memory's)
     public bool Entrance;              // a walking exit that is the way the run came in (never "new ground": going through it turns the run round)
@@ -146,9 +149,13 @@ public sealed class ExploreAsk
     // 커밋 4 — the move area's own; the gather script leaves both false (its lines and picks are as they were)
     public bool MoveNames;                    // the rules are named M-걸어서새곳, M-갈래유지, M-파서새곳, M-파서나감, M-가본출구 instead of R6c … R6f
     public bool GivenUpOnly;                  // M-포기한땅뿐: an exit that only leads back into the room stood in before, to ground given up, is not walked
+    public bool IsDest;                       // true for destination steps (Goto / Home / Grave), even when Dest coordinates are unresolved
     // 이동탐험 커밋 5 (설계 2-1의 5): the destination of a goto / home / grave step — the walk-new score adds the straight line
     // from the exit's new ground to it. null: none (the gather script, the exploration step: the score as before)
     public (float x, float y)? Dest;
+    public bool DigMode;
+    public bool DestDigOrder;
+    public bool NoDig;
 }
 
 // What NewGroundNear tells (커밋 2b, 채집 손 규칙 설계 A1): the nearest new ground on foot, or none.
@@ -214,6 +221,24 @@ public abstract partial class MoveScriptState : StepScriptState
     }
 
     protected static float Tiles(float ax, float ay, float bx, float by) => (float)Math.Sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by));
+    protected static int Round(float v) => (int)Math.Round(v);
+
+    // Records a blind dig failure in the failure memory: first near-failure as BlindDigNear, repeated nearby failure as BlindDigFail.
+    protected readonly List<WayFail> _blindNear = new List<WayFail>();
+    protected void BlindFailed(int x, int y, float now)
+    {
+        var me = NowAt(now); int r = Way.P.BlindTiles;
+        var first = Way.Find(WayPlace.Tile(x, y, 0f, true), me, new WayAskFor { Reasons = w => w == WayReason.BlindDigNear })
+            ?? _blindNear.Find(b => Math.Max(Math.Abs(b.Place.X - x), Math.Abs(b.Place.Y - y)) <= r);
+        if (first == null)
+        {
+            var near = NoteWay(WayPlace.Tile(x, y, r, true, $"dig:{x},{y}"), WayReason.BlindDigNear, "", null, "못 본 곳 파기 실패", now);
+            if (near != null) _blindNear.Add(near);
+            return;
+        }
+        var ev = WayRing.Of(me, new[] { (x, y) }, r, false); ev.From = me.Body; ev.FromKnown = WayNowAt.BodyKnown(me); ev.Tool = Way.SeeTool(me.Tool);
+        NoteWay(WayPlace.Tile(x, y, r, true, $"dig:{x},{y}"), WayReason.BlindDigFail, "", ev, "못 본 곳 파기 거듭 실패", now);
+    }
 
     // a walking exit that ends in a dead end (MoveRow.DeadEnd; the caller leaves it out for LoopExcludeSeconds in its own
     // loop over the rows: 설계 3-1, the line stays where it was)
@@ -221,7 +246,7 @@ public abstract partial class MoveScriptState : StepScriptState
 
     // The two wander watches of a look, before anything is picked. Returns what they did as the notes for the pick's reason
     // ("" nothing): exits picked in turn — left out, digging first; one exit again and again in place — left out.
-    protected string WanderWatch(float now, MoveScriptParams P)
+    protected string WanderWatch(float now, MoveScriptParams P, bool suppressPreferDig = false)
     {
         string note = "";
         _loop.RemoveAll(e => now - e.t > P.LoopWindowSeconds);
@@ -232,9 +257,9 @@ public abstract partial class MoveScriptState : StepScriptState
             foreach (var e in _loop) { if (!keys.Contains(e.k)) keys.Add(e.k); else if (e.k != prev) back++; prev = e.k; x0 = Math.Min(x0, e.x); x1 = Math.Max(x1, e.x); y0 = Math.Min(y0, e.y); y1 = Math.Max(y1, e.y); }
             if ((keys.Count <= P.LoopExits || back >= keys.Count) && Math.Max(x1 - x0, y1 - y0) <= P.MoveTiles)
             {
-                StallSteps++; LastStepAt = now; PreferDig = true; WastedSeconds += now - _loop[0].t;
+                StallSteps++; LastStepAt = now; if (!suppressPreferDig) PreferDig = true; WastedSeconds += now - _loop[0].t;
                 note += $" [자체 복구 {StallSteps}단계: 출구 {keys.Count}곳({string.Join(", ", keys)})을 {now - _loop[0].t:F0}초 동안 {_loop.Count}번 번갈아 골랐는데{(keys.Count > P.LoopExits ? $"(다시 돌아와 고른 것 {back}번)" : "")} {P.MoveTiles:F0}칸 안을 맴돎 — {P.LoopExcludeSeconds:F0}초 빼고 파기를 먼저 봄]";
-                foreach (var k in keys) Exclude(k, now + P.LoopExcludeSeconds, "맴돌기");
+                foreach (var k in keys) Defer(k, now + P.LoopExcludeSeconds, DeferKind.Wander, "맴돌기");
                 if (keys.Contains(CommitKey)) ClearCommit();
                 _loop.Clear(); _repKey = ""; _repN = 0;
             }
@@ -243,11 +268,92 @@ public abstract partial class MoveScriptState : StepScriptState
         {
             StallSteps++; LastStepAt = now;
             note += $" [자체 복구 {StallSteps}단계: 같은 출구 '{_repKey}'을(를) {_repN}번 잇달아 골랐는데 {P.RepeatTiles:F0}칸 안에 머묾 — {P.StallExcludeSeconds:F0}초 뺌]";
-            Exclude(_repKey, now + P.StallExcludeSeconds, "같은 출구를 되풀이");
+            Defer(_repKey, now + P.StallExcludeSeconds, DeferKind.Wander, "같은 출구를 되풀이");
             if (_repKey == CommitKey) ClearCommit();
             _repKey = ""; _repN = 0;
         }
         return note;
+    }
+
+    // Compares two dig-new candidates; optional destination ordering keeps observed digs ahead of blind digs and prefers nearer tiles.
+    static bool BetterDigNew(MoveRow cand, MoveRow cur, bool byTime, bool destDigOrder = false, (float x, float y)? dest = null)
+    {
+        if (destDigOrder && dest.HasValue)
+        {
+            bool cj = !cand.Blind && cand.DigMark == AIExploreJudge.DigNew;
+            bool bj = !cur.Blind && cur.DigMark == AIExploreJudge.DigNew;
+            if (cj != bj) return cj;
+            float cd = Tiles(cand.X, cand.Y, dest.Value.x, dest.Value.y);
+            float bd = Tiles(cur.X, cur.Y, dest.Value.x, dest.Value.y);
+            if (Math.Abs(cd - bd) > 1e-4f) return cd < bd;
+        }
+        if (byTime)
+        {
+            bool ca = cand.EstSeconds > 0f, cb = cur.EstSeconds > 0f;
+            if (ca != cb) return ca;
+            if (ca && cand.EstSeconds != cur.EstSeconds) return cand.EstSeconds < cur.EstSeconds;
+        }
+        bool candJudge = !cand.Blind && cand.DigMark == AIExploreJudge.DigNew;
+        bool curJudge = !cur.Blind && cur.DigMark == AIExploreJudge.DigNew;
+        return candJudge && !curJudge;
+    }
+
+    // Shared walk-new exit selection used by ExploreStep (mutate: true) and PeekWalkNewPath (mutate: false).
+    int ResolveWalkNew<TRow>(IList<TRow> rows, MoveFacts f, MoveScriptParams P, ExploreAsk ask, bool mutate,
+        out List<int> known, out int entrance, out int back, out float backUntil, out string backNote, out string walkRule, out string walkWhy) where TRow : MoveRow
+    {
+        known = new List<int>();
+        entrance = -1;
+        back = -1;
+        backUntil = 0f;
+        backNote = "";
+        var walkCands = new List<int>();
+        for (int i = 0; i < rows.Count; i++)
+        {
+            var r = rows[i];
+            if (!ask.Usable(r)) continue;
+            if (r.Kind == "explore" || r.Kind == "travel_turn")
+            {
+                if (ask.Asks && r.Kind != "travel_turn") continue;
+                if (r.Entrance) { if (entrance < 0) entrance = i; }
+                else if (r.ExitMark == AIExploreJudge.ExitNew) walkCands.Add(i);
+                else known.Add(i);
+            }
+        }
+        var caught = new List<int>();
+        if (ask.GivenUpOnly)
+        {
+            foreach (int i in walkCands) if (BackToGivenUpCore(rows[i], f.Now, P, out _, readOnly: !mutate)) caught.Add(i);
+            if (caught.Count == walkCands.Count) caught.Clear(); else walkCands.RemoveAll(i => caught.Contains(i));
+        }
+        int walkNew = WalkNewPick(rows, walkCands, f, P, ask.Hint, ask.Dest, out walkRule, out walkWhy, mutate, out bool extraGiveUp, out float exGx, out float exGy);
+        bool useExtra = !mutate && extraGiveUp;
+        if (ask.GivenUpOnly && walkNew >= 0 && BackToGivenUpCore(rows[walkNew], f.Now, P, out backUntil, readOnly: !mutate, extraGiveUp: useExtra, exGx: exGx, exGy: exGy))
+        {
+            back = walkNew; walkNew = -1;
+            if (mutate) backNote = $" [M-포기한땅뿐: 출구 '{rows[back].ExKey}'은(는) 직전에 머문 방({PrevRoom})으로 돌아가 포기한 땅({rows[back].FX:F0},{rows[back].FY:F0}) 쪽으로만 이어져 걷지 않음]";
+            int next = -1;
+            foreach (int i in walkCands) if (i != back && !BackToGivenUpCore(rows[i], f.Now, P, out _, readOnly: !mutate, extraGiveUp: useExtra, exGx: exGx, exGy: exGy) && (next < 0 || rows[i].Path < rows[next].Path)) next = i;
+            if (next >= 0)
+            {
+                walkNew = next; walkRule = "R6c-걸어서새곳";
+                if (mutate) walkWhy = $"새 곳까지 {rows[next].Path}칸(남은 출구 가운데 가장 짧은 길) [출구 '{rows[back].ExKey}'은(는) 직전에 머문 방({PrevRoom})으로 돌아가 포기한 땅 쪽으로만 이어져 건너뜀]";
+            }
+        }
+        else if (mutate && caught.Count > 0 && walkNew >= 0)
+        {
+            var names = new List<string>(); foreach (int i in caught) names.Add("'" + rows[i].ExKey + "'");
+            backNote = $" [M-포기한땅뿐: 출구 {string.Join(", ", names)}은(는) 직전에 머문 방({PrevRoom})으로 돌아가 포기한 땅 쪽으로만 이어져 걷지 않음]";
+            walkWhy += $" [출구 {string.Join(", ", names)}은(는) 직전에 머문 방({PrevRoom})으로 돌아가 포기한 땅 쪽으로만 이어져 건너뜀]";
+        }
+        return walkNew;
+    }
+
+    // Read-only lookup of the walk-new exit path using the exact same selection logic as ExploreStep.
+    protected int PeekWalkNewPath<TRow>(IList<TRow> rows, MoveFacts f, MoveScriptParams P, ExploreAsk ask) where TRow : MoveRow
+    {
+        int idx = ResolveWalkNew(rows, f, P, ask, mutate: false, out _, out _, out _, out _, out _, out _, out _);
+        return idx >= 0 ? rows[idx].Path : -1;
     }
 
     // ---- R6c~f looking for new ground: walk to new ground (the head's way, or the lowest score) → dig to new ground → dig
@@ -257,63 +363,40 @@ public abstract partial class MoveScriptState : StepScriptState
     // pick: the caller's pick of this look; NKnown / WalkNew / DigNew are filled here whether a row is taken or not.
     protected MovePick ExploreStep<TRow>(IList<TRow> rows, MoveFacts f, MoveScriptParams P, ExploreAsk ask, MovePick pick, out List<int> known) where TRow : MoveRow
     {
-        int walkNew = -1, digNew = -1, digOut = -1, entrance = -1; known = new List<int>(); var walkCands = new List<int>(); _backOnly = false;
+        int digNew = -1, digOut = -1, digBlind = -1, digWallMass = -1; bool hasJudgeDigNew = false; _backOnly = false;
+        bool timeCmp = !ask.IsDest;
         for (int i = 0; i < rows.Count; i++)
         {
             var r = rows[i];
             if (!ask.Usable(r)) continue;
-            if (r.Kind == "explore" || r.Kind == "travel_turn")
+            if (ask.NoDig && r.Kind == "dig") continue;
+            if (r.Kind == "dig" && (r.DigMark == AIExploreJudge.DigNew || r.Blind))
             {
-                if (ask.Asks && r.Kind != "travel_turn") continue;
-                // 실기 1 (B3): the way the run came in is never "new ground" (the look from its gate walks on into the space
-                // ahead, so it read new and nearest) — it is only the last known exit, when there is no other
-                if (r.Entrance) { if (entrance < 0) entrance = i; }
-                else if (r.ExitMark == AIExploreJudge.ExitNew) walkCands.Add(i);   // the shortest way to new ground, or the head's way (WalkNewPick)
-                else known.Add(i);
+                bool judgeNew = !r.Blind && r.DigMark == AIExploreJudge.DigNew;
+                if (judgeNew) hasJudgeDigNew = true;
+                if (ask.DestDigOrder && r.Blind)
+                {
+                    if (digBlind < 0 || BetterDigNew(r, rows[digBlind], timeCmp, true, ask.Dest)) digBlind = i;
+                }
+                else
+                {
+                    if (digNew < 0 || BetterDigNew(r, rows[digNew], timeCmp, ask.DestDigOrder, ask.Dest)) digNew = i;
+                }
+                if (ask.DigMode && r.IsPureWallMass && (digWallMass < 0 || BetterDigNew(r, rows[digWallMass], timeCmp, ask.DestDigOrder, ask.Dest))) digWallMass = i;
             }
-            else if (r.Kind == "dig" && r.DigMark == AIExploreJudge.DigNew) { if (digNew < 0) digNew = i; }
-            else if (r.Kind == "dig" && (r.DigMark == AIExploreJudge.DigOut || r.DigOut)) { if (digOut < 0) digOut = i; }
-        }
-        // 실기 1 D3 (B1 #277 t=570.4: the restart (-62,63) back into room 600 was caught, and the other walks to new ground of
-        // the same look — (-64,61) (-61,59) (-60,60) — were never looked at: 'no walk to new ground' went upward and the next
-        // look took (-64,61)): the next walk to new ground that is not caught is walked (the score as before, without it).
-        // 검수 review-fix1 D3 (가) (core-tests MVL1 R1): the walks caught by M-포기한땅뿐 are left out of the one pick before it is
-        // made — WalkNewPick sets, moves and lets go the head, so a pick of the caught walk then a second pick of the others let
-        // go a held head in the same look (the head moved onto the caught walk's ground) and lost the note of the head let go before
-        var caught = new List<int>();
-        if (ask.GivenUpOnly)
-        {
-            foreach (int i in walkCands) if (BackToGivenUp(rows[i], f.Now, P, out _)) caught.Add(i);
-            if (caught.Count == walkCands.Count) caught.Clear(); else walkCands.RemoveAll(i => caught.Contains(i));
-        }
-        walkNew = WalkNewPick(rows, walkCands, f, P, ask.Hint, ask.Dest, out string walkRule, out string walkWhy);   // 갈래 유지 (Core/AIGatherHead.cs)
-        // 커밋 4 M-포기한땅뿐 (the move area only): the exit the score took only leads back into the room stood in before, to
-        // ground given up — not walked: digging and the known exits are looked at, and with none of them it is left out
-        // until that ground's give-up ends (one release time: 설계 3-5) and the caller stands
-        int back = -1; float backUntil = 0f; string backNote = "";
-        if (ask.GivenUpOnly && walkNew >= 0 && BackToGivenUp(rows[walkNew], f.Now, P, out backUntil))
-        {
-            back = walkNew; walkNew = -1;
-            backNote = $" [M-포기한땅뿐: 출구 '{rows[back].ExKey}'은(는) 직전에 머문 방({PrevRoom})으로 돌아가 포기한 땅({rows[back].FX:F0},{rows[back].FY:F0}) 쪽으로만 이어져 걷지 않음]";
-            // every walk was caught, or this very pick gave the head's ground up (no head is held then, and every walk left lies
-            // near ground given up): the shortest walk left that is not caught, without a second pick
-            int next = -1;
-            foreach (int i in walkCands) if (i != back && !BackToGivenUp(rows[i], f.Now, P, out _) && (next < 0 || rows[i].Path < rows[next].Path)) next = i;
-            if (next >= 0)
+            else if (r.Kind == "dig" && !r.Blind && (r.DigMark == AIExploreJudge.DigOut || (r.DigMark == 0 && r.DigOut)))
             {
-                walkNew = next; walkRule = "R6c-걸어서새곳";
-                walkWhy = $"새 곳까지 {rows[next].Path}칸(남은 출구 가운데 가장 짧은 길) [출구 '{rows[back].ExKey}'은(는) 직전에 머문 방({PrevRoom})으로 돌아가 포기한 땅 쪽으로만 이어져 건너뜀]";
+                if (digOut < 0) digOut = i;
+                else if (ask.DestDigOrder && ask.Dest.HasValue)
+                {
+                    float cd = Tiles(r.X, r.Y, ask.Dest.Value.x, ask.Dest.Value.y);
+                    float bd = Tiles(rows[digOut].X, rows[digOut].Y, ask.Dest.Value.x, ask.Dest.Value.y);
+                    if (cd < bd - 1e-4f) digOut = i;
+                }
             }
         }
-        else if (caught.Count > 0 && walkNew >= 0)
-        {
-            var names = new List<string>(); foreach (int i in caught) names.Add("'" + rows[i].ExKey + "'");
-            backNote = $" [M-포기한땅뿐: 출구 {string.Join(", ", names)}은(는) 직전에 머문 방({PrevRoom})으로 돌아가 포기한 땅 쪽으로만 이어져 걷지 않음]";
-            walkWhy += $" [출구 {string.Join(", ", names)}은(는) 직전에 머문 방({PrevRoom})으로 돌아가 포기한 땅 쪽으로만 이어져 건너뜀]";
-        }
-        // a known exit back into that room is not walked while another known exit is there (the same test for the way in, 설계 2-1)
+        int walkNew = ResolveWalkNew(rows, f, P, ask, mutate: true, out known, out int entrance, out int back, out float backUntil, out string backNote, out string walkRule, out string walkWhy);
         if (ask.GivenUpOnly && known.Exists(i => !LeadsBack(rows[i]))) known.RemoveAll(i => LeadsBack(rows[i]));
-        // … nor a known exit that only leads into spaces where ground was given up (the move rules keep those spaces), while another is there
         if (ask.GivenUpOnly)
         {
             var gone = GivenUpRooms(f.Now);
@@ -321,18 +404,44 @@ public abstract partial class MoveScriptState : StepScriptState
             if (known.Exists(i => !ToGivenUp(rows[i]))) known.RemoveAll(i => ToGivenUp(rows[i]));
         }
         if (known.Count == 0 && entrance >= 0) known.Add(entrance);
-        pick.NKnown = known.Count; pick.WalkNew = walkNew >= 0; pick.DigNew = digNew >= 0;
+        pick.NKnown = known.Count; pick.WalkNew = walkNew >= 0; pick.DigNew = hasJudgeDigNew;
         string rest = ask.Words;
+        if (ask.DigMode && digWallMass >= 0)
+        {
+            NoteRun(rows[digWallMass]);
+            return ask.Take(digWallMass, RuleName(ask, "R6d-파서새곳"), rest + " 시야 너머가 안 보이는 벽 덩어리를 파고 들어가 새 곳으로" + backNote, CatExplore, "dig-new");
+        }
+        float walkSec = walkNew >= 0 && rows[walkNew].Path > 0 ? AIMoveEstimate.Seconds(rows[walkNew].Path) : -1f;
+        float digSec = digNew >= 0 && rows[digNew].EstSeconds > 0f ? rows[digNew].EstSeconds : -1f;
+        bool digFaster = !PreferDig && timeCmp && walkNew >= 0 && digNew >= 0
+            && walkSec > 0f && digSec > 0f && digSec + P.DigFasterMarginSeconds < walkSec;
+        bool digFirst = PreferDig || digFaster;
         for (int pass = 0; pass < 2; pass++)
         {
-            bool digFirst = PreferDig;
             if (pass == (digFirst ? 1 : 0) && walkNew >= 0) NoteRun(rows[walkNew]);
             if (pass == (digFirst ? 1 : 0) && walkNew >= 0) return ask.Take(walkNew, RuleName(ask, walkRule), rest + " 걸어서 갈 새 곳으로" + (walkWhy != "" ? " — " + walkWhy : ""), CatExplore, "walk-new");
             if (pass == (digFirst ? 0 : 1))
             {
                 if (digNew >= 0) NoteRun(rows[digNew]);
-                if (digNew >= 0) return ask.Take(digNew, RuleName(ask, "R6d-파서새곳"), rest + (digFirst ? " 걸어서는 맴돌아 벽을 파서 새 곳으로" : " 걸어서 갈 새 곳도 없어 벽을 파서 새 곳으로") + backNote, CatExplore, "dig-new");
-                if (digOut >= 0 && (digFirst || walkNew < 0)) return ask.Take(digOut, RuleName(ask, "R6e-파서나감"), rest + " 새 곳이 없어 벽을 파서 이곳에서 나감" + backNote, CatExplore, "dig-out");
+                if (digNew >= 0)
+                {
+                    string digWhy = PreferDig
+                        ? (rows[digNew].HasFill ? " 걸어서는 맴돌아 파기·메우기로 새 곳으로" : " 걸어서는 맴돌아 벽을 파서 새 곳으로")
+                        : digFaster
+                            ? $" 열린 길({walkSec:F1}초)보다 파기·메우기({digSec:F1}초)가 빨라 새 곳으로"
+                            : (rows[digNew].HasFill ? " 걸어서 갈 새 곳도 없어 메우고 새 곳으로" : " 걸어서 갈 새 곳도 없어 벽을 파서 새 곳으로");
+                    return ask.Take(digNew, RuleName(ask, "R6d-파서새곳"), rest + digWhy + backNote, CatExplore, "dig-new");
+                }
+                if (digOut >= 0 && (PreferDig || walkNew < 0))
+                    return ask.Take(digOut, RuleName(ask, "R6e-파서나감"), rest + (rows[digOut].HasFill ? " 새 곳이 없어 파기·메우기로 이곳에서 나감" : " 새 곳이 없어 벽을 파서 이곳에서 나감") + backNote, CatExplore, "dig-out");
+                if (digBlind >= 0)
+                {
+                    NoteRun(rows[digBlind]);
+                    string blindWhy = PreferDig
+                        ? (rows[digBlind].HasFill ? " 걸어서는 맴돌아 파기·메우기로 새 곳으로" : " 걸어서는 맴돌아 벽을 파서 새 곳으로")
+                        : (rows[digBlind].HasFill ? " 걸어서 갈 새 곳도 없어 메우고 새 곳으로" : " 걸어서 갈 새 곳도 없어 벽을 파서 새 곳으로");
+                    return ask.Take(digBlind, RuleName(ask, "R6d-파서새곳"), rest + blindWhy + backNote, CatExplore, "dig-new");
+                }
             }
         }
         if (known.Count > 0 && KnownExitPicks < P.KnownExitTries)
@@ -376,10 +485,15 @@ public abstract partial class MoveScriptState : StepScriptState
         return false;
     }
     protected bool BackToGivenUp(MoveRow r, float now, MoveScriptParams P, out float until)
+        => BackToGivenUpCore(r, now, P, out until, readOnly: false);
+
+    bool BackToGivenUpCore(MoveRow r, float now, MoveScriptParams P, out float until, bool readOnly, bool extraGiveUp = false, float exGx = 0f, float exGy = 0f)
     {
         until = 0f;
         if (!r.HasFrontier) return false;
-        float left = GivenUpFor(r.FX, r.FY, now, P);
+        float left = GivenUpFor(r.FX, r.FY, now, P, readOnly);
+        if (left <= 0f && extraGiveUp && NearGiveUpCell(r.FX, r.FY, exGx, exGy, P))
+            left = Math.Max(P.HeadDropSeconds, 0.001f);
         if (left > 0f) until = now + left;
         if (until <= now) return false;
         if (r.ToRooms != null && r.ToRooms.Length > 0) return LeadsBack(r);

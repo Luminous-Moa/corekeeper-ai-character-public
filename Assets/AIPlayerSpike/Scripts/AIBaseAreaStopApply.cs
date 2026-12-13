@@ -12,32 +12,33 @@ public static class AIBaseAreaStopApply
 {
     public static bool Is(string act) => AIBaseAreaStop.IsAction(act);
 
-    /// <summary>One area_stop / area_start / area_redo of an answer (the gate passed): applied, its lines said; evt gets the report's event line. True: it changed the state.</summary>
-    public static bool Apply(BaseInput b, HostOrder from, Action<string> evt)
+    /// <summary>One area_stop / area_start / area_redo of an answer (the gate passed): applied, its lines said; evt gets the policy event's kind, the host instruction and what came of it. True: it changed the state.</summary>
+    public static bool Apply(BaseInput b, HostOrder from, Action<PolicyEventKind, int, BaseAreaReply> evt)
     {
         string act = (b?.Do ?? "").Trim().ToLowerInvariant();
         var who = AIAgent.Cur;
-        bool changed;
+        int orderId = from?.Id ?? 0;
+        BaseAreaReply reply;
         if (act == AIBaseAreaStop.Stop)
         {
-            var lines = AIBaseArea.StopArea(who?.Id ?? "host", out changed);
-            foreach (var l in lines) AIPlanner.SayFor(who, l);
-            evt?.Invoke(changed ? $"기지 범위 인식 멈춤(호스트 지시 #{from?.Id})" : "기지 범위 인식 멈춤 안 바뀜: " + (lines.Count > 0 ? lines[0] : ""));
+            reply = AIBaseArea.StopArea(who?.Id ?? "host");
+            foreach (var l in reply.Lines()) AIPlanner.SayFor(who, l);
+            evt?.Invoke(PolicyEventKind.BaseAreaStop, orderId, reply);
         }
         else if (act == AIBaseAreaStop.Redo)
         {
-            string reply = AIBaseArea.Redo(who?.Id, from, b?.Note, out changed);
-            AIPlanner.SayFor(who, reply);
-            evt?.Invoke(changed ? $"기지 범위 다시 봄(호스트 지시 #{from?.Id})" : "기지 범위 다시 보기 안 함: " + reply);
+            reply = AIBaseArea.Redo(who?.Id, from, b?.Note);
+            AIPlanner.SayFor(who, reply.FirstLine);
+            evt?.Invoke(PolicyEventKind.BaseAreaRedo, orderId, reply);
         }
         else
         {
-            string line = AIBaseArea.StartArea(who?.Id ?? "host", out changed);
-            AIPlanner.SayFor(who, line);
-            evt?.Invoke(changed ? $"기지 범위 인식 다시 켬(호스트 지시 #{from?.Id})" : "기지 범위 인식 켜기 안 바뀜: " + line);
+            reply = AIBaseArea.StartArea(who?.Id ?? "host");
+            AIPlanner.SayFor(who, reply.FirstLine);
+            evt?.Invoke(PolicyEventKind.BaseAreaStart, orderId, reply);
         }
-        AIPlayerSpikeMod.Log($"BASEAREA {act} by {who?.Id} for host instruction #{from?.Id}: {(changed ? "applied" : "no change")}");
-        return changed;
+        AIPlayerSpikeMod.Log($"BASEAREA {act} by {who?.Id} for host instruction #{from?.Id}: {(reply.Changed ? "applied" : "no change")}");
+        return reply.Changed;
     }
 
     /// <summary>

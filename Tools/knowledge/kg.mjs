@@ -810,7 +810,7 @@ export function rulesForWord(g, text, view) {
   return ruleKeys(g, view).filter((k) => !g.nodes[k].facts && (g.nodes[k].topics || []).some((t) => ws.includes(t.toLowerCase())));
 }
 
-export function rule(g, text, view) {
+export function rule(g, text, view, { compactMiss = false } = {}) {
   const ks = ruleKeys(g, view);
   if (!ks.length) return ['(규칙 자료 없음 — rules.json으로 그래프를 다시 만들어야 함)'];
   const index = () => {
@@ -837,7 +837,7 @@ export function rule(g, text, view) {
     for (const w of words) { if (topics.some((t) => t === w)) s += 3; else if (topics.some((t) => t.includes(w) || w.includes(t))) s += 2; else if (body.includes(w)) s += 1; }
     return [k, s];
   }).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1]);
-  if (!scored.length) return [`'${text}': 맞는 규칙 없음`, ...index()];
+  if (!scored.length) return compactMiss ? [] : [`'${text}': 맞는 규칙 없음`, ...index()];
   return scored.slice(0, 6).map(([k]) => `${k} ${ruleLine(g, k, view)}`).concat(scored.length > 6 ? [`(맞는 규칙 ${scored.length - 6}개 더: ${scored.slice(6).map(([k]) => k).join(', ')})`] : []);
 }
 

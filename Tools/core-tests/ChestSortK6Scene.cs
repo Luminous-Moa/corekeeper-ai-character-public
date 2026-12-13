@@ -51,29 +51,28 @@ public static class ChestSortK6Scene
     }
     // the members' own memory keys (the off rows say an identifier only for these; with stock every table chest is one)
     internal static HashSet<string> Mine(bool mine) => mine ? new HashSet<string>(StringComparer.Ordinal) { ChestSortTests.K(-4, 1), ChestSortTests.K(201, 1), "station:Furnace@2,-1" } : new HashSet<string>(StringComparer.Ordinal);
-    internal static TeamText SceneTeam(bool stock, Func<ShareBoard, ShareBoard> prep = null, int main = 18, int outposts = 3, bool mine = false, IList<ShareBase> bases = null)
+    internal static TeamFacts SceneTeam(bool stock, Func<ShareBoard, ShareBoard> prep = null, int main = 18, int outposts = 3, bool mine = false, IList<ShareBase> bases = null)
     {
         var b = SceneBoard(stock, out var st, main, outposts); if (prep != null) b = prep(b);
-        return AIShareBoard.BuildTeam(b, "Claude", Mine(mine), bases ?? Bases, 0, 0, SceneShared(), "", ms => AIBaseStock.Ago(T, ms), T, st);
+        return AIShareBoard.BuildTeam(b, "Claude", Mine(mine), bases ?? Bases, 0, 0, SceneShared(), null, ms => AIBaseStock.Ago(T, ms), T, st);
     }
-    // the off text of the first scene: team (BuildTeam → TeamJson), plan, events — as the report carries them
+    // the off text of the first scene: team (BuildTeam → RenderTeamJson), plan, events — as the report carries them
     internal static string SceneText(bool stock, Func<ShareBoard, ShareBoard> prep = null)
     {
         var t = SceneTeam(stock, prep);
         var sb = new StringBuilder();
-        sb.Append(AIShareBoard.TeamJson(t, Esc)).Append('\n');
+        sb.Append(AIShareBoard.RenderTeamJson(t, Esc)).Append('\n');
         sb.Append("\"plan\":").Append(ScenePlan().ReportJson(Esc)).Append('\n');
         sb.Append($"\"events\":[{string.Join(",", SceneEvents.ConvertAll(e => $"\"{Esc(e)}\""))}]").Append('\n');
         return sb.ToString();
     }
-    // 검수 L4: the team field and what FitTeam kept — the chars, the drops, the identifiers shown (places / chests leave them out) and the
-    // station keys by kind (the place check's snapshot)
-    internal static string TeamMeta(TeamText t)
+    internal static string TeamMeta(TeamFacts t)
     {
+        var m = AIShareBoard.MeasureTeam(t);
         var ids = new List<string>(t.ShownIds); ids.Sort(StringComparer.Ordinal);
         var kinds = new List<string>(); var ks = new List<string>(t.ShownByKind.Keys); ks.Sort(StringComparer.Ordinal);
         foreach (var k in ks) { var l = new List<string>(t.ShownByKind[k]); l.Sort(StringComparer.Ordinal); kinds.Add($"{k}=[{string.Join(",", l)}]"); }
-        return $"chars base {t.BaseChars} members {t.MembersChars} shared {t.SharedChars} · dropped [{string.Join(",", t.Dropped)}] · shown [{string.Join(",", ids)}] · by kind {string.Join(" ", kinds)}\n";
+        return $"chars base {m.BaseChars} members {m.MembersChars} shared {m.SharedChars} · dropped [{string.Join(",", t.Dropped)}] · shown [{string.Join(",", ids)}] · by kind {string.Join(" ", kinds)}\n";
     }
     // every scene: the first (18 + outpost 3: the outpost dropped by the budget) with plan and events; then the base label path (3 main chests +
     // an outpost, both kept), a base near the budget (10), a main base alone; each with the table (basestock.on) and without, with and without
@@ -86,7 +85,7 @@ public static class ChestSortK6Scene
             foreach (bool mine in new[] { false, true })
             {
                 var t = SceneTeam(true, null, main, outp, mine, outp > 0 ? Bases : new List<ShareBase> { Bases[0] });
-                sb.Append($"[main {main} outpost {outp} basestock.on{(mine ? " mine" : "")}]\n").Append(AIShareBoard.TeamJson(t, Esc)).Append('\n').Append(TeamMeta(t));
+                sb.Append($"[main {main} outpost {outp} basestock.on{(mine ? " mine" : "")}]\n").Append(AIShareBoard.RenderTeamJson(t, Esc)).Append('\n').Append(TeamMeta(t));
             }
         return sb.ToString();
     }

@@ -103,6 +103,72 @@ public sealed partial class AIPlanQueue
         Held = null;
     }
 
+    public static AIPlanQueue CloneOf(AIPlanQueue src)
+    {
+        if (src == null) return null;
+        var map = new Dictionary<PlanStep, PlanStep>();
+        PlanStep Map(PlanStep st)
+        {
+            if (st == null) return null;
+            if (!map.TryGetValue(st, out var c)) map[st] = c = PlanStep.CopyOf(st);
+            return c;
+        }
+        List<PlanStep> MapList(List<PlanStep> list)
+        {
+            if (list == null) return null;
+            var dst = new List<PlanStep>(list.Count);
+            for (int i = 0; i < list.Count; i++) dst.Add(Map(list[i]));
+            return dst;
+        }
+        var copy = new AIPlanQueue();
+        copy.Source = src.Source;
+        copy.Index = src.Index;
+        copy.StoppedWhy = src.StoppedWhy;
+        copy.StoppedAt = Map(src.StoppedAt);
+        copy.StoppedRest = MapList(src.StoppedRest);
+        copy.StoppedSource = src.StoppedSource;
+        copy.StoppedDone = MapList(src.StoppedDone);
+        copy.Paused = src.Paused;
+        copy._stopAnswer = src._stopAnswer;
+        if (src.Held != null)
+        {
+            var held = new PlanHeld();
+            held.Source = src.Held.Source;
+            held.Steps = MapList(src.Held.Steps);
+            held.Index = src.Held.Index;
+            held.Result = StepResult.CopyOf(src.Held.Result);
+            held.At = src.Held.At;
+            held.FirstReport = src.Held.FirstReport;
+            held.Done = src.Held.Done;
+            copy.Held = held;
+        }
+        copy.RestartStep = Map(src.RestartStep);
+        for (int i = 0; i < src._steps.Count; i++) copy._steps.Add(Map(src._steps[i]));
+        foreach (var st in src.ByCode)
+            if (st != null) copy.ByCode.Add(Map(st));
+        foreach (var kv in src.CodeKind)
+            if (kv.Key != null) copy.CodeKind[Map(kv.Key)] = kv.Value;
+        if (src.Interleave != null)
+        {
+            var inter = new PlanInterleave();
+            inter.Step = Map(src.Interleave.Step);
+            inter.Take = Map(src.Interleave.Take);
+            inter.Anchor = Map(src.Interleave.Anchor);
+            inter.TakeKey = src.Interleave.TakeKey;
+            inter.AskKey = src.Interleave.AskKey;
+            inter.TakeStation = src.Interleave.TakeStation;
+            inter.TakeOutput = src.Interleave.TakeOutput;
+            inter.At = src.Interleave.At;
+            inter.LeftAtStart = src.Interleave.LeftAtStart;
+            inter.End = src.Interleave.End;
+            inter.Why = src.Interleave.Why;
+            inter.StartedAt = src.Interleave.StartedAt;
+            inter.CountWas = src.Interleave.CountWas;
+            copy.Interleave = inter;
+        }
+        return copy;
+    }
+
     // The report's "plan" while held: {"stopped":{"at","why":"붙잡힘 — …","left"}} (plus "short" when materials are short)
     private string HeldReportJson(System.Func<string, string> esc, string why, string planShort = null)
     {

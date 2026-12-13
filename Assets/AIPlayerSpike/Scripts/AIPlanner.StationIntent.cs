@@ -22,7 +22,7 @@ using UnityEngine;
 public static partial class AIPlanner
 {
     internal static readonly StationPlanBoard StationBoard = new StationPlanBoard();
-    private static bool StationIntentOn => AITestSwitches.CraftScript && AITestSwitches.StationIntent;
+    private static bool StationIntentOn => AITestSwitches.StationIntent;
     private enum SiAt { Set, Refused, LimitAsk, OverlapKeep }
     private static long SiNowMs => (long)Math.Round(UnixNowF * 1000);
     private static bool SiHeld(string member) { var a = AIAgent.Find(member); return a != null && a.Hold; }
@@ -101,7 +101,7 @@ public static partial class AIPlanner
             var keys = p.Keys;
             foreach (var k in keys) si.Keys.Add(k);
             if (text != null) { _rejected = AppendRejected(_rejected, text); note = AppendRejected(note, text); }
-            AddEvent(StationIntentRules.EventText(p), true);
+            AddEventRecord(EventRecord.CraftStationIntentTaken(SiEventSnap.From(p), _reqReport), force: true);
             double sec = ms / 1000.0;
             string call;
             if (same) call = "again-same";
@@ -131,9 +131,9 @@ public static partial class AIPlanner
             if (si.CallQueued && _pendingTrigger != StationIntentParams.Trigger)
             {
                 si.CallQueued = false;
-                bool sent = _req != null && _reqTrigger == StationIntentParams.Trigger;
+                bool sent = HasWaitingRequest && S.Delivery.Trigger == StationIntentParams.Trigger;
                 if (sent) StationIntentRules.NoteCall(si.Calls, ms / 1000.0);
-                AIPlayerSpikeMod.Log($"STATION-INTENT {(sent ? "sent" : "replaced")} {AIAgent.Cur.Name}: {(sent ? StationIntentParams.Trigger : $"{_pendingTrigger ?? _reqTrigger ?? "-"} goes instead")}");
+                AIPlayerSpikeMod.Log($"STATION-INTENT {(sent ? "sent" : "replaced")} {AIAgent.Cur.Name}: {(sent ? StationIntentParams.Trigger : $"{_pendingTrigger ?? S.Delivery?.Trigger ?? _reqTrigger ?? "-"} goes instead")}");
             }
             string sig = SiSig();
             if (sig == si.RowSig && ms - si.RowAtMs < StationIntentParams.RefreshMs) return;

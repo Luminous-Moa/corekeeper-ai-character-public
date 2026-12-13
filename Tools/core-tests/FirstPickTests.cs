@@ -118,17 +118,27 @@ public static class FirstPickTests
 
     static void Keys()
     {
-        var k = new AIFindTellKeys(); var a = (5606, 1, 1); var b = (2203, 50, 50); var c = (5501, 90, 90);
-        k.Queue.Add(a); k.ToAlert(); k.Take();                    // the words ride report 1
-        k.Queue.Add(b); k.ToAlert();                              // more words wait for the next report
-        k.Lost();                                                 // report 1 lost: its words go again with the waiting ones
-        bool lostBack = k.Alert.Count == 2 && k.Flight.Count == 0;
-        k.Take(); var told = k.Answered();                        // report 2 carried both and was taken
-        C(lostBack && told.Count == 2 && told.Contains(a) && told.Contains(b) && k.Count == 0, "FP10 the keys ride with the report's words: a lost report gives them back, a taken one tells them all");
-        k.Queue.Add(c); k.Queue.Add(a); var said = k.TakeQueue();
-        k.Queue.Add(b); k.ToAlert(); k.Take(); k.Queue.Add(c);
-        var dropped = k.ReleaseAll();
-        C(said.Count == 2 && dropped.Count == 2 && k.Count == 0, "FP10 the fixed line takes the queue; Reset drops every key on its way (queue, words, flight)");
+        var q = new FindAlertQueue { World = "w1" };
+        var a = (5606, 1, 1); var b = (2203, 50, 50); var c = (5501, 90, 90);
+        q.Stage(FindAlertEvent.CreateSeen(a.Item1, "AmberBoulder", a.Item2, a.Item3, 1, 1, false, 0, 0));
+        q.FlushStagedToPending();
+        q.Take();
+        q.Stage(FindAlertEvent.CreateSeen(b.Item1, "GoldOreBoulder", b.Item2, b.Item3, 1, 1, false, 0, 0));
+        q.FlushStagedToPending();
+        q.Lost();
+        bool lostBack = q.HasPending && !q.HasInFlight && q.TotalKeyCount == 2;
+        q.Take();
+        var told = q.Answered();
+        C(lostBack && told.Count == 2 && told.Contains(a) && told.Contains(b) && q.TotalKeyCount == 0, "FP10 the keys ride with the report's alerts: a lost report gives them back, a taken one tells them all");
+        q.Stage(FindAlertEvent.CreateSeen(c.Item1, "GiantMushroom", c.Item2, c.Item3, 1, 1, false, 0, 0));
+        q.Stage(FindAlertEvent.CreateSeen(a.Item1, "AmberBoulder", a.Item2, a.Item3, 1, 1, false, 0, 0));
+        var said = q.FlushStagedForSay(out _);
+        q.Stage(FindAlertEvent.CreateSeen(b.Item1, "GoldOreBoulder", b.Item2, b.Item3, 1, 1, false, 0, 0));
+        q.FlushStagedToPending();
+        q.Take();
+        q.Stage(FindAlertEvent.CreateSeen(c.Item1, "GiantMushroom", c.Item2, c.Item3, 1, 1, false, 0, 0));
+        var dropped = q.ReleaseAll(out string prevWorld);
+        C(said.Count == 2 && dropped.Count == 2 && prevWorld == "w1" && q.World == null && q.TotalKeyCount == 0, "FP10 the fixed line takes the queue; Reset drops every key on its way (queue, pending, flight)");
     }
 
     static void Tick()
@@ -149,18 +159,18 @@ public static class FirstPickTests
             "FP12 a picked find's break asks for the root hand (a pick or a free hand)");
         string bs = Src("AIBreakSkills.cs");
         C(Regex.IsMatch(bs, @"AIRareKinds\.PickFarm\(_id\)\)\s*\{[^}]*AIBody\.HandSlot\(server, player, true, out tool, out string pswap, wall: false\)"), "FP12 BreakSkill hits a picked find with a pick or bare hands (a melee weapon passes over it)");
-        C(bs.Contains("if (OnRoute && AIRareKinds.TellOnly(_id)) AIPlanner.FindGot(_id, _findTileSet ? _findTile : AIBody.TileOf(_lastTp)") && bs.Contains("_findTile = AIRareFinds.BaseTile(")
+        C(bs.Contains("if (OnRoute && AIRareKinds.TellOnly(_id))") && bs.Contains("AIPlanner.FindGot(_id, _findTileSet ? _findTile : AIBody.TileOf(_lastTp)") && bs.Contains("_findTile = AIRareFinds.BaseTile(")
             && Src("AITunnelSkill.cs").Contains("new BreakSkill(bk.e) { OnRoute = true }"), "FP12 a host-kept find broken on a dug way is told with what it gave, at its base tile (검수 사소 3)");
         string mem = Src("AIMemory.cs"), pl = Src("AIPlanner.cs");
         C(mem.Contains("AIRareFinds.Sighted?.Invoke((int)od.objectID, bt, size, isNew);") && mem.Contains("AIRareFinds.Sighted = (id, t, s, isNew) => AIPlanner.FindSeen("), "FP13 every sighting goes to the planner's tell");
-        C(pl.Contains("if (!AIRareFinds.TryTake(told, (int)id, tile, isNew, Watching || AITestControl.UpperOff)) return;") && pl.Contains("FindTold(s._findKeys.TakeQueue());   // said: told")
-            && pl.Contains("if (taken) FindTold(S._findKeys.Answered());") && pl.Contains("else S._findKeys.Lost();") && pl.Contains("internal static string TakeFindAlert() { S._findKeys.Take(); return S.FindAlert.Take(); }"),
+        C(pl.Contains("if (!AIRareFinds.TryTake(told, (int)id, tile, isNew, Watching || AITestControl.UpperOff)) return;") && pl.Contains("var keys = s.FindAlert.FlushStagedForSay(out var sayBundle);")
+            && pl.Contains("FindTold(S.FindAlert.Answered());") && pl.Contains("S.FindAlert.Lost();") && pl.Contains("internal static FindEventFacts TakeFindAlertEvents() => new FindEventFacts(S.FindAlert.Take());"),
             "FP13 told once a place, only when sent for sure: the taken report's keys (or the fixed line's), lost ones back");
-        C(Regex.IsMatch(pl, @"S\.GearAlert\.Clear\(\); S\.SmeltAlert\.Clear\(\);\s*FindReset\(\);") && pl.Contains("s.FindAlert.Clear(); s._findQ.Clear(); s._findSayQ.Clear(); s._findFirstAt = -1f;")
-            && pl.Contains("FindToldOf(s._findKeys.World ?? AIPlayerSpikeMod.WorldId).Drop(keys);"), "FP13 Reset clears the rare find words and keys (검수 중요 2); those not told stay owed in their world");
-        C(pl.Contains("if (s._findKeys.World != null && s._findKeys.World != (w ?? \"\")) FindReset();") && pl.Contains("catch (Exception e) { s._findKeys.Queue.Remove(key); told.Drop(new[] { key });")
-            && pl.Contains("string g = AIRareFinds.GiveKoOf(item);"), "FP13 재검수 N5·N6·N3: a failure after Begin gives the place back (owed); another world's words and keys go first; the gives' Korean names");
-        C(pl.Contains("System.IO.File.Replace(tmp, p, null); else System.IO.File.Move(tmp, p);") && pl.Contains("var step = AIRareFinds.Next(") && Src("AIReportGather.cs").Contains("F.FindAlert = AIPlanner.TakeFindAlert();"),
+        C(Regex.IsMatch(pl, @"S\.GearAlert\.Clear\(\); S\.SmeltAlert\.Clear\(\);\s*FindReset\(\);") && pl.Contains("var keys = s.FindAlert.ReleaseAll(out string prevWorld);")
+            && pl.Contains("FindToldOf(prevWorld ?? AIPlayerSpikeMod.WorldId).Drop(keys);"), "FP13 Reset clears the rare find alerts and keys; those not told stay owed in their world");
+        C(pl.Contains("if (s.FindAlert.World != null && s.FindAlert.World != (w ?? \"\")) FindReset();") && pl.Contains("catch (Exception e) { s.FindAlert.RemoveStaged(ev); told.Drop(new[] { key });")
+            && pl.Contains("string g = AIRareFinds.GiveKoOf(item);"), "FP13 failure after Begin gives the place back (owed); another world's alerts and keys go first; the gives' Korean names");
+        C(pl.Contains("System.IO.File.Replace(tmp, p, null); else System.IO.File.Move(tmp, p);") && pl.Contains("var step = AIRareFinds.Next(") && Src("AIReportGather.cs").Contains("F.FindAlertFacts = AIPlanner.TakeFindAlertEvents();"),
             "FP13 finds-told.json written whole (temp + replace), the tick by Core's steps, the report's find_alert");
     }
 

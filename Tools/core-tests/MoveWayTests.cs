@@ -26,7 +26,19 @@ public static class MoveWayTests
     static List<MoveRow> L(params MoveRow[] r) => new List<MoveRow>(r);
     static WalkEnd Halt(MoveHalt h, string run, float t, (int x, int y, int dir)[] mouth = null, (int x, int y)[] corridor = null, (int x, int y) at = default)
         => new WalkEnd { Status = WalkEndStatus.Halted, Halt = h, HaltId = run + ":" + h + ":" + t, RunKey = run, Time = t, At = at, Mouth = mouth, Corridor = corridor };
-    static WalkEnd Fail(string run, string reason = "길 없음") => new WalkEnd { RunKey = run, Status = WalkEndStatus.Failed, Reason = reason, FailKey = reason };
+    static WalkEnd Fail(string run, string reason = "길 없음") => new WalkEnd { RunKey = run, ChoiceKey = run, Status = WalkEndStatus.Failed, Reason = reason, FailKey = reason };
+    static void EndViaEntrance(MoveRunState st, AIWayMemory m, IWayNow me, WalkEnd e, float now, int act)
+    {
+        (int x, int y, string key)? dest = st.TryGetDestInfo(e.RunKey, out int dx, out int dy, out string dk) ? (dx, dy, dk) : ((int x, int y, string key)?)null;
+        if (WayNotes.PlanEndRecord(e, walk: true, notWalk: false, blastHeld: false, dest, out var why, out var place, out var ev))
+        {
+            string fk = e.FailKey ?? "";
+            string sub = WayNotes.Shape(fk.Length > 80 ? fk.Substring(0, 80) : fk);
+            var r = m.Note(place, why, sub, ev, act, "실패: " + (e.Reason ?? ""), now, me.Unix + (long)now);
+            e.WayId = r?.Id ?? -1;
+        }
+        st.NoteEnd(e, 1, now, P);
+    }
     static bool Picked(List<MoveRow> rows, MovePick p, MoveRow r) => p.Index >= 0 && rows[p.Index] == r;
 
     public static void Run()
@@ -103,7 +115,7 @@ public static class MoveWayTests
         m.Note(WayPlace.Tile(0, 52), WayReason.NoPath, "", new WayEvidence(), WayNotes.ActDest, "아는 길 없음", 0f, me.Unix);
         var st = new MoveRunState(31); var d = DestRow(0, 50); var rows = L(d, Ctl("wait"));
         var p0 = st.Decide(rows, Goto(1f, m, me), P);
-        st.NoteEnd(Fail(st.CommitRunKey), 1, 2f, P);
+        EndViaEntrance(st, m, me, Fail(st.CommitRunKey), 2f, WayNotes.ActDest);
         var p1 = st.Decide(rows, Goto(30f, m, me), P);
         var p2 = st.Decide(rows, Goto(48f, m, me), P);
         var atDest = m.Facts(WayPlace.Tile(0, 52), new WayNowAt(me, 48f));
@@ -432,10 +444,10 @@ public static class MoveWayTests
         var md = new AIWayMemory();
         var sd = new MoveRunState(211); var d = DestRow(0, 50);
         sd.Decide(L(d, Ctl("wait")), Goto(0f, md, me), P);
-        sd.NoteEnd(new WalkEnd { RunKey = sd.CommitRunKey, Status = WalkEndStatus.Failed, Reason = "막힘", FailKey = "막힘(3,4에서 0.1초)" }, 1, 2f, P);
+        EndViaEntrance(sd, md, me, new WalkEnd { RunKey = sd.CommitRunKey, ChoiceKey = sd.CommitRunKey, Status = WalkEndStatus.Failed, Reason = "막힘", FailKey = "막힘(3,4에서 0.1초)" }, 2f, WayNotes.ActDest);
         var sd2 = new MoveRunState(214);
         sd2.Decide(L(d, Ctl("wait")), Goto(10f, md, me), P);
-        sd2.NoteEnd(new WalkEnd { RunKey = sd2.CommitRunKey, Status = WalkEndStatus.Failed, Reason = "막힘", FailKey = "막힘(7,8에서 2.5초)" }, 1, 12f, P);
+        EndViaEntrance(sd2, md, me, new WalkEnd { RunKey = sd2.CommitRunKey, ChoiceKey = sd2.CommitRunKey, Status = WalkEndStatus.Failed, Reason = "막힘", FailKey = "막힘(7,8에서 2.5초)" }, 12f, WayNotes.ActDest);
         int destCount2 = md.Live.Count;
         var destRec = md.Find(WayPlace.Tile(0, 52), new WayNowAt(me, 13f));
         int destHits2 = destRec?.Count ?? 0;
@@ -447,8 +459,8 @@ public static class MoveWayTests
         var (sx, own) = Started(mx, me, 212);
         var sx2 = new MoveRunState(213); var ex2 = Ex(10, 0, 0);
         sx2.Decide(L(ex2, Ctl("wait")), F(1f, mx, me), P);
-        sx.NoteEnd(new WalkEnd { RunKey = own.Key, Status = WalkEndStatus.Failed, WayId = -1, Reason = "막힘", FailKey = "막힘(3,4에서 0.1초)" }, 1, 2f, P);
-        sx2.NoteEnd(new WalkEnd { RunKey = ex2.Key, Status = WalkEndStatus.Failed, WayId = -1, Reason = "막힘", FailKey = "막힘(7,8에서 2.5초)" }, 1, 12f, P);
+        EndViaEntrance(sx, mx, me, new WalkEnd { RunKey = own.Key, ChoiceKey = own.ExKey, Status = WalkEndStatus.Failed, Reason = "막힘", FailKey = "막힘(3,4에서 0.1초)" }, 2f, WayNotes.ActExplore);
+        EndViaEntrance(sx2, mx, me, new WalkEnd { RunKey = ex2.Key, ChoiceKey = ex2.ExKey, Status = WalkEndStatus.Failed, Reason = "막힘", FailKey = "막힘(7,8에서 2.5초)" }, 12f, WayNotes.ActExplore);
         int expCount2 = 0; WayFail expRec = null;
         foreach (var r in mx.Live) if (r.Reason == WayReason.Failed) { expCount2++; expRec = r; }
         int expHits2 = expRec?.Count ?? 0;

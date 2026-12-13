@@ -12,7 +12,7 @@ public static class DigFill5bTests
         HostWatch();
         FencedAndPermit();
         PartialBoundary();
-        CombatQ5AndGatherSplit();
+        RetreatAndGatherSplit();
         DigFillFiveHoles();
     }
 
@@ -218,44 +218,20 @@ public static class DigFill5bTests
             $"DF5B-PartialBoundary: swCvP={swCompleteVsPartial.Dig} swPvC={swPartialVsComplete.Dig} kpCvP={kpCompleteVsPartial} kpPvC={kpPartialVsComplete} initOrder={initOrder}");
     }
 
-    static void CombatQ5AndGatherSplit()
+    static void RetreatAndGatherSplit()
     {
-        // PlanOpen uses CombatDig (3rd bool); OnMined returns Mined.None when combatDig=true.
-        bool poNormal = DigFillRules.PlanOpen(true, false, false, true, -1, 5);
-        bool poCombat = !DigFillRules.PlanOpen(true, false, true, true, -1, 5);
-        bool omCombat = DigFillRules.OnMined(true, true, true, true, false, combatDig: true) == DigFillRules.Mined.None
-            && DigFillRules.OnMined(true, true, false, false, false, combatDig: true) == DigFillRules.Mined.None;
-        var wCombat = new DigFillWalk { FillOn = true, CombatDig = true };
-        bool walkNoDebt = wCombat.Mined(1, 2, 9, 1, true, false, true) == DigFillRules.Mined.None && !wCombat.AnyOpen && !wCombat.StartTrapped(true);
-
-        // Combat.cs Q5 wiring: ReachKind.Open/Door skip, !partial && Open on et + 4 neighbors with AheadOpen, digCombat=true.
+        bool poNormal = DigFillRules.PlanOpen(true, false, true, -1, 5);
+        var walk = new DigFillWalk { FillOn = true };
+        bool owed = walk.Mined(1, 2, 9, 1, true, false, true) == DigFillRules.Mined.Owe
+            && walk.OweAtEnd.Count == 1 && walk.OweAtEnd[0].Placed && walk.Dug.Count == 0;
+        bool fill = walk.StartTrapped(true)
+            && walk.Mined(2, 2, 9, 1, true, false, true) == DigFillRules.Mined.Fill
+            && walk.Dug.Count == 1 && walk.OweAtEnd.Count == 1;
         string combat = NoComments(Src("AIBrain.Candidates.Combat.cs"));
-        bool combatOk = combat.Contains("if (er.kind == ReachKind.Open || er.kind == ReachKind.Door) continue;")
-            && combat.Contains("foreach (var step in AheadOpen(et)) yield return step;")
-            && combat.Contains("if (openWay != null && !openWay.partial && openWay.Open) continue;")
-            && combat.Contains("foreach (var step in AheadOpen(nt)) yield return step;")
-            && combat.Contains("if (nw != null && !nw.partial && nw.Open) { hasOpenNeighbor = true; break; }")
-            && combat.Contains("digOpenEnough = true, digCombat = true");
-
-        // TunnelSkill CombatDig watch wiring: lightweight tick watch (enemy death + fast in-view door reach, no sync Plan),
-        // step-boundary CombatStepCheck deduplicated per frame (_combatStepFrame), and _startPending reset in StopCombatDig and CombatStepCheck.
         string ts = NoComments(Src("AITunnelSkill.cs"));
-        string watchBody = MethodBody(ts, "private bool CombatWatch(");
-        string stepCheckBody = MethodBody(ts, "private bool CombatStepCheck(");
-        string stopCombatBody = MethodBody(ts, "private void StopCombatDig(");
-        string noteBrokenBody = MethodBody(ts, "private void NoteBrokenMineChild(");
-        bool tsOk = ts.Contains("public Entity CombatTarget;")
-            && ts.Contains("_fw.CombatDig = CombatDig;")
-            && ts.Contains("if (CombatDig && CombatWatch(server, player, now)) return BodyInput.Idle;")
-            && stepCheckBody.Contains("if (_combatStepFrame == frame) return false;")
-            && stepCheckBody.Contains("_startPending = false;")
-            && stopCombatBody.Contains("_startPending = false;")
-            && stopCombatBody.Contains("NoteBrokenMineChild(server, _child, false);")
-            && noteBrokenBody.Contains("if (_fw.RecloseAfterMine())")
-            && watchBody.Contains("StopCombatDig(server, player, \"전투 대상이 사라져 벽 파기 중단\")")
-            && watchBody.Contains("StopCombatDig(server, player, \"전투 대상까지 열린 길이 생겨 벽 파기 중단\")")
-            && ts.Contains("AIWayLayer.Cell.ReachInViewDoors")
-            && watchBody.Length > 0 && !watchBody.Contains("HasCombatOpenWay") && !watchBody.Contains("AITunnel.Plan") && !watchBody.Contains("_child.Cleanup");
+        bool retreat = combat.Contains("TunnelPlan.FillRetreat(") && combat.Contains("digFillOnly = true")
+            && ts.Contains("FillRetreat && plan.ShutLeg") && ts.Contains("ReferenceEquals(_preClose, WallsClosed) && plan.breaks.Count > 0")
+            && MethodBody(ts, "private void NoteBrokenMineChild(").Contains("if (_fw.RecloseAfterMine())");
 
         // Gather.cs direct gather placed-wall filter + breakables 20-tile placed-wall comparison, standable side priority, digWall=false, digArrive=0.5f, digOpenEnough=false.
         string g = NoComments(Src("AIBrain.Candidates.Gather.cs"));
@@ -263,7 +239,7 @@ public static class DigFill5bTests
             && g.Contains("foreach (var step in AheadOpen(s)) yield return step;")
             && g.Contains("bool openComplete = ow != null && !ow.partial && ow.Open;")
             && g.Contains("if (openComplete && (long)ow.TotalEst - pl.TotalEst <= DigFillRules.LongerTiles) { doorBreak = true; break; }")
-            && g.Contains("digWall = false, digArrive = 0.5f, digOpenEnough = false, digCombat = false")
+            && g.Contains("digWall = false, digArrive = 0.5f, digOpenEnough = false")
             && g.Contains("옆 칸에 도착하면 끝(부수기는 따로).");
 
         // Pre-start placed-wall guards preserved (MineStale / DigStale / AIGatherRuntime.Check); per-frame GuardStop removed.
@@ -273,13 +249,13 @@ public static class DigFill5bTests
         bool guardOk = !mine.Contains("GuardStop")
             && !act.Contains("MakeGuardedMine")
             && act.Contains("Stale = MineStale")
-            && act.Contains("CombatDig = c.digCombat, CombatTarget = c.digCombat ? c.entity : Entity.Null")
-            && act.Contains("TunnelSkill.CombatOpenWayNow(server, player, c.entity)")
+            && act.Contains("CloseWall = c.digFillOnly ? TunnelSkill.WallsClosed : null")
+            && act.Contains("WalkOnly = c.digWalkOnly") && act.Contains("Stale = DigStale")
             && ag.Contains("AIWayLayer.PlacedWallCloser(server, player)(target.Tile, wobj)")
             && !ag.Contains("GuardStop");
 
-        Program.Check(poNormal && poCombat && omCombat && walkNoDebt && combatOk && tsOk && gatherOk && guardOk,
-            $"DF5B-Q5: po={poNormal}/{poCombat} om={omCombat} walk={walkNoDebt} combat={combatOk} ts={tsOk} gather={gatherOk} guard={guardOk}");
+        Program.Check(poNormal && owed && fill && retreat && gatherOk && guardOk,
+            $"DF5B-Q5: po={poNormal} debt={owed} fill={fill} retreat={retreat} gather={gatherOk} guard={guardOk}");
     }
 
     static void DigFillFiveHoles()
@@ -330,8 +306,8 @@ public static class DigFill5bTests
         bool overlapStaleOk = DigFillRules.IsOverlapStale(personOverlap)
             && DigFillRules.IsOverlapStale(objOverlap)
             && !DigFillRules.IsOverlapStale("설 칸이 없음")
-            && AIRunGate.IdleHold(false, true, false, false, false, false, false, false, false)
-            && !AIRunGate.IdleHold(false, true, false, false, false, true, false, false, false);
+            && AIRunGate.IdleHold(false, true, false, false, false, false, false)
+            && !AIRunGate.IdleHold(false, true, false, false, true, false, false);
         DigFillDebt.SyncWorld("wA");
         bool sameWorldKept = DigFillDebt.Of("claude").Count == 3;
         DigFillDebt.SyncWorld("wB");
@@ -361,11 +337,10 @@ public static class DigFill5bTests
         string debtFallback = MethodBody(placeTick, "if (DebtFill && _target.HasValue)");
         string debtEndedBody = MethodBody(bw, "internal static void DigFillDebtEnded(");
         string tryPickBody = MethodBody(ss, "private static bool TryPickBaseFill(");
-        string decidesBody = MethodBody(ss, "private static bool StepScriptDecides(");
         string pickSafeBody = MethodBody(ss, "private static bool StepScriptPickSafe(");
         string applyBody = MethodBody(ss, "private static void StepScriptApply(");
         string frameBody = MethodBody(ss, "private static void StepScriptFrame(");
-        bool wire1A = inv.Contains("AIInventoryRules.ErrandOpenNow(view.dist, AIBase.ChestReach, _errandWalk?.FillPending == true || _lookWalk?.FillPending == true)")
+        bool wire1A = inv.Contains("AIInventoryRules.ErrandOpenNow(view.dist, AIBase.ChestReach, _errandWalk?.FillPending == true)")
             && ts.Contains("public bool FillPending => _fw.Pending(_childMine);")
             && tsTick.Contains("DigFillRules.FillWatchCut(fps.Presses, bi.secondary, now - _child.StartTime)")
             && tsTick.Contains("if (actualWall == _fillBlock && _fillBlock != ObjectID.None && fps.Presses > 0)")
@@ -395,16 +370,15 @@ public static class DigFill5bTests
             && debtEndedBody.Contains("ps.TileFault && !DigFillRules.IsOverlapStale(s.Reason)")
             && !bw.Contains("DebtGiveUp")
             && tryPickBody.Contains("if (now < st.BackoffUntil) return false;")
-            && decidesBody.Contains("return !prefetch && (DebtWorkReady() || DebtIdleNoLlm(S.Preparation));")
+            && ss.Contains("StepScriptOwner() != null || DebtWorkReady()")
             && pickSafeBody.Contains("if (TryPickBaseFill(server, player, now, prepared, o, cands)) return true;")
-            && pickSafeBody.Contains("if (DebtIdleNoLlm(prepared))")
+            && pickSafeBody.Contains("if (IdleHold(running))")
             && applyBody.Contains("ApplyDebtPick(server, player, now);")
             && frameBody.Contains("DebtWorkReady()")
             && ss.Contains("DebtStaleBackoff = 10f")
             && edgePlace.Contains("TeamDoorTiles()") && edgePlace.Contains("ExtraWalkDoorTiles")
             && !coreDf.Contains("CellDepth")
-            && loop.Contains("IdleInCharge || TidyWaitInCharge || DebtWorkReady()")
-            && loop.Contains("if (!ssNow && !DebtWorkReady() && !CostAllows(now)) return;")
+            && loop.Contains("IdleInCharge || TidyWaitInCharge, !running && Goal.kind == GoalKind.None && DebtWorkReady()")
             && mod.Contains("DigFillDebt.ClearAll();");
         bool wire1E = ts.Contains("DigFillRules.MineNoPickupWait(_targetIsWall && math.all(w.p == _target), _childMine)");
 

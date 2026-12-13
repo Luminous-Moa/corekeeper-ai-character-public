@@ -20,7 +20,7 @@ public static partial class CrossFillCheck
     static void Fail(string s) { fails++; if (fails <= 12) Console.WriteLine("[FAIL] " + s); }
 
     // a band of `kind` across x 5 .. 5+w-1 for |y| <= half (open past it: the way round), all seen; the target east of it
-    static void Band(K kind, int w, int half)
+    internal static void Band(K kind, int w, int half)
     {
         Sim.Map = new Dictionary<int2, SimCell>(); Sim.Breakables = new Dictionary<int2, (int, int, ObjectID, int, int)>(); Sim.Gen = null;
         Sim.Walls = new Dictionary<int, (bool, int, int, ObjectID)> { [1] = (true, 10, 0, ObjectID.DirtWall) };

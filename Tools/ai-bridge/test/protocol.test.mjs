@@ -298,6 +298,38 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
   const allowed = protocolSource.match(/const GOAL_DO = (\[[^;]+\]);/)[1];
   ok(same(JSON.parse(allowed.replaceAll("'", '"')), contract.wireNames), 'bridge and C# share the exact external vocabulary');
 }
+// sleep / use: one goalShape for the goal and every plan step; a JSON null is a field left out; the common mode/second, max_count
+// and count_is rules hold for them as for the other verbs
+{
+  const S = [
+    [{ do: 'sleep', item: null, count: null, slot: null, where: null, keep: null, slots: null, all: null }, null],
+    [{ do: 'use', item: 'HealingPotion', slot: null, count: null, where: null, keep: null, slots: null, all: null }, null],
+    [{ do: 'use', item: 'HealingPotion', slot: 2147483647, count: 1 }, null],
+    [{ do: 'use', item: 'HealingPotion', slot: 2147483648 }, 'use slot must be a nonnegative integer'],
+    [{ do: 'use', item: null }, 'use needs item'],
+    [{ do: 'use', item: '' }, 'use needs item'],
+    [{ do: 'use', item: 'HealingPotion', where: '' }, 'use does not accept where/keep/slots/all'],
+    [{ do: 'sleep', all: false }, 'sleep takes no arguments'],
+    [{ do: 'sleep', mode: 'bed' }, 'mode/second are only for life goals'],
+    [{ do: 'use', item: 'HealingPotion', second: 'x' }, 'mode/second are only for life goals'],
+    [{ do: 'use', item: 'HealingPotion', mode: '' }, null],
+    [{ do: 'use', item: 'HealingPotion', max_count: 1 }, 'max_count is only for an explicit gather ceiling'],
+    [{ do: 'Sleep' }, 'bad goal.do'],
+  ];
+  const bad = [];
+  for (const [goal, want] of S) {
+    const one = shape({ decision: 'set', goal: structuredClone(goal) });
+    const plan = shape({ decision: 'set', plan: [{ do: 'home' }, structuredClone(goal)] });
+    if (one !== want || plan !== (want === null ? null : `plan[1]: ${want}`)) bad.push(`${JSON.stringify(goal)} -> ${one} / ${plan}`);
+  }
+  ok(!bad.length, `sleep / use shape table (${S.length} cases, single goal and plan[1]): nulls left out, the plan prefix on errors`, bad.join('; '));
+  const warn = [];
+  const a = { decision: 'set', plan: [{ do: 'home' }, { do: 'sleep', count_is: 'total' }, { do: 'use', item: 'HealingPotion', count_is: 'more' }] };
+  ok(shape(a, warn) === null && !('count_is' in a.plan[1]) && !('count_is' in a.plan[2]) && warn.length === 2 && warn[0].at === 'plan[1]' && warn[1].at === 'plan[2]',
+    'sleep / use: count_is is removed and named (not a refusal)', JSON.stringify(warn));
+  const m = { decision: 'set', goal: { do: 'use', item: 'HealingPotion', mode: null } };
+  ok(shape(m) === null && !('mode' in m.goal), 'use: a null mode is removed as for the other verbs');
+}
 // 목표 수 규칙 S7 (2026-11-12): count_is is total / more on a gather / craft step only; anything else is removed from that step and
 // named in the warn list (plan.mjs logs it as count_is_dropped); the answer is never refused for it, a JSON null is no field
 {
@@ -329,12 +361,34 @@ console.log('cliErr()');
 {
   const maintenance = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures/maintenance-contract.json'), 'utf8'));
   for (const row of maintenance.cases) {
-    const ans = { decision: 'set', goal: structuredClone(row.goal) };
-    const got = shape(ans, []);
+    const ansGoal = { decision: 'set', goal: structuredClone(row.goal) };
+    const ansPlan = { decision: 'set', plan: [structuredClone(row.goal)] };
+    const gotGoal = shape(ansGoal, []);
+    const gotPlan = shape(ansPlan, []);
     // unusedfix-8c: bridgeDrop — the bridge takes a where that is no station word as left out (the mod's own form still refuses it: valid false)
-    if (row.bridgeDrop) ok(got === null && !('where' in ans.goal), 'shared maintenance selector (bridge drops the where): ' + row.name, String(got));
-    else ok((got === null) === row.valid, 'shared maintenance selector: ' + row.name, String(got));
+    if (row.bridgeDrop) {
+      ok(gotGoal === null && !('where' in ansGoal.goal) && gotPlan === null && !('where' in ansPlan.plan[0]),
+        'shared maintenance selector (bridge drops the where, goal & plan[]): ' + row.name, `${gotGoal} | ${gotPlan}`);
+    } else {
+      ok((gotGoal === null) === row.valid && (gotPlan === null) === row.valid,
+        'shared maintenance selector (goal & plan[]): ' + row.name, `${gotGoal} | ${gotPlan}`);
+    }
   }
+  const normNull = { decision: 'set', goal: { do: 'maintain', mode: 'repair', slots: null, all: null } };
+  const normFalse = { decision: 'set', plan: [{ do: 'maintain', mode: 'repair', slots: [4, 51], all: false }] };
+  ok(shape(normNull) === null && !('slots' in normNull.goal) && !('all' in normNull.goal)
+    && shape(normFalse) === null && !('all' in normFalse.plan[0]) && same(normFalse.plan[0].slots, [4, 51]),
+    'maintain repair normalizes slots:null / all:null / all:false away on goal and plan[]');
+  const slotsItemErr = shape({ decision: 'set', goal: { do: 'maintain', mode: 'repair', slots: [4], item: 'CopperMiningPick' } });
+  const slotsItemPlanErr = shape({ decision: 'set', plan: [{ do: 'maintain', mode: 'repair', slots: [4], item: 'CopperMiningPick' }] });
+  ok(slotsItemErr === 'maintain repair에서 slots와 item은 함께 쓸 수 없음 — slots 또는 item 중 하나만 남기세요'
+    && slotsItemPlanErr === 'plan[0]: maintain repair에서 slots와 item은 함께 쓸 수 없음 — slots 또는 item 중 하나만 남기세요',
+    'maintain repair slots+item returns exact Korean exclusion message', `${slotsItemErr} | ${slotsItemPlanErr}`);
+  const s64 = Array.from({ length: 64 }, (_, i) => i);
+  const s65 = Array.from({ length: 65 }, (_, i) => i);
+  ok(shape({ decision: 'set', goal: { do: 'maintain', mode: 'repair', slots: s64 } }) === null
+    && shape({ decision: 'set', goal: { do: 'maintain', mode: 'repair', slots: s65 } }) !== null,
+    'maintain repair slots length cap is 64 (64 accepted, 65 refused)');
 }
 {
   const contract = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures/life-contract.json'), 'utf8'));
@@ -356,6 +410,38 @@ console.log('cliErr()');
   for (const count of [0, -1, 2.5, '3', 2147483648]) ok(sm({ do: 'smelt', mode: 'take', count }) !== null, 'smelt invalid count: ' + count);
   ok(sm({ do: 'smelt', mode: 'take', where: 'pot:CookingPot@1,1' }) !== null && sm({ do: 'smelt', mode: 'take', where: 'base' }) !== null, 'smelt where is a station');
   ok(sm({ do: 'smelt', mode: 'put', item: 'CopperBar', count: 1, second: 'TinOre' }) !== null && sm({ do: 'smelt', mode: 'take', slot: 3 }) !== null, 'smelt refuses second / slot');
+  // 채굴 탐험 모드: explore accepts mode omitted / null / "" / "null" / "dig" and refuses other modes, non-string mode, or second (both goal and plan[])
+  const exOk = [
+    { do: 'explore' },
+    { do: 'explore', mode: null },
+    { do: 'explore', mode: '' },
+    { do: 'explore', mode: 'null' },
+    { do: 'explore', second: null },
+    { do: 'explore', second: '' },
+    { do: 'explore', second: 'null' },
+    { do: 'explore', mode: 'dig' },
+    { do: 'explore', mode: 'dig', second: 'null' },
+  ];
+  const exBad = [
+    [{ do: 'explore', mode: 'fast' }, 'explore mode must be dig'],
+    [{ do: 'explore', second: 'x' }, 'explore does not accept second'],
+    [{ do: 'explore', mode: 'dig', second: 'x' }, 'explore does not accept second'],
+    [{ do: 'explore', mode: 3 }, 'mode must be a string'],
+    [{ do: 'explore', mode: true }, 'mode must be a string'],
+  ];
+  for (const g of exOk) {
+    const a1 = { decision: 'set', goal: structuredClone(g) };
+    const a2 = { decision: 'set', plan: [structuredClone(g)] };
+    const e1 = shape(a1), e2 = shape(a2);
+    const wantMode = g.mode === 'dig' ? 'dig' : undefined;
+    ok(e1 === null && e2 === null && a1.goal.mode === wantMode && a2.plan[0].mode === wantMode && !('second' in a1.goal) && !('second' in a2.plan[0]),
+      'explore accepted (goal & plan[]): ' + JSON.stringify(g), `${e1} | ${e2}`);
+  }
+  for (const [g, want] of exBad) {
+    const e1 = shape({ decision: 'set', goal: structuredClone(g) });
+    const e2 = shape({ decision: 'set', plan: [structuredClone(g)] });
+    ok(e1 === want && e2 === `plan[0]: ${want}`, 'explore refused (goal & plan[]): ' + JSON.stringify(g), `${e1} | ${e2}`);
+  }
 }
 const CLIERR = [
   ['', 'spawn'], ['spawn ENOENT', 'spawn'], ['timeout after 90 s', 'timeout'], ['Timeout', 'spawn'], ['not logged in', 'login'],

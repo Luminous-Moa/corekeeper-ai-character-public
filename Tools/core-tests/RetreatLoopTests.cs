@@ -354,13 +354,13 @@ public static class RetreatLoopTests
     {
         string rules = Src("AIApproachRules.cs"), sw = Src("AICombatSwitch.cs"), reach = Src("AIEdge.Reach.cs"), core = Src("Core/AIStepScript.cs");
         Program.Check(rules.Contains("wayE = RetreatLoop.Key(e.entity.Index, e.entity.Version); wayName = e.id.ToString();") && rules.Contains("f.EnemyWayE = way >= 0f ? wayE : -1;")
-            && rules.Contains("if (!AICombatSwitch.RetreatLoop || !AITestSwitches.CombatScript) return;")
+            && !rules.Contains("AICombatSwitch.RetreatLoop") && !rules.Contains("AITestSwitches.CombatScript")
             && rules.Contains("long k = RetreatLoop.Key(e.entity.Index, e.entity.Version); _seen.Add(k); if (loop.Count(k) > 0) loop.See(k, e.pos.x, e.pos.z);")
             && rules.Contains("loop.Tick(f.MaxHp > 0 && f.Hp >= P.FleeHpEnd * f.MaxHp, _seen, f.Now, o.pos.x, o.pos.z, o.half.x, o.half.y, key => Alive(server, key));")
             && rules.Contains("if (!em.Exists(e)) return 0;") && rules.Contains("return em.GetComponentData<HealthCD>(e).health > 0 ? 1 : 0;") && rules.Contains("f.Loop = loop;"),
-            "RLP7: FillStepEnemies gives the step facts the way enemy and the count (switch on, the combat script on), the counted enemies' places, and ticks it with the observation's view and each counted enemy's life read from the world");
+            "RLP7: FillStepEnemies gives the step facts the way enemy and the count (always enabled), the counted enemies' places, and ticks it with the observation's view and each counted enemy's life read from the world");
         int ret = rules.IndexOf("if (modeOn || sense == null) return;", StringComparison.Ordinal), drop = rules.IndexOf("run.Loop.DropStale(now);", StringComparison.Ordinal),
-            ask = rules.IndexOf("if (AICombatSwitch.RetreatLoop && run.Loop.FightAsk >= 0 && JudgeLoop(server, player, sense, now, range, run))", StringComparison.Ordinal), ent = rules.IndexOf("enter(\"loopfight\");", StringComparison.Ordinal);
+            ask = rules.IndexOf("if (run.Loop.FightAsk >= 0 && JudgeLoop(server, player, sense, now, range, run))", StringComparison.Ordinal), ent = rules.IndexOf("enter(\"loopfight\");", StringComparison.Ordinal);
         Program.Check(ret > 0 && drop > ret && ask > drop && ent > ask, "RLP7: with the combat mode off a stale ask goes first, then the asked fight is judged in Frame (only with retreatloop on) and starts the mode (loopfight)");
         int hpChk = rules.IndexOf("if (sense != null && run.Loop.Any && sense.Hp >= 0 && sense.PrevMax > 0 && sense.Hp >= LoopP.FleeHpEnd * sense.PrevMax) run.Loop.Recovered();", StringComparison.Ordinal);
         Program.Check(hpChk > 0 && hpChk < ret && rules.Contains("static readonly StepScriptParams LoopP = new StepScriptParams();"),
@@ -378,8 +378,8 @@ public static class RetreatLoopTests
             "RLP7: the loop fight is a pre-strike entry with Loop");
         Program.Check(rules.Contains("{(kv.Value.Loop ? \" kind=loop\" : \"\")}") && reach.Contains("AIApproachRules.IsLoopFight(e) ?") && rules.Contains("public static bool IsLoopFight(Entity e)"),
             "RLP7: the end lines say kind=loop, the entry words say the retreat loop");
-        Program.Check(sw.Contains("rloop = !AIFileFlags.Exists(Path.Combine(dir, \"retreatloop.off\"));") && sw.Contains("public static bool RetreatLoop = true;") && sw.Contains("SWITCH-FILE retreat loop"),
-            "RLP7: retreatloop.off (기본 켬), one SWITCH-FILE line");
+        Program.Check(!sw.Contains("retreatloop.off") && !sw.Contains("RetreatLoop"),
+            "RLP7: retreatloop.off removed (always enabled)");
         Program.Check(core.Contains("bool loop = f.Loop != null && unaware && !f.OneHitNear && f.EnemyWayE >= 0 && !f.Loop.Fleeing;")
             && core.Contains("if (r >= 0) { Fleeing = true; if (f.Loop != null) f.Loop.Fleeing = true;")
             && core.Contains("if (f.Loop != null && f.Loop.Fleeing && !(Careful && ed >= 0f && ed <= P.DangerEndTiles)) f.Loop.Fleeing = false;")

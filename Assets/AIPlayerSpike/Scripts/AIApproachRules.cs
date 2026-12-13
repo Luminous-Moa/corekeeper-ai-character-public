@@ -1,6 +1,5 @@
 // AIApproachRules — the approach rules' one place. Called every brain frame from AIBrain.CombatScriptStep right after the
-// sense frame (also while a request upward is on its way), only while the combat script switch is on (combatscript.off: none
-// of this runs, the states are cleared and the old 0.5 s watch stays).
+// sense frame (also while a request upward is on its way).
 //   (가) every frame, also in the combat mode: every enemy with a state (walked past, pre-strike) is judged for its end
 //        (Core/AIApproachEnd.cs); the walked-past memory of the fight record and the let-go memory are kept tidy.
 //   (나) only with the combat mode off, each enemy at most every JudgeSeconds, of the sense's foes that target me within the
@@ -8,8 +7,8 @@
 //        1. walk past it (Core/AIPassBy.cs) — no threat; 2. pre-strike it (Core/AIPreStrike.cs) — the mode starts with it;
 //        3. else the usual threat reading (AIEdge.ObserveThreat) — a threat starts the mode at once.
 // The states are changed only here. The threat reading (AIEdge.AssessThreatWithinRange) reads IsPassing / IsPreStrike, which
-// count a state only while it was updated within FreshSeconds. Switches: AIPlayers/passby.off, prestrike.off (기본 켬).
-// The retreat loop (Core/AIRetreatLoop.cs, retreatloop.off): the step facts carry the character's count (FillStepEnemies); a fight
+// count a state only while it was updated within FreshSeconds.
+// The retreat loop (Core/AIRetreatLoop.cs): the step facts carry the character's count (FillStepEnemies); a fight
 // the step rules' R1 asked for after RetreatLoop.LoopMax retreats is judged here (JudgeLoop) and started as a pre-strike entry.
 using System;
 using System.Collections.Generic;
@@ -26,6 +25,7 @@ public static class AIApproachRules
         public readonly Dictionary<Entity, ApproachEntry> Pre = new Dictionary<Entity, ApproachEntry>();
         public readonly Dictionary<Entity, float> Passed = new Dictionary<Entity, float>();   // when its pass ended (the fight record leaves it out a while)
         public readonly AIApproachBans<Entity> Bans = new AIApproachBans<Entity>();            // let go because the script did not take it
+        public readonly Dictionary<Entity, (float markedAt, float until)> StuckPass = new Dictionary<Entity, (float, float)>(); // per-foe 15s stuck-pass expiry table
         public readonly Dictionary<Entity, float> SkipUntil = new Dictionary<Entity, float>(); // a pre-strike refused after the dear reads: not read again until
         public readonly Dictionary<Entity, float> JudgedAt = new Dictionary<Entity, float>();
         public readonly HashSet<Entity> FightSaid = new HashSet<Entity>(), SkipSaid = new HashSet<Entity>();
@@ -55,6 +55,25 @@ public static class AIApproachRules
     public static bool IsPassing(Entity e) => Mine(out var r) && r.Pass.TryGetValue(e, out var x) && AIApproachEnd.Fresh(x, Time.realtimeSinceStartup, ApproachParams.Default);
     public static bool IsPreStrike(Entity e) => Mine(out var r) && r.Pre.TryGetValue(e, out var x) && AIApproachEnd.Fresh(x, Time.realtimeSinceStartup, ApproachParams.Default);
     public static bool IsLoopFight(Entity e) => Mine(out var r) && r.Pre.TryGetValue(e, out var x) && x.Loop;
+    public static void MarkStuckPass(Entity foe, float now, float seconds = 15f)
+    {
+        if (foe == Entity.Null) return;
+        var run = Cur;
+        if (run.StuckPass.Count >= 64 && !run.StuckPass.ContainsKey(foe)) run.StuckPass.Clear();
+        run.StuckPass[foe] = (now, now + seconds);
+        AIPlayerSpikeMod.Log($"PASS stuck-pass mark e={foe.Index} for {AIFmt.F(seconds, 0)}s until={AIFmt.F(now + seconds, 1)}");
+    }
+    public static bool IsStuckPassed(Entity foe, float now)
+        => foe != Entity.Null && Mine(out var r) && r.StuckPass.TryGetValue(foe, out var p) && AICombatScript.StuckPassActive(p.until, now);
+    public static void CheckStuckPassHitRelease(Entity foe, float hitMeAt)
+    {
+        if (foe == Entity.Null || !Mine(out var r)) return;
+        if (r.StuckPass.TryGetValue(foe, out var p) && AICombatScript.StuckPassHitReleases(p.markedAt, hitMeAt))
+        {
+            r.StuckPass.Remove(foe);
+            AIPlayerSpikeMod.Log($"PASS stuck-pass release e={foe.Index} hitMeAt={AIFmt.F(hitMeAt, 2)} > markedAt={AIFmt.F(p.markedAt, 2)}");
+        }
+    }
     // the fight record (AIExperience) opens no fight for an enemy being walked past or one whose pass ended within PassedKeepSeconds
     public static bool ExcludeFromFight(Entity e)
     {
@@ -63,8 +82,6 @@ public static class AIApproachRules
         return r.Pass.TryGetValue(e, out var x) && AIApproachEnd.Fresh(x, now, ApproachParams.Default)
             || r.Passed.TryGetValue(e, out float at) && now - at <= ApproachParams.Default.PassedKeepSeconds;
     }
-    // combatscript.off turned on: every state of every character goes (nothing would end them)
-    public static void ClearAll() => _runs.Clear();
 
     public static void Frame(World server, Entity player, AICombatSense.Reads sense, float now, float range, Func<string, bool> enter)
     {
@@ -72,14 +89,14 @@ public static class AIApproachRules
         var A = ApproachParams.Default;
         var run = Cur;
         bool modeOn = AIBrain.CombatModeOn;
-        bool gathering = AICombatSwitch.PreStrike && AIBrain.GatherScriptInCharge;
+        bool gathering = AIBrain.GatherScriptInCharge;
         try { Tidy(server, player, sense, now, modeOn, gathering, run, A); }
         catch (Exception e) { Err("the state tidy failed (the states are dropped)", e, now); run.Pass.Clear(); run.Pre.Clear(); }
         // the retreat loop's health line on every frame: a recovery between step builds clears it too (this frame's sense reads)
         if (sense != null && run.Loop.Any && sense.Hp >= 0 && sense.PrevMax > 0 && sense.Hp >= LoopP.FleeHpEnd * sense.PrevMax) run.Loop.Recovered();
         if (modeOn || sense == null) return;
         run.Loop.DropStale(now);
-        if (AICombatSwitch.RetreatLoop && run.Loop.FightAsk >= 0 && JudgeLoop(server, player, sense, now, range, run))
+        if (run.Loop.FightAsk >= 0 && JudgeLoop(server, player, sense, now, range, run))
         {
             enter("loopfight");
             return;
@@ -90,11 +107,12 @@ public static class AIApproachRules
         if (run.JudgedAt.Count > 64) run.JudgedAt.Clear();
         foreach (var f in sense.Foes)
         {
+            if (IsStuckPassed(f.E, now)) continue;
             bool inSet = f.TargetsMe && f.Dist <= range || gathering && f.Dist <= A.PreStrikeTiles || hurt;
             if (!inSet) continue;
             if (!hurt && run.JudgedAt.TryGetValue(f.E, out float t0) && now - t0 < A.JudgeSeconds) continue;
             run.JudgedAt[f.E] = now;
-            if (f.TargetsMe && AICombatSwitch.PassBy && JudgePass(server, player, sense, f, targeting, now, run, A)) continue;
+            if (f.TargetsMe && JudgePass(server, player, sense, f, targeting, now, run, A)) continue;
             if (!f.TargetsMe && gathering && JudgePre(server, player, sense, f, now, run, A))
             {
                 AIEdge.ObserveThreat(server, player, f.E, f.Id, f.Pos, f.Dist, range);   // the entry words (threatWhy) and the history
@@ -114,7 +132,7 @@ public static class AIApproachRules
     // ---- (가) the ends, every frame
     static void Tidy(World server, Entity player, AICombatSense.Reads sense, float now, bool modeOn, bool gathering, Run run, ApproachParams A)
     {
-        if (run.Pass.Count == 0 && run.Pre.Count == 0 && run.Passed.Count == 0 && run.Bans.Count == 0 && run.SkipUntil.Count == 0) return;
+        if (run.Pass.Count == 0 && run.Pre.Count == 0 && run.Passed.Count == 0 && run.Bans.Count == 0 && run.SkipUntil.Count == 0 && run.StuckPass.Count == 0) return;
         bool moving = run.Pass.Count > 0 && DestWalk(server, player, now, run);
         _gone.Clear();
         foreach (var kv in run.Pass)
@@ -153,6 +171,20 @@ public static class AIApproachRules
         _gone.Clear();
         foreach (var kv in run.SkipUntil) if (now >= kv.Value) _gone.Add(kv.Key);
         foreach (var e in _gone) run.SkipUntil.Remove(e);
+        if (run.StuckPass.Count > 0)
+        {
+            _gone.Clear();
+            foreach (var kv in run.StuckPass)
+            {
+                if (!AICombatScript.StuckPassActive(kv.Value.until, now)) { _gone.Add(kv.Key); continue; }
+                if (sense != null && sense.By.TryGetValue(kv.Key, out var sf) && AICombatScript.StuckPassHitReleases(kv.Value.markedAt, sf.HitMeAt))
+                {
+                    _gone.Add(kv.Key);
+                    AIPlayerSpikeMod.Log($"PASS stuck-pass release e={kv.Key.Index} hitMeAt={AIFmt.F(sf.HitMeAt, 2)} > markedAt={AIFmt.F(kv.Value.markedAt, 2)}");
+                }
+            }
+            foreach (var e in _gone) run.StuckPass.Remove(e);
+        }
         if (run.Pass.Count == 0) { run.FightSaid.Clear(); run.Samples.Clear(); }
     }
 
@@ -199,6 +231,7 @@ public static class AIApproachRules
     // ---- (나) 2: pre-strike it
     static bool JudgePre(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe f, float now, Run run, ApproachParams A)
     {
+        if (AIBrain.CombatScriptRecoveryWait) return false;
         if (run.Pre.ContainsKey(f.E) || run.SkipUntil.ContainsKey(f.E)) return false;
         if (run.Bans.Banned(f.E, now)) { SaySkip(run, f, "방금 놓음(전투 스크립트가 맡지 않음)"); return false; }
         var em = server.EntityManager;
@@ -240,11 +273,13 @@ public static class AIApproachRules
     // range, another enemy with a way, just let go, no way here, down in one hit of it.
     static bool JudgeLoop(World server, Entity player, AICombatSense.Reads sense, float now, float range, Run run)
     {
+        if (AIBrain.CombatScriptRecoveryWait) return false;
         long id = run.Loop.FightAsk;
         AICombatSense.Foe f = null;
         foreach (var x in sense.Foes) if (RetreatLoop.Key(x.E.Index, x.E.Version) == id) { f = x; break; }
         string why = null; bool refuse = false;
         if (f == null) why = "감지 밖";
+        else if (IsStuckPassed(f.E, now)) why = "정체 15초 지나치기 중";
         else if (f.TargetsMe) why = "이미 나를 노림";
         else if (f.Dist > range) why = $"싸움 거리 {AIFmt.F(range, 0)}칸 밖";
         else
@@ -289,7 +324,7 @@ public static class AIApproachRules
     }
 
     // ---- the destination walk of the move rules: a goto / home / grave step whose walk runs (TunnelSkill: the plan's remaining
-    // tiles; GotoSkill: the straight distance). Read once a frame. The remaining tiles are sampled for the progress.
+    // tiles; FastWalk: the straight distance). Read once a frame. The remaining tiles are sampled for the progress.
     static bool DestWalk(World server, Entity player, float now, Run run)
     {
         int frame = Time.frameCount;
@@ -297,26 +332,30 @@ public static class AIApproachRules
         run.WalkFrame = frame; run.Walking = false; run.Remain = -1f; run.Straight = false;
         try
         {
-            if (!AIBrain.MoveScriptInCharge || !(MoveRunState.IsDest(AIBrain.Goal.kind) || AIBrain.ChestApproachOn)) { run.Samples.Clear(); return false; }
+            if (!AIBrain.MoveScriptInCharge || !(MoveRunState.IsDest(AIBrain.Goal.kind) || AIBrain.DestApproachOn)) { run.Samples.Clear(); return false; }
             var cur = AIBody.Current;
             if (cur == null || cur.Status != SkillStatus.Running) { run.Samples.Clear(); return false; }
             var me = AIBody.Pos(server, player);
-            if (cur is TunnelSkill ts && ts.PlanNow != null && ts.PlanNow.path.Count > 0)
+            if (cur is TunnelSkill ts)
             {
-                var plan = ts.PlanNow;
-                if (!ReferenceEquals(run.PathOf, plan) || run.Path == null || run.Path.Count != plan.path.Count)   // copied once per plan
+                if (!ts.IsFastWalk && ts.PlanNow != null && ts.PlanNow.path.Count > 0)
                 {
-                    var l = new List<(int x, int y)>(plan.path.Count);
-                    foreach (var p in plan.path) l.Add((p.x, p.y));
-                    run.Path = l; run.PathOf = plan;
+                    var plan = ts.PlanNow;
+                    if (!ReferenceEquals(run.PathOf, plan) || run.Path == null || run.Path.Count != plan.path.Count)   // copied once per plan
+                    {
+                        var l = new List<(int x, int y)>(plan.path.Count);
+                        foreach (var p in plan.path) l.Add((p.x, p.y));
+                        run.Path = l; run.PathOf = plan;
+                    }
+                    run.Extra = plan.partial ? plan.estRestTiles : 0;
+                    run.Remain = AIPassBy.Remain(run.Path, me.x, me.z, run.Extra, 0f, 0f, 0, 0f, out _);
                 }
-                run.Extra = plan.partial ? plan.estRestTiles : 0;
-                run.Remain = AIPassBy.Remain(run.Path, me.x, me.z, run.Extra, 0f, 0f, 0, 0f, out _);
-            }
-            else if (cur is GotoSkill gs)
-            {
-                run.Straight = true; run.To = (float2)gs.Target;
-                run.Remain = math.distance(me.xz, run.To);
+                else if (ts.IsFastWalk)
+                {
+                    run.Straight = true; run.To = (float2)ts.Target;
+                    run.Remain = math.distance(me.xz, run.To);
+                }
+                else { run.Samples.Clear(); return false; }
             }
             else { run.Samples.Clear(); return false; }
             run.Walking = run.Remain >= 0f;
@@ -399,7 +438,6 @@ public static class AIApproachRules
         }
         f.EnemyDistWay = way; f.EnemyWayUnaware = unaware; f.EnemyDistAware = aware;
         f.EnemyWayE = way >= 0f ? wayE : -1; f.EnemyWayName = way >= 0f ? wayName : "";
-        if (!AICombatSwitch.RetreatLoop || !AITestSwitches.CombatScript) return;   // no fight to ask for without the combat script
         var loop = Cur.Loop;
         if (loop.Log == null) loop.Log = AIPlayerSpikeMod.Log;
         _seen.Clear();

@@ -6,10 +6,31 @@
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIWayRules.Reach.cs" Link="Core/AIWayRules.Reach.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIViewRect.cs" Link="Core/AIViewRect.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIExploreJudge.cs" Link="AIExploreJudge.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIFillCross.cs" Link="Core/AIFillCross.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIMoveEstimate.cs" Link="Core/AIMoveEstimate.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIStepDefer.cs" Link="Core/AIStepDefer.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIFollowFar.cs" Link="AIFollowFar.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIMapWhy.cs" Link="Core/AIMapWhy.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AINoWay.cs" Link="Core/AINoWay.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AITrip.cs" Link="Core/AITrip.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIWindowLeg.cs" Link="Core/AIWindowLeg.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIOutcomes.cs" Link="Core/AIOutcomes.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIMemRules.Exit.cs" Link="Core/AIMemRules.Exit.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIWalkEnd.cs" Link="Core/AIWalkEnd.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPlaces.cs" Link="Core/AIPlaces.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AICritterWalk.cs" Link="Core/AICritterWalk.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIFarDest.cs" Link="Core/AIFarDest.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AITravel.cs" Link="AITravel.cs" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIGotoSkill.cs" Link="AIGotoSkill.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIFastWalk.cs" Link="AIFastWalk.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AISkill.cs" Link="AISkill.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIFailureReport.cs" Link="Core/AIFailureReport.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/WalkFailWords.cs" Link="Core/WalkFailWords.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIWalkStepRules.cs" Link="Core/AIWalkStepRules.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIDestApproach.cs" Link="Core/AIDestApproach.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIWayNotes.cs" Link="Core/AIWayNotes.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIWayMemory.cs" Link="Core/AIWayMemory.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIWayMemory.Choices.cs" Link="Core/AIWayMemory.Choices.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIWayMemory.Targets.cs" Link="Core/AIWayMemory.Targets.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIChoiceHead.cs" Link="Core/AIChoiceHead.cs" />
   </ItemGroup>
 </Project>

@@ -17,8 +17,9 @@ public class RootSkill : AISkill
 {
     private readonly int2 _t;
     private int _slot;
-    private readonly AINavigator _nav = new AINavigator();
-    private bool _navOn;
+    private readonly AIWalkStep _walk = new AIWalkStep();
+    public override bool CanDigOrFill => true;
+    public override bool HoldsDoor => _walk.HoldsDoor;
     private float _goneAt = -1f, _lastLog, _hpReadAt = -1f;
     private int _rootHp = -1;
     private readonly AIHandCapabilities.RootCutClock _clock = new AIHandCapabilities.RootCutClock();   // 검수 1 s2
@@ -27,7 +28,7 @@ public class RootSkill : AISkill
     private HashSet<long> _pre;   // rootfast
     private Dictionary<ObjectID, int> _atGone;   // rootfast
     private AIRootTimes.Rec _rec;   // rootfast
-    public RootSkill(int2 tile) { Name = "뿌리 캐기"; _t = tile; Key = $"root:{tile.x},{tile.y}"; }
+    public RootSkill(int2 tile) { Name = "뿌리 캐기"; _t = tile; SetWorkKey($"root:{tile.x},{tile.y}", FailureWorkKeyFact.AtTile("root:#,#", tile.x, tile.y)); }
 
     // 칸 읽기 빠른 길 3 (tileread-review.md T2-1): one pass, no list (Cell.HasRoot: some layer is a big root, as Exists(bigRoot) was)
     public static bool IsRoot(AITileReader tr, int2 t) { tr.Read(t, out var c); return c.HasRoot; }
@@ -35,8 +36,8 @@ public class RootSkill : AISkill
     public override bool Start(World server, Entity player, float now)
     {
         if (!IsRoot(new AITileReader(server), _t)) { Status = SkillStatus.Failed; Reason = "그 칸에 큰 뿌리가 없음"; return false; }
-        string limit = AIGathering.RootLimit(server, player, _t, "RootSkill.Start");
-        if (limit != null) { ObserveOnce("explicit-max", limit); Status = SkillStatus.Failed; Reason = limit; return false; }
+        var limit = AIGathering.RootLimitFact(server, player, _t, "RootSkill.Start");
+        if (limit.HasValue) { ObserveOnce("explicit-max", limit.Value.Text); Status = SkillStatus.Failed; SetFailure(limit.Value); return false; }
         // 가방상자 실기결함 1: a root is cut with a mining tool — a chosen beam weapon passes over it (wall: false)
         _slot = AIBody.HandSlot(server, player, true, out string tool, out string handSwap, wall: false);
         if (!string.IsNullOrEmpty(handSwap)) Facts.Add(handSwap);
@@ -89,8 +90,8 @@ public class RootSkill : AISkill
             AIRootTimes.Ended(_rec, now, since == "변화 없음" ? "wait3" : "bag", since == "변화 없음" ? -1f : now, since == "변화 없음" ? "" : since.Replace(" ", ""));
             return Finish(SkillStatus.Done, $"큰 뿌리 ({_t.x},{_t.y}) 캠 · 가방 {since}");
         }
-        string limit = AIGathering.RootLimit(server, player, _t, "RootSkill.Tick 파괴 입력 전");
-        if (limit != null) { ObserveOnce("explicit-max", limit); return Finish(SkillStatus.Failed, limit); }
+        var limit = AIGathering.RootLimitFact(server, player, _t, "RootSkill.Tick 파괴 입력 전");
+        if (limit.HasValue) { ObserveOnce("explicit-max", limit.Value.Text); return Finish(SkillStatus.Failed, limit.Value); }
         if (now - StartTime > 25f) ObserveOnce("root-duration", "뿌리 캐기 25초 경과");
         float d = math.distance(me.xz, (float2)_t);
         float2 face = AIBody.DirTo(me, (float2)_t);
@@ -100,24 +101,23 @@ public class RootSkill : AISkill
         bool inReach = d <= 1.4f;
         AIRootTimes.Track(_rec, inReach, AIMotion.SwingSeq, AIMotion.SwingLeft, now);   // rootfast
         if (inReach && now - _hpReadAt >= 0.5f) { _hpReadAt = now; try { _rootHp = AIWallData.TileEntityHealth(server, _t, TileType.bigRoot); } catch { _rootHp = -1; } }
-        if (_clock.NoProgress(inReach, now, inReach ? _rootHp : -1)) return Finish(SkillStatus.Failed, AIRailRead.HeldRecently(player, now) ?? AIHandCapabilities.RootNoProgressText(_tool, _t.x, _t.y));   // 레일 보호 검수 M4: swings held at a rail cell are not a weak hand
-        if (inReach)
+        PrepareFailure(AIRailRead.PeekHeldShape(player, now) ?? AIHandCapabilities.RootNoProgressShape(_tool), AIRailRead.PeekHeldTarget(player, now) ?? $"({_t.x},{_t.y})");
+        if (_clock.NoProgress(inReach, now, inReach ? _rootHp : -1)) return Finish(SkillStatus.Failed, AIRailRead.HeldRecently(player, now) ?? AIHandCapabilities.RootNoProgressText(_tool, _t.x, _t.y));
+        PrepareFailure(null);
+        if (inReach && !_walk.Active)
+            return new BodyInput { face = face, slot = _slot, primary = true, aim = true };
+        if (!_walk.Active) _walk.Start(server, player, StandFor(server, player, me), 0.6f, now);
+        var st = _walk.Step(server, player, now, out var walkIn, arriveNow: inReach, holdSlot: _slot, directOk: () => true, directDir: face);
+        if (st == WalkStatus.Failed) return FinishWalkFail(_walk, "다가가기 실패: ");
+        if (st == WalkStatus.Arrived)
         {
-            if (_navOn) { _nav.Dispose(server); _navOn = false; }
+            _walk.Stop();
             return new BodyInput { face = face, slot = _slot, primary = true, aim = true };
         }
-        // Walk to an open side tile of the root, not onto the root tile: the game's path search reported "no path" to
-        // the root tile itself while the candidate (in-view flood) had an open side tile next to it (2026-11-04 four
-        // players run 2 t=746: both roots left out after "다가가기 실패: 길 없음(게임 길찾기)" twice; knownPathAtStart=False
-        // there too, as the known-tile check also has to reach the root tile).
-        if (!_navOn) { _nav.Start(server, player, StandFor(server, player, me), 0.6f, now); _navOn = true; }
-        var st = _nav.Tick(server, player, now, out float2 move);
-        if (st == NavStatus.Failed) return Finish(SkillStatus.Failed, _nav.FailWords(this, "다가가기 실패: "));
-        var sm = AIDoorPass.SkillMove(move.x, move.y, () => true, face.x, face.y);   // 검수 F1: a door step of the walk holds the move itself (AIBody.Tick)
-        return new BodyInput { move = new float2(sm.x, sm.y), slot = _slot };
+        return walkIn;
     }
 
-    public override void Cleanup(World server) { _nav.Dispose(server); RootPull.Cut(_rec); }   // rootfast
+    public override void Cleanup(World server) { _walk.Stop(); RootPull.Cut(_rec); }   // rootfast
 
     // The nearest walkable side tile of the root with no object on it (the root tile itself when there is none).
     private int2 StandFor(World server, Entity player, float3 me)
@@ -266,7 +266,7 @@ internal static class RootPull   // rootfast
         try
         {
             var times = Times;
-            string src = times.TakeSource(now) ?? (AIBody.Current is TunnelSkill ? "tunnel" : AIBody.Current is AIGatherSkill ? "group" : "single");
+            string src = times.TakeSource(now) ?? (AIBody.Current is TunnelSkill ts && !ts.IsFastWalk ? "tunnel" : AIBody.Current is AIGatherSkill ? "group" : "single");
             return times.Begin(t.x, t.y, now, math.distance(AIBody.Pos(server, player).xz, (float2)t), AIMotion.SwingSeq, src);
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("root pull: timing record start failed", e); return null; }
@@ -281,6 +281,7 @@ internal static class RootPull   // rootfast
     internal static void Cut(AIRootTimes.Rec r) => AIRootTimes.Ended(r, Time.realtimeSinceStartup, "cut", -1f, "");
     // what is still flying into the bag, "Wood+2" ("" when nothing)
     internal static string FlyingText() { var f = Times.FlyingItems(); return f.Count == 0 ? "" : AIRootFast.Items(f); }
+    internal static string FlyingShape() { var f = Times.FlyingItems(); return f.Count == 0 ? "" : string.Join(",", f.ConvertAll(kv => kv.Key + "+#")); }
 
     // a dropped item near a group target (1.5 tiles, in view, not picked up yet) that is not flying into this bag already —
     // the group's recovery test with rootfast (AIGatherRuntime.Recovery without the drops the game pulls in anyway)
@@ -361,8 +362,9 @@ public class BreakSkill : AISkill
     private readonly Entity _target;
     private ObjectID _id;
     private int _slot;
-    private readonly AINavigator _nav = new AINavigator();
-    private bool _navOn;
+    private readonly AIWalkStep _walk = new AIWalkStep();
+    public override bool CanDigOrFill => true;
+    public override bool HoldsDoor => _walk.HoldsDoor;
     private Dictionary<ObjectID, int> _before;
     private float _goneAt = -1f;
     private int _hp0;
@@ -413,7 +415,7 @@ public class BreakSkill : AISkill
     // break himself (AIRareFinds.TellOnly) broken this way is told with what it gave (AIPlanner.FindGot)
     public bool OnRoute;
     private int2 _findTile; private bool _findTileSet;   // 검수 사소 3: a TellOnly target's base tile (the tile its first sighting named)
-    public BreakSkill(Entity target, bool grave = false) { _grave = grave; Name = grave ? "내 무덤 열기" : "부수기"; _target = target; Key = (grave ? "grave:" : "break:") + target.Index; }
+    public BreakSkill(Entity target, bool grave = false) { _grave = grave; Name = grave ? "내 무덤 열기" : "부수기"; _target = target; string pfx = grave ? "grave:" : "break:"; string rawKey = pfx + target.Index; SetWorkKey(rawKey, FailureWorkKeyFact.Named(rawKey, pfx + "#")); }
 
     private bool Alive(EntityManager em, out float3 p, out int hp)
     {
@@ -429,8 +431,8 @@ public class BreakSkill : AISkill
     {
         var em = server.EntityManager;
         if (!Alive(em, out float3 p, out _hp0)) { Status = SkillStatus.Failed; Reason = "대상 물체가 없음"; return false; }
-        string limit = _grave ? null : AIGathering.ObjectLimit(server, player, _target, "BreakSkill.Start");
-        if (limit != null) { ObserveOnce("explicit-max", limit); Status = SkillStatus.Failed; Reason = limit; return false; }
+        var limit = _grave ? (FailureReasonFact?)null : AIGathering.ObjectLimitFact(server, player, _target, "BreakSkill.Start");
+        if (limit.HasValue) { ObserveOnce("explicit-max", limit.Value.Text); Status = SkillStatus.Failed; SetFailure(limit.Value); return false; }
         _id = em.HasComponent<ObjectDataCD>(_target) ? em.GetComponentData<ObjectDataCD>(_target).objectID : ObjectID.None;
         if (!_grave && OnRoute && AIRareKinds.TellOnly(_id))
         {
@@ -527,19 +529,27 @@ public class BreakSkill : AISkill
                 if (AIBreakStand.WhoseBreak(_clock.Damaged, diff != "변화 없음", dropMine, dropOther, _goneStalled) == AIBreakStand.Gone.Other)
                 {
                     GoneByOther = true;
-                    return Finish(SkillStatus.Failed, AIBreakStand.GoneNotMineText(_id.ToString(), _hp0, _clock.LowestHp, _goneStalled, dropOther));
+                    return Finish(SkillStatus.Failed, FailureReasonFact.Fixed(AIBreakStand.GoneNotMineText(_id.ToString(), _hp0, _clock.LowestHp, _goneStalled, dropOther), AIBreakStand.GoneNotMineShape(_id.ToString(), dropOther)));
                 }
                 if (dropMine && diff == "변화 없음") Facts.Add("가방 변화 없이 대상 자리 근처에 새로 떨어진 것이 있음(가방이 가득 찼을 수 있음)");
             }
             // drops vary per break (Wood, ScrapPart, MechanicalPart from the same crate kind): count every result seen,
             // per world across restarts (AIDrops in memory.json)
             AIDrops.Note((int)_id, _before, after);
-            // 첫채집 2-2: a host-kept rare find broken on a dug way — told as a fact, each time
-            if (OnRoute && AIRareKinds.TellOnly(_id)) AIPlanner.FindGot(_id, _findTileSet ? _findTile : AIBody.TileOf(_lastTp), diff, _clock != null && _dropMineSeen && diff == "변화 없음");
+            if (OnRoute && AIRareKinds.TellOnly(_id))
+            {
+                var gains = new List<(ObjectID id, int count)>();
+                foreach (var kv in after)
+                {
+                    _before.TryGetValue(kv.Key, out int prev);
+                    if (kv.Value > prev) gains.Add((kv.Key, kv.Value - prev));
+                }
+                AIPlanner.FindGot(_id, _findTileSet ? _findTile : AIBody.TileOf(_lastTp), gains, _clock != null && _dropMineSeen && diff == "변화 없음");
+            }
             return Finish(SkillStatus.Done, $"{_id} 부숨 · 가방 {diff}");
         }
-        string limit = _grave ? null : AIGathering.ObjectLimit(server, player, _target, "BreakSkill.Tick 파괴 입력 전");
-        if (limit != null) { ObserveOnce("explicit-max", limit); return Finish(SkillStatus.Failed, limit); }
+        var limit = _grave ? (FailureReasonFact?)null : AIGathering.ObjectLimitFact(server, player, _target, "BreakSkill.Tick 파괴 입력 전");
+        if (limit.HasValue) { ObserveOnce("explicit-max", limit.Value.Text); return Finish(SkillStatus.Failed, limit.Value); }
         if (now - StartTime > 30f) ObserveOnce("break-duration", $"부수기 30초 경과(체력 {_hp0}→{hp})");
         _lastTp = tp;
         // ②: the bag right before the hit — frozen at the first swing (실기 c4787e5b 결함 1: with room the game puts the items
@@ -555,27 +565,21 @@ public class BreakSkill : AISkill
         // 버섯 부수기 무진척: walking to a side cell of the target after a stand where the swings did not take its health
         if (_standOn)
         {
-            var sst = _nav.Tick(server, player, now, out float2 smove);
-            if (sst == NavStatus.Arrived || math.distance(me.xz, (float2)_stand) <= AIBreakStand.StandArrive) { _nav.Dispose(server); _navOn = false; _standOn = false; }
-            else if (sst == NavStatus.Failed) { Facts.Add($"옆 칸 ({_stand.x},{_stand.y})로 못 감: {_nav.FailReason}"); UnreachableStand(); _nav.Dispose(server); _navOn = false; _standOn = false; }
-            else
-            {
-                var ssm = AIDoorPass.SkillMove(smove.x, smove.y, () => true, face.x, face.y);
-                return new BodyInput { move = new float2(ssm.x, ssm.y), slot = _slot };
-            }
+            var sst = _walk.Step(server, player, now, out var standIn, arriveNow: math.distance(me.xz, (float2)_stand) <= AIBreakStand.StandArrive, holdSlot: _slot, directOk: () => true, directDir: face);
+            if (sst == WalkStatus.Arrived) { _walk.Stop(); _standOn = false; }
+            else if (sst == WalkStatus.Failed) { Facts.Add($"옆 칸 ({_stand.x},{_stand.y})로 못 감: {_walk.FailReason}"); UnreachableStand(); _walk.Stop(); _standOn = false; }
+            else return standIn;
         }
         // Report observed damage without inferring permanent immunity or removing the target from future choices.
         bool inReach = d <= AIBreakStand.Reach;
         if (inReach && _inRangeSince < 0f) _inRangeSince = now;
         if (_grave && _inRangeSince > 0f && now - _inRangeSince > GraveOpenSeconds)
-            return Finish(SkillStatus.Failed, $"{GraveOpenSeconds:F0}초 동안 휘둘러도 무덤이 열리지 않음(거리 {d:F2}칸)");
+            return Finish(SkillStatus.Failed, FailureReasonFact.Fixed($"{GraveOpenSeconds:F0}초 동안 휘둘러도 무덤이 열리지 않음(거리 {d:F2}칸)", "#초 동안 휘둘러도 무덤이 열리지 않음(거리 #칸)"));
         if (!_grave && _inRangeSince > 0f && hp == _hp0 && now - _inRangeSince > 5f)
         {
             ObserveOnce("break-no-progress", $"5초 동안 휘둘러도 체력이 줄지 않음(체력 {_hp0}→{hp})");
         }
-        // 사용자 결정 (2026-11-22): at the first reach on a diagonal cell of the target (outside the facing's hit box), walk to
-        // the nearest open side cell before the first swing; no side cell open: swing here; already on a side cell: as is
-        if (_clock != null && inReach && !_firstChecked)
+        if (_clock != null && inReach && !_firstChecked && !_walk.HoldsDoor)
         {
             _firstChecked = true;
             if (AIBreakStand.Diagonal(tp.x - me.x, tp.z - me.z))
@@ -588,14 +592,14 @@ public class BreakSkill : AISkill
                     AIPlayerSpikeMod.Log($"SKILL 부수기 FIRSTSTAND: {_id} hp={hp}: {line}");
                     _tried.Add((cur.x, cur.y)); _tried.Add(to);
                     _stand = new int2(to.x, to.y); _clock.Restart(); _inRangeSince = -1f;
-                    if (_navOn) _nav.Dispose(server);
-                    _nav.Start(server, player, _stand, 0.3f, now); _navOn = true; _standOn = true;
+                    _walk.Stop();
+                    _walk.Start(server, player, _stand, 0.3f, now); _standOn = true;
                     return new BodyInput { face = face, slot = _slot };
                 }
                 Facts.Add(AIBreakStand.FirstStandNoneText);
             }
         }
-        if (_clock != null)
+        if (_clock != null && !_walk.HoldsDoor)
         {
             // the side cells are read once per stand, only when this stand has gone RestandSeconds without a drop
             if (_sides == null && inReach && _clock.Stalled(now) >= AIBreakStand.RestandSeconds) _sides = SideCells(server, player, me, tp);
@@ -609,27 +613,33 @@ public class BreakSkill : AISkill
                 AIPlayerSpikeMod.Log($"SKILL 부수기 RESTAND: {_id} at ({tt.x},{tt.y}) hp={hp}: {line}");
                 _tried.Add((cur.x, cur.y)); _tried.Add(to);
                 _stand = new int2(to.x, to.y); _clock.Moved(); _sides = null; _inRangeSince = -1f;
-                if (_navOn) _nav.Dispose(server);
-                _nav.Start(server, player, _stand, 0.3f, now); _navOn = true; _standOn = true;
+                _walk.Stop();
+                _walk.Start(server, player, _stand, 0.3f, now); _standOn = true;
                 return new BodyInput { face = face, slot = _slot };
             }
             if (v == AIBreakStand.Verdict.Fail)
+            {
+                PrepareFailure(AIBreakStand.FailShape(_id.ToString()));
                 return Finish(SkillStatus.Failed, AIBreakStand.FailText(_id.ToString(), _hp0, hp, Math.Max(1, _clock.Stands), _clock.Stalled(now)));
+            }
         }
-        if (inReach)
+        if (inReach && !_walk.Active)
         {
-            if (_navOn) { _nav.Dispose(server); _navOn = false; }
-            // click repeatedly (press 0.3 s, release 0.2 s) like a player clicking; not the cause of the early misses
-            // (that was the cursor item, report §2) but kept as ordinary client input
             bool press = (now - _inRangeSince) % 0.5f < 0.3f;
             if (_grave && !_beforeFrozen && AIGraveRules.FreezeBefore(_beforeFrozen, press)) { _beforeFrozen = true; AIPlayerSpikeMod.Log($"SKILL {Name}: the bag before the hit fixed at the first swing (base for the recovered count)"); }
             return new BodyInput { face = face, slot = _slot, primary = press, aim = true };
         }
-        if (!_navOn) { _nav.Start(server, player, AIBody.TileOf(tp), 1.2f, now, _target); _navOn = true; }
-        var st = _nav.Tick(server, player, now, out float2 move);
-        if (st == NavStatus.Failed) return Finish(SkillStatus.Failed, _nav.FailWords(this, "다가가기 실패: "));
-        var sm = AIDoorPass.SkillMove(move.x, move.y, () => true, face.x, face.y);   // 검수 F1: a door step of the walk holds the move itself (AIBody.Tick)
-        return new BodyInput { move = new float2(sm.x, sm.y), slot = _slot };
+        if (!_walk.Active) _walk.Start(server, player, AIBody.TileOf(tp), 1.2f, now);
+        var st = _walk.Step(server, player, now, out var walkIn, arriveNow: inReach, holdSlot: _slot, directOk: () => true, directDir: face);
+        if (st == WalkStatus.Failed) return FinishWalkFail(_walk, "다가가기 실패: ");
+        if (st == WalkStatus.Arrived)
+        {
+            _walk.Stop();
+            bool press = (now - _inRangeSince) % 0.5f < 0.3f;
+            if (_grave && !_beforeFrozen && AIGraveRules.FreezeBefore(_beforeFrozen, press)) { _beforeFrozen = true; AIPlayerSpikeMod.Log($"SKILL {Name}: the bag before the hit fixed at the first swing (base for the recovered count)"); }
+            return new BodyInput { face = face, slot = _slot, primary = press, aim = true };
+        }
+        return walkIn;
     }
 
     // 버섯 부수기 무진척: the side cells of the target tile a swing may be tried from (AIBreakStand.SideCells: the one stand
@@ -676,7 +686,7 @@ public class BreakSkill : AISkill
 
     public override void Cleanup(World server)
     {
-        _nav.Dispose(server);
+        _walk.Stop();
         bool sortCut = _tidy != null;   // the one sort cut unfinished: the step may sort once (not counted as done)
         if (_tidy != null) { _tidy.Cleanup(server); _tidy = null; }
         // 검수1 중요1: cut after the grave went (a fight, another action) — what came so far is noted, the step's wait goes on in AIGrave

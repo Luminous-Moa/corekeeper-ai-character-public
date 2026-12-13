@@ -1,13 +1,14 @@
 using System;
 using System.Collections.Generic;
 
-// Topology only, from observed geometry. These functions never select a branch on the model's behalf.
+// Topology from observed geometry. Scripts select the next branch.
 public static class AITravelRules
 {
     // 가방상자 실기4 결함 1 (placefull (-32,29), E5 3판: '멈춘 곳에서 … 통로로 다시 출발' chosen 49 / 15 times, each run halted at once
     // with '갈래에서 멈춤(0칸)'): a corridor run that starts on the fork's own cell (it came from `entry` = where it stands, heading
     // through `first`) read the fork before it moved. It first steps into the chosen first cell; the fork is said from there.
     public const string ForkHalt = WalkHaltWords.ForkOutcome;   // TravelSkill's halt outcome at a fork (the exit record's words)
+    public static int ProgressBucket(int observedCount) => observedCount / 16;
     public static bool StepInBeforeFork(bool hereIsEntry, bool hereIsFirst) => hereIsEntry && !hereIsFirst;
     // 가방상자 실기5 고칠 것 1 (noway t1020-1109: '북쪽 통로로 출발' from the one-cell corridor (-46,6) into the one-cell junction
     // (-46,7) halted 79 times with 0 cells): a run started on a corridor cell whose chosen first cell is an area cell (a
@@ -158,6 +159,19 @@ public static class AITravelRules
     // seen with it): 1006 of the 1015 scenes of the live run, inside the base (118-132 cells) and after leaving it (445-797).
     // So it is a fact said on the dig-out choice while the no-progress watch offers it, not a reason to offer it.
     public static string ClosedText(int cells) => $"걸어서는 새로 볼 곳이 없음(걸어서 닿는 아는 칸 {cells}칸이 모두 이미 본 벽·물건에 둘러싸임)";
+
+    // Builds the gather-goal exploration summary line from the final offered candidate counts.
+    public static string GatherExploreFact(
+        bool wantExplore, bool travelRunning,
+        int exploreOptions, bool canMine, bool hasWalkExplore)
+    {
+        if (!wantExplore) return "탐험은 따지지 않음(보이는 곳에 목표 일이 있었음)";
+        if (travelRunning && exploreOptions == 0) return "탐험 이동 진행 중";
+        if (exploreOptions > 0) return $"탐험 후보 {exploreOptions}개";
+        if (!canMine && !hasWalkExplore) return "걸어서 갈 새 땅 없음(파서 가는 탐험은 곡괭이·빈 손 칸이 없어 못 함)";
+        return "탐험할 새 땅 없음(걷기·파기 모두)";
+    }
+
     // A: the order of a space's exits as choices — the way the character came in last, the others by how often they were
     // taken (never taken first; equal counts keep the map's order). The live run offered them by bearing, the most visited
     // exit first as often as not, and the exits come right after 'continue' in the list (D15).
@@ -317,7 +331,7 @@ public static class AITravelRules
 
 // 공간·출구 단위 이동 (2026-11-08, area-exit-design.md): the observed map is split into areas (rooms, wide caves,
 // wide corridors) and narrow connectors. Only observed cells are used; unknown cells are neither wall nor floor.
-// Pure functions: the caller supplies the cell states. Nothing here selects an exit on the model's behalf.
+// The caller supplies observed cell states and selects the exit.
 public static class AIAreaRules
 {
     // Thresholds — one place, to be tuned in live play (user decision 2026-11-08: start with the design values).
@@ -874,6 +888,8 @@ public sealed class ObservedGrid
 {
     private const int S = 32;
     private readonly Dictionary<long, sbyte[]> _blocks = new Dictionary<long, sbyte[]>();
+    private readonly HashSet<AITravelRules.Cell> _connSeen = new HashSet<AITravelRules.Cell>();
+    private readonly Queue<AITravelRules.Cell> _connQueue = new Queue<AITravelRules.Cell>();
     private static int Block(int v) => v >= 0 ? v / S : (int)(((long)v - S + 1) / S);
     private static long Key(int bx, int by) => ((long)bx << 32) | (uint)by;
     public void Clear() => _blocks.Clear();
@@ -898,5 +914,249 @@ public sealed class ObservedGrid
                     Array.Copy(b, src, st, dst, x1 - x0 + 1);
                 }
             }
+    }
+
+    // Returns the observed state of (x, y): -1 unknown, 0 blocked, 1 walkable.
+    public sbyte Get(int x, int y)
+    {
+        int bx = Block(x), by = Block(y);
+        if (!_blocks.TryGetValue(Key(bx, by), out var b)) return -1;
+        return b[(int)((long)y - (long)by * S) * S + (int)((long)x - (long)bx * S)];
+    }
+
+    // Counts never-observed (-1) tiles directly connected to (x, y) via 4-way unobserved steps.
+    public int CountConnectedUnknown(int x, int y, int maxRadius = 8, int cap = 64)
+    {
+        if (cap <= 0 || maxRadius <= 0) return 0;
+        int seedCount = 0;
+        int sx0 = 0, sy0 = 0, sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, sx3 = 0, sy3 = 0;
+        if (x < int.MaxValue && Get(x + 1, y) < 0) { sx0 = x + 1; sy0 = y; seedCount++; }
+        if (x > int.MinValue && Get(x - 1, y) < 0)
+        {
+            if (seedCount == 0) { sx0 = x - 1; sy0 = y; } else { sx1 = x - 1; sy1 = y; }
+            seedCount++;
+        }
+        if (y < int.MaxValue && Get(x, y + 1) < 0)
+        {
+            if (seedCount == 0) { sx0 = x; sy0 = y + 1; }
+            else if (seedCount == 1) { sx1 = x; sy1 = y + 1; }
+            else { sx2 = x; sy2 = y + 1; }
+            seedCount++;
+        }
+        if (y > int.MinValue && Get(x, y - 1) < 0)
+        {
+            if (seedCount == 0) { sx0 = x; sy0 = y - 1; }
+            else if (seedCount == 1) { sx1 = x; sy1 = y - 1; }
+            else if (seedCount == 2) { sx2 = x; sy2 = y - 1; }
+            else { sx3 = x; sy3 = y - 1; }
+            seedCount++;
+        }
+        if (seedCount == 0) return 0;
+
+        var seen = _connSeen;
+        var q = _connQueue;
+        seen.Clear();
+        q.Clear();
+        void EnqueueSeed(int nx, int ny)
+        {
+            if (seen.Count >= cap) return;
+            var c = new AITravelRules.Cell(nx, ny);
+            if (seen.Add(c)) q.Enqueue(c);
+        }
+        EnqueueSeed(sx0, sy0);
+        if (seedCount > 1) EnqueueSeed(sx1, sy1);
+        if (seedCount > 2) EnqueueSeed(sx2, sy2);
+        if (seedCount > 3) EnqueueSeed(sx3, sy3);
+
+        while (q.Count > 0 && seen.Count < cap)
+        {
+            var cur = q.Dequeue();
+            for (int d = 0; d < 4; d++)
+            {
+                var step = AITravelRules.Directions[d];
+                if ((step.X > 0 && cur.X == int.MaxValue) || (step.X < 0 && cur.X == int.MinValue) ||
+                    (step.Y > 0 && cur.Y == int.MaxValue) || (step.Y < 0 && cur.Y == int.MinValue)) continue;
+                int nx = cur.X + step.X, ny = cur.Y + step.Y;
+                if (Math.Max(Math.Abs((long)nx - x), Math.Abs((long)ny - y)) > maxRadius) continue;
+                var next = new AITravelRules.Cell(nx, ny);
+                if (seen.Contains(next) || Get(nx, ny) >= 0) continue;
+                seen.Add(next);
+                if (seen.Count >= cap) { q.Clear(); seen.Clear(); return cap; }
+                q.Enqueue(next);
+            }
+        }
+        int total = seen.Count;
+        q.Clear();
+        seen.Clear();
+        return total;
+    }
+
+    // Returns true when at least one never-observed (-1) tile lies inside [x0..x1] x [y0..y1] within the axis-aligned forward 45-degree cone (forward > 0 && |perp| <= forward).
+    public bool HasForwardUnknown(int x, int y, int dx, int dy, int x0, int y0, int x1, int y1)
+    {
+        if ((dx == 0) == (dy == 0) || x0 > x1 || y0 > y1) return false;
+        if (dx > 0) { if (x == int.MaxValue) return false; x0 = Math.Max(x0, x + 1); }
+        else if (dx < 0) { if (x == int.MinValue) return false; x1 = Math.Min(x1, x - 1); }
+        else if (dy > 0) { if (y == int.MaxValue) return false; y0 = Math.Max(y0, y + 1); }
+        else { if (y == int.MinValue) return false; y1 = Math.Min(y1, y - 1); }
+        if (x0 > x1 || y0 > y1) return false;
+        int bx0 = Block(x0), bx1 = Block(x1), by0 = Block(y0), by1 = Block(y1);
+        for (int by = by0; by <= by1; by++)
+        {
+            int iy0 = Math.Max(y0, by * S), iy1 = Math.Min(y1, by * S + S - 1);
+            for (int bx = bx0; bx <= bx1; bx++)
+            {
+                int ix0 = Math.Max(x0, bx * S), ix1 = Math.Min(x1, bx * S + S - 1);
+                long maxFwd, minPerp;
+                if (dx != 0)
+                {
+                    maxFwd = dx > 0 ? (long)ix1 - x : (long)x - ix0;
+                    minPerp = y < iy0 ? (long)iy0 - y : y > iy1 ? (long)y - iy1 : 0L;
+                }
+                else
+                {
+                    maxFwd = dy > 0 ? (long)iy1 - y : (long)y - iy0;
+                    minPerp = x < ix0 ? (long)ix0 - x : x > ix1 ? (long)x - ix1 : 0L;
+                }
+                if (maxFwd <= 0 || minPerp > maxFwd) continue;
+                if (!_blocks.TryGetValue(Key(bx, by), out var b)) return true;
+                for (int cy = iy0; cy <= iy1; cy++)
+                {
+                    long loX, hiX;
+                    if (dx != 0)
+                    {
+                        long perp = Math.Abs((long)cy - y);
+                        loX = dx > 0 ? Math.Max((long)ix0, (long)x + perp) : ix0;
+                        hiX = dx < 0 ? Math.Min((long)ix1, (long)x - perp) : ix1;
+                    }
+                    else
+                    {
+                        long fwd = dy > 0 ? (long)cy - y : (long)y - cy;
+                        if (fwd <= 0) continue;
+                        loX = Math.Max((long)ix0, (long)x - fwd);
+                        hiX = Math.Min((long)ix1, (long)x + fwd);
+                    }
+                    if (loX > hiX) continue;
+                    int row = (cy - by * S) * S + (int)(loX - (long)bx * S);
+                    int len = (int)(hiX - loX) + 1;
+                    for (int i = 0; i < len; i++) if (b[row + i] < 0) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // Scans [x0..x1] x [y0..y1] once, returning total never-observed (-1) tiles when at least one lies in the axis-aligned forward 45-degree cone, else 0.
+    public int ForwardAndTotalNovelty(int x, int y, int dx, int dy, int x0, int y0, int x1, int y1)
+    {
+        if ((dx == 0) == (dy == 0) || x0 > x1 || y0 > y1) return 0;
+        int bx0 = Block(x0), bx1 = Block(x1), by0 = Block(y0), by1 = Block(y1);
+        int unknown = 0;
+        bool hasFwd = false;
+        for (int by = by0; by <= by1; by++)
+        {
+            int iy0 = Math.Max(y0, by * S), iy1 = Math.Min(y1, by * S + S - 1);
+            int h = iy1 - iy0 + 1;
+            for (int bx = bx0; bx <= bx1; bx++)
+            {
+                int ix0 = Math.Max(x0, bx * S), ix1 = Math.Min(x1, bx * S + S - 1);
+                int w = ix1 - ix0 + 1;
+                bool blockMayHitCone = false;
+                if (!hasFwd)
+                {
+                    long maxFwd, minPerp;
+                    if (dx != 0)
+                    {
+                        maxFwd = dx > 0 ? (long)ix1 - x : (long)x - ix0;
+                        minPerp = y < iy0 ? (long)iy0 - y : y > iy1 ? (long)y - iy1 : 0L;
+                    }
+                    else
+                    {
+                        maxFwd = dy > 0 ? (long)iy1 - y : (long)y - iy0;
+                        minPerp = x < ix0 ? (long)ix0 - x : x > ix1 ? (long)x - ix1 : 0L;
+                    }
+                    blockMayHitCone = maxFwd > 0 && minPerp <= maxFwd;
+                }
+                if (!_blocks.TryGetValue(Key(bx, by), out var b))
+                {
+                    unknown += w * h;
+                    if (blockMayHitCone) hasFwd = true;
+                    continue;
+                }
+                int ox = ix0 - bx * S;
+                if (!blockMayHitCone)
+                {
+                    for (int cy = iy0; cy <= iy1; cy++)
+                    {
+                        int row = (cy - by * S) * S + ox;
+                        for (int i = 0; i < w; i++) if (b[row + i] < 0) unknown++;
+                    }
+                    continue;
+                }
+                for (int cy = iy0; cy <= iy1; cy++)
+                {
+                    int row = (cy - by * S) * S + ox;
+                    if (hasFwd)
+                    {
+                        for (int i = 0; i < w; i++) if (b[row + i] < 0) unknown++;
+                        continue;
+                    }
+                    long loX, hiX;
+                    if (dx != 0)
+                    {
+                        long minStep = Math.Max(1L, Math.Abs((long)cy - y));
+                        loX = dx > 0 ? Math.Max((long)ix0, (long)x + minStep) : ix0;
+                        hiX = dx < 0 ? Math.Min((long)ix1, (long)x - minStep) : ix1;
+                    }
+                    else
+                    {
+                        long fwd = dy > 0 ? (long)cy - y : (long)y - cy;
+                        if (fwd <= 0)
+                        {
+                            for (int i = 0; i < w; i++) if (b[row + i] < 0) unknown++;
+                            continue;
+                        }
+                        loX = Math.Max((long)ix0, (long)x - fwd);
+                        hiX = Math.Min((long)ix1, (long)x + fwd);
+                    }
+                    if (loX > hiX)
+                    {
+                        for (int i = 0; i < w; i++) if (b[row + i] < 0) unknown++;
+                        continue;
+                    }
+                    int c0 = (int)(loX - ix0), c1 = (int)(hiX - ix0);
+                    for (int i = 0; i < c0; i++) if (b[row + i] < 0) unknown++;
+                    for (int i = c0; i <= c1; i++) if (b[row + i] < 0) { unknown++; hasFwd = true; }
+                    for (int i = c1 + 1; i < w; i++) if (b[row + i] < 0) unknown++;
+                }
+            }
+        }
+        return hasFwd ? unknown : 0;
+    }
+
+    // Counts never-observed (-1) tiles inside the inclusive rectangle [x0..x1] x [y0..y1] without chunk cap.
+    public int CountUnknown(int x0, int y0, int x1, int y1)
+    {
+        if (x0 > x1 || y0 > y1) return 0;
+        int bx0 = Block(x0), bx1 = Block(x1), by0 = Block(y0), by1 = Block(y1);
+        int unknown = 0;
+        for (int by = by0; by <= by1; by++)
+        {
+            int iy0 = Math.Max(y0, by * S), iy1 = Math.Min(y1, by * S + S - 1);
+            int dy = iy1 - iy0 + 1;
+            for (int bx = bx0; bx <= bx1; bx++)
+            {
+                int ix0 = Math.Max(x0, bx * S), ix1 = Math.Min(x1, bx * S + S - 1);
+                int dx = ix1 - ix0 + 1;
+                if (!_blocks.TryGetValue(Key(bx, by), out var b)) { unknown += dx * dy; continue; }
+                int ox = ix0 - bx * S;
+                for (int y = iy0; y <= iy1; y++)
+                {
+                    int row = (y - by * S) * S + ox;
+                    for (int i = 0; i < dx; i++) if (b[row + i] < 0) unknown++;
+                }
+            }
+        }
+        return unknown;
     }
 }

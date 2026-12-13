@@ -44,23 +44,23 @@ public static partial class AIShare
     // 2-2 · I7: n of item came out of a station beyond my share (a take that finished the step) or had to come out (clear) — owed at
     // once: the owners (DepositOwners: a clear gives the others' backed share there back first), the rest surplus. The words
     // "CopperBar 4(Claude 3·남는 것 1)", or "" when nothing.
-    public static string NoteOwed(string item, int n, string where, string toChest, bool clear)
+    public static OwedBatchSnap NoteOwed(string item, int n, string where, string toChest, bool clear)
     {
-        if (n <= 0 || string.IsNullOrEmpty(item)) return "";
+        if (n <= 0 || string.IsNullOrEmpty(item)) return null;
         string me = AIAgent.Cur.Name; long ms = NowMs;
-        var parts = new List<string>();
+        var parts = new List<OwedPartSnap>();
         RecordPublicOwed(me, item, n, where, toChest, clear, ms, parts);
-        string text = $"{item} {n}({string.Join("·", parts)})";
-        AIPlayerSpikeMod.Log($"SHARE {me}: owed {text} from {where}{(string.IsNullOrEmpty(toChest) ? "" : " → " + toChest)}");
-        return text;
+        var batch = new OwedBatchSnap(item, n, parts);
+        AIPlayerSpikeMod.Log($"SHARE {me}: owed {AISmeltRules.FormatOwedBatch(batch)} from {where}{(string.IsNullOrEmpty(toChest) ? "" : " → " + toChest)}");
+        return batch;
     }
-    private static void RecordPublicOwed(string me, string item, int n, string where, string toChest, bool clear, long ms, List<string> parts)
+    private static void RecordPublicOwed(string me, string item, int n, string where, string toChest, bool clear, long ms, List<OwedPartSnap> parts)
     {
         var owners = Registry.DepositOwners(me, item, n, where, clear);
         foreach (var (who, k) in owners)
         {
-            Registry.AddOwed(me, item, k, who, toChest ?? "", clear ? $"{where} 칸을 비워 꺼냄" : $"{where}에서 내 몫 밖으로 꺼냄", ms, from: where);   // 검수 L1: its station
-            parts.Add(who == "" ? $"남는 것 {k}" : $"{who} {k}");
+            Registry.AddOwed(me, item, k, who, toChest ?? "", clear ? $"{where} 칸을 비워 꺼냄" : $"{where}에서 내 몫 밖으로 꺼냄", ms, from: where);
+            parts.Add(new OwedPartSnap(who, k, moved: false, surplus: who == ""));
         }
     }
 
@@ -261,7 +261,7 @@ public static partial class AIShare
             var spot = DepositChestIn(m.Server, m.Player, id, m.X, m.Y, dbase);
             if (spot == null)
             {
-                if (m.Said.Add("nochest:" + kv.Key)) { AIPlanner.AddEvent($"share_deposit: {DeferNoChestWho(kv.Key, owed.Exists(o => o.Item == kv.Key))} {kv.Key} {n}개를 넣을 공용 상자가 없음(내 기억에 있고 길을 알며 자리가 있는 {AIShareBases.Word(SharedBases(), dbase)} 상자 없음) — 가방에 둠"); AIPlayerSpikeMod.Log($"SHARE {me}: no deposit chest for {kv.Key} {n}"); }
+                if (m.Said.Add("nochest:" + kv.Key)) { AIPlanner.AddEventRecord(EventRecord.StorageDepositNoChest(DeferCarriedOnly(kv.Key, owed.Exists(o => o.Item == kv.Key)), kv.Key, n, AIShareBases.WordOf(SharedBases(), dbase)), force: false); AIPlayerSpikeMod.Log($"SHARE {me}: no deposit chest for {kv.Key} {n}"); }
                 continue;
             }
             m.Said.Remove("nochest:" + kv.Key);

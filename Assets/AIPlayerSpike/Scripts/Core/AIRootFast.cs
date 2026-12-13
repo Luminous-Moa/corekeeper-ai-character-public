@@ -180,6 +180,9 @@ public static class AIRootFast
     public static string SummaryWords(int completed, int targets, int taken, int skipped, string gained, string flying)
         => "완료 대상 " + completed + "/" + targets + "(새로 보여 덧붙인 뿌리 " + taken + " 포함), 사라짐/변경 " + skipped + ", 관측 가방 증가 [" + gained + "]"
            + (string.IsNullOrEmpty(flying) ? "" : ", 끌려오는 중 [" + flying + "]") + ". 묶음에 붙은 같은 종류 뿌리는 새로 보이면 이어서 포함(최대 " + AppendMax + ")";
+    public static string SummaryWordsShape(string gainedShape, string flyingShape)
+        => "완료 대상 #/#(새로 보여 덧붙인 뿌리 # 포함), 사라짐/변경 #, 관측 가방 증가 [" + gainedShape + "]"
+           + (string.IsNullOrEmpty(flyingShape) ? "" : ", 끌려오는 중 [" + flyingShape + "]") + ". 묶음에 붙은 같은 종류 뿌리는 새로 보이면 이어서 포함(최대 #)";
 
     // "Wood+2,Mushroom+1" (item names in the order given, amounts > 0)
     public static string Items(IEnumerable<KeyValuePair<string, int>> items)

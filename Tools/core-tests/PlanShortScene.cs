@@ -11,7 +11,6 @@ namespace PlanShortScene
 
     public static class AITestSwitches
     {
-        public static bool CraftScript = true;
         public static bool ChestSortActive = false;
     }
 
@@ -65,8 +64,11 @@ namespace PlanShortScene
         public Func<ShareBase, float, float, bool?> BaseAreaHook;
         public List<AISmelt.Known> Stations = new List<AISmelt.Known>();
         public List<AIMemory.Station> MemoryStations = new List<AIMemory.Station>();
+        public List<AIMemory.Station> PlanStations;
         public GoalFacts Goal = new GoalFacts();
         public ReportStockFacts Stock = new ReportStockFacts();
+        public bool PlanShortActiveOwnsGoal;
+        public Dictionary<string, int> PlanShortCurrentMissing;
         public bool StepOk;
         public long StepGot;
     }
@@ -80,19 +82,23 @@ namespace PlanShortScene
 
         public static State S = new State();
         public static PlanWorld NextWorld = new PlanWorld();
+        public static List<AIMemory.Station> LastMemStations;
 
         private static PlanWorld PlanWorldReadOnly(
             World server, Entity player, IList<PlanStep> steps,
             List<AISmelt.Known> knownStations, List<AIMemory.Station> memStations,
             List<StockChest> stockChests, List<StockPart> stockParts,
             List<ShareBase> bases, Func<ShareBase, float, float, bool?> area)
-            => NextWorld;
+        {
+            LastMemStations = memStations;
+            return NextWorld;
+        }
 
         public static void Reset(PlanWorld world)
         {
             S = new State();
             NextWorld = world ?? new PlanWorld();
-            AITestSwitches.CraftScript = true;
+            LastMemStations = null;
             AITestSwitches.ChestSortActive = false;
             AIPlayerSpikeMod.Errors.Clear();
             AIGoals.Goal = new AIGoal();

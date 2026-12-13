@@ -333,7 +333,9 @@ console.log('6. things done with the host');
     H('fight', 10, { ents: ['enemy:Caveling', 'player:Luminous'], d: { secs: 5, enemies: { Caveling: 1 }, with: ['Luminous(호스트)'], downs: 0, c: C() } }),
     H('order', 20, { src: 'llm', d: { text: '@Hm 나무 투구 하나 줘', was: '받음', now: '따름', why: '호스트가 투구를 원함', report: 2, trigger: 'host_said' } }),
     H('plan_result', 21, { run: 'h1.22', src: 'llm', d: { result: 'accepted', report: 2, trigger: 'host_said', decision: 'set', goal: 'gather Wood 3 → give WoodHelm 1 Luminous', why: '나무 모아 투구 만들어 건넴', say: '응, 줄게!' } }),
-    H('goal_end', 60, { run: 'h1.22', d: { run: 'h1.22', key: 'gather:Wood', item: 'Wood', count: 3, outcome: 'completed', got: 3, secs: 40, source: 'llm', source_raw: 'llm:hm#2', play0: 21, play1: 60 } }),
+    H('goal_start', 21, { run: 'h1.22', d: { key: 'gather:Wood', count: 3, source: 'llm:hm#2' } }),
+    H('goal_end', 60, { run: 'h1.22', d: { run: 'h1.22', key: 'gather:Wood', item: 'Wood', count: 3, start: 0, outcome: 'completed', got: 3, secs: 40, source: 'llm', source_raw: 'llm:hm#2', play0: 21, play1: 60 } }),
+    H('goal_start', 60, { run: 'h1.30', d: { key: 'give:WoodHelm', count: 1, source: 'llm:hm#2' } }),
     H('goal_end', 80, { run: 'h1.30', d: { run: 'h1.30', key: 'give:WoodHelm', item: 'WoodHelm', count: 1, outcome: 'completed', secs: 20, source: 'llm', source_raw: 'llm:hm#2', play0: 60, play1: 80 } }),
     H('order', 81, { src: 'llm', d: { text: '@Hm 나무 투구 하나 줘', was: '따름', now: '끝남', why: 'goal done', report: 3, trigger: 'goal_done' } }),
     H('base_set', 90, { src: 'host', ents: ['cell:0,0'], d: { tile: [3, 3], by: '호스트', with: [] } }),
@@ -364,10 +366,10 @@ console.log('6. things done with the host');
   has(a, 'Luminous가 한 말: "@Hm 나랑 뭐 했지?" (Hm에게) (실제로 한 말)', "the host's words are what was said");
   has(a, 'hm가 한 말: "같이 버섯 야수 잡았잖아, Luminous!" (내가 한 말, 관찰 아님)', "the character's own say is its words, not an observation");
   has(a, '싸움 묶음 3번', 'fights close together are one episode');
-  has(a, '사건 e:10,e:11,e:12', 'the episode names its events for follow');
+  has(a, '사건 e:12,e:13,e:14', 'the episode names its events for follow');
   ok(a.indexOf('[부탁받은 일') < a.indexOf('[주고받은 것') && a.indexOf('[주고받은 것') < a.indexOf('[함께 한 일') && a.indexOf('[함께 한 일') < a.indexOf('[나눈 말') && a.indexOf('[나눈 말') < a.indexOf('[함께 싸움'), 'sections in order');
   { const gs = a.slice(a.indexOf('[주고받은 것')); ok(gs.indexOf('give:CopperBar') < gs.indexOf('give:WoodHelm'), 'newest first inside a section'); }
-  has(M.runQuery(hc, { q: 'follow', id: 'e:11' }).text, '[e:11]', 'an event of an episode is reachable by follow');
+  has(M.runQuery(hc, { q: 'follow', id: 'e:13' }).text, '[e:13]', 'an event of an episode is reachable by follow');
   const hi = M.memoryIndex(hc);
   has(hi, 'p:Luminous (호스트) · 부탁받은 일 1·주고받은 것 2·함께 한 일 3·나눈 말 2·함께 싸움 5(묶음 3)', 'the index teammate row counts each relation');
   const g = M.runQuery(hc, { q: 'about', target: 'p:Gemini' }).text;
@@ -728,15 +730,15 @@ console.log('검색 결과 보강 검수 1: links and the goal going on');
     fs.writeFileSync(path.join(dir, 'known.json'), '{}');
     return M.context({ root: ROOT, world: W, member, game, tile: [0, 0] });
   };
-  const run = (rid, key, item, p0, p1, raw) => [['goal_start', p0, { run: rid, d: { key, count: 3, source: 'llm' } }],
-    ['goal_end', p1, { run: rid, d: { run: rid, key, item, count: 3, outcome: 'completed', got: 3, secs: p1 - p0, source: 'llm', source_raw: raw, play0: p0, play1: p1 } }]];
+  const run = (rid, key, item, p0, p1, raw) => [['goal_start', p0, { run: rid, d: { key, count: 3, source: raw } }],
+    ['goal_end', p1, { run: rid, d: { run: rid, key, item, count: 3, start: 0, outcome: 'completed', got: 3, secs: p1 - p0, source: 'llm', source_raw: raw, play0: p0, play1: p1 } }]];
   // R1 (가): two instructions became 따름 in the same report — the attempt gets neither
   const ca = mk('la', 1000, [
     ['order', 100, { src: 'llm', d: { text: '@X 철 캐 와', was: '받음', now: '미룸', why: '체력이 낮아 미룸', report: 3 } }],
     ['order', 200, { src: 'llm', d: { text: '@X 나무 4개 줘', was: '받음', now: '따름', why: '나무 줌', report: 5 } }],
     ['order', 200, { src: 'llm', d: { text: '@X 철 캐 와', was: '미룸', now: '따름', why: '이제 감', report: 5 } }],
-    ['plan_result', 200, { src: 'llm', d: { result: 'accepted', decision: 'set', goal: 'give H 4 Wood', report: 5 } }],
-    ...run('s.9', 'give:Wood', 'Wood', 201, 220, 'llm:x#5'),
+    ['plan_result', 200, { src: 'llm', d: { result: 'accepted', decision: 'set', goal: 'give Wood 3 H', report: 5 } }],
+    ...run('s.9', 'give:Wood', 'Wood', 201, 220, 'llm:la#5'),
   ]);
   const ga = M.runQuery(ca, { q: 'goal', key: 'g:give:Wood' }).text;
   hasNot(ga, '· 지시', 'R1 (가): two instructions followed in one report — no instruction line');
@@ -748,7 +750,7 @@ console.log('검색 결과 보강 검수 1: links and the goal going on');
     ['plan_result', 100, { src: 'llm', d: { result: 'accepted', decision: 'hold', goal: '', report: 3 } }],
     ['order', 900, { src: 'llm', d: { text: '@X 철 캐 와', was: '미룸', now: '따름', why: '이제 감', report: 7 } }],
     ['plan_result', 900, { src: 'llm', d: { result: 'accepted', decision: 'set', goal: 'gather IronOre 3', report: 7 } }],
-    ...run('s.20', 'gather:IronOre', 'IronOre', 901, 950, 'llm:x#7'),
+    ...run('s.20', 'gather:IronOre', 'IronOre', 901, 950, 'llm:lb#7'),
   ]);
   const gb = M.runQuery(cb, { q: 'goal', key: 'g:gather:IronOre' }).text;
   has(gb, '· 지시 [e:3] ', 'R1 (나): the 따름 event of the report that set the attempt');
@@ -758,7 +760,7 @@ console.log('검색 결과 보강 검수 1: links and the goal going on');
   const cc = mk('lc', 1000, [
     ['plan_result', 150, { src: 'llm', d: { result: 'accepted', decision: 'set', goal: 'gather Wood 3', why: '나무 먼저', report: 5 } }],
     ['plan_result', 199, { src: 'llm', d: { result: 'accepted', decision: 'set', goal: 'gather Stone 2', why: '돌도 필요', report: 6 } }],
-    ...run('s.30', 'gather:Wood', 'Wood', 201, 260, 'llm:x#5'),
+    ...run('s.30', 'gather:Wood', 'Wood', 201, 260, 'llm:lc#5'),
   ]);
   const gc2 = M.runQuery(cc, { q: 'goal', key: 'g:gather:Wood' }).text;
   has(gc2, '· 판단 [e:1] ', 'M7: the answer of the same report (earlier in time)');
@@ -798,20 +800,21 @@ console.log('기억 정비 1: instruction chains, answered-only words, names in 
     fs.writeFileSync(path.join(dir, 'known.json'), JSON.stringify({ version: 1, seenId: seen, seenAt: [], heldId: [], heldAt: [], tiles: [], tilesAt: [], dropSrc: [], dropItem: [] }));
     return M.context({ root: ROOT, world: W, member, game, tile: [0, 0] });
   };
-  const run = (rid, key, item, p0, p1, raw, outcome = 'completed') => [['goal_start', p0, { run: rid, d: { key, count: 3, source: 'llm' } }],
-    ['goal_end', p1, { run: rid, d: { run: rid, key, item, count: 3, outcome, got: 3, secs: p1 - p0, source: 'llm', source_raw: raw, play0: p0, play1: p1 } }]];
+  const run = (rid, key, item, p0, p1, raw, outcome = 'completed', orders = []) => [['goal_start', p0, { run: rid, d: { key, count: 3, source: raw } }],
+    ['goal_end', p1, { run: rid, d: { run: rid, key, item, count: 3, start: 0, orders_set: orders, orders_end: orders, outcome, got: 3, secs: p1 - p0, source: 'llm', source_raw: raw, play0: p0, play1: p1 } }]];
   const host = ['fight', 5, { ents: ['player:Host'], d: { secs: 3, enemies: {}, with: ['Host(호스트)'] } }];
   // I1: an instruction followed from report 1 to its end; the attempts set by the next answers (plan_done) are its too
   const c1 = mk('i1', 2000, [
     host,
-    ['order', 100, { src: 'llm', d: { text: '@X 구리 풀세트 만들어줘', was: '받음', now: '따름', why: '나무부터', report: 1, host: 'Host' } }],
+    ['order', 100, { src: 'llm', d: { id: 7, text: '@X 구리 풀세트 만들어줘', was: '받음', now: '따름', why: '나무부터', report: 1, host: 'Host' } }],
     ['plan_result', 100, { src: 'llm', d: { result: 'accepted', decision: 'set', goal: 'gather Wood 3', report: 1 } }],
-    ...run('s.10', 'gather:Wood', 'Wood', 101, 150, 'llm:x#1'),
-    ['plan_result', 151, { src: 'llm', d: { result: 'accepted', decision: 'set', goal: 'craft CopperHelm 1', report: 2 } }],
-    ...run('s.20', 'craft:CopperHelm', 'CopperHelm', 152, 200, 'llm:x#2'),
-    ...run('s.30', 'gather:CopperOre', 'CopperOre', 201, 300, 'llm:x#3', 'replaced'),
-    ['order', 400, { src: 'llm', d: { text: '@X 구리 풀세트 만들어줘', was: '따름', now: '끝남', why: '다 건넴', report: 4, host: 'Host' } }],
-    ...run('s.50', 'gather:TinOre', 'TinOre', 410, 500, 'llm:x#5'),
+    ...run('s.10', 'gather:Wood', 'Wood', 101, 150, 'llm:i1#1', 'completed', [7]),
+    ['plan_result', 151, { src: 'llm', d: { result: 'accepted', decision: 'set', goal: 'craft CopperHelm 3', report: 2 } }],
+    ...run('s.20', 'craft:CopperHelm', 'CopperHelm', 152, 200, 'llm:i1#2', 'completed', [7]),
+    ['plan_result', 200, { src: 'llm', d: { result: 'accepted', decision: 'set', goal: 'gather CopperOre 3', report: 3 } }],
+    ...run('s.30', 'gather:CopperOre', 'CopperOre', 201, 300, 'llm:i1#3', 'replaced', [7]),
+    ['order', 400, { src: 'llm', d: { id: 7, text: '@X 구리 풀세트 만들어줘', was: '따름', now: '끝남', why: '다 건넴', report: 4, host: 'Host' } }],
+    ...run('s.50', 'gather:TinOre', 'TinOre', 410, 500, 'llm:i1#5'),
   ]);
   const a1 = M.runQuery(c1, { q: 'about', target: 'p:Host' }).text;
   has(a1, '(따르는 동안 이어 세운 목표 2개 포함) 시도 3(', 'I1: the attempts set while the instruction was followed are its results');
@@ -823,17 +826,20 @@ console.log('기억 정비 1: instruction chains, answered-only words, names in 
   // I1: two instructions followed at once (each set a goal of its own) — an attempt begun while both were open gets neither
   const c2 = mk('i1b', 2000, [
     host,
-    ['order', 100, { src: 'llm', d: { text: '@X 나무 모아', was: '받음', now: '따름', report: 1, host: 'Host' } }],
+    ['order', 100, { src: 'llm', d: { id: 7, text: '@X 나무 모아', was: '받음', now: '따름', report: 1, host: 'Host' } }],
     ['plan_result', 100, { src: 'llm', d: { result: 'accepted', decision: 'set', goal: 'gather Wood 3', report: 1 } }],
-    ...run('s.5', 'gather:Wood', 'Wood', 101, 110, 'llm:x#1'),
-    ['order', 120, { src: 'llm', d: { text: '@X 돌도 모아', was: '받음', now: '따름', report: 2, host: 'Host' } }],
+    ...run('s.5', 'gather:Wood', 'Wood', 101, 110, 'llm:i1b#1', 'completed', [7]),
+    ['order', 120, { src: 'llm', d: { id: 8, text: '@X 돌도 모아', was: '받음', now: '따름', report: 2, host: 'Host' } }],
     ['plan_result', 120, { src: 'llm', d: { result: 'accepted', decision: 'set', goal: 'gather Stone 3', report: 2 } }],
-    ...run('s.6', 'gather:Stone', 'Stone', 121, 125, 'llm:x#2'),
-    ...run('s.10', 'gather:CopperOre', 'CopperOre', 130, 150, 'llm:x#3'),
-    ['order', 160, { src: 'llm', d: { text: '@X 돌도 모아', was: '따름', now: '끝남', report: 4, host: 'Host' } }],
-    ...run('s.20', 'gather:TinOre', 'TinOre', 170, 190, 'llm:x#5'),
-    ['order', 200, { src: 'llm', d: { text: '@X 나무 모아', was: '따름', now: '끝남', report: 6, host: 'Host' } }],
-    ...run('s.30', 'gather:IronOre', 'IronOre', 200, 210, 'llm:x#6'),
+    ...run('s.6', 'gather:Stone', 'Stone', 121, 125, 'llm:i1b#2', 'completed', [7, 8]),
+    ['plan_result', 129, { src: 'llm', d: { result: 'accepted', decision: 'set', goal: 'gather CopperOre 3', report: 3 } }],
+    ...run('s.10', 'gather:CopperOre', 'CopperOre', 130, 150, 'llm:i1b#3', 'completed', [7, 8]),
+    ['order', 160, { src: 'llm', d: { id: 8, text: '@X 돌도 모아', was: '따름', now: '끝남', report: 4, host: 'Host' } }],
+    ['plan_result', 169, { src: 'llm', d: { result: 'accepted', decision: 'set', goal: 'gather TinOre 3', report: 5 } }],
+    ...run('s.20', 'gather:TinOre', 'TinOre', 170, 190, 'llm:i1b#5', 'completed', [7]),
+    ['order', 200, { src: 'llm', d: { id: 7, text: '@X 나무 모아', was: '따름', now: '끝남', report: 6, host: 'Host' } }],
+    ['plan_result', 200, { src: 'llm', d: { result: 'accepted', decision: 'set', goal: 'gather IronOre 3', report: 6 } }],
+    ...run('s.30', 'gather:IronOre', 'IronOre', 200, 210, 'llm:i1b#6'),
   ]);
   hasNot(M.runQuery(c2, { q: 'goal', key: 'g:gather:CopperOre' }).text, '· 지시', 'I1: two instructions open — the attempt gets no instruction');
   has(M.runQuery(c2, { q: 'goal', key: 'g:gather:TinOre' }).text, '· 지시(따르던 중 이어 세운 목표) [e:2] ', 'I1: after one ended, the one still open takes the next attempt');
@@ -1018,9 +1024,9 @@ console.log('기억 정비 검수 1: names are words, a down inside an attempt, 
   ok(a2.indexOf('채팅 글꼴 시험') > a2.indexOf('[나눈 말'), 'I2: the order line is under 나눈 말', a2.slice(0, 500));
   // I9: the answer that set the attempt is shown first, marked
   const c9 = mk('k9', 1000, [['plan_result', 90, { src: 'llm', d: { result: 'accepted', decision: 'set', goal: 'gather Wood 3', report: 7, why: '나무가 필요' } }],
-    ['goal_start', 100, { run: 's.1', d: { key: 'gather:Wood', count: 3, source: 'llm' } }],
+    ['goal_start', 100, { run: 's.1', d: { key: 'gather:Wood', count: 3, source: 'llm:k9#7' } }],
     ['plan_result', 110, { run: 's.1', src: 'llm', d: { result: 'accepted', decision: 'hold', goal: '', report: 8, why: '계속' } }],
-    ['goal_end', 150, { run: 's.1', d: { run: 's.1', key: 'gather:Wood', item: 'Wood', count: 3, outcome: 'completed', got: 3, secs: 50, source: 'llm', source_raw: 'llm:x#7', play0: 100, play1: 150 } }]]);
+    ['goal_end', 150, { run: 's.1', d: { run: 's.1', key: 'gather:Wood', item: 'Wood', count: 3, outcome: 'completed', got: 3, secs: 50, source: 'llm', source_raw: 'llm:k9#7', play0: 100, play1: 150 } }]]);
   const f9 = M.runQuery(c9, { q: 'follow', id: 'r:s.1' }).text;
   ok(f9.startsWith('(이 시도를 세운 판단) [e:1] '), 'I9: the answer that set it comes first, marked', f9.slice(0, 200));
   ok(f9.indexOf('"계속"') > f9.indexOf('[그 시도 중에'), 'I9: an answer during it stays under the talk');
@@ -1201,14 +1207,13 @@ const secOf = (t, head) => { const L = t.split('\n'), i = L.findIndex((l) => M.B
     stationId: [4003, 4101, 4013], stationXY: [3, 3, 8, 8, 3, 4], stationSeen: [T(3500), T(3500), T(3000)], stationPlaced: [1, 0, 1],
     potId: [4013], potXY: [3, 4], potSeen: [T(3500)],
     chestId: cid, chestXY: cxy, chestSeen: cseen, chestPlaced: cpl, chestOpened: cop, chestSlots: csl, chestItems: [0, 1001, 7, 0, 300, 40, 0, 1500, 2],
-    waterXY: wxy, waterSeen: wsn,
-    seen: [0, 0, 1, 0, -1, 0, 0, -1, 30, 30], visited: [0, 0] }));
+    waterXY: wxy, waterSeen: wsn }));
   farmFile([[-2, -1, T(600)], [-2, -2, T(600)]]);
   fs.writeFileSync(path.join(d, 'known.json'), JSON.stringify({ version: 1, seenId: [1001, 1500, 4003, 4013, 300], seenAt: [], heldId: [], heldAt: [], tiles: [], tilesAt: [], dropSrc: [], dropItem: [] }));
   const exits = [['g:-4,0:N', '막다른 길(통로 끝 또는 막힘)', 1, 5], ['g:6,2:S', '고른 출구가 막힘', 2, 9], ['g:5,5:E', '공간 3로 이어짐', 4, 7], ['g:2,2:W', '갈래에서 멈춤', 1, 8],
     ['g:-90,-60:W', '고른 출구가 막힘', 1, 12], ['g:9,-3:E', '이동 실패로 멈춤', 1, 3], ['g:1,9:N', '고른 쪽 끝이 막힘', 1, 2], ['g:-3,8:S', '막다른 길(통로 끝 또는 막힘)', 1, 1], ['g:7,7:N', '막다른 길(통로 끝 또는 막힘)', 1, 4], ['g:-6,-6:E', '막다른 길(통로 끝 또는 막힘)', 3, 6],
     ['g:7,0:E', '고른 출구가 사라짐', 1, 13], ['g:3,-5:S', '고른 출구가 막힘', 1, 14], ['g:-5,3:W', '고른 출구가 막힘', 1, 15], ['g:0,10:N', '고른 출구가 막힘', 1, 16], ['g:20,20:N', '통로를 확인하지 못해 멈춤', 1, 17]];
-  fs.writeFileSync(path.join(d, 'travel-memory.json'), JSON.stringify({ version: 4, xy: [], walk: [], exitKeys: exits.map((e) => e[0]), exitOutcomes: exits.map((e) => e[1]), exitVisits: exits.map((e) => e[2]), exitSeq: exits.map((e) => e[3]), exitSteps: exits.map(() => 1) }));
+  fs.writeFileSync(path.join(d, 'travel-memory.json'), JSON.stringify({ version: 5, xy: [0, 0, 1, 0, -1, 0, 0, -1, 121, 121], walk: [true, true, true, false, true], exitKeys: exits.map((e) => e[0]), exitOutcomes: exits.map((e) => e[1]), exitVisits: exits.map((e) => e[2]), exitSeq: exits.map((e) => e[3]), exitSteps: exits.map(() => 1) }));
   fs.writeFileSync(path.join(d, 'avoid-zones.json'), JSON.stringify({ version: 1, zones: [{ at: 'tile:4,4', x: 4, y: 4, r: 6, why: '동굴인 무리에게 쓰러진 곳', set: T(2400) }, { at: 'tile:300,300', x: 300, y: 300, r: 10, why: '글러치 보스', set: T(1200) },
     { at: 'tile:36,0', x: 36, y: 0, r: 6, why: '둘레 끝에 걸친 곳', set: T(2400) }, { at: 'tile:0,-6', x: 0, y: -6, r: 6, why: '경계에 선 곳', set: T(2400) }, { at: 'tile:8,0', x: 8, y: 0, r: 6, why: '바로 밖', set: T(2400) }] }));
   const ctx = M.context({ root: ROOT, world: W, member: 'spbot', game, tile: [0, 0] });
@@ -1244,9 +1249,9 @@ const secOf = (t, head) => { const L = t.split('\n'), i = L.findIndex((l) => M.B
   ok(zs && zs.e.some((x) => x === 'tile:0,-6 반경 6(경계에 선 곳, 정한 때 20분 전, 이 자리가 그 안)'), 'SP7: standing exactly on the zone edge is inside');
   ok(zs && zs.e.some((x) => x === 'tile:8,0 반경 6(바로 밖, 정한 때 20분 전)'), 'SP7: two tiles past the edge is not inside');
   hasNot(near, '글러치 보스', 'SP7: a zone far away is not in near');
-  has(near, '[지금 기억 · 가 본 적(4x4 묶음, 때는 남지 않음)]\n- 이 자리 서 본 적 있음 · 둘레의 묶음 가운데 서 본 1, 본 4', 'SP8 (L6): stood here / seen around, by 4x4 cells');
-  has(M.runQuery(ctx, { q: 'near', place: 'tile:121,121', radius: 8 }).text, '- 이 자리 본 적만 있음', 'SP8: a cell seen, never stood in');
-  has(M.runQuery(ctx, { q: 'near', place: 'tile:-200,-200', radius: 8 }).text, '- 이 자리 본 적 없음', 'SP8: a cell never seen');
+  has(near, '[지금 기억 · 가 본 적(타일 기준, 때는 남지 않음)]\n- 이 자리 본 적 있음 · 둘레 칸 가운데 본 4', 'SP8 (L6): seen here / seen tiles around');
+  has(M.runQuery(ctx, { q: 'near', place: 'tile:121,121', radius: 8 }).text, '- 이 자리 본 적 있음 · 둘레 칸 가운데 본 1', 'SP8: a distant seen tile');
+  has(M.runQuery(ctx, { q: 'near', place: 'tile:-200,-200', radius: 8 }).text, '- 이 자리 본 적 없음 · 둘레 칸 가운데 본 0', 'SP8: a tile never seen');
   // a big pool stays one entry (the cap of the water output)
   const nearPool = M.runQuery(ctx, { q: 'near', place: 'tile:115,10', radius: 64 }).text, wp = secOf(nearPool, '물 600칸');
   ok(wp && wp.e.length === 1 && wp.e[0].startsWith('tile:115,10(거리 0, 이 물가 600칸, 마지막으로 본 때 30분 전)'), 'SP5: 600 water tiles in the circle: one entry, one tile named', wp && wp.e.join(' | '));
@@ -1369,8 +1374,8 @@ console.log('11. text (B1b: names in its own words / decisions / problem reports
   const evs = [E('session_start', 0),
     E('chat', 100, { src: 'llm', ents: ['player:Luminous'], d: { from: 'Claude', role: 'me', text: '구리 광석 캐러 갈게', host: 'Luminous' } }),
     E('plan_result', 110, { src: 'llm', d: { result: 'accepted', report: 1, decision: 'set', goal: 'gather CopperOre 5 → smelt CopperBar 5 → craft CopperMiningPick 1', why: '구리 곡괭이가 있어야 주석을 캔다', say: '' } }),
-    E('goal_start', 120, { run: 's1.9', src: 'llm', d: { key: 'gather:CopperOre', count: 5, source: 'llm:claude#1' } }),
-    E('goal_end', 300, { run: 's1.9', d: { run: 's1.9', key: 'gather:CopperOre', item: 'CopperOre', count: 5, outcome: 'completed', got: 5, secs: 180, source: 'llm', source_raw: 'llm:claude#1', play0: 120, play1: 300 } }),
+    E('goal_start', 120, { run: 's1.9', src: 'llm', d: { key: 'gather:CopperOre', count: 5, source: 'llm:txbot#1' } }),
+    E('goal_end', 300, { run: 's1.9', d: { run: 's1.9', key: 'gather:CopperOre', item: 'CopperOre', count: 5, outcome: 'completed', got: 5, secs: 180, source: 'llm', source_raw: 'llm:txbot#1', play0: 120, play1: 300 } }),
     E('problem', 400, { src: 'llm', d: { text: '용광로가 보이지 않아 구리 주괴를 못 만듦', say: '횃불이 필요해', report: 2 } }),
     E('plan_result', 500, { src: 'llm', d: { result: 'dropped', report: 3, decision: 'set', goal: 'craft CopperMiningPick 1 → explore', why: '', say: '', reason: 'can_do 밖' } }),
     // why ending in a word, say beginning with a name: read apart, the name is found (joined, talkNames' word-before rule drops it)
@@ -1826,7 +1831,7 @@ console.log('14. about o: shows an attempt aimed at it once (its end event line,
   ok(times(a, '[r:u.1]') === 1 && times(a, '[r:u.2]') === 1 && times(a, '[r:u.3]') === 1, 'AD1: each attempt aimed at it is shown once', a);
   has(a, `[e:${evs[1].id}] 7분 전 [r:u.1] smelt:CopperBar×4 → 완료 4/4, 1분, llm`, 'AD1: the attempt stays on its end event line (the e: id, the time, the result and the count got)');
   has(a, '[r:u.2] take:CopperBar×2 → 막힘(기지·상자에 갈 곳/넣을 곳 없음) 0/2', 'AD1: a blocked attempt keeps its result and class');
-  ok(a.split('\n').filter((l) => l.startsWith('[r:')).join('\n') === '[r:u.3] store:CopperBar → 완료, 0분, llm', 'AD2: an attempt whose end event is not among the event lines (no item ent) is still its own attempt line', a);
+  ok(a.split('\n').filter((l) => l.startsWith('[r:')).join('\n') === '[r:u.3] store:CopperBar → 완료 (단계 기준, 전량·현재 잔량 미확인), 0분, llm', 'AD2: an attempt whose end event is not among the event lines (no item ent) is still its own attempt line', a);
   ok(a.includes('이것을 목표로 한 시도 3'), 'AD3: the summary still counts the attempts aimed at it');
   const f = M.runQuery(ctx, { q: 'about', target: 'o:4004' }).text;
   console.log(f.split('\n').map((l) => '    | ' + l).join('\n'));
@@ -1853,11 +1858,11 @@ console.log('13. near show (the sections asked, the chests uncapped, the names r
   fs.writeFileSync(path.join(d, 'memory.json'), JSON.stringify({ baseSet: 0, baseXY: [0, 0], oreXY: [20, 20], oreId: [1500], oreSeen: [T(1200)], oreTs: [0],
     stationId: [4003], stationXY: [3, 9], stationSeen: [T(3500)], stationPlaced: [1],
     chestId: cid, chestXY: cxy, chestSeen: cseen, chestPlaced: cpl, chestOpened: cop, chestSlots: csl, chestItems: cit,
-    waterXY: [10, 10], waterSeen: [T(1800)], seen: [0, 0], visited: [0, 0] }));
+    waterXY: [10, 10], waterSeen: [T(1800)] }));
   farmFile([[-2, -9, T(600)]]);
   fs.writeFileSync(path.join(d, 'known.json'), JSON.stringify({ version: 1, seenId: [1001, 1500, 4003], seenAt: [], heldId: [], heldAt: [], tiles: [], tilesAt: [], dropSrc: [], dropItem: [] }));
   const exits = [['g:6,12:S', '고른 출구가 막힘', 2, 9], ['g:-20,5:W', '막다른 길(통로 끝 또는 막힘)', 1, 5]];
-  fs.writeFileSync(path.join(d, 'travel-memory.json'), JSON.stringify({ version: 4, xy: [], walk: [], exitKeys: exits.map((e) => e[0]), exitOutcomes: exits.map((e) => e[1]), exitVisits: exits.map((e) => e[2]), exitSeq: exits.map((e) => e[3]), exitSteps: exits.map(() => 1) }));
+  fs.writeFileSync(path.join(d, 'travel-memory.json'), JSON.stringify({ version: 5, xy: [0, 0], walk: [true], exitKeys: exits.map((e) => e[0]), exitOutcomes: exits.map((e) => e[1]), exitVisits: exits.map((e) => e[2]), exitSeq: exits.map((e) => e[3]), exitSteps: exits.map(() => 1) }));
   fs.writeFileSync(path.join(d, 'avoid-zones.json'), JSON.stringify({ version: 1, zones: [{ at: 'tile:4,14', x: 4, y: 14, r: 3, why: '동굴인 무리', set: T(2400) }] }));
   const ctx = M.context({ root: ROOT, world: W, member: 'showbot', game, tile: [0, 0] });
   const N = (o) => M.runQuery(ctx, { q: 'near', place: 'here', radius: 32, ...o });

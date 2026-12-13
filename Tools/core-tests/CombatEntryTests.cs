@@ -82,20 +82,13 @@ public static class CombatEntryTests
         Program.Check(AIBaseGuard.CombatStateName("TookDamage") && AIBaseGuard.CombatStateName("ScarabBossCharge") && AIBaseGuard.CombatStateName("SnakeBossMove")
             && !AIBaseGuard.CombatStateName("Stunned") && !AIBaseGuard.CombatStateName("Sleep") && !AIBaseGuard.CombatStateName("ScarabBossBuried"),
             "CE8b (검수 작은 것 4). the hit flinch (TookDamage) and the bosses' attack / move states count; stunned, asleep or buried do not");
-        // the attack option's own reach and the stuck attack text
-        Program.Check(AIBaseGuard.OwnReachText(-1, rW, 5.5f) == AIBaseGuard.NoKnownWay && AIBaseGuard.OwnReachText(7, rW, 5.5f) == "내가 갈 아는 길 7칸."
-            && AIBaseGuard.OwnReachText(-1, rK, 5.5f).StartsWith("내가 갈 아는 길 "), "CE9. attack option: '아는 길 N칸' with a known way, the no-known-way sentence without");
-        string stuck = AIBaseGuard.AttackStuckText("MushroomEnemy", 105, 105, 5.5f, 12, 24f, 105);
-        Program.Check(stuck.Contains("길 찾기 12번 실패(24초째)") && stuck.Contains("대상 체력 변화 없음") && !stuck.Contains("타("), "CE10. stuck attack: fails, seconds, no health change, no hits-left estimate");
         string kf = AIBaseGuard.KillFacts(null, mw['b'], rW, "MushroomEnemy");
         Program.Check(kf.Contains(AIBaseGuard.UnseenOnlyNote), "CE11. the enemy facts say its way is only through never-seen tiles (kept as a fact)");
         // wiring: the production entry uses the combat rule and the enemy's target
         string reach = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIEdge.Reach.cs"));
-        string cand = Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Candidates.cs"));
-        string atk = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIAttackSkill.cs"));
         Program.Check(reach.Contains("AIBaseGuard.IsCombatThreat(r, dist, range, hurt, mine)") && reach.Contains("isTarget(em.GetComponentData<ChaseStateCD>(e).targetEntity)") && reach.Contains("TargetsMe(World server, Entity e, Entity player) => Targets(server, e, t => t == player)")
-            && reach.Contains("isTarget(em.GetComponentData<MeleeAttackStateCD>(e).aimingAtEntity)") && cand.Contains("{OwnReach(et, er, e.dist)}")
-            && atk.Contains("if (_pathFails >= 2)") && atk.Contains("AIBaseGuard.AttackStuckText("),
-            "CE12. wiring: threat entry = IsCombatThreat + TargetsMe (ChaseStateCD / MeleeAttackStateCD / ...), attack option own reach, stuck attack text");
+            && reach.Contains("isTarget(em.GetComponentData<MeleeAttackStateCD>(e).aimingAtEntity)")
+            && reach.Contains("AITargetEnd.How("),
+            "CE12. wiring: threat entry = IsCombatThreat + TargetsMe (ChaseStateCD / MeleeAttackStateCD / ...), target-end confirmation");
     }
 }

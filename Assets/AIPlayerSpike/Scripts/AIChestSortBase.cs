@@ -31,17 +31,15 @@ public static class AIChestSortBase
         return l;
     }
 
-    // K5 (4-1): the base's own judgement of a tile (AIShareBases.InBase of that base — DepositChestIn's), and how old its table is ("3초 전";
-    // "" when never read) for the 'no chest' line (4-3-5)
+    // K5 (4-1): the base's own judgement of a tile (AIShareBases.InBase of that base — DepositChestIn's), and how old its table is (ChestTableAge:
+    // its read time and now; None when never read) for the 'no chest' line (4-3-5)
     public static bool InBase(ShareBase b, int x, int y) => AIShareBases.InBase(b, x, y);
     // K5 (review-k5 L5): the table's version (+1 at every read / one-chest read / stale change — KnownChests' own cache key)
     public static int TableVer() => AIBaseStockReader.State.Ver;
-    public static string TableAge(string baseId, long nowMs)
+    public static ChestTableAge TableAge(string baseId, long nowMs)
     {
         var st = AIBaseStockReader.State.Get(baseId);
-        if (st == null || !st.Read) return "";
-        long s = Math.Max(0, (nowMs - st.ReadMs) / 1000);
-        return s < 60 ? $"{s}초 전" : $"{s / 60}분 전";
+        return st == null || !st.Read ? ChestTableAge.None : new ChestTableAge(true, st.ReadMs, nowMs);
     }
 
     // K7 (5-7): ms since the base's last read (-1: never read)

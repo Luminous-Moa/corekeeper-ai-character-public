@@ -130,8 +130,8 @@ public static class MemDbReplay
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(db)));
         var w = new AIMemWriter(db, world) { RetryDelaysMs = new[] { 20 } };
         var sw = Stopwatch.StartNew();
-        var members = Directory.GetDirectories(worldDir).Where(d => File.Exists(Path.Combine(d, "events.jsonl")) || File.Exists(Path.Combine(d, "memory.json"))).OrderBy(d => d, StringComparer.Ordinal).ToList();
-        var want = new Dictionary<string, (List<(string sess, long id)> ev, int ore, int water, int farm, int stations, int chests, int zones, int grants, int finds, int noDmg, int exits)>();
+        var members = Directory.GetDirectories(worldDir).Where(d => File.Exists(Path.Combine(d, "events.jsonl")) || File.Exists(Path.Combine(d, "memory.json")) || File.Exists(Path.Combine(d, "travel-memory.json"))).OrderBy(d => d, StringComparer.Ordinal).ToList();
+        var want = new Dictionary<string, (List<(string sess, long id)> ev, int ore, int water, int farm, int stations, int chests, int zones, int grants, int finds, int noDmg, int exits, HashSet<(int, int)> seen)>();
         var lines = new Dictionary<string, List<(double t, double play)>>();   // each member's time line (heardRow's)
         var zoneAt = new Dictionary<string, List<AvoidZone>>();
         foreach (var dir in members)
@@ -154,6 +154,7 @@ public static class MemDbReplay
                     if (seenIds.Add((sess, id))) evs.Add((sess, id));
                 }
             int ore = 0, water = 0, farm = 0, stations = 0, chests = 0, zones = 0, grants = 0, finds = 0, noDmg = 0, exits = 0;
+            var seenSet = new HashSet<(int, int)>();
             string mp = Path.Combine(dir, "memory.json");
             if (File.Exists(mp))
             {
@@ -173,12 +174,19 @@ public static class MemDbReplay
             {
                 var td = AIMemRules.Js.Parse(File.ReadAllText(tp));
                 var keys = Arr(td, "exitKeys"); var outs = Arr(td, "exitOutcomes"); var steps = Arr(td, "exitSteps"); var vis = Arr(td, "exitVisits"); var sq = Arr(td, "exitSeq");
-                var s = new AIMemSnapshot { Part = "travel", Utc = new DateTimeOffset(File.GetLastWriteTimeUtc(tp)).ToUnixTimeSeconds() };
+                var xy = Arr(td, "xy"); var walk = Arr(td, "walk");
+                var s = new AIMemSnapshot { Part = "travel", Utc = new DateTimeOffset(File.GetLastWriteTimeUtc(tp)).ToUnixTimeSeconds(), CellSize = 1 };
                 for (int i = 0; i < keys.Count; i++)
                 {
                     if (!(keys[i] is string k) || !System.Text.RegularExpressions.Regex.IsMatch(k, @"^g:-?\d+,-?\d+:[EWNS]$")) continue;
                     var x = new AIMemSnapshot.ExitSnap { Key = k, Outcome = i < outs.Count ? Str(outs[i]) ?? "" : "", Steps = i < steps.Count ? (int)L(steps[i]) : 0, Visits = i < vis.Count ? (int)L(vis[i]) : 0, Seq = i < sq.Count ? (int)L(sq[i]) : 0 };
                     s.Exits.Add(x); s.ExitSeq = Math.Max(s.ExitSeq, x.Seq);
+                }
+                for (int i = 0; i < walk.Count && i * 2 + 1 < xy.Count; i++)
+                {
+                    int cx = (int)L(xy[i * 2]), cy = (int)L(xy[i * 2 + 1]);
+                    s.Seen.Add(cx); s.Seen.Add(cy);
+                    seenSet.Add((cx, cy));
                 }
                 exits = s.Exits.Count;
                 feed.Snapshot(s);
@@ -193,7 +201,7 @@ public static class MemDbReplay
             }
             string kp = Path.Combine(dir, "known.json");
             if (File.Exists(kp)) grants = Known(feed, AIMemRules.Js.Parse(File.ReadAllText(kp)));
-            want[m] = (evs, ore, water, farm, stations, chests, zones, grants, finds, noDmg, exits);
+            want[m] = (evs, ore, water, farm, stations, chests, zones, grants, finds, noDmg, exits, seenSet);
         }
         var chat = new List<string>();
         var lineOf = new Dictionary<string, string>();   // B11: an utterance's first file line (line_json)
@@ -257,9 +265,12 @@ WHERE ee.role = 'zone' AND e.member_id = ? AND en.kind = 'avoid_zone' AND en.sou
   AND o.observation_id = (SELECT MAX(p.observation_id) FROM observations p WHERE p.member_id = ?1 AND p.entity_id = o.entity_id)) WHERE aspect = 'presence'");
                 long nd = Cnt("SELECT COUNT(*) FROM events WHERE member_id = ? AND kind = 'no_damage'");
                 long ex = Cnt("SELECT COALESCE((SELECT json_array_length(payload_json, '$.exits') FROM events WHERE member_id = ? AND kind = 'state_snapshot' AND json_extract(payload_json, '$.part') = 'travel' ORDER BY event_id DESC LIMIT 1), 0)");
-                bool ok = order && ore == x.ore && water == x.water && farm == x.farm && st == x.stations && ch == x.chests && zn == x.zones && gr == x.grants && fd == x.finds && nd == x.noDmg && ex == x.exits;
+                var dbSeen = new HashSet<(int, int)>(r.Rows("SELECT cx, cy FROM spatial_cells WHERE member_id = ? AND coord_sys = 'world' AND cell_size = 1 AND state = 'seen'", m).Select(z => (int.Parse(z[0], CultureInfo.InvariantCulture), int.Parse(z[1], CultureInfo.InvariantCulture))));
+                long visited1 = Cnt("SELECT COUNT(*) FROM spatial_cells WHERE member_id = ? AND cell_size = 1 AND state = 'visited'");
+                bool seenOk = dbSeen.SetEquals(x.seen) && visited1 == 0;
+                bool ok = order && ore == x.ore && water == x.water && farm == x.farm && st == x.stations && ch == x.chests && zn == x.zones && gr == x.grants && fd == x.finds && nd == x.noDmg && ex == x.exits && seenOk;
                 if (!ok) bad++;
-                Console.WriteLine($"  {m}: exp events {got.Count}/{x.ev.Count} in the file's order={order}; snapshot {snaps} event(s): ore {ore}/{x.ore}, water {water}/{x.water}, farm {farm}/{x.farm}, stations {st}/{x.stations}, chests {ch}/{x.chests}, zones in force {zn}/{x.zones} (the snapshot set {znSnap}); grants {gr}/{x.grants}; finds {fd}/{x.finds}, no-damage {nd}/{x.noDmg}, exits {ex}/{x.exits} {(ok ? "OK" : "DIFFERENT")}");
+                Console.WriteLine($"  {m}: exp events {got.Count}/{x.ev.Count} in the file's order={order}; snapshot {snaps} event(s): ore {ore}/{x.ore}, water {water}/{x.water}, farm {farm}/{x.farm}, stations {st}/{x.stations}, chests {ch}/{x.chests}, zones in force {zn}/{x.zones} (the snapshot set {znSnap}); grants {gr}/{x.grants}; finds {fd}/{x.finds}, no-damage {nd}/{x.noDmg}, exits {ex}/{x.exits}, seen {dbSeen.Count}/{x.seen.Count} (visited1={visited1}) {(ok ? "OK" : "DIFFERENT")}");
             }
             var utt = r.Rows("SELECT utterance_id FROM utterances ORDER BY committed_sequence").Select(z => z[0]).ToList();
             long aud = r.ScalarLong("SELECT COUNT(*) FROM utterance_audience", -1);
@@ -363,8 +374,6 @@ WHERE ee.role = 'zone' AND e.member_id = ? AND en.kind = 'avoid_zone' AND en.sou
             nd[k] = L(sn[i]);
         }
         foreach (var k in ndOrder) if (k.Item1 > 0) s.NoDamage.Add(new AIMemSnapshot.NoDamageSnap { KindName = Name(k.Item1), KindId = k.Item1, X = k.Item2, Y = k.Item3, Seen = nd[k] });
-        var cs = Arr(d, "seen"); for (int i = 0; i + 1 < cs.Count; i += 2) { s.Seen.Add((int)L(cs[i])); s.Seen.Add((int)L(cs[i + 1])); }
-        cs = Arr(d, "visited"); for (int i = 0; i + 1 < cs.Count; i += 2) { s.Visited.Add((int)L(cs[i])); s.Visited.Add((int)L(cs[i + 1])); }
         return s;
     }
 

@@ -13,7 +13,7 @@
 #   3. (통과 조건) 도망 없음: hp onehit 뒤 COMBAT-SCRIPT many end … why=leave 와 flee start … health=1 이 없다.
 #      retreat … rule=ranged-pursuit call=stay 줄은 그 싸움에서 앞서 다른 머묾 줄(one-swing-left 등)이 쓰였으면 나지 않는다(바뀔 때만 씀) — 없어도 실패 아님.
 #   4. 남아 싸움: many guess-shot gate … open/shut 줄, 척후병 처치(COMBAT-SCRIPT killed … e=<척후병>), many end … kills=.
-#   5. safetyheld 0, COMBAT-CHOICE 0, 쓰러짐 0.
+#   5. safetyheld 0, 쓰러짐 0.
 #   이탈 줄이 retreat … rule=one-hit-down call=leave이면 ④가 서지 않은 것이다(그 판의 kind 줄 chase·rangeProfile을 본다).
 #   낮은 체력 그대로 남아 싸우는 판은 cs-melee-many-pursuit-low(hp full 없음).
 # 미확인: 8초 안에 슬라임 둘이 처치되는지, hold 중 척후병 탄에 체력이 버티는지, 나무 칼(한 타 약 40)로 243을 7타에 잡는 동안 탄을 피하는지.

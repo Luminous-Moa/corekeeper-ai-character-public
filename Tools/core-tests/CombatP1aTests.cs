@@ -37,8 +37,8 @@ public static class CombatP1aTests
             return new CombatObserved { FightOn = FightOn, FightN = FightN, Threats = Threats, Mine = Mine, Safety = Safety, SafetyWhy = "why", Category = Cat, NoMelee = NoMelee, Pass = Pass, Flee = Flee, FleeHealth = FleeHealth,
                 LeaveNow = lv, LeaveWhy = Boss ? "보스" : "이탈 규칙", LeaveBoss = Boss, LeaveAnswer = LeaveAnswer, RetreatToEnd = Retreat };
         }, () => FightOn, () => false);
-        public CombatHookIn In(float now, bool leave = false, bool mine = false, bool ev = false, bool busy = false, bool dodging = false)
-            => new CombatHookIn { SwitchOn = true, Supported = true, FightOn = FightOn, FightN = FightN, SkillMine = mine, Event = ev, Candidate = true, LightThreat = true, Now = now, LeaveNow = leave, ModelBusy = busy, TargetFlip = ev, Dodging = dodging };
+        public CombatHookIn In(float now, bool leave = false, bool mine = false, bool ev = false, bool dodging = false)
+            => new CombatHookIn { Supported = true, FightOn = FightOn, FightN = FightN, SkillMine = mine, Event = ev, Candidate = true, LightThreat = true, Now = now, LeaveNow = leave, TargetFlip = ev, Dodging = dodging };
     }
 
     static CombatThreatInfo FromFacts(int id, string name, bool commit = false)
@@ -115,55 +115,41 @@ public static class CombatP1aTests
             Program.Check(!inCharge && held && !soon && later && !notYet && rel && !em && !AICombatScript.LeaveCheckDue(rs, false, 1, 1f, P) && !AICombatScript.LeaveCheckDue(rs, true, 2, 1f, P),
                 "CSF P1a (3.5.1-3): the light leave check runs for a held fight and a released one, every 0.25 s — not while not yet (R2-S2), not after an emergency release, not for another fight");
         }
-        // ---- B1: a held fight + a health drop → within 0.25 s LeaveNow → the hook takes it to run away (FleeOrder)
+        // ---- B1 (C3): unsupported/leave takes directly without SafetyHeld or Released
         {
             var f = new LFake { Safety = CombatSafety.Unsupported, Cat = CombatFightCategory.OtherKind };
             var o = f.Run(f.In(1f));
-            Program.Check(o.HeldNow && f.St.SafetyHeld && !f.St.InCharge, "CSF P1a: a ⑦c fight is held by the safety valve (the decision model fights it)");
-            int obs0 = f.Observes;
-            f.Leave = true;
-            var o2 = f.Run(f.In(1.2f, leave: true));   // the light check said leave (0.25 s after the drop at most)
-            Program.Check(o2.Observed && f.Observes == obs0 + 1 && f.LastAsk && o2.Start && o2.StartWhy == "takeover" && o2.LeaveTake && !o2.HeldNow && !o2.ReleasedNow && f.St.InCharge && f.St.FleeOrder && f.St.FleeHealth && f.St.LeaveTaken && !f.St.SafetyHeld && f.St.Retakes == 0 && f.St.LeaveHelds == 1 && o2.Handled,
-                "CSF P1a (B1): a held fight whose leave check says leave — the heavy observation at once, taken to run away BEFORE the safety valve's no (FleeOrder, health; no retake counted)");
-            // in charge now: the next refusal does not hold it (the leave took it)
+            Program.Check(!o.HeldNow && !o.ReleasedNow && !f.St.SafetyHeld && f.St.InCharge && o.Start, "CSF P1a (C3): a ⑦c fight is taken directly via fallback (no SafetyHold)");
+            f.St.BeginFight(2, 2f); f.FightN = 2; f.Leave = true;
+            var o2 = f.Run(f.In(2.2f, leave: true));
+            Program.Check(o2.Observed && o2.Start && o2.StartWhy == "takeover" && o2.LeaveTake && !o2.HeldNow && !o2.ReleasedNow && f.St.InCharge && f.St.FleeOrder && f.St.FleeHealth && f.St.LeaveTaken && !f.St.SafetyHeld && f.St.LeaveHelds == 1 && o2.Handled,
+                "CSF P1a (B1): leave at takeover runs FleeOrder immediately without SafetyHeld or Released");
             f.Leave = false;
-            var o3 = f.Run(f.In(2.5f, mine: true, ev: true));
+            var o3 = f.Run(f.In(3.5f, mine: true, ev: true));
             Program.Check(o3.Observed && !o3.HeldNow && f.St.InCharge && o3.Handled, "CSF P1a: a fight a leave took is not held by the next safety refusal");
         }
         {
-            // the 1 s limit per fight; nothing while not yet
-            var f = new LFake { Safety = CombatSafety.ManyThreats, Cat = CombatFightCategory.Many, Mine = 2, Threats = 2 };
-            f.Run(f.In(0f));
-            int o0 = f.Observes;
-            f.Run(f.In(1.0f, leave: true)); int o1 = f.Observes;   // owed: observed (the fake's observation says no leave → held still)
-            f.Run(f.In(1.3f, leave: true)); int o2 = f.Observes;   // within 1 s: no owed observation (HeldObserveSeconds / HeldHeavySeconds rule)
-            f.Run(f.In(2.05f, leave: true)); int o3 = f.Observes;
-            Program.Check(o1 == o0 + 1 && o2 == o1 && o3 == o2 + 1, $"CSF P1a (R2-S2): the leave's heavy observation at most once a second per fight ({o0}→{o1}→{o2}→{o3})");
             var n = new LFake { Safety = CombatSafety.NotYet, Mine = 0 };
             var no = n.Run(n.In(0f));
             int no0 = n.Observes; n.Run(n.In(0.3f, leave: true));
-            Program.Check(no.Waiting && n.Observes == no0 && n.St.Waiting && !n.St.InCharge, "CSF P1a (R2-S2): a not-yet fight (nobody targets me) gets no leave observation");
+            Program.Check(no.Waiting && no.CloseModeNoThreat && n.Observes == no0 && n.St.Waiting && !n.St.InCharge, "CSF P1a (C3): a not-yet fight without hurt requests immediate mode close (no leave observation)");
         }
         {
-            // R2-I1: released → the leave lifts the release; an emergency release stays
+            // C3: NoMelee at take uses CannotFleeAnswer fallback (never Released); manual Release legacy guard still honors emergency flag
             var f = new LFake { Safety = CombatSafety.Ok, NoMelee = true };
             var o = f.Run(f.In(0f));
-            Program.Check(o.ReleasedNow && f.St.Released, "CSF P1a: no melee weapon (② / ③) — released as before");
-            f.NoMelee = false; f.Leave = true;
-            var o1 = f.Run(f.In(0.5f));   // no leave check: nothing
-            var o2 = f.Run(f.In(1.2f, leave: true));
-            Program.Check(!o1.Observed && o2.Unreleased && o2.Observed && o2.Start && o2.LeaveTake && f.St.FleeOrder && !f.St.Released && f.St.InCharge, "CSF P1a (R2-I1): a released fight with a threat left whose leave check says leave — the release lifted (Hook :657), observed and taken to run away");
+            Program.Check(o.Start && !o.ReleasedNow && !f.St.Released && f.St.InCharge && f.St.HoldNoStrike, "CSF P1a (C3): no melee weapon takes over via Hold fallback (no Release)");
             var g = new LFake(); g.St.BeginFight(1, 0f); g.St.Release("스크립트 오류 2번", 0f, true); g.Leave = true;
             var go = g.Run(g.In(2f, leave: true));
-            Program.Check(!go.Observed && !go.Start && g.St.Released, "CSF P1a: an emergency release (G9: exceptions, restarts, the host's stop) is not lifted by a leave");
+            Program.Check(!go.Observed && !go.Start && g.St.Released, "CSF P1a: legacy emergency Release guard is not lifted by a leave");
         }
         // ---- wiring: the seen update of a held fight, the light check, the leave's take (the real weapon pick, the flight planned there)
         string bh = Code(Src("AIBrain.CombatScript.cs")), ru = Code(Src("AICombatRules.cs")), se = Code(Src("AICombatSense.cs"));
         Program.Check(bh.Contains("if (AICombatChoices.On && sense.Measure.LastHitFoe >= 0 && sense.Drop > 0) { run.SeenBy.TryGetValue(sense.Measure.LastHitFoe, out int sv); if (sense.Drop > sv) run.SeenBy[sense.Measure.LastHitFoe] = sense.Drop; }")
             && bh.Contains("if (AICombatScript.LeaveCheckDue(st, AICombatChoices.On && !newFight, AICombatChoices.N, now, P))") && bh.Contains("LeaveNow = leaveNow,"),
-            "CSF P1a wiring (R2-S3, 3.5.1-3): each enemy's largest hit is kept also while the model fights; the light leave check feeds the hook");
+            "CSF P1a wiring (R2-S3, 3.5.1-3): each enemy's largest hit is kept while combat mode is active; the light leave check feeds the hook");
         int lvAt = bh.IndexOf("var lv = CombatScriptLeave(server, player, now, run, taking, safety, retakeWaits);", StringComparison.Ordinal), engAt = bh.IndexOf("pass = AICombatRules.Engage(", StringComparison.Ordinal);
-        Program.Check(lvAt > 0 && engAt > lvAt && bh.Contains("st.MeleeSlot = AICombatArms.PickAtTake(server, player, held, st, now, out run.WeaponName);") && bh.Contains("CombatScriptSkill.FleeCanStart(server, player, sense, hf, st, now)") && bh.Contains("ans = AICombatHandoff.CannotFleeAnswer(cat, st.MeleeSlot >= 0);"),
+        Program.Check(lvAt > 0 && engAt > lvAt && bh.Contains("st.MeleeSlot = AICombatArms.PickAtTake(server, player, held, st, now, out run.WeaponName);") && bh.Contains("CombatScriptSkill.FleeCanStart(server, player, sense, hf, st, now)") && bh.Contains("ans = AICombatHandoff.CannotFleeAnswer(cat, st.HasArm, st.BossFlee);"),
             "CSF P1a wiring (3.5.1-4, R2-B1 · R2-I4): the leave is judged before the engage, the take picks the real weapon and plans the flight there; no way → the 'cannot flee' answer at that frame");
         Program.Check(ru.Contains("var arms = AICombatArms.Read(server, player, null);") && ru.Contains("r.HitsToKill = AICombatDecide.PeekHitsToKill(arms, target.Hp, me, AICombatArms.ReductionOf(server, target), P, out _);") && ru.Contains("f.Taken = AICombatFacts.Taken(TakenIn(server, player, foe, me, f.MyMaxHp, seenMax >= 0 ? seenMax : st.OneHitSeen, st.WeaponSlot, now), P);")   /* ⑥r 검수 1 차단 1: seenMax only from the many body (1:1: st.OneHitSeen) */,
             "CSF P1a wiring: the leave check's swings left by a read-only pick; the engage / escape rows read the same one-hit sources");
@@ -177,16 +163,14 @@ public static class CombatP1aTests
         // the 'cannot flee' table (3.5.1-4)
         Program.Check(AICombatHandoff.CannotFleeAnswer(CombatFightCategory.Melee1, true) == CombatHandAnswer.FightOn && AICombatHandoff.CannotFleeAnswer(CombatFightCategory.Melee1, false) == CombatHandAnswer.Hold
             && AICombatHandoff.CannotFleeAnswer(CombatFightCategory.NoWeapon, false) == CombatHandAnswer.Hold && AICombatHandoff.CannotFleeAnswer(CombatFightCategory.Charge, true) == CombatHandAnswer.FightOn
-            && AICombatHandoff.CannotFleeAnswer(CombatFightCategory.OtherKind, true) == CombatHandAnswer.FleeRetry && AICombatHandoff.CannotFleeAnswer(CombatFightCategory.Boss, true) == CombatHandAnswer.FleeRetry
-            && AICombatHandoff.CannotFleeAnswer(CombatFightCategory.UnknownKind, false) == CombatHandAnswer.FleeRetry && AICombatHandoff.CannotFleeAnswer(CombatFightCategory.SlimeBoss, false) == CombatHandAnswer.FleeRetry,
-            "CHO P1a (3.5.1-4): no way to run — a body and a melee weapon fight on, a body without one holds, no body (⑦c ⑧ ⑨) tries the flight again; never a release");
-        bool noLetGo = true;
-        foreach (CombatFightCategory c in Enum.GetValues(typeof(CombatFightCategory))) foreach (bool m in new[] { false, true }) { var a = AICombatHandoff.CannotFleeAnswer(c, m); if (a == CombatHandAnswer.LetGo || a == CombatHandAnswer.HandBack || a == CombatHandAnswer.SafetyHold) noLetGo = false; }
-        Program.Check(noLetGo, "CHO P1a: the 'cannot flee' answer of a leave is the script's in every category (no LetGo / HandBack / SafetyHold)");
-        Program.Check(AICombatHandoff.FleeRestAnswer(CombatFightCategory.Melee1, true) == CombatHandAnswer.Hold && AICombatHandoff.FleeRestAnswer(CombatFightCategory.Charge, true) == CombatHandAnswer.Hold
-            && AICombatHandoff.FleeRestAnswer(CombatFightCategory.OtherKind, true) == CombatHandAnswer.Flee && AICombatHandoff.FleeRestAnswer(CombatFightCategory.OtherKind, false) == CombatHandAnswer.FleeRetry
-            && AICombatHandoff.FleeRestAnswer(CombatFightCategory.NoWeapon, false) == CombatHandAnswer.Hold,
-            "CHO P1a (3.5.1-6): the fleerest answer — ① ⑦a hold as before; a slow enemy is run from again; a fast one held with a body, else the flight tried again");
+            && AICombatHandoff.CannotFleeAnswer(CombatFightCategory.OtherKind, true) == CombatHandAnswer.FightOn && AICombatHandoff.CannotFleeAnswer(CombatFightCategory.OtherKind, false) == CombatHandAnswer.Hold
+            && AICombatHandoff.CannotFleeAnswer(CombatFightCategory.OtherKind, true, true) == CombatHandAnswer.FleeRetry && AICombatHandoff.CannotFleeAnswer(CombatFightCategory.Boss, true) == CombatHandAnswer.FleeRetry
+            && AICombatHandoff.CannotFleeAnswer(CombatFightCategory.UnknownKind, false) == CombatHandAnswer.Hold && AICombatHandoff.CannotFleeAnswer(CombatFightCategory.UnknownKind, true) == CombatHandAnswer.FightOn
+            && AICombatHandoff.CannotFleeAnswer(CombatFightCategory.SlimeBoss, false) == CombatHandAnswer.FleeRetry,
+            "CHO cannot-flee table: categories with a body (including OtherKind/UnknownKind) fight on with a weapon or hold without; bosses and bossFlee always FleeRetry; never a release");
+        bool noNone = true;
+        foreach (CombatFightCategory c in Enum.GetValues(typeof(CombatFightCategory))) foreach (bool m in new[] { false, true }) foreach (bool bf in new[] { false, true }) { var a = AICombatHandoff.CannotFleeAnswer(c, m, bf); if (a == CombatHandAnswer.None || a == CombatHandAnswer.HandBack || a == CombatHandAnswer.SafetyHold) noNone = false; }
+        Program.Check(noNone, "CHO P1a: the 'cannot flee' answer of a leave is the script's in every category (no None / HandBack / SafetyHold)");
         // the hook: a leave that cannot run is taken with its answer, Released 0 (R2-B1 · R2-I4)
         foreach (var ans in new[] { CombatHandAnswer.FightOn, CombatHandAnswer.Hold, CombatHandAnswer.FleeRetry })
         {
@@ -205,8 +189,8 @@ public static class CombatP1aTests
             Program.Check(o.Start && o.LeaveTake && f.St.FleeOrder && !f.St.FleeHealth && f.St.BossFlee && f.St.BossFlees == 1 && f.St.LeaveHelds == 0 && !o.HeldNow,
                 "CHO P1a (3.5.1-7, I10): a boss is not refused — taken to run away (FleeOrder, why boss, bossFlee=1)");
             string bh = Code(Src("AIBrain.CombatScript.cs"));
-            Program.Check(bh.Contains("AIPlanner.AddEvent($\"보스 {bn}: 맞서지 않고 물러남(why=boss-flee)\");") && bh.Contains("bool boss = bossAt >= 0 && bossAt < run.MineFoes.Count;"),
-                "CHO P1a wiring: the boss's flight is reported upward ('보스 <이름>: 맞서지 않고 물러남', why=boss-flee)");
+            Program.Check(bh.Contains("AIPlanner.AddEventRecord(EventRecord.CombatBossFled(bossKey, bn), force: false);") && bh.Contains("bool boss = bossAt >= 0 && bossAt < run.MineFoes.Count;"),
+                "CHO P1a wiring: the boss's flight is reported upward via CombatBossFled");
         }
         // I8a: 3050 → ①, 3180 → ⑦a — from the game facts, as the safety valve and the category read them
         {
@@ -277,25 +261,24 @@ public static class CombatP1aTests
             var g = new LFake(); g.Run(g.In(0f)); g.Safety = CombatSafety.ManyThreats; g.Cat = CombatFightCategory.Many; g.Mine = 2;
             var gd = g.Run(g.In(0.5f, mine: true, ev: true, dodging: true)); bool gIn = g.St.InCharge;
             var gn = g.Run(g.In(1.2f, mine: true, ev: true));
-            Program.Check(gd.Observed && !gd.HeldNow && gIn && gn.HeldNow && g.St.SafetyHeld, "CSW P2 (I9a): a refusal while dodging waits for the dodge's end — the next observation holds");
+            Program.Check(gd.Observed && !gd.HeldNow && gIn && !gn.HeldNow && !g.St.SafetyHeld && g.St.InCharge, "CSW P2 (C3): safety refusal while in charge stays in charge (no SafetyHold)");
         }
-        // the leave's take does not wait for the retake's stable stretch nor the model's request
+        // the leave's take does not wait for the retake's stable stretch
         {
-            var f = new LFake { Safety = CombatSafety.ManyThreats, Cat = CombatFightCategory.Many, Mine = 2 };
-            f.Run(f.In(0f));
-            f.Safety = CombatSafety.Ok; f.Cat = CombatFightCategory.Melee1; f.Mine = 1; f.Leave = true;
-            var o = f.Run(f.In(1.0f, leave: true, busy: true));
-            Program.Check(o.Start && o.LeaveTake && !o.RetakeWait && f.St.FleeOrder, "CSW P1a (3.5.1-5): the leave's take waits for no stable stretch and no request in flight");
+            var f = new LFake { Safety = CombatSafety.Ok, Cat = CombatFightCategory.Melee1, Mine = 1, Leave = true };
+            f.St.BeginFight(1, 0f); f.St.SafetyHeld = true;
+            var o = f.Run(f.In(1.0f, leave: true));
+            Program.Check(o.Start && o.LeaveTake && f.St.FleeOrder, "CSW P1a (3.5.1-5): the leave's take waits for no stable stretch");
         }
         Program.Check(AICombatScript.LeaveWaitsForEat(true, 0.1f, P) && !AICombatScript.LeaveWaitsForEat(true, 0.25f, P) && !AICombatScript.LeaveWaitsForEat(true, -1f, P) && !AICombatScript.LeaveWaitsForEat(false, 0.1f, P),
-            "CSW P1a (3.5.1-5): the decision model's eat with the food held under 0.2 s finishes first; otherwise the leave takes at once");
+            "CSW P1a (3.5.1-5): eat with the food held under 0.2 s finishes first; otherwise the leave takes at once");
         string sk = Code(Src("AICombatScriptSkill.cs")), fl = Code(Src("AICombatScriptSkill.Flee.cs")), bh = Code(Src("AIBrain.CombatScript.cs")), ea = Code(Src("AICombat.cs"));
-        Program.Check(sk.Contains("if ((health || _st.LeaveTaken || _st.BossFlee || _st.Category == CombatFightCategory.Jump || !_st.HasArm) && _st.CannotFlee(now)) return CannotFleeAnswer(why, now);") && fl.Contains("var table = _st.FleeHealth || _st.LeaveTaken || _st.BossFlee || _st.Category == CombatFightCategory.Jump || !_st.HasArm ? AICombatHandoff.CannotFleeAnswer(_st.Category, _st.HasArm) : CombatHandAnswer.LetGo;")
+        Program.Check(sk.Contains("if ((health || _st.LeaveTaken || _st.BossFlee || _st.Category == CombatFightCategory.Jump || !_st.HasArm) && _st.CannotFlee(now)) return CannotFleeAnswer(why, now);") && fl.Contains("var table = AICombatHandoff.CannotFleeAnswer(_st.Category, _st.HasArm, _st.BossFlee);")
             && fl.Contains("if (table == CombatHandAnswer.Hold || table == CombatHandAnswer.FleeRetry)") && sk.Contains("if (FleeRetryGo(server, player, sense, target, now)) return Flee(server, player, now);"),
-            "CSW P1a wiring (R2-B1): the skill's Leave and the flight's FleeCannot answer a health / leave / boss flight with the table — no Release; the flight tried again every second");
+            "CSW P1a wiring (C3): Leave and FleeCannot always use CannotFleeAnswer — no Release; the flight tried again every second");
         Program.Check(bh.Contains("if (AIBody.Current is EatSkill es && es.Status == SkillStatus.Running && AICombatScript.LeaveWaitsForEat(true, es.HeldFor(now), P))") && ea.Contains("internal float HeldFor(float now) => _ateAt > 0f ? -1f : now - StartTime - 0.4f;")
             && bh.Contains("CancelPendingChoices(\"전투 스크립트가 맡음\");"),
-            "CSW P1a wiring (3.5.1-5): the leave's take is a takeover (the request in flight and the model's skill are cut); the eat about to finish goes first");
+            "CSW P1a wiring (3.5.1-5): takeover cancels pending choices after a nearly completed eat");
         Program.Check(sk.Contains("_st.EscapeEnd(now);") && sk.Contains("why=offTarget — the enemy turned away from this character for"), "CSW P1a (G7): the hold body whose enemy turned away ends the stretch (no release)");
 
         // ---- 검수 1 (code-review-1.md)
@@ -314,10 +297,10 @@ public static class CombatP1aTests
         }
         // S5: the retry's gap 1 → 2 → 4 → 4 s and no line per failed try; S9: the retry ends when the enemy turned away; S6: the watch switch's release is an emergency one
         Program.Check(Math.Abs(AICombatScript.FleeRetryGap(0, P) - 1f) < 1e-4f && Math.Abs(AICombatScript.FleeRetryGap(1, P) - 2f) < 1e-4f && Math.Abs(AICombatScript.FleeRetryGap(2, P) - 4f) < 1e-4f && Math.Abs(AICombatScript.FleeRetryGap(5, P) - 4f) < 1e-4f
-            && sk.Contains("if (AICombatRules.CannotFleeNow(sense, _st, now, true) || !FleeCanStart(server, player, sense, target, _st, now, true)) return false;"),
+            && sk.Contains("if (AICombatRules.CannotFleeNow(sense, _st, now, true) || !FleeCanStart(server, player, sense, target, _st, now, true))"),
             "CSW 검수 1 S5: the flight is tried again 1, 2, 4, 4 … s apart, a failed try writes no cannotflee line");
-        Program.Check(sk.Contains("COMBAT-SCRIPT fleeRetry end fight=#") && sk.Contains("_st.Release(\"지켜보기로 바뀜(combatwatch.on)\", now, true);"),
-            "CSW 검수 1 S9 · S6: the flight tried again ends its stretch when the enemy turned away; combatwatch.on's release is not lifted by a leave");
+        Program.Check(sk.Contains("COMBAT-SCRIPT fleeRetry end fight=#") && !sk.Contains("AICombatSwitch.Watch"),
+            "CSW 검수 1 S9: the flight tried again ends its stretch when the enemy turned away; combatwatch.on removed");
         // S4: one boss report per boss per 3 minutes
         Program.Check(AICombatScript.BossReportDue(-999f, 5f, P) && !AICombatScript.BossReportDue(5f, 100f, P) && AICombatScript.BossReportDue(5f, 186f, P) && bh.Contains("run.BossReportAt[bossKey] = now;"),
             "CSW 검수 1 S4: the boss is reported upward once per BossReportSeconds (180 s), not at every take");
@@ -339,7 +322,7 @@ public static class CombatP1aTests
         int iR = fl.IndexOf("var rn = RangedNear(sense, now);", StringComparison.Ordinal), iE = fl.IndexOf("_st.EscapeEnd(now);\n        return EndSelf(CombatSelfEnd.Released, \"달아남: \" + why);", StringComparison.Ordinal);
         Program.Check(iR > 0 && iE > iR && fl.Contains("case AICombatFlee.FlightEndStep.RangedClear: _fRangedWalk = false;") && fl.Contains("bool after = f.TargetsMe || now - Math.Max(f.TargetsMeAt, f.HitMeAt) <= P.RangedMemorySeconds;") && fl.Contains("COMBAT-SCRIPT flee ranged fight=#"),
             "CSE TPC 결함 1 wiring: every end of a flight (the 3 s aggro end, the 10-tile end, an arrival) waits while a ranged enemy after me has me in range and line — walking on away from it");
-        // 결함 2: after an escape, while nobody targets me, the script holds the member (no decision model) for EscapeQuietSeconds
+        // 결함 2: after an escape, while nobody targets me, the script holds the member for EscapeQuietSeconds
         {
             var f = new LFake { Safety = CombatSafety.NotYet, Mine = 0, Threats = 0 };
             f.St.BeginFight(1, 0f); f.St.TakeOver(0f); f.St.EscapeEnd(4f);
@@ -349,7 +332,7 @@ public static class CombatP1aTests
             var n = new LFake { Safety = CombatSafety.NotYet, Mine = 0 };
             var n1 = n.Run(n.In(0f));
             Program.Check(o1.Observed && o1.Waiting && o1.Handled && !o1.Start && o2.Handled && !o3.Handled && o3.Waiting && !n1.Handled && AICombatScript.EscapeQuiet(f.St, 8.9f, P) && !AICombatScript.EscapeQuiet(f.St, 9.1f, P),
-                "CSE TPC 결함 2: right after an escape the lingering fight (nobody targets me) is held by the script for 5 s — no decision model request; after it, or a fight that was never escaped from, as before");
+                "CSE TPC 결함 2: right after an escape the lingering fight (nobody targets me) is held by the script for 5 s, then the grace period ends");
         }
         // 결함 3: the slow floor's edge — a hysteresis on the slow cell and after a relocation; the slow line at every change
         {
@@ -379,16 +362,18 @@ public static class CombatP1aTests
                 && Code(Src("AIBody.Commands.cs")).Contains("var ti = AICombatFacts.TakenInFromFacts(gm, kind.ToString());"),
                 $"CSE TPC 결함 4: 'hp onehit' — Shaman {ts.Base} {ts.BaseSrc} one hit {ts.OneHit} = the script's {script.OneHit}; Caveling {tc.Base}; the brute {tb.BaseSrc}");
         }
-        // 결함 5: the live run's scenes are in the repo
+        // Live run scenes in the repo and current RecoveryWait parameters (legacy FleeRest scene removed)
         {
-            var names = new[] { "redslime", "slime-mix", "slime-ground", "slime-bow", "slime-noweapon", "hpleave-held", "hpleave-trap", "hpleave-slime", "fleerest-slime", "boss-flee" };
+            var names = new[] { "redslime", "slime-mix", "slime-ground", "slime-bow", "slime-noweapon", "hpleave-held", "hpleave-trap", "hpleave-slime", "boss-flee" };
             var missing = new List<string>();
             foreach (var n in names)
             {
                 string p = Path.Combine(Repo.Root, "Tools", "test-scripts", "cs-" + n + ".txt");
                 if (!File.Exists(p) || !File.ReadAllText(p).StartsWith("# cs-" + n + " ", StringComparison.Ordinal)) missing.Add(n);
             }
-            Program.Check(missing.Count == 0, $"CSE TPC 결함 5: the cs98 live run's scenes are in Tools/test-scripts (design 6.2 names){(missing.Count > 0 ? " missing: " + string.Join(",", missing) : "")}");
+            Program.Check(missing.Count == 0 && P.RecoveryMinHitsICanTake == 4 && Math.Abs(P.RecoveryFullHpRatio - 0.95f) < 1e-4f
+                && AICombatDecide.RecoveryAllows(4, 4, 0.8f, P) && AICombatDecide.RecoveryAllows(3, 3, 0.95f, P) && !AICombatDecide.RecoveryAllows(3, 4, 0.95f, P),
+                $"CSE live scenes & RecoveryWait: scene scripts exist and RecoveryWait gates re-entry at 4+ hits or strong-foe 95% HP{(missing.Count > 0 ? " missing: " + string.Join(",", missing) : "")}");
         }
     }
     static CombatTakenIn Apply(CombatTakenIn i, CombatMyEffects me) { i.Me = me; return i; }
@@ -433,7 +418,7 @@ public static class CombatP1aTests
             "CSF ace247e3 결함 1 wiring: the sense reads a burn on me (Burning's value × its ticks left); the script's one hit and 'hp onehit' use the same");
         // 결함 2: the cause — the Shaman (range 15) was past the sense's 12 tiles at the aggro end; a ranged kind is read to 18 tiles
         Program.Check(P.RangedSenseTiles >= 15f + P.RangedClearPad && P.RangedSenseTiles > P.SenseTiles
-            && se.Contains("if (d > P.SenseTiles && !(d <= P.RangedSenseTiles && RangedKindAt(em, ents[i]))) continue;") && se.Contains("return k.Known && (k.Range || k.RangeMax > 0f);"),
+            && se.Contains("if (d > P.SenseTiles && !(d <= P.RangedSenseTiles && RangedKindAt(em, ents[i])) && !AIBrain.CombatScriptIsGuarding(ents[i])) continue;") && se.Contains("return k.Known && (k.Range || k.RangeMax > 0f);"),
             $"CSE ace247e3 결함 2: a ranged kind stays in the sense to {P.RangedSenseTiles} tiles (≥ range 15 + 1.5) — held #5's end at 15.8 tiles from the take had no Shaman in a 12-tile sense");
         // 결함 4: the end line says why the ranged enemy no longer holds the flight
         Program.Check(AICombatFlee.RangedOutWhy(false, 0f, false, 0f, 15f, P) == "감각 밖" && AICombatFlee.RangedOutWhy(true, 11f, false, 10f, 15f, P) == "10초 기억 지남"
@@ -443,7 +428,7 @@ public static class CombatP1aTests
         Program.Check(fl.Contains("원거리 적의 사거리·탄 줄 밖({RangedOut(sense, now, _fRangedFoe)}; {_fRangedWhy})") && fl.Contains("{RangedNote(sense, now)}\", sense);"),
             "CSE ace247e3 결함 4 wiring: the ranged end line has its reason; the aggro / 10-tile end lines list each ranged kind in the sense with why it does not hold");
         // 결함 3: the leave line's light values are the light check's own take only (an escape's / a boss's take: -); a new fight clears them
-        Program.Check(bh.Contains("light=[{(run.LeaveLight == \"\" || !wasHeld && !wasReleased ? \"-\" : run.LeaveLight)}]\"); run.LeaveLight = \"\";") && bh.Contains("run.LeaveEatSaid = false; run.LeaveLight = \"\"; }"),
+        Program.Check(bh.Contains("light=[{(run.LeaveLight == \"\" || !wasHeld && !wasReleased ? \"-\" : run.LeaveLight)}]\"); run.LeaveLight = \"\";") && bh.Contains("run.LeaveEatSaid = false; run.LeaveLight = \"\";"),
             "CHO ace247e3 결함 3: the leave-held line shows the light check's values only for the take it brought; they are cleared after the line and at a new fight");
     }
 
@@ -472,7 +457,7 @@ public static class CombatP1aTests
         Program.Check(iBoss > 0 && iState > iBoss && ed.Contains("isTarget(AIJumpRead.Resolve(em, em.GetComponentData<SlimeBossJumpStateCD>(e).target))")
             && bh.Contains("AICombatScript.HitTargetsMe(false, hf0.HitMeAt > -900f ? now - hf0.HitMeAt : -1f, CombatScriptParams.Default)) targetsMe = true;") && se.Contains("if (AICombatScript.HitTargetsMe(f.TargetsMe, f.HitMeAt > -900f ? now - f.HitMeAt : -1f, P)) f.TargetsMe = true;"),
             "CHO e96808fd 결함 2 wiring: AIEdge.Targets reads the boss slime's jump target (design 1.1) before the state names; the observation and the sense count a recent hit as targeting me");
-        // 결함 3: the quiet after an escape holds the decision model's ordinary requests too once the fight is over
+        // 결함 3: the quiet after an escape holds ordinary requests too once the fight is over
         {
             var st = new CombatScriptState(5); st.BeginFight(1, 0f); st.TakeOver(0f); st.EscapeEnd(10f);
             Program.Check(AICombatScript.QuietAfterFight(st, false, 12.6f, P) && !AICombatScript.QuietAfterFight(st, true, 12.6f, P) && !AICombatScript.QuietAfterFight(st, false, 15.1f, P)
@@ -547,10 +532,12 @@ public static class CombatP1aTests
     public static void RunReview2()
     {
         var P = new CombatScriptParams();
-        // B3: a ⑦b fight answers every no-progress door; ① keeps its one answer (then the 2b release, as before)
-        Program.Check(AICombatScript.StuckAnswerDue(0, CombatFightCategory.Melee1, P) && !AICombatScript.StuckAnswerDue(1, CombatFightCategory.Melee1, P) && AICombatScript.StuckAnswerDue(1, CombatFightCategory.Jump, P) && AICombatScript.StuckAnswerDue(5, CombatFightCategory.Jump, P),
-            "CHO 재검수 B3: the no-progress door's answer — ① once (then released as before), ⑦b every time (never released)");
+        // No-progress door is handled via shared HandleStuck without releasing to the decider.
         string sk = Code(Src("AICombatScriptSkill.cs")), sj = Code(Src("AICombatScriptSkill.Jump.cs"));
+        Program.Check(sk.Contains("return HandleStuck(server, player, sense, target, sw, now);")
+            && sk.Contains("return Leave(server, player, sense, target, why, now, false, true);")
+            && !sk.Contains("_st.Release("),
+            "CHO stuck handling: no-progress routes through shared HandleStuck -> Leave without releasing to the decider");
         Program.Check(sk.Contains("else if (a == CombatHandAnswer.FightOn) { _st.TargetHpAt = now; return BodyInput.Idle; }") && sj.Contains("_st.JumpKeepingAway = o.State == CombatJumpState.KeepAway || o.State == CombatJumpState.Relocate;"),
             "CHO 재검수 B3 wiring: the 'cannot flee' FightOn answer starts the progress clock again; a Relocate frame counts as keeping away (the door, the 8 s)");
         {
@@ -606,9 +593,9 @@ public static class CombatP1aTests
         // I3 (HEAD 결정, 설계 3.7 G2): no melee weapon (bow only / nothing) runs away in every category the valve passes; no way → the table (hold)
         {
             string bh = Code(Src("AIBrain.CombatScript.cs")), fl = Code(Src("AICombatScriptSkill.Flee.cs"));
-            Program.Check(bh.Contains("if (taking && safety == CombatSafety.Ok && !retakeWaits && noMelee)") && bh.Contains("pass = true; fleeHealth = false; jumpFlee = true; noMelee = false;") && bh.Contains("if (jumpFlee && !flee) passAnswer = AICombatHandoff.CannotFleeAnswer(cat, CombatScriptSkill.LastResortPick(server, player, run.St, now, run.St.CannotFleeWhy));")
-                && fl.Contains("|| _st.Category == CombatFightCategory.Jump || !_st.HasArm ? AICombatHandoff.CannotFleeAnswer"),
-                "CHO 검수 1 I3: a bow-only (or arms-less) member runs away from every category the valve passes (not the decision model's: G2 closed from P2); no way to run → hold; its flight's 'cannot flee' is the table");
+            Program.Check(bh.Contains("if (taking && safety == CombatSafety.Ok && !retakeWaits && noMelee)") && bh.Contains("pass = true; fleeHealth = false; jumpFlee = true; noMelee = false;") && bh.Contains("if (jumpFlee && !flee) passAnswer = AICombatHandoff.CannotFleeAnswer(cat, CombatScriptSkill.LastResortPick(server, player, run.St, now, run.St.CannotFleeWhy), run.St.BossFlee);")
+                && fl.Contains("var table = AICombatHandoff.CannotFleeAnswer(_st.Category, _st.HasArm, _st.BossFlee);"),
+                "CHO 검수 1 I3: a bow-only (or arms-less) member runs away from every category the valve passes; no way to run → hold; its flight's 'cannot flee' is the table");
             Program.Check(AICombatHandoff.CannotFleeAnswer(CombatFightCategory.RangedOnly, false) == CombatHandAnswer.Hold && AICombatHandoff.CannotFleeAnswer(CombatFightCategory.Charge, false) == CombatHandAnswer.Hold,
                 "CHO 검수 1 I3: ② (a melee kind, bow only) and ⑦a without a melee weapon hold when there is no way to run");
         }

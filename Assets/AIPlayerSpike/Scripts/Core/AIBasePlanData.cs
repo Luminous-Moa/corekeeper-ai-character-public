@@ -984,6 +984,11 @@ public static class AIBasePlanStore
                     io.Log?.Invoke($"{tag}: read from {path}.tmp (a save cut short)");
                     value = r.value; return Load.Read;
                 }
+                if (r.res == AIBasePlanSet.ReadResult.Future)
+                {
+                    io.Log?.Invoke($"{tag}: {path}.tmp is of a newer version; not read, never written over");
+                    return Load.Future;
+                }
             }
             if (bad) io.Log?.Invoke($"{tag}: no whole {path}.tmp either; starts empty");
             value = empty();
@@ -998,7 +1003,7 @@ public static class AIBasePlanStore
     }
 
     // the text made on the game thread (S4 8.1: never the live set on a worker thread), then path.tmp → Replace (Move when no path yet)
-    public static bool SaveText(string path, string text, AIBaseAreaFiles io)
+    public static bool SaveText(string path, string text, AIBaseAreaFiles io, string tag = null)
     {
         try
         {
@@ -1009,8 +1014,8 @@ public static class AIBasePlanStore
         }
         catch (Exception e)
         {
-            string tag = (path ?? "").EndsWith(AIPlacedWalls.FileName, StringComparison.Ordinal) ? "PLACEDWALLS" : "BASEPLAN";
-            io.Log?.Invoke($"{tag}: not saved to {path} ({e.GetType().Name}: {e.Message})"); return false;
+            string logTag = !string.IsNullOrEmpty(tag) ? tag : (path ?? "").EndsWith(AIPlacedWalls.FileName, StringComparison.Ordinal) ? "PLACEDWALLS" : "BASEPLAN";
+            io.Log?.Invoke($"{logTag}: not saved to {path} ({e.GetType().Name}: {e.Message})"); return false;
         }
     }
     public static bool Save(string path, AIBasePlanSet set, AIBaseAreaFiles io) => SaveText(path, set.Write(), io);

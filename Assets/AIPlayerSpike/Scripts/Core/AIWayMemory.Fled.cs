@@ -135,17 +135,24 @@ public sealed partial class AIWayMemory
     // The one judgement of a way me → row against the places fled (Asks / QuickUse / AskMs tracked alongside Ask and AskChoice):
     // a named walk is never held and writes no state; a destination step's way is held only while a deferral runs; else the spot's deferral, then its gate.
     public WayVerdict AskFled(WayChooser who, bool destStep, float meX, float meY, float rowX, float rowY, bool gate, float now, FightSpotParams F, out string why)
+        => AskFledCore(who, destStep, meX, meY, rowX, rowY, gate, now, F, false, out why);
+
+    // Read-only fled-spot check matching AskFled without mutating Asks, QuickUse, timing, or GateWasOpen.
+    public WayVerdict PeekFled(WayChooser who, bool destStep, float meX, float meY, float rowX, float rowY, bool gate, float now, FightSpotParams F, out string why)
+        => AskFledCore(who, destStep, meX, meY, rowX, rowY, gate, now, F, true, out why);
+
+    WayVerdict AskFledCore(WayChooser who, bool destStep, float meX, float meY, float rowX, float rowY, bool gate, float now, FightSpotParams F, bool readOnly, out string why)
     {
-        long t0 = Tick0();
+        long t0 = readOnly ? 0 : Tick0();
         why = "";
-        if (who == WayChooser.Named || _fled.Count == 0) { QuickUse++; Took(t0); return new WayVerdict { Kind = WayVerdictKind.Use }; }
-        Asks++;
+        if (who == WayChooser.Named || _fled.Count == 0) { if (!readOnly) { QuickUse++; Took(t0); } return new WayVerdict { Kind = WayVerdictKind.Use }; }
+        if (!readOnly) Asks++;
         var s = CrossedFled(meX, meY, rowX, rowY, now, F);
-        if (s == null || destStep && now >= s.Ev.Fled.DeferUntil) { Took(t0); return new WayVerdict { Kind = WayVerdictKind.Use }; }
+        if (s == null || destStep && now >= s.Ev.Fled.DeferUntil) { if (!readOnly) Took(t0); return new WayVerdict { Kind = WayVerdictKind.Use }; }
         why = OutWhy(s, now, gate);
-        if (why == "") { s.Ev.Fled.GateWasOpen = true; Took(t0); return new WayVerdict { Kind = WayVerdictKind.Use }; }
+        if (why == "") { if (!readOnly) { s.Ev.Fled.GateWasOpen = true; Took(t0); } return new WayVerdict { Kind = WayVerdictKind.Use }; }
         float left = now < s.Ev.Fled.DeferUntil ? s.Ev.Fled.DeferUntil - now : float.PositiveInfinity;
-        Took(t0);
+        if (!readOnly) Took(t0);
         return new WayVerdict { Kind = WayVerdictKind.Skip, Rec = s, ReleaseIn = left };
     }
 

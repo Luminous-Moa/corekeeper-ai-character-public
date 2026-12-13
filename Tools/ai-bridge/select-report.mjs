@@ -1,9 +1,11 @@
-// select-report.mjs — which parts of one report go into the prompt (2026-11-10 프롬프트선별-구현).
+// select-report.mjs — selects which entries of large report lists go into the prompt.
 // Everything is carried as it is except the list fields in LISTS, and those only when their text is over BIG_CHARS:
 // then the code keeps the lines that match a name or a tile of the situation (the order, the goal, the plan …), the
-// near ones and the recent ones (the caps of the simulation, report 8절 3번), plus the lines the condition search
+// near ones and the recent ones, plus the lines the condition search
 // asked for (select-retrieve.mjs), and adds a mark "N개 중 M개만 실음" as the last element. A field this file does
 // not know is never cut.
+import { EVENTS_FACTS_V, readEventsFacts } from './eventsfacts.mjs';
+
 export const BIG_CHARS = 2500;
 export const HIT_CAP = 15;
 
@@ -21,18 +23,16 @@ export const LISTS = [
   { id: 'places', path: ['places'], base: (a) => placesBase(a), mark: (a, idx) => placesMark(a, idx) },
   { id: 'exp.recent', path: ['experience', 'recent'], base: (a) => firstN(a, 12) },   // newest first
   { id: 'exp.by_goal', path: ['experience', 'by_goal'], base: (a) => [...a.map((x, i) => (x && x.block !== undefined && x.block !== '없음' ? i : -1)).filter((i) => i >= 0).slice(0, 8), ...firstN(a, 4)] },
-  // 공용생활 (design.md 4-4, M7): the mod fits team to its budgets (AIShareBoard.FitTeam); these are the second safety only
+  // Secondary safety caps on top of AIShareBoard.FitTeam budgets.
   { id: 'team.members', path: ['team', 'members'], base: (a) => firstN(a, 4) },
   { id: 'team.shared', path: ['team', 'shared'], base: (a) => firstN(a, 6) },
-  // 공용생활 6-3 (커밋 11): the mod carries one line per worn piece (3 at most in practice) and a bundle line; the second safety only
+  // Secondary safety cap on maintain_options lines.
   { id: 'maintain_options', path: ['maintain_options'], base: (a) => firstN(a, 4) },
+  { id: 'exp_field', path: ['expedition_observation', 'near'], base: (a) => firstN(a, 10) },
 ];
-const FIELD_ID = 'exp_field', FIELD_MARK = '마지막 현장 관측', FIELD_BASE = 10;
 
-// places by kind (review 2026-11-10: "the nearest 12" was mostly water tiles). A line is the where of goto·place·
-// maintain·smelt, so every station, chest, pot, door, base, core and farm line stays however far; only the kinds that
-// come in hundreds are cut to the nearest: each ore PLACE_ORE, water PLACE_WATER. Any other kind over PLACE_OTHER
-// lines is cut to its nearest PLACE_OTHER (a safety cap; the mod already groups many chests).
+// Places by kind: station, chest, pot, door, base, core, and farm lines always stay; only ore, water, and high-volume
+// kinds are capped to their nearest entries.
 export const PLACE_ORE = 6, PLACE_WATER = 2, PLACE_OTHER = 40;
 const placeKind = (x) => { const t = String(x), m = t.match(/^([a-z_]+):([A-Za-z0-9]+)?/); return !m ? 'fixed' : m[1] === 'ore' ? `ore:${m[2] || ''}` : m[1]; };
 const placeCap = (k) => (k === 'fixed' ? Infinity : k.startsWith('ore:') ? PLACE_ORE : k === 'water' ? PLACE_WATER : PLACE_OTHER);
@@ -76,9 +76,9 @@ function keepSet(items, base, tok, forced) {
   return [...keep].filter((i) => i >= 0 && i < items.length).sort((a, b) => a - b);
 }
 
-// forced: Map(list id -> indexes the search wants kept). Returns the report to send (the input is not changed) and
-// the cut lists [{id, n, m, chars, kept}].
-export function cutReport(report, { forced = new Map(), skipNames = [] } = {}) {
+// forced: Map(list id -> indexes the search wants kept). Returns the report to send (the input is not changed),
+// the cut lists [{id, n, m, chars, kept, idx}], and eventsFacts synced to any chat/events cuts.
+export function cutReport(report, { forced = new Map(), skipNames = [], eventsFacts = null } = {}) {
   const tok = situationTokens(report, skipNames);
   const out = { ...report }, cuts = [];
   for (const L of LISTS) {
@@ -93,28 +93,24 @@ export function cutReport(report, { forced = new Map(), skipNames = [] } = {}) {
     if (k2) out[k] = { ...out[k], [k2]: cut }; else out[k] = cut;
     cuts.push({ id: L.id, n: list.length, m: idx.length, chars, kept: JSON.stringify(cut).length, idx });
   }
-  // the field list at the end of expedition_observation (a string, items joined by " / "; the last item always
-  // stays)
-  const e = report.expedition_observation;
-  if (typeof e === 'string') {
-    const at = e.indexOf(FIELD_MARK);
-    const field = at < 0 ? '' : e.slice(at), items = field.split(' / ');
-    if (field.length > BIG_CHARS && items.length > 2) {
-      const idx = keepSet(items, [...firstN(items, FIELD_BASE), items.length - 1], tok, forced.get(FIELD_ID));
-      if (idx.length < items.length) {
-        const kept = idx.map((i) => items[i]);
-        kept.splice(kept.length - 1, 0, cutMark(items.length, idx.length));
-        out.expedition_observation = e.slice(0, at) + kept.join(' / ');
-        cuts.push({ id: FIELD_ID, n: items.length, m: idx.length, chars: field.length, kept: kept.join(' / ').length, idx });
-      }
+  let outEventsFacts = null;
+  if (eventsFacts != null) {
+    const ef = readEventsFacts(eventsFacts, report);
+    if (ef.known) {
+      const chatCut = cuts.find((c) => c.id === 'chat');
+      const evCut = cuts.find((c) => c.id === 'events');
+      outEventsFacts = {
+        v: EVENTS_FACTS_V,
+        events: evCut ? evCut.idx.map((i) => ef.events[i]).filter((x) => x !== undefined) : ef.events,
+        chat: chatCut ? chatCut.idx.map((i) => ef.chat[i]).filter((x) => x !== undefined) : ef.chat,
+      };
     }
   }
-  return { report: out, cuts };
+  return { report: out, cuts, eventsFacts: outEventsFacts };
 }
 
 // The list a forced index refers to (the search reads the same lists before they are cut).
 export function listItems(report, id) {
-  if (id === FIELD_ID) { const e = String(report.expedition_observation || ''), at = e.indexOf(FIELD_MARK); return at < 0 ? [] : e.slice(at).split(' / '); }
   const L = LISTS.find((x) => x.id === id);
   if (!L) return [];
   const [k, k2] = L.path, v = k2 ? report[k]?.[k2] : report[k];

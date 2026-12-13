@@ -155,7 +155,7 @@ public static class AIStockWords
     public static string Topic(long n) { long d = Math.Abs(n) % 10; return d == 2 || d == 4 || d == 5 || d == 9 ? "는" : "은"; }
 
     // ---- the bridge's "stock" (body.stock, beside report): every scope given, whole; no braces
-    public static string Json(IList<StockPart> parts, IList<(int x, int y, int line, Dictionary<string, int> items)> outsideLines, long nowMs)
+    public static string Json(IList<StockPart> parts, IList<(int x, int y, int line, Dictionary<string, int> items)> outsideLines)
     {
         var sb = new StringBuilder();
         sb.Append("\"v\":1,\"scopes\":{");
@@ -167,11 +167,7 @@ public static class AIStockWords
                 if (!first) sb.Append(',');
                 first = false;
                 sb.Append(Str(p.Scope)).Append(":{\"label\":").Append(Str(p.Label)).Append(",\"summed\":").Append(p.Summed.ToString(CultureInfo.InvariantCulture));
-                if (p.Scope.StartsWith("base:", StringComparison.Ordinal))
-                {
-                    if (p.Read) sb.Append(",\"read_ago_s\":").Append(Math.Max(0L, (nowMs - p.ReadMs) / 1000L).ToString(CultureInfo.InvariantCulture));
-                    sb.Append(",\"stale\":").Append(p.Stale ? "true" : "false");
-                }
+                if (p.Scope.StartsWith("base:", StringComparison.Ordinal)) sb.Append(",\"stale\":").Append(p.Stale ? "true" : "false");
                 sb.Append(",\"items\":").Append(ItemsJson(p.Items));
                 sb.Append(",\"unseen\":[");
                 for (int i = 0; i < p.Unseen.Count; i++) { if (i > 0) sb.Append(','); sb.Append($"{{\"at\":[{p.Unseen[i].X},{p.Unseen[i].Y}],\"base\":{Str(p.Unseen[i].BaseId)}}}"); }

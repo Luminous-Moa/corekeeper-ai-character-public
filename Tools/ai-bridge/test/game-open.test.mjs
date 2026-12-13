@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { findGame, context, memoryIndex, runQueries } from '../memgraph.mjs';
 import * as kg from '../../knowledge/kg.mjs';
 import { createSelector, FACTS_HEAD } from '../select.mjs';
-import { stockFrom } from './stock-fixture.mjs';
+import { stockFrom, goalFrom, eventsFrom, gearFacts, makeOrderReport } from './report-fixture.mjs';
 import { retrieve, viewForCall, reportKeys, hostMentions, hostTexts, loadTable, HOST_THINGS, HOST_LINE, HOST_RULES, HOST_RULE, SALVAGE_TAIL, salvageLine, salvageable } from '../select-retrieve.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -31,14 +31,10 @@ const key = (n) => game.byName.get(n), id = (n) => +key(n).slice(2);
 const NEW = !!game.nodes['r:repair-scrap'];   // the graph has the repair rules, the facility link and the aliases
 const REPAIR = key('SalvageAndRepairStation'), SCRAP = key('ScrapPart');
 // the mod's maintenance text (AIMaintenance.cs:422 with Missing :238 and CostsText :241)
-const MAINT = '장비 정비: 자기 pending 없음. station:SalvageAndRepairStation@-1,-2 장비 WoodMiningPick(슬롯 12, 부서짐): 실제 비용 ScrapPart 1(main 0); ScrapPart 1개 부족(main 0/1). 상자 꺼내기/준비 또는 request_plan 필요';
-const mk = (order, patch = {}) => ({
-  trigger: 'host_said', goal: null, goal_now: { text: '없음', by: 'none' }, step: null, extra: [], plan: null,
-  host_order: order ? { id: 9, text: order, ago_s: 0, state: '받음' } : null, host_orders_open: [], chat: order ? [{ from: 'Luminous', to: 'Gemini', to_me: true, ago_s: 0, new: true, host: true, text: order }] : [],
-  last_decision: null, last_answer_rejected: null, craft_needed: '', events: [], why_ended: '',
+const MAINT = '장비 정비: 자기 pending 없음. station:SalvageAndRepairStation@-1,-2 장비 WoodMiningPick(슬롯 12, 부서짐): 실제 비용 ScrapPart 1(main 0); ScrapPart 1개 부족(main 0/1). 상자 꺼내기/준비 필요';
+const mk = (order, patch = {}) => makeOrderReport(order, {
   me: { hp: '100/100', hunger: 60, hand: 'WoodSword', tile: '0,0', bag: {}, gear: '곡괭이 1자루 중 쓸 수 있는 것 1자루' },
-  recent_downs: [], lost_on_down: [], avoid: [], can_do: { craft: {}, smelt: {}, stations_in_view: [] },
-  smelt_stations: [], chests: [], places: ['base 기지 (0,0), 0칸'], experience: { running: null, recent: [], by_goal: [] }, host: { in_world: true }, ...patch,
+  ...patch,
 });
 // a character early in the game: it has seen the basic workbench and the furnace, holds wood and ore
 const known = { seenId: ['WoodenWorkBench', 'Furnace', 'CopperOre', 'Wood', 'CopperBar'].map(id), heldId: ['WoodMiningPick'].map(id), tiles: [], dropSrc: [], dropItem: [] };
@@ -47,16 +43,19 @@ const parseMaintGoal = (text) => {
   if (!m) return null;
   const item = (String(text).match(/ · item=([A-Za-z0-9]+)/) || [])[1] || '';
   const sm = String(text).match(/ · slot=(\d+)/);
-  return { do: 'maintain', item, count: 1, count_is: '', mode: m[1], slot: sm ? +sm[1] : -1 };
+  return { do: 'maintain', item, count: 1, mode: m[1], slot: sm ? +sm[1] : -1 };
 };
 const goalFactsOf = (r) => {
   const running = r?.goal_now?.text && r.goal_now.text !== '없음';
   const nowText = running ? r.goal_now.text : (r?.goal?.now ? r.goal.text : '');
   let now = null;
-  if (nowText) now = parseMaintGoal(nowText) || { do: 'gather', item: 'Wood', count: 10, count_is: 'total', mode: '', slot: -1 };
+  if (nowText) now = parseMaintGoal(nowText) || { do: 'gather', item: 'Wood', count: 10, mode: '', slot: -1 };
   let last = null;
-  if (!now && r?.goal?.text) last = parseMaintGoal(r.goal.text) || { do: 'gather', item: 'Wood', mode: '', slot: -1 };
-  return { v: 3, now, last, plan: [], orders: [] };
+  if (!now && r?.goal?.text) {
+    const p = parseMaintGoal(r.goal.text) || { do: 'gather', item: 'Wood', mode: '', slot: -1 };
+    last = { do: p.do, item: p.item, mode: p.mode, slot: p.slot, answer_report: 0, ptr_pre: '', ptr_post: '', move_blocked: false, items: [] };
+  }
+  return goalFrom(r, { now, last });
 };
 const gearFactsOf = (r) => {
   const slots = Array.isArray(r?.inventory_actions?.bag_slots) ? r.inventory_actions.bag_slots : [];
@@ -68,24 +67,19 @@ const gearFactsOf = (r) => {
   const mg = g.now || g.last;
   const shortages = lack ? { mode: mg?.mode || 'repair', item: about, slot: mg?.slot ?? -1, list: [{ item: lack[1], need: +lack[4], have: +lack[3], lack: +lack[2] }] } : null;
   const moShown = Array.isArray(r?.maintain_options) && r.maintain_options.length > 0;
-  return {
-    v: 2,
+  return gearFacts({
     hand: { item: String(r?.me?.hand || '').split(' ')[0] || '', slot: 0, wear: 'usable', broken: false, worn: false },
-    worn: [],
     usable_picks: 1,
     broken_bag_slots: brokenSlots,
     has_damaged_gear: brokenSlots.length > 0,
-    alert: { has: !!r?.gear_alert, trigger: '', items: [] },
-    repair_station: { known: false, x: 0, y: 0, in_bag: false, in_base: false },
+    alert: { has: !!r?.gear_alert },
     maintain_options: { shown: moShown, count: moShown ? r.maintain_options.length : 0 },
-    maintenance: { has_pending: false, pending_kind: '', has_salvage: false, has_repair: false },
     shortages,
-    first_repair: { shown: false, field: '' },
-  };
+  });
 };
 const bare = { seenId: ['Wood'].map(id), heldId: [], tiles: [], dropSrc: [], dropItem: [] };   // nothing but wood
-const viewOf = (r, kn = known) => viewForCall(game, kg.openView(game, kn), r);
-const run = (r, kn = known) => retrieve(r, { game, view: viewOf(r, kn), table, stock: stockFrom(r), goalFacts: goalFactsOf(r), gearFacts: gearFactsOf(r) });
+const viewOf = (r, kn = known) => viewForCall(game, kg.openView(game, kn), r, goalFactsOf(r), eventsFrom(r));
+const run = (r, kn = known) => retrieve(r, { game, view: viewOf(r, kn), table, stock: stockFrom(r), goalFacts: goalFactsOf(r), eventsFacts: eventsFrom(r), gearFacts: gearFactsOf(r) });
 
 // ---------------------------------------------------------------- 1. what a report opens
 console.log('1. viewForCall: what a report opens');
@@ -97,6 +91,53 @@ console.log('1. viewForCall: what a report opens');
   ok(v.open.has(key('WoodMiningPick')), 'and the item that text names');
   for (const [f, r] of [['gear_alert', mk(null, { gear_alert: '수리에 ScrapPart 필요' })], ['craft_needed', mk(null, { craft_needed: 'ScrapPart(목표 품목): 재료 없음' })], ['can_do.gather', mk(null, { can_do: { gather: ['ScrapPart'], craft: {}, smelt: {} } })], ['cook', mk(null, { cook: { ingredients: 'ScrapPart 1' } })]])
     ok(viewOf(r, bare).open.has(SCRAP), `also in ${f} (written by the mod from what it observed)`);
+  // plan.short carries step text chosen by the model (outputs/stations) and is NOT in modTexts; only structured obs_facts.suppressed_craft_items opens omitted shortage items as named
+  {
+    const TIN_WB = key('TinWorkbench'), COPPER_BAR = key('CopperBar');
+    const shortRep = mk(null, { plan: { now: 'craft TinWorkbench 1', short: '계획 재료 부족 예상: CopperBar 2 모자람(1단계 craft TinWorkbench 1: 0/2 — 가방 0, 제작대 10칸 안 상자 0)' } });
+    const vNoObs = viewForCall(game, kg.openView(game, bare), shortRep, goalFactsOf(shortRep), eventsFrom(shortRep), null);
+    const vEmptyObs = viewForCall(game, kg.openView(game, bare), shortRep, goalFactsOf(shortRep), eventsFrom(shortRep), { v: 1, suppressed_craft_items: [] });
+    const vBadObs = viewForCall(game, kg.openView(game, bare), shortRep, goalFactsOf(shortRep), eventsFrom(shortRep), { v: 99, suppressed_craft_items: ['CopperBar'] });
+    const obsWithShort = { v: 1, suppressed_craft_items: ['CopperBar', 'MushroomBrute'] };
+    const obsWithKnownFalse = { v: 1, known: false, suppressed_craft_items: ['CopperBar', 'MushroomBrute'] };
+    const obsWithKnownTrue = { v: 1, known: true, suppressed_craft_items: ['CopperBar', 'MushroomBrute'] };
+    const obsSpoofTrue = { known: true, suppressed_craft_items: ['CopperBar'] };
+    const obsSpoofCamel = { known: true, suppressedCraftItems: ['CopperBar'] };
+    const vWithObs = viewForCall(game, kg.openView(game, bare), shortRep, goalFactsOf(shortRep), eventsFrom(shortRep), obsWithShort);
+    const vKnownFalse = viewForCall(game, kg.openView(game, bare), shortRep, goalFactsOf(shortRep), eventsFrom(shortRep), obsWithKnownFalse);
+    const vKnownTrue = viewForCall(game, kg.openView(game, bare), shortRep, goalFactsOf(shortRep), eventsFrom(shortRep), obsWithKnownTrue);
+    const vSpoofTrue = viewForCall(game, kg.openView(game, bare), shortRep, goalFactsOf(shortRep), eventsFrom(shortRep), obsSpoofTrue);
+    const vSpoofCamel = viewForCall(game, kg.openView(game, bare), shortRep, goalFactsOf(shortRep), eventsFrom(shortRep), obsSpoofCamel);
+    const kWithObs = reportKeys(game, shortRep, goalFactsOf(shortRep), eventsFrom(shortRep), obsWithShort);
+    const kKnownFalse = reportKeys(game, shortRep, goalFactsOf(shortRep), eventsFrom(shortRep), obsWithKnownFalse);
+    const kKnownTrue = reportKeys(game, shortRep, goalFactsOf(shortRep), eventsFrom(shortRep), obsWithKnownTrue);
+    const kSpoofTrue = reportKeys(game, shortRep, goalFactsOf(shortRep), eventsFrom(shortRep), obsSpoofTrue);
+    ok(TIN_WB && COPPER_BAR
+      && !vNoObs.open.has(TIN_WB) && !vNoObs.open.has(COPPER_BAR)
+      && !vEmptyObs.open.has(TIN_WB) && !vEmptyObs.open.has(COPPER_BAR)
+      && !vBadObs.open.has(COPPER_BAR)
+      && !vSpoofTrue.open.has(COPPER_BAR) && !vSpoofCamel.open.has(COPPER_BAR)
+      && !kSpoofTrue.named.includes(COPPER_BAR),
+      'plan.short alone opens neither step output/station (TinWorkbench) nor shortage items (CopperBar), and invalid/spoofed-known obs_facts open nothing');
+    ok(vWithObs.open.has(COPPER_BAR) && !vWithObs.open.has(TIN_WB) && !vWithObs.open.has(key('MushroomBrute'))
+      && kWithObs.named.includes(COPPER_BAR) && !kWithObs.seen.includes(COPPER_BAR) && !kWithObs.named.includes(TIN_WB),
+      'obs_facts.suppressed_craft_items opens only the omitted shortage item (CopperBar) as named, leaving TinWorkbench and monsters closed');
+    const eqKeys = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const eqView = (a, b) => eqKeys([...a.open].sort(), [...b.open].sort()) && eqKeys([...a.stations].sort(), [...b.stations].sort()) && eqKeys([...a.recipes].sort(), [...b.recipes].sort());
+    ok(eqView(vKnownFalse, vWithObs) && eqView(vKnownTrue, vWithObs)
+      && eqKeys(kKnownFalse, kWithObs) && eqKeys(kKnownTrue, kWithObs),
+      'valid v1 obs_facts with wire known:false or known:true opens CopperBar identically to valid v1 without known');
+    const selPlain = createSelector({ game, briefRaw }).select({ report: shortRep, view: kg.openView(game, bare), name: 'Gemini', stock: stockFrom(shortRep), goalFacts: goalFactsOf(shortRep), eventsFacts: eventsFrom(shortRep), gearFacts: gearFactsOf(shortRep), obsFacts: obsWithShort });
+    const selFalse = createSelector({ game, briefRaw }).select({ report: shortRep, view: kg.openView(game, bare), name: 'Gemini', stock: stockFrom(shortRep), goalFacts: goalFactsOf(shortRep), eventsFacts: eventsFrom(shortRep), gearFacts: gearFactsOf(shortRep), obsFacts: obsWithKnownFalse });
+    const selTrue = createSelector({ game, briefRaw }).select({ report: shortRep, view: kg.openView(game, bare), name: 'Gemini', stock: stockFrom(shortRep), goalFacts: goalFactsOf(shortRep), eventsFacts: eventsFrom(shortRep), gearFacts: gearFactsOf(shortRep), obsFacts: obsWithKnownTrue });
+    const selSpoof = createSelector({ game, briefRaw }).select({ report: shortRep, view: kg.openView(game, bare), name: 'Gemini', stock: stockFrom(shortRep), goalFacts: goalFactsOf(shortRep), eventsFacts: eventsFrom(shortRep), gearFacts: gearFactsOf(shortRep), obsFacts: obsSpoofTrue });
+    ok(!selPlain.log.obs_facts_warning && !selFalse.log.obs_facts_warning && !selTrue.log.obs_facts_warning
+      && selFalse.facts === selPlain.facts && selTrue.facts === selPlain.facts
+      && selFalse.brief === selPlain.brief && selTrue.brief === selPlain.brief
+      && selFalse.varying === selPlain.varying && selTrue.varying === selPlain.varying
+      && !!selSpoof.log.obs_facts_warning,
+      'selector.select: valid v1 obs_facts with wire known:false or known:true matches plain v1 with no warning; spoofed known:true emits obs_facts_warning');
+  }
   // the fields that carry words the model or the host chose (a goal's item, a plan step, a reason) open nothing:
   // review 2026-11-11 — "실행 관측([현재 목표 OctarineBar(OctarineBar) 1개 모으기 …" opened OctarineBar for its own goal
   const OCT = key('OctarineBar');
@@ -124,9 +165,9 @@ console.log('1. viewForCall: what a report opens');
   const open2 = mk(null, { trigger: 'periodic', host_orders_open: [{ id: 3, text: '@Gemini 폐품 조각을 모아 줘', ago_s: 400, state: '따름' }, { id: 2, text: '@Gemini 구리 작업대를 놓아 줘', ago_s: 900, state: '끝남' }] });
   ok(viewOf(open2, bare).open.has(SCRAP) && !viewOf(open2, bare).open.has(key('CopperWorkbench')), 'an order still open counts; a closed one does not');
   // the same function twice, and the given view untouched
-  const r = mk('@Gemini ScrapPart 있어?', { maintenance_observation: MAINT }), once = viewOf(r, bare), twice = viewForCall(game, once, r);
+  const r = mk('@Gemini ScrapPart 있어?', { maintenance_observation: MAINT }), once = viewOf(r, bare), twice = viewForCall(game, once, r, goalFactsOf(r), eventsFrom(r));
   ok(once.open.size === twice.open.size && once.stations.size === twice.stations.size && once.recipes.size === twice.recipes.size && !v0.open.has(SCRAP), 'applied twice it changes nothing more; the known.json view is not touched');
-  const K = reportKeys(game, r);
+  const K = reportKeys(game, r, goalFactsOf(r), eventsFrom(r));
   ok(K.named.includes(SCRAP) && !K.seen.includes(SCRAP), 'reportKeys: a named thing is "named", not "seen"');
 }
 
@@ -154,7 +195,8 @@ console.log('2. plan(): recall answers about what this report names');
   for (const [name, selector, opens] of [['prompt selection on', createSelector({ game, briefRaw }), true], ['selectFacts off', createSelector({ game, briefRaw, cfg: { selectFacts: false } }), false],
     ['promptSelect off', createSelector({ game, briefRaw, cfg: { promptSelect: false } }), false], ['no selector', null, false]]) {
     const { plan, seen } = mkPlan(selector);
-    await plan({ member: 'gemini', world: Wd, report_id: 49, goal_rev: 1, report: mk('@Gemini 곡괭이 수리해 줘', { maintenance_observation: MAINT, me: { hp: '100/100', tile: '0,0', bag: { WoodMiningPick: 1 }, hand: 'WoodMiningPick', gear: '' } }) });
+    const rep49 = mk('@Gemini 곡괭이 수리해 줘', { maintenance_observation: MAINT, me: { hp: '100/100', tile: '0,0', bag: { WoodMiningPick: 1 }, hand: 'WoodMiningPick', gear: '' } });
+    await plan({ member: 'gemini', world: Wd, report_id: 49, goal_rev: 1, report: rep49, goal_facts: goalFactsOf(rep49), events_facts: eventsFrom(rep49) });
     const res = seen[1] || '';
     if (opens || old) ok(seen.length === 2 && /o:\d+ 폐품 조각\(ScrapPart\) \(how, 이 캐릭터가 본 범위\)\n  \(아는 얻는 법 없음\)\n  설명: 필요 없는 아이템을 분해하여 얻은/.test(res), `${name}: "game how ScrapPart" is answered ${opens ? 'in the call whose report names it (the cost text)' : '(this graph: the seen repair station opens it)'}, with the description line`, res.slice(res.indexOf('검색 결과:'), res.indexOf('검색 결과:') + 400));
     else ok(seen.length === 2 && res.includes(CLOSED), `${name}: recall sees known.json's view alone — "game how ScrapPart" is "not among the open things", as before`, res.slice(res.indexOf('검색 결과:'), res.indexOf('검색 결과:') + 300));
@@ -166,13 +208,53 @@ console.log('2. plan(): recall answers about what this report names');
       ok((s2[1] || '').includes("'ScrapPart'를 하나로 정하지 못함 (열린 것 가운데 없음)"), `${name}: a report that does not name it (only a teammate does): "not among the open things", as before`);
     }
   }
+  // N4': valid v1 obs_facts with wire known:false or known:true matches plain v1 across first turn and recall search; spoofed known:true stays closed with warning
+  {
+    const WdObs = 'f'.repeat(32), dirObs = path.join(T, WdObs, 'gemini');
+    fs.mkdirSync(dirObs, { recursive: true });
+    fs.writeFileSync(path.join(dirObs, 'events.jsonl'), '');
+    fs.writeFileSync(path.join(dirObs, 'exp_state.json'), JSON.stringify({ play: 100 }));
+    fs.writeFileSync(path.join(dirObs, 'known.json'), JSON.stringify(bare));
+    const shortRep = mk(null, { trigger: 'periodic', plan: { now: 'craft TinWorkbench 1', short: '계획 재료 부족 예상: CopperBar 2 모자람' } });
+    const runObs = async (obs_facts) => {
+      const turns = [], warns = [];
+      const p = createPlan({
+        MEMBERS: { gemini: { cli: 'codex', name: 'Gemini' } },
+        cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: true, recall: true, recallBudget: {} },
+        call: async (m, brief, turn) => {
+          turns.push(turn);
+          return { ok: true, ms: 1, detail: '', text: turn.includes('검색 결과:') ? '{"decision":"hold","why":"w"}' : JSON.stringify({ decision: 'recall', recall: [{ q: 'game', op: 'how', target: 'CopperBar' }] }) };
+        },
+        game, briefFor: () => 'brief', busy: new Set(),
+        preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) },
+        log: () => {}, recallLog: () => {}, lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 1e9,
+        selector: createSelector({ game, briefRaw }),
+        onSideWarnings: (w) => warns.push(w),
+      });
+      await p({ member: 'gemini', world: WdObs, report_id: 60, goal_rev: 1, report: shortRep, stock: stockFrom(shortRep), goal_facts: goalFactsOf(shortRep), events_facts: eventsFrom(shortRep), gear_facts: gearFactsOf(shortRep), obs_facts });
+      return { turns, warns };
+    };
+    const rPlain = await runObs({ v: 1, suppressed_craft_items: ['CopperBar'] });
+    const rFalse = await runObs({ v: 1, known: false, suppressed_craft_items: ['CopperBar'] });
+    const rTrue = await runObs({ v: 1, known: true, suppressed_craft_items: ['CopperBar'] });
+    const rSpoof = await runObs({ known: true, suppressed_craft_items: ['CopperBar'] });
+    ok(rPlain.turns.length === 2 && /구리 주괴\(CopperBar\)/.test(rPlain.turns[1])
+      && rFalse.turns[0] === rPlain.turns[0] && rFalse.turns[1] === rPlain.turns[1]
+      && rTrue.turns[0] === rPlain.turns[0] && rTrue.turns[1] === rPlain.turns[1]
+      && !rPlain.warns.some((w) => w.obs_facts)
+      && !rFalse.warns.some((w) => w.obs_facts)
+      && !rTrue.warns.some((w) => w.obs_facts)
+      && (rSpoof.turns[1] || '').includes("'CopperBar'를 하나로 정하지 못함 (열린 것 가운데 없음)")
+      && rSpoof.warns.some((w) => !!w.obs_facts),
+      'plan(): valid v1 obs_facts with known:false or known:true yields identical first turn and recall search with no warning; spoofed known:true stays closed with warning');
+  }
   try { fs.rmSync(T, { recursive: true, force: true }); } catch { /* ignore */ }
 }
 
 // ---------------------------------------------------------------- 3. the names in the host's words
 console.log('3. hostMentions: whole names, one object each');
 {
-  const names = (t, patch) => hostMentions(game, mk(t, patch)).map((m) => game.nodes[m.k].name).join(',');
+  const names = (t, patch) => { const r = mk(t, patch); return hostMentions(game, r, goalFactsOf(r), eventsFrom(r)).map((m) => game.nodes[m.k].name).join(','); };
   ok(names('@Gemini 분해 및 수리 작업대를 만들면 수리돼') === 'SalvageAndRepairStation', '"분해 및 수리 작업대를 만들면 수리돼": the repair station');
   ok(names('@Gemini 상자 15개를 (-40,10) 주변에 놓아 줘') === 'InventoryChest' && names('@Gemini 용광로(39,-13)에 구리 광석 20개를 넣어 둬') === 'Furnace,CopperOre', 'a name before an amount, a bracket or a particle');
   ok(names('@Gemini 구리 곡괭이 만들어 줘') === 'CopperMiningPick' && names('@Gemini 구리 곡괭이 만들지 마') === '' && names('@Gemini 구리 곡괭이 만들었어?') === '', 'before a verb of obtaining only when it is an order to obtain it');
@@ -180,7 +262,8 @@ console.log('3. hostMentions: whole names, one object each');
   ok(names('@Gemini 그림을 그려 봐, 고치면 말해 줘. 표지도.') === '', 'everyday words that are also game names (그림, 고치, 표지) name nothing');
   ok(names('@Gemini 동굴인이 오면 도망쳐') === '', 'a monster named by the host: nothing (never opened by name)');
   ok(names('/ai goal CopperOre(CopperOre) 20개 모으기') === 'CopperOre' && names('@Gemini 나무랑 구리 광석을 가져와') === 'Wood,CopperOre', 'an ObjectID spelling; two things in the order said, each once');
-  ok(hostTexts(mk('@Gemini a', { trigger: 'periodic', chat: [{ from: 'Luminous', host: true, text: '옛말' }] })).join('|') === '@Gemini a' && hostTexts(mk(null, { chat: [{ from: 'Solar', text: '동료 말' }, { from: 'Luminous', host: true, text: '새 말' }] })).join('|') === '새 말', 'hostTexts: the order, and on host_said the newest host line of the chat — never a teammate\'s');
+  const ht = (r) => hostTexts(r, goalFactsOf(r), eventsFrom(r)).join('|');
+  ok(ht(mk('@Gemini a', { trigger: 'periodic', chat: [{ from: 'Luminous', host: true, text: '옛말' }] })) === '@Gemini a' && ht(mk(null, { chat: [{ from: 'Solar', text: '동료 말' }, { from: 'Luminous', host: true, text: '새 말' }] })) === '새 말', 'hostTexts: the order, and on host_said the newest host line of the chat — never a teammate\'s');
   if (NEW) ok(names('@Gemini 수리대는 주괴 5개') === 'SalvageAndRepairStation' && names('@Gemini 분해하면 고철이 나와') === 'ScrapPart' && names('@Gemini 수리대에 고철 있어?') === 'SalvageAndRepairStation,ScrapPart', 'aliases: 수리대, 고철');
   else console.log('  (aliases SKIPPED: the graph was built before rules.json had them)');
 }
@@ -224,7 +307,8 @@ console.log('4. hostKnowledge: the fact lines');
   ok(all.every((l) => l.length <= (l.startsWith('게임 규칙') ? HOST_RULE : HOST_LINE)) && A.hostKnow.filter((l) => l.startsWith('게임 규칙 r:')).length <= HOST_RULES, `a line is at most ${HOST_LINE} characters, a rule line ${HOST_RULE}, ${HOST_RULES} rule lines a call (longest here ${Math.max(...all.map((l) => l.length))})`);
   // a teammate's words bring nothing; the facts switch turns the lines off
   ok(run(mk(null, { trigger: 'periodic', chat: [{ from: 'Solar', to: 'Gemini', text: '@Gemini 분해 및 수리 작업대를 만들어' }] })).hostKnow.length === 0, 'a teammate naming the station: no line');
-  const sel = (cfg) => createSelector({ game, briefRaw, cfg }).select({ report: mk('@Gemini 분해 및 수리 작업대를 만들면 수리돼'), view: kg.openView(game, known), name: 'Gemini' });
+  const rSel = mk('@Gemini 분해 및 수리 작업대를 만들면 수리돼');
+  const sel = (cfg) => createSelector({ game, briefRaw, cfg }).select({ report: rSel, view: kg.openView(game, known), name: 'Gemini', goalFacts: goalFactsOf(rSel), eventsFacts: eventsFrom(rSel) });
   ok(sel({}).facts.startsWith(FACTS_HEAD) && sel({}).facts.includes('- 호스트 말의 "분해 및 수리 작업대"') && sel({ selectFacts: false }).facts === '', 'select(): the lines go out under the fact head; selectFacts off: none');
 }
 
@@ -233,7 +317,7 @@ console.log('4. hostKnowledge: the fact lines');
 console.log('4b. review cases: places, other meanings, bans, repeats');
 {
   const lines = (t, patch, kn) => run(mk(t, patch), kn).hostKnow;
-  const names = (t, patch) => hostMentions(game, mk(t, patch)).map((m) => game.nodes[m.k].name).join(',');
+  const names = (t, patch) => { const r = mk(t, patch); return hostMentions(game, r, goalFactsOf(r), eventsFrom(r)).map((m) => game.nodes[m.k].name).join(','); };
   const BAG = { me: { hp: '116/116', hunger: 60, hand: 'CopperMiningPick', tile: '0,-2', bag: { CopperMiningPick: 1, WoodMiningPick: 1, CopperBar: 3, Wood: 6 }, gear: '' } };
   // 1. a thing named as a place: no recipe; any chest it knows is a known chest
   const chest = { ...BAG, chests: ['CopperChest (3,2) 4칸: CopperOre 10'], places: ['base 기지 (0,0), 2칸', 'chest:CopperChest@3,2 상자, 4칸'] };
@@ -281,7 +365,7 @@ ${anvil}`);
 // the mod: "ScrapPart 1개 부족(main 0/1)" -> two action_replan calls with no fact line, and the model held.
 console.log('4c. the thing the mod reports lacking: its knowledge and the bag\'s salvage candidates');
 {
-  const LACKING = '장비 정비: 자기 pending 없음. station:SalvageAndRepairStation@-40,15 장비 CopperMiningPick(변형 0, 닳음(내구도 60/400, 15%) — 곧 부서짐, 개수 1): 실제 비용 ScrapPart 1(main 0); ScrapPart 1개 부족(main 0/1). 상자 꺼내기/준비 또는 request_plan 필요';
+  const LACKING = '장비 정비: 자기 pending 없음. station:SalvageAndRepairStation@-40,15 장비 CopperMiningPick(변형 0, 닳음(내구도 60/400, 15%) — 곧 부서짐, 개수 1): 실제 비용 ScrapPart 1(main 0); ScrapPart 1개 부족(main 0/1). 상자 꺼내기/준비 필요';
   const slots = [{ slot: 0, item: 'CopperMiningPick', variation: 0, state: '새것(내구도 400/400)', count: 1 }, { slot: 1, item: 'SmallLantern', variation: 0, count: 1 }, { slot: 2, item: 'CopperWorkbench', variation: 0, count: 1 },
     { slot: 5, item: 'WoodMiningPick', variation: 0, state: '부서짐(내구도 0/최대 200)', count: 1 }, { slot: 6, item: 'WoodSword', variation: 0, state: '쓸 만함(내구도 74/88, 84%)', count: 1 },
     { slot: 7, item: 'WoodMiningPick', variation: 0, state: '쓸 만함(내구도 65/200, 32%)', count: 1 }, { slot: 8, item: 'Wood', variation: 0, count: 3 }, { slot: 9, item: 'WoodMiningPick', variation: 0, state: '부서짐(내구도 0/최대 200)', count: 1 },
@@ -391,7 +475,7 @@ console.log('4c. the thing the mod reports lacking: its knowledge and the bag\'s
   // review mutation 2 (uncaught before): the open check on the lacking things — with a view this report did not widen
   // (ScrapPart closed: a character that has seen only wood) nothing is said of it; widened by the report, it is
   const stBase = stuck();
-  const closed = retrieve(stBase, { game, view: kg.openView(game, bare), table, goalFacts: goalFactsOf(stBase), gearFacts: gearFactsOf(stBase) }), widened = run(stBase, bare);
+  const closed = retrieve(stBase, { game, view: kg.openView(game, bare), table, goalFacts: goalFactsOf(stBase), eventsFacts: eventsFrom(stBase), gearFacts: gearFactsOf(stBase) }), widened = run(stBase, bare);
   ok(!kg.openView(game, bare).open.has(SCRAP) && closed.lack.length === 0 && !closed.hostKnow.some((l) => l.includes('ScrapPart')) && widened.lack.join() === 'ScrapPart',
     'mutation: a lacking thing that is not open in the view gives no line (the same report with its own words opened: the line)', closed.hostKnow.join('\n').slice(0, 200));
 }

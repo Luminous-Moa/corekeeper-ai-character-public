@@ -31,7 +31,9 @@ public static class BasePlanGameTests
                       && !Src("Core/AIReportWorld.cs").Contains("plan_note")
                       && Regex.Matches(farm, @"AIBasePlan\.FarmReport").Count == 0 && Src("AIPlanReport.cs").Contains("AIReportWorld.FarmField(f.World, Esc)")
                       && Regex.Matches(Src("AIReportGather.cs"), @"AIBasePlan\.FarmReportText\(").Count == 1 && Regex.Matches(Src("AIReportGather.cs"), @"AIBasePlan\.FarmFixNotesTake\(").Count == 1
-                      && Body(s, "public static string FarmReportText(").Contains("var rec = FarmRecordNow();") && Body(s, "public static List<string> FarmFixNotesTake()").Contains("return FarmRecordNow() == null ? null : AIFarmGroundFixRun.TakeNotes();")
+                      && Body(s, "public static string FarmReportText(").Contains("var rec = FarmRecordNow();")
+                      && Body(s, "public static List<string> FarmFixNotesTake(string meId)").Contains("return FarmRecordNow() == null ? null : AIFarmGroundFixRun.TakeNotes(meId);")
+                      && Body(s, "public static void FarmFixNotesSettled(string meId, bool taken)").Contains("AIFarmGroundFixRun.NotesSettled(meId, taken);")
                       // B11 (6.2 PlanView): AIFarm reads the base design through these only (the plan, its widen line, the switch)
                       && Regex.Matches(farm, @"AIBasePlan\.(\w+)").Cast<Match>().All(m => new[] { "FarmPlanAt", "FarmPlanNow", "FarmWidenLine", "FarmZoneOnly", "FarmZoneRects", "On" }.Contains(m.Groups[1].Value))
                       && ab.Contains("if (a == \"밭\" && AIBasePlan.On) { AIBasePlan.FarmHostCommand(server, player, parts); return; }") && Regex.Matches(ab, @"AIBasePlan\.FarmHostCommand\(").Count == 1
@@ -201,18 +203,16 @@ public static class BasePlanGameTests
     {
         string run = NoComments(Src("AIBaseTidyRun.cs")), loop = NoComments(Src("AIBrain.Loop.cs"));
         int det = loop.IndexOf("if (AIDetonate.Locked) return;", StringComparison.Ordinal), own = loop.IndexOf("if (AIBaseTidyRun.Owns(server, player, now)) return;", StringComparison.Ordinal);
-        int sd = loop.IndexOf("SelfDefence(server, player, now);", StringComparison.Ordinal), down = loop.IndexOf("if (hpNow <= 0)", StringComparison.Ordinal), emg = loop.IndexOf("string emg = EmergencyNow(server, player, hpNow);", StringComparison.Ordinal);
-        int cs = loop.IndexOf("if (AITestSwitches.CombatScript && CombatScriptTick(server, player, now)) return;", StringComparison.Ordinal), goal = loop.IndexOf("goalDone = AIGoals.CheckDone(server, player, now);", StringComparison.Ordinal);
+        int sd = loop.IndexOf("SelfDefence(server, player, now);", StringComparison.Ordinal), down = loop.IndexOf("if (hpNow <= 0)", StringComparison.Ordinal);
+        int cs = loop.IndexOf("if (CombatScriptTick(server, player, now)) return;", StringComparison.Ordinal), goal = loop.IndexOf("goalDone = AIGoals.CheckDone(server, player, now);", StringComparison.Ordinal);
         string owns = Body(run, "public static bool Owns(World server, Entity player, float now)");
-        // review-D 꼭1 · 꼭4 · 확인11: the hook after the brain's self-defence, down, emergency, goal end and combat script lines (not right after
-        // the detonation lock, where the combat branch puts its own line); what to do is Core's Tidy, one look clock a member
-        Program.Check(det > 0 && sd > det && down > sd && emg > down && goal > emg && cs > goal && own > cs && own - cs < 900 && Regex.Matches(loop, @"AIBaseTidyRun\.").Count == 1
+        Program.Check(det > 0 && sd > det && down > sd && goal > down && cs > goal && own > cs && own - cs < 900 && Regex.Matches(loop, @"AIBaseTidyRun\.").Count == 1
                       && owns.Contains("var (act, mv) = AIBasePlanMove.Tidy(rec, k, _nextLook);") && run.Contains("static readonly Dictionary<string, float> _nextLook") && !Regex.IsMatch(run, @"static float _nextLook")
                       && owns.Contains("Combat = AIBrain.InCombatNow || AIBrain.CombatModeOn, Down = hp <= 0") && owns.Contains("AIBody.Stop(server, player, now, \"기지 정리 잠시 멈춤(")
                       && owns.Contains("AIBasePlanMove.ClaimWhy(mv, BagRoom(server, player), sight, AIBasePlanMove.HostUsingNow(mv, HostUsing(mv), unix), UsedBy(mv))") && owns.IndexOf("AIBasePlanMove.ClaimWhy(", StringComparison.Ordinal) < owns.IndexOf("AIBasePlanMove.Claim(mv, Me, unix)", StringComparison.Ordinal),
             "BASEPLANGAME tidy run (review-D 꼭1 · 꼭4 · 꼭2): the hook stands after the self-defence, down, emergency, goal end and combat script lines (apart from the detonation lock line); Core's Tidy decides with a look clock for each member; a fight or a down lets the skill go (state kept); the waits are seen before the claim");
         string skill = Body(run, "public override bool Start(World server, Entity player, float now)"), tick = Body(run, "public override BodyInput Tick(World server, Entity player, float now)");
-        int walk = skill.IndexOf("m.Phase = \"walk\";", StringComparison.Ordinal), nav = skill.IndexOf("_nav.Start(server, player, _stand, 0.45f, now);", StringComparison.Ordinal);
+        int walk = skill.IndexOf("m.Phase = \"walk\";", StringComparison.Ordinal), nav = skill.IndexOf("_walk.Start(server, player, _stand, 0.45f, now, WalkPolicy);", StringComparison.Ordinal);
         int now1 = tick.IndexOf("switch (AIBasePlanMove.SkillNow(m,", StringComparison.Ordinal), sw = tick.IndexOf("switch (_ph)", StringComparison.Ordinal);
         int gate = tick.IndexOf("AIBasePlanMove.StrikeGate(m, true, itemThere, known, inner, AIBasePlanMove.HostUsingNow(m, AIBaseTidyRun.HostUsing(m), unix))", StringComparison.Ordinal), brk = tick.IndexOf("m.Phase = \"break\"; m.Bag0 = _bagBefore;", StringComparison.Ordinal);
         int hit = tick.IndexOf("AIBasePlanMove.NeighborHit(_hpBefore, AIBaseTidyRun.NeighbourHp(server, m))", StringComparison.Ordinal), ptick = tick.IndexOf("var bi = _pick.Tick(server, player, now);", StringComparison.Ordinal);
@@ -225,17 +225,24 @@ public static class BasePlanGameTests
                       && saveChar.Contains("if (AIAgent.Cur == null || AIAgent.Cur.Name != m.Carrier)") && saveChar.Contains("AICharacterStore.SaveFromServer(server, player, why);")
                       && Regex.Matches(run, @"AICharacterStore\.SaveFromServer\(").Count == 1 && !Regex.IsMatch(run, @"AIBasePlan\.Frame|AIBasePlanSet|AIBasePlanStore") && run.Contains("BasePlanRecord Rec => AIBasePlan.MoveRecordAny();"),
             "BASEPLANGAME tidy skill (4.3 · 4.4 · 4.6 · review-D 꼭3 · 꼭5 · 확인2 · 8 · 9): the recheck and a stand, then the walk to that stand (phase walk); every tick reads the record first (stop / put back); before every swing the gate, then break and the bag count written (no swing before the file is written, 10 s at most); the neighbours watched; carry then the character saved, placed then saved — in the carrier's own tick only");
-        Program.Check(Src("AIPickupSkill.cs") == GitShow("5226339c", "Assets/AIPlayerSpike/Scripts/AIPickupSkill.cs") && NoComments(Src("Core/AIBaseGuard.cs")).Contains("public static PickupOut PickupStep("),
-            "BASEPLANGAME tidy skill: PickupSkill (and the guard's PickupStep) wrapped, never changed — the base's edgepickup byte for byte");
+        string pickupSrc = NoComments(Src("AIPickupSkill.cs"));
+        Program.Check(pickupSrc.Contains("private readonly AIWalkStep _walk = new AIWalkStep();")
+                      && pickupSrc.Contains("_walk.Active && _walk.HoldsDoor")
+                      && pickupSrc.Contains("_walk.Step(server, player, now, out var dIn, arriveNow: true, holdSlot: _slot)")
+                      && pickupSrc.Contains("_walk.Step(server, player, now, out var walkIn, arriveNow: o.swing, holdSlot: _slot,")
+                      && pickupSrc.Contains("FinishWalkFail(_walk, \"다가가기 실패: \")")
+                      && pickupSrc.Contains("AIBaseGuard.PickupStep(")
+                      && NoComments(Src("Core/AIBaseGuard.cs")).Contains("public static PickupOut PickupStep("),
+            "BASEPLANGAME tidy skill: PickupSkill uses AIWalkStep with HoldsDoor protection (o.swing, Collect, and o.place) and FinishWalkFail, wrapping AIBaseGuard.PickupStep");
         string gather = NoComments(Src("AIBrain.Candidates.Gather.cs")), share = NoComments(Src("AIShare.Tidy.cs")), place = NoComments(Src("AIBasePlanPlace.cs"));
         Program.Check(gather.Contains("if (AIBasePlan.MoveDropAt(t, it.id)) continue;") && NoComments(Src("AIShare.Deposits.cs")).Contains("n = Math.Min(n, Math.Max(0, bag - AIBasePlan.Carried(me, kv.Key)));")
                       && share.Contains("kv.Value - (keepCarried ? AIBasePlan.Carried(me, it) : 0)") && share.Contains("keepCarried: true")
                       && place.Contains("int carried = AIBasePlan.Carried(member, item.ToString());"),
             "BASEPLANGAME filters (4.6, 리팩토링 2B 경계): the lists that make steps leave the moved object out — another member's pickup of its drop, the deposit, the tidy, another placing; no bag rule changed");
         string actions = NoComments(Src("AIActions.cs"));
-        Program.Check(actions.Contains("[\"basemove\"] = new AIAction { Make = c => new BaseMoveSkill(c.key.Substring(\"basemove:\".Length)) },") && Array.IndexOf(AICombatMode.SkippedInCombat, "basemove") >= 0
-                      && AIPostExit.WalkKind("basemove") && NoComments(Src("Core/AICandidateAssembler.cs")).Contains("case \"basemove\": return \"기지 정리\";"),
-            "BASEPLANGAME basemove (HEAD 결정 5): the four tables name it — the action, skipped in combat, a walk kind, its label");
+        Program.Check(actions.Contains("[\"basemove\"] = new AIAction { Make = c => new BaseMoveSkill(c.key.Substring(\"basemove:\".Length)) },")
+                      && NoComments(Src("Core/AICandidateAssembler.cs")).Contains("case \"basemove\": return \"기지 정리\";"),
+            "BASEPLANGAME basemove (HEAD 결정 5): the action is registered and labeled");
         string mhc = Body(BasePlanSources.Moves, "public static void MoveHostCommand(World server, Entity player, string[] parts)"), cmd = Body(BasePlanSources.Commands, "public static void Command(World server, Entity player, string[] parts)");
         Program.Check(mhc.Contains("sub == \"목록\"") && mhc.Contains("int.TryParse(sub, out int k)") && mhc.Contains("sub == \"취소\"") && mhc.Contains("AIBasePlanMove.Cancel(rec, UnixSec)")
                       && cmd.Contains("\"clock\", \"ore\", \"move\"") && cmd.Contains("case \"clock\":") && cmd.Contains("case \"ore\":") && cmd.Contains("case \"move\":") && cmd.Contains("AIBasePlanMove.Inject(rec,")

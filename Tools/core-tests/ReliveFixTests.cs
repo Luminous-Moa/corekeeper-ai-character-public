@@ -1,6 +1,8 @@
 // 선택지 정비 재실기 (2026-11-09, fix-merge 54e4e4c5) 결함 N1, N2, N4, N8, N9, N10, N11: the Core rules and the wiring of
 // the option sites (source reads, as the other wiring checks do).
+using System;
 using System.IO;
+using System.Reflection;
 
 public static class ReliveFixTests
 {
@@ -22,10 +24,6 @@ public static class ReliveFixTests
     // said "enemy within 8 tiles" (live t=334.9 COMBAT #2: the enemy's TargetsMe was the only reason left, not in the log).
     static void N11()
     {
-        Program.Check(AIFirstStrike.WhyNote(true, false, false, false) == "이 적은 나를 노림." && AIFirstStrike.WhyNote(false, true, false, false) == "이 적은 방금 나를 때렸을 수 있음."
-            && AIFirstStrike.WhyNote(false, false, true, false) == "이 적은 나와 싸우는 중." && AIFirstStrike.WhyNote(true, false, true, false) == "이 적은 나를 노림, 나와 싸우는 중."
-            && AIFirstStrike.WhyNote(false, false, false, false) == "",
-            "N11. the attack option says why the enemy is a target, in the host note's form");
         var known = new EnemyReach { kind = ReachKind.Open, comes = true, walks = true, known = true, flyReach = true };
         var near = new EnemyReach { kind = ReachKind.Open, comes = true, touch = true, flyReach = true };
         Program.Check(AIBaseGuard.CombatThreatWhy(known, 5.5f, false, true) == "나를 노림, 아는 길로 올 수 있음"
@@ -36,10 +34,8 @@ public static class ReliveFixTests
             Program.Check(AIBaseGuard.IsCombatThreat(c.Item1, c.Item2, 8f, c.Item3, c.Item4) == (AIBaseGuard.CombatThreatWhy(c.Item1, c.Item2, c.Item3, c.Item4) != "위협 아님"),
                 $"N11. CombatThreatWhy follows IsCombatThreat ({c.Item2} tiles, hurt {c.Item3}, targets me {c.Item4})");
 
-        string opts = Src("AICombatOptions.cs"), reach = Src("AIEdge.Reach.cs"), loop = Src("AIBrain.Loop.cs");
-        Program.Check(opts.Contains("if (AIFirstStrike.MayOpen(targetsMe, hurt, engaged, false)) { mateNote = AIFirstStrike.WhyNote(targetsMe, hurt, engaged, false); forMe = true; return true; }"),
-            "N11. wiring: MayOpenFight gives the reason through the same note the host / teammate fact uses (attack, help, close-fight and brute options append it)");
-        Program.Check(reach.Contains("tw[e] = ($\"{id} {AIFmt.F(dist, 1)}칸: {AIBaseGuard.CombatThreatWhy(r, dist, hurt, mine)}\", Time.realtimeSinceStartup);")   // 전투-동료보호 G4: AIFmt
+        string reach = Src("AIEdge.Reach.cs"), loop = Src("AIBrain.Loop.cs");
+        Program.Check(reach.Contains("tw[e] = ($\"{id} {AIFmt.F(dist, 1)}칸: {AIBaseGuard.CombatThreatWhy(r, dist, hurt, mine)}\", Time.realtimeSinceStartup);")
             && loop.Contains("string entry = AIEdge.ThreatWhyNow(2f);") && !loop.Contains("start: enemy within {Settings().combatRange:F0} tiles (no re-decision"),
             "N11. wiring: the COMBAT start line says the entry reason and the enemy (id, distance)");
     }
@@ -49,14 +45,11 @@ public static class ReliveFixTests
     // offered and chosen (#311 dug toward it).
     static void N10()
     {
-        Program.Check(!AIFirstStrike.MayOpen(false, false, false, false, MateTarget.None, false),
-            "N10. the live enemy (not targeting this AI, not hitting it, not fought, no teammate target) may not be engaged: no dig toward it");
+        Program.Check(!AIFirstStrike.MayOpen(false, false, MateTarget.None, false),
+            "N10. an unaware enemy without a teammate target may not be engaged");
         string cand = Src("AIBrain.Candidates.cs");
-        int open = cand.IndexOf("                if (!open)", System.StringComparison.Ordinal);
-        int gate = cand.IndexOf("if (unaware || cannot && k != curKey && !AICombatOptions.MayOpenFight(server, player, e, er)) continue;", open, System.StringComparison.Ordinal);
-        int dig = cand.IndexOf("lDig.Add(new AICandidate { kind = \"dig\", key = $\"dig:{et.x},{et.y}\"", open, System.StringComparison.Ordinal);
-        Program.Check(open > 0 && gate > open && dig > gate,
-            "N10. wiring: the dig toward an enemy needs the D2 rule — unaware, or unreachable and not to be engaged, gives none");
+        Program.Check(!cand.Contains("digCombat = true"),
+            "N10. wiring: combat dig-toward-enemy candidate removed from candidate builder");
     }
 
     // N9: old own graves whose loss is unknown filled the choices (the live build #1, t=89, had 11 '내 무덤 열기(잃은 물건:
@@ -73,35 +66,29 @@ public static class ReliveFixTests
             "N9. graves of this session's lost_on_down: the nearest MaxChoices are offered, the rest said by count");
         Program.Check(AIGraveRules.Offer(false, true, 99) && AIGraveRules.OldGravesLine(0) == "", "N9. the recover_grave step's grave is always offered; nothing to say, no line");
 
-        string grave = Src("AIGrave.cs"), loop = Src("AIBrain.Loop.cs");
+        string grave = Src("AIGrave.cs");
         Program.Check(grave.Contains("bool known = lostOnDown.Contains(g.e);") && grave.Contains("if (!AIGraveRules.Offer(known, forStep, offered)) { if (known) far++; else old++; continue; }")
             && grave.Contains("if (t.grave != Entity.Null) { if (Alive(em, t.grave)) set.Add(t.grave); continue; }"),
             "N9. wiring: a grave is 'known' by the down's grave entity, else the one nearest the down's grave tile (one per down, so old graves beside it do not pass)");
-        Program.Check(loop.Contains("string oldGraves = AIGrave.OldGravesLine();") && Src("AIPlanner.cs").Contains("AIGrave.CheckGoal(server, player, where)"),
-            "N9. the decision input carries the fact line; the plan step recover_grave still takes any grave by where");
+        Program.Check(Src("AIPlanner.cs").Contains("AIGrave.CheckGoal(server, player, where)"),
+            "N9. the plan step recover_grave still takes any grave by where");
     }
 
     // N8: the input's 가방 counted the whole slot buffer while the bag actions use the main inventory; the test command give
     // put an item into slot 30 (live t1510.7: the store moved 0 of it).
     static void N8()
     {
-        Program.Check(AIBagText.BagLine(new[] { ("Wood", 5), ("TinOre", 3) }) == "가방: Wood 5, TinOre 3." && AIBagText.BagLine(new (string, int)[0]) == "가방: 비어 있음.",
-            "N8. the 가방 line names the main inventory's things");
         string outside = AIBagText.OutsideLine(new[] { ("CopperBar", 1, 30) }, 0, 30);
         Program.Check(outside == "본 가방 밖 칸: CopperBar 1(30번 칸). 꺼내 쓰기·보관·제작·먹기는 본 가방(0~29번 칸)만 씀." && AIBagText.OutsideLine(new (string, int, int)[0], 0, 30) == "",
             $"N8. the live case (t1502.8 give CopperBar x1 into slot 30): a thing past the bag is said apart with why no bag action uses it: '{outside}'");
-        // S2 (독립 검수 2026-11-09): the gather goal's count is the whole carried buffer on purpose; when it differs from the
-        // 가방 line's main count the goal line says so; the secondary goals' have is the same whole-buffer count
-        Program.Check(AIBagText.GoalCountNote(4, 3) == " (목표 수량은 본 가방 밖 칸(주머니 등) 포함, 본 가방에는 3)" && AIBagText.GoalCountNote(3, 3) == "",
-            "S2: the goal line says the goal count includes worn / outside slots only when it differs from the main inventory");
-        string s2loop = Src("AIBrain.Loop.cs"), s2planner = Src("AIPlanner.cs");
+        // The extra goal's have count includes the entire carried buffer.
+        string s2planner = Src("AIPlanner.cs");
         string s2brief = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
-        Program.Check(s2loop.Contains("if (Goal.kind == GoalKind.Gather) { AIBody.MainCounts(server, player).TryGetValue(Goal.item, out int m); prog += AIBagText.GoalCountNote(c, m); }")
-            && s2planner.Contains("count in the whole carried slot buffer (AIBody.InventoryCounts") && !s2planner.Contains("count in the bag (main inventory, AIBody.InventoryCounts)")
+        Program.Check(s2planner.Contains("count in the whole carried slot buffer (AIBody.InventoryCounts") && !s2planner.Contains("count in the bag (main inventory, AIBody.InventoryCounts)")
             && s2brief.Contains("have 지금 지닌 수(착용 칸·본 가방 밖 칸 포함; me.bag과 다를 수 있음)") && s2brief.Contains("have가 count에 닿으면 filled가 된다"),
-            "S2: the goal line wiring; the extra.have comment and the brief say the whole carried buffer, not the main inventory");
+            "S2: the extra.have comment and the brief say the whole carried buffer, not the main inventory");
 
-        string body = Src("AIBody.cs"), cmd = Src("AIBody.Commands.cs"), loop = Src("AIBrain.Loop.cs"), report = Src("AIPlanReport.cs");
+        string body = Src("AIBody.cs"), cmd = Src("AIBody.Commands.cs"), report = Src("AIPlanReport.cs");
         Program.Check(body.Contains("for (int i = AIInventory.MainStart(server, player); i < AIInventory.MainEnd(server, player); i++)")
             && body.Contains("if (AIInventory.IsGear(server, player, i) || AIInventory.IsPouch(server, player, i)) continue;"),
             "N8. MainCounts reads the store / take slots (MainStart..MainEnd); OutsideMain leaves out worn gear and pouches (said elsewhere)");
@@ -111,10 +98,7 @@ public static class ReliveFixTests
         Program.Check(gear.Contains("for (int i = mainStart; i < math.min(mainEnd, buf.Length); i++)") && gear.Contains("본 가방({mainStart}~{mainEnd - 1}번 칸)에 빈 칸 없음 — 넣지 않음")
             && !gear.Contains("for (int i = 0; i < buf.Length") && !cmd.Contains("for (int i = 0; i < buf.Length && !put; i++)") && cmd.Contains("AITestGear.Command(server, player, arg, parts);"),
             "N8. give puts into an empty main-inventory slot only, and says when there is none");
-        Program.Check(loop.Contains("foreach (var kv in AIBody.MainCounts(server, player)) invs.Add((kv.Key.ToString(), kv.Value));") && loop.Contains("sb.Append(AIBagText.BagLine(invs))")
-            && !loop.Contains("sb.Append($\"가방: {(invs.Count == 0"),
-            "N8. the decision input's 가방 line counts the main inventory (+ the outside line when there is something)");
-        Program.Check(Src("AIReportGather.cs").Contains("foreach (var kv in AIBody.MainCounts(server, player)) F.Bag.Add(") && report.Contains("\\\"bag_outside\\\""),
+        Program.Check(Src("AIReportGather.cs").Contains("foreach (var kv in AIBody.MainCounts(server, player)) bagItems.Add(") && report.Contains("AIReportGear.MeField(f.Me, f.Vitals, f.Gear, Esc)") && Src("Core/AIReportGear.cs").Contains("\\\"bag_outside\\\""),
             "N8. the upper report's me.bag is the main inventory; other slots go to me.bag_outside only when there are some");
     }
 
@@ -130,18 +114,9 @@ public static class ReliveFixTests
         Program.Check(AIBaseGuard.IsCombatThreat(most, 3f, 8f, false, true) && !AIBaseGuard.IsCombatThreat(most, 3f, 8f, false, false),
             "N4. near: an enemy that targets this AI over a known way keeps its steps; one that has not noticed it gets none");
 
-        string opts = Src("AICombatOptions.cs"), cand = Src("AIBrain.Candidates.cs");
-        int stepAt = opts.IndexOf("kind = \"step\"", System.StringComparison.Ordinal), gate = opts.IndexOf("if (!combatThreat(enemy)) continue;", System.StringComparison.Ordinal);
-        Program.Check(gate > 0 && stepAt > gate && opts.Contains("string currentKey, System.Func<SeenEnemy, bool> combatThreat)"),
-            "N4. AICombatOptions: the 8 short moves of an enemy are made only when it is a combat threat");
-        Program.Check(cand.Contains("bool CombatThreat(SeenEnemy x) => x.dist <= Settings().combatRange && !AIEdge.LastAssessedCannotCome(x.entity);")
-            && cand.Contains("AICombatOptions.Candidates(server, player, o, curKey, CombatThreat)")
-            && cand.Contains("if (c.kind == \"step\" && !bruteThreat) return;") && cand.Contains("bool bruteThreat = CombatThreat(e);"),
-            "N4. the build passes this build's combat-entry assessment; the brute's enemy-relative moves follow the same rule");
-        int co = cand.IndexOf("public void CombatOptions()", System.StringComparison.Ordinal), obs = cand.IndexOf("inCombat = AIEdge.ObserveAnyThreat(server, player, o.enemies, Settings().combatRange);", co, System.StringComparison.Ordinal);
-        string loop = Src("AIBrain.Loop.cs");
-        Program.Check(co > 0 && obs > co && loop.IndexOf("b.CombatOptions();", System.StringComparison.Ordinal) < loop.IndexOf("b.Brute();", System.StringComparison.Ordinal),
-            "N4. every enemy within range is assessed (ObserveAnyThreat) before the steps read it");
+        var retreat = RoslynRules.FindMethod(RoslynRules.Parse("AIBrain.Candidates.Combat.cs"), "RetreatOptions", "CandBuild");
+        Program.Check(RoslynRules.CountCalls(retreat, "AIEdge.ObserveAnyThreat") == 1,
+            "N4. the retreat pass updates threat history once before healing");
     }
 
     // N2: the follow goal with the host off screen had no option toward the host (273 of 305 follow builds of the live run
@@ -172,9 +147,10 @@ public static class ReliveFixTests
         int n2 = cand.IndexOf("// N2 (재실기 2026-11-09): the follow goal's host off this AI's screen", System.StringComparison.Ordinal);
         Program.Check(n2 > 0 && cand.IndexOf("AIWayLayer.Choices.WayLost(k)", n2, System.StringComparison.Ordinal) > n2 && cand.IndexOf("S._pathBlockerGoal = \"따라가기\";", n2, System.StringComparison.Ordinal) > n2,
             "N2. a failed way to the off-screen host gives the same D16 blocked-cell facts as the visible one");
-        Program.Check(agents.Contains("else if (!_offScreen && now - _lastSeen > 3f) return Finish(SkillStatus.Failed")
-            && agents.Contains("AIFollowFar.AimTile((t.x, t.y), (mt.x, mt.y), (x, y) => AITravel.KnownWalkable(new Unity.Mathematics.int2(x, y)))")
-            && agents.Contains("return Finish(SkillStatus.Failed, Carry(c, \"걷기 실패: \"), end);")
+        Program.Check(agents.Contains("else if (!_offScreen && now - _lastSeen > 3f && !Holding)")
+            && agents.Contains("AIFollowFar.AimTile((hostTile.x, hostTile.y), (mt.x, mt.y), standable)")
+            && agents.Contains("Carry(c, \"걷기 실패: \")")
+            && agents.Contains("return Finish(SkillStatus.Failed, reason, SkillEnd.NoPath);")
             && agents.Contains("if (!sp.isAi) { s.hostSeen = e; s.hostSeenPos = p; s.hostSeenAt = now; s.hostSeenName = sp.name; }")
             && act.Contains("new FollowSkill(c.entity, string.IsNullOrEmpty(c.targetLabel) ? \"호스트\" : c.targetLabel, c.offScreen, c.lastKnown)"),
             "N2. the follow walk: no stop for being off screen, a known tile near the host, a no-way end kept (D16), the last seen host kept");
@@ -194,65 +170,118 @@ public static class ReliveFixTests
         me.T = 101f;
         Program.Check(ReferenceEquals(f1, f2) && f2.Count == 2 && m.AskChoice(WayChooser.Code, new WayChoiceAsk { Kind = "follow", Key = "follow:7", HasTile = true, X = 38, Y = 12 }, me).Skip && m.LastByKey("follow:7", r => r.Ev.NoWayEnd, me) != null,
             "S5: two such ends (the host moved a little in between) are the same failure — the failure memory leaves the option out; a way failure (D16 then names the blocking cells)");
-        Program.Check(agents.Contains("return AIFollowFar.Stood(Unity.Mathematics.math.distance(me.xz, StartPos.xz))")
-            && agents.Contains("? Finish(SkillStatus.Failed, AIFollowFar.StoodText(_name, aim.x, aim.y, d), SkillEnd.NoPath)")
-            && agents.Contains(": Finish(SkillStatus.Done, AIFollowFar.ArrivedText(_name, aim.x, aim.y, d));"),
-            "S5: wiring — the follow's arrival at the known tile is a failure when the body did not move");
+        Program.Check(agents.Contains("if (_offScreen && aimFound && aim.Equals(endedTarget) && !AIFollowFar.Stood(Unity.Mathematics.math.distance(me.xz, StartPos.xz)))")
+            && agents.Contains("return Finish(SkillStatus.Done, AIFollowFar.ArrivedText(_name, aim.x, aim.y, d));")
+            && agents.Contains("AIFollowFar.StoodText(_name, endedTarget.x, endedTarget.y, d)"),
+            "S5: wiring — the follow's arrival at the known tile is Done only when moved; standing falls through to NoPath grace");
         int host = agents.IndexOf("public static bool Host(", System.StringComparison.Ordinal), seenFirst = agents.IndexOf("if (s.hostSeenAt >= 0f && s.hostSeen != player && em.Exists(s.hostSeen) && em.HasComponent<PlayerGhost>(s.hostSeen)", host, System.StringComparison.Ordinal),
             query = agents.IndexOf("using (var q = em.CreateEntityQuery(", host, System.StringComparison.Ordinal);
         Program.Check(host > 0 && seenFirst > host && query > seenFirst,
             "S5: with several human players the off-screen host is the one this AI saw last while still in the game (before any query order)");
     }
 
-    // N1: an open bag menu during a gather goal skipped ExploreSteps, the only place that made gfacts, and the assembly
-    // wrote into it (NullReferenceException at AIBrain.Candidates.cs:1231, 19 times every 2 s, no decision for 38 s).
+    // N1: a build that skipped ExploreSteps, the only place that made gfacts, left the assembly writing into a null list
+    // (NullReferenceException at AIBrain.Candidates.cs:1231, 19 times every 2 s, no decision for 38 s). The gather facts list
+    // now exists in every build and every build runs the field steps before the assembly.
     static void N1()
     {
         string cand = Src("AIBrain.Candidates.cs"), loop = Src("AIBrain.Loop.cs"), prep = Src("AIBrain.Preparation.cs");
-        Program.Check(cand.Contains("List<string> gfacts = new List<string>();") && cand.Contains("public void FieldSkipped()")
-            && loop.Contains("else b.FieldSkipped();"),
-            "N1. the gather facts list exists in every build; the skipped field steps set their state in FieldSkipped");
-        int skip = loop.IndexOf("if (!AIInventoryMenu.Active)", System.StringComparison.Ordinal), fs = loop.IndexOf("else b.FieldSkipped();", System.StringComparison.Ordinal),
+        Program.Check(cand.Contains("List<string> gfacts = new List<string>();") && !cand.Contains("FieldSkipped") && !loop.Contains("FieldSkipped"),
+            "N1. the gather facts list exists in every build; no build skips the field steps");
+        int walls = loop.IndexOf("using (AIFrameProf.S(\"cand.walls\")) b.Walls();", System.StringComparison.Ordinal), explore = loop.IndexOf("foreach (var step in b.ExploreSteps()) yield return step;", System.StringComparison.Ordinal),
             asm = loop.IndexOf("b.AssembleSteps(", System.StringComparison.Ordinal);
-        Program.Check(skip > 0 && fs > skip && asm > fs, "N1. FieldSkipped runs when the bag menu skips the field steps, before the assembly");
-        int body = cand.IndexOf("public void FieldSkipped()", System.StringComparison.Ordinal);
-        string fsb = body < 0 ? "" : cand.Substring(body, cand.IndexOf("public IEnumerable<int> ExploreSteps()", body, System.StringComparison.Ordinal) - body);
-        Program.Check(fsb.Contains("wantExplore = false") && fsb.Contains("S._pathBlockers.Clear()") && fsb.Contains("_exploreFrontierNote = \"\"") && fsb.Contains("gfacts = new List<string>()"),
-            "N1. the state only the skipped steps set (explore wish, the follow way's blocked cells, explore notes, gather facts) is set for this build");
-        Program.Check(cand.Contains("gfacts.Add(fieldSkipped ? \"가방 메뉴가 열려 있어 보이는 일·탐험은 따지지 않음\""),
-            "N1. the gather facts say the field was not looked at while the bag menu is open");
+        Program.Check(walls > 0 && explore > walls && asm > explore, "N1. the field steps (walls … explore) run in every build, before the assembly");
+        Program.Check(loop.Contains("AITravelRules.GatherExploreFact(wantExplore, travelRunning, _exploreOptions, canMine, hasWalkExplore)"),
+            "N1. the gather facts come from this build's explore wish, the running walk and the offered explore choices");
+
+        // GatherExploreFact 8-row truth table + unified _exploreOptions / S._gatherFacts wiring.
+        Program.Check(
+            AITravelRules.GatherExploreFact(true, true, 0, true, false) == "탐험 이동 진행 중"
+            && AITravelRules.GatherExploreFact(true, true, 1, true, false) == "탐험 후보 1개"
+            && AITravelRules.GatherExploreFact(false, false, 0, true, false) == "탐험은 따지지 않음(보이는 곳에 목표 일이 있었음)"
+            && AITravelRules.GatherExploreFact(true, false, 0, false, false) == "걸어서 갈 새 땅 없음(파서 가는 탐험은 곡괭이·빈 손 칸이 없어 못 함)"
+            && AITravelRules.GatherExploreFact(true, false, 0, true, false) == "탐험할 새 땅 없음(걷기·파기 모두)"
+            && AITravelRules.GatherExploreFact(true, false, 1, false, true) == "탐험 후보 1개"
+            && AITravelRules.GatherExploreFact(true, false, 2, true, true) == "탐험 후보 2개",
+            "N1. GatherExploreFact covers TravelSkill running (0 vs layer-2 dig), !wantExplore, no-pick, filtered-out 0, and positive walk/turn options");
+        string buildSrc = Src("AIBrain.Loop.Build.cs"), cycleSrc = Src("AIBrain.Loop.Cycle.cs");
+        int pickPos = cycleSrc.IndexOf("StepScriptPickSafe(server, player, now, prepared, o, cands)", StringComparison.Ordinal);
+        int checkPos = cycleSrc.IndexOf("CheckGoalAfterBuild(server, player, now, cands);", StringComparison.Ordinal);
+        Program.Check(buildSrc.Contains("RefreshExploreFacts(candidates, b.GatherOre, b.WantExplore, b.CanMine, b.GatherFactsBase)")
+            && pickPos >= 0 && checkPos > pickPos && cycleSrc.Contains("HasProgress = cands.Exists(c => c.progress)")
+            && RoslynRules.CountCalls(RoslynRules.Parse("AIBrain.Loop.Cycle.cs"), "AIGoals.CheckAfterBuild") == 1,
+            "N1. the final script rows supply progress and exploration facts to the shared goal check");
+
+        // Use the production counter and gather observation on consecutive builds.
+        string countSrc = RoslynScene.Method("AIBrain.Loop.Build.cs", "AIBrain", "CountExploreOptions", 2);
+        string refreshSrc = RoslynScene.Method("AIBrain.Loop.Build.cs", "AIBrain", "RefreshExploreFacts", 5);
+        string factsScene = @"
+using System;
+using System.Collections.Generic;
+namespace ExploreFactsSceneNS
+{
+    public enum SkillStatus { Running, Done }
+    public class TravelSkill { public SkillStatus Status; }
+    public static class AIBody { public static object Current; }
+    public static class AIPlayerSpikeMod { public static void Log(string s) { } }
+    public class AICandidate { public string kind, key; public int exploreDig; public bool digOut, progress; }
+    public class BrainState { public string _gatherFacts = """"; }
+    public static class AIBrain
+    {
+        public static BrainState S = new BrainState();
+        public static int _exploreOptions;
+        " + countSrc + @"
+        " + refreshSrc + @"
+        public static bool Run(out string detail)
+        {
+            var baseFacts = new List<string> { ""보이는 목표 품목 벽 0개(닿는 것)"" };
+            var two = new List<AICandidate>
+            {
+                new AICandidate { kind = ""explore"", key = ""travel:area:1:1,0"", progress = true },
+                new AICandidate { kind = ""explore"", key = ""travel:area:1:-1,0"", progress = true },
+                new AICandidate { kind = ""wait"", key = ""wait"" }
+            };
+            RefreshExploreFacts(two, true, true, true, baseFacts);
+            bool normalOk = _exploreOptions == 2 && S._gatherFacts.Contains(""탐험 후보 2개"");
+            two.RemoveAll(c => c.kind == ""explore"");
+            RefreshExploreFacts(two, true, true, true, baseFacts);
+            bool emptyOk = _exploreOptions == 0 && S._gatherFacts.Contains(""탐험할 새 땅 없음(걷기·파기 모두)"");
+            string empty = S._gatherFacts;
+            RefreshExploreFacts(two, true, true, true, baseFacts);
+            bool repeatOk = empty == S._gatherFacts && baseFacts.Count == 1;
+            two.Add(new AICandidate { kind = ""dig"", digOut = true });
+            RefreshExploreFacts(two, true, true, true, baseFacts);
+            bool digOk = _exploreOptions == 1 && S._gatherFacts.Contains(""탐험 후보 1개"");
+            RefreshExploreFacts(two, false, true, true, baseFacts);
+            bool cleared = S._gatherFacts == """";
+            detail = $""normal={normalOk}, empty={emptyOk}, repeated={repeatOk}, dig={digOk}, cleared={cleared}"";
+            return normalOk && emptyOk && repeatOk && digOk && cleared;
+        }
+    }
+}";
+        var fAsm = RoslynScene.Compile("ExploreFactsScene", factsScene);
+        var fArgs = new object[] { null };
+        bool fOk = (bool)fAsm.GetType("ExploreFactsSceneNS.AIBrain").GetMethod("Run", BindingFlags.Public | BindingFlags.Static).Invoke(null, fArgs);
+        Program.Check(fOk, $"N1 scene: real exploration counts and facts across normal, empty, repeated, dig and non-gather builds ({fArgs[0]})");
 
         // the run of failed builds (safety net)
-        Program.Check(!AIBuildFallback.Minimal(0, false) && !AIBuildFallback.Minimal(1, false) && AIBuildFallback.Minimal(2, false) && AIBuildFallback.Minimal(19, false),
-            "N1. from the 2nd failed build in a row the next build is the minimal set");
-        Program.Check(!AIBuildFallback.Minimal(2, true) && !AIBuildFallback.Minimal(3, true),
-            "N1. after a minimal set the full build is tried again (minimal and full alternate while the full one fails)");
-        Program.Check(!AIBuildFallback.Report(2) && AIBuildFallback.Report(3) && !AIBuildFallback.Report(4) && !AIBuildFallback.Report(19),
+        Program.Check(!AIBuildFallback.Report(1) && !AIBuildFallback.Report(2) && AIBuildFallback.Report(3) && !AIBuildFallback.Report(4) && !AIBuildFallback.Report(19),
             "N1. the upper LLM / host hear of it once per run (at the 3rd)");
         // the stack of the live run (evidence/Player.log line 5683)
         string stack = "  at AIBrain+CandBuild+<AssembleSteps>d__106.MoveNext () [0x00903] in C:\\Users\\user\\AppData\\Local\\Temp\\Pugstorm\\Core Keeper\\ModLoader\\AIPlayerSpike\\Scripts\\Scripts\\AIBrain.Candidates.cs:1231 \n"
             + "  at AIBrain+<BuildCandidateSteps>d__165.MoveNext () [0x00609] in C:\\Users\\user\\AppData\\Local\\Temp\\Pugstorm\\Core Keeper\\ModLoader\\AIPlayerSpike\\Scripts\\Scripts\\AIBrain.Loop.cs:1373 ";
-        string why = AIBuildFallback.Short("NullReferenceException", AIBuildFallback.FirstModFrame(stack));
+        string frame = AIBuildFallback.FirstModFrame(stack);
+        string why = AIBuildFallback.Short("NullReferenceException", frame);
         Program.Check(why == "NullReferenceException at AIBrain.Candidates.cs:1231" && AIBuildFallback.FirstModFrame("") == "" && AIBuildFallback.Short("X", "") == "X",
             $"N1. the error in a few words from the live stack: '{why}'");
-        Program.Check(AIBuildFallback.Fact(2, why).Contains("2번 연속 실패") && AIBuildFallback.Fact(2, why).Contains("최소한의 선택지"),
-            "N1. the minimal set's wait option says why the choices are few");
-        Program.Check(prep.Contains("BuildFailed(e, now);") && prep.Contains("BuildFinished();")
-            && loop.Contains("if (AIBuildFallback.MinimalNow(S._buildFails, S._buildMinimalLast, InnerRebuild)) { S._buildMinimalLast = true; complete(MinimalCandidates(server, player, o, prefetch)); yield break; }")
-            && loop.Contains("if (s._buildMinimalLast) return;")
-            && loop.Contains("AIPlanner.AddEvent(ev, true)") && loop.Contains("AddCommonControls(list, prefetch, w);"),
-            "N1. wiring: the preparation counts failures and successes; the build goes minimal (continue, menu entries, wait, stop / request_plan); the report goes up once");
-        // S3 (독립 검수 2026-11-09): 2 failed builds in a row, then a full build (last was minimal) that finds a new tool-short
-        // block and rebuilds from inside: the outer full build cleared "last was minimal", so the inner call used to go out
-        // as the minimal set and the finished build left the count (BuildFinished returns while the last was minimal)
-        int fails = 2; bool minimalLast = true;
-        bool outer = AIBuildFallback.MinimalNow(fails, minimalLast, false); minimalLast = false;   // the outer full build
-        bool inner = AIBuildFallback.MinimalNow(fails, minimalLast, true);                         // the tool-short rebuild
-        Program.Check(!outer && !inner && AIBuildFallback.Minimal(fails, minimalLast),
-            "S3: the tool-short rebuild inside a full build is part of it, never the minimal set (the old rule would have said minimal)");
-        Program.Check(AIBuildFallback.MinimalNow(2, false, false) && !AIBuildFallback.MinimalNow(2, true, false) && !AIBuildFallback.MinimalNow(1, false, false),
-            "S3: an outer build keeps the N1 rule");
-        int rebuild = cand.IndexOf("_rebuildingForTool = true;"), recursive = cand.IndexOf("try { foreach (var step in BuildCandidateSteps(server, player, o, prefetch, breachCall, complete)) yield return step; } finally { _rebuildingForTool = false; }");
-        Program.Check(rebuild > 0 && recursive > rebuild, "S3: the recursive build runs with _rebuildingForTool set (the flag MinimalNow reads)");
+        Program.Check(AIBuildFallback.Event(3, "NullReferenceException", frame) == $"선택지 준비 3번 연속 실패({why}). 잠시 뒤 다시 준비합니다."
+            && AIBuildFallback.Event(3, "X", "") == "선택지 준비 3번 연속 실패(X). 잠시 뒤 다시 준비합니다.",
+            "N1. the failure report names the cause and retry");
+        Program.Check(prep.Contains("BuildFailed(server, player, e);") && prep.Contains("BuildFinished();")
+            && buildSrc.Contains("AIPlanner.AddBuildFallbackEvent(server, player, s._buildFails, s._buildFailType, s._buildFailFrame)")
+            && buildSrc.Contains("if (!AIBuildFallback.Report(s._buildFails)) return;"),
+            "N1. the preparation counts failures and successes and reports through the shared threshold");
+        int rebuild = cand.IndexOf("_rebuildingForTool = true;"), recursive = cand.IndexOf("try { foreach (var step in BuildCandidateSteps(server, player, o, breachCall, complete)) yield return step; } finally { _rebuildingForTool = false; }");
+        Program.Check(rebuild > 0 && recursive > rebuild, "S3: the recursive build runs with _rebuildingForTool set");
     }
 }

@@ -7,7 +7,7 @@
 #   → 다시 고르기는 같은 칸(성한 철검이 이미 0번)이라 옮김 줄이 더 없다. 부서진 무기를 휘두르지 않고 이어서 처치.
 #   → round 줄 weaponSwaps=1. `retreat … rule=weapon-broken` 줄은 없어야 한다. why=replaced 줄 뒤 첫 휘두르기의 한 타는 새로 센다.
 #   (2b 실기 bm3이 dur=2로 부서짐을 보였다 — 처음 판의 dur=3도 부서졌지만 셋째 대에서라 여유가 적다.)
-# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬; combatwatch.on · combatmeasure.on 없음).
+# 스위치: AIPlayers\testcmds.on 사용. combatmeasure.on 없이 실행한다.
 # 동굴인이 AI를 쫓거나 AI가 달아날 수 있으므로 적은 반경 100칸으로 치운다(그 안의 자연 적도 사라진다 — 끝나면 월드를 되돌린다).
 # 실행: /ai run cs-breakmid   멈추기: /ai run stop
 # 주의: equip·give … slot=N·take 줄은 입고 있던 장비와 그 칸의 물품, 가방의 무기·도구·음식을 없앤다(시험용 캐릭터로만).

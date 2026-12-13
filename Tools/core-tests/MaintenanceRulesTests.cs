@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 
 public static class MaintenanceRulesTests
@@ -12,20 +13,46 @@ public static class MaintenanceRulesTests
             string raw = row.GetProperty("goal").GetRawText();
             var answer = AIPlanProtocol.Read("{\"answer\":{\"goal\":" + raw + ",\"plan\":[" + raw + "]}}").Answer;
             var step = answer.Plan[0];
-            Program.Check(step.Mode == answer.GoalMode && step.Item == answer.GoalItem && step.Slot == answer.GoalSlot && step.Count == answer.GoalCount && step.Where == AILifeGoalForm.Text(answer.GoalWhere),
+            var goalStep = new PlanStep(answer.GoalDo, answer.GoalItem, answer.GoalCount, answer.GoalWhere, answer.GoalKeep, answer.GoalSlot, answer.GoalMode, answer.GoalSecond, answer.GoalMaxCount, answer.GoalMaxOrder)
+            {
+                Slots = answer.GoalSlots != null ? (int[])answer.GoalSlots.Clone() : null,
+                All = answer.GoalAll,
+                SlotsInvalid = answer.GoalSlotsInvalid,
+                AllInvalid = answer.GoalAllInvalid,
+                AllGiven = answer.GoalAllGiven,
+                CountGiven = answer.GoalCountGiven,
+            };
+            bool slotsSame = AIMaintenanceScript.SameRepairSlots(step.Slots, answer.GoalSlots)
+                && (step.Slots == null) == (answer.GoalSlots == null);
+            Program.Check(step.Mode == answer.GoalMode && step.Item == answer.GoalItem && step.Slot == answer.GoalSlot && step.Count == answer.GoalCount && step.Where == AILifeGoalForm.Text(answer.GoalWhere)
+                && slotsSame && step.All == answer.GoalAll && step.SlotsInvalid == answer.GoalSlotsInvalid && step.AllInvalid == answer.GoalAllInvalid && step.AllGiven == answer.GoalAllGiven && step.CountGiven == answer.GoalCountGiven,
                 "maintain goal/plan parser preserves selectors: " + row.GetProperty("name").GetString());
-            bool valid = AILifeGoalForm.Check(step) == null;
-            Program.Check(valid == row.GetProperty("valid").GetBoolean(), "maintain production form: " + row.GetProperty("name").GetString());
-            if (valid) Program.Check(AILifeGoalForm.CountFor(step.Do, step.Count) == 1, "maintain omission or explicit one normalizes to one request");
+            bool validPlan = AILifeGoalForm.Check(step) == null;
+            bool validGoal = AILifeGoalForm.Check(goalStep) == null;
+            bool wantValid = row.GetProperty("valid").GetBoolean();
+            Program.Check(validPlan == wantValid && validGoal == wantValid, "maintain production form (goal & plan[]): " + row.GetProperty("name").GetString());
+            if (validPlan) Program.Check(AILifeGoalForm.CountFor(step.Do, step.Count) == 1, "maintain omission or explicit one normalizes to one request");
         }
+        // UpgradeForm, slots/all/invalid-marker rules, and auto-repair threshold hint
+        Program.Check(AIMaintenanceRules.UpgradeForm("IronPick", 0) == null
+            && AIMaintenanceRules.UpgradeForm("IronPick", -1) != null
+            && AIMaintenanceRules.UpgradeForm("", 0) != null
+            && AIMaintenanceRules.UpgradeForm("null", 0) != null
+            && AIMaintenanceRules.UpgradeForm(null, 5) != null,
+            "maintain UpgradeForm requires both non-empty item and slot >= 0 (slot 0 valid)");
+        Program.Check(AIMaintenanceRules.Check(new PlanStep("maintain", "IronPick", -1, null, -1, -1, "repair") { Slots = new[] { 4 } }) == AIMaintenanceRules.SlotsItemExclusiveWhy
+            && AIMaintenanceRules.SlotsItemExclusiveWhy == "maintain repair에서 slots와 item은 함께 쓸 수 없음 — slots 또는 item 중 하나만 남기세요"
+            && AIMaintenanceRules.NoAutoRepairTargetWords.Contains("(내구도 60% 이상 장비는 slot 또는 slots로 직접 지정)"),
+            "maintain repair slots+item exact exclusion text and 60% auto-repair guidance hint");
+        Program.Check(AIMaintenanceRules.Check(new PlanStep("maintain", null, -1, null, -1, -1, "repair") { SlotsInvalid = true }) != null
+            && AIMaintenanceRules.Check(new PlanStep("maintain", null, -1, null, -1, -1, "repair") { AllInvalid = true }) != null
+            && AIMaintenanceRules.Check(new PlanStep("maintain", "IronPick", -1, null, -1, 0, "upgrade") { AllGiven = true, All = false }) != null
+            && AIMaintenanceRules.Check(new PlanStep("maintain", null, -1, null, -1, -1, "repair") { Slots = new[] { 4, 51 }, AllGiven = true, All = false }) == null
+            && AIMaintenanceRules.Check(new PlanStep("maintain", null, -1, null, -1, -1, "repair") { Slots = System.Linq.Enumerable.Range(0, 64).ToArray() }) == null
+            && AIMaintenanceRules.Check(new PlanStep("maintain", null, -1, null, -1, -1, "repair") { Slots = System.Linq.Enumerable.Range(0, 65).ToArray() }) != null,
+            "maintain Check enforces SlotsInvalid, AllInvalid, non-repair AllGiven, repair slots+all:false normalization, and 64-slot cap");
         Program.Check((int)GoalKind.Give == 17 && (int)GoalKind.Maintenance == 18 && (int)GoalFeature.Inventory == 5 && (int)GoalFeature.Maintenance == 6, "maintenance appends goal/feature enum without changing existing numbers");
         Program.Check(AIGoalKinds.TryWire("maintain", out var kind) && kind == GoalKind.Maintenance && AIGoalKinds.Of(kind).PlannerMaxCount == 1 && AIGoalKinds.Of(kind).ItemMode == GoalItemMode.Optional && AIGoalKinds.Of(kind).Feature == GoalFeature.Maintenance, "maintain vocabulary has optional item and single request feature");
-        var cursor = new LifeCursor("a", 1);
-        cursor.Apply(cursor.Token("open"), "a", 1);
-        Program.Check(cursor.Apply(cursor.Token("branch", "maintenance"), "a", 1) == null && cursor.Branch == "maintenance", "maintenance uses existing navigation token path");
-        cursor.Apply(cursor.Token("mode", "repair"), "a", 1); cursor.Apply(cursor.Token("slot", "12"), "a", 1); cursor.Apply(cursor.Token("where", "station:SalvageAndRepairStation@1,2"), "a", 1);
-        cursor.Apply(cursor.Token("back"), "a", 1);
-        Program.Check(cursor.Where == "" && cursor.Slot == 12 && cursor.Mode == "repair", "maintenance back removes facility before exact equipment slot");
         Program.Check(AIMaintenanceRules.RepairConfirmed(true, 5, 100, 100) == 1 && AIMaintenanceRules.RepairConfirmed(true, 100, 100, 100) == 0 && AIMaintenanceRules.RepairConfirmed(false, 5, 100, 100) == 0 && AIMaintenanceRules.RepairConfirmed(true, 5, 99, 100) == 0, "repair only confirms original damaged identity becoming exact expected durability");
         Program.Check(AIMaintenanceRules.UpgradeConfirmed(true, 7, 7, true) == 1 && AIMaintenanceRules.UpgradeConfirmed(true, 7, 7, false) == 0 && AIMaintenanceRules.UpgradeConfirmed(true, 8, 7, true) == 0 && AIMaintenanceRules.UpgradeConfirmed(false, 7, 7, true) == 0, "upgrade requires exact next level and actual main receipt");
         for (int bits = 0; bits < 16; bits++)
@@ -112,7 +139,10 @@ public static class MaintenanceRulesTests
             "SV12. /ai goal 정비 salvage <ObjectID> slot=N where=…: the host test form of the same goal; without the item the form refuses it");
         // The request the mod posts, pinned in the source: the game's own constructor, on the one station slot that holds the
         // confirmed item (range size 1), posted from one place; the put is the normal MoveAmount.
-        string src = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIMaintenance.cs"));
+        string scripts = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
+        string src = File.ReadAllText(Path.Combine(scripts, "AIMaintenance.cs")) + "\n"
+            + File.ReadAllText(Path.Combine(scripts, "AIMaintenance.Salvage.cs")) + "\n"
+            + File.ReadAllText(Path.Combine(scripts, "AIMaintenance.Skills.cs"));
         int posts = src.Split(new[] { "Create.SalvageAll(" }, StringSplitOptions.None).Length - 1;
         C(posts == 1 && src.Contains("Create.SalvageAll(request.Station, player, AIBody.Pos(world, player), request.InputSlot, 1)")
             && src.Contains("Create.MoveAmount(player, request.SourceSlot, request.Station, request.InputSlot, start + size, 1, false)")
@@ -121,6 +151,7 @@ public static class MaintenanceRulesTests
         int confirm = src.IndexOf("ConfirmedWork = done ? 1 : 0;", StringComparison.Ordinal), rule = src.IndexOf("AIMaintenanceRules.SalvageConfirmed(gone, before, after)", StringComparison.Ordinal);
         C(confirm > 0 && rule > 0, "SV14. source: the salvage skill's work count comes from the seen change (item gone + ScrapPart up), not from the request being processed");
         SalvageReview(src);
+        MaintenanceFixesAndExits();
     }
 
     // A small server for the salvage run: a bag, the station's six slots, requests processed Delay ticks after they are
@@ -288,10 +319,12 @@ public static class MaintenanceRulesTests
             && src.Contains("if (p.PostedKind == \"salvage\") { SettleSalvage(world, player, s, p, out _); return; }"),
             "SF18. source: the skill and the observer decide by SalvageNext; a posted request left by its skill is settled by the observer with the same rule");
         C(goals.Contains("AIMaintenance.SalvageUnconfirmed(server, player, Goal, out string unconfirmed)") && goals.Contains("EndIn(StepPath.Unconfirmed, unconfirmed, AIMaintenanceRules.SalvageUnconfirmedWhy)")
-            && goals.Contains("AIMaintenance.PinSalvage(server, player, g);") && features.Contains("AIMaintenance.ReturnCandidate(server, player, o)"),
-            "SF19. source: an unconfirmed salvage closes its goal as unknown (not completed); the item is fixed when the goal is set; the take back is offered under any goal");
-        ExpRun.Classify(AIMaintenanceRules.SalvageUnconfirmedWhy, out string outcome, out _, out _);
-        C(outcome == "unknown" && !AIPlanRules.StepDone("goal_stalled"), "SF20. the closing sentence reads as outcome unknown and its trigger does not advance a plan as done", outcome);
+            && goals.Contains("AIMaintenance.PinSalvage(server, player, g);") && !features.Contains("ReturnCandidate(")
+            && File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIMaintenance.Salvage.cs")).Contains("var c = ReturnCandidate(world, player, null);"),
+            "SF19. source: an unconfirmed salvage closes its goal as unknown (not completed); the item is fixed when the goal is set; the take back is the code's own auto take (ReturnCandidate behind AutoTake), not a row added under every goal");
+        var unconfirmedResult = AIStepResult.Decide(new StepEndIn { Path = StepPath.Unconfirmed, EndWhy = AIMaintenanceRules.SalvageUnconfirmedWhy });
+        C(unconfirmedResult.Outcome == "unknown" && unconfirmedResult.ToGoalEnd().Outcome == "unknown" && !AIPlanRules.StepDone(unconfirmedResult.Trigger),
+            "SF20. an unconfirmed salvage decides outcome unknown and its trigger does not advance a plan as done", unconfirmedResult.Outcome);
         C(src.Contains("why = SalvageRoomWhy(world, player, request, !resume);") && src.Contains("string room = SalvageRoomWhy(world, player, request, true); if (room != null) return room;")
             && src.Contains("Room = SalvageRoomWhy(world, player, request, false),") && src.Contains("string last = LastTool(world, player, slot, item); if (last != null) return last;"),
             "SF21. source: room is looked at for the choice, before the put and before the request; the last-tool rule is part of every target check");
@@ -422,7 +455,6 @@ public static class MaintenanceRulesTests
             "            LastTool = LastTool(world, player, -1, p.Current),\n",
             ": ResumeWhy(world, player, s, p, g);\n            if (resumeWhy != null) { s.LastResult = SalvageText(p) + \"; \" + resumeWhy; return null; }",
             "return ResumeWhy(world, player, s, p, SalvageGoal()) ?? SalvageRoomWhy(world, player, request, false);",
-            "string why = EndedFor(s, g)?.Fact ?? ResumeWhy(world, player, s, s.Salvage, g);",
             "p.Posted && QueueReady(world, player, p, false) != null, ResumesIt(world, player, s, p, SalvageGoal()));",
             "if (ResumesIt(world, player, s, p, SalvageGoal())) return \"현재 목표가 이 물건의 분해를 이어 감; 되찾지 않음\";",
             "why = AIMaintenanceRules.SalvagePostWhy(new AIMaintenanceRules.SalvagePostFacts",
@@ -431,17 +463,142 @@ public static class MaintenanceRulesTests
             "        });\n        if (why != null) return false;\n        p.MaterialsBefore.Clear();",
             "string settle = AIMaintenanceRules.SalvageSettle(done, read, gone, exact);",
             "s.SalvageEnded.Stage = done ? 1 : 2;",
-            "p.Observation = \"분해 요청 게시; 소비/물건·가방 변화 미확인\";\n        s.SalvageEnded = new SalvageEnd { Goal = g, Stage = 0,",
+            "SetSlotObservation(p, \"분해 요청 게시; 소비/물건·가방 변화 미확인\");\n        s.SalvageEnded = new SalvageEnd { Goal = g, Stage = 0,",
             "if (ended != null) { s.LastResult = ended.Fact + \" 이 목표로는 다시 넣거나 분해하지 않음\"; return null; }",
             "string target = SalvageSlot(world, player, selection.Slot, g.item.ToString(), g.slot, out item) ?? PinWhy(s, g, item);",
             "string target = SalvageSlot(world, player, request.SourceSlot, g.item.ToString(), g.slot, out var item) ?? PinWhy(s, g, item); if (target != null) return target;",
             "var ended = EndedFor(s, SalvageGoal()); if (ended != null) return ended.Fact + \" 이 목표로는 다시 넣거나 분해하지 않음\";",
-            "if (!done && States.TryGetValue(AIAgent.Cur, out var st) && EndedFor(st, AIGoals.Goal)?.Stage == 1)",
+            "if (States.TryGetValue(AIAgent.Cur, out var st) && EndedFor(st, AIGoals.Goal)?.Stage == 1)",
         };
         string flat = src.Replace("\r\n", "\n");
         var missing = Array.FindAll(wiring, w => !flat.Contains(w));
         C(missing.Length == 0 && goals.Contains("Goal.kind == GoalKind.Maintenance && !CompletionObserved && !AIBrain.InCombatNow && AIMaintenance.SalvageUnconfirmed(server, player, Goal, out string unconfirmed)"),
-            "SF31. source: the choice, the life list, the revalidation, the take-back offer and the request ask the rules above with the facts seen; one request per goal, the pin, the settle stage, the closing",
+            "SF31. source: the choice, the revalidation, the take-back offer and the request ask the rules above with the facts seen; one request per goal, the pin, the settle stage, the closing",
             string.Join(" | ", missing));
+    }
+
+    static void MaintenanceFixesAndExits()
+    {
+        void C(bool ok, string what, string detail = "") => Program.Check(ok, detail == "" ? what : what + " — " + detail);
+
+        // Pending loss judgement: intact clears Lost; own take with empty upgrade slot settles as OwnTakeDone; other item or non-take missing marks Lost
+        int vIntact = AIMaintenanceRules.JudgePendingLoss(true, true, false, false, false, "CopperPick", "CopperPick", out string o0, out string l0);
+        int vHeld = AIMaintenanceRules.JudgePendingLoss(false, true, false, true, true, "CopperPick", "None", out string o1, out string l1);
+        int vArrived = AIMaintenanceRules.JudgePendingLoss(false, true, true, false, true, "CopperPick", "None", out string o2, out string l2);
+        int vTakeEmpty = AIMaintenanceRules.JudgePendingLoss(false, true, false, false, true, "CopperPick", "None", out string o3, out string l3);
+        int vTakeOther = AIMaintenanceRules.JudgePendingLoss(false, true, false, false, false, "CopperPick", "DirtWall", out string o4, out string l4);
+        int vPutEmpty = AIMaintenanceRules.JudgePendingLoss(false, false, false, false, true, "CopperPick", "None", out string o5, out string l5);
+        int vPutOther = AIMaintenanceRules.JudgePendingLoss(false, false, false, false, false, "CopperPick", "DirtWall", out string o6, out string l6);
+        C(vIntact == 0 && o0 == null && l0 == null
+            && vHeld == 1 && o1 != null && o1.Contains("지금 지님") && l1 == null
+            && vArrived == 1 && o2 != null && o2.Contains("그 뒤 옮겨짐") && l2 == null
+            && vTakeEmpty == 1 && o3 == "자기 회수 요청 처리 확인, 자기 업그레이드 칸 비어 있음(회수됨; 이후 이동은 이 기록으로 확인하지 않음)" && l3 == null
+            && vTakeOther == 2 && o4 == null && l4 != null && l4.Contains("자기 업그레이드 칸에 다른 물건 DirtWall")
+            && vPutEmpty == 2 && o5 == null && l5 == "자기 업그레이드 칸이 비어 있음"
+            && vPutOther == 2 && o6 == null && l6 == "자기 업그레이드 칸에 다른 물건(DirtWall)",
+            "C2-1. JudgePendingLoss settles processed own take with empty upgrade slot as OwnTakeDone and flags Lost only for other item or non-take loss");
+
+        // Replan payloads and renders
+        var lostItem = new MaintenanceItemFact("CopperMiningPick", 0, 10, 90, 1, GearRole.Pick, 0, 0);
+        var lostFact = new MaintenanceLostFact(true, "upgrade", 12, lostItem, "station:UpgradeForge@2,1", "자기 업그레이드 칸이 비어 있음", 7, true, false);
+        var evLost = EventRecord.ReplanMaintenanceLost(lostFact);
+        var evGone = EventRecord.ReplanSalvageStationGone("station:SalvageAndRepairStation@3,4", lostItem);
+        string expectedLostBody = "자기 pending 장비 CopperMiningPick(변형 0, 닳음(내구도 10/90, 11%) — 곧 부서짐, 개수 1)(원래 슬롯 12, 투입 확인, 레벨 변화 미확인)를 station:UpgradeForge@2,1에서 돌려받을 수 없음: 자기 업그레이드 칸이 비어 있음(직접 보고 확인). 자기 업그레이드 칸은 이 캐릭터의 칸이라 다른 플레이어가 꺼낼 수 없음; 어디로 갔는지는 확인 못 함";
+        string expectedGoneBody = "분해대 station:SalvageAndRepairStation@3,4가 자리에서 사라져 넣어 둔 CopperMiningPick(변형 0, 닳음(내구도 10/90, 11%) — 곧 부서짐, 개수 1)을(를) 확인하지 못해 회수 기록을 마침";
+        C(AIReportEventsReplan.Render(evLost, evLost.Subject) == "정비 장비를 잃음 — 회수 불가로 기록을 자동 포기함: " + expectedLostBody
+            && evGone.SubKind == (int)ReplanKind.SalvageStationGone
+            && !evGone.Subject.Flag
+            && AIReportEventsReplan.Render(evGone, evGone.Subject) == "분해대 소실 — " + expectedGoneBody,
+            "C2-2. ReplanMaintenanceLost and ReplanSalvageStationGone render expected neutral facts from structured payloads");
+
+        // Source wiring checks
+        string scripts = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
+        string ReadS(string rel) => File.ReadAllText(Path.Combine(scripts, rel)).Replace("\r\n", "\n");
+        string maint = ReadS("AIMaintenance.cs");
+        string pending = ReadS("AIMaintenance.Pending.cs");
+        string salvage = ReadS("AIMaintenance.Salvage.cs");
+        string testPut = ReadS("AIMaintenance.TestPut.cs");
+        string menu = ReadS("AIInventoryMenu.cs");
+        string loop = ReadS("AIBrain.Loop.cs");
+        string maintBrain = ReadS("AIBrain.MaintenanceScript.cs");
+        string body = ReadS("AIBody.cs");
+        string cmds = ReadS("AIBody.Commands.cs");
+
+        int rfStart = maint.IndexOf("private static void RebindForge(", StringComparison.Ordinal);
+        int rfEnd = rfStart >= 0 ? maint.IndexOf("\n    }", rfStart, StringComparison.Ordinal) : -1;
+        string rfBody = rfStart >= 0 && rfEnd > rfStart ? maint.Substring(rfStart, rfEnd - rfStart) : "";
+        C(maint.Contains("private static List<(Entity entity, float3 pos)> FindStations(World world, ObjectID kind, bool includeDisabled = false)")
+            && rfBody.Contains("p.Request.Station = found;")
+            && rfBody.Contains("p.PutMove.chest = found;")
+            && rfBody.Contains("p.TakeMove.chest = found;")
+            && !rfBody.Contains("fromEntity") && !rfBody.Contains("toEntity")
+            && !maint.Contains("LostPlayers") && !pending.Contains("LostPlayers")
+            && !maint.Contains("if (mode == \"salvage\") { }") && maint.Contains("switch (mode)"),
+            "C2-3. RebindForge updates only Station and chest, FindStations is shared, LostPlayers and empty salvage branch are removed");
+
+        C(salvage.Contains("private static void RebindSalvage(World world, Pending p, Entity found = default(Entity))")
+            && salvage.Contains("if (p.PutMove != null) { p.PutMove.toEntity = found; p.PutMove.chest = found; }")
+            && salvage.Contains("if (p.TakeMove != null) { p.TakeMove.fromEntity = found; p.TakeMove.chest = found; }")
+            && salvage.Contains("RebindSalvage(world, p);"),
+            "C2-4. RebindSalvage rebinds Station, PutMove.{toEntity,chest}, and TakeMove.{fromEntity,chest}");
+
+        C(maint.Contains("p.LostFresh = false;")
+            && maint.Contains("if (AIInventory.UpgradeSlot(world, player) != p.Request.InputSlot) return;")
+            && maint.Contains("if (!AIInventory.Read(world, player, p.Request.InputSlot, out var item)) return;")
+            && maint.Contains("AIMaintenanceRules.StepPendingLoss(")
+            && maint.Contains("if (p == null || p.Lost == null || !p.LostFresh) return false;")
+            && !maint.Contains("대장간 입력 칸 빔")
+            && maint.Contains("int upg = AIInventory.UpgradeSlot(world, player);")
+            && maint.Contains("if (i != upg && buf[i].objectID == item.objectID"),
+            "C2-5. ObserveLoss splits Hold/Normal/Lost via StepPendingLoss, AutoAbandonLost requires LostFresh, and HeldCount excludes UpgradeSlot");
+
+        // Pending loss state sequences: Hold (read failure or slot mismatch) must clear LostFresh and never trigger auto-abandon from stale Lost.
+        string seq1Lost = null; bool seq1Fresh = false;
+        int s1a = AIMaintenanceRules.StepPendingLoss(true, true, true, false, false, false, false, false, "CopperPick", "DirtWall", ref seq1Lost, ref seq1Fresh, out _);
+        int s1b = AIMaintenanceRules.StepPendingLoss(true, true, false, false, false, false, false, false, "CopperPick", "", ref seq1Lost, ref seq1Fresh, out _);
+        bool seq1NoAutoAbandonOnHold = !(seq1Lost != null && seq1Fresh);
+        int s1c = AIMaintenanceRules.StepPendingLoss(true, true, true, true, false, false, false, false, "", "", ref seq1Lost, ref seq1Fresh, out _);
+        string seq2Lost = null; bool seq2Fresh = false;
+        int s2a = AIMaintenanceRules.StepPendingLoss(true, true, true, false, false, false, false, false, "CopperPick", "DirtWall", ref seq2Lost, ref seq2Fresh, out _);
+        int s2b = AIMaintenanceRules.StepPendingLoss(true, false, false, false, false, false, false, false, "CopperPick", "", ref seq2Lost, ref seq2Fresh, out _);
+        bool seq2NoAutoAbandonOnSlotChange = !(seq2Lost != null && seq2Fresh);
+        C(s1a == AIMaintenanceRules.PendingLossConfirmed
+            && s1b == AIMaintenanceRules.PendingLossHold && seq1NoAutoAbandonOnHold
+            && s1c == AIMaintenanceRules.PendingLossNormal && seq1Lost == null && !seq1Fresh
+            && s2a == AIMaintenanceRules.PendingLossConfirmed
+            && s2b == AIMaintenanceRules.PendingLossHold && seq2NoAutoAbandonOnSlotChange,
+            "C2-5b. StepPendingLoss preserves pending with 0 auto-abandons across other->readFail->intact and other->slotMismatch");
+
+        C(menu.Contains("string customHead = null)")
+            && menu.Contains("leaf.desc = (customHead ?? \"대기 중 정리(제자리 아닌 물건을 용도 상자로 옮기려고 꺼냄) — \") + leaf.desc;")
+            && maint.Contains("AIInventoryMenu.IdleTakeRow(world, player, observation, ObjectID.ScrapPart, take, c.Key, currentKey, customHead: AIRepairFacts.FetchWords(take, c.Key, shortBy))")
+            && !maint.Contains("WithoutIdleHead"),
+            "C2-6. ScrapFetch supplies customHead directly to AIInventoryMenu.IdleTakeRow without WithoutIdleHead");
+
+        int widenAt = loop.IndexOf("if (AIBaseWidenRun.Owns(server, player, now)) return;", StringComparison.Ordinal);
+        int flushAt = loop.IndexOf("FlushMaintenanceAutoExits(server, player, now);", StringComparison.Ordinal);
+        int salvTakeAt = loop.IndexOf("if (SalvTakeOwns(server, player, now)) return;", StringComparison.Ordinal);
+        C(widenAt > 0 && flushAt > widenAt && salvTakeAt > flushAt
+            && maintBrain.Contains("AIMaintenance.AutoAbandonLost(server, player, out string lostFact, out bool lostBlocks, out string lostItem)")
+            && maintBrain.Contains("AIGoals.EndBlocked(server, player, now, lostFact, StepWhy.Stalled, relatedItems: rel);")
+            && maintBrain.Contains("AIMaintenance.CheckSalvageStationGone(server, player, out string goneFact, out bool goneBlocks)")
+            && maintBrain.Contains("AIGoals.EndBlocked(server, player, now, goneFact, StepWhy.NoItem, relatedItems: new List<string> { \"SalvageAndRepairStation\" });")
+            && salvage.Contains("if (AtTile(em, p.Request.Station, ObjectID.SalvageAndRepairStation, p.Request.Tile))")
+            && salvage.Contains("AIBaseStockReader.MoveHeld(holdKey,")
+            && salvage.Contains("FindAt(world, ObjectID.SalvageAndRepairStation, p.Request.Tile, includeDisabled: true)")
+            && salvage.Contains("EventRecord.ReplanSalvageStationGone(stationWhere, itemSnap)"),
+            "C2-7. FlushMaintenanceAutoExits runs between AIBaseWidenRun and SalvTakeOwns and wires both auto-abandon and salvage station-gone exits");
+
+        C(body.Contains("\"maintlost\",")
+            && cmds.Contains("case \"maintlost\":")
+            && cmds.Contains("AIMaintenance.TestOnlyCorruptPending(server, player, out string mlog, mode)")
+            && testPut.Contains("public static string TestOnlyCorruptPending(World world, Entity player, out string log, string mode = \"empty\")")
+            && testPut.Contains("if (p.TakeConfirmed)")
+            && testPut.Contains("QueueReady(world, player, p, false)")
+            && testPut.Contains("SameObject(cur, p.Current)")
+            && testPut.Contains("default(ContainedObjectsBuffer)")
+            && testPut.Contains("ObjectID.WallDirtBlock")
+            && !testPut.Contains("s.Pending ="),
+            "C2-8. /ai maintlost enforces strict live-pending preconditions and supports empty (default) and dirty modes without modifying s.Pending");
     }
 }

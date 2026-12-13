@@ -16,7 +16,7 @@ public static class MemB11Tests
     private static string Join(IEnumerable<string[]> rows) => string.Join(" | ", rows.Select(r => string.Join(",", r.Select(x => x ?? "∅"))));
     private static string FindsNow(string db, string m) => Join(Rows(db, MemProducerTests.FindsNowSql, m));
 
-    public static void Run() { Finds(); NoDamageAndCells(); Exits(); PreChecks(); LiveZone(); Talk(); }
+    public static void Run() { Finds(); NoDamageAndCells(); Exits(); TravelCellsAndStop(); PreChecks(); LiveZone(); Talk(); }
 
     // MDB-P18 (B11 review 중요-1, HEAD 2026-11-24): the attach snapshot's talk part — the chat file's lines the database lacks go
     // in with line_json and this member's audience by its time line; a line written live keeps its audience; another member's
@@ -128,38 +128,47 @@ FROM event_entities ee JOIN events e ON e.event_id = ee.event_id JOIN entities z
         w.Stop(2000);
     }
 
-    // MDB-P15 (design 2.2-b, HEAD decision 2): no-damage records one event each (the same again: none; a newer one: one more);
-    // the cells added (a cell there stays); the new game hooks are behind AIMemSql.On (nothing while off)
+    // MDB-P15: no-damage records in part memory; observed tile cells (cell_size = 1, state = 'seen') in part travel;
+    // game hooks behind AIMemSql.On and zero legacy 4x4 cell writes from AIMemory.
     private static void NoDamageAndCells()
     {
         string db = MemProducerTests.NewDb(); var w = MemProducerTests.W(db, sync: true); var f = new AIMemFeed(w, "claude");
         var s = new AIMemSnapshot { Part = "memory", Utc = 1000 };
         s.NoDamage.Add(new AIMemSnapshot.NoDamageSnap { KindName = "GiantMushroom", KindId = 5501, X = 46, Y = -35, Seen = 800 });
-        s.Seen.AddRange(new[] { 1, 2, 3, 4 }); s.Visited.AddRange(new[] { 1, 2 });
-        f.Cells("seen", new List<int> { 3, 4 }, 500);   // the database saw this cell before
         f.Snapshot(s);
         var s2 = new AIMemSnapshot { Part = "memory", Utc = 2000 };
         s2.NoDamage.Add(new AIMemSnapshot.NoDamageSnap { KindName = "GiantMushroom", KindId = 5501, X = 46, Y = -35, Seen = 800 });
         s2.NoDamage.Add(new AIMemSnapshot.NoDamageSnap { KindName = "GiantMushroom", KindId = 5501, X = 46, Y = -35, Seen = 1900 });
         f.Snapshot(s2);
         f.NoDamage("Wood", 10, 1, 1, 3000);
+        f.Cells("seen", new List<int> { 3, 4 }, 500, 1);   // the database saw this tile before
+        var tr1 = new AIMemSnapshot { Part = "travel", Utc = 1000, CellSize = 1 };
+        tr1.Seen.AddRange(new[] { 1, 2, 3, 4 });
+        f.Snapshot(tr1);
+        var tr2 = new AIMemSnapshot { Part = "travel", Utc = 2000, CellSize = 1 };
+        tr2.Seen.AddRange(new[] { 1, 2, 3, 4 });
+        f.Snapshot(tr2);
         w.Stop(2000);
         string nd = Join(Rows(db, "SELECT source, payload_schema, payload_json, occurred_utc FROM events WHERE kind = 'no_damage' ORDER BY event_id"));
         C(nd == "mem,mem.nodamage/1,{\"object\":\"GiantMushroom\",\"id\":5501,\"tile\":[46,-35],\"seen\":800,\"snapshot\":true},800 | mem,mem.nodamage/1,{\"object\":\"GiantMushroom\",\"id\":5501,\"tile\":[46,-35],\"seen\":1900,\"snapshot\":true},1900 | mem,mem.nodamage/1,{\"object\":\"Wood\",\"id\":10,\"tile\":[1,1],\"seen\":3000},3000",
             $"MDB-P15 no_damage events: one per record, the same record again none, a newer one more; the live hook's without snapshot [{nd}]");
-        string cells = Join(Rows(db, "SELECT state, cx, cy, first_utc FROM spatial_cells ORDER BY state, cx"));
-        C(cells == "seen,1,2,1000 | seen,3,4,500 | visited,1,2,1000" && S(db, "SELECT json_extract(payload_json, '$.written.cells') FROM events WHERE kind = 'state_snapshot' ORDER BY event_id LIMIT 1") == "2",
-            $"MDB-P15 the cells added, the one the database had kept as it was [{cells}]");
+        string cells = Join(Rows(db, "SELECT cell_size, state, cx, cy, first_utc FROM spatial_cells ORDER BY cell_size, state, cx"));
+        string trWritten = Join(Rows(db, "SELECT json_extract(payload_json, '$.held.seen'), json_extract(payload_json, '$.written.cells') FROM events WHERE kind = 'state_snapshot' AND json_extract(payload_json, '$.part') = 'travel' ORDER BY event_id"));
+        C(cells == "1,seen,1,2,1000 | 1,seen,3,4,500" && trWritten == "2,1 | 2,0",
+            $"MDB-P15 part travel seen tiles (cell_size=1, no visited): existing tile kept, re-attach writes 0 [{cells}] [{trWritten}]");
         string mem = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIMemory.cs")), trav = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AITravel.cs"));
-        C(mem.Contains("if (AIMemSql.On) AIMemSql.NoDamage(") && trav.Contains("if (AIMemSql.On) AIMemSql.ExitTaken(gate.X, gate.Y, dir, key);"),
-            "MDB-P15 the new hooks (AIMemory.NoteNoDamage, AITravel.NoteExitTaken) are behind AIMemSql.On: nothing while memsql is off");
+        C(mem.Contains("if (AIMemSql.On) AIMemSql.NoDamage(") && !mem.Contains("AIMemSql.Cell(")
+          && trav.Contains("if (AIMemSql.On) AIMemSql.ExitTaken(gate.X, gate.Y, dir, key);")
+          && trav.Contains("if (memSql) AIMemSql.Cell(key.X, key.Y);")
+          && trav.Contains("if (memSql) AIMemSql.FlushCells("),
+            "MDB-P15 hooks: AIMemory has zero AIMemSql.Cell calls; AITravel guards Cell and FlushCells behind memSql");
     }
 
-    // MDB-P16 (HEAD: H2 / H3 / H4 removed): part travel carries the exit records whole; takes and every result are events
+    // MDB-P16: part travel carries exits and seen tile cells; takes and results are events
     private static void Exits()
     {
         string db = MemProducerTests.NewDb(); var w = MemProducerTests.W(db, sync: true); var f = new AIMemFeed(w, "claude");
-        var s = new AIMemSnapshot { Part = "travel", Utc = 1000, ExitSeq = 7 };
+        var s = new AIMemSnapshot { Part = "travel", Utc = 1000, ExitSeq = 7, CellSize = 1 };
         s.Exits.Add(new AIMemSnapshot.ExitSnap { Key = "g:1,2:E", Outcome = "공간 3로 이어짐", Steps = 4, Visits = 2, Seq = 7 });
         s.Exits.Add(new AIMemSnapshot.ExitSnap { Key = "g:5,5:N", Outcome = "결과 확인 전에 기록이 끊김", Steps = 0, Visits = 1, Seq = 3 });
         f.Snapshot(s);
@@ -167,11 +176,50 @@ FROM event_entities ee JOIN events e ON e.event_id = ee.event_id JOIN entities z
         f.Exit("g:9,9:W", 9, 9, "W", "고른 출구가 사라짐", "blocked", 0, true, null, 1101);
         w.Stop(2000);
         string p = S(db, "SELECT payload_json FROM events WHERE kind = 'state_snapshot'");
-        C(p == "{\"part\":\"travel\",\"first\":true,\"held\":{\"ore\":0,\"water\":0,\"farm\":0,\"station\":0,\"chest\":0,\"zone\":0,\"exit\":2},\"exits\":[[\"g:1,2:E\",\"공간 3로 이어짐\",4,2,7],[\"g:5,5:N\",\"결과 확인 전에 기록이 끊김\",0,1,3]],\"exit_seq\":7,\"written\":{\"tiles\":0,\"objects\":0,\"zones\":0}}",
-            $"MDB-P16 part travel: the exit records whole [key, outcome, steps, visits, seq] and exit_seq [{p}]");
+        C(p == "{\"part\":\"travel\",\"first\":true,\"held\":{\"ore\":0,\"water\":0,\"farm\":0,\"station\":0,\"chest\":0,\"zone\":0,\"exit\":2,\"seen\":0},\"exits\":[[\"g:1,2:E\",\"공간 3로 이어짐\",4,2,7],[\"g:5,5:N\",\"결과 확인 전에 기록이 끊김\",0,1,3]],\"exit_seq\":7,\"written\":{\"tiles\":0,\"objects\":0,\"zones\":0,\"cells\":0}}",
+            $"MDB-P16 part travel: exits, seen count, exit_seq and written.cells [{p}]");
         string ev = Join(Rows(db, "SELECT e.kind, e.payload_json, (SELECT en.source_id FROM event_entities ee JOIN entities en ON en.entity_id = ee.entity_id WHERE ee.event_id = e.event_id AND ee.role = 'exit') FROM events e WHERE e.kind IN ('exit_taken','exit_result') ORDER BY e.event_id"));
         C(ev == "exit_taken,{\"key\":\"g:9,9:W\",\"tile\":[9,9],\"dir\":\"W\",\"taken\":true},g:9,9:W | exit_result,{\"key\":\"g:9,9:W\",\"tile\":[9,9],\"dir\":\"W\",\"outcome\":\"고른 출구가 사라짐\",\"class\":\"blocked\",\"steps\":0,\"aborted\":true},g:9,9:W",
             $"MDB-P16 a take is an exit_taken event with its exit node; an aborted result of 0 steps is written [{ev}]");
+    }
+
+    // MDB-P17: two-member cell flush + open-batch close before Flush/StopWriter, 30k-tile SnapCells cost, and wiring checks
+    private static void TravelCellsAndStop()
+    {
+        string db = MemProducerTests.NewDb(); var w = MemProducerTests.W(db, sync: false);
+        var fc = new AIMemFeed(w, "claude"); var fg = new AIMemFeed(w, "gpt");
+        fc.Begin("cells"); fc.Cells("seen", new[] { 10, 20, 11, 20 }, 1000, 1); fc.End();
+        fg.Begin("observe"); fg.Cells("seen", new[] { -5, 7 }, 1005, 1);
+        fg.End();
+        C(w.Flush(5000), "MDB-P17 two-member batches flushed");
+        w.Stop(2000);
+        string rows = Join(Rows(db, "SELECT member_id, cell_size, state, cx, cy, first_utc FROM spatial_cells ORDER BY member_id, cx, cy"));
+        C(rows == "claude,1,seen,10,20,1000 | claude,1,seen,11,20,1000 | gpt,1,seen,-5,7,1005",
+            $"MDB-P17 two-member cells (standalone + open batch closed on stop) attributed to each member [{rows}]");
+
+        string db30 = MemProducerTests.NewDb(); var w30 = MemProducerTests.W(db30, sync: true); var f30 = new AIMemFeed(w30, "claude");
+        var snap = new AIMemSnapshot { Part = "travel", Utc = 5000, CellSize = 1 };
+        for (int i = 0; i < 30000; i++) { snap.Seen.Add(i % 200 - 100); snap.Seen.Add(i / 200 - 75); }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        f30.Snapshot(snap);
+        double snapMs = sw.Elapsed.TotalMilliseconds;
+        var snap2 = new AIMemSnapshot { Part = "travel", Utc = 6000, CellSize = 1 };
+        snap2.Seen.AddRange(snap.Seen);
+        f30.Snapshot(snap2);
+        w30.Stop(2000);
+        string cnt30 = Join(Rows(db30, "SELECT json_extract(payload_json, '$.held.seen'), json_extract(payload_json, '$.written.cells') FROM events WHERE kind = 'state_snapshot' ORDER BY event_id"));
+        long dbCount = long.Parse(S(db30, "SELECT COUNT(*) FROM spatial_cells WHERE cell_size = 1 AND state = 'seen'"));
+        long visCount = long.Parse(S(db30, "SELECT COUNT(*) FROM spatial_cells WHERE state = 'visited'"));
+        C(dbCount == 30000 && visCount == 0 && cnt30 == "30000,30000 | 30000,0" && snapMs < 200.0,
+            $"MDB-P17 30k-tile SnapCells: {dbCount} rows, visited {visCount}, payloads [{cnt30}], {snapMs:F1} ms (< 200 ms)");
+
+        string sqlSrc = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIMemSql.cs"));
+        string hooksSrc = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIMemSql.Hooks.cs"));
+        int flushCount = sqlSrc.Split(new[] { "FlushCells(m, nowUnix); if (m.observing) { m.observing = false; m.feed.End(); }" }, StringSplitOptions.None).Length - 1;
+        C(flushCount == 2 && !sqlSrc.Contains("cellsVisited") && !sqlSrc.Contains("newVisited")
+          && !hooksSrc.Contains("AIMemory.CellSize") && !hooksSrc.Contains("AIMemory.CellsNow") && hooksSrc.Contains("AITravel.SeenCellsNow()")
+          && hooksSrc.Contains("ReferenceEquals(m, Cur)"),
+            $"MDB-P17 AIMemSql Flush & StopWriter both flush cells and close open batches ({flushCount}); Hooks uses AITravel.SeenCellsNow without legacy visited/CellSize");
     }
 
     private static void PreChecks()

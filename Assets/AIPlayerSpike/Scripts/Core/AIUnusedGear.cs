@@ -15,6 +15,32 @@ using System.Text;
 
 public enum GearAt { Bag, Worn, Chest }
 
+public enum GearPlanUseKind { None = 0, Step = 1, Taken = 2 }
+
+// What of a plan uses a gear piece: a step left (its verb and item) or this plan's take that took it out. None: no plan uses it.
+public sealed class GearPlanUse
+{
+    public static readonly GearPlanUse None = new GearPlanUse(GearPlanUseKind.None, "", "");
+
+    public GearPlanUseKind Kind { get; }
+    public string Do { get; }
+    public string Item { get; }
+
+    private GearPlanUse(GearPlanUseKind kind, string doVerb, string item)
+    {
+        Kind = kind;
+        Do = doVerb ?? "";
+        Item = item ?? "";
+    }
+
+    public static GearPlanUse Step(string doVerb, string item) => new GearPlanUse(GearPlanUseKind.Step, doVerb, item);
+    public static GearPlanUse Taken(string item) => new GearPlanUse(GearPlanUseKind.Taken, "", item);
+
+    public bool Any => Kind != GearPlanUseKind.None;
+    // "남은 단계 give CopperSword" / "이번 계획 take가 꺼낸 WoodMiningPick"; "" none
+    public string Text => Kind == GearPlanUseKind.Step ? $"남은 단계 {Do} {Item}" : Kind == GearPlanUseKind.Taken ? $"이번 계획 take가 꺼낸 {Item}" : "";
+}
+
 // one gear piece as the facts reader saw it (X5)
 public sealed class GearPiece
 {
@@ -32,7 +58,7 @@ public sealed class GearPiece
     public string Chest = ""; public int X, Y;    // a chest piece: its key and tile
     public int Slot = -1;
     public bool Guard;                       // 2-7 검수 A5: never asked, any value refused (the hand, the chosen hand, the only usable pick / melee, a sort carry)
-    public string PlanUse = "";              // 2-7 M4: what of a plan uses it ("남은 단계 give CopperSword"): asked, keep only
+    public GearPlanUse PlanUse = GearPlanUse.None;   // 2-7 M4: what of a plan uses it (the step's verb and item, or this plan's take): asked, keep only
     public bool Usable => Max <= 0 || Amount > 0;
     public int Percent => Max <= 0 ? 100 : (int)Math.Max(0L, (long)Amount * 100 / Max);
     public string Key => At == GearAt.Chest ? GearJudged.ChestKey(Chest, Slot, Item, Variation) : GearJudged.BagKey(Owner, Slot, Item, Variation);
@@ -70,7 +96,11 @@ public static class AIUnusedGear
     public const string NoUseWords = "용도 정보 없음 — 모르면 keep";
     // code-review-8b 하-3: a broken piece's effects and set apply again once it is repaired (r:gear-broken) — said beside 부서짐
     // unusedfix-8c: then its repair facts after '; ' (sim-repair V1: "부서짐(수리하면 효과 돌아옴; 수리: 폐품 조각 1(가진 6) · …)")
-    public static string BrokenWords(GearPiece p) => "부서짐" + AIRepairFacts.Bracket(p.Effects.Count > 0 || p.Set != "" ? $"수리하면 {(p.Effects.Count > 0 && p.Set != "" ? "효과·세트" : p.Set != "" ? "세트" : "효과")} 돌아옴" : "", p.Repair);
+    public static string BrokenWords(GearPiece p, bool hasRepairOverride = false, string repairOverride = null)
+    {
+        string repair = hasRepairOverride ? (repairOverride ?? "") : p.Repair;
+        return "부서짐" + AIRepairFacts.Bracket(p.Effects.Count > 0 || p.Set != "" ? $"수리하면 {(p.Effects.Count > 0 && p.Set != "" ? "효과·세트" : p.Set != "" ? "세트" : "효과")} 돌아옴" : "", repair);
+    }
     public const string Best = "(이 종류에서 값 가장 큼)", PlanUses = "(남은 단계가 씀)";
 
     // 4-4: the durability in words only (the signature: using a pick never changes it, H4)
@@ -85,31 +115,31 @@ public static class AIUnusedGear
     // 2-7 (검수 M4): what of a plan uses this gear — a step left of the running / stopped plan naming it (give · equip · hold · place · store),
     // or this plan's take steps took it out (PlanTaken); "" none. Such a piece is asked with (남은 단계가 씀) and takes keep only
     static readonly string[] UseDos = { "give", "equip", "hold", "place", "store" };
-    public static string PlanUseOf(string item, IEnumerable<PlanStep> left, IDictionary<string, int> taken)
+    public static GearPlanUse PlanUseOf(string item, IEnumerable<PlanStep> left, IDictionary<string, int> taken)
     {
-        if (string.IsNullOrEmpty(item)) return "";
-        if (left != null) foreach (var st in left) if (st != null && st.Item == item && Array.IndexOf(UseDos, st.Do) >= 0) return $"남은 단계 {st.Do} {item}";
-        if (taken != null && taken.TryGetValue(item, out int n) && n > 0) return $"이번 계획 take가 꺼낸 {item}";
-        return "";
+        if (string.IsNullOrEmpty(item)) return GearPlanUse.None;
+        if (left != null) foreach (var st in left) if (st != null && st.Item == item && Array.IndexOf(UseDos, st.Do) >= 0) return GearPlanUse.Step(st.Do, item);
+        if (taken != null && taken.TryGetValue(item, out int n) && n > 0) return GearPlanUse.Taken(item);
+        return GearPlanUse.None;
     }
     // unusedfix-8c (broken-recraft.md 덤, 실기 c983bb13 mn9 ChatGPT u10: a broken WoodPantsArmor refused unused for "equip WoodPantsArmor",
     // a step meant for the pair the same plan crafted): the piece itself. A step naming a slot (Slot ≥ 0) binds that slot's piece only. An equip /
     // hold step by name binds a broken piece only when no other usable piece of the item is mine (otherUsable) and the plan makes or brings none (no
     // craft or take step of the item left); this plan's take record binds usable pieces only; every other case by name, as before. otherUsable: the caller's (bag or worn, this member).
-    public static string PlanUseOf(GearPiece p, IEnumerable<PlanStep> left, IDictionary<string, int> taken, bool otherUsable)
+    public static GearPlanUse PlanUseOf(GearPiece p, IEnumerable<PlanStep> left, IDictionary<string, int> taken, bool otherUsable)
     {
-        if (p == null || string.IsNullOrEmpty(p.Item)) return "";
+        if (p == null || string.IsNullOrEmpty(p.Item)) return GearPlanUse.None;
         var steps = left == null ? new List<PlanStep>() : new List<PlanStep>(left);
         bool crafted = steps.Exists(s => s != null && (s.Do == "craft" || s.Do == "take") && s.Item == p.Item);   // code-review-8c 하-1: a take of it brings a usable one too
         foreach (var st in steps)
         {
             if (st == null || st.Item != p.Item || Array.IndexOf(UseDos, st.Do) < 0) continue;
-            if (st.Slot >= 0) { if (st.Slot == p.Slot) return $"남은 단계 {st.Do} {p.Item}"; continue; }
+            if (st.Slot >= 0) { if (st.Slot == p.Slot) return GearPlanUse.Step(st.Do, p.Item); continue; }
             if (!p.Usable && (st.Do == "equip" || st.Do == "hold") && (otherUsable || crafted)) continue;
-            return $"남은 단계 {st.Do} {p.Item}";
+            return GearPlanUse.Step(st.Do, p.Item);
         }
         // code-review-8c 하-1: this plan's take record is by name — it binds a usable piece (what a take brings), never a broken one
-        return p.Usable ? PlanUseOf(p.Item, null, taken) : "";
+        return p.Usable ? PlanUseOf(p.Item, null, taken) : GearPlanUse.None;
     }
     // the main value of a kind (6장): weapons their damage, mining tools their mining bonus, armor its armor bonus; the rest none (effects)
     public static string ValueWordOf(string kind)
@@ -134,20 +164,20 @@ public static class AIUnusedGear
     public static string Where(GearPiece p, string me) =>
         p.At == GearAt.Chest ? $"[상자 {p.X},{p.Y} 칸 {p.Slot}]" : p.Owner == me ? (p.At == GearAt.Worn ? "[내 착용]" : $"[내 가방 칸 {p.Slot}]") : $"[{p.Owner} {(p.At == GearAt.Worn ? "착용" : "가방")}]";
     // one piece: "u1 CopperMiningPick 캐기 +40 내구 12% [상자 -5,-1 칸 2]" (+ Lv when the same item comes at other levels, effects, the marks)
-    public static string PieceText(GearPiece p, int u, string me, bool showLevel, int best)
+    public static string PieceText(GearPiece p, int u, string me, bool showLevel, int best, bool hasRepairOverride = false, string repairOverride = null)
     {
         var sb = new StringBuilder();
         if (u > 0) sb.Append('u').Append(u).Append(' ');
         sb.Append(p.Item);
         if (showLevel && p.Level > 0) sb.Append(" Lv").Append(p.Level);
         if (p.Value >= 0) sb.Append(' ').Append(p.ValueWord == "" ? "값" : p.ValueWord).Append(" +").Append(p.Value);
-        if (p.Max > 0) sb.Append(p.Amount <= 0 ? " " + BrokenWords(p) : $" 내구 {p.Percent}%");
+        if (p.Max > 0) sb.Append(p.Amount <= 0 ? " " + BrokenWords(p, hasRepairOverride, repairOverride) : $" 내구 {p.Percent}%");
         if (p.Effects.Count > 0) sb.Append(" {").Append(string.Join(AIGearWords.Join, p.Effects)).Append('}');
         if (p.Set != "") sb.Append(' ').Append(p.Set);
         if (p.Value < 0 && p.Effects.Count == 0 && p.Use != "") sb.Append(" (용도: ").Append(p.Use).Append(')');   // unusedfix-8b (KG): no value, no effect — its use
         sb.Append(' ').Append(Where(p, me));
         if (best >= 0 && p.Value == best && p.Usable) sb.Append(' ').Append(Best);
-        if (p.PlanUse != "") sb.Append(' ').Append(PlanUses);
+        if (p.PlanUse.Any) sb.Append(' ').Append(PlanUses);
         return sb.ToString();
     }
     // 'the members' best' (N3): each AI member's best usable piece of the kind (worn or bag), "모름" when not read, "없음" when none; me "(나)"

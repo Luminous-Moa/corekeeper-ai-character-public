@@ -2,6 +2,7 @@
 // dotnet run -c Release --project Tools/core-tests [-- <group>]
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 public static class Program
 {
@@ -59,15 +60,23 @@ public static class Program
         if (args.Length > 0 && args[0] == "--sidefacts-dump") return SideFactsDumpTool.Run();
         string only = args.Length > 0 ? args[0] : null;
         var groups = TestGroups.InRunOrder();
+        bool matched = false;
         foreach (var g in groups)
         {
             if (only != null && only != g.name) continue;
+            matched = true;
             Console.WriteLine($"== {g.name}");
             _group = g.name;
             // a group that throws is one failed check named by its group, and the other groups still run (before: the
             // process ended with an unhandled exception and no summary line)
             try { g.run(); }
             catch (Exception e) { Check(false, $"group {g.name} threw {e.GetType().Name}: {e.Message}"); Console.WriteLine(e.StackTrace); }
+        }
+        if (only != null && !matched)
+        {
+            Console.Error.WriteLine($"Unknown test group '{only}'.");
+            Console.Error.WriteLine("Registered groups: " + string.Join(", ", groups.Select(g => g.name).Distinct()));
+            return 1;
         }
         string warn = $"; scene rule warnings {_warn}";
         Console.WriteLine(_fail == 0 ? $"ALL CHECKS OK ({_ok}){warn}" : $"FAILED {_fail} of {_ok + _fail}{warn}");

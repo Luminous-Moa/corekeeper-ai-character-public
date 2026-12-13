@@ -75,8 +75,8 @@ public static partial class AIPlanner
         var j = UnusedJudged(); if (j == null) return null;
         long unix = UnusedUnix;
         var f = AIUnusedGearFacts.Read(server, player, true, out var unusedChests);
-        var ev = j.Look(f.Pieces, f.Me, true, unusedChests, unix, f.NotRead);
-        if (ev.Count > 0) { foreach (var e in ev) AddEvent(e, true); _unusedWorld.Dirty = true; UnusedSave(); }
+        var ev = j.LookNotes(f.Pieces, f.Me, true, unusedChests, unix, f.NotRead);
+        if (ev.Count > 0) { foreach (var e in ev) AddEventRecord(EventRecord.StorageGearMarkCleared(e), force: true); _unusedWorld.Dirty = true; UnusedSave(); }
         var draft = AIReportGear.SelectUnusedGear(f, p => !p.Guard && (p.At == GearAt.Bag && p.Owner == f.Me || asker && p.At == GearAt.Chest) && j.Due(p, AIUnusedGear.KindBest(f.Pieces, p.Kind), unix));
         var asked = S.UnusedAsked;
         if (draft.Asked.Count == 0 || !retry && !asked.Shows(draft.Sig, now)) return null;
@@ -124,7 +124,13 @@ public static partial class AIPlanner
                 foreach (var p in r.NoAnswer) j.NoAnswer(p, AIUnusedGear.KindBest(f.Pieces, p.Kind), unix);
                 if (r.Taken.Count > 0 || r.NoAnswer.Count > 0) { _unusedWorld.Dirty = true; UnusedSave(); }
             }
-            if (r.Event != null) { AddEvent(r.Event, true); AIPlayerSpikeMod.Log($"UNUSED {AIAgent.Cur.Name}: report #{report} {r.Event}"); }
+            if (r.Event != null)
+            {
+                var takenEntries = new (string U, Judge Judge, string RawWord)[r.Taken.Count];
+                for (int i = 0; i < r.Taken.Count; i++) takenEntries[i] = (r.Taken[i].u, r.Taken[i].v, r.Taken[i].w);
+                AddEventRecord(EventRecord.StorageGearAnswerApplied(report, takenEntries, r.Refused), force: true);
+                AIPlayerSpikeMod.Log($"UNUSED {AIAgent.Cur.Name}: report #{report} {r.Event}");
+            }
             if (mine) { UnusedAskLog(report, asked.Shown.Count, r.Taken.Count > 0 || r.Refused.Count > 0 ? "yes" : "no"); asked.Taken(); }
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: the answer's gear failed (its lines put back)", e); if (mine) asked.Dropped(); }

@@ -4,7 +4,7 @@
 # 확인 항목·통과 기준:
 #   1. 첫 슬라임: COMBAT-SCRIPT take … cat=⑦b-jump.
 #   2. 둘째가 노린 뒤: COMBAT-SCRIPT many shift fight=#n from=⑦b-jump to=⑥r-manyRanged mine=2 한 줄(같은 싸움 번호), many take 없음.
-#   3. released=0, safetyheld 0, COMBAT-CHOICE 0.
+#   3. 같은 싸움 번호로 동작을 이어가며 released=0, safetyheld 0.
 # 미확인: 둘째가 3초 뒤 바로 노리는지(노리지 않으면 shift가 늦게 나거나 없음 — 없으면 '확인 못함').
 /ai upper off
 /ai gemini stop

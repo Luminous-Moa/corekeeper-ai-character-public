@@ -9,7 +9,7 @@
 //     (AIPlaceGoal.AreaGo / AIPlaces.AreaGoStands, on the tiles this AI knows only), arrived anywhere within Radius (AIPlaces.ArrivedAt);
 //  2. a walk segment's end cut at 30 tiles (TunnelSkill, RetreatSkill) on a tile an object holds (in view or a remembered big one): the
 //     nearest standable tile within Radius instead (AIFollowFar.AimTile), and the walk of an intermediate segment arrives by the
-//     navigator's tolerance (AIPlaces.TunnelArrive) instead of GotoSkill's fixed 0.5;
+//     navigator's tolerance (AIPlaces.TunnelArrive) instead of FastWalk's fixed 0.5;
 //  3. a dig's walk that found no way because an object (no critter) holds a route tile: planned again at once, at most MaxRetries a dig
 //     (the critter retry's AICritterWalk.Retry with no wait), then it ends as before.
 using System;
@@ -20,9 +20,9 @@ public static class AIFarDest
     public const int Radius = AIFollowFar.AimRadius;
 
     /// <summary>The arrive tolerance of an intermediate walk segment (its end is a point on the way, not the target): the dig's own
-    /// arrive distance (AIPlaces.TunnelArrive); the target itself: GotoSkill's 0.5.</summary>
+    /// arrive distance (AIPlaces.TunnelArrive); the target itself: FastWalk's 0.5.</summary>
     public static float SegmentTolerance(bool segment) => segment ? AIPlaces.TunnelArrive : OldTolerance;
-    public const float OldTolerance = 0.5f;   // GotoSkill's fixed value (its default argument)
+    public const float OldTolerance = 0.5f;   // FastWalk's fixed value (its default argument)
 
     /// <summary>A walk segment's end. standable: a tile this AI knows walkable that no object holds (in view or remembered). The end
     /// itself when standable; else AIFollowFar.AimTile's tile — the standable tile within Radius nearest the end (ties: nearer

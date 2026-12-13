@@ -1,8 +1,4 @@
-// Recording off (S0 user play, 기록 끄기; S0-사용자플레이분석.md): AIPlayers/scenes.off is the one switch. While off the
-// recording (capture, freeze, texts, journals, writer, shadow, round trip) does not run; the replay structure (the read
-// window with its value pinning, Core Gen / Render) stays on the normal path, so what the game sends and does is the same
-// with recording on or off. The game side is Unity code; these checks read its sources (each use of the switch must be
-// a recording-only one) and run the Core parts (the scenes-off stats line).
+// The recording switch controls the capture, freeze, journals and writer. Each preparation still pins its inputs.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -25,12 +21,8 @@ public static class SceneOffTests
         ("AITravel.cs", "if (AISceneLog.On) AIWState.Note(", "a memory journal hook"),
         ("AIPlayerSpikeMod.cs", "if (AISceneLog.On) AIWState.Prewarm();", "the capture's warm-up"),
         ("AIWState.cs", "if (!AISceneLog.On) return;", "a memory journal hook (Note)"),
-        ("AILiveWorld.cs", "if (++_snapReads % 8 == 1 && AISceneLog.On)", "the pin-diff sample (a statistic; the pinned value is answered either way)"),
-        ("AILiveWorld.cs", "if (!AISceneLog.On) return;   // recording off (scenes.off): the call goes only into a scene", "the moved functions' call record (C.gen)"),
         ("AIWCapture.cs", "if (!AISceneLog.On) return null;", "a calculation record"),
         ("AIWState.cs", "if (agent == null || !AISceneLog.On) return;", "the recording's warm-up (S0 final review F2)"),
-        ("AIBrain.Candidates.cs", "if (AISceneLog.On)", "the pre-assembly list C.pre (S0 final review S2; the window is asked for either way)"),
-        ("AIBrain.Loop.Cycle.cs", "var prose = AISceneLog.On ? new List<KeyValuePair<string, string>>() : null;", "the scene's prose list (S0 final review S2)"),
     };
 
     public static void Run()
@@ -69,17 +61,16 @@ public static class SceneOffTests
             + (gridReaders.Count == 0 ? "" : " — " + string.Join(" | ", gridReaders)));
         // the scene log's entry points return at once while off (nothing queued for the writer)
         string log = File.ReadAllText(Path.Combine(Scripts, "AISceneLog.cs"));
-        foreach (var entry in new[] { "public static void Journal(", "public static void CaptureState(", "public static void Calc(", "public static void Event(", "public static void ObservationCost(" })
+        foreach (var entry in new[] { "public static void Journal(", "public static void CaptureState(", "public static void Calc(", "public static void ObservationCost(" })
         {
             int at = log.IndexOf(entry, StringComparison.Ordinal);
             int brace = at < 0 ? -1 : log.IndexOf('{', at);
             string head = brace < 0 ? "" : log.Substring(brace, Math.Min(160, log.Length - brace));
             Program.Check(at >= 0 && head.Contains("if (_off"), "SCENE-OFF: AISceneLog." + entry.Substring(entry.IndexOf("void ", StringComparison.Ordinal) + 5).TrimEnd('(') + " returns while recording is off");
         }
-        int cap = log.IndexOf("public static string Capture(", StringComparison.Ordinal);
-        string capHead = cap < 0 ? "" : log.Substring(cap, Math.Min(1400, log.Length - cap));
-        Program.Check(capHead.Contains("if (_off)") && capHead.Contains("_offStats.Add(window.SnapMs, window.ReadMs, window.LiveCalcMs)") && capHead.Contains("return \"\";"),
-            "SCENE-OFF: the send's capture only counts the read window's cost while off (no scene)");
+        Program.Check(log.Contains("if (off) Close(\"scenes.off\");")
+            && log.Contains("else { OffLine(\"recording on again\"); AIWState.ResetAll(); AIWTiles.Reset(); }"),
+            "SCENE-OFF: switching off closes the file and switching on restarts all journals");
         Program.Check(log.Contains("File.Exists(Path.Combine(_root, \"scenes.off\"))") && Regex.Matches(log, "scenes\\.off\"").Count >= 2
             && !Directory.GetFiles(Scripts, "*.cs", SearchOption.AllDirectories).Where(p => !p.EndsWith("AISceneLog.cs", StringComparison.Ordinal))
                 .Any(p => File.ReadAllText(p).Contains("scenes.off\"")),
@@ -98,23 +89,16 @@ public static class SceneOffTests
         int get = lw.IndexOf("public string Get(string key)", StringComparison.Ordinal);
         int getEnd = get < 0 ? -1 : lw.IndexOf("finally { _readTicks", get, StringComparison.Ordinal);
         string g = get < 0 || getEnd < 0 ? "" : lw.Substring(get, getEnd - get);
-        var onLines = g.Split('\n').Where(l => l.Contains("AISceneLog")).ToList();
-        Program.Check(g.Contains("if (Record.Obs.TryGetValue(key, out var v))") && g.Contains("return v;") && g.Contains("_first[key] = v;")
-            && onLines.Count == 1 && onLines[0].Contains("_snapReads % 8 == 1"),
-            "SCENE-OFF: the window answers its pinned value (snapshot / first read) the same with recording off; only the pin-diff sample asks the switch");
+        Program.Check(g.Length > 0 && !g.Contains("AISceneLog"),
+            "SCENE-OFF: the recording switch never selects a different window read path");
         string win = File.ReadAllText(Path.Combine(Scripts, "AIBrain.Window.cs"));
-        Program.Check(win.Contains("var w = AILiveWorld.Observe(server, player, prefetch, tObs);") && win.Contains("if (o != null && AISceneLog.On) w.Capture"),
-            "SCENE-OFF: every preparation still observes its read window; only the wide capture needs recording on");
-        // the game's common controls are built from the window in both cases (the Core Gen shadow runs in the writer only)
+        Program.Check(win.Contains("var w = AILiveWorld.Observe(server, player, tObs);") && win.Contains("w.Record.Obs[K.TimeObs] = AIW.Text(tObs);")
+            && win.Contains("if (o != null && AISceneLog.On) w.Capture"),
+            "SCENE-OFF: every preparation pins its observation time and only recording takes the wide capture");
         string cands = Repo.Read(Path.Combine(Scripts, "AIBrain.Candidates.cs"));
-        // (S0 final review S2: the one use of the switch makes the scene's pre-assembly list C.pre, which no choice reads)
-        var candOn = cands.Split('\n').Select((l, i) => (l, i)).Where(x => x.l.Contains("AISceneLog.On")).ToList();
-        var candLines = cands.Split('\n');
-        bool onlyPre = candOn.Count == 1 && candOn[0].l.Trim() == "if (AISceneLog.On)"
-            && candLines.Skip(candOn[0].i).Take(8).Any(l => l.Contains("win.Pre = pre;"))
-            && candLines.Skip(Math.Max(0, candOn[0].i - 2)).Take(2).Any(l => l.Contains("var win = Window(server, player, prefetch);"));
-        Program.Check(cands.Contains("var w = Window(server, player, prefetch);") && cands.Contains("ContinueFrom(w);") && onlyPre,
-            "SCENE-OFF: the choices are built the same way with recording on or off (the switch makes only the scene's C.pre list)");
+        Program.Check(cands.Contains("var w = Window(server, player);") && cands.Contains("w.S(AIWorldKeys.Common.SkillProgress)")
+            && cands.Contains("AddCommonControls(list, Window(server, player));") && !cands.Contains("AISceneLog.On"),
+            "SCENE-OFF: continuing a skill and building common controls use the same window independently of the recording switch");
     }
 
     static void OffLine()

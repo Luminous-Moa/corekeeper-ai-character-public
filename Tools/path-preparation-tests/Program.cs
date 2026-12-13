@@ -70,19 +70,21 @@ public static partial class AIBrain
     {
         public Preparation Preparation;
         public readonly Dictionary<long, (float at, int2 from, TunnelPlan plan, string why)> _plans = new Dictionary<long, (float, int2, TunnelPlan, string)>();
+        public readonly Dictionary<long, bool> _planUnseen = new Dictionary<long, bool>();
         public int Revision = 1, ExecutionRevision = 1, Moves, Completions, Disposals;
-        public bool NeedCall, Throw, ChangeTerrain, ContextCorrect = true;
+        public bool NeedCall, Throw, ThrowPrepChanged, ChangeTerrain, ContextCorrect = true;
         // 6-끊김수정.md: targets the candidate step plans synchronously (PlanC inside one step), and what PlanC returned
         public List<int2> SyncTargets;
         public List<(int2 t, bool walkOnly)> SyncAsks;   // flags per ask (walk-only)
         public bool WarmFirst;   // the candidate step warms each target with PreparePlan before PlanC (as the real loops do)
         public int WarmCalls;    // searches PreparePlan ran
         public readonly List<(int path, string why, int callsDuring, int plansAfter, int nPlansAfter)> SyncSeen = new List<(int, string, int, int, int)>();
-        public bool _reqUrgentNext, _needEmergency;   // D1 (74394103): urgent re-ask / emergency reason (real AIBrain.State has these)
-        public int PrepRestarts;                       // D1: preparations dropped since the last request
+        public bool _needEmergency;
+        public int _issueSeq;
+        public int PrepRestarts;                       // D1: preparations dropped since the last pick
         public int BuildFails, BuildDone;              // N1: the calls of the fallback hooks (real ones in AIBrain.Loop.cs)
         public int Windows;                            // scene replay S0b: windows observed (one per started preparation)
-        public bool _cmOn, _cmTrimmed;                 // 검수 S3: the combat mode memory the prewarm picks (real ones in AIBrain.cs)
+        public bool _cmOn;   // R2Through reads the live combat mode even on a field preparation.
         public double UnitMs = 5.0; public int Units = 2;   // 모드성능 S1: the candidate step's units (ms each, how many)
         // 모드성능 S2: each ask measured ahead (AheadPlan) before PlanC; the shared trees started between the two; no-explosive
         // asks; an OpenPlanC ask measured with AheadOpen
@@ -102,12 +104,15 @@ public static partial class AIBrain
         public object Query;
         public readonly Dictionary<long, (float at, int2 from, TunnelPlan plan, string why)> Plans = new Dictionary<long, (float, int2, TunnelPlan, string)>();
         public readonly Dictionary<long, int> PlanToolRed = new Dictionary<long, int>();
+        public readonly Dictionary<long, AITunnelSearch.PlanBlockKind> PlanBlock = new Dictionary<long, AITunnelSearch.PlanBlockKind>();
+        public readonly Dictionary<long, bool> PlanUnseen = new Dictionary<long, bool>();
         public AILiveWorld World;   // scene replay S0b: the read window (the real one is captured at the observation)
     }
     // scene replay S0b: the real one captures the read window at the observation (AIBrain.Window.cs)
-    private static AILiveWorld ObserveWindow(World world, Entity player, bool prefetch, float tObs, AIObservation o = null) { S.Windows++; return new AILiveWorld(); }
+    private static AILiveWorld ObserveWindow(World world, Entity player, float tObs, AIObservation o = null) { S.Windows++; return new AILiveWorld(); }
     private sealed class Options { public float waitSeconds = 2f, combatRange = 8f; }
     private static State S;
+    internal static bool ChangeTerrainAtCapture => S.ChangeTerrain;
     internal static bool CmOnStub => S != null && S._cmOn;
     private static int Revision => S.Revision;
     private static bool _needCall { get => S.NeedCall; set => S.NeedCall = value; }
@@ -118,7 +123,7 @@ public static partial class AIBrain
     private static double _msPlans;
     private static BuildContext _building;
     private static Options Settings() => new Options();
-    private static void BuildFailed(Exception e, float now) { S.BuildFails++; }
+    private static void BuildFailed(World server, Entity player, Exception e) { S.BuildFails++; }
     private static void BuildFinished() { S.BuildDone++; }
     private static void WorkUnit()
     {
@@ -131,7 +136,7 @@ public static partial class AIBrain
     private static long R2Sig(Preparation job) => S.Sig;   // 모드성능2 R2 검수 M1: the real one reads the combat mode, the open lists and the scripts in charge (AIBrain.Loop.cs)
     private static void WorkMs(double ms) { var work = Stopwatch.StartNew(); while (work.Elapsed.TotalMilliseconds < ms) { } }
     private static IEnumerable<int> BuildCandidateSteps(World world, Entity player, AIObservation observation,
-        bool prefetch, bool breach, Action<List<AICandidate>> accept)
+        bool breach, Action<List<AICandidate>> accept)
     {
         var owner = S;
         var context = _building;
@@ -176,6 +181,7 @@ public static partial class AIBrain
             }
             for (int i = 0; i < owner.Units; i++)
             {
+                if (owner.ThrowPrepChanged) throw new PreparationChanged("dest approach reentry exhausted");
                 if (owner.Throw) throw new InvalidOperationException("injected candidate failure");
                 owner.ContextCorrect &= ReferenceEquals(owner, S) && ReferenceEquals(context, _building);
                 owner.ContextCorrect &= context.Plans.Count == 0 || context.Plans.ContainsKey(owner.Id);
@@ -199,15 +205,13 @@ public static partial class AIBrain
         Program.Check(job.Candidates != null && S.Moves == S.Units && ReferenceEquals(_building, job.Context),
             "completion runs after candidate generation in its own build context");
         WorkUnit(); yield return 1;
-        if (S.ChangeTerrain) job.Context.Batch.Changed = true;
-        foreach (var step in ValidatePreparation(job)) yield return step;
         S.Completions++;
     }
 
     private static Preparation Begin(State state, World world, Entity player)
     {
         S = state;
-        return state.Preparation = new Preparation(world, player, Time.realtimeSinceStartup, "test", false, false, false, "key");
+        return state.Preparation = new Preparation(world, player, Time.realtimeSinceStartup, "test", false, false);
     }
     private static void Tick(State state, World world, Entity player, bool newFrame = true)
     {
@@ -266,14 +270,15 @@ public static partial class AIBrain
             Program.Check(ReferenceEquals(outer, _building), change + " cancellation preserves outer context");
         }
 
+        int released = AITunnel.PlanBatch.Releases;
         var changedTerrain = new State(61) { ChangeTerrain = true }; Begin(changedTerrain, world, player);
         while (changedTerrain.Preparation != null) Tick(changedTerrain, world, player);
-        Program.Check(changedTerrain.Completions == 0 && changedTerrain.NeedCall && changedTerrain.Disposals == 1,
-            "changed terrain cancels the whole preparation before sending instead of reporting no path");
+        Program.Check(changedTerrain.Completions == 0 && changedTerrain.NeedCall && changedTerrain.Moves == 0 && changedTerrain.BuildFails == 0 && AITunnel.PlanBatch.Releases == released + 1,
+            "changed terrain at capture cancels preparation and releases the batch before generating any candidates");
 
         var broken = new State(30) { Throw = true }; Begin(broken, world, player);
         while (broken.Preparation != null) Tick(broken, world, player);
-        Program.Check(broken.NeedCall && broken.Disposals == 1 && broken.Completions == 0 && _retryAt > Time.realtimeSinceStartup && ReferenceEquals(outer, _building),
+        Program.Check(broken.NeedCall && broken.Disposals == 1 && broken.Completions == 0 && _retryAt >= Time.realtimeSinceStartup + Settings().waitSeconds && ReferenceEquals(outer, _building),
             "candidate exception disposes job, restores context and schedules retry without completion");
         Program.Check(AIPlayerSpikeMod.Errors == 1, "injected failure is reported exactly once");
         Program.Check(broken.BuildFails == 1 && broken.BuildDone == 0, "N1: a failed build is counted once for the fallback (AIBuildFallback), not as a finished one");
@@ -306,7 +311,11 @@ public static partial class AIBrain
         PrewarmChecks(world, player);
         AheadChecks(world, player);
         OpenRouteChecks(world, player, outer);
+        PolicyCacheChecks(world, player, outer);
+        PlanCUnseenNonPollutionChecks(world, player, outer);
+        Delta1R2AndN1Checks(world, player, outer);
         R2Checks(world, player);   // 모드성능2 R2
+        MaterialCacheChecks(world, player, outer);
         Console.WriteLine("Production scheduler source: Assets/AIPlayerSpike/Scripts/AIBrain.Preparation.cs (direct Compile link)");
     }
 
@@ -356,8 +365,8 @@ public static partial class AIBrain
         bool stuck = jf.ObserveStage == 1 && jf.Observation == null;
         // the field member's next tick: its own fight started (_inCombat on) — what AIBrain.Loop asks before stepping
         S = field;
-        var change = DangerChange(jf, false, false, true, false, false, false);
-        bool oldWouldMiss = AIPrepRestart.Danger(false, false, jf.Breach, jf.Observation != null, jf.Combat, true, false, false, false) == PrepChange.None;
+        var change = DangerChange(jf, false, true, false, false, false);
+        bool oldWouldMiss = AIPrepRestart.Danger(false, jf.Breach, jf.Observation != null, jf.Combat, true, false, false, false) == PrepChange.None;
         bool dropped = PrepChanged(change, "test: fight started while observing", Time.realtimeSinceStartup);
         Program.Check(stuck && oldWouldMiss && change == PrepChange.CombatFlip && dropped && field.Preparation == null && field.NeedCall,
             "M1: a fight starting during the observe stages (stage 1, behind another member's combat preparation) is a CombatFlip on the next tick and drops the preparation (the published-observation reading saw nothing)");
@@ -376,12 +385,12 @@ public static partial class AIBrain
         Tick(fight2, world, new Entity(2));
         var field2 = new State(512) { UnitMs = 0.3, Units = 4 };
         var jn = Begin(field2, world, player);
-        Tick(field2, world, player, false);   // the frame it was made in (AIBrain.Send steps it at once): denied behind the combat preparation
+        Tick(field2, world, player, false);   // the frame it was made in (AIBrain.BeginPreparation steps it at once): denied behind the combat preparation
         Tick(fight2, world, new Entity(2));
         bool none = jn.ObserveStage == 0 && jn.Observation == null && jn.Frames == 0 && jn.BudgetWaits >= 1;
-        bool m1Missed = AIPrepRestart.Danger(false, false, jn.Breach, jn.ObserveStage > 0 || jn.Observation != null, jn.Combat, true, false, false, false) == PrepChange.None;   // 검수 1 M1's reading
+        bool m1Missed = AIPrepRestart.Danger(false, jn.Breach, jn.ObserveStage > 0 || jn.Observation != null, jn.Combat, true, false, false, false) == PrepChange.None;   // 검수 1 M1's reading
         S = field2;
-        var n1 = DangerChange(jn, false, false, true, DangerObservation(jn) != null, false, false);
+        var n1 = DangerChange(jn, false, true, DangerObservation(jn) != null, false, false);
         bool n1Dropped = PrepChanged(n1, "test: fight started before the first observe stage", Time.realtimeSinceStartup);
         Program.Check(none && m1Missed && n1 == PrepChange.CombatFlip && n1Dropped && field2.Preparation == null && field2.NeedCall && DangerObservation(jn) == null,
             "재검수 1b N1: a field preparation made while another member's combat preparation runs (no observe stage yet) — the member's fight starting on the next tick is a CombatFlip and drops it (검수 1 M1's reading saw nothing for 30 frames); no health drop without an observation");
@@ -850,6 +859,325 @@ public static partial class AIBrain
         }
         AITunnel.Planner = null; _building = outer;
     }
+
+    private static void PolicyCacheChecks(World world, Entity player, BuildContext outer)
+    {
+        TunnelPlan MakeLen(int n)
+        {
+            var p = new TunnelPlan();
+            for (int i = 1; i <= n; i++) p.path.Add(new int2(i, 0));
+            return p;
+        }
+        Func<int2, ObjectID, bool> placedCloser = (t, id) => false;
+        var target = new int2(15, 7);
+        foreach (bool inBuild in new[] { true, false })
+        {
+            string how = inBuild ? "in a build" : "outside a build";
+            // Three distinct non-null plans for the same target under three policies, queried in forward and reverse order
+            foreach (bool reverse in new[] { false, true })
+            {
+                S = new State(95);
+                _building = inBuild ? new BuildContext { Batch = AITunnel.BeginBatch(world, player, default) } : null;
+                Time.realtimeSinceStartup += 60f;
+                AITunnel.Calls = 0;
+                AITunnel.PolicyPlanner = (t, walkOnly, noExp, allowEdge, closeWall, strictEdge, maxFills) =>
+                {
+                    if (strictEdge || closeWall != null) return MakeLen(maxFills >= 0 ? 7 + maxFills : 7);
+                    if (allowEdge && noExp) return MakeLen(maxFills >= 0 ? 11 + maxFills : 11);
+                    if (noExp) return MakeLen(3);
+                    return MakeLen(1);
+                };
+                TunnelPlan pNoExp, pBlindNorm, pBlindTrap, pBlindNormCap;
+                if (!reverse)
+                {
+                    pNoExp = PlanC(world, player, target, out _, noExplosive: true);
+                    pBlindNorm = PlanC(world, player, target, out _, noExplosive: true, allowEdge: false, closeWall: placedCloser, strictEdge: true);
+                    pBlindTrap = PlanC(world, player, target, out _, noExplosive: true, allowEdge: true, closeWall: null, strictEdge: false);
+                    pBlindNormCap = PlanC(world, player, target, out _, noExplosive: true, allowEdge: false, closeWall: placedCloser, strictEdge: true, maxFills: 4);
+                }
+                else
+                {
+                    pBlindNormCap = PlanC(world, player, target, out _, noExplosive: true, allowEdge: false, closeWall: placedCloser, strictEdge: true, maxFills: 4);
+                    pBlindTrap = PlanC(world, player, target, out _, noExplosive: true, allowEdge: true, closeWall: null, strictEdge: false);
+                    pBlindNorm = PlanC(world, player, target, out _, noExplosive: true, allowEdge: false, closeWall: placedCloser, strictEdge: true);
+                    pNoExp = PlanC(world, player, target, out _, noExplosive: true);
+                }
+                int callsAfter4 = AITunnel.Calls;
+                var pNoExp2 = PlanC(world, player, target, out _, noExplosive: true);
+                var pBlindNorm2 = PlanC(world, player, target, out _, noExplosive: true, allowEdge: false, closeWall: placedCloser, strictEdge: true);
+                var pBlindTrap2 = PlanC(world, player, target, out _, noExplosive: true, allowEdge: true, closeWall: null, strictEdge: false);
+                var pBlindNormCap2 = PlanC(world, player, target, out _, noExplosive: true, allowEdge: false, closeWall: placedCloser, strictEdge: true, maxFills: 4);
+                var plans = inBuild ? _building.Plans : S._plans;
+                bool gotNorm = TryBlindCachedPlan(plans, target, false, out var cNorm);
+                bool gotNormCap = TryBlindCachedPlan(plans, target, false, out var cNormCap, maxFills: 4);
+                bool gotTrap = TryBlindCachedPlan(plans, target, true, out var cTrap);
+                Program.Check(callsAfter4 == 4 && AITunnel.Calls == 4
+                    && pNoExp != null && pNoExp.path.Count == 3 && ReferenceEquals(pNoExp, pNoExp2)
+                    && pBlindNorm != null && pBlindNorm.path.Count == 7 && ReferenceEquals(pBlindNorm, pBlindNorm2)
+                    && pBlindNormCap != null && pBlindNormCap.path.Count == 11 && ReferenceEquals(pBlindNormCap, pBlindNormCap2)
+                    && pBlindTrap != null && pBlindTrap.path.Count == 11 && ReferenceEquals(pBlindTrap, pBlindTrap2)
+                    && gotNorm && ReferenceEquals(cNorm, pBlindNorm) && gotNormCap && ReferenceEquals(cNormCap, pBlindNormCap) && gotTrap && ReferenceEquals(cTrap, pBlindTrap),
+                    $"policy cache {how} ({(reverse ? "reverse" : "forward")}): NoExplosive(3), BlindNormal(7), BlindNormalCap4(11), BlindTrapped(11) stay separated and cached without cross-hit");
+            }
+
+            // Null isolation: BlindNormal failure must not poison NoExplosive or BlindTrapped, and vice versa
+            S = new State(96);
+            _building = inBuild ? new BuildContext { Batch = AITunnel.BeginBatch(world, player, default) } : null;
+            Time.realtimeSinceStartup += 60f;
+            AITunnel.Calls = 0;
+            AITunnel.PolicyPlanner = (t, walkOnly, noExp, allowEdge, closeWall, strictEdge, maxFills) =>
+            {
+                if (strictEdge || closeWall != null) return null;
+                if (allowEdge && noExp) return MakeLen(9);
+                if (noExp) return MakeLen(4);
+                return MakeLen(2);
+            };
+            var okPlain = PlanC(world, player, target, out _);
+            var nullNorm = PlanC(world, player, target, out _, noExplosive: true, allowEdge: false, closeWall: placedCloser, strictEdge: true);
+            var okNoExp = PlanC(world, player, target, out _, noExplosive: true);
+            var okTrap = PlanC(world, player, target, out _, noExplosive: true, allowEdge: true);
+            var nullNormAgain = PlanC(world, player, target, out _, noExplosive: true, allowEdge: false, closeWall: placedCloser, strictEdge: true);
+            var plansNull = inBuild ? _building.Plans : S._plans;
+            bool blindHitWhenNull = TryBlindCachedPlan(plansNull, target, false, out var blindOut);
+            Program.Check(okPlain != null && okPlain.path.Count == 2
+                && nullNorm == null && nullNormAgain == null && !blindHitWhenNull && blindOut == null
+                && okNoExp != null && okNoExp.path.Count == 4
+                && okTrap != null && okTrap.path.Count == 9 && AITunnel.Calls == 4,
+                $"policy cache null isolation {how}: plain(2) + BlindNormal null keeps TryBlindCachedPlan false without poisoning NoExplosive(4) or BlindTrapped(9)");
+        }
+        AITunnel.PolicyPlanner = null;
+        AITunnel.Planner = null;
+        _building = outer;
+    }
+
+    private static void MaterialCacheChecks(World world, Entity player, BuildContext outer)
+    {
+        _building = null;
+        S = new State(105);
+        AITunnel.Calls = _nPlans = _nPlansCached = 0;
+        Time.realtimeSinceStartup = 1000f;
+        var plans = new AITunnel.MaterialPlans();
+        var far = new int2(41, 0);
+        var ordinary = PlanC(world, player, far, out _);
+        Time.realtimeSinceStartup += 4.9f;
+        AITunnel.LastToolShortRed = 7;
+        AITunnel.LastBlockKind = AITunnelSearch.PlanBlockKind.Other;
+        var hit = PlanC(world, player, far, out string cachedWhy, materialPlans: plans);
+        Program.Check(ordinary != null && ReferenceEquals(hit, ordinary) && cachedWhy == "stub" && plans.Calls == 0
+            && AITunnel.LastToolShortRed == 7 && AITunnel.LastBlockKind == AITunnelSearch.PlanBlockKind.Other,
+            "material: a plain cache hit returns the original plan and leaves tool/block diagnostics alone");
+        Time.realtimeSinceStartup = 1005f;
+        var fresh = PlanC(world, player, far, out _, callerFile: "AIApproach.cs", callerLine: 11, materialPlans: plans);
+        var again = PlanC(world, player, far, out _);
+        Program.Check(fresh != null && !ReferenceEquals(ordinary, fresh) && ReferenceEquals(again, fresh)
+            && plans.Calls == 1 && plans.Site == ("AIApproach.cs", 11) && AITunnel.Calls == 2 && _nPlans == 2 && _nPlansCached == 2,
+            "material: at five seconds the same stand is searched once, attributed to its caller and cached for ordinary reads");
+
+        var blocked = new int2(0, -41);
+        AITunnel.Planner = (t, walkOnly) => null;
+        AITunnel.UnseenByTarget = t => true;
+        var miss = PlanC(world, player, blocked, out _, materialPlans: plans);
+        AITunnel.Planner = null;
+        AITunnel.UnseenByTarget = null;
+        AITunnel.LastUnseenBlocked = false;
+        Time.realtimeSinceStartup += 9.9f;
+        var failedHit = PlanCWithUnseen(world, player, blocked, out _, out bool unseen);
+        var failedAgain = PlanC(world, player, blocked, out _, materialPlans: plans);
+        bool kept = AITunnel.LastUnseenBlocked;
+        Time.realtimeSinceStartup = 1015f;
+        var recovered = PlanC(world, player, blocked, out _, materialPlans: plans);
+        Program.Check(miss == null && failedHit == null && failedAgain == null && unseen && kept && recovered != null
+            && !AITunnel.LastUnseenBlocked && !S._planUnseen[PlanKey(blocked, PlanPolicy.Plain)]
+            && plans.Calls == 3 && AITunnel.Calls == 4 && _nPlans == 4 && _nPlansCached == 4,
+            "material: both callers reuse the unseen failure until ten seconds, then a fresh success clears it");
+
+        PlanC(world, player, new int2(40, -40), out _, materialPlans: plans);
+        PlanC(world, player, new int2(42, 0), out _, allowEdge: true, materialPlans: plans);
+        PlanC(world, player, new int2(43, 0), out _, maxFills: 0, materialPlans: plans);
+        PlanC(world, player, new int2(44, 0), out _, walkOnly: true, materialPlans: plans);
+        PlanC(world, player, new int2(45, 0), out _, noExplosive: true, materialPlans: plans);
+        PlanC(world, player, new int2(46, 0), out _, strictEdge: true, materialPlans: plans);
+        PlanC(world, player, new int2(47, 0), out _, closeWall: (p, id) => true, materialPlans: plans);
+        AITunnel.PlanBatch.WindowOff = true;
+        PlanC(world, player, new int2(48, 0), out _, materialPlans: plans);
+        AITunnel.PlanBatch.WindowOff = false;
+        AITunnel.PlanBatch.MergeOff = true;
+        PlanC(world, player, new int2(49, 0), out _, materialPlans: plans);
+        AITunnel.PlanBatch.MergeOff = false;
+        Program.Check(plans.Calls == 3 && AITunnel.Calls == 13,
+            "material: window edge, non-default policy or fill limit, window off and merge off use ordinary plans");
+
+        foreach (bool batch in new[] { false, true })
+        {
+            _building = new BuildContext { Batch = batch ? AITunnel.BeginBatch(world, player, default) : null };
+            int calls = AITunnel.Calls, direct = AITunnel.DirectCalls;
+            var built = PlanC(world, player, far, out _, materialPlans: plans);
+            var repeated = PlanC(world, player, far, out _, materialPlans: plans);
+            Program.Check(built != null && !ReferenceEquals(fresh, built) && ReferenceEquals(built, repeated)
+                && _building.Plans.Count == 1 && AITunnel.Calls == calls + 1 && AITunnel.DirectCalls == direct + (batch ? 0 : 1) && plans.Calls == 3,
+                $"material: preparation owns its search and cache even with an owner supplied (batch={batch})");
+            _building.Batch?.Release();
+        }
+        _building = null;
+        plans.Dispose();
+        PlanC(world, player, new int2(50, 0), out _, materialPlans: plans);
+        Program.Check(plans.Calls == 3 && AITunnel.Calls == 16, "material: a disposed owner cannot be reopened on a fresh miss");
+        _building = outer;
+    }
+
+    private static void PlanCUnseenNonPollutionChecks(World world, Entity player, BuildContext outer)
+    {
+        var targetA = new int2(41, 13);
+        var targetB = new int2(42, 13);
+        AITunnel.Planner = (t, walkOnly) => null;
+        AITunnel.UnseenByTarget = t => t.x == targetA.x && t.y == targetA.y;
+
+        foreach (var mode in new[] { "in-build-batch", "in-build-direct", "out-of-build-direct" })
+        {
+            S = new State(97);
+            _building = mode == "in-build-batch"
+                ? new BuildContext { Batch = AITunnel.BeginBatch(world, player, default) }
+                : mode == "in-build-direct"
+                    ? new BuildContext { Batch = null }
+                    : null;
+            Time.realtimeSinceStartup += 60f;
+            AITunnel.Calls = 0;
+
+            var pA1 = PlanCWithUnseen(world, player, targetA, out _, out bool uA1);
+            var pB1 = PlanCWithUnseen(world, player, targetB, out _, out bool uB1);
+            // Clobber static LastUnseenBlocked to verify cache hit restores per-key value without static pollution.
+            AITunnel.LastUnseenBlocked = false;
+            var pA2 = PlanCWithUnseen(world, player, targetA, out _, out bool uA2);
+            bool lastAfterA2 = AITunnel.LastUnseenBlocked;
+            AITunnel.LastUnseenBlocked = true;
+            var pB2 = PlanCWithUnseen(world, player, targetB, out _, out bool uB2);
+            bool lastAfterB2 = AITunnel.LastUnseenBlocked;
+
+            Program.Check(pA1 == null && pB1 == null && pA2 == null && pB2 == null
+                && uA1 && !uB1 && uA2 && lastAfterA2 && !uB2 && !lastAfterB2
+                && AITunnel.Calls == 2,
+                $"PlanCWithUnseen non-pollution ({mode}): A(unseen=true) -> B(unseen=false) -> A(cache hit => true, last={lastAfterA2}) -> B(cache hit => false, last={lastAfterB2}), calls={AITunnel.Calls}");
+        }
+
+        AITunnel.UnseenByTarget = null;
+        AITunnel.Planner = null;
+        _building = outer;
+    }
+
+    // Delta-1 R2 (AheadPlan(true, true) & PrewarmKey(true, true) match WalkOnly across ahead-hit, unsliced, and direct)
+    // and N1 (PreparationChanged thrown mid-build cancels cleanly with 0 BuildFails, 0 LogError, and 0 disposed-Steps access).
+    private static void Delta1R2AndN1Checks(World world, Entity player, BuildContext outer)
+    {
+        var target = new int2(33, 9);
+        long pkBoth = PrewarmKey(target, walkOnly: true, noExplosive: true);
+        long pkWalkOnly = PrewarmKey(target, walkOnly: true, noExplosive: false);
+        long pkPolicyWalkOnly = PrewarmKey(target, PlanPolicy.WalkOnly);
+        long pkNoExp = PrewarmKey(target, PlanPolicy.NoExplosive);
+        Program.Check(pkBoth == pkWalkOnly && pkBoth == pkPolicyWalkOnly && pkBoth != pkNoExp,
+            $"Delta-1 R2 PrewarmKey(true,true) matches WalkOnly key (not NoExplosive): both={pkBoth} wo={pkWalkOnly} noExp={pkNoExp}");
+
+        TunnelPlan MakeLen(int n, bool wo)
+        {
+            var p = new TunnelPlan { walkOnly = wo };
+            for (int i = 1; i <= n; i++) p.path.Add(new int2(i, 0));
+            return p;
+        }
+
+        // Case A: Wall-blocked target (walkOnly==true returns null, non-walkOnly noExplosive returns a wall-breaking 3-tile plan).
+        // AheadPlan(true, true) MUST run walk-only (null) and store under WalkOnly key so ahead-hit, unsliced, and direct ALL return null!
+        AITunnel.PolicyPlanner = (t, walkOnly, noExp, allowEdge, closeWall, strictEdge, maxFills) =>
+            walkOnly ? null : MakeLen(3, false);
+
+        // 1) Ahead-hit inside a build
+        S = new State(98);
+        var prepA = new Preparation(world, player, Time.realtimeSinceStartup, "r2a", false, false);
+        prepA.Context.Batch = AITunnel.BeginBatch(world, player, default);
+        S.Preparation = prepA;
+        _building = prepA.Context;
+        _buildingJob = prepA;
+        Time.realtimeSinceStartup += 60f;
+        AITunnel.Calls = 0;
+        foreach (var _ in AheadPlan(target, walkOnly: true, noExplosive: true)) { }
+        int callsAfterAheadNull = AITunnel.Calls;
+        var aheadHitBothNull = PlanC(world, player, target, out _, walkOnly: true, noExplosive: true);
+        var aheadHitWoNull = PlanC(world, player, target, out _, walkOnly: true, noExplosive: false);
+        int callsAfterHitNull = AITunnel.Calls;
+        prepA.Dispose();
+        S.Preparation = null; _buildingJob = null;
+
+        // 2) Unsliced in-build (no AheadPlan)
+        S = new State(99);
+        _building = new BuildContext { Batch = AITunnel.BeginBatch(world, player, default) };
+        Time.realtimeSinceStartup += 60f;
+        var unslicedBothNull = PlanC(world, player, target, out _, walkOnly: true, noExplosive: true);
+        var unslicedWoNull = PlanC(world, player, target, out _, walkOnly: true, noExplosive: false);
+
+        // 3) Direct out-of-build
+        S = new State(100);
+        _building = null;
+        Time.realtimeSinceStartup += 60f;
+        var directBothNull = PlanC(world, player, target, out _, walkOnly: true, noExplosive: true);
+        var directWoNull = PlanC(world, player, target, out _, walkOnly: true, noExplosive: false);
+
+        bool r2BlockedParity = callsAfterAheadNull == 1 && callsAfterHitNull == 1
+            && aheadHitBothNull == null && aheadHitWoNull == null
+            && unslicedBothNull == null && unslicedWoNull == null
+            && directBothNull == null && directWoNull == null;
+
+        // Case B: Walk-only detour exists (len 9) while wall-breaking noExplosive is shorter (len 3).
+        // AheadPlan(true, true), unsliced, and direct ALL return the 9-tile walk-only detour!
+        AITunnel.PolicyPlanner = (t, walkOnly, noExp, allowEdge, closeWall, strictEdge, maxFills) =>
+            walkOnly ? MakeLen(9, true) : MakeLen(3, false);
+
+        S = new State(101);
+        var prepB = new Preparation(world, player, Time.realtimeSinceStartup, "r2b", false, false);
+        prepB.Context.Batch = AITunnel.BeginBatch(world, player, default);
+        S.Preparation = prepB;
+        _building = prepB.Context;
+        _buildingJob = prepB;
+        Time.realtimeSinceStartup += 60f;
+        AITunnel.Calls = 0;
+        foreach (var _ in AheadPlan(target, walkOnly: true, noExplosive: true)) { }
+        var aheadHitBothDetour = PlanC(world, player, target, out _, walkOnly: true, noExplosive: true);
+        var aheadHitWoDetour = PlanC(world, player, target, out _, walkOnly: true, noExplosive: false);
+        int callsDetour = AITunnel.Calls;
+        prepB.Dispose();
+        S.Preparation = null; _buildingJob = null;
+
+        S = new State(102);
+        _building = new BuildContext { Batch = AITunnel.BeginBatch(world, player, default) };
+        Time.realtimeSinceStartup += 60f;
+        var unslicedDetour = PlanC(world, player, target, out _, walkOnly: true, noExplosive: true);
+
+        S = new State(103);
+        _building = null;
+        Time.realtimeSinceStartup += 60f;
+        var directDetour = PlanC(world, player, target, out _, walkOnly: true, noExplosive: true);
+
+        bool r2DetourParity = callsDetour == 1
+            && aheadHitBothDetour != null && aheadHitBothDetour.walkOnly && aheadHitBothDetour.path.Count == 9
+            && ReferenceEquals(aheadHitBothDetour, aheadHitWoDetour)
+            && unslicedDetour != null && unslicedDetour.walkOnly && unslicedDetour.path.Count == 9
+            && directDetour != null && directDetour.walkOnly && directDetour.path.Count == 9;
+
+        Program.Check(r2BlockedParity && r2DetourParity,
+            $"Delta-1 R2 AheadPlan(true,true) matches WalkOnly across ahead-hit, unsliced, and direct (blocked={r2BlockedParity} detour={r2DetourParity})");
+
+        // Delta-1 N1 scheduler check: PreparationChanged thrown inside BuildCandidateSteps cancels preparation with BuildFails==0, Errors==0, and 0 disposed-enumerator crashes.
+        AITunnel.PolicyPlanner = null;
+        AITunnel.Planner = null;
+        _building = null;
+        _buildingJob = null;
+        int err0 = AIPlayerSpikeMod.Errors;
+        var prepChgState = new State(104) { ThrowPrepChanged = true, Units = 1, UnitMs = 0.5 };
+        Begin(prepChgState, world, player);
+        for (int i = 0; i < 10 && prepChgState.Preparation != null; i++)
+            Tick(prepChgState, world, player);
+        Program.Check(prepChgState.Preparation == null && prepChgState.BuildFails == 0 && prepChgState.Disposals >= 1 && AIPlayerSpikeMod.Errors == err0,
+            $"Delta-1 N1 StepPreparation handles PreparationChanged cleanly without BuildFailed or LogError (prepNull={prepChgState.Preparation == null} fails={prepChgState.BuildFails} disposals={prepChgState.Disposals} errs={AIPlayerSpikeMod.Errors - err0})");
+
+        _building = outer;
+    }
 }
 
 namespace Unity.Entities
@@ -872,6 +1200,7 @@ namespace Unity.Mathematics
     public static class math { public static int cmax(int2 v)=>Math.Max(v.x,v.y); public static int2 abs(int2 v)=>new int2(Math.Abs(v.x),Math.Abs(v.y)); public static int max(int a,int b)=>Math.Max(a,b); public static float distance(float2 a,float2 b)=>(float)Math.Sqrt((a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y)); }
 }
 namespace UnityEngine { public static class Time { public static int frameCount; public static float realtimeSinceStartup; } }
+public enum ObjectID { None = 0 }
 public sealed class TunnelPlan
 {
     public int toolShortRed, totalHits; public bool walkOnly; public readonly List<int2> path = new List<int2>();
@@ -890,9 +1219,9 @@ public sealed class AIObservation
 }
 public sealed class SeenEnemy { public Entity entity; public float dist; }
 public static class AIMemory { public static void Observe(World world, Entity player, float now, bool force) { } }
-// 3-지연.md / 6-끊김수정.md: the frame profiler is the real one (linked in the csproj since the live3 merge into scene-s0);
-// the planner state the scheduler names is the AIPlanner stub below
-public static class AIGoals { public static void RefreshGuidance(World world, Entity player) { } }
+public static class AITravel { public static void ObserveView(World world, Entity player, bool force = false) { } }
+// 3-지연.md / 6-끊김수정.md: the frame profiler is the real one (linked in the csproj since the live3 merge into scene-s0).
+public static class AIGoals { }
 public static class AIEdge
 {
     public static bool PlanActive, BreachPending;
@@ -904,9 +1233,25 @@ public enum SkillStatus { Running, Done, Failed }
 public class AISkill { public SkillStatus Status; public string Key = ""; }
 public static class AITunnel
 {
-    public static int LastToolShortRed, Calls;
+    public static int LastToolShortRed, Calls, DirectCalls;
+    public static AITunnelSearch.PlanBlockKind LastBlockKind;
+    public static bool LastUnseenBlocked;
+    internal sealed class MaterialPlans : IDisposable
+    {
+        internal bool Closed;
+        internal int Calls;
+        internal (string file, int line) Site;
+        public void Dispose() => Closed = true;
+    }
+    internal static TunnelPlan PlanMaterial(World world, Entity player, int2 target, out string why, MaterialPlans materialPlans, string callerFile, int callerLine)
+    {
+        materialPlans.Calls++;
+        materialPlans.Site = (callerFile, callerLine);
+        return Plan(world, player, target, out why, callerFile: callerFile, callerLine: callerLine);
+    }
     public sealed class PlanBatch
     {
+        public static bool WindowOff, MergeOff;
         public bool Changed;
         public int SearchCount, CapturedTileCount;
         public int WindowRadius = 40, FarPlans;   // 모드성능 S4: PREP window= far= (the real one: AITunnel.PlanBatch)
@@ -916,28 +1261,37 @@ public static class AITunnel
         public bool StepCapture(int budget) => true;
         public bool SearchesReady;
         public bool StepSearches(int budget) { SearchesReady = true; return true; }
-        public PlanJob BeginSinglePlan(int2 target, int damage = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false) { Calls++; if (walkOnly) WalkOnlyCalls++; return new PlanJob(Make(target, walkOnly)) { Throws = ThrowOnStep != null && ThrowOnStep(target) }; }
-        public PlanJob BeginPlan(int2 target, int damage = -1, bool allowEdge = false) { Calls++; return new PlanJob(Make(target, false)); }
-        public void BeginValidation() { }
-        public bool StepValidation(int budget) => true;
+        public PlanJob BeginSinglePlan(int2 target, int damage = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, bool strictEdge = false, int maxFills = -1) { Calls++; if (walkOnly) WalkOnlyCalls++; var p = Make(target, walkOnly, noExplosive, allowEdge, closeWall, strictEdge, maxFills); return new PlanJob(p, p == null && UnseenByTarget != null && UnseenByTarget(target)) { Throws = ThrowOnStep != null && ThrowOnStep(target) }; }
+        public PlanJob BeginPlan(int2 target, int damage = -1, bool allowEdge = false) { Calls++; var p = Make(target, false); return new PlanJob(p, p == null && UnseenByTarget != null && UnseenByTarget(target)); }
         public string MergeSummary() { if (released) ReadAfterRelease++; return "0/0/0/0"; }   // mergesearch: the PREP merge= field (the real one: AITunnel.PlanBatch)
         // alloc1 (impl-5.md A1·A2): the preparation gives its batch back once, after the PREP counts were read
         bool released; public static int Releases, DoubleReleases, ReadAfterRelease;
         public void Release() { if (released) DoubleReleases++; released = true; Releases++; }
     }
-    public static PlanBatch BeginBatch(World world, Entity player, int2 pos) => new PlanBatch();
+    public static PlanBatch BeginBatch(World world, Entity player, int2 pos) => new PlanBatch { Changed = AIBrain.ChangeTerrainAtCapture };
     // 검수 F1 checks: the route a target gets (dig plan or walk-only plan); default an open route
     public static Func<int2, bool, TunnelPlan> Planner;
+    public static Func<int2, bool> UnseenByTarget;
+    public static Func<int2, bool, bool, bool, Func<int2, ObjectID, bool>, bool, int, TunnelPlan> PolicyPlanner;
     public static int WalkOnlyCalls;
-    private static TunnelPlan Make(int2 target, bool walkOnly) { var p = Planner != null ? Planner(target, walkOnly) : new TunnelPlan(); if (p != null) p.walkOnly = walkOnly; return p; }
+    private static TunnelPlan Make(int2 target, bool walkOnly, bool noExplosive = false, bool allowEdge = false, Func<int2, ObjectID, bool> closeWall = null, bool strictEdge = false, int maxFills = -1)
+    {
+        var p = PolicyPlanner != null ? PolicyPlanner(target, walkOnly, noExplosive, allowEdge, closeWall, strictEdge, maxFills)
+            : Planner != null ? Planner(target, walkOnly) : new TunnelPlan();
+        if (p != null) p.walkOnly = walkOnly;
+        return p;
+    }
     public sealed class PlanJob
     {
         private readonly TunnelPlan result;
+        private readonly bool unseenBlocked;
         public PlanJob() { result = new TunnelPlan(); }
-        public PlanJob(TunnelPlan result) { this.result = result; }
+        public PlanJob(TunnelPlan result, bool unseenBlocked = false) { this.result = result; this.unseenBlocked = unseenBlocked; }
         public bool Changed => false;
         public TunnelPlan Result => result;
         public string Reason => "stub";
+        public AITunnelSearch.PlanBlockKind BlockKind => result == null ? AITunnelSearch.PlanBlockKind.Other : AITunnelSearch.PlanBlockKind.None;
+        public bool UnseenBlocked => unseenBlocked;
         public bool Throws;   // 6-끊김수정.md: a stepped search that fails (prewarm exception case)
         public bool Step(int budget) { if (Throws) throw new InvalidOperationException("injected search failure"); return true; }
         public void RunUntilDone() { }
@@ -945,20 +1299,27 @@ public static class AITunnel
     }
     public static Func<int2, bool> ThrowOnStep;
     public static int Abandoned;
-    public static TunnelPlan Plan(World world, Entity player, int2 target, out string why, int damage = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, string callerFile = "", int callerLine = 0) { Calls++; if (walkOnly) WalkOnlyCalls++; why="stub"; return Make(target, walkOnly); }
+    public static TunnelPlan Plan(World world, Entity player, int2 target, out string why, int damage = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, bool strictEdge = false, int maxFills = -1, string callerFile = "", int callerLine = 0) { Calls++; DirectCalls++; if (walkOnly) WalkOnlyCalls++; why="stub"; var p = Make(target, walkOnly, noExplosive, allowEdge, closeWall, strictEdge, maxFills); LastUnseenBlocked = p == null && UnseenByTarget != null && UnseenByTarget(target); return p; }
     public static PlanJob BeginPlan(World world, Entity player, int2 target, int damage = -1, bool allowEdge = false) => new PlanJob();
 }
+public sealed class MoveRunParams
+{
+    public const int DefaultDigBlindMaxWalls = 16, DefaultDigBlindMaxFills = 16, DefaultDigBlindMaxWalkTiles = 200;
+    public float DriftTiles = 10f, BlindRoundTimeoutSeconds = 90f;
+    public int DigBlindMaxWalls = DefaultDigBlindMaxWalls, DigBlindMaxFills = DefaultDigBlindMaxFills, DigBlindMaxWalkTiles = DefaultDigBlindMaxWalkTiles;
+    public bool DigBlindUnlimitedWalls;
+    public float DigPendingWaitSeconds = 2f;
+    public MoveRunParams Clone() => (MoveRunParams)MemberwiseClone();
+    public static readonly MoveRunParams Default = new MoveRunParams();
+}
+public static class WayMemoryParams { public const float DefaultBlindNearSeconds = 300f; }
 // scene replay S0b: the window and the scene events the scheduler touches (the real ones: AILiveWorld.cs, AISceneLog.cs)
 public sealed class AILiveWorld { public static AILiveWorld Active; public AIWCapture Capture; public double SnapMs; }
 // S0 code review F1: the wide capture and the hooks' time the scheduler leaves out of its budget, and the event wrapper
 public sealed class AIWCapture { public double Ms, HookMs, StateMs, MemMs, TileMs; public AIWState.Frame Frame; }
 public static class AIWState { public static double HookMs; public sealed class Frame { public bool Reset; } }
-public static class AIPlanner { public static bool OnTheWay => false; }
-public static class AITestSwitches { public static bool TrimOff; }   // 검수 S3: the trim switch the prewarm reads (real one: AITestSwitches.cs)
-public static partial class AIBrain { static void SceneEvent(string kind, params KeyValuePair<string, object>[] f) => AISceneLog.Event(kind, AISceneLog.LastId(""), f); }
-public static class AISceneLog { public static bool On = true; public static int Events; public static string LastId(string agent) => ""; public static void Event(string kind, string id, params KeyValuePair<string, object>[] f) { Events++; } public static void ObservationCost(string agent, double ms) { } }
-public static class AIScene { public static KeyValuePair<string, object> F(string k, object v) => new KeyValuePair<string, object>(k, v); }
-public static class AIAgent { public sealed class Agent { public string Id = "ai"; } public static readonly Agent Cur = new Agent(); }
+public static partial class AIBrain { internal sealed class FarmBuildBox { } internal sealed class MaintBuildBox { } internal struct FollowHostState { } }
+public static class AISceneLog { public static bool On = true; public static void ObservationCost(double ms) { } }
 public static class AIPlayerSpikeMod
 {
     public static int Errors;

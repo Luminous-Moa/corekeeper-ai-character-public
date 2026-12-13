@@ -647,22 +647,34 @@ public sealed class FakeFarmGame : IFarmGame
         Log.Add($"LEAK-CHECK walk to {P(_stand)}");
         return true;
     }
-    public FarmNav WalkTick(out float2 move)
+    public int DoorHoldFrames;
+    public float2 DoorFace;
+    public int DoorUsePress, DoorNudge;
+    public float2? DoorPostBody;
+    public FarmNav WalkTick(bool arriveNow, out FarmWalkInput wi)
     {
-        move = float2.zero; FarmNav r;
+        wi = default; FarmNav r;
         float tol = Attacking ? AIFarmApproach.HitTolerance : 0.45f;
         float dt = Now - _navLast; _navLast = Now; _navFrames++;
         if (NavFail) r = FarmNav.Failed;
-        else if (ArriveAt.HasValue) { if (_navFrames > ArriveFrames) { Body = ArriveAt.Value; r = FarmNav.Arrived; } else { move = math.normalizesafe((float2)_stand - Body); r = FarmNav.Moving; } }
+        else if (DoorHoldFrames > 0)
+        {
+            DoorHoldFrames--;
+            wi = new FarmWalkInput { Move = math.normalizesafe((float2)_stand - Body), Face = DoorFace, UsePress = DoorUsePress, Nudge = DoorNudge };
+            r = FarmNav.Moving;
+            if (DoorHoldFrames == 0 && DoorPostBody.HasValue) Body = DoorPostBody.Value;
+        }
+        else if (arriveNow) r = FarmNav.Arrived;
+        else if (ArriveAt.HasValue) { if (_navFrames > ArriveFrames) { Body = ArriveAt.Value; r = FarmNav.Arrived; } else { wi.Move = math.normalizesafe((float2)_stand - Body); r = FarmNav.Moving; } }
         else
         {
             float2 to = (float2)_stand - Body; float dist = math.length(to);
             if (dist <= tol) r = FarmNav.Arrived;
             else
             {
-                move = to / dist; float step = Speed * dt;
+                wi.Move = to / dist; float step = Speed * dt;
                 // the stand reached: stops at a point within the tolerance (not exactly the centre)
-                Body = step >= dist - tol * 0.6f ? (float2)_stand - move * (tol * 0.6f) : Body + move * step;
+                Body = step >= dist - tol * 0.6f ? (float2)_stand - wi.Move * (tol * 0.6f) : Body + wi.Move * step;
                 r = FarmNav.Moving;
             }
         }

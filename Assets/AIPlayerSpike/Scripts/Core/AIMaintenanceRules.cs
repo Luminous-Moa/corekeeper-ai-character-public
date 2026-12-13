@@ -11,6 +11,14 @@ public static class AIMaintenanceRules
     public static bool IsFacility(string kind) => kind == FacilityName("repair") || kind == FacilityName("upgrade");
     public static int CountFor(int count) => count == -1 ? 1 : count;
 
+    public const string SlotsItemExclusiveWhy = "maintain repair에서 slots와 item은 함께 쓸 수 없음 — slots 또는 item 중 하나만 남기세요";
+    public const string AutoRepairThresholdHint = "(내구도 60% 이상 장비는 slot 또는 slots로 직접 지정)";
+    public static string NoAutoRepairTargetWords => "수리 대상 장비가 없음" + AutoRepairThresholdHint;
+    public static string UpgradeForm(string item, int slot)
+        => string.IsNullOrEmpty(item) || item == "null" || slot < 0
+            ? "업그레이드(upgrade)는 item과 slot을 둘 다 지정해야 함(정확한 칸과 그 칸의 물건 이름)"
+            : null;
+
     public static string Check(PlanStep step)
     {
         if (step == null || step.Do != "maintain") return "장비 정비 목표가 아님";
@@ -20,7 +28,38 @@ public static class AIMaintenanceRules
         if (step.Keep != -1 || AILifeGoalForm.Text(step.Second) != null) return "정비는 keep/second를 받지 않음";
         if (step.Slot < -1) return "정비 slot은 정확 절대 슬롯의 0 이상 정수";
         if (item == AILifeGoalForm.InvalidSelector || where == AILifeGoalForm.InvalidSelector) return "정비 item/where는 문자열이어야 함";
+        if (step.SlotsInvalid) return "정비 slots는 1..64개의 중복 없는 0 이상 정수 배열이어야 함";
+        if (step.AllInvalid) return "정비 all은 true/false 불리언이어야 함";
+        if (mode != "repair")
+        {
+            if (step.Slots != null) return "정비 slots는 repair 모드에서만 가능";
+            if (step.All || step.AllGiven) return "정비 all은 repair 모드에서만 가능";
+        }
+        else
+        {
+            if (step.Slots != null)
+            {
+                if (step.Slots.Length == 0 || step.Slots.Length > 64) return "정비 slots는 1..64개의 중복 없는 0 이상 정수 배열이어야 함";
+                var seen = new System.Collections.Generic.HashSet<int>();
+                for (int i = 0; i < step.Slots.Length; i++)
+                {
+                    if (step.Slots[i] < 0 || !seen.Add(step.Slots[i]))
+                        return "정비 slots는 1..64개의 중복 없는 0 이상 정수 배열이어야 함";
+                }
+                if (step.Slot >= 0) return "maintain repair에서 slot과 slots는 함께 쓸 수 없음";
+                if (item != null) return SlotsItemExclusiveWhy;
+                if (step.All) return "maintain repair에서 slots와 all은 함께 쓸 수 없음";
+                if (step.CountGiven || step.Count != -1) return "maintain repair에서 slots와 count는 함께 쓸 수 없음";
+            }
+            if (step.All)
+            {
+                if (step.Slot >= 0) return "maintain repair에서 slot과 all은 함께 쓸 수 없음";
+                if (step.Slots != null) return "maintain repair에서 slots와 all은 함께 쓸 수 없음";
+                if (step.CountGiven || step.Count != -1) return "maintain repair에서 all과 count는 함께 쓸 수 없음";
+            }
+        }
         if (where != null && !AILifeGoalForm.Facility(where, "station") && !BareStation(where)) return "정비 where는 station:<ObjectID>@x,y(아는 시설이 하나면 station:<ObjectID>)";
+        if (mode == "upgrade") return UpgradeForm(item, step.Slot);
         if (mode == "salvage") return SalvageForm(item, step.Slot);
         return null;
     }
@@ -32,11 +71,19 @@ public static class AIMaintenanceRules
         => string.IsNullOrEmpty(item) || slot < 0 ? "분해(salvage)는 되돌릴 수 없어 item과 slot을 둘 다 지정해야 함(가방의 정확한 칸과 그 칸의 물건 이름)" : null;
     // Whether the slot's item is the one the goal named (name before "#"); null when it is.
     public static string SalvageTarget(string goalItem, int goalSlot, string slotItem, int slot)
+        => SalvageTarget(goalItem, goalSlot, slotItem, slot, out _);
+    public static string SalvageTarget(string goalItem, int goalSlot, string slotItem, int slot, out string shape)
     {
-        if (string.IsNullOrEmpty(goalItem) || goalSlot < 0) return SalvageForm(goalItem, goalSlot);
-        if (slot != goalSlot) return $"분해 목표의 칸은 {goalSlot}(고른 칸 {slot}) — 다른 칸의 물건을 분해하지 않음";
-        return goalItem.Split('#')[0] == slotItem ? null
-            : $"분해 목표의 칸 {goalSlot}에 {(string.IsNullOrEmpty(slotItem) || slotItem == "None" ? "아무것도 없음" : slotItem)}(목표는 {goalItem}) — 다른 물건을 분해하지 않음";
+        if (string.IsNullOrEmpty(goalItem) || goalSlot < 0) { string w = SalvageForm(goalItem, goalSlot); shape = w; return w; }
+        if (slot != goalSlot)
+        {
+            shape = "분해 목표의 칸은 #(고른 칸 #) — 다른 칸의 물건을 분해하지 않음";
+            return $"분해 목표의 칸은 {goalSlot}(고른 칸 {slot}) — 다른 칸의 물건을 분해하지 않음";
+        }
+        if (goalItem.Split('#')[0] == slotItem) { shape = null; return null; }
+        string shown = string.IsNullOrEmpty(slotItem) || slotItem == "None" ? "아무것도 없음" : slotItem;
+        shape = $"분해 목표의 칸 #에 {shown}(목표는 {goalItem}) — 다른 물건을 분해하지 않음";
+        return $"분해 목표의 칸 {goalSlot}에 {shown}(목표는 {goalItem}) — 다른 물건을 분해하지 않음";
     }
     // Where the item may be when it is salvaged: a bag or pouch slot that is not the hand. A worn piece is taken off
     // first and the held thing put away first (separate, visible decisions; a salvage never strips the AI by itself).
@@ -85,11 +132,16 @@ public static class AIMaintenanceRules
     // each goes onto a stack of its kind or into an empty slot, else it is dropped at the feet (CreateObject :416-428).
     // emptyAfterPut: empty main-bag slots once the item has left the bag. Every material that can come (max > 0) and
     // has no stack to join needs a slot of its own, and so does the ScrapPart when no stack of it has room.
+    [ThreadStatic] public static string LastRoomShape;
     public static string SalvageRoom(int emptyAfterPut, bool scrapStackHasRoom, int materialsWithoutStack)
+        => SalvageRoom(emptyAfterPut, scrapStackHasRoom, materialsWithoutStack, out _);
+    public static string SalvageRoom(int emptyAfterPut, bool scrapStackHasRoom, int materialsWithoutStack, out string shape)
     {
         int need = (scrapStackHasRoom ? 0 : 1) + Math.Max(0, materialsWithoutStack);
-        return need <= emptyAfterPut ? null
-            : $"분해 결과물이 가방에 들어갈 자리가 모자람(새 칸 {need}개 필요: 폐품 조각 {(scrapStackHasRoom ? "기존 묶음에 합쳐짐" : "1칸")}, 묶음 없는 반환 재료 {Math.Max(0, materialsWithoutStack)}종; 분해 뒤 빈칸 {emptyAfterPut}개) — 넘치면 게임이 발밑에 떨어뜨리므로 가방을 비운 뒤 분해";
+        if (need <= emptyAfterPut) { shape = null; LastRoomShape = null; return null; }
+        shape = $"분해 결과물이 가방에 들어갈 자리가 모자람(새 칸 #개 필요: 폐품 조각 {(scrapStackHasRoom ? "기존 묶음에 합쳐짐" : "#칸")}, 묶음 없는 반환 재료 #종; 분해 뒤 빈칸 #개) — 넘치면 게임이 발밑에 떨어뜨리므로 가방을 비운 뒤 분해";
+        LastRoomShape = shape;
+        return $"분해 결과물이 가방에 들어갈 자리가 모자람(새 칸 {need}개 필요: 폐품 조각 {(scrapStackHasRoom ? "기존 묶음에 합쳐짐" : "1칸")}, 묶음 없는 반환 재료 {Math.Max(0, materialsWithoutStack)}종; 분해 뒤 빈칸 {emptyAfterPut}개) — 넘치면 게임이 발밑에 떨어뜨리므로 가방을 비운 뒤 분해";
     }
     // The last usable pick or weapon is not salvaged, hold record or not: usable = not broken. A broken one may go.
     // othersUsable: other not-broken items of the same use (mining / weapon) in the bag, pouches and hand.
@@ -300,6 +352,8 @@ public static class AIMaintenanceRules
     // id (0 = empty), amount, stackable. freed: the put will empty one of these slots (the item's own). A stack "has room"
     // when the most that can come still fits under the game's 9999 (CreateObject :411-412); the smallest stack of a kind.
     public static string SalvageRoomSeen(int slots, Func<int, (int id, int amount, bool stackable)> slot, bool freed, int scrapId, int scrap, int parts, Func<int, (int id, int max)> part)
+        => SalvageRoomSeen(slots, slot, freed, scrapId, scrap, parts, part, out _);
+    public static string SalvageRoomSeen(int slots, Func<int, (int id, int amount, bool stackable)> slot, bool freed, int scrapId, int scrap, int parts, Func<int, (int id, int max)> part, out string shape)
     {
         int empty = 0; var smallest = new System.Collections.Generic.Dictionary<int, int>();
         for (int i = 0; i < slots; i++)
@@ -317,7 +371,7 @@ public static class AIMaintenanceRules
             var p = part(j);
             if (p.id != scrapId && p.max > 0 && !(smallest.TryGetValue(p.id, out int n) && n + p.max <= 9999)) without++;
         }
-        return SalvageRoom(empty, scrapRoom, without);
+        return SalvageRoom(empty, scrapRoom, without, out shape);
     }
     // M6 of the review: SalvageLastTool from what is carried. other(i) for i < slots: whether that slot counts at all (not
     // the item's own slot, not empty), and its broken / mines / weapon. A broken other one is not usable.
@@ -344,8 +398,8 @@ public static class AIMaintenanceRules
         for (int i = 8; i < where.Length; i++) if (!char.IsLetterOrDigit(where[i]) && where[i] != '_') return false;
         return true;
     }
-    // The where a maintenance step runs at: a full station:<ID>@x,y as given; none or the kind only → the one known station
-    // of that kind (seen or remembered, ids "station:<ID>@x,y"); several or none → null and the reason (the choice it needs).
+    // Resolves the maintenance station where selector: exact coordinate stays as given; bare or empty resolves to
+    // the sole known station when 1 exists, passes bare through when 2 or more exist, and fails when 0 exist.
     public static string ResolveWhere(string where, string facility, System.Collections.Generic.IEnumerable<string> known, out string why)
     {
         why = null;
@@ -355,29 +409,29 @@ public static class AIMaintenanceRules
         var list = new System.Collections.Generic.List<string>();
         if (known != null) foreach (var k in known) if (k != null && k.StartsWith(kind + "@", StringComparison.Ordinal) && !list.Contains(k)) list.Add(k);
         if (list.Count == 1) return list[0];
-        why = list.Count == 0 ? $"정비 시설 {facility}이(가) 현재 관측·기억에 없음(가서 보거나 놓아야 함)"
-            : $"정비 시설 {facility}이(가) {list.Count}곳({string.Join(", ", list)})이라 어느 곳인지 정해야 함(where={kind}@x,y)";
+        if (list.Count >= 2) return string.IsNullOrEmpty(where) ? kind : where;
+        why = $"정비 시설 {facility}이(가) 현재 관측·기억에 없음(가서 보거나 놓아야 함)";
         return null;
     }
-    // 실기결함 검수 1 M1 (2026-11-10): whether a choice's where is the goal's. A goal that named the kind only ("station:UpgradeForge",
-    // no tile known for sure when it was set) takes any station of that kind ("station:UpgradeForge@x,y"); a full where takes
-    // that station only; no where on either side takes any. Before, the kind-only goal compared its text with the choice's
-    // full where, so its own direct choice never counted, the goal never ended and the upgrade could be chosen again.
     public static bool WhereMatches(string goalWhere, string choiceWhere)
     {
         if (string.IsNullOrEmpty(goalWhere) || string.IsNullOrEmpty(choiceWhere) || goalWhere == choiceWhere) return true;
         return BareStation(goalWhere) && choiceWhere.StartsWith(goalWhere + "@", StringComparison.Ordinal);
     }
-    // M1: the where a maintenance goal is kept with — a kind-only where becomes the one known station of that kind (so the
-    // goal line and the upper report name the actual place); several or none known: kept as given (WhereMatches takes any of
-    // that kind, and the direct choice says which to name, ResolveWhere). A full or left-out where stays as given.
+    // Preserves a bare station kind without pinning it to coordinates so execution selects dynamically.
     public static string GoalWhere(string where, string facility, System.Collections.Generic.IEnumerable<string> known)
-        => BareStation(where) ? ResolveWhere(where, facility, known, out _) ?? where : where;
+        => where;
     // 가방상자 실기결함 2: a slot-given maintenance goal keeps the item it named when it was set (AIGoals.SetGoal fills it):
     // after the AI wore the IronHelm of slot 12 the slot held its CopperHelm, and the goal would have upgraded that instead.
     public static string SlotItemChanged(string goalItem, string slotItem, int slot)
-        => string.IsNullOrEmpty(goalItem) || goalItem.Split('#')[0] == slotItem ? null
-            : $"정비 목표의 장비 칸 {slot}에 이제 {(string.IsNullOrEmpty(slotItem) || slotItem == "None" ? "아무것도 없음" : slotItem)}(목표를 정할 때 {goalItem}) — 다른 장비를 정비하지 않음; {goalItem}이(가) 있는 칸으로 목표를 다시 정해야 함";
+        => SlotItemChanged(goalItem, slotItem, slot, out _);
+    public static string SlotItemChanged(string goalItem, string slotItem, int slot, out string shape)
+    {
+        if (string.IsNullOrEmpty(goalItem) || goalItem.Split('#')[0] == slotItem) { shape = null; return null; }
+        string shown = string.IsNullOrEmpty(slotItem) || slotItem == "None" ? "아무것도 없음" : slotItem;
+        shape = $"정비 목표의 장비 칸 #에 이제 {shown}(목표를 정할 때 {goalItem}) — 다른 장비를 정비하지 않음; {goalItem}이(가) 있는 칸으로 목표를 다시 정해야 함";
+        return $"정비 목표의 장비 칸 {slot}에 이제 {shown}(목표를 정할 때 {goalItem}) — 다른 장비를 정비하지 않음; {goalItem}이(가) 있는 칸으로 목표를 다시 정해야 함";
+    }
 
     public static int RepairConfirmed(bool sameIdentity, int beforeAmount, int afterAmount, int expectedMax)
         => sameIdentity && expectedMax > 0 && beforeAmount < expectedMax && afterAmount == expectedMax ? 1 : 0;
@@ -398,6 +452,71 @@ public static class AIMaintenanceRules
 
     public static bool RecoveryCompletesUpgrade(bool observedUpgrade, bool sameGoalReference, int pendingGoalRevision, int currentGoalRevision)
         => observedUpgrade && sameGoalReference && pendingGoalRevision == currentGoalRevision;
+
+    // Classifies an upgrade pending record after its posted request is processed:
+    // 0 = intact (clear Lost), 1 = own take settled (ownTakeDone), 2 = unrecoverable loss (lostReason).
+    public static int JudgePendingLoss(
+        bool sameItem, bool postedTake, bool arrivedSeen, bool heldNow, bool slotEmpty,
+        string itemText, string slotItemText, out string ownTakeDone, out string lostReason)
+    {
+        ownTakeDone = null;
+        lostReason = null;
+        if (sameItem) return 0;
+        if (postedTake)
+        {
+            if (arrivedSeen || heldNow)
+            {
+                ownTakeDone = heldNow
+                    ? $"자기 회수 요청 처리 확인, 장비 {itemText}가 이 캐릭터에게 들어온 것을 봄(지금 지님)"
+                    : $"자기 회수 요청 처리 확인, 장비 {itemText}가 이 캐릭터에게 들어온 것을 봤고 그 뒤 옮겨짐(옮긴 곳은 이 기록으로 확인하지 않음)";
+                return 1;
+            }
+            if (slotEmpty)
+            {
+                ownTakeDone = "자기 회수 요청 처리 확인, 자기 업그레이드 칸 비어 있음(회수됨; 이후 이동은 이 기록으로 확인하지 않음)";
+                return 1;
+            }
+            lostReason = $"자기 회수 요청은 처리됐지만 장비가 이 캐릭터에게 들어온 것을 보지 못함(자기 업그레이드 칸에 다른 물건 {slotItemText})";
+            return 2;
+        }
+        lostReason = slotEmpty ? "자기 업그레이드 칸이 비어 있음" : $"자기 업그레이드 칸에 다른 물건({slotItemText})";
+        return 2;
+    }
+
+    public const int PendingLossHold = -1, PendingLossNormal = 0, PendingLossTakeDone = 1, PendingLossConfirmed = 2;
+
+    // Applies one observation to pending loss state: holds preserve pending without confirming loss,
+    // normal/take-done observations clear Lost, and only direct loss observations set LostFresh.
+    public static int StepPendingLoss(
+        bool canObserve, bool slotMatches, bool readOk,
+        bool sameItem, bool postedTake, bool arrivedSeen, bool heldNow, bool slotEmpty,
+        string itemText, string slotItemText,
+        ref string lost, ref bool lostFresh, out string ownTakeDone)
+    {
+        ownTakeDone = null;
+        lostFresh = false;
+        if (!canObserve)
+        {
+            lost = null;
+            return PendingLossNormal;
+        }
+        if (!slotMatches || !readOk)
+            return PendingLossHold;
+        int verdict = JudgePendingLoss(sameItem, postedTake, arrivedSeen, heldNow, slotEmpty, itemText, slotItemText, out ownTakeDone, out string nextLost);
+        if (verdict == 1)
+        {
+            lost = null;
+            return PendingLossTakeDone;
+        }
+        if (verdict == 0 || nextLost == null)
+        {
+            lost = null;
+            return PendingLossNormal;
+        }
+        lost = nextLost;
+        lostFresh = true;
+        return PendingLossConfirmed;
+    }
 
     // ------------------------------------------------------------------ 결함 8 (base14g 실기 2026-11-15, defect8.md)
     // The maintenance line of the report (AIMaintenance.Report) carries the last result sentence (State.LastResult) with

@@ -95,8 +95,8 @@ public sealed class SiHit
 {
     public string Kind = "", BaseId = "", BaseLabel = "";
     public int N;                                                     // counted: new idle stations + other members' items, one per station
-    public readonly List<string> Removed = new List<string>();        // the steps taken out, as given
-    public readonly List<string> Reduced = new List<string>();        // "'place X base 2'를 1개로"
+    public readonly List<StepRefFact> Removed = new List<StepRefFact>();   // the steps taken out, as given
+    public readonly List<SiReduced> Reduced = new List<SiReduced>();  // the steps cut, each with the count it was cut to
     public readonly List<string> NewAt = new List<string>();          // (a) "@1,-10, Grok이 놓음"
     public readonly List<string> Claims = new List<string>();         // (b) "만듦·Claude 가방"
     public readonly List<string> ClaimMembers = new List<string>();
@@ -104,6 +104,81 @@ public sealed class SiHit
     public int FirstIndex = int.MaxValue;                             // the first step index of the kind in the plan as given
     public bool Used;
 }
+/// <summary>A station step cut: the step as it was then and the count it was cut to.</summary>
+public sealed class SiReduced
+{
+    public StepRefFact Step { get; }
+    public int To { get; }
+
+    public SiReduced(StepRefFact step, int to) { Step = step ?? StepRefFact.None; To = to; }
+
+    // "'place Furnace 2'를 1개로"
+    public string Text => $"'{Step.Text}'{StationIntentRules.Reul(Step.Text)} {To}개로";
+}
+
+public sealed class SiHitSnap
+{
+    public IReadOnlyList<StepRefFact> Removed { get; }
+    public IReadOnlyList<SiReduced> Reduced { get; }
+    public bool HasNewOnBoard { get; }
+    public IReadOnlyList<string> ClaimMembers { get; }
+
+    public SiHitSnap(
+        IReadOnlyList<StepRefFact> removed,
+        IReadOnlyList<SiReduced> reduced,
+        bool hasNewOnBoard,
+        IReadOnlyList<string> claimMembers)
+    {
+        Removed = StepRefFact.Copy(removed);
+        Reduced = EventLists.Of(reduced, null);
+        HasNewOnBoard = hasNewOnBoard;
+        ClaimMembers = EventLists.Strings(claimMembers);
+    }
+}
+
+public sealed class SiEventSnap
+{
+    private static readonly IReadOnlyList<SiHitSnap> EmptyHits = Array.AsReadOnly(new SiHitSnap[0]);
+
+    public bool AllDropped { get; }
+    public IReadOnlyList<SiHitSnap> Hits { get; }
+
+    public SiEventSnap(bool allDropped, IReadOnlyList<SiHitSnap> hits)
+    {
+        AllDropped = allDropped;
+        if (hits == null || hits.Count == 0)
+        {
+            Hits = EmptyHits;
+        }
+        else
+        {
+            var arr = new SiHitSnap[hits.Count];
+            for (int i = 0; i < hits.Count; i++)
+            {
+                var h = hits[i];
+                arr[i] = h == null
+                    ? new SiHitSnap(null, null, false, null)
+                    : new SiHitSnap(h.Removed, h.Reduced, h.HasNewOnBoard, h.ClaimMembers);
+            }
+            Hits = Array.AsReadOnly(arr);
+        }
+    }
+
+    public static SiEventSnap From(SiPending p)
+    {
+        if (p == null) return new SiEventSnap(false, null);
+        var hits = new SiHitSnap[p.Hits.Count];
+        for (int i = 0; i < p.Hits.Count; i++)
+        {
+            var h = p.Hits[i];
+            hits[i] = h == null
+                ? new SiHitSnap(null, null, false, null)
+                : new SiHitSnap(h.Removed, h.Reduced, h.NewAt.Count > 0, h.ClaimMembers);
+        }
+        return new SiEventSnap(p.AllDropped, hits);
+    }
+}
+
 public sealed class SiPending
 {
     public string Source = ""; public bool AllDropped;
@@ -114,7 +189,7 @@ public sealed class SiPending
     public string LogText()
     {
         var parts = new List<string>();
-        foreach (var h in Hits) parts.Add($"{h.Kind}@{h.BaseId} n={h.N} out[{string.Join(", ", h.Removed)}]{(h.Reduced.Count > 0 ? $" cut[{string.Join(", ", h.Reduced)}]" : "")}{(h.NewAt.Count > 0 ? $" new[{string.Join(" ", h.NewAt)}]" : "")}{(h.ClaimMembers.Count > 0 ? $" taken[{string.Join(",", h.ClaimMembers)}]" : "")}");
+        foreach (var h in Hits) parts.Add($"{h.Kind}@{h.BaseId} n={h.N} out[{string.Join(", ", StepRefFact.Texts(h.Removed))}]{(h.Reduced.Count > 0 ? $" cut[{string.Join(", ", h.Reduced.ConvertAll(r => r.Text))}]" : "")}{(h.NewAt.Count > 0 ? $" new[{string.Join(" ", h.NewAt)}]" : "")}{(h.ClaimMembers.Count > 0 ? $" taken[{string.Join(",", h.ClaimMembers)}]" : "")}");
         return string.Join("; ", parts);
     }
 }
@@ -277,8 +352,8 @@ public static class StationIntentRules
                 if (i < 0) continue;
                 h.FirstIndex = Math.Min(h.FirstIndex, i);
                 int left = Math.Max(1, steps[i].Count) - use;
-                if (left <= 0) { drop.Add(i); h.Removed.Add(steps[i].Text); }
-                else { cutTo[i] = left; h.Reduced.Add($"'{steps[i].Text}'{Reul(steps[i].Text)} {left}개로"); }
+                if (left <= 0) { drop.Add(i); h.Removed.Add(StepRefFact.Of(steps[i])); }
+                else { cutTo[i] = left; h.Reduced.Add(new SiReduced(StepRefFact.Of(steps[i]), left)); }
             }
             if (t.Place >= 0 && !drop.Contains(t.Place)) { string ck = StationIntentState.CreditKey(t.Kind, t.BaseId); p.Credit[ck] = (p.Credit.TryGetValue(ck, out int d0) ? d0 : 0) + use; }
         }
@@ -299,10 +374,10 @@ public static class StationIntentRules
         var sb = new StringBuilder();
         if (h.Removed.Count > 0)
         {
-            string list = string.Join("·", h.Removed.ConvertAll(s => $"'{s}'"));
-            sb.Append($"계획에서 {list}{Reul(h.Removed[h.Removed.Count - 1])} 뺐음");
+            string list = string.Join("·", h.Removed.ConvertAll(s => $"'{s.Text}'"));
+            sb.Append($"계획에서 {list}{Reul(h.Removed[h.Removed.Count - 1].Text)} 뺐음");
         }
-        if (h.Reduced.Count > 0) sb.Append(h.Removed.Count > 0 ? ", " : "계획의 ").Append(string.Join("·", h.Reduced)).Append(" 줄였음");
+        if (h.Reduced.Count > 0) sb.Append(h.Removed.Count > 0 ? ", " : "계획의 ").Append(string.Join("·", h.Reduced.ConvertAll(r => r.Text))).Append(" 줄였음");
         var why = new List<string>();
         if (h.NewAt.Count > 0) why.Add($"답을 기다리는 동안 {where}에 {h.Kind}{I(h.Kind)} 생김({string.Join(" · ", h.NewAt)})");
         if (h.ClaimMembers.Count > 0)
@@ -348,18 +423,23 @@ public static class StationIntentRules
         sb.Append(' ').Append(SayMayDiffer);
         return sb.ToString();
     }
-    public static string EventText(SiPending p)
+    public static string EventText(SiPending p) => EventText(SiEventSnap.From(p));
+
+    public static string EventText(SiEventSnap snap)
     {
+        if (snap == null) return "";
         var parts = new List<string>();
-        foreach (var h in p.Hits)
+        foreach (var h in snap.Hits)
         {
             var why = new List<string>();
-            if (h.NewAt.Count > 0) why.Add("보고 뒤 기지에 생김");
+            if (h.HasNewOnBoard) why.Add("보고 뒤 기지에 생김");
             if (h.ClaimMembers.Count > 0) why.Add(string.Join("·", h.ClaimMembers) + " 먼저 맡음");
-            var what = new List<string>(h.Removed); what.AddRange(h.Reduced);
+            var what = new List<string>(h.Removed.Count + h.Reduced.Count);
+            for (int i = 0; i < h.Removed.Count; i++) what.Add(h.Removed[i].Text);
+            for (int i = 0; i < h.Reduced.Count; i++) what.Add(h.Reduced[i]?.Text ?? "");
             parts.Add($"{string.Join("·", what)}({string.Join(", ", why)})");
         }
-        return "시설 단계 뺌: " + string.Join(" / ", parts) + (p.AllDropped ? " — 계획 받지 않음" : "");
+        return "시설 단계 뺌: " + string.Join(" / ", parts) + (snap.AllDropped ? " — 계획 받지 않음" : "");
     }
 
     // ---- the call

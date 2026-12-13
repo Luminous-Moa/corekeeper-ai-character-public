@@ -101,6 +101,7 @@ public static class AIFillCrossGame
         var bans = AIWayLayer.Memory.FillBans();
         if (bans.Cells.Count > 0) caps.Banned = (x, y) => bans.Cells.Contains((x, y));
         if (bans.Kinds.Count > 0) caps.KindOff = k => bans.Kinds.Contains(k);   // 재검수 R1
+        caps.BanHash = AIFillCross.ComputeBanHash(bans.Cells, bans.Kinds);
         caps.StaleWhy = true;   // mapwhy: an out-of-view tile remembered blocked, walkable now, opens at StaleCost
         return caps;
     }
@@ -160,7 +161,7 @@ public static class AIFillCrossGame
             for (int dy = -r; dy <= r; dy++)
             {
                 var t = new int2(x + dx, y + dy);
-                if (!AIMemory.SeenTile(t)) continue;
+                if (!AITravel.Known(t)) continue;
                 tr.Read(t, out var c);
                 if (!c.HasWall) continue;
                 if (!names.TryGetValue(c.Wall.tileset, out string n))

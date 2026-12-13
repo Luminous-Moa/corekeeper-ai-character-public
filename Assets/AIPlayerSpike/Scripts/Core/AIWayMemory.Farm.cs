@@ -1,11 +1,9 @@
 // AIWayMemory.Farm — farm tile failure queries and summary words over AIWayMemory. Unity-free.
 using System;
 using System.Collections.Generic;
-using System.Text;
 
 public sealed partial class AIWayMemory
 {
-    public const int FarmAvoidedChars = 400;
     public const float FarmWhenStep = 30f;
 
     public static bool IsFarmShortReason(WayReason w)
@@ -99,44 +97,6 @@ public sealed partial class AIWayMemory
         if (counts.Count == 0) return "";
         string until = FarmUntilSummary(recs, me.Now);
         return string.Join(", ", counts.ConvertAll(c => $"{c.cause} {c.n}칸")) + (until == "" ? "" : "; " + until);
-    }
-
-    public string FarmAvoidedText(string act, string actWord, IList<(int x, int y)> tiles, IWayNow me)
-    {
-        if (tiles == null || tiles.Count == 0 || me == null) return null;
-        var groups = new List<(string cause, string why, bool same, List<((int x, int y) t, bool again)> items)>();
-        var recs = new List<WayFail>();
-        foreach (var t in tiles)
-        {
-            var r = AskFarmTile(WayChooser.Named, t.x, t.y, act, me).Rec;
-            if (r != null) recs.Add(r);
-            string cause = r != null && !string.IsNullOrEmpty(r.Ev.Blocks) ? r.Ev.Blocks : r != null ? WayNotes.Say(r.Reason) : "까닭 기록 없음";
-            string why = r != null && !string.IsNullOrEmpty(r.Words) ? r.Words : cause;
-            bool again = r != null && !float.IsPositiveInfinity(Cap(r)) && Cap(r) >= P.FarmAgainSeconds;
-            int i = groups.FindIndex(g => g.cause == cause);
-            if (i < 0) groups.Add((cause, why, true, new List<((int x, int y), bool)> { (t, again) }));
-            else { var g = groups[i]; g.items.Add((t, again)); groups[i] = (g.cause, g.why, g.same && g.why == why, g.items); }
-        }
-        string until = FarmUntilSummary(recs, me.Now);
-        var b = new StringBuilder($"{actWord} 칸 {tiles.Count}개는 최근 실패해 잠시 빼 둠{(until == "" ? "" : $"({until})")}: ");
-        int reserve = 0; foreach (var g in groups) reserve += g.cause.Length + 12;
-        for (int gi = 0; gi < groups.Count; gi++)
-        {
-            var g = groups[gi];
-            reserve -= g.cause.Length + 12;
-            if (gi > 0) b.Append(" / ");
-            string head = g.same && g.why != g.cause && b.Length + g.why.Length + reserve + 20 <= FarmAvoidedChars ? g.why : g.cause;
-            b.Append(head).Append(" —");
-            int shown = 0;
-            foreach (var it in g.items)
-            {
-                string tile = $" ({it.t.x},{it.t.y})" + (it.again ? "(다시 실패, 10분 뺌)" : "");
-                if (b.Length + tile.Length + reserve + 10 > FarmAvoidedChars) break;
-                b.Append(tile); shown++;
-            }
-            if (shown < g.items.Count) b.Append($" 외 {g.items.Count - shown}칸");
-        }
-        return b.ToString();
     }
 
     static string FarmActFromKey(string key)

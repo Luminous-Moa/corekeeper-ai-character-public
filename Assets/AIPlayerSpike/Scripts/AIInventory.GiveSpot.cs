@@ -70,8 +70,14 @@ public sealed partial class InventorySkill
     private string OtherTakenTail(World world, float now)
     {
         SpotMemo.Fail(_dropPosition.x, _dropPosition.z, now);
-        if (_otherTaker == Entity.Null) return "";
+        if (_otherTaker == Entity.Null) { PrepareFailure(AIGiveSpot.OtherTakenWords + "(재전송 없음)"); return ""; }
         var em = world.EntityManager;
-        return em.Exists(_otherTaker) ? $" — 가져간 쪽 {AITeammates.PlayerName(em, _otherTaker)}({_otherTaker})" : $" — 가져간 쪽 {_otherTaker}";
+        if (em.Exists(_otherTaker))
+        {
+            PrepareFailure(AIGiveSpot.OtherTakenWords + $"(재전송 없음) — 가져간 쪽 {AITeammates.PlayerName(em, _otherTaker)}(Entity(#:#))");
+            return $" — 가져간 쪽 {AITeammates.PlayerName(em, _otherTaker)}({_otherTaker})";
+        }
+        PrepareFailure(AIGiveSpot.OtherTakenWords + "(재전송 없음) — 가져간 쪽 Entity(#:#)");
+        return $" — 가져간 쪽 {_otherTaker}";
     }
 }

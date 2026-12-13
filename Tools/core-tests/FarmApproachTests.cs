@@ -58,17 +58,17 @@ public static class FarmApproachTests
             && a2.Arrive(new Unity.Mathematics.float2(1.41f, 1.0f), false, out _) && !a2.NeedWalk(new Unity.Mathematics.float2(1.5f, 1.5f), false);
         Program.Check(b0 && b1 && b2 && b3, "FA4. NeedWalk: > 1.2 before an arrival, > 1.5 after it; NewTile resets; an arrival without a move does not re-aim; the tool's per-axis overloads = cmax");
         // FA5: the mod's side by its source text
-        string f = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs");
+        string f = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.Skills.cs");
         string src = File.Exists(f) ? File.ReadAllText(f) : "";
         // farmfix A (2026-11-14): the walk takes the per-axis offset and whether this tile is hit (a tool keeps the cmax rule)
         // farmflow C1 (2026-11-15): the order moved unchanged into Core/AIFarmFlow.cs (FarmFlowTests run it); FarmSkill
         // reads the body again after a walk (IFarmGame.Off) and turns the walk act into the same BodyInput
         string fl = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "Core", "AIFarmFlow.cs");
         string flow = File.Exists(fl) ? File.ReadAllText(fl) : "";
-        bool ok5 = flow.Contains("if (_approach.NeedWalk(off, hit))") && flow.Contains("if (st == FarmNav.Moving) { _approach.Moving(); return FarmAct.Walk(move); }")
-            && flow.Contains("if (!_approach.Arrive(g.Off(true), hit, out bool reAim))") && flow.Contains("if (reAim) TileAt = now;")
+        bool ok5 = flow.Contains("bool needWalk = _approach.NeedWalk(off, hit);") && flow.Contains("if (needWalk || NavOn)") && flow.Contains("if (st == FarmNav.Moving) { _approach.Moving(); return FarmAct.Walk(wi); }")
+            && flow.Contains("if (!_approach.Arrive(g.Off(true), hit, out bool reAim) && needWalk)") && flow.Contains("if (reAim) TileAt = now;")
             && flow.Contains("TileAt = now; _approach.NewTile();") && !flow.Contains("else if (NavOn) { g.StopWalk(); NavOn = false; TileAt = now; }")
-            && flow.Contains("case FarmActKind.Walk: return new FarmOut { Input = new FarmInput { move = a.Move, slot = -1 } };") && src.Contains("if (reread) _me = AIBody.Pos(server, player);")
+            && flow.Contains("case FarmActKind.Walk: return new FarmOut { Input = new FarmInput { move = a.Move, face = a.Face, usePress = a.UsePress, nudge = a.Nudge, slot = -1 } };") && src.Contains("if (reread) _me = AIBody.Pos(server, player);")
             && src.Contains("return math.abs((float2)t - _me.xz);");
         Program.Check(ok5, "FA5. AIFarm.cs: FarmSkill walks by AIFarmApproach, re-aims only after a walk that moved, resets it per tile");
     }

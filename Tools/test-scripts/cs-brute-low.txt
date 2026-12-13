@@ -3,7 +3,7 @@
 # 통과: 체력 이탈이 걸림(`engage … rule=one-hit-down … taken to run away` 또는 `retreat … rule=one-hit-down`) / 달아나는 중 돌진 맞음 0(`flee dodge … charge=`, `charge end … fleeing=1 hit=0`) / 쓰러짐 0 / (닫힌 상자라 fleerest·쉼은 안 나올 수 있음 — 나오면 아래 기준)
 #   `fleerest … let go` 0 — fleerest가 나오면 `answer=hold (design-2d 4.2 제안 6: the charge body's rest …)` / 쉼 동안의 `punish … mode=rest relocating=0`은 모두 `startDist ≤ 3.0`(다가감을 시작한 거리; 셈 도구의 rest punish beyond 3 tiles = 0 — review 꼭-2) /
 #   쉼은 맞거나 8초면 끝남(`hold end … why=hit|cap`) / 달아날 수 없으면 `cannotflee … a health leave: fights on`(싸움 이음).
-# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬), AIPlayers\combatcommit.off 없음(2d-1a 기본 켬); combatwatch.on·combatmeasure.on 없음.
+# 스위치: AIPlayers\testcmds.on(전투 스크립트·돌진 몸 상시 켬; AIPlayers\combatmeasure.on 없음).
 # live-2d1a-2 고침: 시작 hp 35 — 철 방어구로 야수 한 대 셈이 최대 35라 맡을 때 one-hit-down(버팀 1대)이 곧바로 걸린다(hp 50에서는 몸이 돌진을 다 비켜 이탈 0/9). 한 대에 쓰러질 수 있는 체력이라 쓰러진 판은 버리고 다시 돌린다.
 # live-2d1a-3 고침: hp 35 고정 대신 `/ai gemini hp onehit MushroomBrute` — 그 판의 방어구(armor)로 셈한 한 대의 높은 끝(oneHit)을 시작 hp로 둔다(live-3은 armor 41 → oneHit 29라 hp 35가 버팀 2대, 이탈 0/3).
 #   버팀은 늘 1대이고, 쓰러지는 것은 퍼짐의 맨 위 값으로 맞을 때뿐이다(armor 41이면 25~29 중 29). 그 줄 `TEST-ONLY hp: … (onehit MushroomBrute: oneHit=… armor … hitsICanTake=1)`과 engage 줄의 oneHit가 같아야 한다(다르면 판 사이에 방어구가 바뀐 것 — 적어 둔다).

@@ -114,9 +114,9 @@ public static class FarDestTests
             string last = P; var lens = new List<int>();
             for (int i = 0; i < 5; i++) { string pointWhy = P; last = AIFarDest.NoWayWhy(pointWhy, N); lens.Add(last.Length); }
             string pl = S("AIPlaces.cs");
-            bool wired = pl.Contains("s.RangeWhy = s.LastWhy;   // 검수 중요 2") && pl.Contains("s.LastWhy = \"\"; int before2 = res.Count;")
-                && pl.Contains("s.LastWhy = res.Count == before2 && !string.IsNullOrEmpty(s.LastWhy) ? AIFarDest.NoWayWhy(s.RangeWhy, s.LastWhy) : why0;")
-                && pl.Contains("string why0 = s.LastWhy; s.LastWhy = null;")
+            bool wired = pl.Contains("s.RangeWhy = s.LastWhy?.Detail ?? \"\";") && pl.Contains("s.LastWhy = PlaceNoChoiceFact.Empty; int before2 = res.Count;")
+                && pl.Contains("s.LastWhy = res.Count == before2 && s.LastWhy != null && !s.LastWhy.IsEmpty\n                ? new PlaceNoChoiceFact(true, PlaceNoChoiceKind.NoRoute, AIFarDest.NoWayWhy(s.RangeWhy, s.LastWhy.Detail))\n                : why0;")
+                && pl.Contains("PlaceNoChoiceFact why0 = s.LastWhy; s.LastWhy = null;")
                 && !pl.Contains("pointWhy + \"; \" + s.LastWhy");
             Program.Check(lens.TrueForAll(n => n == lens[0]) && last == P + "; " + N && AIFarDest.NoWayWhy("", N) == N && wired,
                 $"FDS8 (검수 중요 2). five builds with no range walk: the reason's length {string.Join(",", lens)} (the same); the point's reason taken from this build, the range's set anew, never appended ({wired})");
@@ -169,54 +169,64 @@ public static class FarDestTests
             bool rules = !AIFarDest.TakeRange(true, false, 5) && !AIFarDest.TakeRange(false, true, 5);
             string pl = S("AIPlaces.cs");
             int pr = pl.IndexOf("var probe = new List<AICandidate>();", StringComparison.Ordinal), tk = pl.IndexOf("if (!AIFarDest.TakeRange(t.Ref.Kind == \"tile\", noWay, s.RangeStands.Count)) { s.RangeStands.Clear(); s.LastWhy = pointWhy; return res; }", StringComparison.Ordinal);
-            int rr = pl.IndexOf("s.RangeRef = t.Ref; s.RangeWhy = pointWhy;", StringComparison.Ordinal), rl = pl.IndexOf("LogChanged(\"range\", AIFarDest.RangeLine(t.Label, pointWhy));", StringComparison.Ordinal);
+            int rr = pl.IndexOf("s.RangeRef = t.Ref; s.RangeWhy = pointWhy?.Detail ?? \"\";", StringComparison.Ordinal), rl = pl.IndexOf("LogChanged(\"range\", AIFarDest.RangeLine(t.Label, s.RangeWhy));", StringComparison.Ordinal);
             bool wired = pr > 0 && tk > pr && rr > tk && rl > rr && pl.Split("s.RangeRef = t.Ref;").Length == 2
-                && pl.Contains("if (!knownOnly) LogChanged(RouteKey, \"PLACEGOAL: no stand in \" + t.Label + \": \" + S.LastWhy);");
+                && pl.Contains("if (!knownOnly) LogChanged(RouteKey, \"PLACEGOAL: no stand in \" + t.Label + \": \" + standWhy);");
             Program.Check(none.Count == 0 && notTaken && seen.Count > 0 && taken && rules && wired,
                 $"FDS9 (실기 반영). unseen land: range stands {none.Count} → not taken ({notTaken}, no range line, the point's no-way as before); the ground seen: stands {seen.Count} → taken ({taken}); no way to the point needed / a tile goal only ({rules}); wiring: probe first, RangeRef and the line after TakeRange, no 'no stand in' line for the goto range ({wired})");
         }
 
-        // FDS6 wiring of the walk segments (one rule: GotoSkill.RangeEnd for TunnelSkill and RetreatSkill) and the object retry
+        // FDS6 wiring of the walk segments (one rule: TunnelSkill.RangeEnd -> AIFastWalkRunner.RangeEnd) and the object retry
         {
-            string tun = S("AITunnelSkill.cs"), gs = S("AIGotoSkill.cs"), cb = S("AICombat.cs"), dec = S("AIDecisions.cs");
-            bool gotoOk = gs.Contains("public GotoSkill(int2 target, string what, float tolerance = AIFarDest.OldTolerance)") && gs.Contains("_nav.Start(server, player, _target, _tolerance, now);")
-                && gs.Contains("var at = AIFarDest.SegmentEnd((end.x, end.y), (me.x, me.y), Standable, out moved);")
-                && gs.Contains("if (inView == null) try { inView = AIObjects.BlockedInView(server, player, out _); } catch { }")
-                && gs.Contains("AIPlayerSpikeMod.Log(AIFarDest.SegmentEndLine(who, end.x, end.y, held, at.x, at.y));")
-                && gs.Contains("return AITravel.KnownWalkable(p) && (inView == null || !inView.Contains(p)) && (big == null || !big.Has(x, y));");
+            string tun = S("AITunnelSkill.cs"), fw = S("AIFastWalk.cs"), cb = S("AICombat.cs"), dec = S("AIDecisions.cs");
+            bool gotoOk = tun.Contains("public static TunnelSkill FastWalk(int2 target, string what, float tolerance = AIFarDest.OldTolerance")
+                && fw.Contains("_walk.Start(server, player, _target, tolerance, now);")
+                && fw.Contains("var at = AIFarDest.SegmentEnd((end.x, end.y), (me.x, me.y), Standable, out moved);")
+                && fw.Contains("if (inView == null) try { inView = AIObjects.BlockedInView(server, player, out _); } catch { }")
+                && fw.Contains("AIPlayerSpikeMod.Log(AIFarDest.SegmentEndLine(who, end.x, end.y, held, at.x, at.y));")
+                && fw.Contains("return AITravel.KnownWalkable(p) && (inView == null || !inView.Contains(p)) && (big == null || !big.Has(x, y));");
             // one function for the four (검수 사소 8: no SegEnd / LegEnd copies); the dig's tolerance only for a 30-tile cut or a moved end (검수 사소 4)
-            bool tunSeg = tun.Contains("if (!math.all(wpt == _target)) wpt = GotoSkill.RangeEnd(this, $\"SKILL 파들어가기: step {_steps}\", server, player, wpt, null, out moved);")
+            bool tunSeg = tun.Contains("if (!math.all(wpt == _target)) wpt = TunnelSkill.RangeEnd(this, $\"SKILL 파들어가기: step {_steps}\", server, player, wpt, null, out moved);")
                 && tun.Contains("wpt = plan.path[reach]; cut30 = reach == last && plan.path.Count > MaxWalkSegment;")
-                && tun.Contains("_child = new GotoSkill(wpt, seg ? _what + \" 경유\" : _what, AIFarDest.SegmentTolerance(seg && (cut30 || moved)));")
+                && tun.Contains("return StartWalkSegment(server, player, now, wpt, seg ? _what + \" 경유\" : _what, AIFarDest.SegmentTolerance(seg && (cut30 || moved)), -1);")
                 && tun.Contains("bool cut30 = seg && idx - 1 > MaxWalkSegment - 1 && math.all(before == plan.path[MaxWalkSegment - 1]);")
-                && tun.Contains("if (seg) before = GotoSkill.RangeEnd(this, $\"SKILL 파들어가기: step {_steps}\", server, player, before, null, out moved);")
-                && tun.Contains("_child = new GotoSkill(before, \"굴 입구\", AIFarDest.SegmentTolerance(cut30 || moved))")
+                && tun.Contains("if (seg) before = TunnelSkill.RangeEnd(this, $\"SKILL 파들어가기: step {_steps}\", server, player, before, null, out moved);")
+                && tun.Contains("return StartWalkSegment(server, player, now, before, \"굴 입구\", AIFarDest.SegmentTolerance(cut30 || moved), AIBody.ChooseSlot(server, player, true, out _));")
                 && !tun.Contains("SegEnd(") && !cb.Contains("LegEnd(");
-            bool retreat = cb.Contains("wp = GotoSkill.RangeEnd(this, $\"SKILL {Name}: {Key}\", server, player, new int2(t.x, t.y), blocked, out _);")
+            bool retreat = cb.Contains("wp = TunnelSkill.RangeEnd(this, $\"SKILL {Name}: {Key}\", server, player, new int2(t.x, t.y), blocked, out _);")
                 && cb.Contains("plan.path[AIRetreatWaypoint.LegTiles - 1], null, out _) : _point;")
-                && cb.Contains("return StartWalk(server, player, now, pos, wp, last, !last);")
-                && cb.Contains("return StartWalk(server, player, now, opos, wp, last, !last && segment);")
+                && cb.Contains("return StartWalk(server, player, now, pos, wp, !last);")
+                && cb.Contains("return StartWalk(server, player, now, opos, wp, !last && segment);")
                 && cb.Contains("float tolerance = AIFarDest.SegmentTolerance(segment);")
-                && cb.Contains("new GotoSkill(wp, _label, tolerance)");
-            int ce = tun.IndexOf("private bool ChildEnded(", StringComparison.Ordinal);
-            int cr = tun.IndexOf("if (blockedAt.HasValue && CritterRetry(server, player, now, \"the walk found no way\", blockedAt.Value)) return true;", ce, StringComparison.Ordinal);
-            int orr = tun.IndexOf("if (blockedAt.HasValue && ObjectRetry(server, player, now, \"the walk found no way\", blockedAt.Value)) return true;", ce, StringComparison.Ordinal);
-            int fin = tun.IndexOf("Finish(SkillStatus.Failed, Carry(c, lead, full.Substring(lead.Length + (c.Reason ?? \"\").Length)), c.End);", ce, StringComparison.Ordinal);   // the step's end carried (its walk facts with it)
+                && cb.Contains("TunnelSkill.FastWalk(wp, _label, tolerance)");
+            int wf = tun.IndexOf("private bool WalkSegmentFailed(", StringComparison.Ordinal);
+            int cr = tun.IndexOf("if (blockedAt.HasValue && CritterRetry(server, player, now, \"the walk found no way\", blockedAt.Value)) return true;", wf, StringComparison.Ordinal);
+            int orr = tun.IndexOf("if (blockedAt.HasValue && ObjectRetry(server, player, now, \"the walk found no way\", blockedAt.Value)) return true;", wf, StringComparison.Ordinal);
+            int fin = tun.IndexOf("Finish(SkillStatus.Failed, NoteWalk(WalkFailWords.Carry(res.FailWords, reason, lead, tail, leadShape, tailShape, $\"({at.x},{at.y})\")), res.FailEnd);", wf, StringComparison.Ordinal);
             int ob = tun.IndexOf("private bool ObjectRetry(", StringComparison.Ordinal), ch = tun.IndexOf("private static bool CritterHeld(", StringComparison.Ordinal);
             int rb = tun.IndexOf("private bool Retried(", StringComparison.Ordinal), rbe = tun.IndexOf("// fardest 3 (Core/AIFarDest;", StringComparison.Ordinal);
             string obody = (ob > 0 && ch > ob ? tun.Substring(ob, ch - ob) : "") + (rb > 0 && rbe > rb ? tun.Substring(rb, rbe - rb) : "");
-            bool retry = ce > 0 && cr > ce && orr > cr && fin > orr && obody.Contains("held = ob != null && ob.Contains(t) && !AIObjects.CritterOnly(player, t);")
+            bool retry = wf > 0 && cr > wf && orr > cr && fin > orr && obody.Contains("held = ob != null && ob.Contains(t) && !AIObjects.CritterOnly(player, t);")
                 && obody.Contains("_plan = null; _lastWalkDone = false;\n        DropTicket(ref _ahead, _aheadAsk0); DropTicket(ref _pending, _pendingAsk0);\n        return true;")
                 && !obody.Contains("ForgetPlan") && !obody.Contains("Finish(")
                 && tun.Contains("private readonly AICritterWalk.Retry _objectRetry = new AICritterWalk.Retry(AIFarDest.RetryWait);")
                 && obody.Contains("return Retried(player, _objectRetry, held, now, t, ob,");
             bool sw = !dec.Contains("fardest.") && !dec.Contains("AIFarDest.On");
-            // no other walk takes the tolerance: every other `new GotoSkill(` keeps two arguments (the 0.5 as before)
-            int three = 0;
+            // Only the retreat FastWalk call (AICombat.cs) and the two chest-errand FastWalk calls (AIInventory.cs) pass a custom tolerance.
+            int three = 0, unexpectedTol = 0;
             foreach (var f in Directory.GetFiles(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), "*.cs", SearchOption.AllDirectories))
-                foreach (var part in File.ReadAllText(f).Split("new GotoSkill(")[1..]) { int depth = 0, commas = 0; foreach (char ch2 in part) { if (ch2 == '(') depth++; else if (ch2 == ')') { if (depth == 0) break; depth--; } else if (ch2 == ',' && depth == 0) commas++; } if (commas >= 2) three++; }
-            Program.Check(gotoOk && tunSeg && retreat && retry && sw && three == 3,
-                $"FDS6. wiring: GotoSkill's tolerance and RangeEnd ({gotoOk}); the dig's open and before-wall segments ({tunSeg}); the retreat's two legs ({retreat}); the object retry after the critter's, before the old Finish, dropping the plan, no ForgetPlan / Finish ({retry}); no switch left ({sw}); walks with a tolerance {three} (two dig calls and the shared retreat call)");
+            {
+                string fn = Path.GetFileName(f);
+                foreach (var part in File.ReadAllText(f).Split("TunnelSkill.FastWalk(")[1..])
+                {
+                    int depth = 0, commas = 0;
+                    foreach (char ch2 in part) { if (ch2 == '(') depth++; else if (ch2 == ')') { if (depth == 0) break; depth--; } else if (ch2 == ',' && depth == 0) commas++; }
+                    if (commas >= 2) { three++; if (fn != "AICombat.cs" && fn != "AIInventory.cs") unexpectedTol++; }
+                }
+            }
+            int segTols = tun.Split("AIFarDest.SegmentTolerance(").Length - 1;
+            Program.Check(gotoOk && tunSeg && retreat && retry && sw && three == 3 && unexpectedTol == 0 && segTols == 2,
+                $"FDS6. wiring: FastWalk/Runner tolerance and RangeEnd ({gotoOk}); the dig's open and before-wall segments ({tunSeg}); the retreat's two legs ({retreat}); the object retry after the critter's, before the old Finish, dropping the plan, no ForgetPlan / Finish ({retry}); no switch left ({sw}); FastWalk tolerance calls {three} (unexpected={unexpectedTol}) + tunnel segment tolerance calls {segTols}");
         }
     }
 }

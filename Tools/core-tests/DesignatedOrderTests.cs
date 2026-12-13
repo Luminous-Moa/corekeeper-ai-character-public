@@ -87,7 +87,7 @@ public static class DesignatedOrderTests
             "Fill skips direct-named takes without burning MaxInserts rounds so later steps still get prep");
 
         // 8) WhereByCode propagates through AIOwedStore.Split, AIPlanShare.Copy, and planner/host wiring
-        var split = AIOwedStore.Split(true, "store", false, null, null, -1, new List<OwedBagItem>
+        var split = AIOwedStore.Split("store", false, null, null, -1, new List<OwedBagItem>
         {
             new OwedBagItem { Item = "Wood", Bag = 5, OwedOthers = 0, OwedAll = 0 },
             new OwedBagItem { Item = "CopperBar", Bag = 6, OwedOthers = 4, OwedAll = 4, BaseChest = "chest:-5,0" },
@@ -226,98 +226,158 @@ public static class DesignatedOrderTests
 
     public static void RunC2()
     {
-        TestChestApproachLatchAndHandback();
-        TestChestApproachShouldBlockTruthTable();
-        TestChestApproachFormatBlockReason();
-        TestChestApproachNoProgressAndWiring();
+        TestDestApproachLatchAndHandback();
+        TestDestApproachWorkContractExhaustion();
+        TestDestApproachFormatBlockReason();
+        TestDestApproachNoProgressAndWiring();
     }
 
-    static void TestChestApproachLatchAndHandback()
+    static DestApproachProbe MakeChestProbe(bool eligible, int x, int y, int routeSteps)
+        => new DestApproachProbe
+        {
+            Eligible = eligible,
+            DirectNamed = true,
+            HasAlternative = false,
+            CanActNow = false,
+            RouteSteps = routeSteps,
+            X = x,
+            Y = y,
+            Prefix = "지목 상자 접근",
+            TargetLabel = $"지목 상자 ({x},{y})",
+            TargetKey = $"chest:{x},{y}",
+        };
+
+    static void TestDestApproachLatchAndHandback()
     {
-        var st = default(ChestApproachState);
+        var st = new DestApproachState();
         st.Clear();
 
         // First valid build on new take A (goalRev=1, routeSteps=-1) activates immediately
-        bool onA = AIChestApproachRules.BeginBuild(ref st, 1, eligible: true, x: 12, y: -8, routeSteps: -1);
-        C(onA && st.Active && st.GoalRev == 1 && st.X == 12 && st.Y == -8 && st.Label == "지목 상자 (12,-8)",
+        var pA = MakeChestProbe(true, 12, -8, -1);
+        bool onA = AIDestApproachRules.BeginBuild(st, 1, "craft", in pA, 20f, out bool enteredA, out bool handbackA, out bool reentryExA);
+        C(onA && enteredA && !handbackA && !reentryExA && st.Active && st.GoalRev == 1 && st.X == 12 && st.Y == -8 && st.TargetLabel == "지목 상자 (12,-8)",
             "C2-M4 first valid build on take A activates approach immediately");
 
         // Immediately switched to store B (goalRev=2, routeSteps=-1) clears A and activates B on first build
-        bool onB = AIChestApproachRules.BeginBuild(ref st, 2, eligible: true, x: -30, y: 40, routeSteps: -1);
-        C(onB && st.Active && st.GoalRev == 2 && st.X == -30 && st.Y == 40 && st.Label == "지목 상자 (-30,40)",
+        var pB = MakeChestProbe(true, -30, 40, -1);
+        bool onB = AIDestApproachRules.BeginBuild(st, 2, "craft", in pB, 30f, out bool enteredB, out _, out _);
+        C(onB && enteredB && st.Active && st.GoalRev == 2 && st.X == -30 && st.Y == 40 && st.TargetLabel == "지목 상자 (-30,40)",
             "C2-M4 immediate switch to store B activates B on its first valid build");
 
         // Still no route on next build -> stays active
-        bool stayB = AIChestApproachRules.BeginBuild(ref st, 2, eligible: true, x: -30, y: 40, routeSteps: -1);
-        C(stayB && st.Active, "C2-A4 stays active while routeSteps < 0");
+        bool stayB = AIDestApproachRules.BeginBuild(st, 2, "craft", in pB, 29f, out bool enteredStay, out _, out _);
+        C(stayB && !enteredStay && st.Active, "C2-A4 stays active while routeSteps < 0");
 
         // Handback occurs when routeSteps >= 0 (including 0)
-        bool handback = AIChestApproachRules.BeginBuild(ref st, 2, eligible: true, x: -30, y: 40, routeSteps: 6);
-        C(!handback && !st.Active && st.GoalRev == 2, "C2-A4 hands back to chest errand when routeSteps >= 0");
+        var pBRoute = MakeChestProbe(true, -30, 40, 6);
+        bool handback = AIDestApproachRules.BeginBuild(st, 2, "craft", in pBRoute, 28f, out _, out bool handedBackB, out _);
+        C(!handback && handedBackB && !st.Active && st.GoalRev == 2, "C2-A4 hands back to chest errand when routeSteps >= 0");
 
-        bool handbackZero = AIChestApproachRules.BeginBuild(ref st, 3, eligible: true, x: 5, y: 5, routeSteps: 0);
+        var pZero = MakeChestProbe(true, 5, 5, 0);
+        bool handbackZero = AIDestApproachRules.BeginBuild(st, 3, "craft", in pZero, 5f, out _, out _, out _);
         C(!handbackZero && !st.Active, "C2-A4 routeSteps == 0 hands back immediately without activating approach");
 
         // Ineligible (ByCode, confirmed empty/full, running InventorySkill) never activates and clears active latch
-        AIChestApproachRules.BeginBuild(ref st, 4, eligible: true, x: 1, y: 2, routeSteps: -1);
-        bool blockedIneligible = AIChestApproachRules.BeginBuild(ref st, 4, eligible: false, x: 1, y: 2, routeSteps: -1);
+        var p4On = MakeChestProbe(true, 1, 2, -1);
+        var p4Off = MakeChestProbe(false, 1, 2, -1);
+        AIDestApproachRules.BeginBuild(st, 4, "craft", in p4On, 10f, out _, out _, out _);
+        bool blockedIneligible = AIDestApproachRules.BeginBuild(st, 4, "craft", in p4Off, 10f, out _, out _, out _);
         C(!blockedIneligible && !st.Active, "C2-M8/A3 ineligible goal deactivates approach");
     }
 
-    static void TestChestApproachShouldBlockTruthTable()
+    static void TestDestApproachWorkContractExhaustion()
     {
-        // Intermediate replan notice with an active walk -> false (suppress RequestReplan, keep walking)
-        bool mid = AIChestApproachRules.ShouldBlock(replan: true, nothing: false, destRestWait: false, hasActiveWalk: true, usedUp: false);
-        // No replan -> false
-        bool noReplan = AIChestApproachRules.ShouldBlock(replan: false, nothing: true, destRestWait: true, hasActiveWalk: false, usedUp: true);
-        // Exhaustion conditions -> true
-        bool nothing = AIChestApproachRules.ShouldBlock(replan: true, nothing: true, destRestWait: false, hasActiveWalk: true, usedUp: false);
-        bool rest = AIChestApproachRules.ShouldBlock(replan: true, nothing: false, destRestWait: true, hasActiveWalk: true, usedUp: false);
-        bool noWalk = AIChestApproachRules.ShouldBlock(replan: true, nothing: false, destRestWait: false, hasActiveWalk: false, usedUp: false);
-        bool usedUp = AIChestApproachRules.ShouldBlock(replan: true, nothing: false, destRestWait: false, hasActiveWalk: true, usedUp: true);
+        var P = MoveRunParams.Default;
+        var waitOnly = new List<MoveRow> { new MoveRow { Kind = "wait", Key = "wait", ExKey = "wait" } };
 
-        C(!mid && !noReplan && nothing && rest && noWalk && usedUp,
-            "C2-M4 ShouldBlock truth table: intermediate notice suppressed, all exhaustion causes hand off to block");
+        // Partial build with nothing -> must NOT exhaust or replan
+        var stPartial = new MoveRunState(1);
+        var pPartial = stPartial.Decide(waitOnly, new MoveRunFacts
+        {
+            Step = GoalKind.Goto, WorkApproach = true, Partial = true,
+            HasDest = true, DestX = 12f, DestY = -8f, DestLabel = "지목 상자 (12,-8)",
+            Now = 10f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 50,
+        }, P);
+
+        // Full build with nothing -> immediate exhaustion with WorkCause=Nothing
+        var stFull = new MoveRunState(1);
+        var pFull = stFull.Decide(waitOnly, new MoveRunFacts
+        {
+            Step = GoalKind.Goto, WorkApproach = true, Partial = false,
+            HasDest = true, DestX = 12f, DestY = -8f, DestLabel = "지목 상자 (12,-8)", DestJudged = true,
+            Now = 10f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 50,
+        }, P);
+
+        // Active walk row -> not exhausted, no replan
+        var walkRows = new List<MoveRow>
+        {
+            new MoveRow { Kind = "explore", Key = "travel:area:1:2,0", ExKey = "exit:2,0", ExitMark = AIExploreJudge.ExitNew, Path = 4, X = 2, Y = 0, FX = 4, FY = 0, HasFrontier = true },
+            new MoveRow { Kind = "wait", Key = "wait", ExKey = "wait" },
+        };
+        var stWalk = new MoveRunState(1);
+        var pWalk = stWalk.Decide(walkRows, new MoveRunFacts
+        {
+            Step = GoalKind.Goto, WorkApproach = true,
+            HasDest = true, DestX = 12f, DestY = -8f, DestLabel = "지목 상자 (12,-8)",
+            Now = 10f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 50,
+        }, P);
+
+        C(!pPartial.Replan && pPartial.WorkCause == DestApproachCause.None
+            && pFull.Replan && pFull.WorkCause == DestApproachCause.Nothing
+            && !pWalk.Replan && pWalk.WorkCause == DestApproachCause.None,
+            "C2-M4 WorkApproach contract: partial suppressed, full nothing exhausts immediately, active walk continues");
     }
 
-    static void TestChestApproachFormatBlockReason()
+    static void TestDestApproachFormatBlockReason()
     {
-        string raw = "가기: 지목 상자 (12,-8)까지 아는 길 없음. 목적지 쪽 탐험 2번, 파기 1번 해 봄. 체력 100/100. 스크립트는 답을 기다리는 동안 서 있음.";
-        string formatted = AIChestApproachRules.FormatBlockReason(raw, 12, -8);
+        string raw = "가기: 지목 상자 (12,-8)까지 아는 길 없음. 목적지 쪽 탐험 2번, 파기 1번 해 봄. 스크립트는 답을 기다리는 동안 서 있음.";
+        string formatted = AIDestApproachRules.FormatBlockReason("지목 상자 접근", raw, "지목 상자 (12,-8)", 12, -8, "문 (5,-3)");
         C(formatted.StartsWith("지목 상자 접근:", StringComparison.Ordinal)
             && !formatted.Contains("가기:")
             && !formatted.Contains("답을 기다리는 동안")
-            && formatted.Contains("지목 상자 (12,-8)까지 아는 길 없음"),
-            "C2-A2 FormatBlockReason rewrites '가기:' and strips waiting tail: " + formatted);
+            && formatted.Contains("지목 상자 (12,-8)까지 아는 길 없음")
+            && formatted.EndsWith(" 갈 수 없는 곳: 문 (5,-3)", StringComparison.Ordinal),
+            "C2-A2 FormatBlockReason strips waiting tail first, rewrites '가기:', and preserves blockedTargets: " + formatted);
 
-        string empty = AIChestApproachRules.FormatBlockReason("", 7, -3);
-        C(empty == "지목 상자 접근: 지목 상자 (7,-3)까지 갈 길을 찾지 못함",
-            "C2-A2 FormatBlockReason empty fallback: " + empty);
+        string empty = AIDestApproachRules.FormatBlockReason("지목 상자 접근", "", "지목 상자 (7,-3)", 7, -3);
+        string noSpace = AIDestApproachRules.FormatBlockReason("지목 상자 접근", "가기:막힘", "지목 상자 (7,-3)", 7, -3);
+        string spaced = AIDestApproachRules.FormatBlockReason("지목 상자 접근", "  가기: 막힘  ", "지목 상자 (7,-3)", 7, -3);
+        string already = AIDestApproachRules.FormatBlockReason("지목 상자 접근", "지목 상자 접근: 이미 붙음", "지목 상자 (7,-3)", 7, -3);
+        string tailed = AIDestApproachRules.FormatBlockReason("지목 상자 접근", "가기: 막힘. 스크립트는 답을 기다리는 동안 서 있음.", "지목 상자 (7,-3)", 7, -3);
+        C(empty == "지목 상자 접근: 지목 상자 (7,-3)까지 갈 길을 찾지 못함"
+            && noSpace == "지목 상자 접근:막힘"
+            && spaced == "지목 상자 접근: 막힘"
+            && already == "지목 상자 접근: 이미 붙음"
+            && tailed == "지목 상자 접근: 막힘.",
+            "C2-A2 FormatBlockReason 5-input UTF-8 byte parity");
     }
 
-    static void TestChestApproachNoProgressAndWiring()
+    static void TestDestApproachNoProgressAndWiring()
     {
         var stalled = new NoProgressVerdict { Stalled = true };
         stalled.Shapes.Add(new KeyValuePair<string, int>("dig:#,#", 8));
-        C(!AINoProgress.MoveGoal(GoalKind.Take) && AINoProgress.MoveGoal(GoalKind.Take, chestApproach: true)
-            && !AINoProgress.DigOutWanted(stalled, GoalKind.Take) && AINoProgress.DigOutWanted(stalled, GoalKind.Take, chestApproach: true),
-            "C2-A5 AINoProgress treats active chest approach as a movement goal for DigOutWanted");
+        C(!AINoProgress.MoveGoal(GoalKind.Take) && AINoProgress.MoveGoal(GoalKind.Take, destApproach: true)
+            && !AINoProgress.DigOutWanted(stalled, GoalKind.Take) && AINoProgress.DigOutWanted(stalled, GoalKind.Take, destApproach: true),
+            "C2-A5 AINoProgress treats active destination approach as a movement goal for DigOutWanted");
 
-        string ca = NoProgressTests.Src("AIBrain.ChestApproach.cs");
+        string da = NoProgressTests.Src("AIBrain.DestApproach.cs");
         string ms = NoProgressTests.Src("AIBrain.MoveScript.cs");
         string cs = NoProgressTests.Src("AIBrain.CraftScript.cs");
         string br = NoProgressTests.Src("AIBrain.cs");
         string gl = NoProgressTests.Src("AIGoals.cs");
         string sr = NoProgressTests.Src("AIPlanner.StoreRoute.cs");
-        C(ca.Contains("!Goal.byCode") && ca.Contains("AIBody.Current is InventorySkill") && ca.Contains("AIInventoryMenu.CanNamedChestErrandExceptRoute(")
-            && ms.Contains("CraftScriptBlockFromApproach(") && ms.Contains("AIChestApproachRules.ShouldBlock(")
+        C(da.Contains("!Goal.byCode") && da.Contains("IsRunningCraftWorkSkill()") && da.Contains("cur is InventorySkill")
+            && da.Contains("AIInventoryMenu.ProbeStoreApproach(") && da.Contains("AIInventoryMenu.ProbeTakeApproach(")
+            && da.Contains("AICraft.EvaluateCraftApproach(") && da.Contains("AISmelt.EvaluateSmeltApproach(")
+            && da.Contains("AIPlaceGoal.EvaluatePlaceApproach(") && da.Contains("AICook.EvaluateCookApproach(")
+            && ms.Contains("DispatchDestApproachBlocked(") && ms.Contains("f.WorkApproach = DestApproachOn;")
             && cs.Contains("internal static void CraftScriptBlockFromApproach(")
             && cs.Contains("run.ShortItem = Goal != null && Goal.item != ObjectID.None ? Goal.item.ToString() : \"\";")
-            && br.Contains("ChestApproachClear();") && gl.Contains("AIBrain.ChestApproachClear();")
-            && gl.Contains("&& !AIBrain.ChestApproachOn")
+            && br.Contains("DestApproachClear();") && gl.Contains("AIBrain.DestApproachClear();")
+            && gl.Contains("&& !AIBrain.DestApproachOn")
             && gl.Contains("if (!string.IsNullOrEmpty(destination) && !string.Equals(named, destination, StringComparison.Ordinal)) Goal.byCode = true;")
             && sr.Contains("AIGoals.Goal.byCode = true;"),
-            "chest approach wiring: ByCode guard (including host store shares), InventorySkill guard, single eligibility function, CraftScript block handoff + ShortItem reset, Reset/ClearGoal reset, goal_observation guard");
+            "dest approach wiring: ByCode guard (including host store shares), running work-skill guard, 6-area shared probes, CraftScript block handoff + ShortItem reset, Reset/ClearGoal reset, goal_observation guard");
     }
 
     public static void RunC3()
@@ -368,7 +428,7 @@ public static class DesignatedOrderTests
             && places.Contains("AIPlaceSpot.ExactTileCandidate(");
         bool prepOk = prep.Contains("bool pinnedWhere = currentItem && !string.IsNullOrEmpty(Goal.where);")
             && prep.Contains("S._craftExactWhy = exactWhy ?? \"\";")
-            && prep.Contains("if (where == null && pinnedWhere)")
+            && prep.Contains("if (!hasWhere && pinnedWhere)")
             && prep.Contains("AICraftRules.AutoStationAllowed(hand.Contains(ks.id), AICraft.PrefabRecipes(server, ObjectID.WoodenWorkBench).Contains(ks.id))")
             && prep.Contains("S._craftBlockedStationNote = blockedStation; S._craftBlockedStationKind = ks.id;")
             && prep.Contains("S._craftBlockedStationNote = blockedStation; S._craftBlockedStationKind = bagStation;")
@@ -483,17 +543,23 @@ public static class DesignatedOrderTests
     static void TestC4Wiring()
     {
         string maint = NoProgressTests.Src("AIMaintenance.cs");
+        string maintSalvage = NoProgressTests.Src("AIMaintenance.Salvage.cs");
         string farm = NoProgressTests.Src("AIFarm.cs");
         string farmMem = NoProgressTests.Src("AIFarm.Memory.cs");
+        string farmScript = NoProgressTests.Src("AIBrain.FarmScript.cs");
         string cook = NoProgressTests.Src("AICook.cs");
 
         bool maintOk = maint.Contains("out int2 stand, out string routeWhy);")
-            && maint.Contains("if (route == null) { s.LastResult = $\"{chosen.Where}로 가는 길 없음({routeWhy})\"; return null; }");
-        bool farmOk = farm.Contains("if (DesignatedHoeWalk(w, p, o, curKey, request, out var hoeWalk)) return hoeWalk;")
+            && maint.Contains("if (route == null) { s.LastResult = $\"{chosen.Where}로 가는 길 없음({routeWhy})\"; return null; }")
+            && maintSalvage.Contains("out int2 stand, out string routeWhy);")
+            && maintSalvage.Contains("if (route == null) { s.LastResult = $\"{chosen.Where}로 가는 길 없음({routeWhy})\"; return null; }");
+        bool farmOk = farmScript.Contains("var unseenHoe = AIFarm.DesignatedHoeUnseenForScript(o.pos, curKey, request, out bool alreadyWalk);")
+            && farmScript.Contains("LoadDesignatedHoeWalks(server, player, o.pos, unseenHoe, curKey, ref searchBudget, box, IsExcl, AddCand);")
             && farm.Contains("bool hoeAway = DesignatedHoeEmpty(request, out string hoeAwayWhy);")
-            && farmMem.Contains("static bool DesignatedHoeWalk(")
-            && farmMem.Contains("box.HoeWalked.Add(box.HoeActiveTile);")
-            && farmMem.Contains("box.HoeWalked.Contains(t)")
+            && !farmMem.Contains("static bool DesignatedHoeWalk(") && !farm.Contains("DesignatedHoeWalk(w, p,")
+            && farmMem.Contains("internal static List<int2> DesignatedHoeUnseenForScript(")
+            && farmMem.Contains("box.HoeWalked.Add(tile);")
+            && farmMem.Contains("if (box != null && (box.HoeWalked.Contains(t) || box.HoeNoRoute.Contains(t))) continue;")
             && farmMem.Contains("static bool DesignatedHoeEmpty(")
             && !farmMem.Contains("HoeFailTile");
         bool cookOk = cook.Contains("bool namedAny = where != \"\" && mode == \"\";")

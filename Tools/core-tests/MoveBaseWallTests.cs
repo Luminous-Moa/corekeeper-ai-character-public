@@ -57,7 +57,7 @@ public static class MoveBaseWallTests
 
     static void Wiring()
     {
-        string ms = Src("AIBrain.MoveScript.cs"), cb = Src("AIBrain.Candidates.Combat.cs"), ac = Src("AIActions.cs"), nav = Src("AINavigator.cs");
+        string ms = Src("AIBrain.MoveScript.cs"), cb = Src("AIBrain.Candidates.Combat.cs"), ac = Src("AIActions.cs"), nav = Src("AIWalkStep.cs");
         Program.Check(
             ms.Contains("var close = AIWayLayer.PlacedWallCloser(server, player);")
             && ms.Contains("DigFillRules.KeepPlain(rd.Plan != null ? rd.Plan.TotalEst : -1, way.TotalEst, rd.Plan != null && rd.Plan.partial, way.partial)")

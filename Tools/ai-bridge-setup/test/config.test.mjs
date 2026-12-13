@@ -36,7 +36,7 @@ fs.writeFileSync(cfgFile, JSON.stringify({ memTime: false }));
   ok(r.code === 0 && same(cfg(), { memTime: false, characters: { gpt: { way: 'openai-api', model: 'gpt-6.1-terra', effort: 'medium' } } }), 'set gpt openai-api …: written, other keys kept', JSON.stringify(cfg()));
   ok(r.lines.some((l) => /^ {2}gpt +openai-api +gpt-6\.1-terra medium$/.test(l)), 'set prints the table line');
   const r2 = await run(['set', 'role:front', 'anthropic-api']);
-  ok(r2.code === 0 && same(cfg().roles, { front: { way: 'anthropic-api', model: 'claude-opus-5-5', effort: 'low' } }), 'set role:front anthropic-api (way only): the role default for that way (an Opus)');
+  ok(r2.code === 0 && same(cfg().roles, { front: { way: 'anthropic-api', model: 'claude-sonnet-5-5', effort: 'low' } }), 'set role:front anthropic-api (way only): Sonnet low');
   for (const [who, way, model] of [['gpt', 'claude-cli', 'claude-sonnet-5-5'], ['claude', 'openai-api', 'gpt-6.1-terra'], ['role:front', 'codex-cli', 'gpt-6.1-terra'], ['role:roleCheck', 'anthropic-api', 'claude-sonnet-5-5']]) {
     const x = await run(['set', who, way]);
     const e = who.startsWith('role:') ? cfg().roles[who.slice(5)] : cfg().characters[who];

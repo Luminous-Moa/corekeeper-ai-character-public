@@ -131,15 +131,16 @@ public static class AIGathering
             var selection = new AIGatherSelection(player, key, group);
             var resources = group.ConvertAll(t => t.Item + "@" + t.Tile.x + "," + t.Tile.y).ToArray();
             // review 막음-2: a group yields what its members yield (a break member's own id is not its product)
-            List<ObjectID> groupGives = null; bool groupHunger = false;
+            List<ObjectID> groupGives = null; bool groupHunger = false, groupExplosive = false;
             foreach (var target in group)
                 if (memberOf.TryGetValue(target.Key, out var m))
                 {
                     groupHunger |= m.hungerFood;
+                    groupExplosive |= m.explosiveWall;
                     if (m.gives != null) foreach (var gv in m.gives) { if (groupGives == null) groupGives = new List<ObjectID>(); if (!groupGives.Contains(gv)) groupGives.Add(gv); }
                 }
             candidates.Add(new AICandidate { kind = "gather_group", key = key, gather = selection, tile = group[0].Tile, resources = resources,
-                itemId = group[0].Item, progress = progress, targetLabel = "보이는 채집 묶음", gives = groupGives, hungerFood = groupHunger,
+                itemId = group[0].Item, progress = progress, targetLabel = "보이는 채집 묶음", gives = groupGives, hungerFood = groupHunger, explosiveWall = groupExplosive,
                 desc = $"보이는 같은 종류 {group.Count}대상 묶음 채집 — {AIRootFast.GroupWords(AIRootFast.AllRoots(group.ConvertAll(t => t.Kind)))} {AIGatheringRules.CompactGroup(names)}" });   // rootfast: group description follows the selected kinds
         }
     }
@@ -162,7 +163,7 @@ public static class AIGathering
         if (candidate.kind == "dig")
         {
             var plan = AITunnel.Plan(server, player, candidate.tile, out string why);
-            if (plan == null) return UnknownDestruction(server, player, "dig 경로 " + candidate.tile + ": " + why);
+            if (plan == null) return UnknownDestructionFact(server, player, "dig 경로 " + candidate.tile + ": " + why, "dig 경로 int2(#, #): " + (string.IsNullOrEmpty(AITunnel.LastReasonShape) ? why : AITunnel.LastReasonShape), null).Text;
             foreach (var wall in plan.walls)
             {
                 string limited = WallLimit(server, player, wall.p, "dig 경로 벽");
@@ -212,25 +213,33 @@ public static class AIGathering
         return null;
     }
     // Runtime destruction gates inspect the real source. Candidate progress/item metadata is never a drop contract.
-    public static string WallLimit(World server, Entity player, int2 tile, string action)
+    public static string WallLimit(World server, Entity player, int2 tile, string action) => WallLimitFact(server, player, tile, action)?.Text;
+    public static FailureReasonFact? WallLimitFact(World server, Entity player, int2 tile, string action)
     {
         if (!HasExplicitLimit) return null;
-        if (!AIVision.CanSee(AIBody.Pos(server, player), tile)) return UnknownDestruction(server, player, $"{action} ({tile.x},{tile.y})가 현재 보이지 않아 파괴 원본을 재검증하지 못함");
+        string tt = $"({tile.x},{tile.y})";
+        if (!AIVision.CanSee(AIBody.Pos(server, player), tile)) return UnknownDestructionFact(server, player, $"{action} ({tile.x},{tile.y})가 현재 보이지 않아 파괴 원본을 재검증하지 못함", $"{action} (#,#)가 현재 보이지 않아 파괴 원본을 재검증하지 못함", tt);
         if (!new AITileReader(server).HasWall(tile, out var wall, out bool ore, out int oreTileset)) return null;
         ObjectID source = ObjectID.None, oreItem = ObjectID.None;
         AIWallData.TryGet(server, wall.tileset, out _, out _, out source);
         bool knownOre = ore && AIBrain.TryOreObject(server, oreTileset, out oreItem);
-        return UnknownDestruction(server, player, $"{action} 실제 벽 ({tile.x},{tile.y}) tileset={wall.tileset} 원본={source}, ore={ore}, 광석={(knownOre ? oreItem.ToString() : "미확정")}");
+        string oreName = knownOre ? oreItem.ToString() : "미확정";
+        return UnknownDestructionFact(server, player,
+            $"{action} 실제 벽 ({tile.x},{tile.y}) tileset={wall.tileset} 원본={source}, ore={ore}, 광석={oreName}",
+            $"{action} 실제 벽 (#,#) tileset=# 원본={source}, ore={ore}, 광석={oreName}", tt);
     }
-    public static string RootLimit(World server, Entity player, int2 tile, string action)
+    public static string RootLimit(World server, Entity player, int2 tile, string action) => RootLimitFact(server, player, tile, action)?.Text;
+    public static FailureReasonFact? RootLimitFact(World server, Entity player, int2 tile, string action)
     {
         if (!HasExplicitLimit) return null;
-        if (!AIVision.CanSee(AIBody.Pos(server, player), tile)) return UnknownDestruction(server, player, $"{action} ({tile.x},{tile.y})가 현재 보이지 않아 뿌리를 재검증하지 못함");
+        string tt = $"({tile.x},{tile.y})";
+        if (!AIVision.CanSee(AIBody.Pos(server, player), tile)) return UnknownDestructionFact(server, player, $"{action} ({tile.x},{tile.y})가 현재 보이지 않아 뿌리를 재검증하지 못함", $"{action} (#,#)가 현재 보이지 않아 뿌리를 재검증하지 못함", tt);
         foreach (var layer in new AITileReader(server).Layers(tile))
-            if (layer.tileType == TileType.bigRoot) return UnknownDestruction(server, player, $"{action} 실제 뿌리 ({tile.x},{tile.y}) tileset={layer.tileset}");
+            if (layer.tileType == TileType.bigRoot) return UnknownDestructionFact(server, player, $"{action} 실제 뿌리 ({tile.x},{tile.y}) tileset={layer.tileset}", $"{action} 실제 뿌리 (#,#) tileset=#", tt);
         return null;
     }
-    public static string ObjectLimit(World server, Entity player, Entity entity, string action)
+    public static string ObjectLimit(World server, Entity player, Entity entity, string action) => ObjectLimitFact(server, player, entity, action)?.Text;
+    public static FailureReasonFact? ObjectLimitFact(World server, Entity player, Entity entity, string action)
     {
         if (!HasExplicitLimit) return null;
         var em = server.EntityManager;
@@ -238,10 +247,16 @@ public static class AIGathering
             || em.HasComponent<EntityDestroyedCD>(entity) && em.IsComponentEnabled<EntityDestroyedCD>(entity)
             || !em.HasComponent<HealthCD>(entity) || em.GetComponentData<HealthCD>(entity).health <= 0) return null;
         if (!em.HasComponent<LocalTransform>(entity) || !AIVision.CanSee(AIBody.Pos(server, player), em.GetComponentData<LocalTransform>(entity).Position.xz))
-            return UnknownDestruction(server, player, $"{action} 선택 물체 entity={entity.Index}:{entity.Version}가 현재 보이지 않아 원본을 재검증하지 못함");
+            return UnknownDestructionFact(server, player, $"{action} 선택 물체 entity={entity.Index}:{entity.Version}가 현재 보이지 않아 원본을 재검증하지 못함", $"{action} 선택 물체 entity=#:#가 현재 보이지 않아 원본을 재검증하지 못함", null);
         string source = em.HasComponent<ObjectDataCD>(entity) ? em.GetComponentData<ObjectDataCD>(entity).objectID.ToString() : "미확정";
-        string at = em.HasComponent<LocalTransform>(entity) ? AIBody.TileOf(em.GetComponentData<LocalTransform>(entity).Position).ToString() : "위치 미확정";
-        return UnknownDestruction(server, player, $"{action} 실제 물체 entity={entity.Index}:{entity.Version}, 원본={source}, 위치={at}");
+        bool hasPos = em.HasComponent<LocalTransform>(entity);
+        string at = hasPos ? AIBody.TileOf(em.GetComponentData<LocalTransform>(entity).Position).ToString() : "위치 미확정";
+        string atShape = hasPos ? "int2(#, #)" : "위치 미확정";
+        string rt = null;
+        if (hasPos) { var pt = AIBody.TileOf(em.GetComponentData<LocalTransform>(entity).Position); rt = $"({pt.x}, {pt.y})"; }
+        return UnknownDestructionFact(server, player,
+            $"{action} 실제 물체 entity={entity.Index}:{entity.Version}, 원본={source}, 위치={at}",
+            $"{action} 실제 물체 entity=#:#, 원본={source}, 위치={atShape}", rt);
     }
     public static string HarvestCandidateLimit(World server, Entity player, AICandidate candidate)
     {
@@ -253,20 +268,31 @@ public static class AIGathering
         }
         return null;
     }
-    public static string HarvestLimit(World server, Entity player, int2 tile, string action)
+    public static string HarvestLimit(World server, Entity player, int2 tile, string action) => HarvestLimitFact(server, player, tile, action)?.Text;
+    public static FailureReasonFact? HarvestLimitFact(World server, Entity player, int2 tile, string action)
     {
         if (!HasExplicitLimit) return null;
-        if (!AIVision.CanSee(AIBody.Pos(server, player), tile)) return UnknownDestruction(server, player, $"{action} ({tile.x},{tile.y})가 현재 보이지 않아 작물을 재검증하지 못함");
+        string tt = $"({tile.x},{tile.y})";
+        if (!AIVision.CanSee(AIBody.Pos(server, player), tile)) return UnknownDestructionFact(server, player, $"{action} ({tile.x},{tile.y})가 현재 보이지 않아 작물을 재검증하지 못함", $"{action} (#,#)가 현재 보이지 않아 작물을 재검증하지 못함", tt);
         if (!AIFarm.CropsInView(server, AIBody.Pos(server, player)).TryGetValue(tile, out var crop) || !crop.ripe) return null;
-        return UnknownDestruction(server, player, $"{action} 실제 익은 작물 ({tile.x},{tile.y}) entity={crop.e.Index}:{crop.e.Version}, 원본={crop.id}, PlantCD 기본 산출={crop.harvest}x{crop.n}(보너스 포함 최대량 아님)");
+        return UnknownDestructionFact(server, player,
+            $"{action} 실제 익은 작물 ({tile.x},{tile.y}) entity={crop.e.Index}:{crop.e.Version}, 원본={crop.id}, PlantCD 기본 산출={crop.harvest}x{crop.n}(보너스 포함 최대량 아님)",
+            $"{action} 실제 익은 작물 (#,#) entity=#:#, 원본={crop.id}, PlantCD 기본 산출={crop.harvest}x#(보너스 포함 최대량 아님)", tt);
     }
     private static bool HasExplicitLimit => AIExpedition.ActiveLimits().Count > 0;
-    private static string UnknownDestruction(World server, Entity player, string source)
+    private static FailureReasonFact UnknownDestructionFact(World server, Entity player, string source, string sourceShape, string target)
     {
         var reasons = new List<string>();
-        foreach (var limit in AIExpedition.ActiveLimits()) reasons.Add($"원부탁#{limit.OrderId} {limit.Item}: "
-            + AIGatheringRules.LimitReason(limit.Maximum, limit.Acquired, -1));
-        return source + ". 조건 품목 이외 품목만 산출된다고 확정할 근거가 없고 최대 산출량도 미확정. " + string.Join("; ", reasons);
+        var shapes = new List<string>();
+        foreach (var limit in AIExpedition.ActiveLimits())
+        {
+            reasons.Add($"원부탁#{limit.OrderId} {limit.Item}: " + AIGatheringRules.LimitReason(limit.Maximum, limit.Acquired, -1));
+            shapes.Add($"원부탁## {limit.Item}: " + AIGatheringRules.LimitReasonShape(limit.Maximum, limit.Acquired, -1));
+        }
+        return FailureReasonFact.Fixed(
+            source + ". 조건 품목 이외 품목만 산출된다고 확정할 근거가 없고 최대 산출량도 미확정. " + string.Join("; ", reasons),
+            sourceShape + ". 조건 품목 이외 품목만 산출된다고 확정할 근거가 없고 최대 산출량도 미확정. " + string.Join("; ", shapes),
+            reasonTarget: target);
     }
     public static string Stale(World server, Entity player, AICandidate candidate)
     {
@@ -332,12 +358,14 @@ public sealed class AIGatherRuntime : IAIGatherRuntime
     }
     public AISkill Begin(AIGatherTarget target)
     {
+        if (AIBrain.DestApproachWalkOnlyForBody && (target.Kind == "mine" || target.Kind == "root" || target.Kind == "break"))
+            return null;
         switch (target.Kind)
         {
             case "mine": return new MineSkill(target.Tile, false);
             case "root": return new RootSkill(target.Tile);
             case "break": return new BreakSkill(target.Entity);
-            case "pickup": return new GotoSkill(target.Tile, "선택한 바닥 물품 회수");
+            case "pickup": return TunnelSkill.FastWalk(target.Tile, "선택한 바닥 물품 회수");
             default: return null;
         }
     }
@@ -355,7 +383,7 @@ public sealed class AIGatherRuntime : IAIGatherRuntime
                 if (!AIVision.CanSee(AIBody.Pos(server, player), pos.xz) || math.distance(pos.xz, (float2)target.Tile) > 1.5f) continue;
                 var contents = em.GetBuffer<ContainedObjectsBuffer>(entity, true);
                 if (contents.Length == 0 || contents[0].objectID == ObjectID.None || em.GetComponentData<PickUpItemCD>(entity).state == PickUpItemState.HasBeenPickedUp) continue;
-                return new GotoSkill(target.Tile, "선택한 채집 대상 주변에 관측된 떨어진 물품 회수");
+                return TunnelSkill.FastWalk(target.Tile, "선택한 채집 대상 주변에 관측된 떨어진 물품 회수");
             }
         return null;
     }
@@ -398,10 +426,42 @@ public sealed class AIGatherSkill : AISkill
     private float _fullAt = -1f;   // rootfast
     public IReadOnlyDictionary<ObjectID, long> Received => _received;
     public int CompletedTargets => _completed;
+    private static bool IsDestructiveTarget(AIGatherTarget t)
+        => t != null && (t.Kind == "mine" || t.Kind == "root" || t.Kind == "break");
+    private static bool IsDestructiveChild(AISkill child)
+        => child is MineSkill || child is RootSkill || child is BreakSkill || (child != null && child.CanDigOrFill);
+    public override bool CanDigOrFill
+    {
+        get
+        {
+            if (IsDestructiveChild(_child)) return true;
+            if (_targets != null)
+                for (int i = _index; i < _targets.Length; i++)
+                    if (IsDestructiveTarget(_targets[i])) return true;
+            return false;
+        }
+    }
     public AIGatherSelection RemainingSelection => new AIGatherSelection(Selection.Player, Selection.Key,
         new List<AIGatherTarget>(_targets).GetRange(_index, _targets.Length - _index));
     public AIGatherSkill(AIGatherSelection selection, IAIGatherRuntime runtime = null)
-    { Selection = selection; _targets = selection.Targets; _world = runtime ?? new AIGatherRuntime(); Name = "묶음 채집"; Key = selection.Key; }
+    {
+        Selection = selection; _targets = selection.Targets; _world = runtime ?? new AIGatherRuntime(); Name = "묶음 채집";
+        SetWorkKey(selection.Key, BuildWorkKey(selection));
+    }
+    private static FailureWorkKeyFact BuildWorkKey(AIGatherSelection selection)
+    {
+        if (selection == null || selection.Count == 0) return FailureWorkKeyFact.Plain(selection?.Key ?? "gather:");
+        var items = new List<(string rawKey, string shape, bool coord, int2 tile)>();
+        foreach (var t in selection.Targets)
+        {
+            string s = t.Kind == "mine" ? "mine:#,#" : t.Kind == "root" ? "root:#,#" : t.Kind == "break" ? "break:#:#" : t.Kind == "pickup" ? "drop:#:#" : t.Kind;
+            items.Add((t.Key ?? "", s, t.Kind == "mine" || t.Kind == "root", t.Tile));
+        }
+        items.Sort((a, b) => string.CompareOrdinal(a.rawKey, b.rawKey));
+        string norm = AIFailureText.CapNormalizedKey("gather:" + items[0].shape);
+        var last = items[items.Count - 1];
+        return last.coord ? FailureWorkKeyFact.AtTile(norm, last.tile.x, last.tile.y) : FailureWorkKeyFact.Named(selection.Key ?? norm, norm);
+    }
     public override bool Start(World server, Entity player, float now)
     {
         if (Selection.Player != player || _targets.Length == 0) { Status = SkillStatus.Failed; Reason = "채집 대상 또는 캐릭터가 바뀜"; return false; }
@@ -451,7 +511,7 @@ public sealed class AIGatherSkill : AISkill
                 "새로 보이는 물체 " + item.id + " @" + tile.x + "," + tile.y, report, fresh);
         }
         if (fresh.Count > 0) ObserveOnce("new-visible:" + string.Join("|", fresh),
-            string.Join("; ", fresh) + "." + AIFieldText.DiscoveryTail);
+            string.Join("; ", fresh) + "." + AIFieldText.DiscoveryTail, lowerOnly: true);
     }
     private void Notice(string key, string fact, bool report, List<string> fresh)
     { if (_seenResources.Add(key) && report) fresh.Add(fact); }
@@ -473,13 +533,18 @@ public sealed class AIGatherSkill : AISkill
     {
         if (_cleaned || Status != SkillStatus.Running) return BodyInput.Idle;
         Count(server, player);
+        if (AIBrain.DestApproachWalkOnlyForBody && IsDestructiveChild(_child))
+        {
+            CloseChild(server);
+            return Finish(SkillStatus.Failed, FailureReasonFact.Fixed("기지 안 벽 보호(WalkOnly) 접근 중이라 채집 파기 중단. " + Summary(), "기지 안 벽 보호(WalkOnly) 접근 중이라 채집 파기 중단. " + SummaryShape()));
+        }
         if (_allRoots && _joining.Count > 0) TakeIn(server, player);   // rootfast
         if (_settleUntil >= 0f)
         {
             if (_allRoots && AIRootFast.SettleOver(_world.DropLeft(server, player, _targets[_index]), now, _settleUntil)) _settleUntil = now;   // rootfast
             if (now < _settleUntil) return BodyInput.Idle;
             if (_targets[_index].Kind == "pickup" && _world.Check(server, player, _targets[_index]) == null)
-                return Finish(SkillStatus.Failed, "선택한 바닥 물품이 회수 접근 후에도 남아 있음. " + Summary());
+                return Finish(SkillStatus.Failed, FailureReasonFact.Fixed("선택한 바닥 물품이 회수 접근 후에도 남아 있음. " + Summary(), "선택한 바닥 물품이 회수 접근 후에도 남아 있음. " + SummaryShape()));
             _settleUntil = -1f; _completed++; _index++; _recovering = false;
         }
         while (_index < _targets.Length)
@@ -493,16 +558,23 @@ public sealed class AIGatherSkill : AISkill
                 string limited = AIGathering.LimitTarget(server, player, _targets[_index], LocalAcquired);
                 if (limited != null)
                 {
-                    ObserveOnce("explicit-max-" + _index + ":" + limited, limited + ". 원래 부탁과 남은 선택은 유지; 다른 행동·개별 대상·재계획을 판단해야 함.");
+                    ObserveOnce("explicit-max-" + _index + ":" + limited, limited);
                     return BodyInput.Idle;
                 }
                 if (_allRoots && HoldRoot(server, player, now)) return BodyInput.Idle;   // rootfast 목표 넘침: the wood flying in reaches the goal — no new root (the goal is completed by the bag only)
+                if (AIBrain.DestApproachWalkOnlyForBody && IsDestructiveTarget(_targets[_index]))
+                    return Finish(SkillStatus.Failed, FailureReasonFact.Fixed("기지 안 벽 보호(WalkOnly) 접근 중이라 채집 파기 중단. " + Summary(), "기지 안 벽 보호(WalkOnly) 접근 중이라 채집 파기 중단. " + SummaryShape()));
                 RootPull.NextStart(now, "묶음 " + (_index + 1) + "번째", _targets[_index].Kind == "root" ? "group#" + (_index + 1) + (_joinedKeys.Contains(_targets[_index].Key) ? "+join" : "") : null);   // rootfast
-                if (!StartChild(server, player, now, _world.Begin(_targets[_index])))
+                var nextChild = _world.Begin(_targets[_index]);
+                if (AIBrain.DestApproachWalkOnlyForBody && IsDestructiveChild(nextChild))
+                    return Finish(SkillStatus.Failed, FailureReasonFact.Fixed("기지 안 벽 보호(WalkOnly) 접근 중이라 채집 파기 중단. " + Summary(), "기지 안 벽 보호(WalkOnly) 접근 중이라 채집 파기 중단. " + SummaryShape()));
+                if (!StartChild(server, player, now, nextChild))
                 {
                     var kid = _child; string reason = _child?.Reason ?? "지원되는 채집 실행이 없음"; CloseChild(server);
                     if (_allRoots && _joinedKeys.Contains(_targets[_index].Key)) { _skipped++; Facts.Add(_targets[_index].Key + ": 덧붙인 뿌리 시작 못 함 — " + reason); _index++; continue; }   // rootfast
-                    return Finish(SkillStatus.Failed, kid != null ? Carry(kid, $"선택 묶음 {_index + 1}번째 시작 불가: ", ". " + Summary()) : NoteWalk(WalkFailWords.Of("", $"선택 묶음 {_index + 1}번째 시작 불가: {reason}. {Summary()}", null, null)));
+                    return Finish(SkillStatus.Failed, kid != null
+                        ? Carry(kid, $"선택 묶음 {_index + 1}번째 시작 불가: ", ". " + Summary(), "선택 묶음 #번째 시작 불가: ", ". " + SummaryShape())
+                        : NoteWalk(WalkFailWords.Of("", $"선택 묶음 {_index + 1}번째 시작 불가: {reason}. {Summary()}", null, null, "", NavFail.None, null, "", $"선택 묶음 #번째 시작 불가: {reason}. {SummaryShape()}")));
                 }
             }
             BodyInput input = _child.Tick(server, player, now);
@@ -513,7 +585,7 @@ public sealed class AIGatherSkill : AISkill
             CloseChild(server);
             if (goneOther) { _skipped++; Facts.Add(_targets[_index].Key + ": " + why); _index++; _recovering = false; continue; }
             if (_allRoots && !success && _joinedKeys.Contains(_targets[_index].Key)) { _skipped++; Facts.Add(_targets[_index].Key + ": 덧붙인 뿌리 " + (_recovering ? "회수" : "채집") + " 실패 — " + why); _index++; _recovering = false; continue; }   // rootfast
-            if (!success) return Finish(SkillStatus.Failed, Carry(ended, $"선택 묶음 {_index + 1}번째 {(_recovering ? "회수" : "채집")} 실패: ", ". " + Summary()));
+            if (!success) return Finish(SkillStatus.Failed, Carry(ended, $"선택 묶음 {_index + 1}번째 {(_recovering ? "회수" : "채집")} 실패: ", ". " + Summary(), $"선택 묶음 #번째 {(_recovering ? "회수" : "채집")} 실패: ", ". " + SummaryShape()));
             if (!_recovering)
             {
                 _recovering = true;
@@ -523,7 +595,7 @@ public sealed class AIGatherSkill : AISkill
                 if (recovery != null)
                 {
                     if (!StartChild(server, player, now, recovery))
-                    { var kid = _child; CloseChild(server); return Finish(SkillStatus.Failed, Carry(kid, "대상 처리 후 회수 접근 실패: ", ". " + Summary())); }
+                    { var kid = _child; CloseChild(server); return Finish(SkillStatus.Failed, Carry(kid, "대상 처리 후 회수 접근 실패: ", ". " + Summary(), "대상 처리 후 회수 접근 실패: ", ". " + SummaryShape())); }
                     continue;
                 }
                 if (_targets[_index].Kind != "pickup")
@@ -541,6 +613,13 @@ public sealed class AIGatherSkill : AISkill
         var amounts = new List<string>(); foreach (var pair in _received) amounts.Add(pair.Key + "+" + pair.Value);
         amounts.Sort(StringComparer.Ordinal);
         return $"완료 대상 {_completed}/{_targets.Length}, 사라짐/변경 {_skipped}, 관측 가방 증가 [{string.Join(", ", amounts)}]. 새 대상은 포함하지 않음";
+    }
+    private string SummaryShape()
+    {
+        if (_allRoots) return FastSummaryShape();
+        var amounts = new List<string>(); foreach (var pair in _received) amounts.Add(pair.Key + "+#");
+        amounts.Sort(StringComparer.Ordinal);
+        return $"완료 대상 #/#, 사라짐/변경 #, 관측 가방 증가 [{string.Join(", ", amounts)}]. 새 대상은 포함하지 않음";
     }
     // rootfast (나): the next target — of those left, one in reach of the body first (no walk), else the nearest to the root just cut
     private void PickNext(World server, Entity player)   // rootfast
@@ -621,7 +700,7 @@ public sealed class AIGatherSkill : AISkill
             else fresh.Add("새로 보이는 뿌리 " + j.p.x + "," + j.p.y);
         }
         _joining.Clear();
-        if (fresh.Count > 0) ObserveOnce("new-visible:" + string.Join("|", fresh), string.Join("; ", fresh) + "." + AIFieldText.DiscoveryTail);
+        if (fresh.Count > 0) ObserveOnce("new-visible:" + string.Join("|", fresh), string.Join("; ", fresh) + "." + AIFieldText.DiscoveryTail, lowerOnly: true);
     }
     private string FastSummary()   // rootfast
     {
@@ -629,7 +708,12 @@ public sealed class AIGatherSkill : AISkill
         amounts.Sort(StringComparer.Ordinal);
         return AIRootFast.SummaryWords(_completed, _targets.Length, _taken, _skipped, string.Join(", ", amounts), RootPull.FlyingText());
     }
+    private string FastSummaryShape()
+    {
+        var amounts = new List<string>(); foreach (var pair in _received) amounts.Add(pair.Key + "+#");
+        amounts.Sort(StringComparer.Ordinal);
+        return AIRootFast.SummaryWordsShape(string.Join(", ", amounts), RootPull.FlyingShape());
+    }
     public override string Progress(World server, Entity player) => Summary() + (_child == null ? "" : "; " + _child.Progress(server, player));
-    public override float EtaSeconds(World server, Entity player) => _index == _targets.Length - 1 && _settleUntil >= 0f ? 0.2f : -1f;
     public override void Cleanup(World server) { if (_cleaned) return; _cleaned = true; CloseChild(server); }
 }

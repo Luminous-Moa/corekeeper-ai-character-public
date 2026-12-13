@@ -113,7 +113,7 @@ public static class AIBaseDigRules
     }
 
     static bool IsWallCode(char c) => c == '#' || c == 'B' || c == 'S' || c == 'f';
-    static bool IsOpenCode(char c) => c != '\0' && c != '?' && !IsWallCode(c);
+    internal static bool IsOpenCode(char c) => c != '\0' && c != '?' && !IsWallCode(c);
 
     // thick: the codes the partition rule (6) reads — the job's start map in Recheck (재검수 K3); null: c.Code
     public static DigClass Classify(DigContext c, int x, int y, Func<int, int, char> thick = null)

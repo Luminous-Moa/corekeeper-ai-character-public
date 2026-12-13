@@ -1,4 +1,4 @@
-// AIBody — the AI body's basic skills (look, inv, goto, mine, attack, stop, walktest) and the single
+// AIBody — the AI body's basic skills (look, inv, goto, mine, stop, walktest) and the single
 // input executor. Design: work/2026-11/2026-11-03-몸-기본-기술-설계.md (session 코어키퍼-AI-캐릭터).
 //
 // - One skill runs at a time. A new skill cancels the previous one ("cancelled").
@@ -37,26 +37,50 @@ public static partial class AIBody
         // interact-with-object press (단계 2): the asked id, the id sent, the server tick it is sent on (0 = not yet)
         public readonly PressQueue use = new PressQueue();   // 합치기 전 수정 C2: the rules (asked, sent, dropped) in Core
         public bool interactNoted;                           // 검수 D7: the "CanInteract not read" line was logged
-        // a walk through an own door (AINavigator) steers face and press for this frame
-        public int navFrame = -1; public float2 navFace; public int navUse;
-        public int navNudge;                                 // 검수 M1: the door step's correction id this frame (with navMove)
         public readonly TickNudge nudger = new TickNudge();  // 검수 M1: a correction goes out for one server tick
         public int nudgeAsk; public int nudgeLogged;         // this frame's correction id (BodyInput.nudge); the last one logged
-        // 검수 F1/F7: ... and holds the move input; the step itself (its phase, the door, open) for the facts
-        public float2 navMove; public float navAt = -1f; public DoorPassState navStep; public int2 navDoor; public bool navOpen;
-        public float2 navDir; public DoorPassState navHpStep; public int navHpOpen = -1;   // 재검수 R2b: the passage axis; health when the door was seen open
+        // Active door-step observation state for reporting.
+        public float navAt = -1f; public DoorPassState navStep; public int2 navDoor; public bool navOpen;
         public bool canInteract = true;   // 실측결함수정3 N5: the player's state takes an interact press now (read each frame)
         // farmflow C3 (farmrange-design-34.md 2.1): the rotate press (a farm tool's size) — PressQueue's rules, its gate, the
         // tick it went on (Core AIRotateGate); rotNote = what the server held at the last gate read (its log line)
         public readonly AIRotateGate rot = new AIRotateGate();
         public string rotNote = "";
         // live-run fix 3: the closing tail of a skill that ended next to an own door it left open (its real end kept)
-        public bool tailOn; public SkillStatus tailStatus; public string tailReason = ""; public SkillEnd tailEnd;
+        public bool tailOn; public SkillStatus tailStatus; public string tailReason = ""; public SkillEnd tailEnd; public FailureReasonFact tailFailure;
+        // Per-member suppression of TrackDoor for non-base own doors during guard-breach entry (held until body leaves door tile).
+        public int2? suppressOwnDoorTrackTile;
+        public bool suppressOwnDoorActive;
+        public int primaryEmitSeq;
+        public uint primaryEmitTick;
+        public float primaryEmitAt;
     }
     private static State StateOf(AIAgent a) => a.Get<State>(AISlot.Body);
     private static State S => StateOf(AIAgent.Cur);
 
     internal static AISkill Current { get => S.Current; set => S.Current = value; }
+    internal static int PrimaryEmitSeq => S.primaryEmitSeq;
+    internal static float PrimaryEmitAt => S.primaryEmitAt;
+    // Records a valid server-tick buffer write carrying Interact_HeldDown=true once per distinct server tick. A running
+    // inventory skill's use reads the same written input first (its slot and buttons, InventorySkill.NoteUseEmitted).
+    internal static void NoteEmittedPrimary(in ClientInput ci, uint serverTick, float now)
+    {
+        if (serverTick == 0) return;
+        if (Current is InventorySkill use) use.NoteUseEmitted(ci.equippedSlotIndex, ci.IsButtonStateSet(CommandInputButtonStateNames.Interact_HeldDown), ci.IsButtonStateSet(CommandInputButtonStateNames.SecondInteract_HeldDown));
+        if (!ci.IsButtonStateSet(CommandInputButtonStateNames.Interact_HeldDown)) return;
+        var s = S;
+        if (s.primaryEmitTick == serverTick) return;
+        s.primaryEmitTick = serverTick;
+        s.primaryEmitSeq++;
+        s.primaryEmitAt = now;
+    }
+    // Reads the currently running skill without creating per-character body state.
+    internal static AISkill PeekCurrent()
+    {
+        var cur = AIAgent.Cur;
+        var s = cur != null && cur.Slots != null && AISlot.Body < cur.Slots.Length ? cur.Slots[AISlot.Body] as State : null;
+        return s != null ? s.Current : null;
+    }
     internal const float WalkSpeed = AIMoveEstimate.WalkSpeed;   // tiles/s on open ground (measured, movetrace 2026-11-04: p50 5.72)
     internal static int HeldSlot => _slot;
     private static float2 _lastFace { get => S._lastFace; set => S._lastFace = value; }
@@ -73,28 +97,78 @@ public static partial class AIBody
     internal static int NextUseId => S.use.asked + 1;   // the id a new press gets (a skill keeps sending it until UseDone reaches it)
     // 합치기 전 수정 C2: the sentence of a press the body dropped unsent ("" when id was not dropped)
     internal static string UseDroppedWhy(int id) => S.use.DroppedWhy(id);
+    internal static string UseDroppedWhyShape(int id) => S.use.DroppedWhyShape(id);
     internal static void DropPress(string why, float now)
     {
         string l = S.use.Drop(why, now);
         if (l != null) AIPlayerSpikeMod.Log(l);
         DropRotate(why, now);   // farmflow C3 (design 2.1): the five places that drop the press drop a rotate not sent yet too
     }
-    // the AI's own walk through a door asks face and press for this frame (AINavigator door step)
-    internal static void NavDoorStep(float2 face, int usePress, float2 move, DoorPassState step, int2 door, float2 dir, bool open, int nudge = 0)
-    {
-        var s = S; s.navFrame = Time.frameCount; s.navFace = face; s.navUse = usePress; s.navMove = move; s.navNudge = nudge;
-        s.navAt = Time.realtimeSinceStartup; s.navStep = step; s.navDoor = door; s.navDir = dir; s.navOpen = open;
-    }
-    private static bool DoorStepNow(State s) => s.navStep != null && Current != null && Current.Status == SkillStatus.Running && Time.realtimeSinceStartup - s.navAt <= 0.5f;
-    // 재검수 R2b: the close of the running action's door step is blocked (AIDoorPass.BlockedNote; "" when not)
-    internal static string DoorBlockedNote(IList<(float x, float y)> enemies, int hpNow)
+    // Records active door-step observation state for reporting.
+    internal static void NoteDoorStep(DoorPassState step, int2 door, bool open)
     {
         var s = S;
-        if (!DoorStepNow(s)) return "";
-        return AIDoorPass.BlockedNote(s.navStep, s.navDoor.x, s.navDoor.y, s.navDir.x, s.navDir.y, s.navOpen, enemies, s.navHpStep == s.navStep ? s.navHpOpen : -1, hpNow);
+        s.navAt = Time.realtimeSinceStartup;
+        s.navStep = step;
+        s.navDoor = door;
+        s.navOpen = open;
     }
-    // the running action waits with its swing until the close (attack, clearing; 재검수 R2a)
-    private static bool WaitsSwing => Current is AttackSkill a && !a.NoDoorWait || Current is PickupSkill;
+    private static void ResetDoorObs(State s)
+    {
+        s.navStep = null;
+        s.navAt = -1f;
+        s.navOpen = false;
+    }
+    // Clears door-step observation only when the caller owns the currently recorded step.
+    internal static void ClearDoorObs(DoorPassState expected)
+    {
+        if (expected == null) return;
+        var s = S;
+        if (!ReferenceEquals(s.navStep, expected)) return;
+        ResetDoorObs(s);
+    }
+    // Unconditionally clears door-step observation at skill end or body reset.
+    internal static void ForceClearDoorObs() => ResetDoorObs(S);
+
+    internal static bool HasOwnDoorTrackSuppression => S.suppressOwnDoorTrackTile.HasValue;
+
+    internal static void SetSuppressOwnDoorTrack(int2 tile)
+    {
+        var s = S;
+        s.suppressOwnDoorTrackTile = tile;
+        s.suppressOwnDoorActive = true;
+    }
+
+    internal static void ReleaseSuppressOwnDoorTrack()
+    {
+        S.suppressOwnDoorActive = false;
+    }
+
+    // Cancels any unsent interact-with-object press queued for a blocked or failed door step without touching rotate presses.
+    internal static void CancelDoorUsePress(string why, float now)
+    {
+        string l = S.use.Drop(why, now);
+        if (l != null) AIPlayerSpikeMod.Log(l);
+    }
+
+    internal static bool IsOwnDoorTrackSuppressed(int2 tileOfPos, int2 standTile)
+    {
+        var s = S;
+        if (!s.suppressOwnDoorTrackTile.HasValue) return false;
+        var sup = s.suppressOwnDoorTrackTile.Value;
+        if (math.all(tileOfPos == sup) || math.all(standTile == sup)) return true;
+        if (!s.suppressOwnDoorActive) s.suppressOwnDoorTrackTile = null;
+        return false;
+    }
+    // Ensures a host door opened before an external cancel or tail start registers its close owe once.
+    internal static void EnsureHostDoorOwed(World server, Entity player)
+    {
+        var step = S.navStep;
+        if (step != null && server != null && server.IsCreated)
+            AIWalkStep.EnsureHostDoorOwedFor(step, server, player);
+    }
+    private static bool DoorStepNow(State s) => s.navStep != null && Current != null && Current.Status == SkillStatus.Running && Time.realtimeSinceStartup - s.navAt <= 0.5f;
+    private static bool WaitsSwing => Current is PickupSkill;
     // 검수 F7: the door step of the running action's walk, as a fact ("" when none ran in the last 0.5 s)
     internal static string DoorStepNote
     {
@@ -270,6 +344,9 @@ public static partial class AIBody
     {
         AIInventory.Reset();
         DropPress("AI 초기화", Time.realtimeSinceStartup);   // 합치기 전 수정 C2
+        ForceClearDoorObs();
+        S.suppressOwnDoorTrackTile = null;
+        S.suppressOwnDoorActive = false;
         Current = null;
         // review S4: a closing tail does not outlive the skill it belonged to (the next skill would end at once with the old end)
         S.tailOn = false;
@@ -297,30 +374,24 @@ public static partial class AIBody
         {
             // The AI is down (death / respawn at the core): no skill can continue from where it was.
             Current.Status = SkillStatus.Failed;
-            Current.Reason = "AI가 쓰러짐(체력 0)";
+            Current.SetFailure(FailureReasonFact.Fixed("AI가 쓰러짐(체력 0)", "AI가 쓰러짐(체력 #)"));
             Current.End = SkillEnd.Down;
             EndSkill(server, player, now);
         }
         // 실기 c972ecc8 결함 1: items a full bag left near an opened grave, picked up again, leave the record's missing
         if (myHp > 0) { try { AIGrave.GroundTick(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("grave: ground pickup look failed", e); } }
         Current?.BeginObservationTick();
+        AISkill ranSkill = null;
+        bool ranTail = false;
         if (Current != null && Current.Status == SkillStatus.Running && S.tailOn)
         {
-            // live-run fix 3: the skill's own work is over; it closes the own door it passed before its end is reported
-            string fact = ""; bool done = false;
-            try { bi = AIEdge.TailTick(server, player, now, out done, out fact); }
-            catch (Exception e) { AIPlayerSpikeMod.LogError("edge: door tail failed", e); done = true; fact = "지난 문 닫기 오류: " + e.GetType().Name; }
-            if (done)
-            {
-                Current.Status = S.tailStatus; Current.End = S.tailEnd; Current.Reason = S.tailReason + (string.IsNullOrEmpty(fact) ? "" : " · " + fact);
-                if (!string.IsNullOrEmpty(fact)) Current.Facts.Add(fact);
-                S.tailOn = false;
-                EndSkill(server, player, now);
-                bi = BodyInput.Idle;
-            }
+            ranSkill = Current;
+            ranTail = true;
+            if (TickClosingTail(server, player, now, out bi)) ranSkill = null;
         }
         else if (Current != null && Current.Status == SkillStatus.Running)
         {
+            ranSkill = Current;
             try
             {
                 bi = Current.Tick(server, player, now);
@@ -329,25 +400,17 @@ public static partial class AIBody
             {
                 AIPlayerSpikeMod.LogError($"SKILL {Current.Name}: exception; failing the skill", e);
                 Current.Status = SkillStatus.Failed;
-                Current.Reason = "오류: " + e.GetType().Name;
+                Current.SetFailure(FailureReasonFact.Fixed("오류: " + e.GetType().Name));
                 bi = BodyInput.Idle;
             }
             // 레일 보호 검수 M4: a skill whose swings have been held back at a rail cell for AIRail.RailHoldSeconds ends with the rail reason
             string railEnd = Current != null && Current.Status == SkillStatus.Running ? AIRailRead.HoldEnd(player, Current, now) : null;
-            if (railEnd != null) { Current.Status = SkillStatus.Failed; Current.Reason = railEnd; }
+            if (railEnd != null) { Current.Status = SkillStatus.Failed; Current.SetFailure(FailureReasonFact.Fixed(railEnd, AIRailRead.LastHoldEndShape ?? railEnd, AIRailRead.LastHoldEndTarget)); }
             if (Current != null && Current.Status != SkillStatus.Running)   // 폭발 벽 F1: a stop applied inside the tick may have ended it
             {
-                bool tail = false;
-                try { tail = AIEdge.TailStart(server, player, Current, myHp <= 0); } catch (Exception e) { AIPlayerSpikeMod.LogError("edge: door tail start failed", e); }
-                DropPress($"기술 {Current.Name} 끝남", now);   // 합치기 전 수정 C2: its press does not go out later
-                if (tail)
-                {
-                    // live-run fix 3: open -> through -> close is one bundle: the end waits for the close (its fact joins the end)
-                    S.tailOn = true; S.tailStatus = Current.Status; S.tailReason = Current.Reason; S.tailEnd = Current.End;
-                    Current.Status = SkillStatus.Running;
-                }
-                else EndSkill(server, player, now);
+                CompleteOrStartTail(server, player, now, myHp <= 0);
                 bi = BodyInput.Idle;
+                ranSkill = null;
             }
         }
 
@@ -367,21 +430,16 @@ public static partial class AIBody
             }
             try { AITunnel.RecordHeld(server, player); } catch (Exception e) { AIPlayerSpikeMod.LogError("tunnel: tool bonus record failed", e); }
         }
+        try { AITravel.ObserveView(server, player); } catch (Exception e) { AIPlayerSpikeMod.LogError("travel: observe failed", e); }
         try { AIMemory.Observe(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("memory: observe failed", e); }
         try { RootPull.Frame(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("root pull: frame failed", e); }   // rootfast: the cut roots' drops landing, their late note and timing lines
         try { using (AIFrameProf.S("vitals")) AIVitals.Tick(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("vitals: tick failed", e); }
         try { using (AIFrameProf.S("planner")) AIPlanner.Tick(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("planner: tick failed", e); }
         try { using (AIFrameProf.S("share")) AIShare.Tick(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("share: tick failed", e); }   // 공용생활 (design.md 1-6, M6): publish right after the planner
 
-        // an own-door step of the walk (AINavigator) this frame: its face and press
-        // 검수 F1: and the move — while the door step runs it alone holds the move input (a skill's straight step toward its
-        // target between the step's stand-still frames pushed the body off the press spot; the close timed out open)
-        if (S.navFrame == Time.frameCount)
-        {
-            if (math.lengthsq(S.navFace) > 1e-4f) bi.face = S.navFace; if (S.navUse > bi.usePress) bi.usePress = S.navUse;
-            if (Current != null && Current.Status == SkillStatus.Running) { var mv = AIDoorPass.BodyMove(true, S.navMove.x, S.navMove.y, bi.move.x, bi.move.y); bi.move = new float2(mv.x, mv.y); bi.nudge = S.navNudge; }
-            if (S.navOpen && S.navHpStep != S.navStep) { S.navHpStep = S.navStep; S.navHpOpen = myHp; }   // 재검수 R2b: health when the door opened
-        }
+        // Discard frame input if the skill that produced it was stopped, replaced, or moved into a closing tail during this tick.
+        if (AIWalkStepRules.ShouldDropFrameInput(ranSkill != null, ReferenceEquals(Current, ranSkill), Current != null && Current.Status == SkillStatus.Running, ranTail, S.tailOn))
+            bi = BodyInput.Idle;
         bi.move = AIDetonate.FilterMove(server, player, bi.move, now);   // 폭발 벽 R2: no step into an open blast zone's reach
         return Emit(server, player, bi, now);
     }
@@ -392,6 +450,7 @@ public static partial class AIBody
     private static ClientInput HeldTick(World server, Entity player, float now)
     {
         if (Current != null && Current.Status == SkillStatus.Running) Stop(server, player, now, "/ai hold", hard: true);
+        try { AITravel.ObserveView(server, player); } catch (Exception e) { AIPlayerSpikeMod.LogError("travel: observe failed", e); }
         try { AIMemory.Observe(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("memory: observe failed", e); }
         try { AIVitals.Tick(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("vitals: tick failed", e); }
         try { AIShare.Tick(server, player, now); } catch (Exception e) { AIPlayerSpikeMod.LogError("share: tick failed", e); }   // 공용생활 M6: a held member keeps publishing (no TTL)
@@ -482,14 +541,59 @@ public static partial class AIBody
             AIPlayerSpikeMod.LogError($"SKILL {s.Name}: start threw", e);
             ok = false;
             s.Status = SkillStatus.Failed;
-            s.Reason = "시작 오류: " + e.GetType().Name;
+            s.SetFailure(FailureReasonFact.Fixed("시작 오류: " + e.GetType().Name));
         }
         Current = s;
         if (!ok || s.Status != SkillStatus.Running)
         {
-            if (s.Status == SkillStatus.Running) { s.Status = SkillStatus.Failed; }
+            if (s.Status == SkillStatus.Running)
+            {
+                s.Status = SkillStatus.Failed;
+                if (!s.Failure.HasValue) s.Failure = string.IsNullOrEmpty(s.Reason) ? FailureReasonFact.Empty : FailureReasonFact.Fixed(s.Reason);
+            }
             EndSkill(server, player, now);
         }
+    }
+
+    // Runs the active closing tail and restores the skill's original end status and reason once closed.
+    private static bool TickClosingTail(World server, Entity player, float now, out BodyInput bi)
+    {
+        bi = BodyInput.Idle;
+        string fact = ""; string factShape = ""; string factTarget = null; bool done = false;
+        try { bi = AIEdge.TailTick(server, player, now, out done, out fact, out factShape, out factTarget); }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("edge: door tail failed", e); done = true; fact = "지난 문 닫기 오류: " + e.GetType().Name; factShape = fact; }
+        if (!done) return false;
+        Current.Status = S.tailStatus; Current.End = S.tailEnd;
+        var baseFact = S.tailFailure.HasValue ? S.tailFailure : FailureReasonFact.Fixed(S.tailReason);
+        if (!string.IsNullOrEmpty(fact))
+        {
+            var merged = baseFact.AppendBodyTail(" · ", FailureReasonFact.Fixed(fact, factShape, reasonTarget: factTarget));
+            Current.SetFailure(merged);
+            Current.Facts.Add(fact);
+        }
+        else
+        {
+            Current.SetFailure(baseFact);
+        }
+        S.tailOn = false;
+        EndSkill(server, player, now);
+        bi = BodyInput.Idle;
+        return true;
+    }
+
+    // Preserves the finished skill's status/reason while a closing tail runs, or finishes the skill immediately.
+    private static void CompleteOrStartTail(World server, Entity player, float now, bool down)
+    {
+        try { EnsureHostDoorOwed(server, player); } catch (Exception e) { AIPlayerSpikeMod.LogError("edge: host door owe check failed", e); }
+        bool tail = false;
+        try { tail = AIEdge.TailStart(server, player, Current, down); } catch (Exception e) { AIPlayerSpikeMod.LogError("edge: door tail start failed", e); }
+        DropPress($"기술 {Current.Name} 끝남", now);
+        if (tail)
+        {
+            S.tailOn = true; S.tailStatus = Current.Status; S.tailReason = Current.Reason; S.tailEnd = Current.End; S.tailFailure = Current.ResolveFailure();
+            Current.Status = SkillStatus.Running;
+        }
+        else EndSkill(server, player, now);
     }
 
     // the closing tail runs now (the skill's own work is over; its end waits for the close of the own door it passed)
@@ -499,7 +603,7 @@ public static partial class AIBody
     // hold, call failures, cost cap, free time over) does not cut open -> through -> close: a running closing tail
     // finishes (at most ~6 s, the Close step's timeout) and a skill stopped next to an owed open own door closes it
     // first. hard = the host's /ai stop or the AI leaving: those cut it (the door stays owed; the close option says so).
-    // A new choice of the action model cuts it too (StartSkill).
+    // A new choice of the script cuts it too (StartSkill).
     public static void Stop(World server, Entity player, float now, string reason, bool hard = false)
     {
         if (Current == null || Current.Status != SkillStatus.Running) return;
@@ -509,19 +613,30 @@ public static partial class AIBody
         switch (AIBaseGuard.OnStop(hard, s.tailOn))
         {
             case AIBaseGuard.TailOnStop.KeepTail:
-                s.tailReason = AIBaseGuard.AddReason(s.tailReason, $"{reason}(지난 문 닫기는 마저 함)");
+            {
+                string addText = $"{reason}(지난 문 닫기는 마저 함)";
+                string nextReason = AIBaseGuard.AddReason(s.tailReason, addText);
+                if (!string.Equals(nextReason, s.tailReason, StringComparison.Ordinal))
+                {
+                    var baseFact = s.tailFailure.HasValue ? s.tailFailure : FailureReasonFact.Fixed(s.tailReason);
+                    var addFact = FailureReasonFact.Fixed(addText);
+                    s.tailFailure = string.IsNullOrEmpty(s.tailReason) ? addFact : baseFact.AppendBodyTail("; ", addFact);
+                }
+                s.tailReason = nextReason;
                 AIPlayerSpikeMod.Log($"SKILL {Current.Name}: stop '{reason}' while closing the own door it passed; the close goes on (open -> through -> close is one bundle)");
                 return;
+            }
             case AIBaseGuard.TailOnStop.TryTail:
             {
                 Current.Status = SkillStatus.Cancelled;
                 Current.Reason = reason;
+                try { EnsureHostDoorOwed(server, player); } catch (Exception e) { AIPlayerSpikeMod.LogError("edge: host door owe check (stop) failed", e); }
                 bool tail = false;
                 try { tail = AIEdge.TailStart(server, player, Current, IsDown(server, player)); } catch (Exception e) { AIPlayerSpikeMod.LogError("edge: door tail start (stop) failed", e); }
                 DropPress($"멈춤({reason})", now);   // 합치기 전 수정 C2
                 if (tail)
                 {
-                    s.tailOn = true; s.tailStatus = Current.Status; s.tailReason = Current.Reason; s.tailEnd = Current.End;
+                    s.tailOn = true; s.tailStatus = Current.Status; s.tailReason = Current.Reason; s.tailEnd = Current.End; s.tailFailure = FailureReasonFact.Fixed(Current.Reason);
                     Current.Status = SkillStatus.Running;
                     AIPlayerSpikeMod.Log($"SKILL {Current.Name}: stop '{reason}' next to an own door it left open; closing it before the end is reported");
                     return;
@@ -547,17 +662,23 @@ public static partial class AIBody
     {
         var s = Current;
         if (s == null) return;
+        try { EnsureHostDoorOwed(server, player); } catch (Exception e) { AIPlayerSpikeMod.LogError("edge: host door owe check (end) failed", e); }
         DropPress($"기술 {s.Name} 끝남", now);   // 합치기 전 수정 C2
         if (S.tailOn)
         {
             // the closing tail cut (a new skill, stop, down): the skill's own end stands, with the cut as a fact; the door
             // stays owed (the close option says so)
+            var cutFact = s.ResolveFailure();
             string cut = s.Reason;
-            s.Status = S.tailStatus; s.End = s.End == SkillEnd.Down ? SkillEnd.Down : S.tailEnd; s.Reason = S.tailReason + $" · 지난 문 닫기 끊김({cut}) — 문이 열린 채일 수 있음";
+            s.Status = S.tailStatus; s.End = s.End == SkillEnd.Down ? SkillEnd.Down : S.tailEnd;
+            var baseFact = S.tailFailure.HasValue ? S.tailFailure : FailureReasonFact.Fixed(S.tailReason);
+            var cutTail = FailureReasonFact.Fixed($"지난 문 닫기 끊김({cut}) — 문이 열린 채일 수 있음", $"지난 문 닫기 끊김({cutFact.Shape}) — 문이 열린 채일 수 있음", reasonTarget: cutFact.ReasonTarget);
+            s.SetFailure(baseFact.AppendBodyTail(" · ", cutTail));
             S.tailOn = false;
             try { AIEdge.TailAbort(); } catch { }
         }
         try { s.Cleanup(server); } catch (Exception e) { AIPlayerSpikeMod.LogError($"SKILL {s.Name}: cleanup failed", e); }
+        ForceClearDoorObs();
         var em = server.EntityManager;
         float3 end = em.Exists(player) ? em.GetComponentData<LocalTransform>(player).Position : float3.zero;
         string status = s.Status == SkillStatus.Done ? "완료" : s.Status == SkillStatus.Failed ? "실패" : s.Status == SkillStatus.Cancelled ? "취소" : "진행 중";
@@ -572,17 +693,17 @@ public static partial class AIBody
     }
 
     // Test-only commands (2026-11-04): everything except goal and stop is a direct order or a test/diagnostic tool, which
-    // normal play must not show (Decisions picks actions; the host only sets goals). They work only while the switch
+    // normal play must not show (the host sets goals). They work only while the switch
     // file AIPlayers/testcmds.on exists (checked at each command); nothing is deleted.
     public static readonly string[] TestCommands =
     {
-        "look", "보기", "inv", "가방", "goto", "가기", "mine", "캐기", "attack", "공격", "walktest", "dig", "파기", "mem", "기억",
+        "look", "보기", "inv", "가방", "goto", "가기", "mine", "캐기", "walktest", "dig", "파기", "mem", "기억",
         "where", "tiles", "plan", "hostto", "nonew", "heals", "give", "hp", "bridge", "craftinfo", "breaktest", "craft",
         "place", "take", "findwall", "rmstation", "route", "buff", "arena", "hunger", "kgdump", "baseprobe", "edge",
         "placetile", "placetilearea", "removetile", "removetilearea", "spawn", "hold", "tp",
         // 치트모드-전투보완 (2026-11-10)
         "equip", "fill", "hand", "upper", "nodeath", "invincible", "hostsafe", "mark", "run",
-        "chestscan", "maintcost",
+        "chestscan", "maintcost", "maintlost",
         // 분해대 되찾기 실기 꾸밈 (2026-11-26): an item put into the salvage station and left there (AIMaintenance.TestPut.cs)
         "salvput",
         // 폭발 벽 터뜨리기 1차 (2026-11-12)
@@ -702,7 +823,7 @@ public static partial class AIBody
             if (!forMining && AIHandCapabilities.IsWeapon(info.objectType.ToString())) { what = id.ToString(); return i; }
         }
         if (brokenPick >= 0) { what = buf[brokenPick].objectID + "(부서짐, 내구도 0)"; return brokenPick; }
-        if (brokenWeapon >= 0) { what = buf[brokenWeapon].objectID.ToString(); return brokenWeapon; }   // name only: AttackSkill parses it
+        if (brokenWeapon >= 0) { what = buf[brokenWeapon].objectID.ToString(); return brokenWeapon; }
         return empty;
     }
 
@@ -1055,14 +1176,6 @@ public static partial class AIBody
         if (slot >= buf.Length) return ObjectID.None;
         broken = buf[slot].objectID != ObjectID.None && PlayerController.ItemIsBroken(buf[slot].objectData);
         return buf[slot].objectID;
-    }
-
-    internal static bool SlotBroken(World server, Entity player, int slot)
-    {
-        var em = server.EntityManager;
-        if (slot < 0 || !em.HasBuffer<ContainedObjectsBuffer>(player)) return false;
-        var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
-        return slot < buf.Length && buf[slot].objectID != ObjectID.None && PlayerController.ItemIsBroken(buf[slot].objectData);
     }
 
     internal static Dictionary<ObjectID, int> InventoryCounts(World server, Entity player)

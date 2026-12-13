@@ -7,9 +7,14 @@ using Unity.Mathematics;
 
 public static partial class AIPlanner
 {
+    // Read-only plan shortage gather that populates plan.short, active goal ownership, and confirmed current-step missing counts on f.
     internal static string PlanShortGather(World server, Entity player, ReportFacts f)
     {
-        if (!AITestSwitches.CraftScript) return null;
+        if (f != null)
+        {
+            f.PlanShortActiveOwnsGoal = false;
+            f.PlanShortCurrentMissing = null;
+        }
         bool active = S.Plan.Active;
         bool held = !active && S.Plan.IsHeld;
         if (!active && !held) return null;
@@ -27,7 +32,7 @@ public static partial class AIPlanner
 
             var slice = allSteps.GetRange(startIdx, allSteps.Count - startIdx);
             var rest = WalkStepsReadOnly(slice);
-            var w = PlanWorldReadOnly(server, player, rest.FindAll(x => x != null), f.Stations, f.MemoryStations, stockChests, stockParts, bases, area);
+            var w = PlanWorldReadOnly(server, player, rest.FindAll(x => x != null), f.Stations, f.PlanStations ?? f.MemoryStations, stockChests, stockParts, bases, area);
 
             var cur = rest.Count > 0 ? rest[0] : null;
             if ((active || held) && cur != null)
@@ -38,9 +43,20 @@ public static partial class AIPlanner
             }
 
             var walk = AIPlanMaterials.Walk(rest, w, startIdx);
-            string shortText = AIPlanMaterials.ShortText(walk);
-            if (f.Goal != null) f.Goal.PlanShort = shortText;
-            if (f.Stock != null) f.Stock.PlanShort = shortText;
+            var shortFacts = PlanShortFacts.FromWalk(walk);
+            string shortText = AIPlanMaterials.FormatShort(shortFacts);
+            if (f.Goal != null) f.Goal.PlanShort = shortFacts;
+
+            var goal = AIGoals.Goal;
+            if (active && !S.Plan.IsHeld && S.Plan.Current != null && goal != null && goal.IsReal && AIPlanRules.OwnsStep(S.Plan, goal.source))
+            {
+                if (f != null)
+                {
+                    f.PlanShortActiveOwnsGoal = true;
+                    if (!string.IsNullOrEmpty(shortText))
+                        f.PlanShortCurrentMissing = AIPlanMaterials.CurrentStepDirectMissing(walk);
+                }
+            }
             return shortText;
         }
         catch (Exception e)
@@ -48,6 +64,35 @@ public static partial class AIPlanner
             AIPlayerSpikeMod.LogError("planner: plan.short read-only walk failed", e);
             return null;
         }
+    }
+
+    // Reads all kept active or held plan step items and secondary goal items without creating per-character planner state.
+    internal static List<string> PeekPlanAndExtraItems()
+    {
+        var roots = new List<string>();
+        var cur = AIAgent.Cur;
+        var s = cur != null && cur.Slots != null && AISlot.Planner < cur.Slots.Length ? cur.Slots[AISlot.Planner] as State : null;
+        if (s == null) return roots;
+        if (s.Plan != null && (s.Plan.Active || s.Plan.IsHeld))
+        {
+            var steps = s.Plan.Active ? AIReportGoal.ActiveStepsOf(s.Plan) : AIReportGoal.HeldStepsOf(s.Plan);
+            for (int i = 0; i < steps.Count; i++)
+            {
+                var st = steps[i];
+                if (st == null) continue;
+                if (!string.IsNullOrEmpty(st.Item) && st.Item != "null") roots.Add(st.Item);
+                if (!string.IsNullOrEmpty(st.Second) && st.Second != "null") roots.Add(st.Second);
+            }
+        }
+        if (s.Extra != null && s.Extra.Items != null)
+        {
+            foreach (var extraItem in s.Extra.Items)
+            {
+                if (extraItem != null && !string.IsNullOrEmpty(extraItem.Item) && extraItem.Item != "null")
+                    roots.Add(extraItem.Item);
+            }
+        }
+        return roots;
     }
 
     private static List<PlanStep> WalkStepsReadOnly(List<PlanStep> steps)

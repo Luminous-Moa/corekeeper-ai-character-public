@@ -57,6 +57,13 @@ if (process.argv.includes('--e2') && !e2Root) {
   // ---- E1 (B7): the made-up world
   const root = path.join(T, 'AIPlayers'), world = 'e'.repeat(32);
   makeWorld(root, world, game);
+  const where = 'pot:CookingPot@3,-7', key = 'cook:HeartBerry', run = 's2.2';
+  const facility = [['goal_start', { key, source: 'llm:claude#8' }],
+    ['act', { v: 1, key, act: 'cook.put', res: 'fail', item: 'HeartBerry', step_item: 'HeartBerry', second: 'BombPepper',
+      target: { type: 'pot', name: 'CookingPot', where }, tile: [3, -7], why_code: 'approach_no_path', why: '솥 접근', state: { way_id: 42, way_at: [3, -7] } }],
+    ['goal_end', { key, run, outcome: 'blocked', kind: 'cook', item: 'HeartBerry', acts: [{ act: 'cook.put', where, item: 'HeartBerry', ok: 0, fail: 1 }] }]];
+  fs.appendFileSync(path.join(root, world, 'claude', 'events.jsonl'), facility.map(([kind, d], i) =>
+    JSON.stringify({ id: 33 + i, world, char: 'claude', t: 1795303300 + i, play: 621 + i, sess: 's2', kind, run, src: 'game', ents: [], d })).join('\n') + '\n');
   const db = path.join(T, 'memory.sqlite'), out = replayWorld(path.join(root, world), db);
   ok(/REPLAY OK/.test(out), 'the made-up world replayed into a new database (MemDbReplay: rotated file first, events in the file\'s order)', out.slice(0, 2000));
   const res = compareWorld({ root, world, dbFile: db, game, log: console.log, links: true });
@@ -143,6 +150,9 @@ if (process.argv.includes('--e2') && !e2Root) {
   try {
     const fc = createMemoryOpener(null)({ root, world, member: 'claude', game, tile: null, recvAt: 1 });
     const r3 = readDb({ file: db3, world, member: 'claude', game }), dc = contextOf(new DbStore(r3, fc.store.state), { world, member: 'claude', game, tile: null });
+    const { failGroups } = await import('../fail-recheck.mjs');
+    const groups = c => failGroups(c.store, [{ do: 'cook', item: 'HeartBerry', second: 'BombPepper', mode: 'put', where }], { noPathLive: new Set(['42,3,-7']) });
+    ok(groups(fc).length === 1 && JSON.stringify(groups(fc)) === JSON.stringify(groups(dc)), 'file and SQLite agree on current NoPath and pot pair');
     const q = (c, x) => runQuery(c, x);
     const g1 = q(dc, { q: 'goal', key: 'g:gather:CopperOre' }), g2 = q(dc, { q: 'goal', key: 'g:gather:IronOre' }), f1 = q(dc, { q: 'follow', id: 'r:s1.1' }), e16 = q(dc, { q: 'follow', id: 'e:16' }), e3 = q(dc, { q: 'follow', id: 'e:3' });
     const NB = '[곁 · 보인 시도 1개의 끝날 때 곁(10타일 안, 그때 기준)]';

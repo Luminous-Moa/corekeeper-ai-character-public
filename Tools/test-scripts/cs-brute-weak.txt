@@ -1,7 +1,7 @@
 # cs-brute-weak — 전투 스크립트 2d-1a 실기 장면(좌우 회피, MushroomBrute): 실제 사망 조건(design 1.4: 목검, 약한 방어구, 1:1). 5판.
 #   설계: 작업 세션 폴더의 work/2026-11/2026-11-15-원거리스크립트-설계/design-2d.md 개정 2, 4.11. 구현 기록: 같은 폴더 impl-2d1a.md
 # 통과: 쓰러짐 ≤ 1, 맞음 ÷ 돌진 ≤ 10%, 체력 이탈이 움직인 수(11.3).
-# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬), AIPlayers\combatcommit.off 없음(2d-1a 기본 켬); combatwatch.on·combatmeasure.on 없음.
+# 스위치: AIPlayers\testcmds.on(전투 스크립트·돌진 몸 상시 켬; AIPlayers\combatmeasure.on 없음).
 # 방어구: take 줄이 투구·갑옷·바지를 착용 칸에서 뺀다(live-2d1a에서 확인: myArmor=0). 
 # 판 가려내기(review 좋음-4): `program … body=commit … myArmor=`가 철 방어구 값(cs-brute의 판과 같은 값)이면 벗기지 않은 판이라 버린다. 이 장면은 myArmor=0(또는 약한 방어구 값)인 판만 센다.
 # 11.3 셈은 모든 판에: node Tools/combat-script-tally.mjs <Player.log> --scene cs-brute-weak

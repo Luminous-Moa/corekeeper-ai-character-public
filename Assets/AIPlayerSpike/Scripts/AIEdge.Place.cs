@@ -18,7 +18,7 @@ public static partial class AIEdge
     public static bool IsWalkDoorTile(int2 t) => S.doors.ContainsKey(t) || IsMyDoorTile(t);
     // 이동탐험 커밋 5 호스트 문 (사용자 결정 2026-11-15 "사용자 문도 당연히 지나갈 수 있어야지"): a door the AI may open, walk through
     // and close — its own (IsWalkDoorTile) and (ExtraWalkDoor; 호스트 문 모든 걸음 2026-11-16: in every walk, no rules gate) a door
-    // someone else placed that this character saw. Read by the planner (AITunnel), the walk (AINavigator) and the travel map
+    // someone else placed that this character saw. Read by the planner (AITunnel), the walk (AIWalkStep) and the travel map
     // (AITravel) only — not by the enemy reach (AIEdge.Reach: a host door still stops enemies) nor the own-door close (TrackDoor;
     // a host door the walk opened is owed by the door step, OweHostDoor). ExtraWalkDoor / ExtraWalkDoorTiles null: PassDoorTile is IsWalkDoorTile
     public static System.Func<int2, bool> ExtraWalkDoor;

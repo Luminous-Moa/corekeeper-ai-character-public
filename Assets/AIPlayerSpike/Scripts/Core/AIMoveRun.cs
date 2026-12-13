@@ -113,8 +113,20 @@ public sealed class MoveRunParams : MoveScriptParams
     // ground not seen yet — the watch's way out (AIBrain.DigOutSteps, a remembered exploration end by a planned way through
     // walls) opened for it, at most DigBlindMaxWalls walls and DigBlindMaxWalkTiles walked tiles on the way (not the verdict's 30).
     // <= 0: 미탐 파기 비활성
-    public int DigBlindMaxWalls = 16;
-    public int DigBlindMaxWalkTiles = 80;
+    public const int DefaultDigBlindMaxWalls = 16;
+    public const int DefaultDigBlindMaxFills = 16;
+    public const int DefaultDigBlindMaxWalkTiles = 80;
+    public int DigBlindMaxWalls = DefaultDigBlindMaxWalls;
+    public int DigBlindMaxFills = DefaultDigBlindMaxFills;
+    public int DigBlindMaxWalkTiles = DefaultDigBlindMaxWalkTiles;
+    public bool DigBlindUnlimitedWalls;
+    public float DigPendingWaitSeconds = 2f;
+    public float BlindSwitchMarginSeconds = 1.5f;
+    public float FollowFailSeconds = 15f;
+    public float FollowMoveReleaseTiles = 3f;
+    public float FollowFarNoDigTiles = 50f;
+    public int FollowVisibleMaxFails = 2;
+    public MoveRunParams Clone() => (MoveRunParams)MemberwiseClone();
     public static readonly MoveRunParams Default = new MoveRunParams();
     public static MoveRunParams For(string memberId) => Default;
 }
@@ -136,6 +148,12 @@ public sealed class MoveRunFacts : MoveFacts
     // is said upward meanwhile); why the build has none ("" none asked / some offered)
     public bool BlindPending; public string BlindNote = "";
     public float BlindRoundFor = -1f;           // 호스트문채집 검수 2 N2: the build is in a round of the blind ends with none offered yet (the ends in the fence not all seen): for how long (s); -1: no round open
+    public bool DigMode;
+    public bool HostKnown, HostVisible, HostAlive = true, HostNear, RunningHostWatch, RunningIsDig;
+    public string HostKey = "", HostLabel = "";
+    public float HostX, HostY;
+    public bool WorkApproach;
+    public bool DestWalkOnly;
 }
 
 // 검수 4 K1: a row of the move rules' own. Explosive: a dig (not the map verdict's) whose planned way breaks an explosive wall —
@@ -151,7 +169,11 @@ public sealed class MoveRunRow : MoveRow
     public int OthersWalls; public string OthersAt = "";
     public bool OthersRound;
     public string ViaDoor = "";                  // 호스트 문 (사용자 결정 2026-11-15): the first door someone else placed the way opens, passes and closes "(x,y)" ("" none)
-    public bool Blind;                           // 못 본 곳 파기 (MoveRunParams.DigBlindMaxWalls): a dig into ground not seen yet (a way out row, DigOut)
+    public bool FollowHost;
+    public bool WayLost;
+    public bool PathBlocker;
+    public bool HostWatchWait;
+    public bool OwnGrave;
 }
 
 // One held halt as a look dealt with it — its kind, whose run, dealt with after time away (Late), digging first set
@@ -261,13 +283,23 @@ public sealed class MoveRunPick : MovePick
     public string OthersAt = "";       // a way left out because it breaks a wall someone else made — the first such wall "(x,y)" ("" none)
     // the named destination's past failures (the walk is not left out for them)
     public readonly List<WayFact> NamedFacts = new List<WayFact>();
+    public bool FollowFarNoDig;
+    public string FollowReportKey = "";
+    public DestApproachCause WorkCause;
+    public (int id, int x, int y) WorkWay;
 }
 
 // 사용자 결정 2026-11-14 (바꿈 2): the one bag sort after a grave's recovery and putting back what it took out of the hotbar.
 // The sort is the game's (AIInventoryBulk sort_bag: the same items merged first, then by kind; the hotbar 0~9 is skipped in the
 // order, but merging may move a hotbar stack into a bag stack). Unity-free (core-tests MVG).
 public struct BagSlot { public int Slot, Id, Variation, Amount; public BagSlot(int slot, int id, int variation, int amount) { Slot = slot; Id = id; Variation = variation; Amount = amount; } }
-public struct TidyMove { public int From, To, Count; public bool Swap; public override string ToString() => $"{From}->{To}x{Count}{(Swap ? " swap" : "")}"; }
+public struct TidyMove
+{
+    public int From, To, Count;
+    public bool Swap;
+    public override string ToString() => $"{From}->{To}x{Count}{(Swap ? " swap" : "")}";
+    public string Shape() => $"#->#x#{(Swap ? " swap" : "")}";
+}
 public static class MoveTidyRules
 {
     // the existing condition (AIInventoryBulk.Stale sort_bag: '정렬할 가방 물품(핫바 밖)이 2개 미만'): fewer items outside the hotbar — no sort
@@ -314,7 +346,6 @@ public sealed class MoveRunState : MoveScriptState
 
     // ---- the failure memory (MoveScriptState: the member's, what is known, this look's answers)
     static readonly WayAskFor RowAsk = new WayAskFor { Reasons = AIWayMemory.NonFarmDigReasons };   // a zero-step start is barred where it is offered (AITravel.RestartOffered)
-    static int Round(float v) => (int)Math.Round(v);
     // the failure memory's place of a key the rules left out ("exit:x,y" — the gate, its way out not known; a dig — its cell)
     static WayPlace PlaceOf(string key) => WayNotes.PlaceOfKey(key);
     // a record for the key's place is live at `now` by its time (a look at the memory only — nothing let go); the tests read it (core-tests
@@ -336,29 +367,133 @@ public sealed class MoveRunState : MoveScriptState
 
     public MoveRunState(uint seed) : base(seed) { }
 
-    // ---- 커밋 5: goto · home · the grave
+    // ---- 커밋 5: goto · home · the grave · follow
     public const string CatDest = "dest", TidyKeyHead = "bagtidy:";
+    public const string CatFollow = "follow", CatFollowBlock = "follow_block", CatFollowGrave = "follow_grave";
     public static bool IsDest(GoalKind k) => k == GoalKind.Goto || k == GoalKind.Home || k == GoalKind.Grave;
-    public static string StepWord(GoalKind k) => k == GoalKind.Goto ? "가기" : k == GoalKind.Home ? "귀환" : k == GoalKind.Grave ? "무덤" : "탐험";
+    public static string StepWord(GoalKind k) => k == GoalKind.Goto ? "가기" : k == GoalKind.Home ? "귀환" : k == GoalKind.Grave ? "무덤" : k == GoalKind.Follow ? "따라가기" : "탐험";
     // A running walk the build makes for a destination (AIPlaces Go / AIBase home walk / grave WalkTo).
     public static bool DestWalkKey(string key) => !string.IsNullOrEmpty(key) && key.StartsWith("dig:", StringComparison.Ordinal);
     // 2-0: the anchors of the destination's progress (the value at the last progress: a slow approach adds up)
     float _destLine = -1f; int _destPlan = -1, _destWalls = -1;
     public int DestExplores, DestDigs;
+    bool _lastHostKnown, _lastHostVisible;
+    string _lastHostKey = "";
+    float _lastHostX, _lastHostY;
+    string _followFailKey = "";
+    string _followWayLostReleasedKey = "";
+    float _followFailHX, _followFailHY;
+    int _followVisibleFails;
+    float _followNearLine = -1f, _followAnchorLine = -1f;
+    string _followReportedKey = "";
+    float _replanPrevAt = -999f;
+    bool _replanPendingApply;
+    public float NewProgressAt => _newAt;
+
+    public void MarkFollowReported(string key)
+    {
+        if (!string.IsNullOrEmpty(key)) _followReportedKey = key;
+        _replanPendingApply = false;
+    }
+
+    public void CancelPendingReplan()
+    {
+        if (_replanPendingApply)
+        {
+            LastReplanAt = _replanPrevAt;
+            _replanPendingApply = false;
+        }
+    }
+
+    public bool ReleaseFollowDefer(string exKey, float now)
+    {
+        if (TryGetDefer(exKey, now, out var ex) && ex.Kind == DeferKind.FollowFail)
+            return ReleaseDefer(exKey);
+        return false;
+    }
+
+    public bool IsFollowWayLostReleased(string key) => !string.IsNullOrEmpty(key) && _followWayLostReleasedKey == key;
+
+    // Releases both the local follow-fail defer and live NoPath failure memory for a host key.
+    void ReleaseFollowBlock(string key, float now)
+    {
+        if (string.IsNullOrEmpty(key)) return;
+        ReleaseFollowDefer(key, now);
+        _followWayLostReleasedKey = key;
+        Way?.Release(WayPlace.Choice(WayNotes.ChoiceKey(key), null),
+            r => r.Ev.NoWayEnd && (r.Reason == WayReason.Failed || r.Reason == WayReason.ActFailed),
+            "follow", now, Unix(now));
+    }
+
+    // Evaluates follow progress against an anchor position and distance bounds (near-wait, closer distance, or cumulative projection without drift).
+    internal static bool FollowProgress(float ax, float ay, float anchorLine, float nearLine,
+        float x, float y, float hx, float hy, bool hostKnown, bool hostNear, MoveRunParams P,
+        out bool gotCloser, out float line)
+    {
+        gotCloser = false;
+        line = -1f;
+        if (hostNear) return true;
+        if (!hostKnown) return false;
+        line = Tiles(x, y, hx, hy);
+        if (nearLine >= 0f && line < nearLine - P.ArriveGainTiles)
+        {
+            gotCloser = true;
+            return true;
+        }
+        if (anchorLine >= 0f && line <= anchorLine + P.ArriveGainTiles)
+        {
+            float vx = hx - x, vy = hy - y;
+            float hLen = (float)Math.Sqrt(vx * vx + vy * vy);
+            if (hLen > 1e-4f)
+            {
+                float proj = (x - ax) * (vx / hLen) + (y - ay) * (vy / hLen);
+                if (proj >= P.MoveTiles * 0.5f) return true;
+            }
+        }
+        return false;
+    }
+
+    public readonly struct CommitSnapshot
+    {
+        public readonly string Key, RunKey, Cat, Tier;
+        public readonly float At, TX, TY, EstSec;
+        public readonly bool HasT, Blind, DigWallMass, IsDig;
+        public CommitSnapshot(string key, string runKey, string cat, string tier, float at,
+            bool hasT, float tx, float ty, bool blind, bool digWallMass, float estSec, bool isDig)
+        {
+            Key = key; RunKey = runKey; Cat = cat; Tier = tier; At = at;
+            HasT = hasT; TX = tx; TY = ty; Blind = blind; DigWallMass = digWallMass; EstSec = estSec; IsDig = isDig;
+        }
+    }
+
+    public CommitSnapshot SaveCommit()
+        => new CommitSnapshot(CommitKey, CommitRunKey, CommitCat, CommitTier, CommitAt,
+            _commitHasT, _commitTX, _commitTY, _commitBlind, _commitDigWallMass, _commitEstSec, _commitIsDig);
+
+    public void RestoreCommit(in CommitSnapshot s)
+    {
+        CommitKey = s.Key ?? ""; CommitRunKey = s.RunKey ?? ""; CommitCat = s.Cat ?? ""; CommitTier = s.Tier ?? "";
+        CommitAt = s.At; _commitHasT = s.HasT; _commitTX = s.TX; _commitTY = s.TY;
+        _commitBlind = s.Blind; _commitDigWallMass = s.DigWallMass; _commitEstSec = s.EstSec; _commitIsDig = s.IsDig;
+    }
+
     // a fled place newly left out for a while (a second flight, a boss's first): the exploration the rules were committed to is left
-    // out until the deferral ends (the record's time left); a destination walk goes on (a named place)
+    // out until the deferral ends (the record's time left); a destination walk or follow action goes on
     void DeferCommit(float now, WayFail spot)
     {
-        if (CommitCat == CatDest) return;
-        if (CommitKey != "" && CommitCat == CatExplore) Exclude(CommitKey, now + Math.Max(0f, spot.Ev.Fled.DeferUntil - now), "싸운 자리 미룸");
+        if (CommitCat == CatDest || CommitCat == CatFollow || CommitCat == CatFollowBlock || CommitCat == CatFollowGrave) return;
+        if (CommitKey != "" && CommitCat == CatExplore) Defer(CommitKey, now + Math.Max(0f, spot.Ev.Fled.DeferUntil - now), DeferKind.FledDefer, "싸운 자리 미룸");
         ClearCommit();
     }
     // why a row is left out for a fled place ("" not): only explore / travel_turn rows the code chooses (AIWayMemory.AskFled: a
     // goto / home / grave step keeps its rows through a spot whose deferral is over — the gate is the exploring's)
-    string SpotOut(MoveRow r, MoveRunFacts f, bool gate, bool dest, float now)
+    string SpotOut(MoveRow r, MoveRunFacts f, bool gate, bool dest, float now, bool readOnly = false)
     {
         if (Way.FledSpots.Count == 0 || !(r.Kind == "explore" || r.Kind == "travel_turn")) return "";
-        return Way.AskFled(WayChooser.Code, dest, f.X, f.Y, r.X, r.Y, gate, now, FightSpotParams.Default, out string why).Skip ? why : "";
+        var v = readOnly
+            ? Way.PeekFled(WayChooser.Code, dest, f.X, f.Y, r.X, r.Y, gate, now, FightSpotParams.Default, out string why)
+            : Way.AskFled(WayChooser.Code, dest, f.X, f.Y, r.X, r.Y, gate, now, FightSpotParams.Default, out why);
+        return v.Skip ? why : "";
     }
     bool DestCloser(MoveRunFacts f, IList<MoveRow> rows, MoveRunParams P)
     {
@@ -397,7 +532,7 @@ public sealed class MoveRunState : MoveScriptState
         return better;
     }
     int _destMined = -1; string _destMinedKey = "";
-    string _destRestSaidKey = ""; float _destRestSaidUntil = -1f;
+    readonly RestNotifyGate _destRestGate = new RestNotifyGate();
     // 사용자 결정 2026-11-15 (MoveRunParams.DriftTiles): the nearest the body came to this destination, the line now, the crossing
     // and its fact not said yet; the target of the exploration the script took (its new ground, else its gate)
     float _nearLine = -1f, _nearDX, _nearDY, _lineNow = -1f; bool _driftOn, _driftSay;
@@ -408,7 +543,8 @@ public sealed class MoveRunState : MoveScriptState
     // 막힘 말 나누기 (사용자 결정 2026-11-15, gpt막힘조사 ④-2): the upward fact says the map verdict's range for 'dig to new ground'
     // (AIExploreJudge: seen ground within DigMaxWalls walls and DigMaxSteps steps, walking included) — not 'nothing to dig anywhere'
     public static readonly string DigRange = $"지도 판정(본 땅까지 벽 {AIExploreJudge.DigMaxWalls}개·걸음 포함 {AIExploreJudge.DigMaxSteps}칸 안)으로 ";
-    public int BlindDigs; bool _commitBlind;   // 못 본 곳 파기: picked so far; the running pick is one
+    public int BlindDigs; bool _commitBlind, _commitDigWallMass, _commitIsDig; float _commitEstSec = -1f, _digWaitSince = -1f;
+    public override void ClearCommit() { base.ClearCommit(); _commitHasT = false; _commitBlind = false; _commitDigWallMass = false; _commitEstSec = -1f; _commitIsDig = false; }
     static (float x, float y) RowTarget(MoveRow r) => r.HasFrontier ? (r.FX, r.FY) : (r.X, r.Y);
     bool Fenced(float tx, float ty, MoveRunFacts f, MoveRunParams P)
     {
@@ -487,53 +623,65 @@ public sealed class MoveRunState : MoveScriptState
         return sp.Length == 2 && int.TryParse(sp[0], out int x) && int.TryParse(sp[1], out int y) ? ExKeyOf("explore", runKey, x, y) : null;
     }
 
-    // A skill ended (the brain tells every end while the move rules' goal runs) — its end value e (AIWayLayer); status: 0 done, 1
-    // failed, 2 cancelled (the wiring's reading of it). A failed walk is noted as a plain failure (FailExcludeSeconds):
-    //   an exploration or a dig — the way layer noted it at its place (e.WayId: its time starts here; none noted: noted here), its
-    //     new ground given up, a blind dig's end noted (BlindDigNear; again near one live or noted this step: BlindDigFail, until its ground changes)
-    //   the destination walk — noted at the destination (a named place: never left out for it) and rested within the step
-    //   any other commit (eating, a retreat, the edge's repair or pickup) — left out
+    // Returns destination tile and commit key when this state holds a valid destination commit for runKey.
+    public bool TryGetDestInfo(string runKey, out int x, out int y, out string commitKey)
+    {
+        if (!string.IsNullOrEmpty(runKey) && CommitRunKey == runKey && CommitCat == CatDest && _destT)
+        {
+            x = _destTX; y = _destTY; commitKey = CommitKey ?? "";
+            return true;
+        }
+        x = 0; y = 0; commitKey = "";
+        return false;
+    }
+
+    // Handles a finished skill commit: exploration drops its head and marks blind digs; follow and other commits defer locally.
     public void NoteEnd(WalkEnd e, int status, float now, MoveRunParams P)
     {
         string runKey = e?.RunKey, reason = e?.Reason ?? "";
         if (string.IsNullOrEmpty(runKey) || runKey != CommitRunKey) return;
         string key = CommitKey, cat = CommitCat; bool blind = _commitBlind && cat == CatExplore; float bx = _commitTX, by = _commitTY;
         ClearCommit();
+        if (cat == CatFollow && status == 0)
+        {
+            _followFailKey = "";
+            _followWayLostReleasedKey = "";
+            _followVisibleFails = 0;
+            _followReportedKey = "";
+            return;
+        }
+        if (cat == CatFollowBlock && status == 0)
+        {
+            string releaseKey = _followFailKey != "" ? _followFailKey : _lastHostKey;
+            if (releaseKey != "") ReleaseFollowBlock(releaseKey, now);
+            _followFailKey = "";
+            _followVisibleFails = 0;
+            _followReportedKey = "";
+            return;
+        }
         if (status != 1 || e.End == SkillEnd.Down) return;
-        string words = "실패: " + reason;
-        var why = WayReason.Failed; string sub = WayNotes.Shape(Cut(e.FailKey ?? "", 80));
+        if (cat == CatFollow)
+        {
+            Defer(key, now + P.FollowFailSeconds, DeferKind.FollowFail, "따라가기 실패: " + reason, reason.Trim());
+            _followFailKey = key;
+            _followWayLostReleasedKey = "";
+            _followFailHX = _lastHostX;
+            _followFailHY = _lastHostY;
+            if (_lastHostVisible) _followVisibleFails++;
+            return;
+        }
+        if (cat == CatFollowBlock || cat == CatFollowGrave)
+        {
+            Defer(key, now + P.FailExcludeSeconds, DeferKind.FailRest, "실패: " + reason, reason.Trim());
+            return;
+        }
         if (cat == CatExplore)
         {
             DropHead("탐험이 실패함: " + reason, now, true, P);
-            var rec = e.WayId >= 0 ? Way.ById(e.WayId) : null;
-            if (rec != null) Way.Touch(rec.Id, now); else NoteWay(PlaceOf(key), why, sub, EndEv(now), words, now);
             if (blind) BlindFailed(Round(bx), Round(by), now);
             return;
         }
-        if (cat == CatDest && _destT) NoteWay(WayPlace.Tile(_destTX, _destTY, 0f, false, key), why, sub, EndEv(now), words, now);
-        Exclude(key, now + P.FailExcludeSeconds, words);
-    }
-    WayEvidence EndEv(float now)
-    {
-        var me = NowAt(now);
-        return new WayEvidence { From = me.Body, FromKnown = WayNowAt.BodyKnown(me), FromRoom = me.Room };
-    }
-    // a blind dig's end failed: the first near it (BlindTiles) for BlindNearSeconds; again — while that one lives, or near one this
-    // step noted (its time over too) — until the ground around it changes
-    readonly List<WayFail> _blindNear = new List<WayFail>();
-    void BlindFailed(int x, int y, float now)
-    {
-        var me = NowAt(now); int r = Way.P.BlindTiles;
-        var first = Way.Find(WayPlace.Tile(x, y, 0f, true), me, new WayAskFor { Reasons = w => w == WayReason.BlindDigNear })
-            ?? _blindNear.Find(b => Math.Max(Math.Abs(b.Place.X - x), Math.Abs(b.Place.Y - y)) <= r);
-        if (first == null)
-        {
-            var near = NoteWay(WayPlace.Tile(x, y, r, true, $"dig:{x},{y}"), WayReason.BlindDigNear, "", null, "못 본 곳 파기 실패", now);
-            if (near != null) _blindNear.Add(near);
-            return;
-        }
-        var ev = WayRing.Of(me, new[] { (x, y) }, r, false); ev.From = me.Body; ev.FromKnown = WayNowAt.BodyKnown(me); ev.Tool = Way.SeeTool(me.Tool);
-        NoteWay(WayPlace.Tile(x, y, r, true, $"dig:{x},{y}"), WayReason.BlindDigFail, "", ev, "못 본 곳 파기 거듭 실패", now);
+        Defer(key, now + P.FailExcludeSeconds, DeferKind.FailRest, "실패: " + reason, reason.Trim());
     }
 
     // ---- halts held for the next look (AIWayLayer hands each TravelSkill halt here the moment it halts, in charge or away)
@@ -581,7 +729,7 @@ public sealed class MoveRunState : MoveScriptState
     }
     // the rules are not in charge from now (a fight, the bag menu, a life list, a test hold, the minimal set): when the time away began
     float _awaySince = -1f;
-    public void AwayAt(float now) { if (!_away) _awaySince = now; Away(); }
+    public void AwayAt(float now) { if (!_away) _awaySince = now; _digWaitSince = -1f; Away(); }
     // where the body stood at the last look (a head held through time away is kept only near it)
     float _lastX, _lastY; int _lastRoom; bool _hasLast;
     // the body is near a place: within HeldEndDigTiles, or in the same space (not a corridor)
@@ -614,10 +762,11 @@ public sealed class MoveRunState : MoveScriptState
     // the next exit is picked). The leave-outs and give-ups count from this look. An old halt (HeldEndMaxSeconds from when it
     // halted) is dropped — except a SideNone while the body is still near where it halted (Near: HeldEndDigTiles or the same
     // space); digging first is set only near it. late: this look comes back from time away (or a gap between looks): a note says so
-    string EndNote(HeldEnd h, float now, bool dest, bool late, MoveRunFacts f, MoveRunParams P, MoveRunPick pick)
+    string EndNote(HeldEnd h, float now, bool dest, bool follow, bool blockFollowPreferDig, bool late, MoveRunFacts f, MoveRunParams P, MoveRunPick pick)
     {
         var e = h.E; var h0 = e.Halt;
         bool near = Near(f, e.At.x, e.At.y, e.Room, P);
+        bool noSidePreferDig = dest || blockFollowPreferDig;
         var done = new EndDone { Kind = h0, Mine = h.Mine, Late = late, HaltId = e.HaltId, Age = now - e.Time };
         pick.EndsDone.Add(done);
         if (now - e.Time > P.HeldEndMaxSeconds && !(h0 == MoveHalt.SideNone && near)) { done.Dropped = true; return ""; }
@@ -627,10 +776,10 @@ public sealed class MoveRunState : MoveScriptState
             // another's run (only SideNone is held): the exit it went through left out; digging first in the exploration step, near it
             string sd = SideNoneOut(e.RunKey, false, "", e.At, e.SideEnd, now, P);
             done.ExitOut = RunExitKey(e.RunKey) ?? "";
-            if (!dest && near) { PreferDig = true; done.DigFirst = true; }
-            if (!dest && !near) done.DigFirstSkippedFar = true;
-            if (sd == "" && dest) return "";
-            return $" [고른 쪽이 막다른 곳에서 멈춘 걸음({e.HaltId}){(sd != "" ? ": " + sd : "")}{(!dest ? near ? " — 파기를 먼저 봄" : " — 멀어져 파기 먼저는 안 봄" : "")}]{tail}";
+            if (!noSidePreferDig && near) { PreferDig = true; done.DigFirst = true; }
+            if (!noSidePreferDig && !near) done.DigFirstSkippedFar = true;
+            if (sd == "" && noSidePreferDig) return "";
+            return $" [고른 쪽이 막다른 곳에서 멈춘 걸음({e.HaltId}){(sd != "" ? ": " + sd : "")}{(!noSidePreferDig ? near ? " — 파기를 먼저 봄" : " — 멀어져 파기 먼저는 안 봄" : "")}]{tail}";
         }
         string key = h.Picked, did;
         Halts++; string hn = h0.ToString(); ByHalt[hn] = ByHalt.TryGetValue(hn, out int n) ? n + 1 : 1;
@@ -645,12 +794,12 @@ public sealed class MoveRunState : MoveScriptState
                 break;
             }
             case MoveHalt.NavFail:
-                did = FailedWalk(key, now, P, near, done);
+                did = FailedWalk(key, now, P, near && !blockFollowPreferDig, done);
                 break;
             case MoveHalt.Lost:
                 // the first: looked at again from the cell stood on (the wiring makes the analysis anew for a run that stands; a
                 // late one: from the cell stood on now); again within LostAgainSeconds of the halt before: like a failed walk
-                if (e.Time - _lostAt <= P.LostAgainSeconds) did = "또 자리를 확인 못 함 — " + FailedWalk(key, now, P, near, done);
+                if (e.Time - _lostAt <= P.LostAgainSeconds) did = "또 자리를 확인 못 함 — " + FailedWalk(key, now, P, near && !blockFollowPreferDig, done);
                 else did = late ? "지금 선 칸에서 고름" : "선 자리에서 다시 살펴 고름";
                 _lostAt = e.Time;
                 break;
@@ -662,8 +811,8 @@ public sealed class MoveRunState : MoveScriptState
                 if (HeadOn) { done.HeadGivenUp = (HeadX, HeadY); done.HeadSeconds = 0f; }
                 did = SideNoneOut(e.RunKey, true, key, e.At, e.SideEnd, now, P);
                 // the side picked ended with no way on: in the exploration step digging is looked at first — near where it ended
-                if (!dest && near) { PreferDig = true; done.DigFirst = true; did += ", 고른 쪽이 막다른 곳이라 파기를 먼저 봄"; }
-                else if (!dest) { done.DigFirstSkippedFar = true; did += ", 멀어져 파기 먼저는 안 봄"; }
+                if (!noSidePreferDig && near) { PreferDig = true; done.DigFirst = true; did += ", 고른 쪽이 막다른 곳이라 파기를 먼저 봄"; }
+                else if (!noSidePreferDig) { done.DigFirstSkippedFar = true; did += ", 멀어져 파기 먼저는 안 봄"; }
                 break;
             case MoveHalt.Loop: case MoveHalt.DeadEnd:
             {
@@ -707,7 +856,8 @@ public sealed class MoveRunState : MoveScriptState
         bool usedUp = StallSteps > P.MaxSelfSteps;
         // 실기 2 점검표 44: stops in a row that nothing was said upward for (MoveRunParams.StopChainSeconds) — the rules do not get out by themselves
         bool chain = StopChainDue(now, P);
-        bool dest = IsDest(f.Step); string sw = StepWord(f.Step);
+        bool dest = IsDest(f.Step) || f.WorkApproach; bool follow = !f.WorkApproach && f.Step == GoalKind.Follow;
+        string sw = IsDest(f.Step) ? StepWord(f.Step) : f.WorkApproach ? "가기" : StepWord(f.Step);
         if (dest && pick.DestState != null)
         {
             pick.DestState.Explores = DestExplores;
@@ -716,24 +866,130 @@ public sealed class MoveRunState : MoveScriptState
             if (!pick.DestState.Fence.Active && P.DriftTiles > 0f && _nearLine >= 0f)
                 pick.DestState.Fence = new DestFence(true, _nearLine, _lineNow, P.DriftTiles, 0);
         }
+        // Work destination approach consumes intermediate notices locally and reports exhaustion without replan cooldown.
+        if (f.WorkApproach)
+        {
+            if (_driftSay) _driftSay = false;
+            if (Way != null && Way.HasSay) Way.TakeSay();
+            _chainN = 0;
+            if (f.Partial || f.ReplanPending)
+            {
+                pick.Replan = false;
+                return pick;
+            }
+            DestApproachCause cause = pick.Nothing ? DestApproachCause.Nothing
+                : pick.DestRestWait ? DestApproachCause.Rest
+                : usedUp ? DestApproachCause.Stall
+                : DestApproachCause.None;
+            if (cause != DestApproachCause.None)
+            {
+                pick.Replan = true;
+                pick.WorkCause = cause;
+                string where = f.DestLabel != "" ? f.DestLabel : f.HasDest ? $"({f.DestX:F0},{f.DestY:F0})" : "목적지";
+                string far = f.HasDest ? $" 지금 목적지에서 {Tiles(f.X, f.Y, f.DestX, f.DestY):F0}칸." : "";
+                string rest = pick.DestRest != "" ? $" 아는 길 {pick.DestRest}은(는) 잠시 뺀 것." : "";
+                string restPlace = cause == DestApproachCause.Rest ? WayNotes.PlaceSay(pick.DestRestKey, null) : "";
+                string restDetail = cause == DestApproachCause.Rest && TryGetDefer(pick.DestRestKey, now, out var rex)
+                    ? $"{rex.Why}, {Math.Max(0f, rex.Until - now):F0}초 남음"
+                    : pick.DestRest;
+                string head;
+                if (cause == DestApproachCause.Nothing)
+                {
+                    head = DestStateWords.ReplanHead(sw, where, pick.DestState, far, restPlace, restDetail)
+                        .Replace("쉼이 끝날 때까지 대기", "접근을 중단");
+                }
+                else if (cause == DestApproachCause.Rest)
+                {
+                    head = $"{sw}: {where}로 가는 길이 실패해 잠시 쉬는 중({restDetail}) — 다른 접근 후보가 없어 중단.{far}";
+                }
+                else
+                {
+                    string heldWay = pick.DestState != null && pick.DestState.Kind == DestStateKind.Held
+                        ? $" {DestStateWords.HeldWay(pick.DestState)} 길은 한도 {P.BreakMaxWalls}개를 넘어 미루는 중."
+                        : "";
+                    head = $"{sw}: {where} 쪽으로 진척 없이 {now - _newAt:F0}초.{rest}{heldWay} 목적지 쪽 탐험 {DestExplores}번, 파기 {DestDigs}번 해 봄.{far}";
+                }
+                if ((P.DigBlindMaxWalls > 0 || P.DigBlindMaxFills > 0) && (pick.Nothing || usedUp))
+                    head += $" 못 본 곳 파기 {BlindDigs}번 해 봄{(f.BlindNote != "" ? "(" + f.BlindNote + ")" : "")}."
+                        + (MoveBlindRules.RoundOver(f.BlindRoundFor) ? $" 못 본 곳 끝을 다 보기 전에 상한 기다림 넘김({(int)MoveBlindRules.RoundWaitSeconds}초)." : "");
+                if (_destT)
+                {
+                    string past = WayNotes.FactLine(Way.Facts(WayPlace.Tile(_destTX, _destTY), NowAt(now)), Unix(now));
+                    if (past != "") head += $" 이 목적지 지난 실패: {past}.";
+                    if (pick.Nothing && !pick.DestRowExcluded && pick.DestState != null && pick.DestState.Kind == DestStateKind.NoWay && f.DestJudged)
+                    {
+                        var me = NowAt(now); var ev = WayRing.Of(me, new[] { (_destTX, _destTY) }, Way.P.DestRing, false);
+                        ev.From = me.Body; ev.FromKnown = WayNowAt.BodyKnown(me); ev.FromRoom = me.Room; ev.InRange = true; ev.Tool = Way.SeeTool(me.Tool);
+                        var path = NoteWay(WayPlace.Tile(_destTX, _destTY), WayReason.NoPath, "", ev, "아는 길 없음", now);
+                        if (path != null) pick.WorkWay = (path.Id, path.Place.X, path.Place.Y);
+                    }
+                }
+                int leftN = ExcludedCount(now) + pick.MemSkips.Count;
+                pick.ReplanReason = head + $" 스스로 바꿔 본 횟수 {StallSteps}(한도 {P.MaxSelfSteps}), 잠시 뺀 것 {leftN}개{(leftN > 0 ? ": " + LeftOutText(now, pick) : "")}.{pick.Notes}";
+            }
+            return pick;
+        }
         // 2-8: a second deferral is said upward at once (the leave-out alone would only wait)
         bool deferSay = Way.HasSay;
         bool driftSay = _driftSay && dest;
-        bool destRestSay = dest && pick.DestRestWait && !(pick.DestRestKey == _destRestSaidKey && Math.Abs(pick.DestRestUntil - _destRestSaidUntil) < 0.01f);
-        if ((pick.Nothing || usedUp || chain || deferSay || driftSay || destRestSay) && MayAskUpward(f, P))
+        bool destRestSay = dest && pick.DestRestWait && _destRestGate.ShouldNotify(pick.DestRestKey, pick.DestRestUntil);
+        string followReasonKind = "";
+        string followHead = "";
+        if (follow)
+        {
+            string hWhere = (f.HostLabel != "" ? f.HostLabel + " " : "") + $"({f.HostX:F0},{f.HostY:F0})";
+            if (!f.HostKnown && !f.HostAlive && f.HostLabel != "")
+            {
+                followReasonKind = "down";
+                followHead = $"따라가기: 호스트 {f.HostLabel}이(가) 쓰러져 따라갈 수 없음.";
+            }
+            else if (!f.HostKnown)
+            {
+                followReasonKind = "unknown";
+                followHead = "따라가기: 호스트 위치를 알 수 없음(화면에 없고 마지막 위치 없음).";
+            }
+            else if (pick.FollowFarNoDig)
+            {
+                followReasonKind = "far_nodig";
+                followHead = $"따라가기: 호스트 {hWhere}이(가) {Tiles(f.X, f.Y, f.HostX, f.HostY):F0}칸 밖에 있고 아는 길·보행 출구가 없어 벽을 파지 않고 대기함(50칸 초과 파기 생략).";
+            }
+            else if (pick.Nothing)
+            {
+                followReasonKind = f.HostVisible ? "visible_blocked" : "no_way";
+                followHead = f.HostVisible
+                    ? $"따라가기: 화면의 호스트 {hWhere} 쪽으로 갈 길·막힘 제거 후보 없음."
+                    : $"따라가기: 호스트 {hWhere} 쪽으로 갈 길·막힘 제거·탐색 후보 없음.";
+            }
+            else if (usedUp)
+            {
+                followReasonKind = "stall";
+                followHead = $"따라가기: 호스트 {hWhere} 쪽으로 진척 없이 {now - _newAt:F0}초.";
+            }
+            else if (chain)
+            {
+                followReasonKind = "chain";
+                followHead = $"따라가기: 서서 기다리기만 하는 탐색을 {_chainN}번 멈춤(첫 멈춤 뒤 {now - _chainFirst:F0}초).";
+            }
+        }
+        string followReportKey = follow && followReasonKind != "" ? $"{f.HostKey}|{followReasonKind}" : "";
+        bool followSuppressed = follow && !deferSay && followReportKey != "" && _followReportedKey == followReportKey;
+        if (!followSuppressed && (pick.FollowFarNoDig || pick.Nothing || usedUp || chain || deferSay || driftSay || destRestSay) && MayAskUpward(f, P))
         {
             int chainN = _chainN; float chainFor = now - _chainFirst;
+            _replanPrevAt = LastReplanAt; _replanPendingApply = true;
             pick.Replan = true; LastReplanAt = now; Replans++; _chainN = 0;
+            if (follow && !deferSay && followReportKey != "") pick.FollowReportKey = followReportKey;
             if (_driftSay) { _driftSay = false; DriftSays++; }
             string where = f.DestLabel != "" ? f.DestLabel : f.HasDest ? $"({f.DestX:F0},{f.DestY:F0})" : "목적지";
             string far = f.HasDest ? $" 지금 목적지에서 {Tiles(f.X, f.Y, f.DestX, f.DestY):F0}칸." : "";
             string rest = pick.DestRest != "" ? $" 아는 길 {pick.DestRest}은(는) 잠시 뺀 것." : "";
             bool destRestHead = dest && destRestSay && !deferSay && !driftSay && !pick.Nothing && !usedUp && !chain;
             string restPlace = destRestHead ? WayNotes.PlaceSay(pick.DestRestKey, null) : "";
-            string restDetail = destRestHead && _excl.TryGetValue(pick.DestRestKey, out var rex) ? $"{rex.why}, {Math.Max(0f, rex.until - now):F0}초 남음" : pick.DestRest;
+            string restDetail = destRestHead && TryGetDefer(pick.DestRestKey, now, out var rex) ? $"{rex.Why}, {Math.Max(0f, rex.Until - now):F0}초 남음" : pick.DestRest;
             bool destRestInBody = destRestHead || (dest && usedUp && !deferSay && !driftSay && !pick.Nothing && rest != "");
-            if (destRestSay && destRestInBody) { _destRestSaidKey = pick.DestRestKey; _destRestSaidUntil = pick.DestRestUntil; }
+            if (destRestSay && destRestInBody) _destRestGate.MarkNotified(pick.DestRestKey, pick.DestRestUntil);
             string head = deferSay ? $"{sw}: {Way.TakeSay()}.{far}"
+                : follow && followHead != "" ? followHead
                 : driftSay && !pick.Nothing && !usedUp && !chain ? $"{sw}: {where}에서 멀어짐 — 가장 가까웠던 {_nearLine:F0}칸에서 지금 {_lineNow:F0}칸(상한 +{P.DriftTiles:F0}). 목적지 쪽 탐험 {DestExplores}번, 파기 {DestDigs}번 해 봄."
                 : dest && pick.Nothing ? DestStateWords.ReplanHead(sw, where, pick.DestState, far, restPlace, restDetail)
                 : dest && usedUp ? $"{sw}: {where} 쪽으로 진척 없이 {now - _newAt:F0}초.{rest}{(pick.DestState != null && pick.DestState.Kind == DestStateKind.Held ? $" {DestStateWords.HeldWay(pick.DestState)} 길은 한도 {P.BreakMaxWalls}개를 넘어 미루는 중." : "")} 목적지 쪽 탐험 {DestExplores}번, 파기 {DestDigs}번 해 봄.{far}"
@@ -742,8 +998,8 @@ public sealed class MoveRunState : MoveScriptState
                 ? $"탐험: 본 땅 둘레에 걸어서 갈 새 곳 {(pick.WalkNew ? "있음" : "없음")}, {DigRange}파서 갈 새 곳 {(pick.DigNew ? "있음" : "없음")}, 가 본 출구 {pick.NKnown}개를 {KnownExitPicks}번 다녀옴(한도 {P.KnownExitTries})."
                 : usedUp ? $"탐험: 새로 본 칸 없이 {now - _newAt:F0}초. 걸어서 갈 새 곳 {(pick.WalkNew ? "있음" : "없음")}, {DigRange}파서 갈 새 곳 {(pick.DigNew ? "있음" : "없음")}, 가 본 출구 {pick.NKnown}개."
                 : $"탐험: 서서 기다리기만 하는 탐색을 {chainN}번 멈춤(첫 멈춤 뒤 {chainFor:F0}초, 그동안 위쪽 알림 없이 다시 고르기만 함). 새로 본 칸 없이 {now - _newAt:F0}초, 걸어서 갈 새 곳 {(pick.WalkNew ? "있음" : "없음")}, 파서 갈 새 곳 {(pick.DigNew ? "있음" : "없음")}, 가 본 출구 {pick.NKnown}개.";
-            // 못 본 곳 파기 (MoveRunParams.DigBlindMaxWalls): nothing to pick / no progress — the digs into ground not seen yet tried, and why there are none
-            if (P.DigBlindMaxWalls > 0 && (pick.Nothing || usedUp) && (dest || f.Step == GoalKind.Explore)) head += $" 못 본 곳 파기 {BlindDigs}번 해 봄{(f.BlindNote != "" ? "(" + f.BlindNote + ")" : "")}."
+            // Blind dig summary when nothing can be picked or no progress was made.
+            if ((P.DigBlindMaxWalls > 0 || P.DigBlindMaxFills > 0) && (pick.Nothing || usedUp) && (dest || (follow && !pick.FollowFarNoDig && !f.HostVisible && f.HostKnown) || f.Step == GoalKind.Explore)) head += $" 못 본 곳 파기 {BlindDigs}번 해 봄{(f.BlindNote != "" ? "(" + f.BlindNote + ")" : "")}."
                 + (MoveBlindRules.RoundOver(f.BlindRoundFor) ? $" 못 본 곳 끝을 다 보기 전에 상한 기다림 넘김({(int)MoveBlindRules.RoundWaitSeconds}초)." : "");   // 호스트문채집 검수 2 N2
             if (driftSay && (deferSay || pick.Nothing || usedUp || chain)) head += $" 목적지에서 가장 가까웠던 {_nearLine:F0}칸에서 지금 {_lineNow:F0}칸으로 멀어짐(상한 +{P.DriftTiles:F0}).";
             // the named destination's past failures, one line (the walk to it is not left out for them); a 'no known way' judged in
@@ -761,7 +1017,7 @@ public sealed class MoveRunState : MoveScriptState
             }
             int leftN = ExcludedCount(now) + pick.MemSkips.Count;
             pick.ReplanReason = head + $" 스스로 바꿔 본 횟수 {StallSteps}(한도 {P.MaxSelfSteps}), 잠시 뺀 것 {leftN}개{(leftN > 0 ? ": " + LeftOutText(now, pick) : "")}.{pick.Notes}"
-                + $" 체력 {f.Hp}/{f.MaxHp}{(f.Hunger >= 0 ? $", 배고픔 {f.Hunger}/100" : "")}. 스크립트는 답을 기다리는 동안 {(pick.Index >= 0 ? "'" + pick.Rule + "'(으)로 움직임" : "서 있음")}.";
+                + $" 스크립트는 답을 기다리는 동안 {(pick.Index >= 0 ? "'" + pick.Rule + "'(으)로 움직임" : "서 있음")}.";
         }
         return pick;
     }
@@ -771,7 +1027,9 @@ public sealed class MoveRunState : MoveScriptState
         float now = f.Now;
         // the failure memory of this look: the member's (kept for the ends between looks), what is known, the destination
         WayLook(f);
-        _actNow = IsDest(f.Step) ? WayNotes.ActDest : WayNotes.ActExplore;
+        bool dest = IsDest(f.Step) || f.WorkApproach; bool follow = !f.WorkApproach && f.Step == GoalKind.Follow;
+        string sw = IsDest(f.Step) ? StepWord(f.Step) : f.WorkApproach ? "가기" : StepWord(f.Step);
+        _actNow = dest || follow ? WayNotes.ActDest : WayNotes.ActExplore;
         _destT = f.HasDest; if (_destT) { _destTX = Round(f.DestX); _destTY = Round(f.DestY); }
         // the rules were away (a fight, a list, the switch): what they had started is not held, the clocks start over
         bool back = _away || now - LastDecisionAt > P.AwaySeconds;
@@ -782,6 +1040,7 @@ public sealed class MoveRunState : MoveScriptState
         if (_away)
         {
             _progressAt = now; _newAt = now; _ax = f.X; _ay = f.Y; _loop.Clear();
+            _followNearLine = -1f; _followAnchorLine = -1f;
             float since = _awaySince >= 0f && _awaySince < now ? _awaySince : LastDecisionAt;
             if (_hasLast && Near(f, _lastX, _lastY, _lastRoom, P)) HoldHeadClock(now - since);
             else DropHead("스크립트가 자리를 비움(싸움·스위치)", now, false, P);
@@ -791,10 +1050,35 @@ public sealed class MoveRunState : MoveScriptState
         _lastX = f.X; _lastY = f.Y; _lastRoom = f.Room; _hasLast = true;
         NoteRoom(f.Room);
 
-        // ---- progress (설계 2-0, exploration): a newly seen cell, or MoveTiles away from where progress was last seen
-        // 커밋 5 (2-0): a goto / home / grave step's progress — the destination nearer (planned way, else the straight line) by
-        // more than ArriveGainTiles, fewer walls left on the way, or a newly seen cell; not the MoveTiles of movement
-        bool dest = IsDest(f.Step); string sw = StepWord(f.Step);
+        if (follow)
+        {
+            if (f.HostKnown && !string.IsNullOrEmpty(f.HostKey) && _lastHostKey != "" && _lastHostKey != f.HostKey)
+            {
+                _followNearLine = -1f; _followAnchorLine = -1f;
+                _followFailKey = ""; _followWayLostReleasedKey = ""; _followVisibleFails = 0;
+            }
+            if (f.HostKnown && !string.IsNullOrEmpty(f.HostKey)) _lastHostKey = f.HostKey;
+            _lastHostKnown = f.HostKnown; _lastHostVisible = f.HostVisible; _lastHostX = f.HostX; _lastHostY = f.HostY;
+            if (_followFailKey != "" && f.HostKnown && Tiles(f.HostX, f.HostY, _followFailHX, _followFailHY) >= P.FollowMoveReleaseTiles)
+            {
+                ReleaseFollowBlock(_followFailKey, now);
+                _followFailKey = "";
+                _followVisibleFails = 0;
+                if (_followReportedKey.EndsWith("|visible_blocked", StringComparison.Ordinal)) _followReportedKey = "";
+            }
+            if (f.HostKnown && f.HostAlive
+                && (_followReportedKey.EndsWith("|unknown", StringComparison.Ordinal) || _followReportedKey.EndsWith("|down", StringComparison.Ordinal)))
+                _followReportedKey = "";
+            if (f.HostKnown && (f.HostVisible || Tiles(f.X, f.Y, f.HostX, f.HostY) <= P.FollowFarNoDigTiles)
+                && _followReportedKey.EndsWith("|far_nodig", StringComparison.Ordinal))
+                _followReportedKey = "";
+        }
+
+        float hostDist = follow && f.HostKnown ? Tiles(f.X, f.Y, f.HostX, f.HostY) : 0f;
+        bool followFarNoDig = follow && !f.HostVisible && f.HostKnown && hostDist > P.FollowFarNoDigTiles;
+        bool blockFollowPreferDig = follow && (f.HostVisible || followFarNoDig || f.HostNear || !f.HostKnown);
+
+        // ---- progress: explore uses newly seen cells or movement; dest uses distance/plan/walls; follow uses near-wait, distance gain, or anchor-bounded projection
         DestState dst = null;
         if (dest)
         {
@@ -802,23 +1086,79 @@ public sealed class MoveRunState : MoveScriptState
             pick.DestState = dst;
         }
         bool saw = _has && f.SeenCells >= 0 && _seen >= 0 && f.SeenCells > _seen;
-        bool moved = !dest && _has && Math.Max(Math.Abs(f.X - _ax), Math.Abs(f.Y - _ay)) >= P.MoveTiles;
+        bool moved = !dest && !follow && _has && Math.Max(Math.Abs(f.X - _ax), Math.Abs(f.Y - _ay)) >= P.MoveTiles;
         bool closer = dest && DestCloser(f, rows, P) && _has;
-        if (!_has || saw || moved || closer)
+        bool followCloser = false;
+        bool followGotCloser = false;
+        float followLineNow = -1f;
+        if (follow)
+        {
+            if (f.HostNear)
+            {
+                followCloser = true;
+                _progressAt = now; _newAt = now; StallSteps = 0; PreferDig = false; KnownExitPicks = 0;
+                _followNearLine = -1f; _followAnchorLine = -1f;
+            }
+            else if (f.HostKnown)
+            {
+                followLineNow = hostDist;
+                if (_followNearLine < 0f) _followNearLine = followLineNow;
+                if (_followAnchorLine < 0f) _followAnchorLine = followLineNow;
+                if (_has)
+                {
+                    followCloser = FollowProgress(_ax, _ay, _followAnchorLine, _followNearLine,
+                        f.X, f.Y, f.HostX, f.HostY, true, false, P, out followGotCloser, out _);
+                }
+            }
+            else
+            {
+                _followNearLine = -1f; _followAnchorLine = -1f;
+            }
+        }
+        bool progressed = saw || closer || followCloser;
+        bool watchActive = f.WatchStalled && ((f.WatchTravelLike && !blockFollowPreferDig) || f.Step == GoalKind.Explore || dest
+            || (follow && !blockFollowPreferDig));
+        if (!_has || saw || moved || closer || followCloser)
         {
             if (_has && now - _progressAt > P.WasteFloorSeconds) WastedSeconds += now - _progressAt;
             _progressAt = now; _ax = f.X; _ay = f.Y;
-            if (!_has || saw || closer) _newAt = now;
-            // on the first look back from away PreferDig is kept: cells seen while away (a fight) are no progress of the pick it set
-            if (saw || closer) { StallSteps = 0; if (!back) PreferDig = false; KnownExitPicks = 0; }
+            if (!_has || progressed) _newAt = now;
+            if (progressed)
+            {
+                StallSteps = 0; if (!back) PreferDig = false; KnownExitPicks = 0;
+                if (follow && (_followReportedKey.EndsWith("|no_way", StringComparison.Ordinal)
+                    || _followReportedKey.EndsWith("|stall", StringComparison.Ordinal)
+                    || _followReportedKey.EndsWith("|chain", StringComparison.Ordinal)))
+                    _followReportedKey = "";
+            }
+            if (follow && f.HostKnown && !f.HostNear && followLineNow >= 0f)
+            {
+                if (!_has)
+                {
+                    _followAnchorLine = followLineNow;
+                    _followNearLine = followLineNow;
+                }
+                else if (followGotCloser)
+                {
+                    _followNearLine = followLineNow;
+                    _followAnchorLine = Math.Min(_followAnchorLine, followLineNow);
+                }
+                else if (followCloser || saw)
+                {
+                    _followAnchorLine = Math.Min(_followAnchorLine, followLineNow);
+                    _followNearLine = _followNearLine < 0f ? followLineNow : Math.Min(_followNearLine, followLineNow);
+                }
+            }
         }
+        if (!progressed && watchActive) PreferDig = true;
         _has = true; if (f.SeenCells >= 0) _seen = f.SeenCells;
 
         // 검수 4 K2: the exploration that runs is the script's own at the start of this look (a step, a watch or a leave-out below may let it go)
         bool ranMine = !string.IsNullOrEmpty(f.RunningKey) && f.RunningKey == CommitRunKey && CommitCat == CatExplore;
         // ---- self-recovery step: the exploration that was picked brought nothing for StallSeconds (or the watch says so)
         string stepNote = dest ? DriftLook(f, P) : "";   // 사용자 결정 2026-11-15 (MoveRunParams.DriftTiles)
-        if (CommitKey != "" && (CommitCat == CatExplore || CommitCat == CatDest) && (now - _progressAt >= P.StallSeconds || f.WatchStalled && now - LastStepAt >= P.StallSeconds)
+        if (CommitKey != "" && (CommitCat == CatExplore || CommitCat == CatDest || (CommitCat == CatFollow && !f.HostNear))
+            && (now - _progressAt >= P.StallSeconds || !progressed && f.WatchStalled && now - LastStepAt >= P.StallSeconds)
             && now - LastStepAt >= P.StallStepGapSeconds && now - CommitAt >= P.MinHoldSeconds && now - _newAt < P.GlobalStallSeconds)
         {
             StallSteps++; LastStepAt = now;
@@ -826,12 +1166,13 @@ public sealed class MoveRunState : MoveScriptState
             stepNote = $" [자체 복구 {StallSteps}단계: '{CommitKey}'을(를) {now - _progressAt:F0}초 진척 없어 {P.StallExcludeSeconds:F0}초 뺌{(f.WatchStalled ? ", 무진척 감시" : "")}]";
             _progressAt = now; _ax = f.X; _ay = f.Y;
             // no progress: noted at its place (the destination walk: at the destination, and rested within the step)
-            if (CommitCat == CatDest) { Exclude(CommitKey, now + P.StallExcludeSeconds, "진척 없음"); if (_destT) NoteWay(WayPlace.Tile(_destTX, _destTY, 0f, false, CommitKey), WayReason.Stall, "", null, "진척 없음", now); }
+            if (CommitCat == CatDest) { Defer(CommitKey, now + P.StallExcludeSeconds, DeferKind.Stall, "진척 없음"); if (_destT) NoteWay(WayPlace.Tile(_destTX, _destTY, 0f, false, CommitKey), WayReason.Stall, "", null, "진척 없음", now); }
+            else if (CommitCat == CatFollow) Defer(CommitKey, now + P.FollowFailSeconds, DeferKind.FollowFail, "따라가기 진척 없음");
             else NoteWay(PlaceOf(CommitKey), WayReason.Stall, "", null, "진척 없음", now);
-            if (StallSteps >= 3 || f.WatchTravelLike) PreferDig = true;
+            if (!blockFollowPreferDig && (StallSteps >= 3 || watchActive)) PreferDig = true;
             ClearCommit();
         }
-        if (now - _newAt >= P.GlobalStallSeconds && StallSteps <= P.MaxSelfSteps) { StallSteps = P.MaxSelfSteps + 1; stepNote += $" [새로 본 칸 없이 {now - _newAt:F0}초: 자체 복구 한도로 봄]"; }
+        if (!(follow && f.HostNear) && now - _newAt >= P.GlobalStallSeconds && StallSteps <= P.MaxSelfSteps) { StallSteps = P.MaxSelfSteps + 1; stepNote += $" [새로 본 칸 없이 {now - _newAt:F0}초: 자체 복구 한도로 봄]"; }
 
         int cont = -1, wait = -1, stop = -1;
         for (int i = 0; i < rows.Count; i++)
@@ -846,10 +1187,10 @@ public sealed class MoveRunState : MoveScriptState
         if (_ends.Count > 0)
         {
             var held = new List<HeldEnd>(_ends); _ends.Clear();
-            foreach (var h in held) stepNote += EndNote(h, now, dest, back, f, P, pick);
+            foreach (var h in held) stepNote += EndNote(h, now, dest, follow, blockFollowPreferDig, back, f, P, pick);
         }
         if (dest) stepNote += DriftLetGo(f, P, ranMine);   // 사용자 결정 2026-11-15 (MoveRunParams.DriftTiles), after the halt memory
-        stepNote += WanderWatch(now, P);   // exits picked in turn within MoveTiles, one exit again and again in place (MoveScriptState)
+        stepNote += WanderWatch(now, P, suppressPreferDig: (progressed && !back) || blockFollowPreferDig);
         float hpFrac = f.MaxHp > 0 ? f.Hp / (float)f.MaxHp : 1f;
         if (hpFrac <= P.FleeHpStart) Careful = true; else if (hpFrac >= P.FleeHpEnd) Careful = false;
         // a dead-end exit is left out LoopExcludeSeconds; in the danger state a place within DangerTiles of an enemy for
@@ -858,9 +1199,10 @@ public sealed class MoveRunState : MoveScriptState
         foreach (var r in rows)
         {
             if (r.Kind == "retreat" || r.Kind == "away" || r.Kind == "eat" || r.Kind == "continue" || r.Kind == "wait" || r.Kind == "stop_action") continue;
-            if (DeadEndExit(r)) { Exclude(r.ExKey, now + P.LoopExcludeSeconds, WalkHaltWords.DeadEndShort); if (r.ExKey == CommitKey) ClearCommit(); continue; }
+            if (r is MoveRunRow fhr && fhr.FollowHost) continue;
+            if (DeadEndExit(r)) { Defer(r.ExKey, now + P.LoopExcludeSeconds, DeferKind.ShapeDeadEnd, WalkHaltWords.DeadEndShort); if (r.ExKey == CommitKey) ClearCommit(); continue; }
             bool nearEnemy = RowNearEnemy(r, P);
-            if (nearEnemy) { Exclude(r.ExKey, now + P.AvoidSeconds, "적 근처"); if (r.ExKey == CommitKey) ClearCommit(); avoided++; }
+            if (nearEnemy) { Defer(r.ExKey, now + P.AvoidSeconds, DeferKind.EnemyNear, "적 근처"); if (r.ExKey == CommitKey) ClearCommit(); avoided++; }
         }
         bool own = running && f.RunningKey == CommitRunKey && cont >= 0;
         // the fled places' gate (AIWayMemory.Gate: R3's usable foods, the heal still coming; a partial build keeps the last value)
@@ -872,7 +1214,7 @@ public sealed class MoveRunState : MoveScriptState
             gate = Way.Gate(rows, Usable, f.Hp, f.MaxHp, f.HotPending, f.HotLeft, P, f.Partial, FP);
             foreach (var fsp in new List<WayFail>(Way.FledSpots)) if (now < fsp.Ev.Fled.DeferUntil && !fsp.Ev.Fled.CommitCut) { fsp.Ev.Fled.CommitCut = true; DeferCommit(now, fsp); }
             int outN = 0; string outWhy = "";
-            foreach (var srow in rows) { string sw1 = SpotOut(srow, f, gate, dest, now); if (sw1 != "") { outN++; if (outWhy == "") outWhy = sw1; } }
+            foreach (var srow in rows) { string sw1 = SpotOut(srow, f, gate, dest || follow, now); if (sw1 != "") { outN++; if (outWhy == "") outWhy = sw1; } }
             if (outN > 0) stepNote += $" [싸운 자리 근처라 뺀 선택지 {outN}개: {outWhy}{(outWhy == "문 닫힘" ? $"(체력 {(int)Math.Round(hpFrac * 100)}%)" : "")}]";
         }
         // 검수 4 K1: a dig whose way breaks an explosive wall is never usable
@@ -887,12 +1229,17 @@ public sealed class MoveRunState : MoveScriptState
             }
         if (pick.OthersAt == "" && othersBoomAt != "") pick.OthersAt = othersBoomAt;
         if (others > 0) stepNote += $" [놓인 벽을 파고 지나간 뒤 메우는 선택지 {others}개: {pick.OthersAt} 등]";
-        bool Usable(MoveRow r) => !(r is MoveRunRow er && er.Explosive) && !Excluded(r.ExKey, now) && !(running && r.Key == f.RunningKey) && WayOk(r) && SpotOut(r, f, gate, dest, now) == "";
+        bool RowWayLost(MoveRow r) => r is MoveRunRow fwr && fwr.WayLost && !(fwr.FollowHost && fwr.Key == _followWayLostReleasedKey);
+        bool WalkOnlyBlocked(MoveRow r) => f.DestWalkOnly && r.Kind == "dig" && !r.WalkOnly;
+        bool runningNonWalkOnlyDig = f.DestWalkOnly && running && (DestWalkKey(f.RunningKey) || f.RunningKey.StartsWith("follow:", StringComparison.Ordinal)) && !(cont >= 0 && rows[cont].WalkOnly);
+        if (runningNonWalkOnlyDig && own) { ClearCommit(); own = false; }
+        bool Usable(MoveRow r) => !WalkOnlyBlocked(r) && !(r is MoveRunRow er && er.Explosive) && !RowWayLost(r) && !Excluded(r.ExKey, now) && !(running && r.Key == f.RunningKey) && WayOk(r) && SpotOut(r, f, gate, dest || follow, now) == "";
+        bool UsablePeek(MoveRow r) => !WalkOnlyBlocked(r) && !(r is MoveRunRow er && er.Explosive) && !RowWayLost(r) && !Excluded(r.ExKey, now) && !(running && r.Key == f.RunningKey) && !WayAskPeek(r).Skip && SpotOut(r, f, gate, dest || follow, now, readOnly: true) == "";
         // the failure memory, asked once a row (its key and way out) at a look: an exit (its mouth cells and way out) and a dig the code
         // chooses — a live record leaves the row out (kept in MemSkips once a key); the destination walk is a named place (never left
         // out). No other row is asked
         bool WayOk(MoveRow r) => !WayAsk(r).Skip;
-        WayVerdict WayAsk(MoveRow r)
+        WayVerdict WayAskCore(MoveRow r, bool readOnly)
         {
             bool exit = r.Kind == "explore" || r.Kind == "travel_turn";
             if (!exit && r.Kind != "dig") return default;
@@ -902,13 +1249,19 @@ public sealed class MoveRunState : MoveScriptState
             if (!_wayAsked.TryGetValue(k, out var v))
             {
                 var at = exit ? WayPlace.Exit(r.Mouth ?? new[] { (Round(r.X), Round(r.Y), -1) }, r.ExKey)
-                    : named ? WayPlace.Tile(_destTX, _destTY, 0f, false, r.ExKey) : WayPlace.Tile(Round(r.X), Round(r.Y), 0f, r is MoveRunRow br && br.Blind, r.ExKey);
-                v = Way.Ask(named ? WayChooser.Named : WayChooser.Code, at, NowAt(now), RowAsk);
-                _wayAsked[k] = v;
-                if (v.Skip && !pick.MemSkips.Exists(s => s.key == r.ExKey)) pick.MemSkips.Add((r.ExKey, v.Rec, v.ReleaseIn));
+                    : named ? WayPlace.Tile(_destTX, _destTY, 0f, false, r.ExKey) : WayPlace.Tile(Round(r.X), Round(r.Y), 0f, r.Blind, r.ExKey);
+                v = readOnly ? Way.PeekAsk(named ? WayChooser.Named : WayChooser.Code, at, NowAt(now), RowAsk)
+                    : Way.Ask(named ? WayChooser.Named : WayChooser.Code, at, NowAt(now), RowAsk);
+                if (!readOnly)
+                {
+                    _wayAsked[k] = v;
+                    if (v.Skip && !pick.MemSkips.Exists(s => s.key == r.ExKey)) pick.MemSkips.Add((r.ExKey, v.Rec, v.ReleaseIn));
+                }
             }
             return v;
         }
+        WayVerdict WayAsk(MoveRow r) => WayAskCore(r, false);
+        WayVerdict WayAskPeek(MoveRow r) => WayAskCore(r, true);
         // 검수 4 K2: while a travel runs the build offers no start rows (AITravel.Compose: only the run's own choices) — 'no
         // walking exit among the rows' then says nothing about the ground. travelRuns: a moving travel (it offers "continue");
         // dropped: it was the script's and this look let its exit go (a self-recovery step, a wander watch, a dead end, an enemy)
@@ -929,13 +1282,18 @@ public sealed class MoveRunState : MoveScriptState
             }
             // 커밋 5 (2-5의 5·6): in a goto / home / grave step the exploration rules walk toward the destination
             // 못 본 곳 파기: a dig into ground not seen yet (the build marks it) has its own name and count, in either step
-            bool blind = cat == CatExplore && rows[i] is MoveRunRow br && br.Blind;
-            if (blind) { rule = "M-못본곳파기"; why += " — 못 본 곳으로 벽을 파 들어감"; BlindDigs++; }
+            bool blind = cat == CatExplore && rows[i].Blind;
+            if (blind) { rule = "M-못본곳파기"; why += rows[i].HasFill ? " — 못 본 곳으로 파고·메우며 나아감" : " — 못 본 곳으로 벽을 파 들어감"; BlindDigs++; }
             else if (dest && cat == CatExplore)
             {
                 if (rule == "M-걸어서새곳" || rule == "M-갈래유지") rule = "M-목적지쪽탐험";
-                else if (rule == "M-파서새곳" || rule == "M-파서나감") { rule = "M-목적지쪽파기"; why += " (판정 파기는 목적지 방향을 보지 않음: 부술 벽이 적은 것 먼저 — 채집판과 같은 규칙)"; }
+                else if (rule == "M-파서새곳" || rule == "M-파서나감") { rule = "M-목적지쪽파기"; why += rows[i].HasFill ? " (판정 파기는 목적지 방향을 보지 않음: 부술 벽·메울 칸이 적은 것 먼저 — 채집판과 같은 규칙)" : " (판정 파기는 목적지 방향을 보지 않음: 부술 벽이 적은 것 먼저 — 채집판과 같은 규칙)"; }
                 if (tier == "dig-new" || tier == "dig-out") DestDigs++; else DestExplores++;
+            }
+            else if (follow && cat == CatExplore)
+            {
+                if (rule == "M-걸어서새곳" || rule == "M-갈래유지") rule = "M-호스트쪽탐험";
+                else if (rule == "M-파서새곳" || rule == "M-파서나감") rule = "M-호스트쪽파기";
             }
             pick.Index = i; pick.Rule = rule; pick.Why = why + stepNote; pick.Tier = tier;
             if (cat != null)
@@ -947,9 +1305,14 @@ public sealed class MoveRunState : MoveScriptState
                 bool same = r.ExKey == CommitKey;
                 if (!same && !(cat == CatExplore && _loop.Exists(e => e.k == r.ExKey))) { if (now - _progressAt > P.WasteFloorSeconds) WastedSeconds += now - _progressAt; _progressAt = now; _ax = f.X; _ay = f.Y; }
                 NoteExitPick(r.ExKey, now, f.X, f.Y, cat == CatExplore, P);   // the wander watches and the score read this record
-                CommitKey = r.ExKey; CommitCat = cat; CommitTier = tier; if (!same) CommitAt = now;
+                CommitKey = r.ExKey; CommitCat = cat; CommitTier = tier;
+                if (!same) { CommitAt = now; _commitEstSec = cat == CatExplore ? r.EstSeconds : -1f; }
+                else if (cat == CatExplore && _commitEstSec <= 0f && r.EstSeconds > 0f) _commitEstSec = r.EstSeconds;
                 _commitHasT = cat == CatExplore; if (_commitHasT) (_commitTX, _commitTY) = RowTarget(r);
                 _commitBlind = blind;
+                _commitDigWallMass = r.IsPureWallMass;
+                _commitIsDig = r.Kind == "dig";
+                _digWaitSince = -1f;
                 CommitRunKey = r.Kind == "travel_turn" ? f.RunningKey : r.Key;
             }
             Count(rule);
@@ -960,6 +1323,113 @@ public sealed class MoveRunState : MoveScriptState
         var interrupt = Interrupts<MoveRow, MoveRunPick>(rows, f, P, hpFrac, own, cont, Usable, Take, out string noRetreat, out string noFood);
         if (interrupt != null) { if (IsRetreatRule(interrupt.Rule)) DropHead("위급해 물러남", now, false, P); return interrupt; }
         if (avoided > 0) noFood += $" 위급 상태라 적 근처 {avoided}곳은 {P.AvoidSeconds:F0}초 뺌.";
+
+        if (follow)
+        {
+            if (!Careful && !f.OneHitNear)
+            {
+                if (running && f.RunningKey == CommitRunKey && CommitCat == CatFollowGrave && cont >= 0)
+                    return Take(cont, "M-내무덤열기계속", "따라가기: 내 무덤 열기가 돌고 있어 이어 감", null, CommitTier);
+                int graveIdx = -1; float graveDist = float.MaxValue;
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    if (rows[i] is MoveRunRow gr && gr.OwnGrave && Usable(gr) && gr.Dist < graveDist)
+                    { graveIdx = i; graveDist = gr.Dist; }
+                }
+                if (graveIdx >= 0)
+                    return Take(graveIdx, "M-내무덤열기", "따라가기: 보이는 내 무덤이 있어 먼저 엶", CatFollowGrave, "grave");
+            }
+            if (running && f.HostKnown && !string.IsNullOrEmpty(f.HostKey) && f.RunningKey == f.HostKey && cont >= 0)
+            {
+                if (CommitCat == CatFollow && CommitRunKey == f.RunningKey && now - CommitAt < P.MinHoldSeconds)
+                    return Take(cont, "M-최소유지", $"시작한 지 {now - CommitAt:F1}초(최소 유지 {P.MinHoldSeconds:F0}초)", null, CommitTier);
+                var kept = Take(cont, "M-따라가기계속", "따라가기: 호스트 따라가기가 돌고 있어 이어 감", null, "follow");
+                if (CommitCat != CatFollow || CommitRunKey != f.RunningKey)
+                { CommitKey = f.HostKey; CommitRunKey = f.RunningKey; CommitCat = CatFollow; CommitTier = "follow"; CommitAt = now; }
+                return kept;
+            }
+            if (running && f.RunningKey == CommitRunKey && CommitCat == CatFollowBlock && cont >= 0)
+            {
+                if (followFarNoDig)
+                {
+                    ClearCommit();
+                    if (stop >= 0)
+                        return Take(stop, "M-탐색멈춤", $"따라가기: 호스트가 {hostDist:F0}칸 밖이라 막힘 제거를 멈춤", null, "");
+                }
+                else
+                    return Take(cont, "M-따라가기막힘뚫기계속", "따라가기: 길 막힘 제거가 돌고 있어 이어 감", null, CommitTier);
+            }
+            if (f.HostNear && f.RunningHostWatch && cont >= 0)
+                return Take(cont, "M-호스트곁대기계속", "따라가기: 호스트 곁 대기가 돌고 있어 이어 감", null, "");
+            if (f.HostNear)
+            {
+                int hwIdx = -1;
+                for (int i = 0; i < rows.Count; i++)
+                    if (rows[i] is MoveRunRow hr && hr.HostWatchWait) { hwIdx = i; break; }
+                if (hwIdx >= 0) return Take(hwIdx, "M-호스트곁대기", "따라가기: 호스트 곁(3칸 안)에서 대기", null, "");
+                if (wait >= 0) return Take(wait, "M-호스트곁대기", "따라가기: 호스트 곁(3칸 안)에서 대기", null, "");
+                pick.Rule = "M-호스트곁대기"; pick.Why = "따라가기: 호스트 곁(3칸 안)에서 대기" + stepNote; Count(pick.Rule);
+                return pick;
+            }
+            if (!f.HostKnown)
+            {
+                pick.Nothing = true;
+                string missWhy = !f.HostAlive && f.HostLabel != ""
+                    ? $"따라가기: 호스트 {f.HostLabel}이(가) 쓰러져 따라갈 수 없음"
+                    : "따라가기: 호스트 위치를 알 수 없음";
+                if (wait >= 0) return Take(wait, "M-기다림", missWhy, null, "");
+                pick.Rule = "M-할일없음"; pick.Why = missWhy + stepNote; Count(pick.Rule);
+                return pick;
+            }
+            if (!(f.HostVisible && _followVisibleFails >= P.FollowVisibleMaxFails))
+            {
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    if (rows[i] is MoveRunRow fr && fr.FollowHost && fr.Key == f.HostKey)
+                    {
+                        if (Usable(fr))
+                            return Take(i, "M-호스트따라가기", "따라가기: 호스트 쪽으로 이동", CatFollow, "follow");
+                        if (RowWayLost(fr) && _followFailKey == "")
+                        {
+                            _followFailKey = f.HostKey;
+                            _followFailHX = f.HostX;
+                            _followFailHY = f.HostY;
+                        }
+                    }
+                }
+            }
+            if (!followFarNoDig)
+            {
+                int blockIdx = -1; float blockDist = float.MaxValue;
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    if (rows[i] is MoveRunRow br && br.PathBlocker && Usable(br) && br.Dist < blockDist)
+                    { blockIdx = i; blockDist = br.Dist; }
+                }
+                if (blockIdx >= 0)
+                    return Take(blockIdx, "M-따라가기막힘뚫기", "따라가기: 막힌 길의 장애물 제거", CatFollowBlock, "block");
+            }
+            if (f.HostVisible)
+            {
+                bool restingVisible = false;
+                if (_followVisibleFails < P.FollowVisibleMaxFails)
+                {
+                    foreach (var r in rows)
+                    {
+                        if ((r is MoveRunRow fr && fr.FollowHost && fr.Key == f.HostKey || r is MoveRunRow br && br.PathBlocker)
+                            && TryGetDefer(r.ExKey, now, out _))
+                        { restingVisible = true; break; }
+                    }
+                }
+                pick.Nothing = !restingVisible;
+                string visWhy = restingVisible
+                    ? "따라가기: 화면의 호스트 쪽 경로 재시도 대기"
+                    : "따라가기: 화면의 호스트 쪽으로 갈 길·막힘 제거 후보 없음";
+                if (wait >= 0) return Take(wait, "M-기다림", visWhy, null, "");
+                pick.Rule = "M-할일없음"; pick.Why = visWhy + stepNote; Count(pick.Rule);
+                return pick;
+            }
+        }
 
         // ==== 커밋 5: goto · home · the grave (설계 2-5, 2-5-1; 사용자 결정 2026-11-14 바꿈 1 · 2) ====
         string destNote = "";
@@ -977,7 +1447,7 @@ public sealed class MoveRunState : MoveScriptState
                 return pick;
             }
             // 3 M-가던길계속: the destination walk the script started goes on (the first MinHoldSeconds: M-최소유지)
-            bool ownDest = running && f.RunningKey == CommitRunKey && cont >= 0 && CommitCat == CatDest;
+            bool ownDest = !runningNonWalkOnlyDig && running && f.RunningKey == CommitRunKey && cont >= 0 && CommitCat == CatDest;
             if (ownDest)
             {
                 if (now - CommitAt < P.MinHoldSeconds) return Take(cont, "M-최소유지", $"시작한 지 {now - CommitAt:F1}초(최소 유지 {P.MinHoldSeconds:F0}초)", null, CommitTier);
@@ -985,7 +1455,7 @@ public sealed class MoveRunState : MoveScriptState
             }
             // … and a walk to the destination the script did not start (the goal changed while it ran): taken over as its own
             // (not one this look or an earlier one let go: a self-recovery step, a failure — then another way is picked below)
-            if (running && cont >= 0 && rows[cont].Progress && DestWalkKey(f.RunningKey) && !Excluded(f.RunningKey, now))
+            if (!runningNonWalkOnlyDig && running && cont >= 0 && rows[cont].Progress && DestWalkKey(f.RunningKey) && !Excluded(f.RunningKey, now))
             {
                 var kept = Take(cont, "M-가던길계속", $"{sw}: 스크립트가 시작하지 않은 목적지 걷기가 돌고 있어 이어 감", null, "dest");
                 CommitKey = f.RunningKey; CommitRunKey = f.RunningKey; CommitCat = CatDest; CommitTier = "dest"; CommitAt = now;
@@ -1049,17 +1519,54 @@ public sealed class MoveRunState : MoveScriptState
         bool turns = false, answered = false;
         foreach (var r in rows) if (r.Kind == "travel_turn" && Usable(r)) { turns = true; if (r.ExKey == CommitKey) answered = true; }
         bool asks = turns;
-        // 못 본 곳 파기: the dig into ground not seen yet broke through — ground new on foot is in the rows: normal exploration from here
-        if (own && CommitCat == CatExplore && _commitBlind)
+        // Destination and follow steps release a blind dig immediately without time comparison when a pickable open exit appears.
+        if (own && CommitCat == CatExplore && _commitBlind && (dest || follow))
         {
             bool walkNew = false;
             foreach (var r in rows) if (NewExitPickable(r, Usable, dest, f, P)) walkNew = true;
             if (walkNew) { string bk = CommitKey; ClearCommit(); own = false; stepNote += $" [못 본 곳 파기 '{bk}'로 걸어서 갈 새 곳이 보여 보통 탐험으로]"; }
         }
+        if (own && CommitCat == CatExplore && follow && followFarNoDig && (_commitIsDig || f.RunningIsDig))
+        {
+            ClearCommit();
+            own = false;
+            if (stop >= 0)
+                return Take(stop, "M-탐색멈춤", $"따라가기: 호스트가 {hostDist:F0}칸 밖이라 파기 탐색을 멈춤", null, "");
+        }
         if (own && CommitCat == CatExplore && !(turns && !answered))
         {
             if (now - CommitAt < P.MinHoldSeconds) return Take(cont, "M-최소유지", $"시작한 지 {now - CommitAt:F1}초(최소 유지 {P.MinHoldSeconds:F0}초)", null, CommitTier);
-            return Take(cont, "M-탐험계속", answered ? "고른 출구로 가는 중이라 이어 감" : "시작한 탐색이 돌고 답할 출구 질문이 없어 이어 감", null, CommitTier);
+            if (_commitBlind && !dest && !follow)
+            {
+                float remSec = _commitEstSec > 0f ? Math.Max(0f, _commitEstSec - Math.Max(0f, now - CommitAt)) : -1f;
+                if (remSec > 0f)
+                {
+                    var askPeek = new ExploreAsk
+                    {
+                        Hint = null, Asks = asks, Usable = r => ExploreUsable(r, UsablePeek, dest, f, P),
+                        MoveNames = true, GivenUpOnly = true, IsDest = dest,
+                        Dest = dest && f.HasDest ? (f.DestX, f.DestY) : ((float x, float y)?)null
+                    };
+                    int walkPath = PeekWalkNewPath(rows, f, P, askPeek);
+                    float walkSec = walkPath > 0 ? AIMoveEstimate.Seconds(walkPath) : -1f;
+                    if (walkSec > 0f && walkSec + P.BlindSwitchMarginSeconds < remSec)
+                    {
+                        if (f.DigMode && _commitDigWallMass)
+                        {
+                            stepNote += " [채굴 모드: 벽 덩어리 굴착 유지(열린 길 조기 전환 차단)]";
+                        }
+                        else
+                        {
+                            string bk = CommitKey;
+                            ClearCommit();
+                            own = false;
+                            stepNote += $" [못 본 곳 파기 '{bk}' 중 더 가까운 열린 길({walkSec:F1}초 < 남은 {remSec:F1}초)이 보여 보통 탐험으로]";
+                        }
+                    }
+                }
+            }
+            if (own)
+                return Take(cont, "M-탐험계속", answered ? "고른 출구로 가는 중이라 이어 감" : "시작한 탐색이 돌고 답할 출구 질문이 없어 이어 감", null, CommitTier);
         }
 
         // 검수 4 K2: a travel that runs and is not (or no longer) the script's, with no exit question to answer. Its exit was
@@ -1075,7 +1582,7 @@ public sealed class MoveRunState : MoveScriptState
                 // 검수 4b: taken over under the exit's own leave-out key (the gate cell at the end of the run's key), so that a
                 // self-recovery stop leaves that gate's start rows out and the dead-end memory meets it; a key with no cell: as it was
                 CommitKey = RunExitKey(f.RunningKey) ?? "run:" + f.RunningKey; CommitRunKey = f.RunningKey; CommitCat = CatExplore; CommitTier = ""; CommitAt = now;
-                _commitHasT = false; _commitBlind = false;
+                _commitHasT = false; _commitBlind = false; _commitDigWallMass = false; _commitEstSec = -1f; _commitIsDig = false;
                 return kept;
             }
         }
@@ -1103,8 +1610,30 @@ public sealed class MoveRunState : MoveScriptState
                 pick.Notes += $" 목적지에서 멀어지는 탐험 선택지 {fenced}개는 고르지 않음(목적지에서 가장 가까웠던 {_nearLine:F0}칸 + 상한 {P.DriftTiles:F0}칸 밖).";
             }
         }
-        var ask = new ExploreAsk { Hint = null, Asks = asks, Usable = exUsable, Take = Take, Words = dest ? sw + ":" + destNote : "탐험:", MoveNames = true, GivenUpOnly = true,
-            Dest = dest && f.HasDest ? (f.DestX, f.DestY) : ((float x, float y)?)null };
+        if (!dest && !follow && f.DigMode && f.BlindPending)
+        {
+            if (_digWaitSince < 0f) _digWaitSince = now;
+            if (now - _digWaitSince < P.DigPendingWaitSeconds)
+            {
+                string waitWhy = $"채굴 모드: 벽 덩어리 탐색 결과 대기 중({now - _digWaitSince:F1}s/{P.DigPendingWaitSeconds:F0}s)";
+                if (cont >= 0) return Take(cont, "M-채굴후보대기", waitWhy, null, "");
+                if (wait >= 0) return Take(wait, "M-채굴후보대기", waitWhy, null, "");
+                pick.Rule = "M-채굴후보대기"; pick.Why = waitWhy + stepNote; Count(pick.Rule);
+                return pick;
+            }
+            stepNote += $" [채굴 모드: 벽 덩어리 탐색 대기 상한({P.DigPendingWaitSeconds:F0}s) 초과로 평소 규칙 폴백]";
+        }
+        else _digWaitSince = -1f;
+        var ask = new ExploreAsk
+        {
+            Hint = null, Asks = asks, Usable = exUsable, Take = Take,
+            Words = dest ? sw + ":" + destNote : follow ? "따라가기:" : "탐험:",
+            MoveNames = true, GivenUpOnly = true, IsDest = dest || follow,
+            Dest = dest && f.HasDest ? (f.DestX, f.DestY) : follow && f.HostKnown ? (f.HostX, f.HostY) : ((float x, float y)?)null,
+            DigMode = !dest && !follow && f.DigMode,
+            DestDigOrder = follow,
+            NoDig = followFarNoDig,
+        };
         var explored = ExploreStep(rows, f, P, ask, pick, out List<int> known);
         if (explored != null) return (MoveRunPick)explored;
 
@@ -1115,24 +1644,35 @@ public sealed class MoveRunState : MoveScriptState
         // within FailExcludeSeconds; not one let go by its ground only, even in its floor)
         foreach (var r in rows)
         {
-            if (!(r.ExitMark == AIExploreJudge.ExitNew || r.DigMark != 0)) continue;
-            if (Excluded(r.ExKey, now)) { if (_excl[r.ExKey].until - now <= P.FailExcludeSeconds) resting++; continue; }
-            if (r is MoveRunRow xr && xr.Explosive || running && r.Key == f.RunningKey) continue;
+            if (!(r.ExitMark == AIExploreJudge.ExitNew || (!followFarNoDig && r.DigMark != 0))) continue;
+            if (TryGetDefer(r.ExKey, now, out var deferEx)) { if (deferEx.Until - now <= P.FailExcludeSeconds) resting++; continue; }
+            if (WalkOnlyBlocked(r) || r is MoveRunRow xr && xr.Explosive || running && r.Key == f.RunningKey) continue;
             var wv = WayAsk(r); if (wv.Skip && !float.IsPositiveInfinity(Way.Cap(wv.Rec)) && wv.ReleaseIn <= P.FailExcludeSeconds) resting++;
+        }
+        if (follow && !followFarNoDig)
+        {
+            foreach (var r in rows)
+            {
+                if (r is MoveRunRow fr && fr.FollowHost && fr.Key == f.HostKey
+                    && TryGetDefer(r.ExKey, now, out var fex) && fex.Kind == DeferKind.FollowFail)
+                    resting++;
+                else if (r is MoveRunRow br && br.PathBlocker
+                    && TryGetDefer(r.ExKey, now, out var bex) && bex.Kind == DeferKind.FailRest && bex.Until - now <= P.FailExcludeSeconds)
+                    resting++;
+            }
         }
         // 검수 1 K2: a known way to the destination only left out for a while (a failure, a self-recovery step, a deferral)
         // comes back by itself — waited for, not said upward as 'no known way'
         string destRest = "", restKey = ""; float restUntil = 0f;
         if (dest)
             foreach (var r in rows)
-                if (r is MoveRunRow dr && dr.Dest && Excluded(r.ExKey, now))
+                if (r is MoveRunRow dr && dr.Dest && !WalkOnlyBlocked(r) && TryGetDefer(r.ExKey, now, out var ex))
                 {
                     resting++;
                     if (destRest == "")
                     {
-                        var ex = _excl[r.ExKey];
-                        destRest = $"'{r.ExKey}'({ex.why}, {ex.until - now:F0}초 남음)";
-                        restKey = r.ExKey; restUntil = ex.until;
+                        destRest = $"'{r.ExKey}'({ex.Why}, {ex.Until - now:F0}초 남음)";
+                        restKey = r.ExKey; restUntil = ex.Until;
                     }
                 }
         pick.DestRest = destRest;
@@ -1144,24 +1684,41 @@ public sealed class MoveRunState : MoveScriptState
             if (destRestWait) dst.Kind = DestStateKind.Resting;
             else if (dst.Kind == DestStateKind.None) dst.Kind = OutsideUnjudged(f) ? DestStateKind.Unknown : DestStateKind.NoWay;
         }
-        pick.Nothing = resting == 0 && !travelRuns && !f.BlindPending && !MoveBlindRules.RoundWait(f.BlindRoundFor);
-        string wwhy = (dest ? sw + ":" + destNote + DestStateWords.WaitTail(dst, resting) : "") + (resting == 0 ? (dest ? "" : "탐험:") + " 걸어서도 파서도 갈 새 곳이 없고 가 본 출구도 다 다녀옴(위쪽에 사실로 알림)"
-            : destRest != "" ? $" 아는 길 {destRest}을(를) 잠시 뺐고 다른 고를 것이 없어 풀리기를 기다림" : $"탐험: 지금 고를 것은 없고 잠시 뺀 것 {resting}개가 풀리기를 기다림") + noRetreat + noFood;
+        string tailHead = follow ? "따라가기:" : "탐험:";
+        pick.Nothing = !followFarNoDig && resting == 0 && !travelRuns && !f.BlindPending && !MoveBlindRules.RoundWait(f.BlindRoundFor);
+        string wwhy = (dest ? sw + ":" + destNote + DestStateWords.WaitTail(dst, resting) : "") + (resting == 0 ? (dest ? "" : tailHead) + " 걸어서도 파서도 갈 새 곳이 없고 가 본 출구도 다 다녀옴(위쪽에 사실로 알림)"
+            : destRest != "" ? $" 아는 길 {destRest}을(를) 잠시 뺐고 다른 고를 것이 없어 풀리기를 기다림" : $"{tailHead} 지금 고를 것은 없고 잠시 뺀 것 {resting}개가 풀리기를 기다림") + noRetreat + noFood;
         // meanwhile a known exit inside seen ground is walked — not in danger without a way back, and not when the only one
         // leads back into the room stood in before (M-포기한땅뿐's second half: the body stands)
         bool backKnown = known.Count > 0 && known.TrueForAll(i => LeadsBack(rows[i]));
         if (known.Count > 0 && noRetreat == "" && !BackOnly && !backKnown)
         {
+            if (follow) pick.Nothing = false;
             int k = KnownExitDraw(known, pick);
-            return Take(k, "M-기다리며걸음", wwhy + " — 그동안 가 본 출구로 걸으며 살핌", CatExplore, "known-exit");
+            string walkWhy = follow && resting == 0
+                ? $"{tailHead} 가 본 출구로 걸으며 살핌" + noRetreat + noFood
+                : wwhy + " — 그동안 가 본 출구로 걸으며 살핌";
+            return Take(k, "M-기다리며걸음", walkWhy, CatExplore, "known-exit");
         }
         if (BackOnly || backKnown) wwhy += " — 남은 출구는 직전에 머문 방으로 돌아가는 것뿐이라 서 있음";
-        if (travelRuns) wwhy = "탐험: 탐색이 도는 동안에는 새로 고를 출발 줄이 없음" + noRetreat + noFood;
-        else if (f.BlindPending && resting == 0) wwhy = wwhy.Replace("(위쪽에 사실로 알림)", "") + " — 못 본 곳으로 파 들어갈 길을 찾는 중이라 기다림";
-        else if (MoveBlindRules.RoundWait(f.BlindRoundFor) && resting == 0) wwhy = wwhy.Replace("(위쪽에 사실로 알림)", "") + $" — 못 본 곳 끝을 차례로 보는 중이라 기다림(한 바퀴 {(int)f.BlindRoundFor}초째, 상한 {(int)MoveBlindRules.RoundWaitSeconds}초)";   // 호스트문채집 검수 2 N2
+        if (travelRuns) wwhy = $"{tailHead} 탐색이 도는 동안에는 새로 고를 출발 줄이 없음" + noRetreat + noFood;
+        else if (f.BlindPending && resting == 0 && !followFarNoDig) wwhy = wwhy.Replace("(위쪽에 사실로 알림)", "") + " — 못 본 곳으로 파 들어갈 길을 찾는 중이라 기다림";
+        else if (MoveBlindRules.RoundWait(f.BlindRoundFor) && resting == 0 && !followFarNoDig) wwhy = wwhy.Replace("(위쪽에 사실로 알림)", "") + $" — 못 본 곳 끝을 차례로 보는 중이라 기다림(한 바퀴 {(int)f.BlindRoundFor}초째, 상한 {(int)MoveBlindRules.RoundWaitSeconds}초)";   // 호스트문채집 검수 2 N2
         if (dropped && stop >= 0) { ClearDestRest(pick, f); return Take(stop, "M-탐색멈춤", wwhy + " — 가던 출구를 뺐으니 도는 탐색을 멈추고 선 자리에서 다시 고름", null, ""); }
-        if (cont >= 0) { ClearDestRest(pick, f); return Take(cont, "M-하던일유지", wwhy + " — 하던 일은 이어 감", null, ""); }
+        bool wrongFollowRunning = follow && running && f.RunningKey.StartsWith("follow:", StringComparison.Ordinal) && f.RunningKey != f.HostKey;
+        if (follow && followFarNoDig && f.RunningIsDig)
+        {
+            ClearCommit();
+            if (stop >= 0) return Take(stop, "M-탐색멈춤", $"따라가기: 호스트가 {hostDist:F0}칸 밖이라 파기를 멈춤", null, "");
+        }
+        else if (cont >= 0 && !wrongFollowRunning && !runningNonWalkOnlyDig) { ClearDestRest(pick, f); return Take(cont, "M-하던일유지", wwhy + " — 하던 일은 이어 감", null, ""); }
         if (stop >= 0 && f.Standing) { ClearCommit(); pick.Nothing = false; ClearDestRest(pick, f); NoteStop(now, P); return Take(stop, "M-탐색멈춤", wwhy.Replace("(위쪽에 사실로 알림)", "(멈춘 뒤 선 자리에서 다시 봄)") + " — 서서 기다리기만 하는 탐색을 멈춤", null, ""); }
+        if (followFarNoDig && !travelRuns)
+        {
+            pick.FollowFarNoDig = true;
+            pick.Nothing = true;
+            wwhy = $"따라가기: 호스트가 {hostDist:F0}칸 밖에 있고 아는 길·보행 출구가 없어 벽을 파지 않고 대기" + noRetreat + noFood;
+        }
         if (wait >= 0) return Take(wait, "M-기다림", wwhy, null, "");
         pick.Rule = "M-할일없음"; pick.Why = wwhy + stepNote; Count(pick.Rule);
         return pick;
@@ -1194,13 +1751,21 @@ public sealed class MoveStepRules : IStepRules
         => found ? ageSeconds <= 5f && moved <= (planCKeep ? Math.Max(2, wayTiles / 10) : 2)
             : ageSeconds <= 10f && moved <= Math.Max(6, (int)(dist / 8f));
     public string Area => "move";
-    // Exploration, goto, home, and grave steps (follow is outside this area).
-    public bool Owns(GoalKind kind) => kind == GoalKind.Explore || MoveRunState.IsDest(kind);
+    // Exploration, goto, home, grave, and follow steps.
+    public bool Owns(GoalKind kind) => kind == GoalKind.Explore || MoveRunState.IsDest(kind) || kind == GoalKind.Follow;
     // When the build makes map-verdict dig choices for a goto / home / grave step: the
     // move rules are in charge of when it has no walk to the destination (AIBrain.Candidates.Explore.cs; the walk is in the craft
     // list lCraft, a goal dig), or the rules want a way out (MoveScriptWayOut). While a walk runs the verdict is not asked
     // (JudgeDigs: not while a TunnelSkill runs). The exploration step has its own branch (AIExploreJudge.DigsOffered).
     public static bool DestDigs(bool inCharge, GoalKind kind, bool destWalkRow, bool wayOut) => inCharge && MoveRunState.IsDest(kind) && (wayOut || !destWalkRow);
+    // Opens observed-map dig choices for off-screen follow within the far-no-dig range when no direct follow or blocker choice is usable.
+    public static bool FollowDigs(bool inCharge, GoalKind kind, bool hostKnown, bool hostVisible, bool hostNear,
+        float hostDist, float farNoDigTiles, bool runningFollow, bool hasUsableFollowHost, bool hasUsablePathBlocker, bool wayOut)
+        => inCharge && kind == GoalKind.Follow
+           && hostKnown && !hostVisible && !hostNear
+           && hostDist <= farNoDigTiles
+           && !runningFollow
+           && (wayOut || (!hasUsableFollowHost && !hasUsablePathBlocker));
     public StepScriptState NewState(uint seed) => new MoveRunState(seed);
     public StepPick Pick(IReadOnlyList<StepRow> rows, StepFacts facts, StepScriptState state)
     {
@@ -1208,17 +1773,26 @@ public sealed class MoveStepRules : IStepRules
         foreach (var r in rows) list.Add((MoveRow)r);
         return ((MoveRunState)state).Decide(list, (MoveRunFacts)facts, MoveRunParams.Default);
     }
-    // the exploration step's progress (설계 2-0): a newly seen cell, MoveTiles of movement
+    // Step progress check: newly seen cells for any step, destination gain for dest steps, follow progress rules for follow, movement for explore.
     public bool Progress(StepScriptState state, StepFacts before, StepFacts now)
     {
         var a = (MoveFacts)before; var b = (MoveFacts)now; var P = MoveRunParams.Default;
         if (b.SeenCells >= 0 && a.SeenCells >= 0 && b.SeenCells > a.SeenCells) return true;
-        // 커밋 5 (2-0): a goto / home / grave step — the destination nearer by more than ArriveGainTiles (not the movement)
         if (b is MoveRunFacts mb && MoveRunState.IsDest(mb.Step))
-            // 검수 1 K1: the running walk's plan shorter by more than ArriveGainTiles, or a wall more broken, is progress too
             return a is MoveRunFacts mw && (mb.WalkLeft >= 0 && mw.WalkLeft >= 0 && mb.WalkLeft < mw.WalkLeft - P.ArriveGainTiles || mb.WallsMined > mw.WallsMined && mw.WallsMined >= 0 && mb.RunningKey == mw.RunningKey)
                 || mb.HasDest && a is MoveRunFacts ma && ma.HasDest
                 && Math.Sqrt((mb.X - mb.DestX) * (mb.X - mb.DestX) + (mb.Y - mb.DestY) * (mb.Y - mb.DestY)) < Math.Sqrt((ma.X - ma.DestX) * (ma.X - ma.DestX) + (ma.Y - ma.DestY) * (ma.Y - ma.DestY)) - P.ArriveGainTiles;
+        if (b is MoveRunFacts mf && mf.Step == GoalKind.Follow)
+        {
+            if (mf.HostNear) return true;
+            if (!mf.HostKnown) return false;
+            if (a is MoveRunFacts ma && ma.HostKnown)
+            {
+                float baseLine = (float)Math.Sqrt((ma.X - ma.HostX) * (ma.X - ma.HostX) + (ma.Y - ma.HostY) * (ma.Y - ma.HostY));
+                return MoveRunState.FollowProgress(ma.X, ma.Y, baseLine, baseLine, mf.X, mf.Y, mf.HostX, mf.HostY, true, false, P, out _, out _);
+            }
+            return false;
+        }
         return Math.Max(Math.Abs(b.X - a.X), Math.Abs(b.Y - a.Y)) >= P.MoveTiles;
     }
     public string BlockedWhy(StepScriptState state, StepPick pick) => pick != null && pick.Replan ? pick.ReplanReason : null;

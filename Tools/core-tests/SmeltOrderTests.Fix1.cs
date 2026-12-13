@@ -93,7 +93,7 @@ public static partial class SmeltOrderTests
             && sm.Contains("if (back == SmeltBackEnd.PickupWait || back == SmeltBackEnd.Unsure) return false;") && sm.Contains("if (b == null || b.End != SmeltBackEnd.PickupWait && b.End != SmeltBackEnd.Unsure) return false;")
             && so.Contains("if (!SmeltOrderBackJudge.PickupGone(whole, cut, _pickZero,") && pso.Contains("var chests = all.FindAll(c => c.whole > 0).ConvertAll(c => (chest: c.chest, n: c.whole));"),
             "SORD-FIX1 wiring: the take's end, its wait while Unsure, the pickup's ② end and its chests at start all read the whole deposits of that station (Core judge)");
-        Program.Check(pso.Contains("$\", 옮겨진 {moved}개는 행방 모름(예약 없음)\"") && sm.Contains("if (!AIShare.SmeltOrderOn) return \"smeltorder.off\";"),
+        Program.Check(Src("Core/AIReportWorld.cs").Contains("$\", 옮겨진 {moved}개는 행방 모름(예약 없음)\"") && sm.Contains("if (!AIShare.SmeltOrderOn) return \"smeltorder.off\";"),
             "SORD-FIX1 (하7) a deferred hold's line says 행방 모름 when nothing of its moved share is reserved; the waits end when turned off (review 5절)");
     }
 }

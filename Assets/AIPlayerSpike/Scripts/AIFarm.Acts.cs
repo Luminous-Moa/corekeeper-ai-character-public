@@ -9,7 +9,7 @@ using Unity.Mathematics;
 
 public static partial class AIFarm
 {
-    // the empty facts EmptyFacts made last for each character (told once by AILife.Compose, which then calls EmptyActWrite)
+    // the empty facts recorded last for each character (RecordEmptyActNow, which then calls EmptyActWrite)
     sealed class EmptyActNote { public string Key, Code, Why; public LifeSelection Request; public Snap Snap; public float3 Me; }
     static readonly Dictionary<AIAgent, EmptyActNote> _emptyActs = new Dictionary<AIAgent, EmptyActNote>();
 
@@ -19,12 +19,26 @@ public static partial class AIFarm
         _emptyActs[AIAgent.Cur] = new EmptyActNote { Key = key, Code = code, Why = why, Request = request.Copy(), Snap = snap, Me = me };
     }
 
+    // Records and immediately writes the range failure act log once when the farm script ends blocked or with ground-cut tiles.
+    internal static void RecordEmptyActNow(World w, Entity p, LifeSelection request, Snap snap, float3 me, string code, string why, string key)
+    {
+        if (!AIActLog.On || AIAgent.Cur == null || request == null) return;
+        string actKey = string.IsNullOrEmpty(key) ? $"{request.Mode}|{request.Item}|{request.Where}|{code}" : key;
+        if (code == "0" && request.Mode == "plant" && snap != null)
+        {
+            string upper = GoalWhere(request);
+            NoteEmptyGroundMismatch(w, p, request.Item, snap.bare.FindAll(t => InWhere(t, request.Where) && InWhere(t, upper)), actKey);
+        }
+        NoteEmptyAct(request, snap, me, code ?? "", why ?? "", actKey);
+        EmptyActWrite(w, p, actKey);
+    }
+
     // the goal's where for the record (the step's range as the goal gave it), else the request's
     static string ActWhere(LifeSelection request) { var g = AIBrain.Goal; return g != null && g.kind == GoalKind.Farm ? g.where ?? "" : request?.Where ?? ""; }
     static string StepItemName() { var g = AIBrain.Goal; return g != null && g.kind == GoalKind.Farm && g.item != ObjectID.None ? AIActFact.ItemName(g.item.ToString()) : ""; }
     static string ItemOf(string itemKey) => itemKey == "all" || itemKey == "ground" ? "" : AIActFact.ItemName(itemKey);
 
-    /// <summary>AILife.Compose, when the farm step's empty facts of key are told: a range failure act when the step cannot be done, or
+    /// <summary>RecordEmptyActNow, when the farm step's empty facts of key are recorded: a range failure act when the step cannot be done, or
     /// when nothing is left to do while tiles of the step's own range (its where and the goal's bound, as its choice of tiles) were left
     /// out for their ground. Nothing to do now with no such tile is no failure.</summary>
     internal static void EmptyActWrite(World w, Entity p, string key)
@@ -89,7 +103,7 @@ public partial class FarmSkill : IActFacts
     string TileWord => _act == "hoe" ? "일굴 칸" : _act == "plant" ? "심을 칸" : _act == "water" ? "물 줄 칸" : _act == "fill" ? "물 뜰 칸" : _act == "harvest" ? "거둘 칸" : "밭 칸";
 
     // a tile failed (TileFailures.Added: once per tile): held for this run's end with the tile's state
-    void ActFail(int x, int y, string cause, string detail) => ActHold(new int2(x, y), true, cause, detail, AIActFact.FarmWhyCode(cause));
+    void ActFail(int x, int y, string cause, string detail, string code) => ActHold(new int2(x, y), true, cause, detail, string.IsNullOrEmpty(code) ? "no_reach" : code);
 
     void ActHold(int2 t, bool hasTile, string why, string detail, string code)
     {

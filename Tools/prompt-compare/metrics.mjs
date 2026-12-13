@@ -6,7 +6,38 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FACTS, measure, pair, parsePrompt, splitPromptParts, sameVal, LIST_HASH } from './facts.mjs';
+import { FACTS, measure, pair, parsePrompt, splitPromptParts, sameVal, summarizeEvents8b, allowedExecBodies, summarizeEvents8c, findLegacy8cHits, normalizeEvent8c, summarize7b, LIST_HASH } from './facts.mjs';
+
+export function compareEvents8c(oldEvents, newEvents) {
+  const o = (Array.isArray(oldEvents) ? oldEvents : []).map((x) => normalizeEvent8c(x));
+  const n = (Array.isArray(newEvents) ? newEvents : []).map((x) => String(x ?? ''));
+  if (o.length === n.length && o.every((v, i) => v === n[i])) return { ok: true, kind: 'match' };
+  const countMap = (arr) => { const m = new Map(); for (const x of arr) m.set(x, (m.get(x) || 0) + 1); return m; };
+  const mo = countMap(o), mn = countMap(n);
+  if (o.length === n.length && mo.size === mn.size && [...mo].every(([k, c]) => mn.get(k) === c)) {
+    return { ok: false, kind: 'order', expected: o, new: n };
+  }
+  if (n.length < o.length) return { ok: false, kind: 'missing', expected: o, new: n };
+  if (n.length > o.length) return { ok: false, kind: 'extra', expected: o, new: n };
+  return { ok: false, kind: 'body', expected: o, new: n };
+}
+
+export function compareAllowedExec8b(oldBodies, newBodies) {
+  const o = Array.isArray(oldBodies) ? oldBodies : [];
+  const n = Array.isArray(newBodies) ? newBodies : [];
+  if (o.length === n.length && o.every((v, i) => v === n[i])) return { ok: true, kind: 'match' };
+  const countMap = (arr) => { const m = new Map(); for (const x of arr) m.set(x, (m.get(x) || 0) + 1); return m; };
+  const mo = countMap(o), mn = countMap(n);
+  if (o.length === n.length && mo.size === mn.size && [...mo].every(([k, c]) => mn.get(k) === c)) {
+    return { ok: false, kind: 'order', old: o, new: n };
+  }
+  if (n.length < o.length) {
+    const dupLost = [...mo].some(([k, c]) => (mn.get(k) || 0) > 0 && (mn.get(k) || 0) < c);
+    return { ok: false, kind: dupLost ? 'duplicate_lost' : 'missing', old: o, new: n };
+  }
+  if (n.length > o.length) return { ok: false, kind: 'extra', old: o, new: n };
+  return { ok: false, kind: 'body', old: o, new: n };
+}
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const loadStageRules = (file = path.join(HERE, 'stage-rules.json')) => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -18,6 +49,7 @@ const getStageRule = (rules, stage) => {
 export function judge(word, o, n) {
   if (word === 'down') return n < o ? 'pass' : 'fail';
   if (word === 'not_up') return n <= o ? 'pass' : 'fail';
+  if (word === 'zero') return n === 0 ? 'pass' : 'fail';
   if (word === 'zero_kept') return o === 0 ? (n === 0 ? 'pass' : 'fail') : `person: the base is ${o}, not 0`;
   if (word === 'zero_or_down') return o === 0 ? (n === 0 ? 'pass' : 'fail') : n < o ? 'pass' : 'fail';
   if (word === 'record') return 'record';
@@ -112,6 +144,9 @@ function side(text, kinds, stage) {
     }
     out.by_fact[f.id] = { keys: ks.length, dup, places: ks.reduce((s, k) => s + k.n, 0), max_distinct: maxDist, distinct_gt1: gt1, distinct_dist: distMap };
   }
+  out.events_8b = summarizeEvents8b(d.report);
+  out.events_8c = summarizeEvents8c(d.report);
+  out.stage_7b = summarize7b(d.report);
   out.size = {
     report_chars: d.reportChars,
     brief_chars: parts.brief.length,
@@ -179,7 +214,7 @@ export function metrics({ run, prompts = 'prompts', stage = null, kinds = loadKi
   const promptRoot = path.join(run, prompts);
   const ids = fs.existsSync(promptRoot) ? fs.readdirSync(promptRoot).filter((d) => fs.existsSync(path.join(promptRoot, d, 'new.txt'))).sort() : [];
   const scenes = [], sum = { old: { dup: 0, dup_stage: 0, places: 0, kindScenes: 0, stageKindScenes: 0, b3: 0, candidates: 0 }, new: { dup: 0, dup_stage: 0, raw_dup_stage: 0, places: 0, kindScenes: 0, stageKindScenes: 0, b3: 0, candidates: 0 } };
-  const lost = [], net = [], b3By = { old: {}, new: {} }, confBy = { old: {}, new: {} }, chunkDiff = [];
+  const lost = [], net = [], b3By = { old: {}, new: {} }, confBy = { old: {}, new: {} }, chunkDiff = [], allowedDiffs8b = [], eventDiffs8c = [];
   const R = getStageRule(rules, stage);
   const allowAdd = Array.isArray(R?.allow_add) ? R.allow_add : [];
   const appliedCounts = allowAdd.map(() => 0);
@@ -207,8 +242,30 @@ export function metrics({ run, prompts = 'prompts', stage = null, kinds = loadKi
     }
     const meta = fs.existsSync(path.join(promptRoot, id, 'meta.json')) ? JSON.parse(fs.readFileSync(path.join(promptRoot, id, 'meta.json'), 'utf8')) : null;
     if (meta?.brief_chunks && JSON.stringify(meta.brief_chunks.old) !== JSON.stringify(meta.brief_chunks.new)) chunkDiff.push(id);
-    for (const l of p.lost) if (!allowed(l)) lost.push({ scene: id, lost: l });
-    for (const x of p.net) if (!closed.includes(`${x.fact}/${x.key}=${x.text}`)) net.push({ scene: id, ...x });
+    const newEventsSet8c = String(stage) === '8c'
+      ? new Set((Array.isArray(n.d.report?.events) ? n.d.report.events : []).map((x) => String(x ?? '').trim()))
+      : null;
+    for (const l of p.lost) {
+      if (allowed(l)) continue;
+      if (newEventsSet8c && l.startsWith('events.line/')) {
+        const rawLine = l.slice('events.line/'.length);
+        if (findLegacy8cHits(rawLine).length > 0 && newEventsSet8c.has(normalizeEvent8c(rawLine).trim())) continue;
+      }
+      lost.push({ scene: id, lost: l });
+    }
+    for (const x of p.net) {
+      if (closed.includes(`${x.fact}/${x.key}=${x.text}`)) continue;
+      if (newEventsSet8c && x.fact === 'events.line' && findLegacy8cHits(x.key).length > 0 && newEventsSet8c.has(normalizeEvent8c(x.key).trim())) continue;
+      net.push({ scene: id, ...x });
+    }
+    if (String(stage) === '8b') {
+      const cmp = compareAllowedExec8b(allowedExecBodies(o.d.report), allowedExecBodies(n.d.report));
+      if (!cmp.ok) allowedDiffs8b.push({ scene: id, ...cmp });
+    }
+    if (String(stage) === '8c') {
+      const cmp = compareEvents8c(o.d.report?.events, n.d.report?.events);
+      if (!cmp.ok) eventDiffs8c.push({ scene: id, ...cmp });
+    }
     scenes.push({ id, old: o.out, new: n.out, lost: p.lost, net: p.net });
   }
   sum.new.raw_dup_stage = sum.new.dup_stage;
@@ -233,7 +290,28 @@ export function metrics({ run, prompts = 'prompts', stage = null, kinds = loadKi
     rule.allow_add = unusedAllowAdd.length ? `fail (unused: ${unusedAllowAdd.map((x) => `${x.fact}:${x.place}`).join(', ')})` : 'pass';
   }
   if (R?.overlaps) rule.b3 = Object.fromEntries(Object.entries(R.overlaps).map(([id, w]) => [id, `${judge(w, b3By.old[id] || 0, b3By.new[id] || 0)} (${b3By.old[id] || 0} → ${b3By.new[id] || 0})`]));
-  if (R?.conflicts) rule.conflicts = Object.fromEntries(Object.entries(R.conflicts).map(([fid, w]) => [fid, `${judge(w, confBy.old[fid] || 0, confBy.new[fid] || 0)} (${confBy.old[fid] || 0} → ${confBy.new[fid] || 0})`]));
+  const sum7b = (list) => {
+    const acc = { lower_leaks: 0, exec_lower_leaks: 0, life_menu_leaks: 0, replan_noise: 0, why_ended_noise: 0, event_noise: 0 };
+    for (const s of list) {
+      const e = s?.stage_7b;
+      if (!e) continue;
+      for (const k of Object.keys(acc)) acc[k] += e[k] || 0;
+    }
+    return acc;
+  };
+  const stage7bPair = String(stage) === '7b'
+    ? { old: sum7b(scenes.map((x) => x.old)), new: sum7b(scenes.map((x) => x.new)) }
+    : null;
+  const zeroHitCount = (sideKey, fid) => {
+    if (stage7bPair && fid === 'obs.lower_leak') return stage7bPair[sideKey].lower_leaks;
+    if (stage7bPair && fid === 'events.replan_noise') return stage7bPair[sideKey].replan_noise;
+    return confBy[sideKey][fid] || 0;
+  };
+  if (R?.conflicts) rule.conflicts = Object.fromEntries(Object.entries(R.conflicts).map(([fid, w]) => {
+    const oCnt = w === 'zero' ? zeroHitCount('old', fid) : (confBy.old[fid] || 0);
+    const nCnt = w === 'zero' ? zeroHitCount('new', fid) : (confBy.new[fid] || 0);
+    return [fid, `${judge(w, oCnt, nCnt)} (${oCnt} → ${nCnt})`];
+  }));
   if (rereads) {
     const c = rereads.new.c.items < rereads.old.c.items || rereads.new.c.cells < rereads.old.c.cells;
     const cNotUp = rereads.new.c.items <= rereads.old.c.items && rereads.new.c.cells <= rereads.old.c.cells;
@@ -245,6 +323,62 @@ export function metrics({ run, prompts = 'prompts', stage = null, kinds = loadKi
   const facts_record = Object.fromEntries((R?.facts_record || []).map((fid) => [fid, null]));
   const placesOf = (sd, fid) => scenes.reduce((n, x) => n + (x[sd].by_fact[fid]?.places || 0), 0);
   for (const fid of Object.keys(facts_record)) facts_record[fid] = { old: placesOf('old', fid), new: placesOf('new', fid) };
+  const sumEvents8b = (list) => {
+    const acc = { obs_allowed: 0, obs_allowed_with_head: 0, obs_total_allowed: 0, blocked: 0, malformed: 0, noise: 0, other_events: 0, preserved_total: 0, total_events: 0 };
+    for (const s of list) {
+      const e = s?.events_8b;
+      if (!e) continue;
+      for (const k of Object.keys(acc)) acc[k] += e[k] || 0;
+    }
+    return acc;
+  };
+  const events8bPair = String(stage) === '8b'
+    ? { old: sumEvents8b(scenes.map((x) => x.old)), new: sumEvents8b(scenes.map((x) => x.new)), allowed_diffs: allowedDiffs8b }
+    : null;
+  if (events8bPair) {
+    rule.events_8b = {
+      occurred: events8bPair.new.obs_allowed > 0
+        ? `pass (${events8bPair.new.obs_allowed})`
+        : 'fail (unobserved: 0 allowed obs)',
+      noise_zero: events8bPair.new.noise === 0
+        ? 'pass (0)'
+        : `fail (blocked=${events8bPair.new.blocked}, head=${events8bPair.new.obs_allowed_with_head}, malformed=${events8bPair.new.malformed})`,
+      allowed_preserved: allowedDiffs8b.length === 0
+        ? `pass (${events8bPair.old.obs_total_allowed} → ${events8bPair.new.obs_allowed})`
+        : `fail (${allowedDiffs8b.map((x) => `${x.scene}:${x.kind}`).join(', ')})`,
+    };
+  }
+  const sumEvents8c = (list) => {
+    const acc = { changed_clean: 0, changed_legacy: 0, changed_total: 0, kept_prefix: 0, structured_clean: 0, structured_legacy: 0, structured_total: 0, legacy_lines: 0, legacy_prefix_hits: 0, legacy_phrase_hits: 0, other_events: 0, total_events: 0, by_tag: {} };
+    for (const s of list) {
+      const e = s?.events_8c;
+      if (!e) continue;
+      for (const k of Object.keys(acc)) {
+        if (k === 'by_tag') {
+          for (const [tk, tv] of Object.entries(e.by_tag || {})) acc.by_tag[tk] = (acc.by_tag[tk] || 0) + tv;
+        } else {
+          acc[k] += e[k] || 0;
+        }
+      }
+    }
+    return acc;
+  };
+  const events8cPair = String(stage) === '8c'
+    ? { old: sumEvents8c(scenes.map((x) => x.old)), new: sumEvents8c(scenes.map((x) => x.new)), event_diffs: eventDiffs8c }
+    : null;
+  if (events8cPair) {
+    rule.events_8c = {
+      occurred: events8cPair.new.changed_clean > 0
+        ? `pass (${events8cPair.new.changed_clean})`
+        : `fail (unobserved: 0 changed 8c events${events8cPair.new.kept_prefix > 0 ? `, kept_prefix=${events8cPair.new.kept_prefix}` : ''})`,
+      legacy_zero: events8cPair.new.legacy_lines === 0
+        ? 'pass (0)'
+        : `fail (legacy_lines=${events8cPair.new.legacy_lines}, prefix=${events8cPair.new.legacy_prefix_hits}, phrase=${events8cPair.new.legacy_phrase_hits})`,
+      events_preserved: eventDiffs8c.length === 0
+        ? `pass (${events8cPair.old.total_events} → ${events8cPair.new.total_events})`
+        : `fail (${eventDiffs8c.map((x) => `${x.scene}:${x.kind}`).join(', ')})`,
+    };
+  }
   const summary = summarizeRule(rule, { scenes: ids.length, allowUnmeasured, allowPerson });
   return {
     list_hash: LIST_HASH,
@@ -252,6 +386,9 @@ export function metrics({ run, prompts = 'prompts', stage = null, kinds = loadKi
     scenes: ids.length,
     old: per('old'),
     new: per('new'),
+    ...(events8bPair ? { events_8b: events8bPair } : {}),
+    ...(events8cPair ? { events_8c: events8cPair } : {}),
+    ...(stage7bPair ? { stage_7b: stage7bPair } : {}),
     size: { old: sizeStats(scenes.map((x) => x.old.size)), new: sizeStats(scenes.map((x) => x.new.size)) },
     distinct: { old: distinctSummary(scenes.map((x) => x.old)), new: distinctSummary(scenes.map((x) => x.new)) },
     b3_by: b3By,
@@ -304,13 +441,14 @@ export function metricsSingle({ promptsDir, stage = null, kinds = loadKinds(), r
   const validScenes = sceneOuts.length;
   const dup_stage_per_scene = validScenes ? +(dup_stage / validScenes).toFixed(4) : 0;
   const dist = distinctSummary(sceneOuts);
-  const stageFacts = R ? FACTS.filter((f) => String(f.stage) === String(stage)) : [];
+  const stageFacts = R ? FACTS.filter((f) => String(f.stage) === String(stage) && R?.conflicts?.[f.id] !== 'zero') : [];
   const stage_fact_hits = Object.fromEntries(stageFacts.map((f) => [f.id, dist.by_fact[f.id]?.places || 0]));
   const stageFactTotal = Object.values(stage_fact_hits).reduce((a, b) => a + b, 0);
 
   let baselineRule = 'not measured';
   let baselineSummary = null;
   if (baseline != null && typeof baseline === 'object') {
+    const bListHash = typeof baseline.list_hash === 'string' && baseline.list_hash.trim() ? baseline.list_hash.trim() : null;
     const bStage = baseline.stage ?? null;
     const bScenes = baseline.scenes ?? null;
     const bDup = baseline.dup_stage;
@@ -318,12 +456,17 @@ export function metricsSingle({ promptsDir, stage = null, kinds = loadKinds(), r
       ? baseline.dup_stage_per_scene
       : (typeof bDup === 'number' && typeof bScenes === 'number' && bScenes > 0 ? +(bDup / bScenes).toFixed(4) : null);
     baselineSummary = {
+      list_hash: bListHash,
       stage: bStage,
       scenes: bScenes,
       dup_stage: typeof bDup === 'number' ? bDup : null,
       dup_stage_per_scene: bPerScene,
     };
-    if (stage == null || bStage == null || String(bStage) !== String(stage)) {
+    if (!bListHash) {
+      baselineRule = `fail (missing baseline list_hash: current=${LIST_HASH})`;
+    } else if (bListHash !== LIST_HASH) {
+      baselineRule = `fail (list_hash mismatch: current=${LIST_HASH}, baseline=${bListHash})`;
+    } else if (stage == null || bStage == null || String(bStage) !== String(stage)) {
       baselineRule = `fail (stage mismatch: current=${stage ?? 'none'}, baseline=${bStage ?? 'none'})`;
     } else if (typeof bDup !== 'number' || typeof bScenes !== 'number' || bScenes <= 0 || bPerScene == null) {
       baselineRule = 'fail (invalid baseline: requires numeric dup_stage and scenes > 0)';
@@ -347,11 +490,62 @@ export function metricsSingle({ promptsDir, stage = null, kinds = loadKinds(), r
         : `fail (missing=${rereads.anchors?.missing?.length || 0}, render_closure=${rereads.render_closure?.places?.length || 0})`)
       : 'not measured',
   };
+  const stage7bSingle = String(stage) === '7b'
+    ? sceneOuts.reduce((acc, s) => {
+      const e = s.stage_7b;
+      if (e) for (const k of Object.keys(acc)) acc[k] += e[k] || 0;
+      return acc;
+    }, { lower_leaks: 0, exec_lower_leaks: 0, life_menu_leaks: 0, replan_noise: 0, why_ended_noise: 0, event_noise: 0 })
+    : null;
   if (R?.conflicts) {
-    rule.conflicts = Object.fromEntries(Object.keys(R.conflicts).map((fid) => {
-      const cnt = conflicts_by_fact[fid] || 0;
+    rule.conflicts = Object.fromEntries(Object.entries(R.conflicts).map(([fid, w]) => {
+      let cnt = conflicts_by_fact[fid] || 0;
+      if (w === 'zero' && stage7bSingle) {
+        if (fid === 'obs.lower_leak') cnt = stage7bSingle.lower_leaks;
+        else if (fid === 'events.replan_noise') cnt = stage7bSingle.replan_noise;
+      }
       return [fid, cnt === 0 ? 'pass (0)' : `fail (${cnt})`];
     }));
+  }
+  const events8bSingle = String(stage) === '8b'
+    ? sceneOuts.reduce((acc, s) => {
+      const e = s.events_8b;
+      if (e) for (const k of Object.keys(acc)) acc[k] += e[k] || 0;
+      return acc;
+    }, { obs_allowed: 0, obs_allowed_with_head: 0, obs_total_allowed: 0, blocked: 0, malformed: 0, noise: 0, other_events: 0, preserved_total: 0, total_events: 0 })
+    : null;
+  if (events8bSingle) {
+    rule.events_8b = {
+      occurred: events8bSingle.obs_allowed > 0 ? `pass (${events8bSingle.obs_allowed})` : 'not measured',
+      noise_zero: events8bSingle.noise === 0
+        ? 'pass (0)'
+        : `fail (blocked=${events8bSingle.blocked}, head=${events8bSingle.obs_allowed_with_head}, malformed=${events8bSingle.malformed})`,
+    };
+  }
+  const events8cSingle = String(stage) === '8c'
+    ? sceneOuts.reduce((acc, s) => {
+      const e = s.events_8c;
+      if (e) {
+        for (const k of Object.keys(acc)) {
+          if (k === 'by_tag') {
+            for (const [tk, tv] of Object.entries(e.by_tag || {})) acc.by_tag[tk] = (acc.by_tag[tk] || 0) + tv;
+          } else {
+            acc[k] += e[k] || 0;
+          }
+        }
+      }
+      return acc;
+    }, { changed_clean: 0, changed_legacy: 0, changed_total: 0, kept_prefix: 0, structured_clean: 0, structured_legacy: 0, structured_total: 0, legacy_lines: 0, legacy_prefix_hits: 0, legacy_phrase_hits: 0, other_events: 0, total_events: 0, by_tag: {} })
+    : null;
+  if (events8cSingle) {
+    rule.events_8c = {
+      occurred: events8cSingle.changed_clean > 0
+        ? `pass (${events8cSingle.changed_clean})`
+        : `fail (unobserved: 0 changed 8c events${events8cSingle.kept_prefix > 0 ? `, kept_prefix=${events8cSingle.kept_prefix}` : ''})`,
+      legacy_zero: events8cSingle.legacy_lines === 0
+        ? 'pass (0)'
+        : `fail (legacy_lines=${events8cSingle.legacy_lines}, prefix=${events8cSingle.legacy_prefix_hits}, phrase=${events8cSingle.legacy_phrase_hits})`,
+    };
   }
   const summary = summarizeRule(rule, { scenes: validScenes, allowUnmeasured, allowPerson });
   return {
@@ -365,6 +559,9 @@ export function metricsSingle({ promptsDir, stage = null, kinds = loadKinds(), r
     dup_per_scene: validScenes ? +(dup / validScenes).toFixed(2) : 0,
     places,
     stage_fact_hits,
+    ...(events8bSingle ? { events_8b: events8bSingle } : {}),
+    ...(events8cSingle ? { events_8c: events8cSingle } : {}),
+    ...(stage7bSingle ? { stage_7b: stage7bSingle } : {}),
     by_fact: dist.by_fact,
     distinct: { max_distinct: dist.max_distinct, distinct_gt1_total: dist.distinct_gt1_total, distribution: dist.distribution },
     candidates,

@@ -3,7 +3,7 @@ using System;
 using System.Collections.Generic;
 
 // Free is kept only to keep the stored numbers of the later kinds (experience keys); free time was removed 2026-11-08.
-public enum GoalKind { None, Gather, Explore, Follow, Craft, Store, Home, Farm, Cook, Free, Goto, Place, Equip, Unequip, Hold, Take, Drop, Give, Maintenance, Smelt, Grave }
+public enum GoalKind { None, Gather, Explore, Follow, Craft, Store, Home, Farm, Cook, Free, Goto, Place, Equip, Unequip, Hold, Take, Drop, Give, Maintenance, Smelt, Grave, Sleep, Use }
 public enum GoalItemMode { None, Required, Optional }
 public enum GoalCompletion { None, Inventory, Feature, FollowTimeout }
 public enum GoalFeature { None, Base, Farm, Cook, Place, Inventory, Maintenance, Smelt, Grave }
@@ -57,6 +57,9 @@ public static class AIGoalKinds
         new AIGoalKindInfo(GoalKind.Smelt, "smelt", GoalItemMode.Optional, int.MaxValue, GoalCompletion.Feature, GoalFeature.Smelt, true, GoalExperienceItem.WhenPresent),
         // 실기 D9 (2026-11-09): open this member's own grave (walk there, swing at it); done when it is gone and the bag gained (AIGrave)
         new AIGoalKindInfo(GoalKind.Grave, "recover_grave", GoalItemMode.None, 0, GoalCompletion.Feature, GoalFeature.Grave, true, GoalExperienceItem.None, "무덤", "recover_grave"),
+        // sleep: in the nearest visible bed that is mine or free (AIBed.SleepBed); use: one use of a bag item (an exact slot optional)
+        new AIGoalKindInfo(GoalKind.Sleep, "sleep", GoalItemMode.None, 0, GoalCompletion.Feature, GoalFeature.None, true, GoalExperienceItem.None),
+        new AIGoalKindInfo(GoalKind.Use, "use", GoalItemMode.Required, 1, GoalCompletion.Feature, GoalFeature.Inventory, true, GoalExperienceItem.Always),
     });
 
     public static AIGoalKindInfo Of(GoalKind kind)
@@ -79,11 +82,12 @@ public static class AIGoalKinds
     }
 
     public static bool IsInventory(GoalKind kind) => kind == GoalKind.Equip || kind == GoalKind.Unequip || kind == GoalKind.Hold
-        || kind == GoalKind.Take || kind == GoalKind.Drop || kind == GoalKind.Give;
+        || kind == GoalKind.Take || kind == GoalKind.Drop || kind == GoalKind.Give || kind == GoalKind.Use;
 
-    public static string ExperienceKey(GoalKind kind, string item, bool hasItem)
+    public static string ExperienceKey(GoalKind kind, string item, bool hasItem, string mode = null)
     {
         if (kind == GoalKind.None || kind == GoalKind.Free) return "";
+        if (kind == GoalKind.Explore && mode == "dig") return "explore:dig";
         var info = Of(kind);
         if (info == null) return kind.ToString().ToLowerInvariant() + (hasItem ? ":" + item : "");
         return info.WireName + (info.ExperienceItem == GoalExperienceItem.Always

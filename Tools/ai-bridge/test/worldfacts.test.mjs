@@ -11,8 +11,7 @@ import { STATES, situationsOf, retrieve, viewForCall, loadTable, linkOrderRecord
 import { createSelector } from '../select.mjs';
 import { DEFAULT_KG, loadGame } from '../memgraph.mjs';
 import * as kg from '../../knowledge/kg.mjs';
-import { stockFrom } from './stock-fixture.mjs';
-import { vitalsFrom } from './vitals-fixture.mjs';
+import { stockFrom, vitalsFrom, goalFrom, eventsFrom, worldFacts as WF } from './report-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const briefRaw = fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8');
@@ -26,15 +25,13 @@ const ok = (c, what, extra = '') => {
   else console.log(`  [OK] ${what}`);
 };
 
-const WF = (patch = {}) => ({
-  v: 3,
-  smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [], ...(patch.smelt || {}) },
-  cook: { has_output: false, ...(patch.cook || {}) },
-  food: { hunger: 68, ...(patch.food || {}) },
-  farm: { has_work: false, ...(patch.farm || {}) },
-  experience: { recent: [], ...(patch.experience || {}) },
-  ...(patch.v !== undefined ? { v: patch.v } : {}),
-});
+for (const no_path_live of [null, 42, [42], [[42, 3]], [[0, 3, -7]], [[42, '3', -7]], [[42, 3, -2147483649]], [[42, 1, 1], [42, 3, -7]]]) {
+  const w = readWorldFacts({ ...WF(), no_path_live });
+  ok(w.known && !w.noPathLive && !w.warning, 'invalid optional evidence only ' + JSON.stringify(no_path_live));
+}
+ok(readWorldFacts({ ...WF(), no_path_live: [[42, 3, -7]] }).noPathLive.has('42,3,-7') &&
+  readWorldFacts({ ...WF(), no_path_live: [] }).noPathLive.size === 0 &&
+  !readWorldFacts({ ...WF(), v: 2, no_path_live: [[42, 3, -7]] }).noPathLive, 'live paths on valid v3 only');
 
 // ---- 1. Strict parseWorldV3 + C# BridgeJson v3 real output round-trip
 {
@@ -221,15 +218,19 @@ if (!game) {
     places_more: {}, experience: { running: null, recent: [], by_goal: [] }, host: { in_world: true }, ...extra,
   });
   const goalFactsFrom = (next, orders = []) => ({
-    v: 3, now: null, last: null, orders,
+    v: 5, now: null, last: null, stopped: null, plan_now: null, recent_first: null, last_decision: null,
+    latest_order_id: orders.length ? orders[orders.length - 1].id : 0,
+    orders: orders.map((o) => ({ text: '', is_cmd: false, ago_s: 0, unix: 0, goal: null, ...o })),
     plan: next.map((s) => {
       const m = s.match(/^(craft|smelt|gather) ([A-Za-z0-9]+)(?: (\d+))?/);
-      return { do: m[1], item: m[2], count: m[3] ? +m[3] : 0, count_is: '', mode: /mode=take/.test(s) ? 'take' : /mode=put/.test(s) ? 'put' : '', where: '', slot: -1, at: 'next' };
+      return { do: m[1], item: m[2], count: m[3] ? +m[3] : 0, count_is: '', mode: /mode=take/.test(s) ? 'take' : /mode=put/.test(s) ? 'put' : '', slot: -1, at: 'next' };
     }),
   });
   const runRetrieve = (r, knownNames, worldFacts, orders = []) => {
-    const view = viewForCall(game, kg.openView(game, { seenId: knownNames.map(idOf), heldId: [] }), r);
-    const R = retrieve(r, { game, view, table, stock: stockFrom(r), goalFacts: goalFactsFrom(r.plan.next, orders), gearFacts: null, vitalsFacts: vitalsFrom(r), worldFacts });
+    const gf = goalFactsFrom(r.plan.next, orders);
+    const ef = eventsFrom(r);
+    const view = viewForCall(game, kg.openView(game, { seenId: knownNames.map(idOf), heldId: [] }), r, gf, ef);
+    const R = retrieve(r, { game, view, table, stock: stockFrom(r), goalFacts: gf, gearFacts: null, vitalsFacts: vitalsFrom(r), worldFacts, eventsFacts: ef });
     return { R, facts: R.facts.join('\n') };
   };
   const topState = (R, itemName) => R.trees.find((t) => game.nodes[t.k]?.name === itemName)?.state ?? null;
@@ -258,14 +259,14 @@ if (!game) {
 
   // 4) met top goal (open host order CopperBar 5 met by bag 10) + 4 pieces (26) -> top state 'met', ×26 (not ×31)
   const metOrder = { id: 7, state: '받음', text: '구리 주괴 5개 만들어줘' };
-  const r4 = runRetrieve(mkRep({ CopperBar: 10 }, FULL, { host_order: metOrder }), openAll, WF(), [{ id: 7, state: '받음', goal: { do: 'craft', item: 'CopperBar', count: 5 } }]);
+  const r4 = runRetrieve(mkRep({ CopperBar: 10 }, FULL, { host_order: metOrder }), openAll, WF(), [{ id: 7, state: '받음', text: metOrder.text, goal: { do: 'craft', item: 'CopperBar', count: 5 } }]);
   ok(topState(r4.R, 'CopperBar') === 'met'
     && /합치면 ×26 필요, 가방 10 → 합쳐서는 16개 모자람/.test(r4.facts) && !/×31/.test(r4.facts),
     'WF11d top-goal exclusion (met+4): CopperBar top node state=met excluded from combined 4-piece need (×26)', r4.facts);
 
   // 5) chest top goal (open host order CopperBar 5 met by bag 2 + chest 4) + 4 pieces (26) -> top state 'chest', ×26 (not ×31)
   const chestOrder = { id: 8, state: '받음', text: '구리 주괴 5개 만들어줘' };
-  const r5 = runRetrieve(mkRep({ CopperBar: 2 }, FULL, { host_order: chestOrder, chests: ['InventoryChest (1,1), 2칸, 든 것 CopperBar 4'] }), openAll, WF(), [{ id: 8, state: '받음', goal: { do: 'craft', item: 'CopperBar', count: 5 } }]);
+  const r5 = runRetrieve(mkRep({ CopperBar: 2 }, FULL, { host_order: chestOrder, chests: ['InventoryChest (1,1), 2칸, 든 것 CopperBar 4'] }), openAll, WF(), [{ id: 8, state: '받음', text: chestOrder.text, goal: { do: 'craft', item: 'CopperBar', count: 5 } }]);
   ok(topState(r5.R, 'CopperBar') === 'chest'
     && /합치면 ×26 필요, 가방 2, 상자 합 4 → 합쳐서는 20개 모자람/.test(r5.facts) && !/×31/.test(r5.facts),
     'WF11e top-goal exclusion (chest+4): CopperBar top node state=chest excluded from combined 4-piece need (×26)', r5.facts);
@@ -335,12 +336,12 @@ if (!game) {
   const selCut = createSelector({ game, briefRaw, cfg: {}, logsDir: null });
   const cutRes = selCut.select({
     pk: 'w/c', report: nonSlimRep, view: kg.openView(game, { seenId: openAll.map(idOf), heldId: [] }),
-    name: 'Claude', vitalsFacts: vitalsFrom(nonSlimRep),
+    name: 'Claude', goalFacts: goalFrom(nonSlimRep), eventsFacts: eventsFrom(nonSlimRep), vitalsFacts: vitalsFrom(nonSlimRep),
     worldFacts: WF({ experience: { recent: [{ i: 25, kind: 'smelt', item: 'CopperBar', count: 4, ago_s: 20, done: true }] } }),
   });
   const cutNoWf = selCut.select({
     pk: 'w/c', report: nonSlimRep, view: kg.openView(game, { seenId: openAll.map(idOf), heldId: [] }),
-    name: 'Claude', vitalsFacts: vitalsFrom(nonSlimRep), worldFacts: null,
+    name: 'Claude', goalFacts: goalFrom(nonSlimRep), eventsFacts: eventsFrom(nonSlimRep), vitalsFacts: vitalsFrom(nonSlimRep), worldFacts: null,
   });
   ok(cutRes.report.experience.recent.includes(longRecent[25]) && !cutNoWf.report.experience.recent.includes(longRecent[25]),
     'WF14 non-slim cut keeps index 25 solely via body.world_facts v2 linkOrderRecords and drops it without fallback when world_facts is missing');

@@ -13,19 +13,8 @@ using System.Text.Json;
 
 public static class ReportEscTests
 {
-    // ---- copy of AIPlanReport.Esc (must match the source text; checked below) ----
-    private static string Esc(string s)
-    {
-        var t = (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", " ");
-        for (int i = 0; i < t.Length; i++)
-            if (t[i] < ' ')
-            {
-                var c = t.ToCharArray();
-                for (int j = i; j < c.Length; j++) if (c[j] < ' ') c[j] = ' ';
-                return new string(c);
-            }
-        return t;
-    }
+    // Single Esc implementation lives in Core/AIReportStock.cs and AIPlanReport.Esc delegates to it.
+    private static string Esc(string s) => AIReportStock.Esc(s);
 
     // AIPlanReport.Esc at rf-S7 (before B1)
     static string OldEsc(string s) => (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", " ");
@@ -33,9 +22,9 @@ public static class ReportEscTests
     public static void Run()
     {
         string src = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlanReport.cs");
-        string self = Path.Combine(Repo.Root, "Tools", "core-tests", "ReportEscTests.cs");
-        string a = MethodText(File.ReadAllText(src)), b = MethodText(File.ReadAllText(self));
-        Program.Check(a != null && a == b, "the Esc copy here matches AIPlanReport.Esc (source text)");
+        string reportSrc = File.ReadAllText(src).Replace("\r\n", "\n");
+        Program.Check(reportSrc.Contains("private static string Esc(string s) => AIReportStock.Esc(s);"),
+            "AIPlanReport.Esc delegates to the single shared AIReportStock.Esc helper");
 
         // what the S1 reader gives for "Copper\tOre", "Copper\rOre", "Copper\u0001Ore"
         var plan = ExpJson.Parse("{\"item\":\"Copper\\tOre\",\"cr\":\"Copper\\rOre\",\"u\":\"Copper\\u0001Ore\"}") as Dictionary<string, object>;
@@ -86,21 +75,5 @@ public static class ReportEscTests
             }
         }
         catch (Exception e) { return "node not run: " + e.Message; }
-    }
-
-    // text of "private static string Esc(string s)" up to its closing "    }", comment lines and whitespace dropped
-    static string MethodText(string file)
-    {
-        var lines = file.Replace("\r\n", "\n").Split('\n');
-        int i = Array.FindIndex(lines, l => l.Trim() == "private static string Esc(string s)");
-        if (i < 0) return null;
-        var sb = new StringBuilder();
-        for (; i < lines.Length; i++)
-        {
-            string t = lines[i].Trim();
-            if (!t.StartsWith("//")) foreach (char ch in t) if (!char.IsWhiteSpace(ch)) sb.Append(ch);
-            if (lines[i] == "    }") return sb.ToString();
-        }
-        return null;
     }
 }

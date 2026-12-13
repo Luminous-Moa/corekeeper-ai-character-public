@@ -52,9 +52,10 @@ public static partial class CombatManyTests
             var o = AICombatMany.Frame(new ManyFrameIn { Now = 0f, MeX = 0f, MeY = 0f, WalkEff = 5.7f, T = t, G = open, InMelee = false, NoStrike = true, HasMelee = false, ArmOk = false, CanShoot = false, SinceSwap = 9f }, new ManyMemory(), P);
             Program.Check(!o.MeleeStrikeOk && !o.Shoot && o.MoveX < 0f, $"CMY 1.2 no-weapon hold: no strike, walks away from the near threats (move {o.MoveX:F2},{o.MoveY:F2})");
         }
-        // R-I2: the many body's no-progress door answers every time (never released)
-        Program.Check(AICombatScript.StuckAnswerDue(0, CombatFightCategory.ManyRanged, P) && AICombatScript.StuckAnswerDue(1, CombatFightCategory.ManyRanged, P) && AICombatScript.StuckAnswerDue(2, CombatFightCategory.ManyRanged, P)
-            && !AICombatScript.StuckAnswerDue(1, CombatFightCategory.Melee1, P), "CMY R-I2: the no-progress door of the many body runs away every time (a 1:1 melee fight still once)");
+        // No-progress door in the many body routes through shared HandleStuck without releasing to the decider.
+        string manySrc = System.Text.RegularExpressions.Regex.Replace(Repo.Read(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AICombatScriptSkill.Many.cs")), @"//[^\n]*", "");
+        Program.Check(manySrc.Contains("return HandleStuck(server, player, sense, target, sw, now);") && !manySrc.Contains("_st.Release("),
+            "CMY stuck handling: ManyFight routes no-progress through shared HandleStuck without releasing to the decider");
         // I1: no way to run in the many body — Hold (the body has a frame for it)
         Program.Check(AICombatHandoff.CannotFleeAnswer(CombatFightCategory.ManyRanged, false) == CombatHandAnswer.Hold, "CMY I1: the many body with no way to run and no melee weapon holds (one answer, CannotFleeAnswer)");
     }

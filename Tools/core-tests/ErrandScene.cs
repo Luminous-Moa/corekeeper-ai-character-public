@@ -11,7 +11,7 @@ namespace ErrandScene
 {
     public enum ObjectID { None = 0, CopperOre = 1, Wood = 2, Torch = 3, WoodenChest = 4 }
     public sealed class World { }
-    public struct Entity { public static readonly Entity Null; }
+    public struct Entity { public int Id; public static readonly Entity Null; public static bool operator ==(Entity a, Entity b) => a.Id == b.Id; public static bool operator !=(Entity a, Entity b) => a.Id != b.Id; public override bool Equals(object o) => o is Entity e && e.Id == Id; public override int GetHashCode() => Id; }
     // 보관base-통합: the member's tile (the cut StoreAwayFromBase)
     public static class AIBody { public static int2 TileOf(float3 p) => new int2((int)math.round(p.x), (int)math.round(p.z)); }
     public sealed class AIObservation { public float3 pos; }
@@ -22,7 +22,7 @@ namespace ErrandScene
     public static partial class AIBase
     {
         static bool IsChestItem(World server, ObjectID id) => id == ObjectID.WoodenChest;   // for the cut BaseRoomForStore
-        public sealed class ChestMem { public int id; public int2 tile; public bool full; public Dictionary<ObjectID, int> holds = new Dictionary<ObjectID, int>(); }
+        public sealed class ChestMem { public int id; public int2 tile; public bool full; public long openedUnix = 1; public Dictionary<ObjectID, int> holds = new Dictionary<ObjectID, int>(); }
         public static readonly List<ChestMem> Known = new List<ChestMem>();
         public static readonly HashSet<int2> BaseTiles = new HashSet<int2>();
         public static readonly List<(int slot, ObjectID id, int amount)> Bag = new List<(int, ObjectID, int)>();
@@ -73,17 +73,21 @@ namespace ErrandScene
         static bool BaseTableTake(AIBase.ChestMem chest, ObjectID takeItem) => false;
         internal static bool BaseChestContext(World world, Entity player, int2 tile) => CoreSide.Contains(tile);
         static bool InArea(string area, AIBase.ChestMem chest) => AIChestAreas.Holds(area, chest.tile);
+        internal static Entity MenuVisibleChest(World world, Entity player, AIBase.ChestMem m) => Entity.Null;
+        internal static int ChestCount(World world, Entity chest, ObjectID id, int variation) => 0;
     }
     public static partial class AIChestAreas { }
     public static partial class AIInventoryMenu
     {
-        static void Ensure(World world, Entity player) { }
+        private static int2? _nextPreferredChestTile;
         static bool Readable(World world, Entity player) => true;
         static int Remembered(AIBase.ChestMem m, ObjectID it) => m.holds.TryGetValue(it, out int n) ? n : 0;
         // the chest's own errand (its room and route checks are AIInventoryMenu.ChestErrand's, tested apart): a full chest gives none;
         // 기지 선택 base 범위 (재검수 중요 A): nor a chest outside the goal's place — the real ChestErrand drops a row that is no progress
         // (ErrandLeaf's inWhere: AIInventory.ChestWhere, the cut one, with its store rule), so a row here is one the game would offer
         static AICandidate ChestErrand(World world, Entity player, AIObservation observation, string currentKey, AIGoal g, AIBase.ChestMem memory, ObjectID item = ObjectID.None)
+            => ChestErrandCore(world, player, observation, currentKey, g, memory, item, false);
+        static AICandidate ChestErrandCore(World world, Entity player, AIObservation observation, string currentKey, AIGoal g, AIBase.ChestMem memory, ObjectID item, bool allowStaleOutOfViewFull)
             => memory.full || !AIInventory.ChestWhere(world, player, g.where, memory, g.kind == GoalKind.Take ? (item != ObjectID.None ? item : g.item) : ObjectID.None, g.kind == GoalKind.Store) ? null : new AICandidate { key = (g.kind == GoalKind.Store ? "errand_store " : "errand_take ") + memory.tile.x + "," + memory.tile.y + " " + (item != ObjectID.None ? item : g.item), tile = memory.tile, item = item != ObjectID.None ? item : g.item };
     }
 
@@ -428,12 +432,11 @@ namespace ErrandScene
             // BS-4 a store with a count: none left — no row (3차 검수 E)
             C(AIBaseStockTake.ErrandStoreLeft(10, 10) == 0 && AIBaseStockTake.ErrandStoreLeft(10, 12) == 0 && AIBaseStockTake.ErrandStoreLeft(10, 3) == 7 && AIBaseStockTake.ErrandStoreLeft(0, 5) == -1,
                 "BS-4 store count met: no errand row (10/10, 12/10 → 0), the rest otherwise (3/10 → 7), no count: no limit (-1)");
-            // BS-5 the wiring: every caller asks the one gate / the one chest rule (life tree, AILife's match, the candidates, the chest path)
+            // BS-5 the wiring: every caller asks the one gate / the one chest rule (AILife's match, the candidates, the chest path)
             string inv = BagTidyTests.Src("AIInventory.cs"), life = BagTidyTests.Src("AILife.cs"), bas = BagTidyTests.Src("AIBase.cs"), menu = BagTidyTests.Src("AIInventoryMenu.cs"), sort = BagTidyTests.Src("AIShare.ChestSort.cs");
-            C(inv.Contains("if (!AtBaseFor(world, player, selection.Where, storeMode))") && inv.Contains("FindAll(memory => BaseWhereChest(world, player, storeMode, memory.tile))")
-              && inv.Contains("if (!AtBaseFor(world, player, g.where, g.kind == GoalKind.Store))") && !inv.Contains("IsBaseWhere(g.where) && !AIBase.ArrivedAtBase(world, player, out _)")
+            C(inv.Contains("if (!AtBaseFor(world, player, g.where, g.kind == GoalKind.Store))") && !inv.Contains("IsBaseWhere(g.where) && !AIBase.ArrivedAtBase(world, player, out _)")
               && inv.Contains("if (g.kind == GoalKind.Store) return \"본 기지 범위 안에 지금 넣을 수 있는 상자/슬롯이 없음\";"),
-                "BS-5 the life tree's base list and ChestCandidates ask AtBaseFor / BaseWhereChest (a store lists the main base's chests wherever I stand); the stall words");
+                "BS-5 ChestCandidates ask AtBaseFor (a store's base gate wherever I stand); the stall words");
             C(life.Contains("AIInventory.BaseWhereChest(S.World, S.Player, g, new int2(x,y))") && life.Contains("AIInventory.BaseWhereChest(S.World, S.Player, g, t)") && !life.Contains("AIInventory.BaseChestContext("),
                 "BS-5 AILife's base match (base, base:area): the producer's one chest rule (a far main-base chest matches a store base goal)");
             C(bas.Contains("(g.kind == GoalKind.Store && StoreAwayFromBase(g, pos) && bd > HomeArrive)") && bas.Contains("if (!AIInventory.AtBaseFor(server, player, g.where, true)) continue;")
@@ -461,11 +464,10 @@ namespace ErrandScene
             var spot = AIBase.StoreSpotTiles(Ck, 2, AIBase.InMainBase);
             C(spot.Contains(Ck) && !spot.Contains(Ck + new int2(1, 0)) && AIBase.StoreSpotTiles(new int2(0, 0), 2, t => t.x <= 0).Count == 15,
                 "BS-7 StoreSpotTiles: only the tiles inside the main base's range (a spot past the range edge is no chest of the goal)");
-            // BS-8 the wiring of 사소 1 · 2: the place line's boundary, the life tree's base list and ChestCandidates keep the sort's rule
+            // BS-8 the wiring of 사소 1 · 2: the place line's boundary and ChestCandidates keep the sort's rule
             C(bas.Contains("baseWords ? StoreSpotTiles(AIBody.TileOf(pos), AIPlaceSpot.SearchR + 3, InMainBase) : null")
-              && inv.Contains("inRange.FindAll(memory => AIShare.PrepStoreOk(world, memory.tile.x, memory.tile.y))")
               && inv.Contains("if (g.kind == GoalKind.Store && IsBaseWhere(g.where)) scope = scope.FindAll(memory => AIShare.PrepStoreOk(world, memory.tile.x, memory.tile.y));"),
-                "BS-8 the place line's boundary (the main base's range), the life tree's base list and ChestCandidates' scope: no 'any chest' store into the sorted base");
+                "BS-8 the place line's boundary (the main base's range) and ChestCandidates' scope: no 'any chest' store into the sorted base");
         }
     }
 
@@ -523,7 +525,7 @@ namespace ErrandScene
             C(d == "본 기지 (10,10) 34칸" && od == "전초기지 (-52,23) 5칸", "BP-P4 the chest_ids desc of a pick: the base's name, tile and distance — " + d + " | " + od);
             // the words the upper LLM gets: the report lists the picks, the brief says the form and what it does (code and words in step)
             string inv = BagTidyTests.Src("AIInventory.cs"), brief = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
-            C(inv.Contains("foreach (var b in AIBase.WorldBases()) inv.ChestIds.Add(new StockChestIdRow { Id = AIBasePick.Of(b.id, b.x, b.y), Desc = AIBasePick.Desc(")
+            C(inv.Contains("foreach (var b in AIBase.WorldBases()) inv.ChestIds.Add(new StockChestIdRow { Id = AIBasePick.Of(b.id, b.x, b.y), Kind = StockChestIdKind.Base, Main = b.main, X = b.x, Y = b.y, Dist = ")
             && System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBase.Facts.cs")).Contains("Id = AIBasePick.Of(b.id, b.x, b.y),"), "BP-P5 inventory_actions.chest_ids carries every world base as a pick (base:main, base:tile:x,y)");
             C(brief.Contains("base:main(본 기지)·base:tile:x,y(그 칸의 전초기지)") && brief.Contains("다른 기지로 넘기지 않고 막힘으로 끝나며") && brief.Contains("기지 where면 그 기지의 상자만 쓴다(본 기지 보관은 상자 정리 중이면 용도 상자)") && brief.Contains("{\"do\":\"store\",\"where\":\"base:main\"}") && brief.Contains("상자를 마련하지 않는다"),
                 "BP-P5 brief.md: the base where forms, no other base, no chest prepared, the example");

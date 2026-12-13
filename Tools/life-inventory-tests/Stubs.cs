@@ -1,11 +1,5 @@
 using System.Collections;
 namespace Unity.Collections { public enum Allocator {Temp} }
-namespace Unity.Mathematics {
- public struct float2 {public float x,y;public float2(float a,float b){x=a;y=b;}public static implicit operator float2(int2 v)=>new(v.x,v.y);}
- public struct float3 {public float x,y,z;public float3(float a,float b,float c){x=a;y=b;z=c;}public float2 xz=>new(x,z);}
- public struct int2 {public int x,y;public int2(int a,int b){x=a;y=b;}public static bool operator ==(int2 a,int2 b)=>a.x==b.x&&a.y==b.y;public static bool operator !=(int2 a,int2 b)=>!(a==b);public override bool Equals(object x)=>x is int2 y&&this==y;public override int GetHashCode()=>HashCode.Combine(x,y);}
- public static class math {public static int min(int a,int b)=>Math.Min(a,b);public static float min(float a,float b)=>Math.Min(a,b);public static int max(int a,int b)=>Math.Max(a,b);public static float max(float a,float b)=>Math.Max(a,b);public static bool all(bool a)=>a;public static float distance(float2 a,float2 b)=>MathF.Sqrt((a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y));}
-}
 namespace Unity.Transforms {public struct LocalTransform {public Unity.Mathematics.float3 Position;}}
 namespace Unity.Entities {
  public struct Entity {public int Index, Version;public static Entity Null=>default;public static bool operator ==(Entity a,Entity b)=>a.Index==b.Index;public static bool operator !=(Entity a,Entity b)=>!(a==b);public override bool Equals(object o)=>o is Entity e&&e==this;public override int GetHashCode()=>Index;public override string ToString()=>Index.ToString();}
@@ -66,21 +60,21 @@ public static class LevelScaling {public static int GetMaxLevel()=>20;}
 public static class PugDatabase {
  public struct DatabaseBankCD {public object databaseBankBlob;}
  public static ObjectInfo GetObjectInfo(ObjectID id)=>GetObjectInfo(id,0);
- public static ObjectInfo GetObjectInfo(ObjectID id,int v)=>id==ObjectID.None||id==ObjectID.UnknownThing?null:new(){isStackable=id==ObjectID.Wood||id==ObjectID.CopperOre||id==ObjectID.Mushroom,objectType=id==ObjectID.PetDog?ObjectType.Pet:id==ObjectID.Mushroom?ObjectType.Eatable:id==ObjectID.Guitar?ObjectType.Instrument:id==ObjectID.Bow?ObjectType.RangeWeapon:id==ObjectID.SummonTome?ObjectType.SummoningWeapon:id==ObjectID.BeamStaff?ObjectType.BeamWeapon:id==ObjectID.Bomb?ObjectType.ThrowingWeapon:id==ObjectID.Drill?ObjectType.DrillTool:id==ObjectID.Sledge?ObjectType.Sledge:id==ObjectID.CopperBreastArmor?ObjectType.BreastArmor:id==ObjectID.CopperSword||id==ObjectID.IronSword?ObjectType.MeleeWeapon:id==ObjectID.LaserDrillTool?ObjectType.BeamWeapon:id==ObjectID.MiningPick?ObjectType.MiningPick:id==ObjectID.Wood||id==ObjectID.CopperOre?ObjectType.NonUsable:id==ObjectID.Ring?ObjectType.Ring:id==ObjectID.Pouch?ObjectType.Pouch:id==ObjectID.Bag?ObjectType.Bag:id==ObjectID.CopperPantsArmor?ObjectType.PantsArmor:id==ObjectID.SmallLantern?ObjectType.Lantern:id==ObjectID.WoodenShield?ObjectType.Offhand:id==ObjectID.Necklace?ObjectType.Necklace:ObjectType.Helm};
+ public static ObjectInfo GetObjectInfo(ObjectID id,int v)=>id==ObjectID.None||id==ObjectID.UnknownThing?null:new(){isStackable=id==ObjectID.Wood||id==ObjectID.CopperOre||id==ObjectID.Mushroom,objectType=id==ObjectID.PetDog?ObjectType.Pet:id==ObjectID.Mushroom?ObjectType.Eatable:id==ObjectID.Guitar?ObjectType.Instrument:id==ObjectID.Leash?ObjectType.CastingItem:id==ObjectID.Bow?ObjectType.RangeWeapon:id==ObjectID.SummonTome?ObjectType.SummoningWeapon:id==ObjectID.BeamStaff?ObjectType.BeamWeapon:id==ObjectID.Bomb?ObjectType.ThrowingWeapon:id==ObjectID.Drill?ObjectType.DrillTool:id==ObjectID.Sledge?ObjectType.Sledge:id==ObjectID.CopperBreastArmor?ObjectType.BreastArmor:id==ObjectID.CopperSword||id==ObjectID.IronSword?ObjectType.MeleeWeapon:id==ObjectID.LaserDrillTool?ObjectType.BeamWeapon:id==ObjectID.MiningPick?ObjectType.MiningPick:id==ObjectID.Wood||id==ObjectID.CopperOre?ObjectType.NonUsable:id==ObjectID.Ring?ObjectType.Ring:id==ObjectID.Pouch?ObjectType.Pouch:id==ObjectID.Bag?ObjectType.Bag:id==ObjectID.CopperPantsArmor?ObjectType.PantsArmor:id==ObjectID.SmallLantern?ObjectType.Lantern:id==ObjectID.WoodenShield?ObjectType.Offhand:id==ObjectID.Necklace?ObjectType.Necklace:ObjectType.Helm};
  public static Unity.Entities.Entity GetPrimaryPrefabEntity(ObjectID id,object blob,int variation)=>new(){Index=1000+(int)id};
 }
 public static class PlayerController {public static bool ItemIsBroken(ObjectDataCD d)=>d.amount==0;}
-public enum GoalKind {Equip,Unequip,Hold,Store,Take,Drop,Give,None,Home,Free,Farm,Cook,Craft,Other,Maintenance,Place}
-public class AIGoal {public string Text=>kind.ToString();public GoalKind kind;public ObjectID item;public int slot=-1,keep=-1,count;public string where="",itemName="",mode="",second="",source="";}
+public class AIGoal {public string Text=>kind.ToString();public GoalKind kind;public bool IsReal=>kind!=GoalKind.None;public bool byCode;public ObjectID item;public int slot=-1,keep=-1,count;public int[] slots;public bool all;public string where="",itemName="",mode="",second="",source="";}
+public static class AIPlayerSpikeMod { public static readonly List<string> Lines = new(); public static void Log(string s) => Lines.Add(s); public static void LogError(string s, System.Exception e) => Lines.Add("ERROR " + s + " " + e.Message); }
 public static class AIGoals {public static int GoalRevision;public static AIGoal Goal;}
 public class AIAgent {public string Id=Guid.NewGuid().ToString();public object[] Slots=new object[1];public T Get<T>(int slot) {if(Slots[slot]==null)Slots[slot]=Activator.CreateInstance(typeof(T),true);return(T)Slots[slot];}public static AIAgent Cur=new();}
 public class AIObservation {public Unity.Mathematics.float3 pos;public static AIObservation Take(Unity.Entities.World w,Unity.Entities.Entity p,bool all)=>new(){pos=AIBody.Pos(w,p)};}
 public class AICandidate {public string kind,actionMode,key,desc;public LifeSelection life;public AIInventoryMove inventory;public ObjectID itemId;public int itemVariation,itemCount;public bool progress;}
 public static class AIBody {public static string HostName()=>"";public static ObjectID SlotItem(Unity.Entities.World w,Unity.Entities.Entity p,int slot,out bool broken){broken=false;if(!AIInventory.Read(w,p,slot,out var x))return ObjectID.None;broken=PlayerController.ItemIsBroken(x.objectData);return x.objectID;}public static Dictionary<ObjectID,int> InventoryCounts(Unity.Entities.World w,Unity.Entities.Entity p)=>new();public static int MainEnd(Unity.Entities.EntityManager em,Unity.Entities.Entity p,int len)=>Math.Min(40,len);public static Unity.Mathematics.float3 Pos(Unity.Entities.World w,Unity.Entities.Entity p)=>w.EntityManager.GetComponentData<Unity.Transforms.LocalTransform>(p).Position;public static Unity.Mathematics.int2 TileOf(Unity.Mathematics.float3 p)=>new((int)p.x,(int)p.z);}
-public enum SkillStatus {Running,Failed,Done}
+public enum SkillStatus {Running,Failed,Done,Cancelled}
 public struct BodyInput {public int slot;public bool primary,secondary;public int presetAsk;public Unity.Mathematics.float2 move;public static BodyInput Idle=>new(){slot=-1};}
-public abstract class AISkill {public string Name,Key,Reason;public int Run;public float StartTime;public SkillStatus Status;public List<string> Facts=new();public abstract bool Start(Unity.Entities.World w,Unity.Entities.Entity p,float now);public abstract BodyInput Tick(Unity.Entities.World w,Unity.Entities.Entity p,float now);public abstract string Progress(Unity.Entities.World w,Unity.Entities.Entity p);public virtual void Cleanup(Unity.Entities.World w){}protected void ObserveOnce(string key,string reason){if(!Facts.Contains(reason))Facts.Add(reason);}protected BodyInput Finish(SkillStatus s,string reason){Status=s;Reason=reason;return BodyInput.Idle;}}
-public static class AICraft {public static bool ParseItem(string text,out ObjectID item)=>Enum.TryParse((text??"").Split('#')[0],true,out item)&&item!=ObjectID.None;public static readonly List<Inventory.Change> Requests=new();public static bool QueueInventoryChange(Unity.Entities.World w,Unity.Entities.Entity p,Inventory.Change x){Requests.Add(x);return true;}public static bool QueueInventoryChange(Unity.Entities.World w,Unity.Entities.Entity p,Inventory.Change x,out Unity.NetCode.NetworkTick posted,out string why){posted=default;why="boundary";Requests.Add(x);return true;}public static List<Unity.Mathematics.int2> StandTilesFor(Unity.Entities.World w,Unity.Entities.Entity p,AIMemory.Station station)=>TestNoStands?new():new(){station.tile};
+public abstract class AISkill {public static readonly List<(string Key,string Reason)> AllObservations=new();private readonly HashSet<string> _obsKeys=new();public string Name,Key,Reason;public FailureWorkKeyFact WorkKey;public FailureReasonFact Failure;public SkillEnd End;public WalkStop Stop;public WalkStopFacts StopFacts;public WalkFailWords Walk;public int Run;public float StartTime;public SkillStatus Status;public List<string> Facts=new();public List<(string Key,string Reason,bool LowerOnly)> Observations=new();public virtual bool IsWalkSkill=>false;public virtual bool HoldsDoor=>false;public virtual bool SuppressFailureReport=>false;public virtual bool FailedUnseen=>false;public abstract bool Start(Unity.Entities.World w,Unity.Entities.Entity p,float now);public abstract BodyInput Tick(Unity.Entities.World w,Unity.Entities.Entity p,float now);public virtual string Progress(Unity.Entities.World w,Unity.Entities.Entity p)=>"";public virtual void Cleanup(Unity.Entities.World w){}protected void ObserveOnce(string key,string reason,bool lowerOnly=false){string k=key??"";if(!_obsKeys.Add(k))return;Observations.Add((k,reason,lowerOnly));AllObservations.Add((k,reason));if(!Facts.Contains(reason))Facts.Add(reason);}public void SetWorkKey(string key,FailureWorkKeyFact workKey){Key=key??"";WorkKey=workKey;}public void SetFailure(FailureReasonFact fact){Failure=fact;Reason=fact.Text??"";}protected void PrepareFailure(string shape,string reasonTarget=null){}public FailureWorkKeyFact ResolveWorkKey()=>WorkKey.HasValue?WorkKey:FailureWorkKeyFact.Plain(Key);public FailureReasonFact ResolveFailure()=>Failure.HasValue?Failure:Walk!=null&&Walk.Owns(Reason)?Walk.ToFailureFact(Reason):FailureReasonFact.Fixed(Reason);public IReadOnlyList<string> ResolveTargets(){string target=ResolveWorkKey().ResolveTarget(ResolveFailure().ReasonTarget);return string.IsNullOrEmpty(target)?Array.Empty<string>():new[]{target};}public string NoteWalk(WalkFailWords w){Walk=w;Failure=w!=null?w.ToFailureFact(w.Reason):default;return w.Reason;}protected BodyInput Finish(SkillStatus s,string reason){Status=s;Reason=reason;return BodyInput.Idle;}protected BodyInput Finish(SkillStatus s,string reason,SkillEnd end){End=end;return Finish(s,reason);}protected BodyInput Finish(SkillStatus s,FailureReasonFact fact){SetFailure(fact);Status=s;return BodyInput.Idle;}protected BodyInput Finish(SkillStatus s,FailureReasonFact fact,SkillEnd end){End=end;return Finish(s,fact);}protected BodyInput FinishWalkFail(AIWalkStep walk,string lead,string tail="",string leadShape=null,string tailShape=null,string leadTarget=null,string tailTarget=null){var w=walk.Words(lead,tail,leadShape,tailShape,leadTarget,tailTarget);NoteWalk(w);return Finish(SkillStatus.Failed,w.Reason,walk.FailCode);}protected string Carry(AISkill child,string lead,string tail="")=>Carry(child,lead,tail,null,null,null,null);protected string Carry(AISkill child,string lead,string tail,string leadShape,string tailShape,string leadTarget=null,string tailTarget=null){var cf=child!=null?child.ResolveFailure():default;var w=WalkFailWords.Carry(child?.Walk,child?.Reason??"",lead,tail,leadShape,tailShape,leadTarget,tailTarget,cf.HasValue?cf.Shape:null,cf.HasValue?cf.ReasonTarget:null);NoteWalk(w);return w.Reason;}}
+public static class AICraft {public static bool ParseItem(string text,out ObjectID item)=>Enum.TryParse((text??"").Split('#')[0],true,out item)&&item!=ObjectID.None;public static readonly List<Inventory.Change> Requests=new();public static bool RefuseQueue;public static readonly HashSet<string> RefuseModes=new();public static bool QueueInventoryChange(Unity.Entities.World w,Unity.Entities.Entity p,Inventory.Change x){if(RefuseQueue||(x!=null&&RefuseModes.Contains(x.mode)))return false;Requests.Add(x);return true;}public static bool QueueInventoryChange(Unity.Entities.World w,Unity.Entities.Entity p,Inventory.Change x,out Unity.NetCode.NetworkTick posted,out string why){posted=default;why="boundary";if(RefuseQueue||(x!=null&&RefuseModes.Contains(x.mode)))return false;Requests.Add(x);return true;}public static List<Unity.Mathematics.int2> StandTilesFor(Unity.Entities.World w,Unity.Entities.Entity p,AIMemory.Station station)=>TestNoStands?new():new(){station.tile};
  /* 가방상자 실기4 결함 6: a chest closed in by walls — no walkable stand, the wall tiles round it */public static bool TestNoStands;public static List<Unity.Mathematics.int2> TestWallStands;public static List<Unity.Mathematics.int2> WallTilesFor(Unity.Entities.World w,Unity.Entities.Entity p,AIMemory.Station station)=>TestWallStands??new();}
 namespace Inventory {
  public class InventorySystemGroup:Unity.Entities.ComponentSystemGroup {}
@@ -94,16 +88,30 @@ namespace Inventory {
  public static Change QuickStackToNearbyChests(Unity.Entities.Entity a)=>new(){mode="quickstack_nearby",fromEntity=a};
  public static Change DropItem(Unity.Entities.Entity a,int x,int count,Unity.Mathematics.float3 pos,Unity.Entities.Entity blocked)=>new(){mode="drop",fromEntity=a,from=x,count=count,pos=pos};
  }}
-public class AINavigator {public string FailReason="blocked";public static int Started;public static NavStatus TestState=NavStatus.Arrived;public void Start(Unity.Entities.World w,Unity.Entities.Entity p,Unity.Mathematics.int2 t,float r,float n,Unity.Entities.Entity e=default){Started++;}public NavStatus Tick(Unity.Entities.World w,Unity.Entities.Entity p,float n,out Unity.Mathematics.float2 move){move=default;return TestState;}public void Dispose(Unity.Entities.World w){}}
-public enum NavStatus {Running,Failed,Arrived}
-public static class AIVision {public static bool CanSee(Unity.Mathematics.float3 p,Unity.Mathematics.float2 t)=>true;}
-public static class AIMemory {public class Station {public ObjectID id;public Unity.Mathematics.int2 tile;}}
+public class AIWalkStep {public bool Active{get;private set;}public bool HoldsDoor;public string FailReason="blocked";public SkillEnd FailCode;public static int Started;public static WalkStatus TestState=WalkStatus.Arrived;public void Start(Unity.Entities.World w,Unity.Entities.Entity p,Unity.Mathematics.int2 t,float r,float n,StallPolicy stall=default){Started++;Active=true;}public WalkStatus Step(Unity.Entities.World w,Unity.Entities.Entity p,float n,out BodyInput input,bool? arriveNow=null,bool bypassDoorWait=false,int holdSlot=-1,Func<bool> directOk=null,Unity.Mathematics.float2 directDir=default){input=new BodyInput{slot=holdSlot};if(arriveNow==true&&(!HoldsDoor||bypassDoorWait))return WalkStatus.Arrived;return TestState;}public void Stop(){Active=false;}public WalkFailWords Words(string lead,string tail="",string leadShape=null,string tailShape=null,string leadTarget=null,string tailTarget=null)=>WalkFailWords.Of(lead,FailReason,null,null,tail,NavFail.None,null,leadShape,FailReason,null,tailShape,leadTarget??tailTarget);}
+public static class AIVision {public static readonly HashSet<Unity.Mathematics.int2> HiddenTiles=new();public static bool CanSee(Unity.Mathematics.float3 p,Unity.Mathematics.float2 t)=>!HiddenTiles.Contains(new((int)t.x,(int)t.y));public static bool CanSee(Unity.Mathematics.float3 p,Unity.Mathematics.int2 t)=>!HiddenTiles.Contains(t);}
+public static class AIMemory {public class Station {public ObjectID id;public Unity.Mathematics.int2 tile;}public static string Ago(long unix)=>"방금 전";}
 public class SeenPlayer {public Unity.Entities.Entity entity;public string name;public bool isAi;public int health=100,maxHealth=100;public Unity.Mathematics.float3 pos;}
-public static class AITeammates {public static List<SeenPlayer> Seen=new();public static List<SeenPlayer> Visible(Unity.Entities.World w,Unity.Entities.Entity p)=>Seen;}
-public static class AIApproach {public static TunnelPlan FirstCached(Unity.Entities.World w,Unity.Entities.Entity p,List<Unity.Mathematics.int2> targets,out Unity.Mathematics.int2 stand,out string why){Calls++;if(TestPlanMs>0){var t=System.Diagnostics.Stopwatch.StartNew();while(t.Elapsed.TotalMilliseconds<TestPlanMs){}}if(targets.Count==0){stand=default;why="설 수 있는 아는 칸이 없음";return null;}/* the production FirstOfThree with no stand */stand=targets[0];why=null;if(TestNoRoute)return null;var plan=new TunnelPlan{path=new List<Unity.Mathematics.int2>{stand,stand,stand}};for(int i=0;i<TestWalls;i++)plan.walls.Add((stand,ObjectID.None,1));return plan;}public static bool TestNoRoute;public static int TestWalls;/* 검수 2 N-F6: plans asked, and a cold plan cost to stand in for AIBrain.PlanC */public static int Calls;public static double TestPlanMs;public static AICandidate WalkCandidate(Unity.Mathematics.int2 t,string label,bool progress,string desc)=>new(){kind="dig",key="dig:"+t.x+","+t.y,desc=desc,progress=progress}   /* production AIApproach.WalkCandidate kind/key */;}
+public static class AITeammates {public static List<SeenPlayer> Seen=new();public static List<SeenPlayer> Visible(Unity.Entities.World w,Unity.Entities.Entity p)=>Seen;internal static string PlayerName(Unity.Entities.EntityManager em,Unity.Entities.Entity e)=>"fixture";}
+public static class AITunnel { public sealed class MaterialPlans { } }
+public static class AIApproach {
+    internal static TunnelPlan FirstCached(Unity.Entities.World w, Unity.Entities.Entity p, IList<Unity.Mathematics.int2> targets,
+        out Unity.Mathematics.int2 stand, out string why, AITunnel.MaterialPlans materialPlans, bool walkOnly = false)
+        => FirstCached(w, p, targets as List<Unity.Mathematics.int2> ?? new List<Unity.Mathematics.int2>(targets), out stand, out why);
+    public static TunnelPlan FirstImmediate(Unity.Entities.World w,Unity.Entities.Entity p,List<Unity.Mathematics.int2> targets,out Unity.Mathematics.int2 stand,out string why)=>FirstCached(w,p,targets,out stand,out why);public static TunnelPlan FirstCached(Unity.Entities.World w,Unity.Entities.Entity p,List<Unity.Mathematics.int2> targets,out Unity.Mathematics.int2 stand,out string why){Calls++;if(TestPlanMs>0){var t=System.Diagnostics.Stopwatch.StartNew();while(t.Elapsed.TotalMilliseconds<TestPlanMs){}}if(targets.Count==0){stand=default;why="설 수 있는 아는 칸이 없음";return null;}/* the production FirstOfThree with no stand */stand=targets[0];why=null;if(TestNoRoute)return null;var plan=new TunnelPlan{path=new List<Unity.Mathematics.int2>{stand,stand,stand}};for(int i=0;i<TestWalls;i++)plan.walls.Add((stand,ObjectID.None,1));return plan;}public static TunnelPlan FirstCachedWithUnseen(Unity.Entities.World w,Unity.Entities.Entity p,IList<Unity.Mathematics.int2> targets,out Unity.Mathematics.int2 stand,out string why,out bool unseenBlocked){unseenBlocked=false;return FirstCached(w,p,targets as List<Unity.Mathematics.int2>??new List<Unity.Mathematics.int2>(targets),out stand,out why);}public static bool TestNoRoute;public static int TestWalls;/* 검수 2 N-F6: plans asked, and a cold plan cost to stand in for AIBrain.PlanC */public static int Calls;public static double TestPlanMs;public static AICandidate WalkCandidate(Unity.Mathematics.int2 t,string label,bool progress,string desc)=>new(){kind="dig",key="dig:"+t.x+","+t.y,desc=desc,progress=progress}   /* production AIApproach.WalkCandidate kind/key */;}
 public static class AIBase {public static bool TestBlockedBaseStand;public static bool ArrivedAtBase(Unity.Entities.World w,Unity.Entities.Entity p,out float dist){var pos=AIBody.Pos(w,p);dist=Unity.Mathematics.math.distance(pos.xz,TestBlockedBaseStand?new Unity.Mathematics.float2(3,0):new Unity.Mathematics.float2(0,0));return dist<=0.5f;}public static bool AtBase(Unity.Mathematics.float3 p)=>Unity.Mathematics.math.distance(p.xz,new Unity.Mathematics.float2(0,0))<=0.5f;public static List<AICandidate> Candidates(Unity.Entities.World w,Unity.Entities.Entity p,AIObservation o,string key,AIGoal goal=null)=>new List<AICandidate>{new AICandidate{kind="dig",key="fixture:base",desc="기지 기준점으로 이동"}};public static Unity.Mathematics.int2 BaseTile=>default;
- public const float ChestReach=2,BaseRadius=10;public static readonly List<ChestMem> Memories=new();
- public class ChestMem {public ObjectID id;public Unity.Mathematics.int2 tile;public bool placed;public int slots,free;public long openedUnix;public Dictionary<ObjectID,int> items=new();}
+ public const float ChestReach=2,BaseRadius=10,StandRadius=AIShareRules.BaseChestRadius;public static readonly List<ChestMem> Memories=new();
+ static readonly AIWorldBaseSet _bases=new();
+ public static List<ChestMem> KnownChests()=>OwnChests();
+ internal static int ChestVer=>0;
+ public static List<(string id,bool main,int x,int y,long unix,string by)> WorldBases()=>_bases.List();
+ internal static bool InPickedBase(string where,Unity.Mathematics.int2 tile)=>AIBasePick.Parse(where,out bool main,out int x,out int y)&&_bases.InPickedBase(main,x,y,tile.x,tile.y,StandRadius,out _);
+ internal static bool InMainBase(Unity.Mathematics.int2 tile)=>InPickedBase(AIBasePick.Main,tile);
+ internal static bool InWorldBase(Unity.Mathematics.int2 tile)=>_bases.InAnyBase(tile.x,tile.y,StandRadius);
+ internal static bool PickedBaseKnown(string where){if(!AIBasePick.Parse(where,out bool main,out int x,out int y))return false;_bases.InPickedBase(main,x,y,0,0,0,out bool known);return known;}
+ public static int ErrandEndCount;public static (Unity.Mathematics.int2 tile,string why,AIGoal goal,bool failed,ErrandFailKind kind,string errandKey,bool unseen) LastErrandEnd;
+ internal static void ErrandEnded(Unity.Mathematics.int2 tile,string why,AIGoal startedUnder,bool failed,ErrandFailKind kind=ErrandFailKind.Other,string errandKey="",bool unseen=false){ErrandEndCount++;LastErrandEnd=(tile,why,startedUnder,failed,kind,errandKey,unseen);}
+ public class ChestMem {public ObjectID id;public Unity.Mathematics.int2 tile;public bool placed,fromTable,tableLive,tableStale,tableFresh;public int slots,free;public long openedUnix;public Dictionary<ObjectID,int> items=new();}
  // 상자 트리 재설계 (2026-11-10): the production needs record and memory words (AIBase.NoteNeed / SealNeeds / NeedFor, ContentsWhen, ItemsText, ChestText)
  public sealed class Need {public readonly List<ObjectID> ids=new();public int count;public string why="";}
  static readonly List<Need> needs=new();static List<Need> shown=new();
@@ -117,8 +125,9 @@ public static class AIBase {public static bool TestBlockedBaseStand;public stati
  public class ChestView {public Unity.Entities.Entity entity;public ObjectID id;public Unity.Mathematics.float3 pos;public float dist;}
  public static List<ChestMem> OwnChests()=>new(Memories);
  public static float BaseDistTile(Unity.Mathematics.int2 t)=>Unity.Mathematics.math.distance(default,t);
- public static ChestMem Own(ChestView v)=>Memories.Find(m=>m.id==v.id&&m.tile==AIBody.TileOf(v.pos));
+ public static ChestMem Own(ChestView v)=>Memories.Find(m=>m.id==v.id&&Unity.Mathematics.math.all(m.tile==AIBody.TileOf(v.pos)));
  public static string ChestText(ChestMem m,Unity.Mathematics.float3 p)=>m.openedUnix==0?$"{m.id} ({m.tile.x},{m.tile.y}): 안을 아직 못 봄":$"{m.id} ({m.tile.x},{m.tile.y}): {ContentsWhen(m)} 빈 칸 {m.free}/{m.slots}, 든 것 {ItemsText(m.items)}";
+ public static string ChestShape(ChestMem m)=>m.openedUnix==0?$"{m.id} (#,#): 안을 아직 못 봄":$"{m.id} (#,#): 빈 칸 #/#";
  public static bool StorableKind(Unity.Entities.World w,ObjectID id,int variation)=>id==ObjectID.Wood;
  /* 제작쪽 실기결함 5: AIInventoryMenu.ScriptChestErrand reads the bag's storable items — the verbatim slice of AIBase.Storable (ExtractBase.ps1) */ public static List<(int slot, ObjectID id, int amount)> Storable(Unity.Entities.World w,Unity.Entities.Entity p,ObjectID filter)=>ReviewBase.Storable(w,p,filter);
  public static bool TestOutOfView;/* production: AIVision.CanSee */ public static List<ChestView> ChestsInView(Unity.Entities.World w,Unity.Entities.Entity p) {var result=new List<ChestView>();if(TestOutOfView)return result;using var q=w.EntityManager.CreateEntityQuery(Unity.Entities.ComponentType.ReadOnly<InventoryAutoTransferEnabledCD>(),Unity.Entities.ComponentType.ReadOnly<Unity.Transforms.LocalTransform>());using var es=q.ToEntityArray(Unity.Collections.Allocator.Temp);foreach(var e in es){var pos=w.EntityManager.GetComponentData<Unity.Transforms.LocalTransform>(e).Position;result.Add(new(){entity=e,pos=pos,id=w.EntityManager.GetComponentData<ObjectDataCD>(e).objectID,dist=Unity.Mathematics.math.distance(AIBody.Pos(w,p).xz,pos.xz)});}return result;}
@@ -148,23 +157,126 @@ public static class AIMaintenance {
 }
 // 2026-11-08 장비 상태: the wear words of a durability item (production AIGearState reads DurabilityCD from the game DB); the
 // fake DB has none, so every slot shows its count only, as before
-public static class AIGearState {public static string SlotState(ContainedObjectsBuffer x)=>null;public static string SlotFacts(ContainedObjectsBuffer x)=>null;public static int MaxDurability(ContainedObjectsBuffer x)=>0;}
-// 사용자 플레이 3 D: the give slot order (production Core/AIGearWear.GiveOrder; with the switch off here it is never asked)
-// 사용자 플레이 3 E: a hold / equip already met (production Core/AICraftScript.cs HandStepDone; with the switch off here it is never asked)
-public struct HandItem {public int Slot;public string Name,Item;public int Amount,Max;public bool Wanted;public HandItem(int slot,string item,int amount,int max,string name="",bool wanted=true){Slot=slot;Item=item;Amount=amount;Max=max;Name=name;Wanted=wanted;}}
-public static class HandStepDone {public static string Met(bool hold,string item,string where,int stepSlot,HandItem held,IEnumerable<HandItem> worn,IEnumerable<HandItem> bag)=>null;}
-public static class AIGearWear {public static List<int> GiveOrder(IList<(int slot,int amount,int max)> s){var l=new List<int>();foreach(var x in s)l.Add(x.slot);return l;}public static List<int> DropOrder(IList<(int slot,int amount,int max)> s)=>GiveOrder(s);}
+public static class AIGearState {public static string SlotState(ContainedObjectsBuffer x)=>null;public static string SlotStateShape(ContainedObjectsBuffer x)=>null;public static int MaxDurability(ContainedObjectsBuffer x)=>0;public static StockBagSlotFact BagSlot(int slot, ContainedObjectsBuffer x, int count)=>new StockBagSlotFact{Slot=slot,Item=x.objectID.ToString(),Variation=x.variation,Amount=x.amount,Count=count};public static StockWornSlotFact WornSlot(string name, int slot, ContainedObjectsBuffer x, int count)=>new StockWornSlotFact{Name=name,Slot=slot,Item=x.objectID.ToString(),Variation=x.variation,Amount=x.amount,Count=count};}
 
-// 검수 1 F2 adapters: the known-way plan and the walk that breaks walls on it (the production TunnelSkill)
-public sealed class TunnelPlan {public List<Unity.Mathematics.int2> path=new();public List<(Unity.Mathematics.int2 p,ObjectID obj,int hits)> walls=new();public Dictionary<Unity.Mathematics.int2,int> breaks=new();public float EstimatedSeconds=>path.Count*0.3f;public string BlockSummary()=>walls.Count+"개";}
-public sealed class TunnelSkill : AISkill {public static int Started;public static Unity.Mathematics.int2 LastTarget;public static bool LastWall;public bool FillPending;public TunnelSkill(Unity.Mathematics.int2 t,bool wall,bool open,string what){Name="굴 파며 가기";LastTarget=t;LastWall=wall;}public static bool TestStartAtStand;/* 검수 2 N-B1: production Start is false with Status Done when the stand is already reached */public override bool Start(Unity.Entities.World w,Unity.Entities.Entity p,float n){Started++;if(TestStartAtStand){Status=SkillStatus.Done;Reason="목표 도착";return false;}return true;}public override BodyInput Tick(Unity.Entities.World w,Unity.Entities.Entity p,float n){Status=SkillStatus.Done;return BodyInput.Idle;}public override string Progress(Unity.Entities.World w,Unity.Entities.Entity p)=>"fixture";}
+// Known-way plan and TunnelSkill stub with separate FastStarted / PlanStarted counters.
+public sealed class TunnelPlan {public List<Unity.Mathematics.int2> path=new();public List<(Unity.Mathematics.int2 p,ObjectID obj,int hits)> walls=new();public Dictionary<Unity.Mathematics.int2,int> breaks=new();public bool Open=>walls.Count==0;public float EstimatedSeconds=>path.Count*0.3f;public string BlockSummary()=>walls.Count+"개";}
+public sealed class TunnelSkill : AISkill
+{
+    public static int Started;
+    public static int FastStarted;
+    public static int PlanStarted;
+    public static Unity.Mathematics.int2 LastTarget;
+    public static bool LastWall;
+    public static bool LastAllowBlockedTarget;
+    public static bool LastWithNavTail;
+    public static bool TestStartAtStand;
+    public static WalkStatus TestFastState = WalkStatus.Arrived;
+    public static bool TestFastHoldsDoor;
+    public static string TestFastFailReason = "blocked";
+    public static SkillEnd TestFastFailCode = SkillEnd.NoPath;
+    public static NoWayFacts TestFastNoWay;
+    public bool FillPending;
+    public bool IsFastWalk { get; }
+    private readonly Unity.Mathematics.int2 _target;
+    private readonly bool _allowBlockedTarget;
+    private readonly bool _withNavTail = true;
+    public override bool HoldsDoor => IsFastWalk && TestFastHoldsDoor;
 
-// 실행층 정비 ① (2026-11-11, 검수 1 2026-11-12): the give skill reads its switch and asks the planner whether the give runs first (production AIDecisions / AIPlanner); off here: the skill as before
-public static class AITestSwitches {public static bool CraftScript;}
-public static class AIExperience {public static void Ate(Unity.Entities.World server,Unity.Entities.Entity player,ObjectID id,int variation,int n=1){}}   // 먹은음식-기억(1ddfaee4) InventorySkill의 가방 먹기 기록: 시험에선 아무것도 안 함
-public static class AIPlanner {public static bool Salvaging;/* a give run first (AIPlanner.SalvagingGoal): only then the give limits hold */internal static bool SalvagingGoal(AIGoal g)=>Salvaging&&g!=null;}
-// 공용생활 커밋 6–7 (검수 impl-2 9): the 공용 ledger hooks AIInventory calls (store / take / give notes, the chest take cap) — alone in the world:
-// nothing held by another, so a take is never cut; the notes are recorded only
-public static class AIShare {public static readonly List<string> Notes=new();public static int ChestTakeAllowed(string item,int cx,int cy,int inChest,int want,out string why){why=null;return want;}public static void NoteStored(Unity.Entities.World w,Unity.Entities.Entity chest,ObjectID item,int n)=>Notes.Add($"stored {item} {n}");public static void NoteTaken(Unity.Entities.World w,Unity.Entities.Entity chest,ObjectID item,int n)=>Notes.Add($"taken {item} {n}");public static void NoteGaveAway(Unity.Entities.World w,Unity.Entities.Entity player,ObjectID item,int n,string receiver)=>Notes.Add($"gave {item} {n} {receiver}");public static long NowUnixMs=>0;public static bool TakeCutSince(string item,long sinceMs,out string where,out int othersHeld){where=null;othersHeld=0;return false;}}
-// 공용생활 실기 1판 D2 (2c9de5b2): AIInventory.GoalDone reads the take-cut words; no share cut is ever seen here (TakeCutSince false)
-public static class AIShareRules {public static bool TakeShortDone(int moved,int count,bool cutInStep)=>cutInStep&&moved>0&&(count<=0||moved<count);public static string TakeShortText(int moved,int count,string item,string where,int othersHeld)=>$"take short {moved}/{count} {item} {where} {othersHeld}";}
+    public TunnelSkill(Unity.Mathematics.int2 t, bool wall, bool open, string what)
+    {
+        Name = "굴 파며 가기";
+        _target = t;
+        LastTarget = t;
+        LastWall = wall;
+    }
+
+    private TunnelSkill(Unity.Mathematics.int2 t, string what, float tolerance, bool allowBlockedTarget, bool withNavTail)
+    {
+        Name = "걷기";
+        IsFastWalk = true;
+        _target = t;
+        _allowBlockedTarget = allowBlockedTarget;
+        _withNavTail = withNavTail;
+        LastTarget = t;
+        LastAllowBlockedTarget = allowBlockedTarget;
+        LastWithNavTail = withNavTail;
+    }
+
+    public static TunnelSkill FastWalk(Unity.Mathematics.int2 target, string what, float tolerance = 0.45f, bool allowBlockedTarget = false, bool withNavTail = true)
+        => new TunnelSkill(target, what, tolerance, allowBlockedTarget, withNavTail);
+
+    public override bool Start(Unity.Entities.World w, Unity.Entities.Entity p, float n)
+    {
+        Started++;
+        if (IsFastWalk)
+        {
+            if (!_allowBlockedTarget && !AITravel.KnownWalkable(_target))
+            {
+                Status = SkillStatus.Failed;
+                Reason = "목표 칸이 현재 걸을 수 없는 곳";
+                End = SkillEnd.None;
+                Walk = null;
+                return false;
+            }
+            FastStarted++;
+            return true;
+        }
+        PlanStarted++;
+        if (TestStartAtStand)
+        {
+            Status = SkillStatus.Done;
+            Reason = "목표 도착";
+            return false;
+        }
+        return true;
+    }
+
+    internal BodyInput TickFast(Unity.Entities.World w, Unity.Entities.Entity p, float n, bool arriveNow)
+    {
+        if (arriveNow && !HoldsDoor)
+        {
+            Status = SkillStatus.Done;
+            Reason = "목표 도착";
+            return BodyInput.Idle;
+        }
+        if (TestFastState == WalkStatus.Moving)
+            return new BodyInput { slot = -1, move = new Unity.Mathematics.float2(1, 0) };
+        if (TestFastState == WalkStatus.Failed)
+        {
+            var tail = _withNavTail ? " (길찾기 mod-astar)" : "";
+            var words = WalkFailWords.Of("", TestFastFailReason, TestFastNoWay?.KeyWords, TestFastNoWay?.VisibleHead, tail, NavFail.NoWay, TestFastNoWay);
+            NoteWalk(words);
+            return Finish(SkillStatus.Failed, words.Reason, TestFastFailCode);
+        }
+        Status = SkillStatus.Done;
+        Reason = "목표 도착";
+        return BodyInput.Idle;
+    }
+
+    public override BodyInput Tick(Unity.Entities.World w, Unity.Entities.Entity p, float n)
+    {
+        if (IsFastWalk) return TickFast(w, p, n, false);
+        Status = SkillStatus.Done;
+        return BodyInput.Idle;
+    }
+
+    public override string Progress(Unity.Entities.World w, Unity.Entities.Entity p) => "fixture";
+}
+public static class AITestSwitches {public static bool ChestSortActive;}
+public static class AIExperience {public static int Meals;public static void Ate(Unity.Entities.World server,Unity.Entities.Entity player,ObjectID id,int variation,int n=1){Meals++;}}
+public static class AIPlanner {public static bool Salvaging;internal static bool SalvagingGoal(AIGoal g)=>Salvaging&&g!=null;public static readonly List<(string Name,string Key,string Shape,string Reason,string[] Targets,string Goal,float Now)> RecordedFailures=new();public static void RecordFailure(string name,string normKey,string shape,string reason,IReadOnlyList<string> targets,string goal,float now)=>RecordedFailures.Add((name,normKey,shape,reason,targets==null?Array.Empty<string>():targets.ToArray(),goal,now));}
+public static partial class AIBrain {public static bool AutoTidyTried,BagTidyRunning;public static void ResetBagTidyState(){AutoTidyTried=false;BagTidyRunning=false;}internal static void NoteBagTidyStart(Unity.Entities.World w,Unity.Entities.Entity p,bool? knownFull=null){BagTidyRunning=true;if((knownFull??AIInventory.CarriedBagFull(w,p))==true)AutoTidyTried=true;}internal static void NoteBagTidyEnd(){BagTidyRunning=false;}internal static bool GoalPinsSlot(AIGoal g,int slot){if(g==null||slot<0)return false;if((AIInventory.OwnsGoal(g)||g.kind==GoalKind.Maintenance)&&g.slot==slot)return true;if(g.kind==GoalKind.Maintenance&&g.slots!=null)for(int i=0;i<g.slots.Length;i++)if(g.slots[i]==slot)return true;return false;}}
+// 공용생활 커밋 6–7 (검수 impl-2 9): the 공용 ledger hooks AIInventory calls
+public static class AIShare {public static readonly List<string> Notes=new();public static int ChestTakeAllowed(string item,int cx,int cy,int inChest,int want,out string why){why=null;return want;}public static void NoteStored(Unity.Entities.World w,Unity.Entities.Entity chest,ObjectID item,int n)=>Notes.Add($"stored {item} {n}");public static void NoteTaken(Unity.Entities.World w,Unity.Entities.Entity chest,ObjectID item,int n)=>Notes.Add($"taken {item} {n}");public static void NoteGaveAway(Unity.Entities.World w,Unity.Entities.Entity player,ObjectID item,int n,string receiver)=>Notes.Add($"gave {item} {n} {receiver}");public static long NowUnixMs=>0;public static bool TakeCutSince(string item,long sinceMs,out string where,out int othersHeld){where=null;othersHeld=0;return false;}internal static bool PickupDoneShort(string item,string chest,int want,int moved,out string note){note=null;return false;}public static bool QuickStackOff(Unity.Entities.World w,IList<Unity.Entities.Entity> chests)=>false;public static bool QuickStackOffAt(Unity.Entities.World w,int x,int y)=>false;public static List<ShareBase> SharedBases()=>new();public static bool SameBase(float x,float y,float x2,float y2)=>true;public static bool PrepStoreOk(Unity.Entities.World w,int x,int y)=>true;public static bool ChestPrepCraftOk(Unity.Entities.World w,Unity.Entities.Entity p,ObjectID ci,string where)=>true;public static bool ChestPrepPlaceOk(Unity.Entities.World w,Unity.Entities.Entity p,ObjectID ci)=>true;public static bool StoreRoledChests(Unity.Entities.World w,Unity.Entities.Entity p,List<ObjectID> items,out List<(AIBase.ChestMem m,ObjectID it)> picks){picks=new();return false;}public static bool StoreRoledChestsMain(Unity.Entities.World w,Unity.Entities.Entity p,List<ObjectID> items,out List<(AIBase.ChestMem m,ObjectID it)> picks){picks=new();return false;}internal static AIBase.ChestMem SortChestAt(int x,int y)=>AIBase.KnownChests().Find(m=>m.tile.x==x&&m.tile.y==y);internal static bool SortCarried(Unity.Entities.DynamicBuffer<ContainedObjectsBuffer> buf,ObjectID id)=>false;internal static bool SortCarried(Unity.Entities.World w,Unity.Entities.Entity p,ObjectID id)=>false;}
+public static class AIBaseStockReader {public static readonly BaseStockState State=new();public static void ReadOne(Unity.Entities.World w,Unity.Entities.Entity chest,string why){}}
+public static class AIChestPair {public struct PickScope : IDisposable {public void Dispose(){}} public static PickScope Pick(Unity.Entities.World w,Unity.Entities.Entity p)=>default;public static AIBase.ChestView Visible(Unity.Entities.World w,Unity.Entities.Entity p,AIBase.ChestMem memory,bool own=true)=>memory==null||w==null?null:AIBase.ChestsInView(w,p).Find(c=>c.id==memory.id&&Unity.Mathematics.math.all(AIBody.TileOf(c.pos)==memory.tile)&&(!own||AIBase.Own(c)!=null));}
+public static class AITravel {public static readonly HashSet<Unity.Mathematics.int2> BlockedTiles = new();public static readonly HashSet<Unity.Mathematics.int2> UnknownTiles = new();public static bool Known(Unity.Mathematics.int2 t)=>!UnknownTiles.Contains(t);public static bool KnownWalkable(Unity.Mathematics.int2 t)=>!BlockedTiles.Contains(t);public static int ObservedCount=>0;}
+public static class AIEdge {public static Unity.Mathematics.int2 StandTile(Unity.Entities.World w,Unity.Mathematics.float3 pos)=>AIBody.TileOf(pos);}
+public static class AIObjects {public static HashSet<Unity.Mathematics.int2> BlockedInView(Unity.Entities.World w,Unity.Entities.Entity p,out string note){note=null;return new();}}
+public static class AIDoorFacts {public static Dictionary<Unity.Mathematics.int2,(Unity.Entities.Entity e,ObjectID id,int variation)> InWindowLastByTile(Unity.Entities.World w,Unity.Mathematics.int2 center,int radius)=>new();}
+public struct AutoPickUpItemCD {public float pickupDistance;}
+public class AITileReader {public AITileReader(Unity.Entities.World w){}public bool Walkable(Unity.Mathematics.int2 p)=>true;}
+public static class AIWayLayer {internal static class Memory {internal static WayPlanSays PlanResult(Unity.Mathematics.int2 t,TunnelPlan p,string key,ref string why)=>AIWayMemory.PlanSays(p!=null,false,false,false);internal static int ChestRank(Unity.Mathematics.int2 t)=>0;} internal static class Facts {internal static string ErrandRouteWords(Unity.Entities.World w,Unity.Entities.Entity p,Unity.Mathematics.int2 t,TunnelPlan plan)=>$"아는 길 {plan.path.Count}칸, 부술 벽 {plan.walls.Count}개, 예상 약 {System.Math.Max(1,(int)System.Math.Round(plan.EstimatedSeconds))}초";}}
+public static class AIChestWay {public static readonly List<Unity.Mathematics.int2> FoundAt=new();internal static void Found(Unity.Mathematics.int2 t)=>FoundAt.Add(t);public static bool Reaches(TunnelPlan p)=>p!=null;public static ChestWay Of(Unity.Mathematics.int2 t)=>default;}
+public static class AIChestStock {public static StockPart Near(Unity.Mathematics.int2 at,string key,AIStockScope.NearKind kind)=>AIStockScope.Part(AIStockScope.NearKey(key),AIStockScope.NearLabel(kind),new List<StockChest>(),false);public static AIBase.ChestMem MemAt(int x,int y)=>null;}

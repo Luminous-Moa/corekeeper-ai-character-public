@@ -12,6 +12,12 @@
 - 실행: `../ai-bridge-setup/start-bridge.cmd` (또는 `node bridge.mjs`).
 - 사용자 설정 파일 위치: `%LOCALAPPDATA%\CoreKeeperAIBridge\config.json` (`AI_BRIDGE_HOME` / `AI_BRIDGE_CONFIG`로 바꿀 수 있다). 기본 캐릭터·역할 표는 `llm/defaults.json`에 있다.
 
+## 기억 앞단의 검색어 생성
+
+`role:front`는 기본적으로 `claude-cli`에서 `claude-sonnet-5-5`를 `low`로 호출한다. 검색어 생성 제한 시간은 기본 8초다. `memFrontNew`를 사용할 때 `config.json`의 `memFrontQuerySec` 또는 환경변수 `MEM_FRONT_QUERY_SEC`로 3~30초 사이에서 정할 수 있다. 환경변수가 설정 파일보다 우선하고, 같은 곳에 새 이름과 이전 이름이 함께 있으면 새 이름을 쓴다.
+
+`logs/front.jsonl`에서 `query_gen_ms`는 검색어 생성 호출 시간, `query_ms`는 생성한 검색어로 기억과 게임 지식을 조회하고 결과를 정리한 시간이다. `query_gen_usage`는 생성 호출의 사용량이고 `reuse.queries`가 참이면 이전에 생성한 검색어 목록을 재사용했다. 이전 기록과 함께 분석할 때는 `test/front-log.mjs`의 `normalizeFrontLog()`로 각 행을 읽는다.
+
 ## 표시 파일 (`logs/`)
 
 표시 파일은 모두 `logs/` 폴더에 두며, 브리지를 다시 켜지 않아도 다음 호출부터 적용된다.

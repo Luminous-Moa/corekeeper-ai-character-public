@@ -330,7 +330,7 @@ public static partial class SmeltOrderTests
         Program.Check(conf > 0 && call > conf && !sm.Substring(conf, call - conf).Contains("SmeltOrderOn"), "SORD-W the put / take / clear confirm writes the book whatever smeltorder.off says (the shadow)");
         Program.Check(sm.Contains("OrderObserve(live);") && sm.Contains("AIShare.Order.ObserveExcess(st, output, outN, pieces, true, flying, ms)") && sm.Contains("AIShare.Order.ObserveEmpty(st, output, true,"),
             "SORD-W every look in view (AIMemory.Observe) watches the excess and the empty station (the strict Trimmed)");
-        Program.Check(dec.Contains("public static bool SmeltOrderOn { get { if (!_sordSaid) SmeltOrderSwitch(Time.realtimeSinceStartup); return AITestSwitches.CraftScript && !_sordOff; } }") && dec.Contains("SmeltOrderOffFile = \"smeltorder.off\"") && Src("AIShare.cs").Contains("SmeltOrderSwitch(now);"),
+        Program.Check(dec.Contains("public static bool SmeltOrderOn { get { if (!_sordSaid) SmeltOrderSwitch(Time.realtimeSinceStartup); return !_sordOff; } }") && dec.Contains("SmeltOrderOffFile = \"smeltorder.off\"") && Src("AIShare.cs").Contains("SmeltOrderSwitch(now);"),
             "SORD-W the switch: smeltorder.off (default on), only with craftscript on");
     }
 }

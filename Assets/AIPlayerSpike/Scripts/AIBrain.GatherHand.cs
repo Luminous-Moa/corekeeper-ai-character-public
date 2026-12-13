@@ -10,7 +10,7 @@
 //    hands -1 (채집결함고침 1: before, PickDur was the held pick alone and the spare only recorded)
 //  - GatherFacts.GoalLeft (the step's count − its progress), Downs (this join's downs), HandMore (record only: the pick's
 //    name and max, the enemies in view)
-// What it writes: each record the script made (SCRIPT-HAND / SCRIPT-HAND-OUT lines and the scene events "hand" / "hand_out").
+// Each hand record is written to Player.log.
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -77,7 +77,7 @@ public static partial class AIBrain
     // the ore of a standing mine's wall that is outside the goal (None: no ore wall, a goal item, or a tool-short wall)
     private static ObjectID GatherHandOffOre(World server, AITileReader tiles, AICandidate c, HashSet<ObjectID> goal)
     {
-        if (c.kind != "mine" || c.progress || (c.desc ?? "").Contains("도구 부족")) return ObjectID.None;
+        if (c.kind != "mine" || c.progress || c.toolShort) return ObjectID.None;
         if (!tiles.HasWall(c.tile, out _, out bool ore, out int oreTs) || !ore || !TryOreObject(server, oreTs, out ObjectID item)) return ObjectID.None;
         return goal.Contains(item) ? ObjectID.None : item;
     }
@@ -154,17 +154,10 @@ public static partial class AIBrain
             try { if (AIEdge.TargetsMe(server, e.entity, player) && (f.AimedEnemy < 0f || e.dist < f.AimedEnemy)) f.AimedEnemy = e.dist; } catch { }
     }
 
-    // after a pick: the script's records as Player.log lines and scene events
+    // The hand log and any K3 step end belong to the same pick.
     private static void GatherHandLog(GatherScriptState st)
     {
-        foreach (var rec in st.TakeHandRecords())
-        {
-            AIPlayerSpikeMod.Log(rec.Text());
-            var fields = new List<KeyValuePair<string, object>> { AIScene.F("q", rec.Q), AIScene.F("key", rec.Key) };
-            if (!rec.Out) { fields.Add(AIScene.F("ans", rec.Ans)); fields.Add(AIScene.F("line", rec.Line)); fields.Add(AIScene.F("was", rec.Was)); }
-            foreach (var kv in rec.Facts) fields.Add(AIScene.F(kv.Key, kv.Value));
-            SceneEvent(rec.Out ? "hand_out" : "hand", fields.ToArray());
-        }
+        foreach (var rec in st.TakeHandRecords()) AIPlayerSpikeMod.Log(rec.Text());
         // K5 (H5, 제작 쪽 결정): a K3 step whose trip lines 1 · 4 refuse ends here — the words go to the goal; the completion
         // observation (AIGoals.RefreshCompletion) ends the step with them and the craft side writes them in its Note
         string end = st.TakeHandEnd();

@@ -32,19 +32,19 @@ foreach(var goal in new[]{GoalKind.None,GoalKind.Gather})foreach(bool danger in 
  var f=new FoodProbe{Goal=new AIGoal{kind=goal},inCombat=danger,o=new AIObservation{hunger=90}};f.Food();
  Check(f.lLife.Exists(c=>c.kind=="eat"),$"actual Food producer calls real AIFood.Candidates at90hunger goal={goal} combat={danger}");
  var empty=new List<AsmCand>();var foods=f.lLife.ConvertAll(c=>new AsmCand{kind=c.kind,key=c.key,desc=c.desc});
- var input=new AsmInput{goal=goal,combat=danger,closeFight=danger,lLife=foods,lCont=new(),lFollow=new(),lEnemy=new(),lCombat=new(),lCraft=new(),lMine=new(),lDig=new(),lRemember=new(),lItem=new(),lExplore=new(),lDigExplore=new(),lOther=new(),foodPicks=new()};
+ var input=new AsmInput{goal=goal,combat=danger,closeFight=danger,lLife=foods,lCont=new(),lFollow=new(),lEnemy=new(),lCombat=new(),lCraft=new(),lMine=new(),lDig=new(),lRemember=new(),lItem=new(),lDigExplore=new(),lOther=new(),foodPicks=new()};
  var offered=AICandidateAssembler.Select(input,_=>true,_=>true,out _,out _,out _);AICandidateAssembler.Finish(offered,new AsmCand{kind="wait",key="wait"});
  Check(offered.Exists(c=>c.kind=="eat"),$"actual final assembler preserves produced food goal={goal} combat={danger}");
  Check(offered.Count(c=>c.kind=="dig")==2&&offered.Exists(c=>c.key=="dig:1,0"&&c.desc.Contains("Berry")&&c.desc.Contains("Mushroom")),"actual final assembler preserves all supply alternatives (three sources: two chest walks, the second food of chest (1,0) joined to its walk)");
  Check(f.lLife.Count(c=>c.kind=="dig")==2&&f.lLife.Exists(c=>c.key=="dig:2,0"),"actual supply producer preserves all three remembered chest/item sources while food is already carried (verbatim TakeOrGo, review-5 G2)");
 }
-AIEdge.Enabled=true;var edges=new FoodProbe{Goal=new(){kind=GoalKind.None}};edges.Edge();Check(edges.lEdge.Count==2,"actual Prep edge and guard producer calls remain active with None goal");AIEdge.Enabled=false;
+AIEdge.Enabled=true;var edges=new FoodProbe{Goal=new(){kind=GoalKind.None}};edges.Edge();Check(edges.lEdge.Count==1&&edges.lEdge[0].kind=="edgerepair","actual Prep guard producer call remains active with None goal (retired AIEdge.Candidates removed)");AIEdge.Enabled=false;
 // Review-5 G3 (measure only, no change): the chest-side worst case through the real assembler. Per producer at most 40
 // (AIChestAreas.SplitAbove): flat store / slot-area representatives (lCraft 40 + 1 off-screen walk), food takes (lLife 40),
 // then the life tree step (40 + back/root/close) that AILife.Compose adds after Select. Walls etc. are counted separately.
 {Func<string,int,List<AsmCand>> many=(k,n)=>{var l=new List<AsmCand>();for(int i=0;i<n;i++)l.Add(new AsmCand{kind=k,key=k+":"+i,desc=k});return l;};
  foreach(int walls in new[]{0,120,130}){
- var g3=new AsmInput{goal=GoalKind.None,combat=false,closeFight=false,lLife=many("take",40),lCont=new(),lFollow=new(),lEnemy=new(),lCombat=new(),lCraft=many("store",41),lMine=new(),lDig=new(),lRemember=new(),lItem=new(),lExplore=new(),lDigExplore=new(),lOther=many("mine",walls),foodPicks=new()};
+ var g3=new AsmInput{goal=GoalKind.None,combat=false,closeFight=false,lLife=many("take",40),lCont=new(),lFollow=new(),lEnemy=new(),lCombat=new(),lCraft=many("store",41),lMine=new(),lDig=new(),lRemember=new(),lItem=new(),lDigExplore=new(),lOther=many("mine",walls),foodPicks=new()};
  var g3o=AICandidateAssembler.Select(g3,_=>true,_=>true,out _,out _,out _);AICandidateAssembler.Finish(g3o,new AsmCand{kind="wait",key="wait"});
  int total=g3o.Count+40+3;
  Console.WriteLine($"MEASURE review-5 G3: chest-side worst 41 store + 40 food + 43 life step, walls {walls} -> assembler {g3o.Count} + life step 43 = {total} ({(total<=255?"within":"OVER")} 255; chest-side alone {g3o.Count-walls+43})");
@@ -109,4 +109,4 @@ public class FoodPlant{public bool plant,ripe;public ObjectID harvest,food;}publ
 public static class AIFarmPlotBook{public static bool Field;public static bool FieldUnripe(World w,Entity e)=>Field;}public static class AIDrops{public static bool Gave(int i,ObjectID w)=>true;}
 
 // The leaf-eligibility adapter resolves registered routes immediately. Production catalog routing is checked separately.
-public partial class FoodProbe { private void DeferRoute(string key,int2 at,string label,Action<TunnelPlan,string> complete){var p=PlanC(server,player,at,out var why);complete(p,why);} }
+public partial class FoodProbe { private void DeferRoute(string key,int2 at,string label,Action<TunnelPlan,string> complete,bool pending=true){var p=PlanC(server,player,at,out var why);complete(p,why);} }

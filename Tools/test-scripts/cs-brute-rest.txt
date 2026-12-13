@@ -4,7 +4,7 @@
 #   같은 야수가 다시 노리면 `fleerest … answer=hold (design-2d 4.2 제안 6: the charge body’s rest …)`, `take … body=hold`·`commit … mode=rest` / 쉼 동안의 `punish … mode=rest relocating=0`은 모두 startDist ≤ 3.0(셈 도구 rest punish beyond 3 tiles = 0) /
 #   쉼에서 창이 3칸 밖이면 다가가지 않음(`commit … state=…->Keep` 또는 Leave, 그 창의 punish 줄 없음) / 쉼은 맞거나 8초면 끝남(`hold end … why=hit|cap`) / `fleerest … let go` 0 / 달아나는 중 돌진 맞음 0 / 쓰러짐 0.
 # 판 나눔: fleerest가 안 나온 판(야수가 다시 노리지 않음, 처치)은 「쉼 없음」으로 따로 적고 판정에서 뺀다. 3판 중 쉼 판이 0이면 판을 늘린다(최대 6판).
-# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬), AIPlayers\combatcommit.off 없음(2d-1a 기본 켬); combatwatch.on·combatmeasure.on 없음.
+# 스위치: AIPlayers\testcmds.on(전투 스크립트·돌진 몸 상시 켬; AIPlayers\combatmeasure.on 없음).
 # live-2d1a-2 고침: 시작 hp 35(맡을 때 one-hit-down이 곧바로 걸림 — hp 50에서는 이탈 0/6), 서쪽 틈 밖에 우리(x -29~-21, z 83~99)를 둘러 대각선 돌진이 12~14칸 달려가 싸움이 닫히던 것(5/6판)을 막음. 우리 안에서 10칸 넘게 떨어지면 달아남이 끝나고(Escaped), 같은 야수가 다시 노리면 쉼.
 # live-2d1a-3 고침: hp 35 고정 대신 `/ai gemini hp onehit MushroomBrute`(그 판의 armor로 셈한 한 대의 높은 끝 — live-3은 armor 41 → oneHit 29라 hp 35가 버팀 2대, 이탈 0/6). 버팀은 늘 1대, 쓰러짐은 퍼짐 맨 위 값으로 맞을 때뿐.
 #   먼 돌진(13~16칸)으로 닫힌 5/6판은 모두 체력 이탈이 없던 싸움이다. 달아나는 중에는 그 먼 거리가 오히려 달아남 끝(10칸, `flee end … Escaped`)이 되므로 우리는 줄이지 않았다.

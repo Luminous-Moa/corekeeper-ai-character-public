@@ -8,7 +8,7 @@
 #   재확인 S9: 버프가 남은 약 6초 동안 동굴인에게 두 대 맞으면(100 → 약 20 → 0) 판이 깨진다 — round 줄의 downed를 같이 본다(downed=1이면 그 판은 다시).
 #   2b 실기 낮-1(2026-11-15): 버프를 건 프레임에는 게임이 아직 그 조건을 걸린 조건으로 두지 않아 첫 eatrule이 buffLeft=0.0s로 읽혔다(eb2).
 #   그래서 buff 뒤 wait 1을 둔다(남은 버프는 약 7초). 첫 eatrule은 rule=buff여야 한다. 먹기 직전에는 버프를 새로 읽는다(eatrule … buffReread=1이 붙을 수 있다).
-# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬; combatwatch.on · combatmeasure.on 없음).
+# 스위치: AIPlayers\testcmds.on 사용. combatmeasure.on 없이 실행한다.
 # 동굴인이 AI를 쫓거나 AI가 달아날 수 있으므로 적은 반경 100칸으로 치운다(그 안의 자연 적도 사라진다 — 끝나면 월드를 되돌린다).
 # 실행: /ai run cs-eatbuff   멈추기: /ai run stop
 # 주의: equip·give … slot=N·take 줄은 입고 있던 장비와 그 칸의 물품, 가방의 무기·도구·음식을 없앤다(시험용 캐릭터로만).

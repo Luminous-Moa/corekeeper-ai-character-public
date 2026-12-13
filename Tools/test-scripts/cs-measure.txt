@@ -1,6 +1,6 @@
 # cs-measure — 전투 스크립트 측정 장면 (1b-1, 2026-11-13). 절차와 값 읽는 법: 작업 세션 폴더의
 # work/2026-11/2026-11-13-전투스크립트-설계/measure-1b1.md
-# 준비: AIPlayers\testcmds.on, combatscript.off 없음(기본 켬), 그리고 측정 모드 파일 AIPlayers\combatmeasure.on
+# 준비: AIPlayers\testcmds.on과 측정 모드 파일 AIPlayers\combatmeasure.on
 #       (첫 줄이 몸이 할 일: stand | back [초] | side [초] | swing | once | eat, 그리고 door=<초>. 빈 파일 = stand).
 #       이 파일은 게임 밖에서 만든다(명령 묶음은 파일을 쓰지 못한다). 줄을 바꾸면 1초 안에 다시 읽는다.
 #       1b-2부터 combatmeasure.on이 없으면 스크립트가 싸운다(싸우는 몸). 측정 프로그램은 이 파일이 있을 때만 몸을 쥔다.
@@ -40,7 +40,7 @@ wait hp gemini full 5
 mark begin cs-measure
 /ai gemini arena spawn 1 Caveling 5
 wait enemies>=1 5
-# 적이 AI를 노릴 틈 4초(1b-1 측정: 그 전에 풀면 판단모델이 자리를 떠나 싸움이 성립하지 않는다)
+# 적이 AI를 노릴 틈 4초(1b-1 측정: 그 전에 풀면 AI가 자리를 떠날 수 있다)
 wait 2
 /ai gemini hp full
 wait 2

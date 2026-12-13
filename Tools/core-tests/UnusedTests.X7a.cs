@@ -105,9 +105,9 @@ public static partial class UnusedTests
 
         // ---- 8 M4 a plan uses it: deferred (mark kept); the plan over → moved. A guarded piece: the mark goes. A failed item: left out
         j = new GearJudged(); j.Answer(Bag("CopperSword", 4, 90), Judge.Share, 30, "Grok", t0);
-        var sw = Bag("CopperSword", 4, 90); sw.PlanUse = "남은 단계 give CopperSword"; dn = new List<string>();
+        var sw = Bag("CopperSword", 4, 90); sw.PlanUse = GearPlanUse.Step("give", "CopperSword"); dn = new List<string>();
         mv = Moves(j, new List<GearPiece> { sw }, To(), gearChest, new List<string>(), out _, dn);
-        sw.PlanUse = ""; var mv2 = Moves(j, new List<GearPiece> { sw }, To(), gearChest, new List<string>(), out _);
+        sw.PlanUse = GearPlanUse.None; var mv2 = Moves(j, new List<GearPiece> { sw }, To(), gearChest, new List<string>(), out _);
         Check(mv.Count == 0 && dn.Count == 1 && dn[0].Contains("옮김 미룸 — 남은 단계 give CopperSword") && mv2.Count == 1 && mv2[0].Slot == 4,
             "X7a-8 M4: a stopped plan's give CopperSword keeps it (deferred, said), the plan over → the next tidy moves it");
         j = new GearJudged(); j.Answer(Bag("CopperMiningPick", 1, 30), Judge.Unused, 60, "Grok", t0);

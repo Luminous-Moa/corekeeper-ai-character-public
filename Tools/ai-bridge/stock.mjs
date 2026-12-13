@@ -8,7 +8,7 @@
 // count is not known ('상자 수 모름') and judges no shortage from the chests, and readStock says why (the selection log's warning).
 // The report's text is never read instead.
 
-import { readSide } from './sidefacts.mjs';
+import { readSide, markSide, isSide } from './sidefacts.mjs';
 
 export const STOCK_NONE = '상자 수 모름';
 export const STOCK_V = 2;   // the body.stock version this bridge reads (Core/AIReportStock.BridgeJson)
@@ -38,6 +38,7 @@ export function judge(need, bag, n, unseen) {
 // chests: [{key, id, x, y, base}], warning }. Read by the side-value rule (sidefacts.mjs readSide): missing, another version or no know
 // scope -> nothing counted, empty lists, and the warning says why. Report text is never read as a fallback.
 export function readStock(stock) {
+  const scopesCount = stock && typeof stock === 'object' && stock.scopes && typeof stock.scopes === 'object' ? Object.keys(stock.scopes).length : 0;
   const r = readSide({ stock }, 'stock', { v: STOCK_V, unknown: 'chest counts not known', parse: (s) => {
     const k = s.scopes && typeof s.scopes === 'object' && s.scopes.know && typeof s.scopes.know === 'object' ? s.scopes.know : null;
     if (!k) return { why: 'has no know scope' };
@@ -55,14 +56,14 @@ export function readStock(stock) {
       .map((x) => ({ key: String(x.key || ''), id: String(x.id || ''), x: +x.x, y: +x.y, base: String(x.base || '') }));
     return { value: { know, outsideLines, stations, chests } };
   } });
-  return {
+  return markSide('stock', {
     has: r.known,
     know: r.known ? r.value.know : null,
     outsideLines: r.known ? r.value.outsideLines : [],
     stations: r.known ? r.value.stations : [],
     chests: r.known ? r.value.chests : [],
     warning: r.warning,
-  };
+  }, { provided: stock != null, scopesCount });
 }
 
 // known station/pot keys for an object id from body.stock.stations; when only seen in view without a tile key, returns ['화면에 보임'].
@@ -81,13 +82,17 @@ export function placedOf(st, nm) {
   return stationsOf(st, nm);
 }
 
-// tile coordinate set ("x,y") of chests belonging to a base (c.base !== ''); null when body.stock is missing or another version.
-export function baseChestKeys(stock) {
-  const st = readStock(stock);
-  if (!st.has) return null;
+// tile coordinate set ("x,y") of base chests from an already-validated stock reading; null when unknown.
+export function baseChestKeysOf(st) {
+  if (!isSide('stock', st) || !st.has) return null;
   const set = new Set();
   for (const c of st.chests) if (c.base !== '') set.add(`${c.x},${c.y}`);
   return set;
+}
+
+// tile coordinate set ("x,y") of chests belonging to a base (c.base !== ''); null when body.stock is missing or another version.
+export function baseChestKeys(stock) {
+  return baseChestKeysOf(readStock(stock));
 }
 
 // one item in the know scope: { total, noway: [{at, n}], unseen, label } (total: the mod's count as it is)

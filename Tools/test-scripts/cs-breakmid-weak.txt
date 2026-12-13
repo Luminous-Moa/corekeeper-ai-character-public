@@ -7,7 +7,7 @@
 #     (가방의 철검이 부서진 철검이 있던 3번 칸으로 오고, 게임이 넣은 목검은 0번에 남는다)
 #   → 철검으로 처치. round 줄 weapon=slot3 weaponSwaps=2, hands에 WoodSword가 잠깐 보일 수 있다.
 #   고치기 전 동작이면 why 줄 없이 목검으로 끝까지 싸운다(round 줄 weapon=slot0 weaponSwaps=0).
-# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬; combatwatch.on · combatmeasure.on 없음).
+# 스위치: AIPlayers\testcmds.on 사용. combatmeasure.on 없이 실행한다.
 # 동굴인이 AI를 쫓거나 AI가 달아날 수 있으므로 적은 반경 100칸으로 치운다(그 안의 자연 적도 사라진다 — 끝나면 월드를 되돌린다).
 # 실행: /ai run cs-breakmid-weak   멈추기: /ai run stop
 # 주의: equip·give … slot=N·take 줄은 입고 있던 장비와 그 칸의 물품, 가방의 무기·도구·음식을 없앤다(시험용 캐릭터로만).

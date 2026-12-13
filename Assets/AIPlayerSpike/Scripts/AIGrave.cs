@@ -61,6 +61,19 @@ public static class AIGrave
         return set;
     }
 
+    internal static List<(Entity e, int2 tile, float dist)> VisibleLostGraves(World server, Entity player, float3 pos)
+    {
+        var res = new List<(Entity, int2, float)>();
+        var tracked = AIVitals.TrackedGraves();
+        if (tracked.Count == 0) return res;
+        var vis = InView(server, player, pos);
+        if (vis.Count == 0) return res;
+        var lost = LostOnDownInView(server.EntityManager, tracked, vis);
+        foreach (var g in vis)
+            if (g.mine && lost.Contains(g.e)) res.Add((g.e, g.tile, g.dist));
+        return res;
+    }
+
     public struct Seen { public Entity e; public int2 tile; public float3 pos; public float dist; public bool mine; }
 
     private static bool MyGuid(EntityManager em, Entity player, out Unity.Entities.Hash128 guid)
@@ -577,6 +590,7 @@ public sealed class GroundWaitSkill : AISkill
 {
     private Dictionary<string, int> _start; private int _units; private float _riseAt = -1f, _from;
     public GroundWaitSkill(string key) { Name = "바닥에 남은 내 물건 줍기"; Key = key; }
+    public GroundWaitSkill(string key, int2 tile) { Name = "바닥에 남은 내 물건 줍기"; SetWorkKey(key, FailureWorkKeyFact.AtTile(AIGrave.GroundKeyHead + "#,#", tile.x, tile.y)); }
     public override bool Start(World server, Entity player, float now)
     {
         var st = AIGrave.GroundStartMissing();   // 검수4 중요1: the place's pool when the step was set

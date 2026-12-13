@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { makeTree, bridgeDir } from './scene.mjs';
+import { goalFrom } from '../ai-bridge/test/goal-fixture.mjs';
+import { eventsFrom } from '../ai-bridge/test/events-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO = path.resolve(HERE, '..', '..');
@@ -80,11 +82,11 @@ async function recorder(out, { kg, fromDir, memRead = null }) {
     const rep = structuredClone(LIVE[`r${rid}`].report);
     const tile = String(rep.me?.tile || '').split(',').map(Number);
     const hp = String(rep.me?.hp || '100/100').split('/').map(Number);
-    const vf = { v: 1, unix: NOW, hp: { now: hp[0] || 100, max: hp[1] || 100, tile: tile.length === 2 && Number.isFinite(tile[0]) && Number.isFinite(tile[1]) ? tile : null, has_regen_cd: false, regen_delay_s: 0, regen_pct_5s: 0, steady_regen: 0, still_s: 0, heal_foods: [] }, can_recover_grave: rep.can_do?.recover_grave === true, fights: [], fights_more: 0, last_fight_downs: 0, downs: [], downs_more: 0, losses: [], open_requests: [] };
+    const vf = { v: 1, unix: NOW, hp: { now: hp[0] || 100, max: hp[1] || 100, tile: tile.length === 2 && Number.isFinite(tile[0]) && Number.isFinite(tile[1]) ? tile : null }, can_recover_grave: rep.can_do?.recover_grave === true, fights: [], last_fight_downs: 0, downs: [], losses: [], open_requests: [] };
     const fm = rep.farm && typeof rep.farm === 'object' ? rep.farm : {};
     const hasFarmWork = fm.ripe > 0 || fm.dry > 0 || (fm.empty > 0 && typeof fm.seeds === 'string' && fm.seeds.trim() !== '' && fm.seeds !== '없음');
     const wf = { v: 3, smelt: { has_alert: Boolean(rep.smelt_alert), has_overlap: Boolean(rep.smelt_overlap), has_deferred: Boolean(rep.smelt_deferred), stations: [] }, cook: { has_output: false }, food: { hunger: Number.isInteger(rep.me?.hunger) ? rep.me.hunger : -1 }, farm: { has_work: hasFarmWork }, experience: { recent: [] } };
-    return plan({ member, world, report_id: rid, goal_rev: 22, report: rep, stock: { v: 2, scopes: { know: { label: '아는 상자 합(남의 몫 포함)', summed: 0, items: {}, unseen: [], noway: [] } }, outside_lines: [], stations: [], chests: [] }, vitals_facts: vf, world_facts: wf, ...extra }, NOW * 1000);
+    return plan({ member, world, report_id: rid, goal_rev: 22, report: rep, goal_facts: goalFrom(rep), events_facts: eventsFrom(rep), stock: { v: 2, scopes: { know: { label: '아는 상자 합(남의 몫 포함)', summed: 0, items: {}, unseen: [], noway: [] } }, outside_lines: [], stations: [], chests: [] }, vitals_facts: vf, world_facts: wf, ...extra }, NOW * 1000);
   };
   const done = async () => { await Promise.all(writes); return { tree, aiplayers, scenes: rec.dir, logs, count: fs.readdirSync(rec.dir).length, kg }; };
   return { game, aiplayers, LIVE, go, done };

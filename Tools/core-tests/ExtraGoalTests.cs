@@ -25,11 +25,17 @@ public static class ExtraGoalTests
         many.Add(new ExtraGoal { Item = "Nope", Count = 3 }); many.Add(new ExtraGoal { Item = "Item0", Count = 5 }); many.Add(new ExtraGoal { Item = "Item1", Count = -2 });
         // review 작은 것 1: aliases are stored as the canonical ObjectID name; duplicates are judged after mapping
         var aliases = AIExtraGoalList.Valid(new List<ExtraGoal> { new ExtraGoal { Item = "copperore", Count = 8 }, new ExtraGoal { Item = "구리", Count = 3 }, new ExtraGoal { Item = "wood", Count = 5 } },
-            it => it == "copperore" || it == "구리" ? "CopperOre" : it == "wood" ? "Wood" : null, out string aliasDropped);
-        Program.Check(aliases.Count == 2 && aliases[0].Item == "CopperOre" && aliases[1].Item == "Wood" && aliasDropped.Contains("중복"),
+            it => it == "copperore" || it == "구리" ? "CopperOre" : it == "wood" ? "Wood" : null, out var aliasDropped);
+        Program.Check(aliases.Count == 2 && aliases[0].Item == "CopperOre" && aliases[1].Item == "Wood" && AIExtraGoalList.DropText(aliasDropped).Contains("중복"),
             "EG 작은 것 1: alias items are stored as ObjectID names (copperore -> CopperOre), an alias duplicate is dropped");
-        var ok = AIExtraGoalList.Valid(many, it => it != "Nope", out string dropped);
-        Program.Check(ok.Count == 12 && dropped == "Nope, Item0(중복), Item1", "Valid: 12 kept (no cap), unknown / duplicate / bad count named");
+        var ok = AIExtraGoalList.Valid(many, it => it != "Nope", out var dropped);
+        Program.Check(ok.Count == 12 && AIExtraGoalList.DropText(dropped) == "Nope, Item0(중복), Item1", "Valid: 12 kept (no cap), unknown / duplicate / bad count named");
+        Program.Check(dropped.Count == 3 && dropped[0].Kind == ExtraDropKind.UnknownItem && dropped[0].Raw == "Nope" && dropped[0].Count == 3
+            && dropped[1].Kind == ExtraDropKind.Duplicate && dropped[1].Raw == "Item0" && dropped[2].Kind == ExtraDropKind.BadCount && dropped[2].Count == -2,
+            "Valid: the entries left out are values in the answer's order (item as written, why, count)");
+        AIExtraGoalList.Valid(new List<ExtraGoal> { null, new ExtraGoal { Item = "", Count = 2 }, new ExtraGoal { Item = null, Count = 1 } }, it => true, out var noItem);
+        Program.Check(noItem.Count == 3 && noItem.TrueForAll(x => x.Kind == ExtraDropKind.NoItem) && AIExtraGoalList.DropText(noItem) == "?, , ?",
+            "Valid: a null entry and a missing item read '?', an empty item stays empty (the words as before)");
 
         // Replace / View: filled is sticky; same item+count keeps filled; changed count starts unfilled; [] clears
         var list = new AIExtraGoalList();

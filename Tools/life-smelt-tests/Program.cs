@@ -151,6 +151,7 @@ public static class Program
         string res = s.Run(o[0]);
         Check(res.StartsWith("Done") && s.Slots[0].objectID == ObjectID.CopperOre && s.Slots[0].amount == 25 && s.Bag[0].amount == 5 && s.PressesServed == 5 && s.Mod1.All(m => !m) && AICraft.Requests.Count == 0,
             "6. the skill presses the button 5 times (one bar's worth each), each confirmed in input slot 0; no normal move: " + res);
+        Check(AIExperience.Confirmations.Contains("put|CopperBar|station:Furnace@3,0"), "confirmed put records output and selected furnace");
         Check(AISmelt.LoadAt("station:Furnace@3,0")?.Expected == 5, "7. the record of this character's put: 5 bars");
         Check(AISmelt.GoalDone(s.W, s.Player, out string done) && done.Contains("CopperBar 5개분"), "8. the put step is done by the confirmed input: " + done);
         Check(s.Options().Count == 0, "9. nothing more to put once the step's material is in");
@@ -166,6 +167,7 @@ public static class Program
         Check(o.Count == 2 && o[0].kind == "smelt" && o[0].itemCount == 2 && o[0].desc.StartsWith("꺼내기 — 출력 CopperBar 2개") && o[1].kind == "smeltwait", "12. two bars out: take 2, or wait for the rest");
         res = s.Run(o[0]);
         Check(res.StartsWith("Done") && s.Bag.Any(x => x.objectID == ObjectID.CopperBar && x.amount == 2), "13. take moves 2 bars into the bag: " + res);
+        Check(AIExperience.Confirmations.Contains("take|CopperBar|station:Furnace@3,0"), "confirmed take records actual furnace");
         // the rest comes out, plus 4 bars someone else's ore made: shared, all 7 are taken
         s.Slots[0] = default; s.Slots[2] = Item(ObjectID.CopperBar, 7); s.Em.GetBuffer<CraftingTimerSlotBuffer>(s.Furnace).Clear();
         o = s.Options();
@@ -227,8 +229,8 @@ public static class Program
         Check(!AISmelt.PutShortage(s.W, s.Player, out _, out _), "22b. no shortage: the nearby chest counts");
         res = s.Run(o[0]);
         Check(res.StartsWith("Done") && s.Slots[0].amount == 25 && s.Count(s.Player, ObjectID.CopperOre) == 0 && s.Count(chest, ObjectID.CopperOre) == 22, "23. the bag's 7 went first, then 18 from the chest: " + res);
-        string cando = AISmelt.CanDoJson(s.W, s.Player, x => x);
-        Check(cando.Contains("CopperBar: CopperOre 5개당 1개, 1개 약 4초, 지금 가방 0개·시설 근처 상자 22개로 최대 4개"), "24. can_do.smelt counts the bag and the nearby chests (not the far one): " + cando);
+        string cando = RenderCanDo(s);
+        Check(cando.Contains("CopperBar: CopperOre 5개당 1개, 1개 약 4초, 지금 가방 0개·시설 10칸 안 상자 22개로 최대 4개"), "24. can_do.smelt counts the bag and the nearby chests (not the far one): " + cando);
         s = new Scene(ore: 60);
         s.Goal("put", ObjectID.CopperBar, 12, null);
         res = s.Run(s.Options()[0]);
@@ -259,18 +261,18 @@ public static class Program
         Check(AIGoals.Goal.where == "station:Furnace@3,0", "30. a take without where resolves to the station this character put the ore into");
         o = s.Options();
         Check(o.Count == 1 && o[0].kind == "dig" && o[0].desc.StartsWith("시설로 가기 — station:Furnace@3,0") && o[0].progress, "31. out of view: walk to the station first: " + o[0].desc);
-        string st = AISmelt.StationsJson(s.W, s.Player, x => x);
+        string st = RenderStations(s);
         Check(st.Contains("화면 밖") && st.Contains("마지막 관측 기준 추정") && st.Contains("내가 넣은 기록 CopperBar 5개분") && !st.Contains("몫"), "32. smelt_stations out of view says it is the last observation's estimate: " + st);
         AIBase.Remembered.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(6, 0), openedUnix = 1, items = { [ObjectID.CopperOre] = 20 } });
-        cando = AISmelt.CanDoJson(s.W, s.Player, x => x);
-        Check(cando.Contains("지금 가방 5개·기억한 근처 상자 20개로 최대 5개"), "33. out of view can_do.smelt counts the remembered contents of opened chests near it: " + cando);
+        cando = RenderCanDo(s);
+        Check(cando.Contains("지금 가방 5개·시설 10칸 안 상자 20개로 최대 5개"), "33. out of view can_do.smelt counts the remembered contents of opened chests near it: " + cando);
         AIBase.Remembered.Clear();
         AIVision.Visible = true;
 
         // the preparation note for a furnace-only material (AIBrain.Prep uses it; F4: the remembered furnace too)
         s.Slots[2] = Item(ObjectID.CopperBar, 4);
         string note = AISmelt.PrepNote(s.W, s.Player, ObjectID.CopperBar, 3, "CopperMiningPick의 재료");
-        Check(note.Contains("craft로 만들지 않음") && note.Contains("station:Furnace@3,0(보임)") && note.Contains("smelt put(CopperBar 3개분, 재료 CopperOre 15개(가방 5개·시설 근처 상자 0개)") && note.Contains("smelt take") && note.Contains("출력에 CopperBar 4개 있음"),
+        Check(note.Contains("craft로 만들지 않음") && note.Contains("station:Furnace@3,0(보임)") && note.Contains("smelt put(CopperBar 3개분, 재료 CopperOre 15개(가방 5개·시설 10칸 안 상자 0개)") && note.Contains("smelt take") && note.Contains("출력에 CopperBar 4개 있음"),
             "34. the preparation note: smelt put at the known furnace -> take, never craft; the bars lying there are said: " + note);
         AIVision.Visible = false;
         Check(AISmelt.PrepNote(s.W, s.Player, ObjectID.CopperBar, 3, "x").Contains("station:Furnace@3,0(기억, 화면 밖)"), "35. a remembered furnace out of view is named in the note (F4)");
@@ -282,11 +284,11 @@ public static class Program
         Check(AISmelt.LoadAt("station:Furnace@3,0")?.Expected == 5, "36. the record survives memory.json");
         AISmelt.LoadAt("station:Furnace@3,0").ReadyUnix = 1;
         AIGoals.Goal = new AIGoal { kind = GoalKind.Gather };
-        string ready = AISmelt.TakeReady();
-        Check(ready != null && ready.Contains("내가 넣어 둔 CopperBar 5개분 가공이 예상상 다 됐음") && AISmelt.TakeReady() == null, "37. smelt_ready: once when the put is expected done: " + ready);
+        string ready = RenderTakeReady();
+        Check(ready != null && ready.Contains("내가 넣어 둔 CopperBar 5개분 가공이 예상상 다 됐음") && RenderTakeReady() == null, "37. smelt_ready: once when the put is expected done: " + ready);
         AISmelt.LoadAt("station:Furnace@3,0").Alerted = false;
         AIGoals.Goal = new AIGoal { kind = GoalKind.Smelt, mode = "take", where = "station:Furnace@3,0" };
-        Check(AISmelt.TakeReady() == null, "38. no smelt_ready while the running step is the take at that station");
+        Check(RenderTakeReady() == null, "38. no smelt_ready while the running step is the take at that station");
 
         // take of what someone else put (shared), and a take with nothing there
         s = new Scene();
@@ -304,13 +306,74 @@ public static class Program
         // a tag recipe (displayed cost and the automation's consumption differ): not supported, with the reason
         s = new Scene();
         Check(AISmelt.Recipe(s.W, ObjectID.Furnace, ObjectID.Glass) == null && AISmelt.CheckGoal(s.W, s.Player, "put", ObjectID.Glass, 1, "station:Furnace@3,0")?.Contains("태그 레시피") == true
-            && AISmelt.CanDoJson(s.W, s.Player, x => x).Contains("Glass: smelt 지원 안 함 — 태그 레시피") && !AIPlayerSpikeMod.Logs.Any(x => x.Contains("Furnace Glass not supported")),
+            && RenderCanDo(s).Contains("Glass: smelt 지원 안 함 — 태그 레시피") && !AIPlayerSpikeMod.Logs.Any(x => x.Contains("Furnace Glass not supported")),
             "42. a tag recipe: no smelt recipe; the planner and can_do say why; logged once (in an earlier scene, not again)");
 
         ReviewFixes();
 
         Console.WriteLine(failed == 0 ? $"ALL {passed} CHECKS OK" : $"FAILED {failed} of {passed + failed}");
         return failed;
+    }
+
+    static void ClearedOutputChecks(string station, int mine)
+    {
+        var s = new Scene();
+        s.Slots[2] = Item(ObjectID.TinBar, 3);
+        int owed = 3 - mine;
+        string me = AIAgent.Cur.Name;
+        bool orderOn = AIShare.SmeltOrderOn;
+        AIShare.SmeltOrderOn = true;
+        AIShare.Order.Clear();
+        AIShare.Calls.Clear();
+        try
+        {
+            AIShare.Order.NotePut(me, station, "TinBar", "TinOre", mine, 1, 5);
+            AIShare.Order.NotePut("Bob", station, "TinBar", "TinOre", owed, 2, 5);
+            AIShare.OrderAllocHook = (key, item, output, coming, transit) =>
+                AIShare.Order.Allocate(key, item, output, coming, me, transit, null, AIShare.OrderStateOf);
+            var shares = AIShare.OrderAlloc(station, "TinBar", 3, 0, 0);
+            AIShare.BackedAtHook = (item, key) => item == "TinBar" && key == station
+                ? (shares.MineNow, 0, shares.AwayNow, 0) : (0, 0, 0, 0);
+            s.Goal("put", ObjectID.CopperBar, 1, station);
+            var g = AIGoals.Goal;
+            g.source = "llm:test#9";
+            AIPlanner.Rest.Add(new PlanStep("follow", null, 0));
+            var clear = s.Options().Single();
+            string cleared = s.Run(clear);
+            bool moved = clear.actionMode == "clear" && clear.itemId == ObjectID.TinBar && clear.itemCount == 3
+                && clear.smelt.Mine == mine && cleared.StartsWith("Done") && s.Count(s.Player, ObjectID.TinBar) == 3
+                && s.Slots[2].objectID == ObjectID.None && s.PressesServed == 0 && !AISmelt.GoalDone(s.W, s.Player, out _);
+            var put = s.Options().Single();
+            string result = s.Run(put);
+            bool done = AISmelt.GoalDone(s.W, s.Player, out string text);
+            Check(moved && put.actionMode == "put" && put.itemId == ObjectID.CopperOre && put.itemCount == 5
+                && result.StartsWith("Done") && s.PressesServed == 1 && s.Dropped.Count == 0 && done
+                && text.Contains("넣기 확인 CopperOre 5개 = CopperBar 1개분") && !text.Contains("\"do\":\"store\"")
+                && (mine == 0 ? !text.Contains("먼저 꺼낸") : text.Contains($"먼저 꺼낸 TinBar {mine}개(가방): 꺼낸 TinBar {mine}개는 가방에 있음 — 남은 계획에 TinBar을(를) 쓰는 단계가 없음")),
+                $"S9: clear three bars before one press, report only my {mine} as retained: {text}");
+            var batches = AISmelt.OwedAfterStep(g.source, g.Text);
+            string notice = batches == null ? "" : AIReportEvents.RenderEvent(EventRecord.StorageDepositOwedPending(batches, true, g.source), 0, 0);
+            string unused = AISmelt.UnusedAfterStep(g.source, g.Text);
+            Check(unused == (mine == 0 ? null : $"TinBar {mine}개") && AIPlanRules.PauseAfterStep(unused, true, true) == (mine > 0)
+                && AISmelt.UnusedAfterStep(g.source, g.Text) == null,
+                $"S9b: only the unused personal share can pause the following step, read once (mine={mine}, unused={unused})");
+            Check(AIShare.Order.MovedOpenOf("Bob", station, "TinBar") == owed
+                && (owed == 0 ? batches == null && AIShare.Calls.Count == 0 && !text.Contains("내 몫 밖")
+                    : batches?.Count == 1 && batches[0].Item == "TinBar" && batches[0].Total == owed
+                      && AIShare.Calls.SequenceEqual(new[] { $"NoteOwedOrder TinBar {owed} {station}", $"MarkStepOwed TinBar {owed} {station}" })
+                      && text.Contains($"내 몫 밖 TinBar {owed}") && notice.Contains($"TinBar {owed}(Bob {owed}(옮김))") && notice.Contains("기지 공용 상자에 맡김"))
+                && AISmelt.OwedAfterStep(g.source, g.Text) == null,
+                $"S9c: only the moved share reaches the deposit notice, read once (owed={owed}, notice={notice})");
+        }
+        finally
+        {
+            AIShare.BackedAtHook = null;
+            AIShare.OrderAllocHook = null;
+            AIShare.SmeltOrderOn = orderOn;
+            AIShare.Order.Clear();
+            AIShare.Calls.Clear();
+            AIPlanner.Rest.Clear();
+        }
     }
 
     // review-smelting.md (2026-11-09): 고칠 것 1·2, 작은 것 1·2·4·6·7·8·9·10
@@ -350,8 +413,8 @@ public static class Program
         Check(o.Count == 1 && o[0].kind == "smeltwait" && !o[0].progress && o[0].desc.Contains("멈췄을 수 있음 — 전기·자동화 조건 확인") && o[0].desc.Contains("가공 타이머가 보이지 않음")
             && note.Contains("멈췄을 수 있음 — 전기·자동화 조건 확인") && note.Contains("10초째 그대로"),
             "R6. 10 s with nothing moving: the wait stays offered without progress; the stall words say it may have stopped (power / automation), the timer not seen: " + note);
-        string rep = AISmelt.TakeStallReport();
-        Check(rep != null && rep.Contains("멈췄을 수 있음") && AISmelt.TakeStallReport() == null, "R7. the upper LLM is told once (AIPlanner.TickSmelt sends it as action_replan): " + rep);
+        SmeltStallFact rep = AISmelt.TakeStallReport();
+        Check(rep != null && AISmeltRules.StallText(rep).Contains("멈췄을 수 있음") && AISmelt.TakeStallReport() == null, "R7. the upper LLM is told once (AIPlanner.TickSmelt sends it as action_replan): " + AISmeltRules.StallText(rep));
         clock += 1; s.Options();
         Check(AISmelt.TakeStallReport() == null, "R8. not told again while it stays stopped");
         s.Slots[0] = Item(ObjectID.CopperOre, 20); s.Slots[2] = Item(ObjectID.CopperBar, 1);
@@ -398,7 +461,9 @@ public static class Program
         Check(o.Count == 1 && o[0].kind == "smeltwait" && o[0].desc.Contains("아직 관측으로 확인되지 않음") && AISmelt.Stale(s.W, s.Player, c) != null,
             "S4. while the press is not seen: only a short wait, and the old put option is stale (no second press): " + o.FirstOrDefault()?.desc);
         s.ServePress();
+        AIExperience.Confirmations.Clear();
         o = s.Options();
+        Check(AIExperience.Confirmations.Count == 0, "late confirmation keeps progress without crediting the new run");
         Check(s.Slots[0].amount == 5 && o.Count == 1 && o[0].actionMode == "put" && o[0].itemCount == 5 && AISmelt.StallNote(s.W, s.Player).Contains("넣음 5"),
             "S5. the press seen later is counted (5 of 10), the put goes on with the other 5 only");
         s = new Scene(ore: 30);
@@ -434,19 +499,8 @@ public static class Program
         bool tok = AISmelt.GoalDone(s.W, s.Player, out string tdone);
         Check(o.Count == 0 && tok && tdone.Contains("2/2"), "S8. the move seen later counts: the take of 2 is done, nothing more taken: " + tdone);
 
-        // 작은 것 4: what was taken out first gets the keep-or-store words in the step's completion
-        s = new Scene();
-        s.Slots[2] = Item(ObjectID.TinBar, 3);
-        s.Goal("put", ObjectID.CopperBar, 1, F);
-        s.Run(s.Options()[0]);
-        s.Run(s.Options()[0]);
-        bool pok = AISmelt.GoalDone(s.W, s.Player, out string pdone);
-        Check(pok && pdone.Contains("먼저 꺼낸 TinBar 3개(가방): 꺼낸 TinBar 3개는 가방에 있음 — 남은 계획에 TinBar을(를) 쓰는 단계가 없음") && !pdone.Contains("\"do\":\"store\""),
-            "S9 (S6). the put's completion says the tin bars taken out first (item, count, in the bag) and that no later step uses them, no store step form: " + pdone);
-        AIPlanner.Rest.Add(new PlanStep("follow", null, 0));
-        AISmelt.GoalDone(s.W, s.Player, out _);
-        Check(AISmelt.UnusedAfterStep(AIGoals.Goal.source, AIGoals.Goal.Text) == "TinBar 3개", "S9b. 재실기 N7: what a put step took out first counts too (the same judgement)");
-        AIPlanner.Rest.Clear();
+        // S9: the whole output reaches the bag. Only the member's share can pause the plan as unused.
+        foreach (int mine in new[] { 3, 1, 0 }) ClearedOutputChecks(F, mine);
 
         // 작은 것 6: smelt_ready once per put across a reload
         s = new Scene();
@@ -454,10 +508,10 @@ public static class Program
         s.Run(s.Options()[0]);
         AISmelt.LoadAt(F).ReadyUnix = 1;
         AIGoals.Goal = new AIGoal { kind = GoalKind.Gather };
-        Check(AISmelt.TakeReady() != null, "S10a. smelt_ready once");
+        Check(RenderTakeReady() != null, "S10a. smelt_ready once");
         var d = new AIMemory.Data(); AISmelt.Export(d);
         AIAgent.Cur = new AIAgent(); AISmelt.Import(d);
-        Check(AISmelt.LoadAt(F)?.Alerted == true && AISmelt.TakeReady() == null, "S10. the sent mark survives memory.json: not called again after a reload");
+        Check(AISmelt.LoadAt(F)?.Alerted == true && RenderTakeReady() == null, "S10. the sent mark survives memory.json: not called again after a reload");
 
         // 작은 것 7: a put without where passes a nearer furnace held by another material
         s = new Scene();
@@ -473,7 +527,7 @@ public static class Program
         s.Slots[0] = Item(ObjectID.TinOre, 10); s.Slots[2] = Item(ObjectID.CopperBar, 3);
         s.Goal("put", ObjectID.CopperBar, 1, F);
         string why8 = AISmelt.CheckGoal(s.W, s.Player, "put", ObjectID.CopperBar, 1, F);
-        string st8 = AISmelt.StationsJson(s.W, s.Player, x => x);
+        string st8 = RenderStations(s);
         Check(s.Options().Count == 0 && why8?.Contains("출력이 막혀 멈춤 — 출력을 꺼내면 이어짐") == true && st8.Contains("출력이 막혀 멈춤 — 출력을 꺼내면 이어짐"),
             "S13. tin ore behind copper bars in the output: 'stopped by the output — taking it out resumes it' in the check and smelt_stations: " + why8);
 
@@ -482,7 +536,7 @@ public static class Program
         s.Slots[0] = Item(ObjectID.CopperOre, 10);
         s.Goal("put", ObjectID.CopperBar, 1, F); s.Options();
         AIVision.Visible = false;
-        string cd = AISmelt.CanDoJson(s.W, s.Player, x => x);
+        string cd = RenderCanDo(s);
         Check(cd.Contains("TinBar: TinOre 5개당 1개") && cd.Contains("최대 0개(입력 칸 한도 0개)") && cd.Contains("(입력 칸 한도 9989개)"), "S14. remembered input CopperOre 10: TinBar's room is 0, CopperBar's the rest of the stack: " + cd);
         AIVision.Visible = true;
 
@@ -490,5 +544,644 @@ public static class Program
         s = new Scene(ore: 7);
         s.Chest(8f, ObjectID.CopperOre, 40);
         Check(AISmelt.PrepMaterial(s.W, s.Player, ObjectID.CopperBar, out var pm, out int pper, out int phave) && pm == ObjectID.CopperOre && pper == 5 && phave == 47, "S15. the preparation's ore for bars: bag 7 + nearby chest 40");
+
+        WalkStage5aSmeltChecks();
+    }
+
+    static void WalkStage5aSmeltChecks()
+    {
+        try
+        {
+            // 1) Offscreen furnace WITH a known route but confirmed material shortage -> 0 walk candidates + shortage stall reason + probe Eligible==false.
+            var s = new Scene(ore: 0);
+            AIVision.Visible = false;
+            AIVision.VisibleAt = null;
+            AIApproach.BlockedStands.Clear();
+            s.Goal("put", ObjectID.CopperBar, 2, "station:Furnace@3,0");
+            AIGoals.Goal.whereExplicit = true;
+            var optsShort = s.Options();
+            string stallShort = AISmelt.StallNote(s.W, s.Player);
+            var probeShort = AISmelt.EvaluateSmeltApproach(s.W, s.Player, new AIObservation { pos = AIBody.Pos(s.W, s.Player) }, AIGoals.Goal, "", null);
+            Check(optsShort.Count == 0 && stallShort.Contains("부족") && !probeShort.Eligible,
+                "W5a-smelt-1. offscreen furnace with route + confirmed material shortage emits 0 walk and shortage reason: " + stallShort);
+
+            // 2) Non-named put: A(3,0) has NO route, B(8,0) HAS route -> Candidates walks to B -> put at B -> GoalDone/LoadAt/take all keep B!
+            s = new Scene(ore: 20);
+            var furB = s.AddFurnace(8);
+            s.Options(); // observe both furnaces into memory
+            AIVision.Visible = false;
+            AIApproach.BlockedStands.Clear();
+            AIApproach.BlockedStands.Add(new int2(4, 0)); // A=(3,0) stand (4,0) blocked; B=(8,0) stand (9,0) open
+            s.Goal("put", ObjectID.CopperBar, 2, null);
+            AIGoals.Goal.whereExplicit = false;
+            var optsWalkB = s.Options();
+            Check(optsWalkB.Count == 1 && optsWalkB[0].kind == "dig" && optsWalkB[0].desc.Contains("station:Furnace@8,0"),
+                "W5a-smelt-2a. non-named put with A blocked & B reachable offers walk to B: " + optsWalkB.FirstOrDefault()?.desc);
+
+            // Arrive at B (only B visible) -> put at B -> GoalDone/LoadAt/follow-up take all preserve B!
+            AIVision.VisibleAt = t => t.x == 8;
+            var optsPutB = s.Options();
+            Check(optsPutB.Count == 1 && optsPutB[0].actionMode == "put" && optsPutB[0].entity == furB,
+                "W5a-smelt-2b. visible B offers put directly on B");
+            string putBRes = s.Run(optsPutB[0]);
+            bool doneBOk = AISmelt.GoalDone(s.W, s.Player, out string doneBMsg);
+            Check(putBRes.StartsWith("Done") && doneBOk && doneBMsg.Contains("station:Furnace@8,0")
+                && AISmelt.LoadAt("station:Furnace@8,0")?.Expected == 2 && AISmelt.LoadAt("station:Furnace@3,0") == null,
+                "W5a-smelt-2c. GoalDone and LoadAt keep B (station:Furnace@8,0), never A: " + doneBMsg);
+            AIVision.Visible = false;
+            AIVision.VisibleAt = null;
+            s.Goal("take", ObjectID.CopperBar, 0, null);
+            Check(AIGoals.Goal.where == "station:Furnace@8,0",
+                "W5a-smelt-2d. follow-up non-named take resolves to B: " + AIGoals.Goal.where);
+
+            // 3) Visible unusable A (busy with TinOre) + offscreen usable B -> B executes (or enters approach when B has no route), never falsely CanActNow on A!
+            s = new Scene(ore: 20);
+            s.AddFurnace(8);
+            s.Options(); // observe both
+            s.Slots[0] = Item(ObjectID.TinOre, 10); // A(3,0) busy with TinOre
+            AIVision.Visible = true;
+            AIVision.VisibleAt = t => t.x == 3; // A visible, B offscreen
+            AIApproach.BlockedStands.Clear();
+            s.Goal("put", ObjectID.CopperBar, 2, null);
+            AIGoals.Goal.whereExplicit = false;
+            var optsVisUnusableA = s.Options();
+            Check(optsVisUnusableA.Count == 1 && optsVisUnusableA[0].kind == "dig" && optsVisUnusableA[0].desc.Contains("station:Furnace@8,0"),
+                "W5a-smelt-3a. visible unusable A + offscreen usable B with route -> walk to B: " + optsVisUnusableA.FirstOrDefault()?.desc);
+
+            AIApproach.BlockedStands.Add(new int2(9, 0)); // B now also has no route -> probe MUST enter approach on B, NOT CanActNow from A!
+            var probeVisUnusableA = AISmelt.EvaluateSmeltApproach(s.W, s.Player, new AIObservation { pos = AIBody.Pos(s.W, s.Player) }, AIGoals.Goal, "", null);
+            Check(probeVisUnusableA.Eligible && !probeVisUnusableA.CanActNow && probeVisUnusableA.TargetKey == "station:Furnace@8,0" && probeVisUnusableA.RouteSteps < 0,
+                $"W5a-smelt-3b. visible unusable A + offscreen usable B without route -> probe targets B with CanActNow=false (key={probeVisUnusableA.TargetKey} canAct={probeVisUnusableA.CanActNow})");
+
+            // 4) Probe read-only: calling EvaluateSmeltApproach does not mutate LoadAt, Goal.where, or KnownStations count/keys.
+            string whereBefore = AIGoals.Goal.where;
+            int knownBefore = AISmelt.KnownStations(s.W, s.Player).Count;
+            var loadABefore = AISmelt.LoadAt("station:Furnace@3,0");
+            var loadBBefore = AISmelt.LoadAt("station:Furnace@8,0");
+            _ = AISmelt.EvaluateSmeltApproach(s.W, s.Player, new AIObservation { pos = AIBody.Pos(s.W, s.Player) }, AIGoals.Goal, "", null);
+            int knownAfter = AISmelt.KnownStations(s.W, s.Player).Count;
+            Check(AIGoals.Goal.where == whereBefore && knownAfter == knownBefore
+                && AISmelt.LoadAt("station:Furnace@3,0") == loadABefore && AISmelt.LoadAt("station:Furnace@8,0") == loadBBefore,
+                "W5a-smelt-4. EvaluateSmeltApproach leaves Goal.where, KnownStations, and LoadAt unchanged");
+
+            // 5) ApproachBlockFact excludes material-shortage facilities from alternatives.
+            var sShortAlt = new Scene(ore: 0);
+            sShortAlt.AddFurnace(8);
+            sShortAlt.Options();
+            AIVision.Visible = false;
+            AIVision.VisibleAt = null;
+            AIApproach.BlockedStands.Clear();
+            sShortAlt.Goal("put", ObjectID.CopperBar, 2, null);
+            AIGoals.Goal.whereExplicit = false;
+            string factShortAlt = AISmelt.ApproachBlockFact(sShortAlt.W, sShortAlt.Player, AIGoals.Goal, "station:Furnace@3,0", 3, 0);
+            Check(!factShortAlt.Contains("station:Furnace@8,0"),
+                "W5a-smelt-5. ApproachBlockFact excludes confirmed material-shortage station B from alternatives: " + factShortAlt);
+
+            // 6) Delta-1 C5-1: Independent new non-named goal clears previous activeStationKey (starts on A),
+            //    whereas K1 HoldForK1 -> OnGoalSet restore preserves B!
+            var sLife = new Scene(ore: 20);
+            var furBLife = sLife.AddFurnace(8);
+            sLife.Options(); // observe A(3,0) and B(8,0)
+            AIVision.Visible = false;
+            AIVision.VisibleAt = null;
+            AIApproach.BlockedStands.Clear();
+            AIApproach.BlockedStands.Add(new int2(4, 0)); // block A -> switches activeStationKey to B
+            sLife.Goal("put", ObjectID.CopperBar, 2, null);
+            AIGoals.Goal.whereExplicit = false;
+            AIGoals.Goal.source = "llm:c5#old";
+            var optsToB = sLife.Options();
+            bool switchedToB = optsToB.Count == 1 && AISmelt.ActiveStationKeyOrGoal(AIGoals.Goal) == "station:Furnace@8,0";
+            // (a) Independent new non-named goal while A is unblocked -> activeStationKey MUST reset to A!
+            AIApproach.BlockedStands.Clear();
+            sLife.Goal("put", ObjectID.CopperBar, 2, null);
+            AIGoals.Goal.whereExplicit = false;
+            AIGoals.Goal.source = "llm:c5#new";
+            bool newGoalResetToA = AISmelt.ActiveStationKeyOrGoal(AIGoals.Goal) == "station:Furnace@3,0";
+            // (b) K1 HoldForK1 (after partial progress 1/2 on B) -> intervening goal -> OnGoalSet restore with same source preserves B!
+            var bLifeSlots = sLife.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(furBLife);
+            sLife.Slots[0] = Item(ObjectID.CopperOre, 10);
+            bLifeSlots[0] = Item(ObjectID.CopperOre, 10);
+            bLifeSlots[2] = Item(ObjectID.CopperBar, 1); // 1 of 2 bars ready on B -> partial take sets Received=1 & activeStationKey=B
+            AIVision.Visible = true;
+            AIVision.VisibleAt = null;
+            sLife.Options(); // observe both A and B
+            AIVision.VisibleAt = t => t.x == 8; // B visible, A offscreen
+            AIApproach.BlockedStands.Add(new int2(4, 0));
+            sLife.Goal("take", ObjectID.CopperBar, 2, "station:Furnace@3,0");
+            AIGoals.Goal.whereExplicit = false;
+            AIGoals.Goal.source = "llm:c5#k1";
+            var optsTakeB = sLife.Options();
+            string takeBRes = optsTakeB.Count > 0 ? sLife.Run(optsTakeB[0]) : "";
+            bool takeOnB = takeBRes.StartsWith("Done") && AIGoals.Goal.where == "station:Furnace@3,0" && AISmelt.ActiveStationKeyOrGoal(AIGoals.Goal) == "station:Furnace@8,0";
+            bool heldK1 = AISmelt.HoldForK1();
+            // Switch to an unrelated goal, then restore the exact K1 goal via OnGoalSet (with g.where still A so ONLY K1TakeHeld.ActiveStationKey can restore B!).
+            AIApproach.BlockedStands.Clear();
+            AIGoals.Goal = new AIGoal { kind = GoalKind.Store, item = ObjectID.Wood, count = 1, source = "llm:c5#other" };
+            AIGoals.GoalRevision++;
+            var k1Restored = new AIGoal { kind = GoalKind.Smelt, mode = "take", item = ObjectID.CopperBar, count = 2, where = "station:Furnace@3,0", whereExplicit = false, source = "llm:c5#k1" };
+            AISmelt.OnGoalSet(sLife.W, sLife.Player, k1Restored);
+            AIGoals.Goal = k1Restored;
+            AIGoals.GoalRevision++;
+            AISmelt.StepProgress(out _, out int k1Got);
+            bool k1PreservedB = AIGoals.Goal.where == "station:Furnace@3,0" && AISmelt.ActiveStationKeyOrGoal(AIGoals.Goal) == "station:Furnace@8,0" && k1Got == 1;
+
+            // (c) Zero-progress K1 wait (put=0, got=0) while activeStationKey=B still preserves B across K1 hold/restore.
+            var sZeroK1 = new Scene(ore: 0);
+            var furBZero = sZeroK1.AddFurnace(8);
+            var bZeroSlots = sZeroK1.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(furBZero);
+            sZeroK1.Slots[0] = Item(ObjectID.CopperOre, 10);
+            bZeroSlots[0] = Item(ObjectID.CopperOre, 10);
+            AIVision.Visible = true;
+            AIVision.VisibleAt = null;
+            sZeroK1.Options();
+            AIVision.VisibleAt = t => t.x == 8;
+            AIApproach.BlockedStands.Clear();
+            AIApproach.BlockedStands.Add(new int2(4, 0));
+            sZeroK1.Goal("take", ObjectID.CopperBar, 2, "station:Furnace@3,0");
+            AIGoals.Goal.whereExplicit = false;
+            AIGoals.Goal.source = "llm:c5#k1zero";
+            sZeroK1.Options();
+            AISmelt.StepProgress(out int zPut, out int zGot);
+            bool heldZeroK1 = zPut == 0 && zGot == 0 && AISmelt.ActiveStationKeyOrGoal(AIGoals.Goal) == "station:Furnace@8,0" && AISmelt.HoldForK1();
+            AIApproach.BlockedStands.Clear();
+            AIGoals.Goal = new AIGoal { kind = GoalKind.Store, item = ObjectID.Wood, count = 1, source = "llm:c5#other2" };
+            AIGoals.GoalRevision++;
+            var k1ZeroRestored = new AIGoal { kind = GoalKind.Smelt, mode = "take", item = ObjectID.CopperBar, count = 2, where = "station:Furnace@3,0", whereExplicit = false, source = "llm:c5#k1zero" };
+            AISmelt.OnGoalSet(sZeroK1.W, sZeroK1.Player, k1ZeroRestored);
+            AIGoals.Goal = k1ZeroRestored;
+            AIGoals.GoalRevision++;
+            bool k1ZeroPreservedB = heldZeroK1 && AIGoals.Goal.where == "station:Furnace@3,0" && AISmelt.ActiveStationKeyOrGoal(AIGoals.Goal) == "station:Furnace@8,0";
+            Check(switchedToB && newGoalResetToA && takeOnB && heldK1 && k1PreservedB && k1ZeroPreservedB,
+                $"W5a-C5-1. Smelt station lifetime separates new goal reset (A={newGoalResetToA}) vs K1 restore (B={k1PreservedB}, held={heldK1}, got={k1Got}, zeroB={k1ZeroPreservedB})");
+
+            // 7) Delta-1 C5-2: While executing on B (with g.where=A), ActiveStationKeyOrGoal, TakeWaitNow, ShareLookSig,
+            //    smelt_ready busy exclusion, and HereAt all point to B!
+            // (7a) Clean scene with NO LoadAt(B) so ShareLookSig only watches B via takeKey = ActiveStationKeyOrGoal(g)!
+            var sSig = new Scene(ore: 0);
+            var furBSig = sSig.AddFurnace(8);
+            var bSigSlots = sSig.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(furBSig);
+            sSig.Slots[0] = Item(ObjectID.CopperOre, 10);
+            bSigSlots[0] = Item(ObjectID.CopperOre, 10);
+            sSig.W.EntityManager.Set(sSig.Player, new Unity.Transforms.LocalTransform { Position = new float3(7, 0, 0) });
+            AIVision.Visible = true;
+            AIVision.VisibleAt = null;
+            AISmelt.Clock = () => 1000;
+            sSig.Options(); // observe both A and B
+            AIVision.VisibleAt = t => t.x == 8; // B visible within reach of player(7,0), A offscreen
+            AIApproach.BlockedStands.Clear();
+            AIApproach.BlockedStands.Add(new int2(4, 0)); // A blocked -> switches activeStationKey to B
+            sSig.Goal("take", ObjectID.CopperBar, 2, "station:Furnace@3,0");
+            AIGoals.Goal.whereExplicit = false;
+            var waitOptsSig = sSig.Options();
+            string activeBSig = AISmelt.ActiveStationKeyOrGoal(AIGoals.Goal);
+            bool waitNowB = AISmelt.TakeWaitNow(sSig.W, sSig.Player, out _, out _, out _, out string waitStation) && waitStation == "station:Furnace@8,0";
+            long sigBeforeBChange = AISmelt.ShareLookSig();
+            bSigSlots[2] = Item(ObjectID.CopperBar, 1); // B output changes -> ShareLookSig MUST change even with 0 LoadAt(B)!
+            sSig.Options();
+            long sigAfterBChange = AISmelt.ShareLookSig();
+            bool hereB = AISmelt.HereAt(sSig.W, sSig.Player, activeBSig) && !AISmelt.HereAt(sSig.W, sSig.Player, "station:Furnace@3,0");
+            // (7b) With a ready LoadAt(B), smelt_ready MUST exclude busy active station B even when g.where == A!
+            var sReady = new Scene(ore: 20);
+            var furBReady = sReady.AddFurnace(8);
+            var bReadySlots = sReady.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(furBReady);
+            sReady.W.EntityManager.Set(sReady.Player, new Unity.Transforms.LocalTransform { Position = new float3(7, 0, 0) });
+            AIVision.Visible = true;
+            AIVision.VisibleAt = null;
+            AISmelt.Clock = () => 1000;
+            sReady.Options();
+            sReady.Slots[0] = Item(ObjectID.TinOre, 10);
+            AIVision.VisibleAt = t => t.x == 8;
+            AIApproach.BlockedStands.Clear();
+            AIApproach.BlockedStands.Add(new int2(4, 0));
+            sReady.Goal("put", ObjectID.CopperBar, 1, null);
+            AIGoals.Goal.whereExplicit = false;
+            var putBForLoad = sReady.Options();
+            sReady.Run(putBForLoad[0]); // records LoadAt(B) at t=1000
+            AISmelt.Clock = () => 1100; // past ready time
+            bReadySlots[0] = Item(ObjectID.CopperOre, 10);
+            sReady.Goal("take", ObjectID.CopperBar, 2, "station:Furnace@3,0");
+            AIGoals.Goal.whereExplicit = false;
+            sReady.Options(); // switches activeStationKey to B while g.where remains A
+            var readyEvs = AISmelt.TakeReadyEvents();
+            bool readyExcludesB = AISmelt.ActiveStationKeyOrGoal(AIGoals.Goal) == "station:Furnace@8,0"
+                && !readyEvs.Any(e => e.StationKey == "station:Furnace@8,0");
+            Check(activeBSig == "station:Furnace@8,0" && waitNowB && sigBeforeBChange != sigAfterBChange && hereB && readyExcludesB && waitOptsSig.Count >= 1,
+                $"W5a-C5-2. Active B consistency across ActiveStationKeyOrGoal({activeBSig}), TakeWaitNow({waitNowB}), ShareLookSig({sigBeforeBChange != sigAfterBChange}), HereAt({hereB}), smelt_ready exclusion({readyExcludesB})");
+
+            // 8) Delta-1 C5-3: Visible A holds ONLY others' share (BackedAt othersNow=3, myNow=0) + offscreen usable B ->
+            //    probe MUST NOT treat A as CanActNow (0 fake handback when B has no route); when B opens, handback build has >= 1 real row!
+            var sOther = new Scene(ore: 0);
+            var furBOther = sOther.AddFurnace(8);
+            sOther.Slots[2] = Item(ObjectID.CopperBar, 3); // A has 3 CopperBar output (all others' share)
+            sOther.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(furBOther)[2] = Item(ObjectID.CopperBar, 2); // B has 2 CopperBar output
+            AIVision.Visible = true;
+            AIVision.VisibleAt = null;
+            sOther.Options(); // observe both A(3,0) and B(8,0) with their outputs
+            AIShare.BackedAtHook = (item, where) => where == "station:Furnace@3,0" ? (0, 0, 3, 0) : (0, 0, 0, 0);
+            try
+            {
+                AIVision.Visible = true;
+                AIVision.VisibleAt = t => t.x == 3; // A visible, B offscreen
+                AIApproach.BlockedStands.Clear();
+                AIApproach.BlockedStands.Add(new int2(9, 0)); // B has NO route
+                sOther.Goal("take", ObjectID.CopperBar, 2, null);
+                AIGoals.Goal.whereExplicit = false;
+                var probeNoFakeHb = AISmelt.EvaluateSmeltApproach(sOther.W, sOther.Player, new AIObservation { pos = AIBody.Pos(sOther.W, sOther.Player) }, AIGoals.Goal, "", null);
+                var optsWhenBBlocked = sOther.Options();
+
+                // Now open B's route -> probe hands back on B AND real Candidates produces >= 1 row for B!
+                AIApproach.BlockedStands.Clear();
+                var probeHbB = AISmelt.EvaluateSmeltApproach(sOther.W, sOther.Player, new AIObservation { pos = AIBody.Pos(sOther.W, sOther.Player) }, AIGoals.Goal, "", null);
+                var optsWhenBOpen = sOther.Options();
+                Check(probeNoFakeHb.Eligible && !probeNoFakeHb.CanActNow && probeNoFakeHb.TargetKey == "station:Furnace@8,0" && probeNoFakeHb.RouteSteps < 0 && optsWhenBBlocked.Count == 0
+                    && probeHbB.Eligible && probeHbB.RouteSteps >= 0 && probeHbB.TargetKey == "station:Furnace@8,0"
+                    && optsWhenBOpen.Count >= 1 && optsWhenBOpen[0].desc.Contains("station:Furnace@8,0"),
+                    $"W5a-C5-3. Visible others-only A gives CanActNow=false (0 fake handback), and handback build on B has {optsWhenBOpen.Count} real rows");
+            }
+            finally
+            {
+                AIShare.BackedAtHook = null;
+            }
+
+            // 9) Delta-1 C12 (smelt): Visible station B blocked by another material (TinOre -> 0 actionable rows for CopperBar put)
+            //    MUST NOT appear as an alternative in ApproachBlockFact!
+            var sC12 = new Scene(ore: 20);
+            var furBC12 = sC12.AddFurnace(8);
+            sC12.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(furBC12)[0] = Item(ObjectID.TinOre, 10); // B occupied by TinOre!
+            sC12.Options();
+            AIVision.Visible = true;
+            AIVision.VisibleAt = t => t.x == 8; // B visible and blocked by TinOre; A exhausted
+            sC12.Goal("put", ObjectID.CopperBar, 2, null);
+            AIGoals.Goal.whereExplicit = false;
+            string factBlockedOther = AISmelt.ApproachBlockFact(sC12.W, sC12.Player, AIGoals.Goal, "station:Furnace@3,0", 3, 0);
+            Check(!factBlockedOther.Contains("station:Furnace@8,0") && factBlockedOther.Contains("다른 적합 시설 없음"),
+                "W5a-C12 smelt. Visible station blocked by other material (0 actionable rows) is excluded from ApproachBlockFact alternatives: " + factBlockedOther);
+
+            // 10) S6_1: Smelt probe parity (4 fixes: PeekTransit, accumulated S.zero, readOnly LogOnce/OrderLogOnce, s.sent confirm wait)
+            //     + offscreen alternative retention control + full State snapshot invariance before/after EvaluateSmeltApproach & ApproachBlockFact!
+            string SnapshotSmeltState()
+            {
+                var stProp = typeof(AISmelt).GetProperty("S", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+                object st = stProp.GetValue(null);
+                var stType = st.GetType();
+                var sb = new System.Text.StringBuilder();
+
+                // S.zero._since
+                var zero = stType.GetField("zero").GetValue(st);
+                var since = (Dictionary<string, long>)zero.GetType().GetField("_since", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(zero);
+                sb.Append("zero=[");
+                foreach (var kv in since.OrderBy(x => x.Key, StringComparer.Ordinal)) sb.Append(kv.Key).Append('=').Append(kv.Value).Append(',');
+                sb.Append("];");
+
+                // S.grace
+                var grace = (Dictionary<string, SmeltComingGrace>)stType.GetField("grace").GetValue(st);
+                var gFlags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+                sb.Append("grace=[");
+                foreach (var kv in grace.OrderBy(x => x.Key, StringComparer.Ordinal))
+                {
+                    var gObj = kv.Value;
+                    var gt = typeof(SmeltComingGrace);
+                    sb.Append(kv.Key).Append(':')
+                        .Append(gt.GetField("_key", gFlags).GetValue(gObj)).Append('/')
+                        .Append(gt.GetField("_n", gFlags).GetValue(gObj)).Append('/')
+                        .Append(gt.GetField("_out", gFlags).GetValue(gObj)).Append('/')
+                        .Append(gt.GetField("_got", gFlags).GetValue(gObj)).Append('/')
+                        .Append(gt.GetField("_mine", gFlags).GetValue(gObj)).Append('/')
+                        .Append(gt.GetField("_last", gFlags).GetValue(gObj)).Append('/')
+                        .Append(gt.GetField("_at", gFlags).GetValue(gObj)).Append(',');
+                }
+                sb.Append("];");
+
+                // S.logged
+                var logged = (HashSet<string>)stType.GetField("logged").GetValue(st);
+                sb.Append("logged=").Append(logged.Count).Append(':').Append(string.Join("|", logged.OrderBy(x => x, StringComparer.Ordinal))).Append(';');
+
+                // S.orderLog (full keys/values, not just counts)
+                var olog = stType.GetField("orderLog").GetValue(st);
+                var oFlags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+                var oSaid = (HashSet<string>)typeof(SmeltOrderLogGate).GetField("_said", oFlags).GetValue(olog);
+                var oAt = (Dictionary<string, long>)typeof(SmeltOrderLogGate).GetField("_at", oFlags).GetValue(olog);
+                var oHeld = (Dictionary<string, string>)typeof(SmeltOrderLogGate).GetField("_held", oFlags).GetValue(olog);
+                sb.Append("orderLog=[said:")
+                    .Append(string.Join("|", oSaid.OrderBy(x => x, StringComparer.Ordinal)))
+                    .Append(";at:")
+                    .Append(string.Join("|", oAt.OrderBy(x => x.Key, StringComparer.Ordinal).Select(kv => kv.Key + "=" + kv.Value)))
+                    .Append(";held:")
+                    .Append(string.Join("|", oHeld.OrderBy(x => x.Key, StringComparer.Ordinal).Select(kv => kv.Key + "=" + kv.Value)))
+                    .Append("];");
+
+                // S.loads
+                var loads = (Dictionary<string, SmeltLoad>)stType.GetField("loads").GetValue(st);
+                sb.Append("loads=[");
+                foreach (var kv in loads.OrderBy(x => x.Key, StringComparer.Ordinal))
+                    sb.Append(kv.Key).Append(':').Append(kv.Value.Output).Append('/').Append(kv.Value.Expected).Append('/').Append(kv.Value.Taken).Append(',');
+                sb.Append("];");
+
+                // S.seen
+                var seen = (Dictionary<string, SmeltView>)stType.GetField("seen").GetValue(st);
+                sb.Append("seen=[");
+                foreach (var kv in seen.OrderBy(x => x.Key, StringComparer.Ordinal))
+                    sb.Append(kv.Key).Append(':').Append(kv.Value.InputItem).Append('=').Append(kv.Value.InputN).Append('/')
+                        .Append(kv.Value.OutputItem).Append('=').Append(kv.Value.OutputN).Append(',');
+                sb.Append("];");
+
+                // S.sent
+                var sent = stType.GetField("sent").GetValue(st);
+                sb.Append("sent=").Append(sent != null ? sent.GetType().GetField("Key").GetValue(sent) : "null");
+                return sb.ToString();
+            }
+
+            // (10a) PeekTransit: ore just left input into D6 gap (input=0, output=0) -> probe CanActNow matches Candidates smeltwait AND S.grace stays identical!
+            {
+                AIVision.Visible = true;
+                AIVision.VisibleAt = null;
+                var sc = new Scene(ore: 0);
+                sc.Slots[0] = Item(ObjectID.CopperOre, 5); // 1 bar worth in input
+                sc.Slots[2] = default;
+                sc.Goal("take", ObjectID.CopperBar, 1, "station:Furnace@3,0");
+                AIGoals.Goal.whereExplicit = true;
+                var firstOpts = sc.Options(); // establishes SmeltComingGrace baseline (_n=1, _out=0)
+
+                // Now ore leaves input before bar appears in output (within GraceMs).
+                sc.Slots[0] = default;
+                sc.Slots[2] = default;
+                string snapBefore = SnapshotSmeltState();
+                var probeTransit = AISmelt.EvaluateSmeltApproach(sc.W, sc.Player, new AIObservation { pos = AIBody.Pos(sc.W, sc.Player) }, AIGoals.Goal, "", null);
+                _ = AISmelt.ApproachBlockFact(sc.W, sc.Player, AIGoals.Goal, "station:Furnace@9,0", 9, 0);
+                string snapAfter = SnapshotSmeltState();
+                var realTransitOpts = sc.Options();
+                bool transitMatch = firstOpts.Count >= 1
+                    && probeTransit.Eligible && probeTransit.CanActNow
+                    && realTransitOpts.Count >= 1 && realTransitOpts.Any(c => c.kind == "smeltwait")
+                    && snapBefore == snapAfter;
+                Check(transitMatch,
+                    $"S6_1-smelt-1. PeekTransit matches Candidates during input->output gap with 0 State mutations (probeCanAct={probeTransit.CanActNow} realRows={realTransitOpts.Count} immut={snapBefore == snapAfter})");
+            }
+
+            // (10b) Accumulated S.zero + readOnly OrderLogOnce/LogOnce:
+            //       Moved share open, 0 in chest/bag, S.zero already stood past LostHoldMs -> PickWaitWouldApplyReadOnly is false (matches Candidates 0 rows),
+            //       and probe does not mutate S.zero, S.orderLog, or S.logged!
+            {
+                AIVision.Visible = true;
+                AIVision.VisibleAt = null;
+                var sc = new Scene(ore: 0);
+                sc.Slots[0] = default;
+                sc.Slots[2] = Item(ObjectID.CopperBar, 2); // output holds others' share only
+                AIShare.SmeltOrderOn = true;
+                AIShare.Order.Clear();
+                string me = AIAgent.Cur.Name;
+                long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                var entry = AIShare.Order.NotePut(me, "station:Furnace@3,0", "CopperBar", "CopperOre", 2, nowMs - 60000);
+                entry.Moved = 2; // all 2 moved out, Left == 0, MovedOpen == 2
+                AIShare.OrderAllocHook = (stKey, item, outN, coming, transit) => new SmeltAlloc
+                {
+                    Out = outN, In = coming, T = outN + coming,
+                    Rows = { new SmeltAllocRow { E = new SmeltOrderEntry { Member = "Bob", Seq = 1 }, Left = 2, Now = 2, State = SmeltLineState.Away } },
+                    AwayNow = 2,
+                };
+                AIShare.OrderReservedHook = (item, stKey) => (new List<(string, int, int)>(), 0, "");
+                AIShare.UsableHook = _ => new ShareCount { UsableNow = 0, UsableWithComing = 0, StockNow = 2 };
+                AIShare.StockOfHook = _ => new ShareStock { StationOut = { ["station:Furnace@3,0"] = 0 } };
+                try
+                {
+                    sc.Goal("take", ObjectID.CopperBar, 2, "station:Furnace@3,0");
+                    AIGoals.Goal.whereExplicit = true;
+
+                    // Pre-seed S.zero as already stood past LostHoldMs (simulating prior zero ticks).
+                    var stObj = typeof(AISmelt).GetProperty("S", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);
+                    var zeroWatch = (SmeltZeroWatch)stObj.GetType().GetField("zero").GetValue(stObj);
+                    string backKey = $"station:Furnace@3,0|CopperBar|take|CopperBar|station:Furnace@3,0";
+                    zeroWatch.Stood(backKey, true, nowMs - SmeltOrderBack.LostHoldMs - 5000);
+
+                    string snapBefore = SnapshotSmeltState();
+                    var probeLost = AISmelt.EvaluateSmeltApproach(sc.W, sc.Player, new AIObservation { pos = AIBody.Pos(sc.W, sc.Player) }, AIGoals.Goal, "", null);
+                    string snapAfter = SnapshotSmeltState();
+                    var realLostOpts = sc.Options();
+
+                    // Contrast: reset S.zero to fresh (not yet stood LostHoldMs) -> both probe and Candidates wait (Unsure -> CanActNow=true, smeltwait row)!
+                    zeroWatch.Forget(backKey);
+                    string snapBeforeWait = SnapshotSmeltState();
+                    var probeWait = AISmelt.EvaluateSmeltApproach(sc.W, sc.Player, new AIObservation { pos = AIBody.Pos(sc.W, sc.Player) }, AIGoals.Goal, "", null);
+                    string snapAfterWait = SnapshotSmeltState();
+                    var realWaitOpts = sc.Options();
+
+                    bool ok = !probeLost.CanActNow && realLostOpts.Count == 0 && snapBefore == snapAfter
+                        && probeWait.CanActNow && realWaitOpts.Count >= 1 && snapBeforeWait == snapAfterWait;
+                    Check(ok,
+                        $"S6_1-smelt-2. Accumulated S.zero & readOnly LogOnce/OrderLogOnce match Candidates (lostProbe={probeLost.CanActNow}/rows={realLostOpts.Count}/immut={snapBefore == snapAfter}, waitProbe={probeWait.CanActNow}/rows={realWaitOpts.Count}/immut={snapBeforeWait == snapAfterWait})");
+                }
+                finally
+                {
+                    AIShare.SmeltOrderOn = false;
+                    AIShare.Order.Clear();
+                    AIShare.OrderAllocHook = null;
+                    AIShare.OrderReservedHook = null;
+                    AIShare.UsableHook = null;
+                    AIShare.StockOfHook = null;
+                }
+            }
+
+            // (10c) s.sent != null confirm wait parity + offscreen alternative retention control (visible A blocked, offscreen B compatible -> B retained!).
+            {
+                var sc = new Scene(ore: 20);
+                var furBSent = sc.AddFurnace(8);
+                sc.Slots[0] = default;
+                sc.Slots[2] = default; // output empty, but a take confirmation is still pending at A(3,0)!
+                AIVision.Visible = true;
+                AIVision.VisibleAt = null;
+                AISmelt.Clock = () => 2000;
+                sc.Options(); // observe both A(3,0) and B(8,0)
+                sc.Goal("take", ObjectID.CopperBar, 1, "station:Furnace@3,0");
+                AIGoals.Goal.whereExplicit = true;
+                AISmelt.NoteSent(new AISmelt.Sent { Key = "station:Furnace@3,0", Mode = "take", Output = "CopperBar", Want = 1, BagBefore = 0, GoalKey = "take|CopperBar|station:Furnace@3,0" });
+                string snapSentBefore = SnapshotSmeltState();
+                var probeSent = AISmelt.EvaluateSmeltApproach(sc.W, sc.Player, new AIObservation { pos = AIBody.Pos(sc.W, sc.Player) }, AIGoals.Goal, "", null);
+                string snapSentAfter = SnapshotSmeltState();
+                var realSentOpts = sc.Options();
+                bool sentOk = probeSent.Eligible && probeSent.CanActNow
+                    && realSentOpts.Count >= 1 && realSentOpts[0].key.StartsWith("smeltwait:confirm:", StringComparison.Ordinal)
+                    && snapSentBefore == snapSentAfter;
+
+                // Control: visible A(3,0) blocked by TinOre (cannot act for CopperBar put), offscreen B(8,0) empty/open ->
+                // ApproachBlockFact for blocked C(14,0) MUST exclude visible A(3,0) and RETAIN offscreen B(8,0)!
+                var sc2 = new Scene(ore: 20);
+                var furB2 = sc2.AddFurnace(8);
+                var furC2 = sc2.AddFurnace(14);
+                sc2.Slots[0] = Item(ObjectID.TinOre, 10); // visible A(3,0) blocked by another material
+                AIVision.Visible = true;
+                AIVision.VisibleAt = null;
+                sc2.Options(); // observe A(3,0), B(8,0), C(14,0)
+                AIVision.VisibleAt = t => t.x == 3; // ONLY A(3,0) visible; B(8,0) and C(14,0) offscreen
+                sc2.Goal("put", ObjectID.CopperBar, 2, null);
+                AIGoals.Goal.whereExplicit = false;
+                string snapFactBefore = SnapshotSmeltState();
+                string factOffscreenAlt = AISmelt.ApproachBlockFact(sc2.W, sc2.Player, AIGoals.Goal, "station:Furnace@14,0", 14, 0);
+                string snapFactAfter = SnapshotSmeltState();
+                bool offscreenAltOk = !factOffscreenAlt.Contains("station:Furnace@3,0")
+                    && factOffscreenAlt.Contains("station:Furnace@8,0")
+                    && snapFactBefore == snapFactAfter;
+                Check(sentOk && offscreenAltOk,
+                    $"S6_1-smelt-3. s.sent confirm wait parity (sent={sentOk}) & offscreen alternative control excludes visible blocked A while keeping offscreen B (ok={offscreenAltOk}: {factOffscreenAlt})");
+            }
+
+            // (10d) Read-only snapshot invariance across all three TakeShareOf log guards:
+            //       SmeltOrderOn=false with order-book rows + SmeltTakeFresh shift + pre-seeded SmeltOrderOn=true overwrite check.
+            {
+                AIVision.Visible = true;
+                AIVision.VisibleAt = null;
+                var sc = new Scene(ore: 0);
+                sc.Slots[0] = default;
+                sc.Slots[2] = Item(ObjectID.CopperBar, 1); // bar just came out since last publish (outBoard=0)
+                AIShare.SmeltOrderOn = false;
+                AIShare.Order.Clear();
+                long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                AIShare.Order.NotePut("Bob", "station:Furnace@3,0", "CopperBar", "CopperOre", 2, nowMs - 60000);
+                AIShare.BackedAtHook = (item, stKey) => (0, 1, 0, 0); // myComing=1 -> Resplit moves 1 to myNow (oldTake=0 -> Takeable=1)
+                AIShare.UsableHook = _ => new ShareCount { UsableNow = 0, UsableWithComing = 1, StockNow = 1 };
+                AIShare.StockOfHook = _ => new ShareStock { StationOut = { ["station:Furnace@3,0"] = 0 } };
+                try
+                {
+                    sc.Goal("take", ObjectID.CopperBar, 1, "station:Furnace@3,0");
+                    AIGoals.Goal.whereExplicit = true;
+                    string snapOffBefore = SnapshotSmeltState();
+                    var probeOff = AISmelt.EvaluateSmeltApproach(sc.W, sc.Player, new AIObservation { pos = AIBody.Pos(sc.W, sc.Player) }, AIGoals.Goal, "", null);
+                    string snapOffAfter = SnapshotSmeltState();
+
+                    // Pre-seed orderLog with same head within HoldMs so an unguarded OrderLogOnce would overwrite _held[head]
+                    // without changing dictionary counts, verifying full content snapshot detects value mutations too.
+                    AIShare.SmeltOrderOn = true;
+                    AIShare.OrderAllocHook = (stKey, item, outN, coming, transit) => new SmeltAlloc
+                    {
+                        Out = outN, In = coming, T = outN + coming,
+                        Rows = { new SmeltAllocRow { E = new SmeltOrderEntry { Member = "Bob", Seq = 1 }, Left = 1, Now = 1, State = SmeltLineState.Away } },
+                        AwayNow = 1,
+                    };
+                    var stObj = typeof(AISmelt).GetProperty("S", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);
+                    var olog = (SmeltOrderLogGate)stObj.GetType().GetField("orderLog").GetValue(stObj);
+                    olog.Offer("take CopperBar at station:Furnace@3,0: seed-first", nowMs);
+                    olog.Offer("take CopperBar at station:Furnace@3,0: seed-held", nowMs + 100);
+                    string snapOnBefore = SnapshotSmeltState();
+                    _ = AISmelt.EvaluateSmeltApproach(sc.W, sc.Player, new AIObservation { pos = AIBody.Pos(sc.W, sc.Player) }, AIGoals.Goal, "", null);
+                    string snapOnAfter = SnapshotSmeltState();
+
+                    Check(probeOff.CanActNow && snapOffBefore == snapOffAfter && snapOnBefore == snapOnAfter,
+                        $"S6_4-smelt-1. Full snapshot invariance covers SmeltOrderOn=false order-book line, SmeltTakeFresh LogOnce, and same-count _held overwrite (offImmut={snapOffBefore == snapOffAfter} onImmut={snapOnBefore == snapOnAfter})");
+                }
+                finally
+                {
+                    AIShare.SmeltOrderOn = false;
+                    AIShare.Order.Clear();
+                    AIShare.BackedAtHook = null;
+                    AIShare.OrderAllocHook = null;
+                    AIShare.UsableHook = null;
+                    AIShare.StockOfHook = null;
+                }
+            }
+
+            // (10e) Clear confirmation must not count toward take progress: target take=1 CopperBar after clearing blocking TinBar stays CanActNow=true.
+            {
+                var sc = new Scene(ore: 0);
+                sc.Slots[0] = Item(ObjectID.CopperOre, 5); // 1 CopperBar still coming
+                sc.Slots[2] = default; // blocking TinBar was cleared into bag
+                sc.Bag[1] = Item(ObjectID.TinBar, 1); // bag increased by 1 TinBar (seen=1 for clear)
+                AIVision.Visible = true;
+                AIVision.VisibleAt = null;
+                AISmelt.Clock = () => 3000;
+                sc.Options();
+                sc.Goal("take", ObjectID.CopperBar, 1, "station:Furnace@3,0");
+                AIGoals.Goal.whereExplicit = true;
+                AISmelt.NoteSent(new AISmelt.Sent { Key = "station:Furnace@3,0", Mode = "clear", Output = "TinBar", Want = 1, BagBefore = 0, OutBefore = 1, GoalKey = "take|CopperBar|station:Furnace@3,0" });
+
+                string snapBefore = SnapshotSmeltState();
+                var probeClear = AISmelt.EvaluateSmeltApproach(sc.W, sc.Player, new AIObservation { pos = AIBody.Pos(sc.W, sc.Player) }, AIGoals.Goal, "", null);
+                string snapAfter = SnapshotSmeltState();
+                var realOpts = sc.Options();
+                Check(probeClear.Eligible && probeClear.CanActNow && realOpts.Count >= 1 && snapBefore == snapAfter,
+                    $"S6_4-smelt-2. Confirmed clear does not count as take progress (probeCanAct={probeClear.CanActNow} realRows={realOpts.Count} immut={snapBefore == snapAfter})");
+            }
+
+            // (10f) Non-direct-named pending confirm wait on active station A (no other candidates) fills TargetKey=A and triggers BeginBuild handback.
+            {
+                var sc = new Scene(ore: 0);
+                sc.Slots[0] = default;
+                sc.Slots[2] = default; // empty furnace -> 0 compatible stations
+                AIVision.Visible = true;
+                AIVision.VisibleAt = null;
+                AISmelt.Clock = () => 4000;
+                sc.Options();
+                sc.Goal("take", ObjectID.CopperBar, 1, null);
+                AIGoals.Goal.where = "";
+                AIGoals.Goal.whereExplicit = false;
+                var stObj = typeof(AISmelt).GetProperty("S", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);
+                stObj.GetType().GetField("activeStationKey").SetValue(stObj, "station:Furnace@3,0");
+                AISmelt.NoteSent(new AISmelt.Sent { Key = "station:Furnace@3,0", Mode = "take", Output = "CopperBar", Want = 1, BagBefore = 0, GoalKey = "take|CopperBar|" });
+
+                var probeHb = AISmelt.EvaluateSmeltApproach(sc.W, sc.Player, new AIObservation { pos = AIBody.Pos(sc.W, sc.Player) }, AIGoals.Goal, "station:Furnace@3,0", null);
+                var daState = new DestApproachState();
+                var enterProbe = new DestApproachProbe
+                {
+                    Eligible = true, DirectNamed = false, HasAlternative = false, CanActNow = false,
+                    RouteSteps = -1, X = 3, Y = 0, Prefix = "가공 시설 접근",
+                    TargetLabel = "가공 시설 Furnace (3,0)", TargetKey = "station:Furnace@3,0", StationId = "Furnace"
+                };
+                bool entered = AIDestApproachRules.BeginBuild(daState, 7, "smelt", in enterProbe, 12f, out _, out _, out _);
+                bool stillActive = AIDestApproachRules.BeginBuild(daState, 7, "smelt", in probeHb, 1f, out _, out bool handedBack, out bool reEx);
+                bool clockMarked = daState.KeyClocks.TryGetValue("station:Furnace@3,0", out var clk) && clk.HandedBackOnce;
+
+                Check(probeHb.Eligible && probeHb.CanActNow && !probeHb.DirectNamed
+                    && probeHb.TargetKey == "station:Furnace@3,0" && probeHb.StationId == "Furnace"
+                    && entered && !stillActive && handedBack && !reEx && clockMarked,
+                    $"S6_4-smelt-3. Non-direct-named pending confirm fills TargetKey={probeHb.TargetKey} and hands back once in BeginBuild (hb={handedBack} clockMarked={clockMarked})");
+            }
+
+            // (10g) Offscreen alternative B processing another ore (PutOpen=false) with route is included in BOTH ApproachBlockFact AND Candidates walk.
+            {
+                var sc = new Scene(ore: 20);
+                var furBBusy = sc.AddFurnace(8);
+                sc.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(furBBusy)[0] = Item(ObjectID.TinOre, 10); // B processing TinOre -> PutOpen(CopperBar) == false
+                AIVision.Visible = true;
+                AIVision.VisibleAt = null;
+                sc.Options(); // observe both A(3,0) and B(8,0)
+                AIVision.Visible = false;
+                AIVision.VisibleAt = null;
+                AIApproach.BlockedStands.Clear();
+                AIApproach.BlockedStands.Add(new int2(4, 0)); // block A(3,0)'s stand tile; B(8,0)'s stand tile (9,0) remains routable
+                sc.Goal("put", ObjectID.CopperBar, 2, null);
+                AIGoals.Goal.whereExplicit = false;
+
+                string factBusyAlt = AISmelt.ApproachBlockFact(sc.W, sc.Player, AIGoals.Goal, "station:Furnace@3,0", 3, 0);
+                var walkOpts = sc.Options();
+                bool factHasB = factBusyAlt.Contains("station:Furnace@8,0");
+                bool candWalksB = walkOpts.Count >= 1 && walkOpts.Any(c => c.kind == "dig" && c.key == "dig:9,0");
+                AIApproach.BlockedStands.Clear();
+                Check(factHasB && candWalksB,
+                    $"S6_4-smelt-4. Offscreen busy station B (PutOpen=false) appears in ApproachBlockFact ({factHasB}) and Candidates walk ({candWalksB}): {factBusyAlt}");
+            }
+        }
+        finally
+        {
+            AIVision.Visible = true;
+            AIVision.VisibleAt = null;
+            AIApproach.BlockedStands.Clear();
+            AIShare.BackedAtHook = null;
+        }
+    }
+
+    static string RenderCanDo(Scene s)
+    {
+        var known = AISmelt.KnownStations(s.W, s.Player);
+        return AIReportWorld.SmeltCanDoJson(new ReportWorldFacts { Smelt = new SmeltStateFacts { CanDo = AISmelt.CaptureCanDo(s.W, s.Player, known) } }, x => x);
+    }
+
+    static string RenderStations(Scene s)
+    {
+        var known = AISmelt.KnownStations(s.W, s.Player);
+        return AIReportWorld.SmeltStationsJson(new ReportWorldFacts { Smelt = new SmeltStateFacts { Stations = AISmelt.CaptureStations(s.W, known, AISmelt.Clock()) } }, null, x => x);
+    }
+
+    static string RenderTakeReady()
+    {
+        var events = AISmelt.TakeReadyEvents();
+        return events.Count == 0 ? null : AIReportWorld.RenderSmeltAlert(events);
     }
 }

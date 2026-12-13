@@ -343,11 +343,11 @@ public static class AIBaseWidenSteps
 public abstract class BaseStepSkill : AISkill
 {
     protected readonly string _id;
-    protected BaseStepSkill(string jobId, string step, string name) { _id = jobId; Name = name; Key = "basedig:" + jobId + ":" + step; }
+    protected BaseStepSkill(string jobId, string step, string name) { _id = jobId; Name = name; string rawKey = "basedig:" + jobId + ":" + step; SetWorkKey(rawKey, FailureWorkKeyFact.Named(rawKey, "basedig:d#:" + step)); }
     protected BasePlanDig D => AIBasePlan.WidenRecord()?.Dig(_id);
     protected static string Me => AIAgent.Cur?.Name ?? "";
     protected static void Log(string s) => AIPlayerSpikeMod.Log("BASEWIDEN " + s);
-    protected bool Fail(string why) { Status = SkillStatus.Failed; Reason = why; return false; }
+    protected bool Fail(string why, string shape = null) { Status = SkillStatus.Failed; SetFailure(FailureReasonFact.Fixed(why, shape ?? why)); return false; }
 }
 
 /// <summary>
@@ -381,14 +381,14 @@ public class BaseSealSkill : BaseStepSkill
         foreach (var b in p.Breaks) _breaks.Add(b);
         foreach (var x in p.Pulls) { _pull.Add((x.ux, x.uy)); _pullFor[(x.ux, x.uy)] = (x.nx, x.ny); }
         var targets = p.Targets().FindAll(t => !ws.TileOut(d.Id, t, unix));
-        if (targets.Count == 0) return Fail("막을 칸이 모두 잠시 빠짐(3분)");
+        if (targets.Count == 0) return Fail("막을 칸이 모두 잠시 빠짐(3분)", "막을 칸이 모두 잠시 빠짐(#분)");
         var me = AIBody.Pos(server, player);
         int n = 0;
         foreach (var batch in AIBaseWiden.SealOrder(targets, me.x, me.z)) { foreach (var t in batch) if (n < AIBaseWiden.SealTurnTiles) { _todo.Enqueue(t); n++; } }
         if (AIBaseWidenSteps.BlocksOf(server, player) <= 0 && AIBaseWidenSteps.BlockChest(server, player, 1) == null && DropNear(server, player, d) == null)
         {
             Short(d, p.Need);
-            return Fail($"막을 블록이 없음({p.Need}개 모자람)");
+            return Fail($"막을 블록이 없음({p.Need}개 모자람)", "막을 블록이 없음(#개 모자람)");
         }
         d.SealShort = 0;
         _touchAt = now;
@@ -427,7 +427,7 @@ public class BaseSealSkill : BaseStepSkill
     }
 
     // textKey: text as the failure keys read it (a step's walk facts as their stable key, AISkill.FailKey); null: text itself
-    void Miss(BasePlanDig d, (int x, int y) t, SealMiss why, string text, float now, string textKey = null)
+    void Miss(BasePlanDig d, (int x, int y) t, SealMiss why, string text, float now, string textShape = null)
     {
         if (why == SealMiss.AccessChanged)
         {
@@ -435,7 +435,7 @@ public class BaseSealSkill : BaseStepSkill
             _ph = Ph.Next;
             return;
         }
-        AIPlanner.RecordFailure(Name, $"baseseal:{t.x},{t.y}", $"({t.x},{t.y}) {text}", AIBrain.Goal.IsReal ? AIBrain.Goal.Text : "", now, TextFailureFacts.Of($"baseseal:{t.x},{t.y}", $"({t.x},{t.y}) {text}", $"({t.x},{t.y}) {textKey ?? text}", $"({t.x},{t.y}) {text}"));
+        AIPlanner.RecordFailure(Name, "baseseal:#,#", $"(#,#) {textShape ?? text}", $"({t.x},{t.y}) {text}", new[] { $"({t.x},{t.y})" }, AIBrain.Goal.IsReal ? AIBrain.Goal.Text : "", now);
         var ws = AIBasePlan.Widen; long unix = AIBasePlan.Unix;
         int n = AIBaseWiden.SealFailed(d, t, why);
         ws.TileFail(d.Id, t, unix + AIBaseWiden.TileOutSeconds);
@@ -456,7 +456,7 @@ public class BaseSealSkill : BaseStepSkill
                 if (_ph == Ph.Place && _sub is PlaceSkill ps && (ps.Presses >= PressesMax && !bi.secondary || now - _subAt > PlaceSeconds))
                 {
                     Subs(server);
-                    Miss(d, _t, SealMiss.GameRefused, ps.Presses >= PressesMax ? $"{ps.Presses}번 눌러도 놓이지 않음(게임 거절)" : $"{PlaceSeconds:0}초 안에 놓지 못함", now);
+                    Miss(d, _t, SealMiss.GameRefused, ps.Presses >= PressesMax ? $"{ps.Presses}번 눌러도 놓이지 않음(게임 거절)" : $"{PlaceSeconds:0}초 안에 놓지 못함", now, ps.Presses >= PressesMax ? "#번 눌러도 놓이지 않음(게임 거절)" : "#초 안에 놓지 못함");
                     return BodyInput.Idle;
                 }
                 return bi;
@@ -503,7 +503,7 @@ public class BaseSealSkill : BaseStepSkill
         var o = AIBaseWidenSteps.Objs(server, player);
         if (o.Items.Contains(_t))
         {
-            Sub(server, player, new GotoSkill(new int2(_t.x, _t.y), "아이템"), Ph.Pick, now);   // X0-8①: standing on it picks it up
+            Sub(server, player, TunnelSkill.FastWalk(new int2(_t.x, _t.y), "아이템"), Ph.Pick, now);   // X0-8①: standing on it picks it up
             return BodyInput.Idle;
         }
         return Place(server, player, d, now);
@@ -520,14 +520,14 @@ public class BaseSealSkill : BaseStepSkill
             if (_tries++ < 2)
             {
                 var drop = DropNear(server, player, d);
-                if (drop.HasValue) { _todoFront = _t; Sub(server, player, new GotoSkill(drop.Value, "아이템"), Ph.GetDrop, now); return BodyInput.Idle; }
+                if (drop.HasValue) { _todoFront = _t; Sub(server, player, TunnelSkill.FastWalk(drop.Value, "아이템"), Ph.GetDrop, now); return BodyInput.Idle; }
                 var ch = AIBaseWidenSteps.BlockChest(server, player, AIBaseWiden.SealTurnTiles);
                 if (ch.HasValue) { _todoFront = _t; Sub(server, player, new TakeSkill(ch.Value.chest, ch.Value.item, ch.Value.n), Ph.Take, now); return BodyInput.Idle; }
             }
             var left = AIBasePlan.Widen.SealLeft.TryGetValue(d.Id, out int n) ? n : _todo.Count + 1;
             Short(d, left);
             AIBaseWiden.TurnEnd(d, AIBasePlan.Widen, Me, AIBasePlan.Unix);   // X10 (review-impl1 꼭3): let go — Pick takes only a member with the blocks (no 1 s loop)
-            return Finish(_done > 0 ? SkillStatus.Done : SkillStatus.Failed, $"막을 블록이 없음 — {_done}칸 막음, {left}칸 남음(블록이 생기면 이어 감)");
+            return Finish(_done > 0 ? SkillStatus.Done : SkillStatus.Failed, FailureReasonFact.Fixed($"막을 블록이 없음 — {_done}칸 막음, {left}칸 남음(블록이 생기면 이어 감)", "막을 블록이 없음 — #칸 막음, #칸 남음(블록이 생기면 이어 감)"));
         }
         var stand = InsideStand(tr, p);
         if (!stand.HasValue) { Miss(d, _t, SealMiss.NoStand, "안쪽 설 칸 없음", now); return BodyInput.Idle; }
@@ -556,13 +556,13 @@ public class BaseSealSkill : BaseStepSkill
         switch (_ph)
         {
             case Ph.Break:
-                if (!ok && !BreakSkill.GoneOther(s)) { Miss(d, _t, SealMiss.ModRefused, "자연 물체를 부수지 못함: " + s.Reason, now, "자연 물체를 부수지 못함: " + s.FailKey); return; }   // 검수 1 중2 (c) / 하6: an object someone else broke is gone: the seal goes on
+                if (!ok && !BreakSkill.GoneOther(s)) { Miss(d, _t, SealMiss.ModRefused, "자연 물체를 부수지 못함: " + s.Reason, now, "자연 물체를 부수지 못함: " + s.ResolveFailure().Shape); return; }   // 검수 1 중2 (c) / 하6: an object someone else broke is gone: the seal goes on
                 _broke = true; _ph = Ph.Settle; _subAt = now; return;   // X7 (review 하13): its drop comes and the object goes first, then the tile read again
             case Ph.Pick:
                 _ph = Ph.Settle; _subAt = now; return;   // the pickup takes a moment; then the tile is looked at again
             case Ph.GetDrop: case Ph.Take:
                 if (_todoFront.HasValue) { _t = _todoFront.Value; _todoFront = null; }
-                if (!ok) { string bf = $"({_t.x},{_t.y}) block {(_ph == Ph.Take ? "take" : "pickup")} failed: "; AIPlanner.RecordFailure(Name, $"baseseal:{_t.x},{_t.y}", bf + s.Reason, AIBrain.Goal.IsReal ? AIBrain.Goal.Text : "", now, TextFailureFacts.Of($"baseseal:{_t.x},{_t.y}", bf + s.Reason, bf + s.FailKey, bf + s.FailHead)); Log($"seal {d.Id}: block {(_ph == Ph.Take ? "take" : "pickup")} failed: {s.Reason}"); }
+                if (!ok) { string op = _ph == Ph.Take ? "take" : "pickup"; string bf = $"({_t.x},{_t.y}) block {op} failed: "; AIPlanner.RecordFailure(Name, "baseseal:#,#", $"(#,#) block {op} failed: " + s.ResolveFailure().Shape, bf + s.Reason, new[] { $"({_t.x},{_t.y})" }, AIBrain.Goal.IsReal ? AIBrain.Goal.Text : "", now); Log($"seal {d.Id}: block {op} failed: {s.Reason}"); }
                 Place(server, player, d, now); return;
             case Ph.Place:
                 if (!ok)
@@ -570,7 +570,7 @@ public class BaseSealSkill : BaseStepSkill
                     var ps = s as PlaceSkill;
                     var why = AIBaseWiden.SealMissOf(s.Reason);
                     if ((ps == null || !ps.TileFault) && why != SealMiss.NoBlocks && why != SealMiss.AccessChanged) why = SealMiss.GameRefused;
-                    Miss(d, _t, why, s.Reason, now, s.FailKey); return;
+                    Miss(d, _t, why, s.Reason, now, s.ResolveFailure().Shape); return;
                 }
                 _done++; _walled.Add(_t); AIBasePlan.Widen.SealWalled(d.Id, _t);   // 고침4: a dig-fill cell of the walks (TunnelSkill.WidenSealWalls — closed way first, filled once opened), counted for the notice
                 if (_pullFor.TryGetValue(_t, out var n) && !d.Pulls.Exists(x => x.UX == _t.x && x.UY == _t.y)) d.Pulls.Add(new WidenPull { UX = _t.x, UY = _t.y, NX = n.nx, NY = n.ny });

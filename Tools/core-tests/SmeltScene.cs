@@ -19,6 +19,7 @@ namespace SmeltScene
         public int count;
         public string mode = "take";
         public string where = "";
+        public bool whereExplicit, byCode;
         public string source = "llm:claude#1";
         public string Text = "smelt CopperBar";
     }
@@ -27,6 +28,11 @@ namespace SmeltScene
     {
         public static AIGoal Goal = new AIGoal();
         public static int GoalRevision = 1;
+    }
+
+    public static class AIExperience
+    {
+        public static void FacilityOk(AIGoal goal, string mode, string item, string where) { }
     }
 
     public class AISkill { public SkillStatus Status; }
@@ -45,7 +51,6 @@ namespace SmeltScene
 
     public static class AITestSwitches
     {
-        public static bool CraftScript = true;
         public static bool ShareEmpty = false;
     }
 
@@ -103,8 +108,8 @@ namespace SmeltScene
         }
 
         public static void TakeSeen(string key) { }
-        public static string NoteOwedOrder(string item, SmeltOrderTook took, string where, string toChest) => $"{item} owed";
-        public static string NoteOwed(string item, int owed, string where, string toChest, bool clear) => $"{item} {owed}";
+        public static OwedBatchSnap NoteOwedOrder(string item, SmeltOrderTook took, string where, string toChest) => new OwedBatchSnap(item, 1, new[] { new OwedPartSnap("other", 1, true, false) });
+        public static OwedBatchSnap NoteOwed(string item, int owed, string where, string toChest, bool clear) => new OwedBatchSnap(item, owed, new[] { new OwedPartSnap("", owed, false, true) });
         public static void MarkStepOwed(IList<(string item, int n)> items, string station = null)
         {
             LastStepOwed.Clear();
@@ -162,10 +167,14 @@ namespace SmeltScene
             public int goalRevision = -1;
             public int putUnits, received;
             public bool completed;
-            public string progressKey = "", empty, owedNote = "", noChestSaid = "";
-            public string owedRead = "", owedSource = "", owedText = "";
+            public string progressKey = "", activeStationKey = "", empty, noChestSaid = "";
+            public readonly Dictionary<string, int> putByStation = new Dictionary<string, int>(StringComparer.Ordinal);
+            public readonly List<OwedBatchSnap> owedBatches = new List<OwedBatchSnap>();
+            public List<OwedBatchSnap> owedRead;
+            public string owedSource = "", owedText = "";
             public string putDoneSource = "", putDoneText = "", putDoneStation = "", putDoneOutput = "";
             public int putDoneResults;
+            public readonly List<(string station, int results)> putDoneByStation = new List<(string, int)>();
             public string unused, unusedSource = "", unusedText = "";
             public string pickKey;
             public long pickSince;
@@ -211,7 +220,6 @@ namespace SmeltScene
             AIShare.Reset();
             AIPlayerSpikeMod.Logs.Clear();
             AIPlayerSpikeMod.Errors.Clear();
-            AITestSwitches.CraftScript = true;
             AITestSwitches.ShareEmpty = false;
             AIBody.Current = null;
             Now = 1000;

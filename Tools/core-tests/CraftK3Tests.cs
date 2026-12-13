@@ -190,12 +190,12 @@ public static class CraftK3Tests
         var q = new AIPlanQueue(); var st = new K3State();
         var craft = S("craft", "CopperHelm", 1, Anvil); var give = S("give", "CopperHelm", 1, "host");
         q.Set("llm:a#1", new List<PlanStep> { craft, give });
-        Program.Check(K3Flow.Asks(true, "goal_stalled", q, st) && !K3Flow.Asks(false, "goal_stalled", q, st) && !K3Flow.Asks(true, "plan_step_failed", q, st),
-            "K3 flow: a goal_stalled end of the plan's craft step is K3's (craftscript on); not with it off, not another trigger");
+        Program.Check(K3Flow.Asks("goal_stalled", q, st) && !K3Flow.Asks("plan_step_failed", q, st),
+            "K3 flow: the craft helper accepts goal_stalled for an eligible step, rejecting an ineligible step or another trigger");
         var q0 = new AIPlanQueue(); var g0 = S("give", "CopperHelm", 1, "host"); q0.Set("llm:a#1", new List<PlanStep> { g0 });
-        Program.Check(!K3Flow.Asks(true, "goal_stalled", q0, st), "K3 flow: not a craft step → not K3's");
+        Program.Check(!K3Flow.Asks("goal_stalled", q0, st), "K3 flow: not a craft step → not K3's");
         var qc = new AIPlanQueue(); var cc = S("craft", "CopperHelm", 1, Anvil); qc.Set("llm:a#1", new List<PlanStep> { S("give", "X", 1), cc }); qc.InsertBefore(0, new List<PlanStep> { S("craft", "CopperBar", 1) });
-        Program.Check(!K3Flow.Asks(true, "goal_stalled", qc, st), "K3 flow: a craft step code put in (P2 · C5) → not K3's");
+        Program.Check(!K3Flow.Asks("goal_stalled", qc, st), "K3 flow: a craft step code put in (P2 · C5) → not K3's");
 
         // the decision waits for the read: the plan has no goal meanwhile and is not orphaned
         var f = Base(OreShort());
@@ -205,7 +205,7 @@ public static class CraftK3Tests
         st.Pending = new K3Pending { Facts = f, Job = job, Step = craft, Source = "llm:a#1", Result = AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked }), Key = "k" };
         Program.Check(!AIPlanRules.PlanOrphaned(true, false || st.Pending != null, false, null, "llm:a#1") && AIPlanRules.PlanOrphaned(true, false, false, null, "llm:a#1"),
             "K3 flow: while the decision waits the goal-less plan is not stopped as orphaned (it would be without the wait)");
-        Program.Check(!K3Flow.Asks(true, "goal_stalled", q, st), "K3 flow: no second decision while one waits");
+        Program.Check(!K3Flow.Asks("goal_stalled", q, st), "K3 flow: no second decision while one waits");
         int plans = 0;
         Func<RememberedWayJob, bool> step = j => { if (j.Next(out var c)) { plans++; j.Feed(c, true, 18, 2, 4, ""); } return j.Done; };
         var sc1 = K3Flow.Tick(st.Pending, step); var sc = K3Flow.Tick(st.Pending, step);
@@ -221,7 +221,7 @@ public static class CraftK3Tests
         // its end: done by max_s → noted; the held step waits for the answer (keep: again → asked again when blocked again)
         Program.Check(K3Rule.EndOf(true, AIGatherHand.MaxSecondsText(240, 2, 3)) == "timeout", "K3 flow: 240 s → done (timeout)");
         st.Running = null; q.ResumeHeld();
-        Program.Check(ReferenceEquals(q.Current, craft) && K3Flow.Asks(true, "goal_stalled", q, st), "K3 flow: keep → the blocked step again; blocked again → asked again");
+        Program.Check(ReferenceEquals(q.Current, craft) && K3Flow.Asks("goal_stalled", q, st), "K3 flow: keep → the blocked step again; blocked again → asked again");
         var f2 = Base(OreShort()); f2.Round = st.Round(craft); f2.Way = Way(true, 20);
         var g2 = K3Rule.Pre(f2).Verdict == K3Verdict.Read ? K3Flow.Put(st, craft, f2.Target, "K3|k#1", "llm:a#1", "기억 5,5", 300f, 3) : null;
         Program.Check(g2 != null && st.Round(craft) == 2, "K3 flow: a second gather (round 1 < 2)");

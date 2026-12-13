@@ -469,13 +469,12 @@ public static partial class AIBasePlan
         return player != Entity.Null ? FirstFarmSoil(server, player, rec) : null;
     }
 
-    /// <summary>The farm plan and ground-fix text for the report's farm.plan field; null with baseplan.off or no farm plan at the base point.
-    /// notes: the ground fix notes the report's Gather took (FarmFixNotesTake).</summary>
-    public static string FarmReportText(List<string> notes)
+    /// <summary>The farm plan and ground-fix text for the report's farm.plan field without one-shot fix notes; null with baseplan.off or no farm plan at the base point.</summary>
+    public static string FarmReportText()
     {
         var rec = FarmRecordNow();
         if (rec == null) return null;
-        return AIFarmPlanFacts.Report(rec.Farm) + AIFarmGroundFixRun.ReportPart(rec, notes);
+        return AIFarmPlanFacts.Report(rec.Farm) + AIFarmGroundFixRun.ReportPart(rec, null);
     }
 
     /// <summary>The farm plan record of the base point the farm report part says (null: none, baseplan.off).</summary>
@@ -487,9 +486,14 @@ public static partial class AIBasePlan
     }
 
     /// <summary>The ground fix notes the farm report part says once (taken: said once), when there is that part; null none.</summary>
-    public static List<string> FarmFixNotesTake()
+    public static List<string> FarmFixNotesTake(string meId)
     {
-        return FarmRecordNow() == null ? null : AIFarmGroundFixRun.TakeNotes();
+        return FarmRecordNow() == null ? null : AIFarmGroundFixRun.TakeNotes(meId);
+    }
+
+    public static void FarmFixNotesSettled(string meId, bool taken)
+    {
+        AIFarmGroundFixRun.NotesSettled(meId, taken);
     }
 
     // ------------------------------------------------------------------ B11 the farm plan for the farm goal (6.2 PlanView)
@@ -498,6 +502,8 @@ public static partial class AIBasePlan
     /// (null: not known, the tile fits). review-b11 확인 6: the seeds a member would fetch are counted by AIFarm (its own chests).</summary>
     public sealed class FarmPlanNow
     {
+        public string BaseId = "";
+        public long RecUnix;
         public BasePlanFarm Farm;
         public readonly List<(int x, int y, string seed)> Tiles = new List<(int x, int y, string seed)>();
         public readonly Dictionary<string, List<string>> Grounds = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -629,8 +635,17 @@ public static partial class AIBasePlan
         return _brain != null && _brain.Pending(AIBasePlanFlow.FarmPlan, l.BaseId) ? "밭 구역 칸에서 일굼, 기지 설계가 밭 계획을 정하는 중" : "밭 구역 칸에서 일굼";
     }
 
+    /// <summary>True when the current base design already has a farm plan (even if Total is 0 after refit) or is still preparing/judging one (distinct from snap.plan == null).</summary>
+    internal static bool FarmPlanExistsOrPending()
+    {
+        if (!On || _world == null || !CurrentWorldLoaded) return false;
+        var l = LookNow(); var rec = _set.Find(l.BaseId);
+        if (rec == null || !rec.AtPoint(l.X, l.Y)) return false;
+        return AIBasePlanFlow.HasFarmPlanOrPending(rec, _brain != null && _brain.Pending(AIBasePlanFlow.FarmPlan, l.BaseId));
+    }
+
     /// <summary>The farm zones' rects FarmZoneOnly goes by (a design, no farm plan to go by) — null otherwise. HEAD 추가 고침: the walk to
-    /// the zone when no tile to till is in view (AIFarm.ExactCandidate).</summary>
+    /// the zone when no tile to till is in view (the farm script's ZoneOnlyWalk).</summary>
     public static List<(int x1, int y1, int x2, int y2)> FarmZoneRects(Unity.Mathematics.int2 meTile)
     {
         var rec = FarmRecAt(meTile, out _);
@@ -658,11 +673,12 @@ public static partial class AIBasePlan
             Save(null);
             if (rec.Farm.Total <= 0) return null;
         }
-        string key = $"{l.BaseId}|{rec.Unix}|{rec.Farm.Unix}|{rec.Farm.Total}|{rec.Farm.Patches.Count}";
+        var zones = new List<(int x1, int y1, int x2, int y2)>(FarmRects(rec));
+        string key = FarmPlanView.StructuralKey(rec.Farm, zones, l.BaseId, rec.Unix);
         float t = Time.realtimeSinceStartup;
         if (_planNow != null && _planNowKey == key && t - _planNowAt < 2f) return _planNow;
-        var n = new FarmPlanNow { Farm = rec.Farm };
-        n.Zones.AddRange(FarmRects(rec));
+        var n = new FarmPlanNow { BaseId = l.BaseId ?? "", RecUnix = rec.Unix, Farm = rec.Farm };
+        n.Zones.AddRange(zones);
         n.NoPatch.AddRange(FarmPlanView.NoPatchCrops(rec.Farm));
         var zoneTiles = new List<(int x, int y)>();
         if (rec.Farm.Patches.Count == 0 || n.NoPatch.Count > 0)
@@ -753,27 +769,25 @@ public static partial class AIBasePlan
     /// seeds now (BasePlanBrain.FarmMemberAsk: the host gap, the 4 an hour; the same seeds on the plan already judged for them start
     /// nothing: the words name the asking member's own seeds — mine — and what that plan made of them). The words go to the member's next
     /// report; the judgement's end goes to it later (TellFarmAskDone).</summary>
-    public static string FarmMemberAsk(World server, AIAgent member, IReadOnlyList<string> mine)
+    public static FarmAskReply FarmMemberAsk(World server, AIAgent member, IReadOnlyList<string> mine)
     {
-        if (!On || _world == null || !CurrentWorldLoaded) return "밭 계획 다시: 기지 설계가 꺼져 있거나 아직 읽지 못함";
+        if (!On || _world == null || !CurrentWorldLoaded) return new FarmAskReply(FarmAskReplyKind.Off);
         var l = LookNow(); var rec = _set.Find(l.BaseId);
-        if (rec == null || !rec.AtPoint(l.X, l.Y)) return "밭 계획 다시: 본 기지에 기지 설계가 아직 없음";
+        if (rec == null || !rec.AtPoint(l.X, l.Y)) return new FarmAskReply(FarmAskReplyKind.NoDesign);
         var seen = FarmSeenNow(server);
-        if (seen.Seeds.Count == 0) return "밭 계획 다시: 씨앗이 없어 정할 수 없음(가방이나 기지 상자에 씨앗이 있어야 함)";
+        if (seen.Seeds.Count == 0) return new FarmAskReply(FarmAskReplyKind.NoSeeds);
         var kinds = new List<string>();
         foreach (var s in seen.Seeds) if (rec.Farm == null || !rec.Farm.KeepSeeds.Contains(s)) kinds.Add(s);
         long now = NowMs;
         var tr = _brain.FarmMemberAsk(rec, l, now, UnixSec, member?.Id, kinds, out var end, () => FirstFarmSoil(server, rec));
         Log($"F8 member {member?.Name} asks the farm plan again: {(tr?.ToString() ?? end.ToString())}");
         if (end == FarmAskEnd.Same)
-            return $"밭 계획 다시: 안 함 — {_brain.MemberAskedAgo(l.BaseId, rec.Farm?.Unix ?? -1, kinds, UnixSec)}분 전 다시 정한 계획이 이미 이 씨앗들을 보고 정했음: {BasePlanFarmWords.SeedsOnPlan(rec.Farm, mine != null && mine.Count > 0 ? mine : kinds)}";
-        if (end == FarmAskEnd.NoField) return "밭 계획 다시: 기지에 아직 밭 구역이 없음 — 밭 일을 고르면 프로그램이 첫 밭 자리를 요청함";
-        if (end == FarmAskEnd.FieldWait) return "밭 계획 다시: 첫 밭 자리를 파는 중이거나 흙을 아직 읽지 못함 — 첫 밭이 생기면 씨앗을 보고 계획을 정함";
-        if (tr == null) return "밭 계획 다시: 본 기지에 기지 설계가 아직 없음";
+            return new FarmAskReply(FarmAskReplyKind.Same, _brain.MemberAskedAgo(l.BaseId, rec.Farm?.Unix ?? -1, kinds, UnixSec), BasePlanFarmWords.SeedPlaces(rec.Farm, mine != null && mine.Count > 0 ? mine : kinds));
+        if (end == FarmAskEnd.NoField) return new FarmAskReply(FarmAskReplyKind.NoField);
+        if (end == FarmAskEnd.FieldWait) return new FarmAskReply(FarmAskReplyKind.FieldWait);
+        if (tr == null) return new FarmAskReply(FarmAskReplyKind.NoDesign);
         long left = Math.Max(1, (_brain.Flow.NextAllowed(AIBasePlanFlow.FarmPlan, l.BaseId, JudgeWhy.HostAgain, now) - now + 999) / 1000);
-        return tr == JudgeTrig.Later ? $"밭 계획 다시: 요청함 — 방금 판단해서 {left}초 뒤 정함" : tr == JudgeTrig.Merged ? "밭 계획 다시: 이미 정하는 중"
-            : tr == JudgeTrig.Limited ? $"밭 계획 다시: 이번 한 시간 판단 {AIBasePlanFlow.HourJudges}번을 다 써서 지금은 못 함" : tr == JudgeTrig.Refused ? "밭 계획 다시: 판단을 받지 못함"
-            : "밭 계획 다시: 요청함 — 기지 설계가 지금 씨앗으로 밭 계획을 다시 정함";
+        return new FarmAskReply(FarmAskReplyKind.Asked, trig: tr.Value, leftSec: left);
     }
 
     /// <summary>Minutes since a member-asked farm judgement of the main base ended on its plan now with every one of these seed kinds
@@ -790,12 +804,12 @@ public static partial class AIBasePlan
     static void TellFarmAskDone()
     {
         if (_brain == null || _brain.MemberAskDone.Count == 0) return;
-        foreach (var (id, text) in _brain.MemberAskDone)
+        foreach (var (id, done) in _brain.MemberAskDone)
         {
             var a = AIAgent.ById(id);
-            Log($"F8 judgement end for {(a?.Name ?? id)}: {text}");
+            Log($"F8 judgement end for {(a?.Name ?? id)}: {AIBasePlanFlow.FormatFarmAskDone(done)}");
             if (a == null) continue;
-            using (AIAgent.Enter(a)) AIPlanner.AddEvent(text, true);
+            using (AIAgent.Enter(a)) AIPlanner.AddEventRecord(EventRecord.BaseWorldFarmAskDone(done), force: true);
         }
         _brain.MemberAskDone.Clear();
     }

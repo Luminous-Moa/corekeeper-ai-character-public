@@ -242,15 +242,22 @@ public static class K1Flow
 public sealed class K1TakeHeld
 {
     public string Key = "";
-    public string Source = "";   // 검수 N1 (review-2): the plan (goal source) it was held for — another plan's same take gets nothing
+    public string Source = "";   // the plan (goal source) it was held for — another plan's same take gets nothing
+    public string ActiveStationKey = "";
     public int PutUnits, Received;
-    public string OwedNote = "";
+    public readonly List<OwedBatchSnap> OwedBatches = new List<OwedBatchSnap>();
     public readonly List<(string item, int n)> Cleared = new List<(string, int)>(), OwedItems = new List<(string, int)>();
-    public bool Any => PutUnits > 0 || Received > 0 || Cleared.Count > 0 || OwedItems.Count > 0;
-    public void CopyTo(ref int putUnits, ref int received, List<(string item, int n)> cleared, ref string owedNote, List<(string item, int n)> owedItems)
+    public bool Any => PutUnits > 0 || Received > 0 || Cleared.Count > 0 || OwedItems.Count > 0 || !string.IsNullOrEmpty(ActiveStationKey);
+    public void CopyTo(ref int putUnits, ref int received, List<(string item, int n)> cleared, List<OwedBatchSnap> owedBatches, List<(string item, int n)> owedItems)
     {
-        putUnits = PutUnits; received = Received; owedNote = OwedNote ?? "";
+        putUnits = PutUnits; received = Received;
+        owedBatches.Clear(); owedBatches.AddRange(OwedBatches);
         cleared.Clear(); cleared.AddRange(Cleared); owedItems.Clear(); owedItems.AddRange(OwedItems);
+    }
+    public void CopyTo(ref int putUnits, ref int received, List<(string item, int n)> cleared, List<OwedBatchSnap> owedBatches, List<(string item, int n)> owedItems, ref string activeStationKey)
+    {
+        CopyTo(ref putUnits, ref received, cleared, owedBatches, owedItems);
+        activeStationKey = ActiveStationKey ?? "";
     }
 }
 public sealed class K1TakeCarry

@@ -133,16 +133,18 @@ public static partial class AIShare
         catch (Exception e) { AIPlayerSpikeMod.LogError("chestsort: carried return failed (none)", e); return null; }
     }
 
-    // ---------------------------------------------------------------- 규칙 7: me.bag_defer ("" when off or nothing carried)
-    internal static string DeferJson(Func<string, string> esc)
+    internal static List<MeBagDeferEntry> CaptureDeferCarry()
     {
-        if (!AITestSwitches.ChestSortActive || !AITestSwitches.ChestSortDefer) return "";
+        if (!AITestSwitches.ChestSortActive || !AITestSwitches.ChestSortDefer) return null;
         try
         {
-            string text = AIChestSortDefer.BagText(_defer.Of(AIAgent.Cur.Name));
-            return text == "" ? "" : $"\"bag_defer\":\"{(esc == null ? text : esc(text))}\",";
+            var raw = _defer.Of(AIAgent.Cur.Name);
+            if (raw == null || raw.Count == 0) return null;
+            var list = new List<MeBagDeferEntry>(raw.Count);
+            for (int i = 0; i < raw.Count; i++) list.Add(new MeBagDeferEntry(raw[i].item, raw[i].n));
+            return list;
         }
-        catch { return ""; }
+        catch { return null; }
     }
 
     // ---------------------------------------------------------------- AIShare.Tick's line
@@ -204,7 +206,7 @@ public static partial class AIShare
             if (!_deferFails.Fail(me, item)) { AIPlayerSpikeMod.Log($"STORE-DEFER {me}: the deposit of carried {item} failed ({_deferFails.Of(me, item)}/{AIChestSortDefer.FailMax} in a row)"); return; }
             _defer.Remove(me, item); _deferDirty = true; DeferSave();
             AIPlayerSpikeMod.Log($"STORE-DEFER {me}: carried {item} let go — its deposit failed {AIChestSortDefer.FailMax} times in a row (it stays in the bag)");
-            AIPlanner.AddEvent(AIChestSortDefer.LetGoText(item), true);
+            AIPlanner.AddEventRecord(EventRecord.StorageDeferLetGo(item), force: true);
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("chestsort: carried deposit failure note failed", e); }
     }
@@ -215,6 +217,11 @@ public static partial class AIShare
         _deferIdleItem.Remove(AIAgent.Cur.Name);
         if (!ok) DeferDepositFailed(it);
     }
-    // review-ds1 C7: the no-chest words — an item only carried (no owed of it) is mine, put off for the base
-    internal static string DeferNoChestWho(string item, bool owedOf) => DeferActive && !owedOf && _defer.Count(AIAgent.Cur.Name, item) > 0 ? AIChestSortDefer.NoChestWho(true) : AIChestSortDefer.NoChestWho(false);
+    internal static void DeferIdleYield()
+    {
+        if (!DeferActive) return;
+        _deferIdleItem.Remove(AIAgent.Cur.Name);
+    }
+    // Returns true when the item is only carried (no owed entries) and deferred for the base.
+    internal static bool DeferCarriedOnly(string item, bool owedOf) => DeferActive && !owedOf && _defer.Count(AIAgent.Cur.Name, item) > 0;
 }

@@ -127,7 +127,7 @@ public static class GraveAgainTests
         Program.Check(clr == 2 && !AIDownLossRules.GroundLeft(o2) && !AIDownLossRules.GroundLeft(o3) && !jo.Contains("pick_up_with") && !jo.Contains("missing_on_ground_near") && jo.Contains("\"missing\":{\"WoodSword\":3}")
             && AIGroundPool.At(new List<DownLoss> { o2, o3 }, -17, 0).Count == 0,
             "확인실기: room and nothing picked up — the place's ground notes go after that one visit (missing stays as not come): " + jo);
-        string gt = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIGoalText.cs"));
+        string gt = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "Core", "AIGoalText.cs"));
         Program.Check(gt.Contains("g.kind == GoalKind.Grave && g.groundVisit ? $\"바닥에 남은 내 물건 줍기") && gt.IndexOf("g.groundVisit") < gt.IndexOf("내 무덤 열기")
             && File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIGrave.cs")).Contains("g.groundVisit = true;"),
             "확인실기: the ground visit's goal text says '바닥에 남은 내 물건 줍기' (not '내 무덤 열기 — 가서 휘둘러 맞힘')");

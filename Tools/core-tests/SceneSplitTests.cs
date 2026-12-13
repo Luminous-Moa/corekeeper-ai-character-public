@@ -12,7 +12,7 @@ public static class SceneSplitTests
 {
     public static void Run()
     {
-        SplitReplay();
+        SplitJournal();
         Shapes();
         TruncatedMark();
     }
@@ -45,29 +45,33 @@ public static class SceneSplitTests
     }
 
     // the 32 KB cut: AIBrain.State._offerTiles (121 of 169 scenes in the live run)
-    static void SplitReplay()
+    static void SplitJournal()
     {
         const string key = "s:AIBrain.State._offerTiles";
         var d = new SortedDictionary<string, (int x, int y)>(StringComparer.Ordinal);
         for (int i = 0; i < 2500; i++) d["tile:" + i.ToString("D5")] = (i, -i);
         string whole1 = DictText(d);
-        var js = new AIJournals();
-        js.Apply(L("ai1", 1, true, Entries(key, d)));
+        var first = L("ai1", 1, true, Entries(key, d)).ToJson();
         // revision 2: one entry changed, one gone, one new (only those go into the line)
         d["tile:00007"] = (70, 70); d.Remove("tile:00008"); d["tile:99999"] = (9, 9);
         string whole2 = DictText(d);
-        js.Apply(L("ai1", 2, false, new[]
+        var second = L("ai1", 2, false, new[]
         {
             new KeyValuePair<string, string>(AIWStateParts.EntryKey(key, AISceneJson.Str("tile:00007")), "{\"Item1\":70,\"Item2\":70}"),
             new KeyValuePair<string, string>(AIWStateParts.EntryKey(key, AISceneJson.Str("tile:00008")), null),
             new KeyValuePair<string, string>(AIWStateParts.EntryKey(key, AISceneJson.Str("tile:99999")), "{\"Item1\":9,\"Item2\":9}"),
-        }));
-        var at1 = new AIReplayWorld(new AIWorldRecord { StateRev = 1 }, js, "ai1").Get(key);
-        var at2 = new AIReplayWorld(new AIWorldRecord { StateRev = 2 }, js, "ai1").Get(key);
-        Program.Check(whole1.Length > AIWStateParts.BigText && at1 == whole1,
-            $"SCENE-SPLIT: a state field longer than 32 KB replays as its whole text from its entries ({whole1.Length} chars; got {(at1 == null ? "null" : at1.Length + " chars" + (at1.Length <= 4 ? " '" + at1 + "'" : ""))})");
-        Program.Check(at2 == whole2 && at1 != at2, "SCENE-SPLIT: each revision replays its own entries (changed, removed, added entry)");
-        Program.Check(js.State["ai1"].EntriesAt(2, key + "|").Count == 2500, "SCENE-SPLIT: the journal finds a split field's entries by its field (2500 at revision 2)");
+        }).ToJson();
+        var play = AIScenePlay.Read(new[] { first, second });
+        var state = play.Journals.StateOf("ai1");
+        string prefix = key + "|";
+        string Compose(long rev) => AIWStateParts.Compose(state.At(key, rev), state.EntriesAt(rev, prefix)
+            .Select(kv => new KeyValuePair<string, string>(kv.Key.Substring(prefix.Length), kv.Value)).ToList());
+        var at1 = Compose(1);
+        var at2 = Compose(2);
+        Program.Check(play.Errors.Count == 0 && state.KnownAt(1) && whole1.Length > AIWStateParts.BigText && at1 == whole1,
+            $"SCENE-SPLIT: a state field longer than 32 KB reassembles as its whole text from its entries ({whole1.Length} chars; got {(at1 == null ? "null" : at1.Length + " chars" + (at1.Length <= 4 ? " '" + at1 + "'" : ""))})");
+        Program.Check(state.KnownAt(2) && at2 == whole2 && at1 != at2, "SCENE-SPLIT: each revision uses its own entries (changed, removed, added entry)");
+        Program.Check(state.EntriesAt(2, prefix).Count == 2500, "SCENE-SPLIT: the journal finds a split field's entries by its field (2500 at revision 2)");
     }
 
     static List<KeyValuePair<string, string>> E(params (string k, string v)[] e) => e.Select(x => new KeyValuePair<string, string>(x.k, x.v)).ToList();
@@ -84,8 +88,9 @@ public static class SceneSplitTests
 
     static void TruncatedMark()
     {
-        var s = new AIScene { W = new AIWorldRecord() };
-        s.W.Marks.Add("truncated(AIBrain.State._offerTiles)");
-        Program.Check(s.Marks().Contains("truncated(AIBrain.State._offerTiles)"), "SCENE-SPLIT: a field cut at the hard cap marks its scene (not exact)");
+        var src = Repo.Read(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIWState.cs"));
+        Program.Check(src.Contains("AIWText.StateParts(f.S[i], entries, out b.SMarker[i], out b.STrunc[i])")
+            && src.Contains("if (b.STrunc[i]) { d.Marks.Add(\"truncated(\" + a.Key + \")\"); Interlocked.Increment(ref Truncated); }"),
+            "SCENE-SPLIT: the writer marks and counts a field cut at the hard cap");
     }
 }

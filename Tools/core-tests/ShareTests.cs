@@ -465,7 +465,7 @@ public static class ShareTests
         int goalIf = comp < 0 ? -1 : inv.IndexOf("if (move.goal != null && ReferenceEquals(move.goal, AIGoals.Goal)", comp, StringComparison.Ordinal);
         int hook = comp < 0 ? -1 : inv.IndexOf("AIShare.NoteStored(world, move.chest", comp, StringComparison.Ordinal);
         Program.Check(comp > 0 && hook > comp && hook < goalIf, "S28 wiring. AIInventory.Completed notes a confirmed store before the goal check (a goal-less errand empties the owed ledger too — dev-3a 알림 2)");
-        Program.Check(sm.Contains("AISmelt.SplitBeforeSend(w, p, _x, live)") && sm.Contains("public static bool TakeFactsForMe(out int takeableMine, out int comingMine)") && sm.Contains("public static string OwedAfterStep(string source, string goalText)")
+        Program.Check(sm.Contains("AISmelt.SplitBeforeSend(w, p, _x, live)") && sm.Contains("public static bool TakeFactsForMe(out int takeableMine, out int comingMine)") && sm.Contains("public static IReadOnlyList<OwedBatchSnap> OwedAfterStep(string source, string goalText)")
             && Src("AIShare.Shares.cs").Contains("public static bool HeldByOthers(string item)") && sh.Contains("res.Add(new PlanStep(\"store\", kv.Key, n, spot.Key));"),
             "S28 wiring. split again right before sending; TakeFactsForMe / OwedAfterStep; AIShare.HeldByOthers; deposit steps are store <item> <n> chest:x,y");
         Program.Check(sm.Contains("AIShare.MarkStepOwed(so.owedItems, k?.key)") && inv.Contains("AIShare.NoteGaveAway(world, player, move.beforeFrom.objectID, moved, move.mode == \"give\" ? move.recipientName : \"\")") && sh.Contains("Registry.OwedForOthers(AIAgent.Cur.Name, item)"),
@@ -514,7 +514,7 @@ public static class ShareTests
             "P8-L5. the new one busy → go; no snapshot → go; a host goal → go; place 2 with one new idle → 1");
         string pl = Src("AIPlaces.cs");
         int gd = pl.IndexOf("public static bool GoalDone(", StringComparison.Ordinal), sk = pl.IndexOf("string skip = ShareSkip(server, player, g, t);", gd, StringComparison.Ordinal), cnt = pl.IndexOf("AIBody.InventoryCounts(server, player).TryGetValue(g.item, out int have);", gd, StringComparison.Ordinal);
-        Program.Check(gd > 0 && sk > gd && sk < cnt && pl.Contains("if (!AITestSwitches.CraftScript || g == null || t == null || t.Shape != null) return null;") && pl.Contains("foreach (var p in s.Placed) if (p.item == g.item && p.t >= s.Start) return null;   // already placing: decided")
+        Program.Check(gd > 0 && sk > gd && sk < cnt && pl.Contains("if (g == null || t == null || t.Shape != null) return null;") && pl.Contains("foreach (var p in s.Placed) if (p.item == g.item && p.t >= s.Start) return null;   // already placing: decided")
             && pl.Contains("AIShare.StationsOfKind(kind).FindAll(b => AIShare.SameBase(b.X, b.Y, t.Center.x, t.Center.y))"),
             "P8 wiring. AIPlaceGoal.GoalDone asks the place check before the first one goes down (craftscript on, not a shape, only stations in the shared base)");
     }

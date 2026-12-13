@@ -14,7 +14,6 @@ public static partial class AllocTests
         Expansions();
         Areas();
         Reach();
-        Json();
     }
 
     // a random cost grid: -1 wall (no way), else 1..9; some tiles "open the edge"
@@ -238,36 +237,6 @@ public static partial class AllocTests
         long t0 = GC.GetAllocatedBytesForCurrentThread(); spread.Invoke(null, new object[] { gg, (24, 24), okk, null }); long nw = GC.GetAllocatedBytesForCurrentThread() - t0;
         t0 = GC.GetAllocatedBytesForCurrentThread(); OldGuard57738.SpreadOld(gg, (24, 24), okk); long od = GC.GetAllocatedBytesForCurrentThread() - t0;
         Program.Check(nw < 2401 + 400 && od > 3 * nw, $"AL7. one Spread of 49x49: {nw} B now (the result and the call), {od} B in the 57738b56 copy");
-    }
-
-    // ---------------------------------------------------------------- A6: the decision body's string escape
-    static void Json()
-    {
-        Program.Check(SrcCut.JsonCut.Missing == null, "AL8a. the srccut of AIBrain.Q (and its builder field) found its members: " + (SrcCut.JsonCut.Missing ?? "yes"));
-        if (SrcCut.JsonCut.Missing != null) return;
-        var r = new Random(77); int same = 0, total = 0;
-        string pool = "가나다 abc\"\\\n\r\t{}[],:é" + (char)1 + (char)0x1f + (char)0x7f + (char)0x2028 + (char)0xD83D + (char)0xDE00;
-        for (int k = 0; k < 3000; k++)
-        {
-            var sb0 = new StringBuilder(); int len = r.Next(k % 50 == 0 ? 5000 : k % 997 == 0 ? 70000 : 80);   // now and then past QKeepChars
-            for (int i = 0; i < len; i++) sb0.Append(r.Next(4) == 0 ? (char)r.Next(0, 0x30) : pool[r.Next(pool.Length)]);
-            string x = sb0.ToString();
-            total++; if (SrcCut.JsonCut.Q(x) == OldQ57738.Q(x)) same++;   // one after another: the thread's builder held the text before
-        }
-        bool newThrows = false, oldThrows = false;
-        try { SrcCut.JsonCut.Q(null); } catch (NullReferenceException) { newThrows = true; }
-        try { OldQ57738.Q(null); } catch (NullReferenceException) { oldThrows = true; }
-        bool afterNull = SrcCut.JsonCut.Q("a\"b") == OldQ57738.Q("a\"b");
-        Program.Check(same == total && newThrows && oldThrows && afterNull, $"AL8b. Q on the thread's builder = the 57738b56 Q ({same}/{total} texts in a row: quotes, backslashes, control characters, Korean, surrogates, 70000 characters; null throws as before and the next text is right)");
-        string loop = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Loop.Input.cs")).Replace("\r\n", "\n");
-        int a = loop.IndexOf("private static IEnumerable<int> BuildJsonSteps(");
-        string body = a < 0 ? "" : loop.Substring(a, loop.IndexOf("\n    }\n", a) - a);
-        Program.Check(body.Contains("var sb = new StringBuilder(size);") && System.Text.RegularExpressions.Regex.Matches(body, @"Append\(Q\(").Count == 5,
-            "AL8c. BuildJsonSteps makes its builder at the body's size once; its five texts go through Q as before");
-        var big = new string('가', 20000); SrcCut.JsonCut.Q(big);
-        long t0 = GC.GetAllocatedBytesForCurrentThread(); SrcCut.JsonCut.Q(big); long nw = GC.GetAllocatedBytesForCurrentThread() - t0;
-        t0 = GC.GetAllocatedBytesForCurrentThread(); OldQ57738.Q(big); long od = GC.GetAllocatedBytesForCurrentThread() - t0;
-        Program.Check(nw < 2 * 20002 + 100 && od > 2 * nw, $"AL8d. Q of a 20000-character text: {nw} B now (the text only), {od} B with the old Q (its own builder grown from 16, and the text)");
     }
 
     static string First(string a, string b)

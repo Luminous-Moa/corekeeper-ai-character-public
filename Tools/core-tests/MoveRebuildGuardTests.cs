@@ -35,6 +35,19 @@ public static class MoveRebuildGuardTests
         ("BandRefuseFor", new Regex(@"\bBandRefuseFor\b", RegexOptions.Compiled)),
         ("AnyWalkCloseOn", new Regex(@"\bAnyWalkCloseOn\b", RegexOptions.Compiled)),
         ("WalkStaysIn", new Regex(@"\bWalkStaysIn\b", RegexOptions.Compiled)),
+        // 4x4 map retirement (keep live AITravel.TestOnlyNothingNew and AITravel.SeenCellsNow)
+        ("SeenTile", new Regex(@"\bSeenTile\b", RegexOptions.Compiled)),
+        ("SeenCount", new Regex(@"\bSeenCount\b", RegexOptions.Compiled)),
+        ("VisitedCount", new Regex(@"\bVisitedCount\b", RegexOptions.Compiled)),
+        ("SnapshotSeen", new Regex(@"\bSnapshotSeen\b", RegexOptions.Compiled)),
+        ("AIMemory.TestOnlyNothingNew", new Regex(@"\bAIMemory\.TestOnlyNothingNew\b", RegexOptions.Compiled)),
+        ("CellsNow", new Regex(@"\bCellsNow\b", RegexOptions.Compiled)),
+        // Legacy explore retirement
+        ("ExploreTargets", new Regex(@"\bExploreTargets\b", RegexOptions.Compiled)),
+        ("lExplore", new Regex(@"\blExplore\b", RegexOptions.Compiled)),
+        // Legacy view novelty retirement (keep DeepForwardNovelty / NoveltyRect / ForwardAndTotalNovelty)
+        ("AITravel.Novelty", new Regex(@"\bAITravel\.Novelty\b", RegexOptions.Compiled)),
+        ("Novelty(", new Regex(@"\bNovelty\s*\(", RegexOptions.Compiled)),
     };
 
     public static void Run()
@@ -131,6 +144,36 @@ public static class MoveRebuildGuardTests
             + (legacyHits.Count > 0 ? " LEGACY: " + string.Join(", ", legacyHits) : ""));
     }
 
+    static List<string> ScanRetiredPatterns(string rel, string text)
+    {
+        var hits = new List<string>();
+        string[] lines = text.Replace("\r\n", "\n").Split('\n');
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i];
+            for (int p = 0; p < RetiredPatterns.Length; p++)
+            {
+                if (RetiredPatterns[p].pattern.IsMatch(line))
+                    hits.Add($"{rel}:{i + 1} [{RetiredPatterns[p].label}]");
+            }
+        }
+        return hits;
+    }
+
+    static bool HasAIMemoryTestOnlyNothingNewDecl(string text)
+    {
+        var root = CSharpSyntaxTree.ParseText(text).GetRoot();
+        foreach (var cls in root.DescendantNodes().OfType<ClassDeclarationSyntax>())
+        {
+            if (cls.Identifier.ValueText != "AIMemory") continue;
+            foreach (var f in cls.Members.OfType<FieldDeclarationSyntax>())
+                if (f.Declaration.Variables.Any(v => v.Identifier.ValueText == "TestOnlyNothingNew")) return true;
+            foreach (var p in cls.Members.OfType<PropertyDeclarationSyntax>())
+                if (p.Identifier.ValueText == "TestOnlyNothingNew") return true;
+        }
+        return false;
+    }
+
     static void Mrg2_NoRetiredSymbolsOrTextReread()
     {
         var files = Directory.GetFiles(ScriptsDir, "*.cs", SearchOption.AllDirectories);
@@ -140,21 +183,56 @@ public static class MoveRebuildGuardTests
         foreach (string file in files)
         {
             string rel = Path.GetRelativePath(ScriptsDir, file).Replace('\\', '/');
-            string[] lines = File.ReadAllText(file).Replace("\r\n", "\n").Split('\n');
-            for (int i = 0; i < lines.Length; i++)
-            {
-                string line = lines[i];
-                for (int p = 0; p < RetiredPatterns.Length; p++)
-                {
-                    if (RetiredPatterns[p].pattern.IsMatch(line))
-                        hits.Add($"{rel}:{i + 1} [{RetiredPatterns[p].label}]");
-                }
-            }
+            string text = File.ReadAllText(file);
+            hits.AddRange(ScanRetiredPatterns(rel, text));
+            if (HasAIMemoryTestOnlyNothingNewDecl(text))
+                hits.Add($"{rel} [AIMemory.TestOnlyNothingNew decl]");
         }
 
-        Program.Check(hits.Count == 0,
-            $"MRG2. Scripts/ has 0 retired symbols or text re-reads across {RetiredPatterns.Length} patterns (hits={hits.Count})"
-            + (hits.Count > 0 ? " HITS: " + string.Join(", ", hits.Take(10)) : ""));
+        // Synthetic negative self-verification: each newly added retired pattern MUST fire when present.
+        var negCases = new (string label, string snippet, bool checkDecl)[]
+        {
+            ("SeenTile", "class X { void F() { AIMemory.SeenTile(0, 0); } }", false),
+            ("SeenCount", "class X { int F() => AIMemory.SeenCount(); }", false),
+            ("VisitedCount", "class X { int F() => AIMemory.VisitedCount(); }", false),
+            ("SnapshotSeen", "class X { void F() { AIMemory.SnapshotSeen(); } }", false),
+            ("AIMemory.TestOnlyNothingNew", "class X { bool F() => AIMemory.TestOnlyNothingNew; }", false),
+            ("AIMemory.TestOnlyNothingNew decl", "public static partial class AIMemory { public static bool TestOnlyNothingNew; }", true),
+            ("CellsNow", "class X { void F() { var x = AIMemory.CellsNow(); } }", false),
+            ("ExploreTargets", "class X { void F() { ExploreTargets(); } }", false),
+            ("lExplore", "class X { public List<int> lExplore; }", false),
+            ("AITravel.Novelty", "class X { int F() => AITravel.Novelty(default); }", false),
+            ("Novelty( def", "class AITravel { internal static int Novelty(int2 t) => 0; }", false),
+            ("Novelty( call", "class X { int F() => Novelty(p); }", false),
+        };
+        var negMissed = new List<string>();
+        foreach (var nc in negCases)
+        {
+            bool caught = nc.checkDecl
+                ? HasAIMemoryTestOnlyNothingNewDecl(nc.snippet)
+                : ScanRetiredPatterns("neg.cs", nc.snippet).Count > 0;
+            if (!caught) negMissed.Add(nc.label);
+        }
+
+        // Synthetic positive self-verification: live symbols that share substrings MUST NOT fire.
+        var posCases = new (string label, string snippet)[]
+        {
+            ("AITravel.TestOnlyNothingNew", "public static partial class AITravel { internal static bool TestOnlyNothingNew; static bool F() => AITravel.TestOnlyNothingNew; }"),
+            ("AITravel.SeenCellsNow", "class X { void F() { foreach (var c in AITravel.SeenCellsNow()) {} } }"),
+            ("DeepForwardNovelty+NoveltyRect", "class X { int F() { var r = AIViewRect.NoveltyRect(a, b); return AITravel.DeepForwardNovelty(c, d) + g.ForwardAndTotalNovelty(0,0,1,0,0,0,1,1); } }"),
+        };
+        var posFalseHits = new List<string>();
+        foreach (var pc in posCases)
+        {
+            if (ScanRetiredPatterns("pos.cs", pc.snippet).Count > 0 || HasAIMemoryTestOnlyNothingNewDecl(pc.snippet))
+                posFalseHits.Add(pc.label);
+        }
+
+        Program.Check(hits.Count == 0 && negMissed.Count == 0 && posFalseHits.Count == 0,
+            $"MRG2. Scripts/ has 0 retired symbols or text re-reads across {RetiredPatterns.Length} patterns (hits={hits.Count}, negMissed={negMissed.Count}, posFalse={posFalseHits.Count})"
+            + (hits.Count > 0 ? " HITS: " + string.Join(", ", hits.Take(10)) : "")
+            + (negMissed.Count > 0 ? " NEG_MISSED: " + string.Join(", ", negMissed) : "")
+            + (posFalseHits.Count > 0 ? " POS_FALSE: " + string.Join(", ", posFalseHits) : ""));
     }
 
     static void Mrg3_TunnelFilesIndependentOfWayLayer()

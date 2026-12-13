@@ -1,9 +1,9 @@
-// The per-character state in the scene W layer (scene replay 설계 3판 2.3, 2.4, 2.5, 3.5; S0w).
+// Per-character state and memory journals.
 //  - S fields (AIWFields): captured at each preparation's observation into the agent's state journal ("s:<field>",
 //    AIWText). A field whose text equals its default (a new State's) is left out; the play file has the defaults once
 //    ({"j":"sdef"}).
 //  - M fields: the memory journal of the character (AIJournal, kind "mem"): at the observation the changed fields are
-//    compared entry by entry and the changes become one revision; the scene names it (W.memRev). Big sets that change
+//    compared entry by entry and the changes become one revision (memRev). Big sets that change
 //    often are written by hooks where they change (Note: AIMemory seen / visited / ores, the travel map, known tiles);
 //    for them only the entry count is compared at the observation (a load or a clear the hooks did not see). Every
 //    observation also checks one M field in full against the journal, in turn (3.5 completeness): a difference is
@@ -95,7 +95,7 @@ public static class AIWState
     /// <summary>The M fields written by hooks (Note) where they change: big and changing every second.</summary>
     public static readonly string[] HookedFields =
     {
-        "AIMemory.State._seen", "AIMemory.State._visited", "AIMemory.State._ores", "AITravel.State.Map", "AIKnowledge.State.tiles",
+        "AIMemory.State._ores", "AITravel.State.Map", "AIKnowledge.State.tiles",
     };
 
     static List<Acc> _s, _m;
@@ -275,8 +275,7 @@ public static class AIWState
     ///    whole capture sends that copy followed by those notes (absolute values in order: the field as it is at the
     ///    capture). A field whose collection object changed since is frozen whole again at the capture instead;
     ///  - the view's tiles go into the tile journal (the capture then finds them unchanged).
-    /// Until it is done a preparation's capture is left out (Ready false: the scene is marked noCapture(warm), it has no
-    /// wide W and names no revision, so a replay that needs one says missing; nothing in the journals is skipped).
+    /// Until the warm-up is done, the observation is marked noCapture(warm) and closes no revision.
     /// </summary>
     sealed class WarmState
     {
@@ -427,7 +426,7 @@ public static class AIWState
     /// <summary>The capture's frozen parts (main thread fills them, the writer reads them).</summary>
     public sealed class Frame
     {
-        public string Agent; public long Seq; public bool Reset; public string LastScene;
+        public string Agent; public long Seq; public bool Reset;
         public object[] S; public bool[] SHave;
         public int SCheck = -1; public object SCheckFresh;
         public object[] M; public byte[] MKind; public int[] MCount;   // MKind: 0 none, 1 unchanged, 2 frozen, 3 hooked count, 4 hooked full
@@ -451,7 +450,7 @@ public static class AIWState
         var ma = MainOf(agent);
         _owners.Clear(); _inFreeze = true;
         TakeNeedReset(agent, ma);
-        var f = new Frame { Agent = agent.Id, Seq = ++ma.Seq, Reset = !ma.Synced, LastScene = AISceneLog.LastId(agent.Id) };
+        var f = new Frame { Agent = agent.Id, Seq = ++ma.Seq, Reset = !ma.Synced };
         f.Notes = ma.Notes; ma.Notes = new List<NoteEntry>();
         if (f.Reset) f.Notes.Clear();
         // F2: a whole capture uses its warm-up (the copies are in the caches; the hooked fields' whole copies and notes here)
@@ -790,7 +789,7 @@ public static class AIWState
                     if (fixedN > 0)
                     {
                         Interlocked.Increment(ref MemCheckMismatch);
-                        d.Events.Add(AIScene.EventJson("memcheck", f.LastScene ?? "", AIScene.F("field", a.Key), AIScene.F("fixed", fixedN), AIScene.F("rev", b.MemPending)));
+                        d.Events.Add(AIScene.EventJson("memcheck", "", AIScene.F("field", a.Key), AIScene.F("fixed", fixedN), AIScene.F("rev", b.MemPending)));
                     }
                 }
                 catch (Exception e) { AISceneLog.BgLog("SCENES: memory check " + a.Key + " failed: " + e.Message); }
@@ -815,8 +814,7 @@ public static class AIWState
         return d;
     }
 
-    // ---- S as a journal (2.11 크기): a scene names the revision of its observation (W.stateRev) and the file carries
-    // only the fields that changed since the agent's last observation
+    // The state journal carries only fields that changed since the agent's last observation.
 
     static long StateTick(BgAgent b, bool reset, Dictionary<string, string> now, string agent, out AIJournal.Line line)
     {

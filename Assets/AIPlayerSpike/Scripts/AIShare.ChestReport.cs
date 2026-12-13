@@ -27,14 +27,19 @@ public static partial class AIShare
     // the role word ahead of an on-site chest line: "[광물] ", "" off / outside the main base / a spare / the roles not made or not Live
     public static string ChestRoleWord(ObjectID kind, int x, int y)
     {
-        if (!AITestSwitches.ChestSortActive) return "";
+        string tag = ChestRoleOf(kind, x, y).Text;
+        return tag == "" ? "" : tag + " ";
+    }
+    // the same role as a value (None in every case the word is "")
+    public static ChestRoleFact ChestRoleOf(ObjectID kind, int x, int y)
+    {
+        if (!AITestSwitches.ChestSortActive) return ChestRoleFact.None;
         try
         {
-            if (!AIChestSortBase.BaseAt(x, y, out var b) || ScopeOfBase(b) != ChestSortScope.Full) return "";
-            if (!_roledAt.TryGetValue(b.Id ?? "", out var e) || !e.live || e.roles == null || !e.roles.Assigned || !e.roles.Roled) return "";
-            string tag = AIChestReport.Tag(e.roles, AIPlaces.ObjectId("chest", kind.ToString(), x, y));
-            return tag == "" ? "" : tag + " ";
+            if (!AIChestSortBase.BaseAt(x, y, out var b) || ScopeOfBase(b) != ChestSortScope.Full) return ChestRoleFact.None;
+            if (!_roledAt.TryGetValue(b.Id ?? "", out var e) || !e.live || e.roles == null || !e.roles.Assigned || !e.roles.Roled) return ChestRoleFact.None;
+            return AIChestReport.TagRole(e.roles, AIPlaces.ObjectId("chest", kind.ToString(), x, y));
         }
-        catch { return ""; }
+        catch { return ChestRoleFact.None; }
     }
 }

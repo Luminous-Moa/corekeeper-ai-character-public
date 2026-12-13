@@ -14,10 +14,125 @@ using System.Collections.Generic;
 using System.Linq;
 
 public enum OwedStorePick { AsBefore, ToBaseChest, Held, Split }
+public enum OwedStoreHeldKind { SingleNoChest = 0, SingleTableFull = 1, SingleRouteFail = 2, ListNoChest = 3, CheckError = 4 }
+
+// Immutable snapshot of why an owed store step was held instead of walking outside shared bases.
+public sealed class OwedStoreHeldFact
+{
+    private static readonly IReadOnlyList<(string Item, int Held, int Own)> EmptyList = Array.AsReadOnly(new (string, int, int)[0]);
+
+    public OwedStoreHeldKind Kind { get; }
+    public string SingleItem { get; }
+    public int SingleHeld { get; }
+    public int SingleOwn { get; }
+    public IReadOnlyList<(string Item, int Held, int Own)> List { get; }
+    public ChestTableAge TableAge { get; }
+    public StoreFullChests FullAt { get; }
+    public OwedTriedChests Tried { get; }
+
+    public OwedStoreHeldFact(
+        OwedStoreHeldKind kind,
+        string singleItem = "",
+        int singleHeld = 0,
+        int singleOwn = 0,
+        IReadOnlyList<(string Item, int Held, int Own)> list = null,
+        ChestTableAge tableAge = null,
+        StoreFullChests fullAt = null,
+        OwedTriedChests tried = null)
+    {
+        Kind = kind;
+        SingleItem = singleItem ?? "";
+        SingleHeld = singleHeld;
+        SingleOwn = singleOwn;
+        if (list == null || list.Count == 0)
+        {
+            List = EmptyList;
+        }
+        else
+        {
+            var copy = new (string, int, int)[list.Count];
+            for (int i = 0; i < list.Count; i++) copy[i] = (list[i].Item ?? "", list[i].Held, list[i].Own);
+            List = Array.AsReadOnly(copy);
+        }
+        TableAge = tableAge ?? ChestTableAge.None;
+        FullAt = fullAt ?? StoreFullChests.None;
+        Tried = tried ?? OwedTriedChests.None;
+    }
+
+    public static readonly OwedStoreHeldFact Error = new OwedStoreHeldFact(OwedStoreHeldKind.CheckError);
+}
+
+// One base chest a held store would have tried, as memory knew it then (Known false: not in memory).
+public sealed class OwedTriedChest
+{
+    public int X { get; }
+    public int Y { get; }
+    public bool Known { get; }
+    public bool Opened { get; }
+    public long OpenedUnix { get; }
+    public int Free { get; }
+    public int Has { get; }
+
+    public OwedTriedChest(int x, int y, bool known, bool opened = false, long openedUnix = 0, int free = 0, int has = 0)
+    {
+        X = x;
+        Y = y;
+        Known = known;
+        Opened = opened;
+        OpenedUnix = openedUnix;
+        Free = free;
+        Has = has;
+    }
+}
+
+// The base chests a held store would try in the deposit's order: the first ones each found no way (with what memory saw in them
+// at NowUnix) and how many more were not measured. None: not asked (no words).
+public sealed class OwedTriedChests
+{
+    private static readonly IReadOnlyList<OwedTriedChest> EmptyChests = Array.AsReadOnly(new OwedTriedChest[0]);
+    public static readonly OwedTriedChests None = new OwedTriedChests(false, "", 0, null, 0);
+
+    public bool Asked { get; }
+    public string Item { get; }
+    public long NowUnix { get; }
+    public IReadOnlyList<OwedTriedChest> Chests { get; }
+    public int NotMeasured { get; }
+
+    private OwedTriedChests(bool asked, string item, long nowUnix, IList<OwedTriedChest> chests, int notMeasured)
+    {
+        Asked = asked;
+        Item = item ?? "";
+        NowUnix = nowUnix;
+        if (chests == null || chests.Count == 0) Chests = EmptyChests;
+        else
+        {
+            var copy = new OwedTriedChest[chests.Count];
+            for (int i = 0; i < chests.Count; i++) copy[i] = chests[i] ?? new OwedTriedChest(0, 0, false);
+            Chests = Array.AsReadOnly(copy);
+        }
+        NotMeasured = notMeasured;
+    }
+
+    public static OwedTriedChests Of(string item, long nowUnix, IList<OwedTriedChest> chests, int notMeasured)
+        => new OwedTriedChests(true, item, nowUnix, chests, notMeasured);
+
+    // " — 길을 못 찾은 기지 상자: (2,-12)(빈 칸 있다고 봄, 미룸 5분 전 봄) · …"; none tried: " — 빈 칸 있다고 본 기지 상자 없음"; not asked: ""
+    public string Text
+    {
+        get
+        {
+            if (!Asked) return "";
+            if (Chests.Count == 0) return " — 빈 칸 있다고 본 기지 상자 없음";
+            var l = new List<(int x, int y, string seen)>(Chests.Count);
+            foreach (var c in Chests)
+                l.Add((c.X, c.Y, c.Known ? AIStockWords.SeenWords(c.Opened, c.OpenedUnix, true, c.Free, Item, c.Has, NowUnix, "미룸") : ""));
+            return " — " + AIStockWords.OtherChestsWords(l, "길을 못 찾은 기지 상자") + (NotMeasured > 0 ? $" · 그 밖에 길을 재 보지 않은 기지 상자 {NotMeasured}곳" : "");
+        }
+    }
+}
 
 public sealed class OwedStoreFacts
 {
-    public bool On;           // the 공용 ledger runs (AITestSwitches.CraftScript)
     public string Do;         // the step's verb
     public bool CodeStep;     // a step code put in (deposit / tidy / route: a kind) — never this rule
     public string Where;      // the step's where as written
@@ -32,12 +147,37 @@ public static class AIOwedStore
     public static bool NoWhere(string where) => string.IsNullOrEmpty(where) || where == "null";
     // 검수 하-1: DepositChestIn finds none for no way or no room as last seen — the words fit both
     public const string NoChestWords = "넣을 수 있는 기지 상자(길과 자리가 있는 것)가 없어 들고 있음";
+    public const string RouteFailWords = "넣으러 간 기지 상자에 넣지 못했고 지금 그 기지에 다른 상자가 없어 들고 있음 — 길이 열리거나 빈 칸이 생기면 넣을 수 있음";
     // K5: the base's role and spare chests all full by its table (a fact known before a walk): when the table was read before the deferral
-    // ("미룸 3분 전"), the chests (AIStoreRoute.FullAtWords)
-    public static string TableFullWords(string age, string fullAt)
-        => $"기지 상자 모두 빈 칸 없다고 봄(상자 표{(string.IsNullOrEmpty(age) ? "" : $"는 미룸 {age} 읽음")}){fullAt} — 빈 칸이 생기거나 상자를 더 놓으면 넣을 수 있음, 들고 있음";
+    // ("미룸 3분 전"), the chests (StoreFullChests)
+    public static string TableFullWords(ChestTableAge tableAge, StoreFullChests fullAt)
+    {
+        string age = tableAge?.Text ?? "";
+        return $"기지 상자 모두 빈 칸 없다고 봄(상자 표{(age == "" ? "" : $"는 미룸 {age} 읽음")}){fullAt?.Text ?? ""} — 빈 칸이 생기거나 상자를 더 놓으면 넣을 수 있음, 들고 있음";
+    }
     // 검수 하-4: the check failed after another's share was known — held, never the old path (it may be a chest outside the bases)
     public const string FailedText = "아직 안 넣음 — 남의 몫이 든 보관을 판단하다 오류가 나서 들고 있음, 기지 상자에 닿으면 넣음 — 이미 미뤄 둠, 다시 store를 부르지 않아도 됨";
+
+    public static string FormatHeldFact(OwedStoreHeldFact f)
+    {
+        if (f == null || f.Kind == OwedStoreHeldKind.CheckError) return FailedText;
+        switch (f.Kind)
+        {
+            case OwedStoreHeldKind.ListNoChest:
+            {
+                var list = new List<(string item, int held, int own)>(f.List.Count);
+                for (int i = 0; i < f.List.Count; i++) list.Add((f.List[i].Item, f.List[i].Held, f.List[i].Own));
+                return HeldText(list);
+            }
+            case OwedStoreHeldKind.SingleTableFull:
+                return HeldText(f.SingleItem, f.SingleHeld, f.SingleOwn, TableFullWords(f.TableAge, f.FullAt));
+            case OwedStoreHeldKind.SingleRouteFail:
+                return HeldText(f.SingleItem, f.SingleHeld, f.SingleOwn, RouteFailWords);
+            case OwedStoreHeldKind.SingleNoChest:
+            default:
+                return HeldText(f.SingleItem, f.SingleHeld, f.SingleOwn, NoChestWords + f.Tried.Text);
+        }
+    }
 
     // 검수 중-2: the start gate's turn (the plan's gate and Apply's step 1): AsBefore → the step starts as it is (false; nothing else — a
     // store with no another's share is never held); ToBaseChest → route, starts; Split → split, starts (its first step); Held → held (true)
@@ -61,7 +201,7 @@ public static class AIOwedStore
 
     public static OwedStorePick Pick(OwedStoreFacts f)
     {
-        if (f == null || !f.On || f.Do != "store" || f.CodeStep || !NoWhere(f.Where)) return OwedStorePick.AsBefore;
+        if (f == null || f.Do != "store" || f.CodeStep || !NoWhere(f.Where)) return OwedStorePick.AsBefore;
         if (string.IsNullOrEmpty(f.Item) || f.Item == "null" || f.Item == "none" || f.Bag <= 0 || f.OwedOthers <= 0) return OwedStorePick.AsBefore;
         return f.BaseChest ? OwedStorePick.ToBaseChest : OwedStorePick.Held;
     }
@@ -86,9 +226,9 @@ public static class AIOwedStore
     // with no owed for others: 'store <item>' (the old path); one with: its owed count into the base chest the deposit picks
     // ('store <item> <n> chest:x,y') and the rest of it 'store <item>' (the old path; its own gate sees no owed then), or, no base chest,
     // held — nothing of it stored now, my part of it stays in the bag too (N3-mixed). null: not this case (no owed item: as before)
-    public static OwedSplit Split(bool on, string d, bool codeStep, string where, string item, int slot, IList<OwedBagItem> bag)
+    public static OwedSplit Split(string d, bool codeStep, string where, string item, int slot, IList<OwedBagItem> bag)
     {
-        if (!on || d != "store" || codeStep || !NoWhere(where) || !(string.IsNullOrEmpty(item) || item == "null" || item == "none") || slot >= 0 || bag == null) return null;
+        if (d != "store" || codeStep || !NoWhere(where) || !(string.IsNullOrEmpty(item) || item == "null" || item == "none") || slot >= 0 || bag == null) return null;
         if (!bag.Any(b => b != null && b.Bag > 0 && b.OwedOthers > 0)) return null;
         var r = new OwedSplit();
         foreach (var b in bag)

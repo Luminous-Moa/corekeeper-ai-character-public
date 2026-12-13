@@ -16,7 +16,7 @@ public sealed class AskedPiece
     public string Key = "", Item = "", Kind = "", Owner = "", Chest = "";
     public int Variation, Slot, Dur, Max;
     public bool AtChest;
-    public string PlanUse = "";
+    public GearPlanUse PlanUse = GearPlanUse.None;
     public static AskedPiece Of(GearPiece p) => new AskedPiece { Key = p.Key, Item = p.Item, Kind = p.Kind, Owner = p.Owner, Chest = p.Chest, Variation = p.Variation, Slot = p.Slot, Dur = p.Amount, Max = p.Max, AtChest = p.At == GearAt.Chest, PlanUse = p.PlanUse };
 }
 
@@ -58,7 +58,7 @@ public static class AIUnusedAsk
     public sealed class Result
     {
         public readonly List<(string u, GearPiece p, Judge v, string w)> Taken = new List<(string, GearPiece, Judge, string)>();
-        public readonly List<(string u, string why)> Refused = new List<(string, string)>();
+        public readonly List<GearRefusal> Refused = new List<GearRefusal>();
         public readonly List<GearPiece> NoAnswer = new List<GearPiece>();   // shown, still there, no value taken: Q2 (a) once more after 30 minutes
         public string Event;
     }
@@ -67,7 +67,7 @@ public static class AIUnusedAsk
     {
         var r = new Result(); var answered = new HashSet<string>(StringComparer.Ordinal);
         bool mine = asked != null && asked.Report == report;
-        if (bad != null) foreach (var b in bad) r.Refused.Add((b, "꼴이 아님(u번호: keep|share|unused)"));
+        if (bad != null) foreach (var b in bad) r.Refused.Add(new GearRefusal(b, GearRefuseKind.BadForm));
         if (gear != null)
         {
             var keys = new List<string>(gear.Keys);
@@ -75,15 +75,15 @@ public static class AIUnusedAsk
             int n = 0;
             foreach (var u in keys)
             {
-                if (++n > GearMax) { r.Refused.Add((u, $"{GearMax}개 넘음")); continue; }
-                if (!mine || !asked.Shown.TryGetValue(u, out var ap)) { r.Refused.Add((u, "이 보고 번호 아님")); continue; }
+                if (++n > GearMax) { r.Refused.Add(new GearRefusal(u, GearRefuseKind.OverMax, limit: GearMax)); continue; }
+                if (!mine || !asked.Shown.TryGetValue(u, out var ap)) { r.Refused.Add(new GearRefusal(u, GearRefuseKind.NotThisReport)); continue; }
                 answered.Add(u);
                 var cur = now?.Invoke(ap);
-                if (cur == null) { r.Refused.Add((u, "그 칸에 없음")); continue; }
-                if (cur.Max > 0 && cur.Amount > ap.Dur) { r.Refused.Add((u, "다른 조각(내구도가 실을 때보다 높음)")); continue; }
+                if (cur == null) { r.Refused.Add(new GearRefusal(u, GearRefuseKind.NotThere)); continue; }
+                if (cur.Max > 0 && cur.Amount > ap.Dur) { r.Refused.Add(new GearRefusal(u, GearRefuseKind.OtherPiece)); continue; }
                 string w = gear[u];
-                if (w != "keep" && cur.Guard) { r.Refused.Add((u, "손·고른 손·하나뿐인 도구·정리 운반 — keep만")); r.NoAnswer.Add(cur); continue; }
-                if (w != "keep" && cur.PlanUse != "") { r.Refused.Add((u, cur.PlanUse + "가 씀 — keep만")); r.NoAnswer.Add(cur); continue; }
+                if (w != "keep" && cur.Guard) { r.Refused.Add(new GearRefusal(u, GearRefuseKind.Guarded)); r.NoAnswer.Add(cur); continue; }
+                if (w != "keep" && cur.PlanUse.Any) { r.Refused.Add(new GearRefusal(u, GearRefuseKind.PlanUse, planUse: cur.PlanUse)); r.NoAnswer.Add(cur); continue; }
                 r.Taken.Add((u, cur, JudgeOf(w, ap.AtChest), w));
             }
         }
@@ -91,21 +91,73 @@ public static class AIUnusedAsk
         r.Event = Event(r);
         return r;
     }
-    // "gear: u1 안 씀·u3 나눔 받음(옮김 기다림 — X7a · X7b가 옮김), u2 씀, u4 나눔 = 그대로 둠 / u9 거절(이 보고 번호 아님)"; null when nothing
     public static string Event(Result r)
     {
-        var mark = new List<string>(); var use = new List<string>(); var refused = new List<string>();
-        foreach (var t in r.Taken)
+        if (r == null) return null;
+        var taken = new (string u, Judge v, string w)[r.Taken.Count];
+        for (int i = 0; i < r.Taken.Count; i++) taken[i] = (r.Taken[i].u, r.Taken[i].v, r.Taken[i].w);
+        return FormatEvent(taken, r.Refused);
+    }
+
+    public static string FormatEvent(IReadOnlyList<(string u, Judge v, string w)> taken, IReadOnlyList<GearRefusal> refused)
+    {
+        var mark = new List<string>(); var use = new List<string>(); var refList = new List<string>();
+        if (taken != null)
         {
-            if (t.v == Judge.Unused) mark.Add($"{t.u} 안 씀"); else if (t.v == Judge.Share) mark.Add($"{t.u} 나눔");
-            else use.Add(t.w == "share" ? $"{t.u} 나눔 = 그대로 둠" : $"{t.u} 씀");
+            for (int i = 0; i < taken.Count; i++)
+            {
+                var t = taken[i];
+                if (t.v == Judge.Unused) mark.Add($"{t.u} 안 씀");
+                else if (t.v == Judge.Share) mark.Add($"{t.u} 나눔");
+                else use.Add(t.w == "share" ? $"{t.u} 나눔 = 그대로 둠" : $"{t.u} 씀");
+            }
         }
-        foreach (var x in r.Refused) refused.Add($"{x.u} 거절({x.why})");
+        if (refused != null)
+        {
+            for (int i = 0; i < refused.Count; i++) if (refused[i] != null) refList.Add($"{refused[i].U} 거절({refused[i].Why})");
+        }
         var head = new List<string>();
         if (mark.Count > 0) head.Add(string.Join("·", mark) + " 받음(옮김 기다림)");
         if (use.Count > 0) head.Add(string.Join(", ", use));
-        if (head.Count == 0 && refused.Count == 0) return null;
-        return "gear: " + string.Join(", ", head) + (head.Count > 0 && refused.Count > 0 ? " / " : "") + string.Join(", ", refused);
+        if (head.Count == 0 && refList.Count == 0) return null;
+        return "gear: " + string.Join(", ", head) + (head.Count > 0 && refList.Count > 0 ? " / " : "") + string.Join(", ", refList);
+    }
+}
+
+public enum GearRefuseKind { BadForm = 1, OverMax = 2, NotThisReport = 3, NotThere = 4, OtherPiece = 5, Guarded = 6, PlanUse = 7 }
+
+// One gear answer entry refused: its u number as written, why, the limit it went past (OverMax) and what of a plan uses the piece (PlanUse).
+public sealed class GearRefusal
+{
+    public string U { get; }
+    public GearRefuseKind Kind { get; }
+    public int Limit { get; }
+    public GearPlanUse PlanUse { get; }
+
+    public GearRefusal(string u, GearRefuseKind kind, int limit = 0, GearPlanUse planUse = null)
+    {
+        U = u ?? "";
+        Kind = kind;
+        Limit = limit;
+        PlanUse = planUse ?? GearPlanUse.None;
+    }
+
+    public string Why
+    {
+        get
+        {
+            switch (Kind)
+            {
+                case GearRefuseKind.BadForm: return "꼴이 아님(u번호: keep|share|unused)";
+                case GearRefuseKind.OverMax: return $"{Limit}개 넘음";
+                case GearRefuseKind.NotThisReport: return "이 보고 번호 아님";
+                case GearRefuseKind.NotThere: return "그 칸에 없음";
+                case GearRefuseKind.OtherPiece: return "다른 조각(내구도가 실을 때보다 높음)";
+                case GearRefuseKind.Guarded: return "손·고른 손·하나뿐인 도구·정리 운반 — keep만";
+                case GearRefuseKind.PlanUse: return PlanUse.Text + "가 씀 — keep만";
+                default: return "";
+            }
+        }
     }
 }
 

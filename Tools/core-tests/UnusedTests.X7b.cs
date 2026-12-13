@@ -88,7 +88,7 @@ public static partial class UnusedTests
         string inv = BagTidyTests.Src("AIInventory.cs"), menu = BagTidyTests.Src("AIInventoryMenu.cs"), sort = BagTidyTests.Src("AIShare.ChestSortIdle.cs"), share = BagTidyTests.Src("AIShare.Deposits.cs"), cs = BagTidyTests.Src("AIBrain.CraftScript.cs"),
             carry = BagTidyTests.Src("AIPlanner.UnusedCarry.cs");
         Check(inv.Contains("&& (_move.errandSlot < 0 || i - inv[0].startIndex == _move.errandSlot)) sources.Add(i);") && inv.Contains("if (_move.errandSlot >= 0 && _move.mode == \"errand_take\" && !ErrandGearSlot(world)) return ErrandEnd(world, SkillStatus.Failed, $\"{AIUnusedMove.SlotGone}")
-            && menu.Contains("string currentKey, int slot = -1, int variation = -1, int dur = -1)") && menu.Contains("errandSlot = slot, errandVariation = variation, errandDur = dur };") && menu.Contains("if (frame.errandSlot >= 0) { move.errandSlot = frame.errandSlot;"),
+            && menu.Contains("string currentKey, int slot = -1, int variation = -1, int dur = -1, string customHead = null)") && menu.Contains("errandSlot = slot, errandVariation = variation, errandDur = dur };") && menu.Contains("if (frame.errandSlot >= 0) { move.errandSlot = frame.errandSlot;"),
             "X7b wiring 5-2: errandSlot — IdleTakeRow names the slot, the errand takes that slot only (else the chest's slot of the three, else it fails with SlotGone)");
         Check(sort.Contains("AIPlanner.UnusedChestMarks(rows, pf.UnusedMarks);") && sort.Contains("d.Sort.Count, d.Sort.From, currentKey, d.Sort.Slot, d.Sort.Variation, d.Sort.Dur)")
             && sort.Contains("if (t.Slot >= 0) AIPlanner.UnusedCarryTaken(") && sort.Contains("(reason ?? \"\").Contains(AIUnusedMove.SlotGone)) AIPlanner.UnusedTakeGone(")

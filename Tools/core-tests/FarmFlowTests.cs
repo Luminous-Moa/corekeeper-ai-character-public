@@ -158,7 +158,7 @@ public static class FarmFlowTests
         }
         // FF-src: FarmSkill.Tick is the flow's Step and the old order is gone from it (the order is in AIFarmFlow.cs)
         {
-            string f = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs"), fl = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "Core", "AIFarmFlow.cs");
+            string f = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.Skills.cs"), fl = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "Core", "AIFarmFlow.cs");
             string src = File.Exists(f) ? File.ReadAllText(f) : "", flow = File.Exists(fl) ? File.ReadAllText(fl) : "";
             int tick = src.IndexOf("public override BodyInput Tick(", src.IndexOf("public partial class FarmSkill", StringComparison.Ordinal), StringComparison.Ordinal);
             string body = tick < 0 ? "" : src.Substring(tick, Math.Max(0, src.IndexOf("private World _w;", tick, StringComparison.Ordinal) - tick));
@@ -172,7 +172,7 @@ public static class FarmFlowTests
                 && !src.Contains("private BodyInput Aimed(");
             Program.Check(ok, "FF-src. AIFarm.cs: FarmSkill.Tick reads the body and hands the tick to AIFarmFlow.Step (no walk / press order left in it); Act goes through AIFarmFlow.Out");
         }
-        FF8(); FF23(); FF24(); FF25(); FF26(); FF51(); FF52(); FF53(); FF27(); FF28(); FF29(); FF30(); FF31(); FF32(); FF39(); FF40();
+        FF8(); FF23(); FF24(); FF25(); FF26(); FF51(); FF52(); FF53(); FF54(); FF55(); FF56(); FF27(); FF28(); FF29(); FF30(); FF31(); FF32(); FF39(); FF40();
         FarmRotateTests.Run();   // farmflow C3: the fake game's equipment, the sender model, the rotate (FF33-)
         FarmSizeTests.Run();     // farmflow C4: the size of each press (FF12-FF16, FF42, FF43)
     }
@@ -205,7 +205,7 @@ public static class FarmFlowTests
         var me = new float2(1f, 0f); var t = new int2(0, 0); var left = new float2(-1f, 0f);
         bool Same(FarmInput a, FarmInput b) => a.move.Equals(b.move) && a.face.Equals(b.face) && a.point.Equals(b.point) && a.primary == b.primary && a.secondary == b.secondary
             && a.aim == b.aim && a.hasPoint == b.hasPoint && a.slot == b.slot;
-        var walk = AIFarmFlow.Out(FarmAct.Walk(new float2(0.6f, 0.8f)), 3, me, t, false, 0, null);
+        var walk = AIFarmFlow.Out(FarmAct.Walk(new FarmWalkInput { Move = new float2(0.6f, 0.8f) }), 3, me, t, false, 0, null);
         var sel = AIFarmFlow.Out(FarmAct.Select(), 3, me, t, false, 0, null);
         var aimTool = AIFarmFlow.Out(FarmAct.Aimed(true), 3, me, t, false, 0, null);
         var aimHit = AIFarmFlow.Out(FarmAct.Aimed(true), 1, me, t, true, 0, null);
@@ -307,6 +307,82 @@ public static class FarmFlowTests
         var end = RunFlow(g, 60f);
         Program.Check(end.Stop == FarmStop.AllTiles && end.End == FarmEnd.Done && end.Why == AIFarmFlow.OtherDid && g.PressTimes.Count == 0,
             $"FF53. one tile done by someone else, the other needing nothing: ended {end.Stop}/{end.End} ({end.Why}), no press");
+    }
+
+    // FF54: in reach while holding a door -> FarmAct.Walk keeps Move/Face/UsePress/Nudge through Out -> re-checks Off(true) after door closes
+    static void FF54()
+    {
+        var wiIn = new FarmWalkInput { Move = new float2(0.5f, 0f), Face = new float2(0f, 1f), UsePress = 7, Nudge = 1 };
+        var walkOut = AIFarmFlow.Out(FarmAct.Walk(wiIn), 3, new float2(1f, 0f), new int2(0, 0), false, 0, null);
+        bool outOk = !walkOut.Finish && walkOut.Input.move.Equals(wiIn.Move) && walkOut.Input.face.Equals(wiIn.Face)
+            && walkOut.Input.usePress == 7 && walkOut.Input.nudge == 1 && walkOut.Input.slot == -1;
+        string farmSrc = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.Skills.cs"));
+        bool actCopies = farmSrc.Contains("usePress = o.Input.usePress") && farmSrc.Contains("nudge = o.Input.nudge") && farmSrc.Contains("face = o.Input.face");
+
+        // Subcase 1: enters walk, moves into reach while holding door, emits Walk(Face/UsePress/Nudge), then arrives inside reach
+        var g1 = Game("hoe", 1, new float2(1.4f, 0f), new int2(0, 0));
+        g1.DoorHoldFrames = 2; g1.DoorFace = new float2(0f, 1f); g1.DoorUsePress = 7; g1.DoorNudge = 1; g1.DoorPostBody = new float2(0.9f, 0f);
+        var f1 = new FlowView(g1.Tiles.Count); g1.View = f1; f1.Start(0f);
+        g1.Now = 0f; var a1 = f1.Step(g1, 0f);   // StartWalk + 1st door hold frame
+        g1.Body = new float2(0.9f, 0f); // now within reach, still holding door
+        g1.Now = 0.1f; var a2 = f1.Step(g1, 0.1f); // 2nd door hold frame while needWalk==false, NavOn==true
+        g1.Now = 0.2f; var a3 = f1.Step(g1, 0.2f); // door released -> WalkTick(arriveNow:true) -> Arrived -> Off(true) re-check -> Select
+        bool sub1 = a1.Kind == FarmActKind.Walk && a2.Kind == FarmActKind.Walk
+            && a2.Face.Equals(new float2(0f, 1f)) && a2.UsePress == 7 && a2.Nudge == 1
+            && f1.NavOn == false && a3.Kind == FarmActKind.Select && Has(g1.Trace, "Off True 0.90,0.00");
+
+        // Subcase 2: after door closes body ended outside reach (2.0,0) -> Off(true) re-check skips tile (NotReached)
+        var g2 = Game("hoe", 1, new float2(1.4f, 0f), new int2(0, 0), new int2(3, 0));
+        g2.DoorHoldFrames = 1; g2.DoorFace = new float2(1f, 0f); g2.DoorUsePress = 9; g2.DoorPostBody = new float2(2.0f, 0f);
+        g2.ArriveAt = new float2(2.0f, 0f); g2.ArriveFrames = 0;
+        var f2 = new FlowView(g2.Tiles.Count); g2.View = f2; f2.Start(0f);
+        g2.Now = 0f; var b1 = f2.Step(g2, 0f);   // door hold frame sets DoorPostBody=(2.0,0)
+        g2.Now = 0.1f; var b2 = f2.Step(g2, 0.1f); // arrives at (2.0,0) -> Off(true) -> NotReached -> advances to (3,0)
+        bool sub2 = b1.Kind == FarmActKind.Walk && b1.UsePress == 9 && g2.Fails.Contains("(0,0) NotReached") && b2.Kind != FarmActKind.Aim;
+
+        Program.Check(outOk && actCopies && sub1 && sub2,
+            $"FF54. door hold in reach: Out/Act copy Face/UsePress/Nudge ({outOk}/{actCopies}); held while NavOn and re-checked via Off(true) ({sub1}/{sub2})");
+    }
+
+    // FF55: tile completed or changed mid-walk -> Next stops walk cleanly and clears NavOn
+    static void FF55()
+    {
+        var g = Game("hoe", 1, new float2(5f, 0f), new int2(0, 0), new int2(3, 0));
+        var flow = new FlowView(g.Tiles.Count); g.View = flow; flow.Start(0f);
+        g.Now = 0f; var s1 = flow.Step(g, 0f);
+        bool walkingBefore = s1.Kind == FarmActKind.Walk && flow.NavOn;
+        g.At(new int2(0, 0)).Top = FakeFarmGame.Top.Dug; // completed mid-walk
+        g.Now = 0.1f; var s2 = flow.Step(g, 0.1f);
+        bool stopped = !flow.NavOn && Has(g.Trace, "StopWalk") && flow.Index == 1 && s2.Kind != FarmActKind.Finish;
+        Program.Check(walkingBefore && stopped,
+            $"FF55. mid-walk tile completed/changed: Next calls StopWalk and clears NavOn ({walkingBefore}/{stopped})");
+    }
+
+    // FF56 (N4): hit harvest with Reached=true inside the 0.1 slack band (NeedWalk==false, Arrive==false) while NavOn==true
+    // arrives without NotReached skip and proceeds to Select/Aim.
+    static void FF56()
+    {
+        var g = Game("harvest", 1, new float2(1.0f, 0f), new int2(0, 0), new int2(3, 0));
+        g.SelectionAttack = true;
+        g.Crop(new int2(0, 0), true);
+        g.Crop(new int2(3, 0), true);
+        var f = new FlowView(g.Tiles.Count); g.View = f; f.Start(0f);
+        // Step 1: arrive cleanly first so _approach.Reached becomes true (via walk from 2.0 to 1.0).
+        g.Body = new float2(2.0f, 0f);
+        g.ArriveAt = new float2(1.0f, 0f); g.ArriveFrames = 1;
+        g.Now = 0f; var s1 = f.Step(g, 0f); // StartWalk + Moving
+        g.Now = 0.1f; var s2 = f.Step(g, 0.1f); // Arrived at (1.0, 0) -> Reached=true -> Select
+        // Step 2: simulate pushed out then walking back with door hold, ending in hit slack band (0.9, 0.55):
+        // InHit((0.9, 0.55), reached: true) == true (NeedWalk==false), while InHit((0.9, 0.55), reached: false) == false (Arrive==false).
+        g.Body = new float2(2.0f, 0.55f);
+        g.DoorHoldFrames = 1; g.DoorFace = new float2(0f, 1f); g.DoorUsePress = 5; g.DoorPostBody = new float2(0.9f, 0.55f);
+        g.Now = 0.2f; var s3 = f.Step(g, 0.2f); // starts walk + door hold moves body to (0.9, 0.55)
+        g.Now = 0.3f; var s4 = f.Step(g, 0.3f); // needWalk==false, NavOn==true -> Arrived -> Arrive==false but !needWalk -> keeps swinging!
+        bool slackBand = AIFarmApproach.InHit(new float2(0.9f, 0.55f), true) && !AIFarmApproach.InHit(new float2(0.9f, 0.55f), false);
+        bool ok = slackBand && s1.Kind == FarmActKind.Walk && s2.Kind == FarmActKind.Select && s3.Kind == FarmActKind.Walk
+            && !f.NavOn && f.Index == 0 && !g.Fails.Contains("(0,0) NotReached")
+            && (s4.Kind == FarmActKind.Select || s4.Kind == FarmActKind.Aim);
+        Program.Check(ok, $"FF56. hit harvest Reached=true in 0.1 slack band with NavOn=true arrives and swings without NotReached skip (s4={s4.Kind} idx={f.Index} fails=[{string.Join(",", g.Fails)}])");
     }
 
     // FF27 (review T2): no stand around the tile (every neighbour blocked): skipped as no stand, the next tile pressed
@@ -434,7 +510,7 @@ public static class FarmFlowTests
             && heldEmpty.Done && heldEmpty.Want == 0 && !C2(heldEmpty, true)
             && !freeEmpty.Done && freeEmpty.Options("plant").Count == 1 && noSeeds.Done;
         string src = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs"));
-        bool wire = src.Contains("if (!AIFarmPlotOrder.FieldIdle(s.ripe.Count, s.dry.Count, s.empty.Count, s.SeedsAvail, s.Want, hoeFree, hoeHeld.Count)) return false;")   // farmflow C3: D1 (FF39)
+        bool wire = src.Contains("if (!AIFarmPlotOrder.FieldIdle(s.ripe.Count, s.dry.Count, s.empty.Count, s.SeedsAvail, s.Want, hoeFree, hoeHeld.Count))")   // farmflow C3: D1 (FF39)
             && src.Contains("AIFarmPlotOrder.SortPlot(t, hasCrop, hasCrop && c.ripe, watered, held, s.empty, s.bare, s.ripe, s.growing, s.dry);");
         Program.Check(ok && wire, "FF30. C2-1: only held tiles left -> done (C2: open with no option); held + a ripe / dry / free empty with a seed -> open; a planting-held plot with a seed -> done (Want 0)");
     }
@@ -456,19 +532,16 @@ public static class FarmFlowTests
         bool out1 = av.FarmTileHeld("hoe", t.x, t.y, At(129f)) && !av.FarmTileHeld("hoe", t.x, t.y, At(132f));
         var offered = new List<int2> { t }; offered.RemoveAll(p => av.FarmTileHeld("hoe", p.x, p.y, At(131f)));
         var second = Hold(131f);
-        string why2 = av.FarmAvoidedText("hoe", "일구기", new[] { (t.x, t.y) }, At(131f));
+        string why2 = av.FarmHeldText("hoe", new[] { (t.x, t.y) }, At(131f));
         var rec2 = av.AskFarmTile(WayChooser.Named, t.x, t.y, "hoe", At(131f)).Rec;
-        bool out2 = rec2 != null && rec2.Count == 2 && why2 != null && why2.Contains("(0,0)(다시 실패, 10분 뺌)")
+        bool out2 = rec2 != null && rec2.Count == 2 && why2.Contains("다시 실패한 1칸은 10분")
             && av.FarmTileHeld("hoe", t.x, t.y, At(131f + 599f)) && !av.FarmTileHeld("hoe", t.x, t.y, At(131f + 601f));
         var otherAct = av.NoteFarmTile(At(200f), t.x, t.y, WayReason.FarmHold, "water", 255, "x", "x");
         var otherTile = av.NoteFarmTile(At(200f), 9, 9, WayReason.FarmHold, "hoe", 255, "x", "x");
         bool ok = first.AvoidSecs.Count == 1 && first.AvoidSecs[0] == av.P.FarmSeconds && out1 && offered.Count == 1
             && second.AvoidSecs.Count == 1 && second.AvoidSecs[0] == av.P.FarmAgainSeconds && out2
             && av.Cap(otherAct) == av.P.FarmSeconds && av.Cap(otherTile) == av.P.FarmSeconds;
-        string src = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs"));
-        string memSrc = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.Memory.cs"));
-        bool wire = src.Contains("FarmAvoidedText(request.Mode, avoided)") && memSrc.Contains("mem.FarmAvoidedText(mode, AILifeWords.Mode(\"farm\", mode),");
-        Program.Check(ok && wire, $"FF32. C2-1: the same tile held back again in the same act: {first.AvoidSecs[0]:0}s, then {(second.AvoidSecs.Count > 0 ? second.AvoidSecs[0] : -1):0}s ('{why2}'); another act / tile 120s");
+        Program.Check(ok, $"FF32. C2-1: the same tile held back again in the same act: {first.AvoidSecs[0]:0}s, then {(second.AvoidSecs.Count > 0 ? second.AvoidSecs[0] : -1):0}s ('{why2}'); another act / tile 120s");
     }
 
     // FF39 (farmflow C3, review D1): a farm goal without an act whose only work left is new plots and every new plot tile
@@ -503,11 +576,10 @@ public static class FarmFlowTests
         string one = av.FarmHeldText("hoe", new[] { (0, 0) }, At(10f));
         av.NoteFarmTile(At(130f), 1, 0, WayReason.FarmHold, "hoe", 255, "막힘", "막힘");
         string again = av.FarmHeldText("hoe", new[] { (1, 0) }, At(140f));
-        string avLine = av.FarmAvoidedText("hoe", "일구기", new[] { (1, 0) }, At(140f));
         string src = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs"));
-        bool words = one.Contains("120초 뒤 다시 고름") && again.Contains("다시 실패한 1칸은 10분") && avLine != null && avLine.Contains("(1,0)(다시 실패, 10분 뺌)");
+        bool words = one.Contains("120초 뒤 다시 고름") && again.Contains("다시 실패한 1칸은 10분");
         bool wire = src.Contains("FarmHeldText(k, s.held[k])") && src.Contains("FarmHeldText(g.mode, held)") && !src.Contains("AIFarmAvoid");
-        Program.Check(words && wire, $"FF40. D2: held tiles' time words: '{one}' / '{again}'; the summary, the done words and the options' line use AIWayMemory");
+        Program.Check(words && wire, $"FF40. D2: held tiles' time words: '{one}' / '{again}'; the summary and the done words use AIWayMemory");
     }
 
     // FF31 (N3): the hit target's crop gone counts as its harvest even when the cell read saw it unripe (no PlantCD for a
@@ -531,7 +603,7 @@ public static class FarmFlowTests
         }
         var n = Scene(false); var endN = RunFlow(n, 60f);
         var o = Scene(true); var endO = RunFlow(o, 60f);
-        string f = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs");
+        string f = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.Skills.cs");
         string src = File.Exists(f) ? File.ReadAllText(f) : "";
         bool wire = src.Contains("if (AIFarmRange.HitHarm(r, tiles, t).Count == 0) return;") && !src.Contains("if (r.UnripeGone.Count == 0) return;");
         bool ok = core && wire && endN.End == FarmEnd.Done && !Has(n.Log, "FARM WARNING") && Has(n.Log, "(0,0) done after 1 press(es)")

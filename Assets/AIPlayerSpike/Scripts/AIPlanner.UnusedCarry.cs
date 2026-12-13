@@ -50,7 +50,7 @@ public static partial class AIPlanner
         if (!AITestSwitches.ChestSortActive) return;
         var j = UnusedJudged(); if (j == null || j.Get(key) == null) return;
         j.Forget(key); _unusedWorld.Dirty = true; UnusedSave();
-        AddEvent($"unused: {item} 상자 칸 {slot} 표시 지움 — 그 칸에도 같은 상자 다른 칸에도 없음", true);
+        AddEventRecord(EventRecord.StorageUnusedChestGone(item, slot), force: true);
     }
     // the deposit of a carry (the idle deposit's store row): the carrier's slot of the three (not the hand, not a chosen hand) — -1 not a
     // marked carry (as before); none → '운반 중 바뀜': the Sort row and the carry go, -2 (no row: never another piece of the name)
@@ -71,7 +71,7 @@ public static partial class AIPlanner
             if (s >= 0) return s;
             carry.Remove(c);
             int dropped = AIShare.Registry.DropSort(AIAgent.Cur.Name, item, 1, UnusedNowMs);
-            AddEvent($"unused: {item} 운반 중 바뀜 — 넣지 못함(표시 지움, 정리 운반 끝)", true);
+            AddEventRecord(EventRecord.StorageUnusedCarryChanged(item), force: true);
             AIPlayerSpikeMod.Log($"UNUSED-MOVE {AIAgent.Cur.Name}: carry {item} ({c.Dur}) — no slot of the three now; the Sort row ({dropped}) and the carry go");
             return -2;
         }
@@ -87,7 +87,7 @@ public static partial class AIPlanner
             var c = carry.Find(x => x.Item == it); if (c == null) return;
             carry.Remove(c);
             string where = AIPlanCode.TileOf(chestKey, out int x, out int y) ? $"{x},{y}" : chestKey;
-            AddEvent(chestKey == c.Chest ? $"unused: {it} → [안 씀] {where} 옮김(상자 장비 판단대로)" : $"unused: {it} → {where} 넣음([안 씀] {c.Chest} 아님 — 그 상자에 자리가 없었음)", true);
+            AddEventRecord(EventRecord.StorageUnusedCarryStored(it, where, c.Chest, chestKey == c.Chest), force: true);
             AIPlayerSpikeMod.Log($"UNUSED-MOVE {AIAgent.Cur.Name}: carry {it} put into {chestKey} (planned {c.Chest})");
         }
     }

@@ -27,6 +27,14 @@ public static class AIShare
     public static bool SameBase(float x, float y, float x2, float y2) => AIShareBases.SameBase(SharedBases(), x, y, x2, y2);
     public static List<ShareBase> SharedBases() { var l = new List<ShareBase>(); foreach (var b in AIBase.WorldBases()) l.Add(new ShareBase(b.id, b.main, b.x, b.y)); return l; }
     public static bool TakeCutSince(string item, long sinceMs, out string where, out int othersHeld) { where = null; othersHeld = 0; return false; }
+    public static bool IsBaseGone(string key, long seenUnix) => Board.IsGoneAfter(key, seenUnix * 1000L);
+    public static List<BoardStation> BaseBoardStations(Func<BoardStation, bool> filter = null)
+    {
+        var l = new List<BoardStation>();
+        foreach (var s in Board.Stations.Values) if (s != null && (filter == null || filter(s))) l.Add(s);
+        l.Sort((a, b) => string.CompareOrdinal(a.Key, b.Key));
+        return l;
+    }
 }
 
 // the base stock table: never read here (basestock.on off)
@@ -48,7 +56,7 @@ public static partial class AIBase
     internal static bool InPickedBase(string where, int2 tile) => AIBasePick.Parse(where, out bool main, out int x, out int y) && Bases().InPickedBase(main, x, y, tile.x, tile.y, StandRadius, out _);
     internal static bool InMainBase(int2 tile) => InPickedBase(AIBasePick.Main, tile);
     internal static bool PickedBaseKnown(string where) { if (!AIBasePick.Parse(where, out bool main, out int x, out int y)) return false; Bases().InPickedBase(main, x, y, 0, 0, 0, out bool known); return known; }
-    internal static void ErrandEnded(int2 tile, string why, AIGoal startedUnder, bool failed, ErrandFailKind kind = ErrandFailKind.Other) { }
+    internal static void ErrandEnded(int2 tile, string why, AIGoal startedUnder, bool failed, ErrandFailKind kind = ErrandFailKind.Other, string errandKey = "", bool unseen = false) { }
 }
 
 // the remembered chest's entity in view: the chests in view with its kind and tile (the production pairing is a cache of this answer)
@@ -63,33 +71,29 @@ public static class AIChestPair
     }
 }
 
-// a walk's no-way words, as the production AINavigator makes them
-public partial class AINavigator
-{
-    public NoWayFacts NoWay;
-    public string FailWords(AISkill s, string lead, string tail = "")
-    {
-        var w = WalkFailWords.Of(lead, FailReason, NoWay?.KeyWords, NoWay?.VisibleHead, tail);
-        return s == null ? w.Reason : s.NoteWalk(w);
-    }
-}
-
 public static partial class AIApproach
 {
     public static Route FirstImmediate(World w, Entity p, List<int2> targets, out int2 stand, out string why) => FirstCached(w, p, targets, out stand, out why);
 }
 
+public static partial class AITravel
+{
+    public static bool Known(int2 t) => true;
+    public static int ObservedCount => 0;
+}
 public static partial class AIMemory
 {
     public static int SeenCount => 0;
-    public static int Novelty(int2 t) => 0;
 }
 public static partial class AIGearState
 {
     public static readonly Dictionary<ObjectID, int> TestMaxDurability = new Dictionary<ObjectID, int>();
     public static int MaxDurability(ContainedObjectsBuffer x) => TestMaxDurability.TryGetValue(x.objectID, out int m) ? m : 0;
 }
-public static class AIExperience { public static void Ate(World server, Entity player, ObjectID id, int variation, int n = 1) { } }
+public static class AIExperience {
+    public static readonly System.Collections.Generic.List<string> Confirmations = new System.Collections.Generic.List<string>();
+    public static void FacilityOk(AIGoal goal, string mode, string item, string where) => Confirmations.Add(item + "|" + where);
+    public static void Ate(World server, Entity player, ObjectID id, int variation, int n = 1) { } }
 public static class AIEdge { public static int2 StandTile(World server, float3 pos) => AIBody.TileOf(pos); }
 public static class AIObjects { public static HashSet<int2> BlockedInView(World server, Entity player, out string note) { note = null; return new HashSet<int2>(); } }
 public static class AIDoorFacts { public static Dictionary<int2, (Entity e, ObjectID id, int variation)> InWindowLastByTile(World server, int2 center, int radius) => new Dictionary<int2, (Entity e, ObjectID id, int variation)>(); }

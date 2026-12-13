@@ -5,7 +5,7 @@ using System.Collections.Generic;
 public static partial class WayNotes
 {
     // the activities that note (WayFail.Acts)
-    public const int ActExplore = 1, ActDest = 2, ActOther = 4, ActGather = 8;   // ActGather: a walk the gather script committed
+    public const int ActExplore = 1, ActDest = 2, ActOther = 4;
     // the halt the entrance notes: a dead end (ground or something that may move) and a loop; nothing else
     public static WayReason OfHalt(MoveHalt h, byte[] endWhy) => h == MoveHalt.DeadEnd ? (WayRing.ByThing(endWhy) ? WayReason.DeadEndByThing : WayReason.DeadEnd) : h == MoveHalt.Loop ? WayReason.Loop : WayReason.None;
     // a dead end or a loop halt noted: at the exit's mouth cells (each with its way out; none known — the halt's place, else the
@@ -42,20 +42,39 @@ public static partial class WayNotes
         for (int d = 0; d < 4; d++) if (Array.IndexOf(corridor, (gx + steps[d].Item1, gy + steps[d].Item2)) >= 0) return d;
         return -1;
     }
-    // the end the entrance notes: a failed walk skill's own failure (Failed); any other failure
-    // of a key (not wait) — an act that is not a walk, a walk the blast filter held — ActFailed; not a short fight action, a look,
-    // the bag, a fall, nor the move rules' own destination walk of this goal (they note it at the destination)
-    public static WayReason OfEnd(WalkEnd e, bool walkSkill, bool notWalk, bool blastHeld, bool rulesOwnDest)
+    // Wait keys ("wait" and "wait:host:<id>") are excluded from failure recording and completion release.
+    public static bool IsWaitKey(string key) => !string.IsNullOrEmpty(key) && (key == "wait" || key.StartsWith("wait:", StringComparison.Ordinal));
+
+    // Classifies a skill end for failure memory: a failed walk skill's own failure (Failed),
+    // any other failure of a key other than wait (ActFailed), or None for short actions, looks, bag, and down.
+    public static WayReason OfEnd(WalkEnd e, bool walkSkill, bool notWalk, bool blastHeld)
     {
-        if (e == null || e.Status != WalkEndStatus.Failed || notWalk || rulesOwnDest || e.End == SkillEnd.Down) return WayReason.None;
+        if (e == null || e.Status != WalkEndStatus.Failed || notWalk || e.End == SkillEnd.Down) return WayReason.None;
         if (walkSkill && !blastHeld) return WayReason.Failed;
         string key = EndKey(e);
-        return key == "" || key == "wait" ? WayReason.None : WayReason.ActFailed;
+        return key == "" || IsWaitKey(key) ? WayReason.None : WayReason.ActFailed;
+    }
+    // Computes the failure-memory record fields for a finished skill; returns false when nothing should be recorded.
+    public static bool PlanEndRecord(
+        WalkEnd e, bool walk, bool notWalk, bool blastHeld,
+        (int x, int y, string key)? dest,
+        out WayReason why, out WayPlace place, out WayEvidence ev)
+    {
+        why = OfEnd(e, walk, notWalk, blastHeld);
+        place = default;
+        ev = null;
+        if (why == WayReason.None) return false;
+        place = why == WayReason.Failed && dest.HasValue
+            ? WayPlace.Tile(dest.Value.x, dest.Value.y, 0f, false, dest.Value.key)
+            : PlaceOfEnd(e, why == WayReason.ActFailed);
+        if (!place.Some) return false;
+        ev = EndEvidence(e);
+        return true;
     }
     static string EndKey(WalkEnd e) => !string.IsNullOrEmpty(e.ChoiceKey) ? e.ChoiceKey : e.RunKey ?? "";
     // a failed end's evidence as the entrance notes it: where the body stood, what blocked (the end's head words, whole) and whether
     // its end said no way
-    public static WayEvidence EndEvidence(WalkEnd e) => new WayEvidence { From = e.At, FromKnown = e.AtKnown, Blocks = e.FailHead ?? "", NoWayEnd = AIOutcomes.NoPath(e.End) };
+    public static WayEvidence EndEvidence(WalkEnd e) => new WayEvidence { From = e.At, FromKnown = e.AtKnown, Blocks = e.FailHead ?? "", NoWayEnd = AIOutcomes.NoPath(e.End) || (e.Stop == WalkStop.None && e.NavFail != NavFail.None) };
     // the place of a choice's key: an exit ("exit:x,y" — its gate, the way out not known), else the cell its key ends in
     public static WayPlace PlaceOfKey(string key)
     {

@@ -224,8 +224,14 @@ public sealed class ShareRegistry
     public ShareMember Get(string member) => member != null && _m.TryGetValue(member, out var m) ? m : null;
 
     // ---- publish / withdraw / expire (1-4)
-    // Returns an event line when this publish released the claims (10 minutes without progress), else null.
     public string Publish(SharePublish p, long nowMs)
+    {
+        var note = PublishNote(p, nowMs);
+        return note == null ? null : FormatClaimsReleased(note);
+    }
+
+    // Publishes member claims once and returns a structured release note when stalled claims were released.
+    public ShareClaimsReleasedNote PublishNote(SharePublish p, long nowMs)
     {
         if (p == null || string.IsNullOrEmpty(p.Member)) return null;
         if (!_m.TryGetValue(p.Member, out var m)) _m[p.Member] = m = new ShareMember { Member = p.Member };
@@ -234,13 +240,15 @@ public sealed class ShareRegistry
         if (!sameSource) { m.Released = false; m.Progress.LastMs = -1; }
         m.Source = p.Source ?? "";
         bool moved = m.Progress.Note(p.ProgressSig, p.X, p.Y, nowMs);
-        if (p.Held && m.Progress.LastMs >= 0) m.Progress.LastMs = nowMs;   // 검수 impl-1 B8: a held member (/ai hold) is not stalling (L7)
-        string ev = null;
-        if (moved && m.Released) { m.Released = false; m.Claims.Clear(); }   // progress again: claims come back with a new SinceMs
+        if (p.Held && m.Progress.LastMs >= 0) m.Progress.LastMs = nowMs;
+        ShareClaimsReleasedNote ev = null;
+        if (moved && m.Released) { m.Released = false; m.Claims.Clear(); }
         if (!m.Released && m.Progress.Stalled(nowMs) && p.Claims != null && p.Claims.Exists(c => c.Count > 0))
         {
             m.Released = true;
-            ev = $"{p.Member} 계획 몫 풀림: {(int)(AIShareRules.NoProgressSeconds / 60f)}분 진척 없음({ClaimsText(p.Claims)})";
+            var released = new List<(string Item, int Count)>();
+            foreach (var c in p.Claims) if (c != null && c.Count > 0) released.Add((c.Item ?? "", c.Count));
+            ev = new ShareClaimsReleasedNote(p.Member, p.Source ?? "", (int)(AIShareRules.NoProgressSeconds / 60f), released);
         }
         var old = new List<ShareClaim>(m.Claims);
         m.Claims.Clear();
@@ -249,14 +257,10 @@ public sealed class ShareRegistry
             {
                 if (c == null || c.Count <= 0 || string.IsNullOrEmpty(c.Item)) continue;
                 var was = old.Find(o => o.Item == c.Item && o.Source == (p.Source ?? ""));
-                m.Claims.Add(new ShareClaim { Member = p.Member, Item = c.Item, Count = c.Count, Source = p.Source ?? "", Step = c.Step, StepText = c.StepText ?? "", SinceMs = was != null ? was.SinceMs : nowMs });   // S5: carried on keeps its SinceMs
+                m.Claims.Add(new ShareClaim { Member = p.Member, Item = c.Item, Count = c.Count, Source = p.Source ?? "", Step = c.Step, StepText = c.StepText ?? "", SinceMs = was != null ? was.SinceMs : nowMs });
             }
         m.Backed.Clear();
         if (p.Backed != null) foreach (var b in p.Backed) if (b != null && b.Count > 0) m.Backed.Add(new ShareBacked { Member = p.Member, Item = b.Item, Where = b.Where, Count = b.Count, Now = Math.Max(0, Math.Min(b.Now, b.Count)), Why = b.Why ?? "" });
-        // N-4: a DepositFor goes when the owner's shared draws and its own put-backed share of that item (DepositFor left out) are both 0; not while
-        // its draws are not known (B-5: a walk that does not fit the plan now)
-        // 공용 용광로 순서 (4-6 · 4-7): with Keep (on) the rule above is the old deposits' only; an order book deposit / owed for this owner
-        // goes public the moment its item is out of Keep (the plan holds no take, deferred hold nor pickup of it) — every item at once
         if (p.DrawsKnown) _depFor.RemoveAll(d => d.Owner == p.Member && (p.Keep == null || !d.FromOrder) && (p.RawDraw == null || !p.RawDraw.TryGetValue(d.Item, out int rd) || rd <= 0) && !m.Backed.Exists(b => b.Item == d.Item));
         p.Released.Clear();
         if (p.Keep != null)
@@ -267,6 +271,14 @@ public sealed class ShareRegistry
             if (items.Count > 0) { ReleaseOrder(p.Member, items); p.Released.AddRange(items); }
         }
         return ev;
+    }
+
+    public static string FormatClaimsReleased(ShareClaimsReleasedNote n)
+    {
+        if (n == null) return "";
+        var parts = new string[n.Claims.Count];
+        for (int i = 0; i < n.Claims.Count; i++) parts[i] = $"{n.Claims[i].Item} {n.Claims[i].Count}";
+        return $"{n.Member} 계획 몫 풀림: {n.StalledMin}분 진척 없음({string.Join(", ", parts)})";
     }
     // 4-7: owner's order book reservations of these items go public — its FromOrder DepositFor gone, what others carry for it surplus
     public void ReleaseOrder(string owner, ICollection<string> items)
@@ -694,12 +706,33 @@ public sealed class ShareRegistry
     }
     // N-4: the owner was seen using that item (craft · put · give confirmed): its DepositFor of it goes
     public void NoteUsed(string owner, string item) => _depFor.RemoveAll(d => d.Owner == owner && d.Item == item);
+}
 
-    private static string ClaimsText(List<ShareClaim> cl)
+// Immutable snapshot of plan claims released after no progress.
+public sealed class ShareClaimsReleasedNote
+{
+    private static readonly IReadOnlyList<(string Item, int Count)> EmptyClaims = Array.AsReadOnly(new (string, int)[0]);
+
+    public string Member { get; }
+    public string Source { get; }
+    public int StalledMin { get; }
+    public IReadOnlyList<(string Item, int Count)> Claims { get; }
+
+    public ShareClaimsReleasedNote(string member, string source, int stalledMin, IReadOnlyList<(string Item, int Count)> claims)
     {
-        var parts = new List<string>();
-        foreach (var c in cl) if (c.Count > 0) parts.Add($"{c.Item} {c.Count}");
-        return string.Join(", ", parts);
+        Member = member ?? "";
+        Source = source ?? "";
+        StalledMin = stalledMin;
+        if (claims == null || claims.Count == 0)
+        {
+            Claims = EmptyClaims;
+        }
+        else
+        {
+            var copy = new (string, int)[claims.Count];
+            for (int i = 0; i < claims.Count; i++) copy[i] = (claims[i].Item ?? "", claims[i].Count);
+            Claims = Array.AsReadOnly(copy);
+        }
     }
 }
 

@@ -13,18 +13,18 @@ public static class FixMergeReviewTests
         return new AsmInput
         {
             goal = goal, curKey = "",
-            lCont = new List<AsmCand>(), lFollow = new List<AsmCand>(), lEnemy = new List<AsmCand>(), lCombat = new List<AsmCand>(), lCraft = new List<AsmCand>(), lLife = new List<AsmCand>(),
-            lMine = new List<AsmCand>(), lDig = new List<AsmCand>(), lRemember = new List<AsmCand>(), lItem = new List<AsmCand>(), lExplore = new List<AsmCand>(), lDigExplore = new List<AsmCand>(), lOther = new List<AsmCand>(),
+            lCont = new List<AsmCand>(), lFollow = new List<AsmCand>(), lCombat = new List<AsmCand>(), lCraft = new List<AsmCand>(), lLife = new List<AsmCand>(),
+            lMine = new List<AsmCand>(), lDig = new List<AsmCand>(), lRemember = new List<AsmCand>(), lItem = new List<AsmCand>(), lDigExplore = new List<AsmCand>(), lOther = new List<AsmCand>(),
             foodPicks = new HashSet<AsmCand>(),
         };
     }
 
     // the model's input: Select, Mark (no reversals), Finish with the build's cut
-    static List<AsmCand> Build(AsmInput a, bool combat)
+    static List<AsmCand> Build(AsmInput a)
     {
-        var l = AICandidateAssembler.Select(a, c => true, c => true, out _, out _, out _);
+        var l = AICandidateAssembler.Select(a, c => true, c => true, out _);
         AICandidateAssembler.Mark(l, 100f, new List<(string, float)>());
-        AICandidateAssembler.Finish(l, new AsmCand { id = ++_id, kind = "wait", key = "wait", desc = "기다리기" }, AICandidateAssembler.LimitFor(combat, 0));
+        AICandidateAssembler.Finish(l, new AsmCand { id = ++_id, kind = "wait", key = "wait", desc = "기다리기" });
         return l;
     }
 
@@ -53,31 +53,28 @@ public static class FixMergeReviewTests
     // F1: no goal (self-defence) and the close fight left the own-door close out (it was in lCraft / not progress)
     static void F1()
     {
-        // the review's story: no goal, chased into the base at (-4,-5), the retreat's tail cut by the model's new attack;
-        // the next self-defence call
         var a = In(GoalKind.None);
-        a.curCombat = true; a.curKey = "attack:7"; a.combat = true;
-        a.lCont.Add(C("continue", "attack:7"));
-        a.lEnemy.Add(C("attack", "attack:9"));
+        a.curCombat = true; a.curKey = "eat:berry";
+        a.lCont.Add(C("continue", a.curKey));
         a.lCombat.Add(C("away", "away:0")); a.lCombat.Add(C("retreat", "retreat:-4,-5"));
         a.lDoor.Add(C("doorclose", "doorclose:-4,-6"));
-        var l = Build(a, true);
-        Program.Check(Has(l, "doorclose:-4,-6") && Has(l, "attack:9") && Has(l, "away:0"),
-            $"F1a. no goal + self-defence + an own door left open: the close option is in the model's input next to the combat options ({string.Join(" ", l.ConvertAll(c => c.key))})");
-        // the same input as before the fix (the close in lCraft): not in the input — the failure the review found
-        var old = In(GoalKind.None); old.curCombat = true; old.curKey = "attack:7";
-        old.lCont.Add(C("continue", "attack:7")); old.lEnemy.Add(C("attack", "attack:9")); old.lCraft.Add(C("doorclose", "doorclose:-4,-6"));
-        Program.Check(Has(Build(old, true), "doorclose:-4,-6"), "F1b. no-goal state also preserves supported lCraft actions");
-        // close fight with a goal: the set is combat + one break-off step; the close (no progress) is in it all the same
-        var cf = In(GoalKind.Gather); cf.closeFight = true; cf.combat = true; cf.near6 = 1; cf.enemy0 = "Slime"; cf.enemy0Dist = "1.2";
-        cf.lEnemy.Add(C("attack", "attack:3")); cf.lMine.Add(C("mine", "mine:5,5", true));
+        var l = Build(a);
+        Program.Check(l.FindIndex(c => c.key == "doorclose:-4,-6") == 3
+            && Has(l, "eat:berry") && Has(l, "away:0") && Has(l, "retreat:-4,-5"),
+            $"F1a. no goal: the open door follows retreat, distancing and a running eat ({string.Join(" ", l.ConvertAll(c => c.key))})");
+        var old = In(GoalKind.None);
+        old.lCraft.Add(C("doorclose", "doorclose:-4,-6"));
+        Program.Check(Has(Build(old), "doorclose:-4,-6"), "F1b. no-goal state also preserves supported lCraft actions");
+        // The door stays available alongside healing and goal progress.
+        var cf = In(GoalKind.Gather); cf.closeFight = true; cf.near6 = 1; cf.enemy0 = "Slime"; cf.enemy0Dist = "1.2";
+        cf.lCombat.Add(C("eat", "eat:berry")); cf.lMine.Add(C("mine", "mine:5,5", true));
         cf.lDoor.Add(C("doorclose", "doorclose:-4,-6"));
-        var lc = Build(cf, true);
-        Program.Check(Has(lc, "doorclose:-4,-6") && Has(lc, "mine:5,5") && Has(lc, "attack:3"), $"F1c. close fight with a goal: the close option stays (it is no break-off step, the break-off step stays too) ({string.Join(" ", lc.ConvertAll(c => c.key))})");
+        var lc = Build(cf);
+        Program.Check(Has(lc, "doorclose:-4,-6") && Has(lc, "mine:5,5") && Has(lc, "eat:berry"), $"F1c. close fight with a goal: the close option stays (it is no break-off step, the break-off step stays too) ({string.Join(" ", lc.ConvertAll(c => c.key))})");
         // out of combat with a goal: right after the combat options, before the craft / goal lists
         var nc = In(GoalKind.Gather);
         nc.lCraft.Add(C("craft", "craft:x")); nc.lDoor.Add(C("doorclose", "doorclose:-4,-6")); nc.lMine.Add(C("mine", "mine:1,1", true));
-        var ln = Build(nc, false);
+        var ln = Build(nc);
         Program.Check(ln.FindIndex(c => c.key == "doorclose:-4,-6") < ln.FindIndex(c => c.key == "craft:x"), "F1d. with a goal out of combat: the close comes before the craft options");
     }
 
@@ -110,9 +107,9 @@ public static class FixMergeReviewTests
         AIBaseGuard.StartTail(o3, false, -4f, -5.2f, 1, true, true);
         o3.tail = false;   // AIEdge.TailAbort (StartSkill of the chosen skill)
         AIBaseGuard.NoteDoorState(o3, true, true);
-        var a = In(GoalKind.None); a.curCombat = true; a.curKey = "attack:9"; a.lCont.Add(C("continue", "attack:9")); a.lEnemy.Add(C("attack", "attack:9"));
+        var a = In(GoalKind.None); a.curCombat = true; a.curKey = "eat:berry"; a.lCont.Add(C("continue", a.curKey));
         if (o3.door.HasValue) a.lDoor.Add(C("doorclose", $"doorclose:{o3.door.Value.x},{o3.door.Value.y}"));
-        Program.Check(o3.door.HasValue && Has(Build(a, true), "doorclose:-4,-6"), "F2d. cut by the model's new choice: the door stays owed and the close option is in the next input (no goal)");
+        Program.Check(o3.door.HasValue && Has(Build(a), "doorclose:-4,-6"), "F2d. after interruption: the door stays owed and the close option is in the next build (no goal)");
     }
 
     // F3: the outside close's fact when other places stay open (HEAD decision), the door gap's outside option, S8
@@ -163,7 +160,7 @@ public static class FixMergeReviewTests
         {
             var a = In(GoalKind.Gather);
             a.curKey = "mine:3,3"; a.lCont.Add(C("continue", "mine:3,3"));   // continue: no progress mark (as built)
-            for (int i = 0; i < 2; i++) a.lEnemy.Add(C("attack", $"attack:{i}"));
+            for (int i = 0; i < 2; i++) a.lCombat.Add(C("eat", $"eat:{i}"));
             a.lLife.Add(C("eat", "eat:berry"));
             // two holes + two gaps: repair 2 + :out 2, fill 2 + :out 2, materials 2, torch 1, door 1 (12 edge options)
             var edge = new List<AsmCand>();
@@ -172,14 +169,14 @@ public static class FixMergeReviewTests
             if (asBefore) a.lCraft.AddRange(edge); else a.lEdge.AddRange(edge);
             a.lMine.Add(C("mine", "mine:root1", true)); a.lMine.Add(C("mine", "mine:root2", true));
             a.lItem.Add(C("pickup", "pickup:wood", true));
-            a.lExplore.Add(C("explore", "explore:9,9"));
+            a.lDigExplore.Add(C("explore", "explore:9,9"));
             return a;
         }
-        // the Loop's stall rule (AIBrain.Send): no candidate marked progress -> GOAL stalled
+        // the progress check: no candidate marked progress -> GOAL stalled
         bool Stalls(List<AsmCand> l) => !l.Exists(c => c.progress);
-        var before = Build(Story(true), false);
+        var before = Build(Story(true));
         Program.Check(!Stalls(before) && Has(before, "mine:root1") && Has(before, "pickup:wood"), $"F4a. removing the count quota keeps goal work even in the historical crowded craft-first ordering ({before.Count - 1} options)");
-        var now = Build(Story(false), false);
+        var now = Build(Story(false));
         int edgeN = now.FindAll(c => c.edge).Count;
         Program.Check(!Stalls(now) && Has(now, "mine:root1") && Has(now, "mine:root2") && Has(now, "pickup:wood"), $"F4b. the edge options after the goal's own: every progress option stays, the goal does not stall ({string.Join(" ", now.ConvertAll(c => c.key))})");
         Program.Check(Has(now, "mine:3,3") && edgeN > 0 && now.FindIndex(c => c.key == "mine:root1") < now.FindIndex(c => c.key == "edgerepair:1,1"), $"F4c. 'continue' is kept; the goal's options come before the edge options, which fill the rest ({edgeN})");
@@ -187,13 +184,13 @@ public static class FixMergeReviewTests
         // from the fillers, never from a progress option or 'continue'
         var crowd = Story(false);
         for (int i = 0; i < 8; i++) crowd.lMine.Insert(0, C("mine", $"mine:filler{i}"));
-        var lcr = Build(crowd, false);
+        var lcr = Build(crowd);
         int edgeC = lcr.FindAll(c => c.edge).Count;
         Program.Check(edgeC == crowd.lEdge.Count && crowd.lEdge.TrueForAll(c => lcr.Contains(c)) && lcr.Count > 15 && Has(lcr, "mine:root1") && Has(lcr, "mine:root2") && Has(lcr, "mine:3,3") && Has(lcr, "mine:filler0") && Has(lcr, "mine:filler7"),
             $"F4d. crowded: every edge, root, filler and continue stays without quota ({edgeC} edge options)");
         // no edge options: the cut is the old positional one (the L1 replay covers the rest)
         var plain = In(GoalKind.Gather); for (int i = 0; i < 20; i++) plain.lOther.Add(C("x", $"x:{i}"));
-        var lp = Build(plain, false);
+        var lp = Build(plain);
         Program.Check(lp.Count == 21 && lp[19].key == "x:19" && lp[20].kind == "wait", "F4e. all twenty ordinary choices and wait remain without edge options");
     }
 
@@ -285,22 +282,21 @@ public static class FixMergeReviewTests
         Program.Check(AIBaseGuard.TailNote(o).Contains("E 1번 누름"), $"N1c. after the press the remaining step is the shut check ('{AIBaseGuard.TailNote(o)}')");
     }
 
-    // N2: the edge share takes no combat option, eat or own-door close
+    // N2: the edge share keeps both food lists and the own-door close
     static void N2()
     {
         var a = In(GoalKind.Gather);
         a.curKey = "mine:3,3"; a.lCont.Add(C("continue", "mine:3,3"));
-        a.lEnemy.Add(C("attack", "attack:1")); a.lEnemy.Add(C("attack", "attack:2"));
         a.lCombat.Add(C("away", "away:0")); a.lCombat.Add(C("retreat", "retreat:0,0"));
         a.lDoor.Add(C("doorclose", "doorclose:-4,-6"));
         a.lCraft.Add(C("craft", "craft:filler"));
         a.lLife.Add(C("eat", "eat:berry"));
         for (int i = 0; i < 4; i++) a.lMine.Add(C("mine", $"mine:root{i}", true));
-        for (int i = 0; i < 4; i++) a.lExplore.Add(C("explore", $"explore:{i}", true));
+        for (int i = 0; i < 4; i++) a.lDigExplore.Add(C("explore", $"explore:{i}", true));
         foreach (var k in new[] { "place:Torch@1,1", "edgemat:a", "edgemat:b" }) a.lEdge.Add(C(k.Split(':')[0], k));
-        var l = Build(a, false);
-        bool allKept = Has(l, "attack:1") && Has(l, "attack:2") && Has(l, "away:0") && Has(l, "retreat:0,0") && Has(l, "doorclose:-4,-6") && Has(l, "eat:berry") && Has(l, "mine:3,3");
-        Program.Check(allKept && l.FindAll(c => c.edge).Count == a.lEdge.Count && Has(l, "craft:filler"), $"N2. no edge quota displaces combat, goal work, other choices or continue ({string.Join(" ", l.ConvertAll(c => c.key))})");
+        var l = Build(a);
+        bool allKept = Has(l, "away:0") && Has(l, "retreat:0,0") && Has(l, "doorclose:-4,-6") && Has(l, "eat:berry") && Has(l, "mine:3,3");
+        Program.Check(allKept && l.FindAll(c => c.edge).Count == a.lEdge.Count && Has(l, "craft:filler"), $"N2. no edge quota displaces safety rows, goal work, other choices or continue ({string.Join(" ", l.ConvertAll(c => c.key))})");
     }
 
     // N3: the memory note only for an enemy whose answer memory changed
@@ -348,7 +344,7 @@ public static class FixMergeReviewTests
     }
     static List<AsmCand> RunCut(AsmInput a, out List<AsmCand> cut)
     {
-        var l = AICandidateAssembler.Select(a, c => true, c => true, out _, out _, out _);
+        var l = AICandidateAssembler.Select(a, c => true, c => true, out _);
         AICandidateAssembler.Finish(l, new AsmCand { id = ++_id, kind = "wait", key = "wait" }, 14, out cut);
         return l;
     }

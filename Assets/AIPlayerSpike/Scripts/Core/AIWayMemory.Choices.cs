@@ -1,5 +1,5 @@
 // AIWayMemory.Choices — the failure memory read for the decision model's candidates (the brain's build). Unity-free (core-tests WC).
-//   ChoiceKindOf  which candidates are asked: continue · wait are not; the fight options and the healing eat are asked but never left
+//   ChoiceKindOf  which candidates are asked: continue · wait are not; the fight options are asked but never left
 //                 out (their facts only); every other one is asked
 //   AskChoice     the latest live record of a candidate — at its place (an exit's mouth, else its tile) or at its key (a Choice
 //                 record: the failures that are not walks, the walks of a key with no cell) — judged as Ask judges: a choice the
@@ -26,8 +26,8 @@ public sealed partial class AIWayMemory
 
     public static WayChoiceKind ChoiceKindOf(string kind, string key)
     {
-        if (kind == "continue" || kind == "wait" || key == "wait") return WayChoiceKind.Skip;
-        if (AIFieldChoices.IsCombat(kind, key) || kind == AIFieldChoices.HealKind) return WayChoiceKind.FactOnly;
+        if (kind == "continue" || kind == "wait" || WayNotes.IsWaitKey(key)) return WayChoiceKind.Skip;
+        if (AIFieldChoices.IsCombat(kind, key)) return WayChoiceKind.FactOnly;
         return WayChoiceKind.Ask;
     }
 
@@ -133,14 +133,15 @@ public sealed partial class AIWayMemory
         return best;
     }
 
-    // the key done: its Choice records and the records at its walk's place (WayNotes.KeyPlace) of a walk or an act failed let go —
-    // how many
-    public int ReleaseDone(string key, (int x, int y)? offered, float now, long unix)
+    // Releases live walk/act failure records for a completed key (Choice, KeyPlace, and optional destination tile).
+    public int ReleaseDone(string key, (int x, int y)? offered, float now, long unix, (int x, int y)? destTile = null)
     {
         if (string.IsNullOrEmpty(key)) return 0;
         int n = Release(WayPlace.Choice(WayNotes.ChoiceKey(key), null), r => WalkOrAct(r.Reason), "done", now, unix);
         var p = WayNotes.KeyPlace(key, offered);
         if (p.Kind != WayPlaceKind.None) n += Release(p, r => WalkOrAct(r.Reason) && (r.Place.Kind != WayPlaceKind.Tile || r.Place.R <= 0f), "done", now, unix);
+        if (destTile.HasValue)
+            n += Release(WayPlace.Tile(destTile.Value.x, destTile.Value.y), r => WalkOrAct(r.Reason) && (r.Place.Kind != WayPlaceKind.Tile || r.Place.R <= 0f), "done", now, unix);
         return n;
     }
 }

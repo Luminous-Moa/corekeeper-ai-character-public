@@ -9,7 +9,7 @@ public static class InstrGapsTests
 
     public static void Run()
     {
-        string mod = Src("AIPlayerSpikeMod.cs"), pl = Src("AIPlanner.cs"), prof = Src("AIFrameProf.cs"), watch = Src("Core/AIPerfWatch.cs");
+        string mod = Src("AIPlayerSpikeMod.cs"), pl = Src("AIPlanner.cs") + "\n" + Src("AIPlanner.Delivery.cs"), prof = Src("AIFrameProf.cs"), watch = Src("Core/AIPerfWatch.cs");
 
         // the four per-frame calls outside the members' ticks are top sections (the mod's share of a HITCH line)
         Program.Check(mod.Contains("using (AIFrameProf.Top(\"scenes.pump\")) AISceneLog.Pump();")
@@ -21,9 +21,9 @@ public static class InstrGapsTests
         // the planner tick's parts outside planner.answer, and the answer's settling after Answer
         string[] parts = { "pl.join\")) JoinStartTick(", "pl.sharewalk\")) ShareWalkTick(", "pl.pause\")) PauseSettle(-1, now);", "pl.next\")) StartNextStep(",
             "pl.deposit\")) DepositFirstRecheck(", "pl.bagtidy\")) BagTidyTick(", "pl.k3tick\")) K3Tick(", "pl.gear\")) TickGear(", "pl.smelt\")) TickSmelt(", "pl.finds\")) TickFinds(",
-            "pl.orphan\"))\n        if (AIPlanRules.PlanOrphaned(", "pl.craftscript\"))\n        {\n        if (AITestSwitches.CraftScript) TickSmeltBatches(",
-            "pl.held\"))\n        if (S._reqHeld)\n",
-            "pl.end.owed\")) OwedAfter(now);", "pl.end.alerts\")) AlertsSettled(S._ansTaken);", "pl.end.settle\")) { PauseSettle(answered, now); BagTidyAnswerEnd(answered); } }" };
+            "pl.orphan\"))\n        if (AIPlanRules.PlanOrphaned(", "pl.craftscript\"))\n        {\n        TickSmeltBatches(",
+            "pl.held\"))\n        if (S.Delivery != null && S.Delivery.Held)\n",
+            "pl.end.owed\")) OwedAfter(now);", "pl.end.alerts\"))\n            AlertsSettled(rid, alertsAccepted);", "pl.end.settle\"))\n        {" };
         string missing = "";
         foreach (var p in parts) if (!pl.Contains("using (AIFrameProf.S(\"" + p)) missing += " " + p;
         Program.Check(missing == "", "IGP 2. the planner tick's parts and the answer's settling are sections:" + (missing == "" ? " all" : " missing" + missing));

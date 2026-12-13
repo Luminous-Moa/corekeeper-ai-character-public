@@ -1,27 +1,23 @@
-// 가방상자 실기 4판 (bagfix3 7b11756e, 2026-11-11, analysis-4.md): the production life page (AILife.Compose → AIInventory
-// .LifeEntries / LifeErrands) walked with the production Navigate.
+// 가방상자 실기 4판 (bagfix3 7b11756e, 2026-11-11, analysis-4.md): the production storage errands (AIInventory.LifeErrands)
+// bound to the goal (AILife.ForGoal / Resolve).
 using Unity.Entities;
 using Unity.Mathematics;
 partial class Program {
  // 결함 2 (3b #112, areas store1): a store goal naming a weapon (the fixture's StorableKind is Wood only, as the game's leaves
- // weapons out) got no leaf at the chest's life step — only one-unit leaves of other kinds, no goal progress.
+ // weapons out) got no errand at its chest — only one-unit errands of other kinds, no goal progress.
  static void Bagfix5LifeStoreGoalItemChecks(){
   var(world,player,bag)=Setup();bag[0]=Item(ObjectID.Wood,20);bag[1]=Item(ObjectID.CopperSword,1);
   AIBase.Memories.Clear();AIBase.Memories.Add(new AIBase.ChestMem{id=ObjectID.Chest,tile=new int2(3,0),openedUnix=1,slots=36,free=30});
   AIGoals.Goal=new AIGoal{kind=GoalKind.Store,item=ObjectID.CopperSword,count=1,where="chest:3,0"};AIGoals.GoalRevision++;
-  AILife.LeaveNavigation();var actual=new List<AICandidate>();
-  Step(world,player,actual,"open","");Step(world,player,actual,"branch","inventory");Step(world,player,actual,"mode","store");
-  var page=Step(world,player,actual,"where","chest:3,0");
-  var leaves=page.Where(c=>c.life!=null&&c.inventory!=null).ToList();
+  var leaves=ErrandsAt(world,player,MemoryAt(new int2(3,0)),out _).Where(c=>c.life!=null&&c.inventory!=null).ToList();
   var sword=leaves.FirstOrDefault(c=>c.inventory.mode=="errand_store"&&c.itemId==ObjectID.CopperSword);
-  Check(sword!=null&&sword.progress&&sword.inventory.count==1,"실기4 결함 2: a store goal naming a weapon gets its store leaf at the chest's life step (goal progress): "+string.Join(" | ",leaves.Select(c=>c.desc)));
+  Check(sword!=null&&sword.progress&&sword.inventory.count==1,"실기4 결함 2: a store goal naming a weapon gets its store errand at its chest (goal progress): "+string.Join(" | ",leaves.Select(c=>c.desc)));
   Check(!leaves.Exists(c=>c.itemId!=ObjectID.CopperSword),"실기4 결함 2: the kinds the goal does not name are not listed beside it: "+string.Join(" | ",leaves.Select(c=>c.desc)));
   // an unnamed store goal keeps the storable-kinds rule
-  AIGoals.Goal=new AIGoal{kind=GoalKind.Store,count=1,where="chest:3,0"};AIGoals.GoalRevision++;AILife.LeaveNavigation();
-  Step(world,player,actual,"open","");Step(world,player,actual,"branch","inventory");Step(world,player,actual,"mode","store");
-  page=Step(world,player,actual,"where","chest:3,0");leaves=page.Where(c=>c.life!=null&&c.inventory!=null).ToList();
+  AIGoals.Goal=new AIGoal{kind=GoalKind.Store,count=1,where="chest:3,0"};AIGoals.GoalRevision++;
+  leaves=ErrandsAt(world,player,MemoryAt(new int2(3,0)),out _).Where(c=>c.life!=null&&c.inventory!=null).ToList();
   Check(leaves.Count==1&&leaves[0].itemId==ObjectID.Wood,"실기4 결함 2: a store goal naming no item still lists the storable kinds only: "+string.Join(" | ",leaves.Select(c=>c.desc)));
-  AILife.LeaveNavigation();AIBase.Memories.Clear();AIGoals.Goal=new AIGoal{kind=GoalKind.None};AIGoals.GoalRevision++;
+  AIBase.Memories.Clear();AIGoals.Goal=new AIGoal{kind=GoalKind.None};AIGoals.GoalRevision++;
  }
  // 결함 6 (3c: chest (-47,13), WallDirtBlock on all eight tiles round it): the production stand tiles of a remembered chest —
  // no walkable tile round it, so the walls round it (sides before corners, nearest first)
@@ -37,24 +33,23 @@ partial class Program {
   Check(AICraft.StandTilesFor(world,player,chest).Count==8&&AICraft.WallTilesFor(world,player,chest).Count==0,"실기4 결함 6: with the ring one tile out the eight tiles round the chest are walkable stands");
   AITileReader.Walls=null;
  }
- // 실기5 고칠 것 6: the life list's place step marks the chests outside the goal's place too (the same marks as the bag menu)
+ // 실기5 고칠 것 6: under a store goal naming a place, a chest outside it is a separate action (no goal progress); under an area
+ // goal the area's chest is the goal's, and a chest of the area with no known way gives no errand, only the fact
  static void Bagfix5LifePlaceMarkChecks(){
   var(world,player,bag)=Setup();bag[0]=Item(ObjectID.Wood,20);
   AIBase.Memories.Clear();foreach(var x in new[]{3,-3,5})AIBase.Memories.Add(new AIBase.ChestMem{id=ObjectID.Chest,tile=new int2(x,0),openedUnix=1,slots=36,free=30});
   AIGoals.Goal=new AIGoal{kind=GoalKind.Store,item=ObjectID.Wood,count=5,where="chest:3,0"};AIGoals.GoalRevision++;
-  AILife.LeaveNavigation();var actual=new List<AICandidate>();
-  Step(world,player,actual,"open","");Step(world,player,actual,"branch","inventory");
-  var places=Step(world,player,actual,"mode","store").Where(c=>c.lifeNav?.Op=="where").ToList();
-  var goal=places.FirstOrDefault(c=>c.lifeNav.Value=="chest:3,0");var others=places.Where(c=>c.lifeNav.Value!="chest:3,0").ToList();
-  Check(goal!=null&&!goal.desc.Contains("목표 장소 밖")&&others.Count==2&&others.All(c=>c.desc.Contains("목표 장소 밖"))&&others.Count(c=>c.desc.Contains("목표 진척에 안 셈"))==1,
-   "실기5 고칠 것 6 (나): the life list's place step marks the chests outside the goal's place (the meaning once): "+Navs(places));
-  AIGoals.Goal=new AIGoal{kind=GoalKind.Store,item=ObjectID.Wood,count=5,where="area:2,-1,3"};AIGoals.GoalRevision++;AILife.LeaveNavigation();
+  var goal=ErrandsAt(world,player,MemoryAt(new int2(3,0)),out _);var outside=ErrandsAt(world,player,MemoryAt(new int2(-3,0)),out _);
+  Check(goal.Count>0&&goal.TrueForAll(c=>c.progress&&c.life.MatchesGoal)&&outside.Count>0&&outside.TrueForAll(c=>!c.progress&&!c.life.MatchesGoal),
+   "실기5 고칠 것 6 (나): the goal's chest gives goal progress; a chest outside the goal's place is a separate action");
+  AIGoals.Goal=new AIGoal{kind=GoalKind.Store,item=ObjectID.Wood,count=5,where="area:2,-1,3"};AIGoals.GoalRevision++;
+  var inside=ErrandsAt(world,player,MemoryAt(new int2(3,0)),out _);var away=ErrandsAt(world,player,MemoryAt(new int2(5,0)),out _);
+  Check(inside.Count>0&&inside.TrueForAll(c=>c.progress&&c.life.MatchesGoal)&&away.Count>0&&away.TrueForAll(c=>!c.progress),
+   "실기5 고칠 것 6 (가): under an area goal the area's chest gives goal progress, a chest outside the area does not");
   AIApproach.Blocked=t=>true;
-  Step(world,player,actual,"open","");Step(world,player,actual,"branch","inventory");
-  places=Step(world,player,actual,"mode","store").Where(c=>c.lifeNav?.Op=="where").ToList();
-  var inside=places.FirstOrDefault(c=>c.lifeNav.Value=="chest:3,0");
-  Check(inside!=null&&inside.desc.Contains("목표 구역 안")&&inside.desc.Contains("아는 길 없음"),"실기5 고칠 것 6 (가): under an area goal the area's chest says it is inside and that no way to it is known: "+Navs(places));
+  var noWayRows=ErrandsAt(world,player,MemoryAt(new int2(3,0)),out string noWay);
+  Check(noWayRows.Count==0&&noWay!=null&&noWay.Contains("아는 길 없음"),"실기5 고칠 것 6 (가): the area's chest with no known way gives no errand, only the fact: "+noWay);
   AIApproach.Blocked=null;
-  AILife.LeaveNavigation();AIBase.Memories.Clear();AIGoals.Goal=new AIGoal{kind=GoalKind.None};AIGoals.GoalRevision++;
+  AIBase.Memories.Clear();AIGoals.Goal=new AIGoal{kind=GoalKind.None};AIGoals.GoalRevision++;
  }
 }

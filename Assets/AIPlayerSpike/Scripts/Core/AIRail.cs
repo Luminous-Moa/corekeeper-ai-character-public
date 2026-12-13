@@ -164,17 +164,29 @@ public static class AIRail
     public const float RailHoldGap = 1f;
     public sealed class Hold
     {
-        public int Run = -1; public float First = -1f, Last = -1f; public string Reason = "";
-        public void Held(int run, float now, string reason)
+        public int Run = -1; public float First = -1f, Last = -1f; public string Reason = ""; public string Shape = ""; public string Target = null;
+        public void Held(int run, float now, string reason, string shape = null, string target = null)
         {
             if (run != Run || Last < 0f || now - Last > RailHoldGap) { Run = run; First = now; }
-            Last = now; Reason = reason;
+            Last = now; Reason = reason; Shape = shape ?? reason; Target = target;
         }
-        public void Sent(int run) { if (run == Run) { Run = -1; First = Last = -1f; Reason = ""; } }
+        public void Sent(int run) { if (run == Run) { Run = -1; First = Last = -1f; Reason = ""; Shape = ""; Target = null; } }
         // the reason when this run has been held long enough to end it, else null
         public string TooLong(int run, float now) => run == Run && First >= 0f && now - Last <= RailHoldGap && Last - First >= RailHoldSeconds ? Reason : null;
+        public bool TryTooLong(int run, float now, out string reason, out string shape, out string target)
+        {
+            if (run == Run && First >= 0f && now - Last <= RailHoldGap && Last - First >= RailHoldSeconds)
+            { reason = Reason; shape = string.IsNullOrEmpty(Shape) ? Reason : Shape; target = Target; return true; }
+            reason = shape = target = null; return false;
+        }
         // the reason when this run was held a moment ago (a skill's own failure sentence says the rail, not the hand)
         public string Recent(int run, float now) => run == Run && Last >= 0f && now - Last <= RailHoldGap ? Reason : null;
+        public bool TryRecent(int run, float now, out string reason, out string shape, out string target)
+        {
+            if (run == Run && Last >= 0f && now - Last <= RailHoldGap)
+            { reason = Reason; shape = string.IsNullOrEmpty(Shape) ? Reason : Shape; target = Target; return true; }
+            reason = shape = target = null; return false;
+        }
     }
 
     // 14.5 R-치기 전투 (HEAD 결정 2026-11-15: 막음, 검수 H2 반영): a swing that would land on a rail cell is held back in a

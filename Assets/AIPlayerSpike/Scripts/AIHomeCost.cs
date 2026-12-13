@@ -1,6 +1,6 @@
 // AIHomeCost — 모드성능 S3 (설계 2026-11-23 2-B C, 4-2, 4-4): the tile cost of the retreat way, the walk-only cost of AITunnel's
 // PlanBatch.ReadFact (an open tile 1, a door tile the walk passes 2, anything else no way) in two readings:
-//   Map  — as ReadFact reads a tile OUT OF VIEW: this character's own walk map (AITravel) and its memory (AIMemory.SeenTile)
+//   Map  — as ReadFact reads a tile OUT OF VIEW: this character's own walk map (AITravel.Known / MapState)
 //          say whether it is known and open, the live tile whether a wall or an unwalkable top is there now. The home
 //          distance map (AIHomePath) is built on this one: it holds for every tile wherever the member stands.
 //   Live — as ReadFact reads a tile from where the member stands now: in view the tile itself, its objects and doors (the
@@ -17,7 +17,7 @@ internal static class AIHomeCost
     internal static int Map(AITileReader tr, int2 t)
     {
         byte mapped = AITravel.MapState(t);
-        if (!AIWayRules.IsCellKnown(false, mapped, mapped == AIWayRules.MapUnknown && AIMemory.SeenTile(t))) return -1;
+        if (!AIWayRules.IsCellKnown(false, mapped)) return -1;
         bool pass = AIEdge.PassDoorTile(t);
         if (!AIWayRules.OutOfViewWalkAllowed(mapped, pass, pass && AIEdge.IsWalkDoorTile(t))) return -1;
         tr.Read(t, out var cell);

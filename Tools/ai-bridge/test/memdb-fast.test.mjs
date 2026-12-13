@@ -101,7 +101,7 @@ w.batch('claude', (b, seq, t) => {
   const s2 = b.entity('station', 'world', 'fast:s2', 'FastNoSuchKind'); b.link(s2, unnumbered); b.obs('claude', s2, 'presence', ev, t, 120, 100);
   b.mark('claude', 'ore', 40, 41, kindOf('InventoryChest'), ev, t); b.mark('claude', 'ore', -50, 3, unnumbered, ev, t);
   b.mark('claude', 'water', 7, 8, null, ev, t + 9); b.mark('claude', 'water', 2, 3, null, ev, t, 'gone'); b.mark('claude', 'water', 300, -2, null, ev, t);
-  for (const [cx, cy, s] of [[-5, 3, 'seen'], [50, -2, 'seen'], [0, 0, 'seen'], [-1, 9, 'visited'], [0, 1, 'visited'], [7, -7, 'seen']]) b.cell('claude', s, cx, cy, ev, t);
+  for (const [cx, cy, s, sz] of [[-5, 3, 'seen', 1], [50, -2, 'seen', 1], [0, 0, 'seen', 1], [-1, 9, 'visited', 4], [0, 1, 'seen', 4], [7, -7, 'seen', 1]]) b.cell('claude', s, cx, cy, ev, t, sz);
   b.event('claude', 'state_snapshot', { part: 'travel', exit_seq: 4, exits: [['g:10,10:E', '막다른 길', 3, 1, 2], ['g:5,5:N', '이동 실패', 1, 1, 1]] });
   b.event('claude', 'exit_taken', { key: 'g:10,10:E' }); b.event('claude', 'exit_result', { key: 'g:10,10:E', outcome: '고른 출구가 막힘', steps: 4 });
   b.event('claude', 'exit_taken', { key: 'g:20,-4:W' });
@@ -149,6 +149,41 @@ step('after the third talk part', { stores: true });
 step('nothing new (the kept lists given again)');
 w.batch('grok', (b, seq, t) => { const ev = b.event('grok', 'exit_taken', { key: 'g:3,3:E' }); b.cell('grok', 'seen', 9, 9, ev, t); b.obs('grok', 39, 'presence', ev, t, 3, 4); say('fast.y1', { from_id: 'grok', from: 'Grok' }, [['claude', 3003], ['gpt', 102]]); });
 step('a batch of another member');
+// Immutable Set/Map across delta turns, exact fresh-read order on negative/reverse inserts,
+// and state='seen' filter against same-size/same-coord visited rows and first_utc=NULL seen rows
+{
+  const before = S.NEW.readDb({ ...args, member: 'claude' });
+  const prevSeen = before.spatial.seen, prevCellAt = before.spatial.cellAt;
+  const prevSeenOrder = [...prevSeen], prevCellAtOrder = [...prevCellAt];
+  w.batch('claude', (b, seq, t) => {
+    const ev = b.event('claude', 'cells_seen', {});
+    b.cell('claude', 'seen', -100, 5, ev, t, 1);
+    b.cell('claude', 'seen', -200, -30, ev, null, 1);         // first_utc = NULL
+    b.cell('claude', 'visited', -100, 5, ev, t, 1);           // same size=1, same coord, state='visited'
+    b.cell('claude', 'visited', -300, -40, ev, t, 1);         // size=1 visited-only coord
+  });
+  S.NEWF._dropCaches();
+  const after = S.NEW.readDb({ ...args, member: 'claude' });
+  const fresh = S.NEWF.readDb({ ...args, member: 'claude' });
+  ok(
+    after.spatial.seen !== prevSeen && after.spatial.cellAt !== prevCellAt
+    && prevSeen.size === prevSeenOrder.length && JSON.stringify([...prevSeen]) === JSON.stringify(prevSeenOrder)
+    && !prevSeen.has('-100,5') && !prevSeen.has('-200,-30')
+    && prevCellAt.size === prevCellAtOrder.length && JSON.stringify([...prevCellAt]) === JSON.stringify(prevCellAtOrder)
+    && !prevCellAt.has('seen|-100,5'),
+    'previous decision Set/Map stay immutable (has/get/size/iteration) after delta turn'
+  );
+  ok(
+    JSON.stringify([...after.spatial.seen]) === JSON.stringify([...fresh.spatial.seen])
+    && JSON.stringify([...after.spatial.cellAt]) === JSON.stringify([...fresh.spatial.cellAt])
+    && after.spatial.seen.has('-100,5') && after.spatial.seen.has('-200,-30')
+    && !after.spatial.seen.has('-300,-40')
+    && after.spatial.cellAt.has('seen|-100,5') && !after.spatial.cellAt.has('seen|-200,-30')
+    && ![...after.spatial.cellAt.keys()].some((k) => k.startsWith('visited|')),
+    'delta Set/Map match fresh read order, include first_utc=NULL seen (without cellAt), and exclude cell_size=1 visited rows'
+  );
+  step('negative/null/visited cell batch');
+}
 w.close();
 
 // ---- the cache's rules

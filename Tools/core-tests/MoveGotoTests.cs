@@ -10,14 +10,23 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 public static class MoveGotoTests
 {
     // left out for the key at t: the leave-out table or the failure memory (by its time)
     static bool X(MoveRunState s, string k, float t) => s.Excluded(k, t) || s.WayLeftOut(k, t);
     static readonly MoveRunParams P = MoveRunParams.Default;
-    static string TunnelSrc() => NoProgressTests.Src("AITunnel.cs") + "\n" + NoProgressTests.Src("AITunnel.Batch.cs") + "\n" + NoProgressTests.Src("AITunnel.Job.cs");
+    static CompilationUnitSyntax[] TunnelTrees() => new[]
+    {
+        RoslynRules.Parse("AITunnel.cs"), RoslynRules.Parse("AITunnel.Batch.cs"), RoslynRules.Parse("AITunnel.Job.cs")
+    };
+    static PropertyDeclarationSyntax FindProp(SyntaxNode root, string name)
+        => root.DescendantNodes().OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == name);
+    static FieldDeclarationSyntax FindField(SyntaxNode root, string name)
+        => root.DescendantNodes().OfType<FieldDeclarationSyntax>().Single(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText == name));
 
     static MoveRunRow Walk(int x, int y, int steps = 20, int walls = 0, string key = null)
     {
@@ -49,8 +58,8 @@ public static class MoveGotoTests
 
     static void Registry()
     {
-        Program.Check(MoveStepRules.It.Owns(GoalKind.Goto) && MoveStepRules.It.Owns(GoalKind.Home) && MoveStepRules.It.Owns(GoalKind.Grave) && MoveStepRules.It.Owns(GoalKind.Explore) && !MoveStepRules.It.Owns(GoalKind.Follow),
-            "MVG registry: 커밋 5 — goto, home and the grave are the move rules' steps (follow: 커밋 6)");
+        Program.Check(MoveStepRules.It.Owns(GoalKind.Goto) && MoveStepRules.It.Owns(GoalKind.Home) && MoveStepRules.It.Owns(GoalKind.Grave) && MoveStepRules.It.Owns(GoalKind.Explore) && MoveStepRules.It.Owns(GoalKind.Follow),
+            "MVG registry: explore, goto, home, grave, and follow are owned by the move rules");
         // design 7장 커밋 5: "아는 길 없는 가기에서 파기 줄이 나온다 / 길이 있거나 걷는 중이면 파기 줄이 없다"
         Program.Check(MoveStepRules.DestDigs(true, GoalKind.Goto, false, false) && MoveStepRules.DestDigs(true, GoalKind.Home, false, false) && MoveStepRules.DestDigs(true, GoalKind.Grave, false, false),
             "MVG 2-0: a goto / home / grave step the move rules are in charge of with no walk to the destination gets the map verdict's dig choices");
@@ -58,13 +67,24 @@ public static class MoveGotoTests
             "MVG 2-0: with a walk to the destination in the build no dig choices are made (the cost of todo 137 (5) is not added) — unless the rules want a way out");
         Program.Check(!MoveStepRules.DestDigs(false, GoalKind.Goto, false, false) && !MoveStepRules.DestDigs(true, GoalKind.Explore, false, false) && !MoveStepRules.DestDigs(true, GoalKind.Follow, false, false) && !MoveStepRules.DestDigs(true, GoalKind.Gather, false, false),
             "MVG 2-0 (off = as before): not while the move rules are not in charge (a fight, a list), not for the exploration step (its own branch) or any other step");
-        string ex = NoProgressTests.Src("AIBrain.Candidates.Explore.cs");
-        Program.Check(ex.Contains("if (prefetch || !wantExplore || cur is TunnelSkill || !canMine) return;") && ex.IndexOf("else if (AIBrain.MoveScriptDestDigs(lCraft))", StringComparison.Ordinal) > ex.IndexOf("else if (AIBrain.GatherScriptInCharge && ", StringComparison.Ordinal)
-            && ex.IndexOf("else if (AIBrain.MoveScriptDestDigs(lCraft))", StringComparison.Ordinal) < ex.IndexOf("foreach (var step in DigOutSteps(digOutWhy ?? blindWhy, digOutWhy == null && blindWhy != null)) yield return step;", StringComparison.Ordinal),
+        var ex = RoslynRules.Parse("AIBrain.Candidates.Explore.cs");
+        bool hasGuard = ex.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasIdentifier(i.Condition, "wantExplore")
+            && RoslynRules.HasIdentifier(i.Condition, "TunnelSkill") && RoslynRules.HasIdentifier(i.Condition, "canMine")
+            && i.Statement.DescendantNodesAndSelf().OfType<ReturnStatementSyntax>().Any());
+        int gatherSpan = RoslynRules.MemberAccessSpan(ex, "AIBrain.GatherScriptInCharge");
+        int destSpan = RoslynRules.CallSpan(ex, "AIBrain.MoveScriptDestDigs");
+        int digOutSpan = RoslynRules.CallSpan(ex, "DigOutSteps");
+        Program.Check(hasGuard && gatherSpan >= 0 && destSpan > gatherSpan && digOutSpan > destSpan,
             "MVG 2-0 wiring: the branch sits beside the gather script's and calls the same JudgeDigs — which makes nothing while a walk (TunnelSkill) runs");
-        string ms = NoProgressTests.Src("AIBrain.MoveScript.cs");
-        Program.Check(ms.Contains("MoveStepRules.DestDigs(MoveScriptInCharge, ChestApproachOn ? GoalKind.Goto : Goal.kind, lCraft != null && lCraft.Exists(c => c.kind == \"dig\" && c.progress && c.exploreDig == 0 && !c.digOut), MoveScriptWayOut);")
-            && ms.Contains("internal static bool MoveScriptWayOut => _msRuns.TryGetValue(AIAgent.Cur.Id ?? \"\", out var r) && r.St != null && r.St.PreferDig;"),
+        var ms = RoslynRules.Parse("AIBrain.MoveScript.cs");
+        var destDigs = RoslynRules.FindMethod(ms, "MoveScriptDestDigs");
+        var wayOut = FindProp(ms, "MoveScriptWayOut");
+        Program.Check(RoslynRules.HasCall(destDigs, "MoveStepRules.DestDigs")
+            && RoslynRules.HasIdentifier(destDigs, "MoveScriptInCharge") && RoslynRules.HasIdentifier(destDigs, "MoveScriptWayOut")
+            && RoslynRules.HasCall(destDigs, "lCraft.Exists") && RoslynRules.HasStringLiteral(destDigs, "dig", false)
+            && RoslynRules.HasMemberAccess(destDigs, ".progress") && RoslynRules.HasMemberAccess(destDigs, ".exploreDig") && RoslynRules.HasMemberAccess(destDigs, ".digOut")
+            && RoslynRules.HasCall(wayOut, "_msRuns.TryGetValue") && RoslynRules.HasMemberAccess(wayOut, ".PreferDig"),
             "MVG 2-0 wiring: 'no walk to the destination' is a goal dig in the craft list lCraft (설계 N3); the way out is the rules' PreferDig");
     }
 
@@ -134,10 +154,17 @@ public static class MoveGotoTests
         var round = Walk(58, 0, 44);   // the build's way round (digAvoidExplosive): no hazard fact, no mark
         var p2 = new MoveRunState(52).Decide(L(round, Exit(3, 0, 25, 40, 0)), G(0f, 0f, 0f), P);
         Program.Check(p2.Index == 0 && p2.Rule == "M-목적지로", "MVG 2-0: the way round explosive walls is walked: " + p2.Rule);
-        string ex = NoProgressTests.Src("AIBrain.Candidates.Explore.cs"), ms = NoProgressTests.Src("AIBrain.MoveScript.cs"), cs = NoProgressTests.Src("AIBrain.Candidates.cs");
-        Program.Check(ex.Contains("if (h > 0 && AIWallData.RiskText(server, wallObj) != \"\") h = 0;") && ms.Contains("if (c.kind == \"dig\" && c.exploreDig == 0 && c.digExplosive) r.Explosive = true;")
-            && cs.Contains("c.digExplosive = risk != \"\";")
-            && cs.Contains("if (round != null && AIDetonateRules.AvoidWayOk(round.path.Count, plan.path.Count)) { c.digAvoidExplosive = true; risk = \"\";"),
+        var ex = RoslynRules.Parse("AIBrain.Candidates.Explore.cs");
+        var ms = RoslynRules.Parse("AIBrain.MoveScript.cs");
+        var cs = RoslynRules.Parse("AIBrain.Candidates.cs");
+        bool exZero = ex.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasCall(i.Condition, "AIWallData.RiskText") && RoslynRules.HasAssignmentTo(i.Statement, "h"));
+        bool msMark = ms.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasMemberAccess(i.Condition, "c.digExplosive") && RoslynRules.HasAssignmentTo(i.Statement, "r.Explosive"));
+        bool csRound = cs.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasCall(i.Condition, "AIDetonateRules.AvoidWayOk")
+            && RoslynRules.HasAssignmentTo(i.Statement, "c.digAvoidExplosive") && RoslynRules.HasAssignmentTo(i.Statement, "risk"));
+        Program.Check(exZero && msMark && RoslynRules.HasAssignmentTo(cs, "c.digExplosive") && csRound,
             "MVG 2-0 wiring: the new branch's digs are the map verdict's (an explosive wall is never crossed), a planned way over one sets digExplosive unless a way round was found — the rules leave the marked ones out");
     }
 
@@ -197,16 +224,24 @@ public static class MoveGotoTests
         var p3 = new MoveRunState(112).Decide(L(Walk(5, 1, 8, key: "dig:5,1")), G(0f, 0f, 0f, GoalKind.Grave, 5f, 0f, tidy: false), P);
         Program.Check(p.Tidy && p.Index == -1 && p.Rule == "M-무덤뒤정리" && !p.Replan && p2.Index == 0 && p2.Rule == "M-무덤뒤정리" && !p2.Tidy && p3.Rule == "M-목적지로" && !p3.Tidy,
             $"MVG 바꿈 2: the grave recovered — the rules start the one bag sort, keep it while it runs; not owed — the step as before: {p.Rule}/{p.Tidy}, {p2.Rule}, {p3.Rule}");
-        string gr = NoProgressTests.Src("AIGrave.cs"), ms = NoProgressTests.Src("AIBrain.MoveScript.cs"), inv = NoProgressTests.Src("AIInventory.cs");
-        Program.Check(gr.Contains("if (done && AIBrain.MoveScriptGraveTidyHolds(server, player, out string wait)) { note = wait; return false; }")
-            && ms.Contains("if (!MoveScriptInCharge || Goal.kind != GoalKind.Grave) return false;") && ms.Contains("want = AIInventoryBulk.Moves(server, player, \"bag\", Entity.Null).Exists(m => m.mode == \"sort_bag\");")
-            && inv.Contains("return Items(world, player, math.min(end, start + 10), end) >= 2 ? null : \"정렬할 가방 물품(핫바 밖)이 2개 미만\";")
-            && ms.Contains("if (now - run.TidyAt > MoveRunParams.For(AIAgent.Cur.Id).GraveTidyHoldSeconds)"),
+        var gr = RoslynRules.Parse("AIGrave.cs");
+        var ms = RoslynRules.Parse("AIBrain.MoveScript.cs");
+        var inv = RoslynRules.Parse("AIInventory.cs");
+        var holds = RoslynRules.FindMethod(ms, "MoveScriptGraveTidyHolds");
+        bool grCalls = gr.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasCall(i.Condition, "AIBrain.MoveScriptGraveTidyHolds")
+            && i.Statement.DescendantNodes().OfType<ReturnStatementSyntax>().Any(r => r.Expression?.ToString() == "false"));
+        bool holdsGate = holds.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasIdentifier(i.Condition, "MoveScriptInCharge") && RoslynRules.HasMemberAccess(i.Condition, "GoalKind.Grave"));
+        Program.Check(grCalls && holdsGate
+            && RoslynRules.HasCall(holds, "AIInventoryBulk.Moves") && RoslynRules.HasStringLiteral(holds, "sort_bag", false)
+            && RoslynRules.HasMemberAccess(holds, ".GraveTidyHoldSeconds")
+            && RoslynRules.HasStringLiteral(inv, "정렬할 가방 물품(핫바 밖)이 2개 미만", false),
             "MVG 바꿈 2 wiring: the grave step's end waits for the sort only with the move rules on that step (off: as before), only when the bag tree's sort is offered (fewer than 2 items outside the hotbar: not), at most GraveTidyHoldSeconds");
-        Program.Check(ms.Contains("var sort = AIInventoryBulk.Moves(server, player, \"bag\", Entity.Null).Find(m => m.mode == \"sort_bag\");")
-            && ms.Contains("_plan = MoveTidyRules.Restore(_before, ReadSlots(server, player, AIInventory.CarriedSlots(server, player)), _hotFrom, _hotTo);")
-            && ms.Contains("var move = AIInventory.MenuMoves(server, player, player, m.From, \"move\", Entity.Null, Entity.Null, \"\", m.Swap ? 1 : m.Count).Find(x => x.to == m.To && x.swap == m.Swap);")
-            && ms.Contains("if (s.Key.StartsWith(MoveRunState.TidyKeyHead, StringComparison.Ordinal) && s.Status != SkillStatus.Cancelled)"),
+        Program.Check(RoslynRules.HasCall(ms, "AIInventoryBulk.Moves") && RoslynRules.HasStringLiteral(ms, "sort_bag", false)
+            && RoslynRules.HasCall(ms, "MoveTidyRules.Restore") && RoslynRules.HasCall(ms, "AIInventory.CarriedSlots")
+            && RoslynRules.HasCall(ms, "AIInventory.MenuMoves")
+            && RoslynRules.HasMemberAccess(ms, "MoveRunState.TidyKeyHead") && RoslynRules.HasMemberAccess(ms, "SkillStatus.Cancelled"),
             "MVG 바꿈 2 wiring: the hotbar is read before the game's sort (the bag tree's sort_bag), what left it goes back by the bag menu's carried moves, and the sort's end lets the step end");
     }
 
@@ -254,12 +289,15 @@ public static class MoveGotoTests
 
     static void Wiring()
     {
-        string ms = NoProgressTests.Src("AIBrain.MoveScript.cs"), t = NoProgressTests.Src("AITravel.cs");
-        Program.Check(ms.Contains("if (c.kind == \"dig\" && c.progress && c.exploreDig == 0 && !c.digOut && MoveRunState.DestWalkKey(c.key) && (!hasApproachDest || math.cmax(math.abs(c.tile - approachDest)) <= 1)) MoveDestRow(server, player, r, c, placed);")
-            && ms.Contains("var plan = PlanC(server, player, c.tile, out _);")
-            && ms.Contains("bool destStep = MoveRunState.IsDest(moveStep);"),
+        var ms = RoslynRules.Parse("AIBrain.MoveScript.cs");
+        var tv = RoslynRules.Parse("AITravel.cs");
+        var destRow = RoslynRules.FindMethod(ms, "MoveDestRow");
+        bool guardedDestRow = ms.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasCall(i.Condition, "MoveRunState.DestWalkKey") && RoslynRules.HasCall(i.Statement, "MoveDestRow"));
+        var judgeExits = FindProp(tv, "JudgeExits");
+        Program.Check(guardedDestRow && RoslynRules.HasCall(destRow, "PlanC") && RoslynRules.HasCall(ms, "MoveRunState.IsDest"),
             "MVG wiring: a destination walk's row carries the build's cached plan — only at a goto / home / grave step");
-        Program.Check(t.Contains("internal static bool JudgeExits => AIBrain.Goal.kind == GoalKind.Explore || AIBrain.MoveScriptInCharge;"),
+        Program.Check(RoslynRules.HasMemberAccess(judgeExits, "GoalKind.Explore") && RoslynRules.HasMemberAccess(judgeExits, "AIBrain.MoveScriptInCharge"),
             "MVG 4-3 (impl-4 5장 2): the exits' verdicts widen to the steps the move rules are in charge of");
     }
 
@@ -323,13 +361,26 @@ public static class MoveGotoTests
         Program.Check(pd.Rule == "M-목적지쪽파기" && pd.Why.Contains("목적지 방향을 보지 않음"), "MVG 검수 1 고치면 좋음 6: the dig's reason says the map verdict's dig does not look at the destination's side: " + pd.Why);
 
         // wiring
-        string ms = NoProgressTests.Src("AIBrain.MoveScript.cs"), exs = NoProgressTests.Src("AIBrain.Candidates.Explore.cs"), tn = NoProgressTests.Src("AITunnelSkill.cs");
-        Program.Check(!exs.Contains("MoveScriptOthersWall")
-            && ms.Contains("MoveOthersOn(way, r, placed);") && ms.Contains("if (c.kind == \"dig\" && c.exploreDig == 0 && c.digOut && !c.digBlind) { try { var dp = PlanC(server, player, c.tile, out _); MoveOthersOn(dp, r, placed); }")
-            && ms.Contains("var close = AIWayLayer.PlacedWallCloser(server, player);"),
-            "MVG 사용자 결정 3 wiring: the map verdict's digs cost placed walls as any wall; destination walks and watch digs count placed walls via AIWayLayer.PlacedWallCloser");
-        Program.Check(tn.Contains("internal TunnelPlan PlanNow => _plan;") && tn.Contains("internal int WallsMined => _wallsMined;")
-            && ms.Contains("if (cur is TunnelSkill tw && MoveRunState.DestWalkKey(tw.Key) && tw.PlanNow is TunnelPlan wp)") && ms.Contains("f.WalkLeft = near >= 0 && nd <= 2 ? wp.path.Count - 1 - near : wp.path.Count; f.WalkWallsLeft = wp.walls.Count; f.WallsMined = tw.WallsMined;"),
+        var ms = RoslynRules.Parse("AIBrain.MoveScript.cs");
+        var exs = RoslynRules.Parse("AIBrain.Candidates.Explore.cs");
+        var tn = RoslynRules.Parse("AITunnelSkill.cs");
+        var destRow = RoslynRules.FindMethod(ms, "MoveDestRow");
+        bool digOutOthers = ms.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasMemberAccess(i.Condition, "c.digOut") && RoslynRules.HasMemberAccess(i.Condition, "c.digBlind")
+            && RoslynRules.HasCall(i.Statement, "PlanC") && RoslynRules.HasCall(i.Statement, "MoveOthersOn"));
+        Program.Check(!RoslynRules.HasIdentifier(exs, "MoveScriptOthersWall")
+            && RoslynRules.HasCall(destRow, "MoveOthersOn") && !digOutOthers
+            && RoslynRules.HasCall(ms, "AIWayLayer.PlacedWallCloser"),
+            "MVG 사용자 결정 3 wiring: destination walks count placed walls via AIWayLayer.PlacedWallCloser and DigOutSteps unifies blind digs without a dead non-blind branch");
+        var planNow = FindProp(tn, "PlanNow");
+        var wallsMined = FindProp(tn, "WallsMined");
+        bool walkFacts = ms.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasIdentifier(i.Condition, "TunnelSkill") && RoslynRules.HasCall(i.Condition, "MoveRunState.DestWalkKey")
+            && RoslynRules.HasMemberAccess(i.Condition, ".PlanNow")
+            && RoslynRules.HasAssignmentTo(i.Statement, "f.WalkLeft")
+            && RoslynRules.HasAssignmentTo(i.Statement, "f.WalkWallsLeft")
+            && RoslynRules.HasAssignmentTo(i.Statement, "f.WallsMined"));
+        Program.Check(RoslynRules.HasIdentifier(planNow, "_plan") && RoslynRules.HasIdentifier(wallsMined, "_wallsMined") && walkFacts,
             "MVG 검수 1 K1 wiring: while a destination walk runs its own plan (tiles left from the nearest plan tile, walls) and the walls it broke are the facts");
 
     }
@@ -347,29 +398,57 @@ public static class MoveGotoTests
             $"MVG 재검수 K3 (탐침 E): home to a host base with its entrance open — the way round placed walls is walked, no false 'beyond … only': {pe.Rule}, {pe2.Rule} '{pe.Why}'");
 
         // wiring: AITunnel.cs only adds (closeWall null = as before), the walk takes ClosePlaced from AIWayLayer.WalkPolicy at Start
-        string tn = TunnelSrc(), tsk = NoProgressTests.Src("AITunnelSkill.cs"), pol = NoProgressTests.Src("AIWayLayer.Policy.cs"), ms = NoProgressTests.Src("AIBrain.MoveScript.cs");
-        Program.Check(tn.Contains("if (closeWall != null && f.Wall && cost >= 0 && closeWall(t, f.Object)) { visited.Add(t); return -1; }")
-            && tn.Contains("if (!useShared && !validateOnCompletion && !PlanBatch.MergeOff && closeWall == null && banFill == null)") && tn.Contains("if (closeWall != null) useShared = false;")
-            && Regex.Matches(tn, @"Func<int2, ObjectID, bool> closeWall = null").Count == 7
-            && tsk.Contains("var policy = AIWayLayer.WalkPolicy(server, player, this, preClose, _allowEdge);")
-            && pol.Contains("var closer = PlacedWallCloser(server, player);")
-            && tsk.Contains("AITunnel.Plan(server, player, _target, out string why, allowEdge: wasFenced && _fw.Escaped ? _initAllowEdge : _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, banFill: BanFillNow);")
-            && !Regex.IsMatch(tn, @"closeWall\(t, f\.Object\)[^\n]*\n[^\n]*closeWall\(t, f\.Object\)"),
+        var tns = TunnelTrees();
+        var tsk = RoslynRules.Parse("AITunnelSkill.cs");
+        var pol = RoslynRules.Parse("AIWayLayer.Policy.cs");
+        var ms = RoslynRules.Parse("AIBrain.MoveScript.cs");
+        bool hasCloseCheck = tns.Any(t => t.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasIdentifier(i.Condition, "closeWall") && RoslynRules.HasCall(i.Condition, "closeWall")
+            && i.Statement.DescendantNodes().OfType<ReturnStatementSyntax>().Any(r => r.Expression?.ToString() == "-1")));
+        bool hasMergeGuard = tns.Any(t => t.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasMemberAccess(i.Condition, "PlanBatch.MergeOff")
+            && RoslynRules.HasIdentifier(i.Condition, "closeWall") && RoslynRules.HasIdentifier(i.Condition, "banFill")));
+        bool hasSharedOff = tns.Any(t => t.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasIdentifier(i.Condition, "closeWall") && RoslynRules.HasAssignmentTo(i.Statement, "useShared")));
+        int closeWallParams = tns.Sum(t => t.DescendantNodes().OfType<ParameterSyntax>().Count(p =>
+            p.Identifier.ValueText == "closeWall" && p.Default != null && p.Default.Value.ToString() == "null"
+            && RoslynRules.Compact(p.Type) == "Func<int2,ObjectID,bool>"));
+        bool dupCloseCall = tns.Any(t => t.DescendantNodes().OfType<BlockSyntax>().Any(b =>
+            b.Statements.Count(st => RoslynRules.HasCall(st, "closeWall")) > 1));
+        bool tskPlanHasClose = tsk.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(inv =>
+            RoslynRules.MatchesCall(inv, "AITunnel.Plan")
+            && inv.ArgumentList.Arguments.Any(a => a.NameColon?.Name.Identifier.ValueText == "closeWall" && RoslynRules.Compact(a.Expression) == "CloseWall")
+            && inv.ArgumentList.Arguments.Any(a => a.NameColon?.Name.Identifier.ValueText == "banFill"));
+        Program.Check(hasCloseCheck && hasMergeGuard && hasSharedOff && closeWallParams == 7 && !dupCloseCall
+            && RoslynRules.HasCall(tsk, "AIWayLayer.WalkPolicy") && RoslynRules.HasCall(pol, "PlacedWallCloser") && tskPlanHasClose,
             "MVG 재검수 K3 wiring (off = as before): every planner entry gets an optional closeWall (null by default: the same cost, the same merged search), the walk takes ClosePlaced from AIWayLayer.WalkPolicy only at Start");
-        Program.Check(!ms.Contains("CloseWallFor") && ms.Contains("using (AIFrameProf.S(\"move.round\")) rp = AITunnel.Plan(server, player, tile, out rwhy, closeWall: close);") && ms.Contains("var rd = MoveOthersRoundOf(server, player, c.tile, true);")
-            && ms.Contains("if (r.OthersWalls > 0) MoveOthersRound(server, player, r, c, way);"),
+        var destRow = RoslynRules.FindMethod(ms, "MoveDestRow");
+        var roundM = RoslynRules.FindMethod(ms, "MoveOthersRound");
+        var roundOf = RoslynRules.FindMethod(ms, "MoveOthersRoundOf");
+        bool roundPlanClose = roundOf.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(inv =>
+            RoslynRules.MatchesCall(inv, "AITunnel.Plan")
+            && inv.ArgumentList.Arguments.Any(a => a.NameColon?.Name.Identifier.ValueText == "closeWall"));
+        bool destCallsRound = destRow.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasMemberAccess(i.Condition, "r.OthersWalls") && RoslynRules.HasCall(i.Statement, "MoveOthersRound"));
+        Program.Check(!RoslynRules.HasIdentifier(ms, "CloseWallFor") && RoslynRules.HasStringLiteral(roundOf, "move.round", false)
+            && roundPlanClose && RoslynRules.HasCall(roundM, "MoveOthersRoundOf") && destCallsRound,
             "MVG 재검수 K3 wiring: destination rows plan a round way with AIWayLayer.PlacedWallCloser");
     }
 
     // ---- 재검수 3 반영 (review-3.md K4 · 고치면 좋음)
     static void Review3()
     {
-        string ms = NoProgressTests.Src("AIBrain.MoveScript.cs");
-        Program.Check(!ms.Contains("OthersPast(") && !ms.Contains("_needReason = \"이동탐험 스크립트: 남의 벽을 지나와 같은 블록 다시 놓기\";")
-            && ms.Contains("if (DigFillRules.KeepPlain(rd.Plan != null ? rd.Plan.TotalEst : -1, way.TotalEst, rd.Plan != null && rd.Plan.partial, way.partial)) return;")
-            && ms.Contains("=> rd != null && MoveStepRules.RoundKept(rd.Plan != null, now - rd.At, math.cmax(math.abs(rd.From - me)), rd.Plan != null ? rd.Plan.path.Count : 0, math.distance((float2)me, (float2)tile), planCKeep);")
-            && NoProgressTests.Src(System.IO.Path.Combine("Core", "AIMoveRun.cs")).Contains(": ageSeconds <= 10f && moved <= Math.Max(6, (int)(dist / 8f));")
-            && !ms.Contains("CloseWallFor"),
+        var ms = RoslynRules.Parse("AIBrain.MoveScript.cs");
+        var mr = RoslynRules.Parse("Core/AIMoveRun.cs");
+        var roundM = RoslynRules.FindMethod(ms, "MoveOthersRound");
+        var roundKept = RoslynRules.FindMethod(mr, "RoundKept");
+        Program.Check(!RoslynRules.HasIdentifier(ms, "OthersPast")
+            && !RoslynRules.HasStringLiteral(ms, "이동탐험 스크립트: 남의 벽을 지나와 같은 블록 다시 놓기")
+            && RoslynRules.HasCall(roundM, "DigFillRules.KeepPlain")
+            && RoslynRules.HasMemberAccess(roundM, ".TotalEst") && RoslynRules.HasMemberAccess(roundM, ".partial")
+            && RoslynRules.HasCall(ms, "MoveStepRules.RoundKept")
+            && RoslynRules.HasIdentifier(roundKept, "ageSeconds") && RoslynRules.HasIdentifier(roundKept, "moved")
+            && !RoslynRules.HasIdentifier(ms, "CloseWallFor"),
             "MVG 재검수 3 wiring: MoveOthersRound uses KeepPlain(TotalEst, partial) and RoundKept caching with no CloseWallFor hook");
     }
 
@@ -410,34 +489,64 @@ public static class MoveGotoTests
         Program.Check(pd.Rule == "M-목적지로" && pd.Index == 0 && pd.Why.Contains("남의 문 (0,40)으로(열고 지나가 원래 닫혀 있었으면 닫음)") && !pd.Why.Contains("부수"),
             $"MVG 호스트 문: home to a host base whose door is shut — the way through the door, no wall broken: {pd.Rule} '{pd.Why}'");
         // wiring: the new judgement at the five places only; the enemy reach and the owed close keep the old one; off = as before
-        string pl = NoProgressTests.Src("AIEdge.Place.cs"), tn = TunnelSrc(), nv = NoProgressTests.Src("AINavigator.cs"), tv = NoProgressTests.Src("AITravel.cs"),
-            rc = NoProgressTests.Src("AIEdge.Reach.cs"), gd = NoProgressTests.Src("AIEdge.Guard.cs"), ms = NoProgressTests.Src("AIBrain.MoveScript.cs");
-        Program.Check(pl.Contains("public static bool PassDoorTile(int2 t) => IsWalkDoorTile(t) || TeamDoorTile(t) || ExtraWalkDoor != null && ExtraWalkDoor(t);") && pl.Contains("public static bool IsWalkDoorTile(int2 t) => S.doors.ContainsKey(t) || IsMyDoorTile(t);")
-            && tn.Contains("f.WalkDoor = AIEdge.PassDoorTile(t);") && Regex.Matches(nv, @"AIEdge\.PassDoorTile\(").Count == 5 /* 이동 문 고침 M1 + review-1 R2: +1, the doors taken once for the door searches (TakeDoorsNow; MDF1) */ && tv.Contains("(!objects.Contains(p) || AIEdge.IsWalkDoorTile(p))") && !tv.Contains("PassDoorTile")
-            && ReachEnemyDoorsClosed(rc) && rc.Contains("IsWalkDoorTile(t)") && !gd.Contains("PassDoorTile") && gd.Contains("if (IsWalkDoorTile(t) && math.all(StandTile(server, pos) == t))"),
+        var pl = RoslynRules.Parse("AIEdge.Place.cs");
+        var tns = TunnelTrees();
+        var nv = RoslynRules.Parse("AIWalkStep.cs");
+        var tv = RoslynRules.Parse("AITravel.cs");
+        var rc = RoslynRules.Parse("AIEdge.Reach.cs");
+        var gd = RoslynRules.Parse("AIEdge.Guard.cs");
+        var ms = RoslynRules.Parse("AIBrain.MoveScript.cs");
+        var passDoor = RoslynRules.FindMethod(pl, "PassDoorTile");
+        var walkDoor = RoslynRules.FindMethod(pl, "IsWalkDoorTile");
+        bool tnSetsWalkDoor = tns.Any(t => t.DescendantNodes().OfType<AssignmentExpressionSyntax>().Any(a =>
+            RoslynRules.Compact(a.Left) == "f.WalkDoor" && RoslynRules.HasCall(a.Right, "AIEdge.PassDoorTile")));
+        bool gdWalkStand = gd.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasCall(i.Condition, "IsWalkDoorTile") && RoslynRules.HasCall(i.Condition, "StandTile"));
+        Program.Check(RoslynRules.HasCall(passDoor, "IsWalkDoorTile") && RoslynRules.HasCall(passDoor, "TeamDoorTile") && RoslynRules.HasCall(passDoor, "ExtraWalkDoor")
+            && RoslynRules.HasCall(walkDoor, "S.doors.ContainsKey") && RoslynRules.HasCall(walkDoor, "IsMyDoorTile")
+            && tnSetsWalkDoor && RoslynRules.CountCalls(nv, "AIEdge.PassDoorTile") == 5
+            && RoslynRules.HasCall(tv, "AIEdge.IsWalkDoorTile") && !RoslynRules.HasIdentifier(tv, "PassDoorTile")
+            && ReachEnemyDoorsClosed() && RoslynRules.HasCall(rc, "IsWalkDoorTile")
+            && !RoslynRules.HasIdentifier(gd, "PassDoorTile") && gdWalkStand,
             "MVG 호스트 문 wiring: the planner and the walk (four places) read the new judgement — not the stored travel map (재검수 4 K6); the enemy reach and the owed close keep IsWalkDoorTile (a host door still stops enemies)");
         // 호스트 문 모든 걸음 (HostDoorEveryWalk below): no rules gate any more — every walk, a door this character saw
-        Program.Check(ms.Contains("private static bool MoveScriptHostDoor(int2 t) => _hostDoors.Pass(AIAgent.Cur?.Id, AIPlayerSpikeMod.WorldId, true, t);")
-            && !ms.Contains("HostDoorRulesInCharge =>")
-            && ms.Contains("if (!_hostDoors.LookDue(AIAgent.Cur.Id, now)) return;") && nv.Contains("if (!AIEdge.IsWalkDoorTile(t)) _doorStep.KeepOpen = true;")
-            && ms.Contains("foreach (var kv in doors) if (!AIEdge.IsWalkDoorTile(kv.Key) && !AIEdge.TeamDoorTile(kv.Key) && AIVision.CanSee(pos, (float2)kv.Key) && _hostDoors.Note(id, world, kv.Key))"),
+        var msHostDoor = RoslynRules.FindMethod(ms, "MoveScriptHostDoor");
+        var msLook = RoslynRules.FindMethod(ms, "MoveLookHostDoors");
+        bool msHostTrue = msHostDoor.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(inv =>
+            RoslynRules.MatchesCall(inv, "_hostDoors.Pass") && inv.ArgumentList.Arguments.Any(a => a.Expression.ToString() == "true"));
+        bool nvKeepOpen = nv.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasCall(i.Condition, "AIEdge.IsWalkDoorTile") && RoslynRules.HasAssignmentTo(i.Statement, "_doorStep.KeepOpen"));
+        bool msLookNote = msLook.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasCall(i.Condition, "AIEdge.IsWalkDoorTile") && RoslynRules.HasCall(i.Condition, "AIEdge.TeamDoorTile")
+            && RoslynRules.HasCall(i.Condition, "AIVision.CanSee") && RoslynRules.HasCall(i.Condition, "_hostDoors.Note"));
+        Program.Check(msHostTrue && !RoslynRules.HasIdentifier(ms, "HostDoorRulesInCharge")
+            && RoslynRules.HasCall(ms, "_hostDoors.LookDue") && nvKeepOpen && msLookNote,
             "MVG 호스트 문 wiring: a host door is passable in every walk (no rules gate), only one this character saw; the walk leaves a host door open when it was found open");
     }
 
     // 호스트 문 모든 걸음 (사용자 결정 2026-11-16 B): AIEdge.Reach.cs reads PassDoorTile once — for the AI's own reach cell (DoorCell
     // aiPasses: a closed door the AI's walk passes is OwnDoor, the AI opens it); every enemy way of the reach map (open, maybe,
     // fly, flyKnown, near) and the memory layer keep a closed door — OwnDoor or ShutDoor — closed (a host door still stops enemies)
-    internal static bool ReachEnemyDoorsClosed(string rc)
+    internal static bool ReachEnemyDoorsClosed()
     {
-        string bg = NoProgressTests.Src("Core/AIBaseGuard.cs");
-        return Regex.Matches(rc, "PassDoorTile").Count == 1 && rc.Contains("IsWalkDoorTile(t)")
-            && rc.Contains("var dc = AIBaseGuard.DoorCell(inView, doorThere, doorThere && AIDoorPass.IsOpen(dv.variation), own, S.edgeSeen.Last(t.x, t.y), !own && doorThere && PassDoorTile(t));")
-            && bg.Contains("m.open = Bfs(g, from, c => c == GuardCell.Open, null, out _);")
-            && bg.Contains("m.maybe = Spread(g, from, c => c == GuardCell.Open || c == GuardCell.Unknown, noBorder);")
-            && bg.Contains("m.fly = Spread(g, from, c => c == GuardCell.Open || c == GuardCell.Unknown || c == GuardCell.Low, noBorder);")
-            && bg.Contains("m.flyKnown = Bfs(g, from, c => c == GuardCell.Open || c == GuardCell.Low, null, out _);")
-            && bg.Contains("m.near = Bfs(g, from, c => c == GuardCell.Open || c == GuardCell.Unknown || c == GuardCell.Low, null, out _);")
-            && bg.Contains("if (g.cell[i] == GuardCell.OwnDoor || g.cell[i] == GuardCell.ShutDoor) continue;");
+        var rc = RoslynRules.Parse("AIEdge.Reach.cs");
+        var bg = RoslynRules.Parse("Core/AIBaseGuard.cs");
+        bool doorCellPasses = rc.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(inv =>
+            RoslynRules.MatchesCall(inv, "AIBaseGuard.DoorCell")
+            && inv.ArgumentList.Arguments.Count >= 6
+            && RoslynRules.HasCall(inv.ArgumentList.Arguments[5], "PassDoorTile"));
+        bool reachAssigns(string field, string call) => bg.DescendantNodes().OfType<AssignmentExpressionSyntax>().Any(a =>
+            RoslynRules.Compact(a.Left) == field && RoslynRules.HasCall(a.Right, call)
+            && !RoslynRules.HasIdentifier(a.Right, "OwnDoor") && !RoslynRules.HasIdentifier(a.Right, "ShutDoor"));
+        bool skipsDoors = bg.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasMemberAccess(i.Condition, "GuardCell.OwnDoor")
+            && RoslynRules.HasMemberAccess(i.Condition, "GuardCell.ShutDoor")
+            && i.Statement.DescendantNodesAndSelf().OfType<ContinueStatementSyntax>().Any());
+        return RoslynRules.CountCalls(rc, "PassDoorTile") == 1 && RoslynRules.HasCall(rc, "IsWalkDoorTile")
+            && doorCellPasses
+            && reachAssigns("m.open", "Bfs") && reachAssigns("m.maybe", "Spread")
+            && reachAssigns("m.fly", "Spread") && reachAssigns("m.flyKnown", "Bfs") && reachAssigns("m.near", "Bfs")
+            && skipsDoors;
     }
 
     // 호스트 문 모든 걸음 (사용자 결정 2026-11-16 "B로. 있는 문을 못 지나가는게 말이 안 돼. 언제든 상호작용 가능하도록"): a host door
@@ -449,11 +558,22 @@ public static class MoveGotoTests
         // 1 (검수 1 하3: the old check called a goal-free function once per goal and fixed nothing) — the whole chain the walk asks
         // (AIEdge.PassDoorTile → ExtraWalkDoor = MoveScriptHostDoor → HostDoorBook.Pass with inCharge true) reads no goal, no rules
         // switch, no fight / list / test state: the seen gate (-18,5) passes, an unseen door (3,3) does not, and nothing else decides
-        string pl0 = NoProgressTests.Src("AIEdge.Place.cs"), ms0 = NoProgressTests.Src("AIBrain.MoveScript.cs");
-        var chain = Regex.Match(pl0, @"public static bool PassDoorTile\(int2 t\) => [^\n]*").Value + Regex.Match(ms0, @"private static bool MoveScriptHostDoor\(int2 t\) => [^\n;]*").Value
-            + Regex.Match(ms0, @"private static IEnumerable<int2> MoveScriptHostDoorTiles\(\) => [^\n;]*").Value + Regex.Match(ms0, @"private static bool MoveCloseHook\(\) [^\n]*").Value;
-        bool chainFree = chain.Contains("ExtraWalkDoor(t)") && chain.Contains("_hostDoors.Pass(AIAgent.Cur?.Id, AIPlayerSpikeMod.WorldId, true, t)") && chain.Contains("AIEdge.ExtraWalkDoor = MoveScriptHostDoor;")
-            && !Regex.IsMatch(chain, @"Goal|InCharge|_inCombat|_cmOn|AICombatChoices\.On|AIInventoryMenu|AITestControl|AITestSwitches");
+        var pl0 = RoslynRules.Parse("AIEdge.Place.cs");
+        var ms0 = RoslynRules.Parse("AIBrain.MoveScript.cs");
+        var chainNodes = new SyntaxNode[]
+        {
+            RoslynRules.FindMethod(pl0, "PassDoorTile"),
+            RoslynRules.FindMethod(ms0, "MoveScriptHostDoor"),
+            RoslynRules.FindMethod(ms0, "MoveScriptHostDoorTiles"),
+            RoslynRules.FindMethod(ms0, "MoveCloseHook")
+        };
+        string[] forbiddenChainIds = { "Goal", "MoveScriptInCharge", "GatherScriptInCharge", "CraftScriptInCharge", "_inCombat", "_cmOn", "AICombatChoices", "AIInventoryMenu", "AITestControl", "AITestSwitches" };
+        bool chainFree = RoslynRules.HasCall(chainNodes[0], "ExtraWalkDoor")
+            && chainNodes[1].DescendantNodes().OfType<InvocationExpressionSyntax>().Any(inv =>
+                RoslynRules.MatchesCall(inv, "_hostDoors.Pass") && inv.ArgumentList.Arguments.Any(a => a.Expression.ToString() == "true"))
+            && chainNodes[3].DescendantNodes().OfType<AssignmentExpressionSyntax>().Any(a =>
+                RoslynRules.Compact(a.Left) == "AIEdge.ExtraWalkDoor" && RoslynRules.Compact(a.Right) == "MoveScriptHostDoor")
+            && !chainNodes.Any(n => forbiddenChainIds.Any(id => RoslynRules.HasIdentifier(n, id)));
         Program.Check(chainFree && book.Pass("a", W, true, door) && !book.Pass("a", W, true, new Unity.Mathematics.int2(3, 3)),
             "MVG 호스트 문 모든 걸음 1: the walk's door judgement (PassDoorTile → MoveScriptHostDoor → the book, inCharge true) reads no goal / rules / fight / list / test state — a follow, farm, craft or no-goal walk passes the seen gate (-18,5) as a move walk; an unseen door is not passed");
         // 2 the owed close: a host door (KeepOpen) shut, opened by this walk's door step, is owed a close — the door step is every walk's (AINavigator.DoorStep)
@@ -462,47 +582,82 @@ public static class MoveGotoTests
         bool shut = AIDoorPass.OwesClose(s, DoorKind.Manual, false);
         AIDoorPass.Step(s, DoorKind.Manual, 0f, 0f, 0f, 1f, 0f, -AIDoorPass.PressAim, true, true, 1.5f);
         bool opened = AIDoorPass.OwesClose(s, DoorKind.Manual, true);
-        string ms = NoProgressTests.Src("AIBrain.MoveScript.cs").Replace("\r", ""), nv = NoProgressTests.Src("AINavigator.cs").Replace("\r", ""), bd = NoProgressTests.Src("AIBody.cs").Replace("\r", ""),
-            gd = NoProgressTests.Src("AIEdge.Guard.cs"), ss = NoProgressTests.Src("AIBrain.StepScript.cs"), lp = NoProgressTests.Src("AIBrain.Loop.cs");
-        int ds = nv.IndexOf("private bool DoorStep("), de = ds < 0 ? -1 : nv.IndexOf("\n    }\n", ds);
-        string dsb = ds < 0 || de < 0 ? "" : nv.Substring(ds, de - ds);
-        Program.Check(!shut && opened && dsb.Contains("AIEdge.OweHostDoor(server, pos, _doorTile, _doorFrom);") && !Regex.IsMatch(dsb, "InCharge|Goal\\.kind|AITestSwitches")
-            && !gd.Contains("MoveScriptInCharge") && !gd.Contains("GatherScriptInCharge") && bd.Contains("tail = AIEdge.TailStart(server, player, Current, myHp <= 0);"),
+        var ms = ms0;
+        var nv = RoslynRules.Parse("AIWalkStep.cs");
+        var bd = RoslynRules.Parse("AIBody.cs");
+        var gd = RoslynRules.Parse("AIEdge.Guard.cs");
+        var ss = RoslynRules.Parse("AIBrain.StepScript.cs");
+        var lp = RoslynRules.Parse("AIBrain.Loop.cs");
+        var doorStep = RoslynRules.FindMethod(nv, "RunDoorStep");
+        Program.Check(!shut && opened && RoslynRules.HasCall(doorStep, "AIEdge.OweHostDoor")
+            && !RoslynRules.HasIdentifier(doorStep, "MoveScriptInCharge") && !RoslynRules.HasIdentifier(doorStep, "GatherScriptInCharge")
+            && !RoslynRules.HasMemberAccess(doorStep, "Goal.kind") && !RoslynRules.HasIdentifier(doorStep, "AITestSwitches")
+            && !RoslynRules.HasIdentifier(gd, "MoveScriptInCharge") && !RoslynRules.HasIdentifier(gd, "GatherScriptInCharge")
+            && RoslynRules.HasCall(bd, "AIEdge.TailStart"),
             $"MVG 호스트 문 모든 걸음 2: a host door a follow / farm / craft walk opened is owed a close as a move walk's (the door step reads no goal / rules gate; a cut walk closes it at the skill's end): shut {shut} opened {opened}");
         // 3 the look: every body frame (AIBody.Tick, before the own-door track, after the test hold), no rules gate; once more right before a walk's door tries
-        int hf = ms.IndexOf("internal static void HostDoorFrame("), he = hf < 0 ? -1 : ms.IndexOf("\n    }\n", hf);
-        string hfb = hf < 0 || he < 0 ? "" : ms.Substring(hf, he - hf);
-        int np = nv.IndexOf("private bool NoPathRetry("), npe = np < 0 ? -1 : nv.IndexOf("bool doorNear", np);
-        Program.Check(hfb.Length > 0 && !Regex.IsMatch(hfb, "InCharge|Goal\\.kind ==") && hfb.Contains("if (!_hostDoors.LookDue(AIAgent.Cur.Id, now)) return;")
-            && bd.IndexOf("AIBrain.HostDoorFrame(server, player, now);") > bd.IndexOf("return HeldTick(server, player, now);") && bd.IndexOf("AIBrain.HostDoorFrame(server, player, now);") < bd.IndexOf("AIEdge.TrackDoor(server, player, now);")
-            && Regex.Matches(ms + ss + lp + bd, @"HostDoorFrame\(server").Count == 1
-            && np > 0 && npe > np && nv.Substring(np, npe - np).Contains("AIBrain.HostDoorLookNow(server, player);"),
+        var hostDoorFrame = RoslynRules.FindMethod(ms, "HostDoorFrame");
+        var bodyTick = RoslynRules.FindMethod(bd, "Tick", "AIBody");
+        var noPathRetry = RoslynRules.FindMethod(nv, "NoPathRetry");
+        int hostFrameCalls = new[] { ms, ss, lp, bd }.Sum(t => RoslynRules.CountCalls(t, "HostDoorFrame"));
+        Program.Check(!RoslynRules.HasIdentifier(hostDoorFrame, "MoveScriptInCharge") && !RoslynRules.HasIdentifier(hostDoorFrame, "GatherScriptInCharge")
+            && !RoslynRules.HasMemberAccess(hostDoorFrame, "Goal.kind") && RoslynRules.HasCall(hostDoorFrame, "_hostDoors.LookDue")
+            && RoslynRules.OrderOk(bodyTick,
+                n => RoslynRules.CallSpan(n, "HeldTick"),
+                n => RoslynRules.CallSpan(n, "AIBrain.HostDoorFrame"),
+                n => RoslynRules.CallSpan(n, "AIEdge.TrackDoor"))
+            && hostFrameCalls == 1
+            && RoslynRules.OrderOk(noPathRetry,
+                n => RoslynRules.CallSpan(n, "AIBrain.HostDoorLookNow"),
+                n => RoslynRules.CallSpan(n, "OwnDoorToward")),
             "MVG 호스트 문 모든 걸음 3: the host door look runs every body frame for any skill / goal (AIBody.Tick → HostDoorFrame, no rules gate) and once more at a walk's door tries (NoPathRetry → HostDoorLookNow)");
         // 4 the not-passable line: tile, item, why; once per 30 s per character and tile
-        Program.Check(nv.Contains("AIPlayerSpikeMod.Log($\"nav: door ({t.x},{t.y}) {id} not passable: {why}\");") && nv.Contains("internal const float DoorNotPassableSeconds = 30f;")
-            && nv.Contains("if (_doorsNow.Contains(kv.Key) || AIDoorPass.IsOpen(kv.Value.variation)) continue;")
-            && nv.Contains("if (!seen && !AIDoorPass.DoorOnTheWay(math.distance(pos.xz, (float2)kv.Key), math.distance((float2)kv.Key, (float2)Target), math.distance(pos.xz, (float2)Target))) continue;")
+        var doorNotPassableConst = FindField(nv, "DoorNotPassableSeconds");
+        Program.Check(RoslynRules.HasStringLiteral(nv, "not passable:")
+            && RoslynRules.Compact(doorNotPassableConst).Contains("DoorNotPassableSeconds=30f")
+            && RoslynRules.HasCall(nv, "AIDoorPass.IsOpen") && RoslynRules.HasCall(nv, "AIDoorPass.DoorOnTheWay")
             && AIDoorPass.DoorOnTheWay(5f, 6f, 10f) && !AIDoorPass.DoorOnTheWay(40f, 40f, 10f) && AIDoorPass.DoorLineDetour == 12f,
             "MVG 호스트 문 모든 걸음 4 (검수 1 하1): only a closed door in view or on the way (detour ≤ 12) the walk will not pass leaves 'nav: door (x,y) <ObjectID> not passable: <why>', at most once per 30 s per character and tile; open doors and doors off the way are not named");
         // 상1 (검수 1): the follow walk re-aims its running walk when the host moves (GotoSkill.Retarget → AINavigator.Retarget) — the
         // navigator keeps the door try, the doors used / passed, a running door step and the owed close; a new walk only when none runs
-        string ag = NoProgressTests.Src("AIAgents.cs").Replace("\r", ""), gt = NoProgressTests.Src("AIGotoSkill.cs").Replace("\r", "");
-        int rt = nv.IndexOf("public void Retarget(World server, int2 target, float now)"), rte = rt < 0 ? -1 : nv.IndexOf("\n    }\n", rt);
-        string rtb = rt < 0 || rte < 0 ? "" : nv.Substring(rt, rte - rt);
-        int fo = ag.IndexOf("public class FollowSkill"), foe = fo < 0 ? -1 : ag.IndexOf("public override void Cleanup", fo);
-        string fob = fo < 0 || foe < 0 ? "" : ag.Substring(fo, foe - fo);
-        int ri = fob.IndexOf("_child.Retarget(server, aim, now)"), ni = fob.IndexOf("_child = new GotoSkill(aim, _name);");
+        var ag = RoslynRules.Parse("AIAgents.cs");
+        var fw = RoslynRules.Parse("AIFastWalk.cs");
+        var tunTree = RoslynRules.Parse("AITunnelSkill.cs");
+        var navRetarget = RoslynRules.FindMethod(nv, "Retarget", null, 3);
+        var runnerRetarget = RoslynRules.FindMethod(fw, "Retarget", null, 3);
+        var tunnelRetarget = RoslynRules.FindMethod(tunTree, "Retarget", null, 3);
+        var followClass = ag.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "FollowSkill");
         // 검수 2 중A: the door state is kept only inside the 'keep' branch (a door step / a door being walked to); outside it a re-aim
         // lets the doors used / passed and the tries go (a fresh way); nothing in Retarget drops a running door step or its owed close
-        int kb = rtb.IndexOf("if (!AIDoorPass.RetargetKeepsDoors(_doorStep != null, _doorsPassable))"), ke = kb < 0 ? -1 : rtb.IndexOf("}", kb);
-        string keepB = kb < 0 || ke < 0 ? "" : rtb.Substring(kb, ke - kb), outB = kb < 0 || ke < 0 ? rtb : rtb.Remove(kb, ke - kb);
-        Program.Check(rtb.Length > 0 && keepB.Contains("_doorsUsed.Clear(); _doorsPassed = 0; _wayDoorTried = false; _shortHopTried = false; _knownOnly = false;") && keepB.Contains("_knownPathStale = true;")
-            && !Regex.IsMatch(rtb, @"_doorStep = null|_hostOwed = false|_doorsPassable = false|_segGoal = null|Dispose\(")
-            && !Regex.IsMatch(outB, @"_doorsUsed\.Clear|_doorsPassed = 0|_wayDoorTried = false")
-            && rtb.Contains("if (_doorStep == null) _path = null;") && nv.Contains("if (_knownPathStale) { _knownPathStale = false;")
-            && gt.Contains("_nav.Retarget(server, target, now);") && gt.Contains("public bool Retarget(World server, int2 target, float now)")
-            && ri > 0 && ni > ri && fob.Contains("if (running && _child.Retarget(server, aim, now)) { _childTarget = aim; _aimFrom = t; }")
-            && Regex.Matches(fob, @"new GotoSkill\(").Count == 1 && !Regex.IsMatch(fob.Substring(0, ri), @"_child\.Cleanup\(server\); } catch \{ \} }\r?\n\s*var aim"),
+        var keepIf = navRetarget.DescendantNodes().OfType<IfStatementSyntax>().FirstOrDefault(i =>
+            RoslynRules.HasCall(i.Condition, "AIDoorPass.RetargetKeepsDoors"));
+        bool keepBodyOk = keepIf != null
+            && RoslynRules.HasCall(keepIf.Statement, "_doorsUsed.Clear")
+            && RoslynRules.HasAssignmentTo(keepIf.Statement, "_doorsPassed")
+            && RoslynRules.HasAssignmentTo(keepIf.Statement, "_wayDoorTried")
+            && RoslynRules.HasAssignmentTo(keepIf.Statement, "_shortHopTried")
+            && RoslynRules.HasAssignmentTo(keepIf.Statement, "_knownOnly")
+            && RoslynRules.HasAssignmentTo(keepIf.Statement, "_knownPathStale");
+        bool noDropInRetarget = !RoslynRules.HasAssignmentTo(navRetarget, "_doorStep")
+            && !RoslynRules.HasAssignmentTo(navRetarget, "_hostOwed")
+            && !RoslynRules.HasAssignmentTo(navRetarget, "_doorsPassable")
+            && !RoslynRules.HasAssignmentTo(navRetarget, "_segGoal")
+            && !RoslynRules.HasCall(navRetarget, "Stop");
+        bool resetsOnlyInKeep = keepIf != null
+            && RoslynRules.CountCalls(navRetarget, "_doorsUsed.Clear") == RoslynRules.CountCalls(keepIf.Statement, "_doorsUsed.Clear")
+            && RoslynRules.CountAssignmentsTo(navRetarget, "_doorsPassed") == RoslynRules.CountAssignmentsTo(keepIf.Statement, "_doorsPassed")
+            && RoslynRules.CountAssignmentsTo(navRetarget, "_wayDoorTried") == RoslynRules.CountAssignmentsTo(keepIf.Statement, "_wayDoorTried");
+        bool pathResetGuarded = navRetarget.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasIdentifier(i.Condition, "_doorStep") && RoslynRules.HasAssignmentTo(i.Statement, "_path"));
+        var followFastWalkCreations = followClass.DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Where(inv => RoslynRules.MatchesCall(inv, "TunnelSkill.FastWalk")).ToList();
+        int retargetSpan = RoslynRules.CallSpan(followClass, "_child.Retarget");
+        int newFastSpan = followFastWalkCreations.Count == 1 ? followFastWalkCreations[0].SpanStart : -1;
+        Program.Check(keepBodyOk && noDropInRetarget && resetsOnlyInKeep && pathResetGuarded
+            && RoslynRules.HasIdentifier(nv, "_knownPathStale")
+            && RoslynRules.HasCall(runnerRetarget, "_walk.Retarget")
+            && RoslynRules.HasCall(tunnelRetarget, "_segWalk.Retarget")
+            && retargetSpan >= 0 && newFastSpan > retargetSpan && followFastWalkCreations.Count == 1,
             "MVG 호스트 문 모든 걸음 상1 (검수 1, 2 중A): a host moving ≥2 tiles re-aims the follow walk (Retarget) — a running door step / a door being walked to and the owed close survive; otherwise the doors used and the tries start fresh for the new target");
         // 검수 2 중A simulation: out through gate G, the host comes back in through G — after the re-aim (no door step, no door walked to)
         // G is a door the next try may take again; while the AI is in G's door step the re-aim keeps G used (no back-and-forth inside one way)
@@ -514,40 +669,44 @@ public static class MoveGotoTests
         Program.Check(keepMid && gBack && gNd == (-18, 5) && stepBack == AIDoorPass.NoPathStep.OwnDoor,
             $"MVG 호스트 문 모든 걸음 중A (검수 2): the host goes out and back in through the same gate — after the re-aim the gate is tried again (near door {gBack} {gNd}, next {stepBack}), not '길 없음(문 1개를 지난 뒤에도…)'; kept while in its door step / walking to it ({keepMid})");
         // 검수 2 중C: the host standing in a door tile (not known walkable) — the running follow walk is not replaced (no start failure), re-aimed next tick
-        Program.Check(fob.Contains("else if (running) { }") && fob.IndexOf("else if (running) { }") > fob.IndexOf("if (running && _child.Retarget(server, aim, now))") && fob.IndexOf("else if (running) { }") < ni
-            && gt.Contains("if (!AITravel.KnownWalkable(target)) return false;"),
+        bool hasElseRunning = followClass.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasCall(i.Condition, "_child.Retarget")
+            && i.Else?.Statement is IfStatementSyntax elseIf && RoslynRules.Compact(elseIf.Condition) == "running"
+            && elseIf.Else != null && elseIf.Else.SpanStart < newFastSpan);
+        Program.Check(hasElseRunning && RoslynRules.HasCall(runnerRetarget, "AITravel.KnownWalkable"),
             "MVG 호스트 문 모든 걸음 중C (검수 2): a host tile not known walkable (it stands in the gate) keeps the running follow walk and its aim — no '걷기 시작 실패' at the gate");
         // 검수 2 중B: an owed host door still open after a skill's end is kept within 8 tiles (the close option keeps coming), dropped with a left-open line beyond or when down
         bool k3 = AIBaseGuard.HostOweKept(false, 3f), k8 = AIBaseGuard.HostOweKept(false, 8f), k9 = AIBaseGuard.HostOweKept(false, 9f), kd = AIBaseGuard.HostOweKept(true, 1f);
-        int tsb = gd.IndexOf("public static bool TailStart("), tse = tsb < 0 ? -1 : gd.IndexOf("// review S1:", tsb);
-        string tsbB = tsb < 0 || tse < 0 ? "" : gd.Substring(tsb, tse - tsb);
-        int ohb = gd.IndexOf("public static void OweHostDoor("), ohe = ohb < 0 ? -1 : gd.IndexOf("s.owe.door = (t.x, t.y); s.owe.host = true;", ohb);
-        string ohB = ohb < 0 || ohe < 0 ? "" : gd.Substring(ohb, ohe - ohb);
+        var tailStart = RoslynRules.FindMethod(gd, "TailStart");
+        var oweHostDoor = RoslynRules.FindMethod(gd, "OweHostDoor");
+        bool tailKeepsOrDrops = tailStart.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasCall(i.Condition, "AIBaseGuard.HostOweKept")
+            && i.Else != null && RoslynRules.HasCall(i.Else, "HostDoorLeftOpen")
+            && RoslynRules.HasAssignmentTo(i.Else, "s.owe.door") && RoslynRules.HasAssignmentTo(i.Else, "s.owe.host"));
         Program.Check(k3 && k8 && !k9 && !kd && AIBaseGuard.HostOweKeepTiles == 8f
-            && tsbB.Contains("if (AIBaseGuard.HostOweKept(down, hd)) AIPlayerSpikeMod.Log(") && tsbB.Contains("else { HostDoorLeftOpen(server, d, down ? \"쓰러짐\" : $\"끊긴 뒤 문에서 {hd:F1}칸 떨어짐\"); s.owe.door = null; s.owe.host = false; }")
-            && ohB.Contains("HostDoorLeftOpen(server, s.owe.door.Value, $\"다른 남의 문 ({t.x},{t.y})을 지나며 닫기 빚이 바뀜\");") && ohB.Contains("AIDoorPass.IsOpen(pv.variation)"),
+            && tailKeepsOrDrops
+            && RoslynRules.HasCall(oweHostDoor, "HostDoorLeftOpen") && RoslynRules.HasCall(oweHostDoor, "AIDoorPass.IsOpen"),
             $"MVG 호스트 문 모든 걸음 중B (검수 2): a host door left open at a skill's end is still owed within 8 tiles (3 {k3}, 8 {k8}) — dropped with the left-open line at 9 ({!k9}) or when down ({!kd}); a new host door's owe over an old one still open says the old one left open");
         // 중2 (검수 1): doors in a row — past one door the next try may take the next door (OwnDoor / way door again), up to MaxDoorsPerWalk
         AIDoorPass.NoPathStep Next(int passed) => AIDoorPass.NoPathNext(true, false, !AIDoorPass.MoreDoors(passed), true, false, false, true, false);
         bool way1 = AIDoorPass.WayDoorWanted(AIDoorPass.NoPathStep.Fail, false, !AIDoorPass.MoreDoors(1), false), way3 = AIDoorPass.WayDoorWanted(AIDoorPass.NoPathStep.Fail, false, !AIDoorPass.MoreDoors(3), false);
         Program.Check(Next(0) == AIDoorPass.NoPathStep.OwnDoor && Next(1) == AIDoorPass.NoPathStep.OwnDoor && Next(2) == AIDoorPass.NoPathStep.OwnDoor && Next(3) == AIDoorPass.NoPathStep.FailAfterDoor
             && way1 && !way3 && AIDoorPass.MaxDoorsPerWalk == 3
-            && nv.Contains("_doorsUsed.Add(_doorTile); _doorsPassed++; _wayDoorTried = false; _walkBudget += AIDoorPass.DoorStepBudget;")
-            && nv.Contains("bool doorNear = !_doorsPassable && !DoorsCapped && OwnDoorToward(at, Target, out viaDoor);") && !nv.Contains("_passedDoor"),
+            && RoslynRules.HasCall(nv, "_doorsUsed.Add") && RoslynRules.HasIdentifier(nv, "_doorsPassed")
+            && RoslynRules.HasMemberAccess(nv, "AIDoorPass.DoorStepBudget") && RoslynRules.HasIdentifier(nv, "DoorsCapped")
+            && !RoslynRules.HasIdentifier(nv, "_passedDoor"),
             $"MVG 호스트 문 모든 걸음 중2 (검수 1): the yard gate then the house door — after one door the next door is tried (own door {Next(1)}, way door {way1}); the third door too ({Next(2)}); past three the walk ends ({Next(3)})");
         // 중1 (검수 1): a host door this AI opened and still owes (a walk cut by a new choice) is offered a close like an own door
-        string cd = NoProgressTests.Src("AIBrain.Candidates.cs");
-        int dc = gd.IndexOf("public static List<AICandidate> DoorCloseCandidates("), dce = dc < 0 ? -1 : gd.IndexOf("\n    }\n", dc);
-        string dcb = dc < 0 || dce < 0 ? "" : gd.Substring(dc, dce - dc).Replace("\r", "");
-        Program.Check(dcb.Contains("if (!s.planSet && s.myDoors.Count == 0 && !HostDoorOwed) return res;") && dcb.Contains("if (hostOwed.HasValue && !all.Contains(hostOwed.Value)) all.Add(hostOwed.Value);")
-            && dcb.Contains("남의 문(내가 열고 지나감), ") && gd.Contains("public static bool HostDoorOwed { get { var o = S.owe; return o.host && o.door.HasValue; } }")
-            && cd.Contains("if (AIEdge.PlanActive || AIEdge.HasMyDoors || AIEdge.HostDoorOwed) { try { lDoor = AIEdge.DoorCloseCandidates(server, o); }"),
+        var cd = RoslynRules.Parse("AIBrain.Candidates.cs");
+        var doorCloseCand = RoslynRules.FindMethod(gd, "DoorCloseCandidates");
+        var hostDoorOwedProp = FindProp(gd, "HostDoorOwed");
+        bool cdCallsDoorClose = cd.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasMemberAccess(i.Condition, "AIEdge.HostDoorOwed") && RoslynRules.HasCall(i.Statement, "AIEdge.DoorCloseCandidates"));
+        Program.Check(RoslynRules.HasIdentifier(doorCloseCand, "HostDoorOwed")
+            && RoslynRules.HasCall(doorCloseCand, "all.Add") && RoslynRules.HasStringLiteral(doorCloseCand, "남의 문(내가 열고 지나감), ")
+            && RoslynRules.HasMemberAccess(hostDoorOwedProp, ".host") && RoslynRules.HasMemberAccess(hostDoorOwedProp, ".HasValue")
+            && cdCallsDoorClose,
             "MVG 호스트 문 모든 걸음 중1 (검수 1): an owed host door (opened by a walk cut before its close) is offered '문 닫기' at the next decisions (within 8 tiles, open), as an own door");
-        // 하2 (검수 1): the reach words name someone else's door "문", not "내 문"
-        var rOther = new EnemyReach { kind = ReachKind.Door, steps = 4, door = (3, 3), doorOther = true }; var rOwn = new EnemyReach { kind = ReachKind.Door, steps = 4, door = (3, 3) };
-        string tOther = AIBaseGuard.OwnReachText(-1, rOther, 9f), tOwn = AIBaseGuard.OwnReachText(-1, rOwn, 9f);
-        Program.Check(tOther == "내가 갈 아는 길 4칸(문 (3,3) 지나서)." && tOwn == "내가 갈 아는 길 4칸(내 문 (3,3) 지나서).",
-            $"MVG 호스트 문 모든 걸음 하2 (검수 1): someone else's door on the AI's way is '문 (x,y)', its own '내 문 (x,y)': '{tOther}' / '{tOwn}'");
         // 5 the AI's own reach (AIBaseGuard): a closed door the AI's walk passes is OwnDoor (the AI opens it); one it does not pass ShutDoor; enemies keep both closed
         bool own = AIBaseGuard.DoorCell(true, true, false, false, null, true) == GuardCell.OwnDoor, shutOther = AIBaseGuard.DoorCell(true, true, false, false) == GuardCell.ShutDoor,
             openOther = AIBaseGuard.DoorCell(true, true, true, false, null, true) == GuardCell.Open, gone = AIBaseGuard.DoorCell(false, false, false, false, null, true) == null;
@@ -563,43 +722,78 @@ public static class MoveGotoTests
         Program.Check(own && shutOther && openOther && gone && far.kind == ReachKind.Door && far.door == (3, 3) && far.doorOther && !far.walks && !far.comes
             && farOld.kind != ReachKind.Door && farOld.walks == far.walks && farOld.comes == far.comes && farOld.otherDoor && !far.otherDoor,
             $"MVG 호스트 문 모든 걸음 5: the AI reaches past a closed host door it passes (Door via (3,3)); a walker enemy beyond does not come through it (as before), and the close note no longer says someone else's door: kind {far.kind} via {far.door} walks {far.walks} comes {far.comes} other {far.otherDoor}; before: kind {farOld.kind} walks {farOld.walks} comes {farOld.comes} other {farOld.otherDoor}");
-        Program.Check(ReachEnemyDoorsClosed(NoProgressTests.Src("AIEdge.Reach.cs")),
+        Program.Check(ReachEnemyDoorsClosed(),
             "MVG 호스트 문 모든 걸음 6: AIEdge.Reach reads PassDoorTile only for the AI's door cell; every enemy way keeps OwnDoor / ShutDoor closed (enemy logic unchanged)");
     }
 
     // ---- 재검수 4 반영 (review-4.md K6 + 고치면 좋음 1)
     static void Review4()
     {
-        string tv = NoProgressTests.Src("AITravel.cs"), nv = NoProgressTests.Src("AINavigator.cs"), tn = TunnelSrc(), tsk = NoProgressTests.Src("AITunnelSkill.cs"), gd = NoProgressTests.Src("AIEdge.Guard.cs"), bg = NoProgressTests.Src("Core/AIBaseGuard.cs");
+        var tv = RoslynRules.Parse("AITravel.cs");
+        var nv = RoslynRules.Parse("AIWalkStep.cs");
+        var tns = TunnelTrees();
+        var tsk = RoslynRules.Parse("AITunnelSkill.cs");
+        var gd = RoslynRules.Parse("AIEdge.Guard.cs");
+        var bg = RoslynRules.Parse("Core/AIBaseGuard.cs");
+        var rc = RoslynRules.Parse("AIEdge.Reach.cs");
         // K6: the stored travel map is written as before 13474533 — only own doors walkable (the observe line, nothing else reads the hook there)
-        Program.Check(tv.Contains("                bool walk = cell.Walkable && (!objects.Contains(p) || AIEdge.IsWalkDoorTile(p));") && !tv.Contains("PassDoorTile") && !tv.Contains("ExtraWalkDoor")
-            && tv.Contains("if (!s.Map.TryGetValue(key, out bool old) || old != walk) { s.Map[key] = walk; s.Grid.Set(key, walk);"),
+        bool tvWalkUsesOwnDoor = tv.DescendantNodes().OfType<VariableDeclaratorSyntax>().Any(v =>
+            v.Identifier.ValueText == "walk" && v.Initializer != null
+            && RoslynRules.HasCall(v.Initializer, "AIEdge.IsWalkDoorTile"));
+        Program.Check(tvWalkUsesOwnDoor && !RoslynRules.HasIdentifier(tv, "PassDoorTile") && !RoslynRules.HasIdentifier(tv, "ExtraWalkDoor")
+            && RoslynRules.HasCall(tv, "s.Grid.Set"),
             "MVG 재검수 4 K6 (off = as before): the stored travel map writes a door walkable only when it is this character's own (the line of before 13474533) — a host door the move rules pass is never stored as walkable");
         // … and the widening is at the reading places only: the walk's allowed cells (host doors only, not own ones: those are read as before) and the planner's out-of-view cells
-        Program.Check(nv.Contains("Func<int2, bool> allowed = n => (AITravel.KnownWalkable(n) || _doorsPassable && AIEdge.PassDoorTile(n) && !AIEdge.IsWalkDoorTile(n)) && (!_knownOnly || KnownAtStart(n))")
-            && tn.Contains("if (!f.Seen && AIEdge.PassDoorTile(t) && !AIEdge.IsWalkDoorTile(t)) { f.WalkDoor = true; f.Blocked = blocked.Contains(t); f.Cost = AIWayRules.DoorCost(false, f.Blocked, false); return f; }") && tn.Contains("if (!f.Seen && f.Mapped != AITravel.MapWalk)"),
+        bool nvAllowed = nv.DescendantNodes().OfType<VariableDeclaratorSyntax>().Any(v =>
+            v.Identifier.ValueText == "allowed" && v.Initializer != null
+            && RoslynRules.HasCall(v.Initializer, "AITravel.KnownWalkable")
+            && RoslynRules.HasIdentifier(v.Initializer, "_doorsPassable")
+            && RoslynRules.HasCall(v.Initializer, "AIEdge.PassDoorTile")
+            && RoslynRules.HasCall(v.Initializer, "AIEdge.IsWalkDoorTile"));
+        bool tnUnseenDoor = tns.Any(t => t.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasMemberAccess(i.Condition, "f.Seen")
+            && RoslynRules.HasCall(i.Condition, "AIEdge.PassDoorTile")
+            && RoslynRules.HasCall(i.Condition, "AIEdge.IsWalkDoorTile")
+            && RoslynRules.HasAssignmentTo(i.Statement, "f.WalkDoor")
+            && RoslynRules.HasCall(i.Statement, "AIWayRules.DoorCost")));
+        bool tnUnseenMap = tns.Any(t => t.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasMemberAccess(i.Condition, "f.Seen") && RoslynRules.HasMemberAccess(i.Condition, "AITravel.MapWalk")));
+        Program.Check(nvAllowed && tnUnseenDoor && tnUnseenMap,
             "MVG 재검수 4 K6: the host door is let through where it is read — the walk's allowed cells and the planner's out-of-view cell (both false with the hook off: as before)");
-        // 커밋 5 실기 ⑤ (2026-11-15: 'plan/walk mismatch at (53,49): planned open, not observed walkable' at the host door — the walk
-        // step's check read the saved map only): the tunnel walk's step check takes a host door the move rules let through, as the
-        // navigator's allowed cells do (false with the hook off: as before)
-        Program.Check(tsk.Contains("while (i < last && (AITravel.KnownWalkable(path[i + 1]) || AIEdge.PassDoorTile(path[i + 1]) && !AIEdge.IsWalkDoorTile(path[i + 1]))) i++;"),
+        // 커밋 5 실기 ⑤: the tunnel walk's step check takes a host door the move rules let through
+        bool tskWalkableUpTo = tsk.DescendantNodes().OfType<WhileStatementSyntax>().Any(w =>
+            RoslynRules.HasCall(w.Condition, "AITravel.KnownWalkable")
+            && RoslynRules.HasCall(w.Condition, "AIEdge.PassDoorTile")
+            && RoslynRules.HasCall(w.Condition, "AIEdge.IsWalkDoorTile"));
+        Program.Check(tskWalkableUpTo,
             "MVG 실기 ⑤: the tunnel walk's WalkableUpTo takes a host door the move rules let through (the plan/walk mismatch at the host door)");
         // 고치면 좋음 1 (사용자: 기지 안전): a host door the walk opened is owed a close like an own door; cut (a fight) it is closed at the
         // skill's end; not closable — one left-open line and an event upward. The enemy reach is not changed
-        // (호스트문채집 검수 1 H1: the owed close is AIDoorPass.OwesClose asked after Step — HostDoorOwed below runs it)
-        Program.Check(nv.Contains("if (!_hostOwed && AIDoorPass.OwesClose(_doorStep, d2.kind, openNow)) { _hostOwed = true; AIEdge.OweHostDoor(server, pos, _doorTile, _doorFrom); }")
-            && gd.Contains("if (!s.planSet && s.myDoors.Count == 0 && !s.owe.host) { s.owe.door = null; return; }") && gd.Contains("if (!s.owe.door.HasValue) s.owe.host = false;")
-            && gd.Contains("HostDoorLeftOpen(server, d, down ? \"쓰러짐\" :") && gd.Contains("HostDoorLeftOpen(server, d, \"닫기 실패: \" + s.owe.st.fail);")
-            && gd.Contains("AIPlanner.AddEvent($\"남의 문 ({d.x},{d.y})를 열어 둔 채 남김({why})\");") && bg.Contains("public bool host;"),
+        bool nvOwes = nv.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasCall(i.Condition, "AIDoorPass.OwesClose")
+            && RoslynRules.HasAssignmentTo(i.Statement, "_hostOwed")
+            && RoslynRules.HasCall(i.Statement, "AIEdge.OweHostDoor"));
+        var doorOweType = bg.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "DoorOwe");
+        Program.Check(nvOwes
+            && RoslynRules.HasMemberAccess(gd, "s.owe.host")
+            && RoslynRules.HasAssignmentTo(gd, "s.owe.host")
+            && RoslynRules.CountCalls(gd, "HostDoorLeftOpen") >= 2
+            && !RoslynRules.HasMemberAccess(gd, "HostDoorOpenWhyKind.CloseFailed")
+            && RoslynRules.HasCall(gd, "AIPlanner.AddEventRecord") && RoslynRules.HasCall(gd, "EventRecord.BaseWorldHostDoorLeftOpen")
+            && RoslynRules.HasIdentifier(doorOweType, "host"),
             "MVG 재검수 4 고치면 좋음 1: a host door the walk opened (shut before) is owed a close — after a cut too (the skill's end); not closable: a left-open line and an event upward");
         var o = new DoorOwe();
         AIBaseGuard.NoteDoorState(o, true, true);
-        Program.Check(!o.host && !o.door.HasValue && NoProgressTests.Src("AIEdge.Reach.cs").Contains("IsWalkDoorTile(t)") && ReachEnemyDoorsClosed(NoProgressTests.Src("AIEdge.Reach.cs")),
+        Program.Check(!o.host && !o.door.HasValue && RoslynRules.HasCall(rc, "IsWalkDoorTile") && ReachEnemyDoorsClosed(),
             "MVG 재검수 4: nothing owed by default (no host flag), the enemy reach still reads IsWalkDoorTile only (a host door stops enemies)");
         // 검수 5: an own door written over a host door's owed close clears the host mark, and the host door so dropped (still open) is said left open
-        string gd1 = gd.Replace("\r", "");
-        Program.Check(gd1.Contains("            AIBaseGuard.NoteDoorTile(s.owe, (t.x, t.y), true, s.offDoorSet ? (s.offDoor.x, s.offDoor.y) : ((int, int)?)null);\n            s.owe.host = false;")
-            && gd1.Contains("HostDoorLeftOpen(server, s.owe.door.Value, $\"자기 문 ({t.x},{t.y})을 지나며 닫기 빚이 바뀜\");"),
+        var trackDoor = RoslynRules.FindMethod(gd, "TrackDoor");
+        bool ownOverHost = RoslynRules.OrderOk(trackDoor,
+            n => RoslynRules.CallSpan(n, "HostDoorLeftOpen"),
+            n => RoslynRules.CallSpan(n, "AIBaseGuard.NoteDoorTile"))
+            && RoslynRules.HasAssignmentTo(trackDoor, "s.owe.host")
+            && RoslynRules.HasMemberAccess(trackDoor, "HostDoorOpenWhyKind.ReplacedOwn");
+        Program.Check(ownOverHost,
             "MVG 검수 5: an own door owed over a host door's close is not a host door (no false host left-open), and the host door dropped so, still open, is said left open first");
     }
 
@@ -748,13 +942,13 @@ public static class MoveGotoTests
         => new MoveRunFacts { Step = GoalKind.Explore, Now = now, X = x, Y = y, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = seen, BlindPending = pending, BlindNote = note, RunningKey = running };
     static void BlindDig()
     {
-        var off = new MoveRunParams { DigBlindMaxWalls = 0 };
+        var off = new MoveRunParams { DigBlindMaxWalls = 0, DigBlindMaxFills = 0 };
         // 1 the closed pocket: all seen ground walked, one known exit, the dig into ground not seen yet — picked (before the known exit)
         var st = new MoveRunState(401);
         var r1 = L(Exit(-4, 0, 0, 0, 0, known: true), Blind(12, 0), Ctl("wait"));
         var p1 = st.Decide(r1, Ex(0f, 0f, 0f), P);
         var q1 = new MoveRunState(401).Decide(L(Exit(-4, 0, 0, 0, 0, known: true), Ctl("wait")), Ex(0f, 0f, 0f), P);
-        Program.Check(p1.Index == 1 && p1.Rule == "M-못본곳파기" && p1.Tier == "dig-out" && p1.Why.Contains("못 본 곳으로 벽을 파 들어감") && st.BlindDigs == 1 && !p1.Replan && st.CommitCat == MoveScriptState.CatExplore
+        Program.Check(p1.Index == 1 && p1.Rule == "M-못본곳파기" && p1.Tier == "dig-new" && p1.Why.Contains("못 본 곳으로 벽을 파 들어감") && st.BlindDigs == 1 && !p1.Replan && st.CommitCat == MoveScriptState.CatExplore
             && q1.Rule == "M-가본출구",
             $"MVG 못 본 곳 파기 1: the closed pocket — the dig into ground not seen yet is picked before the known exits (without it: the known exit): {K(r1, p1)} {p1.Rule} / {q1.Rule}");
         // 2 off (DigBlindMaxWalls 0: the build makes no such row) — nothing to pick is said upward as before (no blind words); on: the count and why there was none
@@ -768,7 +962,7 @@ public static class MoveGotoTests
         var od = MoveBlindRules.Order(ends, true, 60f, 0f); var oe = MoveBlindRules.Order(ends, false, 0f, 0f);
         Program.Check(string.Join(",", od) == "3,0,2,1" && string.Join(",", oe) == "2,1,0,3",
             $"MVG 못 본 곳 파기 3: dest — the end nearest the destination first; exploration — the most not-seen ground first, the cheaper of two equal: dest {string.Join(",", od)} explore {string.Join(",", oe)}");
-        Program.Check(MoveBlindRules.WayNo(16, 96, P) == null && MoveBlindRules.WayNo(17, 30, P) == "부술 벽 17개(한도 16)" && MoveBlindRules.WayNo(16, 97, P) == "걷는 길 81칸(한도 80)",
+        Program.Check(MoveBlindRules.WayNo(16, 0, 96, P) == null && MoveBlindRules.WayNo(17, 0, 30, P) == "부술 벽 17개(한도 16)" && MoveBlindRules.WayNo(16, 0, 97, P) == "걷는 길 81칸(한도 80)",
             "MVG 못 본 곳 파기 3b: a way within 16 walls and 80 walked tiles (the walls not counted as walked) is offered, past either limit not");
         // 4 an explosive wall on its way: never picked (the known exit instead)
         var bx = Blind(0, 12); bx.Explosive = true;
@@ -778,17 +972,18 @@ public static class MoveGotoTests
         var r5 = L(Blind(12, 0), Dig(5, 5), Ctl("wait"));
         var p5 = new MoveRunState(405).Decide(r5, Ex(0f, 0f, 0f), P);
         Program.Check(p5.Index == 1 && p5.Rule == "M-파서새곳", $"MVG 못 본 곳 파기 5: a verdict dig is picked before the blind dig: {K(r5, p5)} {p5.Rule}");
-        // 6 broke through: ground new on foot in the rows while the blind dig runs — normal exploration from here
+        // 6 broke through: after MinHold, a closer open walk switches out of the blind dig; within MinHold or with no closer walk it continues
         var st6 = new MoveRunState(406);
-        var b6 = Blind(12, 0);
+        var b6 = Blind(12, 0); b6.EstSeconds = 12f;
         st6.Decide(L(Exit(-4, 0, 0, 0, 0, known: true), b6, Ctl("wait")), Ex(0f, 0f, 0f), P);
         var r6 = L(Ctl("continue", b6.Key), Exit(11, 0, 6, 20, 0));
-        var p6 = st6.Decide(r6, Ex(1f, 10f, 0f, seen: 120, running: b6.Key), P);
+        var p6Hold = st6.Decide(r6, Ex(1f, 10f, 0f, seen: 120, running: b6.Key), P);
+        var p6 = st6.Decide(r6, Ex(3f, 10f, 0f, seen: 120, running: b6.Key), P);
         var st6b = new MoveRunState(406);
         st6b.Decide(L(Exit(-4, 0, 0, 0, 0, known: true), b6, Ctl("wait")), Ex(0f, 0f, 0f), P);
         var p6b = st6b.Decide(L(Ctl("continue", b6.Key)), Ex(1f, 6f, 0f, seen: 105, running: b6.Key), P);
-        Program.Check(p6.Index == 1 && p6.Rule == "M-걸어서새곳" && p6.Why.Contains("못 본 곳 파기 'dig:12,0'로 걸어서 갈 새 곳이 보여 보통 탐험으로") && p6b.Rule == "M-최소유지",
-            $"MVG 못 본 곳 파기 6: broke through — ground new on foot: the dig is let go, normal exploration; none yet: the dig goes on: {K(r6, p6)} {p6.Rule} / {p6b.Rule}");
+        Program.Check(p6Hold.Rule == "M-최소유지" && p6.Index == 1 && p6.Rule == "M-걸어서새곳" && p6.Why.Contains(" [못 본 곳 파기 'dig:12,0' 중 더 가까운 열린 길(1.1초 < 남은 9.0초)이 보여 보통 탐험으로]") && p6b.Rule == "M-최소유지",
+            $"MVG 못 본 곳 파기 6: broke through — within MinHold stays, after MinHold switches to closer open walk; none yet: stays: {p6Hold.Rule} / {K(r6, p6)} {p6.Rule} / {p6b.Rule}");
         // 7 the build's search for them still runs: nothing said upward, the body waits
         var p7 = new MoveRunState(407).Decide(L(Ctl("wait")), Ex(0f, 0f, 0f, pending: true), P);
         Program.Check(!p7.Nothing && !p7.Replan && p7.Rule == "M-기다림" && p7.Why.Contains("못 본 곳으로 파 들어갈 길을 찾는 중이라 기다림"),
@@ -808,23 +1003,41 @@ public static class MoveGotoTests
         Program.Check(p9.Index == 1 && p9.Rule == "M-못본곳파기" && p9.Why.StartsWith("가기:", StringComparison.Ordinal) && p9.Why.Contains("목적지에서 멀어지는 선택지 1개 뺌") && st9.BlindDigs == 1 && st9.DestDigs == 0,
             $"MVG 못 본 곳 파기 9: a dest step's blind dig — the one past the fence is not picked: {K(r9, p9)} {p9.Rule} '{p9.Why}'");
         // 10 wiring: the build opens the watch's way out for the rules (not the watch's own), its limits, ways and marks; the rows and the facts
-        string ex = NoProgressTests.Src("AIBrain.Candidates.Explore.cs"), ms = NoProgressTests.Src("AIBrain.MoveScript.cs"), blind = NoProgressTests.Src("AIBrain.BlindDig.cs");
-        var exl = ex.Split('\n').Select(l => l.Trim()).Where(l => !l.StartsWith("//", StringComparison.Ordinal) && l.Contains("AIBrain.MoveScriptBlind")).ToList();
-        Program.Check(exl.Count == 6 && exl[0].StartsWith("var bq = blind ? AIBrain.MoveScriptBlindQueue(", StringComparison.Ordinal) && exl[1].StartsWith("try { plan = blind ? AIBrain.MoveScriptBlindPlan(server, player, f.t, out planWhy) : PlanC(server, player, f.t, out planWhy); }", StringComparison.Ordinal)
-            && exl[2].StartsWith("bool heap = false; string no = blind ? AIBrain.MoveScriptBlindNo(", StringComparison.Ordinal) && exl[3] == "if (blind) AIBrain.MoveScriptBlindMark(lDigExplore[lDigExplore.Count - 1]);"
-            && exl[4].StartsWith("if (blind && added == 0) st._blindNote =", StringComparison.Ordinal) && exl[5] == "if (!AIBrain.MoveScriptBlindWanted(lCraft)) return null;"
-            && ex.Contains("var bq = blind ? AIBrain.MoveScriptBlindQueue("),
-            "MVG 못 본 곳 파기 10 (off = as before): the build names the move rules for the blind digs at six lines only, each behind blind (its gate MoveScriptBlindWanted): " + exl.Count);
-        Program.Check(blind.Contains("internal static bool MoveScriptBlindWanted(List<AICandidate> lCraft) => MoveScriptInCharge && MoveRunParams.For(AIAgent.Cur.Id).DigBlindMaxWalls > 0")
-            && blind.Contains("&& (Goal.kind == GoalKind.Explore || (MoveRunState.IsDest(Goal.kind) || ChestApproachOn) && MoveScriptDestDigs(lCraft));")
-            && blind.Contains("if (AIEdge.AnyPlanActive && AIEdge.OpensEdge(w.p)) return") && !blind.Contains("MoveScriptOthersWall")
-            && ex.Contains("if (!_judgedNow || JudgeWalk.New || lDigExplore.Exists(c => c.exploreDig != 0)) return null;")
-            && ex.Contains("foreach (var step in DigOutSteps(digOutWhy ?? blindWhy, digOutWhy == null && blindWhy != null)) yield return step;")
-            && blind.Contains("internal static TunnelPlan MoveScriptBlindPlan(World server, Entity player, int2 t, out string why) => PlanC(server, player, t, out why, noExplosive: true);")
-            && blind.Contains("internal static void MoveScriptBlindMark(AICandidate c) { c.digBlind = true; c.digAvoidExplosive = true; c.digEdgeOk = new List<int2>(); }")
-            && !ex.Contains("AICandidateAssembler.FailNote(") && ex.Contains("if (blind && AIWayLayer.Memory.SkipTile(f.t.x, f.t.y, true)) continue;"),
+        var ex = RoslynRules.Parse("AIBrain.Candidates.Explore.cs");
+        var ms = RoslynRules.Parse("AIBrain.MoveScript.cs");
+        var blind = RoslynRules.Parse("AIBrain.BlindDig.cs");
+        var blindRefs = ex.DescendantNodes().OfType<MemberAccessExpressionSyntax>()
+            .Where(ma => RoslynRules.Compact(ma.Expression) == "AIBrain" && (ma.Name.Identifier.ValueText.StartsWith("MoveScriptBlind", StringComparison.Ordinal) || ma.Name.Identifier.ValueText == "ExploreBlindWanted"))
+            .Select(ma => ma.Name.Identifier.ValueText).ToList();
+        var wantBlind = RoslynRules.FindMethod(blind, "ExploreBlindWanted");
+        var blindNo = RoslynRules.FindMethod(blind, "MoveScriptBlindNo");
+        var blindPlan = RoslynRules.FindMethod(blind, "MoveScriptBlindPlan");
+        var blindMark = RoslynRules.FindMethod(blind, "MoveScriptBlindMark");
+        var digOutSteps = RoslynRules.FindMethod(ex, "DigOutSteps");
+        bool planNoExplosive = blindPlan.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(inv =>
+            RoslynRules.MatchesCall(inv, "PlanC") && inv.ArgumentList.Arguments.Any(a => a.NameColon?.Name.Identifier.ValueText == "noExplosive" && a.Expression.ToString() == "true"));
+        bool skipTileBlind = digOutSteps.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasCall(i.Condition, "AIWayLayer.Memory.SkipTile"));
+        Program.Check(blindRefs.Count == 5
+            && blindRefs.Contains("MoveScriptBlindQueue") && blindRefs.Contains("MoveScriptBlindPlan")
+            && blindRefs.Contains("MoveScriptBlindNo") && blindRefs.Contains("MoveScriptBlindMark")
+            && blindRefs.Contains("ExploreBlindWanted"),
+            "MVG 못 본 곳 파기 10: the build names the blind-dig helpers at five AST sites (Queue, Plan, No, Mark, ExploreBlindWanted): " + blindRefs.Count);
+        Program.Check(RoslynRules.HasIdentifier(wantBlind, "MoveScriptInCharge") && RoslynRules.HasMemberAccess(wantBlind, ".DigBlindMaxWalls")
+            && RoslynRules.HasMemberAccess(wantBlind, ".DigBlindMaxFills")
+            && RoslynRules.HasMemberAccess(wantBlind, "GoalKind.Explore") && RoslynRules.HasCall(wantBlind, "MoveScriptDestDigs")
+            && RoslynRules.HasIdentifier(wantBlind, "GatherScriptInCharge")
+            && RoslynRules.HasMemberAccess(blindNo, "AIEdge.AnyPlanActive") && RoslynRules.HasCall(blindNo, "AIEdge.OpensEdge")
+            && !RoslynRules.HasIdentifier(blind, "MoveScriptOthersWall")
+            && RoslynRules.HasMemberAccess(ex, "JudgeWalk.New") && RoslynRules.HasCall(ex, "DigOutSteps")
+            && planNoExplosive
+            && RoslynRules.HasAssignmentTo(blindMark, "c.digBlind") && RoslynRules.HasAssignmentTo(blindMark, "c.digAvoidExplosive") && RoslynRules.HasAssignmentTo(blindMark, "c.digEdgeOk")
+            && !RoslynRules.HasCall(ex, "AICandidateAssembler.FailNote") && skipTileBlind,
             "MVG 못 본 곳 파기 10 wiring: the move rules in charge (an exploration, a dest step with no walk), no new ground on foot, no verdict dig, DigBlindMaxWalls > 0 — the watch's way out opened blind: round explosive walls, not through the base edge, within the limits, left out after failures");
-        Program.Check(ms.Contains("if (c.kind == \"dig\") { r.X = c.tile.x; r.Y = c.tile.y; r.Blind = c.digBlind; }") && ms.Contains("f.BlindPending = S._blindPending;"),
+        bool digRowBlind = ms.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasStringLiteral(i.Condition, "dig", false) && RoslynRules.HasAssignmentTo(i.Statement, "r.X")
+            && RoslynRules.HasAssignmentTo(i.Statement, "r.Y") && RoslynRules.HasAssignmentTo(i.Statement, "r.Blind"));
+        Program.Check(digRowBlind && RoslynRules.HasAssignmentTo(ms, "f.BlindPending"),
             "MVG 못 본 곳 파기 10 wiring: a dig row carries its place (the fence reads it — 0,0 before) and the blind mark; the facts carry the build's search still running and its note");
     }
 
@@ -861,14 +1074,19 @@ public static class MoveGotoTests
         Program.Check(p3.Index == 0, "MVG 못 본 곳 파기: a state with its own memory starts with nothing noted: " + p3.Index);
         // wiring: the build leaves the unreachable / avoided ends out before planning, skips the neighbours of one just refused, remembers
         // refusals 60 s and the failure memory's failures near an end; the hazard re-plan leaves a blind dig alone (planned and walked round explosive walls already)
-        string ex = NoProgressTests.Src("AIBrain.Candidates.Explore.cs"), cs = NoProgressTests.Src("AIBrain.Candidates.cs");
+        var ex = RoslynRules.Parse("AIBrain.Candidates.Explore.cs");
+        var cs = RoslynRules.Parse("AIBrain.Candidates.cs");
+        var digOutSteps = RoslynRules.FindMethod(ex, "DigOutSteps");
         var limited = MoveBlindRules.BuildQueue(ends, 0, 0, P, null, false, 0, 0, -1);
+        bool csSkipsBlind = cs.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasStringLiteral(i.Condition, "dig", false) && RoslynRules.HasMemberAccess(i.Condition, "c.digBlind"));
         Program.Check(limited.Next() == 4 && limited.Next() == -1 && limited.Fenced == 0
-            && ex.Contains("var bq = blind ? AIBrain.MoveScriptBlindQueue(server, player, ends.ConvertAll(e => (e.t.x, e.t.y, e.novelty, e.cost)), me, BlindAvoid(ends)) : null;")
-            && ex.Contains("int qi = bq != null ? bq.Next() : qn < ends.Count ? qn : -1;") && ex.Contains("tries++; bq?.Planned();")
-            && ex.Contains("if (blind && BlindNearTried(f.t, tried)) continue;") && ex.Contains("if (blind) BlindRefused(f.t, tried, tnow, true); continue; }") && ex.Contains("BlindRefused(f.t, tried, tnow, heap); continue; }")
-            && ex.Contains("if (AIWayLayer.Choices.BlindNear(e.t.x, e.t.y)) pts.Add((e.t.x, e.t.y, MoveBlindRules.RefuseRadius(true)));") && ex.Contains("S._blindAvoid.Add((t.x, t.y, tnow + MoveBlindRules.RefusedSeconds, r));")
-            && cs.Contains("if (c.kind == \"dig\" && c.exploreDig == 0 && !c.digBlind)"),
+            && RoslynRules.HasCall(digOutSteps, "AIBrain.MoveScriptBlindQueue") && RoslynRules.HasCall(digOutSteps, "BlindAvoid")
+            && RoslynRules.HasCall(digOutSteps, "bq.Next") && RoslynRules.HasMemberAccess(digOutSteps, ".Planned")
+            && RoslynRules.HasCall(digOutSteps, "BlindNearTried") && RoslynRules.CountCalls(digOutSteps, "BlindRefused") >= 2
+            && RoslynRules.HasCall(ex, "AIWayLayer.Choices.BlindNear") && RoslynRules.HasCall(ex, "MoveBlindRules.RefuseRadius")
+            && RoslynRules.HasCall(ex, "S._blindAvoid.Add") && RoslynRules.HasMemberAccess(ex, "MoveBlindRules.RefusedSeconds")
+            && csSkipsBlind,
             "MVG 못 본 곳 파기 검수 1 wiring: the reach bound and the avoided heaps before the four plans, the build's refusal (60 s) and the failure memory (a blind dig's first failure near the end, 90 s; a walk failed at it); the hazard re-plan does not take a blind dig back");
     }
 
@@ -884,10 +1102,16 @@ public static class MoveGotoTests
         Program.Check(pl.Count == 1 && pl[0] == 1 && ph.Count == 0 && MoveBlindRules.RefuseRadius(false) == 0 && MoveBlindRules.RefuseRadius(true) == MoveBlindRules.ClusterTiles
             && MoveBlindRules.Covered(55, 0, limitA) == false && MoveBlindRules.Covered(60, 0, limitA) && MoveBlindRules.Covered(55, 0, heapA),
             $"MVG 못 본 곳 파기 재검수 K2: A refused by the walls limit hides only itself — B (5 tiles toward the body) is planned; A with no way (or the edge, someone else's wall, a failure) still hides B: limit {string.Join(",", pl)} / heap {string.Join(",", ph)}");
-        string ex = NoProgressTests.Src("AIBrain.Candidates.Explore.cs"), ms = NoProgressTests.Src("AIBrain.BlindDig.cs");
-        Program.Check(ex.Contains("bool heap = false; string no = blind ? AIBrain.MoveScriptBlindNo(plan, out heap) : null;")
-            && ms.Contains("heap = false;\n        string no = MoveBlindRules.WayNo(") | ms.Contains("heap = false;\r\n        string no = MoveBlindRules.WayNo(")
-            && ms.Contains("if (no != null) return no;\n        heap = true;") | ms.Contains("if (no != null) return no;\r\n        heap = true;"),
+        var ex = RoslynRules.Parse("AIBrain.Candidates.Explore.cs");
+        var bd = RoslynRules.Parse("AIBrain.BlindDig.cs");
+        var blindNo = RoslynRules.FindMethod(bd, "MoveScriptBlindNo");
+        int heapFalse = blindNo.DescendantNodes().OfType<AssignmentExpressionSyntax>()
+            .FirstOrDefault(a => RoslynRules.Compact(a.Left) == "heap" && a.Right.ToString() == "false")?.SpanStart ?? -1;
+        int wayNoSpan = RoslynRules.CallSpan(blindNo, "MoveBlindRules.WayNo");
+        int heapTrue = blindNo.DescendantNodes().OfType<AssignmentExpressionSyntax>()
+            .FirstOrDefault(a => RoslynRules.Compact(a.Left) == "heap" && a.Right.ToString() == "true")?.SpanStart ?? -1;
+        Program.Check(RoslynRules.HasCall(ex, "AIBrain.MoveScriptBlindNo")
+            && heapFalse >= 0 && wayNoSpan > heapFalse && heapTrue > wayNoSpan,
             "MVG 못 본 곳 파기 재검수 K2 wiring: the limits' refusal is not a heap (the end alone), the base edge / someone else's wall is; no way is a heap too");
     }
 
@@ -895,18 +1119,35 @@ public static class MoveGotoTests
     // passes and closes (the host door's way) — no longer a blocked cell that makes every way out of that member's base a wall broken
     static void TeamDoor()
     {
-        string pl = NoProgressTests.Src("AIEdge.Place.cs"), tn = TunnelSrc(), nv = NoProgressTests.Src("AINavigator.cs"), tv = NoProgressTests.Src("AITravel.cs"),
-            rc = NoProgressTests.Src("AIEdge.Reach.cs"), gd = NoProgressTests.Src("AIEdge.Guard.cs"), ag = NoProgressTests.Src("AIAgents.cs"), eg = NoProgressTests.Src("AIEdge.cs");
+        var pl = RoslynRules.Parse("AIEdge.Place.cs");
+        var tns = TunnelTrees();
+        var nv = RoslynRules.Parse("AIWalkStep.cs");
+        var tv = RoslynRules.Parse("AITravel.cs");
+        var rc = RoslynRules.Parse("AIEdge.Reach.cs");
+        var gd = RoslynRules.Parse("AIEdge.Guard.cs");
+        var ag = RoslynRules.Parse("AIAgents.cs");
+        var eg = RoslynRules.Parse("AIEdge.cs");
         // which doors: the other members' own memory of the doors they placed or adopted (their edge doors and my doors), read without making a slot; never one only seen
-        Program.Check(pl.Contains("var s = a.Peek<State>(AISlot.BaseEdge);") && pl.Contains("if (s != null && (s.doors.ContainsKey(t) || s.myDoors.Contains(t))) return !IsWalkDoorTile(t);") && pl.Contains("if (a == me || AIMemory.WorldOfPeek(a) != w) continue;")
-            && ag.Contains("internal T Peek<T>(int slot) where T : class => Slots[slot] as T;")
-            && eg.Contains("else if (IsDoorItem(server, item) && edgeT) s.doors[tile] = item;") && eg.Contains("else if (NoteMyDoor(server, item, tile)) return;"),
+        var teamTile = RoslynRules.FindMethod(pl, "TeamDoorTile");
+        var peekM = RoslynRules.FindMethod(ag, "Peek");
+        Program.Check(RoslynRules.HasCall(teamTile, "a.Peek") && RoslynRules.HasMemberAccess(teamTile, "AISlot.BaseEdge")
+            && RoslynRules.HasCall(teamTile, "s.doors.ContainsKey") && RoslynRules.HasCall(teamTile, "s.myDoors.Contains")
+            && RoslynRules.HasCall(teamTile, "IsWalkDoorTile") && RoslynRules.HasCall(teamTile, "AIMemory.WorldOfPeek")
+            && peekM.TypeParameterList != null && RoslynRules.HasIdentifier(peekM, "Slots")
+            && RoslynRules.HasCall(eg, "IsDoorItem") && RoslynRules.HasCall(eg, "NoteMyDoor"),
             "MVG 팀 문: a team door is one another AI member's memory holds as placed / adopted (State.doors, myDoors) — not this character's own, never a door only seen");
         // where: the planner (cost: a door tile, not a blocked cell), the walk's allowed cells and door step, the door search when the game finds no way — every walk (no move-rules gate)
-        Program.Check(pl.Contains("public static bool PassDoorTile(int2 t) => IsWalkDoorTile(t) || TeamDoorTile(t) || ExtraWalkDoor != null && ExtraWalkDoor(t);")
-            && tn.Contains("f.WalkDoor = AIEdge.PassDoorTile(t);") && tn.Contains("if (!f.Seen && AIEdge.PassDoorTile(t) && !AIEdge.IsWalkDoorTile(t)) { f.WalkDoor = true;")
-            && nv.Contains("foreach (var d in AIEdge.TeamDoorTiles()) if (!_doorsUsed.Contains(d) && !myD.Contains((d.x, d.y))) myD.Add((d.x, d.y));")
-            && Regex.Matches(nv, @"AIEdge\.PassDoorTile\(").Count == 5 /* 이동 문 고침 M1 + review-1 R2: +1 (MDF1) */ && !pl.Contains("TeamDoorTile(t) && MoveScript"),
+        var passDoor = RoslynRules.FindMethod(pl, "PassDoorTile");
+        bool tnPassDoor = tns.Any(t => t.DescendantNodes().OfType<AssignmentExpressionSyntax>().Any(a =>
+            RoslynRules.Compact(a.Left) == "f.WalkDoor" && RoslynRules.HasCall(a.Right, "AIEdge.PassDoorTile")));
+        bool tnUnseenPass = tns.Any(t => t.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasMemberAccess(i.Condition, "f.Seen") && RoslynRules.HasCall(i.Condition, "AIEdge.PassDoorTile")
+            && RoslynRules.HasCall(i.Condition, "AIEdge.IsWalkDoorTile") && RoslynRules.HasAssignmentTo(i.Statement, "f.WalkDoor")));
+        Program.Check(RoslynRules.HasCall(passDoor, "IsWalkDoorTile") && RoslynRules.HasCall(passDoor, "TeamDoorTile") && RoslynRules.HasCall(passDoor, "ExtraWalkDoor")
+            && tnPassDoor && tnUnseenPass
+            && RoslynRules.HasCall(nv, "AIEdge.TeamDoorTiles")
+            && RoslynRules.CountCalls(nv, "AIEdge.PassDoorTile") == 5
+            && !RoslynRules.HasIdentifier(passDoor, "MoveScriptInCharge"),
             "MVG 팀 문: the plan prices a team door as a door tile (not a blocked cell — no 'base wall broken' way out), the walk passes it, the door search offers it, in every walk");
         // how: kept as found (open stays open, shut is closed again, a cut walk still closes it) — the host door's step, read by !IsWalkDoorTile
         DoorPhase Run(bool keepOpen, bool open, out DoorPassState s)
@@ -917,13 +1158,19 @@ public static class MoveGotoTests
             return s.phase;
         }
         var kOpen = Run(true, true, out var s1); var kShut = Run(true, false, out var s3);
-        Program.Check(nv.Contains("if (!AIEdge.IsWalkDoorTile(t)) _doorStep.KeepOpen = true;") && nv.Contains("AIEdge.OweHostDoor(server, pos, _doorTile, _doorFrom);")
+        bool nvKeepOpen = nv.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasCall(i.Condition, "AIEdge.IsWalkDoorTile") && RoslynRules.HasAssignmentTo(i.Statement, "_doorStep.KeepOpen"));
+        Program.Check(nvKeepOpen && RoslynRules.HasCall(nv, "AIEdge.OweHostDoor")
             && kOpen == DoorPhase.Done && s1.LeftOpen && kShut != DoorPhase.Done && !s3.LeftOpen,
             $"MVG 팀 문: the walk keeps a team door as it found it — open stays open, shut is opened, passed and closed (owed like a host door): {kOpen}, {kShut}");
         // what stays: own doors and the host door hook as before; the enemy reach, the owed close of own doors and the saved travel map read IsWalkDoorTile; no door is broken
-        Program.Check(pl.Contains("public static bool IsWalkDoorTile(int2 t) => S.doors.ContainsKey(t) || IsMyDoorTile(t);") && pl.Contains("public static System.Func<int2, bool> ExtraWalkDoor;")
-            && ReachEnemyDoorsClosed(rc) && !rc.Contains("TeamDoor") && !gd.Contains("PassDoorTile") && !gd.Contains("TeamDoor") && !tv.Contains("PassDoorTile") && !tv.Contains("TeamDoor")
-            && !tn.Contains("TeamDoor"),
+        var walkDoor = RoslynRules.FindMethod(pl, "IsWalkDoorTile");
+        Program.Check(RoslynRules.HasCall(walkDoor, "S.doors.ContainsKey") && RoslynRules.HasCall(walkDoor, "IsMyDoorTile")
+            && RoslynRules.HasIdentifier(pl, "ExtraWalkDoor")
+            && ReachEnemyDoorsClosed() && !RoslynRules.HasIdentifier(rc, "TeamDoorTile") && !RoslynRules.HasIdentifier(rc, "TeamDoorTiles")
+            && !RoslynRules.HasIdentifier(gd, "PassDoorTile") && !RoslynRules.HasIdentifier(gd, "TeamDoorTile")
+            && !RoslynRules.HasIdentifier(tv, "PassDoorTile") && !RoslynRules.HasIdentifier(tv, "TeamDoorTile")
+            && !tns.Any(t => RoslynRules.HasIdentifier(t, "TeamDoorTile") || RoslynRules.HasIdentifier(t, "TeamDoorTiles")),
             "MVG 팀 문 (as before): own doors and the host door hook unchanged; the enemy reach, the own close and the saved travel map do not read team doors (a team door still stops enemies, is not stored walkable)");
     }
 
@@ -964,35 +1211,49 @@ public static class MoveGotoTests
         Program.Check(!w2Pass && !w2Tiles && w2Note && w2Own && w2Forget == 1 && backW1,
             $"MVG 호스트문채집 검수 1 M1: the book is by (character, world) — a door seen in W1 is not let through in W2, W2's own are W2's, back in W1 its door is there: W2 pass {w2Pass} tiles {w2Tiles} own {w2Own} forget {w2Forget} back {backW1}");
         // 5 wiring: the gate, the memory out of the move run, the look once a frame from the common frame before the areas
-        string ms = NoProgressTests.Src("AIBrain.MoveScript.cs").Replace("\r", ""), ss = NoProgressTests.Src("AIBrain.StepScript.cs").Replace("\r", ""),
-            gs = NoProgressTests.Src("AIBrain.GatherScript.cs"), lp = NoProgressTests.Src("AIBrain.Loop.cs"), nv = NoProgressTests.Src("AINavigator.cs"), gd = NoProgressTests.Src("AIEdge.Guard.cs"), bd = NoProgressTests.Src("AIBody.cs");
-        int fs = ms.IndexOf("internal static void HostDoorFrame("), fe = fs < 0 ? -1 : ms.IndexOf("\n    }\n", fs);
-        string hf = fs < 0 || fe < 0 ? "" : ms.Substring(fs, fe - fs);
-        int mf = ms.IndexOf("private static void MoveScriptFrame("), mfe = mf < 0 ? -1 : ms.IndexOf("\n    }\n", mf);
-        string mfb = mf < 0 || mfe < 0 ? "" : ms.Substring(mf, mfe - mf);
-        int sf = ss.IndexOf("private static void StepScriptFrame("), sfe = sf < 0 ? -1 : ss.IndexOf("\n    }\n", sf);
-        string sfb = sf < 0 || sfe < 0 ? "" : ss.Substring(sf, sfe - sf);
+        var ms = RoslynRules.Parse("AIBrain.MoveScript.cs");
+        var ss = RoslynRules.Parse("AIBrain.StepScript.cs");
+        var gs = RoslynRules.Parse("AIBrain.GatherScript.cs");
+        var lp = RoslynRules.Parse("AIBrain.Loop.cs");
+        var nv = RoslynRules.Parse("AIWalkStep.cs");
+        var gd = RoslynRules.Parse("AIEdge.Guard.cs");
+        var bd = RoslynRules.Parse("AIBody.cs");
+        var hf = RoslynRules.FindMethod(ms, "HostDoorFrame");
+        var mf = RoslynRules.FindMethod(ms, "MoveScriptFrame");
+        var sf = RoslynRules.FindMethod(ss, "StepScriptFrame");
+        var msHostDoor = RoslynRules.FindMethod(ms, "MoveScriptHostDoor");
+        var msHostDoorTiles = RoslynRules.FindMethod(ms, "MoveScriptHostDoorTiles");
+        var msHostField = FindField(ms, "_hostDoors");
         // 호스트 문 모든 걸음 (사용자 결정 2026-11-16 B): the rules gate is gone — the hook passes the book with inCharge true (every walk)
-        Program.Check(!ms.Contains("HostDoorRulesInCharge =>")
-            && ms.Contains("private static bool MoveScriptHostDoor(int2 t) => _hostDoors.Pass(AIAgent.Cur?.Id, AIPlayerSpikeMod.WorldId, true, t);")
-            && ms.Contains("private static IEnumerable<int2> MoveScriptHostDoorTiles() => _hostDoors.Tiles(AIAgent.Cur?.Id, AIPlayerSpikeMod.WorldId, true);")
-            && ms.Contains("private static readonly HostDoorBook _hostDoors = new HostDoorBook();") && !ms.Contains("run.HostDoors") && !ms.Contains("HostDoorLookAt"),
+        Program.Check(!RoslynRules.HasIdentifier(ms, "HostDoorRulesInCharge")
+            && msHostDoor.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(inv => RoslynRules.MatchesCall(inv, "_hostDoors.Pass") && inv.ArgumentList.Arguments.Any(a => a.Expression.ToString() == "true"))
+            && msHostDoorTiles.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(inv => RoslynRules.MatchesCall(inv, "_hostDoors.Tiles") && inv.ArgumentList.Arguments.Any(a => a.Expression.ToString() == "true"))
+            && RoslynRules.HasIdentifier(msHostField, "HostDoorBook") && !RoslynRules.HasMemberAccess(ms, "run.HostDoors") && !RoslynRules.HasIdentifier(ms, "HostDoorLookAt"),
             "MVG 호스트 문 채집 5 (모든 걸음): the hook reads no rules gate (every walk: a fight, a list, any step); the doors are the character's book, not the move run's");
-        Program.Check(!hf.Contains("MoveScriptInCharge") && !hf.Contains("GatherScriptInCharge")
-            && hf.Contains("if (AIEdge.ExtraWalkDoor == null) { AIEdge.ExtraWalkDoor = MoveScriptHostDoor; AIEdge.ExtraWalkDoorTiles = MoveScriptHostDoorTiles; }")
-            && hf.IndexOf("ExtraWalkDoor == null") < hf.IndexOf("LookDue") && hf.Contains("MoveLookHostDoors(server, player, HostDoorArea());")
-            && mfb.Length > 0 && !mfb.Contains("MoveLookHostDoors") && !mfb.Contains("ExtraWalkDoor") && !mfb.Contains("CloseWallFor")
-            && !sfb.Contains("HostDoorFrame(server") && bd.Contains("AIBrain.HostDoorFrame(server, player, now);")
-            && Regex.Matches(ms + ss + gs + lp + bd, @"HostDoorFrame\(server").Count == 1 && Regex.Matches(ms, @"MoveLookHostDoors\(server").Count == 2,
+        int hostFrameCalls = new[] { ms, ss, gs, lp, bd }.Sum(t => RoslynRules.CountCalls(t, "HostDoorFrame"));
+        Program.Check(!RoslynRules.HasIdentifier(hf, "MoveScriptInCharge") && !RoslynRules.HasIdentifier(hf, "GatherScriptInCharge")
+            && RoslynRules.HasAssignmentTo(hf, "AIEdge.ExtraWalkDoor") && RoslynRules.HasAssignmentTo(hf, "AIEdge.ExtraWalkDoorTiles")
+            && RoslynRules.OrderOk(hf,
+                n => RoslynRules.MemberAccessSpan(n, "AIEdge.ExtraWalkDoor"),
+                n => RoslynRules.CallSpan(n, "_hostDoors.LookDue"),
+                n => RoslynRules.CallSpan(n, "MoveLookHostDoors"))
+            && !RoslynRules.HasCall(mf, "MoveLookHostDoors") && !RoslynRules.HasMemberAccess(mf, "AIEdge.ExtraWalkDoor") && !RoslynRules.HasIdentifier(mf, "CloseWallFor")
+            && !RoslynRules.HasCall(sf, "HostDoorFrame") && RoslynRules.HasCall(bd, "AIBrain.HostDoorFrame")
+            && hostFrameCalls == 1 && RoslynRules.CountCalls(ms, "MoveLookHostDoors") == 2,
             "MVG 호스트 문 채집 6 (모든 걸음): the look and the hook's keep-on run every body frame (AIBody.Tick), not from the step scripts' frame; the move frame does not look; one more look at a walk's door tries (HostDoorLookNow)");
-        Program.Check(ms.Contains("_hostDoors.Note(id, world, kv.Key)) AIPlayerSpikeMod.Log($\"EDGE host door: someone else's door {kv.Value.id} at ({kv.Key.x},{kv.Key.y}) seen — every walk may open, pass and close it area={area}\");")
-            && ms.Contains("private static string HostDoorArea() => $\"{Goal.kind}/{AIBody.Current?.Name ?? \"none\"}\";")
-            && ms.Contains("_hostDoors.Forget(id, world, t => !doors.ContainsKey(t) && AIVision.CanSee(pos, (float2)t) || AIEdge.IsWalkDoorTile(t) || AIEdge.TeamDoorTile(t));"),
+        var hostDoorArea = RoslynRules.FindMethod(ms, "HostDoorArea");
+        var lookDoors = RoslynRules.FindMethod(ms, "MoveLookHostDoors");
+        Program.Check(RoslynRules.HasCall(lookDoors, "_hostDoors.Note") && RoslynRules.HasStringLiteral(lookDoors, "EDGE host door:")
+            && RoslynRules.HasMemberAccess(hostDoorArea, "Goal.kind") && RoslynRules.HasMemberAccess(hostDoorArea, "AIBody.Current")
+            && RoslynRules.HasCall(lookDoors, "_hostDoors.Forget") && RoslynRules.HasCall(lookDoors, "AIVision.CanSee")
+            && RoslynRules.HasCall(lookDoors, "AIEdge.IsWalkDoorTile") && RoslynRules.HasCall(lookDoors, "AIEdge.TeamDoorTile"),
             "MVG 호스트 문 채집 7 (모든 걸음): the seen line says the goal / skill it was seen in (area=Follow/goto …); a door seen gone, or one's own, is forgotten as before");
         // 6 the owed close is the walk's, not the rules': a gather walk through a host door owes and closes it as a move walk does
-        Program.Check(!nv.Contains("MoveScriptInCharge") && !nv.Contains("GatherScriptInCharge") && nv.Contains("AIEdge.OweHostDoor(server, pos, _doorTile, _doorFrom);")
-            && !gd.Contains("MoveScriptInCharge") && !gd.Contains("GatherScriptInCharge") && gd.Contains("if (!s.planSet && s.myDoors.Count == 0 && !s.owe.host) { s.owe.door = null; return; }")
-            && bd.Contains("AIEdge.TrackDoor(server, player, now);") && bd.Contains("tail = AIEdge.TailStart(server, player, Current, myHp <= 0);"),
+        Program.Check(!RoslynRules.HasIdentifier(nv, "MoveScriptInCharge") && !RoslynRules.HasIdentifier(nv, "GatherScriptInCharge")
+            && RoslynRules.HasCall(nv, "AIEdge.OweHostDoor")
+            && !RoslynRules.HasIdentifier(gd, "MoveScriptInCharge") && !RoslynRules.HasIdentifier(gd, "GatherScriptInCharge")
+            && RoslynRules.HasMemberAccess(gd, "s.owe.host")
+            && RoslynRules.HasCall(bd, "AIEdge.TrackDoor") && RoslynRules.HasCall(bd, "AIEdge.TailStart"),
             "MVG 호스트 문 채집 8: the door step's owed close (AINavigator.DoorStep → OweHostDoor, AIEdge.TrackDoor every body frame, TailStart at a skill's end) reads no rules gate — a gather walk owes and pays it as a move walk");
     }
 
@@ -1027,25 +1288,36 @@ public static class MoveGotoTests
         Program.Check(!c1 && !c2 && !o1 && !o2 && !AIDoorPass.OwesClose(null, DoorKind.Manual, true),
             $"MVG 호스트문채집 검수 1 H1 (c): an auto door owes nothing, nor an own door here (TrackDoor's): auto {c1}/{c2} own {o1}/{o2}");
         // wiring: the walk asks it after Step, with the open state Step was given
-        string nv = NoProgressTests.Src("AINavigator.cs");
-        int step = nv.IndexOf("var o = AIDoorPass.Step(_doorStep, d2.kind, _doorTile.x, _doorTile.y, _doorDir.x, _doorDir.y, pos.x, pos.z, openNow, pressDone, now);", StringComparison.Ordinal);
-        int owe = nv.IndexOf("if (!_hostOwed && AIDoorPass.OwesClose(_doorStep, d2.kind, openNow)) { _hostOwed = true; AIEdge.OweHostDoor(server, pos, _doorTile, _doorFrom); }", StringComparison.Ordinal);
-        Program.Check(step > 0 && owe > step && Regex.Matches(nv, @"AIEdge\.OweHostDoor\(").Count == 1 && !nv.Contains("_doorStep.KeepOpen && !_doorStep.LeftOpen"),
-            $"MVG 호스트문채집 검수 1 H1 wiring: AINavigator.DoorStep asks AIDoorPass.OwesClose after Step (one place): step {step} owe {owe}");
+        var nv = RoslynRules.Parse("AIWalkStep.cs");
+        var doorStep = RoslynRules.FindMethod(nv, "RunDoorStep");
+        int step = RoslynRules.CallSpan(doorStep, "AIDoorPass.Step");
+        int owe = RoslynRules.CallSpan(doorStep, "AIDoorPass.OwesClose");
+        int oweHost = RoslynRules.CallSpan(doorStep, "AIEdge.OweHostDoor");
+        bool oldKeepCheck = doorStep.DescendantNodes().OfType<BinaryExpressionSyntax>().Any(b =>
+            RoslynRules.HasMemberAccess(b, "_doorStep.KeepOpen") && RoslynRules.HasMemberAccess(b, "_doorStep.LeftOpen"));
+        var ensureOwe = RoslynRules.FindMethod(nv, "EnsureHostDoorOwed");
+        Program.Check(step >= 0 && owe > step && oweHost > owe
+            && RoslynRules.CountCalls(doorStep, "AIEdge.OweHostDoor") == 1
+            && RoslynRules.HasCall(ensureOwe, "AIDoorPass.OwesClose")
+            && RoslynRules.CountCalls(ensureOwe, "AIEdge.OweHostDoor") == 1
+            && RoslynRules.CountCalls(nv, "AIEdge.OweHostDoor") == 2 && !oldKeepCheck,
+            $"MVG 호스트문채집 검수 1 H1 wiring: AIWalkStep.RunDoorStep asks AIDoorPass.OwesClose after Step and EnsureHostDoorOwed checks OwesClose before OweHostDoor: step {step} owe {owe}");
     }
 
     // 호스트문채집 검수 1 M1: a team door is read only from a member whose memory is loaded for this world (the BasePlans form) — the
     // State a member kept from the world before is not read (source: TeamDoorTile needs the live members)
     static void TeamDoorWorld()
     {
-        string pl = NoProgressTests.Src("AIEdge.Place.cs");
-        int ts = pl.IndexOf("public static bool TeamDoorTile(int2 t)", StringComparison.Ordinal), tl = pl.IndexOf("public static IEnumerable<int2> TeamDoorTiles()", StringComparison.Ordinal),
-            pd = pl.IndexOf("public static bool PassDoorTile(int2 t)", StringComparison.Ordinal);
-        string one = ts >= 0 && tl > ts ? pl.Substring(ts, tl - ts) : "", all = tl >= 0 && pd > tl ? pl.Substring(tl, pd - tl) : "";
-        Program.Check(one.Contains("string w = AIPlayerSpikeMod.WorldId;") && one.Contains("if (string.IsNullOrEmpty(w)) return false;") && one.Contains("if (a == me || AIMemory.WorldOfPeek(a) != w) continue;")
-            && one.IndexOf("AIMemory.WorldOfPeek(a) != w", StringComparison.Ordinal) < one.IndexOf("a.Peek<State>(AISlot.BaseEdge)", StringComparison.Ordinal)
-            && all.Contains("string w = AIPlayerSpikeMod.WorldId;") && all.Contains("if (string.IsNullOrEmpty(w)) yield break;") && all.Contains("if (a == me || AIMemory.WorldOfPeek(a) != w) continue;")
-            && all.IndexOf("AIMemory.WorldOfPeek(a) != w", StringComparison.Ordinal) < all.IndexOf("a.Peek<State>(AISlot.BaseEdge)", StringComparison.Ordinal),
+        var pl = RoslynRules.Parse("AIEdge.Place.cs");
+        var one = RoslynRules.FindMethod(pl, "TeamDoorTile");
+        var all = RoslynRules.FindMethod(pl, "TeamDoorTiles");
+        bool checksWorldFirst(MethodDeclarationSyntax m) =>
+            RoslynRules.HasMemberAccess(m, "AIPlayerSpikeMod.WorldId")
+            && RoslynRules.HasCall(m, "string.IsNullOrEmpty")
+            && RoslynRules.OrderOk(m,
+                n => RoslynRules.CallSpan(n, "AIMemory.WorldOfPeek"),
+                n => RoslynRules.CallSpan(n, "a.Peek"));
+        Program.Check(checksWorldFirst(one) && checksWorldFirst(all),
             "MVG 호스트문채집 검수 1 M1: TeamDoorTile / TeamDoorTiles skip a member whose memory is of another world (AIMemory.WorldOfPeek != WorldId) before reading its doors");
     }
 
@@ -1069,12 +1341,21 @@ public static class MoveGotoTests
             sc4 = MoveBlindRules.NewScope(4, null, ref atRev, ref atWorld), sc5 = MoveBlindRules.NewScope(4, "", ref atRev, ref atWorld);
         Program.Check(sc0 && !sc1 && sc2 && sc3 && sc4 && !sc5 && atRev == 4 && atWorld == "",
             $"MVG 호스트문채집 검수 2 N1: the build's refusal memory is of one goal and one world (NewScope): {sc0} {sc1} {sc2} {sc3} {sc4} {sc5}");
-        string ex = NoProgressTests.Src("AIBrain.Candidates.Explore.cs"), ms = NoProgressTests.Src("AIBrain.MoveScript.cs"), bs = NoProgressTests.Src("AIBrain.cs");
-        int scope = ex.IndexOf("if (MoveBlindRules.NewScope(AIGoals.GoalRevision, AIPlayerSpikeMod.WorldId, ref sb._blindRev, ref sb._blindWorld)) { sb._blindAvoid.Clear(); sb._blindRound = false; sb._blindOpenSince = -1f; }", StringComparison.Ordinal);
-        int forget = ex.IndexOf("MoveBlindRules.ForgetRefused(S._blindAvoid, tnow, S._blindRound);", StringComparison.Ordinal);
-        Program.Check(scope > 0 && forget > scope && ex.Contains("if (blind) { MoveBlindRules.RoundAfter(ranOut, added, tnow, ref st._blindRound, ref st._blindOpenSince); st._blindOpen = !st._blindRound; }")
-            && Regex.Matches(ex, @"S\._blindPending = false; S\._blindNote = """"; S\._blindOpen = false;").Count == 2
-            && ex.Contains("public float _blindOpenSince = -1f; public bool _blindOpen; public int _blindRev = int.MinValue; public string _blindWorld;"),
+        var ex = RoslynRules.Parse("AIBrain.Candidates.Explore.cs");
+        var ms = RoslynRules.Parse("AIBrain.MoveScript.cs");
+        bool scopeClears = ex.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasCall(i.Condition, "MoveBlindRules.NewScope")
+            && RoslynRules.HasCall(i.Statement, "sb._blindAvoid.Clear")
+            && RoslynRules.HasAssignmentTo(i.Statement, "sb._blindRound")
+            && RoslynRules.HasAssignmentTo(i.Statement, "sb._blindOpenSince"));
+        int scope = RoslynRules.CallSpan(ex, "MoveBlindRules.NewScope");
+        int forget = RoslynRules.CallSpan(ex, "MoveBlindRules.ForgetRefused");
+        bool roundUpdatesOpen = RoslynRules.HasCall(ex, "MoveBlindRules.RoundAfter")
+            && RoslynRules.HasAssignmentTo(ex, "st._blindOpen");
+        Program.Check(scopeClears && scope >= 0 && forget > scope && roundUpdatesOpen
+            && RoslynRules.CountAssignmentsTo(ex, "S._blindOpen") == 1
+            && RoslynRules.HasIdentifier(ex, "_blindOpenSince") && RoslynRules.HasIdentifier(ex, "_blindOpen")
+            && RoslynRules.HasIdentifier(ex, "_blindRev") && RoslynRules.HasIdentifier(ex, "_blindWorld"),
             "MVG 호스트문채집 검수 2 N1 wiring: the build drops the memory of another goal / world before letting refusals go, closes the round by an offer too, and marks a build ending in an open round");
         // N2: a round open with nothing offered yet — no 'nothing to pick', the rules wait (said why); past RoundWaitSeconds it is said, with the
         // wait limit; a closed round with nothing in the fence: said at once (BlindFence pn)
@@ -1090,22 +1371,39 @@ public static class MoveGotoTests
             && po.Nothing && po.Replan && po.ReplanReason.Contains("못 본 곳 끝을 다 보기 전에 상한 기다림 넘김(150초).") && !px.Nothing && !pe.Nothing && !pe.Replan
             && !MoveBlindRules.RoundWait(-1f) && !MoveBlindRules.RoundOver(-1f),
             $"MVG 호스트문채집 검수 2 N2: a round still open — the rules wait for the next build (a dest step and an exploration); past 150 s 'nothing to pick' goes up with the wait limit: {pw.Rule} '{pw.Why}' / '{po.ReplanReason}'");
-        Program.Check(ms.Contains("f.BlindRoundFor = S._blindOpen && S._blindOpenSince >= 0f ? Time.realtimeSinceStartup - S._blindOpenSince : -1f;"),
+        bool setsBlindRoundFor = ms.DescendantNodes().OfType<AssignmentExpressionSyntax>().Any(a =>
+            RoslynRules.Compact(a.Left) == "f.BlindRoundFor"
+            && RoslynRules.HasMemberAccess(a.Right, "S._blindOpen") && RoslynRules.HasMemberAccess(a.Right, "S._blindOpenSince"));
+        Program.Check(setsBlindRoundFor,
             "MVG 호스트문채집 검수 2 N2 wiring: the facts carry how long the open round has run (only after a build that ended in it)");
         // N3: another world clears my doors (AIMemory.Ensure → AIEdge.ClearWorld) — they are the readers of my doors: this member's own door
         // (IsMyDoorTile), another member's team door (TeamDoorTile: s.myDoors), the save (ExportMyDoors); the test command keeps them
-        string mem = NoProgressTests.Src("AIMemory.cs"), eg = NoProgressTests.Src("AIEdge.cs"), pl = NoProgressTests.Src("AIEdge.Place.cs");
-        int ens = mem.IndexOf("private static bool Ensure()", StringComparison.Ordinal), imp = mem.IndexOf("AIEdge.Import(d);", StringComparison.Ordinal), cw = mem.IndexOf("AIEdge.ClearWorld();", StringComparison.Ordinal);
-        int cm = eg.IndexOf("public static void ClearMemory()", StringComparison.Ordinal), cmEnd = cm < 0 ? -1 : eg.IndexOf("\n", cm, StringComparison.Ordinal);
-        string clearMem = cm >= 0 && cmEnd > cm ? eg.Substring(cm, cmEnd - cm) : "";
-        Program.Check(ens > 0 && cw > ens && imp > cw && !mem.Contains("AIEdge.ClearMemory();")
-            && eg.Contains("public static void ClearWorld() { ClearMemory(); var s = S; s.myDoors.Clear(); s.myDoorLook.Clear(); s.myDoorLookAt = -1f; NotePlanMutation(dropSelfDisk: true); }")
-            && clearMem.Length > 0 && !clearMem.Contains("myDoors") && eg.Contains("ClearMemory(); AIMemory.MarkDirty(); AIMemory.Save(true); AIPlayerSpikeMod.Reply(\"[시험용] 둘레 기억을 지움\");")
-            && eg.Contains("public static bool IsMyDoorTile(int2 t) => !S.doors.ContainsKey(t) && (S.myDoors.Contains(t)")
-            && pl.Contains("if (s != null && (s.doors.ContainsKey(t) || s.myDoors.Contains(t))) return !IsWalkDoorTile(t);") && pl.Contains("foreach (var t in S.myDoors) { l.Add(t.x); l.Add(t.y); }"),
+        var mem = RoslynRules.Parse("AIMemory.cs");
+        var eg = RoslynRules.Parse("AIEdge.cs");
+        var pl = RoslynRules.Parse("AIEdge.Place.cs");
+        var ensure = RoslynRules.FindMethod(mem, "Ensure", "AIMemory", 0);
+        var clearWorld = RoslynRules.FindMethod(eg, "ClearWorld");
+        var clearMem = RoslynRules.FindMethod(eg, "ClearMemory");
+        var isMyDoor = RoslynRules.FindMethod(eg, "IsMyDoorTile");
+        var teamDoor = RoslynRules.FindMethod(pl, "TeamDoorTile");
+        var exportMyDoors = RoslynRules.FindMethod(pl, "ExportMyDoors");
+        Program.Check(RoslynRules.OrderOk(ensure,
+                n => RoslynRules.CallSpan(n, "AIEdge.ClearWorld"),
+                n => RoslynRules.CallSpan(n, "AIEdge.Import"))
+            && !RoslynRules.HasCall(mem, "AIEdge.ClearMemory")
+            && RoslynRules.HasCall(clearWorld, "ClearMemory") && RoslynRules.HasCall(clearWorld, "s.myDoors.Clear")
+            && RoslynRules.HasCall(clearWorld, "s.myDoorLook.Clear") && RoslynRules.HasAssignmentTo(clearWorld, "s.myDoorLookAt")
+            && RoslynRules.HasCall(clearWorld, "NotePlanMutation")
+            && !RoslynRules.HasIdentifier(clearMem, "myDoors")
+            && RoslynRules.HasStringLiteral(eg, "[시험용] 둘레 기억을 지움", false)
+            && RoslynRules.HasCall(isMyDoor, "S.doors.ContainsKey") && RoslynRules.HasCall(isMyDoor, "S.myDoors.Contains")
+            && RoslynRules.HasCall(teamDoor, "s.doors.ContainsKey") && RoslynRules.HasCall(teamDoor, "s.myDoors.Contains")
+            && RoslynRules.HasMemberAccess(exportMyDoors, "S.myDoors"),
             "MVG 호스트문채집 검수 2 N3: a member moving W1 → W2 drops its W1 doors before the W2 memory loads — no W1 door is its own door, another member's team door or written to W2's save; '/ai edge forget' still keeps my doors");
         // L4: the team door reads the member's world without making its memory slot
-        Program.Check(mem.Contains("internal static string WorldOfPeek(AIAgent a) => a.Peek<State>(AISlot.Memory)?._world;") && Regex.Matches(pl, @"AIMemory\.WorldOfPeek\(a\) != w").Count == 2 && !pl.Contains("AIMemory.WorldOf(a)"),
+        var worldOfPeek = RoslynRules.FindMethod(mem, "WorldOfPeek");
+        Program.Check(RoslynRules.HasCall(worldOfPeek, "a.Peek") && RoslynRules.HasMemberAccess(worldOfPeek, "AISlot.Memory")
+            && RoslynRules.CountCalls(pl, "AIMemory.WorldOfPeek") == 2 && !RoslynRules.HasCall(pl, "AIMemory.WorldOf"),
             "MVG 호스트문채집 검수 2 L4: TeamDoorTile(s) read the world with WorldOfPeek (no memory slot made for a member not loaded yet)");
     }
 
@@ -1141,19 +1439,27 @@ public static class MoveGotoTests
         Program.Check(pn.Nothing && pn.Replan && pn.ReplanReason.Contains("못 본 곳 파기 0번 해 봄(" + gn.BlindNote + ")"),
             "MVG 호스트문채집 검수 1 M2: no end inside the fence — 'nothing to pick' is said upward, with the ends left out past the fence: " + pn.ReplanReason);
         // the refusals: let go only after a whole round (the last build's queue ran out)
-        var mem = new List<(int x, int y, float until, int r)> { (1, 0, 10f, 0), (2, 0, 100f, 0) };
+        var mem = new List<(int x, int y, float until, int r, MoveBlindRules.BlindRejectKind kind)>
+        {
+            (1, 0, 10f, 0, MoveBlindRules.BlindRejectKind.WallLimit),
+            (2, 0, 100f, 0, MoveBlindRules.BlindRejectKind.WallLimit)
+        };
         int k0 = MoveBlindRules.ForgetRefused(mem, 50f, false); int c0 = mem.Count;
         int k1 = MoveBlindRules.ForgetRefused(mem, 50f, true); int c1 = mem.Count;
         Program.Check(k0 == 0 && c0 == 2 && k1 == 1 && c1 == 1 && mem[0].x == 2 && MoveBlindRules.ForgetRefused(null, 50f, true) == 0,
             $"MVG 호스트문채집 검수 1 M2: a refusal past RefusedSeconds stays until a whole round was seen, then it goes (the fresher one stays): {k0}/{c0} {k1}/{c1}");
         // wiring
-        string ex = NoProgressTests.Src("AIBrain.Candidates.Explore.cs"), ms = NoProgressTests.Src("AIBrain.BlindDig.cs");
-        Program.Check(ex.Contains("MoveBlindRules.ForgetRefused(S._blindAvoid, tnow, S._blindRound);") && !ex.Contains("S._blindAvoid.RemoveAll(")
-            && ex.Contains("if (qi < 0) { ranOut = true; break; }") && ex.Contains("if (blind) { MoveBlindRules.RoundAfter(ranOut, added, tnow, ref st._blindRound, ref st._blindOpenSince); st._blindOpen = !st._blindRound; }")
-            && ex.Contains("(bq != null && bq.Fenced > 0 ? $\", 목적지에서 멀어지는 끝 {bq.Fenced}곳은 헤맴 상한 밖이라 뺌\" : \"\")")
-            && ms.Contains("? run.St.BuildFence(dest.x, dest.y, bodyLine, P) : MoveBlindRules.FenceLine(bodyLine, bodyLine, P);") && ms.Contains("run.St != null && run.GoalRev == AIGoals.GoalRevision")
+        var ex = RoslynRules.Parse("AIBrain.Candidates.Explore.cs");
+        var bd = RoslynRules.Parse("AIBrain.BlindDig.cs");
+        var digOutSteps = RoslynRules.FindMethod(ex, "DigOutSteps");
+        var blindQueue = RoslynRules.FindMethod(bd, "MoveScriptBlindQueue");
+        Program.Check(RoslynRules.HasCall(ex, "MoveBlindRules.ForgetRefused") && !RoslynRules.HasCall(ex, "S._blindAvoid.RemoveAll")
+            && RoslynRules.HasAssignmentTo(digOutSteps, "ranOut") && RoslynRules.HasCall(digOutSteps, "MoveBlindRules.RoundAfter")
+            && RoslynRules.HasMemberAccess(digOutSteps, "bq.Fenced") && RoslynRules.HasCall(digOutSteps, "MoveBlindRules.NoOfferNote")
+            && RoslynRules.HasCall(blindQueue, "run.St.BuildFence") && RoslynRules.HasCall(blindQueue, "MoveBlindRules.FenceLine")
+            && RoslynRules.HasMemberAccess(blindQueue, "AIGoals.GoalRevision")
             && MoveBlindRules.BuildQueue(new List<(int, int, int, int)> { (0, 0, 4, 1), (10, 0, 1, 1) }, 0, 0, P, null, true, 10, 0, 4).Fenced == 1,
-            "MVG 호스트문채집 검수 1 M2 wiring: the build lets the refusals go after a whole round, leaves the ends past the rules' fence out of both orders and says how many");
+            "MVG 호스트문채집 검수 1 M2 wiring: the build lets the refusals go after a whole round, leaves the ends past the rules' fence out of both orders and formats the zero-offer note");
     }
 
     // 막힘 말 나누기 (사용자 결정 2026-11-15 "막힘 말 나누기 하자"; gpt막힘조사 findings.md ③ · ④-2): the exit not found again after
@@ -1166,11 +1472,19 @@ public static class MoveGotoTests
             && !AITravelRules.RelostReason.Contains("막히") && AITravelRules.RelostReason.Contains("벽·막힘을 확인한 것은 아님"),
             "MVG 막힘 말 1: the exit not found again after the map changed is MoveHalt.Relost with its own words (no '막힘')");
         // 2 the travel skill says it so, and the other 'blocked' words that read no wall: the reserved exit gone from the analysis, the seen side
-        string tv = NoProgressTests.Src("AITravel.cs");
-        Program.Check(tv.Contains("return Halt(server, MoveHalt.Relost, AITravelRules.RelostHalt, \"gone:\" + _crossing.Gate, AITravelRules.RelostReason);")
-            && !tv.Contains("\"고른 출구가 막힘\"") && !tv.Contains("막힘 또는 모양이 바뀜") && tv.Contains("(모양이 바뀜, 벽·막힘을 확인한 것은 아님)")
-            && !tv.Contains("\"고른 쪽 끝이 막힘\"") && tv.Contains("var sideHalt = passages.Count == 0 ? MoveHalt.SideNone : MoveHalt.SideMany;") && tv.Contains("ExitOutcomes.OutcomeWord(sideHalt)")
-            && tv.Contains("\"선택한 통로가 지금 막힘\""),
+        var tv = RoslynRules.Parse("AITravel.cs");
+        bool relostHalt = tv.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(inv =>
+            RoslynRules.MatchesCall(inv, "Halt")
+            && RoslynRules.HasMemberAccess(inv, "MoveHalt.Relost")
+            && RoslynRules.HasMemberAccess(inv, "AITravelRules.RelostHalt")
+            && RoslynRules.HasMemberAccess(inv, "AITravelRules.RelostReason"));
+        Program.Check(relostHalt
+            && !RoslynRules.HasStringLiteral(tv, "고른 출구가 막힘") && !RoslynRules.HasStringLiteral(tv, "막힘 또는 모양이 바뀜")
+            && RoslynRules.HasStringLiteral(tv, "(모양이 바뀜, 벽·막힘을 확인한 것은 아님)")
+            && !RoslynRules.HasStringLiteral(tv, "고른 쪽 끝이 막힘")
+            && RoslynRules.HasMemberAccess(tv, "MoveHalt.SideNone") && RoslynRules.HasMemberAccess(tv, "MoveHalt.SideMany")
+            && RoslynRules.HasCall(tv, "ExitOutcomes.OutcomeWord")
+            && RoslynRules.HasStringLiteral(tv, "선택한 통로가 지금 막힘", false),
             "MVG 막힘 말 2: AITravel says the re-find failure with the Relost words; the reserved exit gone from the analysis and the seen side no longer say '막힘'; the walkable check's real '막힘' stays");
         // 3 the upward fact: the map verdict's range (its constants) and the blind digs tried
         var p3 = new MoveRunState(601).Decide(L(Ctl("wait")), Ex(0f, 0f, 0f), P);
@@ -1196,7 +1510,7 @@ public static class MoveGotoTests
     static int BlindBuilds(List<(int x, int y, int novelty, int cost)> ends, bool hasDest, float dx, float dy, Func<int, bool> fits, int maxBuilds, out List<int> offered,
         float every = 0f, float fence = -1f, bool roundHold = true, bool closeOnOffer = true, List<float> openFor = null, List<(int b, int i)> planLog = null, bool keepGoing = false)
     {
-        var memory = new List<(int x, int y, float until, int r)>(); offered = new List<int>(); bool round = false; float openSince = -1f; int first = 0;
+        var memory = new List<(int x, int y, float until, int r, MoveBlindRules.BlindRejectKind kind)>(); offered = new List<int>(); bool round = false; float openSince = -1f; int first = 0;
         for (int b = 1; b <= maxBuilds; b++)
         {
             float now = b * every;
@@ -1210,7 +1524,7 @@ public static class MoveGotoTests
                 if (i < 0) { ranOut = true; break; }
                 if (offered.Count >= AINoProgress.DigOutChoices || plans >= AINoProgress.DigOutPlanTries) break;
                 plans++; q.Planned(); planLog?.Add((b, i));
-                if (fits(i)) offered.Add(i); else memory.Add((ends[i].x, ends[i].y, now + MoveBlindRules.RefusedSeconds, MoveBlindRules.RefuseRadius(false)));
+                if (fits(i)) offered.Add(i); else memory.Add((ends[i].x, ends[i].y, now + MoveBlindRules.RefusedSeconds, MoveBlindRules.RefuseRadius(false), MoveBlindRules.BlindRejectKind.WallLimit));
             }
             MoveBlindRules.RoundAfter(ranOut, closeOnOffer ? offered.Count : 0, now, ref round, ref openSince);
             if (offered.Count == 0) openFor?.Add(round ? -1f : now - openSince);

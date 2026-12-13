@@ -73,13 +73,14 @@ public static class UpperPlanFixTests
         Program.Check(brief.Contains("plan_step_unused") && brief.Contains("keep이면 원래 다음 단계를 시작하고") && !brief.Contains("아니면 계획 끝에 {\"do\":\"store\",\"item\":\"CopperBar\"}처럼 store 단계를 넣어 기지 상자에 보관한다"),
             "N7: the brief names the call and states the facts instead of the store rule");
 
-        // ---- N12: the goal-end sentences that state their result classify the same (no OUTCOME-MISMATCH)
-        ExpRun.Classify("upper LLM hold: 가방과 주변 상자에 구리 광석이 전혀 없어 광석 채굴 없이 5개를 바로 넣을 수 없으므로 지시를 미루고 안내", out string o1, out _, out string c1);
-        Program.Check(o1 == "cancelled" && c1.StartsWith("upper LLM hold: "), "N12 t1406.9: the logged hold sentence classifies as cancelled (was unknown): " + o1);
-        ExpRun.Classify("upper LLM step.stop", out string o2, out _, out _);
-        ExpRun.Classify("AI chose step completion", out string o3, out _, out _);
-        Program.Check(o2 == "completed" && o3 == "completed", "N12: the upper LLM's step.stop and the chosen completion classify as completed, as they state");
-        ExpRun.Classify("upper LLM holding pattern", out string o4, out _, out _);
-        Program.Check(o4 == "unknown", "N12: only the exact prefix counts");
+        // ---- LegacyCancelledBy disk-load compatibility and AIStepResult explicit outcomes for upper stop / chosen completion
+        var holdRun = ExpRun.From(new Dictionary<string, object> { ["run"] = "u.1", ["key"] = "gather:CopperOre", ["outcome"] = "cancelled", ["cause"] = ExpRun.UpperHoldWhy + "가방과 주변 상자에 구리 광석이 전혀 없어 광석 채굴 없이 5개를 바로 넣을 수 없으므로 지시를 미루고 안내" });
+        Program.Check(holdRun != null && holdRun.by == EndBy.Hold, "legacy hold record loads as EndBy.Hold: " + holdRun?.by);
+        var upperStop = AIStepResult.Decide(new StepEndIn { Path = StepPath.UpperStop }).ToGoalEnd();
+        var chosenDone = AIStepResult.Decide(new StepEndIn { Path = StepPath.Finished, EndWhy = ExpRun.ChosenCompletedWhy }).ToGoalEnd();
+        Program.Check(upperStop.Outcome == "completed" && upperStop.Why == ExpRun.UpperStopWhy
+            && chosenDone.Outcome == "completed" && chosenDone.Why == ExpRun.ChosenCompletedWhy,
+            "upper step.stop and chosen completion decide completed with their shared why constants");
+        Program.Check(ExpRun.LegacyCancelledBy("upper LLM holding pattern") == EndBy.Code, "LegacyCancelledBy requires the exact UpperHoldWhy prefix for EndBy.Hold");
     }
 }

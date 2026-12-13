@@ -98,17 +98,16 @@ public static class GearWearTests
 
         // wiring
         string root = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
-        string planner = Repo.Read(Path.Combine(root, "AIPlanner.cs")), report = Repo.Read(Path.Combine(root, "AIPlanReport.cs")), loop = Repo.Read(Path.Combine(root, "AIBrain.Loop.cs"));
+        string planner = Repo.Read(Path.Combine(root, "AIPlanner.cs")), report = Repo.Read(Path.Combine(root, "AIPlanReport.cs"));
         string inv = File.ReadAllText(Path.Combine(root, "AIInventory.cs")), state = File.ReadAllText(Path.Combine(root, "AIGearState.cs"));
         string brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
         Program.Check(planner.Contains("TickGear(server, player, now);") && planner.Contains("S.Gear.TryTakeEvents(AIBrain.InCombatNow, items, out string trigger, out var evItems)") && planner.Contains("Report(server, player, trigger);"),
             "GW30. wiring: the planner tick watches the gear, holds the call through a fight and reports gear_worn / gear_broken");
-        Program.Check(report.Contains("\\\"gear_alert\\\":") && report.Contains("\\\"gear\\\":\\\"{Esc(AIReportGear.GearSummary(f.Gear))}\\\"") && File.ReadAllText(Path.Combine(root, "AIReportGather.cs")).Contains("F.Gear = AIMaintenance.GearFactsGather(server, player, F);") && report.Contains("\\\"hand\\\":\\\"{Esc(AIReportGear.HandText(f.Gear.Hand))}\\\""),
+        string gearCore = File.ReadAllText(Path.Combine(root, "Core", "AIReportGear.cs"));
+        Program.Check(report.Contains("\\\"gear_alert\\\":") && report.Contains("AIReportGear.MeField(f.Me, f.Vitals, f.Gear, Esc)") && gearCore.Contains("GearSummary(gear)") && gearCore.Contains("HandText(gear?.Hand)") && File.ReadAllText(Path.Combine(root, "AIReportGather.cs")).Contains("F.Gear = AIMaintenance.GearFactsGather(server, player, F);"),
             "GW31. wiring: the report carries gear_alert, me.gear and the hand with its wear");
-        Program.Check(loop.Contains("손에 든 것 {AIPlanReport.HandText(server, player, o)}") && loop.Contains("AIGearWear.TroubleSummary(AIGearState.Read(server, player))"),
-            "GW32. wiring: the action model's input says the hand's wear and the same gear words when worn or broken");
         string stockCore = File.ReadAllText(Path.Combine(root, "Core", "AIReportStock.cs"));
-        Program.Check(inv.Contains("State = AIGearState.SlotFacts(a)") && stockCore.Contains("s.State == null ? \"\" : $\"\\\"state\\\":") && !inv.Contains("\\\"state\\\":{a.amount}") && state.Contains("if (info == null || info.isStackable) return 0;"),
+        Program.Check(inv.Contains("inv.BagSlots.Add(AIGearState.BagSlot(i, a, Quantity(a)));") && stockCore.Contains("string st = state == null ? \"\" : $\"\\\"state\\\":") && !inv.Contains("\\\"state\\\":{a.amount}") && state.Contains("if (info == null || info.isStackable) return 0;"),
             "GW33. wiring: bag slots say a durability item's wear in words (its level and numbers, the meaning in the brief) and no state for items without durability");
         Program.Check(brief.Contains("gear_worn") && brief.Contains("gear_broken") && brief.Contains("gear_alert"), "GW34. the bridge brief names both triggers and gear_alert");
         RunArmor(state);

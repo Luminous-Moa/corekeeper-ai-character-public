@@ -297,7 +297,7 @@ public static class FarmRotateTests
         var z = AIFarmFlow.Out(FarmAct.Rotate(0, 1001), 3, me, t, false, 0, null);
         bool outOk = !o.Finish && o.Input.slot == 3 && o.Input.rotatePress == 4 && o.Input.rotateTool == 1001 && o.Input.face.Equals(new float2(-1f, 0f)) && !o.Input.secondary && !o.Input.primary
             && !o.Input.aim && z.Finish && !z.Done && z.Unknown;
-        string src = Src("AIFarm.cs"), fl = Src("Core/AIFarmFlow.cs");
+        string src = Src("AIFarm.Skills.cs"), fl = Src("Core/AIFarmFlow.cs");
         // farmflow C4: FarmSkill's size stage is AIFarmSizer now (FF43 pins it); the act's rotate still goes into BodyInput
         bool wire = src.Contains("FarmSize IFarmGame.Size(float now, out int rotateId, out int tool)") && src.Contains("if (st.Size == FarmSize.Turn) { rotateId = st.RotateId; tool = (int)id; }")
             && src.Contains("rotatePress = o.Input.rotatePress, rotateTool = o.Input.rotateTool };")
@@ -431,7 +431,7 @@ public static class FarmRotateTests
         return (Between(mod, "if (!_serverSideInputFallback)", "traceTick = nt.ServerTick.TickIndexForValidTick;"),
             Between(mod, "var buf = sem.GetBuffer<InputBufferData<ClientInputData>>(_serverPlayer);", "if (AIAgent.Cur.Index == 0) AIMoveTrace.Frame("),
             Between(body, "private static ClientInput Emit(", "public static void StartSkill("),
-            Between(body, "internal static void DropPress(string why, float now)", "// the AI's own walk through a door asks"));
+            Between(body, "internal static void DropPress(string why, float now)", "// Records active door-step observation state"));
     }
 
     // FF34: the input sender's model

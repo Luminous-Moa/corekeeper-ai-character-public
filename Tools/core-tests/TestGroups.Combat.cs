@@ -17,7 +17,7 @@ internal static partial class TestGroups
     {
         ("CSM", CombatScriptTests.RunMachine),   // 전투 스크립트 1a 2026-11-13: T(e), the safety valve, the release doors, end causes, the measure, the duel model's frame
         ("CSB", CombatBodyTests.Run),   // 전투 스크립트 1b-2: the fighting body (the product's AICombatBody.Step in the duel model), the weapon, the interim rule
-        ("CSW", () => { CombatScriptTests.RunWiring(); CombatP1aTests.RunCSW(); }),   // + P1a (전투 전종 설계 6.1: R2-S4, the leave take, the eat)   // 전투 스크립트 1a: the brain hook (switch off = nothing), the state over restarts, the wiring
+        ("CSW", () => { CombatScriptTests.RunWiring(); CombatP1aTests.RunCSW(); }),   // + P1a (전투 전종 설계 6.1: R2-S4, the leave take, the eat)   // 전투 스크립트 1a: combat takeover, state over restarts and the wiring
         ("CSF", () => { CombatFactsTests.Run(); CombatP1aTests.RunCSF(); }),   // + P1a (전투 전종 설계 6.1: the one hit ①~⑥, the leave of a fight not held)   // 전투 스크립트 2a-1: the damage reckoning, the decision points (rules, interim, escape), cannot be dodged, the record JSON, the kind tally
         ("CSE", () => { CombatFleeTests.RunEvents(); CombatP1aTests.RunCSE(); CombatP1aTests.RunLive1(); CombatP1aTests.RunReview4(); CombatP1aTests.RunLive2(); CombatP1aTests.RunLive3(); CombatP1aTests.RunLive4(); }),   // + P1a (an escape ends the stretch, the third flight retreats)   // 전투 스크립트 2a-2: the events (once per end, none on restarts)
         ("CSN", CombatFleeTests.RunFlee),   // 전투 스크립트 2a-2: running away (0.8×, no Heading, 1.5 tiles off, cannot flee)
@@ -33,6 +33,9 @@ internal static partial class TestGroups
         ("CSR", () => { CombatShootTests.Run(); CombatShoot2Tests.Run(); }),   // + 원거리 R2   // 원거리 R1 2026-11-23: our straight-shot ranged weapon (Core/AICombatFire.cs, AICombatBody Ranged) — 전투 전종 설계 4절, 6.1 CSR, design-2c 11.1
         ("CMY", CombatManyTests.Run),   // 여러 마리 원거리 ⑥r 2026-11-26 (design 3.1판 7절): the category and the shift, the escape with others, Core/AICombatMany.cs, the CSM many model, the wiring
         ("CMT", CombatCommitTests.Run),   // 전투 스크립트 2d-1a 2026-11-19: the charge body (좌우 회피 against MushroomBrute) — design-2d.md 개정 2 4.10   // 전투 스크립트 2c-p 2026-11-15: the fight category (16.2), the hand-back answers (8.3: hold and re-take, flee on no progress, fight on, the hold body), downBy= (11.3)
+        ("CCO", CombatCloseoutTests.Run),   // 전투 스크립트 마감(P-049) 회귀·배선 시험 (C1~C5)
+        ("GB", GuardBreachTests.Run),       // 전투 길 뚫고 돕기 Pure + 배선 시험 (C2~C4)
+        ("HSN", HazardStepNonCombatTests.Run),   // 비전투 피해 바닥 비킴+회복 회귀·장면 시험
         ("CCH", CraftCombatHoldTests.Run),   // 전투 사건 등록 2026-11-14: the ① rules' Away by the combat script's Taken / Released (Core/AICraftScript.cs CraftCombatHold)
         ("GCH", GatherCombatHoldTests.Run),   // 채집 전투 사건 등록 2026-11-14: the gather script's Away and fight place by the combat script's Taken / Released (Core/AIGatherScript.cs GatherCombatHold) = the old per-frame call
     };

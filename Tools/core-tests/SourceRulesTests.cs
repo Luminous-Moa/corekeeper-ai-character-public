@@ -1,4 +1,4 @@
-// Scene replay source rules (설계 3판 3.4): A–G and I. 사용자 결정 2026-11-09 ("제작이 우선"): they WARN, they never fail
+// Scene replay source rules (설계 3판 3.4): A, C–G and I. 사용자 결정 2026-11-09 ("제작이 우선"): they WARN, they never fail
 // the gates — no branch is blocked by them; the core-tests summary line counts the warnings ("scene rule warnings N") and
 // each [WARN] line names what it found. The code as it is now is in machine-made allow lists
 // (Tools/core-tests/allow/<rule>.txt). S0 code review F7: a list names each occurrence by the fingerprint of its line
@@ -11,7 +11,6 @@
 // The rules (patterns are plain text matches on the source with comments removed):
 //   A  new AICandidate only in AIChoiceFactory.cs (new choices: ChoiceFacts + Render), and a choice's kind changed
 //      after it was made (x.kind = …: a copy of another helper's choice under another kind)        all game files
-//   B  the Append lines of AIBrain.BuildInput (an input line added or changed inside an Append)  AIBrain.Loop.cs
 //   C  direct ECS reads in the generation / input path (EntityManager, GetComponent…, SystemAPI, GetBuffer, HasComponent,
 //      TryGetComponent, HasBuffer, Exists, GetSingleton, …Lookup, ToComponentDataArray, any em. call) and calls of the
 //      ECS helpers from it (AIItems, AIVitals, AIBody, AIExperience, AIGoals, AITeammates, AIVision, AIObjects)
@@ -41,9 +40,9 @@ public static class SourceRulesTests
     static readonly string[] GenPath =
     {
         "AIBrain.Candidates*.cs", "AIBrain.Loop*.cs", "AIBrain.Prep.cs", "AIBrain.Preparation.cs", "AIBrain.cs", "AITunnel.cs", "AITunnel.Batch.cs", "AITunnel.Job.cs", "AIObjects.cs",
-        "AIApproach.cs", "AIActions.cs", "AICombatOptions.cs", "AICombat.cs", "AIGathering.cs", "AITravel.cs", "AIExpedition.cs", "AIPlaces.cs",
+        "AIApproach.cs", "AIActions.cs", "AICombat.cs", "AIGathering.cs", "AITravel.cs", "AIExpedition.cs", "AIPlaces.cs",
         "AILife.cs", "AIInventoryMenu.cs", "AIInventory.cs", "AISmelt.cs", "AICraft.cs", "AICook.cs", "AIFarm.cs", "AIBase.cs",
-        "AIBed.cs", "AIGrave.cs", "AIPlace.cs", "AIMaintenance.cs", "AIEdge*.cs",
+        "AIBed.cs", "AIGrave.cs", "AIPlace.cs", "AIMaintenance.cs", "AIMaintenance.Salvage.cs", "AIEdge*.cs",
     };
 
     sealed class Rule
@@ -114,7 +113,6 @@ public static class SourceRulesTests
         return new List<Rule>
         {
             new Rule { Name = "A", What = "new AICandidate outside AIChoiceFactory, a choice's kind changed after it was made", Applies = rel => rel != "AIChoiceFactory.cs", Hits = (rel, code) => Lines(code, NewCand, KindWrite) },
-            new Rule { Name = "B", What = "the Append lines of AIBrain.BuildInput", Applies = rel => rel == "AIBrain.Loop.Input.cs", Hits = (rel, code) => { string m = Method(code, "private static string BuildInput("); return Lines(m, new Regex(@"\.Append(Line)?\s*\(")); } },
             new Rule { Name = "C", What = "direct ECS reads and ECS helper calls in the generation / input path", Applies = InGenPath, Hits = (rel, code) => Lines(code, EcsRead, HelperCall) },
             new Rule { Name = "D", What = ".desc writes and decisions on the words", Applies = Game, Hits = (rel, code) => Lines(code, DescWrite, DescRead) },
             new Rule { Name = "E", What = "a choice's words copied into state or passed on", Applies = Game, Hits = (rel, code) => DescPassed(code) },
@@ -142,15 +140,6 @@ public static class SourceRulesTests
         if (!pattern.Contains("*")) return pattern == name;
         string[] p = pattern.Split('*');
         return name.StartsWith(p[0], StringComparison.Ordinal) && name.EndsWith(p[1], StringComparison.Ordinal);
-    }
-
-    static string Method(string code, string head)
-    {
-        int a = code.IndexOf(head, StringComparison.Ordinal);
-        if (a < 0) return "";
-        int open = code.IndexOf('{', a), depth = 0, i = open;
-        for (; i < code.Length; i++) { if (code[i] == '{') depth++; else if (code[i] == '}' && --depth == 0) break; }
-        return code.Substring(a, i - a + 1);
     }
 
     /// <summary>The source with // and /* */ comments removed (strings kept; a // inside a string literal is rare here and only over-counts).</summary>

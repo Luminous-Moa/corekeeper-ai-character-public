@@ -12,17 +12,27 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="fixtures/expedition-258.json" />
-    <Compile Include="Program.cs;Stubs.cs;GameBoundary.cs;PlannerBoundary.cs;ExpeditionFlowTests.cs;ListStallFlowTests.cs;GoalCompletionTests.cs;ObservationReviewTests.cs;OrderCompletionTests.cs;UpperPlanTests.cs;CombatTrimTests.cs;ChoiceMemoryTests.cs;ReportSendGuardTests.cs" />
-    <Compile Include=".generated/Data.cs;.generated/Apply.cs;.generated/Planner.cs;.generated/MenuSurface.cs;.generated/Body.cs;.generated/Stale.cs;.generated/Ended.cs" />
+    <Compile Include="K6Probe.cs" />
+    <Compile Include="Program.cs;Stubs.cs;GameBoundary.cs;PlannerBoundary.cs;TestExecInputs.cs;ExpeditionFlowTests.cs;ListStallFlowTests.cs;GoalCompletionTests.cs;ObservationReviewTests.cs;OrderCompletionTests.cs;UpperPlanTests.cs;CombatTrimTests.cs;ChoiceMemoryTests.cs;ReportSendGuardTests.cs;ObsBoundary7bTests.cs;FarmBoundaryTests.cs;MaintenanceBoundaryTests.cs;Stage9aC1ExecutionTests.cs;WalkStage5aExecutionTests.cs" />
+    <Compile Include="FarmStubs.cs;MoveStubs.cs;MaintenanceStubs.cs;ScriptBoundary.cs;ScriptExecutionTests.cs;JoinStartTests.cs;SleepUseExecutionTests.cs;AutoBagTidyTests.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIBrain.StepPick.cs" Link="AIBrain.StepPick.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIBrain.GatherScript.cs" Link="AIBrain.GatherScript.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIBrain.NoneScript.cs" Link="AIBrain.NoneScript.cs" />
+    <Compile Include=".generated/Data.cs;.generated/LifeBoundary.cs;.generated/JoinStart.Extracted.cs;.generated/Apply.cs;.generated/Planner.cs;.generated/InventoryChoiceSurface.cs;.generated/Body.cs;.generated/Stale.cs;.generated/Ended.cs;.generated/FarmBoundary.cs;.generated/MaintenanceBoundary.cs;.generated/DestApproachBoundary.cs" />
+    <Compile Include="MemoryStubs.cs;MemoryRecordingTests.cs;.generated/Experience.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/**/*.cs" LinkBase="Core" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIExpCore.cs" Link="AIExpCore.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIWText.cs" Link="AIWText.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIExpedition.cs" Link="AIExpedition.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIGoals.cs" Link="AIGoals.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AISkill.cs" Link="AISkill.cs" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/WalkFailWords.cs" Link="Core/WalkFailWords.cs" />
-    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIGoalText.cs" Link="AIGoalText.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.ReplanAfterAnswer.cs" Link="AIPlanner.ReplanAfterAnswer.cs" />   <!-- RequestReplan and the let-go of a waiting replan (its rule: Core ReplanLetGo) -->
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.Failures.cs" Link="AIPlanner.Failures.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.JoinStart.cs" Link="AIPlanner.JoinStart.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.StepResult.cs" Link="AIPlanner.StepResult.cs" />   <!-- the one place a step / goal result is applied (Settle); its feature hooks are boundaries in PlannerBoundary.cs -->
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.Delivery.cs" Link="AIPlanner.Delivery.cs" />   <!-- stage 8a: real InFlightReport delivery capsule, hold/barrier dispatch, and unified settlement -->
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIPlanner.Events.cs" Link="AIPlanner.Events.cs" />   <!-- stage 8a: real EventQueue bridge and pure-read EventsFacts / ChatFacts capture -->
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIReportObsGather.cs" Link="AIReportObsGather.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIFrameProf.cs" Link="AIFrameProf.cs" />   <!-- the planner and loop time their sections with the frame profiler -->
     <!-- Core may use Unity.Mathematics: the game's own DLL (read only), as Tools/core-tests -->
     <Reference Include="Unity.Mathematics"><HintPath>$(GameManaged)\Unity.Mathematics.dll</HintPath><Private>true</Private></Reference>

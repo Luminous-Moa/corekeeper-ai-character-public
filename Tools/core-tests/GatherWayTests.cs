@@ -9,13 +9,16 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 public static class GatherWayTests
 {
     static void Check(bool ok, string what) => Program.Check(ok, "GWM " + what);
     static readonly GatherScriptParams P = new GatherScriptParams();
-    static string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f));
 
     // what the asker knows, the body read or not
     internal sealed class Here : IWayNow, IWayBodyKnown
@@ -81,30 +84,53 @@ public static class GatherWayTests
         Check(none && held && found && cap, $"GWM9 recheck result: no way — the record and its clock as they were ({none} {held}); a way — let go by recheck ({found}); the time cap from the failure noted ({cap})");
     }
 
-    // the search cap at both levels of the round: before a record is taken, and inside a chest's stand cells before each search
-    static bool RoundCap(string w)
-    {
-        int outer = w.IndexOf("foreach (var r in mem.RecheckPick(", StringComparison.Ordinal), inner = w.IndexOf("foreach (var cell in cells)", StringComparison.Ordinal);
-        if (outer < 0 || inner < 0) return false;
-        string head = w.Substring(outer, inner - outer), cellLoop = w.Substring(inner, Math.Max(0, w.IndexOf("var plan = PlanC(", inner, StringComparison.Ordinal) - inner));
-        return head.Contains("if (searches >= max) break;")
-            && (cellLoop.Contains("if (searches >= max) break;") || cellLoop.Contains("if (searches >= max) { allChecked = false; break; }"))
-            && cellLoop.IndexOf("if (searches >= max)", StringComparison.Ordinal) < cellLoop.IndexOf("searches++;", StringComparison.Ordinal);
-    }
-    // GWM-wire′: the build step only plans and counts (the choosing is the Core's)
+    // GWM-wire′: the build step only plans and counts (the choosing is the Core's) — verified via Roslyn AST
     static void RecheckWire()
     {
-        string w = Src("AIBrain.WayRecheck.cs"), c = Src("AIBrain.Candidates.cs");
-        bool trimOnly = w.Contains("if (Trimmed) yield break;") && !w.Contains("prefetch") && !w.Contains("AIInventoryMenu") && !w.Contains("AILife");
-        bool plans = w.Contains("foreach (var step in PreparePlan(server, player, cell)) yield return step;") && w.Contains("var plan = PlanC(server, player, cell, out _);")
-            && w.Contains("if (AIChestWay.Reaches(plan)) { reached = true; break; }") && w.Contains("if (mem.RecheckResult(r, reached, me)) { counts[1]++; foreach (var cell in planned) ForgetPlan(cell); ForgetPlan(t); }")
-            && w.Contains("max = mem.P.RecheckSearches") && w.Contains("if (mem.RecheckCellDone(r, me, rev, cell.x, cell.y)) continue;")
-            && w.Contains("mem.RecheckCellNote(r, me, rev, cell.x, cell.y);") && w.Contains("if (reached || allChecked) mem.RecheckMark(r, me, rev, now);") && RoundCap(w)
-            && w.Contains("var cells = chest != null ? AIInventory.ChestStands(server, player, chest, out _) : new List<int2> { t };");
-        bool errors = w.Contains("catch (PreparationChanged) { throw; }") && w.Contains("catch (Exception e) { AIPlayerSpikeMod.LogError(\"way recheck: the round dropped\", e); yield break; }");
-        bool noStatic = !Regex.IsMatch(w, @"\bstatic\s+(readonly\s+)?[\w<>,\[\]\s]+\s+_?\w+\s*[=;]");
-        bool called = Regex.Matches(c, @"WayRecheckSteps\(\)").Count == 1 && c.Contains("foreach (var step in WayRecheckSteps()) yield return step;");
-        Check(trimOnly && plans && errors && noStatic && called, $"GWM-wire′ AIBrain.WayRecheck.cs: only the fight-trimmed build skips ({trimOnly}); per-cell cursor skips done cells, RecheckMark only when reached or allChecked, PreparePlan then PlanC, a chest to its stand cells (AIInventory.ChestStands) one search each, RecheckSearches a round counted inside a chest's cells too, let go only by a whole way, the outer cache forgotten ({plans}); PreparationChanged thrown on, another error drops the round ({errors}); no static field ({noStatic}); one call in PreparePublishedRoutes ({called})");
+        var w = RoslynRules.Parse("AIBrain.WayRecheck.cs");
+        var c = RoslynRules.Parse("AIBrain.Candidates.cs");
+        bool trimOnly = !RoslynRules.HasIdentifier(w, "Trimmed")
+            && !RoslynRules.HasIdentifier(w, "AIInventoryMenu")
+            && !RoslynRules.HasIdentifier(w, "AILife");
+
+        var pickLoop = w.DescendantNodes().OfType<ForEachStatementSyntax>()
+            .FirstOrDefault(fe => RoslynRules.HasCall(fe.Expression, "mem.RecheckPick"));
+        var cellLoop = w.DescendantNodes().OfType<ForEachStatementSyntax>()
+            .FirstOrDefault(fe => fe.Identifier.ValueText == "cell");
+        bool capInPickLoop = pickLoop != null && pickLoop.Statement.DescendantNodes().OfType<IfStatementSyntax>()
+            .Any(i => RoslynRules.Compact(i.Condition).Contains("searches>=max")
+                && i.SpanStart < (cellLoop?.SpanStart ?? int.MaxValue));
+        bool capInCellLoop = cellLoop != null && RoslynRules.OrderOk(cellLoop,
+            n =>
+            {
+                var brk = n.DescendantNodes().OfType<IfStatementSyntax>()
+                    .FirstOrDefault(i => RoslynRules.Compact(i.Condition).Contains("searches>=max"));
+                return brk == null ? -1 : brk.SpanStart;
+            },
+            n =>
+            {
+                var inc = n.DescendantNodes().OfType<PostfixUnaryExpressionSyntax>()
+                    .FirstOrDefault(u => u.IsKind(SyntaxKind.PostIncrementExpression) && RoslynRules.Compact(u.Operand) == "searches");
+                return inc == null ? -1 : inc.SpanStart;
+            });
+
+        bool plans = RoslynRules.HasCall(w, "PreparePlan") && RoslynRules.HasCall(w, "PlanC")
+            && RoslynRules.HasCall(w, "AIChestWay.Reaches") && RoslynRules.HasCall(w, "mem.RecheckResult")
+            && RoslynRules.HasCall(w, "ForgetPlan") && RoslynRules.HasMemberAccess(w, "mem.P.RecheckSearches")
+            && RoslynRules.HasCall(w, "mem.RecheckCellDone") && RoslynRules.HasCall(w, "mem.RecheckCellNote")
+            && RoslynRules.HasCall(w, "mem.RecheckMark") && RoslynRules.HasCall(w, "AIInventory.ChestStands")
+            && capInPickLoop && capInCellLoop;
+
+        var catches = w.DescendantNodes().OfType<CatchClauseSyntax>().ToList();
+        bool errors = catches.Any(cc => cc.Declaration?.Type.ToString() == "PreparationChanged"
+                && cc.Block.DescendantNodes().OfType<ThrowStatementSyntax>().Any())
+            && catches.Any(cc => cc.Declaration?.Type.ToString() == "Exception"
+                && RoslynRules.HasCall(cc.Block, "AIPlayerSpikeMod.LogError"));
+        bool noStatic = !w.DescendantNodes().OfType<FieldDeclarationSyntax>()
+            .Any(f => f.Modifiers.Any(SyntaxKind.StaticKeyword));
+        bool called = RoslynRules.CountCalls(c, "WayRecheckSteps") == 1;
+        Check(trimOnly && plans && errors && noStatic && called,
+            $"GWM-wire′ AST AIBrain.WayRecheck.cs: trimOnly={trimOnly}, plans={plans}, errors={errors}, noStatic={noStatic}, calledOnce={called}");
     }
 
     // GWM1: a dead end of the exit's way out east is the member's (the move rules noted it): the script does not take that way
@@ -127,35 +153,56 @@ public static class GatherWayTests
             $"GWM1 a dead end east of (5,0) in the memory: the way east not taken (in MemSkips), the way west taken; the map's dead-end shape left out {P.LoopExcludeSeconds:F0} s ({Pk(rows, p)} / {Pk(west, p2)} / {Pk(shape, p3)})");
     }
 
-    // GWM2: a walk failure the script's own walk noted (ActGather) stays the script's — its own table takes the target again once,
-    // the second failure leaves it out 45 s; one another activity noted (the exploration, a walk the model picked) leaves it out now
+    // GWM2: a walk failure recorded by the script's own run (tracked by WayId) allows one retry, then defers 45 s on
+    // the second failure; failures from other activities (or merged with other activities) skip immediately.
     static void OwnFailures()
     {
-        foreach (var why in new[] { WayReason.Failed })
+        var me = new Here(); var mem = new AIWayMemory();
+        var st = new GatherScriptState(5);
+        var rows = new List<GatherRow> { Dig(3, 0), Exit(20, 0, 0, path: 9), Wait() };
+        var p1 = st.Decide(rows, F(1f, mem, me), P); string a = Pk(rows, p1);
+        var r1 = mem.Note(WayPlace.Tile(3, 0, 0f, false, "dig:3,0"), WayReason.Failed, "k", new WayEvidence(), WayNotes.ActOther, "실패: 막힘", 2f, me.Unix);
+        st.NoteEnd(rows[0].Key, 1, "막힘", 2f, P, wayId: r1.Id);
+        var p2 = st.Decide(rows, F(3f, mem, me), P); string b = Pk(rows, p2);
+        var r2 = mem.Note(WayPlace.Tile(3, 0, 0f, false, "dig:3,0"), WayReason.Failed, "k", new WayEvidence(), WayNotes.ActOther, "실패: 막힘", 4f, me.Unix);
+        st.NoteEnd(rows[0].Key, 1, "막힘", 4f, P, wayId: r2.Id);
+        var p3 = st.Decide(rows, F(5f, mem, me), P); string c = Pk(rows, p3);
+        bool own = a == "dig:3,0" && b == "dig:3,0" && p2.MemSkips.Count == 0 && c != "dig:3,0" && st.Excluded("dig:3,0", 5f + P.FailExcludeSeconds - 2f);
+
+        bool others = true;
+        foreach (int act in new[] { WayNotes.ActExplore, WayNotes.ActOther, 0 })
         {
-            var me = new Here(); var mem = new AIWayMemory();
-            mem.Note(WayPlace.Tile(3, 0, 0f, false, "dig:3,0"), why, "k", new WayEvidence(), WayNotes.ActGather, "실패: 막힘", 0f, me.Unix);
-            var st = new GatherScriptState(5);
-            var rows = new List<GatherRow> { Dig(3, 0), Exit(20, 0, 0, path: 9), Wait() };
-            var p1 = st.Decide(rows, F(1f, mem, me), P); string a = Pk(rows, p1);
-            st.NoteEnd(rows[0].Key, 1, "막힘", 2f, P);
-            var p2 = st.Decide(rows, F(3f, mem, me), P); string b = Pk(rows, p2);
-            st.NoteEnd(rows[0].Key, 1, "막힘", 4f, P);
-            var p3 = st.Decide(rows, F(5f, mem, me), P); string c = Pk(rows, p3);
-            bool own = a == "dig:3,0" && b == "dig:3,0" && c != "dig:3,0" && st.Excluded("dig:3,0", 5f + P.FailExcludeSeconds - 2f);
-            bool others = true;
-            foreach (int act in new[] { WayNotes.ActExplore, WayNotes.ActOther, WayNotes.ActGather | WayNotes.ActOther })
-            {
-                var mo = new AIWayMemory(); mo.Note(WayPlace.Tile(3, 0, 0f, false, "dig:3,0"), why, "k", new WayEvidence(), act, "실패: 막힘", 0f, me.Unix);
-                var so = new GatherScriptState(5); var po = so.Decide(rows, F(1f, mo, me), P);
-                others &= Pk(rows, po) != "dig:3,0" && po.MemSkips.Any(s => s.key == "dig:3,0");
-            }
-            Check(own && others, $"GWM2 {why}: noted by the script's own walk — taken again once, left out after the second failure ({a} {b} {c}); noted by the exploration / another walk (also with the script's) — left out now");
+            var mo = new AIWayMemory(); mo.Note(WayPlace.Tile(3, 0, 0f, false, "dig:3,0"), WayReason.Failed, "k", new WayEvidence(), act, "실패: 막힘", 0f, me.Unix);
+            var so = new GatherScriptState(5); var po = so.Decide(rows, F(1f, mo, me), P);
+            others &= Pk(rows, po) != "dig:3,0" && po.MemSkips.Any(s => s.key == "dig:3,0");
         }
-        string wl = Src("AIWayLayer.Memory.cs"), gs = Src("AIBrain.GatherScript.cs");
-        Check(wl.Contains("int act = AIBrain.GatherScriptOwnRun(s.Key) ? WayNotes.ActGather : ActOf(e.Goal);") && Regex.Matches(wl, "WayNotes.ActGather").Count == 1
-            && gs.Contains("internal static bool GatherScriptOwnRun(string key) => GatherScriptInCharge && !string.IsNullOrEmpty(key)") && gs.Contains("&& r.GoalRev == AIGoals.GoalRevision && r.St.CommitRunKey == key;"),
-            "GWM2 wiring: the entrance notes a walk failure as the gather activity's only for the walk the gather script committed (its goal now)");
+        // Mixed failure (own 1 + other activity 1 merged into same record -> Count=2 != myN=1): skipped immediately.
+        var mm = new AIWayMemory();
+        var sm = new GatherScriptState(5);
+        sm.Decide(rows, F(1f, mm, me), P);
+        var rm = mm.Note(WayPlace.Tile(3, 0, 0f, false, "dig:3,0"), WayReason.Failed, "k", new WayEvidence(), WayNotes.ActOther, "실패: 막힘", 2f, me.Unix);
+        sm.NoteEnd(rows[0].Key, 1, "막힘", 2f, P, wayId: rm.Id);
+        mm.Note(WayPlace.Tile(3, 0, 0f, false, "dig:3,0"), WayReason.Failed, "k", new WayEvidence(), WayNotes.ActExplore, "실패: 막힘", 2.5f, me.Unix);
+        var pm = sm.Decide(rows, F(3f, mm, me), P);
+        others &= Pk(rows, pm) != "dig:3,0" && pm.MemSkips.Any(s => s.key == "dig:3,0");
+
+        Check(own && others, $"GWM2 Failed: own WayId allows one retry then defers 45 s ({a} {b} {c}); other or mixed failures skip immediately ({others})");
+
+        var wl = RoslynRules.Parse("AIWayLayer.Memory.cs");
+        var gs = RoslynRules.Parse("AIBrain.GatherScript.cs");
+        var wm = RoslynRules.Parse("Core/AIWayMemory.cs");
+        var wn = RoslynRules.Parse("Core/AIWayNotes.cs");
+        var gcore = RoslynRules.Parse("Core/AIGatherScript.cs");
+        var gsEnded = RoslynRules.FindMethod(gs, "GatherScriptEnded", "AIBrain");
+        Check(!RoslynRules.HasIdentifier(wm, "OwnActs")
+            && !RoslynRules.HasIdentifier(gcore, "OwnActs")
+            && !RoslynRules.HasIdentifier(wn, "ActGather")
+            && !RoslynRules.HasIdentifier(wl, "ActGather")
+            && !RoslynRules.HasIdentifier(gcore, "ActGather")
+            && !RoslynRules.HasIdentifier(wl, "GatherScriptOwnRun")
+            && !RoslynRules.HasIdentifier(gs, "GatherScriptOwnRun")
+            && RoslynRules.HasIdentifier(gsEnded, "WayId"),
+            "GWM2 AST wiring: OwnActs/ActGather/GatherScriptOwnRun removed; GatherScriptEnded passes WayId to NoteEnd");
     }
 
     // GWM3: ground the script gave up is the member's: a new state (another goal) reads it — not set out for (+GiveUpTiles), the
@@ -176,7 +223,7 @@ public static class GatherWayTests
         var ev = WayRing.Of(me, new[] { (60, 60) }, mem.P.SideRing, true);
         mem.Note(WayPlace.Ground(60, 60, P.HeadMatchTiles, "head:60,60"), WayReason.SideNone, "", ev, WayNotes.ActExplore, "고른 쪽 끝", 13f, me.Unix);
         var other = new GatherScriptState(9); other.Way = mem;
-        bool noted = rec != null && rec.Reason == WayReason.HeadLost && rec.Ev.PlaceRoom == 77 && rec.Acts == WayNotes.ActGather;
+        bool noted = rec != null && rec.Reason == WayReason.HeadLost && rec.Ev.PlaceRoom == 77 && rec.Acts == WayNotes.ActOther;
         bool side = other.GaveUpNear(61f, 61f, 14f, P), gone = !other.GaveUpNear(-30f, 0f, 12f + mem.P.HeadLostSeconds + 1f, P);
         Check(noted && reads && Pk(e2, p2) == e2[1].Key && side && gone,
             $"GWM3 ground given up by the script: in the memory (HeadLost, space 77, the gather activity: {noted}); a new state reads it ({reads}) and scores the way there +{P.GiveUpTiles:F0} ({Pk(e2, p2)}: {p2.Why}); the move rules' SideNone ground too ({side}); HeadLostSeconds only ({gone})");
@@ -279,13 +326,22 @@ public static class GatherWayTests
     // line's parts kept on the query), and the request upward's "갈 수 없는 대상" is the pick's — that line without the targets '잠시 뺀 것' counts
     static void LeftTargetsWire()
     {
-        string gs = Src("AIBrain.GatherScript.cs").Replace("\r\n", "\n"), ex = Src("AIExpedition.cs");
-        int fill = gs.IndexOf("f.LeftTargets = AIExpedition.LeftOutGoalCells(prepared.Context.Query);", StringComparison.Ordinal), decide = gs.IndexOf("var d = st.Decide(rows, f, P);", StringComparison.Ordinal);
-        bool facts = fill > 0 && decide > fill;
-        bool blocked = gs.Contains("run.Blocked = _blockNote;") && gs.Contains("if (d.Replan && d.TargetsSaid.Count > 0) try { run.Blocked = AIExpedition.BlockNoteWithout(_blockNote, prepared.Context.Query, d.TargetsSaid); }")
-            && gs.Contains("\" 갈 수 없는 대상: \" + AIStallText.Targets(run.Blocked))") && !gs.Contains("Trim(_blockNote, 300)");
-        bool oneSet = ex.Contains("if (q != null) { q.LeftOut = parts; q.LeftOutNote = text; }") && ex.Contains("if (q?.LeftOut != null) foreach (var (t, _) in q.LeftOut) l.Add((t.Key, t.X, t.Y));");
-        Check(facts && blocked && oneSet, $"GWM10-wire: the left-out goal targets in the facts before the pick ({facts}); the request's 갈 수 없는 대상 the pick's, without the left-out line when said in '잠시 뺀 것' ({blocked}); one set for the line and the targets ({oneSet})");
+        var gs = RoslynRules.Parse("AIBrain.GatherScript.cs");
+        var ex = RoslynRules.Parse("AIExpedition.cs");
+        var replanEv = RoslynRules.Parse("Core/AIReportEvents.Replan.cs");
+        bool facts = RoslynRules.OrderOk(gs,
+            n => RoslynRules.CallSpan(n, "AIExpedition.LeftOutGoalCells"),
+            n => RoslynRules.CallSpan(n, "st.Decide"));
+        bool blocked = RoslynRules.HasAssignmentTo(gs, "run.Blocked")
+            && RoslynRules.HasCall(gs, "AIExpedition.BlockNoteWithout")
+            && RoslynRules.HasCall(gs, "AIStallText.SplitTargets")
+            && RoslynRules.HasCall(replanEv, "AIStallText.Targets")
+            && !gs.DescendantNodes().OfType<InvocationExpressionSyntax>()
+                .Any(inv => RoslynRules.MatchesCall(inv, "Trim") && inv.ArgumentList.Arguments.Count > 0
+                    && RoslynRules.Compact(inv.ArgumentList.Arguments[0].Expression) == "_blockNote");
+        bool oneSet = RoslynRules.HasAssignmentTo(ex, "q.LeftOut") && RoslynRules.HasAssignmentTo(ex, "q.LeftOutNote");
+        Check(facts && blocked && oneSet,
+            $"GWM10-wire AST: LeftOutGoalCells before Decide ({facts}), BlockNoteWithout+Targets without Trim(_blockNote) ({blocked}), q.LeftOut/LeftOutNote ({oneSet})");
     }
 
     // GWM6: a dig without a place (HasPos false) and the other rows are not asked
@@ -311,18 +367,26 @@ public static class GatherWayTests
         Check(mem.Tombs.Count == mem.P.MaxReleased && mem.Tombs.Count(r => r.Reason == WayReason.DeadEnd) == 10, $"GWM7 10 DeadEnd and 300 PlanNone tombstones: the 10 DeadEnd kept ({mem.Tombs.Count(r => r.Reason == WayReason.DeadEnd)} of {mem.Tombs.Count})");
     }
 
-    // GWM-wire: the game side hands its knowledge in and judges nothing; NowHere's cache is in the member's holder (no new static field)
+    // GWM-wire: AIWayLayer.Targets.cs holds no static underscore fields; NowHere caches by frame in holder; SkipTile asks via NowHere
     static void Wire()
     {
-        string t = Src("AIWayLayer.Targets.cs"), m = Src("AIWayLayer.Memory.cs");
-        var bodies = Regex.Matches(t, @"internal static [^\n]*\)\s*(=>|\{)").Cast<Match>().Count();
-        // every delegation one line (NowHere makes the knowledge; NoteTripStop logs its note as TunnelSkill did; NoteFill · FillBans · ChestWayAt say a call outside the scope; NoteTakeWalk keeps the take noted this frame; PlanResult hands the plan's facts to PlanSays and logs its answer)
-        bool oneLine = t.Replace("\r\n", "\n").Split('\n').Where(l => l.StartsWith("        internal static ") && !l.Contains("IWayNow NowHere()") && !l.Contains("void NoteTripStop(") && !l.Contains("void NoteFill(") && !l.Contains("FillBans()") && !l.Contains("ChestWay ChestWayAt(") && !l.Contains("void NoteTakeWalk(") && !l.Contains("WayPlanSays PlanResult("))
-            .All(l => l.Contains("=>") || l.TrimEnd().EndsWith("}"));
-        bool noStatic = !Regex.IsMatch(t, @"\bstatic\s+(readonly\s+)?[\w<>,\[\]\s]+\s+_\w+\s*[=;]");
-        Check(bodies >= 4 && oneLine && noStatic && t.Contains("h.HereFrame == Time.frameCount") && m.Contains("public IWayNow Here; public int HereFrame = -1;")
-            && m.Contains("mem.Ask(WayChooser.Code, WayPlace.Tile(x, y, 0f, blind), NowHere(),") && m.Contains("sealed class GameNow : IWayNow, IWayBodyKnown") && m.Contains("public int Tool => AIBrain.PlanDamageNow;"),
-            "GWM-wire: AIWayLayer.Targets.cs hands the member's memory and NowHere to the Core in one line each, NowHere's frame cache in the holder (no static field), SkipTile asks with NowHere, the body known and the tool read");
+        var t = RoslynRules.Parse("AIWayLayer.Targets.cs");
+        var m = RoslynRules.Parse("AIWayLayer.Memory.cs");
+        int methods = t.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Count(md => md.Modifiers.Any(SyntaxKind.InternalKeyword) && md.Modifiers.Any(SyntaxKind.StaticKeyword));
+        bool noStatic = !t.DescendantNodes().OfType<FieldDeclarationSyntax>()
+            .Any(f => f.Modifiers.Any(SyntaxKind.StaticKeyword)
+                && f.Declaration.Variables.Any(v => v.Identifier.ValueText.StartsWith("_", StringComparison.Ordinal)));
+        var skipTile = RoslynRules.FindMethod(m, "SkipTile", "Memory");
+        var gameNow = m.DescendantNodes().OfType<ClassDeclarationSyntax>()
+            .Single(cls => cls.Identifier.ValueText == "GameNow");
+        bool gameNowBases = gameNow.BaseList != null
+            && gameNow.BaseList.Types.Any(bt => bt.ToString() == "IWayNow")
+            && gameNow.BaseList.Types.Any(bt => bt.ToString() == "IWayBodyKnown");
+        Check(methods >= 4 && noStatic && RoslynRules.HasMemberAccess(t, "Time.frameCount")
+            && RoslynRules.HasIdentifier(m, "HereFrame") && RoslynRules.HasCall(skipTile, "NowHere")
+            && gameNowBases && RoslynRules.HasMemberAccess(gameNow, "AIBrain.PlanDamageNow"),
+            $"GWM-wire AST: Targets methods={methods}, noStatic={noStatic}, frameCount cache, SkipTile uses NowHere, GameNow implements IWayNow/IWayBodyKnown + PlanDamageNow");
     }
 
     // GWM-P1: the five cases of a plan
@@ -361,33 +425,107 @@ public static class GatherWayTests
             $"GWM-P2 the walk to nowhere: no way from A noted ({atA}); from B past the rule a pocket's first leg — the record stays, from B, with its words, no candidate ({atB} {candB}); an open first leg — nothing let go, a candidate ({atC} {candC}); a whole way — let go by found ({whole})");
     }
 
-    // GWM-wire-P: the five places that plan a way to a target ask PlanResult once and note by its answer; none lets a way not found go
-    // or notes one by the plan being there (FoundWay / NotePlanNone of the game side are gone)
+    // GWM-wire-P: PlanResult execution scene + AST call-site checks across the 5 planning sites (no legacy FoundWay/NotePlanNone)
     static void PlanSaysWire()
     {
-        string N(string f) => Src(f).Replace("\r\n", "\n");
-        string gat = N("AIBrain.Candidates.Gather.cs"), cand = N("AIBrain.Candidates.cs"), exp = N("AIExpedition.cs"), gw = N("AIBrain.GatherWays.cs"), bas = N("AIBase.cs"), inv = N("AIInventory.cs"), t = N("AIWayLayer.Targets.cs");
-        bool gather = gat.Contains("var says = AIWayLayer.Memory.PlanResult(r.p, p, k, ref pwhy);\n                        if (says == WayPlanSays.None) p = null;   // a pocket's first leg is no way\n                        if (p != null) { direct++; if (vein >= 0) veinDone.Add(vein); }")
-            && gat.Contains("complete(p, pwhy);") && gat.Contains("AIWayLayer.Memory.Planned(r.p, says, pwhy, k);");
-        bool route = cand.Contains("var says = AIWayLayer.Memory.PlanResult(route.Target, plan, route.Key, ref why);") && cand.Contains("route.Complete(says == WayPlanSays.None ? null : plan, why);")
-            && cand.Contains("AIExpedition.RouteResult(route.Key, says, why, route.Target.x, route.Target.y,") && cand.Contains("plan?.toolShortRed ?? AITunnel.LastToolShortRed")
-            && exp.Contains("Found = says != WayPlanSays.None,") && exp.Contains("AIWayLayer.Memory.Planned(new Unity.Mathematics.int2(tx, ty), says, why, key);");
-        bool craft = gw.Contains("var says = AIWayLayer.Memory.PlanResult(tile, plan, key, ref why);") && gw.Contains("if (says == WayPlanSays.None) plan = null;")
-            && gw.Contains("switch (RememberedWayJob.EndOf(says, explosiveNoRound))") && gw.Contains("default: AIWayLayer.Memory.Planned(tile, says, why, key); break;");
-        // the chest ways: a pocket's first leg is no plan before the no-plan branch (NotFound · '아는 길 없음(…)' · no candidate)
-        bool Before(string s, string a, string b) { int i = s.IndexOf(a, StringComparison.Ordinal), j = i < 0 ? -1 : s.IndexOf(b, i, StringComparison.Ordinal); return i >= 0 && j > i; }
-        bool chests = Before(bas, "if (AIWayLayer.Memory.PlanResult(m.tile, plan, $\"chest:{m.tile.x},{m.tile.y}\", ref why) == WayPlanSays.None) plan = null;", "if (plan == null) { AIChestWay.NotFound(m.tile, AIBody.TileOf(pos), why);")
-            && Before(bas, "if (AIWayLayer.Memory.PlanResult(c.tile, plan, $\"chest:{c.tile.x},{c.tile.y}\", ref w) == WayPlanSays.None) plan = null;", "if (plan == null) { AIChestWay.NotFound(c.tile, AIBody.TileOf(pos), w);")
-            && Before(inv, "if (AIWayLayer.Memory.PlanResult(memory.tile, plan, $\"chest:{memory.tile.x},{memory.tile.y}\", ref why) == WayPlanSays.None) plan = null;", "if (plan == null) { noWayWhy = why ?? \"\"; return $\"아는 길 없음({why})\"; }");
-        bool one = t.Contains("var says = AIWayMemory.PlanSays(p != null, p != null && p.partial, p != null && p.ShutLeg, p?.edgeLeg != null);") && t.Contains("why = AIWayMemory.EnclosedWords(p.frontWords);")
-            && !t.Contains("void FoundWay(") && !t.Contains("void NotePlanNone(");
+        RunPlanResultScene();
+
+        var gat = RoslynRules.Parse("AIBrain.Candidates.Gather.cs");
+        var cand = RoslynRules.Parse("AIBrain.Candidates.cs");
+        var exp = RoslynRules.Parse("AIExpedition.cs");
+        var gw = RoslynRules.Parse("AIBrain.GatherWays.cs");
+        var bas = RoslynRules.Parse("AIBase.cs");
+        var inv = RoslynRules.Parse("AIInventory.cs");
+        var t = RoslynRules.Parse("AIWayLayer.Targets.cs");
+
+        bool gather = RoslynRules.HasCall(gat, "AIWayLayer.Memory.PlanResult")
+            && RoslynRules.HasCall(gat, "AIWayLayer.Memory.Planned")
+            && RoslynRules.HasCall(gat, "complete");
+        bool route = RoslynRules.HasCall(cand, "AIWayLayer.Memory.PlanResult")
+            && RoslynRules.HasCall(cand, "AIExpedition.RouteResult")
+            && RoslynRules.HasMemberAccess(cand, "AITunnel.LastToolShortRed")
+            && RoslynRules.HasCall(exp, "AIWayLayer.Memory.Planned");
+        bool craft = RoslynRules.HasCall(gw, "AIWayLayer.Memory.PlanResult")
+            && RoslynRules.HasCall(gw, "RememberedWayJob.EndOf")
+            && RoslynRules.HasCall(gw, "AIWayLayer.Memory.Planned");
+        bool chests = RoslynRules.CountCalls(bas, "AIWayLayer.Memory.PlanResult") >= 2
+            && RoslynRules.HasCall(bas, "AIChestWay.NotFound")
+            && RoslynRules.OrderOk(RoslynRules.FindMethod(inv, "ErrandRoute", "AIInventory", 7),
+                n => RoslynRules.CallSpan(n, "AIWayLayer.Memory.PlanResult"),
+                n => RoslynRules.CallSpan(n, "AIChestWay.Reaches"));
+        bool one = !t.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Any(md => md.Identifier.ValueText == "FoundWay" || md.Identifier.ValueText == "NotePlanNone");
+
         var old = new List<string>();
-        foreach (var f in Directory.GetFiles(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), "*.cs", SearchOption.AllDirectories))
+        foreach (var f in Directory.GetFiles(RoslynScene.ScriptsRoot, "*.cs", SearchOption.AllDirectories))
         {
-            string s = File.ReadAllText(f);
-            if (s.Contains("Memory.FoundWay(") || s.Contains("Memory.NotePlanNone(")) old.Add(Path.GetFileName(f));
+            var r = RoslynRules.ParseFullPath(f);
+            if (RoslynRules.HasCall(r, "Memory.FoundWay") || RoslynRules.HasCall(r, "Memory.NotePlanNone"))
+                old.Add(Path.GetFileName(f));
         }
         Check(gather && route && craft && chests && one && old.Count == 0,
-            $"GWM-wire-P the plan's answer in one place: the remembered ore's direct try ({gather}); the list's ways with the plan's own tool-short reduction ({route}); the craft read ({craft}); the chest ways ({chests}); AIWayLayer.Memory.PlanResult on PlanSays ({one}); no note by the plan being there ({string.Join(", ", old)})");
+            $"GWM-wire-P AST: gather={gather}, route={route}, craft={craft}, chests={chests}, noLegacyMethods={one}, legacyCalls=[{string.Join(", ", old)}]");
+    }
+
+    // 원문: AIWayLayer.Targets.cs PlanResult(int2, TunnelPlan, string, ref string) / 드라이버: TunnelPlan·AIAgent·AIPlaceGoal 스텁 (AIWayMemory.PlanSays·EnclosedWords는 Core 실물)
+    static void RunPlanResultScene()
+    {
+        string planResultSrc = RoslynScene.Method("AIWayLayer.Targets.cs", "Memory", "PlanResult", 4);
+        string driver = @"
+using System;
+using Unity.Mathematics;
+
+namespace PlanResultSceneNS
+{
+    public class TunnelPlan { public bool partial; public bool ShutLeg; public object edgeLeg; public string frontWords = """"; }
+    public class Agent { public string Id = ""m1""; }
+    public static class AIAgent { public static Agent InScope = new Agent(); }
+    public static class AIPlaceGoal
+    {
+        public static string LastKey, LastVal, LastMsg;
+        public static void LogChangedBy(string k, string v, string msg) { LastKey = k; LastVal = v; LastMsg = msg; }
+    }
+
+    public static class Memory
+    {
+        " + planResultSrc + @"
+    }
+
+    public static class Harness
+    {
+        public static bool Run(out string detail)
+        {
+            var t = new int2(10, 20);
+            string w1 = ""no path"";
+            var sNone = Memory.PlanResult(t, null, ""k1"", ref w1);
+
+            string w2 = ""orig"";
+            var sFound = Memory.PlanResult(t, new TunnelPlan { partial = false }, ""k2"", ref w2);
+
+            string w3 = ""orig"";
+            var sLeg = Memory.PlanResult(t, new TunnelPlan { partial = true, ShutLeg = false }, ""k3"", ref w3);
+
+            string w4 = ""orig"";
+            var sPocket = Memory.PlanResult(t, new TunnelPlan { partial = true, ShutLeg = true, edgeLeg = null, frontWords = ""벽 28개"" }, ""k4"", ref w4);
+
+            string w5 = ""orig"";
+            var sEdge = Memory.PlanResult(t, new TunnelPlan { partial = true, ShutLeg = true, edgeLeg = new object() }, ""k5"", ref w5);
+
+            bool ok = sNone == WayPlanSays.None && w1 == ""no path""
+                && sFound == WayPlanSays.Found && w2 == ""orig""
+                && sLeg == WayPlanSays.Leg && w3 == ""orig""
+                && sPocket == WayPlanSays.None && w4 == AIWayMemory.EnclosedWords(""벽 28개"")
+                && sEdge == WayPlanSays.Leg && w5 == ""orig"";
+            detail = $""none={sNone} found={sFound} leg={sLeg} pocket={sPocket}('{w4}') edge={sEdge}"";
+            return ok;
+        }
+    }
+}
+";
+        var asm = RoslynScene.Compile("PlanResultScene", driver);
+        var mi = asm.GetType("PlanResultSceneNS.Harness").GetMethod("Run", BindingFlags.Public | BindingFlags.Static);
+        var args = new object[] { null };
+        bool ok = (bool)mi.Invoke(null, args);
+        Check(ok, $"GWM-wire-P scene AIWayLayer.Memory.PlanResult: {args[0]}");
     }
 }

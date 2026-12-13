@@ -67,23 +67,21 @@ public static partial class AICook
                 Empty = v.Empty,
                 UseKind = u.Kind,
                 OutputMine = OutputMine(v),
-                Line = v.Text + AvoidText(v),
+                Look = v.Look,
+                Avoid = PotUse.AvoidCopy(u),
             });
         }
 
         var memFacts = new List<CookMemPotFact>(S.pots.Count);
         foreach (var m in S.pots.Values)
         {
-            long s = nowUnix - m.seenUnix;
-            string ago = s < 60 ? $"{s}초 전" : s < 3600 ? $"{s / 60}분 전" : $"{s / 3600}시간 전";
             memFacts.Add(new CookMemPotFact
             {
                 X = m.tile.x,
                 Y = m.tile.y,
                 SeenUnix = m.seenUnix,
-                AgoText = ago,
-                Last = m.last ?? "",
-                Avoid = m.avoid ?? "",
+                Last = m.lastLook?.Copy(),
+                Avoid = PotUse.AvoidCopy(m.avoidUse),
                 OutN = m.outN,
                 Busy = m.busy,
             });
@@ -157,7 +155,7 @@ public static partial class AICook
             {
                 X = m.tile.x,
                 Y = m.tile.y,
-                Avoid = m.avoid ?? "",
+                Avoid = PotUse.AvoidCopy(m.avoidUse),
                 OutN = m.outN,
                 Busy = m.busy,
             });

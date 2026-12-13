@@ -300,6 +300,63 @@ public static class AICombatArms
         return default;
     }
 
+    // Read-only lookup for the strongest unbroken single-tile mining tool (Sledge excluded) usable without displacing kept weapon slots.
+    internal static bool PeekPick(World server, Entity player, int keepMeleeSlot, int keepRangedSlot, out int slot, out int estDamage)
+    {
+        slot = -1; estDamage = 0;
+        var em = server.EntityManager;
+        if (!em.Exists(player) || !em.HasBuffer<ContainedObjectsBuffer>(player)) return false;
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+        int end = AIBody.MainEnd(em, player, buf.Length);
+        int held = AIBody.HeldHotbarSlot(em, player);
+        bool bagRoomChecked = false, hasBagRoom = false;
+        int bestSlot = -1, bestDmg = 0;
+        for (int k = 0; k < end; k++)
+        {
+            var it = buf[k];
+            if (it.objectID == ObjectID.None || PlayerController.ItemIsBroken(it.objectData)) continue;
+            var info = PugDatabase.GetObjectInfo(it.objectID, it.variation);
+            if (info == null) continue;
+            string type = info.objectType.ToString();
+            if (!AIGuardBreach.CanUseToolForBreach(type, it.objectID.ToString())) continue;
+            if (k >= 10)
+            {
+                if (!bagRoomChecked)
+                {
+                    bagRoomChecked = true;
+                    var bar = new List<CombatSlotItem>(10);
+                    for (int i = 0; i < 10 && i < buf.Length; i++)
+                    {
+                        var bi = new CombatSlotItem { Empty = buf[i].objectID == ObjectID.None };
+                        if (!bi.Empty)
+                        {
+                            var binfo = PugDatabase.GetObjectInfo(buf[i].objectID, buf[i].variation);
+                            string btype = binfo != null ? binfo.objectType.ToString() : "";
+                            bi.Arm = binfo != null && (AIHandCapabilities.IsHandTool(btype, buf[i].objectID.ToString()) || AICombatDecide.DamagingTool(btype));
+                            bi.Gear = binfo != null && AIHandCapabilities.IsGearKind(btype);
+                            bi.Broken = PlayerController.ItemIsBroken(buf[i].objectData);
+                        }
+                        bar.Add(bi);
+                    }
+                    hasBagRoom = AICombatDecide.HotbarRoom(bar, keepMeleeSlot, keepRangedSlot, held, -1) >= 0;
+                }
+                if (!hasBagRoom) continue;
+            }
+            int dmg = k == held
+                ? AIWallData.EstimateMiningDamage(server, player, out _)
+                : (AITunnel.KnownBonus(server, it.objectID, it.variation, out int bonus, out _) ? 20 + bonus : 20);
+            if (dmg > bestDmg || (dmg == bestDmg && k < 10 && bestSlot >= 10))
+            {
+                bestDmg = dmg;
+                bestSlot = k;
+            }
+        }
+        if (bestSlot < 0) return false;
+        slot = bestSlot;
+        estDamage = bestDmg;
+        return true;
+    }
+
     // ---- one bag slot into the hotbar, as a player drags it (the slots' contents are swapped, the way AIBody's weapon swap
     // does): the slot is Core's AICombatDecide.HotbarRoom (prefer → empty → last plain slot → last broken weapon / tool;
     // never keep / keep2, the held slot or gear). A hotbar slot is returned as it is. -1: no room.

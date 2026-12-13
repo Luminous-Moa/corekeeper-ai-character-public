@@ -19,11 +19,11 @@ public static class Program
     static string _root;
     static void Check(bool ok, string what) { Console.WriteLine($"  [{(ok ? "OK" : "FAIL")}] {what}"); if (!ok) _fail++; }
 
-    const string TOOL = "stalled: 모을 방법이 없음 — 보이는 목표 품목 벽 0개 · 보이는 목표 광석 (3,4): 도구 부족(추정 피해 10 ≤ 감소 12)";
-    const string NOSRC = "stalled: 모을 방법이 없음 — 보이는 목표 품목 벽 0개(닿는 것), 파 들어갈 수 있는 목표 광석 0개, 기억한 목표 광석 0곳(갈 길 없음), 탐험할 새 구역 없음";
-    const string WAIT = "stalled: 할 수 있는 행동이 기다리기뿐(5번 연속) · 잠시 뺀 대상: mine:3,4";
-    const string CRAFT = "stalled: 만들 방법이 없음 — 구리 작업대에서만 만들 수 있음, 보이는 곳에 없음";
-    const string CRAFT_TOOL = "stalled: 만들 방법이 없음 — 재료 TinOre: 보이는 목표 광석 (1,2): 도구 부족";
+    const string TOOL = "모을 방법이 없음 — 보이는 목표 품목 벽 0개 · 보이는 목표 광석 (3,4): 도구 부족(추정 피해 10 ≤ 감소 12)";
+    const string NOSRC = "모을 방법이 없음 — 보이는 목표 품목 벽 0개(닿는 것), 파 들어갈 수 있는 목표 광석 0개, 기억한 목표 광석 0곳(갈 길 없음), 탐험할 새 구역 없음";
+    const string WAIT = "할 수 있는 행동이 기다리기뿐(5번 연속) · 잠시 뺀 대상: mine:3,4";
+    const string CRAFT = "만들 방법이 없음 — 구리 작업대에서만 만들 수 있음, 보이는 곳에 없음";
+    const string CRAFT_TOOL = "만들 방법이 없음 — 재료 TinOre: 보이는 목표 광석 (1,2): 도구 부족";
 
     static ExpRecorder NewRec(string dir, string ch = "claude")
     {
@@ -43,12 +43,12 @@ public static class Program
         int e = report.IndexOf("\"}", n, StringComparison.Ordinal);
         return report.Substring(n + 8, e - n - 8);
     }
-    static void Run(ExpRecorder r, string key, string why, ExpCond c0, ExpCond c1, double secs = 120, int cmiss = -1, int cst = -1)
+    static void Run(ExpRecorder r, string key, string why, string outcome, string cls, ExpCond c0, ExpCond c1, double secs = 120, int cmiss = -1, int cst = -1, ExpEndExtra extra = null)
     {
         var g = new object(); string kind = key.Split(':')[0]; string item = key.Contains(":") ? key.Split(':')[1] : "";
         r.GoalStart(g, null, key, kind, item, 3, "llm:claude#1", c0); r.Play += secs; _clock += (long)secs;
         r.Open.craftMissing = cmiss; r.Open.craftStation = cst;
-        r.GoalEnd(g, why, 0, c1, c1.area);
+        r.GoalEnd(g, why, outcome, cls, 0, c1, c1.area, extra);
     }
     static List<Dictionary<string, object>> Events(string dir) =>
         Directory.GetFiles(dir, "events*.jsonl").SelectMany(f => File.ReadAllLines(f)).Where(l => l.Length > 1).Select(l => (Dictionary<string, object>)ExpJson.Parse(l)).ToList();
@@ -76,7 +76,7 @@ public static class Program
             r.Play += 30; r.Down(new[] { "Caveling" }, "적 근처", C(2, "Slime"));
             r.Play += 20; r.Down(new[] { "Caveling", "Slime" }, "적 근처", C(2, "Slime"));
             r.Play += 40;
-            Check(r.GoalEnd(g, "goal done", 3, C(2, "Slime")), "goal end accepted");
+            Check(r.GoalEnd(g, "goal done", "completed", "", 3, C(2, "Slime")), "goal end accepted");
             Check(r.Book.Rows.Count == 1 && r.Book.Rows[0].outcome == "completed", "1 run, completed");
             Check(r.Book.Rows[0].downs == 2, $"downs inside the run = 2 (got {r.Book.Rows[0].downs})");
             var ev = Events(d);
@@ -100,7 +100,7 @@ public static class Program
                     AIDownCause.By(new List<HurtHit> { AIDownCause.Classify(new HurtEvidence { FoeName = "CavelingBrute", FoeDist = 1.2f }, 300f, 40, 40, 0) }, 300f), null);
                 // 검수 1-2: nothing explained it, one enemy kind within reach — d.near, not a cause
                 rb.Play += 5; rb.Down(new[] { "CavelingBrute", "Goat" }, "2026-11-12 00:10:00 (1.0,1.0) z", C(1, "Slime"), AIDownCause.By(new List<HurtHit>(), 400f), new[] { 1, 1 }, "CavelingBrute");
-                rb.GoalEnd(gb, "goal done", 25, C(1, "Slime"));
+                rb.GoalEnd(gb, "goal done", "completed", "", 25, C(1, "Slime"));
                 var evb = Events(db).Where(e => ExpJson.GetS(e, "kind") == "down").ToList();
                 var d0 = (Dictionary<string, object>)evb[0]["d"]; var ents0 = ExpJson.GetSA(evb[0], "ents");
                 var by0 = (Dictionary<string, object>)((List<object>)d0["by"])[0];
@@ -150,11 +150,11 @@ public static class Program
                 // replaced by a pick: the gather run gets the count the game side read (it was -1)
                 re.GoalStart(gb2, ga, "craft:CopperPickaxe", "craft", "CopperPickaxe", 1, "llm:gemini#9", C(1, "Slime"), 0, null,
                     new ExpEndExtra { got = 12, tile = new[] { 5, 49 } });
-                re.Play += 20; re.GoalEnd(gb2, "goal done", "completed", null, 1, C(1, "Slime"), null, false, new ExpEndExtra { got = 1, tile = new[] { 2, 3 } });
+                re.Play += 20; re.GoalEnd(gb2, "goal done", "completed", "", 1, C(1, "Slime"), null, new ExpEndExtra { got = 1, tile = new[] { 2, 3 } });
                 re.GoalStart(gs, null, "smelt:CopperBar", "smelt", "CopperBar", 6, "llm:gemini#12", C(1, "Slime"));
-                re.Play += 90; re.GoalEnd(gs, "goal done", "completed", null, -1, C(1, "Slime"), null, false, new ExpEndExtra { took = 6, tile = new[] { 0, 1 } });
+                re.Play += 90; re.GoalEnd(gs, "goal done", "completed", "", -1, C(1, "Slime"), null, new ExpEndExtra { took = 6, tile = new[] { 0, 1 } });
                 re.GoalStart(gg, null, "give:CopperHelm", "give", "CopperHelm", 1, "llm:gemini#15", C(1, "Slime"));
-                re.Play += 10; re.GoalEnd(gg, "goal done", "blocked", null, -1, C(1, "Slime"), null, false, new ExpEndExtra { moved = 1 });
+                re.Play += 10; re.GoalEnd(gg, "", "blocked", "no_place", -1, C(1, "Slime"), null, new ExpEndExtra { moved = 1 });
                 re.GoalStart(gx, null, "gather:TinOre", "gather", "TinOre", 2, "host", C(1, "Slime"));
                 re.Play += 5; re.End("unknown", "", "접속 끊김·초기화로 목표의 끝을 보지 못함", -1, C(1, "Slime"), null, new ExpEndExtra());
                 var rows = re.Book.Rows;
@@ -178,7 +178,7 @@ public static class Program
             }
 
             Console.WriteLine("S2 repeats and restarts");
-            Check(!r.GoalEnd(g, "goal done", 3, C(2, "Slime")), "second end of the same goal ignored");
+            Check(!r.GoalEnd(g, "goal done", "completed", "", 3, C(2, "Slime")), "second end of the same goal ignored");
             var g2 = new object();
             r.GoalStart(g2, null, "gather:CopperOre", "gather", "CopperOre", 5, "host", C(2, "Slime"));
             r.Play += 10;
@@ -189,7 +189,7 @@ public static class Program
             var g3 = new object();
             r3.GoalStart(g3, null, "craft:WoodPickaxe", "craft", "WoodPickaxe", 1, "llm:claude#2", C(2, "Slime"));
             string stateBefore = File.ReadAllText(r3.StatePath);
-            r3.Play += 15; r3.GoalEnd(g3, "goal done", 1, C(2, "Slime"));
+            r3.Play += 15; r3.GoalEnd(g3, "goal done", "completed", "", 1, C(2, "Slime"));
             File.WriteAllText(r3.StatePath, stateBefore);
             var lines = File.ReadAllLines(r3.GoalsPath).ToList(); lines.RemoveAt(lines.Count - 1); File.WriteAllLines(r3.GoalsPath, lines);
             var r4 = NewRec(d);
@@ -203,12 +203,13 @@ public static class Program
         Console.WriteLine("S3 blocked with a weak pick, then a better pick");
         {
             var r = Rec("s3");
-            for (int i = 0; i < 2; i++) Run(r, "gather:TinOre", TOOL, C(1, "Slime"), C(1, "Slime"), 60);
+            for (int i = 0; i < 2; i++) Run(r, "gather:TinOre", TOOL, "blocked", "tool_weak", C(1, "Slime"), C(1, "Slime"), 60);
+            Check(r.Book.ByKey["gather:TinOre"].All(x => x.cls == "tool_weak"), "S3 blocked runs keep explicit tool_weak cls");
             string n1 = Note(r.Report(C(1, "Slime"), "gather:TinOre", new[] { "gather:TinOre" }), "gather:TinOre");
             Check(n1.Contains("아직 풀리지 않은 막힘(도구 부족: 곡괭이 레벨이 그대로 1; 바뀐 것 없이 연속 2번)"), $"same pick: '{n1}'");
             string n2 = Note(r.Report(C(2, "Slime"), "gather:TinOre", new[] { "gather:TinOre" }), "gather:TinOre");
             Check(!n2.Contains("아직 풀리지") && n2.Contains("다시 해 볼 만함") && n2.Contains("곡괭이 레벨 1→2"), $"better pick: '{n2}'");
-            Run(r, "gather:TinOre", "goal done", C(2, "Slime"), C(2, "Slime"), 90);
+            Run(r, "gather:TinOre", "goal done", "completed", "", C(2, "Slime"), C(2, "Slime"), 90);
             string n3 = Note(r.Report(C(2, "Slime"), "gather:TinOre", new[] { "gather:TinOre" }), "gather:TinOre");
             Check(n3.Contains("막힘 2번 뒤에 완료함") && !n3.Contains("아직 풀리지"), $"done after: '{n3}'");
         }
@@ -216,10 +217,10 @@ public static class Program
         Console.WriteLine("S4 not failures, other character");
         {
             var r = Rec("s4");
-            var a = new object(); r.GoalStart(a, null, "gather:Wood", "gather", "Wood", 5, "llm:claude#1", C(1, "Slime")); r.Play += 20; r.GoalEnd(a, "/ai stop", 1, C(1, "Slime"));
+            var a = new object(); r.GoalStart(a, null, "gather:Wood", "gather", "Wood", 5, "llm:claude#1", C(1, "Slime")); r.Play += 20; r.GoalEnd(a, "/ai stop", "cancelled", "", 1, C(1, "Slime"), null, new ExpEndExtra { by = EndBy.Host });
             var b = new object(); r.GoalStart(b, null, "gather:Wood", "gather", "Wood", 5, "llm:claude#2", C(1, "Slime")); r.Play += 20;
-            var c = new object(); r.GoalStart(c, b, "follow", "follow", "", 0, "host", C(1, "Slime")); r.Play += 20; r.GoalEnd(c, "/ai goal 없음", -1, C(1, "Slime"));
-            var e = new object(); r.GoalStart(e, null, "gather:Wood", "gather", "Wood", 5, "llm:claude#3", C(1, "Slime")); r.Play += 20; r.GoalEnd(e, "3 consecutive failures: 시간 초과", 0, C(1, "Slime"));
+            var c = new object(); r.GoalStart(c, b, "follow", "follow", "", 0, "host", C(1, "Slime")); r.Play += 20; r.GoalEnd(c, "/ai goal 없음", "cancelled", "", -1, C(1, "Slime"), null, new ExpEndExtra { by = EndBy.Host });
+            var e = new object(); r.GoalStart(e, null, "gather:Wood", "gather", "Wood", 5, "llm:claude#3", C(1, "Slime")); r.Play += 20; r.GoalEnd(e, "3 consecutive failures: 시간 초과", "system", "", 0, C(1, "Slime"));
             var f = new object(); r.GoalStart(f, null, "gather:Wood", "gather", "Wood", 5, "llm:claude#4", C(1, "Slime")); r.Play += 20;
             var r2 = Rec("s4");
             var outs = r2.Book.ByKey["gather:Wood"].Select(x => x.outcome).ToList();
@@ -227,7 +228,7 @@ public static class Program
             string rep = r2.Report(C(1, "Slime"), "gather:Wood", new[] { "gather:Wood" });
             Check(rep.Contains("\"key\":\"gather:Wood\",\"runs\":4,\"done\":0,\"blocked\":0,\"other\":4,\"block\":\"없음\"") && !Note(rep, "gather:Wood").Contains("막힘"), "4 runs, blocked 0");
             var other = NewRec(Path.Combine(_root, "s4-gpt"), "gpt");
-            Run(other, "gather:CopperOre", TOOL, C(1, "Slime"), C(1, "Slime"));
+            Run(other, "gather:CopperOre", TOOL, "blocked", "tool_weak", C(1, "Slime"), C(1, "Slime"));
             Check(!r2.Report(C(1, "Slime"), "gather:CopperOre", new[] { "gather:CopperOre" }).Contains("CopperOre"), "gpt's CopperOre run is not in Claude's report");
         }
 
@@ -239,7 +240,7 @@ public static class Program
             {
                 var g = new object(); r.GoalStart(g, null, "gather:Wood", "gather", "Wood", 2, "llm:claude#" + i, C(1, "Slime"));
                 for (int k = 0; k < 3; k++) r.Event("fight", r.Open.run, new[] { "enemy:Slime" }, "game", "{\"secs\":5}");
-                r.Play += 60; r.GoalEnd(g, i % 5 == 0 ? NOSRC : "goal done", 2, C(1, "Slime"));
+                r.Play += 60; r.GoalEnd(g, i % 5 == 0 ? NOSRC : "goal done", i % 5 == 0 ? "blocked" : "completed", i % 5 == 0 ? "no_source" : "", 2, C(1, "Slime"));
                 if (i == 150) { r = NewRec(d); r.RotateBytes = 32 * 1024; }
             }
             int files = Directory.GetFiles(d, "events*.jsonl").Length;
@@ -254,7 +255,8 @@ public static class Program
         Console.WriteLine("T1 (F1) pick made inside the run, still blocked: judged by the end conditions");
         {
             var r = Rec("t1");
-            Run(r, "gather:TinOre", TOOL, G(1, 1, 0, "Slime"), G(2, 1, 0, "Slime"));
+            Run(r, "gather:TinOre", TOOL, "blocked", "tool_weak", G(1, 1, 0, "Slime"), G(2, 1, 0, "Slime"));
+            Check(r.Book.ByKey["gather:TinOre"][0].cls == "tool_weak", "T1 blocked run keeps explicit tool_weak cls");
             string n = Note(r.Report(G(2, 1, 0, "Slime"), "", new[] { "gather:TinOre" }), "gather:TinOre");
             Check(n.Contains("아직 풀리지 않은 막힘(도구 부족: 곡괭이 레벨이 그대로 2)"),$"now = the pick it failed with: '{n}'");
             string n2 = Note(r.Report(G(3, 1, 0, "Slime"), "", new[] { "gather:TinOre" }), "gather:TinOre");
@@ -264,13 +266,14 @@ public static class Program
         Console.WriteLine("T2 (F2) unrelated changes do not undo a block; the area is where the goal was worked");
         {
             var r = Rec("t2");
-            Run(r, "gather:TinOre", TOOL, G(1, 1, 0, "Larva"), G(1, 1, 0, "Larva"));
+            Run(r, "gather:TinOre", TOOL, "blocked", "tool_weak", G(1, 1, 0, "Larva"), G(1, 1, 0, "Larva"));
+            Check(r.Book.ByKey["gather:TinOre"][0].cls == "tool_weak", "T2 blocked run keeps explicit tool_weak cls");
             string a = Note(r.Report(G(1, 1, 1, "Larva"), "", new[] { "gather:TinOre" }), "gather:TinOre");
             string b = Note(r.Report(G(1, 1, 0, "Slime", 150), "", new[] { "gather:TinOre" }), "gather:TinOre");
             Check(a.Contains("아직 풀리지 않은 막힘(") && !a.Contains("다시 해 볼"), $"armor 0→1: '{a}'");
             Check(b.Contains("아직 풀리지 않은 막힘(") &&!b.Contains("다시 해 볼") && b.Contains("Larva에서"), $"reported at the core (Slime), more health: '{b}'");
             var g = new object(); r.GoalStart(g, null, "gather:CopperOre", "gather", "CopperOre", 3, "llm:claude#2", G(1, 1, 0, "Larva"));
-            r.Play += 60; r.Down(new[] { "Caveling" }, "x", G(1, 1, 0, "Larva")); r.Play += 60; r.GoalEnd(g, "goal done", 3, G(1, 1, 0, "Larva"), "Larva");
+            r.Play += 60; r.Down(new[] { "Caveling" }, "x", G(1, 1, 0, "Larva")); r.Play += 60; r.GoalEnd(g, "goal done", "completed", "", 3, G(1, 1, 0, "Larva"), "Larva");
             string c = Note(r.Report(G(1, 1, 0, "Slime"), "", new[] { "gather:CopperOre" }), "gather:CopperOre");
             string d = Note(r.Report(G(1, 3, 0, "Slime"), "", new[] { "gather:CopperOre" }), "gather:CopperOre");
             Check(c.Contains("마지막 쓰러짐 때와 무기·방어구·체력 같음"), $"down, same weapon: '{c}'");
@@ -280,10 +283,13 @@ public static class Program
         Console.WriteLine("T3 (B1) blocks a better pick cannot undo: undone by new finds or by time; explore never stays blocked");
         {
             var r = Rec("t3");
-            Run(r, "gather:CopperOre", NOSRC, G(1, 1, 0, "Slime"), With(G(1, 1, 0, "Slime", seen: 100), 0));
-            Run(r, "craft:CopperWorkbench", CRAFT, G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"), 120, 0, 0);
-            Run(r, "explore", WAIT, G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime", seen: 100));
-            var g = new object(); r.GoalStart(g, null, "explore", "explore", "", 0, "llm:claude#9", G(1, 1, 0, "Slime")); r.Play += 120; r.GoalEnd(g, "nothing left to explore", -1, G(1, 1, 0, "Slime", seen: 100), "Slime");
+            Run(r, "gather:CopperOre", NOSRC, "blocked", "no_source", G(1, 1, 0, "Slime"), With(G(1, 1, 0, "Slime", seen: 100), 0));
+            Run(r, "craft:CopperWorkbench", CRAFT, "blocked", "cannot_craft", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"), 120, 0, 0);
+            Run(r, "explore", WAIT, "blocked", "only_wait", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime", seen: 100));
+            var g = new object(); r.GoalStart(g, null, "explore", "explore", "", 0, "llm:claude#9", G(1, 1, 0, "Slime")); r.Play += 120; r.GoalEnd(g, "nothing left to explore", "exhausted", "", -1, G(1, 1, 0, "Slime", seen: 100), "Slime");
+            Check(r.Book.ByKey["gather:CopperOre"][0].cls == "no_source" && r.Book.ByKey["craft:CopperWorkbench"][0].cls == "cannot_craft"
+                && r.Book.ByKey["explore"][0].cls == "only_wait" && r.Book.ByKey["explore"][1].outcome == "exhausted" && r.Book.ByKey["explore"][1].cls == "",
+                "T3 blocked/exhausted runs keep explicit cls values before ExpResolve verdicts");
             var cands = new[] { "gather:WallDirtBlock", "gather:CopperOre", "gather:TinOre", "gather:Wood", "craft:CopperWorkbench", "explore", "follow" };
             Func<string, int> ore0 = _ => 0, ore2 = n => n == "CopperOre" ? 2 : 0;
             Func<string, (int, int)> craft00 = _ => (0, 0), craft01 = _ => (0, 1);
@@ -293,17 +299,18 @@ public static class Program
             Check(Note(rep, "craft:CopperWorkbench").Contains("아직 풀리지 않은 막힘(만들 방법 없음"), $"5 min later: {Note(rep, "craft:CopperWorkbench")}");
             Check(Note(rep, "explore").Contains("아직 풀리지 않은 막힘(탐험할 곳 없음") && Note(rep, "explore").Contains("마지막 완료 뒤 막힘 2번"), $"5 min later: {Note(rep, "explore")}");
             string ns = Note(r.Report(G(1, 1, 0, "Slime", seen: 106), "", cands, ore0, craft00), "gather:CopperOre");
-            Check(ns.Contains("아직 풀리지 않은 막힘(모을 곳 못 찾음: 새 구역 6칸을 봤지만 CopperOre은(는) 더 기억하지 못함"), $"an ore, 6 new cells but no more copper remembered (weak hint, P1): '{ns}'");
-            Run(r, "gather:Wood", NOSRC, G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime", seen: 100));   // not an ore: ore unknown (-1)
+            Check(ns.Contains("아직 풀리지 않은 막힘(모을 곳 못 찾음: 새 땅 6칸을 봤지만 CopperOre은(는) 더 기억하지 못함"), $"an ore, 6 new cells but no more copper remembered (weak hint, P1): '{ns}'");
+            Run(r, "gather:Wood", NOSRC, "blocked", "no_source", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime", seen: 100));   // not an ore: ore unknown (-1)
+            Check(r.Book.ByKey["gather:Wood"][0].cls == "no_source", "T3 non-ore gather keeps explicit no_source cls");
             string nw = Note(r.Report(G(1, 1, 0, "Slime", seen: 106), "", new[] { "gather:Wood" }, ore0, craft00), "gather:Wood");
-            Check(nw.Contains("다시 해 볼 만함") && nw.Contains("새 구역 6칸"), $"not an ore, 6 new cells explored: '{nw}'");
+            Check(nw.Contains("다시 해 볼 만함") && nw.Contains("새 땅 6칸"), $"not an ore, 6 new cells explored: '{nw}'");
             string no = Note(r.Report(G(1, 1, 0, "Slime"), "", cands, ore2, craft00), "gather:CopperOre");
             Check(no.Contains("다시 해 볼 만함") && no.Contains("CopperOre을(를) 2곳 더 기억함"), $"2 more copper ores remembered: '{no}'");
             string nc = Note(r.Report(G(1, 1, 0, "Slime"), "", cands, ore0, craft01), "craft:CopperWorkbench");
             Check(nc.Contains("다시 해 볼 만함") && nc.Contains("제작대를 기억함"), $"its station now remembered: '{nc}'");
             string ne = Note(r.Report(G(2, 1, 0, "Slime"), "", cands, ore0, craft00), "explore");
             Check(ne.Contains("다시 해 볼 만함") && ne.Contains("곡괭이 레벨 1→2"), $"explore after a better pick: '{ne}'");
-            Run(r, "gather:Wood", "goal done", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"), 20 * 3600);
+            Run(r, "gather:Wood", "goal done", "completed", "", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"), 20 * 3600);
             rep = r.Report(G(1, 1, 0, "Slime"), "gather:Wood", cands, ore0, craft00);
             foreach (var k in new[] { "gather:CopperOre", "craft:CopperWorkbench", "explore" })
                 Check(!Note(rep, k).Contains("아직 풀리지") && !Note(rep, k).Contains("다시 해 볼") && Note(rep, k).Contains("오래돼 지금은 모름"), $"20 h later, nothing measured, {k}: '{Note(rep, k)}'");
@@ -312,18 +319,21 @@ public static class Program
         Console.WriteLine("N1 (G1) only the latest block is judged: no note says both");
         {
             var r = Rec("n1");
-            Run(r, "gather:TinOre", TOOL, G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"));
-            Run(r, "gather:TinOre", TOOL, G(2, 1, 0, "Slime"), G(2, 1, 0, "Slime"));   // retried with a better pick, blocked again
+            Run(r, "gather:TinOre", TOOL, "blocked", "tool_weak", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"));
+            Run(r, "gather:TinOre", TOOL, "blocked", "tool_weak", G(2, 1, 0, "Slime"), G(2, 1, 0, "Slime"));   // retried with a better pick, blocked again
+            Check(r.Book.ByKey["gather:TinOre"].All(x => x.cls == "tool_weak"), "N1 TinOre blocks keep explicit tool_weak cls");
             string a = Note(r.Report(G(2, 1, 0, "Slime"), "", new[] { "gather:TinOre" }), "gather:TinOre");
             Check(a.Contains("아직 풀리지 않은 막힘(도구 부족: 곡괭이 레벨이 그대로 2)") && !a.Contains("다시 해 볼") && !a.Contains("연속") && a.Contains("마지막 완료 뒤 막힘 2번"), $"pick 1 then pick 2, blocked both: '{a}'");
-            Run(r, "gather:CopperOre", NOSRC, G(1, 1, 0, "Slime"), With(G(1, 1, 0, "Slime"), 0));
+            Run(r, "gather:CopperOre", NOSRC, "blocked", "no_source", G(1, 1, 0, "Slime"), With(G(1, 1, 0, "Slime"), 0));
+            Check(r.Book.ByKey["gather:CopperOre"][0].cls == "no_source", "N1 CopperOre block keeps explicit no_source cls");
             r.Play += 33 * 60;
             string b = Note(r.Report(G(1, 1, 0, "Slime"), "", new[] { "gather:CopperOre" }, _ => 0), "gather:CopperOre");
             Check(b.Contains("오래돼 지금은 모름") && !b.Contains("변화가 있음"), $"33 min, nothing measured: '{b}'");
-            Run(r, "gather:CopperOre", NOSRC, G(1, 1, 0, "Slime"), With(G(1, 1, 0, "Slime"), 0));   // tried again, blocked again
+            Run(r, "gather:CopperOre", NOSRC, "blocked", "no_source", G(1, 1, 0, "Slime"), With(G(1, 1, 0, "Slime"), 0));   // tried again, blocked again
             string c = Note(r.Report(G(1, 1, 0, "Slime"), "", new[] { "gather:CopperOre" }, _ => 0), "gather:CopperOre");
             Check(c.Contains("아직 풀리지 않은 막힘(모을 곳 못 찾음") && c.Contains("연속 2번") && c.Contains("60분 뒤") && !c.Contains("다시 해 볼") && !c.Contains("오래돼"), $"blocked again: wait doubled: '{c}'");
-            Run(r, "gather:TinOre", NOSRC, G(3, 1, 0, "Slime"), With(G(3, 1, 0, "Slime"), 0));   // another cause after the tool blocks
+            Run(r, "gather:TinOre", NOSRC, "blocked", "no_source", G(3, 1, 0, "Slime"), With(G(3, 1, 0, "Slime"), 0));   // another cause after the tool blocks
+            Check(r.Book.ByKey["gather:TinOre"].Last().cls == "no_source", "N1 latest TinOre block keeps explicit no_source cls");
             string d = Note(r.Report(G(3, 1, 0, "Slime"), "", new[] { "gather:TinOre" }, _ => 0), "gather:TinOre");
             Check(d.Contains("아직 풀리지 않은 막힘(모을 곳 못 찾음") && !d.Contains("도구 부족") && !d.Contains("다시 해 볼"), $"older tool blocks, newer no-source block: '{d}'");
         }
@@ -339,8 +349,8 @@ public static class Program
                 while (r.Play < 10 * 3600)
                 {
                     var v = r.Book.ByKey.ContainsKey("gather:CopperOre") ? ExpReport.BlockState(r.Book.ByKey["gather:CopperOre"], now, r.Play, _ => 0, null) : ExpVerdict.None;
-                    if (v != ExpVerdict.Standing) { picks++; Run(r, "gather:CopperOre", NOSRC, now, With(G(1, 1, 0, "Slime"), 0), 120); }
-                    else Run(r, "gather:Wood", "goal done", now, now, 300);
+                    if (v != ExpVerdict.Standing) { picks++; Run(r, "gather:CopperOre", NOSRC, "blocked", "no_source", now, With(G(1, 1, 0, "Slime"), 0), 120); }
+                    else Run(r, "gather:Wood", "goal done", "completed", "", now, now, 300);
                 }
                 ExpResolve.Backoff = true;
                 return picks;
@@ -352,8 +362,9 @@ public static class Program
         Console.WriteLine("N3 (G3) a craft block is undone only by that item's materials or station");
         {
             var r = Rec("n3");
-            Run(r, "craft:CopperWorkbench", CRAFT, G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"), 120, 2, 0);
-            Run(r, "gather:WallDirtBlock", "goal done", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"), 120);   // the bag changes, the recipe does not
+            Run(r, "craft:CopperWorkbench", CRAFT, "blocked", "cannot_craft", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"), 120, 2, 0);
+            Check(r.Book.ByKey["craft:CopperWorkbench"][0].cls == "cannot_craft", "N3 craft block keeps explicit cannot_craft cls");
+            Run(r, "gather:WallDirtBlock", "goal done", "completed", "", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"), 120);   // the bag changes, the recipe does not
             var cands = new[] { "craft:CopperWorkbench" };
             string a = Note(r.Report(G(1, 1, 0, "Slime"), "", cands, null, _ => (2, 0)), "craft:CopperWorkbench");
             Check(a.Contains("아직 풀리지 않은 막힘(만들 방법 없음: 모자란 재료 2개·제작대 모름 그대로"), $"dirt gathered, recipe the same: '{a}'");
@@ -365,16 +376,16 @@ public static class Program
 
         // An upper LLM that follows the brief: a "풀리지 않음" goal is not chosen (another 3-minute goal instead), anything
         // else is chosen again and blocked a minute later by why(i). Tries in 10 play hours (the re-check 2's loop).
-        int Loop(string name, string key, Func<int, string> why, Func<ExpCond> cond, Func<string, (int, int)> craft = null, Action between = null, int cmiss = -1, int cst = -1)
+        int Loop(string name, string key, Func<int, (string why, string outcome, string cls)> end, Func<ExpCond> cond, Func<string, (int, int)> craft = null, Action between = null, int cmiss = -1, int cst = -1)
         {
             var r = Rec(name);
             int tries = 0;
-            void Try() { var c = cond(); Run(r, key, why(tries), c, c, 60, cmiss, cst); tries++; }
+            void Try() { var c = cond(); var e = end(tries); Run(r, key, e.why, e.outcome, e.cls, c, c, 60, cmiss, cst); tries++; }
             Try();
             while (r.Play < 10 * 3600)
             {
                 if (ExpReport.BlockState(r.Book.ByKey[key], cond(), r.Play, _ => 0, craft) != ExpVerdict.Standing) Try();
-                else { between?.Invoke(); Run(r, "follow", "goal done", cond(), cond(), 180); }
+                else { between?.Invoke(); Run(r, "follow", "goal done", "completed", "", cond(), cond(), 180); }
             }
             string n = Note(r.Report(cond(), "", new[] { key }, _ => 0, craft), key);
             Console.WriteLine($"    {name}: {tries} tries; last note: {n}");
@@ -383,14 +394,14 @@ public static class Program
         ExpCond OreC(int seen = 100) => With(G(1, 1, 0, "Slime", seen: seen), 0);
         Console.WriteLine("A1-A5 (re-check 2) causes alternating or only new cells, nothing measured changes, 10 play hours");
         {
-            int a1 = Loop("a1", "gather:TinOre", i => i % 2 == 0 ? NOSRC : TOOL, () => OreC());
-            int a2 = Loop("a2", "explore", i => i % 2 == 0 ? "nothing left to explore" : WAIT, () => G(1, 1, 0, "Slime"));
-            int a2x = Loop("a2-exh", "explore", _ => "nothing left to explore", () => G(1, 1, 0, "Slime"));
-            int a2w = Loop("a2-wait", "explore", _ => WAIT, () => G(1, 1, 0, "Slime"));
-            int a3 = Loop("a3", "gather:CopperOre", i => i % 2 == 0 ? NOSRC : WAIT, () => OreC());
+            int a1 = Loop("a1", "gather:TinOre", i => i % 2 == 0 ? (NOSRC, "blocked", "no_source") : (TOOL, "blocked", "tool_weak"), () => OreC());
+            int a2 = Loop("a2", "explore", i => i % 2 == 0 ? ("nothing left to explore", "exhausted", "") : (WAIT, "blocked", "only_wait"), () => G(1, 1, 0, "Slime"));
+            int a2x = Loop("a2-exh", "explore", _ => ("nothing left to explore", "exhausted", ""), () => G(1, 1, 0, "Slime"));
+            int a2w = Loop("a2-wait", "explore", _ => (WAIT, "blocked", "only_wait"), () => G(1, 1, 0, "Slime"));
+            int a3 = Loop("a3", "gather:CopperOre", i => i % 2 == 0 ? (NOSRC, "blocked", "no_source") : (WAIT, "blocked", "only_wait"), () => OreC());
             int seen = 100;
-            int a4 = Loop("a4", "gather:CopperOre", _ => NOSRC, () => OreC(seen), null, () => seen += 5);
-            int a5 = Loop("a5", "craft:CopperWorkbench", i => i % 2 == 0 ? CRAFT : WAIT, () => G(1, 1, 0, "Slime"), _ => (2, 0), null, 2, 0);
+            int a4 = Loop("a4", "gather:CopperOre", _ => (NOSRC, "blocked", "no_source"), () => OreC(seen), null, () => seen += 5);
+            int a5 = Loop("a5", "craft:CopperWorkbench", i => i % 2 == 0 ? (CRAFT, "blocked", "cannot_craft") : (WAIT, "blocked", "only_wait"), () => G(1, 1, 0, "Slime"), _ => (2, 0), null, 2, 0);
             Check(a1 <= 2, $"A1 no_source <-> tool_weak: {a1} tries");
             Check(a2 <= 8 && a2x <= 6 && a2w <= 8, $"A2 explore nothing left <-> only wait: {a2} tries (only nothing left {a2x}, only only-wait {a2w}); was 27");
             Check(a3 <= 8, $"A3 gather no_source <-> only_wait: {a3} tries; was 27");
@@ -413,7 +424,7 @@ public static class Program
             var r = NewRec(d);
             r.Items.Add("CopperOre"); r.Event("item_first", null, new[] { "item:CopperOre" }, "game", "{\"item\":\"CopperOre\",\"count\":1}");
             r.Areas.Add("Larva"); r.Event("area_enter", null, new[] { "area:Larva" }, "game", "{\"area\":\"Larva\",\"first\":true}");
-            for (int i = 0; i < 50; i++) Run(r, "gather:TinOre", i == 49 ? TOOL : "goal done", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"), 3600);
+            for (int i = 0; i < 50; i++) Run(r, "gather:TinOre", i == 49 ? TOOL : "goal done", i == 49 ? "blocked" : "completed", i == 49 ? "tool_weak" : "", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"), 3600);
             double play = r.Play; long next = r.NextId;
             File.WriteAllText(r.StatePath, "{\"v\":1,\"next\":20");
             File.Delete(r.StateBak);
@@ -437,7 +448,7 @@ public static class Program
         Console.WriteLine("T6 (F3) exp_state.json locked at load");
         {
             string d = Path.Combine(_root, "t6");
-            var r = NewRec(d); for (int i = 0; i < 3; i++) Run(r, "gather:Wood", "goal done", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"));
+            var r = NewRec(d); for (int i = 0; i < 3; i++) Run(r, "gather:Wood", "goal done", "completed", "", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"));
             double playBefore = r.Play;
             var r2 = new ExpRecorder(d, "w1", "claude") { Clock = () => _clock };
             bool threw = false;
@@ -447,7 +458,7 @@ public static class Program
             bool wrote = true; try { r2.Event("fight", null, null, "game", "{}"); } catch (InvalidOperationException) { wrote = false; }
             Check(!wrote, "a not-loaded recorder refuses to write");
             var r3 = NewRec(d);
-            Run(r3, "gather:Wood", "goal done", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"));
+            Run(r3, "gather:Wood", "goal done", "completed", "", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"));
             Check(IdsOk(d) && r3.Play >= playBefore && r3.Book.Rows.Count == 4, $"next join: ids unique, play {r3.Play:F0} s (was {playBefore:F0}), runs {r3.Book.Rows.Count}");
             Check(File.Exists(r3.StateBak) && !File.Exists(r3.StatePath + ".tmp"), "state swapped in from a temporary file, previous kept as .bak");
         }
@@ -459,7 +470,7 @@ public static class Program
                 {
                     var g = new object(); r.GoalStart(g, null, k, "x", "y", 10, "llm:claude#1", G(1, 1, 0, "Larva"));
                     r.Play += 400; r.Down(new[] { "CavelingShaman" }, "x", null); r.Down(new[] { "MushroomBrute" }, "x", null); r.Down(new[] { "BigLarva" }, "x", null);
-                    r.GoalEnd(g, j == 0 ? TOOL : j == 1 ? NOSRC : "goal done", 3, G(1, 1, 0, "Larva"), "Larva");
+                    r.GoalEnd(g, j == 0 ? TOOL : j == 1 ? NOSRC : "goal done", j == 2 ? "completed" : "blocked", j == 0 ? "tool_weak" : j == 1 ? "no_source" : "", 3, G(1, 1, 0, "Larva"), "Larva");
                 }
             var og = new object(); r.GoalStart(og, null, "gather:TinOre", "gather", "TinOre", 5, "llm:claude#2", G(1, 1, 0, "Larva")); r.Play += 100; r.Down(new[] { "Caveling" }, "x", null);
             string rep = r.Report(G(2, 2, 2, "Slime", 150), "craft:TinMiningPick", keys.Concat(new[] { "explore", "follow" }).ToList());
@@ -473,22 +484,92 @@ public static class Program
             var a = new object(); r.GoalStart(a, null, "gather:TinOre", "gather", "TinOre", 3, "llm:claude#1", G(1, 1, 0, "Slime"), 4);
             r.Play += 60; r.Down(new[] { "Caveling" }, "x", G(1, 1, 0, "Slime"));
             var b = new object(); r.GoalStart(b, a, "gather:TinOre", "gather", "TinOre", 3, "llm:claude#2", G(1, 1, 0, "Slime"), 6);
-            r.Play += 60; r.GoalEnd(b, "goal done", 3, G(1, 1, 0, "Slime"));
+            r.Play += 60; r.GoalEnd(b, "goal done", "completed", "", 3, G(1, 1, 0, "Slime"));
             var row = r.Book.Rows.Single();
             Check(row.resets == 1 && row.downs == 1 && row.start == 4 && row.outcome == "completed", $"one run (resets {row.resets}, downs {row.downs}, start {row.start})");
             var h1 = new object(); r.GoalStart(h1, null, "gather:Wood", "gather", "Wood", 3, "llm:claude#3", G(1, 1, 0, "Slime"), 0);
             var h2 = new object(); r.GoalStart(h2, h1, "gather:Wood", "gather", "Wood", 20, "host", G(1, 1, 0, "Slime"), 0);
-            r.Play += 30; r.GoalEnd(h2, "goal done", 20, G(1, 1, 0, "Slime"));
+            r.Play += 30; r.GoalEnd(h2, "goal done", "completed", "", 20, G(1, 1, 0, "Slime"));
             Check(r.Book.Rows.Last().source == "host" && r.Book.Rows.Last().count == 20, "the host set the same goal again: shown as the host's goal (Q2)");
-            Run(r, "craft:TinMiningPick", CRAFT_TOOL, G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"));
+            Run(r, "craft:TinMiningPick", CRAFT_TOOL, "blocked", "cannot_craft", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"));
             Check(r.Book.Rows.Last().cls == "cannot_craft", $"craft block class {r.Book.Rows.Last().cls}");
-            ExpRun.Classify("stalled: 넣을 방법이 없음 — 기지 코어(0,0) 3칸, 기지 상자 0개, 만들 수 있는 상자 없음, 준비: 도구 부족", out var oS, out var cS, out _);
-            ExpRun.Classify("stalled: 기지로 갈 방법이 없음 — 기지 (-32,32) 71칸", out var oH, out var cH, out _);
-            Check(oS == "blocked" && cS == "no_place" && cH == "no_place", $"store/home stalls: own class ({cS}, {cH}), not tool_weak");
+            var storeEnd = AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, Why = StepWhy.NoChestRoom }).ToGoalEnd();
+            var cS = AIStepResult.ClsOf(StepWhy.NoChestRoom);
+            var cH = AIStepResult.ClsOfDo("home");
+            Check(storeEnd.Outcome == "blocked" && storeEnd.Cls == "no_place" && cS == "no_place" && cH == "no_place", $"store/home stalls: own class ({cS}, {cH}), not tool_weak");
             File.AppendAllText(r.GoalsPath, "{\"run\":\"cut");   // a line cut off
-            Run(r, "gather:Wood", "goal done", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"));   // appended after the cut line (unreadable)
+            Run(r, "gather:Wood", "goal done", "completed", "", G(1, 1, 0, "Slime"), G(1, 1, 0, "Slime"));   // appended after the cut line (unreadable)
             var r2 = NewRec(d);
             Check(r2.Book.Rows.Count == 4 && r2.LoadNote.Contains("rebuilt"), $"bad line: rebuilt, runs {r2.Book.Rows.Count} ('{r2.LoadNote}')");
+        }
+
+        Console.WriteLine("U1/N4/N5 ExpCond seenUnit (su:1) reload and ExpResolve unit-aware thresholds");
+        {
+            string du = Path.Combine(_root, "unit");
+            var ru = NewRec(du);
+            ExpCond TileC(int seen, int ore = -1) { var c = G(1, 1, 0, "Slime", seen: seen); c.seenUnit = 1; c.ore = ore; return c; }
+            ExpCond LegC(int seen, int ore = -1) { var c = G(1, 1, 0, "Slime", seen: seen); c.seenUnit = 0; c.ore = ore; return c; }
+
+            // Record legacy (su omitted) and tile (su:1) runs, then reload from disk to test ExpCond.ToJson + ExpCond.From
+            Run(ru, "gather:Wood", NOSRC, "blocked", "no_source", TileC(1000), TileC(1000));
+            Run(ru, "store:Wood", "넣을 방법이 없음 — 기지 코어(0,0) 3칸, 기지 상자 0개, 만들 수 있는 상자 없음", "blocked", "no_place", TileC(1000), TileC(1000));
+            Run(ru, "explore", WAIT, "blocked", "only_wait", TileC(1000), TileC(1000));
+            Run(ru, "explore:deep", "nothing left to explore", "exhausted", "", TileC(1000), TileC(1000));
+            Run(ru, "gather:CopperOre", NOSRC, "blocked", "no_source", TileC(1000, 0), TileC(1000, 0));
+            Run(ru, "gather:Fiber", NOSRC, "blocked", "no_source", LegC(500), LegC(500));
+            Run(ru, "gather:Sand", WAIT, "blocked", "only_wait", LegC(500), LegC(500));
+
+            var reloaded = NewRec(du);
+            Check(reloaded.Book.ByKey["gather:Wood"][0].EndCond.seenUnit == 1 && reloaded.Book.ByKey["gather:Fiber"][0].EndCond.seenUnit == 0,
+                "ExpCond.From reloads su:1 as seenUnit=1 and legacy omitted su as seenUnit=0");
+            Check(reloaded.Book.ByKey["gather:Wood"][0].cls == "no_source"
+                && reloaded.Book.ByKey["store:Wood"][0].cls == "no_place"
+                && reloaded.Book.ByKey["explore"][0].cls == "only_wait"
+                && reloaded.Book.ByKey["explore:deep"][0].outcome == "exhausted" && reloaded.Book.ByKey["explore:deep"][0].cls == ""
+                && reloaded.Book.ByKey["gather:CopperOre"][0].cls == "no_source"
+                && reloaded.Book.ByKey["gather:Fiber"][0].cls == "no_source"
+                && reloaded.Book.ByKey["gather:Sand"][0].cls == "only_wait",
+                "unit-aware ExpResolve fixtures keep explicit cls values before 64/16 threshold verdicts");
+
+            // New-new non-ore (no_source, no_place, exhausted): +63 stays Standing, +64 becomes Changed
+            string w63 = Note(reloaded.Report(TileC(1063), "", new[] { "gather:Wood" }), "gather:Wood");
+            string w64 = Note(reloaded.Report(TileC(1064), "", new[] { "gather:Wood" }), "gather:Wood");
+            Check(w63.Contains("아직 풀리지 않은 막힘") && !w63.Contains("다시 해 볼"), $"tile no_source +63 stays Standing: '{w63}'");
+            Check(w64.Contains("다시 해 볼 만함") && w64.Contains("그 뒤 새 땅 64칸을 봄"), $"tile no_source +64 becomes Changed: '{w64}'");
+            string np63 = Note(reloaded.Report(TileC(1063), "", new[] { "store:Wood" }), "store:Wood");
+            string np64 = Note(reloaded.Report(TileC(1064), "", new[] { "store:Wood" }), "store:Wood");
+            Check(np63.Contains("아직 풀리지 않은 막힘") && !np63.Contains("다시 해 볼"), $"tile no_place +63 stays Standing: '{np63}'");
+            Check(np64.Contains("다시 해 볼 만함") && np64.Contains("그 뒤 새 땅 64칸을 봄"), $"tile no_place +64 becomes Changed: '{np64}'");
+            string ex63 = Note(reloaded.Report(TileC(1063), "", new[] { "explore:deep" }), "explore:deep");
+            string ex64 = Note(reloaded.Report(TileC(1064), "", new[] { "explore:deep" }), "explore:deep");
+            Check(ex63.Contains("아직 풀리지 않은 막힘") && !ex63.Contains("다시 해 볼"), $"tile exhausted +63 stays Standing: '{ex63}'");
+            Check(ex64.Contains("다시 해 볼 만함") && ex64.Contains("그 뒤 새 땅 64칸을 봄"), $"tile exhausted +64 becomes Changed: '{ex64}'");
+
+            // New-new standalone only_wait: +15 stays Standing, +16 becomes Changed
+            string e15 = Note(reloaded.Report(TileC(1015), "", new[] { "explore" }), "explore");
+            string e16 = Note(reloaded.Report(TileC(1016), "", new[] { "explore" }), "explore");
+            Check(e15.Contains("아직 풀리지 않은 막힘") && !e15.Contains("다시 해 볼"), $"tile only_wait +15 stays Standing: '{e15}'");
+            Check(e16.Contains("다시 해 볼 만함") && e16.Contains("그 뒤 새 땅 16칸을 봄"), $"tile only_wait +16 becomes Changed: '{e16}'");
+
+            // Legacy-legacy: +3/+4 and only_wait +0/+1
+            string f3 = Note(reloaded.Report(LegC(503), "", new[] { "gather:Fiber" }), "gather:Fiber");
+            string f4 = Note(reloaded.Report(LegC(504), "", new[] { "gather:Fiber" }), "gather:Fiber");
+            string s0 = Note(reloaded.Report(LegC(500), "", new[] { "gather:Sand" }), "gather:Sand");
+            string s1 = Note(reloaded.Report(LegC(501), "", new[] { "gather:Sand" }), "gather:Sand");
+            Check(f3.Contains("아직 풀리지 않은 막힘") && f4.Contains("다시 해 볼 만함") && f4.Contains("새 땅 4칸"), $"legacy non-ore +3/+4: '{f3}' / '{f4}'");
+            Check(s0.Contains("아직 풀리지 않은 막힘") && s1.Contains("다시 해 볼 만함") && s1.Contains("새 땅 1칸"), $"legacy only_wait +0/+1: '{s0}' / '{s1}'");
+
+            // Legacy-new mixed: 500 (su:0) vs 30000 (su:1) must NOT trigger false Changed; becomes Stale only after wait
+            string mixNow = Note(reloaded.Report(TileC(30000), "", new[] { "gather:Fiber" }), "gather:Fiber");
+            Check(mixNow.Contains("아직 풀리지 않은 막힘") && !mixNow.Contains("다시 해 볼"), $"legacy->tile mixed (500->30000) does not falsely unblock: '{mixNow}'");
+            reloaded.Play += 31 * 60;
+            string mixStale = Note(reloaded.Report(TileC(30000), "", new[] { "gather:Fiber" }), "gather:Fiber");
+            Check(mixStale.Contains("오래돼 지금은 모름") && !mixStale.Contains("새 땅"), $"legacy->tile mixed becomes Stale by time alone: '{mixStale}'");
+
+            // Ore invariant: +200 new tiles with ore unchanged stays Standing before wait, and Stale after wait preserves "새 땅 200칸..."
+            string oreStale = Note(reloaded.Report(TileC(1200, 0), "", new[] { "gather:CopperOre" }, _ => 0), "gather:CopperOre");
+            Check(oreStale.Contains("오래돼 지금은 모름") && oreStale.Contains("새 땅 200칸을 봤지만 CopperOre은(는) 더 기억하지 못함"),
+                $"ore +200 tiles without new ore preserves '새 땅' reason on Stale: '{oreStale}'");
         }
 
         Console.WriteLine("S5 100-hour synthetic play (real gather set)");
@@ -593,18 +674,23 @@ public static class Program
             if (rnd.NextDouble() < 0.005) r.Event("boss_kill", r.Open?.run, new[] { "enemy:Glurch" }, "game", "{\"boss\":\"Glurch\",\"with\":[\"호스트(호스트)\"]}");
             r.Play += dur / (fights + 1);
             _clock += (long)dur;
-            string why; int got = count; double y = rnd.NextDouble();
-            if (kind == "gather" && needLv > tier) { why = TOOL; got = 0; }
-            else if (y < 0.03) why = "/ai stop";
-            else if (y < 0.04) why = "3 consecutive failures: 시간 초과";
-            else if (kind == "explore") why = y < 0.4 ? "nothing left to explore" : y < 0.45 ? WAIT : "replace";
-            else if (kind == "gather" && y < 0.14) { why = NOSRC; got = rnd.Next(count); }
-            else if (kind == "craft" && y < 0.24) { why = CRAFT; got = 0; }
+            string why, outcome = "completed", cls = ""; ExpEndExtra extra = null; int got = count; double y = rnd.NextDouble();
+            if (kind == "gather" && needLv > tier) { why = TOOL; outcome = "blocked"; cls = "tool_weak"; got = 0; }
+            else if (y < 0.03) { why = "/ai stop"; outcome = "cancelled"; extra = new ExpEndExtra { by = EndBy.Host }; }
+            else if (y < 0.04) { why = "3 consecutive failures: 시간 초과"; outcome = "system"; }
+            else if (kind == "explore")
+            {
+                if (y < 0.4) { why = "nothing left to explore"; outcome = "exhausted"; }
+                else if (y < 0.45) { why = WAIT; outcome = "blocked"; cls = "only_wait"; }
+                else why = "replace";
+            }
+            else if (kind == "gather" && y < 0.14) { why = NOSRC; outcome = "blocked"; cls = "no_source"; got = rnd.Next(count); }
+            else if (kind == "craft" && y < 0.24) { why = CRAFT; outcome = "blocked"; cls = "cannot_craft"; got = 0; }
             else why = "goal done";
             if (why == "replace") { lastKey = key; replacing = g; continue; }
             var end = Now(r.Play); end.ore = item.EndsWith("Ore") ? oreNow(item) : -1;   // as AIExperience: only ores are measured directly
             if (kind == "craft" && r.Open != null) { var cs = craftNow(item); r.Open.craftMissing = cs.Item1; r.Open.craftStation = cs.Item2; }
-            r.GoalEnd(g, why, kind == "explore" || kind == "follow" ? -1 : got, end, AreaAt(r.Play));
+            r.GoalEnd(g, why, outcome, cls, kind == "explore" || kind == "follow" ? -1 : got, end, AreaAt(r.Play), extra);
             lastKey = key;
         }
         var endCond = Now(r.Play, true);

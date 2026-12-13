@@ -4,7 +4,7 @@
 #   `weapon … pick=slot0:CopperMiningPick why='…'` 줄에 곡괭이의 피해를 셀 수 있었는지(예상 처치 N초 / 피해를 셀 수 없음)가 나온다.
 #   볼 것: 곡괭이로 친 적의 체력이 주는지(round 줄 foeHp, `swing start` 뒤 체력), 15초 진척 없음으로 내려놓는지.
 #   도구 후보는 실기 확인 전까지 곡괭이·대형 망치만이다(HEAD 결정: 삽·괭이·드릴은 주 입력이 땅을 파거나 갈 수 있어 뺌).
-# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬; combatwatch.on · combatmeasure.on 없음).
+# 스위치: AIPlayers\testcmds.on 사용. combatmeasure.on 없이 실행한다.
 # 동굴인이 AI를 쫓거나 AI가 달아날 수 있으므로 적은 반경 100칸으로 치운다(그 안의 자연 적도 사라진다 — 끝나면 월드를 되돌린다).
 # 실행: /ai run cs-pickonly   멈추기: /ai run stop
 # 주의: equip·give … slot=N·take 줄은 입고 있던 장비와 그 칸의 물품, 가방의 무기·도구·음식을 없앤다(시험용 캐릭터로만).

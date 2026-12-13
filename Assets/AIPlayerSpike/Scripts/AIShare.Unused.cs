@@ -29,7 +29,7 @@ public static partial class AIShare
             t = AIChestRoles.SetUnused(t, rows, c.Key, true, Unix, "code"); st.Bases[mainId] = t;
             _rolesDirty = true; SaveRoles();
             AIPlayerSpikeMod.Log($"CHEST-ROLES {mainId}: {c.Key} → {t.Label(c.Key)} (an empty spare taken for the 안씀 pieces, 3-3)");
-            AIPlanner.AddEvent($"unused: 빈 상자 {c.X},{c.Y}을(를) {t.Label(c.Key)} 상자로 정함(안 쓰는 장비 모음, 누구나 꺼내 씀)", true);
+            AIPlanner.AddEventRecord(EventRecord.StorageUnusedChestAssigned(c.X, c.Y, t.RoleOf(c.Key)), force: true);
             return c;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("unused: the spare take failed", e); return null; }
@@ -47,7 +47,7 @@ public static partial class AIShare
             int waiting = 0;
             if (marks > 0 && !AIUnusedMove.HasRoom(rows, roles) && UnusedTakeSpare(baseId, rows, roles) == null) waiting = marks;
             UnusedWaitBoard.Shared.Set(baseId, "chest", waiting, NowMs);
-            if (waiting > 0 && waiting != _unusedSortSaid) { AIPlanner.AddEvent(AIUnusedMove.WaitEvent(waiting), true); AIPlayerSpikeMod.Log($"UNUSED-MOVE {AIAgent.Cur.Name}: {waiting} marked chest piece(s) wait — no [안 씀] room, no empty spare (Q5 (a))"); }
+            if (waiting > 0 && waiting != _unusedSortSaid) { AIPlanner.AddEventRecord(EventRecord.StorageUnusedNoRoom(waiting), force: true); AIPlayerSpikeMod.Log($"UNUSED-MOVE {AIAgent.Cur.Name}: {waiting} marked chest piece(s) wait — no [안 씀] room, no empty spare (Q5 (a))"); }
             _unusedSortSaid = waiting;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("unused: the sort's [안 씀] room failed", e); }

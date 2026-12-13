@@ -140,15 +140,24 @@ public static class AICombatFacts
     // m = EstimateLevelMult — the hit of an enemy whose damage is not known
     public static int LevelEstimate(int level, CombatScriptParams P) => R(Math.Max(1.0, Math.Pow(Math.Max(1, level), 1.15)) * 13.0 * P.EstimateLevelMult);
 
-    // 3.5.1-2 ③ (B3): a kind's largest record damage (normal difficulty) over its attacks that hit a player — melee, jump, range,
-    // charge, mortar (the record's mortar too); damageObject / touch / explode are left out. 0 none; kind: which attack
+    // Largest normal-difficulty record damage over player-hitting attacks, mortar, explosions, and explodeOnImpact pattern damage.
     public static int KindOneHit(GameFactsMonster gm, out string kind)
     {
         kind = ""; int best = 0;
         if (gm == null) return 0;
         foreach (var at in gm.attacks)
-            if (at.damage.HasValue && at.damage.Value > best && (at.kind == "melee" || at.kind == "jump" || at.kind == "range" || at.kind == "charge" || at.kind == "mortar")) { best = at.damage.Value; kind = at.kind; }
+        {
+            if (at.disabled == true || at.kind == "damageObject") continue;
+            if (at.damage.HasValue && at.damage.Value > best && (at.kind == "melee" || at.kind == "jump" || at.kind == "range" || at.kind == "charge" || at.kind == "mortar" || at.kind == "explode" || at.kind == "snake"))
+            {
+                best = at.damage.Value; kind = at.kind;
+            }
+        }
         if (gm.mortar != null && gm.mortar.damage.HasValue && gm.mortar.damage.Value > best) { best = gm.mortar.damage.Value; kind = "mortar"; }
+        foreach (var e in gm.explosions)
+            if (e.damage.HasValue && e.damage.Value > best) { best = e.damage.Value; kind = "explode"; }
+        foreach (var p in gm.patternDamages)
+            if (p.disabled != true && p.pattern == "explodeOnImpact.damage" && p.damage.HasValue && p.damage.Value > best) { best = p.damage.Value; kind = "explode"; }
         return best;
     }
 

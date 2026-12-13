@@ -54,12 +54,12 @@ public static class Live6FixTests
         Program.Check(!AIRunGate.GoalCheckDue(5179.0f, lastCheck) && AIRunGate.GoalCheckDue(5179.0f, AIRunGate.GoalCheckNow),
             "K4: before the fix the completion check of the new step was not due at 5179.0 (0.1 s after the last); pulled forward (GoalCheckNow) it is due at the first tick");
 
-        // wiring: SetGoal pulls the check forward (craftscript on); the brain tick checks completion before the rules' pick is applied;
+        // wiring: SetGoal pulls the check forward; the brain tick checks completion before the rules' pick is applied;
         // the blocked branch judges the completion first and only then the plan's C5 / the blocked end
         string goals = Src("AIGoals.cs"), loop = Src("AIBrain.Loop.cs"), cs = Src("AIBrain.CraftScript.cs");
         string set = Between(goals, "public static void SetGoal(World server, Entity player, GoalKind kind, ObjectID item, string itemName, int count, string source, string where, int keep, int slot,", "private static ChatKind HostGoalKind");
-        Program.Check(set.Contains("_needReason = \"새 목표\";\n        if (AITestSwitches.CraftScript) CheckSoon();"),
-            "K4 fix (1): a new step's completion is judged at the next tick (SetGoal → CheckSoon, craftscript on only)");
+        Program.Check(set.Contains("_needReason = \"새 목표\";\n        CheckSoon();"),
+            "K4 fix (1): a new step's completion is judged at the next tick (SetGoal → CheckSoon)");
         Program.Check(loop.IndexOf("goalDone = AIGoals.CheckDone(server, player, now);", StringComparison.Ordinal) >= 0
             && loop.IndexOf("goalDone = AIGoals.CheckDone(server, player, now);", StringComparison.Ordinal) < loop.IndexOf("StepScriptApply(server, player, now);", StringComparison.Ordinal),
             "K4: in the brain tick the completion check comes before the rules' pick is applied (so a pulled-forward check wins)");
@@ -74,15 +74,13 @@ public static class Live6FixTests
     static void K9()
     {
         // the no-goal idle gate: nothing running, no goal, nothing pending — held before; the idle work in charge lets it through
-        Program.Check(AIRunGate.IdleHold(false, true, false, false, false, false, false, false)
-            && AIRunGate.IdleHold(false, true, false, false, false, false, false, false, false)
-            && !AIRunGate.IdleHold(false, true, false, false, false, false, false, false, true),
-            "K9 fix: the no-goal idle gate holds as before, except while the idle work is in charge (then the build goes and the idle work picks)");
+        Program.Check(AIRunGate.IdleHold(false, true, false, false, false, false, false)
+            && !AIRunGate.IdleHold(false, true, false, false, false, true, false),
+            "K9. idle work permits a build even without a pending event");
         string loop = Src("AIBrain.Loop.cs"), pl = Src("AIPlanner.cs"), cs = Src("AIBrain.CraftScript.cs");
-        Program.Check(loop.Contains("if (AIRunGate.IdleHold(running, Goal.kind == GoalKind.None, _inCombat,\n            S._needEmergency, S._urgentCharge, _issuePending, _treeStepNext, ChoiceViewOpen, IdleInCharge || TidyWaitInCharge || DebtWorkReady()))"),   // 안 쓰는 물건 정리 X2 ⑥: 시험 원문 맞춤 (the 정리 전용 대기 too; false off)
-            "K9 wiring: the brain's idle gate is given the idle work's state (IdleInCharge: craftscript on, no goal, idle work active, no fight / list / test hold)");
-        Program.Check(loop.Contains("bool ssNow = StepScriptInCharge();") && Src("AIBrain.StepScript.cs").Contains("InCharge = () => CraftScriptInCharge || IdleInCharge || TidyWaitInCharge,"),   // 안 쓰는 물건 정리 X2 ⑥ 원문 맞춤   // 이동탐험 커밋 1: csNow is the area table's InCharge
-            "K9 wiring: no prefetch and no call cost while the idle work decides (it calls no model)");
+        Program.Check(loop.Contains("IdleInCharge || TidyWaitInCharge,") && loop.Contains("if (IdleHold(running))")
+            && Src("AIBrain.StepScript.cs").Contains("InCharge = () => CraftScriptInCharge || IdleInCharge || TidyWaitInCharge,"),
+            "K9. the preparation gate and the script owner include idle and tidy work");
         string start = Between(pl, "private static void IdleStart(World server, Entity player, string why, bool afterDone = false, bool endReport = true)", "\n    }\n");
         Program.Check(start.Contains("AIBrain.IdleWake();") && start.IndexOf("S.Idle.Start(", StringComparison.Ordinal) < start.IndexOf("AIBrain.IdleWake();", StringComparison.Ordinal)
             && cs.Contains("internal static void IdleWake() { _needCall = true; _needReason = IdleWakeReason; }"),
@@ -181,10 +179,10 @@ public static class Live6FixTests
             && inv.Contains("AIInventory.NoteFloor(_move.goal, words, put, _bagBefore >= 0 ? Math.Max(0, _bagBefore - put) : -1, _move.beforeFrom.objectID.ToString(), now, AIInventory.Info(_move.beforeFrom)?.isStackable != false, _move.beforeFrom.variation, _move.beforeFrom.amount);"),
             "G1-a wiring: the give skill keeps the bag count when the drop is sent; the floor note carries the units put down and the bag right after; the rules read the bag now with the same count");
         string loop = Src("AIBrain.Loop.cs");
-        Program.Check(loop.Contains("if (!S._needEmergency && !S._urgentCharge && (IdleRetryHold(now) || TidyWaitRetryHold(now))) return;")   // 안 쓰는 물건 정리 X2 ⑥: 원문 맞춤
+        Program.Check(loop.Contains("if (!S._needEmergency && (IdleRetryHold(now) || TidyWaitRetryHold(now))) return;")   // 안 쓰는 물건 정리 X2 ⑥: 원문 맞춤
             && cs.Contains("internal static bool IdleRetryHold(float now) => IdleInCharge && ")
-            && loop.IndexOf("if (!S._needEmergency && !S._urgentCharge && (IdleRetryHold(now) || TidyWaitRetryHold(now))) return;", StringComparison.Ordinal) > loop.IndexOf("if (AIRunGate.IdleHold(", StringComparison.Ordinal),
-            "G2-a: the wait after a stale idle pick holds only while the idle work is in charge (no fight, no open list, no goal) and never an emergency or a charge — the brain's _retryAt is not touched");
+            && loop.IndexOf("if (!S._needEmergency && (IdleRetryHold(now) || TidyWaitRetryHold(now))) return;", StringComparison.Ordinal) > loop.IndexOf("if (IdleHold(", StringComparison.Ordinal),
+            "G2-a: the wait after a stale idle pick holds only while the idle work is in charge (no fight, no open list, no goal) and never an emergency — the brain's _retryAt is not touched");
         Program.Check(inv.Contains("{(onFloor ? \" \" + AIGiveLimits.FloorMark : \"\")}") && AIGiveLimits.FloorMark == "— 바닥에 둠",
             "K9b wiring: the give skill's floor end carries the reason mark");
         // 검수 G5: the floor record is the plan's (its source), not the last bag goal's

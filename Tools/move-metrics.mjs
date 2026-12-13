@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // move-metrics.mjs — 이동·탐험 실기의 잣대를 한 판의 Player.log와 장면 기록에서 뽑는다 (이동탐험 실기 2026-11-13, live-plan.md 2-2).
-// 켠 쪽(이동 스크립트 — 실기 2 뒤 기본 켬, movescript.off로 끔 / roommodel.on)과 끈 쪽에 같은 코드를 쓴다: 몸의 자리와 새로 본 칸은 판단 요청이 아니라 장면 파일의
-// 일지에서 읽으므로(요청을 안 보내는 준비에서도 남음) 판단모델을 부르지 않는 쪽도 같은 식으로 나온다.
+// 몸의 자리와 새로 본 칸은 상태·기억 일지에서, 스크립트 선택과 재계획은 Player.log에서 읽는다.
+// 이전 기록에 요청 시각이 있으면 두 시계를 대조한다.
 //
 //   node Tools/move-metrics.mjs <Player.log> <scenes-*.jsonl[.gz]> [--agent gemini] [--scene <이름>]… [--label <판>]
 //                               [--json <out.json>] [--tsv] [--trk <dir>]
@@ -11,27 +11,26 @@
 // 구간: Player.log의 'TEST-ONLY scene begin name=<이름>' ~ '… end name=<이름>' (AITestControl, Tools/scene-filter.mjs와 같은 표지).
 //   같은 이름을 여러 번 돌렸으면 구간이 여럿(이름#2 …). 끝 표지가 없으면 다음 begin이나 로그 끝까지(open).
 // 장면 파일에서 (그 멤버의 일지 줄만):
-//   자리·시각   {"j":"state"}의 s:AIMotion.State.lastT(시각, Player.log t=와 같은 시계 — 아래 '시계' 줄이 그 판에서 확인),
+//   자리·시각   {"j":"state"}의 s:AIMotion.State.lastT(시각, Player.log t=와 같은 시계),
 //               lastPos([x,y,z]; 안 바뀌면 줄에 없어 앞 값을 씀), trail([{Item1:t,Item2:[x,y,z]}] 지난 0.3초쯤의 촘촘한 궤적)
 //   새로 본 칸  {"j":"mem"}의 AITravel.State.Map|{"X":..,"Y":..} 열쇠가 처음 나온 것 — 그 멤버의 첫 관측 줄(reset: 그때까지의 지도 전체 =
 //               불러온 탐색 기억 + 그 전에 본 것)은 바탕이라 안 세고, 그 뒤 줄에 처음 나온 열쇠만 셈(값만 바뀐 칸은 안 셈). 시각은 같은 관측의
 //               state 줄 lastT(mem 줄에는 시각이 없고, 한 관측에서 state 줄이 mem 줄 앞에 쓰임)
 // 잣대(구간마다):
 //   새칸        구간 안에 처음 본 칸 수(그중 걷는 칸), 60초 창별(0~60/60~120/…), 60초당(= 새칸 ÷ 걸린 초 × 60)
-//   상자        구간 첫 자리부터의 자리 범위(x·z 어느 쪽이든)가 12칸을 처음 넘은 시각 − 구간 시작 (AINoProgress.BoxTiles와 같은 상자)
+//   상자        구간 첫 자리부터의 자리 범위(x·z 어느 쪽이든)가 12칸을 처음 넘은 시각 − 구간 시작
 //   걸음        표본을 이은 꺾은선 길이(칸). walk2s는 같은 꺾은선을 2초 간격으로 다시 표본한 길이 — 두 쪽의 관측 간격이
 //               달라도 같은 간격으로 견주는 값. 효율 = walk2s ÷ 새칸. 순간이동(두 표본 사이 8칸 넘게, 초당 7칸보다 빠르게 — 걷는 속도는 초당 6.4칸까지였음)은 빼고 따로 셈.
 //               쓰러진 뒤 먼 곳에서 다시 서는 것처럼 느린 자리 바뀜은 못 가려 걸음에 들어감(쓰러짐 수를 함께 봄)
 //   되밟음      꺾은선을 0.25칸씩 따라가며 칸마다 떠난 시각을 적고, 10초 넘게 떠났던 칸에 다시 들어선 횟수
-//   판단        'DECISION #n SEND'(판단모델 호출; 전투 계기 '전투 중 계속 다시 판단·긴급:·새 적 보임·체력 감소'를 뺀 수와
-//               COMBAT MODE 밖 수를 따로), 'DECISION #n SCRIPT rule=… area=…'(스크립트 고름; area= 없는 줄은 채집 = gather)
-//   위쪽        'SCRIPT-REPLAN #n'(area별), 장면 파일의 답 kind=request_plan, 'TEST-ONLY upper off: report … dropped'
+//   스크립트    'DECISION #n SCRIPT rule=… area=…' (area= 없는 채집은 gather)
+//   위쪽        'SCRIPT-REPLAN #n'(area별), 'TEST-ONLY upper off: report … dropped'
 //   사고        exception(대소문자 무시, 모든 줄), 'Killing player because stuck', 'VITALS: DOWN'
 // 점검표용 세기: TRAVEL-ENTER 줄(repeat A<->A, repeat 전체, step-back-ignored, cross-dip-ignored(실기 1 D1: 들어섬 아님), bounce-ignored, mode=Wander), halt= 값별,
 //   stood=, '[M-포기한땅뿐:'·'(M-포기한땅뿐:', rule=M-탐색멈춤·M-파서나감, '폭발성 벽을 부수는 길…뺀 선택지' 줄,
 //   M-파서나감 줄 안의 '폭발성 벽', running=travel: 인 판단의 SCRIPT-REPLAN area=move, COMBAT MODE 안의 area=move 고름,
-//   prep=(SEND / SCRIPT 따로)·'PREP finished work= maxSlice='·HITCH(그 멤버가 sections에 든 것)·PERF의 그 멤버 avg/max,
-//   'ANALYSIS …s: n= avg= max='(분석 시간 요약 줄 — roommodel.on·analysisms.on 가운데 하나가 있거나 이동 스크립트가 켜졌을 때(기본)만 찍힘).
+//   SCRIPT prep=·'PREP finished work= maxSlice='·HITCH(그 멤버가 sections에 든 것)·PERF의 그 멤버 avg/max,
+//   'ANALYSIS …s: n= avg= max='(분석 시간 요약 줄 — roommodel.on·analysisms.on 설정도 확인).
 // 못 세는 것: '직전 분석으로는 같은 방이던 들어섬'은 로그에 그 사실(직전 분석이 두 칸을 한 방으로 읽었는지)이 없어 여기서 못 센다.
 //   --trk <dir>가 구간마다 <판>-<구간>.trk(지도 일지 + 관측마다의 몸 칸; room-track.mjs와 같은 꼴)를 쓰고,
 //   'dotnet run -c Release --project Tools/core-tests -- --room-track <dir>'가 분석을 다시 돌려 그 수를 낸다.
@@ -78,9 +77,8 @@ export function readLog(text) {
 // ---- the scene file: the journal lines of one member (state: clock + position; mem: the travel map), the requests' clocks
 export function readScenes(buf, agent) {
   if (buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf, { maxOutputLength: 4 * 1024 * 1024 * 1024 - 1 });
-  const out = { name: '', obs: [], pts: [], cells: [], reqs: [], plans: [], stateLines: 0, memLines: 0, mapOrder: [] };
+  const out = { name: '', obs: [], pts: [], cells: [], reqs: [], stateLines: 0, memLines: 0, mapOrder: [] };
   const known = new Set(); let lastT = null, pos = null, start = 0;
-  const reqT = new Map();
   while (start < buf.length) {
     let end = buf.indexOf(10, start); if (end < 0) end = buf.length;
     const head = buf.toString('utf8', start, Math.min(end, start + 24));
@@ -111,17 +109,12 @@ export function readScenes(buf, agent) {
       }
       continue;
     }
-    if (head.startsWith('{"ev":"answer"')) {
-      let d; try { d = JSON.parse(buf.toString('utf8', lineAt, end)); } catch { continue; }
-      if (d.kind === 'request_plan' && typeof d.id === 'string' && d.id.startsWith(agent + '-')) out.plans.push(reqT.get(d.id) ?? -1);
-      continue;
-    }
     if (head.startsWith('{"v":')) {   // a scene (one sent request): only its header is read, never the whole line
       const h = buf.toString('utf8', lineAt, Math.min(end, lineAt + 1200));
       const a = /"agent":"([^"]*)"/.exec(h); if (!a || a[1] !== agent) continue;
-      const id = /"id":"([^"]*)"/.exec(h), req = /"req":(\d+)/.exec(h), tObs = /"tObs":(-?[\d.]+)/.exec(h), tSend = /"tSend":(-?[\d.]+)/.exec(h), nm = /"name":"([^"]*)"/.exec(h);
+      const req = /"req":(\d+)/.exec(h), tObs = /"tObs":(-?[\d.]+)/.exec(h), tSend = /"tSend":(-?[\d.]+)/.exec(h), nm = /"name":"([^"]*)"/.exec(h);
       if (nm && !out.name) out.name = nm[1];
-      if (req && tSend) { out.reqs.push({ req: Number(req[1]), tObs: tObs ? Number(tObs[1]) : null, tSend: Number(tSend[1]), lastT }); if (id) reqT.set(id[1], Number(tSend[1])); }
+      if (req && tSend) out.reqs.push({ req: Number(req[1]), tObs: tObs ? Number(tObs[1]) : null, tSend: Number(tSend[1]), lastT });
     }
   }
   out.pts.sort((a, b) => a[0] - b[0]);
@@ -185,7 +178,7 @@ function measure(seg, log, sc, name) {
   const obs = sc.obs.filter(o => o[0] >= seg.t0 && o[0] <= seg.t1), gaps = []; for (let i = 1; i < obs.length; i++) gaps.push(obs[i][0] - obs[i - 1][0]);
   Object.assign(m, { boxExitSeconds: w.boxExit, walk: w.walk, walk2s: w.walk2s, efficiency: m.newCells > 0 ? r2(w.walk2s / m.newCells) : null, retrace: w.retrace, tilesStoodOn: w.tiles, span: w.span, teleports: w.teleports,
     start: w.start, end: w.end, observations: obs.length, obsGap: stat(gaps), samples: w.samples });
-  // decisions
+  // The older SEND and COMBAT-CHOICE lines have no bearing on script picks or upper reports.
   const sends = { all: 0, prefetch: 0, nonCombatTrigger: 0, outsideCombatMode: 0 }, script = { all: 0, byArea: {}, byRule: {} }, replan = { all: 0, byArea: {}, texts: [] };
   const halt = {}, stood = [], prepSend = [], prepScript = [], prepWork = [], prepSlice = [], enter = { lines: 0, entries: 0, repeatSame: 0, repeatAll: 0, repeatVisits: 0, stepBack: 0, crossDip: 0, bounce: 0, wander: 0, flips: 0 };
   const counts = { givenUpPick: 0, givenUpStand: 0, stopSearch: 0, digOut: 0, digOutExplosive: 0, explosiveLeftOut: 0, replanWhileTravel: 0, moveInCombat: 0, dropped: 0, discard: 0, noprogress: 0, blocked: 0, upperDropped: 0, mix: 0, combatChoice: 0, combatModes: 0 };
@@ -211,8 +204,8 @@ function measure(seg, log, sc, name) {
       const p = / prep=([\d.]+)ms\[/.exec(s); if (p) prepSend.push(Number(p[1]));
       continue;
     }
-    if ((x = /^DECISION #(\d+) SCRIPT rule=(\S+) pick=\[([^\]]*)\]/.exec(s))) {
-      const area = (/ area=(\w+)$/.exec(s) || [, 'gather'])[1], rule = x[2];
+    if ((x = /^DECISION #(\d+) SCRIPT rule=(\S+) (?:kind=\S+ )?pick=\[([^\]]*)\]/.exec(s))) {
+      const area = (/ area=(\S+)$/.exec(s) || [, 'gather'])[1], rule = x[2];
       script.all++; inc(script.byArea, area); inc(script.byRule, rule);
       if (!first) first = `SCRIPT ${rule} [${x[3]}]`;
       const run = (/ running=(\S+) prep=/.exec(s) || [])[1]; if (run) running.set(x[1], run);
@@ -228,7 +221,6 @@ function measure(seg, log, sc, name) {
       continue;
     }
     if (/^DECISION #\d+ MIX by=/.test(s)) { counts.mix++; continue; }
-    if ((x = /^DECISION #\d+ RESULT choice=\S+ \((.*?)\) top=/.exec(s))) { if (!first) first = 'MODEL ' + x[1].slice(0, 60); continue; }
     if (/^DECISION #\d+ SCRIPT dropped /.test(s)) { counts.dropped++; continue; }
     if (/^DECISION #\d+ SCRIPT DISCARD: /.test(s)) { counts.discard++; continue; }
     if ((x = /^SCRIPT-REPLAN #\d+ \((?:decision #(\d+)|MIX, before decision #\d+)\): (.*?)(?: area=(\w+))?$/.exec(s))) {
@@ -259,8 +251,7 @@ function measure(seg, log, sc, name) {
       }
     }
   }
-  const plans = sc.plans.filter(t => t >= seg.t0 && t <= seg.t1).length;
-  Object.assign(m, { first, modelCalls: sends, scriptPicks: script, upper: { scriptReplan: replan.all, byArea: replan.byArea, requestPlanAnswers: plans, upperOffDropped: counts.upperDropped, texts: replan.texts },
+  Object.assign(m, { first, modelCalls: sends, scriptPicks: script, upper: { scriptReplan: replan.all, byArea: replan.byArea, upperOffDropped: counts.upperDropped, texts: replan.texts },
     trouble: { exceptions, stuck, downs }, travelEnter: enter, halt, stood: stat(stood),
     check: { givenUpPick: counts.givenUpPick, givenUpStand: counts.givenUpStand, stopSearch: counts.stopSearch, digOut: counts.digOut, digOutExplosive: counts.digOutExplosive, explosiveLeftOut: counts.explosiveLeftOut,
       replanWhileTravel: counts.replanWhileTravel, moveInCombat: counts.moveInCombat, scriptDropped: counts.dropped, scriptDiscard: counts.discard, noprogress: counts.noprogress, blocked: counts.blocked, mix: counts.mix,
@@ -272,7 +263,7 @@ function measure(seg, log, sc, name) {
 
 export function metrics(logText, sceneBuf, opt = {}) {
   const agent = opt.agent || 'gemini', log = readLog(logText), sc = readScenes(sceneBuf, agent);
-  const name = opt.name || sc.name || agent[0].toUpperCase() + agent.slice(1);
+  const name = opt.name || sc.name || (agent === 'gpt' ? 'ChatGPT' : agent[0].toUpperCase() + agent.slice(1));
   // the clocks: a request's send time in the scene file beside the t= of its 'DECISION #n SEND' line; the journal's lastT beside the request's observation time
   const sendT = new Map(); for (const l of log.lines) if (l.who === name) { const x = /^DECISION #(\d+) SEND/.exec(l.msg); if (x && !sendT.has(Number(x[1]))) sendT.set(Number(x[1]), l.t); }
   const dSend = [], dObs = [];
@@ -301,7 +292,7 @@ const n = v => v == null ? '-' : String(v);
 const COLS = [
   ['장면', m => m.scene + (m.run > 1 ? '#' + m.run : '') + (m.open ? '(open)' : '')], ['초', m => n(m.seconds)], ['새칸', m => n(m.newCells)], ['걷는', m => n(m.newWalkable)], ['60초당', m => n(m.newPer60)],
   ['창별', m => m.newPerWindow.join('/')], ['상자초', m => n(m.boxExitSeconds)], ['걸음', m => n(m.walk)], ['2초걸음', m => n(m.walk2s)], ['효율', m => n(m.efficiency)], ['되밟음', m => n(m.retrace)],
-  ['모델', m => n(m.modelCalls.all)], ['전투밖', m => n(m.modelCalls.nonCombatTrigger)], ['스크립트', m => n(m.scriptPicks.all)], ['move', m => n(m.scriptPicks.byArea.move || 0)], ['위쪽', m => n(m.upper.scriptReplan + m.upper.requestPlanAnswers)],
+  ['스크립트', m => n(m.scriptPicks.all)], ['move', m => n(m.scriptPicks.byArea.move || 0)], ['위쪽', m => n(m.upper.scriptReplan)],
   ['예외', m => n(m.trouble.exceptions)], ['갇힘', m => n(m.trouble.stuck)], ['쓰러짐', m => n(m.trouble.downs)],
 ];
 export function tsv(r) { return [COLS.map(c => c[0]).join('\t'), ...r.scenes.map(m => COLS.map(c => c[1](m)).join('\t'))].join('\n'); }
@@ -312,8 +303,10 @@ function table(rows) {
 }
 export function report(r) {
   const o = [];
-  o.push(`MOVE-METRICS ${r.label ? r.label + ' ' : ''}${r.name}(${r.agent}) code=${r.code || '?'} switches=[${r.switches.join('; ') || 'move script · room model · analysis ms 줄 없음(기본 켬 이전 코드의 끈 판 — 이제는 move script ON/OFF 줄이 늘 있음)'}]`);
-  o.push(`시계: SEND 줄 t= 대 장면 tSend ${r.clock.pairs}쌍 |차| 중앙 ${n(r.clock.sendDiffMedian)}s 최대 ${n(r.clock.sendDiffMax)}s; 일지 lastT 대 요청 tObs ${r.clock.journalPairs}쌍 중앙 ${n(r.clock.journalDiffMedian)}s 최대 ${n(r.clock.journalDiffMax)}s`);
+  o.push(`MOVE-METRICS ${r.label ? r.label + ' ' : ''}${r.name}(${r.agent}) code=${r.code || '?'} switches=[${r.switches.join('; ') || '관련 설정 로그 없음'}]`);
+  if (r.clock.pairs || r.clock.journalPairs) {
+    o.push(`이전 기록의 시계 대조  SEND와 tSend ${r.clock.pairs}쌍, 차이 중앙 ${n(r.clock.sendDiffMedian)}s 최대 ${n(r.clock.sendDiffMax)}s. 일지 lastT와 tObs ${r.clock.journalPairs}쌍, 중앙 ${n(r.clock.journalDiffMedian)}s 최대 ${n(r.clock.journalDiffMax)}s`);
+  } else o.push('시계 대조 불가 (비교할 시각 쌍이 없음)');
   o.push(`원천: 로그 ${r.source.logLines}줄, state 일지 ${r.source.stateLines}줄, mem 일지 ${r.source.memLines}줄, 지도 칸 처음 ${r.source.mapCellsAtStart} + 판 중 ${r.source.mapCellsNew}; 로그의 장면 ${r.source.scenesInLog.join(' ') || '없음'}`);
   if (!r.scenes.length) { o.push('구간 없음'); return o.join('\n'); }
   o.push(''); o.push(table([COLS.map(c => c[0]), ...r.scenes.map(m => COLS.map(c => c[1](m)))]));
@@ -321,15 +314,16 @@ export function report(r) {
     const c = m.check, e = m.travelEnter, p = m.perf;
     o.push(''); o.push(`[${m.scene}${m.run > 1 ? '#' + m.run : ''}] t=${m.t0}~${m.t1}${m.open ? ' (끝 표지 없음)' : ''} 자리 ${m.start ? m.start.join(',') : '-'} → ${m.end ? m.end.join(',') : '-'} 범위 ${n(m.span)}칸, 관측 ${m.observations}번(간격 중앙 ${n(m.obsGap.median)}s 최대 ${n(m.obsGap.max)}s), 선 칸 ${m.tilesStoodOn}, 순간이동 ${m.teleports}`);
     o.push(`  첫 고름: ${m.first || '-'}`);
-    o.push(`  판단모델 SEND ${m.modelCalls.all}(미리 ${m.modelCalls.prefetch}, 전투 계기 뺌 ${m.modelCalls.nonCombatTrigger}, COMBAT MODE 밖 ${m.modelCalls.outsideCombatMode}); 스크립트 고름 ${m.scriptPicks.all} area[${kv(m.scriptPicks.byArea)}] rule[${kv(m.scriptPicks.byRule)}]`);
-    o.push(`  위쪽: SCRIPT-REPLAN ${m.upper.scriptReplan} [${kv(m.upper.byArea)}], request_plan 답 ${m.upper.requestPlanAnswers}, upper off로 버린 보고 ${m.upper.upperOffDropped}`);
+    if (m.modelCalls.all || c.combatChoices) o.push(`  이전 로그의 SEND ${m.modelCalls.all}, COMBAT-CHOICE ${c.combatChoices}`);
+    o.push(`  스크립트 고름 ${m.scriptPicks.all} area[${kv(m.scriptPicks.byArea)}] rule[${kv(m.scriptPicks.byRule)}]`);
+    o.push(`  위쪽: SCRIPT-REPLAN ${m.upper.scriptReplan} [${kv(m.upper.byArea)}], upper off로 버린 보고 ${m.upper.upperOffDropped}`);
     for (const t of m.upper.texts) o.push(`    ${t}`);
     o.push(`  TRAVEL-ENTER ${e.lines}줄: 들어섬 ${e.entries}, repeat A<->A ${e.repeatSame}, repeat 전체 ${e.repeatAll}(x합 ${e.repeatVisits}), step-back-ignored ${e.stepBack}, cross-dip-ignored ${e.crossDip}, bounce-ignored ${e.bounce}, mode=Wander ${e.wander}, 되돌이(10초 안 a->b->a) ${e.flips}`);
     o.push(`  halt[${kv(m.halt)}] stood n=${m.stood.n} 중앙 ${n(m.stood.median)}s 최대 ${n(m.stood.max)}s`);
-    o.push(`  [M-포기한땅뿐] 고름 줄 ${c.givenUpPick}, 선 줄 ${c.givenUpStand}; M-탐색멈춤 ${c.stopSearch}; M-파서나감 ${c.digOut}(그 줄에 '폭발성 벽' ${c.digOutExplosive}); 폭발성 벽 뺀 선택지 줄 ${c.explosiveLeftOut}; running=travel: 중 REPLAN area=move ${c.replanWhileTravel}; 전투 중 area=move ${c.moveInCombat}(COMBAT MODE ${c.combatModes}번, COMBAT-CHOICE ${c.combatChoices})`);
+    o.push(`  [M-포기한땅뿐] 고름 줄 ${c.givenUpPick}, 선 줄 ${c.givenUpStand}; M-탐색멈춤 ${c.stopSearch}; M-파서나감 ${c.digOut}(그 줄에 '폭발성 벽' ${c.digOutExplosive}); 폭발성 벽 뺀 선택지 줄 ${c.explosiveLeftOut}; running=travel: 중 REPLAN area=move ${c.replanWhileTravel}; 전투 중 area=move ${c.moveInCombat}(COMBAT MODE ${c.combatModes}번)`);
     o.push(`  SCRIPT dropped ${c.scriptDropped}, DISCARD ${c.scriptDiscard}, MIX ${c.mix}, NOPROGRESS ${c.noprogress}, SCRIPT-BLOCKED ${c.blocked}; 예외 ${m.trouble.exceptions}, 갇힘 ${m.trouble.stuck}, 쓰러짐 ${m.trouble.downs}`);
-    o.push(`  prep= SEND n=${p.prepSend.n} 중앙 ${n(p.prepSend.median)} 최대 ${n(p.prepSend.max)}ms; SCRIPT n=${p.prepScript.n} 중앙 ${n(p.prepScript.median)} 최대 ${n(p.prepScript.max)}ms; PREP work n=${p.prepWork.n} 중앙 ${n(p.prepWork.median)} 최대 ${n(p.prepWork.max)}ms, maxSlice 중앙 ${n(p.prepMaxSlice.median)} 최대 ${n(p.prepMaxSlice.max)}ms`);
-    o.push(`  HITCH ${p.hitch}(이 멤버가 든 것 ${p.hitchWithMe}, 최대 ${n(p.hitchMaxMs)}ms); PERF ${r.name} avg 중앙 ${n(p.perfAvgMs)}ms, max 최대 ${n(p.perfMaxMs)}ms; 분석 ${p.analysis ? `${p.analysis.n}번 평균 ${n(p.analysis.avgMs)}ms 최대 ${n(p.analysis.maxMs)}ms (요약 ${p.analysis.lines}줄, model ${kv(p.analysis.model)})` : 'ANALYSIS 줄 없음(analysisms.on·roommodel.on 없고 이동 스크립트 끔)'}`);
+    o.push(`  SCRIPT prep n=${p.prepScript.n} 중앙 ${n(p.prepScript.median)} 최대 ${n(p.prepScript.max)}ms; PREP work n=${p.prepWork.n} 중앙 ${n(p.prepWork.median)} 최대 ${n(p.prepWork.max)}ms, maxSlice 중앙 ${n(p.prepMaxSlice.median)} 최대 ${n(p.prepMaxSlice.max)}ms`);
+    o.push(`  HITCH ${p.hitch}(이 멤버가 든 것 ${p.hitchWithMe}, 최대 ${n(p.hitchMaxMs)}ms); PERF ${r.name} avg 중앙 ${n(p.perfAvgMs)}ms, max 최대 ${n(p.perfMaxMs)}ms; 분석 ${p.analysis ? `${p.analysis.n}번 평균 ${n(p.analysis.avgMs)}ms 최대 ${n(p.analysis.maxMs)}ms (요약 ${p.analysis.lines}줄, model ${kv(p.analysis.model)})` : 'ANALYSIS 줄 없음'}`);
   }
   return o.join('\n');
 }
@@ -337,9 +331,9 @@ export function report(r) {
 // ---- two sides beside each other: every scene name both have; several runs of a side give the median and the values
 const CMP = [
   ['걸린 초', m => m.seconds], ['새로 본 칸', m => m.newCells], ['60초당 새 칸', m => m.newPer60], ['상자 벗어난 초', m => m.boxExitSeconds], ['걸음(칸)', m => m.walk], ['2초 걸음(칸)', m => m.walk2s], ['걸음 효율', m => m.efficiency],
-  ['되밟음', m => m.retrace], ['관측 간격 중앙 s', m => m.obsGap.median], ['판단모델 SEND', m => m.modelCalls.all], ['SEND 전투 계기 뺌', m => m.modelCalls.nonCombatTrigger], ['스크립트 고름', m => m.scriptPicks.all], ['고름 area=move', m => m.scriptPicks.byArea.move || 0],
-  ['위쪽 요청', m => m.upper.scriptReplan + m.upper.requestPlanAnswers], ['TRAVEL-ENTER 들어섬', m => m.travelEnter.entries], ['repeat A<->A', m => m.travelEnter.repeatSame], ['step-back-ignored', m => m.travelEnter.stepBack], ['cross-dip-ignored', m => m.travelEnter.crossDip], ['되돌이', m => m.travelEnter.flips],
-  ['prep SEND 중앙 ms', m => m.perf.prepSend.median], ['prep SCRIPT 중앙 ms', m => m.perf.prepScript.median], ['PREP work 최대 ms', m => m.perf.prepWork.max], ['HITCH', m => m.perf.hitch], ['HITCH 이 멤버', m => m.perf.hitchWithMe],
+  ['되밟음', m => m.retrace], ['관측 간격 중앙 s', m => m.obsGap.median], ['스크립트 고름', m => m.scriptPicks.all], ['고름 area=move', m => m.scriptPicks.byArea.move || 0],
+  ['위쪽 요청', m => m.upper.scriptReplan], ['TRAVEL-ENTER 들어섬', m => m.travelEnter.entries], ['repeat A<->A', m => m.travelEnter.repeatSame], ['step-back-ignored', m => m.travelEnter.stepBack], ['cross-dip-ignored', m => m.travelEnter.crossDip], ['되돌이', m => m.travelEnter.flips],
+  ['prep SCRIPT 중앙 ms', m => m.perf.prepScript.median], ['PREP work 최대 ms', m => m.perf.prepWork.max], ['HITCH', m => m.perf.hitch], ['HITCH 이 멤버', m => m.perf.hitchWithMe],
   ['분석 평균 ms', m => m.perf.analysis ? m.perf.analysis.avgMs : null], ['분석 최대 ms', m => m.perf.analysis ? m.perf.analysis.maxMs : null], ['예외', m => m.trouble.exceptions], ['갇힘', m => m.trouble.stuck], ['쓰러짐', m => m.trouble.downs],
 ];
 export function compare(sides, names) {
@@ -418,7 +412,7 @@ function selftest() {
     [m.retrace === 11, 'walked back onto the 11 tiles left more than 10 s before (0..10; 11..13 were left less than 10 s before)'],
     [m.modelCalls.all === 3 && m.modelCalls.prefetch === 1 && m.modelCalls.nonCombatTrigger === 2 && m.modelCalls.outsideCombatMode === 2, 'model calls: all, prefetch, without combat triggers, outside combat mode (another member not counted)'],
     [m.scriptPicks.all === 7 && m.scriptPicks.byArea.move === 5 && m.scriptPicks.byArea.gather === 1 && m.scriptPicks.byArea.craft === 1 && m.scriptPicks.byRule['M-파서나감'] === 1, 'script picks by area (no area= is gather) and rule'],
-    [m.upper.scriptReplan === 1 && m.upper.byArea.move === 1 && m.upper.requestPlanAnswers === 1 && m.upper.upperOffDropped === 1, 'upper requests'],
+    [m.upper.scriptReplan === 1 && m.upper.byArea.move === 1 && !('requestPlanAnswers' in m.upper) && m.upper.upperOffDropped === 1, 'only script replans count toward upper requests, even with a historical answer'],
     [m.trouble.exceptions === 1 && m.trouble.stuck === 1 && m.trouble.downs === 1, 'exception, stuck, down'],
     [e.lines === 5 && e.entries === 2 && e.repeatSame === 1 && e.repeatAll === 2 && e.repeatVisits === 5 && e.stepBack === 1 && e.bounce === 1 && e.wander === 1 && e.flips === 1, 'TRAVEL-ENTER: entries, repeat A<->A, step-back-ignored, bounce-ignored, Wander, flips'],
     [m.halt.Fork === 2 && m.halt.Loop === 1 && m.halt['-'] === 4 && m.stood.n === 1 && m.stood.max === 1.5, 'halt= by value, stood='],
@@ -426,8 +420,24 @@ function selftest() {
     [p.prepSend.n === 3 && p.prepSend.median === 40 && p.prepScript.n === 7 && p.prepScript.max === 12 && p.prepWork.max === 42.5 && p.prepMaxSlice.max === 9.5, 'prep= of SEND and SCRIPT lines, PREP finished'],
     [p.hitch === 2 && p.hitchWithMe === 1 && p.hitchMaxMs === 80 && p.perfAvgMs === 0.2 && p.perfMaxMs === 7.5, 'HITCH (with this member) and PERF'],
     [p.analysis && p.analysis.n === 40 && p.analysis.avgMs === 3.5 && p.analysis.maxMs === 9.5 && t2.perf.analysis === null, 'ANALYSIS summary lines (none without the switch)'],
-    [m.first === 'MODEL 통로 탐색 — 남쪽', 'the first pick'],
+    [m.first === 'SCRIPT M-걸어서새곳 [travel_turn travel:area:1:2,3]', 'the first pick'],
   ];
+  // Same run on the current journal format, without any request headers or answers.
+  const journals = scene.split('\n').filter(line => line.startsWith('{"j":')).join('\n');
+  const current = log.split('\n').filter(line => !/ (SEND|RESULT|COMBAT-CHOICE) /.test(line)).join('\n')
+    .replace('combat choices only until', 'combat mode active until').replace('; choices 1', '');
+  const jr = metrics(current, zlib.gzipSync(journals), { agent: 'bot' });
+  const jm = jr.scenes[0];
+  checks.push([jr.name === 'Bot' && jr.clock.pairs === 0 && jr.clock.journalPairs === 0
+    && jr.clock.sendDiffMax === null && jr.clock.journalDiffMax === null && report(jr).includes('시계 대조 불가')
+    && jm.modelCalls.all === 0 && jm.check.combatChoices === 0 && jm.first === m.first
+    && jm.walk === m.walk && jm.walk2s === m.walk2s && jm.newCells === m.newCells && jm.newWalkable === m.newWalkable
+    && jm.observations === m.observations && jm.retrace === m.retrace && jm.scriptPicks.all === m.scriptPicks.all
+    && jm.upper.scriptReplan === 1 && jm.upper.byArea.move === 1 && jm.perf.hitchWithMe === 1 && jm.trouble.downs === 1,
+    'state and memory journals alone preserve motion and script statistics without a clock comparison']);
+  const gpt = metrics(current.replaceAll('@Bot ', '@ChatGPT '), Buffer.from(journals.replaceAll('"a":"bot"', '"a":"gpt"')), { agent: 'gpt' });
+  checks.push([gpt.name === 'ChatGPT' && gpt.scenes[0].scriptPicks.all === 7 && gpt.scenes[0].newCells === 6
+    && gpt.scenes[0].walk === m.walk, 'journal member id gpt matches Player.log @ChatGPT without request headers']);
   // 실기 1 D1 (5d38d788): the same run with a corner of the room beside stepped on while crossing — counted apart, not an entry, no flip
   const dipLine = L(107.5, 'TRAVEL-ENTER 1->3 at (2,-1) mode=Cross cross-dip-ignored (crossing to (2,-3), 0.3s and 1 cell from (2,0))');
   const ed = metrics(log.replace(L(108, 'TRAVEL-ENTER repeat'), dipLine + '\n' + L(108, 'TRAVEL-ENTER repeat')), Buffer.from(scene), { agent: 'bot', label: 'self' }).scenes[0].travelEnter;

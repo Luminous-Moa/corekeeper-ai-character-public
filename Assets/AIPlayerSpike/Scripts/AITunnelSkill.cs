@@ -3,14 +3,12 @@ using System.Collections.Generic;
 using PugTilemap;
 using Unity.Entities;
 using Unity.Mathematics;
-using Unity.Transforms;
 using UnityEngine;
 
 // --------------------------------------------------------------------------------------------- tunnel skill
 
 // Digs toward a target: mines the next wall on the planned route, walks when the route is open, replans after every
-// step. Done when the target wall is gone (wall target), the AI is next to the target (walkable target), or — for a
-// creature — when the route is open (attacking is a separate decision).
+// step. Finish when the target wall is gone, the destination is reached or the route is open if that is sufficient.
 public class TunnelSkill : AISkill
 {
     private int2 _target;   // (crossfill2 검수 I4: may move beside an object once — RetargetBeside)
@@ -32,8 +30,13 @@ public class TunnelSkill : AISkill
     // 이동탐험 커밋 5 검수 1 K1: read only — the move rules see a destination walk's progress while it runs (the plan it follows now, walls broken so far)
     internal TunnelPlan PlanNow => _plan;
     internal int WallsMined => _wallsMined;
+    internal int CrossFilled => _crossFilled;
+    private bool _lastPlanUnseen;
+    private bool _tripStopUnseen;
+    public override bool FailedUnseen => Status == SkillStatus.Failed
+        && (_lastPlanUnseen || _tripStopUnseen || (_trip != null && _trip.Stop != null && _lastFacts.Unknown > 0));
 
-    // 제작대-놓기 실게임 D1 (코어-안전지대와 맞춘 조건): a goto / place / home walk or an enemy dig (its option set this; null = no check). A route
+    // 제작대-놓기 실게임 D1 (코어-안전지대와 맞춘 조건): a goto / place / home walk (its option set this; null = no check). A route
     // replanned while running onto edge walls the option did not state stops here with the edge sentence (the decision
     // gets it back); the same edge walls the option stated go on.
     public List<int2> EdgeOk;
@@ -53,17 +56,12 @@ public class TunnelSkill : AISkill
     // 기지 설계 review-b9-fix 꼭 2: the walk to a base design slot was offered on a walk-only way (6.1 '기지 안은 벽 뚫기 0'): every plan of
     // this walk is walk-only too (AITunnel.Plan walkOnly) — no wall is broken; no such way any more: it fails (the hook leaves the slot out)
     public bool WalkOnly;
-    // Combat breach walk: skips 20-tile dig-fill and leaves no wall debt.
-    public bool CombatDig;
-    public Entity CombatTarget;
-    private float _combatWatchAt = -1f;
-    private int _combatStepFrame = -1;
+    public int MaxFills = -1;
+    private int RemainingMaxFills => MoveBlindRules.RemainingFillBudget(MaxFills, _crossFilled);
     // Walls this walk keeps closed in every plan (null: none). Populated at Start via AIWayLayer.WalkPolicy.
     public Func<int2, ObjectID, bool> CloseWall;
     // Every wall closed (a fill tile is asked with ObjectID.None: open) — a walk that fills but mines nothing.
     public static readonly Func<int2, ObjectID, bool> WallsClosed = (p, o) => o != ObjectID.None;
-    // A user-ordered walk (/ai dig) closes no base wall.
-    public bool UserCommand;
     public int2 Target => _target;
     private readonly DigFillWalk _fw = new DigFillWalk();
     private bool _fillChild;
@@ -73,7 +71,7 @@ public class TunnelSkill : AISkill
     private bool _crossChild, _crossCutPresses; private FillKind _crossKind; private ObjectID _crossItem;   // (재검수 R2: _crossCutPresses — the watch cut after 4 presses: the game refused)
     private readonly AIFillCross.Ban _ban = new AIFillCross.Ban();
     private readonly HashSet<int2> _banned = new HashSet<int2>();
-    private int _crossFilled; private string _banWhy;
+    private int _crossFilled; private string _banWhy, _banWhyShape;
     // Banned fill tiles and failed fill kinds for this walk, passed separately from CloseWall.
     private Func<int2, bool> BanFillNow => (_banned.Count > 0 || _kindFails.AnyOff)
         ? (Func<int2, bool>)(p => _banned.Contains(p) || _kindFails.AnyOff && _kindFails.Off(KindAt(p)))
@@ -90,11 +88,51 @@ public class TunnelSkill : AISkill
     private ObjectID _childObj, _fillBlock; private bool _childMine;
     private bool _initAllowEdge; private List<int2> _initEdgeOk;
     private string _who = "";
+    private string _originWorld = "";
+    private readonly bool _fastWalk;
+    private readonly float _fastTol = AIFarDest.OldTolerance;
+    private readonly bool _allowBlockedTarget;
+    private readonly bool _withNavTail = true;
+    private readonly AIFastWalkRunner _segWalk = new AIFastWalkRunner();
+    private int _segHoldSlot = -1;
+    private bool HasRunningStep => _segWalk.Active || _child != null;
+    public bool IsFastWalk => _fastWalk;
+    public override bool IsWalkSkill => true;
+    public override bool IsDigTunnel => !IsFastWalk && !WalkOnly;
+    public override bool IsWalkOnly => WalkOnly;
+    public override bool CanDigOrFill => !WalkOnly && !_fastWalk;
+    // Stops any further digging or planning while allowing active door-closing and dug-cell refills to finish.
+    public bool NoNewDig { get; private set; }
+    public void HaltNewDig(World server)
+    {
+        if (NoNewDig) return;
+        NoNewDig = true;
+        if (_fastWalk) return;
+        DropTicket(ref _pending, _pendingAsk0);
+        DropTicket(ref _ahead, _aheadAsk0);
+        if (_segWalk.Active && !_segWalk.HoldsDoor)
+        {
+            _segWalk.Stop();
+            _segHoldSlot = -1;
+        }
+        if (_child != null && !_fillChild && !_child.HoldsDoor)
+        {
+            NoteBrokenMineChild(server, _child, false);
+            try { _child.Cleanup(server); } catch { }
+            _child = null;
+            _childMine = false;
+            _crossChild = false;
+        }
+    }
+    public override bool HoldsDoor => _segWalk.HoldsDoor || (_child != null && _child.HoldsDoor);
     internal bool FillMode => _fw.FillMode;
     public bool FillPending => _fw.Pending(_childMine);
+    // True only when already-dug placed-wall cells are queued or actively being refilled.
+    public bool FillPendingDug => _fw.Pending(false);
     // C: the walk ended in Start with the body already "there" (no step taken) — where it stood (AIBrain.InstantDone)
     public bool ArrivedAtStart { get; private set; }
     public float3 ArrivedAtStartPos { get; private set; }
+
     // crossfill2 F3 (HEAD 결정 2026-11-25): the retreat that fills (digFillOnly: CloseWall WallsClosed, AIActions) — in a fight it is offered as
     // the running action ("continue", first) as the walking retreat is
     public bool FillRetreat => ReferenceEquals(_preClose ?? CloseWall, WallsClosed);
@@ -103,14 +141,53 @@ public class TunnelSkill : AISkill
     {
         Name = "파들어가기";
         _target = target; _targetIsWall = targetIsWall; _openIsEnough = openIsEnough; _what = what;
-        Key = $"dig:{target.x},{target.y}";
+        SetWorkKey($"dig:{target.x},{target.y}", FailureWorkKeyFact.AtTile("dig:#,#", target.x, target.y));
     }
+
+    private TunnelSkill(int2 target, string what, float tolerance, bool allowBlockedTarget, bool withNavTail)
+    {
+        Name = "걷기";
+        _target = target;
+        _what = what;
+        _fastWalk = true;
+        _fastTol = tolerance;
+        _allowBlockedTarget = allowBlockedTarget;
+        _withNavTail = withNavTail;
+        SetWorkKey($"goto:{target.x},{target.y}", FailureWorkKeyFact.AtTile("goto:#,#", target.x, target.y));
+    }
+
+    public static TunnelSkill FastWalk(int2 target, string what, float tolerance = AIFarDest.OldTolerance, bool allowBlockedTarget = false, bool withNavTail = true)
+        => new TunnelSkill(target, what, tolerance, allowBlockedTarget, withNavTail);
+
+    public bool Retarget(World server, int2 target, float now)
+    {
+        if (!_fastWalk || !_segWalk.Retarget(server, target, now)) return false;
+        _target = target;
+        return true;
+    }
+
+    internal static int2 RangeEnd(AISkill owner, string who, World server, Entity player, int2 end, HashSet<int2> inView, out bool moved)
+        => AIFastWalkRunner.RangeEnd(owner, who, server, player, end, inView, out moved);
 
     public override bool Start(World server, Entity player, float now)
     {
+        if (_fastWalk)
+        {
+            if (!_segWalk.Start(server, player, _target, _what, _fastTol, _allowBlockedTarget, now, out string startFact, out string failReason))
+            {
+                Facts.Add(startFact);
+                Status = SkillStatus.Failed;
+                Reason = failReason;
+                End = SkillEnd.None;
+                return false;
+            }
+            Facts.Add(startFact);
+            return true;
+        }
         _invBefore = AIBody.InventoryCounts(server, player);
         _lastProgress = now;
         _who = AIAgent.Cur?.Id ?? "";
+        _originWorld = AIPlayerSpikeMod.WorldIdNow ?? "";
         var preClose = CloseWall;
         _preClose = preClose;
         _initAllowEdge = _allowEdge;
@@ -120,7 +197,6 @@ public class TunnelSkill : AISkill
         _placedWall = policy.ClosePlaced;
         _fw.FillOn = policy.FillOn && _placedWall != null;
         _fw.OpenIsEnough = _openIsEnough;
-        _fw.CombatDig = CombatDig;
         _fw.WalkOnly = WalkOnly;
         if (_fw.FillOn)
         {
@@ -134,158 +210,73 @@ public class TunnelSkill : AISkill
                 CloseWall = _fw.CountOthers(_placedWall, _preClose);
             }
         }
+        _lastPlanUnseen = false;
         if (!TryPlan(server, player, out var plan, out string why)) { _startPending = true; _startAt = now; return true; }
         return StartWith(server, player, now, plan, why);
     }
+    private string _lastPlanShape = "";
     private bool StartWith(World server, Entity player, float now, TunnelPlan plan, string why)
     {
-        if (CombatDig)
-        {
-            if (CombatStepCheck(server, player, now, plan != null, out bool moved)) return false;
-            if (moved) return NextStep(server, player, now, null);
-        }
-        if (plan == null) { Status = SkillStatus.Failed; Reason = why + FillWhyText; return false; }
+        if (plan == null) { Status = SkillStatus.Failed; Reason = NoteWalk(WalkFailWords.Of("", why + FillWhyText, null, null, "", NavFail.None, null, "", (_lastPlanShape ?? why) + FillWhyShape)); return false; }
         _firstWalls = plan.walls.Count;
         Facts.Add($"target={_what} ({_target.x},{_target.y}) wall={_targetIsWall}; plan: path {plan.path.Count} tiles, walls {plan.walls.Count} [{plan.WallSummary()}], est hits {plan.totalHits}, damage {plan.damage} ({plan.damageNote}), tool-short walls avoided {plan.toolShortSeen}");
         AIPlayerSpikeMod.Log($"SKILL 파들어가기: plan to {_what} ({_target.x},{_target.y}): path {plan.path.Count}, walls {plan.walls.Count} [{plan.WallSummary()}], hits {plan.totalHits}, damage {plan.damage} ({plan.damageNote}), tool-short {plan.toolShortSeen}{(plan.fills.Count > 0 ? $", fill tiles {plan.fills.Count}" : "")}{(plan.staleOpen > 0 ? $", stale-open tiles {plan.staleOpen}" : "")}");
         return NextStep(server, player, now, plan);
     }
 
-    // Checks whether an open walk-only route exists to the enemy entity's current tile or a walkable 4-neighbor.
-    internal static bool CombatOpenWayNow(World server, Entity player, Entity target)
-    {
-        var em = server.EntityManager;
-        if (target == Entity.Null || !em.Exists(target) || !em.HasComponent<LocalTransform>(target)) return false;
-        int2 et = AIEdge.EnemyTile(server, em.GetComponentData<LocalTransform>(target).Position);
-        return HasCombatOpenWay(server, player, et);
-    }
-
-    internal static bool HasCombatOpenWay(World server, Entity player, int2 et, AITileReader tr = null, HashSet<int2> objBlocked = null)
-    {
-        var ow = AITunnel.Plan(server, player, et, out _, walkOnly: true);
-        if (ow != null && !ow.partial && ow.Open) return true;
-        tr = tr ?? new AITileReader(server);
-        if (objBlocked == null) { try { objBlocked = AIObjects.BlockedInView(server, player, out _); } catch { } }
-        foreach (var dlt in new[] { new int2(0, 1), new int2(0, -1), new int2(1, 0), new int2(-1, 0) })
-        {
-            int2 nt = et + dlt;
-            if (!tr.Walkable(nt) || tr.HasWall(nt, out _, out _, out _) || (objBlocked != null && objBlocked.Contains(nt))) continue;
-            var nw = AITunnel.Plan(server, player, nt, out _, walkOnly: true);
-            if (nw != null && !nw.partial && nw.Open) return true;
-        }
-        return false;
-    }
-
-    private void StopCombatDig(World server, Entity player, string why)
-    {
-        NoteBrokenMineChild(server, _child, false);
-        if (_child != null) { try { _child.Cleanup(server); } catch { } _child = null; }
-        _childMine = false;
-        _startPending = false;
-        DropTicket(ref _pending, _pendingAsk0); DropTicket(ref _ahead, _aheadAsk0);
-        _plan = null;
-        Finish(SkillStatus.Done, Summary(server, player, why));
-    }
-
-    private bool CombatEnemyGone(World server, out int2 curEnemyTile)
-    {
-        curEnemyTile = _target;
-        if (CombatTarget == Entity.Null) return false;
-        var em = server.EntityManager;
-        if (!em.Exists(CombatTarget) || !em.HasComponent<HealthCD>(CombatTarget) || em.GetComponentData<HealthCD>(CombatTarget).health <= 0)
-            return true;
-        if (em.HasComponent<LocalTransform>(CombatTarget))
-            curEnemyTile = AIEdge.EnemyTile(server, em.GetComponentData<LocalTransform>(CombatTarget).Position);
-        return false;
-    }
-
-    private static bool CombatInViewOpen(World server, Entity player, int2 enemyTile, out AITileReader tr, out HashSet<int2> ob)
-    {
-        float3 pos = AIBody.Pos(server, player);
-        int2 me = AIEdge.StandTile(server, pos);
-        tr = new AITileReader(server);
-        ob = ViewBlocked(server, player) ?? new HashSet<int2>();
-        var doorReach = AIWayLayer.Cell.ReachInViewDoors(tr, pos, me, ob);
-        return AIDoorPass.ReachedOrBeside(doorReach, enemyTile.x, enemyTile.y);
-    }
-
-    // Lightweight tick watch: stops on enemy death or in-view open/door route without sync AITunnel.Plan or swing cancellation.
-    private bool CombatWatch(World server, Entity player, float now)
-    {
-        if (now < _combatWatchAt) return false;
-        _combatWatchAt = now + 0.25f;
-        if (CombatEnemyGone(server, out int2 curEnemyTile))
-        {
-            StopCombatDig(server, player, "전투 대상이 사라져 벽 파기 중단");
-            return true;
-        }
-        if (CombatInViewOpen(server, player, curEnemyTile, out _, out _))
-        {
-            StopCombatDig(server, player, "전투 대상까지 열린 길이 생겨 벽 파기 중단");
-            return true;
-        }
-        return false;
-    }
-
-    // Step-boundary enemy sync and open-way check (at most once per frame across StartWith and NextStep).
-    private bool CombatStepCheck(World server, Entity player, float now, bool hasPlan, out bool retargeted)
-    {
-        retargeted = false;
-        int frame = Time.frameCount;
-        if (_combatStepFrame == frame) return false;
-        _combatStepFrame = frame;
-        _combatWatchAt = now + 0.25f;
-        if (CombatEnemyGone(server, out int2 curEnemyTile))
-        {
-            StopCombatDig(server, player, "전투 대상이 사라져 벽 파기 중단");
-            return true;
-        }
-        bool shouldRetarget = (hasPlan || _pending != null)
-            ? math.cmax(math.abs(curEnemyTile - _target)) >= 2
-            : !math.all(curEnemyTile == _target);
-        if (shouldRetarget)
-        {
-            _target = curEnemyTile;
-            retargeted = true;
-            _startPending = false;
-            DropTicket(ref _pending, _pendingAsk0); DropTicket(ref _ahead, _aheadAsk0);
-            _plan = null; _lastWalkDone = false;
-        }
-        if (CombatInViewOpen(server, player, _target, out var tr, out var ob) || HasCombatOpenWay(server, player, _target, tr, ob))
-        {
-            StopCombatDig(server, player, "전투 대상까지 열린 길이 생겨 벽 파기 중단");
-            return true;
-        }
-        return false;
-    }
-
     // Plans one step via DigFillWalk, opening placed walls until one cell is mined on normal walks.
     private TunnelPlan PlanWay(World server, Entity player, out string whyOut, AIBodyPlans.Ticket pre = null, int ask0 = 0)
     {
-        string closedWhy = "";
+        string closedWhy = "", closedWhyShape = "";
+        bool closedUnseen = false;
+        bool openUnseen = false;
         int2 me = AIEdge.StandTile(server, AIBody.Pos(server, player));
         TunnelPlan got;
+        bool gotUnseen = false;
         bool wasFenced = _fw.Fenced && !_fw.Escaped;
-        Func<TunnelPlan> closed = () => { var plan = AITunnel.Plan(server, player, _target, out string why, allowEdge: wasFenced && _fw.Escaped ? _initAllowEdge : _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, banFill: BanFillNow); closedWhy = why; return wasFenced && _fw.Escaped && plan != null && plan.edgeRoute && !_initAllowEdge ? null : plan; };
+        Func<TunnelPlan> closed = () =>
+        {
+            var plan = AITunnel.Plan(server, player, _target, out string why, allowEdge: wasFenced && _fw.Escaped ? _initAllowEdge : _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, banFill: BanFillNow, maxFills: RemainingMaxFills);
+            closedWhy = why;
+            closedWhyShape = AITunnel.LastReasonShape;
+            closedUnseen = plan == null && AITunnel.LastUnseenBlocked;
+            return wasFenced && _fw.Escaped && plan != null && plan.edgeRoute && !_initAllowEdge ? null : plan;
+        };
         if (pre != null)
         {
             int ask1 = Asks();
             SetAsks(ask0);
             bool taken = false;
-            closed = () => { if (!taken) { taken = true; SetAsks(ask1); } closedWhy = pre.Reason; return pre.Result; };
+            closed = () =>
+            {
+                if (!taken) { taken = true; SetAsks(ask1); }
+                closedWhy = pre.Reason;
+                closedWhyShape = pre.ReasonShape;
+                closedUnseen = pre.Result == null && pre.UnseenBlocked;
+                return pre.Result;
+            };
         }
         try
         {
             got = _fw.Plan(closed, () => _fw.Asked, DigFillRules.LowerBound(me.x, me.y, _target.x, _target.y),
-                () => AITunnel.Plan(server, player, _target, out _, allowEdge: true, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: _preClose, banFill: BanFillNow),
+                () =>
+                {
+                    var openPlan = AITunnel.Plan(server, player, _target, out _, allowEdge: true, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: _preClose, banFill: BanFillNow, maxFills: RemainingMaxFills);
+                    openUnseen = openPlan == null && AITunnel.LastUnseenBlocked;
+                    return openPlan;
+                },
                 p => p.TotalEst, p => FirstFill(p) != ObjectID.None,
                 () => AIEdge.WallBlocks(server, player).Count > 0, p => AIBody.BagHasRoomFor(server, player, FirstFill(p)),
                 line => AIPlayerSpikeMod.Log($"SKILL 파들어가기: {Key} {line}"),
+                out gotUnseen,
+                () => closedUnseen,
+                () => openUnseen,
                 () => AIWayLayer.Trapped(server, player, placedWall: _placedWall, protectOwnEdge: !_initAllowEdge),
                 p => p.partial);
         }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("SKILL 파들어가기: dig-fill plan failed (closed way)", e); got = closed(); }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("SKILL 파들어가기: dig-fill plan failed (closed way)", e); got = closed(); gotUnseen = got == null && closedUnseen; }
         whyOut = closedWhy;
+        _lastPlanShape = string.IsNullOrEmpty(closedWhyShape) ? closedWhy : closedWhyShape;
         if (wasFenced && _fw.Escaped)
         {
             _allowEdge = _initAllowEdge; EdgeOk = _initEdgeOk;
@@ -298,6 +289,7 @@ public class TunnelSkill : AISkill
             CloseWall = _fw.Fenced && !_fw.Escaped ? _fw.TrappedCloser(_preClose, _placedWall) : _preClose;
             Facts.Add($"dig-fill: {_fw.Why}");
         }
+        _lastPlanUnseen = got == null && gotUnseen;
         return got;
     }
 
@@ -317,7 +309,7 @@ public class TunnelSkill : AISkill
     private AITunnel.PlanJob WayJob(World server, Entity player, float3 at)
     {
         var hint = _trip?.Hint ?? _walkHint;
-        return AITunnel.BeginBodyPlan(server, player, at, _target, allowEdge: _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, legHint: hint, banFill: BanFillNow);
+        return AITunnel.BeginBodyPlan(server, player, at, _target, allowEdge: _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, legHint: hint, banFill: BanFillNow, maxFills: RemainingMaxFills);
     }
     private void DropTicket(ref AIBodyPlans.Ticket t, int ask0)
     {
@@ -330,7 +322,7 @@ public class TunnelSkill : AISkill
     // (within a tile), one answered on the spot, or the one the walk waited for; false while it is searched (_pending: Tick waits)
     private bool TryPlan(World server, Entity player, out TunnelPlan plan, out string why)
     {
-        plan = null; why = "";
+        plan = null; why = ""; _lastPlanShape = "";
         if (!AsyncOk) { DropTicket(ref _ahead, _aheadAsk0); plan = PlanWay(server, player, out why); return true; }
         float3 pos = AIBody.Pos(server, player); int2 me = AIEdge.StandTile(server, pos);
         if (_pending == null && _ahead != null)
@@ -404,12 +396,14 @@ public class TunnelSkill : AISkill
         int2 me = AIEdge.StandTile(server, AIBody.Pos(server, player));
         if (plan.frontRun) { _frontRuns++; if (plan.front.Found) _frontSegs++; _lastFacts = plan.frontFacts; }
         // farleg F1 (D2): no known tile brings it closer — it stops here before walking, with the facts (the old gate's leg is not walked)
+        _trip.NextWordsShape = plan.frontWordsShape;
         if (plan.noCloser)
         {
             _trip.NoCloser((me.x, me.y), plan.frontWords);
             AIPlayerSpikeMod.Log($"TUNNEL-NOCLOSER trip={Key} at=({me.x},{me.y}) h={AITrip.Dist((me.x, me.y), (_target.x, _target.y)):F0} best={_trip.Best:F0} segs={_trip.Legs} wait={WaitFrames}{FrontWords(plan)}");
             return false;
         }
+        _trip.NextWordsShape = null;
         if (_trip.Leg((me.x, me.y), (plan.gate.x, plan.gate.y), plan.legTurned))
             AIPlayerSpikeMod.Log($"TUNNEL-SEG trip={Key} seg={_trip.Legs} at=({me.x},{me.y}) gate=({plan.gate.x},{plan.gate.y}) leg={plan.path.Count} walls={plan.walls.Count} rest={plan.estRestTiles} h={AITrip.Dist((me.x, me.y), (_target.x, _target.y)):F0} best={_trip.Best:F0} turned={(plan.legTurned ? 1 : 0)} taboo={_trip.Hint.Taboo.Count} edgeTaboo={plan.legTaboo} wait={WaitFrames}{FrontWords(plan)}");
         return _trip.Stop == null;
@@ -420,12 +414,13 @@ public class TunnelSkill : AISkill
     private bool TripStop(World server, Entity player)
     {
         if (_child != null) NoteBrokenMineChild(server, _child, false);
+        if (_lastFacts.Unknown > 0) _tripStopUnseen = true;
         string stop = _trip.Stop;
         AIPlayerSpikeMod.Log($"SKILL 파들어가기: {stop}");
         Facts.Add($"trip stopped: {stop}");
         AIBrain.ForgetPlan(_target);
         AIWayLayer.Memory.NoteTripStop(_target, _trip.At, _trip.BestAt, _trip.Best, stop, Key);   // the member's failure memory (TripStop): the target's option says it, the code's choosing leaves it out
-        Finish(SkillStatus.Failed, Summary(server, player, stop), _trip.StopFacts());
+        Finish(SkillStatus.Failed, SummaryFact(server, player, stop, _trip.StopShape ?? stop), _trip.StopFacts());
         return false;
     }
     // the member's stopped trip to this target, as a fact of its option ("" when none holds)
@@ -434,7 +429,7 @@ public class TunnelSkill : AISkill
     // needed there (a leg walked on needs none until near its gate)
     private void MaybeAhead(World server, Entity player)
     {
-        if (_ahead != null || _pending != null || !AsyncOk || !(_child is GotoSkill) || _plan == null || math.all(_childTarget == _target)) return;
+        if (_ahead != null || _pending != null || !AsyncOk || !_segWalk.Active || _plan == null || math.all(_childTarget == _target)) return;
         if (_plan.partial && !math.all(_childTarget == _plan.gate)) return;
         float3 pos = AIBody.Pos(server, player);
         if (math.distance(pos.xz, (float2)_childTarget) > AITrip.PrefetchTiles) return;
@@ -450,7 +445,9 @@ public class TunnelSkill : AISkill
         return ObjectID.None;
     }
     private string FillWhyText => DigFillWhyText + BanWhyText;
+    private string FillWhyShape => DigFillWhyShape + BanWhyShape;
     private string DigFillWhyText => string.IsNullOrEmpty(_fw.Why) || _fw.Opened ? "" : $" · {DigFillRules.WallWord()}: {_fw.Why}";
+    private string DigFillWhyShape => string.IsNullOrEmpty(_fw.Why) || _fw.Opened ? "" : $" · {DigFillRules.WallWord()}: {(string.IsNullOrEmpty(_fw.WhyShape) ? _fw.Why : _fw.WhyShape)}";
 
     // 파고메우기: the next due cell (Core DigFillWalk.NextFill: past PassTiles and off the way left, or the walk over and the body off it;
     // the farthest from the body first, the inner ring first when the blocks are short) is filled by one PlaceSkill child (true); the cells
@@ -464,7 +461,7 @@ public class TunnelSkill : AISkill
             var owe = new List<DigFillCell>();
             float3 pos = AIBody.Pos(server, player);
             bool next = _fw.NextFill(pos.x, pos.z, PathNow(), walkOver, bag, owe, out var cell, out int block);
-            foreach (var c in owe) Owe(c, "메울 벽 블록 없음");
+            foreach (var c in owe) Owe(c, DigFillWhyKind.Other, "메울 벽 블록 없음");
             if (!next) return false;
             var t = new int2(cell.X, cell.Y);
             var place = new PlaceSkill((ObjectID)block, t) { Key = $"digfill:{cell.X},{cell.Y}" };
@@ -485,10 +482,18 @@ public class TunnelSkill : AISkill
         if (_plan != null) foreach (var p in _plan.path) l.Add((p.x, p.y));
         return l;
     }
-    private void Owe(DigFillCell c, string why)
+    private void Owe(DigFillCell c, DigFillWhyKind whyKind, string whyDetail = "")
     {
+        string why = DigFillDebt.FormatWhy(whyKind, whyDetail);
+        if (DigFillDebt.OnEnsureWorldFor == null || !DigFillDebt.OnEnsureWorldFor(_originWorld))
+        {
+            DigFillDebt.Defer(_originWorld, _who, c.X, c.Y, c.Obj, c.Depth, Key, whyKind, whyDetail, c.Placed, onApplied: () => _fw.OwedN++);
+            Facts.Add($"base wall ({c.X},{c.Y}) debt deferred: book unavailable for world '{_originWorld}'");
+            AIPlayerSpikeMod.Log($"SKILL 파들어가기: {DigFillRules.Line("left-open", c.X, c.Y, ((ObjectID)c.Obj).ToString(), $"debt deferred (world '{_originWorld}' mismatch or book unreadable)")}");
+            return;
+        }
         _fw.OwedN++;
-        DigFillDebt.Of(_who).Add(c.X, c.Y, c.Obj, c.Depth, Key, why, c.Placed);
+        DigFillDebt.Of(_who).Add(c.X, c.Y, c.Obj, c.Depth, Key, whyKind, whyDetail, c.Placed);
         Facts.Add($"base wall ({c.X},{c.Y}) left open: {why}");
         AIPlayerSpikeMod.Log($"SKILL 파들어가기: {DigFillRules.Line("left-open", c.X, c.Y, ((ObjectID)c.Obj).ToString(), $"{why} ({Key}; 메울 빚으로 남김)")}");
         AIEdge.NoteSharedEscape(new int2(c.X, c.Y), _who, refilled: false, $"owed={why}");
@@ -501,10 +506,10 @@ public class TunnelSkill : AISkill
             _fw.OwedN++;
             Facts.Add($"base wall ({c.X},{c.Y}) cannot be placed: {place.Reason}");
             AIPlayerSpikeMod.Log($"SKILL 파들어가기: {DigFillRules.Line("left-open", c.X, c.Y, ((ObjectID)c.Obj).ToString(), $"놓을 수 없는 칸 — 빚에 남기지 않음: {place.Reason} ({Key})")}");
-            try { AIPlanner.AddEvent(DigFillDebt.DropEvent(c.X, c.Y, $"놓을 수 없음({place.Reason})", c.Placed)); } catch { }
+            try { AIPlanner.AddEventRecord(EventRecord.BaseWorldDigFillDropped(c.X, c.Y, DigFillDropKind.PlaceFailed, detail: place.Reason), force: false); } catch { }
             return;
         }
-        Owe(c, $"놓기 실패: {place.Reason}");
+        Owe(c, DigFillWhyKind.PlaceFailed, place.Reason);
     }
 
     // crossfill X3 (3-4b): the fill child on the route's fill tile `at` (kind k) from `stand` — the tile read right before (M2: walkable with no
@@ -514,6 +519,12 @@ public class TunnelSkill : AISkill
     private bool StartCross(World server, Entity player, float now, int2 at, FillKind k, int2 stand, out bool alive)
     {
         alive = true;
+        if (MoveBlindRules.FillBudgetReached(MaxFills, _crossFilled))
+        {
+            Finish(SkillStatus.Failed, FailureReasonFact.Fixed($"탐험 메우기 한도({MaxFills}칸)에 도달해 멈춤(지금까지 {_crossFilled}칸 메움)", "탐험 메우기 한도(#칸)에 도달해 멈춤(지금까지 #칸 메움)"));
+            alive = false;
+            return false;
+        }
         var tr = new AITileReader(server);
         var layers = new List<TileCD>(8); tr.Read(at, out var cell, layers);
         var pv = AIFillCross.Before(cell.Walkable, cell.HasWall, AIPlaceSpot.GroundOrBridge(layers), AIPlaceSpot.FillKindOf(cell) != FillKind.None);
@@ -534,22 +545,27 @@ public class TunnelSkill : AISkill
     }
     // crossfill X3 (3-4b, M1): a fill that failed — the cell banned for this walk and planned again round it (its second failure, or no way
     // round: the walk stops with "(x,y) 물을 메우지 못함: 이유")
-    private bool CrossFailed(World server, Entity player, float now, int2 at, FillKind k, string why, bool cellFault)
+    private string _nextCrossFailShape;
+    private bool CrossFailed(World server, Entity player, float now, int2 at, FillKind k, string why, bool cellFault, string whyShape = null)
     {
         bool twice = _ban.Fail(at.x, at.y); _banned.Add(at); _banServer = server;
         // 검수 I3 (나) · 재검수 R2: the tile's own faults count toward the kind and go into the member's 10-min book (a missing block, a stand
         // not reached, the aim, the 40 s: banned for this walk only)
         bool kindOff = cellFault && _kindFails.Fail(k);
         if (cellFault) try { AIWayLayer.Memory.NoteFill(_who, at, k, why, kindOff); } catch { }
+        string ws = whyShape ?? _nextCrossFailShape ?? why; _nextCrossFailShape = null;
         string cellWords = $"({at.x},{at.y}) {AIFillCross.WordObj(k)} 메우지 못함: {why}";
+        string cellShape = $"(#,#) {AIFillCross.WordObj(k)} 메우지 못함: {ws}";
         _banWhy = twice ? $"{cellWords} — 같은 칸 두 번째라 걸음을 멈춤" : kindOff ? AIFillCross.KindOffWords(k, at.x, at.y, why) : cellWords;   // 재검수 R5: the stop said as the stop
+        _banWhyShape = twice ? $"{cellShape} — 같은 칸 두 번째라 걸음을 멈춤" : kindOff ? AIFillCross.KindOffShape(k, ws) : cellShape;
         Facts.Add($"fill ({at.x},{at.y}) {k} failed: {why}{(cellFault ? "" : " (not the tile's fault)")}");
         AIPlayerSpikeMod.Log($"SKILL 파들어가기: {Key} fill ({at.x},{at.y}) {k} failed: {why} — {(twice ? "the second time: the walk stops" : kindOff ? $"the second {k} failure: {k} closed for this walk (and 10 min for this member), planned again" : cellFault ? "banned for this walk (and 10 min for this member), planned again round it" : "banned for this walk only (not the tile's fault), planned again round it")}");
         AIBrain.ForgetPlan(_target);
-        if (twice) { Finish(SkillStatus.Failed, Summary(server, player, _banWhy)); return false; }
+        if (twice) { Finish(SkillStatus.Failed, SummaryFact(server, player, _banWhy, _banWhyShape)); return false; }
         return NextStep(server, player, now, null);
     }
     private string BanWhyText => _banWhy == null ? "" : $" · {_banWhy}";
+    private string BanWhyShape => _banWhy == null ? "" : $" · {(_banWhyShape ?? _banWhy)}";
     // TUNNEL-FILL's layers after (e.g. "ground/0" — a wall layer there is the M2 failure)
     private static string LayersText(World server, int2 t)
     {
@@ -610,16 +626,19 @@ public class TunnelSkill : AISkill
 
     private bool NextStep(World server, Entity player, float now, TunnelPlan plan)
     {
-        if (CombatDig)
+        if (NoNewDig)
         {
-            if (CombatStepCheck(server, player, now, plan != null, out bool combatMoved)) return false;
-            if (combatMoved) plan = null;
+            if (TryFill(server, player, now, true)) return true;
+            Finish(SkillStatus.Done, Summary(server, player, "원거리 파기 중단 마무리"));
+            return false;
         }
         if (RetargetBeside(server, player)) plan = null;   // crossfill2 검수 I4: the end moved beside an object — planned again to it
         if (TargetDone(server, player, out string doneWhy))
         {
             if (TryFill(server, player, now, true)) return true;   // 파고메우기: the walk over — the cells dug are filled first (this step again after each)
-            Finish(_goneOnArrival ? SkillStatus.Failed : SkillStatus.Done, Summary(server, player, doneWhy)); return false;
+            if (_goneOnArrival) Finish(SkillStatus.Failed, SummaryFact(server, player, doneWhy, "와서 보니 목표 (#,#)에 벽이 이미 없음(기억이 옛것)"));
+            else Finish(SkillStatus.Done, Summary(server, player, doneWhy));
+            return false;
         }
         bool walkedOn = false;
         if (plan == null)
@@ -629,7 +648,7 @@ public class TunnelSkill : AISkill
             else
             {
                 if (!TryPlan(server, player, out plan, out string why)) return true;
-                if (plan == null) { Finish(SkillStatus.Failed, Summary(server, player, why + FillWhyText)); return false; }
+                if (plan == null) { SummaryTail(server, player, out string sTail, out string sTailShape); Finish(SkillStatus.Failed, NoteWalk(WalkFailWords.Of("", why + FillWhyText + sTail, null, null, "", NavFail.None, null, "", (_lastPlanShape ?? why) + FillWhyShape + sTailShape))); return false; }
                 // 검수 H1: a plan measured ahead (before the body reached the gate and saw past it) that finds no closer tile is not a stop —
                 // planned once more from here with what is in view now (its asks set back); only that plan's "no closer" stops the walk
                 if (AITrip.NoCloserReplan(plan != null && plan.noCloser, _planAhead))
@@ -637,7 +656,7 @@ public class TunnelSkill : AISkill
                     _planAhead = false; SetAsks(_planAsk0);
                     AIPlayerSpikeMod.Log($"SKILL 파들어가기: step {_steps}: the plan measured ahead finds no closer tile — planned again here with the ground now in view");
                     if (!TryPlan(server, player, out plan, out why)) return true;
-                    if (plan == null) { Finish(SkillStatus.Failed, Summary(server, player, why + FillWhyText)); return false; }
+                    if (plan == null) { SummaryTail(server, player, out string sTail, out string sTailShape); Finish(SkillStatus.Failed, NoteWalk(WalkFailWords.Of("", why + FillWhyText + sTail, null, null, "", NavFail.None, null, "", (_lastPlanShape ?? why) + FillWhyShape + sTailShape))); return false; }
                 }
             }
         }
@@ -647,7 +666,7 @@ public class TunnelSkill : AISkill
         _lastWalkDone = false;
         // crossfill2 검수 S1: the walk that fills but mines nothing (the retreat that fills: CloseWall WallsClosed) breaks no root or object either — a plan
         // that would: stopped with the fact (the walls are closed by CloseWall; the breaks are not a wall)
-        if (ReferenceEquals(_preClose, WallsClosed) && plan.breaks.Count > 0) { Finish(SkillStatus.Failed, Summary(server, player, "메우며 물러나는 길이 이제 부술 것을 지나야 함 — 멈춤")); return false; }
+        if (ReferenceEquals(_preClose, WallsClosed) && plan.breaks.Count > 0) { Finish(SkillStatus.Failed, SummaryFact(server, player, "메우며 물러나는 길이 이제 부술 것을 지나야 함 — 멈춤", "메우며 물러나는 길이 이제 부술 것을 지나야 함 — 멈춤")); return false; }
         if (!walkedOn && !TripLeg(server, player, plan)) return TripStop(server, player);   // 모드성능 S5: a new leg; the stop rule
         if (NoExplosive && AIExploreJudge.RouteRefused(plan.RiskText(server)))
         {
@@ -664,13 +683,14 @@ public class TunnelSkill : AISkill
             if (edge.Count > 0)
             {
                 string stop = AIBaseGuard.DigEdgeStopText(edge);
+                string stopShape = AIBaseGuard.DigEdgeStopShape(edge);
                 AIPlayerSpikeMod.Log($"SKILL 파들어가기: {stop}");
                 try { AIPlaceGoal.NoteStop(stop); } catch (Exception e) { AIPlayerSpikeMod.LogError("place: note stop failed", e); }
                 // 검수 E3: this target's cached route is dropped, so the next option for it plans afresh: it comes back
                 // only with the edge walls in its facts and EdgeOk (not offered again blind; a choice of it goes on); the
                 // failure also counts toward leaving the key out (AIBrain fails)
                 AIBrain.ForgetPlan(_target);
-                Finish(SkillStatus.Failed, Summary(server, player, stop));
+                Finish(SkillStatus.Failed, SummaryFact(server, player, stop, stopShape));
                 return false;
             }
         }
@@ -696,11 +716,10 @@ public class TunnelSkill : AISkill
             // fardest 2: a segment's end an object holds — the nearest standable tile in range; the dig's tolerance for a 30-tile cut or a moved
             // end only (검수 사소 4: a walk cut before an unseen tile goes up to it as before — 1.2 short of it, the next plan gave it again: no progress)
             bool moved = false;
-            if (!math.all(wpt == _target)) wpt = GotoSkill.RangeEnd(this, $"SKILL 파들어가기: step {_steps}", server, player, wpt, null, out moved);
+            if (!math.all(wpt == _target)) wpt = TunnelSkill.RangeEnd(this, $"SKILL 파들어가기: step {_steps}", server, player, wpt, null, out moved);
             bool seg = !math.all(wpt == _target);
-            _child = new GotoSkill(wpt, seg ? _what + " 경유" : _what, AIFarDest.SegmentTolerance(seg && (cut30 || moved)));
-            _childTarget = wpt;
             if (!math.all(wpt == _target)) AIPlayerSpikeMod.Log($"SKILL 파들어가기: step {_steps}: walk segment to ({wpt.x},{wpt.y}) (route {plan.path.Count} tiles, open)");
+            return StartWalkSegment(server, player, now, wpt, seg ? _what + " 경유" : _what, AIFarDest.SegmentTolerance(seg && (cut30 || moved)), -1);
         }
         else
         {
@@ -728,10 +747,14 @@ public class TunnelSkill : AISkill
                 // the dig's tolerance for a 30-tile cut or a moved end only (검수 사소 4, as the open walk)
                 bool seg = !math.all(before == plan.path[idx - 1]), moved = false;
                 bool cut30 = seg && idx - 1 > MaxWalkSegment - 1 && math.all(before == plan.path[MaxWalkSegment - 1]);
-                if (seg) before = GotoSkill.RangeEnd(this, $"SKILL 파들어가기: step {_steps}", server, player, before, null, out moved);
-                _child = new GotoSkill(before, "굴 입구", AIFarDest.SegmentTolerance(cut30 || moved)) { HoldSlot = AIBody.ChooseSlot(server, player, true, out _) };
-                _childTarget = before;
+                if (seg) before = TunnelSkill.RangeEnd(this, $"SKILL 파들어가기: step {_steps}", server, player, before, null, out moved);
                 AIPlayerSpikeMod.Log($"SKILL 파들어가기: step {_steps}: walk to ({before.x},{before.y}) before {(fillFirst ? $"fill tile {plan.fills[0].kind}" : $"wall {w.obj}")} ({w.p.x},{w.p.y}); walls left on route {plan.walls.Count}, est hits {plan.totalHits}{(plan.fills.Count > 0 ? $", fill tiles {plan.fills.Count}" : "")}");
+                return StartWalkSegment(server, player, now, before, "굴 입구", AIFarDest.SegmentTolerance(cut30 || moved), AIBody.ChooseSlot(server, player, true, out _));
+            }
+            else if (!WalkOnly && !UserCommand && AIBrain.DestApproachWalkOnlyForBody)
+            {
+                Finish(SkillStatus.Failed, SummaryFact(server, player, "기지 안 벽 보호(WalkOnly) 접근 중이라 벽 파기·메우기 중단", "기지 안 벽 보호(WalkOnly) 접근 중이라 벽 파기·메우기 중단"));
+                return false;
             }
             else if (fillFirst) { if (!StartCross(server, player, now, w.p, plan.fills[0].kind, before, out bool alive)) return alive; }   // crossfill X3: the fill child (none set: planned again or finished — alive as NextStep says)
             else
@@ -746,13 +769,13 @@ public class TunnelSkill : AISkill
                     {
                         AIPlayerSpikeMod.Log($"SKILL 파들어가기: protected wall stop at ({w.p.x},{w.p.y}): {edgeStop}");
                         AIBrain.ForgetPlan(_target);
-                        Finish(SkillStatus.Failed, Summary(server, player, edgeStop));
+                        Finish(SkillStatus.Failed, SummaryFact(server, player, edgeStop, edgeStop));
                         return false;
                     }
                 }
-                string limit = !brk ? AIGathering.WallLimit(server, player, w.p, "TunnelSkill 다음 파괴 자식 시작 전")
-                    : bk.kind == PathBreak.RootTile ? AIGathering.RootLimit(server, player, w.p, "TunnelSkill 길의 큰 뿌리") : null;
-                if (limit != null) { ObserveOnce("explicit-max:" + w.p, limit); Finish(SkillStatus.Failed, Summary(server, player, limit)); return false; }
+                FailureReasonFact? limitFact = !brk ? AIGathering.WallLimitFact(server, player, w.p, "TunnelSkill 다음 파괴 자식 시작 전")
+                    : bk.kind == PathBreak.RootTile ? AIGathering.RootLimitFact(server, player, w.p, "TunnelSkill 길의 큰 뿌리") : (FailureReasonFact?)null;
+                if (limitFact.HasValue) { ObserveOnce("explicit-max:" + w.p, limitFact.Value.Text); Finish(SkillStatus.Failed, SummaryFact(server, player, limitFact.Value.Text, limitFact.Value.Shape)); return false; }
                 _childMine = !brk && _fw.FillOn && IsFillCell(w.p, w.obj);
                 _child = !brk ? new MineSkill(w.p, false) { NoPickupWait = DigFillRules.MineNoPickupWait(_targetIsWall && math.all(w.p == _target), _childMine) }
                     : bk.kind == PathBreak.RootTile ? (AISkill)new RootSkill(w.p) : new BreakSkill(bk.e) { OnRoute = true };   // 첫채집 2-2: a host-kept rare find broken here is told
@@ -798,7 +821,7 @@ public class TunnelSkill : AISkill
     }
 
     // 실기 D4 (2026-11-09): a walk step ends on a route tile the walk skill accepts, over route tiles it accepts (AITravel:
-    // observed walkable by this character; the view is recorded first, as GotoSkill.Start does). The planner prices
+    // observed walkable by this character; the view is recorded first, as AIFastWalkRunner.Start does). The planner prices
     // out-of-view open tiles by the same map, so a fresh plan is never cut; this keeps a plan that disagrees from starting
     // a walk that fails at once. The farthest such index <= last, -1 when the first route tile is not one.
     private static int WalkableUpTo(World server, Entity player, List<int2> path, int last)
@@ -823,9 +846,13 @@ public class TunnelSkill : AISkill
         bool shut = AITravel.MapState(at) == AITravel.MapBlocked;
         AIPlayerSpikeMod.Log($"SKILL 파들어가기: plan/walk mismatch at ({at.x},{at.y}): planned open, {(shut ? "observed blocked now" : "not observed walkable")}");
         AIBrain.ForgetPlan(_target);
-        Finish(SkillStatus.Failed, Summary(server, player, shut
-            ? $"계획한 길의 칸 ({at.x},{at.y})이 지금 막힌 칸으로 관측됨(계획한 뒤 바뀜; 계획을 버림, 다시 계획해야 함)"
-            : $"계획한 길의 칸 ({at.x},{at.y})을 걸을 수 있다고 직접 관측한 기억이 없음(계획을 버림, 다시 계획해야 함)"));
+        Finish(SkillStatus.Failed, SummaryFact(server, player,
+            shut
+                ? $"계획한 길의 칸 ({at.x},{at.y})이 지금 막힌 칸으로 관측됨(계획한 뒤 바뀜; 계획을 버림, 다시 계획해야 함)"
+                : $"계획한 길의 칸 ({at.x},{at.y})을 걸을 수 있다고 직접 관측한 기억이 없음(계획을 버림, 다시 계획해야 함)",
+            shut
+                ? "계획한 길의 칸 (#,#)이 지금 막힌 칸으로 관측됨(계획한 뒤 바뀜; 계획을 버림, 다시 계획해야 함)"
+                : "계획한 길의 칸 (#,#)을 걸을 수 있다고 직접 관측한 기억이 없음(계획을 버림, 다시 계획해야 함)"));
         return false;
     }
 
@@ -893,7 +920,7 @@ public class TunnelSkill : AISkill
         for (int i = 0; i <= end; i++)
         {
             var t = _plan.path[i];
-            bool obj = ob != null && ob.Contains(t) && !math.all(t == _target);   // (the walk takes an object on its target: AINavigator)
+            bool obj = ob != null && ob.Contains(t) && !math.all(t == _target);   // (the walk takes an object on its target: AIWalkStep)
             if (!obj && (AITravel.KnownWalkable(t) || AIEdge.PassDoorTile(t))) continue;
             blockedAt = t;
             return $"route tile ({t.x},{t.y}) blocked: {AIObjects.BlockWhat(player, t, ob)}";
@@ -927,12 +954,57 @@ public class TunnelSkill : AISkill
         }
     }
 
+    // Starts a planned-route walk segment using the shared runner.
+    private bool StartWalkSegment(World server, Entity player, float now, int2 target, string what, float tolerance, int holdSlot)
+    {
+        _childTarget = target;
+        _segHoldSlot = holdSlot;
+        if (_segWalk.Start(server, player, target, what, tolerance, allowBlockedTarget: false, now, out _, out string failReason))
+            return true;
+        _segHoldSlot = -1;
+        AIPlayerSpikeMod.Log($"SKILL 파들어가기: child 걷기 goto:{target.x},{target.y} 실패: {failReason}");
+        if (RetargetBeside(server, player)) return NextStep(server, player, now, null);
+        int2 at = AIEdge.StandTile(server, AIBody.Pos(server, player));
+        string lead = $"({at.x},{at.y})에 서서 ({target.x},{target.y}) 쪽으로 가다가 같은 곳에서 실행 실패: ";
+        string leadShape = "(#,#)에 서서 (#,#) 쪽으로 가다가 같은 곳에서 실행 실패: ";
+        Walk = null;
+        Stop = WalkStop.None;
+        StopFacts = null;
+        Finish(SkillStatus.Failed, SummaryFact(server, player, lead + failReason, leadShape + failReason), SkillEnd.None);
+        return false;
+    }
+
+    // Handles a failed planned-route walk segment: retarget beside objects, retry critter/object blocks, or finish carrying walk failure words.
+    private bool WalkSegmentFailed(World server, Entity player, float now, in FastWalkStepResult res)
+    {
+        _segHoldSlot = -1;
+        _lastWalkDone = false;
+        string reason = res.FailWords?.Reason ?? "";
+        AIPlayerSpikeMod.Log($"SKILL 파들어가기: child 걷기 goto:{_childTarget.x},{_childTarget.y} 실패: {reason}");
+        if (RetargetBeside(server, player)) return NextStep(server, player, now, null);
+        if (res.FailEnd == SkillEnd.NoPath)
+        {
+            AIPlayerSpikeMod.Log($"SKILL 파들어가기: step {_steps}: the walk to ({_childTarget.x},{_childTarget.y}) found no way — {RouteBlockWords(server, player, out int2? blockedAt)}");
+            if (blockedAt.HasValue && CritterRetry(server, player, now, "the walk found no way", blockedAt.Value)) return true;
+            if (blockedAt.HasValue && ObjectRetry(server, player, now, "the walk found no way", blockedAt.Value)) return true;
+        }
+        int2 k = _childTarget;
+        int2 at = AIEdge.StandTile(server, AIBody.Pos(server, player));
+        string lead = $"({at.x},{at.y})에 서서 ({k.x},{k.y}) 쪽으로 가다가 같은 곳에서 실행 실패: ";
+        string leadShape = "(#,#)에 서서 (#,#) 쪽으로 가다가 같은 곳에서 실행 실패: ";
+        SummaryTail(server, player, out string tail, out string tailShape);
+        Stop = WalkStop.None;
+        StopFacts = null;
+        Finish(SkillStatus.Failed, NoteWalk(WalkFailWords.Carry(res.FailWords, reason, lead, tail, leadShape, tailShape, $"({at.x},{at.y})")), res.FailEnd);
+        return false;
+    }
+
     // Handles a finished child; returns false when this skill finished.
     private bool ChildEnded(World server, Entity player, float now)
     {
         var c = _child;
         _child = null;
-        _lastWalkDone = c is GotoSkill && c.Status == SkillStatus.Done && !_fillChild;   // 모드성능 S5: a leg's walk segment done (ContinueLeg)
+        _lastWalkDone = false;
         try { c.Cleanup(server); } catch { }
         string st = c.Status == SkillStatus.Done ? "완료" : c.Status == SkillStatus.Failed ? "실패" : "취소";
         AIPlayerSpikeMod.Log($"SKILL 파들어가기: child {c.Name} {c.Key} {st}: {c.Reason}");
@@ -950,8 +1022,9 @@ public class TunnelSkill : AISkill
                 Facts.Add($"{_crossKind} ({at.x},{at.y}) {(already ? "already filled" : $"filled with {_crossItem}")}");
                 return NextStep(server, player, now, null);
             }
-            if (c.End == SkillEnd.Down) { Finish(SkillStatus.Failed, Summary(server, player, "AI가 쓰러짐"), SkillEnd.Down); return false; }
+            if (c.End == SkillEnd.Down) { Finish(SkillStatus.Failed, SummaryFact(server, player, "AI가 쓰러짐", "AI가 쓰러짐"), SkillEnd.Down); return false; }
             bool cellFault = c is PlaceSkill fps && (fps.TileFault || fps.FillCellFault) || _crossCutPresses; _crossCutPresses = false;   // 재검수 R2: the tile's fault (it refused the item, a wall stood, the block left no ground, the game refused 4 presses) — not a stand / aim / the time
+            _nextCrossFailShape = c.ResolveFailure().Shape;
             return CrossFailed(server, player, now, at, _crossKind, c.Reason, cellFault);
         }
         if (_fillChild)
@@ -965,7 +1038,7 @@ public class TunnelSkill : AISkill
                 AIPlayerSpikeMod.Log($"SKILL 파들어가기: {DigFillRules.Line("filled", cell.X, cell.Y, _fillBlock.ToString(), Key)}");
                 AIEdge.NoteSharedEscape(new int2(cell.X, cell.Y), _who, refilled: true, $"block={_fillBlock}");
             }
-            else if (c.End == SkillEnd.Down) { Owe(cell, "AI가 쓰러짐"); Finish(SkillStatus.Failed, Summary(server, player, "AI가 쓰러짐"), SkillEnd.Down); return false; }
+            else if (c.End == SkillEnd.Down) { Owe(cell, DigFillWhyKind.Other, "AI가 쓰러짐"); Finish(SkillStatus.Failed, SummaryFact(server, player, "AI가 쓰러짐", "AI가 쓰러짐"), SkillEnd.Down); return false; }
             else FillFailed(cell, c);
             return NextStep(server, player, now, null);
         }
@@ -988,70 +1061,139 @@ public class TunnelSkill : AISkill
                 string mm = AIOutcomes.Mismatch("skill-down", AIOutcomes.DownText(c.Reason), down, $"skill={c.Name} key={c.Key} end={c.End} reason='{c.Reason}' (child of {Name})");
                 if (mm != null) AIPlayerSpikeMod.Log("OUTCOME-MISMATCH " + mm);
             }
-            if (down) {Finish(SkillStatus.Failed, Summary(server, player, "AI가 쓰러짐"), SkillEnd.Down); return false; }
-            if (c is GotoSkill && RetargetBeside(server, player)) return NextStep(server, player, now, null);   // crossfill2 검수 I4: the walk stopped at an object on the target tile — on to its side
-            // walkfix B 로그 (조사 investigate-mismatch.md B, 64번; 사용자 2026-11-25 "a1만 고치고 다시 보자"): a walk that found no way — mostly an
-            // object newly in view on the route with no other known way — says the route tile blocked now and what holds it (what it is: the next
-            // live run). critterpass C (2026-11-26): when that first blocked route tile is held only by a critter, the dig waits and plans again
-            // (CritterRetry, capped); any other block ends the walk as before
-            if (c is GotoSkill && c.End == SkillEnd.NoPath)
-            {
-                AIPlayerSpikeMod.Log($"SKILL 파들어가기: step {_steps}: the walk to ({_childTarget.x},{_childTarget.y}) found no way — {RouteBlockWords(server, player, out int2? blockedAt)}");
-                if (blockedAt.HasValue && CritterRetry(server, player, now, "the walk found no way", blockedAt.Value)) return true;
-                if (blockedAt.HasValue && ObjectRetry(server, player, now, "the walk found no way", blockedAt.Value)) return true;   // fardest 3
-            }
+            if (down) { Finish(SkillStatus.Failed, SummaryFact(server, player, "AI가 쓰러짐", "AI가 쓰러짐"), SkillEnd.Down); return false; }
             int2 k = _childTarget;
             // where the AI was when it failed, not only the child's target: a walk segment's target is a point ahead on
             // the route, so "같은 칸 (-35,50)" read as if the AI stood there while it was stuck 26 tiles back at (-61,52)
             // (2026-11-04 memory test, walk to a remembered Furnace)
             int2 at = AIEdge.StandTile(server, AIBody.Pos(server, player));
             string where = c is MineSkill ? $"같은 칸 ({k.x},{k.y})에서" : $"({at.x},{at.y})에 서서 ({k.x},{k.y}) 쪽으로 가다가 같은 곳에서";
+            string whereShape = c is MineSkill ? "같은 칸 (#,#)에서" : "(#,#)에 서서 (#,#) 쪽으로 가다가 같은 곳에서";
+            string leadTarget = c is MineSkill ? $"({k.x},{k.y})" : $"({at.x},{at.y})";
             // the step's end inside this walk's words: Summary adds its counts after the words, so they go as the carried tail
-            string lead = $"{where} 실행 실패: ", full = Summary(server, player, lead + c.Reason);
-            Finish(SkillStatus.Failed, Carry(c, lead, full.Substring(lead.Length + (c.Reason ?? "").Length)), c.End);
+            string lead = $"{where} 실행 실패: ", leadShape = $"{whereShape} 실행 실패: ";
+            SummaryTail(server, player, out string tail, out string tailShape);
+            Finish(SkillStatus.Failed, Carry(c, lead, tail, leadShape, tailShape, leadTarget), c.End);
             return false;
         }
         return NextStep(server, player, now, null);
     }
 
-    private string Summary(World server, Entity player, string why)
+    private void SummaryTail(World server, Entity player, out string tail, out string tailShape)
     {
         var after = AIBody.InventoryCounts(server, player);
         string diff = AIBody.InventoryDiff(_invBefore ?? new Dictionary<ObjectID, int>(), after);
         Facts.Add($"walls mined {_wallsMined}/{(_firstWalls < 0 ? "?" : _firstWalls.ToString())} planned at start, steps {_steps}, inventory {diff}");
         int open = _fw.OwedN + _fw.Dug.Count + _fw.OweAtEnd.Count + (_fw.Filling ? 1 : 0);
         string fill = _fw.DugN == 0 ? "" : $" · {DigFillRules.WallWord()} {_fw.DugN}칸 파고 {_fw.FilledN}칸 메움{(open > 0 ? $", {open}칸 열어 둠(메울 빚)" : "")}";
-        string cross = _crossFilled > 0 ? $" · 물·구덩이 {_crossFilled}칸 메움" : "";   // crossfill X3 ("" none: as before)
-        return $"{why} · 벽 {_wallsMined}개 뚫음{fill}{cross} · 가방 {diff}";
+        string fillShape = _fw.DugN == 0 ? "" : $" · {DigFillRules.WallWord()} #칸 파고 #칸 메움{(open > 0 ? ", #칸 열어 둠(메울 빚)" : "")}";
+        string cross = _crossFilled > 0 ? $" · 물·구덩이 {_crossFilled}칸 메움" : "";
+        string crossShape = _crossFilled > 0 ? " · 물·구덩이 #칸 메움" : "";
+        tail = $" · 벽 {_wallsMined}개 뚫음{fill}{cross} · 가방 {diff}";
+        tailShape = $" · 벽 #개 뚫음{fillShape}{crossShape}";
+    }
+
+    private string Summary(World server, Entity player, string why)
+    {
+        SummaryTail(server, player, out string tail, out string tailShape);
+        string text = why + tail;
+        PrepareFailure((why ?? "") + tailShape);
+        return text;
+    }
+
+    private FailureReasonFact SummaryFact(World server, Entity player, string why, string whyShape)
+    {
+        SummaryTail(server, player, out string tail, out string tailShape);
+        string text = (why ?? "") + tail;
+        return new FailureReasonFact(text, (whyShape ?? why ?? "") + tailShape, text, null, false);
+    }
+
+    // Steps a FastWalk tunnel directly without route planning; arriveNow lets callers signal immediate reach.
+    internal BodyInput TickFast(World server, Entity player, float now, bool arriveNow)
+    {
+        var res = _segWalk.Step(server, player, now, arriveNow: arriveNow, holdSlot: -1, withNavTail: _withNavTail);
+        if (res.Status == WalkStatus.Arrived)
+        {
+            Facts.Add(res.ArrivedFact);
+            return Finish(SkillStatus.Done, res.ArrivedReason);
+        }
+        if (res.Status == WalkStatus.Failed)
+        {
+            Facts.Add(res.FailFact);
+            return FinishWalkFail(_segWalk.Walk, "", _withNavTail ? $" (길찾기 {_segWalk.Mode})" : "");
+        }
+        return res.Input;
     }
 
     public override BodyInput Tick(World server, Entity player, float now)
     {
-        if (CombatDig && CombatWatch(server, player, now)) return BodyInput.Idle;
+        if (_fastWalk) return TickFast(server, player, now, false);
+        if (NoNewDig)
+        {
+            DropTicket(ref _pending, _pendingAsk0);
+            DropTicket(ref _ahead, _aheadAsk0);
+            if (_segWalk.Active && !_segWalk.HoldsDoor)
+            {
+                _segWalk.Stop();
+                _segHoldSlot = -1;
+            }
+            if (_child != null && !_fillChild && !_child.HoldsDoor)
+            {
+                NoteBrokenMineChild(server, _child, false);
+                try { _child.Cleanup(server); } catch { }
+                _child = null;
+                _childMine = false;
+                _crossChild = false;
+            }
+            if (!HasRunningStep)
+            {
+                NextStep(server, player, now, null);
+                if (!HasRunningStep) return BodyInput.Idle;
+            }
+        }
+        if (!WalkOnly && !UserCommand && AIBrain.DestApproachWalkOnlyForBody && !_fillChild)
+        {
+            if (_child != null && (_crossChild || _child is MineSkill || _child is RootSkill || _child is BreakSkill))
+            {
+                NoteBrokenMineChild(server, _child, false);
+                try { _child.Cleanup(server); } catch { }
+                _child = null;
+                _childMine = false;
+                _crossChild = false;
+            }
+            return Finish(SkillStatus.Failed, SummaryFact(server, player, "기지 안 벽 보호(WalkOnly) 접근 중이라 벽 파기·메우기 중단", "기지 안 벽 보호(WalkOnly) 접근 중이라 벽 파기·메우기 중단"));
+        }
         float3 pos = AIBody.Pos(server, player);
         float d = math.distance(pos.xz, (float2)_target);
         if (d < _bestDist - 0.5f) { _bestDist = d; _lastProgress = now; }
         if (now - _lastProgress > 30f) ObserveOnce("tunnel-no-progress", "30초 동안 진전 없음");
         if (now - StartTime > 300f) ObserveOnce("tunnel-duration", "파들어가기 300초 경과");
         // 파고메우기: a walk segment past a dug band cell stops there for its fill (read 4 times a second)
-        if (_fw.FillMode && _fw.Dug.Count > 0 && _child is GotoSkill)
+        if (_fw.FillMode && _fw.Dug.Count > 0 && _segWalk.Active)
         {
             float3 bp = AIBody.Pos(server, player);
             if (_fw.Interrupt(true, now, bp.x, bp.z, PathNow))   // 검수 2 중5 (M): the Core walk state's choice
             {
-                var g = _child; _child = null;
-                try { g.Cleanup(server); } catch { }
+                _segWalk.Stop();
+                _segHoldSlot = -1;
                 if (!TryFill(server, player, now, false) && !NextStep(server, player, now, null)) return BodyInput.Idle;
             }
         }
         // 모드성능 S5: segment travel — the closest it has been and the drift (AITrip; only on a first leg)
-        if (_trip != null && _trip.Stop == null)
+        if (!NoNewDig && _trip != null && _trip.Stop == null)
         {
             int2 st = AIEdge.StandTile(server, pos);
-            if (_trip.Moved((st.x, st.y), _plan != null && _plan.partial) != null) { if (_child != null) { NoteBrokenMineChild(server, _child, false); try { _child.Cleanup(server); } catch { } _child = null; } TripStop(server, player); return BodyInput.Idle; }
+            if (_trip.Moved((st.x, st.y), _plan != null && _plan.partial) != null)
+            {
+                _segWalk.Stop();
+                _segHoldSlot = -1;
+                if (_child != null) { NoteBrokenMineChild(server, _child, false); try { _child.Cleanup(server); } catch { } _child = null; }
+                TripStop(server, player);
+                return BodyInput.Idle;
+            }
         }
         // critterpass C: a walk stopped by a critter waits where it stands (AICritterWalk.WaitSeconds), then plans again below
-        if (_child == null && _critterRetry.Waiting(now)) return BodyInput.Idle;
+        if (!HasRunningStep && _critterRetry.Waiting(now)) return BodyInput.Idle;
         // 모드성능 S5: the plan searched on the path worker — the walk holds where it stands until it is there (then Start's rest or the
         // next step with it)
         if (_pending != null)
@@ -1063,15 +1205,47 @@ public class TunnelSkill : AISkill
                 if (!TryPlan(server, player, out var p0, out string w0)) { _startPending = true; return BodyInput.Idle; }
                 if (!StartWith(server, player, now, p0, w0)) { if (Status == SkillStatus.Running) Status = SkillStatus.Failed; return BodyInput.Idle; }
             }
-            else if (_child == null && !NextStep(server, player, now, null)) return BodyInput.Idle;
-            if (_child == null) return BodyInput.Idle;
+            else if (!HasRunningStep && !NextStep(server, player, now, null)) return BodyInput.Idle;
+            if (!HasRunningStep) return BodyInput.Idle;
         }
-        if (_child == null)
+        if (!HasRunningStep)
         {
             if (!NextStep(server, player, now, null)) return BodyInput.Idle;
-            if (_child == null) return BodyInput.Idle;   // 모드성능 S5: waits for its plan
+            if (!HasRunningStep) return BodyInput.Idle;   // 모드성능 S5: waits for its plan
         }
-        MaybeAhead(server, player);   // 모드성능 S5: the next plan measured ahead of the segment's end
+        if (!NoNewDig) MaybeAhead(server, player);   // 모드성능 S5: the next plan measured ahead of the segment's end
+        if (_segWalk.Active)
+        {
+            FastWalkStepResult res;
+            try { res = _segWalk.Step(server, player, now, arriveNow: false, holdSlot: _segHoldSlot, withNavTail: true); }
+            catch (Exception e)
+            {
+                AIPlayerSpikeMod.LogError("SKILL 파들어가기: child tick threw", e);
+                _segWalk.Stop();
+                _segHoldSlot = -1;
+                int2 at = AIEdge.StandTile(server, AIBody.Pos(server, player));
+                string lead = $"({at.x},{at.y})에 서서 ({_childTarget.x},{_childTarget.y}) 쪽으로 가다가 같은 곳에서 실행 실패: ";
+                string leadShape = "(#,#)에 서서 (#,#) 쪽으로 가다가 같은 곳에서 실행 실패: ";
+                Walk = null;
+                Stop = WalkStop.None;
+                StopFacts = null;
+                Finish(SkillStatus.Failed, SummaryFact(server, player, lead + "오류 " + e.GetType().Name, leadShape + "오류 " + e.GetType().Name), SkillEnd.None);
+                return BodyInput.Idle;
+            }
+            if (res.Status == WalkStatus.Moving) return res.Input;
+            if (res.Status == WalkStatus.Arrived)
+            {
+                _segHoldSlot = -1;
+                _lastWalkDone = true;
+                _lastProgress = now;
+                AIPlayerSpikeMod.Log($"SKILL 파들어가기: child 걷기 goto:{_childTarget.x},{_childTarget.y} 완료: {res.ArrivedReason}");
+                if (TryFill(server, player, now, false)) return BodyInput.Idle;
+                if (!NextStep(server, player, now, null)) return BodyInput.Idle;
+                return BodyInput.Idle;
+            }
+            WalkSegmentFailed(server, player, now, in res);
+            return BodyInput.Idle;
+        }
         BodyInput bi;
         try { bi = _child.Tick(server, player, now); }
         catch (Exception e)
@@ -1083,13 +1257,21 @@ public class TunnelSkill : AISkill
         if (_crossChild && _child is PlaceSkill cps && _child.Status == SkillStatus.Running)
         {
             string cut = AIFillCross.WatchCut(cps.Presses, bi.secondary, now - _child.StartTime);
-            if (cut != null) { _child.Status = SkillStatus.Failed; _child.Reason = cut; bi = BodyInput.Idle; _crossCutPresses = cps.Presses >= AIFillCross.PressesMax; }
+            if (cut != null)
+            {
+                string cutShape = AIFillCross.WatchCutShape(cps.Presses, bi.secondary, now - _child.StartTime);
+                _child.Status = SkillStatus.Failed;
+                _child.SetFailure(FailureReasonFact.Fixed(cut, cutShape));
+                bi = BodyInput.Idle;
+                _crossCutPresses = cps.Presses >= AIFillCross.PressesMax;
+            }
         }
         if (_fillChild && _child is PlaceSkill fps && _child.Status == SkillStatus.Running)
         {
             string cut = DigFillRules.FillWatchCut(fps.Presses, bi.secondary, now - _child.StartTime);
             if (cut != null)
             {
+                string cutShape = DigFillRules.FillWatchCutShape(fps.Presses, bi.secondary, now - _child.StartTime);
                 bool nowWall = AIWallData.TryReadLoadedWall(server, _childTarget, out bool loaded, out bool hasWall, out ObjectID actualWall) && loaded && hasWall;
                 if (nowWall)
                 {
@@ -1102,7 +1284,8 @@ public class TunnelSkill : AISkill
                         AIPlacedWallBook.NoteFallback(server, actualWall, _childTarget);
                 }
                 _child.Status = nowWall ? SkillStatus.Done : SkillStatus.Failed;
-                _child.Reason = nowWall ? "벽이 놓임" : cut;
+                if (nowWall) _child.Reason = "벽이 놓임";
+                else _child.SetFailure(FailureReasonFact.Fixed(cut, cutShape));
                 bi = BodyInput.Idle;
             }
         }
@@ -1116,6 +1299,9 @@ public class TunnelSkill : AISkill
 
     public override void Cleanup(World server)
     {
+        _segWalk.Stop();
+        _segHoldSlot = -1;
+        if (_fastWalk) return;
         // crossfill2 C2 (실기 P1:9230·9250): a fill child cut with the walk (a fight, another choice) says its end too — the tile as it is now
         // (the block may have gone down: result=cut-filled, else cut), so the TUNNEL-FILL lines count every block the walk put
         if (_crossChild && _child != null)
@@ -1134,6 +1320,7 @@ public class TunnelSkill : AISkill
         DropTicket(ref _pending, _pendingAsk0); DropTicket(ref _ahead, _aheadAsk0);
         if (_trip != null && (_trip.Active || _trip.Stop != null))   // farleg F1: a trip stopped before its first leg (D2) says its numbers too (before: a stop only after a leg)
         {
+            if (_trip.Stop != null && _lastFacts.Unknown > 0) _tripStopUnseen = true;
             string result = _trip.Stop != null ? "stopped" : Status == SkillStatus.Done ? "done" : Status == SkillStatus.Failed ? "failed" : "cut";
             AIPlayerSpikeMod.Log(_trip.Line(Key, result) + $" wait={WaitFrames} fronts={_frontSegs}/{_frontRuns} lastBlock={AIWindowLeg.FactsShort(_lastFacts)}");   // farleg F0: the plans with a front gate / with it computed, the last one's blocks
             if (result == "done") AIWayLayer.Memory.Arrived(_target);   // reached: its stop and its way not found no longer hold
@@ -1144,29 +1331,26 @@ public class TunnelSkill : AISkill
         _fillChild = false; _crossChild = false;
         if (_fw.AnyOpen)
         {
-            string why = _openIsEnough ? "길을 여는 걸음이라 지나간 뒤 메움" : Status == SkillStatus.Done ? "걸음이 끝날 때 열린 채(몸이 그 칸에 있거나 목표 칸)" : $"걸음이 끊김: {(string.IsNullOrEmpty(Reason) ? Status.ToString() : Reason)}";
-            foreach (var c in _fw.EndOwes()) Owe(c, why);
+            DigFillWhyKind whyKind;
+            string whyDetail = "";
+            if (_openIsEnough) whyKind = DigFillWhyKind.OpenIsEnough;
+            else if (Status == SkillStatus.Done) whyKind = DigFillWhyKind.DoneOnTile;
+            else { whyKind = DigFillWhyKind.WalkStopped; whyDetail = string.IsNullOrEmpty(Reason) ? Status.ToString() : Reason; }
+            foreach (var c in _fw.EndOwes()) Owe(c, whyKind, whyDetail);
         }
     }
 
     public override string Progress(World server, Entity player)
     {
+        if (_fastWalk) return _segWalk.Progress(server, player);
         float d = math.distance(AIBody.Pos(server, player).xz, (float2)_target);
         // progressfix (2026-11-13): no route search here. The walls left and the hazard are those of the plan this skill
         // follows now (_plan, made at the start of this step); with no plan held the part is left out.
         string left = "";
         try { if (_plan != null) left = $", 남은 벽 {_plan.walls.Count}개{_plan.RiskText(server)}" + AIFillCross.LeftNote(_plan.fills.Count); } catch { }   // crossfill X3: the fill tiles left ("" none)
-        string step = _child == null ? "" : $", 지금 단계: {_child.Name}{(_child is MineSkill ? $" ({_childTarget.x},{_childTarget.y})" : "")}";
+        string step = _segWalk.Active ? ", 지금 단계: 걷기"
+            : _child == null ? "" : $", 지금 단계: {_child.Name}{(_child is MineSkill ? $" ({_childTarget.x},{_childTarget.y})" : "")}";
         return $"대상 {_what} ({_target.x},{_target.y})까지 {d:F1}칸{left}, 지금까지 벽 {_wallsMined}개 뚫음{step}";
     }
 
-    // Ends when the target is reached/mined: only the last step can be close to the end.
-    public override float EtaSeconds(World server, Entity player)
-    {
-        if (_child == null) return -1f;
-        if (_child is MineSkill && math.all(_childTarget == _target) && _targetIsWall) return _child.EtaSeconds(server, player);
-        if (_child is GotoSkill && math.all(_childTarget == _target) && !_targetIsWall)
-            return math.max(0f, math.distance(AIBody.Pos(server, player).xz, (float2)_target) - ArriveTiles) / AIBody.WalkSpeed;
-        return -1f;
-    }
 }

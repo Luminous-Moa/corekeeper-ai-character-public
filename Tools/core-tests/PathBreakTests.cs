@@ -58,11 +58,10 @@ public static class PathBreakTests
             && combat.Contains("AITunnel.BeginBodyPlan(server, player, opos, _point, walkOnly: true)") && combat.Contains("if (plan != null && !plan.Open && _oldOpen?.Result != null) plan = _oldOpen.Result;")   /* crossfill 검수 I1: Open = walls 0 and fills 0 */   // 모드성능 S5: the walk-only plan on the path worker
             && cand.Contains("var rp = OpenPlanC(server, player, spawn, out string rwhy);") && cand.Contains("var homeRoute = rp != null && rp.ShutLeg ? HomeWayPlan(me, spawn) : null;") && cand.Contains("bool hasOpenPlan = TunnelPlan.WalkOpen(rp, false) && rp.Open && rp.path.Count > 0;")   /* crossfill2 F1: far leg on, a pocket's leg is no open way (merge-search crossfill C10); 검수5 I1: after its old edge leg (RetreatWalk) */
             && cand.Contains("var rp0 = TunnelPlan.RetreatWalk(OpenPlanC(server, player, rs.Point, out _), null);")
-            && cand.Contains("if (openWay != null && !openWay.partial && openWay.Open) continue;")
             && cand.Contains("plan.Open || BreaksBesideOpenWay(server, player, t, plan)) continue;")   /* crossfill2: Open = walls 0 and fills 0 (off: as before) */
             && cand.Contains("BreaksBesideOpenWay(server, player, s, pl)) continue;")
             && prep.Contains("return PlanC(server, player, target, out why, walkOnly: true, callerFile: callerFile, callerLine: callerLine);"),
-            "PB8. wiring (검수 F1): the planner has a walk-only mode; the retreat skill and the retreat option walk the open route; the enemy / item / object digs are not offered beside an open way (path-preparation-tests run OpenPlanC itself)");
+            "PB8. The retreat option and skill use the open route. An open way also rules out item and object digs (path-preparation-tests run OpenPlanC itself).");
 
         // 검수 작은 것 6: a 2x2 object's tiles share its break (a way through it crosses 2 tiles: about one break, not two)
         int one = AIPathBreak.ObjectTileCost(true, 100, 0, 20, 1), half = AIPathBreak.ObjectTileCost(true, 100, 0, 20, 2);

@@ -42,6 +42,23 @@ public sealed class SmeltRecipe
     public SmeltRecipe(string output, string input, int per, float seconds) { Output = output; Input = input; PerOutput = Math.Max(1, per); Seconds = seconds; }
 }
 
+public enum SmeltUnsupportedKind { Tag, Yield }
+
+// Why a station's recipe is not smelted here: a tag recipe (the material tag, and the material the button shows), or one that
+// yields more than one result per piece (the recipe amount and the item's initial amount).
+public sealed class SmeltUnsupported
+{
+    public SmeltUnsupportedKind Kind;
+    public string Tag = "", Material = "";
+    public int Amount, InitialAmount;
+
+    public string Text => Kind == SmeltUnsupportedKind.Tag
+        ? $"태그 레시피(재료 태그 {Tag}) — 게임 표시·레시피 버튼은 {Material}을(를) 쓰지만 자동 가공은 그 태그의 물건 1개×레시피 수량을 소비하므로 재료·양을 맞게 말할 수 없어 지원하지 않음"
+        : $"한 번에 {Math.Max(1, InitialAmount) * Math.Max(1, Amount)}개가 나오는 레시피(레시피 수량 {Amount}, 기본 수량 {InitialAmount}) — 개당 시간·개수 계산이 맞지 않아 지원하지 않음";
+
+    public SmeltUnsupported Copy() => new SmeltUnsupported { Kind = Kind, Tag = Tag, Material = Material, Amount = Amount, InitialAmount = InitialAmount };
+}
+
 // One station as observed now (Visible) or last observed.
 public sealed class SmeltView
 {
@@ -70,23 +87,36 @@ public sealed class SmeltComingGrace
     // between two publishes (꺼내기 이른 끝 fix.md, SmeltTakeFresh). The long hold only kept a piece another took out unseen 'coming' for
     // 10.75 s. A piece's material leaves the input when it is done (the decompile, this file's head); the D6 gap (0.6 s) is what GraceMs holds.
     private string _key; private int _n, _out, _got, _mine, _last; private long _at = long.MinValue, _hold = GraceMs;
+    private int Raw(string key, int coming, int outN, int got, long nowMs, long holdMs, out long hold, out long at)
+    {
+        hold = Math.Max(GraceMs, holdMs);
+        at = _at;
+        if (key != _key) return 0;
+        int transit = Math.Max(0, Math.Max(0, _n - coming) - Math.Max(0, outN + got - _out - _got));   // what left the input less what reached the output or the bag
+        if (transit > 0)
+        {
+            if (at == long.MinValue) at = nowMs;
+            if (nowMs - at <= hold) return transit;
+        }
+        return 0;
+    }
+
     // key: the station and result of the take; coming: what the input still makes now (Coming); outN: the result in the output
     // now; got: what the step received; holdMs: how long a piece may be in process (GraceMs at least; the game passes none).
     // Returns the pieces in process (0 when the look agrees with the last one).
     public int Transit(string key, int coming, int outN, int got, long nowMs, long holdMs = GraceMs)
     {
         key = key ?? ""; coming = Math.Max(0, coming); outN = Math.Max(0, outN);
-        _hold = Math.Max(GraceMs, holdMs);
+        int transit = Raw(key, coming, outN, got, nowMs, holdMs, out long hold, out long at);
+        _hold = hold;
         if (key != _key) { _key = key; _n = coming; _out = outN; _got = got; _mine = 0; _at = long.MinValue; return 0; }
-        int transit = Math.Max(0, Math.Max(0, _n - coming) - Math.Max(0, outN + got - _out - _got));   // what left the input less what reached the output or the bag
-        if (transit > 0)
-        {
-            if (_at == long.MinValue) _at = nowMs;
-            if (nowMs - _at <= _hold) { _last = transit; return transit; }
-        }
+        if (transit > 0) { _at = at; _last = transit; return transit; }
         _n = coming; _out = outN; _got = got; _at = long.MinValue; _last = 0;
         return 0;
     }
+    // Non-mutating transit peek matching Transit without updating baseline or hold timer fields.
+    public int PeekTransit(string key, int coming, int outN, int got, long nowMs, long holdMs = GraceMs)
+        => Raw(key ?? "", Math.Max(0, coming), Math.Max(0, outN), got, nowMs, holdMs, out _, out _);
     // what of the pieces in process is mine: no more than what was coming for me at the last consistent look
     public void NoteMine(int comingMine, int transit) { if (transit <= 0) _mine = Math.Max(0, comingMine); }
     public int MineInTransit(int transit) => Math.Min(Math.Max(0, transit), _mine);
@@ -390,9 +420,14 @@ public static class AISmeltRules
     public static long StillFor(SmeltWatch w, SmeltView v, SmeltRecipe r, long nowUnix)
         => w == null || v == null || !v.Visible || Coming(v, r) <= 0 ? 0 : Math.Max(0, nowUnix - w.LastProgressUnix);
     public static bool Stalled(SmeltWatch w, SmeltView v, SmeltRecipe r, long nowUnix) => r != null && StillFor(w, v, r, nowUnix) > StallAfter(r.Seconds);
+    public static string StallText(SmeltStallFact f)
+    {
+        if (f == null) return "";
+        return $"{f.StationKey}이(가) 멈췄을 수 있음 — 전기·자동화 조건 확인(입력 {f.InputItem} {f.InputCount}개({f.OutputItem} {f.ComingCount}개분)가 {f.StillSeconds}초째 그대로, 1개 약 {Sec(f.PerPieceSeconds)}초; "
+            + (f.TimerLeft < 0f ? "가공 타이머가 보이지 않음" : $"가공 타이머가 {Sec(f.TimerLeft)}초에서 멈춤") + "). 곁에서 기다려도 나오지 않을 수 있음 — 다른 단계로 바꾸거나 시설 상태를 확인";
+    }
     public static string StallText(SmeltView v, SmeltRecipe r, long still)
-        => $"{v.Key}이(가) 멈췄을 수 있음 — 전기·자동화 조건 확인(입력 {v.InputItem} {v.InputN}개({r.Output} {Coming(v, r)}개분)가 {still}초째 그대로, 1개 약 {Sec(r.Seconds)}초; "
-           + (v.TimerLeft < 0f ? "가공 타이머가 보이지 않음" : $"가공 타이머가 {Sec(v.TimerLeft)}초에서 멈춤") + "). 곁에서 기다려도 나오지 않을 수 있음 — 다른 단계로 바꾸거나 시설 상태를 확인";
+        => StallText(SmeltStallFact.From(v, r, still));
 
     // ---- completion
     // put: the confirmed material reached count results' worth.
@@ -455,7 +490,7 @@ public static class AISmeltRules
         text = $"{key ?? "이 시설"}에서 내가 꺼낼 {what}이(가) 없음 — 이번 단계 가방 확보 0개라 완료가 아님(빈손 꺼내기).{(string.IsNullOrEmpty(emptyNote) ? "" : " " + emptyNote)}";
         return TakeEnd.Empty;
     }
-    // the head word of an empty take in the log and the event (not a trigger, G6); the log line starts SMELT-TAKE-EMPTY
+    // Prefix token for empty-take entries in Player.log (SMELT-TAKE-EMPTY).
     public const string TakeEmptyHead = "smelt_take_empty";
 
     // ---- after a take: keep it in the bag or store it in a base chest
@@ -536,14 +571,18 @@ public static class AISmeltRules
         }
         return res;
     }
+    public static string ReadyText(string key, string output, int expected, long putUnix, long nowUnix)
+        => $"{key}: 내가 넣어 둔 {output} {expected}개분 가공이 예상상 다 됐음(넣은 지 {Ago(nowUnix - putUnix)}; 출력은 기지 공용)";
     public static string ReadyText(SmeltLoad l, long nowUnix)
-        => $"{l.Key}: 내가 넣어 둔 {l.Output} {l.Expected}개분 가공이 예상상 다 됐음(넣은 지 {Ago(nowUnix - l.PutUnix)}; 출력은 기지 공용)";
+        => ReadyText(l.Key, l.Output, l.Expected, l.PutUnix, nowUnix);
+    public static string OrderReadyText(int left, int moved)
+        => left + moved <= 0 ? "" : $" — 넣은 순서 장부: 시설에 남은 내 몫 {left}개{(moved > 0 ? $", 남이 공용 상자로 옮겨 둔 내 몫 {moved}개(예약)" : "")}";
 
     // ---- report words
     public static string Ago(long s) => s < 60 ? $"{Math.Max(0, s)}초" : s < 3600 ? $"{s / 60}분 {s % 60}초" : $"{s / 3600}시간 {s % 3600 / 60}분";
     // chestWord: the scope's name (AIStockScope.NearSmeltLabel: the chests within 10 tiles the button draws from); unseen: the chests
     // of it no one read inside, said by place after the count ("": none).
-    // 실행층 정비 ① 커밋 8 (설계 5-7 1, craftscript.off와 무관한 사실): leftNow ≥ 0 — the seconds until the most that can be put now is
+    // 실행층 정비 ① 커밋 8 (설계 5-7 1): leftNow ≥ 0 — the seconds until the most that can be put now is
     // all out, the station's time left (out of view: its last observation) included
     public static string RecipeText(SmeltRecipe r, int bag, int chests, string chestWord, int inputRoom, float leftNow = -1f, string unseen = "")
     {
@@ -581,7 +620,7 @@ public static class AISmeltRules
 
     // smelttake (검수 중-1, 2026-11-16): why a take made no take row — the bag's room only when something here is mine (Takeable is
     // counted by the shares, not the bag: with nothing mine a bag emptied takes nothing), else the share note of an empty take
-    // (empty: R5 says it, not the ① block words); null none. share off (craftscript.off: no share): the bag's words as before.
+    // (empty: R5 says it, not the ① block words); null none. share off: the bag's words as before.
     public static string TakeNoRowWhy(string output, bool outputHere, int bagRoom, bool shareOn, int shareOut, int takeableMine, string shareNote, out bool empty)
     {
         empty = false;
@@ -629,5 +668,104 @@ public static class AISmeltRules
             res.Add(l);
         }
         return res;
+    }
+
+    public static string FormatOwedBatch(OwedBatchSnap batch)
+    {
+        if (batch == null || string.IsNullOrEmpty(batch.Item) || batch.Total <= 0) return "";
+        var parts = new string[batch.Parts.Count];
+        for (int i = 0; i < batch.Parts.Count; i++)
+        {
+            var p = batch.Parts[i];
+            parts[i] = p.Surplus ? $"남는 것 {p.Count}" : p.Moved ? $"{p.Who} {p.Count}(옮김)" : $"{p.Who} {p.Count}";
+        }
+        return $"{batch.Item} {batch.Total}({string.Join("·", parts)})";
+    }
+
+    public static string FormatOwedBatches(IReadOnlyList<OwedBatchSnap> batches)
+    {
+        if (batches == null || batches.Count == 0) return "";
+        var parts = new List<string>(batches.Count);
+        for (int i = 0; i < batches.Count; i++)
+        {
+            string t = FormatOwedBatch(batches[i]);
+            if (t.Length > 0) parts.Add(t);
+        }
+        return string.Join(", ", parts);
+    }
+}
+
+// Immutable snapshot of a stalled processing station observed during a smelt take step.
+public sealed class SmeltStallFact
+{
+    public string StationKey { get; }
+    public string InputItem { get; }
+    public int InputCount { get; }
+    public string OutputItem { get; }
+    public int ComingCount { get; }
+    public long StillSeconds { get; }
+    public float PerPieceSeconds { get; }
+    public float TimerLeft { get; }
+
+    public SmeltStallFact(string stationKey, string inputItem, int inputCount, string outputItem, int comingCount, long stillSeconds, float perPieceSeconds, float timerLeft)
+    {
+        StationKey = stationKey ?? "";
+        InputItem = inputItem ?? "";
+        InputCount = inputCount;
+        OutputItem = outputItem ?? "";
+        ComingCount = comingCount;
+        StillSeconds = stillSeconds;
+        PerPieceSeconds = perPieceSeconds;
+        TimerLeft = timerLeft;
+    }
+
+    public static SmeltStallFact From(SmeltView v, SmeltRecipe r, long still)
+    {
+        if (v == null || r == null) return new SmeltStallFact("", "", 0, "", 0, still, 0f, -1f);
+        return new SmeltStallFact(v.Key, v.InputItem, v.InputN, r.Output, AISmeltRules.Coming(v, r), still, r.Seconds, v.TimerLeft);
+    }
+}
+
+// Immutable owner share inside one owed deposit batch taken from a station.
+public sealed class OwedPartSnap
+{
+    public string Who { get; }
+    public int Count { get; }
+    public bool Moved { get; }
+    public bool Surplus { get; }
+
+    public OwedPartSnap(string who, int count, bool moved, bool surplus)
+    {
+        Who = who ?? "";
+        Count = count;
+        Moved = moved;
+        Surplus = surplus;
+    }
+}
+
+// Immutable snapshot of one owed batch recorded when taking or clearing non-owned station output.
+public sealed class OwedBatchSnap
+{
+    private static readonly IReadOnlyList<OwedPartSnap> EmptyParts = Array.AsReadOnly(new OwedPartSnap[0]);
+
+    public string Item { get; }
+    public int Total { get; }
+    public IReadOnlyList<OwedPartSnap> Parts { get; }
+
+    public OwedBatchSnap(string item, int total, IReadOnlyList<OwedPartSnap> parts)
+    {
+        Item = item ?? "";
+        Total = total;
+        if (parts == null || parts.Count == 0)
+        {
+            Parts = EmptyParts;
+        }
+        else
+        {
+            var copy = new OwedPartSnap[parts.Count];
+            for (int i = 0; i < parts.Count; i++)
+                copy[i] = parts[i] ?? new OwedPartSnap("", 0, false, true);
+            Parts = Array.AsReadOnly(copy);
+        }
     }
 }

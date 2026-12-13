@@ -75,14 +75,13 @@ public static class ChoiceFactsTests
             && tunnelLf.Contains("if (!f.Seen && f.Mapped != AITravel.MapWalk)") && tunnelLf.Contains("Mapped == other.Mapped")
             && tunnelSkillLf.Contains("int reach = WalkableUpTo(server, player, plan.path, last);"),
             "D4: the dig planner prices out-of-view open tiles by the walk skill map, and the tunnel walk step ends only on tiles that map accepts");
-        // 2026-11-08 item 5 (source-level): call pacing in Tick and Send.
         string loop = Repo.Read(Path.Combine(scripts, "AIBrain.Loop.cs")).Replace("\r\n", "\n");
+        string steps = Repo.Read(Path.Combine(scripts, "AIBrain.StepScript.cs"));
         Program.Check(loop.Contains("float gap = _inCombat || _treeStepNext ? 0f : running && !standing ? Settings().minGapSeconds : Settings().idleGapSeconds;")
             && loop.Contains("bool standing = AIBody.Current is TravelSkill run && !run.Moving;")
-            && !loop.Contains("CallRateOk") && !loop.Contains("Settings().maxCallsPerMinute") && !loop.Contains("Settings().combatMaxCallsPerMinute") && !loop.Contains("Settings().combatMinGapSeconds")
-            && !loop.Contains("now + ExecutionReviewSeconds") && loop.Contains("_treeStepNext = false;")
-            && System.Text.RegularExpressions.Regex.Matches(loop, "_treeStepNext = true").Count == 4,
-            "peaceful floors kept; no floor in combat or after a tree step (4 navigation points); no per-minute caps; no 5 s hold after a rejected completion");
+            && loop.Contains("if (now - _lastCallStart < gap) return;")
+            && steps.Contains("_lastCallStart = now; _treeStepNext = false;"),
+            "the preparation gap distinguishes walking, standing and a menu step, and resets after selection");
         // 토큰 절감 ② (2026-11-08): one shared description, places listed, a different target in full
         string g = AIGatheringRules.CompactGroup(new List<(string, int, int, float)> {
             ("캐기 — 벽 WallDirtBlock (14,6) 3.2칸, 벽 체력 40. 부수면 WallDirtBlock 이(가) 나올 것으로 봄.", 14, 6, 3.2f),
@@ -99,13 +98,12 @@ public static class ChoiceFactsTests
             "gather group: other coordinates are not merged into the place list (재검수 R2)");
         // 재검수 R1·R3·R4·R5 (source-level)
         string candSrc = cand.Replace("\r\n", "\n"), gatherSrc = File.ReadAllText(Path.Combine(scripts, "AIGathering.cs"));
-        Program.Check(loop.Contains("            SelfDefence(server, player, now);\n        }") && !loop.Contains("AbortRequest(\"no goal\")")
-            && loop.Contains("if (AIEdge.PlanActive)   // 재검수 R1") && loop.Contains("if (Goal.kind == GoalKind.None) NoGoalWatch(server, player, hpNow);")
-            && loop.Contains("MarkIssue(\"새 적 보임\"); _needCall = true; _needReason = $\"새 적 보임({enemy.id}") && loop.Contains("MarkIssue(\"체력 감소\"); _needCall = true; _needReason = $\"체력 감소({_hpAtLastCall}→{hpNow}, 목표 없음)")
-            && loop.Contains("위협이 보이지 않으면 자기 방어는 저절로 끝나고") && loop.Contains("\"자기 방어 끝: 위협이 보이지 않음(목표 없음)\");") && loop.Contains("AIBody.Stop(server, player, now, stopWhy);")
+        Program.Check(loop.Contains("SelfDefence(server, player, now);")
+            && loop.Contains("if (AIEdge.PlanActive)") && loop.Contains("if (Goal.kind == GoalKind.None) NoGoalWatch(server, player, hpNow, now);")
+            && loop.Contains("AIBody.Stop(server, player, now, stopWhy);")
             && candSrc.Contains("if (gather && candidate.itemId == ObjectID.None) candidate.itemId = AIGathering.ProductOf(server, candidate);")
             && gatherSrc.Contains("public static ObjectID ProductOf(World server, AICandidate candidate)"),
-            "no-goal issue watches run (base edge, new enemy, health drop, back up); self-defence text and end stop; catalog items filled");
+            "no-goal threat and base watches, self-defence stop and catalog item wiring");
         // 토큰 절감 ③: the last result keeps the last 3 observations, the repeated discovery tail once, ≤240 chars
         var obs = new List<string>();
         for (int i = 0; i < 5; i++) obs.Add("새로 보이는 물체 Worm @" + i + ",0." + AIFieldText.DiscoveryTail);
@@ -114,13 +112,6 @@ public static class ChoiceFactsTests
             && System.Text.RegularExpressions.Regex.Matches(r3, "원래 작업을 계속하고").Count == 1 && r3.Length <= AIFieldText.ResultChars + 1
             && AIFieldText.Choice("gather_group", "WallDirtBlock", 1, 2, 12) == "묶음 채집 WallDirtBlock 12곳" && AIFieldText.Choice("mine", "CopperOre", 3, 4, 1) == "캐기 CopperOre (3,4)",
             "expedition record: short chosen-work name, last results bounded with the repeated tail once");
-        // 토큰 절감 ④: the last 20 results in full, earlier ones counted per kind
-        var recent = new RecentResults();
-        for (int i = 0; i < 25; i++) recent.Add(i < 3 ? "걷기 실패" : "통로 탐색 완료", "결과 " + i);
-        string rt = recent.Text();
-        Program.Check(recent.Count == 25 && rt.StartsWith("(그 앞 5건: 걷기 실패 3, 통로 탐색 완료 2)") && rt.Contains("결과 5") && rt.Contains("결과 24")
-            && !rt.Contains("결과 4 ") && !rt.EndsWith("결과 4") && recent.Last == "결과 24",
-            "recent results: last 20 in full, the earlier 5 as counts per kind");
         // valuable-kind file (user decision 2026-11-08): round trip; missing, broken or other-version files read as defaults
         var saved = ValuableStore.Write(new Dictionary<string, bool> { ["TinOre"] = true, ["CopperOre"] = false });
         Program.Check(saved == "{\"version\":1,\"kinds\":{\"CopperOre\":false,\"TinOre\":true}}" && ValuableStore.TryRead(saved, out var back) && back.Count == 2 && !back["CopperOre"] && back["TinOre"]
@@ -128,20 +119,20 @@ public static class ChoiceFactsTests
             && !ValuableStore.TryRead("", out _) && !ValuableStore.TryRead("{\"version\":1,\"kinds\":{\"CopperOre\":fal", out var torn) && torn.Count == 0
             && !ValuableStore.TryRead("{\"version\":2,\"kinds\":{\"CopperOre\":false}}", out _) && !ValuableStore.TryRead("{\"version\":1,\"kinds\":{\"CopperOre\":\"no\"}}", out _),
             "valuable-kind file: round trip; empty, torn, other-version and bad-value files are not used");
-        // 2026-11-08 항목6 (source-level): no-goal idle asks only for issues; moving runs pace resource sightings.
-        Program.Check(loop.Contains("if (AIRunGate.IdleHold(running, Goal.kind == GoalKind.None, _inCombat,")
-            && loop.Contains("_issuePending, _treeStepNext, ChoiceViewOpen, IdleInCharge || TidyWaitInCharge || DebtWorkReady()))")   /* 안 쓰는 물건 정리 X2 ⑥ 원문 맞춤 */   // merge review G-1: one open-view judgment, the open chest included; 실기 6 K9: the ① idle work goes through (IdleInCharge, false with craftscript.off)
-            && loop.Contains("private static bool ChoiceViewOpen => AIInventoryMenu.Active || AILife.Cursor.Open || AIExpedition.Active;")   // 상자 트리 재설계 (2026-11-10): no chest open mode
-            && !loop.Contains("IsIdleIssue(_needReason)") && !loop.Contains("GoalKind.Free")
-            && loop.IndexOf("TravelWatch(server, AIObservation.Take(server, player, true), now);") < loop.IndexOf("        if (_req != null)\n")
-            && loop.Contains("AIExpedition.LowerSent(cands);") && loop.Contains("AIExpedition.LowerAnswered(chosen, now);")
-            && loop.Contains("_building?.Query, AIBody.Current is TravelSkill run && run.Moving, b.Trimmed)"),   // 전투 판단지연 ①: + the trimmed combat build
-            "idle no-goal gate before sending; travel sightings, offered kinds and answers wired into the brain loop");
+        Program.Check(AIRunGate.IdleHold(false, true, false, false, false, false, false)
+            && !AIRunGate.IdleHold(false, true, false, false, true, false, false)
+            && !AIRunGate.IdleHold(false, true, false, false, false, true, false)
+            && !AIRunGate.IdleHold(false, true, false, false, false, false, true)
+            && !AIRunGate.IdleHold(false, true, false, true, false, false, false),
+            "quiet no-goal rest opens for an event, idle work, wall debt or emergency");
+        Program.Check(loop.Contains("TravelWatch(server, AIObservation.Take(server, player, true), now);")
+            && loop.Contains("now - S._lastTravelWatch >= 0.5f"),
+            "a moving body watches for travel sightings on its own cadence");
         Program.Check(!cand.Contains("i < o.items.Count && lItem.Count < 2") && cand.Contains("c => c.key, Doable, false")
             && cand.IndexOf("BagHasRoomFor", cand.IndexOf("public IEnumerable<int> ItemsSteps()")) < cand.IndexOf("AIPickupOptions.Select"),
             "production scans all drops, rejects bag-full before selection, applies failed/body filter before reserving slots");
         Program.Check(wall.Contains("HasComponent<IsExplosiveCD>") && wall.Contains("ignoreExploding")
-            && cand.Contains("AIWallRisk.RouteText(plan, p => p.RiskText(server))") && cand.Contains("AIWallData.RiskText(server, obj)")
+            && cand.Contains("AIWallRisk.RouteText(plan, p => p.RiskText(server))") && cand.Contains("bool explosive = AIWallData.IsExplosive(server, obj);") && cand.Contains("string risk = AIWallRisk.Text(explosive);")
             && mine.Contains("AIWallData.RiskText(server, _wallObj)") && tunnelSkill.Contains("남은 벽 {_plan.walls.Count}개{_plan.RiskText(server)}"),
             "known explosive prefab fact is wired into direct/route candidates and both continue descriptions");
         // progressfix (2026-11-13): the dig walk's Progress() searches no route (it was a whole AITunnel.Plan per read, up to

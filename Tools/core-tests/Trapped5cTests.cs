@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Unity.Mathematics;
 
 public static class Trapped5cTests
 {
@@ -12,6 +13,7 @@ public static class Trapped5cTests
     {
         Radius40Boundary();
         MixedCageAndBlockedWalk();
+        NonWallEscapePolicies();
         UnavailableReentryAndNoAlloc();
         DigFillWalkIntegration();
         ExploreJudgeAndWiring();
@@ -128,6 +130,122 @@ public static class Trapped5cTests
             "TR5C blockedWalk: water over ground blocks both s==0 (!walkableNow) and s==1 (blockedWalk) cells");
     }
 
+    static void NonWallEscapePolicies()
+    {
+        var gap = (x: 3, y: 0);
+        var gapTile = new int2(gap.x, gap.y);
+        // Cage with gap marked s==0 (observed blocked) and s==1 (still marked walkable in travel map).
+        var lkGap0 = AIExploreJudge.LookFrom(
+            new AITravelRules.Cell(0, 0),
+            c => Math.Abs(c.X) > 6 || Math.Abs(c.Y) > 6 ? -1 : (Math.Abs(c.X) == 3 || Math.Abs(c.Y) == 3 ? 0 : 1),
+            24);
+        var lkGap1 = AIExploreJudge.LookFrom(
+            new AITravelRules.Cell(0, 0),
+            c => Math.Abs(c.X) > 6 || Math.Abs(c.Y) > 6 ? -1 : ((Math.Abs(c.X) == 3 || Math.Abs(c.Y) == 3) && (c.X != gap.x || c.Y != gap.y) ? 0 : 1),
+            24);
+
+        // Runs the same footprint accumulation used by AIObjects.Compute over a list of objects at the gap.
+        TrappedVerdict RunGapScene(
+            bool gapIsWalkableState,
+            int breakDmg,
+            bool applyRemove,
+            params (string name, bool placeable, bool critter, bool natural, int hp, int red)[] objs)
+        {
+            var blocked = new HashSet<int2>();
+            var critters = new HashSet<int2>();
+            var solid = new HashSet<int2>();
+            var what = new Dictionary<int2, string>();
+            var breakable = new Dictionary<int2, (int hp, int red)>();
+            var unbreakable = new HashSet<int2>();
+            foreach (var o in objs)
+            {
+                bool canBreak = AIPathBreak.NaturalBreakable(o.placeable, false, false, false, o.critter, o.natural, o.hp, false);
+                AIPathBreak.RecordFootprint(gapTile, o.critter, canBreak, (o.hp, o.red), breakable, unbreakable);
+                AICritterWalk.Footprint(gapTile, new int2(1, 1), o.critter, false, o.name, blocked, critters, solid, what);
+            }
+            if (applyRemove) AIPathBreak.RemoveUnbreakable(breakable, unbreakable);
+
+            bool EvalGap()
+            {
+                bool obj = blocked.Contains(gapTile);
+                bool crit = obj && critters.Contains(gapTile);
+                (int hp, int red) b = default;
+                bool brk = obj && !crit && breakable.TryGetValue(gapTile, out b);
+                int hits = brk ? AIPathBreak.Hits(true, b.hp, b.red, breakDmg) : 0;
+                var inp = new EscapeCellInput(false, true, false, hits, seen: true,
+                    objectBlocked: obj, critterOnly: crit, breakableObject: brk, outOfViewMapWhy: AIMapWhy.Walk);
+                return AIWayRules.CanPassNonWallOnEscape(in inp);
+            }
+
+            if (gapIsWalkableState)
+                return AIWayRules.Trapped(lkGap1, c => false, blockedWalk: c => c == gap && !EvalGap());
+            return AIWayRules.Trapped(lkGap0, c => c == gap && EvalGap());
+        }
+
+        // Chest alone, chest + natural overlap (both entity orders), natural alone, critter alone, empty gap — tested in both s==0 and s==1.
+        foreach (bool isS1 in new[] { false, true })
+        {
+            string tag = isS1 ? "s=1" : "s=0";
+            var vEmpty = RunGapScene(isS1, 20, true);
+            var vChest = RunGapScene(isS1, 20, true, ("WoodChest", true, false, false, 100, 0));
+            var vOverlapCN = RunGapScene(isS1, 20, true, ("WoodChest", true, false, false, 100, 0), ("WildMushroom", false, false, true, 30, 0));
+            var vOverlapNC = RunGapScene(isS1, 20, true, ("WildMushroom", false, false, true, 30, 0), ("WoodChest", true, false, false, 100, 0));
+            var vOverlapNoRemove = RunGapScene(isS1, 20, false, ("WoodChest", true, false, false, 100, 0), ("WildMushroom", false, false, true, 30, 0));
+            var vNatOnly = RunGapScene(isS1, 20, true, ("WildMushroom", false, false, true, 30, 0));
+            var vNatNoHand = RunGapScene(isS1, 0, true, ("WildMushroom", false, false, true, 30, 0));
+            var vCritOnly = RunGapScene(isS1, 20, true, ("YellowFirefly", false, true, false, 1, 0));
+            var vCritAndNat = RunGapScene(isS1, 20, true, ("YellowFirefly", false, true, false, 1, 0), ("WildMushroom", false, false, true, 30, 0));
+
+            C(vEmpty.Status == TrappedKind.No && vChest.IsTrapped && vOverlapCN.IsTrapped && vOverlapNC.IsTrapped
+                && vOverlapNoRemove.Status == TrappedKind.No
+                && vNatOnly.Status == TrappedKind.No && vNatNoHand.IsTrapped
+                && vCritOnly.Status == TrappedKind.No && vCritAndNat.Status == TrappedKind.No,
+                $"TR5C object overlap ({tag}): empty -> No, chest/overlap -> Yes (without Remove -> No), natural alone -> No (no hand -> Yes), critter -> No");
+        }
+
+        // Big root hand gate: no usable root hand (hits==0) blocks escape; usable hand with enough damage passes.
+        TrappedVerdict RunRoot(int rootDmg, int rootHp, int rootRed)
+        {
+            int hits = AIPathBreak.Hits(true, rootHp, rootRed, rootDmg);
+            var inp = new EscapeCellInput(false, false, root: true, hits: hits, seen: false,
+                objectBlocked: false, critterOnly: false, breakableObject: false, outOfViewMapWhy: AIMapWhy.Root);
+            return AIWayRules.Trapped(lkGap0, c => c == gap && AIWayRules.CanPassNonWallOnEscape(in inp));
+        }
+        var vRootNoHand = RunRoot(0, 40, 0);
+        var vRootOk = RunRoot(20, 40, 0);
+        var vRootTooHard = RunRoot(20, 40, 25);
+        C(vRootNoHand.IsTrapped && vRootOk.Status == TrappedKind.No && vRootTooHard.IsTrapped,
+            "TR5C root hand gate: no root hand (dmg=0) or high reduction -> Yes; usable hand with sufficient damage -> No");
+
+        // Out-of-view non-wall policy table.
+        TrappedVerdict RunOutOfView(bool door, bool walkableNow, byte mapWhy)
+        {
+            var inp = new EscapeCellInput(door, walkableNow, root: false, hits: 0, seen: false,
+                objectBlocked: false, critterOnly: false, breakableObject: false, outOfViewMapWhy: mapWhy);
+            return AIWayRules.Trapped(lkGap0, c => c == gap && AIWayRules.CanPassNonWallOnEscape(in inp));
+        }
+        var vLegacyUnknown = RunOutOfView(false, true, AIMapWhy.Unknown);
+        var vOovObject = RunOutOfView(false, true, AIMapWhy.Object);
+        var vHostDoorOff = RunOutOfView(false, true, AIMapWhy.Object);
+        var vHostDoorOn = RunOutOfView(true, true, AIMapWhy.Object);
+        var vLegacyInBaseWall = RunOutOfView(false, true, AIMapWhy.Wall);
+        var vLegacyRoot = RunOutOfView(false, true, AIMapWhy.Root);
+        var vLegacyWater = RunOutOfView(false, true, AIMapWhy.Water);
+        var vLegacyPit = RunOutOfView(false, true, AIMapWhy.Pit);
+        var vLegacyLava = RunOutOfView(false, true, AIMapWhy.Lava);
+        var vLegacyCritter = RunOutOfView(false, true, AIMapWhy.Critter);
+        var vLegacyOther = RunOutOfView(false, true, AIMapWhy.Other);
+        var vOovWaterBlocked = RunOutOfView(false, false, AIMapWhy.Water);
+        C(vLegacyUnknown.Status == TrappedKind.No
+            && vOovObject.IsTrapped && vHostDoorOff.IsTrapped && vHostDoorOn.Status == TrappedKind.No
+            && vLegacyInBaseWall.Status == TrappedKind.No
+            && vLegacyRoot.Status == TrappedKind.No && vLegacyWater.Status == TrappedKind.No
+            && vLegacyPit.Status == TrappedKind.No && vLegacyLava.Status == TrappedKind.No
+            && vLegacyCritter.Status == TrappedKind.No && vLegacyOther.Status == TrappedKind.No
+            && vOovWaterBlocked.IsTrapped,
+            "TR5C out-of-view policy: Unknown/cleared Wall·Root·Water·Pit·Lava·Critter·Other -> No; Object & closed host door (off) -> Yes; host door (on) -> No; unwalkable water -> Yes");
+    }
+
     static void UnavailableReentryAndNoAlloc()
     {
         var vNull = AIWayRules.Trapped(null, c => true);
@@ -238,13 +356,11 @@ public static class Trapped5cTests
         C(pUnavail == null && !wUnavail.Fenced && !wUnavail.Opened && wUnavail.Why.Contains("unknown(unavailable)"),
             $"TR5C DigFillWalk unavailable: refuses dig and appends unknown(unavailable) ({wUnavail.Why})");
 
-        // (4) WalkOnly and CombatDig never enter Fenced or dig even when Trapped == Yes.
+        // (4) WalkOnly never enters Fenced or digs, even when Trapped == Yes.
         var wWalkOnly = new DigFillWalk { FillOn = true, WalkOnly = true };
         var pWo = wWalkOnly.Plan(() => { wWalkOnly.Asked++; return (PlanStub)null; }, () => wWalkOnly.Asked, 4, () => openPlan, p => p.Est, p => p.Breaks, () => false, p => false, null, () => new TrappedVerdict(TrappedKind.Yes, TrappedReason.Enclosed));
-        var wCombat = new DigFillWalk { FillOn = true, CombatDig = true };
-        var pCb = wCombat.Plan(() => { wCombat.Asked++; return (PlanStub)null; }, () => wCombat.Asked, 4, () => openPlan, p => p.Est, p => p.Breaks, () => false, p => false, null, () => new TrappedVerdict(TrappedKind.Yes, TrappedReason.Enclosed));
-        C(pWo == null && !wWalkOnly.Fenced && !wWalkOnly.Opened && pCb == null && !wCombat.Fenced && !wCombat.Opened,
-            "TR5C exception modes: WalkOnly and CombatDig stay closed even when Trapped==Yes");
+        C(pWo == null && !wWalkOnly.Fenced && !wWalkOnly.Opened,
+            "TR5C WalkOnly stays closed even when Trapped==Yes");
     }
 
     static void ExploreJudgeAndWiring()
@@ -267,6 +383,7 @@ public static class Trapped5cTests
         // Source-level single-layer wiring invariants.
         string df = Src(Path.Combine("Core", "AIDigFill.cs"));
         string pol = Src("AIWayLayer.Policy.cs");
+        string obj = Src("AIObjects.cs");
         string tun = Src("AITunnelSkill.cs");
         string ex = Src("AIBrain.Candidates.Explore.cs");
 
@@ -283,12 +400,23 @@ public static class Trapped5cTests
             && tun.Contains("() => AIWayLayer.Trapped(server, player, placedWall: _placedWall, protectOwnEdge: !_initAllowEdge)"),
             "TR5C TunnelSkill wiring: wasFenced hoisted above closed lambda, allowEdge symmetrized, edgeRoute probe filtered, and AIWayLayer.Trapped connected");
 
+        int profAt = pol.IndexOf("using (AIFrameProf.S(\"way.trapped\"))", StringComparison.Ordinal);
+        int bodyAt = pol.IndexOf("AIWallData.BodyPos(server, player)", StringComparison.Ordinal);
+        int objLoopEnd = obj.IndexOf("bigMem.Forget(", StringComparison.Ordinal);
+        int objRemoveAt = obj.IndexOf("AIPathBreak.RemoveUnbreakable(breakable, unbreakable);", StringComparison.Ordinal);
         C(pol.Contains("internal static TrappedVerdict Trapped(")
-            && pol.Contains("AIWallData.BodyPos(server, player)")
+            && profAt > 0 && bodyAt > profAt
+            && pol.Contains("if (objBlocked == null || objBlocked.Count == 0 || !objBlocked.Contains(t)) return true;")
+            && pol.Contains("var breakables = objBlocked != null && objBlocked.Count > 0 ? AIObjects.BreakableInView(server, player) : null;")
             && pol.Contains("blockedWalk: c => !AITravel.KnownWalkable(new int2(c.x, c.y))")
-            && pol.Contains("using (AIFrameProf.S(\"way.trapped\"))")
-            && pol.Contains("bool walkableNow = cell.Walkable && !(cell.HasWater && !cell.HasBridge);"),
-            "TR5C Policy adapter wiring: AIWayLayer.Trapped uses BodyPos, blockedWalk !KnownWalkable, way.trapped prof, and water-over-ground guard");
+            && pol.Contains("bool walkableNow = cell.Walkable && !(cell.HasWater && !cell.HasBridge);")
+            && pol.Contains("AIBody.CanHold(server, player, true, out _, out _, wall: false)")
+            && pol.Contains("AIBody.CanHitObject(server, player, out _, out _)")
+            && pol.Split("AIWayRules.CanPassNonWallOnEscape(").Length >= 4
+            && obj.Contains("AIPathBreak.RecordFootprint(baseT + new int2(x, y), critter, true, entry, breakable, unbreakable)")
+            && obj.Contains("AIPathBreak.RecordFootprint(baseT + new int2(x, y), critter, false, default(Breakable), breakable, unbreakable)")
+            && objRemoveAt > 0 && objLoopEnd > objRemoveAt,
+            "TR5C Policy & AIObjects wiring: way.trapped wraps entry capture, O(1) objBlocked fast path & conditional BreakableInView, root/break hand gates active, s=0/s=1 share CanPassNonWallOnEscape, AIObjects records both breakable and fixed footprints and prunes overlap");
 
         C(ex.Contains("trappedVerdict = AIWayLayer.Trapped(server, player, look, protectOwnEdge: true, tr: tr, miningDamage: dmg);")
             && ex.Contains("if (trappedVerdict.IsTrapped)")

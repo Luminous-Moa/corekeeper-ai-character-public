@@ -13,13 +13,74 @@
 //                crops' tiles and the fix tiles are AIFarmBeds'
 //   MoreBlocks   F6: a crop cut for blocks whose blocks to spare now reach min(its short, MoreBlocksMin)
 //   PlanLines    the farm plan as the base_plan's fact lines (BasePlanInput.FarmLines: the total and the grounds per crop)
-//   Report       the farm plan in one line (the upper report's farm.plan, '/ai base 설계')
+//   Report       the farm plan in one line (the upper report's farm.plan, '/ai base 설계'), drawn from FarmPlanLine: the values
+//                that line shows, copied when taken
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 
 /// <summary>The game's ground tables (5.4 사실 1′ · 4), read once a world on the game thread.</summary>
+/// <summary>Why a crop's tiles were cut, as the farm plan's line tells it: its ground blocks short, no ground to till, or too few
+/// tiles to plant. None when not cut.</summary>
+public enum FarmCropCut { None = 0, NoBlocks = 1, NoGround = 2, NoRoom = 3 }
+
+/// <summary>One crop as the farm plan's line shows it: the seed, its tiles, and when cut the tiles cut and the cause.</summary>
+public sealed class FarmCropLine
+{
+    public string Seed { get; }
+    public int Tiles { get; }
+    public int Short { get; }        // 0: not cut
+    public FarmCropCut Cut { get; }  // None when Short is 0
+
+    public FarmCropLine(string seed, int tiles, int shortBy, FarmCropCut cut)
+    {
+        Seed = seed ?? "";
+        Tiles = tiles;
+        Short = Math.Max(0, shortBy);
+        Cut = Short > 0 ? cut : FarmCropCut.None;
+    }
+
+    public static FarmCropLine Of(BasePlanCrop c) =>
+        new FarmCropLine(c.Seed, c.Tiles, c.Short, c.Short <= 0 ? FarmCropCut.None : c.Blocks >= 0 ? FarmCropCut.NoBlocks : c.Ground.Count == 0 ? FarmCropCut.NoGround : FarmCropCut.NoRoom);
+
+    public bool SameAs(FarmCropLine o) => o != null && Seed == o.Seed && Tiles == o.Tiles && Short == o.Short && Cut == o.Cut;
+}
+
+/// <summary>The values of the farm plan's one line, copied from the plan when taken: the total, the crops in order and the seeds
+/// left in chests in order. Later changes to the plan do not reach it.</summary>
+public sealed class FarmPlanLine
+{
+    public int Total { get; }
+    public IReadOnlyList<FarmCropLine> Crops { get; }
+    public IReadOnlyList<string> KeepSeeds { get; }
+
+    public FarmPlanLine(int total, IReadOnlyList<FarmCropLine> crops, IReadOnlyList<string> keepSeeds)
+    {
+        Total = total;
+        Crops = EventLists.Of(crops, null);
+        KeepSeeds = EventLists.Strings(keepSeeds);
+    }
+
+    /// <summary>null with no plan.</summary>
+    public static FarmPlanLine Of(BasePlanFarm f)
+    {
+        if (f == null) return null;
+        var crops = new List<FarmCropLine>(f.Crops.Count);
+        foreach (var c in f.Crops) crops.Add(FarmCropLine.Of(c));
+        return new FarmPlanLine(f.Total, crops, f.KeepSeeds);
+    }
+
+    /// <summary>Both plans there and every value their lines show the same.</summary>
+    public static bool Same(FarmPlanLine a, FarmPlanLine b)
+    {
+        if (a == null || b == null || a.Total != b.Total || a.Crops.Count != b.Crops.Count || a.KeepSeeds.Count != b.KeepSeeds.Count) return false;
+        for (int i = 0; i < a.Crops.Count; i++) if (!a.Crops[i].SameAs(b.Crops[i])) return false;
+        for (int i = 0; i < a.KeepSeeds.Count; i++) if (a.KeepSeeds[i] != b.KeepSeeds[i]) return false;
+        return true;
+    }
+}
+
 public sealed class FarmGroundTable
 {
     public readonly List<string> Hoeable = new List<string>();                                                       // hoeable tilesets (the game's order)
@@ -225,7 +286,9 @@ public static class AIFarmPlanFacts
     }
 
     /// <summary>The farm plan in one line (the report, the host summary) — "" with none.</summary>
-    public static string Report(BasePlanFarm f)
+    public static string Report(BasePlanFarm f) => Report(FarmPlanLine.Of(f));
+
+    public static string Report(FarmPlanLine f)
     {
         if (f == null) return "";
         var sb = new StringBuilder();
@@ -233,11 +296,13 @@ public static class AIFarmPlanFacts
         var parts = new List<string>();
         foreach (var c in f.Crops)
             parts.Add(c.Short <= 0 ? $"{c.Seed} {I(c.Tiles)}칸"
-                : $"{c.Seed} {I(c.Tiles)}칸({(c.Blocks >= 0 ? "바닥 블록이 없어" : c.Ground.Count == 0 ? "일굴 바닥이 없어" : "심을 칸이 모자라")} {I(c.Short)}칸 줄임)");   // 꼭 1: the words by why it was cut
+                : $"{c.Seed} {I(c.Tiles)}칸({CutWords(c.Cut)} {I(c.Short)}칸 줄임)");   // 꼭 1: the words by why it was cut
         sb.Append(parts.Count > 0 ? string.Join(", ", parts) : "없음");
         if (f.KeepSeeds.Count > 0) sb.Append(" · 상자에 남길 씨앗 ").Append(string.Join(", ", f.KeepSeeds));
         return sb.ToString();
     }
+
+    static string CutWords(FarmCropCut cut) => cut == FarmCropCut.NoBlocks ? "바닥 블록이 없어" : cut == FarmCropCut.NoGround ? "일굴 바닥이 없어" : "심을 칸이 모자라";
 
     /// <summary>
     /// 4.2 F2: the seed kinds the members have now that the plan does not know — not in crops, keep_seeds, nor the kinds the plan's

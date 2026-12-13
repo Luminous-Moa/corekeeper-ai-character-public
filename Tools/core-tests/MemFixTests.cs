@@ -50,11 +50,11 @@ public static class MemFixTests
         string scOld = sl.ReportJsonSlim(3000f, "claude", int.MaxValue, s => s, id => id, null, out int moreCOld);
         Check(Count(sc) == 27 && moreC == 0 && Count(scOld) == AIChatLog.SlimLast && moreCOld == 27 - AIChatLog.SlimLast,
             "MF2-7 slim for the member there all along: recent own say preserved within window; past window keeps last 10");
-        string mod = Src("AIPlayerSpikeMod.cs"), rep = Src("AIPlanReport.cs");
+        string mod = Src("AIPlayerSpikeMod.cs"), rep = Src("AIPlanReport.cs"), ev = Src("AIPlanner.Events.cs");
         Check(mod.Contains("if (!IsJoined(a)) continue;\n                bool held; using (AIAgent.Enter(a)) held = AITestControl.HoldsBody;\n                if (AIChatReplay.ClockRuns(true, held)) l.Add(a.Id);")
             && mod.IndexOf("AIPlanner.Chat.PresentNow", System.StringComparison.Ordinal) > mod.IndexOf("AIPlanner.Chat.File = chatFile;", System.StringComparison.Ordinal)
-            && rep.Contains("AIPlanner.Chat.ReportJson(nowT, AIAgent.Cur.Id, S._chatSeen, Esc,") && rep.Contains("AIPlanner.Chat.ReportJsonSlim(nowT, AIAgent.Cur.Id, S._chatSeen, Esc,"),
-            "MF2-8 wiring: the mod's PresentNow = the members joined (IsJoined) and not held by /ai hold (ClockRuns, as the memory's audience — 검수 반영), set beside Chat.File; both report chats are read for the member in scope");
+            && ev.Contains("Chat.Capture(") && ev.Contains("AIAgent.Cur?.Id ?? \"\"") && rep.Contains("AIReportEvents.ChatField(f.ChatFacts, id => AIAgent.ById(id)?.Name ?? id, Esc)"),
+            "MF2-8 wiring: the mod's PresentNow = the members joined (IsJoined) and not held by /ai hold (ClockRuns, as the memory's audience — 검수 반영), set beside Chat.File; EventsFactsGather captures Chat for the member in scope and Render draws via AIReportEvents.ChatField");
         Check(AIChatReplay.ClockRuns(true, false) && !AIChatReplay.ClockRuns(true, true), "MF2-9 a held member's clock does not run: it is left out of a line's Present (the same rule as the memory database's audience)");
 
         // ---- 4. travel-memory.json where memory.json is saved
@@ -69,7 +69,7 @@ public static class MemFixTests
         string note = nr < 0 || ne < nr ? "" : travel.Substring(nr, ne - nr), moveEnd = ne < 0 ? "" : travel.Substring(ne, System.Math.Min(400, travel.Length - ne));
         Check(note.Contains("r.Outcome = outcome; r.Kind = kind; r.Steps = steps; r.Seq = ++s.ExitSeq; s.Dirty = true;") && !note.Contains("SaveSafe(")
             && moveEnd.Contains("if (!s.Dirty || s.Path == null) return;") && !travel.Contains("LastSaveAt") && moveEnd.Contains("s.NextSave = now + 10f;") && moveEnd.Contains("SaveSafe(s, \"move end\");")
-            && travel.Contains("CloseBranch(outcome, ExitOutcomes.OfHalt(kind));\n        AITravel.SaveAtMoveEnd();") && travel.Contains("CloseBranch(\"결과 전에 다른 행동으로 바꿈\", ExitOutcome.Aborted, true); _nav.Dispose(server);\n        AITravel.SaveAtMoveEnd();")
+            && travel.Contains("CloseBranch(outcome, ExitOutcomes.OfHalt(kind));\n        AITravel.SaveAtMoveEnd();") && travel.Contains("CloseBranch(\"결과 전에 다른 행동으로 바꿈\", ExitOutcome.Aborted, true); _walk.Stop();\n        AITravel.SaveAtMoveEnd();")
             && travel.Contains("internal static void SaveNow() => SaveSafe(S, \"reset\");") && travel.Contains("try { Save(s); }") && travel.Contains("TRAVEL: travel-memory.json not saved ({why}; said once)"),
             "MF4-3 2차 검수 반영: an exit result only marks dirty (no save per result); a travel move saves once when it stops (Halt) or the skill ends (Cleanup: done / failed / cancelled), the dirty check only (review-3: no 1 s skip), the 10 s period starting again; Reset as before; the saves outside Observe never throw (said once)");
     }

@@ -491,7 +491,7 @@ public static class RootFastTests
         Program.Check(begin.Contains("try") && begin.Contains("catch (Exception e) { AIPlayerSpikeMod.LogError(\"root pull: timing record start failed\", e); return null; }")
             && begin.Contains("math.distance(AIBody.Pos(server, player).xz, (float2)t)") && br.Contains("_rec = RootPull.Begin(server, player, _t, now);"),
             "RF9 검수 F9. RootPull.Begin catches what it throws: the cut starts unrecorded instead of failing");
-        Program.Check(br.Contains("AIBody.Current is TunnelSkill ? \"tunnel\" : AIBody.Current is AIGatherSkill ? \"group\" : \"single\"")
+        Program.Check(br.Contains("AIBody.Current is TunnelSkill ts && !ts.IsFastWalk ? \"tunnel\" : AIBody.Current is AIGatherSkill ? \"group\" : \"single\"")
             && Src("AIGathering.cs").Contains("_targets[_index].Kind == \"root\" ? \"group#\" + (_index + 1) + (_joinedKeys.Contains(_targets[_index].Key) ? \"+join\" : \"\") : null")
             && br.Contains("AIRootTimes.Track(_rec, inReach, AIMotion.SwingSeq, AIMotion.SwingLeft, now);"),
             "RF9 검수 F5. the line's src (the group's number and taken-in mark, a dig's way, single) and cd (the swing cooldown left when in reach)");

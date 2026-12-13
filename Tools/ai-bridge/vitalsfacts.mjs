@@ -1,6 +1,6 @@
 // vitalsfacts.mjs — reads the mod's body.vitals_facts v1 side value (Core/AIReportVitals.BridgeJson) under sidefacts.mjs.
 // Missing, mismatched version, or malformed required fields return known: false with a warning and never fall back to report text.
-import { readSide } from './sidefacts.mjs';
+import { readSide, markSide } from './sidefacts.mjs';
 
 export const VITALS_FACTS_V = 1;
 
@@ -38,7 +38,7 @@ export function readVitalsFacts(raw) {
     unknown: '체력·싸움·쓰러짐·무덤 값을 알 수 없음',
   });
   if (!r.known) {
-    return {
+    return markSide('vitals_facts', {
       known: false,
       warning: r.warning,
       hp: { now: 0, max: 0 },
@@ -49,9 +49,9 @@ export function readVitalsFacts(raw) {
       downs: [],
       losses: [],
       openRequests: [],
-    };
+    }, { provided: raw != null });
   }
-  return { known: true, warning: '', ...r.value };
+  return markSide('vitals_facts', { known: true, warning: '', ...r.value }, { provided: raw != null });
 }
 
 export function hpRatio(vf) {

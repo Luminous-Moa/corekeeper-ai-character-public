@@ -33,7 +33,29 @@ public sealed class PotUse
     public PotUseKind Kind;
     public bool Cooking, Stalled, Putting;
     public string By = "";     // the member whose record matches ("" not known: the host or nobody's record)
-    public string Why = "";    // the words for an avoided pot
+
+    // the words for an avoided pot ("" for one in use)
+    public string Why => Kind != PotUseKind.Avoid ? ""
+        : Putting ? $"{By}가 넣는 중"
+        : Cooking ? (By == "" ? "누가 넣었는지 모르는 요리 중" : $"{By}가 요리 중")
+        : Stalled ? "한쪽 입력만 남아 멈춤" + (By == "" ? "" : $"({By}가 넣음)")
+        : "";
+
+    // a copy of an avoid judgement; null when the pot may be used
+    public static PotUse AvoidCopy(PotUse u) => u == null || u.Kind != PotUseKind.Avoid ? null
+        : new PotUse { Kind = u.Kind, Cooking = u.Cooking, Stalled = u.Stalled, Putting = u.Putting, By = u.By };
+}
+
+// One look at a pot: its id and tile, how far it was, what its two inputs and its output held and how long the dish had left
+// (-1 not read). Text is the pot as the cook facts and the life lines show it.
+public sealed class PotLook
+{
+    public string Id = "", InA = "", InB = "", OutId = "";
+    public int X, Y, NA, NB, OutN;
+    public float Dist, TimeLeft = -1f;
+    public bool Cooking => NA > 0 && NB > 0;
+    public PotLook Copy() => new PotLook { Id = Id, InA = InA, InB = InB, OutId = OutId, X = X, Y = Y, NA = NA, NB = NB, OutN = OutN, Dist = Dist, TimeLeft = TimeLeft };
+    public string Text => $"{Id} ({X},{Y}) {Dist:F1}칸: 입력 [{(NA > 0 ? $"{InA} {NA}" : "빈 칸")}, {(NB > 0 ? $"{InB} {NB}" : "빈 칸")}], 출력 {(OutN > 0 ? $"{OutId} {OutN}" : "빈 칸")}{(Cooking ? $", 요리 중{(TimeLeft >= 0f ? $"(이번 접시 {TimeLeft:F0}초 남음)" : "")}" : "")}";
 }
 
 public static class AIPotUse
@@ -76,17 +98,17 @@ public static class AIPotUse
         if (top != null && top.Member == me) return new PotUse { Kind = PotUseKind.Mine, By = me };
         if (st.InputsEmpty)
         {
-            if (otherPutting != null) return new PotUse { Kind = PotUseKind.Avoid, Putting = true, By = otherPutting.Member, Why = $"{otherPutting.Member}가 넣는 중" };
+            if (otherPutting != null) return new PotUse { Kind = PotUseKind.Avoid, Putting = true, By = otherPutting.Member };
             return new PotUse { Kind = PotUseKind.Use, By = top?.Member ?? "" };
         }
         string by = top?.Member ?? "";
-        if (st.Cooking) return new PotUse { Kind = PotUseKind.Avoid, Cooking = true, By = by, Why = by == "" ? "누가 넣었는지 모르는 요리 중" : $"{by}가 요리 중" };
+        if (st.Cooking) return new PotUse { Kind = PotUseKind.Avoid, Cooking = true, By = by };
         if (top != null && top.Putting || otherPutting != null)
         {
             string who = top != null && top.Putting ? top.Member : otherPutting.Member;
-            return new PotUse { Kind = PotUseKind.Avoid, Putting = true, By = who, Why = $"{who}가 넣는 중" };
+            return new PotUse { Kind = PotUseKind.Avoid, Putting = true, By = who };
         }
-        return new PotUse { Kind = PotUseKind.Avoid, Stalled = true, By = by, Why = "한쪽 입력만 남아 멈춤" + (by == "" ? "" : $"({by}가 넣음)") };
+        return new PotUse { Kind = PotUseKind.Avoid, Stalled = true, By = by };
     }
 
     // put · fill · clear · take · wait · clearout

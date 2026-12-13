@@ -228,7 +228,7 @@ public static class GatherDirTests
         string s = Src(Path.Combine("Core", "AIGatherScript.cs"));
         // 이동탐험 커밋 2: the walk-new pick moved with the exploration rules (ExploreStep, Core/AIMoveScript.cs); the gather rules call it
         Program.Check(s.Contains("var explored = ExploreStep(rows, f, P, ask, pick, out List<int> known);")
-            && Src(Path.Combine("Core", "AIMoveScript.cs")).Contains("walkNew = WalkNewPick(rows, walkCands, f, P, ask.Hint, ask.Dest, out string walkRule, out string walkWhy);")
+            && Src(Path.Combine("Core", "AIMoveScript.cs")).Contains("int walkNew = WalkNewPick(rows, walkCands, f, P, ask.Hint, ask.Dest, out walkRule, out walkWhy, mutate, out bool extraGiveUp, out float exGx, out float exGy);")
             && s.Contains("if (status == 1 && cat == CatExplore) DropHead(") && s.Contains("if (IsRetreatRule(interrupt.Rule)) DropHead(")
             && s.Contains("if (cat == CatTarget || cat == CatExplore && tier != \"walk-new\") DropHead("),
             "GSD wiring: the walk-new pick goes through the head; a failed run, the danger retreat, a target, a dig or a known exit let it go");

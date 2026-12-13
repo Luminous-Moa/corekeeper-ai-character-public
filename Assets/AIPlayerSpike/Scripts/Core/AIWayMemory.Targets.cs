@@ -222,11 +222,15 @@ public sealed partial class AIWayMemory
         return e;
     }
 
-    public WayFail NoteTakeWalk(IWayNow me, int x, int y, string why, int act)
+    public WayFail NoteTakeWalk(IWayNow me, int x, int y, string why, int act, bool noWayEnd = false, string failKey = "", string blocks = null)
     {
-        var ev = new WayEvidence { From = me.Body, FromKnown = WayNowAt.BodyKnown(me), Blocks = why ?? "" };
-        return Note(WayPlace.Tile(x, y, 0f, false, $"chest:{x},{y}"), WayReason.Failed, "", ev, act, "실패: " + (why ?? ""), me.Now, me.Unix);
+        string blk = blocks ?? why ?? "";
+        var ev = new WayEvidence { From = me.Body, FromKnown = WayNowAt.BodyKnown(me), Blocks = blk, NoWayEnd = noWayEnd };
+        string sub = string.IsNullOrEmpty(failKey) ? "" : WayNotes.Shape(failKey.Length <= 80 ? failKey : failKey.Substring(0, 80));
+        return Note(WayPlace.Tile(x, y, 0f, false, $"chest:{x},{y}"), WayReason.Failed, sub, ev, act, "실패: " + (why ?? ""), me.Now, me.Unix);
     }
+    public static bool TakePreRecorded(bool isTake, int preRecordedWayId)
+        => isTake && preRecordedWayId > 0;
     public static bool TakeEndNoted(bool isTake, int notedFrame, int frame, (int x, int y) notedAt, in WayPlace end)
         => isTake && notedFrame == frame && end.Kind == WayPlaceKind.Tile && end.X == notedAt.x && end.Y == notedAt.y;
 

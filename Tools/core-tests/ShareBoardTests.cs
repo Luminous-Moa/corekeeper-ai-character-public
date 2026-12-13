@@ -105,13 +105,14 @@ public static class ShareBoardTests
         bb.PutMember(new BoardMember { Name = "Gemini", Index = 2, GoalWhere = "station:Furnace@2,1" });
         var mine = new HashSet<string> { "station:Furnace@-1,-3", "station:Furnace@60,0", "station:WoodenWorkBench@2,-1", "station:WoodenWorkBench@3,0", "station:WoodenWorkBench@-3,0", "station:WoodenWorkBench@0,-2", "chest:-2,1" };
         var rows = AIShareBoard.BaseRows(bb, mine, new List<ShareBase> { AIShareBases.Core }, 0, 0, ms => "3분 전", "Claude", 2);
-        var t = AIShareBoard.FitTeam(new List<BoardMember>(), rows, new List<TeamSharedRow>(), "");
-        string all = string.Join(" | ", t.Base);
-        Program.Check(t.Base.Count == 3 && t.Base[0] == "Furnace 2개: station:Furnace@-1,-3 빔 · @2,1 가공 중(CopperOre 10→CopperBar, 약 8초, 출력 2), 화면 밖 — 3분 전 관측 기준 추정 기다리는 계획 1(Gemini) (Gemini가 봄, 내 기억엔 없음 — 가서 보면 씀)"
-            && t.Base[1] == "WoodenWorkBench 4개 바로 씀: station:WoodenWorkBench@-3,0 · station:WoodenWorkBench@0,-2 · station:WoodenWorkBench@2,-1 · station:WoodenWorkBench@3,0"
-            && t.Base[2] == "공용 상자 2개(기억 값 — 아직 못 읽음): 본 기지 상자 합(상자 1개) CopperBar 6·Wood 40 · chest:-2,-1 못 봄 · chest:-2,1 빈 칸 4/11",
+        var t = AIShareBoard.FitTeamFacts(new List<BoardMember>(), rows, new List<TeamSharedRow>(), null);
+        var tBase = AIShareBoard.RenderBaseLines(t);
+        string all = string.Join(" | ", tBase);
+        Program.Check(tBase.Count == 3 && tBase[0] == "Furnace 2개: station:Furnace@-1,-3 빔 · @2,1 가공 중(CopperOre 10→CopperBar, 약 8초, 출력 2), 화면 밖 — 3분 전 관측 기준 추정 기다리는 계획 1(Gemini) (Gemini가 봄, 내 기억엔 없음 — 가서 보면 씀)"
+            && tBase[1] == "WoodenWorkBench 4개 바로 씀: station:WoodenWorkBench@-3,0 · station:WoodenWorkBench@0,-2 · station:WoodenWorkBench@2,-1 · station:WoodenWorkBench@3,0"
+            && tBase[2] == "공용 상자 2개(기억 값 — 아직 못 읽음): 본 기지 상자 합(상자 1개) CopperBar 6·Wood 40 · chest:-2,-1 못 봄 · chest:-2,1 빈 칸 4/11",
             "BOARD8. team.base: base chests use the table sum and identifiers; the board-only Furnace@2,1 has none; outside the base (60,0) not in team.base: " + all);
-        Program.Check(t.ShownIds.Contains("station:Furnace@-1,-3") && !t.ShownIds.Contains("station:Furnace@2,1") && !t.ShownIds.Contains("station:Furnace@60,0") && t.ShownIds.Contains("chest:-2,1") && t.ShownIds.Contains("chest:-2,-1") && t.ShownIds.Contains("station:WoodenWorkBench@3,0"),
+        Program.Check(t.HasShownId("station:Furnace@-1,-3") && !t.HasShownId("station:Furnace@2,1") && !t.HasShownId("station:Furnace@60,0") && t.HasShownId("chest:-2,1") && t.HasShownId("chest:-2,-1") && t.HasShownId("station:WoodenWorkBench@3,0"),
             "BOARD8. the identifiers team.base carried = my-memory stations and base table chests");
         var placeLines = new List<PlaceLine>
         {
@@ -121,7 +122,7 @@ public static class ShareBoardTests
             new PlaceLine { Group = "other", Sub = "chest", Key = "chest:-2,-1", IsChestArea = false, Text = "chest:-2,-1 공용 상자, 2칸" },
             new PlaceLine { Group = "other", Sub = "chest", Key = "chest:-2,-1", IsChestArea = true, Text = "chest:-2,-1 공용 상자, 2칸 — area:0,0,32 구역의 상자 50개 중 가장 가까운 것" },
         };
-        placeLines.RemoveAll(l => (l.Sub == "station" || l.Sub == "chest" && !l.IsChestArea) && !string.IsNullOrEmpty(l.Key) && t.ShownIds.Contains(l.Key));
+        placeLines.RemoveAll(l => (l.Sub == "station" || l.Sub == "chest" && !l.IsChestArea) && !string.IsNullOrEmpty(l.Key) && t.HasShownId(l.Key));
         Program.Check(placeLines.Count == 3 && placeLines.Exists(l => l.Key == "station:Furnace@60,0") && placeLines.Exists(l => l.Group == "ore") && placeLines.Exists(l => l.IsChestArea),
             "BOARD8. places filter removes shown station/non-area chest lines by PlaceLine.Key and IsChestArea while keeping outside-base and chest-area lines");
         // budgets and the drop order
@@ -129,24 +130,29 @@ public static class ShareBoardTests
         for (int i = 0; i < 3; i++) members.Add(new BoardMember { Name = "M" + i, Index = i, Goal = "구리 투구 만들기", Now = $"2/4 smelt take CopperBar 6 station:Furnace@2,{i}", Builds = new List<string> { new string('a', 48), new string('b', 48), new string('c', 48) }, Claims = new string('c', 200), Waiting = "CopperBar 6 — Furnace@2,1 약 40초", Where = "기지 3칸" });
         var sharedRows = new List<TeamSharedRow>();
         for (int i = 0; i < 5; i++) sharedRows.Add(new TeamSharedRow { Item = "Item" + i, Related = i % 2 == 0, Text = "Item" + i + " — " + new string('s', 160) });
-        var t2 = AIShareBoard.FitTeam(members, AIShareBoard.BaseRows(bb, mine, new List<ShareBase> { AIShareBases.Core }, 0, 0, ms => "3분 전", "Claude"), sharedRows, "", 900, 1000, 600);
-        Program.Check(t2.SharedChars <= 600 && t2.Shared.Count == 3 && t2.Shared.TrueForAll(s => s.StartsWith("Item0") || s.StartsWith("Item2") || s.StartsWith("Item4")) && t2.Dropped.Contains("shared:Item3") && t2.Dropped.Contains("shared:Item1"),
+        var t2 = AIShareBoard.FitTeamFacts(members, AIShareBoard.BaseRows(bb, mine, new List<ShareBase> { AIShareBases.Core }, 0, 0, ms => "3분 전", "Claude"), sharedRows, null, out var m2, 900, 1000, 600);
+        var t2Shared = AIShareBoard.RenderSharedLines(t2);
+        var t2Dropped = new List<string>(t2.Dropped);
+        Program.Check(m2.SharedChars <= 600 && t2Shared.Count == 3 && t2Shared.TrueForAll(s => s.StartsWith("Item0") || s.StartsWith("Item2") || s.StartsWith("Item4")) && t2Dropped.Contains("shared:Item3") && t2Dropped.Contains("shared:Item1"),
             "BOARD9. shared over 600: the items no other member is in go first (Item1, Item3)");
-        Program.Check(t2.MembersChars <= 900 && t2.Members.TrueForAll(m => m.Claims == "") && t2.Members[2].Builds.Count == 0 && t2.Members[1].Builds.Count == 3 && t2.Members[0].Builds.Count == 3
-            && t2.Dropped.IndexOf("members.claims:M0") >= 0 && t2.Dropped.IndexOf("members.claims:M0") < t2.Dropped.IndexOf("members.builds:M2") && !t2.Dropped.Exists(d => d.StartsWith("members.waiting:") || d.StartsWith("members.now:") || d.StartsWith("members.goal:"))
+        var t2Members = new List<BoardMember>(t2.Members);
+        Program.Check(m2.MembersChars <= 900 && t2Members.TrueForAll(m => m.Claims == "") && t2.Members[2].Builds.Count == 0 && t2.Members[1].Builds.Count == 3 && t2.Members[0].Builds.Count == 3
+            && t2Dropped.IndexOf("members.claims:M0") >= 0 && t2Dropped.IndexOf("members.claims:M0") < t2Dropped.IndexOf("members.builds:M2") && !t2Dropped.Exists(d => d.StartsWith("members.waiting:") || d.StartsWith("members.now:") || d.StartsWith("members.goal:"))
             && t2.Members[2].Omitted.Contains("builds") && t2.Members[0].Omitted.Contains("claims") && !t2.Members[0].Omitted.Contains("builds"),
-            $"BOARD9. members over 900: claims go first (from the last member), then builds item by item from the end; builds are never cut, each member says what it left out ({t2.MembersChars} chars; builds {string.Join("·", t2.Members.ConvertAll(m => m.Builds.Count))}; dropped {string.Join(",", t2.Dropped)})");
-        string tj9 = AIShareBoard.TeamJson(t2, x => x);
+            $"BOARD9. members over 900: claims go first (from the last member), then builds item by item from the end; builds are never cut, each member says what it left out ({m2.MembersChars} chars; builds {string.Join("·", t2Members.ConvertAll(m => m.Builds.Count))}; dropped {string.Join(",", t2Dropped)})");
+        string tj9 = AIShareBoard.RenderTeamJson(t2, x => x);
         Program.Check(tj9.Contains("\"where\":\"기지 3칸\",\"omitted\":\"builds,claims\"}") && tj9.Contains("\"builds\":\"" + new string('a', 48) + " · " + new string('b', 48) + " · " + new string('c', 48) + "\"") && !tj9.Contains("\"next\""),
             "BOARD9. team.members carries builds (joined with ' · ') and no next: " + tj9);
         var many = new ShareBoard();
         for (int i = 0; i < 40; i++) many.PutStation(new BoardStation { Key = $"station:WoodenWorkBench@{i},{-i}", Kind = "WoodenWorkBench", X = i % 10, Y = -(i / 10), SeenMs = 1 });
         for (int i = 0; i < 6; i++) many.PutStation(Fur(i, 5, "Claude", 1, coming: 1));
         var mineMany = new HashSet<string>(); foreach (var k in many.Stations.Keys) mineMany.Add(k);
-        var t3 = AIShareBoard.FitTeam(null, AIShareBoard.BaseRows(many, mineMany, new List<ShareBase> { AIShareBases.Core }, 0, 0, null, "Claude"), null, "", 900, 300, 600);
-        Program.Check(t3.Dropped.Contains("base.coords:WoodenWorkBench") && t3.Base.Exists(l => l == "WoodenWorkBench 40개 바로 씀(좌표는 places)") && !t3.ShownIds.Contains("station:WoodenWorkBench@3,-3")
-            && t3.Base[0].Contains("station:Furnace@0,5") && t3.Base[0].Contains("station:Furnace@5,5") && t3.ShownIds.Contains("station:Furnace@5,5"),
-            "BOARD9. base over budget: the button stations' coordinates go (then places keeps their lines); process station keys never go: " + t3.Base[0]);
+        var t3 = AIShareBoard.FitTeamFacts(null, AIShareBoard.BaseRows(many, mineMany, new List<ShareBase> { AIShareBases.Core }, 0, 0, null, "Claude"), null, null, 900, 300, 600);
+        var t3Base = AIShareBoard.RenderBaseLines(t3);
+        var t3Dropped = new List<string>(t3.Dropped);
+        Program.Check(t3Dropped.Contains("base.coords:WoodenWorkBench") && t3Base.Exists(l => l == "WoodenWorkBench 40개 바로 씀(좌표는 places)") && !t3.HasShownId("station:WoodenWorkBench@3,-3")
+            && t3Base[0].Contains("station:Furnace@0,5") && t3Base[0].Contains("station:Furnace@5,5") && t3.HasShownId("station:Furnace@5,5"),
+            "BOARD9. base over budget: the button stations' coordinates go (then places keeps their lines); process station keys never go: " + t3Base[0]);
         // Table base chests always report the base sum and stay shown without base.chest_items string cuts
         var cb = new ShareBoard(); var cmine = new HashSet<string>();
         for (int i = 0; i < 30; i++)
@@ -155,11 +161,11 @@ public static class ShareBoardTests
             if (i < 15) { bc.Opened = true; bc.OpenedMs = 5; bc.Free = 3; bc.Slots = 18; bc.Items["Carrot"] = 4; bc.Items["Wood"] = 20 + i; }
             cb.PutChest(bc); cmine.Add(bc.Key);
         }
-        var tc = AIShareBoard.FitTeam(null, AIShareBoard.BaseRows(cb, cmine, new List<ShareBase> { AIShareBases.Core }, 0, 0, ms => "1분 전", "Claude", 10), null, "", 900, 1000, 600);
-        string cl = string.Join(" | ", tc.Base);
+        var tc = AIShareBoard.FitTeamFacts(null, AIShareBoard.BaseRows(cb, cmine, new List<ShareBase> { AIShareBases.Core }, 0, 0, ms => "1분 전", "Claude", 10), null, null, 900, 1000, 600);
+        string cl = string.Join(" | ", AIShareBoard.RenderBaseLines(tc));
         bool allShown = true;
-        foreach (var k in cmine) if (!tc.ShownIds.Contains(k)) allShown = false;
-        Program.Check(!tc.Dropped.Contains("base.chest_items") && allShown && cl.Contains("본 기지 상자 합(상자 15개)") && cl.Contains("chest:InventoryChest@9,2 못 봄") && cl.Contains("Carrot 60"),
+        foreach (var k in cmine) if (!tc.HasShownId(k)) allShown = false;
+        Program.Check(!new List<string>(tc.Dropped).Contains("base.chest_items") && allShown && cl.Contains("본 기지 상자 합(상자 15개)") && cl.Contains("chest:InventoryChest@9,2 못 봄") && cl.Contains("Carrot 60"),
             "BOARD15. 30 base chests use the base sum and stay shown without base.chest_items cut: " + cl.Substring(0, Math.Min(200, cl.Length)));
         // 검수 impl-1 A2: the station words of StateText — output stopped, timer not seen, seen now / out of view and when
         var sv = new SmeltView { Key = "station:Furnace@3,0", Station = "Furnace", InputItem = "CopperOre", InputN = 10, OutputItem = "TinBar", OutputN = 2, Visible = true, SeenUnix = 1000 };
@@ -181,20 +187,22 @@ public static class ShareBoardTests
         var c = new ShareCount { StockNow = 8, Coming = 8, UsableNow = 0, UsableWithComing = 2, MyBacked = 0 };
         string sh = AIShareBoard.SharedText("CopperBar", c, "chest:-2,1 6·Furnace@2,1 2", "Claude가 넣은 것 4, Gemini 6(먼저)", 4);
         Program.Check(sh == "CopperBar — 지금 8(chest:-2,1 6·Furnace@2,1 2), 나올 것 8 | 남의 몫: Claude가 넣은 것 4, Gemini 6(먼저) | 내가 쓸 수 있는 수 지금 0·다 나오면 2 | 내 몫 4", "BOARD11. a shared line: " + sh);
-        string json = AIShareBoard.TeamJson(new TeamText { Members = new List<BoardMember> { new BoardMember { Name = "Gemini", Goal = "구리 투구", Now = "2/4", Where = "기지 3칸" } }, Base = new List<string> { "b\"1" }, Shared = new List<string>(), MineOwed = "가방에 남의 몫 CopperBar 3(Claude)" }, s => s.Replace("\"", "\\\""));
-        Program.Check(json == "\"team\":{\"members\":[{\"name\":\"Gemini\",\"goal\":\"구리 투구\",\"now\":\"2/4\",\"where\":\"기지 3칸\"}],\"base\":[\"b\\\"1\"],\"shared\":[],\"mine_owed\":\"가방에 남의 몫 CopperBar 3(Claude)\"}" && ExpJson.Parse("{" + json + "}") != null,
+        string json = AIShareBoard.RenderTeamJson(new TeamFacts(
+            members: new[] { new BoardMember { Name = "Gemini", Goal = "구리 투구", Now = "2/4", Where = "기지 3칸" } },
+            headLines: new[] { new TeamChestHeadFact { Counted = true, Empty = 1, HostEvent = true } },
+            mineOwed: new[] { new TeamOwedFact { Item = "Cop\"perBar", Count = 3, ForMember = "Claude" } }), s => s.Replace("\"", "\\\""));
+        Program.Check(json == "\"team\":{\"members\":[{\"name\":\"Gemini\",\"goal\":\"구리 투구\",\"now\":\"2/4\",\"where\":\"기지 3칸\"}],\"base\":[\"본 기지 상자: 빈 상자 1 · 호스트 요청 변경 있음\"],\"shared\":[],\"mine_owed\":\"가방에 남의 몫 Cop\\\"perBar 3(Claude) — 기지 공용 상자에 맡길 것\"}" && ExpJson.Parse("{" + json + "}") != null,
             "BOARD12. the team JSON (empty parts left out of a member): " + json);
-        // 커밋 5: the team of one member's report
         var tb = new ShareBoard();
         tb.PutMember(new BoardMember { Name = "Grok", Index = 3, Goal = "g", Now = "" }); tb.PutMember(new BoardMember { Name = "Claude", Index = 0, Goal = "g" }); tb.PutMember(new BoardMember { Name = "Gemini", Index = 2, Goal = "g" });
         tb.PutStation(Fur(2, 1, "Gemini", 1)); tb.PutStation(new BoardStation { Key = "station:CookingPot@1,1", Kind = "CookingPot", X = 1, Y = 1, Pot = true, Cooking = true, SeenMs = 1 });
-        var team = AIShareBoard.BuildTeam(tb, "Claude", new HashSet<string>(), 0, 0, new List<TeamSharedRow>(), "", null);
-        string tj = AIShareBoard.TeamJson(team, s => s);
+        var team = AIShareBoard.BuildTeam(tb, "Claude", new HashSet<string>(), 0, 0, new List<TeamSharedRow>(), null, null);
+        string tj = AIShareBoard.RenderTeamJson(team, s => s);
         Program.Check(team.Members.Count == 2 && team.Members[0].Name == "Gemini" && team.Members[1].Name == "Grok" && tj.Contains("{\"name\":\"Grok\",\"goal\":\"g\",\"where\":\"\"}"),
             "BOARD13. team.members: the other members by index, not me; an empty now is left out: " + tj);
-        Program.Check(team.ShownIds.Count == 0 && team.ShownByKind.TryGetValue("Furnace", out var sk) && sk.Count == 1 && sk[0] == "station:Furnace@2,1" && !team.ShownByKind.ContainsKey("CookingPot") && !string.Join("|", team.Base).Contains("CookingPot"),
+        Program.Check(team.ShownIds.Count == 0 && team.ShownByKind.TryGetValue("Furnace", out var sk) && sk.Count == 1 && sk[0] == "station:Furnace@2,1" && !team.ShownByKind.ContainsKey("CookingPot") && !string.Join("|", AIShareBoard.RenderBaseLines(team)).Contains("CookingPot"),
             "BOARD13. the place check's snapshot has every station key team.base showed (also without identifier); pots are not in team.base yet (9절 #7, places keeps them)");
-        Program.Check(!AIShareBoard.HasTeam(AIShareBoard.BuildTeam(new ShareBoard(), "Claude", null, 0, 0, null, "", null)) && AIShareBoard.HasTeam(team),
+        Program.Check(!AIShareBoard.HasTeam(AIShareBoard.BuildTeam(new ShareBoard(), "Claude", null, 0, 0, null, null, null)) && AIShareBoard.HasTeam(team),
             "BOARD13. nothing to say (no member, no base row, nothing shared or owed): no team field — the report is as before");
         Program.Check(AIShareBoard.SmeltLoadOnly("station:Furnace@2,1", "CopperBar", 17) == "station:Furnace@2,1: 내가 넣은 기록 CopperBar 17개분"
             && AIShareBoard.StationKey("Furnace", -1, -3) == "station:Furnace@-1,-3" && AIShareBoard.ChestKey("InventoryChest", -2, 1) == "chest:InventoryChest@-2,1",

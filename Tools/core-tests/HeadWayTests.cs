@@ -312,7 +312,7 @@ public static class HeadWayTests
     static void Wiring()
     {
         string h = Src(Path.Combine("Core", "AIGatherHead.cs"));
-        Program.Check(h.Contains("foreach (int i in cands) { if (!OnWay(rows[i], f, P)) continue; float c = ViaHead(rows[i]); if (c < bc) { bc = c; best = i; } }")
+        Program.Check(h.Contains("foreach (int i in cands) { if (!OnWay(rows[i], f, P)) continue; float c = ViaHead(rows[i], hx, hy); if (c < bc) { bc = c; best = i; } }")
             && h.Contains("이어 가는 출구가 빠졌거나 없음") && h.Contains("now, true, P);"),
             "GHW wiring: the head-keep takes only an exit on the way; none → the head is given up");
     }

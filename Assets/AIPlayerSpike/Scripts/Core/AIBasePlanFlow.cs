@@ -123,8 +123,37 @@ public sealed class PlanPlaceHold
     public static readonly PlanPlaceHold Go = new PlanPlaceHold();
 }
 
+// Immutable result of a member-requested farm plan judgement: whether a plan came of it and the plan before and after it as
+// the farm plan's line shows them (null: no plan). Changed: accepted and not the same line values as an existing plan before.
+public sealed class BasePlanFarmAskDone
+{
+    public bool Accepted { get; }
+    public FarmPlanLine Before { get; }
+    public FarmPlanLine After { get; }
+    public bool Changed { get; }
+    public int BeforeTotal => Before?.Total ?? 0;
+    public int AfterTotal => After?.Total ?? 0;
+
+    public BasePlanFarmAskDone(bool accepted, FarmPlanLine before, FarmPlanLine after)
+    {
+        Accepted = accepted;
+        Before = before;
+        After = after;
+        Changed = accepted && !FarmPlanLine.Same(before, after);
+    }
+
+    public static BasePlanFarmAskDone Judged(bool accepted, BasePlanFarm before, BasePlanFarm after) =>
+        new BasePlanFarmAskDone(accepted, FarmPlanLine.Of(before), FarmPlanLine.Of(after));
+}
+
 public static class AIBasePlanFlow
 {
+    public static string FormatFarmAskDone(BasePlanFarmAskDone done)
+    {
+        if (done == null || !done.Accepted) return "밭 계획 다시 끝: 판단이 계획을 내지 못해 계획 그대로";
+        if (!done.Changed) return $"밭 계획 다시 끝: 계획 그대로({AIFarmPlanFacts.Report(done.After)})";
+        return $"밭 계획 다시 끝: 합계 {done.BeforeTotal}칸 → {done.AfterTotal}칸, {AIFarmPlanFacts.Report(done.After)}";
+    }
     public const long AutoGapMs = 20 * 60 * 1000L;        // 4.4: an auto base_plan once in 20 min a base
     public const long FarmAutoGapMs = 15 * 60 * 1000L;    // farm_plan's auto (F1 · F2 · F6): 4 an hour at most anyway
     public const long HostGapMs = 60 * 1000L;             // P5 '/ai base 설계 다시' once in 60 s
@@ -610,6 +639,10 @@ public static class AIBasePlanFlow
         return openSoil == null ? true : soil;
     }
 
+    /// <summary>True when a base record already has a farm plan (even if Total is 0 after refit), its first field is not ready, or a farm plan judgement is pending.</summary>
+    public static bool HasFarmPlanOrPending(BasePlanRecord rec, bool pending)
+        => rec != null && (rec.Farm != null || FirstFarmReady(rec, null) != true || pending);
+
     public const string ByHostAgain = "host", ByGear = "gear", ByArea = "area", ByFarmPlan = "farm_plan", ByGround = "ground", ByDigOn = "dig_on";
     // only (review-b8b 확인 2): a key released only when it holds too (ByGear: the pickaxe now is better than the key's Pick)
     public static List<string> Unstick(BasePlanRecord rec, string why, Func<BasePlanSignal, bool> only = null)
@@ -784,8 +817,8 @@ public sealed class BasePlanBrain
     // judgement ended, when and the plan it left (its unix; -1 none). The same seeds on that same plan start no judgement again
     sealed class MemberAsk { public readonly List<string> Members = new List<string>(); public HashSet<string> Seeds; public bool Judged; public long JudgedAt, PlanUnix = -1; }
     readonly Dictionary<string, MemberAsk> _memberAsk = new Dictionary<string, MemberAsk>(StringComparer.Ordinal);
-    /// <summary>The ends of member-asked farm judgements to tell the member who asked (its id, the words; the game drains it).</summary>
-    public readonly List<(string Member, string Text)> MemberAskDone = new List<(string Member, string Text)>();
+    /// <summary>The ends of member-asked farm judgements to tell the member who asked (its id, the structured result; the game drains it).</summary>
+    public readonly List<(string Member, BasePlanFarmAskDone Done)> MemberAskDone = new List<(string Member, BasePlanFarmAskDone Done)>();
     // review-b10 좋음 6: "base|seed" → (the crop's recorded blocks, the blocks the last look saw) — the farm key's stuck is released when
     // they rise; review-b10-fix 좋음 3: kept every look (also while not more than recorded), used for the same recorded value only
     readonly Dictionary<string, (int rec, int n)> _blocksLast = new Dictionary<string, (int rec, int n)>(StringComparer.Ordinal);
@@ -1094,12 +1127,8 @@ public sealed class BasePlanBrain
     {
         if (!_memberAsk.TryGetValue(baseId, out var a) || a.Judged) return;
         a.Judged = true; a.JudgedAt = unix; a.PlanUnix = after?.Unix ?? -1;
-        string text;
-        if (!accepted) text = "밭 계획 다시 끝: 판단이 계획을 내지 못해 계획 그대로";
-        else if (AIFarmPlanFacts.Report(before) == AIFarmPlanFacts.Report(after) && before != null)
-            text = $"밭 계획 다시 끝: 계획 그대로({AIFarmPlanFacts.Report(after)})";
-        else text = $"밭 계획 다시 끝: 합계 {(before == null ? 0 : before.Total)}칸 → {after?.Total ?? 0}칸, {AIFarmPlanFacts.Report(after)}";
-        foreach (var m in a.Members) MemberAskDone.Add((m, text));
+        var done = BasePlanFarmAskDone.Judged(accepted, before, after);
+        foreach (var m in a.Members) MemberAskDone.Add((m, done));
     }
 
     public JudgeTrig? FirstFarmHost(BasePlanRecord rec, BasePlanLook l, long now, long unix) => RequestFirstFarm(rec, l, now, unix, true);

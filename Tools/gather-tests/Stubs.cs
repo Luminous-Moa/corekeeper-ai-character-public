@@ -54,6 +54,7 @@ namespace Unity.Mathematics
         public bool Equals(int2 other)=>x==other.x&&y==other.y;
         public override bool Equals(object other)=>other is int2 p&&Equals(p);
         public override int GetHashCode()=>x*37+y;
+        public static readonly int2 zero = new int2(0, 0);
         public static bool operator ==(int2 a,int2 b)=>a.Equals(b);
         public static bool operator !=(int2 a,int2 b)=>!a.Equals(b);
         public static implicit operator float2(int2 p)=>new float2{x=p.x,y=p.y};
@@ -62,17 +63,20 @@ namespace Unity.Mathematics
         public override string ToString()=>x+","+y;
     }
     public struct float2 { public float x,y; public float2(float a,float b){x=a;y=b;}public static float2 zero=>default; }
-    public struct float3 { public float x,y,z; public float2 xz=>new float2{x=x,y=z};public static float3 zero=>default; }
-    public static class math { public static bool all(bool b)=>b; public static float distance(float2 a,float2 b)=>(float)Math.Sqrt((a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y));public static float2 normalize(float2 p){float d=distance(p,default);return d==0?default:new float2(p.x/d,p.y/d);}public static int max(int a,int b)=>Math.Max(a,b);public static float max(float a,float b)=>Math.Max(a,b); }
+    public struct float3 { public float x,y,z; public float3(float a,float b,float c){x=a;y=b;z=c;} public float2 xz=>new float2{x=x,y=z};public static float3 zero=>default; }
+    public static class math { public static bool all(bool b)=>b; public static float distance(float2 a,float2 b)=>(float)Math.Sqrt((a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y));public static float2 normalize(float2 p){float d=distance(p,default);return d==0?default:new float2(p.x/d,p.y/d);}public static int max(int a,int b)=>Math.Max(a,b);public static float max(float a,float b)=>Math.Max(a,b);public static int abs(int v)=>Math.Abs(v);public static int2 abs(int2 p)=>new int2(Math.Abs(p.x),Math.Abs(p.y));public static int cmax(int2 p)=>Math.Max(p.x,p.y); }
 }
 public enum ObjectID { None, CopperOre, Wood, Mushroom, WallDirtBlock }
-public enum SkillEnd { None, Down }
+#if !NATIVE_BOUNDARY
+public enum SkillEnd { None, NoPath, Stuck, Timeout, Down, Killed }
 public enum NavFail { None } public enum WalkStop { None } public sealed class WalkStopFacts { public WalkStop Kind; } public sealed class NoWayFacts { } public sealed class WalkEnd { }   // the walk end values AISkill.cs / WalkFailWords.cs carry (Core/AIWalkEnd.cs, Core/AINoWay.cs: not linked here)
+#endif
 public static partial class AIBrain
 {
     public const float ExecutionReviewSeconds = 2f;
-    public static void ObserveExecution(string reason) { }
-    public static void ObserveExecution(string reason, AISkill source) { }
+    public static bool DestApproachWalkOnly;
+    public static bool DestApproachWalkOnlyForBody;
+    public static void ObserveExecution(string reason, AISkill source = null, bool notifyUpper = false, bool lowerOnly = false, bool isLifeResult = false, string obsKey = null) { }
     public static bool TryOreObject(World w,int ts,out ObjectID item){item=ObjectID.CopperOre;return true;}
 }
 public struct ObjectDataCD { public ObjectID objectID;public int variation; }
@@ -100,9 +104,10 @@ public class AIObservation
         return result;
     }
 }
-public enum GoalKind { None, Gather, Home }
-public class AIGoal { public GoalKind kind; public ObjectID item;public int count, startCount, maxCount=-1; public string Text => kind + " " + item + " " + count; }
-public static class AIGoals { public static AIGoal Goal = new AIGoal(); public static int GoalRevision; }
+public enum GoalKind { None, Explore, Gather, Home, Goto, Follow, Grave, Farm, Maintenance, Place, Smelt, Cook, Craft }
+public sealed class GoalRefFact { public string Text = ""; }
+public class AIGoal { public GoalKind kind; public ObjectID item;public int count, startCount, maxCount=-1; public bool IsReal => kind != GoalKind.None; public string Text => kind + " " + item + " " + count; public GoalRefFact Ref => new GoalRefFact { Text = Text }; }
+public static partial class AIGoals { public static AIGoal Goal = new AIGoal(); public static int GoalRevision; }
 public static class AIExpedition
 {
     public static IReadOnlyList<ExpeditionLimit> Limits;
@@ -121,6 +126,7 @@ public class AICandidate
     public ObjectID itemId; public bool progress;public AIGatherSelection gather;
     public List<int2> tiles;
     public List<ObjectID> gives; public bool hungerFood;   // review 막음-2 (real AICandidate has these)
+    public bool explosiveWall;
 }
 public static class AIVision
 {
@@ -131,7 +137,8 @@ public static class AIVision
 public static partial class AIBody
 {
     public static Dictionary<ObjectID,int> Bag=new Dictionary<ObjectID,int>();public static bool Room=true;
-    public static float3 Pos(World w,Entity p)=>default;
+    public static float3 Position;
+    public static float3 Pos(World w,Entity p)=>Position;
     public static int2 TileOf(float3 pos)=>new int2((int)pos.x,(int)pos.z);
     public static bool BagHasRoomFor(World w,Entity p,ObjectID id)=>Room;
     public static Dictionary<ObjectID,int> InventoryCounts(World w,Entity p)=>new Dictionary<ObjectID,int>(Bag);
@@ -148,9 +155,10 @@ public partial class AITileReader
 }
 public static partial class AIWallData
 {
-    public static bool TryGet(World w,int ts,out int hp,out int red,out ObjectID item){hp=10;red=0;item=ObjectID.WallDirtBlock;return true;}
+    public static int TestReduction;
+    public static bool TryGet(World w,int ts,out int hp,out int red,out ObjectID item){hp=10;red=TestReduction;item=ObjectID.WallDirtBlock;return true;}
 }
-public static class AIWayLayer
+public static partial class AIWayLayer
 {
     public static Func<int2, ObjectID, bool> PlacedWall;
     public static Func<int2, ObjectID, bool> PlacedWallCloser(World w, Entity p) => PlacedWall ?? ((t, o) => false);
@@ -169,7 +177,12 @@ public class MineSkill : PhysicalBoundarySkill
 }
 public class RootSkill : PhysicalBoundarySkill { public RootSkill(int2 tile):base(w=>AITileReader.Roots.Remove(tile)){} }
 public class BreakSkill : PhysicalBoundarySkill { public BreakSkill(Entity e):base(w=>w.EntityManager.Remove(e)){} public bool GoneByOther; public static bool GoneOther(AISkill s) => s is BreakSkill b && b.GoneByOther; }   // GoneOther as in AIBreakSkills.cs
-public class GotoSkill : PhysicalBoundarySkill { public GotoSkill(int2 tile,string what):base(w=>{}){} }
+public class TunnelSkill : PhysicalBoundarySkill
+{
+    public TunnelSkill(int2 tile, string what) : base(w => { }) { Name = "걷기"; Key = $"goto:{tile.x},{tile.y}"; }
+    public static TunnelSkill FastWalk(int2 target, string what, float tolerance = 0.5f, bool allowBlockedTarget = false, bool withNavTail = true)
+        => new TunnelSkill(target, what);
+}
 // rootfast: the drops of a cut root (AIBreakSkills.cs RootPull), here only what AIGathering.cs calls
 internal static class RootPull
 {
@@ -177,6 +190,7 @@ internal static class RootPull
     public static readonly List<string> Sources=new List<string>();
     public static void NextStart(float now,string what,string src=null){Nexts.Add((now,what));if(src!=null)Sources.Add(src);}
     public static string FlyingText()=>Flying;
+    public static string FlyingShape()=>Flying;
     // 목표 넘침 (impl-fix.md): the hold lines the group writes (the real one logs them); the production runtime's goal read
     public static readonly List<string> Holds=new List<string>(); public static void HoldLog(string line)=>Holds.Add(line);
     public static bool Goal(World w,Entity p,out long count,out long progress,out long flying){count=progress=flying=0;return false;}
@@ -198,7 +212,7 @@ internal static class RootPull
     }
 }
 #endif
-public static class AIEdge
+public static partial class AIEdge
 {
     public static readonly HashSet<int2> Edge=new HashSet<int2>(); public static bool IsEdgeTile(int2 t)=>Edge.Contains(t); public static bool AnyIsEdgeTile(int2 t)=>IsEdgeTile(t); public static bool IsProtectedWall(int2 t)=>Edge.Contains(t);
     // 검수 F1: the real one asks Core AIBaseGuard.RootJoinRefusal on the character's base shape (core-tests RF10 on real shapes)
@@ -214,10 +228,50 @@ public partial class TunnelPlan
     public int totalHits,damage,toolShortSeen;public string damageNote="";
     public string WallSummary()=>"observed route";public string RiskText(World w)=>"";
 }
-public static class AITunnel
+public static partial class AITunnel
 {
+    public static int SyncPlanCalls;
+    public static bool LastUnseenBlocked;
+    public static string LastReasonShape = "";
     public static TunnelPlan Next=new TunnelPlan();
-    public static TunnelPlan Plan(World w,Entity p,int2 t,out string why,int damage=-1,bool allowEdge=false){why="controlled route boundary";return Next;}
+    public static TunnelPlan Plan(World w,Entity p,int2 t,out string why,int damage=-1,bool allowEdge=false,bool walkOnly=false,bool noExplosive=false,Func<int2,ObjectID,bool> closeWall=null,Func<int2,bool> banFill=null,int maxFills=-1){SyncPlanCalls++;why="controlled route boundary";return Next;}
+}
+public enum WalkStatus { Moving, Arrived, Failed }
+public readonly struct StallPolicy { }
+public sealed class AIWalkStep
+{
+    public static WalkStatus NextStepResult = WalkStatus.Arrived;
+    public static float2 NextMove = new float2(1f, 0f);
+    public static SkillEnd NextFailCode = SkillEnd.None;
+    public static string NextFailReason = "";
+    public static NavFail NextNavFail = NavFail.None;
+    public static NoWayFacts NextNoWay;
+    public static int StepCalls;
+    public bool Active { get; private set; }
+    public bool HoldsDoor;
+    public string FailReason = "", Mode = "mod-astar";
+    public SkillEnd FailCode;
+    public NavFail NavFail;
+    public NoWayFacts NoWay;
+    public int StuckCount, Replans;
+    public void Start(World w, Entity p, int2 t, float d, float now, StallPolicy stall = default) { Active = true; FailReason = ""; FailCode = SkillEnd.None; NavFail = NavFail.None; NoWay = null; }
+    public void Retarget(World w, int2 t, float now) { }
+    public WalkStatus Step(World w, Entity p, float n, out BodyInput input, bool? arriveNow = null, bool bypassDoorWait = false, int holdSlot = -1, Func<bool> directOk = null, float2 directDir = default)
+    {
+        StepCalls++;
+        input = new BodyInput { slot = holdSlot };
+        if (NextStepResult == WalkStatus.Moving) { input.move = NextMove; return WalkStatus.Moving; }
+        if (NextStepResult == WalkStatus.Failed) { FailCode = NextFailCode; FailReason = NextFailReason; NavFail = NextNavFail; NoWay = NextNoWay; Active = false; return WalkStatus.Failed; }
+        return WalkStatus.Arrived;
+    }
+    public void Stop() { Active = false; }
+#if NATIVE_BOUNDARY
+    public WalkFailWords Words(string lead, string tail = "", string leadShape = null, string tailShape = null, string leadTarget = null, string tailTarget = null)
+        => WalkFailWords.Of(lead, FailReason, NoWay?.KeyWords, NoWay?.VisibleHead, tail, NavFail, NoWay, leadShape, FailReason, NoWay?.KeyWords, tailShape, leadTarget ?? tailTarget);
+#else
+    public WalkFailWords Words(string lead, string tail = "", string leadShape = null, string tailShape = null, string leadTarget = null, string tailTarget = null)
+        => WalkFailWords.Of(lead, FailReason, null, null, tail, NavFail.None, null, leadShape, FailReason, null, tailShape, leadTarget ?? tailTarget);
+#endif
 }
 public static class AIFarmRoots {public static void Ended(AISkill skill){}}   // GatherSkill.CloseChild: a field plot's root cut counted by the farm goal
 public static class AIFarm

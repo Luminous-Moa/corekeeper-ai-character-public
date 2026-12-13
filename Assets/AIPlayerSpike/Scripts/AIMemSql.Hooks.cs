@@ -19,22 +19,29 @@ public static partial class AIMemSql
     public static void EndObserve(long unix)
     {
         var m = Cur; if (m == null || !m.observing) return;
-        try
-        {
-            if (m.newVisited.Count > 0) m.feed.Cells("visited", m.newVisited, unix, AIMemory.CellSize);
-            if (m.newSeen.Count > 0) m.feed.Cells("seen", m.newSeen, unix, AIMemory.CellSize);
-        }
-        finally { m.newVisited.Clear(); m.newSeen.Clear(); m.observing = false; m.feed.End(); }
+        try { FlushCells(m, unix); }
+        finally { m.newSeen.Clear(); m.observing = false; m.feed.End(); }
     }
 
-    // a cell in view / stood in (new to the database's own set of this play: a repeat in a later play is an upsert)
-    public static void Cell(bool visited, int cx, int cy)
+    // a tile seen in view (new to the database's own set of this play: a repeat in a later play is an upsert)
+    public static void Cell(int cx, int cy)
     {
         var m = Cur; if (m == null) return;
         long k = ((long)cx << 32) ^ (uint)cy;
-        if (visited) { if (m.cellsVisited.Add(k)) { m.newVisited.Add(cx); m.newVisited.Add(cy); } }
-        else if (m.cellsSeen.Add(k)) { m.newSeen.Add(cx); m.newSeen.Add(cy); }
+        if (m.cellsSeen.Add(k)) { m.newSeen.Add(cx); m.newSeen.Add(cy); }
     }
+
+    private static void FlushCells(Member m, long unix)
+    {
+        if (m == null || m.newSeen.Count == 0) return;
+        if (ReferenceEquals(m, Cur) && (m.snapMemory || m.snapAvoid || m.snapTravel)) TrySnapshot(m);
+        bool own = !m.observing;
+        if (own) m.feed.Begin("cells");
+        try { m.feed.Cells("seen", m.newSeen, unix, 1); }
+        finally { m.newSeen.Clear(); if (own) m.feed.End(); }
+    }
+
+    public static void FlushCells(long unix) => FlushCells(Cur, unix);
 
     private static readonly Func<int, string> KindName = id => ((ObjectID)id).ToString();
 
@@ -350,14 +357,14 @@ public static partial class AIMemSql
             }
             if (m.snapTravel && TravelLoaded())
             {
-                // B11 (HEAD: H2 / H3 / H4 removed): the exit records as AITravel holds them (travel-memory.json's), whole
                 m.snapTravel = false;
-                var s = new AIMemSnapshot { Part = "travel", Utc = now };
+                var s = new AIMemSnapshot { Part = "travel", Utc = now, CellSize = 1 };
                 var exitsNow = AITravel.ExitsNow(out int seq);
                 foreach (var x in exitsNow) s.Exits.Add(new AIMemSnapshot.ExitSnap { Key = x.key, Outcome = x.outcome, Steps = x.steps, Visits = x.visits, Seq = x.seq });
                 s.ExitSeq = seq;
+                foreach (var c in AITravel.SeenCellsNow()) { s.Seen.Add(c.x); s.Seen.Add(c.y); }
                 m.feed.Snapshot(s);
-                AIPlayerSpikeMod.Log($"MEMSQL: attach snapshot (travel) posted: exits {s.Exits.Count}");
+                AIPlayerSpikeMod.Log($"MEMSQL: attach snapshot (travel) posted: exits {s.Exits.Count}, seen {s.Seen.Count / 2}");
             }
         }
         catch (Exception ex) { m.snapMemory = false; m.snapAvoid = false; m.snapTravel = false; AIPlayerSpikeMod.LogError("MEMSQL: attach snapshot not taken", ex); }
@@ -396,8 +403,6 @@ public static partial class AIMemSql
             s.Finds.Add(new AIMemSnapshot.FindSnap { KindName = ((ObjectID)f.Id).ToString(), KindId = f.Id, X = f.Tile.x, Y = f.Tile.y, W = Math.Max(1, f.Size.x), H = Math.Max(1, f.Size.y), First = f.First, Seen = f.Seen });
         s.FindsKept = AIMemory.FindsKept;
         foreach (var (id, t, seen) in AIMemory.NoDamageNow()) s.NoDamage.Add(new AIMemSnapshot.NoDamageSnap { KindName = ((ObjectID)id).ToString(), KindId = id, X = t.x, Y = t.y, Seen = seen });
-        foreach (var c in AIMemory.CellsNow(false)) { s.Seen.Add(c.x); s.Seen.Add(c.y); }
-        foreach (var c in AIMemory.CellsNow(true)) { s.Visited.Add(c.x); s.Visited.Add(c.y); }
         return s;
     }
 

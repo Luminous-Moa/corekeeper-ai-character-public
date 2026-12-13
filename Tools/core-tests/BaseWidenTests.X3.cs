@@ -91,10 +91,17 @@ public static partial class BaseWidenTests
         int after = owns.IndexOf("if (d.Phase != AIBaseWiden.PhDig) return After(server, player, rec, d, now, unix)", StringComparison.Ordinal), ctx = owns.IndexOf("var c = Ctx(server, player, d, now);", StringComparison.Ordinal);
         Program.Check(gate > 0 && after > gate && ctx > after && owns.Contains("mine = running && (cur is BaseDigSkill || cur is BaseStepSkill);") && owns.Contains("Blocks = d?.Phase == AIBaseWiden.PhSeal ? AIBaseWidenSteps.BlocksOf(server, player) : 0,") && owns.Contains("if (down || combat || danger || running || moving) return false;"),
             "BASEWIDENSTEP Owns (3.1 결정 7): baseplan-dig.off stops the dig only; after the dig no Ctx (the step look and Pick on the saved fields); the step skills run as the dig skill; each member's blocks for seal_short");
+        string edgeSkills = NoComments(Src("AIEdgeSkills.cs"));
+        string edgeFillNow = edgeSkills.Substring(0, edgeSkills.IndexOf("public class DoorPassSkill", StringComparison.Ordinal));
         Program.Check(steps.Contains("Key = \"basedig:\" + jobId + \":\" + step;") && steps.Contains(": base(jobId, \"seal\", \"넓힌 곳 막기\")") && steps.Contains("new PlaceSkill(block, p, false, stand, true)")
                       && steps.Contains("AIBaseWiden.SealFailed(d, t, why)") && steps.Contains("AIBaseWiden.JudgeDoors(d, r0, AIBasePlan.WidenBaseNow(), Live(server, player)") && steps.Contains("new BreakSkill(ob.e)")
-                      && Src("AIEdgeSkills.cs") == GitShow("45a91f6f", "Assets/AIPlayerSpike/Scripts/AIEdgeSkills.cs"),
-            "BASEWIDENSTEP the seal skill: its key in the basedig family (never an edgerepair key), the wall from an inside stand only, every failure through Core's count, the doors judged once at the start, a natural object broken first (Q5); EdgeFillSkill untouched");
+                      && edgeFillNow.Contains("public class EdgeFillSkill : AISkill")
+                      && edgeFillNow.Contains("new PlaceSkill(pickId, t, false, stand, closing)")
+                      && edgeFillNow.Contains("Carry(r, $\"막힘: ({tt.x},{tt.y}) \", $\"; {_done}칸 메운 뒤\", \"막힘: (#,#) \", \"; #칸 메운 뒤\", $\"({tt.x},{tt.y})\")")
+                      && !edgeFillNow.Contains("basedig")
+                      && edgeSkills.Contains("private readonly AIWalkStep _walk = new AIWalkStep();")
+                      && edgeSkills.Contains("FinishWalkFail(_walk, $\"문 앞 칸 ({_front.x},{_front.y})으로 못 감: \", \"\", \"문 앞 칸 (#,#)으로 못 감: \", \"\", $\"({_front.x},{_front.y})\")"),
+            "BASEWIDENSTEP the seal skill: its key in the basedig family (never an edgerepair key), the wall from an inside stand only, every failure through Core's count, the doors judged once at the start, a natural object broken first (Q5); EdgeFillSkill isolated and DoorPassSkill uses AIWalkStep and FinishWalkFail");
         int cmd = plan.IndexOf("case \"widen\":", StringComparison.Ordinal), tst = plan.IndexOf("public static void TestCommand", StringComparison.Ordinal);
         Program.Check(cmd > 0 && plan.Contains("string no = AIBaseWiden.TestSeal(wj, _widen, UnixSec);") && plan.IndexOf("case \"dig\":", StringComparison.Ordinal) < cmd,
             "BASEWIDENSTEP '/ai baseplan widen seal <id>' is one of the test commands (beside 'dig', behind testcmds.on)");

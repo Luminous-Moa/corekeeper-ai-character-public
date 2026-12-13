@@ -1,5 +1,6 @@
 import { HEARD_MATCH_S, LINKS, heardNow, heardOrder, talkNames } from './memderive.mjs';
 import { AIPLAYERS, FileStore, MemIndex } from './memstore.mjs';
+import { isSideBundle } from './sidefacts.mjs';
 import { readVitalsFacts, tileOf } from './vitalsfacts.mjs';
 
 import path from 'node:path';
@@ -13,9 +14,8 @@ let heardWarned = '';
 
 // ctx.heard: {list (latest first), named: key -> rows} or null (no file, nothing heard, heard off). Each row: {h (the line),
 // play (on this character's clock), toMe (a host line that named it, not in its record), notice}.
-// Q4 (user decision 2026-11-23, D2): only the lines said while this character was in the world are what it heard — the
-// store gives only those (store.heard(), B7a: FileStore by its time line, heardRow); here its own words and the host's
-// lines to it that are in its record are left out, and the rest ordered and named.
+// Only lines spoken while this character was in the world (from store.heard()) are kept; own lines and host lines already
+// in this character's record are omitted, and the rest are ordered and indexed by game names.
 function heardOf(ctx) {
   if (!LINKS.heard) return null;
   const raw = ctx.store.heard();
@@ -23,10 +23,7 @@ function heardOf(ctx) {
   const me = ctx.member, hit = heardCache.get(raw);
   if (hit && hit.play === ctx.play && hit.game === ctx.game) return hit.v;
   const rows = ctx.store.rows(), mine = rows.filter((r) => r.kind === 'chat' && r.role === 'host');
-  // review-B4 M-2: the same words. The whole texts first (the events keep the whole text: ExpRun.Trim does not cut, so a
-  // short line ending in "…" — "@Gemini 음…" — is the same line, not one cut); then the file's line cut at 2000 letters
-  // ("…(N자 생략)") against the start of the event's text; last, an event text cut by an older build (300 letters, "…").
-  // The whole texts by a map (review-B4 L-5: not every host event for every line).
+  // Match whole texts first via map, then file lines truncated at 2000 chars ("…(N자 생략)"), then older 300-char cuts.
   const byText = new Map();
   for (const r of mine) { if (!byText.has(r.text)) byText.set(r.text, []); byText.get(r.text).push(r.t); }
   const CUT = /…\(\d+자 생략\)$/;
@@ -72,29 +69,25 @@ export function context({ root = AIPLAYERS, world, member, game, index, tile = n
   return contextOf(FileStore.open({ root, world, member, game, index }), { world, member, game, tile }, project);
 }
 
-// One decision's context over a store (FileStore, or memsql-read.mjs's DbStore: 기억 SQLite B8). heard false: no heard
-// lines (a DbStore before B11 has none to give: the read switch answers a decision with LINKS on from the files).
+// One decision's context over a store (FileStore or DbStore). heard=false omits heard lines.
 export function contextOf(store, { world, member, game, tile = null }, project = ctx => ctx, heard = true) {
   const { play, lastCond: cond } = store.meta();
   const { view, viewNote } = store.known();
   const ctx = project({ dir: store.dir, world, member, store, game, view, viewNote, play, cond, tile });
   if (!heard) { ctx.heard = null; return ctx; }
-  // B4: null without the world talk file. (review-merge 하-7: a throw here loses the heard lines only, never the context)
+  // Heard read errors lose heard lines only and keep the decision context usable.
   try { ctx.heard = heardOf(ctx); } catch (e) { ctx.heard = null; const why = String(e?.message || e).slice(0, 200); if (heardWarned !== why) { heardWarned = why; console.error(`[memgraph] heard lines not read: ${why}`); } }
   return ctx;
 }
 
 // Give each bridge instance its own incremental indexes. A changed join-end
 // setting requires replaying the file under that setting.
-// read (기억 SQLite B8, bridge.mjs; absent: off): the read switch memSqlRead — {mode() 'off' | 'shadow' | 'on', compare(),
-// logsDir, state}. Off: the context of the files, as before (memsql-read.mjs is not imported). Shadow / on: the files'
-// context is made first as always (the freshness check's F, the fallback), then memsql-read.mjs reads the database and
-// gives the decision's context (a Promise: the freshness wait is asynchronous) — the files' (shadow, a fallback) or the
-// database's (on) — with memSrc and memdbNote on it.
+// read (optional): memSqlRead {mode() 'off' | 'shadow' | 'on', compare(), logsDir, state}. Off uses FileStore directly;
+// shadow/on delegates to memsql-read.mjs and returns a Promise resolving to the context with memSrc and memdbNote.
 let sqlRead = null;
 export function createMemoryOpener(viewForCall, project, read = null) {
   const indexes = new Map();
-  return function openMemory({ root = AIPLAYERS, world, member, game, tile, report, vitalsFacts = null, recvAt, includeReportView = true, joinEnd = false, reportId }) {
+  return function openMemory({ root = AIPLAYERS, world, member, game, tile, report, vitalsFacts = null, goalFacts = null, eventsFacts = null, obsFacts = null, side = null, recvAt, includeReportView = true, joinEnd = false, reportId }) {
     const mode = read ? read.mode() : 'off', t0 = mode === 'off' ? 0 : performance.now();
     const dir = path.join(root, world, member);
     let index = indexes.get(dir);
@@ -102,20 +95,22 @@ export function createMemoryOpener(viewForCall, project, read = null) {
       index = new MemIndex(dir, game, { joinEnd });
       indexes.set(dir, index);
     }
-    if (tile === undefined) tile = tileOf(readVitalsFacts(vitalsFacts));
+    const S0 = isSideBundle(side) ? side : null;
+    if (tile === undefined) tile = tileOf(S0 ? S0.vitals : readVitalsFacts(vitalsFacts));
     // view0 / widened: the view before the report widened it, and whether it did (scene-record.mjs keeps both)
     const widen = (c) => {
       c.view0 = c.view; c.widened = false;
       if (includeReportView && report && game && c.view && viewForCall) {
-        try { c.view = viewForCall(game, c.view, report); c.widened = true; } catch { /* keep the file's last usable view */ }
+        try {
+          c.view = S0 ? viewForCall(game, c.view, report, null, null, null, S0) : viewForCall(game, c.view, report, goalFacts, eventsFacts, obsFacts);
+          c.widened = true;
+        } catch { /* keep the file's last usable view */ }
       }
       return c;
     };
     // fileCut: the files' index of this decision (rows and last id), beside a database context (scene-record.mjs keeps it)
     const fileCut = (c) => { if (c) c.fileCut = { count: index.ev.length, lastId: index.ev.at(-1)?.id ?? null }; return c; };
-    // 기억DB 빠르게 (2026-11-26; 조사 4.1-3): on without compare the database answers when its checks pass — the files give it only
-    // the freshness check's F (the index read on) and their state (play, memory.json, bases.json); known.json, the view and the
-    // heard lines of the files are read only when the files answer (fullFile: the context off makes, on that same state)
+    // When mode==='on' without compare, defer FileStore known/view/heard construction unless memsql-read falls back to files.
     if (mode === 'on' && !read.compare?.()) {
       const store = FileStore.open({ root, world, member, game, index }, { known: false });
       const lite = { dir: store.dir, world, member, store, game, play: store.state.play, tile };

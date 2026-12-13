@@ -13,6 +13,7 @@ using System.Text;
 
 public sealed class FightRecord
 {
+    public long Id;
     public long Unix;                                  // wall-clock UTC seconds when it ended (0 for legacy records)
     public float At;                                   // when it ended (the caller's clock)
     public Dictionary<string, int> Enemies = new Dictionary<string, int>();   // kind -> most seen at once
@@ -25,6 +26,7 @@ public sealed class AIFightLog
 {
     private readonly List<FightRecord> _recent = new List<FightRecord>();
     private readonly Dictionary<string, (int fights, int downs)> _tally = new Dictionary<string, (int, int)>();
+    private long _seq;
     public bool TallyLoaded;
     public IReadOnlyList<FightRecord> Recent => _recent;
 
@@ -50,6 +52,8 @@ public sealed class AIFightLog
 
     public void Add(FightRecord f)
     {
+        if (f == null) return;
+        if (f.Id <= 0) f.Id = ++_seq;
         Count(f.Enemies.Keys, f.Downs > 0);
         _recent.Add(f);
     }
@@ -113,11 +117,48 @@ public sealed class AIFightLog
     public string Line(FightRecord f, float now) => Line(f, now, Tally);
 
     public static string Line(FightRecord f, float now, System.Func<string, (int fights, int downs)> tally)
+        => FormatLine(f.At, f.Secs, f.Enemies, f.Fell, f.Downs, f.Damage, f.EndHp, f.MaxHp, now, tally);
+
+    public static string Line(FightFact f, float now, System.Func<string, (int fights, int downs)> tally)
+        => FormatLine(f.At, f.Secs, f.Enemies, f.Fell, f.Downs, f.Damage, f.EndHp, f.MaxHp, now, tally);
+
+    private static string FormatLine(
+        float at,
+        float secs,
+        IDictionary<string, int> enemies,
+        IDictionary<string, int> fellMap,
+        int downs,
+        int damage,
+        int endHp,
+        int maxHp,
+        float now,
+        System.Func<string, (int fights, int downs)> tally)
     {
-        string foes = string.Join(", ", f.Enemies.Select(kv => kv.Value > 1 ? $"{kv.Key} {kv.Value}" : kv.Key));
-        string fell = f.Fell.Count == 0 ? "쓰러진 적 없음" : "쓰러진 적 " + string.Join(", ", f.Fell.Select(kv => $"{kv.Key} {kv.Value}")) + "(누가 쳤는지 모름)";
-        string past = string.Join(", ", f.Enemies.Keys.Select(k => { (int fights, int downs) t = tally != null ? tally(k) : (0, 0); return $"{k} 싸움 {t.fights}번 중 쓰러짐 {t.downs}번"; }));
-        return $"{(int)(now - f.At)}초 전 끝, {f.Secs:F0}초: {foes}. {fell}. 나 쓰러짐 {f.Downs}번, 받은 피해 {f.Damage}, 끝 체력 {f.EndHp}/{f.MaxHp}{(f.Downs > 0 ? "(다시 일어난 뒤)" : "")}. 이 월드 전적: {past}";
+        var foeParts = new List<string>();
+        var pastParts = new List<string>();
+        if (enemies != null)
+        {
+            foreach (var kv in enemies)
+            {
+                foeParts.Add(kv.Value > 1 ? $"{kv.Key} {kv.Value}" : kv.Key);
+                (int fights, int downs) t = tally != null ? tally(kv.Key) : (0, 0);
+                pastParts.Add($"{kv.Key} 싸움 {t.fights}번 중 쓰러짐 {t.downs}번");
+            }
+        }
+        string foes = string.Join(", ", foeParts);
+        string fell;
+        if (fellMap == null || fellMap.Count == 0)
+        {
+            fell = "쓰러진 적 없음";
+        }
+        else
+        {
+            var fellParts = new List<string>();
+            foreach (var kv in fellMap) fellParts.Add($"{kv.Key} {kv.Value}");
+            fell = "쓰러진 적 " + string.Join(", ", fellParts) + "(누가 쳤는지 모름)";
+        }
+        string past = string.Join(", ", pastParts);
+        return $"{(int)(now - at)}초 전 끝, {secs:F0}초: {foes}. {fell}. 나 쓰러짐 {downs}번, 받은 피해 {damage}, 끝 체력 {endHp}/{maxHp}{(downs > 0 ? "(다시 일어난 뒤)" : "")}. 이 월드 전적: {past}";
     }
 }
 

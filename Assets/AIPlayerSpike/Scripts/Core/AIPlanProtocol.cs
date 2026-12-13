@@ -68,6 +68,8 @@ public sealed class PlanAnswer
     public bool HasFor; public int ForReport = -1, ForGoalRev = -1;     // "for" when it is an object
     public bool HasGoal; public string GoalDo, GoalItem, GoalWhere, GoalMode, GoalSecond; public int GoalCount = -1;   // "goal" when it is an object (where: goto / place, 제작대-놓기)
     public int GoalKeep = -1, GoalSlot = -1;
+    public int[] GoalSlots;
+    public bool GoalAll, GoalSlotsInvalid, GoalAllInvalid, GoalAllGiven, GoalCountGiven;
     public int GoalMaxCount = -1;
     public int GoalMaxOrder = -1;
     public string GoalCountIs;   // 목표 수 규칙: gather / craft "total" / "more"; null = left out or not one of the two (AIGoalCount)
@@ -136,6 +138,9 @@ public static class AIPlanProtocol
                 p.GoalWhere = GoalText(g, "where");
                 p.GoalKeep = GoalOptionalInt(g, "keep");
                 p.GoalSlot = GoalOptionalInt(g, "slot");
+                p.GoalSlots = GoalOptionalIntArray(g, "slots", out p.GoalSlotsInvalid);
+                p.GoalAll = GoalOptionalBool(g, "all", out p.GoalAllGiven, out p.GoalAllInvalid);
+                p.GoalCountGiven = g.ContainsKey("count");
                 p.GoalMaxCount = ExplicitMaxCount(g);
                 p.GoalMaxOrder = ExplicitPositive(g, "max_order");
                 p.GoalCountIs = AIGoalCount.Counted(p.GoalDo) ? AIGoalCount.Normalize(Raw(g, "count_is")) : null;   // 목표 수 규칙
@@ -213,7 +218,13 @@ public static class AIPlanProtocol
                 {
                     var st = x as Dictionary<string, object>;
                     var step = st == null ? new PlanStep(null, null, -1) : new PlanStep(Raw(st, "do"), GoalText(st, "item"), GoalCount(st), GoalText(st, "where"), GoalOptionalInt(st, "keep"), GoalOptionalInt(st, "slot"), Selector(st, "mode"), Selector(st, "second"), ExplicitMaxCount(st), ExplicitPositive(st, "max_order"));
-                    if (st != null && AIGoalCount.Counted(step.Do)) step.CountIs = AIGoalCount.Normalize(Raw(st, "count_is"));   // 목표 수 규칙
+                    if (st != null)
+                    {
+                        step.Slots = GoalOptionalIntArray(st, "slots", out step.SlotsInvalid);
+                        step.All = GoalOptionalBool(st, "all", out step.AllGiven, out step.AllInvalid);
+                        step.CountGiven = st.ContainsKey("count");
+                        if (AIGoalCount.Counted(step.Do)) step.CountIs = AIGoalCount.Normalize(Raw(st, "count_is"));
+                    }
                     p.Plan.Add(step);
                 }
             }
@@ -335,18 +346,63 @@ public static class AIPlanProtocol
             if (!d.TryGetValue("count", out var maintenanceCount)) return -1;
             return maintenanceCount is double single && single == 1 ? 1 : -2;
         }
-        if (action != "farm" && action != "cook" && action != "smelt") return Int(d, "count");
+        if (action != "farm" && action != "cook" && action != "smelt" && !Direct(action)) return Int(d, "count");
         if (!d.TryGetValue("count", out var value) || value == null) return -1;
         return value is double n && n >= 1 && n <= int.MaxValue && n == System.Math.Floor(n) ? (int)n : -2;
     }
 
-    private static string GoalText(Dictionary<string, object> d, string key) => Raw(d, "do") == "maintain" ? Selector(d, key) : Raw(d, key);
+    private static string DirectText(Dictionary<string, object> d, string key)
+    {
+        if (!d.TryGetValue(key, out var value) || value == null) return null;
+        if (!(value is string text)) return AILifeGoalForm.InvalidSelector;
+        string norm = AILifeGoalForm.Text(text);
+        return norm ?? AILifeGoalForm.InvalidSelector;
+    }
+
+    private static string GoalText(Dictionary<string, object> d, string key)
+    {
+        string action = Raw(d, "do");
+        if (Direct(action)) return DirectText(d, key);
+        return action == "maintain" ? Selector(d, key) : Raw(d, key);
+    }
+    // sleep / use read their fields strictly: a field of the wrong type stays distinguishable from one left out
+    private static bool Direct(string action) => action == "sleep" || action == "use";
 
     private static int GoalOptionalInt(Dictionary<string, object> d, string key)
     {
-        if (Raw(d, "do") != "maintain") return Int(d, key);
+        if (Raw(d, "do") != "maintain" && !Direct(Raw(d, "do"))) return Int(d, key);
         if (!d.TryGetValue(key, out var value) || value == null) return -1;
         return value is double n && n >= 0 && n <= int.MaxValue && n == System.Math.Floor(n) ? (int)n : -2;
+    }
+
+    // Parses an optional nonnegative unique int array (1..64); omitted or null is valid omission.
+    private static int[] GoalOptionalIntArray(Dictionary<string, object> d, string key, out bool invalid)
+    {
+        invalid = false;
+        if (d == null || !d.TryGetValue(key, out var value) || value == null) return null;
+        var list = value as List<object>;
+        if (list == null || list.Count == 0 || list.Count > 64) { invalid = true; return null; }
+        var result = new int[list.Count];
+        var seen = new HashSet<int>();
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (!(list[i] is double n) || n < 0 || n > int.MaxValue || n != System.Math.Floor(n)) { invalid = true; return null; }
+            int v = (int)n;
+            if (!seen.Add(v)) { invalid = true; return null; }
+            result[i] = v;
+        }
+        return result;
+    }
+
+    // Parses an optional boolean field; omitted or null is valid omission, non-boolean sets invalid.
+    private static bool GoalOptionalBool(Dictionary<string, object> d, string key, out bool given, out bool invalid)
+    {
+        given = false;
+        invalid = false;
+        if (d == null || !d.TryGetValue(key, out var value) || value == null) return false;
+        if (value is bool b) { given = true; return b; }
+        invalid = true;
+        return false;
     }
 
     // What the old Field(text, key) gave for this key (see the header).

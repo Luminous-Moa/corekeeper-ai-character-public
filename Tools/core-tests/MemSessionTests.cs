@@ -73,7 +73,7 @@ public static class MemSessionTests
         var tok = new object();
         r.GoalStart(tok, null, "gather:Wood", "gather", "Wood", 5, "host", new ExpCond { cell = "0,0", area = "Dirt" });
         r.Event("chat", null, new List<string> { "player:호스트" }, "host", "{\"text\":\"나무\"}");
-        r.GoalEnd(tok, "나무 5개", "completed", null, 5, new ExpCond());
+        r.GoalEnd(tok, "나무 5개", "completed", "", 5, new ExpCond());
     }
 
     // after the attach: one session_start row with the line's id, session, t and play, d {"play":…} only; first in the database

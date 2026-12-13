@@ -33,6 +33,13 @@ public sealed class FillCaps
     // mapwhy (2026-11-25 막힘까닭 설계 4-1): set by the capture (the game: always) — an out-of-view tile remembered blocked whose layers read walkable
     // now opens at AIFillCross.StaleCost when its reason opens (AIMapWhy.OpensStale) and no base covers it. false: shut as before (crossfill2 S7)
     public bool StaleWhy;
+    public int BanHash;
+    public FillCaps WithoutStaleWhy()
+    {
+        var copy = new FillCaps { InBase = InBase, Banned = Banned, KindOff = KindOff, StaleWhy = false, BanHash = BanHash };
+        copy.Items.AddRange(Items);
+        return copy;
+    }
     public int Count(FillKind k) { int n = 0; foreach (var it in Items) if (AIFillCross.Usable(it, k)) n += it.N; return n; }
     public bool Can(FillKind k) => !(KindOff != null && KindOff(k)) && Count(k) > 0;
     public bool Any => Can(FillKind.Water) || Can(FillKind.Pit) || Can(FillKind.Lava);
@@ -57,6 +64,39 @@ public static class AIFillCross
 
     /// <summary>The kind of a tile that is not walkable and holds no wall or big root, by its top layer: water (tileset 3: lava) or a pit.</summary>
     public static FillKind KindOf(bool topWater, int tileset, bool topPit) => topWater ? (tileset == LavaTileset ? FillKind.Lava : FillKind.Water) : topPit ? FillKind.Pit : FillKind.None;
+
+    /// <summary>Order-independent hash of banned fill cells and disabled fill kinds.</summary>
+    public static int ComputeBanHash(ICollection<(int x, int y)> cells, ICollection<FillKind> kinds)
+    {
+        unchecked
+        {
+            int cellSum = 0, cellXor = 0, cellCount = 0;
+            if (cells != null)
+            {
+                cellCount = cells.Count;
+                foreach (var c in cells)
+                {
+                    int h = (c.x * 73856093) ^ (c.y * 19349663);
+                    cellSum += h;
+                    cellXor ^= h;
+                }
+            }
+            int kindMask = 0;
+            if (kinds != null)
+                foreach (var k in kinds)
+                {
+                    if (k == FillKind.Water) kindMask |= 1;
+                    else if (k == FillKind.Pit) kindMask |= 2;
+                    else if (k == FillKind.Lava) kindMask |= 4;
+                }
+            uint res = 2166136261u;
+            res = (res ^ (uint)cellCount) * 16777619u;
+            res = (res ^ (uint)cellSum) * 16777619u;
+            res = (res ^ (uint)cellXor) * 16777619u;
+            res = (res ^ (uint)kindMask) * 16777619u;
+            return (int)res;
+        }
+    }
 
     /// <summary>May this item fill a tile of this kind (a bridge: water only)?</summary>
     public static bool Usable(FillItem it, FillKind k)
@@ -129,6 +169,22 @@ public static class AIFillCross
     public const string Label = "메울 칸";
     public static string Word(FillKind k) => k == FillKind.Water ? "물" : k == FillKind.Pit ? "구덩이" : k == FillKind.Lava ? "용암" : "칸";
     public static string WordObj(FillKind k) => Word(k) + (k == FillKind.Pit ? "를" : "을");
+    /// <summary>Joins the active fill kind names ("물", "구덩이", "용암") with middle dots, or returns "" when none are set.</summary>
+    public static string FillKindsWord(bool hasWater, bool hasPit, bool hasLava)
+    {
+        var parts = new List<string>(3);
+        if (hasWater) parts.Add("물");
+        if (hasPit) parts.Add("구덩이");
+        if (hasLava) parts.Add("용암");
+        return string.Join("·", parts);
+    }
+    /// <summary>Returns FillKindsWord with the matching Korean object particle ("을"/"를"), or "" when none are set.</summary>
+    public static string FillKindsWordObj(bool hasWater, bool hasPit, bool hasLava)
+    {
+        string w = FillKindsWord(hasWater, hasPit, hasLava);
+        if (w == "") return "";
+        return w + (hasPit && !hasLava ? "를" : "을");
+    }
     /// <summary>"물 2칸·구덩이 1칸" (the kinds with a count; "" none).</summary>
     public static string KindsText(int nw, int np, int nl)
     {
@@ -158,6 +214,16 @@ public static class AIFillCross
     /// <summary>3-3: no way without filling and the blocks short — the fact for the reason.</summary>
     public static string ShortWords(int nw, int np, int nl, int need, int bag)
         => $"목표 쪽 {KindsText(nw, np, nl)} — 메우려면 블록 {need}개 필요, 가방 {bag}개";
+    public static string ShortWordsShape(int nw, int np, int nl)
+        => $"목표 쪽 {KindsTextShape(nw, np, nl)} — 메우려면 블록 #개 필요, 가방 #개";
+    public static string KindsTextShape(int nw, int np, int nl)
+    {
+        var p = new List<string>(3);
+        if (nw > 0) p.Add("물 #칸");
+        if (np > 0) p.Add("구덩이 #칸");
+        if (nl > 0) p.Add("용암 #칸");
+        return p.Count == 0 ? "빈 칸" : string.Join("·", p);
+    }
     /// <summary>5절: why a water / pit tile on the target's side was not a fill tile ("" it was one or it is no such tile).</summary>
     public static string WhyNot(FillCaps caps, FillKind k, bool inBase, bool banned = false)
     {
@@ -188,6 +254,8 @@ public static class AIFillCross
     /// PlaceSeconds; null: go on.</summary>
     public static string WatchCut(int presses, bool pressing, float elapsed)
         => presses >= PressesMax && !pressing ? $"{presses}번 눌러도 놓이지 않음(게임 거절)" : elapsed > PlaceSeconds ? $"{PlaceSeconds:0}초 안에 놓지 못함" : null;
+    public static string WatchCutShape(int presses, bool pressing, float elapsed)
+        => presses >= PressesMax && !pressing ? "#번 눌러도 놓이지 않음(게임 거절)" : elapsed > PlaceSeconds ? "#초 안에 놓지 못함" : null;
 
     /// <summary>TUNNEL-FILL (3-2): one filled (or failed) tile — the item, the kind, the seconds, the time as walking tiles and against
     /// the estimate (ratio = walkTiles / FillCost), the layers after.</summary>
@@ -215,6 +283,7 @@ public static class AIFillCross
         public bool Fail(FillKind k) { if (k == FillKind.None) return false; _n[(int)k]++; return _n[(int)k] == 2; }
     }
     public static string KindOffWords(FillKind k, int x, int y, string why) => $"{WordObj(k)} 이 걸음에서 두 번 메우지 못해 {Word(k)} 메우기를 그만둠(마지막 ({x},{y}): {why})";
+    public static string KindOffShape(FillKind k, string whyShape) => $"{WordObj(k)} 이 걸음에서 두 번 메우지 못해 {Word(k)} 메우기를 그만둠(마지막 (#,#): {whyShape})";
 
     /// <summary>3-4b: the cells this walk failed to fill (the walk's ban: planned again round them); a second failure of the same cell
     /// stops the walk.</summary>

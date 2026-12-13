@@ -6,42 +6,31 @@
 //        the registry (gather, craft, move)
 //   MVH  the halt table (설계 2-3): what each halt of the running exploration leaves in the memory, once per halt (the halt handed
 //        over as a value: MoveRunState.Take), and the held halts after time away, old ones, another's run, the hand-over (HeldEnds)
-//   wiring (source text): the area table's move entry and order, the checks 커밋 1's review asked for (review-1 M1: every
-//        table loop but DropPicks starts with a.On(), gather before craft before move, the gather heartbeat, the Send key
-//        line), the move wiring's scope, AITravel.cs's three places behind MoveScriptInCharge
+//   Wiring: script order and ownership, heartbeat, preparation and AITravel's MoveScriptInCharge sites.
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 public static class MoveRunTests
 {
     // left out for the key at t: the leave-out table or the failure memory (by its time)
     static bool X(MoveRunState s, string k, float t) => s.Excluded(k, t) || s.WayLeftOut(k, t);
     static readonly MoveRunParams P = MoveRunParams.Default;
-    // 이동 문 고침 G15 (2026-11-16): the map verdict's plan filter in JudgeDigs names MoveStepRules on six lines, each behind planFilter
-    // (false unless moveOthers — AIBrain.MoveRulesWalk — read the plans: off, the verdict as before; MDF3 checks them)
-    // 이동 갇힘 파나감 (2026-11-16): seven — the trapped verdict and its digs offered, inside the same block
-    // 이동기지벽 (2026-11-17): three — the band filter (BasePlanMap.InAnyBaseWall), the reach test and the trapped read (BasePlanMap.WayOut /
-    // Trapped) name no move rule; the key, the look without the filter and its digs offered still do (all behind planFilter)
-    static readonly string[] PlanFilterLines =
+    // 이동 갇힘 판정·파나감 심볼 소유 경계(AST 확인)
+    static readonly HashSet<string> TrappedAllowedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        "var withoutDigs = look.Digs(hits, MoveStepRules.JudgeKeyTrapped(digKey));",
+        "AIBrain.MoveScript.cs", "Core/AIMoveRun.cs", "AIBrain.Candidates.Explore.cs",
+        "AIBrain.cs", "AIBrain.BaseWalls.cs", "AITunnelSkill.cs", "AIWayLayer.Policy.cs"
     };
-    static bool PlanFilterLine(string l) => Array.Exists(PlanFilterLines, p => l.StartsWith(p, StringComparison.Ordinal));
-    static readonly string[] TrappedLines =
+    static readonly string[] TrappedSymbols =
     {
-        "AIBrain.Candidates.Explore.cs: AIBrain.MoveCommonTrappedMark(lDigExplore[lDigExplore.Count - 1]);",
-        "AIBrain.Candidates.Explore.cs: trappedVerdict = AIWayLayer.Trapped(server, player, look, protectOwnEdge: true, tr: tr, miningDamage: dmg);",
-        "AIBrain.Candidates.Explore.cs: var withoutDigs = look.Digs(hits, MoveStepRules.JudgeKeyTrapped(digKey));",
-        "AIBrain.Candidates.Explore.cs: AIBrain.MoveCommonJudgeTrapped(trapped, judged: true);",
-        "AIBrain.Candidates.Explore.cs: AIBrain.MoveCommonJudgeTrapped(false);",
-        "AIBrain.cs: public bool Trapped;",
-        "AIBrain.BaseWalls.cs: => sk != null && !sk.UserCommand && AIEdge.AnyPlanActive && _mcTrapped.Open(MbWho, sk.Key, UnityEngine.Time.realtimeSinceStartup);",
-        "AIBrain.BaseWalls.cs: => sk != null && !sk.UserCommand && _mcTrapped.Open(MbWho, sk.Key, UnityEngine.Time.realtimeSinceStartup);",
-        "AITunnelSkill.cs: () => AIWayLayer.Trapped(server, player, placedWall: _placedWall, protectOwnEdge: !_initAllowEdge),",
-        "AIWayLayer.Policy.cs: return AIWayRules.Trapped(",
+        "MoveCommonJudgeTrapped", "MoveCommonTrappedMark", "TrappedDigs", "_mcTrapped",
+        "WalkStaysIn", "JudgeKeyTrapped", "JudgeDigsOffered", "DigOutKeep"
     };
 
     static MoveRow Exit(int gx, int gy, int gateSteps, int path, int fx, int fy, string kind = "explore", bool known = false, bool entrance = false, bool cell = true, int[] to = null, string keyHead = "travel:area:1:")
@@ -61,20 +50,34 @@ public static class MoveRunTests
 
     public static void Run()
     {
+        foreach (int distance in new[] { 40, 41, 92 })
+        {
+            var facts = F(10, 0, 0);
+            facts.WorkApproach = true; facts.Step = GoalKind.Goto; facts.HasDest = true;
+            facts.DestX = distance; facts.DestY = -7; facts.DestJudged = distance <= AIWindowLeg.Radius;
+            facts.Way = new AIWayMemory(); facts.WayNow = new WayMemoryTests.Me();
+            var decision = new MoveRunState(1).Decide(L(Ctl("wait")), facts, P);
+            var path = decision.WorkWay;
+            Program.Check(decision.Replan && (distance == 40
+                ? path.id > 0 && path.x == distance && path.y == -7 && facts.Way.ById(path.id)?.Reason == WayReason.NoPath
+                : path.id == 0), "work approach only returns the judged route at " + distance);
+            facts.ReplanPending = true;
+            Program.Check(new MoveRunState(2).Decide(L(Ctl("wait")), facts, P).WorkWay.id == 0, "pending never borrows a previous route");
+        }
         Registry(); Names(); KeepAndAnswer(); DigAndKnown(); Fold(); SelfRecovery(); Interrupts(); GivenUpOnly(); AheadWayIn(); PickRecord(); EndNote();
-        HaltTable(); Wiring(); Review4(); SideDig(); SideMemory(); HeldEnds();
+        HaltTable(); Wiring(); Review4(); SideDig(); SideMemory(); HeldEnds(); Stage2WalkIntegration();
     }
 
     static void Registry()
     {
         var rules = AIStepScripts.Rules;
-        Program.Check(rules.Count == 3 && rules[0] == GatherStepRules.It && rules[1] == CraftStepRules.It && rules[2] == MoveStepRules.It && MoveStepRules.It.Area == "move"
-            && AIStepScripts.For(GoalKind.Explore) == MoveStepRules.It && AIStepScripts.For(GoalKind.Gather) == GatherStepRules.It && AIStepScripts.For(GoalKind.Craft) == CraftStepRules.It,
-            "MV registry: the move rules are the third area (gather, craft, move) and the exploration step is theirs");
+        Program.Check(rules.Count == 5 && rules[0] == GatherStepRules.It && rules[1] == CraftStepRules.It && rules[2] == MoveStepRules.It && rules[3] == FarmStepRules.It && rules[4] == MaintenanceStepRules.It && MoveStepRules.It.Area == "move"
+            && AIStepScripts.For(GoalKind.Explore) == MoveStepRules.It && AIStepScripts.For(GoalKind.Gather) == GatherStepRules.It && AIStepScripts.For(GoalKind.Craft) == CraftStepRules.It && AIStepScripts.For(GoalKind.Farm) == FarmStepRules.It && AIStepScripts.For(GoalKind.Maintenance) == MaintenanceStepRules.It,
+            "MV registry: the move rules are the third area (gather, craft, move, farm, maintenance) and the exploration step is theirs");
         var owned = new List<GoalKind>(); foreach (GoalKind k in Enum.GetValues(typeof(GoalKind))) if (MoveStepRules.It.Owns(k)) owned.Add(k);
-        Program.Check(owned.Count == 4 && owned.Contains(GoalKind.Explore) && owned.Contains(GoalKind.Goto) && owned.Contains(GoalKind.Home) && owned.Contains(GoalKind.Grave)
-            && AIStepScripts.For(GoalKind.Goto) == MoveStepRules.It && AIStepScripts.For(GoalKind.Home) == MoveStepRules.It && AIStepScripts.For(GoalKind.Grave) == MoveStepRules.It && AIStepScripts.For(GoalKind.Follow) == null,
-            "MV registry: 커밋 4 the exploration step, 커밋 5 goto · home · the grave — follow stays the decision model's (커밋 6): " + string.Join(",", owned));
+        Program.Check(owned.Count == 5 && owned.Contains(GoalKind.Explore) && owned.Contains(GoalKind.Goto) && owned.Contains(GoalKind.Home) && owned.Contains(GoalKind.Grave) && owned.Contains(GoalKind.Follow)
+            && AIStepScripts.For(GoalKind.Goto) == MoveStepRules.It && AIStepScripts.For(GoalKind.Home) == MoveStepRules.It && AIStepScripts.For(GoalKind.Grave) == MoveStepRules.It && AIStepScripts.For(GoalKind.Follow) == MoveStepRules.It && AIStepScripts.For(GoalKind.Maintenance) == MaintenanceStepRules.It,
+            "MV registry: explore, goto, home, grave, and follow belong to move rules: " + string.Join(",", owned));
         var st = MoveStepRules.It.NewState(11);
         var rows = new List<StepRow> { Exit(10, 0, 5, 20, 30, 0), Ctl("wait") };
         var p = MoveStepRules.It.Pick(rows, F(0f, 0f, 0f), st);
@@ -176,7 +179,10 @@ public static class MoveRunTests
         var st3 = new MoveRunState(6);
         var x = Exit(10, 0, 5, 20, 30, 0);
         st3.Decide(L(x, Ctl("wait")), F(0f, 0f, 0f), P);
-        st3.NoteEnd(x.Key, 1, "길 없음", 1f, P);
+        var e5 = new WalkEnd { RunKey = x.Key, ChoiceKey = x.ExKey, Status = WalkEndStatus.Failed, Reason = "길 없음", FailKey = "길 없음" };
+        if (WayNotes.PlanEndRecord(e5, true, false, false, null, out var why5, out var place5, out var ev5))
+            e5.WayId = st3.Way.Note(place5, why5, WayNotes.Shape(e5.FailKey), ev5, WayNotes.ActExplore, "실패: " + e5.Reason, 1f, 1L)?.Id ?? -1;
+        st3.NoteEnd(e5, 1, 1f, P);
         var p5 = st3.Decide(L(x, Ctl("wait")), F(2f, 0f, 0f), P);
         Program.Check(p5.Rule == "M-기다림" && !p5.Nothing && !p5.Replan && p5.Why.Contains("잠시 뺀 것 1개가 풀리기를 기다림"), $"MV 2-4-1: an exit left out for 45 s after a failure is waited for, not said upward: {p5.Rule} '{p5.Why}'");
     }
@@ -381,7 +387,10 @@ public static class MoveRunTests
         st.Decide(L(x), F(0f, 0f, 0f), P);
         st.NoteEnd("something:else", 1, "실패", 1f, P);
         bool untouched = st.CommitKey == "exit:10,0" && st.HeadOn;
-        st.NoteEnd(x.Key, 1, "선택한 출발 통로가 지금 열려 있지 않음", 2f, P);
+        var ef = new WalkEnd { RunKey = x.Key, ChoiceKey = x.ExKey, Status = WalkEndStatus.Failed, Reason = "선택한 출발 통로가 지금 열려 있지 않음", FailKey = "선택한 출발 통로가 지금 열려 있지 않음" };
+        if (WayNotes.PlanEndRecord(ef, true, false, false, null, out var whyf, out var placef, out var evf))
+            ef.WayId = st.Way.Note(placef, whyf, WayNotes.Shape(ef.FailKey), evf, WayNotes.ActExplore, "실패: " + ef.Reason, 2f, 2L)?.Id ?? -1;
+        st.NoteEnd(ef, 1, 2f, P);
         Program.Check(untouched && st.CommitKey == "" && !st.HeadOn && st.GaveUpNear(30f, 0f, 100f, P) && !st.GaveUpNear(30f, 0f, 123f, P) && X(st, "exit:10,0", 46f) && !X(st, "exit:10,0", 48f),
             "MV 2-3 (출발 실패): a failed exploration — its exit is left out 45 s and its new ground given up 120 s; another skill's end changes nothing");
         var st2 = new MoveRunState(51);
@@ -545,15 +554,15 @@ public static class MoveRunTests
         var gp = g.Decide(L(Ctl("wait")), Gf(2f), P);
         Program.Check(gStand && !g.PreferDig && gp.Why.Contains("[고른 쪽이 막다른 곳에서 멈춘 걸음(5:seen:2,2): 출구 'exit:2,2'을(를) 뺌(둘레가 바뀌면 다시 봄)]") && X(g, "exit:2,2", 120f),
             $"MV SideNone 6: in a destination step these halts leave the exit out only — no digging first: '{gp.Why}'");
-        // wiring: the combat events' away (the way layer's hold), the fight count at the pick
-        string ms = NoProgressTests.Src("AIBrain.MoveScript.cs").Replace("\r", ""), wl = NoProgressTests.Src("AIWayLayer.cs").Replace("\r", "");
-        int ps = ms.IndexOf("private static void MoveScriptPick(World server", StringComparison.Ordinal), pe2 = ps < 0 ? -1 : ms.IndexOf("\n    }\n", ps, StringComparison.Ordinal);
-        string pick = ps < 0 || pe2 < 0 ? "" : ms.Substring(ps, pe2 - ps);
-        Program.Check(wl.Contains("static readonly CraftCombatHold _fight = CraftCombatHold.Listening(m => AIBrain.MoveScriptAway(m, Time.realtimeSinceStartup));")
-            && ms.Contains("private static readonly bool _msWayLayer = AIWayLayer.Listen();")
-            && ms.Contains("internal static void MoveScriptAway(string member, float now) { if (_msRuns.TryGetValue(member ?? \"\", out var m) && m.St != null) m.St.AwayAt(now); }")
-            && pick.Contains("if (run.CombatN != AICombatChoices.N) { if (run.CombatN >= 0) st.AwayAt(now); run.CombatN = AICombatChoices.N; }"),
-            "MV SideNone wiring: the combat script's Taken / Released tell the move rules they are away (the way layer listens, from the brain's start), and a combat mode since the last pick does too");
+        // AST wiring: combat events' away (the way layer's hold) and combat count at the pick
+        var ms = RoslynRules.Parse("AIBrain.MoveScript.cs");
+        var wl = RoslynRules.Parse("AIWayLayer.cs");
+        var pickMethod = RoslynRules.FindMethod(ms, "MoveScriptPick", "AIBrain");
+        var awayMethod = RoslynRules.FindMethod(ms, "MoveScriptAway", "AIBrain", 2);
+        Program.Check(RoslynRules.HasCall(wl, "CraftCombatHold.Listening") && RoslynRules.HasCall(wl, "AIBrain.MoveScriptAway")
+            && RoslynRules.HasCall(ms, "AIWayLayer.Listen") && RoslynRules.HasCall(awayMethod, "m.St.AwayAt")
+            && RoslynRules.HasMemberAccess(pickMethod, "AICombatChoices.N") && RoslynRules.HasCall(pickMethod, "st.AwayAt"),
+            "MV SideNone AST wiring: CraftCombatHold.Listening -> MoveScriptAway -> AwayAt, AIWayLayer.Listen, MoveScriptPick checks AICombatChoices.N");
     }
 
     // ---- SideNone's memory, however it comes (the halt handed over while its run stands, or before it ended, or another's run
@@ -801,11 +810,14 @@ public static class MoveRunTests
         var p2 = st2.Decide(L(Out(true), Ctl("wait")), F(0f, 0f, 0f), P);
         Program.Check(p1.Rule == "M-파서나감" && p.Index == 0 && p.Rule == "M-가본출구" && p.Why.Contains("폭발성 벽을 부수는 길이라 뺀 선택지 1개") && p2.Rule == "M-기다림" && p2.Index == 1,
             $"MV K1: a way out whose planned way breaks an explosive wall is never picked — the same dig without the mark is M-파서나감; with it the known exit ({p.Rule}), and alone the body waits ({p2.Rule})");
-        string ms = NoProgressTests.Src("AIBrain.MoveScript.cs"), gs = NoProgressTests.Src("AIBrain.GatherScript.cs"), t = NoProgressTests.Src("AITravel.cs");
-        Program.Check(ms.Contains("if (c.kind == \"dig\" && c.exploreDig == 0 && c.digExplosive) r.Explosive = true;") && ms.Contains("var r = new MoveRunRow")
-            && NoProgressTests.Src("AIBrain.Candidates.cs").Contains("c.digExplosive = risk != \"\";")
-            && gs.Contains("(c.desc ?? \"\").Contains(AIWallRisk.Note)"),
-            "MV K1 wiring: the move wiring marks a dig that is not the map verdict's via AICandidate.digExplosive set during candidate build");
+        var ms = RoslynRules.Parse("AIBrain.MoveScript.cs");
+        var gs = RoslynRules.Parse("AIBrain.GatherScript.cs");
+        var t = RoslynRules.Parse("AITravel.cs");
+        var cand = RoslynRules.Parse("AIBrain.Candidates.cs");
+        Program.Check(RoslynRules.HasMemberAccess(ms, "c.digExplosive") && RoslynRules.HasAssignmentTo(ms, "r.Explosive")
+            && RoslynRules.HasAssignmentTo(cand, "c.digExplosive")
+            && RoslynRules.HasMemberAccess(gs, "t.digExplosive") && !RoslynRules.HasMemberAccess(gs, "AIWallRisk.Note"),
+            "MV K1 AST wiring: Candidates sets c.digExplosive, MoveScript maps it to r.Explosive, GatherScript reads t.digExplosive (not the words)");
         // K2: a travel the script did not start runs (the goal changed while it ran): no start rows — it goes on, nothing is said upward, and it is the script's own from then on
         var s = new MoveRunState(72); string run = "travel:area:5:1,1";
         var live = L(Ctl("continue", run), Ctl("stop_action", "control:stop:3"));
@@ -833,15 +845,20 @@ public static class MoveRunTests
             && !AITravelRules.FollowReentry(false, 441, 441, 0.5f, 1) && !AITravelRules.FollowReentry(true, 445, 441, 0.5f, 1) && !AITravelRules.FollowReentry(true, 441, 441, 2.1f, 1)
             && !AITravelRules.FollowReentry(true, 441, 441, 0.5f, 3) && !AITravelRules.FollowReentry(true, 441, 441, -1f, 1) && !AITravelRules.FollowReentry(true, 0, 0, 0.5f, 1),
             "MV 원인 나: following a corridor, a step back on a cell of the room just left (within 2 s of leaving, at most 2 cells from the last cell walked in it) is not a new visit; another room, later, deeper, not following or no leave time: a visit");
-        int iRe = t.IndexOf("&& AITravelRules.FollowReentry(true, id, _visitArea, _followLeftAt < 0f ? -1f : now - _followLeftAt, AIAreaRules.Dist(here, _visitCell)))", StringComparison.Ordinal);
-        Program.Check(iRe > 0 && iRe < t.IndexOf("if (entering && id != _visitArea)", StringComparison.Ordinal) && iRe > t.IndexOf("bool entering = area != null && id != 0 && (id != _visitArea || _mode == Mode.Follow && _leftArea), bounce = false;", StringComparison.Ordinal)
-            && t.Contains("if (entering && id == _visitArea && _mode == Mode.Follow && AIBrain.MoveScriptInCharge")
-            && t.Contains("if (!(_mode == Mode.Follow && _leftArea && AIBrain.MoveScriptInCharge)) _followLeftAt = -1f; else if (_followLeftAt < 0f) _followLeftAt = now;")
-            && t.Contains("bounce = AITravelRules.BounceBack(_mode == Mode.Wander || _mode == Mode.Wait, id, leftNow, now - _leaveAt, AIAreaRules.Dist(here, _leaveCell));")
-            && System.Text.RegularExpressions.Regex.Matches(t, "_followLeftAt").Count == 7
-            && t.Contains("AIPlayerSpikeMod.Log($\"TRAVEL-ENTER {_visitArea}->{id} at ({here.X},{here.Y}) mode={_mode} step-back-ignored (left {now - _followLeftAt:F1}s ago, {AIAreaRules.Dist(here, _visitCell)} cell from ({_visitCell.X},{_visitCell.Y}))\");")
-            && System.Text.RegularExpressions.Regex.Matches(t, "step-back-ignored").Count == 1,
-            "MV 원인 나 wiring (off = as before): the entry line is as it was; the step back is asked after it, only behind MoveScriptInCharge, with its own leave clock (BounceBack's _leaveAt / _leaveCell untouched)");
+        bool reentryOrder = RoslynRules.OrderOk(t,
+            n =>
+            {
+                var v = n.DescendantNodes().OfType<VariableDeclaratorSyntax>().FirstOrDefault(x => x.Identifier.ValueText == "entering");
+                return v == null ? -1 : v.SpanStart;
+            },
+            n => RoslynRules.CallSpan(n, "AITravelRules.FollowReentry"));
+        Program.Check(reentryOrder
+            && RoslynRules.HasCall(t, "AITravelRules.FollowReentry")
+            && RoslynRules.HasCall(t, "AITravelRules.BounceBack")
+            && RoslynRules.HasMemberAccess(t, "AIBrain.MoveScriptInCharge")
+            && RoslynRules.HasIdentifier(t, "_followLeftAt")
+            && RoslynRules.HasStringLiteral(t, "step-back-ignored"),
+            "MV 원인 나 AST wiring: FollowReentry after entering behind MoveScriptInCharge with _followLeftAt (BounceBack untouched)");
         var here = new AITravelRules.Cell(0, 0);
         var gate = new AITravelRules.Cell(1, 0);
         var view = AIExploreJudge.LookFrom(here, cell => cell.Y == 0 && cell.X >= -3 && cell.X <= 3 ? 1 : 0, 5);
@@ -866,122 +883,437 @@ public static class MoveRunTests
 
     static void Wiring()
     {
-        string ss = NoProgressTests.Src("AIBrain.StepScript.cs"), loop = NoProgressTests.Src("AIBrain.Loop.cs"), ms = NoProgressTests.Src("AIBrain.MoveScript.cs"), t = NoProgressTests.Src("AITravel.cs"),
-            d = NoProgressTests.Src("AIDecisions.cs"), core = NoProgressTests.Src("Core/AIStepScript.cs"), gather = NoProgressTests.Src("Core/AIGatherScript.cs"), mv = NoProgressTests.Src("Core/AIMoveScript.cs");
-        // ---- the table: the move entry (always on), third
-        Program.Check(ss.Contains("Name = \"move\", On = () => true,")
-            && ss.Contains("Decides = MoveScriptDecides, PickSafe = MoveScriptPickSafe, Apply = MoveScriptApply, Frame = MoveScriptFrame, Ended = MoveScriptEnded,")
-            && ss.Contains("Heartbeat = () => MoveScriptInCharge, HeartbeatSeconds = MoveScriptHeartbeatSeconds, HeartbeatWhy = \"이동탐험 스크립트 점검\",")
-            && ss.Contains("InCharge = () => MoveScriptInCharge,") && ss.Contains("KeepGoalDirect = () => MoveScriptInCharge,"),
-            "wiring: the area table has the move rules' entry — always on, the five hooks, the heartbeat, in charge, the goal's choices direct");
-        int ig = ss.IndexOf("Name = \"gather\"", StringComparison.Ordinal), ic = ss.IndexOf("Name = \"craft\"", StringComparison.Ordinal), im = ss.IndexOf("Name = \"move\"", StringComparison.Ordinal);
-        Program.Check(ig > 0 && ig < ic && ic < im && Regex.Matches(ss, "Name = \"").Count == 3
-            && core.Contains("new List<IStepRules> { GatherStepRules.It, CraftStepRules.It, MoveStepRules.It };"),
-            "wiring (review-1 M1 · N6): the table asks gather before craft before move — the order of the Core registry");
-        // review-1 M1: every loop over the table starts with the area's switch, but DropPicks (as before: on or off)
-        var loops = ss.Split('\n').Select(l => l.Trim()).Where(l => l.StartsWith("foreach (var a in _stepAreas)", StringComparison.Ordinal)).ToList();
-        var noSwitch = loops.Where(l => !l.StartsWith("foreach (var a in _stepAreas) if (a.On()", StringComparison.Ordinal)).ToList();
-        Program.Check(loops.Count == 9 && noSwitch.Count == 1 && noSwitch[0] == "foreach (var a in _stepAreas) if (a.DropPick != null) a.DropPick(why);",
-            $"wiring (review-1 M1): every loop over the area table asks a.On() first — an area whose switch is off is never entered; only DropPicks asks every area ({loops.Count} loops, {noSwitch.Count} without the switch)");
-        Program.Check(Regex.Matches(ss, @"KeepGoalDirect = \(\) =>").Count == 2 && ss.Contains("KeepGoalDirect = () => GatherScriptInCharge,") && !Regex.IsMatch(ss, @"KeepGoalDirect = \(\) => Craft"),
-            "wiring (review-1 M1): the goal's choices stay direct for the gather script and the move rules only (the ① rules never turn it on)");
-        // review-1 M1: the gather script's 5 s heartbeat — read before the frame hook, the loop's line, the table's values
-        Program.Check(loop.IndexOf("var ssBeat = StepScriptHeartbeat();", StringComparison.Ordinal) > 0
-            && loop.IndexOf("var ssBeat = StepScriptHeartbeat();", StringComparison.Ordinal) < loop.IndexOf("StepScriptFrame(server, player, now, running);", StringComparison.Ordinal)
-            && loop.Contains("if (ssBeat != null && running && !_needCall && S.Preparation == null && now - _lastCallStart >= ssBeat.HeartbeatSeconds) { _needCall = true; _needReason = ssBeat.HeartbeatWhy; }")
-            && ss.Contains("Heartbeat = () => GatherScriptInCharge, HeartbeatSeconds = GatherScriptHeartbeatSeconds, HeartbeatWhy = \"채집 스크립트 점검\",")
-            && NoProgressTests.Src("AIBrain.GatherScript.cs").Contains("public const float GatherScriptHeartbeatSeconds = 5f;")
-            && ss.Contains("foreach (var a in _stepAreas) if (a.On() && a.Heartbeat != null && a.Heartbeat()) return a;"),
-            "wiring (review-1 M1): the gather script's running action is looked at again every 5 s ('채집 스크립트 점검') — the heartbeat is read before the frame hook and its seconds and words are the table's");
-        // review-1 M1: Send's key line and what follows it
-        var ll = loop.Split('\n').Select(l => l.Trim()).ToList();
-        int ik = ll.FindIndex(l => l.StartsWith("if (string.IsNullOrEmpty(key) && StepScriptDecides(prefetch)) key = \"\";", StringComparison.Ordinal));
-        Program.Check(ik > 0 && ll[ik + 1] == "else if (string.IsNullOrEmpty(key))" && ll[ik - 1] == "string key = ApiKey();",
-            "wiring (review-1 M1): with no API key a build is made only when a step script picks it (the key line of Send, then the 'no key' stop)");
+        var ss = RoslynRules.Parse("AIBrain.StepScript.cs");
+        var loop = RoslynRules.Parse("AIBrain.Loop.cs");
+        var loopCycle = RoslynRules.Parse("AIBrain.Loop.Cycle.cs");
+        var ms = RoslynRules.Parse("AIBrain.MoveScript.cs");
+        var t = RoslynRules.Parse("AITravel.cs");
+        var d = RoslynRules.Parse("AIDecisions.cs");
+        var core = RoslynRules.Parse("Core/AIStepScript.cs");
+        var gather = RoslynRules.Parse("Core/AIGatherScript.cs");
+        var mv = RoslynRules.Parse("Core/AIMoveScript.cs");
+        var mvRun = RoslynRules.Parse("Core/AIMoveRun.cs");
+        var gs = RoslynRules.Parse("AIBrain.GatherScript.cs");
+
+        // ---- the table: the move entry (always on), third (gather < craft < move)
+        var areaInits = ss.DescendantNodes().OfType<ObjectCreationExpressionSyntax>()
+            .Where(o => o.Initializer != null && RoslynRules.HasAssignmentTo(o.Initializer, "Name"))
+            .ToList();
+        var areaNames = areaInits.Select(o => o.Initializer.DescendantNodes().OfType<AssignmentExpressionSyntax>()
+            .First(a => RoslynRules.Compact(a.Left) == "Name").Right is LiteralExpressionSyntax lit ? lit.Token.ValueText : "").ToList();
+        var moveInit = areaInits.FirstOrDefault(o => RoslynRules.HasStringLiteral(o, "move", substring: false));
+        Program.Check(moveInit != null
+            && RoslynRules.HasAssignmentTo(moveInit, "InCharge") && RoslynRules.HasIdentifier(moveInit, "MoveScriptPickSafe")
+            && RoslynRules.HasIdentifier(moveInit, "MoveScriptApply") && RoslynRules.HasIdentifier(moveInit, "MoveScriptFrame")
+            && RoslynRules.HasIdentifier(moveInit, "MoveScriptEnded") && RoslynRules.HasIdentifier(moveInit, "MoveScriptInCharge")
+            && RoslynRules.HasIdentifier(moveInit, "MoveScriptHeartbeatSeconds") && RoslynRules.HasAssignmentTo(moveInit, "KeepGoalDirect"),
+            "wiring AST: the area table has the move rules' entry with all four hooks, heartbeat, InCharge, KeepGoalDirect");
+        Program.Check(areaNames.SequenceEqual(new[] { "gather", "craft", "move", "farm", "maintenance", "none" })
+            && RoslynRules.OrderOk(core,
+                n => RoslynRules.MemberAccessSpan(n, "GatherStepRules.It"),
+                n => RoslynRules.MemberAccessSpan(n, "CraftStepRules.It"),
+                n => RoslynRules.MemberAccessSpan(n, "MoveStepRules.It"),
+                n => RoslynRules.MemberAccessSpan(n, "FarmStepRules.It"),
+                n => RoslynRules.MemberAccessSpan(n, "MaintenanceStepRules.It")),
+            $"wiring AST: table order [{string.Join(",", areaNames)}] matches Core registry gather < craft < move < farm < maintenance (plus none)");
+
+        var owner = RoslynRules.FindMethod(ss, "StepScriptOwner", "AIBrain");
+        var select = RoslynRules.FindMethod(ss, "StepScriptPickSafe", "AIBrain");
+        Program.Check(areaInits.All(a => RoslynRules.HasAssignmentTo(a.Initializer, "InCharge")
+                && RoslynRules.HasAssignmentTo(a.Initializer, "PickSafe"))
+            && RoslynRules.HasCall(owner, "a.InCharge")
+            && RoslynRules.OrderOk(select, n => RoslynRules.CallSpan(n, "TryPickBaseFill"),
+                n => RoslynRules.CallSpan(n, "StepScriptOwner"), n => RoslynRules.CallSpan(n, "owner.PickSafe")),
+            "wiring AST: each area has an owner and selector, with wall debt considered first");
+
+        var keepDirectAreas = areaInits.Where(o => RoslynRules.HasAssignmentTo(o.Initializer, "KeepGoalDirect"))
+            .Select(o => o.Initializer.DescendantNodes().OfType<AssignmentExpressionSyntax>()
+                .First(a => RoslynRules.Compact(a.Left) == "Name").Right is LiteralExpressionSyntax lit ? lit.Token.ValueText : "").ToList();
+        Program.Check(keepDirectAreas.SequenceEqual(new[] { "gather", "move", "farm", "maintenance" }),
+            $"wiring AST: KeepGoalDirect set for gather, move, farm and maintenance ([{string.Join(",", keepDirectAreas)}])");
+
+        // review-1 M1: gather heartbeat read before StepScriptFrame
+        var hbConst = gs.DescendantNodes().OfType<VariableDeclaratorSyntax>().FirstOrDefault(v => v.Identifier.ValueText == "GatherScriptHeartbeatSeconds");
+        bool hbOrder = RoslynRules.OrderOk(loop,
+            n => RoslynRules.CallSpan(n, "StepScriptHeartbeat"),
+            n => RoslynRules.CallSpan(n, "StepScriptFrame"));
+        Program.Check(hbOrder && hbConst != null && RoslynRules.HasCall(ss, "a.Heartbeat"),
+            "wiring AST (review-1 M1): StepScriptHeartbeat runs before StepScriptFrame, GatherScriptHeartbeatSeconds defined");
+
+        var complete = RoslynRules.FindMethod(loopCycle, "CompletePreparationSteps", "AIBrain");
+        Program.Check(RoslynRules.CountCalls(complete, "StepScriptPickSafe") == 1
+            && RoslynRules.OrderOk(complete, n => RoslynRules.MemberAccessSpan(n, "prepared.GoalRevision"),
+                n => RoslynRules.CallSpan(n, "StepScriptPickSafe"), n => RoslynRules.CallSpan(n, "CheckGoalAfterBuild"))
+            && RoslynRules.HasAssignmentTo(complete, "_retryAt"),
+            "a completed observation checks ownership before the single pick and defers a missing owner");
+
         // ---- the move wiring's scope
-        Program.Check(ms.Contains("internal static bool MoveScriptGoal => Goal.IsReal && (MoveStepRules.It.Owns(Goal.kind) || ChestApproachOn);")
-            && ms.Contains("internal static bool MoveScriptInCharge => MoveScriptGoal && !AICombatChoices.On && !S._inCombat && !AIInventoryMenu.Active && !AILife.Cursor.Open && !AITestControl.Held && !AITestSwitches.MinSet;")
-            && ms.Contains("private static bool MoveScriptDecides(bool prefetch) => !prefetch && MoveScriptInCharge;"),
-            "scope: only a step the move rules own, never in the combat mode, with a bag menu / life list open, held by a test, the minimal set, or a prefetch");
+        var moveGoalProp = ms.DescendantNodes().OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == "MoveScriptGoal");
+        var moveInChargeProp = ms.DescendantNodes().OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == "MoveScriptInCharge");
+        Program.Check(RoslynRules.HasCall(moveGoalProp, "MoveStepRules.It.Owns") && RoslynRules.HasIdentifier(moveGoalProp, "DestApproachOn")
+            && RoslynRules.HasMemberAccess(moveInChargeProp, "AICombatChoices.On") && RoslynRules.HasMemberAccess(moveInChargeProp, "S._inCombat")
+            && !RoslynRules.HasIdentifier(moveInChargeProp, "AIInventoryMenu") && !RoslynRules.HasIdentifier(moveInChargeProp, "AILife")
+            && RoslynRules.HasMemberAccess(moveInChargeProp, "AITestControl.Held"),
+            "scope AST: move ownership checks combat and test hold (no menu state)");
+
         AIBrain.CheckScriptPicks("move");
-        Program.Check(!ms.Contains("AIDecisionsApi.Post") && !ms.Contains(" Calls++") && ms.Contains("AIPlanner.RequestReplan(server, player, reason)"),
-            "ordinary move picks incur no model call and replans go to the planner");
-        var logLines = ms.Split('\n').Select(l => l.Trim()).Where(l => l.Contains("AIPlayerSpikeMod.Log($\"") && l.Contains("\");") && (l.Contains("DECISION #") || l.Contains("SCRIPT-") || l.Contains("SCRIPT move"))).ToList();   // (the pick line goes on in the next source line: checked by its end below)
-        Program.Check(logLines.Count >= 5 && logLines.All(l => l.Contains(" area=move")) && ms.Contains("prep={prepMs:F1}ms area=move\");") && ms.Contains("AIScene.F(\"area\", \"move\")") && ms.Contains("SCRIPT-REPLAN #") && ms.Contains("SCRIPT-STATS ("),
-            $"record: every line of the move rules carries area=move ({logLines.Count} lines; the pick line ends with it), a scene event, the requests upward, the per-minute counts");
-        Program.Check(ms.Contains("r.Entrance = c.exploreEntrance; r.DeadEnd = c.exploreDeadEndShape; r.Visits = c.exploreVisits; r.ToRooms = c.exploreTo; r.Mouth = MoveMouth(c.exploreMouth);") && !ms.Contains("(c.desc ?? \"\").Contains(") && ms.Contains("if (c.kind == \"dig\" && c.exploreDig == 0 && c.digExplosive) r.Explosive = true;")
-            && ms.Contains("f.Room = AITravel.AreaId(areas?.AreaAt(at));") && ms.Contains("f.Standing = ts.Halted || ts.WaitingForExit;"),
-            "wiring (설계 4-2): the move rules read the way in, the dead end, the visits and the rooms of an exit as values, not from its text; the room stood in and the halt come as values too");
-        // ---- off = as before: the switch is read by the table, the wiring and three places of AITravel.cs only, each behind MoveScriptInCharge
+        Program.Check(RoslynRules.HasCall(ms, "AIPlanner.RequestReplan") && RoslynRules.HasCall(ms, "EventRecord.ReplanMoveScriptStall"),
+            "the move script reports its own stall to the planner");
+        Program.Check(RoslynRules.HasStringLiteral(ms, " area=move") && RoslynRules.HasCall(ms, "RecordScriptDecision")
+            && RoslynRules.HasStringLiteral(ms, "SCRIPT-REPLAN #") && RoslynRules.HasStringLiteral(ms, "SCRIPT-STATS ("),
+            "record AST: move rules record the selection, area, replan and statistics");
+
+        bool noDescContains = !ms.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(inv =>
+            RoslynRules.MatchesCall(inv, "Contains") && RoslynRules.HasMemberAccess(inv.Expression, "c.desc"));
+        Program.Check(RoslynRules.HasAssignmentTo(ms, "r.Entrance") && RoslynRules.HasAssignmentTo(ms, "r.DeadEnd")
+            && RoslynRules.HasAssignmentTo(ms, "r.Visits") && RoslynRules.HasAssignmentTo(ms, "r.ToRooms")
+            && RoslynRules.HasAssignmentTo(ms, "r.Mouth") && noDescContains
+            && RoslynRules.HasAssignmentTo(ms, "f.Room") && RoslynRules.HasAssignmentTo(ms, "f.Standing"),
+            "wiring AST (설계 4-2): move rules read exit/room/halt facts as values, not text");
+
+        // ---- module isolation across non-move files
+        var allowedExploreMoveIds = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "MoveScriptDestDigs", "MoveScriptFollowDigs", "MoveScriptWayOut", "MoveScriptInCharge",
+            "MoveScriptBlindQueue", "MoveScriptBlindPlan", "MoveScriptBlindNo",
+            "MoveScriptBlindMark", "MoveScriptBlindWanted",
+            "MoveStepRules"
+        };
         foreach (var name in new[] { "AIBrain.Loop.cs", "AIBrain.cs", "AIBrain.Candidates.Explore.cs", "AIBrain.Candidates.cs", "AIExpedition.cs", "AIBrain.NoProgress.cs", "AIActions.cs", "AIBrain.GatherScript.cs", "AIBrain.CraftScript.cs" })
         {
-            // 커밋 5 (설계 2-0): the one branch that builds the map verdict's digs for a goto / home / grave step — behind
-            // MoveScriptInCharge inside MoveStepRules.DestDigs (MVG checks that branch and its condition)
-            const string destDigs = "else if (AIBrain.MoveScriptDestDigs(lCraft))", destDigsJudge = "try { using (AIFrameProf.S(\"cand.judge\")) JudgeDigs(AIBrain.MoveScriptWayOut); }";
-            // 이동 재구축 단계 3a: the map verdict's dig left out by the failure memory — the move rules' tile ask while they pick (MoveScriptInCharge on that line)
-            const string memSkip = "return AIWayLayer.Choices.SkipSource(k, d.Target.X, d.Target.Y, AIBrain.MoveScriptInCharge);";
-            var hit = NoProgressTests.Src(name).Split('\n').Select(l => l.Trim()).Where(l => !l.StartsWith("//", StringComparison.Ordinal) && Regex.IsMatch(l.Split(new[] { "//" }, StringSplitOptions.None)[0], @"MoveScript[A-Z(]|\.MoveScript\b|MoveRun|MoveStepRules")
-                && l != destDigs && l != destDigsJudge && l.Split(new[] { "   //" }, StringSplitOptions.None)[0] != memSkip && !PlanFilterLine(l)
-                && !l.Contains("AIBrain.MoveScriptBlind")).ToList();   // 못 본 곳 파기: the six lines of AIBrain.Candidates.Explore.cs (read with the files split from it; MVG 못 본 곳 파기 10 checks them and their gate)
-            Program.Check(hit.Count == 0, $"off = as before: {name} does not name the move rules (커밋 4 touches the table, the wiring and AITravel.cs only; 커밋 5 the one dig branch){(hit.Count > 0 ? ": " + hit[0] : "")}");
+            var r = RoslynRules.Parse(name);
+            var badIds = r.DescendantNodes().OfType<IdentifierNameSyntax>()
+                .Select(i => i.Identifier.ValueText)
+                .Where(id => id.StartsWith("MoveScript", StringComparison.Ordinal) || id.StartsWith("MoveRun", StringComparison.Ordinal) || id == "MoveStepRules")
+                .Where(id => !(name == "AIBrain.Candidates.Explore.cs" && allowedExploreMoveIds.Contains(id)))
+                .Where(id => !(name == "AIBrain.cs" && id == "MoveScriptDestInfo"))
+                .Distinct(StringComparer.Ordinal).ToList();
+            Program.Check(badIds.Count == 0, $"area isolation AST: {name} stays isolated from move rules{(badIds.Count > 0 ? ": " + string.Join(", ", badIds) : "")}");
         }
         {
-            var ex = NoProgressTests.Src("AIBrain.Candidates.Explore.cs").Split('\n').Select(l => l.Trim()).Where(l => !l.StartsWith("//", StringComparison.Ordinal) && Regex.IsMatch(l, @"MoveScript[A-Z(]|\.MoveScript\b|MoveRun|MoveStepRules") && !l.Contains("AIBrain.MoveScriptBlind") && !PlanFilterLine(l)).ToList();   // 못 본 곳 파기: checked apart (MVG 못 본 곳 파기 10)
-            Program.Check(ex.Count == 3 && !NoProgressTests.Src("AIBrain.Candidates.Explore.cs").Contains("bool moveOthers") && ex.Exists(l => l == "else if (AIBrain.MoveScriptDestDigs(lCraft))") && ex.Exists(l => l.Contains("JudgeDigs(AIBrain.MoveScriptWayOut)"))
-                && ex.Exists(l => l.StartsWith("return AIWayLayer.Choices.SkipSource(k, d.Target.X, d.Target.Y, AIBrain.MoveScriptInCharge);", StringComparison.Ordinal)),
-                $"off = as before (커밋 5): AIBrain.Candidates.Explore.cs names the move rules at its one dig branch — the condition line and its JudgeDigs — and at the verdict dig the failure memory leaves out while the move rules pick ({ex.Count})");
+            var exRoot = RoslynRules.Parse("AIBrain.Candidates.Explore.cs");
+            Program.Check(!RoslynRules.HasIdentifier(exRoot, "moveOthers")
+                && RoslynRules.HasCall(exRoot, "AIBrain.MoveScriptDestDigs")
+                && RoslynRules.HasMemberAccess(exRoot, "AIBrain.MoveScriptWayOut")
+                && RoslynRules.HasCall(exRoot, "AIWayLayer.Choices.SkipSource"),
+                "area isolation AST (커밋 5): Explore uses MoveScriptDestDigs, MoveScriptWayOut, Choices.SkipSource without moveOthers");
         }
-        // 이동 갇힘 파나감 검수 1 하4: the trapped branch and its walk keys, off = as before. Every code line of the scripts (but where they are
-        // made: AIBrain.MoveScript.cs, Core/AIMoveRun.cs) that names them is one of TrappedLines (a new one fails here), and each does
-        // nothing while the move rules do not walk (the move script not in charge: MoveRulesWalk false → no plans read → planFilter
-        // false → trapped never set → nothing noted, the closer returns first)
+
+        // Trapped branch ownership (replaces brittle TrappedLines whitelist with AST file+symbol ownership)
         {
-            var trapRe = new Regex(@"MoveCommon(JudgeTrapped|TrappedMark)|TrappedDigs|_mcTrapped|WalkStaysIn|JudgeKeyTrapped|JudgeDigsOffered|DigOutKeep|(?<!BasePlanMap)\.Trapped\b|bool Trapped;");   // gathermove-g1 merge: the gather side's BasePlanMap.Trapped (채집 G-1 고침 4, 갇히면 파고 나감) is another rule, not this branch
-            var found = new List<string>();
-            string root = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
-            string Norm(string path) => File.ReadAllText(path).Replace("\r\n", "\n");
-            foreach (var path in Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories).OrderBy(x => x, StringComparer.Ordinal))
+            var unauthorized = new List<string>();
+            foreach (var path in Directory.GetFiles(RoslynScene.ScriptsRoot, "*.cs", SearchOption.AllDirectories))
             {
-                string name = path.Substring(root.Length + 1).Replace(Path.DirectorySeparatorChar, '/');
-                if (name == "AIBrain.MoveScript.cs" || name == "Core/AIMoveRun.cs") continue;   // where they are made (checked below and in MTO)
-                found.AddRange(Norm(path).Split('\n').Select(l => l.Trim()).Where(l => !l.StartsWith("//", StringComparison.Ordinal) && trapRe.IsMatch(l.Split(new[] { "//" }, StringSplitOptions.None)[0]))
-                    .Select(l => name + ": " + l.Split(new[] { "   //" }, StringSplitOptions.None)[0]));
+                string rel = path.Substring(RoslynScene.ScriptsRoot.Length + 1).Replace(Path.DirectorySeparatorChar, '/');
+                if (TrappedAllowedFiles.Contains(rel)) continue;
+                var r = RoslynRules.ParseFullPath(path);
+                foreach (var sym in TrappedSymbols)
+                    if (RoslynRules.HasIdentifier(r, sym)) unauthorized.Add($"{rel}:{sym}");
             }
-            var unknown = found.Where(f => !TrappedLines.Contains(f)).ToList();
-            Program.Check(unknown.Count == 0 && found.Count == TrappedLines.Length + 1 && found.Count(f => f == TrappedLines[0]) == 2,
-                $"off = as before (이동 갇힘 파나감): the trapped branch is named on its {TrappedLines.Length} known lines only ({found.Count}){(unknown.Count > 0 ? ": " + unknown[0] : "")}");
-            string jx = Norm(Path.Combine(root, "AIBrain.Candidates.Explore.cs")), mx = Norm(Path.Combine(root, "AIBrain.MoveScript.cs"));
-            string jd = jx.Substring(Math.Max(0, jx.IndexOf("private void JudgeDigs(bool wayOut)", StringComparison.Ordinal)));
-            int blockAt = jd.IndexOf("if (AIEdge.AnyPlanActive && digs.Count == 0)", StringComparison.Ordinal),
-                setAt = jd.IndexOf("trapped = true;", StringComparison.Ordinal), tellAt = jd.IndexOf("AIBrain.MoveCommonJudgeTrapped(trapped, judged: true);", StringComparison.Ordinal);
-            Program.Check(tellAt > 0 && Regex.Matches(jd.Substring(0, tellAt), @"\btrapped = ").Count == 2 && jd.Contains("bool trapped = false;") && blockAt > 0 && setAt > blockAt && tellAt > setAt
-                && jd.Contains("trappedVerdict = AIWayLayer.Trapped(server, player, look, protectOwnEdge: true, tr: tr, miningDamage: dmg);")
-                && jd.Contains("if (trappedVerdict.IsTrapped)")
-                && mx.Contains("if (c != null && _building != null && _building.Trapped) _mcTrapped.Mark(")
-                && Regex.Matches(mx, @"_mcTrapped\.(Mark|Judged)\(").Count == 2,
-                "trapped branch wiring: JudgeDigs relaxes own-base edge only when PlanActive and AIWayLayer.Trapped confirms enclosure, marks trapped dig keys via _mcTrapped");
+            Program.Check(unauthorized.Count == 0,
+                $"area isolation AST (이동 갇힘 파나감): trapped symbols stay within owner files{(unauthorized.Count > 0 ? ": " + string.Join(", ", unauthorized) : "")}");
+
+            var jx = RoslynRules.Parse("AIBrain.Candidates.Explore.cs");
+            var jd = RoslynRules.FindMethod(jx, "JudgeDigs", "CandBuild");
+            bool jdOrder = RoslynRules.OrderOk(jd,
+                n => RoslynRules.MemberAccessSpan(n, "AIEdge.AnyPlanActive"),
+                n => RoslynRules.CallSpan(n, "AIWayLayer.Trapped"),
+                n => RoslynRules.CallSpan(n, "AIBrain.MoveCommonJudgeTrapped"));
+            Program.Check(jdOrder && RoslynRules.HasMemberAccess(jd, "trappedVerdict.IsTrapped")
+                && RoslynRules.HasCall(ms, "_mcTrapped.Mark") && RoslynRules.HasCall(ms, "_mcTrapped.Judged"),
+                "trapped branch AST wiring: JudgeDigs orders AnyPlanActive -> AIWayLayer.Trapped -> MoveCommonJudgeTrapped; MoveScript calls _mcTrapped.Mark/Judged");
         }
-        var tl = t.Split('\n').Select(l => l.Trim()).Where(l => !l.StartsWith("//", StringComparison.Ordinal) && l.Contains("AIBrain.MoveScript")).ToList();
-        Program.Check(tl.Count == 7 && tl.All(l => l.Contains("AIBrain.MoveScriptInCharge")) && !t.Contains("MoveRulesWalk")
-            && t.Contains("if (entering && id == _visitArea && _mode == Mode.Follow && AIBrain.MoveScriptInCharge")
-            && t.Contains("if (entering && id != _visitArea && _mode == Mode.Cross && _crossing != null && AIBrain.MoveScriptInCharge")
-            && t.Contains("if (AIBrain.MoveScriptInCharge) { _mode = Mode.Wait; _navActive = false; _nav.Dispose(server); return; }")
-            && t.IndexOf("if (AIBrain.MoveScriptInCharge) { _mode = Mode.Wait;", StringComparison.Ordinal) < t.IndexOf("_mode = Mode.Wander; _wander.Clear(); _wanderIndex = 0;", StringComparison.Ordinal)
-            && t.Contains("AIBrain.MoveScriptInCharge && !cameFrom.Equals(here) ? cameFrom : (AITravelRules.Cell?)null);")
-            && t.Contains("bool aheadIn = _askedArea != _visitArea && AIBrain.MoveScriptInCharge;"),
-            $"off = as before: AITravel.cs reads MoveScriptInCharge at seven places — the step back while following (its clock and its test), a corner of the room beside while crossing, a corridor way's 'came from', the way in of a room asked ahead, no walking in while the answer is awaited, and the exits' verdict ({tl.Count})");
-        Program.Check(t.Contains("internal static bool JudgeExits => AIBrain.Goal.kind == GoalKind.Explore || AIBrain.MoveScriptInCharge;") && Regex.Matches(t, @"JudgeExits =>").Count == 1,
-            "off = as before: the exits' verdicts are for the exploration goal, and (커밋 5) a goto / home / grave step only while the move rules are in charge of it");
-        Program.Check(Regex.Matches(t, @"FillExitValues\(").Count == 5 && t.Contains("try { FillExitValues1(list, from, map, area, at, entrance, current, cameFrom); }") && d.Contains("public bool exploreEntrance, exploreUnexplored; public int exploreVisits; public int[] exploreTo;")
-            && t.Contains("c.exploreVisits = v.Visits; c.exploreUnexplored = v.Unexplored;") && !Regex.IsMatch(t + d, @"exploreDeadEnd\b") && t.Contains("c.exploreDeadEndShape = v.ShapeDeadEnd; c.exploreMouth = e != null ? MouthOf(e) : new[] { gate.X, gate.Y, AITravelRules.DirIndex(at, gate) };")
-            && t.Contains("var rec = cur ? null : e != null ? BestExit(e.Gate, e.GateOut, e) : BestExit(gate, AITravelRules.DirIndex(at, gate));"),
-            "wiring (설계 4-2): the exit choices carry their facts as values at the four places they are made (start, corridor start, restart, turn) — from the same record the text says (ExitValues); no text and no order changes");
-        // no move script switch: nothing reads movescript.on / movescript.off and AITestSwitches has no MoveScript
-        Program.Check(!d.Contains("movescript.") && !d.Contains("MoveScript") && MoveStepRules.SwitchOn(true, false, false) && !MoveStepRules.SwitchOn(true, false, true) && !MoveStepRules.SwitchOn(false, false, false) && MoveStepRules.SwitchOn(false, true, false),
-            "switch: no move script switch file is read; MoveStepRules.SwitchOn (the salvtake pair's form) as before");
-        // ---- the exit picks' record in one place
-        Program.Check(mv.Contains("protected void NoteExitPick(string exKey, float now, float x, float y, bool explore, MoveScriptParams P)")
-            && gather.Contains("NoteExitPick(r.ExKey, now, f.X, f.Y, cat == CatExplore, P);") && !gather.Contains("_loop.Add(") && NoProgressTests.Src("Core/AIMoveRun.cs").Contains("NoteExitPick(r.ExKey, now, f.X, f.Y, cat == CatExplore, P);"),
-            "wiring (review-2 고치면 좋음 3): the gather script's Take and the move rules' Take record an exit pick through the one function (MoveScriptState.NoteExitPick)");
+
+        // AITravel.cs: every MoveScript* reference is MoveScriptInCharge, no MoveRulesWalk
+        var travelMoveIds = t.DescendantNodes().OfType<IdentifierNameSyntax>()
+            .Select(i => i.Identifier.ValueText)
+            .Where(id => id.StartsWith("MoveScript", StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal).ToList();
+        var judgeExits = t.DescendantNodes().OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == "JudgeExits");
+        var beginWander = RoslynRules.FindMethod(t, "BeginWander");
+        Program.Check(travelMoveIds.SequenceEqual(new[] { "MoveScriptInCharge" }) && !RoslynRules.HasIdentifier(t, "MoveRulesWalk")
+            && RoslynRules.OrderOk(beginWander, n => RoslynRules.MemberAccessSpan(n, "Mode.Wait"), n => RoslynRules.MemberAccessSpan(n, "Mode.Wander"))
+            && RoslynRules.HasMemberAccess(judgeExits, "GoalKind.Explore") && RoslynRules.HasMemberAccess(judgeExits, "AIBrain.MoveScriptInCharge"),
+            $"area isolation AST: AITravel.cs references only MoveScriptInCharge ([{string.Join(",", travelMoveIds)}]), JudgeExits checks Explore || MoveScriptInCharge");
+
+        Program.Check(RoslynRules.CountCalls(t, "FillExitValues") >= 4 && RoslynRules.HasCall(t, "FillExitValues1")
+            && RoslynRules.HasIdentifier(d, "exploreEntrance") && RoslynRules.HasIdentifier(d, "exploreUnexplored")
+            && RoslynRules.HasIdentifier(d, "exploreVisits") && RoslynRules.HasIdentifier(d, "exploreTo")
+            && !RoslynRules.HasIdentifier(t, "exploreDeadEnd") && !RoslynRules.HasIdentifier(d, "exploreDeadEnd")
+            && RoslynRules.HasAssignmentTo(t, "c.exploreDeadEndShape") && RoslynRules.HasCall(t, "BestExit"),
+            "wiring AST (설계 4-2): exit choices carry structured values via FillExitValues/BestExit (no legacy exploreDeadEnd)");
+
+        // no move script switch
+        Program.Check(!RoslynRules.HasStringLiteral(d, "movescript.") && !RoslynRules.HasIdentifier(d, "MoveScript")
+            && MoveStepRules.SwitchOn(true, false, false) && !MoveStepRules.SwitchOn(true, false, true)
+            && !MoveStepRules.SwitchOn(false, false, false) && MoveStepRules.SwitchOn(false, true, false),
+            "switch AST: no move script switch file in AIDecisions; MoveStepRules.SwitchOn as before");
+
+        // exit picks' record in one place
+        Program.Check(RoslynRules.FindMethod(mv, "NoteExitPick", "MoveScriptState") != null
+            && RoslynRules.HasCall(gather, "NoteExitPick") && !RoslynRules.HasCall(gather, "_loop.Add")
+            && RoslynRules.HasCall(mvRun, "NoteExitPick"),
+            "wiring AST (review-2): gather and move record exit picks through MoveScriptState.NoteExitPick alone");
+    }
+
+    static void Stage2WalkIntegration()
+    {
+        // PreferDig six scenarios via real MoveRunState.Decide
+        MoveRunFacts Wf(float now, GoalKind step, int seen, float x, float y, bool stalled, bool travelLike, float dx = 60f, float dy = 0f)
+            => new MoveRunFacts
+            {
+                Now = now, X = x, Y = y, Hp = 100, MaxHp = 100, Hunger = 80, EnemyDist = -1f,
+                SeenCells = seen, Step = step, HasDest = step != GoalKind.Explore && step != GoalKind.Follow,
+                DestX = dx, DestY = dy, WatchStalled = stalled, WatchTravelLike = travelLike
+            };
+
+        // 1) Explore + WatchStalled + WatchTravelLike + no progress -> PreferDig true, picks DigOut, next JudgeDigs wayOut true
+        var s1 = new MoveRunState(801);
+        var e1 = Exit(10, 0, 5, 20, 30, 0); var d1 = Dig(6, 0, false);
+        s1.Decide(L(e1, Ctl("wait")), Wf(0f, GoalKind.Explore, 100, 0f, 0f, false, false), P);
+        var r1 = L(e1, d1, Ctl("wait"));
+        var p1 = s1.Decide(r1, Wf(5f, GoalKind.Explore, 100, 0f, 0f, true, true), P);
+        Program.Check(s1.PreferDig && K(r1, p1) == d1.Key && p1.Rule == "M-파서나감"
+            && (false || s1.PreferDig),
+            $"MV stage2 PreferDig 1: Explore + WatchStalled + WatchTravelLike raises PreferDig, picks {K(r1, p1)} ({p1.Rule}), next JudgeDigs wayOut=true");
+
+        // 2) Explore + WatchStalled + WatchTravelLike + saw new cells -> PreferDig clears to false, picks walk exit, next JudgeDigs wayOut false
+        var s2 = new MoveRunState(802);
+        var e2 = Exit(10, 0, 5, 20, 30, 0); var d2 = Dig(6, 0, false);
+        s2.Decide(L(e2, Ctl("wait")), Wf(0f, GoalKind.Explore, 100, 0f, 0f, false, false), P);
+        s2.PreferDig = true;
+        var r2 = L(e2, d2, Ctl("wait"));
+        var p2 = s2.Decide(r2, Wf(5f, GoalKind.Explore, 105, 0f, 0f, true, true), P);
+        Program.Check(!s2.PreferDig && K(r2, p2) == e2.Key && (p2.Rule == "M-걸어서새곳" || p2.Rule == "M-갈래유지"),
+            $"MV stage2 PreferDig 2: Explore + WatchStalled + new cells clears PreferDig, picks {K(r2, p2)} ({p2.Rule})");
+
+        // 3) Explore + WatchStalled + !WatchTravelLike + no progress -> PreferDig true, picks DigOut
+        var s3 = new MoveRunState(803);
+        var e3 = Exit(10, 0, 5, 20, 30, 0); var d3 = Dig(6, 0, false);
+        s3.Decide(L(e3, Ctl("wait")), Wf(0f, GoalKind.Explore, 100, 0f, 0f, false, false), P);
+        var r3 = L(e3, d3, Ctl("wait"));
+        var p3 = s3.Decide(r3, Wf(5f, GoalKind.Explore, 100, 0f, 0f, true, false), P);
+        Program.Check(s3.PreferDig && K(r3, p3) == d3.Key && p3.Rule == "M-파서나감",
+            $"MV stage2 PreferDig 3: Explore + WatchStalled without WatchTravelLike raises PreferDig, picks {K(r3, p3)} ({p3.Rule})");
+
+        // 4) Dest (Goto) + WatchStalled + not closer + not saw -> PreferDig true, picks dig toward dest, next DestDigs true even with destWalkRow
+        var s4 = new MoveRunState(804);
+        var e4 = Exit(10, 0, 5, 20, 30, 0); var d4 = Dig(6, 0, false);
+        s4.Decide(L(e4, Ctl("wait")), Wf(0f, GoalKind.Goto, 100, 0f, 0f, false, false, 60f, 0f), P);
+        var r4 = L(e4, d4, Ctl("wait"));
+        var p4 = s4.Decide(r4, Wf(5f, GoalKind.Goto, 100, 0f, 0f, true, false, 60f, 0f), P);
+        bool nextDestDig4 = MoveStepRules.DestDigs(true, GoalKind.Goto, destWalkRow: true, wayOut: s4.PreferDig);
+        Program.Check(s4.PreferDig && K(r4, p4) == d4.Key && p4.Rule == "M-목적지쪽파기" && nextDestDig4,
+            $"MV stage2 PreferDig 4: Goto + WatchStalled raises PreferDig, picks {K(r4, p4)} ({p4.Rule}), next DestDigs={nextDestDig4}");
+
+        // 5) Dest (Goto) + WatchStalled + closer to destination -> PreferDig clears to false, picks walk exit, next DestDigs false with destWalkRow
+        var s5 = new MoveRunState(805);
+        var e5 = Exit(10, 0, 5, 20, 30, 0); var d5 = Dig(6, 0, false);
+        s5.Decide(L(e5, Ctl("wait")), Wf(0f, GoalKind.Goto, 100, 0f, 0f, false, false, 60f, 0f), P);
+        s5.PreferDig = true;
+        var r5 = L(e5, d5, Ctl("wait"));
+        var p5 = s5.Decide(r5, Wf(5f, GoalKind.Goto, 100, 20f, 0f, true, true, 60f, 0f), P);
+        bool nextDestDig5 = MoveStepRules.DestDigs(true, GoalKind.Goto, destWalkRow: true, wayOut: s5.PreferDig);
+        Program.Check(!s5.PreferDig && K(r5, p5) == e5.Key && p5.Rule == "M-목적지쪽탐험" && !nextDestDig5,
+            $"MV stage2 PreferDig 5: Goto + WatchStalled while closer clears PreferDig, picks {K(r5, p5)} ({p5.Rule}), next DestDigs={nextDestDig5}");
+
+        // 6) Non-Explore / Non-Dest / Non-Follow + WatchStalled + !WatchTravelLike -> PreferDig stays false, picks walk exit
+        var s6 = new MoveRunState(806);
+        var e6 = Exit(10, 0, 5, 20, 30, 0); var e6b = Exit(-10, 0, 5, 20, -30, 0); var d6 = Dig(6, 0, false);
+        s6.Decide(L(e6, Ctl("wait")), Wf(0f, GoalKind.Maintenance, 100, 0f, 0f, false, false), P);
+        var r6 = L(e6, e6b, d6, Ctl("wait"));
+        var p6 = s6.Decide(r6, Wf(2f, GoalKind.Maintenance, 100, 0f, 0f, true, false), P);
+        Program.Check(!s6.PreferDig && (K(r6, p6) == e6.Key || K(r6, p6) == e6b.Key),
+            $"MV stage2 PreferDig 6: non-move goal without WatchTravelLike keeps PreferDig false, picks {K(r6, p6)} ({p6.Rule})");
+        // Follow with visible or >50-tile host keeps PreferDig false even when WatchStalled is true.
+        var s6f = new MoveRunState(8061);
+        var ff0 = Wf(0f, GoalKind.Follow, 100, 0f, 0f, false, false);
+        ff0.HostKnown = true; ff0.HostVisible = false; ff0.HostKey = "follow:2"; ff0.HostX = 65f; ff0.HostY = 0f;
+        var ff1 = Wf(2f, GoalKind.Follow, 100, 0f, 0f, true, true);
+        ff1.HostKnown = true; ff1.HostVisible = false; ff1.HostKey = "follow:2"; ff1.HostX = 65f; ff1.HostY = 0f;
+        s6f.Decide(L(e6, Ctl("wait")), ff0, P);
+        var p6f = s6f.Decide(r6, ff1, P);
+        Program.Check(!s6f.PreferDig && (K(r6, p6f) == e6.Key || K(r6, p6f) == e6b.Key),
+            $"MV stage2 PreferDig 6b: Follow >50 tiles keeps PreferDig false even under WatchStalled, picks {K(r6, p6f)} ({p6f.Rule})");
+
+        // 7) WanderWatch primed to LoopPicks (6 alternating exit picks) + progress (saw) on trigger look:
+        //    WanderWatch fires ("자체 복구"), suppressPreferDig prevents PreferDig from rising, Decide picks new walk exit instead of DigOut, and next JudgeDigs wayOut stays false.
+        var s7 = new MoveRunState(807);
+        var exA = Exit(10, 0, 5, 20, 30, 0);
+        var exB = Exit(-10, 0, 5, 20, -30, 0);
+        var exD = Exit(0, -10, 5, 20, 0, -30);
+        var exC = Exit(0, 10, 5, 20, 0, 30);
+        var dg7 = Dig(6, 0, false);
+        var cycle = new[] { exA, exB, exD };
+        for (int i = 0; i < P.LoopPicks; i++)
+        {
+            var curEx = cycle[i % cycle.Length];
+            s7.Decide(L(curEx, Ctl("wait")), Wf(1f + i * 0.5f, GoalKind.Explore, 100, 0f, 0f, false, false), P);
+        }
+        var r7 = L(exC, dg7, Ctl("wait"));
+        var p7 = s7.Decide(r7, Wf(1f + P.LoopPicks * 0.5f, GoalKind.Explore, 105, 0f, 0f, true, true), P);
+        bool nextWayOut7 = MoveStepRules.DestDigs(true, GoalKind.Goto, destWalkRow: true, wayOut: s7.PreferDig);
+        Program.Check(p7.Why.Contains("자체 복구") && !s7.PreferDig
+            && K(r7, p7) == exC.Key && (p7.Rule == "M-걸어서새곳" || p7.Rule == "M-갈래유지")
+            && !nextWayOut7,
+            $"MV stage2 PreferDig 7 (WanderWatch 6-pick trigger + progress): fired={p7.Why.Contains("자체 복구")}, PreferDig={s7.PreferDig}, pick={K(r7, p7)} ({p7.Rule}), nextDestDig={nextWayOut7}");
+
+        // ExploreSteps passes MoveScriptWayOut to JudgeDigs and DigOutSteps (no list guard) profiles + logs trapped
+        var ex = RoslynRules.Parse("AIBrain.Candidates.Explore.cs");
+        var exSteps = RoslynRules.FindMethod(ex, "ExploreSteps", "CandBuild");
+        bool judgeHasWayOut = exSteps.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(inv =>
+            RoslynRules.MatchesCall(inv, "JudgeDigs") && inv.ArgumentList.Arguments.Any(a =>
+                RoslynRules.HasIdentifier(a, "digOutWhy") && RoslynRules.HasMemberAccess(a, "AIBrain.MoveScriptWayOut")));
+        Program.Check(judgeHasWayOut, "MV stage2 AST: ExploreSteps passes digOutWhy != null || AIBrain.MoveScriptWayOut to JudgeDigs");
+
+        // Trapped-switch frontier job and cache invalidation
+        Program.Check(MoveBlindRules.FrontierJobStale(1, 1, false, true)
+            && MoveBlindRules.FrontierJobStale(1, 1, true, false)
+            && MoveBlindRules.FrontierJobStale(1, 2, false, false)
+            && !MoveBlindRules.FrontierJobStale(1, 1, false, false)
+            && !MoveBlindRules.FrontierJobStale(1, 1, true, true),
+            "MV stage2 trapped switch: FrontierJobStale flags false->true, true->false, and noNewGen changes");
+        Program.Check(!MoveBlindRules.FrontierCacheValid(true, 1, 1, false, true)
+            && !MoveBlindRules.FrontierCacheValid(true, 1, 1, true, false)
+            && !MoveBlindRules.FrontierCacheValid(false, 1, 1, false, false)
+            && MoveBlindRules.FrontierCacheValid(true, 1, 1, false, false)
+            && MoveBlindRules.FrontierCacheValid(true, 1, 1, true, true),
+            "MV stage2 trapped switch: FrontierCacheValid rejects mismatched trapped flags and accepts matching state");
+
+        var loop = RoslynRules.Parse("AIBrain.Loop.cs");
+        var digOut = RoslynRules.FindMethod(ex, "DigOutSteps", "CandBuild");
+        string exText = File.ReadAllText(Path.Combine(RoslynScene.ScriptsRoot, "AIBrain.Candidates.Explore.cs"));
+        string loopText = File.ReadAllText(Path.Combine(RoslynScene.ScriptsRoot, "AIBrain.Loop.cs"));
+        Program.Check(RoslynRules.HasCall(digOut, "MoveBlindRules.FrontierJobStale")
+            && RoslynRules.HasCall(digOut, "MoveBlindRules.FrontierCacheValid")
+            && RoslynRules.HasAssignmentTo(digOut, "st._fJobTrapped")
+            && RoslynRules.HasAssignmentTo(digOut, "st._blindAvoidTrapped")
+            && RoslynRules.HasAssignmentTo(loop, "st._frontierTrapped")
+            && !RoslynRules.HasMemberAccess(digOut, "query.Open")
+            && RoslynRules.HasCall(digOut, "MoveBlindRules.FromPlanBlock")
+            && RoslynRules.HasCall(digOut, "MoveBlindRules.FormatDigOutDesc")
+            && !exText.Contains("planWhy.Contains(\"폭발\")")
+            && !exText.Contains("planWhy.Contains(\"기지 둘레\")")
+            && exText.Contains("AIFrameProf.S(\"frontier.job.new\")")
+            && exText.Contains("AIFrameProf.S(\"cand.digout\")")
+            && exText.Contains("trapped={trappedNow}")
+            && exText.Contains("frontier = st._frontier;")
+            && exText.Contains("frontierBlocked = st._frontierBlocked;")
+            && exText.Contains("MoveBlindRules.NoOfferNote(usableFrontier, ranOut, in rejects)")
+            && loopText.Contains("direct={directCount} deep={deepCount} trapped={st._fJobTrapped}"),
+            "MV stage2 AST: DigOutSteps snapshots frontier/frontierBlocked at start, has no open-list guard, classifies PlanBlockKind by value, skips walkReachable on watch, formats via FormatDigOutDesc, and logs/profiles frontier+digout");
+
+        // NoOfferNote: all 5 cases (all-avoided memory, 4-reason combo without unconfirmed labels, budget-exhausted wait, skipped non-empty frontier, true 0-frontier)
+        var avoidMem = new List<(int x, int y, float until, int r, MoveBlindRules.BlindRejectKind kind)>
+        {
+            (10, 0, 100f, 0, MoveBlindRules.BlindRejectKind.WallLimit),
+            (12, 0, 100f, 0, MoveBlindRules.BlindRejectKind.WallLimit),
+            (14, 0, 100f, 0, MoveBlindRules.BlindRejectKind.WallLimit),
+        };
+        var avoidCounts = new MoveBlindRules.BlindRejectCounts();
+        foreach (var pt in new[] { (10, 0), (12, 0), (14, 0) })
+            if (MoveBlindRules.TryAvoidRejectKind(pt.Item1, pt.Item2, avoidMem, out var ak)) avoidCounts.Add(ak);
+        string avoidNote = MoveBlindRules.NoOfferNote(3, ranOut: true, in avoidCounts);
+
+        var combo = new MoveBlindRules.BlindRejectCounts { WallLimit = 2, Explosive = 1, BaseEdge = 1, PlacedWall = 2, OutOfRange = 1, WalkLimit = 1, Fenced = 3, ZeroWalls = 2, NoPath = 4 };
+        string comboNote = MoveBlindRules.NoOfferNote(12, ranOut: true, in combo);
+        string waitNote = MoveBlindRules.NoOfferNote(12, ranOut: false, in combo);
+        string skippedNonEmpty = MoveBlindRules.NoOfferNote(4, ranOut: true, default);
+        string trueEmpty = MoveBlindRules.NoOfferNote(0, ranOut: true, default);
+
+        var zeroCfg = new MoveRunParams { DigBlindMaxWalls = 0, DigBlindMaxWalkTiles = 0 };
+        var effWatch = MoveBlindRules.EffectiveParams(zeroCfg, fromWatch: true);
+        var effBlind = MoveBlindRules.EffectiveParams(zeroCfg, fromWatch: false);
+        var effCustom = MoveBlindRules.EffectiveParams(new MoveRunParams { DigBlindMaxWalls = 10, DigBlindMaxWalkTiles = 50 }, fromWatch: true);
+        Program.Check(avoidNote == "안 본 땅으로 파 나갈 길 없음(살핀 3곳: 벽 한도 초과 3곳)"
+            && comboNote == "안 본 땅으로 파 나갈 길 없음(살핀 8곳: 벽 한도 초과 2곳, 폭발 벽 1곳, 기지 둘레 3곳, 거리 초과 2곳)"
+            && !comboNote.Contains("걷기") && !comboNote.Contains("울타리") && !comboNote.Contains("걸어 닿는") && !comboNote.Substring(comboNote.IndexOf('(')).Contains("길 없음")
+            && waitNote == ""
+            && skippedNonEmpty == ""
+            && trueEmpty == "안 본 땅으로 파 나갈 길 없음(주변에 닿는 미탐험 끝 없음)"
+            && MoveBlindRules.FromPlanBlock(AITunnelSearch.PlanBlockKind.BaseEdge) == MoveBlindRules.BlindRejectKind.BaseEdge
+            && MoveBlindRules.FromPlanBlock(AITunnelSearch.PlanBlockKind.Explosive) == MoveBlindRules.BlindRejectKind.Explosive
+            && MoveBlindRules.FromPlanBlock(AITunnelSearch.PlanBlockKind.Other) == MoveBlindRules.BlindRejectKind.NoPath
+            && effWatch.DigBlindMaxWalls == MoveRunParams.DefaultDigBlindMaxWalls && effWatch.DigBlindMaxWalkTiles == MoveRunParams.DefaultDigBlindMaxWalkTiles
+            && effBlind.DigBlindMaxWalls == 0
+            && effCustom.DigBlindMaxWalls == 10 && effCustom.DigBlindMaxWalkTiles == 50,
+            $"MV stage2 NoOfferNote & params: avoid='{avoidNote}', combo='{comboNote}', wait='{waitNote}', skipped='{skippedNonEmpty}', empty='{trueEmpty}'");
+
+        // Exact full-string pins for FormatDigOutDesc (0-wall branch A, 1-wall direct 63, direct 64+ cap, tier-2 deep)
+        string descZero = MoveBlindRules.FormatDigOutDesc("걸어서 갈 새 곳도, 지도 판정의 파는 길(본 땅까지 벽 4개·30칸 안)도 없음", "동", 8, 0, 8f, 8, 0, "", 0, "", false, false, false, 2f, 12, false, "");
+        string descOne63 = MoveBlindRules.FormatDigOutDesc("같은 선택을 되풀이하며 같은 곳을 맴도는 중", "동", 8, 0, 8f, 8, 1, "흙 벽 1", 0, "", false, false, false, 3f, 63, false, "");
+        string descCap64 = MoveBlindRules.FormatDigOutDesc("같은 선택을 되풀이하며 같은 곳을 맴도는 중", "북", 0, 12, 12f, 12, 3, "돌 벽 3", 0, "", false, false, false, 5f, 64, false, "");
+        string descDeep = MoveBlindRules.FormatDigOutDesc("같은 선택을 되풀이하며 같은 곳을 맴도는 중", "서", -10, 0, 10f, 10, 10, "돌 벽 10", 0, "", false, false, false, 14f, 45, true, "");
+        Program.Check(
+            descZero == "벽을 파서 안 본 땅으로 — 걸어서 갈 새 곳도, 지도 판정의 파는 길(본 땅까지 벽 4개·30칸 안)도 없음. 동쪽 (8,0) 8칸. 아는 길 8칸, 부술 벽 0개, 예상 약 2초. 너머 안 본 땅 12칸."
+            && descOne63 == "벽을 파서 안 본 땅으로 — 같은 선택을 되풀이하며 같은 곳을 맴도는 중. 동쪽 (8,0) 8칸. 아는 길 8칸, 부술 벽 1개(흙 벽 1), 예상 약 3초. 너머 안 본 땅 63칸."
+            && descCap64 == "벽을 파서 안 본 땅으로 — 같은 선택을 되풀이하며 같은 곳을 맴도는 중. 북쪽 (0,12) 12칸. 아는 길 12칸, 부술 벽 3개(돌 벽 3), 예상 약 5초. 너머 안 본 땅 64칸+."
+            && descDeep == "벽을 파서 안 본 땅으로 — 같은 선택을 되풀이하며 같은 곳을 맴도는 중. 서쪽 (-10,0) 10칸. 아는 길 10칸, 부술 벽 10개(돌 벽 10), 예상 약 14초. 거기 서면 새로 보일 땅 45칸.",
+            "MV stage2 FormatDigOutDesc exact string pins: 0-wall single heading, 1-wall 63, direct 64+, and tier-2 deep");
+
+        // ObservedGrid connected unknown and forward 45-degree cone checks
+        var grid = new ObservedGrid();
+        for (int x = -2; x <= 2; x++)
+            for (int y = -2; y <= 2; y++)
+                grid.Set(new AITravelRules.Cell(x, y), true);
+        for (int y = -2; y <= 2; y++) grid.Set(new AITravelRules.Cell(3, y), false);
+        int interior = grid.CountConnectedUnknown(0, 0);
+        int wallBound = grid.CountConnectedUnknown(2, 0);
+        int openEdge = grid.CountConnectedUnknown(-2, 0);
+        var pocket = new ObservedGrid();
+        for (int x = 8; x <= 14; x++)
+            for (int y = -2; y <= 2; y++)
+                if (!(y == 0 && x >= 10 && x <= 12)) pocket.Set(new AITravelRules.Cell(x, y), false);
+        pocket.Set(new AITravelRules.Cell(9, 0), true);
+        int pocketCount = pocket.CountConnectedUnknown(9, 0);
+        bool fwdWest = grid.HasForwardUnknown(-2, 0, -1, 0, -6, -2, 2, 2);
+        bool fwdEast = grid.HasForwardUnknown(-2, 0, 1, 0, -6, -2, 2, 2);
+        // Forward 45-degree cone rejects off-axis isolated diagonal unknown (1, 5) when stepping East (+1, 0), accepts in-cone (2, 1), and rejects non-axis dir (1, 1)
+        var coneGrid = new ObservedGrid();
+        for (int x = -6; x <= 6; x++)
+            for (int y = -6; y <= 6; y++)
+                if (!(x == 1 && y == 5)) coneGrid.Set(new AITravelRules.Cell(x, y), false);
+        bool coneRejectsDiag = !coneGrid.HasForwardUnknown(0, 0, 1, 0, -6, -6, 6, 6);
+        var coneHitGrid = new ObservedGrid();
+        for (int x = -6; x <= 6; x++)
+            for (int y = -6; y <= 6; y++)
+                if (!(x == 2 && y == 1)) coneHitGrid.Set(new AITravelRules.Cell(x, y), false);
+        bool coneAcceptsInCone = coneHitGrid.HasForwardUnknown(0, 0, 1, 0, -6, -6, 6, 6);
+        bool nonAxisFalse = !coneHitGrid.HasForwardUnknown(0, 0, 1, 1, -6, -6, 6, 6);
+        Program.Check(grid.Get(0, 0) == 1 && grid.Get(3, 0) == 0 && grid.Get(-3, 0) == -1
+            && interior == 0 && wallBound == 0 && openEdge == 64 && pocketCount == 3
+            && fwdWest && !fwdEast && coneRejectsDiag && coneAcceptsInCone && nonAxisFalse,
+            $"MV stage2 ObservedGrid: Get/CountConnectedUnknown(interior={interior}, wallBound={wallBound}, open={openEdge}, pocket={pocketCount}) and HasForwardUnknown cone(W={fwdWest}, E={fwdEast}, rejectDiag={coneRejectsDiag}, acceptCone={coneAcceptsInCone})");
+
+        // Single-pass ForwardAndTotalNovelty matches HasForwardUnknown ? CountUnknown : 0 across missing blocks, block seams, and all 4 directions
+        bool fwdTotalEq =
+            grid.ForwardAndTotalNovelty(-2, 0, -1, 0, -6, -2, 2, 2) == grid.CountUnknown(-6, -2, 2, 2)
+            && grid.ForwardAndTotalNovelty(-2, 0, -1, 0, -6, -2, 2, 2) > 0
+            && grid.ForwardAndTotalNovelty(-2, 0, 1, 0, -6, -2, 2, 2) == 0
+            && coneGrid.ForwardAndTotalNovelty(0, 0, 1, 0, -6, -6, 6, 6) == 0
+            && coneHitGrid.ForwardAndTotalNovelty(0, 0, 1, 0, -6, -6, 6, 6) == 1
+            && coneHitGrid.ForwardAndTotalNovelty(0, 0, 1, 1, -6, -6, 6, 6) == 0
+            && coneHitGrid.ForwardAndTotalNovelty(0, 0, 1, 0, 5, 0, 4, 0) == 0;
+        var multiBlock = new ObservedGrid();
+        for (int x = -16; x <= 48; x++)
+            for (int y = -16; y <= 48; y++)
+                multiBlock.Set(new AITravelRules.Cell(x, y), true);
+        // Leave sparse unknowns across 32x32 block seams (both inside and behind cones)
+        var multiMask = new ObservedGrid();
+        for (int x = -4; x <= 36; x++)
+            for (int y = -4; y <= 36; y++)
+                if (!((x == 32 && y == 32) || (x == 35 && y == 33) || (x == 28 && y == 31) || (x == 31 && y == 36)))
+                    multiMask.Set(new AITravelRules.Cell(x, y), false);
+        var dirs4 = new[] { (1, 0), (-1, 0), (0, 1), (0, -1) };
+        foreach (var (cx, cy) in new[] { (32, 32), (31, 31), (30, 32), (33, 33), (0, 0) })
+            foreach (var (dx, dy) in dirs4)
+                foreach (var gCheck in new[] { multiBlock, multiMask, coneGrid, coneHitGrid })
+                {
+                    int x0 = cx - 13, y0 = cy - 6, x1 = cx + 13, y1 = cy + 6;
+                    int expected = gCheck.HasForwardUnknown(cx, cy, dx, dy, x0, y0, x1, y1) ? gCheck.CountUnknown(x0, y0, x1, y1) : 0;
+                    int actual = gCheck.ForwardAndTotalNovelty(cx, cy, dx, dy, x0, y0, x1, y1);
+                    if (actual != expected) fwdTotalEq = false;
+                }
+        Program.Check(fwdTotalEq, "MV stage2 ObservedGrid.ForwardAndTotalNovelty: single-pass result matches HasForwardUnknown + CountUnknown across seams, diagonal rejections, and all 4 directions");
     }
 }

@@ -1,15 +1,11 @@
-// AIDecisionsApi — the Decisions call (refactor S5, moved from AIBrain; provider Celeris or OpenAI, same request format,
-// DecisionsSettings.provider): the endpoint, the settings and monthly
-// usage files, the API key, sending a request and reading its answer. Settings, usage and key are shared by every AI
-// character; the brain (AIBrain.Loop) decides when to call and what the answer means.
+// Shared settings, API key, monthly usage and response handling for AIYesNo.
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Text;
 using UnityEngine;
 using UnityEngine.Networking;
 
-// What a finished request said (AIDecisionsApi.Read). The brain logs from it in the order it always did.
+// What a finished request said (AIDecisionsApi.Read).
 public sealed class DecisionReply
 {
     public long Code;
@@ -29,24 +25,6 @@ public static class AIDecisionsApi
 {
     private static DecisionsSettings _settings;
     private static DecisionsUsage _usage;
-
-    public static UnityWebRequest Post(string json, string key, int timeout)
-    {
-        // waitdiag (wait-frames.md 5절 5): the two halves are timed apart (decision.post.new / decision.post.send, inside the
-        // caller's decision.post): which one waits on the web request's own thread
-        UnityWebRequest req;
-        using (AIFrameProf.S("decision.post.new"))
-        {
-            req = new UnityWebRequest(Settings().Url, "POST");
-            req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
-            req.downloadHandler = new DownloadHandlerBuffer();
-            req.SetRequestHeader("Content-Type", "application/json");
-            req.SetRequestHeader("Authorization", "Bearer " + key);
-            req.timeout = timeout;
-        }
-        using (AIFrameProf.S("decision.post.send")) req.SendWebRequest();
-        return req;
-    }
 
     // Reads and disposes a finished request. Not ok: the API's error message. Ok: the answer, tokens and cached tokens
     // (JsonUtility first; when it leaves the nested answer empty, the few fields are read from the text).

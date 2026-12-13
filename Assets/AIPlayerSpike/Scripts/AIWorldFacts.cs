@@ -3,7 +3,7 @@ using Unity.Mathematics;
 
 public static class AIWorldFacts
 {
-    public static bool IsKnown(float3 me, int2 tile) => AIVision.CanSee(me, (float2)tile) || AIMemory.SeenTile(tile);
+    public static bool IsKnown(float3 me, int2 tile) => AIVision.CanSee(me, (float2)tile) || AITravel.Known(tile);
 
     public static bool IsExcludedPlacedEntity(EntityManager em, Entity e) =>
         em.HasComponent<EnemyCD>(e) || em.HasComponent<PlayerGhost>(e) || em.HasComponent<TileCD>(e) || em.HasComponent<PickUpItemCD>(e) || em.HasComponent<CritterCD>(e);

@@ -6,13 +6,14 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { makeScenes, REPO, G, OPEN_ORDER, KG } from '../fixture.mjs';
 import { pick, makeTree, saveManifest, readJson, writeJson, bridgeDir } from '../scene.mjs';
-import { check, build, buildPair, loadTree, rebuildScene, PROMPT_MODULES } from '../rebuild.mjs';
+import { check, build, buildPair, build9b, compareSides9b, loadTree, rebuildScene, PROMPT_MODULES } from '../rebuild.mjs';
 import { viewToJson, viewFromJson } from '../../ai-bridge/scene-record.mjs';
 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-rebuild-'));
@@ -447,4 +448,267 @@ test('plan.mjs createPlan forwards failRecheck.resultChain into sceneRecord.writ
   };
   await plan(body, 1700000000000);
   assert.equal(written?.blocks?.resultChain, chainText);
+});
+
+test('form old uses events_facts_old while form new uses events_facts, producing distinct selection outputs', async () => {
+  const run = runOf('eventsfacts');
+  const f = sceneFile(run, /claude-r12/);
+  const sc = readJson(f), id = path.basename(f, '.json');
+  sc.select_in = { ...sc.select_in, hostName: '' };
+  sc.body.report = { ...structuredClone(sc.body.report), host: { distance: 5 }, chat: [{ from: 'Dummy', text: 'raw' }] };
+  sc.body.report_old = structuredClone(sc.body.report);
+  sc.body.events_facts_old = {
+    v: 1,
+    events: [],
+    chat: [{ from: 'Luminous', from_real: true, host: true, is_me: false, to_me: true, text: '안녕' }],
+  };
+  sc.body.events_facts = {
+    v: 1,
+    events: [],
+    chat: [{ from: 'ChatGPT', from_real: true, host: false, is_me: false, to_me: false, text: '구리 캘게' }],
+  };
+  const t = await loadTree(path.join(run, 'tree-new'), F.kg);
+  const rOld = await rebuildScene(t, run, id, sc, 'old');
+  const rNew = await rebuildScene(t, run, id, sc, 'new');
+  assert.ok(Array.isArray(rOld.chunks) && !rOld.chunks.includes('b.r.mates'), `old should drop b.r.mates: ${JSON.stringify(rOld.chunks)}`);
+  assert.ok(Array.isArray(rNew.chunks) && rNew.chunks.includes('b.r.mates'), `new should keep b.r.mates: ${JSON.stringify(rNew.chunks)}`);
+  assert.match(rOld.turn, /"name":"Luminous"/);
+  assert.doesNotMatch(rNew.turn, /"name":"Luminous"/);
+});
+
+test('rebuildScene validates each raw side-fact kind once and shares the bundle between viewForCall and assemble', async () => {
+  const run = runOf('singleval');
+  const f = sceneFile(run, /claude-r12/);
+  const sc = readJson(f), id = path.basename(f, '.json');
+  sc.select_in = { ...sc.select_in, on: true, widened_at_memory: true };
+  sc.body.gear_facts = { v: 2, hand: { item: 'WoodMiningPick', slot: 0, wear: 'usable', broken: false, worn: false }, worn: [], usable_picks: 1, broken_bag_slots: [], has_damaged_gear: false, alert: { has: false, trigger: '', items: [] }, repair_station: { known: false, x: 0, y: 0, in_bag: false, in_base: false }, maintain_options: { shown: false, count: 0 }, maintenance: { has_pending: false, pending_kind: '', has_salvage: false, has_repair: false }, shortages: null, first_repair: { shown: false, field: '' } };
+  sc.body.obs_facts = { v: 1, suppressed_craft_items: ['CopperBar'] };
+  const reads = {};
+  for (const k of ['stock', 'goal_facts', 'events_facts', 'gear_facts', 'vitals_facts', 'world_facts', 'obs_facts']) {
+    const raw = { ...sc.body[k] };
+    const val = raw.v;
+    reads[k] = 0;
+    const wrapped = {};
+    for (const [pk, pv] of Object.entries(raw)) {
+      if (pk === 'v') Object.defineProperty(wrapped, 'v', { enumerable: true, get() { reads[k]++; return val; } });
+      else wrapped[pk] = pv;
+    }
+    sc.body[k] = wrapped;
+  }
+  const t = await loadTree(path.join(run, 'tree-new'), F.kg);
+  const r = await rebuildScene(t, run, id, sc, 'new');
+  assert.ok(r.brief.length > 0 && r.turn.length > 0);
+  const bad = Object.entries(reads).filter(([, n]) => n !== 1);
+  assert.deepEqual(bad, [], `expected 1 validation read per raw side-fact kind, got ${JSON.stringify(reads)}`);
+});
+
+// ---------------------------------------------------------------- build --stage 9b
+const CLI9B = path.join(REPO, 'Tools', 'prompt-compare', 'cli.mjs');
+// the bodies a scene folder's reports were sent with, as the fake bridge keeps them (one file per report)
+// asBase: the body as the base sent it before A17 — the scene's body with the unread vitals members back in their places
+const withUnread = (body) => {
+  const v = body.vitals_facts; if (!v?.hp) return;
+  const { now, max, tile, ...hpRest } = v.hp;
+  v.hp = { now, max, tile, has_regen_cd: false, regen_delay_s: 0, regen_pct_5s: 0, steady_regen: 0, still_s: 0, heal_foods: [], ...hpRest };
+  const o = {};
+  for (const [k, x] of Object.entries(v)) { o[k] = x; if (k === 'fights') o.fights_more = 0; if (k === 'downs') o.downs_more = 0; }
+  body.vitals_facts = o;
+};
+const bodiesOf = (name, scenesDir, { skip = null, edit: ed = null, asBase = false } = {}) => {
+  const d = path.join(T, name); fs.rmSync(d, { recursive: true, force: true }); fs.mkdirSync(d, { recursive: true });
+  let n = 0;
+  for (const f of fs.readdirSync(scenesDir).filter((x) => x.endsWith('.json')).sort()) {
+    const sc = readJson(path.join(scenesDir, f));
+    if (skip && skip.test(f)) continue;
+    const body = structuredClone(sc.body); if (asBase) withUnread(body); if (ed && ed.re.test(f)) ed.fn(body);
+    fs.writeFileSync(path.join(d, `${sc.member}-r${sc.report_id}-${++n}.json`), JSON.stringify(body));
+  }
+  return d;
+};
+const cli9b = (args) => {
+  try { return { status: 0, out: JSON.parse(execFileSync(process.execPath, [CLI9B, ...args], { encoding: 'utf8', env: { ...process.env, KG_DATA: KG } })) }; }
+  catch (e) { let out = null; try { out = JSON.parse(String(e.stdout || '')); } catch { out = null; } return { status: e.status, out }; }
+};
+
+test('compareSides9b: brief, first turn and sys_hash each compared; one letter or one hex digit fails', () => {
+  const o = { brief: '안내 글', turn: '첫 턴' }; o.sys_hash = crypto.createHash('sha256').update(o.brief).digest('hex').slice(0, 8);
+  assert.equal(compareSides9b(o, { ...o }).ok, true);
+  const b = compareSides9b(o, { ...o, brief: '안내 굴', sys_hash: crypto.createHash('sha256').update('안내 굴').digest('hex').slice(0, 8) });
+  assert.equal(b.ok, false); assert.equal(b.brief_same, false); assert.equal(b.first_diff.part, 'brief');
+  const t = compareSides9b(o, { ...o, turn: '첫 텀' });
+  assert.equal(t.ok, false); assert.equal(t.turn_same, false); assert.equal(t.first_diff.part, 'turn');
+  const h = compareSides9b(o, { ...o, sys_hash: `${o.sys_hash.slice(0, 7)}${o.sys_hash[7] === '0' ? '1' : '0'}` });
+  assert.equal(h.ok, false); assert.equal(h.sys_hash_same, false); assert.equal(h.sys_hash_ok.new, false); assert.equal(h.first_diff.part, 'sys_hash');
+  const copied = compareSides9b(o, { brief: '다른 안내', turn: o.turn, sys_hash: o.sys_hash });
+  assert.equal(copied.ok, false, 'a hash copied from the other side is not its brief\'s'); assert.equal(copied.sys_hash_ok.new, false);
+});
+
+const REV_OLD = 'a'.repeat(40), REV_NEW = 'b'.repeat(40);
+const stampRevs = (run, oldCommit = REV_OLD, newCommit = REV_NEW) => {
+  saveManifest(run, { trees: { old: { commit: oldCommit }, new: { commit: newCommit } } });
+};
+
+test('build --stage 9b: each tree with its own body; the same pair passes, a missing pair, no body or no rev fails the CLI', async () => {
+  const run = runOf('b9b');
+  stampRevs(run);
+  await check(run, { tree: 'new' }); await check(run, { tree: 'old' });
+  const A = bodiesOf('b9b-a', F.scenes, { asBase: true }), B = bodiesOf('b9b-b', F.scenes);
+  const r = await build9b(run, { a: A, b: B, revA: REV_OLD.slice(0, 9), revB: REV_NEW.slice(0, 9) });
+  assert.equal(r.ok, true, JSON.stringify({ rev_why: r.rev_why, gate_why: r.gate_why, rows: r.rows.filter((x) => !x.ok) }).slice(0, 2000));
+  assert.equal(r.compared, 6); assert.equal(r.wire.pairs, 6);
+  // the base's bodies still carry the unread vitals members (A17): the wire cuts them and the base side rebuilds the same prompt
+  assert.ok(fs.readdirSync(A).every((f) => /"still_s":0/.test(fs.readFileSync(path.join(A, f), 'utf8'))));
+  for (const x of r.rows) { assert.equal(x.scene_side, 'b'); assert.equal(x.sys_hash.old, x.sys_hash.new); assert.ok(x.sys_hash_ok.old && x.sys_hash_ok.new); }
+  // a scene with report_old: the old side reads its own body's report, never report_old
+  assert.ok(fs.readFileSync(path.join(run, 'prompts-9b', r.rows.find((x) => /claude-r14/.test(x.id)).id, 'old.txt'), 'utf8').length > 0);
+  assert.equal(cli9b(['build', '--run', run, '--stage', '9b', '--a', A, '--b', B, '--a-rev', REV_OLD.slice(0, 9), '--b-rev', REV_NEW.slice(0, 9)]).status, 0);
+  const miss = cli9b(['build', '--run', run, '--stage', '9b', '--a', A, '--b', bodiesOf('b9b-miss', F.scenes, { skip: /gpt-r14/ }), '--a-rev', REV_OLD.slice(0, 9), '--b-rev', REV_NEW.slice(0, 9)]);
+  assert.equal(miss.status, 1); assert.ok(miss.out.rows.some((x) => x.why === 'no body in B'), JSON.stringify(miss.out.rows));
+  const none = cli9b(['build', '--run', run, '--stage', '9b', '--a', bodiesOf('b9b-e1', F.scenes, { skip: /./ }), '--b', bodiesOf('b9b-e2', F.scenes, { skip: /./ }), '--a-rev', REV_OLD.slice(0, 9), '--b-rev', REV_NEW.slice(0, 9)]);
+  assert.equal(none.status, 1); assert.equal(none.out.compared, 0); assert.equal(none.out.wire.pairs, 0);
+  const norev = cli9b(['build', '--run', run, '--stage', '9b', '--a', A, '--b', B]);
+  assert.equal(norev.status, 1); assert.match(norev.out.error, /a-rev/);
+  const kept = await build9b(run, { a: A, b: bodiesOf('b9b-b-kept', F.scenes, { asBase: true }), revA: REV_OLD.slice(0, 9), revB: REV_NEW.slice(0, 9) });
+  assert.equal(kept.ok, false, 'a candidate still sending them'); assert.equal(kept.wire.ok, false);
+});
+
+test('build --stage 9b: a candidate body one letter off fails the wire and its rebuilt turn; a tree whose brief differs fails on the brief', async () => {
+  const run = runOf('b9b-letter');
+  stampRevs(run);
+  await check(run, { tree: 'new' }); await check(run, { tree: 'old' });
+  const A = bodiesOf('b9b-l-a', F.scenes);
+  const B = bodiesOf('b9b-l-b', F.scenes, { edit: { re: /claude-r12/, fn: (b) => { b.report.trigger = `${b.report.trigger}x`; } } });
+  const r = cli9b(['build', '--run', run, '--stage', '9b', '--a', A, '--b', B, '--a-rev', REV_OLD.slice(0, 9), '--b-rev', REV_NEW.slice(0, 9)]);
+  assert.equal(r.status, 1); assert.equal(r.out.wire.ok, false);
+  const row = r.out.rows.find((x) => /claude-r12/.test(x.id));
+  assert.equal(row.scene_side, 'a'); assert.equal(row.turn_same, false, JSON.stringify(row));
+
+  const t2 = path.join(T, 'tree-briefline-9b');
+  fs.cpSync(base, t2, { recursive: true });
+  const bf = path.join(bridgeDir(t2), 'brief.md'), lines = fs.readFileSync(bf, 'utf8').split('\n');
+  const k = lines.findIndex((l) => /^- /.test(l) && l.length > 20);
+  lines[k] = `${lines[k]} (시험 줄)`; fs.writeFileSync(bf, lines.join('\n'));
+  const F2 = await makeScenes(path.join(T, 'fx-briefline-9b'), { fromDir: t2 });
+  const run2 = runOf('b9b-brief', { newTree: t2, from: F2 });
+  stampRevs(run2);
+  assert.equal((await check(run2, { tree: 'new' })).ok, true);
+  await check(run2, { tree: 'old', scenesRun: runOf('b9b-brief-prior') });
+  const r2 = cli9b(['build', '--run', run2, '--stage', '9b', '--a', bodiesOf('b9b-b-a', F.scenes), '--b', bodiesOf('b9b-b-b', F2.scenes), '--a-rev', REV_OLD.slice(0, 9), '--b-rev', REV_NEW.slice(0, 9)]);
+  assert.equal(r2.status, 1);
+  assert.equal(r2.out.wire.ok, true, JSON.stringify(r2.out.wire));
+  assert.ok(r2.out.rows.length > 0 && r2.out.rows.every((x) => x.brief_same === false && x.sys_hash_same === false && x.first_diff.part === 'brief'), JSON.stringify(r2.out.rows.map((x) => x.why || x.first_diff)));
+});
+
+test('build --stage 9b rejects false passes across 12 scenes: 1 tampered sys_hash, null sys_hash, 1-char turn edit, old/new scene mismatch, and unconfirmed SHA', async () => {
+  // Clone the 6 fixture scenes into 12 scenes with distinct report_ids (so 1 left-out = 8.3% <= 10% passes generic check)
+  const make12Run = async (name, { withCommits = true } = {}) => {
+    const run = runOf(name);
+    const man = readJson(path.join(run, 'manifest.json'));
+    const tBase = await loadTree(path.join(run, 'tree-new'), F.kg);
+    const extraIds = [];
+    for (const id of man.scenes) {
+      const sc = readJson(path.join(run, 'scenes', `${id}.json`));
+      const newRid = sc.report_id + 100;
+      sc.report_id = newRid;
+      sc.body.report_id = newRid;
+      const id2 = id.replace(/-r\d+$/, `-r${newRid}`);
+      const rb = await rebuildScene(tBase, run, id2, sc, 'new');
+      sc.out = { ...sc.out, brief: rb.brief, turn: rb.turn, sys_hash: rb.sys_hash };
+      writeJson(path.join(run, 'scenes', `${id2}.json`), sc);
+      extraIds.push(id2);
+    }
+    saveManifest(run, { scenes: [...man.scenes, ...extraIds].sort() });
+    if (withCommits) stampRevs(run);
+    const aDir = bodiesOf(`${name}-a`, path.join(run, 'scenes'), { asBase: true });
+    const bDir = bodiesOf(`${name}-b`, path.join(run, 'scenes'));
+    return { run, aDir, bDir };
+  };
+
+  // Baseline: 12 clean scenes pass build --stage 9b CLI
+  {
+    const { run, aDir, bDir } = await make12Run('b9b12-ok');
+    assert.equal((await check(run, { tree: 'new' })).ok, true);
+    assert.equal((await check(run, { tree: 'old' })).ok, true);
+    const ok = cli9b(['build', '--run', run, '--stage', '9b', '--a', aDir, '--b', bDir, '--a-rev', REV_OLD.slice(0, 9), '--b-rev', REV_NEW.slice(0, 9)]);
+    assert.equal(ok.status, 0, JSON.stringify(ok.out));
+    assert.equal(ok.out.compared, 12);
+  }
+
+  // Case 1: 1 of 12 scenes has tampered out.sys_hash (check passes with 1/12 <= 10% left_out, build --stage 9b must exit 1)
+  {
+    const { run, aDir, bDir } = await make12Run('b9b12-hash');
+    edit(sceneFile(run, /claude-r12\.json$/), (sc) => { sc.out.sys_hash = sc.out.sys_hash === '00000000' ? '00000001' : '00000000'; });
+    const cn = await check(run, { tree: 'new' });
+    assert.equal(cn.ok, true, 'generic check tolerates 1/12 left_out');
+    assert.equal(cn.left_out, 1);
+    await check(run, { tree: 'old' });
+    const res = cli9b(['build', '--run', run, '--stage', '9b', '--a', aDir, '--b', bDir, '--a-rev', REV_OLD.slice(0, 9), '--b-rev', REV_NEW.slice(0, 9)]);
+    assert.equal(res.status, 1);
+    assert.equal(res.out.ok, false);
+    assert.ok(res.out.gate_why.some((w) => /left out/.test(w)), JSON.stringify(res.out.gate_why));
+  }
+
+  // Case 2: 1 of 12 scenes has out.sys_hash = null (must exit 1, never skip null hash)
+  {
+    const { run, aDir, bDir } = await make12Run('b9b12-nullhash');
+    edit(sceneFile(run, /claude-r12\.json$/), (sc) => { sc.out.sys_hash = null; });
+    await check(run, { tree: 'new' });
+    await check(run, { tree: 'old' });
+    const res = cli9b(['build', '--run', run, '--stage', '9b', '--a', aDir, '--b', bDir, '--a-rev', REV_OLD.slice(0, 9), '--b-rev', REV_NEW.slice(0, 9)]);
+    assert.equal(res.status, 1);
+    assert.equal(res.out.ok, false);
+    assert.ok(res.out.gate_why.some((w) => /sys_hash|left out/.test(w)), JSON.stringify(res.out.gate_why));
+  }
+
+  // Case 3: 1 of 12 scenes has single-char turn mutation (generic check leaves it out under 10%, build --stage 9b must exit 1)
+  {
+    const { run, aDir, bDir } = await make12Run('b9b12-turn');
+    edit(sceneFile(run, /claude-r12\.json$/), (sc) => { sc.out.turn += '!'; });
+    const cn = await check(run, { tree: 'new' });
+    assert.equal(cn.ok, true);
+    assert.equal(cn.left_out, 1);
+    await check(run, { tree: 'old' });
+    const res = cli9b(['build', '--run', run, '--stage', '9b', '--a', aDir, '--b', bDir, '--a-rev', REV_OLD.slice(0, 9), '--b-rev', REV_NEW.slice(0, 9)]);
+    assert.equal(res.status, 1);
+    assert.equal(res.out.ok, false);
+    assert.ok(res.out.rows.some((r) => /claude-r12/.test(r.id) && /left out/.test(r.why || '')), JSON.stringify(res.out.rows));
+  }
+
+  // Case 4: checked-old and checked-new scene sets do not correspond 1:1 (checked-old checked on 6 scenes while checked-new has 12)
+  {
+    const { run, aDir, bDir } = await make12Run('b9b12-pair-mismatch');
+    const prior6 = runOf('b9b12-prior6');
+    assert.equal((await check(run, { tree: 'new' })).ok, true);
+    assert.equal((await check(run, { tree: 'old', scenesRun: prior6 })).ok, true);
+    const res = cli9b(['build', '--run', run, '--stage', '9b', '--a', aDir, '--b', bDir, '--a-rev', REV_OLD.slice(0, 9), '--b-rev', REV_NEW.slice(0, 9)]);
+    assert.equal(res.status, 1);
+    assert.equal(res.out.ok, false);
+    assert.ok(res.out.gate_why.some((w) => /do not match 1:1/.test(w)), JSON.stringify(res.out.gate_why));
+  }
+
+  // Case 5: unconfirmed commit SHA (fromDir commit: null) and arbitrary rev string must both exit 1
+  {
+    const { run, aDir, bDir } = await make12Run('b9b12-nosha', { withCommits: false });
+    await check(run, { tree: 'new' });
+    await check(run, { tree: 'old' });
+    const resNull = cli9b(['build', '--run', run, '--stage', '9b', '--a', aDir, '--b', bDir, '--a-rev', 'base', '--b-rev', 'cand']);
+    assert.equal(resNull.status, 1);
+    assert.equal(resNull.out.ok, false);
+    assert.ok(resNull.out.rev_why.some((w) => /no confirmed commit SHA/.test(w)), JSON.stringify(resNull.out.rev_why));
+
+    const { run: runSha, aDir: a2, bDir: b2 } = await make12Run('b9b12-badrev', { withCommits: true });
+    await check(runSha, { tree: 'new' });
+    await check(runSha, { tree: 'old' });
+    const resBadRev = cli9b(['build', '--run', runSha, '--stage', '9b', '--a', a2, '--b', b2, '--a-rev', 'base', '--b-rev', 'cand']);
+    assert.equal(resBadRev.status, 1);
+    assert.equal(resBadRev.out.ok, false);
+    assert.ok(resBadRev.out.rev_why.some((w) => /is not tree-old's commit/.test(w)), JSON.stringify(resBadRev.out.rev_why));
+  }
+});
+
+test('check: a recorded sys_hash that is not its brief\'s leaves the scene out', async () => {
+  const run = runOf('syshash');
+  edit(sceneFile(run, /claude-r12/), (sc) => { sc.out.sys_hash = sc.out.sys_hash === '00000000' ? '00000001' : '00000000'; });
+  const r = await check(run, { tree: 'new' });
+  assert.match(r.rows.find((x) => /claude-r12/.test(x.id)).left_out, /sys_hash/);
 });

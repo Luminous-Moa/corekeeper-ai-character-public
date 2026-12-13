@@ -1,6 +1,6 @@
-// front-default.test.mjs — the memory front is on by default in the bridge (2026-11-17, user '기본 켬': memall with
-// MEM_FRONT_NEW, the measured set of e2e-memall), and each off path still turns it off. Start lines only: no report is
-// sent, so no Celeris or Opus call is made. Run: node test/front-default.test.mjs
+// front-default.test.mjs — the bridge enables the memory front and MEM_FRONT_NEW by default.
+// Check the startup messages for each way to disable the front. With no reports, the bridge skips
+// the gate and query generation. Run: node test/front-default.test.mjs
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

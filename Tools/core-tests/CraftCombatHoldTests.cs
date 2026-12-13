@@ -112,8 +112,8 @@ public static class CraftCombatHoldTests
         string cs = Src("AIBrain.CraftScript.cs");
         Program.Check(cs.Contains("private static readonly CraftCombatHold _csCombat = CraftCombatHold.Listening(CraftScriptCombatAway);"),
             "wiring: the ① rules register on the combat script's events once, when AIBrain's statics are made (before any brain tick, so before any Taken)");
-        Program.Check(cs.Contains("private static void CraftScriptCombatAway(string member) { if (AITestSwitches.CraftScript && _csRuns.TryGetValue(member ?? \"\", out var c) && c.St != null) c.St.Away(); }"),
-            "wiring: the handlers only note state — that member's ① rules told Away, behind craftscript.off, as the removed per-frame call did (no skill started; the events alone tell the ① rules now)");
+        Program.Check(cs.Contains("private static void CraftScriptCombatAway(string member) { if (_csRuns.TryGetValue(member ?? \"\", out var c) && c.St != null) c.St.Away(); }"),
+            "wiring: the handlers only note state — that member's ① rules told Away, as the removed per-frame call did (no skill started; the events alone tell the ① rules now)");
         string core = Src("Core/AICraftScript.cs");
         Program.Check(core.Contains("AICombatEvents.Taken -= OnTaken; AICombatEvents.Taken += OnTaken;") && core.Contains("AICombatEvents.Released -= OnReleased; AICombatEvents.Released += OnReleased;"),
             "wiring: the registration is -= then += (called again, still once)");

@@ -132,6 +132,19 @@ public static partial class AIGearWear
     }
     public static string StateText(GearItem g) => StateText(g.Amount, g.Max, g.Role);
 
+    public static string StateShape(int amount, int max, GearRole role = GearRole.None)
+    {
+        switch (Level(amount, max))
+        {
+            case WearLevel.Broken: return "부서짐(내구도 #/최대 #) — " + NoEffect(role);
+            case WearLevel.Worn: return "닳음(내구도 #/#, #%) — 곧 부서짐";
+            case WearLevel.Usable: return "쓸 만함(내구도 #/#, #%)";
+            case WearLevel.Full: return "새것(내구도 #/#)";
+            case WearLevel.Reinforced: return "보강됨(내구도 #/최대 #, 보강분 #)";
+            default: return null;
+        }
+    }
+
     private static string Named(GearItem g) => $"{g.Id}[슬롯 {g.Slot}{(g.Held ? ", 손" : "")}]";
 
     // One line per role for the report's me and the action model's input, e.g.
@@ -194,12 +207,13 @@ public static partial class AIGearWear
 
     // The trigger text for one item, with the spare ones of the same role, e.g.
     // "곡괭이 WoodMiningPick[슬롯 0, 손] 0% 부서짐 — 효과 없음(내구도 0/최대 120); 가방에 쓸 만한 같은 종류 없음".
-    public static string AlertText(GearItem g, bool broken, IList<GearItem> items)
+    public static string AlertText(GearItem g, bool broken, IList<GearItem> items, bool missingFromBag = false)
     {
         var spare = new List<string>();
         foreach (var x in items) if (x.Role == g.Role && x.Key != g.Key && Usable(x)) spare.Add($"{Named(x)} {Percent(x.Amount, x.Max)}%");
         string what = broken ? $"0% 부서짐 — 효과 없음(내구도 0/최대 {g.Max}){(string.IsNullOrEmpty(g.Repair) ? "" : " — " + g.Repair)}" : $"{Percent(g.Amount, g.Max)}% 닳음 — 곧 부서짐(내구도 {g.Amount}/{g.Max})";
-        return $"{RoleName(g.Role)} {Named(g)} {what}; " + (spare.Count == 0 ? "가방에 쓸 만한 같은 종류 없음" : $"가방에 쓸 수 있는 같은 종류 {spare.Count}개 더({string.Join(", ", spare)})");
+        string missing = missingFromBag ? " (지금 가방에 없음)" : "";
+        return $"{RoleName(g.Role)} {Named(g)} {what}{missing}; " + (spare.Count == 0 ? "가방에 쓸 만한 같은 종류 없음" : $"가방에 쓸 수 있는 같은 종류 {spare.Count}개 더({string.Join(", ", spare)})");
     }
 }
 
@@ -209,7 +223,7 @@ public sealed class GearWatch
     private readonly GearSlotHistoryRing _history;
     private readonly Dictionary<string, Mark> _marks = new Dictionary<string, Mark>();
     private Dictionary<string, GearItem> _last = new Dictionary<string, GearItem>();
-    private readonly List<(GearItem item, bool broken, long detectedSeq, long episode)> _pending = new List<(GearItem, bool, long, long)>();
+    private readonly List<(GearItem item, bool broken, long detectedSeq, long episode, long detectedUnix)> _pending = new List<(GearItem, bool, long, long, long)>();
     private long _nextEpisode;
     public int PendingCount => _pending.Count;
     public bool Deferred;   // the last TryTake found pending calls during a fight
@@ -222,7 +236,7 @@ public sealed class GearWatch
     public const int WearPerLook = 5;
 
     // Looks at the inventory now; new calls go to the pending list.
-    public void Observe(IList<GearItem> items)
+    public void Observe(IList<GearItem> items, long nowUnix = 0)
     {
         long curSeq = _history != null ? _history.CurrentSeq : 0;
         var now = new Dictionary<string, GearItem>();
@@ -253,13 +267,13 @@ public sealed class GearWatch
             if (m == null) m = new Mark { Worn = level == WearLevel.Worn || level == WearLevel.Broken, Broken = level == WearLevel.Broken };   // first seen: silently
             marks[g.Key] = m;
             if (level != WearLevel.Worn && level != WearLevel.Broken) { m.Worn = false; m.Broken = false; m.Episode = 0; continue; }   // 30% or more: re-armed
-            if (level == WearLevel.Broken && !m.Broken) { if (m.Episode == 0) m.Episode = ++_nextEpisode; m.Broken = true; m.Worn = true; Put(g, true, curSeq, m.Episode); }
-            else if (level == WearLevel.Worn && !m.Worn) { if (m.Episode == 0) m.Episode = ++_nextEpisode; m.Worn = true; Put(g, false, curSeq, m.Episode); }
+            if (level == WearLevel.Broken && !m.Broken) { if (m.Episode == 0) m.Episode = ++_nextEpisode; m.Broken = true; m.Worn = true; Put(g, true, curSeq, m.Episode, nowUnix); }
+            else if (level == WearLevel.Worn && !m.Worn) { if (m.Episode == 0) m.Episode = ++_nextEpisode; m.Worn = true; Put(g, false, curSeq, m.Episode, nowUnix); }
         }
         _marks.Clear(); foreach (var kv in marks) _marks[kv.Key] = kv.Value;
         _last = now;
     }
-    private void Put(GearItem g, bool broken, long detectedSeq, long episode)
+    private void Put(GearItem g, bool broken, long detectedSeq, long episode, long nowUnix)
     {
         for (int i = 0; i < _pending.Count; i++)
         {
@@ -267,12 +281,12 @@ public sealed class GearWatch
             {
                 var prev = _pending[i];
                 _pending[i] = prev.episode == episode
-                    ? (g, prev.broken || broken, detectedSeq, episode)
-                    : (g, broken, detectedSeq, episode);
+                    ? (g, prev.broken || broken, detectedSeq, episode, prev.detectedUnix > 0 ? prev.detectedUnix : nowUnix)
+                    : (g, broken, detectedSeq, episode, nowUnix);
                 return;
             }
         }
-        _pending.Add((g, broken, detectedSeq, episode));
+        _pending.Add((g, broken, detectedSeq, episode, nowUnix));
     }
 
     // The call to make now: trigger gear_broken when any pending item broke, else gear_worn; the text joins every pending
@@ -330,6 +344,7 @@ public sealed class GearWatch
                 HeldAtEvent = g.Held,
                 DetectedSeq = p.detectedSeq,
                 Episode = p.episode,
+                DetectedUnix = p.detectedUnix,
             });
         }
         trigger = anyBroken ? "gear_broken" : "gear_worn";

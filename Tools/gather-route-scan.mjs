@@ -36,7 +36,7 @@ export function scan(text, opt = {}) {
     if ((m = /^DECISION #(\d+) (\S+)/.exec(rest))) {
       const n = Number(m[1]);
       w.inRange = (opt.from == null || n >= opt.from) && (opt.to == null || n <= opt.to);
-      if (m[2] !== 'SCRIPT') { if (m[2] === 'SEND') w.lastScript = false; continue; }
+      if (m[2] !== 'SCRIPT') continue;
       const d = /^DECISION #\d+ SCRIPT rule=(\S+) pick=\[(\S+) ?([^\]]*)\] tier=(\S+).* running=(\S+)/.exec(rest); if (!d) continue;
       w.lastScript = true;
       if (!w.inRange) continue;

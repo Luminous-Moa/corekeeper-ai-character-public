@@ -10,6 +10,8 @@ import { judge, unseenWords, readStock, inKnow, knowText, stationsOf, placedOf, 
 import { findGame } from '../memgraph.mjs';
 import * as kg from '../../knowledge/kg.mjs';
 import { retrieve, viewForCall, loadTable } from '../select-retrieve.mjs';
+import { goalFrom } from './goal-fixture.mjs';
+import { eventsFrom } from './events-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 let fails = 0, checks = 0;
@@ -96,15 +98,16 @@ else {
     stations: [{ key: 'station:Furnace@9,8', kind: 'station', id: 'Furnace', x: 9, y: 8, in_view: false }],
     chests: [{ key: 'chest:CopperChest@5,5', id: 'CopperChest', x: 5, y: 5, base: 'base' }],
   };
-  const F = (r, st = stock) => retrieve(r, { game, view: viewForCall(game, kg.openView(game, known), r), table, stock: st }).facts.join('\n');
+  const F = (r, st = stock) => retrieve(r, { game, view: viewForCall(game, kg.openView(game, known), r), table, stock: st, goalFacts: goalFrom(r), eventsFacts: eventsFrom(r) }).facts.join('\n');
   const a = F(rep(['InventoryChest (1,1) 2칸: 든 것 CopperOre 40'], ['공용 상자 1개(1초 전 읽음): 본 기지 상자 합(상자 1개) CopperOre 77'], ['station:Furnace@3,0 본 제작대, 3칸']));
   const b = F(rep([], ['공용 상자 1개(1초 전 읽음): 든 것 합 CopperOre 12'], []));
   ok(a === b && /구리 광석\(CopperOre\) ×5 \[가방 0\/5, 아는 상자 합\(남의 몫 포함\)에 3 → 2개 모자람/.test(a) && a.includes('station:Furnace@9,8') && !a.includes('station:Furnace@3,0'),
     'two reports with different chest, team.base, and places text produce identical lines from body.stock v2 (no report text reread)', a);
   const noStock = F(rep([], [], ['station:Furnace@3,0 본 제작대, 3칸']), null);
   ok(!noStock.includes('station:Furnace@3,0'), 'missing body.stock does not fall back to places text for stations', noStock);
-  const hostChest = retrieve({ ...rep([], [], []), host_order: { id: 2, text: '@Gemini 수리대에서 곡괭이 수리해 줘', ago_s: 3, state: '받음' }, chat: [{ from: 'Luminous', host: true, text: '@Gemini 수리대에서 곡괭이 수리해 줘' }] },
-    { game, view: viewForCall(game, kg.openView(game, known), rep([], [], [])), table, stock: { ...stock, stations: [{ key: 'station:SalvageAndRepairStation@-1,-2', kind: 'station', id: 'SalvageAndRepairStation', x: -1, y: -2, in_view: false }] } }).hostKnow.join('\n');
+  const hostRep = { ...rep([], [], []), host_order: { id: 2, text: '@Gemini 수리대에서 곡괭이 수리해 줘', ago_s: 3, state: '받음' }, chat: [{ from: 'Luminous', host: true, text: '@Gemini 수리대에서 곡괭이 수리해 줘' }] };
+  const hostChest = retrieve(hostRep,
+    { game, view: viewForCall(game, kg.openView(game, known), hostRep), table, stock: { ...stock, stations: [{ key: 'station:SalvageAndRepairStation@-1,-2', kind: 'station', id: 'SalvageAndRepairStation', x: -1, y: -2, in_view: false }] }, goalFacts: goalFrom(hostRep), eventsFacts: eventsFrom(hostRep) }).hostKnow.join('\n');
   ok(hostChest.includes('아는 곳 station:SalvageAndRepairStation@-1,-2'), 'hostKnowledge reads placed facilities from body.stock v2 even when places is empty', hostChest);
 }
 

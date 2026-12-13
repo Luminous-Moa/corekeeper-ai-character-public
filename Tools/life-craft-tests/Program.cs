@@ -19,12 +19,13 @@ partial class Program {
  static int Main(){
   var(world,player,bag)=Setup();var observation=AIObservation.Take(world,player,false);
   var selection=new LifeSelection{Branch="craft",Item="Torch",RequestedCount=3};
-  var places=AICraft.LifeEntries(world,player,observation,"",selection);
-  Check(places.Count(x=>x.Op=="where")==2,"known item expands both currently observed manual stations");
+  var places=AICraft.CraftPlaces(world,player,observation,ObjectID.Torch);
+  Check(places.Count(x=>x.usable)==2&&places.Where(x=>x.usable).All(x=>x.id.StartsWith("station:")),"known item gives both currently observed manual stations as craft places");
   selection.Where="station:WoodenWorkBench@2,0";
   var direct=AICraft.ExactCandidate(world,player,observation,"",selection);
-  var leaf=AICraft.LifeEntries(world,player,observation,"",selection).Single().Candidate;
-  Check(direct!=null&&leaf.key==direct.key&&direct.entity.Index==3&&direct.craft.Station.Version==7,"tree and direct entrance freeze the same second station and entity version");
+  var placeSelection=selection.Copy();placeSelection.Where=places.Where(x=>x.usable).Select(x=>x.id).Single(x=>x=="station:WoodenWorkBench@2,0");
+  var leaf=AICraft.ExactCandidate(world,player,observation,"",placeSelection);
+  Check(direct!=null&&leaf!=null&&leaf.key==direct.key&&direct.entity.Index==3&&direct.craft.Station.Version==7,"the craft place supply and the direct entrance freeze the same second station and entity version");
   Check(direct.craft.BaseOutput==2&&direct.craft.Calls==2&&direct.itemCount==2&&direct.craft.ExpectedOutput==4,"output-two recipe distinguishes request-three items, ceil two craft calls and expected surplus one");
   var skill=(CraftSkill)AICraft.Make(direct);Check(skill.Key==direct.key&&skill.Start(world,player,0),"production CraftSkill accepts frozen recipe and preserves candidate key");
   skill.Tick(world,player,0);var queue=world.EntityManager.GetBuffer<UIActionBuffer>(player);
@@ -48,7 +49,7 @@ partial class Program {
   (world,player,bag)=Setup();direct=AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",selection);var recipes=world.EntityManager.GetBuffer<CanCraftObjectsBuffer>(direct.entity);recipes[0]=new(){objectID=ObjectID.Torch,amount=2};
   Check(AICraft.Stale(world,player,direct)!=null,"recipe amount changed after selection cannot silently execute another batch");
   world.EntityManager.Put(direct.entity,new CraftingCD{craftingType=CraftingType.ProcessResources});selection.Where="";
-  Check(AICraft.LifeEntries(world,player,AIObservation.Take(world,player,false),"",selection).All(x=>x.Op!="where"||x.Id!="station:WoodenWorkBench@2,0"),"automatic process station is excluded from manual craft execution leaves");
+  Check(AICraft.CraftPlaces(world,player,AIObservation.Take(world,player,false),ObjectID.Torch).All(x=>!x.usable||x.id!="station:WoodenWorkBench@2,0"),"automatic process station is excluded from manual craft places");
   (world,player,bag)=Setup();selection.Where="station:WoodenWorkBench@2,0";direct=AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",selection);skill=(CraftSkill)AICraft.Make(direct);skill.Start(world,player,0);skill.Tick(world,player,0);bag[0]=Item(ObjectID.Wood,18);bag[50]=Item(ObjectID.Torch,4,3);skill.Tick(world,player,1);
   Check(skill.Status==SkillStatus.Running&&skill.ConfirmedReceived==0&&world.EntityManager.GetBuffer<UIActionBuffer>(player).Length==1,"unexpected output variation is not stowed or counted as selected recipe output");
   (world,player,bag)=Setup();direct=AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",selection);skill=(CraftSkill)AICraft.Make(direct);skill.Start(world,player,0);skill.Tick(world,player,0);bag[1]=Item(ObjectID.Torch,4);skill.Tick(world,player,1);
@@ -57,8 +58,8 @@ partial class Program {
   Check(direct.craft.Calls==1&&direct.life.RequestedCount==1,"current main inventory acquisition narrows remaining craft quantity even without a craft progress receipt");
   bag[1]=Item(ObjectID.Torch,3);Check(AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",selection)==null,"current main inventory fulfillment prevents another exact craft request");
   (world,player,bag)=Setup();bag[0]=Item(ObjectID.Wood,2);goal=new AIGoal{kind=GoalKind.Craft,item=ObjectID.Torch,count=3,startCount=0,where="station:WoodenWorkBench@2,0"};AIGoals.Goal=goal;
-  var prep=AIBrain.TestPrep(world,player,out var wanted);var prepared=prep.Single(x=>x.kind=="craft");selection=AILife.ForGoal(goal);var treeLeaf=AICraft.LifeEntries(world,player,AIObservation.Take(world,player,false),"",selection).Single().Candidate;
-  Check(prepared.key==treeLeaf.key&&prepared.craft.Calls==2&&prepared.craft.Costs.Single().need==2,"production Prep offers the same direct/tree output-two recipe for goal three with actual Wood two cost");
+  var prep=AIBrain.TestPrep(world,player,out var wanted);var prepared=prep.Single(x=>x.kind=="craft");selection=AILife.ForGoal(goal);var exactLeaf=AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",selection);
+  Check(exactLeaf!=null&&prepared.key==exactLeaf.key&&prepared.craft.Calls==2&&prepared.craft.Costs.Single().need==2,"production Prep offers the same exact output-two recipe for goal three with actual Wood two cost");
   Check(!wanted.Contains(ObjectID.Wood)&&!AIBase.Missing.ContainsKey(ObjectID.Wood),"production Prep does not apply the legacy three-item materials gate to a two-call recipe");
   bag[0]=Item(ObjectID.Wood,1);prep=AIBrain.TestPrep(world,player,out wanted);
   Check(!prep.Any(x=>x.kind=="craft")&&AIBase.Missing[ObjectID.Wood]==1&&AIBrain.PrepNote.Contains("1개 더"),"production Prep reports actual Wood shortage one for two craft calls rather than legacy shortage two");
@@ -69,10 +70,14 @@ partial class Program {
   PlannedTakeChecks();
   CraftDiagnosisChecks();
   Bagfix3CraftChecks();
-  Bagfix4LifeChecks();Bagfix4LifeNavChecks();Bagfix4NoWayChecks();Bagfix4LifeBackChecks();Bagfix4LifeCloseChecks();
+  Bagfix4LifeChecks();Bagfix4NoWayChecks();Bagfix4LifeCloseChecks();
   Bagfix5LifeStoreGoalItemChecks();Bagfix5WalledStandChecks();Bagfix5LifePlaceMarkChecks();
   ChoiceHeadProductionChecks();
   CompletedInventoryMoveNoteChecks();
+  PreStowTrackingChecks();
+  FarmEndedSuppressionChecks();
+  FacilityConfirmations();
+  BatchRepairAILifeChecks();
   Console.WriteLine(failed==0?$"LIFE CRAFT CHECKS OK ({checks})":$"FAILED {failed} of {checks}");return failed;
  }
  // 2026-11-08 gaps: every chest within 10 tiles of the station supplies materials (shared chests, host's included), and a
@@ -106,19 +111,17 @@ partial class Program {
   (world,player,bag)=Setup();AIGoals.Goal=new AIGoal{kind=GoalKind.None};
   var furnacePrefab=new Entity{Index=1000+(int)ObjectID.Furnace};world.EntityManager.Put(furnacePrefab,new CraftingCD{craftingType=CraftingType.ProcessResources});var fr=new DynamicBuffer<CanCraftObjectsBuffer>();fr.Add(new(){objectID=ObjectID.CopperBar,amount=1});world.EntityManager.PutBuffer(furnacePrefab,fr);
   AIMemory.Remembered.Clear();AIMemory.Remembered.Add(new AIMemory.Station{id=ObjectID.Furnace,tile=new int2(30,0)});
-  var items=AICraft.LifeEntries(world,player,AIObservation.Take(world,player,false),"",new LifeSelection{Branch="craft"});
-  Check(items.All(x=>x.Id!="CopperBar"),"a remembered furnace's auto-process output is not listed as a craft item");
-  var places=AICraft.LifeEntries(world,player,AIObservation.Take(world,player,false),"",new LifeSelection{Branch="craft",Item="CopperBar"});
-  Check(places.All(x=>x.Op!="where"),"a remembered furnace is not offered as a craft place");
+  var places=AICraft.CraftPlaces(world,player,AIObservation.Take(world,player,false),ObjectID.CopperBar);
+  Check(places.All(x=>!x.usable),"a remembered furnace is not offered as a craft place");
   // F4 (review-20261108-late): the remembered furnace path says why (entry + log) instead of skipping silently
-  Check(places.Any(x=>x.Op!="where"&&x.Text.Contains("화면 밖 기억한 자동 가공 시설"))&&AIPlayerSpikeMod.Logs.Any(x=>x.Contains("craft exact CopperBar at station:Furnace@30,0")),"F4: a remembered furnace gives a reason entry and a craft exact log line");
+  Check(places.Any(x=>!x.usable&&x.text.Contains("화면 밖 기억한 자동 가공 시설"))&&AIPlayerSpikeMod.Logs.Any(x=>x.Contains("craft exact CopperBar at station:Furnace@30,0")),"F4: a remembered furnace gives a reason entry and a craft exact log line");
   Check(AICraft.RememberedStationFor(world,player,ObjectID.CopperBar)==null&&AIPlayerSpikeMod.Logs.Any(x=>x.Contains("기억한 자동 가공 시설은 제작처로 세지 않음")),"F4: RememberedStationFor never returns a furnace for its output, and logs why");
   // 2026-11-08 자동 가공: the real preparation path turns a furnace-only result into the smelt note — no craft step, no
   // 'walk to the remembered station, it can be made there' option
   AISmelt.SmeltOnly.Add(ObjectID.CopperBar);
   AIGoals.Goal=new AIGoal{kind=GoalKind.Craft,item=ObjectID.CopperBar,count=3,startCount=0};
   var smeltPrep=AIBrain.TestPrep(world,player,out _);
-  Check(!smeltPrep.Any(x=>x.kind=="craft"||(x.desc??"").Contains("기억한 제작대로 가기"))&&AIBrain.PrepNote.Contains("SMELT-NOTE CopperBar 3")&&!AIBrain.PrepNote.Contains("에서 만듦"),"auto processing: CopperBar's preparation is the smelt note, not 'made at Furnace': "+AIBrain.PrepNote);
+  Check(!smeltPrep.Any(x=>x.kind=="craft"||(x.desc??"").Contains("기억한 제작대로 가기"))&&AIBrain.PrepNote.Contains("CopperBar 3개 더")&&AIBrain.PrepNote.Contains("자동 가공 품목")&&!AIBrain.PrepNote.Contains("에서 만듦"),"auto processing: CopperBar's preparation is the smelt note, not 'made at Furnace': "+AIBrain.PrepNote);
   // 검수 작은 것 10: the ore is counted as the put step counts it (bag + chests near the furnace): enough there is not missing
   AIBase.ResetMissing();AISmelt.Material=(ObjectID.CopperOre,5,15);AIBrain.TestPrep(world,player,out _);
   bool enoughNear=!AIBase.Missing.ContainsKey(ObjectID.CopperOre);
@@ -135,9 +138,18 @@ partial class Program {
   var(world,player,bag)=Setup();world.EntityManager.Remove(new Entity{Index=3,Version=7});bag[0]=Item(ObjectID.Wood,1);
   var prefab=new Entity{Index=1000+(int)ObjectID.WoodenWorkBench};world.EntityManager.Put(prefab,new CraftingCD());var pr=new DynamicBuffer<CanCraftObjectsBuffer>();pr.Add(new(){objectID=ObjectID.Torch,amount=1});world.EntityManager.PutBuffer(prefab,pr);
   AIMemory.Remembered.Clear();AIMemory.Remembered.Add(new AIMemory.Station{id=ObjectID.WoodenWorkBench,tile=new int2(30,0)});
-  AIBase.Memories.Clear();var mem=new AIBase.ChestMem{id=ObjectID.Chest,tile=new int2(5,5),openedUnix=1};mem.items[ObjectID.Wood]=5;AIBase.Memories.Add(mem);
+  // The known wood is initially outside both workbenches' ten-tile crafting range.
+  AIBase.Memories.Clear();var mem=new AIBase.ChestMem{id=ObjectID.Chest,tile=new int2(15,5),openedUnix=1};mem.items[ObjectID.Wood]=5;AIBase.Memories.Add(mem);
   var goal=new AIGoal{kind=GoalKind.Craft,item=ObjectID.Torch,count=3,startCount=0};AIGoals.Goal=goal;AIBase.ResetMissing();
-  var prep=AIBrain.TestPrep(world,player,out var wanted);
+  var station = AIMemory.Remembered.Single();
+  var prep=AIBrain.TestPrep(world,player,out _);
+  Check(!prep.Any(x=>x.kind=="craft" || x.life?.Where=="station:WoodenWorkBench@30,0")
+    && AICraft.IsMaterialShortAt(world,player,ObjectID.Torch,station.tile,"station:WoodenWorkBench@30,0")
+    && AIBase.Missing.TryGetValue(ObjectID.Wood,out int shortBy) && shortBy==1,
+    "BF3-5: confirmed material shortage blocks a walk to the remembered station and records the missing wood: "+AIBrain.PrepNote);
+  var unopened=new AIBase.ChestMem{id=ObjectID.Chest,tile=new int2(29,0)};
+  AIBase.Memories.Add(unopened);AIBase.ResetMissing();
+  prep=AIBrain.TestPrep(world,player,out _);
   var walk=prep.FirstOrDefault(x=>x.kind!="craft"&&(x.desc??"").Contains("station:WoodenWorkBench@30,0로 가서 확인"));
   Check(walk!=null&&!prep.Any(x=>x.kind=="craft"),"BF3-5 setup: the remembered station gives only the 'go and check' walk ("+string.Join(" | ",prep.Select(x=>x.kind+":"+x.desc))+")");
   Check(AIBase.Missing.TryGetValue(ObjectID.Wood,out int miss)&&miss==1&&AIBrain.PrepNote.Contains("1개 더"),"BF3-5a: a walk-only result still counts the visible station's real shortage (Wood 1 missing, the need for the bag menu): "+AIBrain.PrepNote);
@@ -145,14 +157,15 @@ partial class Program {
   Check(walk!=null&&walk.desc.Contains("Wood는 기억한 상자 1곳에 있음")&&!walk.desc.Contains("꺼내기 선택지"),"BF3-5d: the walk says a remembered chest holds the missing material: "+walk?.desc);
   var listed=new List<AICandidate>(prep){new AICandidate{kind="take",key="take:9:Wood",desc="상자에서 꺼내기"}};AIBrain.TestWalksAfterTakes(listed);
   Check(listed.Last()==walk&&listed.IndexOf(listed.Single(x=>x.kind=="take"))<listed.IndexOf(walk),"BF3-5d: the walk comes after the take option when a remembered chest holds the missing material");
-  mem.tile=new int2(28,0);prep=AIBrain.TestPrep(world,player,out _);walk=prep.First(x=>(x.desc??"").Contains("@30,0로 가서 확인"));
+  AIBase.Memories.Remove(unopened);mem.tile=new int2(28,0);prep=AIBrain.TestPrep(world,player,out _);walk=prep.First(x=>(x.desc??"").Contains("@30,0로 가서 확인"));
   listed=new List<AICandidate>(prep){new AICandidate{kind="take",key="take:9:Wood"}};AIBrain.TestWalksAfterTakes(listed);
   Check(walk.desc.Contains("그 제작대 10칸 안 기억한 상자 1곳에 있음")&&listed.Last().kind=="take","BF3-5d: a chest within 10 tiles of that station holds it: the walk keeps its place and says so: "+walk.desc);
-  mem.tile=new int2(5,5);AIBrain.TestPrep(world,player,out _);
+  mem.tile=new int2(15,5);AIBase.Memories.Add(unopened);prep=AIBrain.TestPrep(world,player,out _);
   var sel=AILife.ForGoal(goal);sel.Where="station:WoodenWorkBench@1,0";
-  var leaf=AICraft.LifeEntries(world,player,AIObservation.Take(world,player,false),"",sel).Single();
-  Check(leaf.Candidate==null&&leaf.Text.Contains("부족")&&leaf.Text.Contains("Wood"),"BF3-5c: the station step says the real shortage (LastExactWhy), not the fixed sentence: "+leaf.Text);
-  ComposeChecks(world,player,goal,prep,walk);
+  var leaf=AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",sel);
+  Check(leaf==null&&AICraft.LastExactWhy.Contains("부족")&&AICraft.LastExactWhy.Contains("Wood"),"BF3-5c: the visible station's exact craft is refused with the real shortage (LastExactWhy): "+AICraft.LastExactWhy);
+  PlaceChecks(world,player,goal,walk);
+  mem.tile=new int2(5,5);
   // 검수 1 지적 5: no station in view; remembered A (nearer, no way) and B (its walk). The walk is the way — no "build a new
   // station first" step beside it (before: RememberedStationFor picked A, no way, no station in the bag → the new-station target)
   world.EntityManager.Remove(new Entity{Index=2,Version=7});AIMemory.Remembered.Clear();
@@ -165,33 +178,23 @@ partial class Program {
   AIApproach.Blocked=null;
   AIBase.Memories.Clear();AIMemory.Remembered.Clear();AIGoals.Goal=new AIGoal{kind=GoalKind.None};AIBase.ResetMissing();
  }
- // 가방상자 실기2 검수 1 지적 2: the production life page (AILife.Compose, its Entries → AICraft.LifeEntries) with the cursor
- // walked by the production Navigate. dev-58 #139: at the visible CopperWorkbench@-44,16 step only the walk to the remembered
- // @-18,37 was offered.
- static List<AICandidate> Step(World world,Entity player,List<AICandidate> actual,string op,string value){
-  var page=AILife.Compose(world,player,AIObservation.Take(world,player,false),"",false,new List<AICandidate>(actual));
-  var nav=page.FirstOrDefault(c=>c.lifeNav!=null&&c.lifeNav.Op==op&&c.lifeNav.Value==value);
-  if(nav==null){Check(false,$"life step {op}:{value} offered ({string.Join(" | ",page.Select(c=>c.lifeNav!=null?c.lifeNav.Op+":"+c.lifeNav.Value:c.kind))})");return page;}
-  string why=AILife.Navigate(nav.lifeNav);if(why!=null)Check(false,$"life step {op}:{value} navigates: {why}");
-  return AILife.Compose(world,player,AIObservation.Take(world,player,false),"",false,new List<AICandidate>(actual));
- }
- static void ComposeChecks(World world,Entity player,AIGoal goal,List<AICandidate> prep,AICandidate walk){
-  if(walk==null){Check(false,"Compose checks: no walk to check");return;}
-  AILife.LeaveNavigation();
-  var actual=new List<AICandidate>(prep);
-  Step(world,player,actual,"open","");Step(world,player,actual,"branch","craft");
-  var itemStep=Step(world,player,actual,"item","Torch");
-  Check(AILife.Cursor.Where==""&&itemStep.Exists(c=>c.key==walk.key)&&itemStep.Exists(c=>c.lifeNav?.Op=="where"&&c.lifeNav.Value=="station:WoodenWorkBench@1,0"),
-   "BF3-5b Compose: at the step with no where chosen the walk to the remembered station stays ("+string.Join(" | ",itemStep.Select(c=>c.lifeNav!=null?c.lifeNav.Op+":"+c.lifeNav.Value:c.key))+")");
-  var visible=Step(world,player,actual,"where","station:WoodenWorkBench@1,0");
-  Check(AILife.Cursor.Where=="station:WoodenWorkBench@1,0"&&!visible.Exists(c=>c.key==walk.key)&&!visible.Exists(c=>c.life!=null&&c.life.Where=="station:WoodenWorkBench@30,0"),
-   "BF3-5b Compose: at the visible station's step the walk to the other (remembered) station is not offered ("+string.Join(" | ",visible.Select(c=>c.lifeNav!=null?c.lifeNav.Op:c.key))+")");
-  Check(AILife.Report().Contains("에서 지금 못 만듦")&&AILife.Report().Contains("부족"),"BF3-5c Compose: the visible station's step says the real shortage as its fact: "+AILife.Report());
-  Step(world,player,actual,"back","");
-  var remembered=Step(world,player,actual,"where","station:WoodenWorkBench@30,0");
-  Check(AILife.Cursor.Where=="station:WoodenWorkBench@30,0"&&remembered.Exists(c=>c.key==walk.key),
-   "BF3-5b Compose: at the remembered station's step its walk stays ("+string.Join(" | ",remembered.Select(c=>c.lifeNav!=null?c.lifeNav.Op:c.key))+")");
-  AILife.LeaveNavigation();
+ // 가방상자 실기2 검수 1 지적 2 (dev-58 #139: at the visible CopperWorkbench@-44,16 only the walk to the remembered @-18,37 was
+ // offered): the goal's where fixes the place the preparation tries. No where: the remembered station's walk is offered; a goal
+ // pinned to the visible station tries only it (its real shortage, no walk to the other); pinned to the remembered one, its walk.
+ static void PlaceChecks(World world,Entity player,AIGoal goal,AICandidate walk){
+  if(walk==null){Check(false,"place checks: no walk to check");return;}
+  string before=goal.where;
+  var open=AIBrain.TestPrep(world,player,out _);
+  Check(open.Exists(c=>c.key==walk.key),"BF3-5b place: with no where the walk to the remembered station is offered ("+string.Join(" | ",open.Select(c=>c.key))+")");
+  goal.where="station:WoodenWorkBench@1,0";
+  var visible=AIBrain.TestPrep(world,player,out _);
+  Check(!visible.Exists(c=>c.key==walk.key)&&!visible.Exists(c=>c.life!=null&&c.life.Where=="station:WoodenWorkBench@30,0")&&!visible.Exists(c=>(c.desc??"").Contains("@30,0로 가서 확인")),
+   "BF3-5b place: a goal pinned to the visible station offers no walk to the other (remembered) station ("+string.Join(" | ",visible.Select(c=>c.key))+")");
+  Check(AICraft.LastExactWhy.Contains("부족")&&AICraft.LastExactWhy.Contains("Wood"),"BF3-5c place: the pinned visible station's refusal is the real shortage: "+AICraft.LastExactWhy);
+  goal.where="station:WoodenWorkBench@30,0";
+  var remembered=AIBrain.TestPrep(world,player,out _);
+  Check(remembered.Exists(c=>(c.desc??"").Contains("@30,0로 가서 확인")),"BF3-5b place: a goal pinned to the remembered station keeps its walk ("+string.Join(" | ",remembered.Select(c=>c.key))+")");
+  goal.where=before;
  }
  // 2026-11-08 craft-diagnosis (CopperBar at Furnace never offered, live 42503a6a): a visible station matching Goal.where with
  // enough materials gives the craft option; every refusal keeps its reason (LastExactWhy, the preparation note) and logs it once.
@@ -293,27 +296,20 @@ partial class Program {
    string item=c.itemId!=ObjectID.None?c.itemId.ToString():c.inventory!=null&&c.inventory.errandItem!=ObjectID.None?c.inventory.errandItem.ToString():"";
    return AIChoiceHead.Short(c.kind,c.key,mode,item,c.targetLabel,false,0,0);
   }
-  string Held(AICandidate c){
-   string mode=!string.IsNullOrEmpty(c.actionMode)?c.actionMode:c.life!=null?c.life.Mode:"";
-   string item=c.itemId!=ObjectID.None?c.itemId.ToString():c.inventory!=null&&c.inventory.errandItem!=ObjectID.None?c.inventory.errandItem.ToString():"";
-   var off=new List<(string,string,string,string)>{("c2",c.kind,c.key,c.actionMode)};
-   return AIHeldLine.Text(c.kind,c.key,c.actionMode,c.desc,item,c.targetLabel,false,0,0,off,mode);
-  }
-  Check(craft!=null&&Head(craft)=="제작 Torch"&&Held(craft).Contains("선택지 c2(제작 Torch)을(를)"),"production AICraft.ExactCandidate produces literal head '제작 Torch'");
+  Check(craft!=null&&Head(craft)=="제작 Torch","production AICraft.ExactCandidate produces literal head '제작 Torch'");
   var mem=new AIBase.ChestMem{id=ObjectID.Wood,tile=new int2(5,2)};
   var errTake=AIInventory.MenuCandidate(AIInventory.ErrandMove("errand_take",mem,ObjectID.Torch,-1,1,-1,default,"실행 확인 — 상자 chest:5,2에서 Torch 1개 꺼내기"));
   var errSort=AIInventory.MenuCandidate(AIInventory.ErrandMove("errand_sort",mem,ObjectID.None,-1,1,-1,default,"실행 확인 — 상자 chest:5,2 정렬"));
   var rec=new WayFail{Id=1,Reason=WayReason.Failed,Words="못 감"};
-  Check(Head(errTake)=="상자 꺼내기 Torch (5,2)"&&Held(errTake).Contains("선택지 c2(상자 꺼내기 Torch (5,2))을(를)")&&WayNotes.LeftOut(errTake.key,rec,30f).StartsWith("상자 (5,2):"),"production ErrandMove take: held shows '상자 꺼내기 Torch (5,2)', left-out keeps '상자 (5,2)'");
-  Check(Head(errSort)=="상자 정렬 (5,2)"&&Held(errSort).Contains("선택지 c2(상자 정렬 (5,2))을(를)"),"production ErrandMove sort: held shows '상자 정렬 (5,2)'");
+  Check(Head(errTake)=="상자 꺼내기 Torch (5,2)"&&WayNotes.LeftOut(errTake.key,rec,30f).StartsWith("상자 (5,2):"),"production ErrandMove take: head reads '상자 꺼내기 Torch (5,2)', left-out keeps '상자 (5,2)'");
+  Check(Head(errSort)=="상자 정렬 (5,2)","production ErrandMove sort: head reads '상자 정렬 (5,2)'");
   var sortMove=AIInventoryBulk.Moves(world,player,"bag",Entity.Null).FirstOrDefault(m=>m.mode=="sort_bag");
-  if(sortMove!=null){var sortCand=AIInventory.MenuCandidate(sortMove);Check(Head(sortCand)=="가방 정렬"&&Held(sortCand).Contains("선택지 c2(가방 정렬)을(를)"),"production AIInventoryBulk sort_bag produces literal head '가방 정렬'");}
+  if(sortMove!=null){var sortCand=AIInventory.MenuCandidate(sortMove);Check(Head(sortCand)=="가방 정렬","production AIInventoryBulk sort_bag produces literal head '가방 정렬'");}
  }
  static void CompletedInventoryMoveNoteChecks(){
   void RunSwap(World w, AIInventoryMove m){ var a=w.EntityManager.GetBuffer<ContainedObjectsBuffer>(m.fromEntity); var b=w.EntityManager.GetBuffer<ContainedObjectsBuffer>(m.toEntity); (a[m.from],b[m.to])=(b[m.to],a[m.from]); }
   string AlertFor(GearAlertItemFact evItem, List<GearItemFact> inv){
    return AIReportGear.GearAlertField(new ReportGearFacts{
-    Unix=2100,
     AlertEvents=new List<GearAlertEvent>{new GearAlertEvent{Id=1,Unix=1999,Trigger=evItem.Broken?"gear_broken":"gear_worn",Items=new List<GearAlertItemFact>{evItem}}},
     Inventory=new GearInventorySnapshot{Items=inv},
     RepairStation=new RepairStationSnapshot{HasKnown=true,KnownX=0,KnownY=0},
@@ -445,5 +441,220 @@ partial class Program {
    &&swapAlert=="방어구 CopperHelm[슬롯 9] 닳음 감지 뒤 교체됨(지금 칸 새것(내구도 100/100); 이전 조각은 슬롯 11로 옮김)",
    "CompletedNote: AICraft.HotbarSlotFor records direct swap via shared RecordSwap and renders alert: "+swapAlert);
   } finally { AIGearState.TestMaxDurability.Clear(); }
+ }
+ static void PreStowTrackingChecks(){
+  var selection=new LifeSelection{Branch="craft",Item="Torch",RequestedCount=3,Where="station:WoodenWorkBench@2,0"};
+  // 1. Zero-receipt stow, duplicate cursor key, changed cursor amount, and completion:
+  //    both produced(0-received) and Korean cursor Facts get the suffix; cursor ExecutionObservations are removed.
+  {
+   var(world,player,bag)=Setup();
+   var direct=AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",selection);
+   var skill=(CraftSkill)AICraft.Make(direct);skill.Start(world,player,0);skill.Tick(world,player,0);
+   bag[0]=Item(ObjectID.Wood,18);bag[50]=Item(ObjectID.Torch,4);
+   skill.Tick(world,player,1);
+   skill.Tick(world,player,2); // duplicate key cursor:4:0 must not duplicate facts or observations
+   bag[1]=Item(ObjectID.Torch,2);bag[50]=Item(ObjectID.Torch,2);
+   skill.Tick(world,player,3); // changed cursor amount cursor:2:2
+   bag[1]=Item(ObjectID.Torch,4);bag[50]=default;
+   skill.Tick(world,player,4);
+   string suffix=" (넣기 전 관측; 이후 main 수령 4 확인)";
+   var cursorFacts=skill.Facts.Where(f=>f.StartsWith("커서 ",StringComparison.Ordinal)).ToList();
+   Check(skill.Status==SkillStatus.Done&&skill.ConfirmedReceived==4
+    &&skill.Facts.Count(f=>f.StartsWith("produced ",StringComparison.Ordinal)&&f.EndsWith(suffix,StringComparison.Ordinal))==1
+    &&cursorFacts.Count==2&&cursorFacts.All(f=>f.EndsWith(suffix,StringComparison.Ordinal))
+    &&!skill.ExecutionObservations.Exists(x=>x.Contains("잔류")),
+    "pre-stow tracking (0-received + dup key + changed cursor): produced and both Korean cursor facts annotated, cursor exec obs removed ("+string.Join(" | ",skill.Facts)+")");
+  }
+  // 2. Partial receipt already present on first stow: produced fact (main received > 0) stays plain, Korean cursor fact gets suffix.
+  {
+   var(world,player,bag)=Setup();
+   var direct=AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",selection);
+   var skill=(CraftSkill)AICraft.Make(direct);skill.Start(world,player,0);skill.Tick(world,player,0);
+   bag[0]=Item(ObjectID.Wood,18);bag[1]=Item(ObjectID.Torch,2);bag[50]=Item(ObjectID.Torch,2);
+   skill.Tick(world,player,1);
+   bag[1]=Item(ObjectID.Torch,4);bag[50]=default;
+   skill.Tick(world,player,2);
+   string suffix=" (넣기 전 관측; 이후 main 수령 4 확인)";
+   Check(skill.Status==SkillStatus.Done
+    &&skill.Facts.Any(f=>f.StartsWith("produced ",StringComparison.Ordinal)&&f.Contains("main received 2")&&!f.Contains("넣기 전 관측"))
+    &&skill.Facts.Any(f=>f.StartsWith("커서 Torch 2개 잔류, main 가방 확보 2개",StringComparison.Ordinal)&&f.EndsWith(suffix,StringComparison.Ordinal))
+    &&!skill.ExecutionObservations.Exists(x=>x.Contains("잔류")),
+    "pre-stow tracking (partial receipt on stow): produced fact stays plain, Korean cursor fact annotated, cursor exec obs removed");
+  }
+  // 3. Mixed cost-unconfirmed, 0-received pending, and cursor stow:
+  //    pending and cursor exec obs are removed while ordinary cost-unconfirmed stays; pending/cost-unconfirmed Facts are not annotated.
+  {
+   var(world,player,bag)=Setup();
+   var direct=AICraft.ExactCandidate(world,player,AIObservation.Take(world,player,false),"",selection);
+   var skill=(CraftSkill)AICraft.Make(direct);skill.Start(world,player,0);skill.Tick(world,player,0);
+   bag[1]=Item(ObjectID.Torch,2);
+   skill.Tick(world,player,1); // cost-unconfirmed (no consumption yet)
+   bag[1]=default;
+   skill.Tick(world,player,4); // pending with ConfirmedReceived == 0
+   bag[0]=Item(ObjectID.Wood,18);bag[50]=Item(ObjectID.Torch,4);
+   skill.Tick(world,player,5); // stow + cursor:4:0
+   bag[1]=Item(ObjectID.Torch,4);bag[50]=default;
+   skill.Tick(world,player,6);
+   string suffix=" (넣기 전 관측; 이후 main 수령 4 확인)";
+   Check(skill.Status==SkillStatus.Done
+    &&skill.ExecutionObservations.Exists(x=>x.Contains("실제 재료 감소 미확인"))
+    &&!skill.ExecutionObservations.Exists(x=>x.Contains("잔류"))
+    &&!skill.ExecutionObservations.Exists(x=>x.Contains("결과 미확인; 시간만으로"))
+    &&skill.Facts.Any(f=>f.Contains("실제 재료 감소 미확인")&&!f.Contains("넣기 전 관측"))
+    &&skill.Facts.Any(f=>f.Contains("결과 미확인; 시간만으로")&&!f.Contains("넣기 전 관측"))
+    &&skill.Facts.Any(f=>f.StartsWith("커서 Torch 4개 잔류",StringComparison.Ordinal)&&f.EndsWith(suffix,StringComparison.Ordinal)),
+    "pre-stow tracking (cost-unconfirmed + 0-received pending + cursor): pending/cursor exec obs dropped, cost-unconfirmed kept, only stow/cursor facts annotated");
+  }
+ }
+ static void FacilityConfirmations(){
+  Setup();
+  AIGoals.Goal = new AIGoal { kind=GoalKind.Craft, item=ObjectID.Torch, count=1 };
+  AIExperience.Confirmations.Clear();
+  for(int n=0;n<3;n++){
+   var sk=new RepairProbeSkill(301+n, "craft:torch", 1);
+   var sel=new LifeSelection { Branch="craft", Item="Torch", Where="station:WoodenWorkBench@2,0", MatchesGoal=n!=1,
+    Goal=AIGoals.Goal, GoalRevision=AIGoals.GoalRevision, RequestedCount=1, OfferedCount=1 };
+   AILife.Starting(new AICandidate { kind="craft", life=sel, itemId=ObjectID.Torch },sk);
+   if(n==0) AIGoals.GoalRevision++;
+   AILife.Ended(sk);
+   AILife.Ended(sk);
+   Check(AIExperience.Confirmations.Count==(n==2?1:0),"facility success only for current matched selection, once "+n);
+  }
+  Check(AIExperience.Confirmations.Single()=="Torch|station:WoodenWorkBench@2,0","actual crafting station and item");
+ }
+ sealed class FarmFailProbeSkill : AISkill, ILifeResult
+ {
+  public int ConfirmedWork => 0;
+  public int RequestedWork => 3;
+  public int ConfirmedReceived => 0;
+  public string ResultStage => "changed_tiles";
+  public FarmFailProbeSkill(int run, string reason) { Run = run; Name = "씨앗 심기"; Key = "farm:plant:probe"; Status = SkillStatus.Failed; Reason = reason; }
+  public override bool Start(World server, Entity player, float now) => true;
+  public override BodyInput Tick(World server, Entity player, float now) => default;
+ }
+ static void FarmEndedSuppressionChecks(){
+  void RunPair(int currentRev, LifeSelection sel, int baseRun){
+   AIGoals.GoalRevision = currentRev;
+   AILife.TakeExecutionFailures();
+   for(int i=0;i<2;i++){
+    var sk = new FarmFailProbeSkill(baseRun + i, "심을 칸 없음");
+    AILife.Starting(new AICandidate { kind = "farm", key = sk.Key, life = sel }, sk);
+    AILife.Ended(sk);
+   }
+  }
+  // 1. Same-revision farm goal failure suppresses repeat reports while preserving s.Result and LifeResultFact.
+  Setup();
+  var farmGoal = new AIGoal { kind = GoalKind.Farm, mode = "plant", count = 3 };
+  AIGoals.Goal = farmGoal;
+  RunPair(20, new LifeSelection { Branch = "farm", Mode = "plant", Item = "HeartBerrySeed", MatchesGoal = true, Goal = farmGoal, GoalRevision = 20, RequestedCount = 3, OfferedCount = 3 }, 100);
+  var failuresSame = AILife.TakeExecutionFailures();
+  var obsSame = AILife.PeekUpperObs();
+  Check(failuresSame.Count == 0 && obsSame.Result != null && obsSame.Result.Branch == "farm" && obsSame.Result.Outcome == LifeResultOutcome.AllFailed && AIReportObs.RenderLifeResult(obsSame.Result).Contains("실패"),
+   "AILife.Ended farm suppression (same rev): no repeat report and the LifeResultFact (its rendered result) preserved");
+
+  // A skill started for an older goal keeps its original binding when it ends.
+  Setup();
+  AIGoals.Goal = farmGoal;
+  AIGoals.GoalRevision = 21;
+  var oldSkill = new FarmFailProbeSkill(200, "심을 칸 없음");
+  var oldSelection = new LifeSelection { Branch = "farm", Mode = "plant", Item = "HeartBerrySeed", MatchesGoal = true, Goal = farmGoal, GoalRevision = 21, RequestedCount = 3, OfferedCount = 3 };
+  AILife.Starting(new AICandidate { kind = "farm", key = oldSkill.Key, life = oldSelection }, oldSkill);
+  AIGoals.GoalRevision = 22;
+  AILife.Ended(oldSkill);
+  Check(oldSkill.ObservationGoalRevision == 21 && AILife.TakeExecutionFailures().Count == 0 && AILife.PeekUpperObs().Result == null,
+   "AILife.Ended keeps the old farm result out of the current goal and the repeat queue");
+
+  // 3. MatchesGoal == false farm failure is NOT suppressed even on the same revision.
+  Setup();
+  AIGoals.Goal = new AIGoal { kind = GoalKind.None };
+  RunPair(23, new LifeSelection { Branch = "farm", Mode = "plant", Item = "HeartBerrySeed", MatchesGoal = false, Goal = null, GoalRevision = 23, RequestedCount = 3, OfferedCount = 3 }, 300);
+  var failuresUnmatched = AILife.TakeExecutionFailures();
+  var obsUnmatched = AILife.PeekUpperObs();
+  Check(failuresUnmatched.Count == 1 && failuresUnmatched[0].GoalRev == 23 && failuresUnmatched[0].Run == 301 && obsUnmatched.Result != null && obsUnmatched.Result.Branch == "farm",
+   "AILife.Ended farm suppression (MatchesGoal=false): one repeat report and LifeResultFact preserved");
+ }
+ sealed class RepairProbeSkill : AISkill, ILifeResult
+ {
+  public int ConfirmedWork => 1;
+  public int RequestedWork => 1;
+  public int ConfirmedReceived { get; }
+  public string ResultStage => ConfirmedReceived > 0 ? "main 가방 수령 확인" : "repaired";
+  public RepairProbeSkill(int run, string key, int received = 0) { ConfirmedReceived = received; Run = run; Name = "장비 수리"; Key = key; Status = SkillStatus.Done; }
+  public override bool Start(World server, Entity player, float now) => true;
+  public override BodyInput Tick(World server, Entity player, float now) => default;
+ }
+ // Verifies batch repair (slots and all) passes AILife.ExecuteStale for both repair and station-walk candidates across sequential pins while blocking duplicate pin runs, stale revisions, and swapped items.
+ static void BatchRepairAILifeChecks()
+ {
+  Setup();
+  var batchGoal = new AIGoal { kind = GoalKind.Maintenance, mode = "repair", count = 1, slot = -1, slots = new[] { 4, 51 }, where = "station:SalvageAndRepairStation@2,0" };
+  AIGoals.Goal = batchGoal;
+  AIGoals.GoalRevision = 31;
+  AILife.OnGoalChanged();
+
+  var rg = new GoalRepairState { GoalRev = AIGoals.GoalRevision, IsBatch = true };
+  rg.Queue.Add(new RepairPin(4, "IronPick", 5, 11));
+  rg.Queue.Add(new RepairPin(51, "CopperSword", 3, 22));
+
+  // 1st pin (slot 4): both repair candidate and station walk candidate pass AILife.ExecuteStale.
+  var sel1 = AILife.Resolve(new LifeSelection { Branch = "maintenance", Mode = "repair", Item = "IronPick", Slot = 4, Where = "station:SalvageAndRepairStation@2,0" });
+  sel1.OfferedCount = 1;
+  var cand1 = new AICandidate { kind = "maintain", key = "maintain:repair:s4", life = sel1 };
+  var walk1 = new AICandidate { kind = "dig", key = "dig:2,0:s4", life = sel1.Copy() };
+  walk1.life.OfferedCount = 0;
+  bool firstRepairOk = AILife.ExecuteStale(cand1) == null;
+  bool firstWalkOk = AILife.ExecuteStale(walk1) == null;
+  var sk1 = new RepairProbeSkill(101, cand1.key);
+  AILife.Starting(cand1, sk1);
+  AILife.Ended(sk1);
+  bool firstRecorded = rg.RecordConfirmed(101, AIGoals.GoalRevision, repaired: true, slot: 4, itemId: "IronPick");
+
+  // Re-running 1st pin after confirmation is rejected by AILife.ExecuteStale for both repair and walk candidates.
+  bool firstRepeatBlocked = AILife.RequestSatisfied(sel1) && AILife.ExecuteStale(cand1) != null && AILife.ExecuteStale(walk1) != null;
+
+  // 2nd pin (slot 51): passes AILife.ExecuteStale for both repair and station walk under the same count=1 batch goal.
+  var sel2 = AILife.Resolve(new LifeSelection { Branch = "maintenance", Mode = "repair", Item = "CopperSword", Slot = 51, Where = "station:SalvageAndRepairStation@2,0" });
+  sel2.OfferedCount = 1;
+  var cand2 = new AICandidate { kind = "maintain", key = "maintain:repair:s51", life = sel2 };
+  var walk2 = new AICandidate { kind = "dig", key = "dig:2,0:s51", life = sel2.Copy() };
+  walk2.life.OfferedCount = 0;
+  bool secondRepairOk = !AILife.RequestSatisfied(sel2) && AILife.ExecuteStale(cand2) == null;
+  bool secondWalkOk = AILife.ExecuteStale(walk2) == null;
+  bool swappedRejected = !rg.CanRunPin(51, "IronSword", 3, 22) && rg.CanRunPin(51, "CopperSword", 3, 22);
+
+  // Stale goal revision is still rejected by AILife.ExecuteStale.
+  var staleSel = sel2.Copy();
+  staleSel.GoalRevision = AIGoals.GoalRevision - 1;
+  bool staleRevBlocked = AILife.ExecuteStale(new AICandidate { kind = "maintain", key = "maintain:repair:s51:old", life = staleSel }) != null;
+
+  var sk2 = new RepairProbeSkill(102, cand2.key);
+  AILife.Starting(cand2, sk2);
+  AILife.Ended(sk2);
+  bool secondRecorded = rg.RecordConfirmed(102, AIGoals.GoalRevision, repaired: true, slot: 51, itemId: "CopperSword");
+  bool secondDupIgnored = !rg.RecordConfirmed(102, AIGoals.GoalRevision, repaired: true, slot: 51, itemId: "CopperSword");
+  bool secondRepeatBlocked = AILife.RequestSatisfied(sel2) && AILife.ExecuteStale(cand2) != null;
+
+  // all=true batch repair with identical item kind in two distinct slots separates progress keys by slot.
+  var allGoal = new AIGoal { kind = GoalKind.Maintenance, mode = "repair", count = 1, slot = -1, item = ObjectID.CopperSword, all = true };
+  AIGoals.Goal = allGoal;
+  AIGoals.GoalRevision = 32;
+  AILife.OnGoalChanged();
+  var allSel1 = AILife.Resolve(new LifeSelection { Branch = "maintenance", Mode = "repair", Item = "CopperSword", Slot = 4, Where = "station:SalvageAndRepairStation@2,0" });
+  allSel1.OfferedCount = 1;
+  var allCand1 = new AICandidate { kind = "maintain", key = "maintain:repair:all:s4", life = allSel1 };
+  var allSk1 = new RepairProbeSkill(201, allCand1.key);
+  AILife.Starting(allCand1, allSk1);
+  AILife.Ended(allSk1);
+  var allSel2 = AILife.Resolve(new LifeSelection { Branch = "maintenance", Mode = "repair", Item = "CopperSword", Slot = 51, Where = "station:SalvageAndRepairStation@2,0" });
+  allSel2.OfferedCount = 1;
+  var allCand2 = new AICandidate { kind = "maintain", key = "maintain:repair:all:s51", life = allSel2 };
+  bool allSeparatesSameItemBySlot = AILife.ExecuteStale(allCand1) != null && AILife.ExecuteStale(allCand2) == null;
+
+  Check(firstRepairOk && firstWalkOk && firstRecorded && firstRepeatBlocked && batchGoal.count == 1
+   && secondRepairOk && secondWalkOk && swappedRejected && staleRevBlocked
+   && secondRecorded && secondDupIgnored && secondRepeatBlocked
+   && rg.IsCompleted && rg.DoneItems.Count == 2 && rg.RemainingSlots().Length == 0
+   && allSeparatesSameItemBySlot,
+   $"batch repair AILife integration: pin1={firstRepairOk && firstWalkOk && firstRecorded && firstRepeatBlocked}, pin2={secondRepairOk && secondWalkOk && secondRecorded && secondRepeatBlocked}, stale={staleRevBlocked}, swapped={swappedRejected}, allBySlot={allSeparatesSameItemBySlot}, done={rg.DoneItems.Count}, completed={rg.IsCompleted}");
  }
 }

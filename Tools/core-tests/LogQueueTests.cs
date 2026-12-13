@@ -203,23 +203,6 @@ public static class LogQueueTests
             var m = re.Match("[AIPlayerSpike] t=301.4 LOGQ 30s: " + new AILogQueue((k, l) => { }).WindowLine() + "; switch poll 20 files, longest round 0.3 ms");
             Program.Check(m.Success && m.Groups[1].Value.StartsWith("LOGQ 30s: lines 0 (0 KB), writer 0.0 ms, longest 0.0 ms, slow (>=30 ms) 0, queue max 0, now 0, dropped 0; main-thread post max 0.000 ms"),
                 "LQ7c. the LOGQ window line reads as a mod line (the logshape / hitch regexes): " + m.Groups[1].Value);
-
-            // the decision log: the old StreamWriter (Write prefix, WriteLine line) and the new kept text appended by a
-            // writer thread give the same file
-            string d = NewDir("dlog");
-            string oldF = Path.Combine(d, "old.log"), newF = Path.Combine(d, "new.log");
-            var entries = new[] { ("t=1.25 @Claude ", "DECISION #1 SEND x"), ("t=1.50 ", "SWITCH a -> b"), ("t=2.00 @Gemini ", "TEST-ONLY scene begin name=s1 단어") };
-            using (var sw = new StreamWriter(oldF, false, new UTF8Encoding(false), 1 << 16) { AutoFlush = false })
-                foreach (var e in entries) { sw.Write(e.Item1); sw.WriteLine(e.Item2); }
-            var rw = new AIRecordWriter(false);
-            rw.Replace(newF, "", AIRecordWriter.Utf8);
-            var sb = new StringBuilder();
-            foreach (var e in entries.Take(2)) sb.Append(e.Item1).Append(e.Item2).Append(Environment.NewLine);
-            rw.Append(newF, sb.ToString(), AIRecordWriter.Utf8); sb.Clear();
-            foreach (var e in entries.Skip(2)) sb.Append(e.Item1).Append(e.Item2).Append(Environment.NewLine);
-            rw.Append(newF, sb.ToString(), AIRecordWriter.Utf8);
-            rw.Stop(5000);
-            Program.Check(File.ReadAllBytes(oldF).SequenceEqual(File.ReadAllBytes(newF)), "LQ7d. decisionlog.on: the file written by the writer thread has the bytes the main-thread StreamWriter wrote");
         }
 
         // ---------------------------------------------------------------- LQ8 the C: stall: a slow sink against the post time
@@ -381,7 +364,7 @@ public static class LogQueueTests
             Program.Check(w.Exists(on) && seen < 1000, $"FW2b. without waiting for a round on purpose: seen {seen} ms after it was made (poll 20 ms)");
 
             // ---------------------------------------------------------------- FW3 random changes: snapshot = File.Exists
-            var names = new[] { "closefight.off", "decisionlog.on", "pin.off", "worldprobe.on", "minset.on", "combattrim.off", "craftscript.off", "chestsort.off", "goalcount-chests.on", "share.empty.on", "dodge.off", "detonate.on", "detonate.off", "testcmds.on" };
+            var names = new[] { "chestsort.off", "goalcount-chests.on", "share.empty.on", "dodge.off", "detonate.on", "detonate.off", "testcmds.on" };
             var paths = names.Select(n => Path.Combine(d, n)).ToArray();
             foreach (var p in paths) w.Exists(p);
             var rnd = new Random(7); int bad = 0;
@@ -499,9 +482,9 @@ public static class LogQueueTests
         // log's quit handler is the first one, so every line after it (later quit handlers) is flushed right after its post
         int onq = mod.IndexOf("private static void OnQuitLog()");
         string onqBody = onq < 0 ? "" : mod.Substring(onq, mod.IndexOf("\n    }\n", onq) - onq);
-        Program.Check(onqBody.Contains("_quitting = true;") && onqBody.Contains("FlushLog(\"quit\", 1000)") && onqBody.Contains("AITestSwitches.Close();")
+        Program.Check(onqBody.Contains("_quitting = true;") && onqBody.Contains("FlushLog(\"quit\", 1000)")
             && mod.Contains("if (_quitting && !_quitFlushGaveUp && !FlushLog(\"quit\", 1000)) _quitFlushGaveUp = true;"),
-            "LS4b. at quit: the queue is flushed, the decision log closed, and every later line (RECWRITE flush (quit), SCENE-STATS of the later quit handlers) is flushed after its post until one flush runs out");
+            "LS4b. at quit: the queue is flushed, and every later line (RECWRITE flush (quit), SCENE-STATS of the later quit handlers) is flushed after its post until one flush runs out");
         Program.Check(mod.Contains("LogQ.WriteDirect(AILogQueue.KLog, $\"[AIPlayerSpike] t={Time.realtimeSinceStartup:F1} LOGQ: flush ({why}) NOT finished in {timeoutMs} ms")
             && mod.Contains("try { string fw = AIFileFlags.Watch.TakeNotice(); if (fw != null) Log(fw); } catch { }")
             && dec.Contains("try { logSync = File.Exists(Path.Combine(Dir, \"logsync.on\")); } catch { }") && dec.Contains("AIPlayerSpikeMod.SetLogSync(logSync);") && mod.Contains("LogQ.Inline = on;"),
@@ -514,10 +497,7 @@ public static class LogQueueTests
         Program.Check(sw.Contains("private static class File\n    {\n        public static bool Exists(string path) => AIFileFlags.Exists(path);\n    }")
             && !sw.Contains("System.IO.File") && !sw.Contains("StreamWriter") && !sw.Contains("new FileInfo") && Regex.Matches(sw, @"\bFile\.(?!Exists\()").Count == 0
             && Regex.Matches(sw, @"File\.Exists\(").Count >= 18,
-            $"LS6. AITestSwitches: its {Regex.Matches(sw, @"File\.Exists\(").Count} File.Exists reads are the nested snapshot class (no other File member, no StreamWriter, no FileInfo: the decision log goes to a writer thread)");
-        Program.Check(sw.Contains("DlWriter.Append(_dlPath, _dlBuf.ToString(), AIRecordWriter.Utf8, 0, null, null, DlFailed);") && sw.Contains("DlWriter.Replace(path, \"\", AIRecordWriter.Utf8, null, DlFailed);")
-            && sw.Contains(".Append(line).Append(Environment.NewLine);") && sw.Contains("try { _dlWriter?.Stop(1000); } catch { }"),
-            "LS7. the decision log: created and appended on its own writer thread, the same line bytes, written at Close (quit: OnQuitLog; reload / unload: Shutdown) within 1 s");
+            $"LS6. AITestSwitches: its {Regex.Matches(sw, @"File\.Exists\(").Count} File.Exists reads are the nested snapshot class (no other File member, no StreamWriter, no FileInfo)");
         string cmds = Src("AIBody.Commands.cs"), ctl = Src("AITestControl.cs"), trace = Src("AIMoveTrace.cs"), store = Src("AICharacterStore.cs"), chat = Src("AIChatWindow.cs"), yes = Src("AIYesNo.cs"), combat = Src("AICombat.cs"), scn = Src("AISceneLog.cs");
         Program.Check(cmds.Contains("public static bool TestCommandsOn { get { try { return AIFileFlags.Exists(TestSwitchPath); } catch { return false; } } }")
             && ctl.Contains("fileOff = on && AIFileFlags.Exists(System.IO.Path.Combine(Dir, \"upper.off\"));")

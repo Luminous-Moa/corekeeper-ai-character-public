@@ -15,7 +15,7 @@ export const OLD_KEYS = ['agents', 'seats', 'bins'];
 const FIELDS = ['way', 'model', 'effort'];
 export const MODEL_RE = /^[A-Za-z0-9][\w.:-]*$/;   // never a leading '-' (it would read as a CLI flag)
 
-// The table in git: {characters, roles}, a fresh copy each time.
+// The table in git: {characters, roles, ways}, a fresh copy each time.
 export const defaults = () => JSON.parse(fs.readFileSync(path.join(HERE, 'defaults.json'), 'utf8'));
 
 // Where the user's settings are: AI_BRIDGE_CONFIG, else <bridge home>\config.json.
@@ -82,10 +82,9 @@ export const cliName = (way) => ({ 'claude-cli': 'claude', 'codex-cli': 'codex' 
 // The ways the table uses, each once.
 export const waysOf = (table) => [...new Set([...Object.values(table.characters), ...Object.values(table.roles)].map((e) => e.way))];
 
-// The model and effort a character (group 'characters') or role ('roles') takes on a way when only the way is given:
-// the role's own default for that way if defaults.json has one (front: an Opus), else the way's default.
-export function wayDefault(group, id, way, base = defaults()) {
-  return { ...(group === 'roles' ? base.roleWays?.[id]?.[way] : null) || base.ways?.[way] || {} };
+// Characters and roles share the way's default model and effort when setup omits the model.
+export function wayDefault(_group, _id, way, base = defaults()) {
+  return { ...base.ways?.[way] };
 }
 
 // A model whose name does not look like the way's company (Anthropic ways: claude-…; OpenAI ways: not claude-…), as

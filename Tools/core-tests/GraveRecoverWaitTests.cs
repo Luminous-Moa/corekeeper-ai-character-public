@@ -131,6 +131,25 @@ public static class GraveRecoverWaitTests
             && gr.Contains("Opened(s.Grave, s.GravePos, s.Lost, s.BagBeforeHit, bag, why, why == AIGraveRules.BagFullWhy, s.TidyEnd, true, null, s.GoneAt);")
             && gr.Contains("\"기술이 끊김(그때까지)\", fullDown, tidyEnd ?? \"\", final,"),
             "wiring 중요1: GoalDone runs the same wait after a cut (no sort in a fight), the record takes the final result; the cut's note is provisional for the step");
+        string ms = Src("AIBrain.MoveScript.cs"), gvr = Src(Path.Combine("Core", "AIGraveRules.cs"));
+        int holdsAt = ms.IndexOf("internal static bool MoveScriptGraveTidyHolds(", System.StringComparison.Ordinal);
+        int holdsEnd = holdsAt >= 0 ? ms.IndexOf("private static bool MoveTidyOwed(", holdsAt, System.StringComparison.Ordinal) : -1;
+        string holdsSrc = holdsAt >= 0 && holdsEnd > holdsAt ? ms.Substring(holdsAt, holdsEnd - holdsAt) : "";
+        Program.Check(holdsSrc.Length > 0
+            && !bs.Contains("_autoTidyTried") && !bs.Contains("_bagTidyRunning")
+            && !gr.Contains("_autoTidyTried") && !gr.Contains("_bagTidyRunning")
+            && !gvr.Contains("_autoTidyTried") && !gvr.Contains("_bagTidyRunning")
+            && !holdsSrc.Contains("_autoTidyTried") && !holdsSrc.Contains("_bagTidyRunning")
+            && !holdsSrc.Contains("AutoBagTidyPending"),
+            "wiring 자동 정렬 분리: BreakSkill.PickupNext, AIGrave.PendingWait, AIGraveRules and MoveScriptGraveTidyHolds do not read auto-tidy flags");
+        int tidyClassAt = ms.IndexOf("public sealed class BagTidySkill", System.StringComparison.Ordinal);
+        string tidySrc = tidyClassAt >= 0 ? ms.Substring(tidyClassAt) : "";
+        Program.Check(tidySrc.Contains("AIBrain.NoteBagTidyStart(server, player, _knownFull);")
+            && tidySrc.Contains("AIBrain.NoteBagTidyEnd();")
+            && tidySrc.Contains("public override bool SuppressFailureReport => IsAuto;")
+            && tidySrc.Contains("if (!IsAuto) AIPlanner.RecordFailure(")
+            && System.Text.RegularExpressions.Regex.Matches(tidySrc, @"(?<!AIPlanner\.)\bRecordFailure\(").Count == 6,
+            "wiring BagTidySkill: marks start/end, suppresses auto failure reports, and routes all 5 parent RecordFailure sites through !IsAuto gate");
 
         // 검수1 중요2: nothing came for a full bag — the step's note and stall say the reason and the place as lost_on_down does
         string goneFull = AIGraveRules.GoneNothingText(-96, 89, lost) + AIGraveRules.FullSuffix("tile:-96,89");
@@ -266,7 +285,7 @@ public static class GraveRecoverWaitTests
         // 결함 2: a part back is said as a part (#11 2826, #15 3579 read it as '다 회수')
         bool dpart = AIGraveRules.Done(true, true, lost, beforeHit, part, out string npart);
         Program.Check(dpart && npart.Contains("일부만 돌아옴, 다 회수 아님(안 돌아옴: Fiber 2") && AIDownLossRules.RecoveryText(new DownLoss { Recovered = D(("Wood", 1)), Missing = D(("Fiber", 2)) }) == "일부만 돌아옴 — 다 회수 아님, 못 들어온 것: Fiber 2"
-            && Src("AIGoalText.cs").Contains("잃은 물건이 다 돌아오거나 더 들어오지 않으면 끝 — 못 들어온 것은 lost_on_down의 missing") && !Src("AIGoalText.cs").Contains("가방이 늘면 끝"),
+            && Src("Core/AIGoalText.cs").Contains("잃은 물건이 다 돌아오거나 더 들어오지 않으면 끝 — 못 들어온 것은 lost_on_down의 missing") && !Src("Core/AIGoalText.cs").Contains("가방이 늘면 끝"),
             "결함 2: the completion note, lost_on_down's recovery and the goal text say a part is not all: " + npart);
 
         // 결함 3: the wait cut by a down while the bag had no room (live 4116) — the ground fields too

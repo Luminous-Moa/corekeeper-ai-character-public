@@ -510,9 +510,9 @@ public static class CombatRangeTests
                 && AICombatHandoff.ScriptTakes(cat) && AICombatHandoff.HasBody(cat) && AICombatHandoff.Word(cat) == "⑦r-range",
                 "CRT handoff: a melee + straight-shot kind with RangeKnown is ⑦r — the valve passes it, the script takes it; without (combatrange.off / not straight / boss / another attack) ⑦c as before");
             Program.Check(AICombatHandoff.Answer(CombatHandBranch.Stuck, cat) == CombatHandAnswer.Flee && AICombatHandoff.Answer(CombatHandBranch.NonHealthCannotFlee, cat) == CombatHandAnswer.FightOn
-                && AICombatHandoff.CannotFleeAnswer(cat, true) == CombatHandAnswer.FightOn && AICombatHandoff.CannotFleeAnswer(cat, false) == CombatHandAnswer.Hold && AICombatHandoff.FleeRestAnswer(cat, false) == CombatHandAnswer.Hold
-                && AICombatHandoff.CannotFleeAnswer(catOff, true) == CombatHandAnswer.FleeRetry,
-                "CRT answers ⑦r: no progress → run away; no way to run → fight on (no melee weapon: hold); the rest → hold; ⑦c still tries the flight again");
+                && AICombatHandoff.CannotFleeAnswer(cat, true) == CombatHandAnswer.FightOn && AICombatHandoff.CannotFleeAnswer(cat, false) == CombatHandAnswer.Hold
+                && AICombatHandoff.CannotFleeAnswer(catOff, true) == CombatHandAnswer.FightOn && AICombatHandoff.CannotFleeAnswer(catOff, true, true) == CombatHandAnswer.FleeRetry,
+                "CRT answers ⑦r/⑦c: ⑦r and ⑦c fight on with a weapon when flight is blocked; bossFlee forces FleeRetry");
             // the real Shaman record through the kind test
             AIGameFacts.Monster(3051, 0, out var g51);
             var ks = g51.attacks.ConvertAll(a => a.kind);
@@ -521,13 +521,12 @@ public static class CombatRangeTests
         }
 
         // ---- the wiring
-        string se = Code(Src("AICombatSense.cs")), sk = Code(Src("AICombatScriptSkill.cs")), fl = Code(Src("AICombatScriptSkill.Flee.cs")), rg = Code(Src("AICombatScriptSkill.Range.cs")), rr = Code(Src("AIRangeRead.cs")), fs = Code(Src("AIFightSkill.cs")), sw = Code(Src("AICombatSwitch.cs"));
-        Program.Check(se.Contains("if (k.Known && k.Range) { try { AIRangeRead.Read(em, e, player, f.Pos, st.T, now, f, st.TickRate > 0f ? 1f / st.TickRate : 0f); } catch { } }") && se.Contains("RangeKnown = AICombatSwitch.Range && k.RangeP != null && k.RangeP.Straight && AIRangeRead.StraightOf(em, e)")
+        string se = Code(Src("AICombatSense.cs")), sk = Code(Src("AICombatScriptSkill.cs")), fl = Code(Src("AICombatScriptSkill.Flee.cs")), rg = Code(Src("AICombatScriptSkill.Range.cs")), rr = Code(Src("AIRangeRead.cs")), sw = Code(Src("AICombatSwitch.cs"));
+        Program.Check(se.Contains("if (k.Known && k.Range) { try { AIRangeRead.Read(em, e, player, f.Pos, st.T, now, f, st.TickRate > 0f ? 1f / st.TickRate : 0f); } catch { } }") && se.Contains("RangeKnown = k.RangeP != null && k.RangeP.Straight && AIRangeRead.StraightOf(em, e)")
             && se.Contains("k.RangeP = RangeProfile.FromFacts(gm);") && rr.Contains("f.RangeAimMe = AIJumpRead.Resolve(em, c.aimingAtEntity) == player;") && rr.Contains("var dir = new float2(c.shootDirection.x, c.shootDirection.z);")
-            && fs.Contains("t.phase = AIRangeRead.TellPhase(r); t.phaseLeft = Left(r.internalTimer, now);")
             && rr.Contains("if (f.RangePhase == RangePhase.Shot && c.shotsDone <= 0) { f.RangePhase = RangePhase.Windup; f.RangeFinal = true; f.RangeLeft = 0f; }")
             && rr.Contains("c.timeBetweenShots, c.attackDuration, c.allowReAimingWhileShooting);"),
-            "CRT wiring (3.4 '원거리'): the sense reads the range state every frame (the phase, the aim at me resolved, the shot's line), the kind's profile from the record, the valve's RangeKnown; the decision model's tell read is AIRangeRead's");
+            "CRT wiring (3.4 '원거리'): the sense reads the range state every frame (the phase, the aim at me resolved, the shot's line), the kind's profile from the record, the valve's RangeKnown");
         int rd = fl.IndexOf("bool rDodge = RangeDodge(server, player, now, sense, \"flee\", out float2 rMove);"), sws = fl.IndexOf("switch (AICombatFlee.EndStep(");
         Program.Check(rd > 0 && sws > rd && fl.Contains("if (rDodge && !_rLast.Waits) return RangeFleeInput(server, player, sense, rMove, now);")
             && fl.IndexOf("if (rDodge)\n        {") > fl.IndexOf("if (target != null && JumpKind(target))") && fl.IndexOf("if (rDodge)\n        {") < fl.IndexOf("bool attackOn = target != null")
@@ -539,7 +538,7 @@ public static class CombatRangeTests
             && rg.Contains("if (gap < c.Kind.RangeP.Need + c.Kind.RangeP.ReactPad && along > -0.5f) t = 0f;") && rg.Contains("_rSeenBy[f.E] = _rm.ShotN;"),
             "CRT wiring (검수 8 I3 · S23): over the fighting body (the fight, the hold, the flight tried again — after its keep-out), the shot's dodge through Arbitrate (the melee dodge first, the swing kept while clear); only a line within reach is picked; the shots seen per shooter");
         Program.Check(rg.Contains("COMBAT-SCRIPT dodge kind=range go fight=#") && rg.Contains("COMBAT-SCRIPT dodge kind=range end fight=#") && rg.Contains("moved={(_rMoved ? 1 : 0)}") && rg.Contains("hit={(_rHit ? 1 : 0)}")
-            && sw.Contains("range = !AIFileFlags.Exists(Path.Combine(dir, \"combatrange.off\"));"),
-            "CRT wiring (6.3 'dodge kind='): the go / end lines (moved, hit) for the tally; AIPlayers/combatrange.off turns the take off");
+            && !sw.Contains("combatrange.off"),
+            "CRT wiring (6.3 'dodge kind='): the go / end lines (moved, hit) for the tally; combatrange.off removed (always enabled)");
     }
 }

@@ -531,6 +531,27 @@ public static class AIWallData
         }
         return -1;
     }
+
+    // Reads damaged/live wall tile entity healths in a window in one ECS query (avoids per-tile query overhead).
+    public static Dictionary<int2, int> WallEntityHealthsInWindow(World server, int2 center, int radius)
+    {
+        var map = new Dictionary<int2, int>();
+        if (server == null || !server.IsCreated) return map;
+        var em = server.EntityManager;
+        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<TileCD>(), ComponentType.ReadOnly<HealthCD>(), ComponentType.ReadOnly<LocalTransform>()))
+        using (var ents = q.ToEntityArray(Allocator.Temp))
+        {
+            foreach (var e in ents)
+            {
+                var t = em.GetComponentData<TileCD>(e);
+                if (t.tileType != TileType.wall) continue;
+                int2 p = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
+                if (math.abs(p.x - center.x) > radius || math.abs(p.y - center.y) > radius) continue;
+                map[p] = em.GetComponentData<HealthCD>(e).health;
+            }
+        }
+        return map;
+    }
 }
 
 // ------------------------------------------------------------------------------------------ farm press cells

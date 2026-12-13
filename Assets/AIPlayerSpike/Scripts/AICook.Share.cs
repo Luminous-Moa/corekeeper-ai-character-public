@@ -33,7 +33,13 @@ public static partial class AICook
         // Only a remembered tile needs an object ID. A partial entity elsewhere has no bearing on the memory.
         return S.pots.TryGetValue(t, out var memory) && memory.MatchesId(em.GetComponentData<ObjectDataCD>(e).objectID);
     }
-    public static List<PotMem> KnownPots() => new List<PotMem>(S.pots.Values);   // 제작대-놓기: places (AIPlaceGoal)
+    public static List<PotMem> KnownPots()
+    {
+        var res = new List<PotMem>();
+        foreach (var m in S.pots.Values)
+            if (!AIShare.IsBaseGone(BoardKey(m), m.seenUnix)) res.Add(m);
+        return res;
+    }
 
     private static bool MatchesKnown(PotView pot, string where) =>
         Known(pot) != null && (string.IsNullOrEmpty(where) || PotKey(pot) == where);
@@ -54,7 +60,7 @@ public static partial class AICook
     // a pot known in a shared base: no pot is made or placed
     internal static bool KnowsAnyPot()
     {
-        foreach (var m in S.pots.Values) if (InBase(m)) return true;
+        foreach (var m in S.pots.Values) if (InBase(m) && !AIShare.IsBaseGone(BoardKey(m), m.seenUnix)) return true;
         return false;
     }
 
@@ -311,6 +317,10 @@ public static partial class AICook
     {
         try
         {
+            var gone = new List<int2>();
+            foreach (var kv in s.pots)
+                if (AIShare.IsBaseGone(BoardKey(kv.Value), kv.Value.seenUnix)) gone.Add(kv.Key);
+            foreach (var t in gone) { s.pots.Remove(t); AIMemory.MarkDirty(); }
             foreach (var b in AIShare.Board.Stations.Values)
             {
                 if (!b.Pot || !AIShare.InSharedBase(b.X, b.Y)) continue;
@@ -318,7 +328,7 @@ public static partial class AICook
                 if (s.pots.ContainsKey(t) || !Enum.TryParse(b.Kind, out ObjectID id)) continue;
                 s.pots[t] = new PotMem { id = id, tile = t, seenUnix = b.SeenMs / 1000, heard = true };
                 AIMemory.MarkDirty();
-                AIPlayerSpikeMod.Log($"COOK: pot {id} at ({t.x},{t.y}) known from the board ({b.SeenBy}); state unknown until seen");
+                AIPlayerSpikeMod.Log($"COOK: pot {id} at ({t.x},{t.y}) known from the board ({(string.IsNullOrEmpty(b.SeenBy) ? "base sync" : b.SeenBy)}); state unknown until seen");
             }
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("cook: board pots read failed", e); }

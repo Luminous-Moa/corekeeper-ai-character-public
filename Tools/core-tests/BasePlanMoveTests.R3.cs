@@ -26,7 +26,7 @@ public static partial class BasePlanMoveTests
         int sp = run.IndexOf("bool StartPlace(World server, Entity player, float now, bool restore)", StringComparison.Ordinal);
         int end = run.IndexOf("_ph = restore ? Ph.Restore : Ph.Place;", sp, StringComparison.Ordinal);
         string fail = sp > 0 && end > sp ? run.Substring(sp, end - sp) : "";
-        Program.Check(fail.Contains("!wall &&") && fail.Contains("if (!restore)") && fail.Contains("return StartPlace(server, player, now, true);") && fail.Contains("RestoreFailed(server, player, now, rec, m, why);")
+        Program.Check(fail.Contains("!wall &&") && fail.Contains("if (!restore)") && fail.Contains("return StartPlace(server, player, now, true);") && fail.Contains("RestoreFailed(server, player, now, rec, m, why, place);")
                       && !fail.Contains("AIBaseTidyRun.Retried("),
             "BASEPLANMOVE R3 A9 (game): a place that does not start — the target → the put back; the put back → the nearest free tile, then held (told once), never the retry ladder; a wall gets no 1 s tries");
     }

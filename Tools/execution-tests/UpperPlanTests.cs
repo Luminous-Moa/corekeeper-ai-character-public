@@ -123,7 +123,7 @@ public static class UpperPlanTests
 
         // the scene as it was: another report (#31, fight_end) was on the way when the take ended
         TakeThenFollow();
-        AIPlanner.RequestReplan(Harness.World, Harness.Player, "fight_end fixture");
+        AIPlanner.RequestReplan(Harness.World, Harness.Player, EventRecord.ReplanMoveScriptStall("fight_end fixture", Array.Empty<string>()));
         int first = AIPlanner.ReqReportForTest;
         EndTake(1);
         check(AIPlanner.Cur.Plan.Paused != null && AIPlanner.Pending && AIPlanner.Cur._pauseReport == 0,
@@ -181,7 +181,7 @@ public static class UpperPlanTests
 
             // Actual separate inventory store goal end (OwnsGoal == true) reads MovedForGoal == 7 on its own end without overwriting PlanHeld.Done
             AIPlanner.Cur.HeldK3Source = null;
-            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Store, ObjectID.Wood, "Wood", 5, "host", "base");
+            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Store, ObjectID.Wood, "Wood", 5, "separate-store", "base");
             var storeGoal = AIGoals.Goal;
             AIInventory.MovedForGoalFn = g => ReferenceEquals(g, storeGoal) ? 7 : 0;
             AIGoals.EndGoal(Harness.World, Harness.Player, 12f, AIGoals.EndIn(StepPath.Finished, "", "done"), EndOrder.ClearStopReport, "completed");
@@ -353,7 +353,7 @@ public static class UpperPlanTests
         AIPlanner.Orders.Add(oDeclinedGoal, null);
         AIPlanner.OrderReportForTest(16);
         HoldPlan("llm:gemini#92", new List<PlanStep> { new PlanStep("gather", "Wood", 10), new PlanStep("follow", null, 0) }, firstReport: 92);
-        AIGoals.SetGoal(w, p, GoalKind.Follow, ObjectID.None, "", 0, "host");
+        AIGoals.SetGoal(w, p, GoalKind.Follow, ObjectID.None, "", 0, "other-goal");
         AIPlanner.ApplyKeepAskForTest(w, p, 52f,
             new PlanAnswerJ { decision = "keep", order = "follow", why = "재개 시도" },
             new PlanAnswer { Decision = "keep" },

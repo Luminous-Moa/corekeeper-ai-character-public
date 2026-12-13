@@ -46,8 +46,10 @@ public static class FarmHoeRuleTests
         {
             string f = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs");
             string src = File.Exists(f) ? File.ReadAllText(f) : "";
-            int tick = src.IndexOf("public override BodyInput Tick(", src.IndexOf("public partial class FarmSkill", StringComparison.Ordinal), StringComparison.Ordinal);
-            string body = tick < 0 ? "" : src.Substring(tick, Math.Max(0, src.IndexOf("private int SelectedHotbar(", tick, StringComparison.Ordinal) - tick));
+            string fs = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.Skills.cs");
+            string skills = File.Exists(fs) ? File.ReadAllText(fs) : "";
+            int tick = skills.IndexOf("public override BodyInput Tick(", skills.IndexOf("public partial class FarmSkill", StringComparison.Ordinal), StringComparison.Ordinal);
+            string body = tick < 0 ? "" : skills.Substring(tick, Math.Max(0, skills.IndexOf("private int SelectedHotbar(", tick, StringComparison.Ordinal) - tick));
             // farmflow C1 (2026-11-15): the order of Tick is Core/AIFarmFlow.cs; FarmSkill's IFarmGame members (in body) are its steps
             string fl = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "Core", "AIFarmFlow.cs");
             string flow = File.Exists(fl) ? File.ReadAllText(fl) : "";
@@ -59,18 +61,18 @@ public static class FarmHoeRuleTests
                 && flow.IndexOf("g.SettledDone();", StringComparison.Ordinal) > 0 && flow.IndexOf("bool changed = g.SettleWait();", StringComparison.Ordinal) > flow.IndexOf("if (now - PressAt < Wait)", StringComparison.Ordinal)
                 && !body.Contains("AIFarm.TileStale(server, player, _selection, _i);")
                 && body.Contains("if (RangeAct) BeginRange(server, player, t, now);")                       // R at each tool press
-                && !src.Contains("DugAround(")
+                && !src.Contains("DugAround(") && !skills.Contains("DugAround(")
                 && src.Contains("AIFarmHoeRule.Judge(RuleStamp(before), RuleStamp(now), by)")
                 && src.Contains("changed before its turn [")                                                // diagnosis line 1
-                && src.Contains("FARM PRESS #")                                                             // the press line
-                && src.Contains("if (!AIFarm.IsPlot(n)) { AIFarm.NotePlot(n); noted++; }");
+                && skills.Contains("FARM PRESS #")                                                          // the press line
+                && skills.Contains("if (!AIFarm.IsPlot(n)) { AIFarm.NotePlot(n); noted++; }");
             Program.Check(ok, "HR5. AIFarm.cs: each tool press reads its area R, settled before Note and before a re-press; TileStale gets the run's sets; side digs noted as plots; the press line and the diagnosis line");
 
             // HR7 (farmhoe 3 / farmrange 2): side changes taken only from a press that did its work; counted once (_counted
             // in SettleRange and Note) and only inside the selection's area (N1); a harm stops the run; the request reached
             // stops pressing; the start check logs its refusals (L5)
-            int settle = src.IndexOf("private bool SettleRange(", StringComparison.Ordinal);   // farmfix A: returns whether the area changed
-            string sa = settle < 0 ? "" : src.Substring(settle, Math.Max(0, src.IndexOf("private int SelectedHotbar(", settle, StringComparison.Ordinal) - settle));
+            int settle = skills.IndexOf("private bool SettleRange(", StringComparison.Ordinal);   // farmfix A: returns whether the area changed
+            string sa = settle < 0 ? "" : skills.Substring(settle, Math.Max(0, skills.IndexOf("private int SelectedHotbar(", settle, StringComparison.Ordinal) - settle));
             int take = sa.IndexOf("bool work = _rangeExact ? AIFarmRange.DidWork(r, _act, Seeding)", StringComparison.Ordinal),
                 gate = sa.IndexOf("var take = work ? AIFarmRange.Taken(r, _act, Seeding) : new AIFarmRange.Result();", StringComparison.Ordinal),   // farmrange 5 L2
                 add = sa.IndexOf("_run.Dug.Add(n);", StringComparison.Ordinal);
@@ -81,7 +83,7 @@ public static class FarmHoeRuleTests
                 && sa.Contains("if (_act == \"harvest\" && AIFarm.InSelectionArea(_selection, n) && _counted.Add(n)) { _done++; counted++; ActOk(n); }")
                 && sa.Contains("if (_act == \"water\" && AIFarm.InSelectionArea(_selection, n) && _counted.Add(n)) { _done++; counted++; ActOk(n); }")
                 && sa.Contains("_run.Harvested.Add(n); AIFarm.NoteHarvest(1);")                              // the hoe's harvest counts, any owner
-                && src.Contains("if (!_counted.Add(t)) return;")
+                && skills.Contains("if (!_counted.Add(t)) return;")
                 && sa.Contains("if (r.Bad && _rangeExact)") && flow.Contains("if (g.BadStop != null) return FarmAct.Finish(FarmEnd.Failed, FarmStop.BadStop);")
                 && flow.Contains("case FarmStop.BadStop: o.Why = badStop; break;") && body.Contains("_selection != null ? _selection.Requested : 0, _badStop);")   // farmflow C2: Act through AIFarmFlow.Out
                 && flow.Contains("if (g.Requested > 0 && g.Done >= g.Requested) return FarmAct.Finish(FarmEnd.Done, FarmStop.Requested);")
@@ -93,8 +95,8 @@ public static class FarmHoeRuleTests
             // HR8 (farmrange 5): H1 — R from the formula (the game's start compared only) and the aim held again after a walk;
             // M1 — a tile this run changed counts only when Satisfied; L2 — only this press's kind is taken; L3·L7 — water
             // removal and slime warn without stopping; L5 — the stop reason has no tiles; L1 — the size buffer length checked
-            int br = src.IndexOf("private void BeginRange(", StringComparison.Ordinal);
-            string bra = br < 0 ? "" : src.Substring(br, Math.Max(0, src.IndexOf("private bool SettleRange(", br, StringComparison.Ordinal) - br));
+            int br = skills.IndexOf("private void BeginRange(", StringComparison.Ordinal);
+            string bra = br < 0 ? "" : skills.Substring(br, Math.Max(0, skills.IndexOf("private bool SettleRange(", br, StringComparison.Ordinal) - br));
             bool ok8 = bra.Contains("_rangeStart = formula;") && !bra.Contains("_rangeStart = r.GameStartRead ? r.GameStart")
                 && flow.Contains("if (reAim) TileAt = now;")   // farmrange 6: the re-aim after a walk now goes through AIFarmApproach (FA5)
                 && flow.Contains("if (byThisRun && g.Satisfied()) { g.DoneByArea(); return Next(g, now); }")

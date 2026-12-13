@@ -93,22 +93,8 @@ public static class AIPlanRules
     // An event reaches the next report while watching, or always when it is the planner's own (재검수 R5).
     public static bool EventKept(bool watching, bool force) => watching || force;
 
-    private const string ObservationPrefix = "실행 관측(";
-    public static string ExecutionObservation(string text) => ObservationPrefix + text + ")";
-    // the goal's completion observation ("실행 관측([…] 목표 조건 관측: {words})"): once a step result carries the same words (why_ended,
-    // the one place of its reason), that event line is dropped from the events not yet sent
+    // Prefix for goal completion condition observations in lower-layer execution text and upper report rendering.
     public const string GoalObservedHead = "목표 조건 관측: ";
-    public static int DropResultObservation(List<string> pending, string words)
-    {
-        if (pending == null || string.IsNullOrEmpty(words)) return 0;
-        string tail = GoalObservedHead + words + ")";
-        return pending.RemoveAll(e => e != null && e.StartsWith(ObservationPrefix, StringComparison.Ordinal) && e.EndsWith(tail, StringComparison.Ordinal));
-    }
-    public static int CancelSkillObservations(List<string> pending, string skillName)
-    {
-        string head = skillName + ":";
-        return pending.RemoveAll(e => e != null && e.StartsWith(ObservationPrefix, StringComparison.Ordinal) && e.Contains(head));
-    }
 
     // A plan is left running without its goal (the goal was cleared outside the plan: three failed decisions, the cost
     // cap, no API key — 재검수 작은 지적 3): stop it like a failed step.
@@ -218,45 +204,230 @@ public static class AIPlanRules
     }
 }
 
-// 실기 D8 (2026-11-09): words that go into a report once (gear_alert, smelt_alert). Taken when a report is built and kept
-// with that report until an answer to it is taken (Answered); when the report is lost — its answer dropped, the request
-// failed, cut by /ai hold or /ai stop — they are put back in front of any newer words (Lost), so the upper LLM sees
-// them in a report it really answers, once. The same words are never joined twice.
-public sealed class ReportAlert
+// Immutable-snapshot queue for one-shot report alerts: Pending waits for the next report, InFlight rides the active report.
+// Answered clears InFlight; Lost restores InFlight ahead of Pending with optional key deduplication.
+public sealed class AlertEventQueue<T> where T : class
 {
-    public string Pending { get; private set; }    // for the next report
-    public string InFlight { get; private set; }   // carried by the report on the way
+    private readonly List<T> _pending = new List<T>();
+    private readonly List<T> _inFlight = new List<T>();
 
-    public void Add(string text) => Pending = Join(Pending, text);
+    public bool HasPending => _pending.Count > 0;
+    public bool HasInFlight => _inFlight.Count > 0;
+    public IReadOnlyList<T> Pending => Array.AsReadOnly(_pending.ToArray());
+    public IReadOnlyList<T> InFlight => Array.AsReadOnly(_inFlight.ToArray());
 
-    // The words for the report being built now (null when none). Words of an earlier report not settled yet go too.
-    public string Take()
+    private static string JoinText(List<T> items, Func<T, string> textOf)
     {
-        Lost();
-        string a = Pending; Pending = null; InFlight = a;
-        return a;
+        if (items == null || items.Count == 0 || textOf == null) return "";
+        string acc = null;
+        for (int i = 0; i < items.Count; i++)
+        {
+            string seg = textOf(items[i]) ?? "";
+            if (seg.Length == 0) continue;
+            if (string.IsNullOrEmpty(acc)) acc = seg;
+            else if (acc.IndexOf(seg, StringComparison.Ordinal) >= 0) continue;
+            else if (seg.IndexOf(acc, StringComparison.Ordinal) >= 0) acc = seg;
+            else acc = acc + " / " + seg;
+        }
+        return acc ?? "";
     }
 
-    public void Answered() => InFlight = null;
-
-    public void Lost()
+    public void Add(T item, Func<T, string> keyOf = null)
     {
-        if (InFlight == null) return;
-        Pending = Join(InFlight, Pending); InFlight = null;
+        if (item == null) return;
+        if (keyOf != null)
+        {
+            string key = keyOf(item) ?? "";
+            if (key.Length > 0)
+            {
+                string acc = JoinText(_pending, keyOf);
+                if (acc.Length > 0)
+                {
+                    if (acc.IndexOf(key, StringComparison.Ordinal) >= 0) return;
+                    if (key.IndexOf(acc, StringComparison.Ordinal) >= 0)
+                    {
+                        _pending.Clear();
+                        _pending.Add(item);
+                        return;
+                    }
+                }
+            }
+        }
+        _pending.Add(item);
     }
 
-    public void Clear() { Pending = null; InFlight = null; }
-
-    // 제련 겹침 L1: the words waiting for the next report counted again — replaced (null: none wait any more); the report on the way
-    // keeps its own (InFlight)
-    public void ReplacePending(string text) => Pending = string.IsNullOrEmpty(text) ? null : text;
-
-    public static string Join(string a, string b)
+    public void ReplacePending(IEnumerable<T> items)
     {
-        if (string.IsNullOrEmpty(a)) return string.IsNullOrEmpty(b) ? null : b;
-        if (string.IsNullOrEmpty(b) || a.Contains(b)) return a;
-        if (b.Contains(a)) return b;
-        return a + " / " + b;
+        _pending.Clear();
+        if (items == null) return;
+        foreach (var item in items)
+            if (item != null) _pending.Add(item);
+    }
+
+    public List<T> Take(Func<T, T> clone = null, Func<T, string> keyOf = null)
+    {
+        Lost(keyOf);
+        _inFlight.Clear();
+        _inFlight.AddRange(_pending);
+        _pending.Clear();
+        var res = new List<T>(_inFlight.Count);
+        for (int i = 0; i < _inFlight.Count; i++)
+            res.Add(clone != null ? clone(_inFlight[i]) : _inFlight[i]);
+        return res;
+    }
+
+    public void Answered() => _inFlight.Clear();
+
+    public void Lost(Func<T, string> keyOf = null)
+    {
+        if (_inFlight.Count == 0) return;
+        if (keyOf != null)
+        {
+            string inText = JoinText(_inFlight, keyOf);
+            string pendText = JoinText(_pending, keyOf);
+            if (pendText.Length == 0)
+            {
+                _pending.Clear();
+                _pending.AddRange(_inFlight);
+            }
+            else if (inText.Length == 0)
+            {
+                // Pending already carries all non-empty segments.
+            }
+            else if (inText.IndexOf(pendText, StringComparison.Ordinal) >= 0)
+            {
+                _pending.Clear();
+                _pending.AddRange(_inFlight);
+            }
+            else if (pendText.IndexOf(inText, StringComparison.Ordinal) >= 0)
+            {
+                // Pending already contains the full InFlight display in order.
+            }
+            else
+            {
+                var merged = new List<T>(_inFlight.Count + _pending.Count);
+                merged.AddRange(_inFlight);
+                merged.AddRange(_pending);
+                _pending.Clear();
+                _pending.AddRange(merged);
+            }
+        }
+        else
+        {
+            var merged = new List<T>(_inFlight.Count + _pending.Count);
+            merged.AddRange(_inFlight);
+            merged.AddRange(_pending);
+            _pending.Clear();
+            _pending.AddRange(merged);
+        }
+        _inFlight.Clear();
+    }
+
+    public void Clear()
+    {
+        _pending.Clear();
+        _inFlight.Clear();
+    }
+}
+
+public enum ChestPlaceEventKind { Silent = 0, Allowed = 1, Skipped = 2, PlacingLost = 3 }
+public enum ChestPlaceWho { Llm = 0, Host = 1, Test = 2 }
+public enum ChestSkipKind { None = 0, HasEmpty = 1, Unknown = 2, NoWant = 3, HasRoom = 4 }
+public enum ChestAllowKind { None = 0, UnusedWait = 1, GroupFull = 2, AllFull = 3 }
+
+// Immutable structured fact for chest craft/place skip, allow, and placing-lost judgements.
+public sealed class ChestSkipNote
+{
+    private static readonly IReadOnlyList<string> EmptyCoordsList = Array.AsReadOnly(new string[0]);
+    public static readonly ChestSkipNote Silent = new ChestSkipNote(ChestPlaceEventKind.Silent);
+
+    public ChestPlaceEventKind Kind { get; }
+    public ChestPlaceWho Who { get; }
+    public bool IsCraft { get; }
+    public string Item { get; }
+    public int Count { get; }
+    public ChestSkipKind SkipKind { get; }
+    public int EmptyTotal { get; }
+    public IReadOnlyList<string> EmptyCoords { get; }
+    public bool EmptyMore { get; }
+    public int PlacingCount { get; }
+    public int UnknownCount { get; }
+    public ChestRoleFact RoomRole { get; }   // HasRoom: the role of the chest with room (None: a base with no roles)
+    public int RoomX { get; }
+    public int RoomY { get; }
+    public int RoomFree { get; }
+    public string RoomItem { get; }
+    public ChestAllowKind AllowKind { get; }
+    public int Group { get; }
+    public int UnusedWaiting { get; }
+    public int RoledEmpty { get; }
+    public string FullItem { get; }
+    public int RepeatCount { get; }
+    public bool IsSilent => Kind == ChestPlaceEventKind.Silent;
+
+    public ChestSkipNote(
+        ChestPlaceEventKind kind,
+        ChestPlaceWho who = ChestPlaceWho.Llm,
+        bool isCraft = false,
+        string item = "",
+        int count = 0,
+        ChestSkipKind skipKind = ChestSkipKind.None,
+        int emptyTotal = 0,
+        IReadOnlyList<string> emptyCoords = null,
+        bool emptyMore = false,
+        int placingCount = 0,
+        int unknownCount = 0,
+        ChestRoleFact roomRole = null,
+        int roomX = 0,
+        int roomY = 0,
+        int roomFree = 0,
+        string roomItem = "",
+        ChestAllowKind allowKind = ChestAllowKind.None,
+        int group = -1,
+        int unusedWaiting = 0,
+        int roledEmpty = 0,
+        string fullItem = "",
+        int repeatCount = 0)
+    {
+        Kind = kind;
+        Who = who;
+        IsCraft = isCraft;
+        Item = item ?? "";
+        Count = count;
+        SkipKind = skipKind;
+        EmptyTotal = emptyTotal;
+        if (emptyCoords == null || emptyCoords.Count == 0)
+        {
+            EmptyCoords = EmptyCoordsList;
+        }
+        else
+        {
+            var copy = new string[emptyCoords.Count];
+            for (int i = 0; i < emptyCoords.Count; i++) copy[i] = emptyCoords[i] ?? "";
+            EmptyCoords = Array.AsReadOnly(copy);
+        }
+        EmptyMore = emptyMore;
+        PlacingCount = placingCount;
+        UnknownCount = unknownCount;
+        RoomRole = roomRole ?? ChestRoleFact.None;
+        RoomX = roomX;
+        RoomY = roomY;
+        RoomFree = roomFree;
+        RoomItem = roomItem ?? "";
+        AllowKind = allowKind;
+        Group = group;
+        UnusedWaiting = unusedWaiting;
+        RoledEmpty = roledEmpty;
+        FullItem = fullItem ?? "";
+        RepeatCount = repeatCount;
+    }
+
+    public ChestSkipNote WithRepeat(int repeatCount)
+    {
+        if (repeatCount < 2 || repeatCount == RepeatCount) return this;
+        return new ChestSkipNote(
+            Kind, Who, IsCraft, Item, Count, SkipKind, EmptyTotal, EmptyCoords, EmptyMore, PlacingCount,
+            UnknownCount, RoomRole, RoomX, RoomY, RoomFree, RoomItem, AllowKind, Group, UnusedWaiting, RoledEmpty, FullItem, repeatCount);
     }
 }
 
@@ -268,15 +439,20 @@ public sealed class PlanStep
     public int MaxCount; // gather only: explicit user ceiling; -1 is absent (Count remains a target)
     public int MaxOrder; // originating HostOrder id of the explicit ceiling; -1 asks for unambiguous resolution
     public int Keep, Slot; // inventory reserve and exact source slot; -1 when unspecified
+    public int[] Slots; // maintain repair: ordered explicit slots list; null when unspecified
+    public bool All; // maintain repair: repair all items under auto-repair durability threshold
+    public bool SlotsInvalid; // true when raw slots input failed shape validation
+    public bool AllInvalid; // true when raw all input failed boolean validation
+    public bool AllGiven; // true when raw all key was explicitly given as a boolean
+    public bool CountGiven; // true when raw count key was explicitly present
     public string Where;   // 제작대-놓기: goto / place (a place identifier, Core/AIPlaces); null when none
     public string CountIs; // 목표 수 규칙: gather / craft "total" / "more" as the answer gave it; null = the default (AIGoalCount.Resolve)
     // 채집 손 규칙 K1 (handrule-design 제작 쪽 K1, H5): a gather step the craft side puts in (K3) — MaxSeconds: it ends 'done' after
     // that many seconds (-1 none, K4); By: who put it in ("craft-K3"); FromAbove: the upper side decided the trip (Q1 lines
     // 1 · 2 · 4 · C, no Q2). The planner copies them onto the goal (AIPlanner.ApplyStepExtras); defaults: a step as before
     public int MaxSeconds = -1; public string By; public bool FromAbove;
-    // 상자분류정리 K3 (design.md 3-6): a chest craft / place step the chest check passes over — null: not marked; "": passed over, said
-    // with the chest step judged before it; else the event words. Set only behind chestsort.on (AIChestSortPlan.Apply); not in Text
-    public string ChestSkip;
+    // Chest craft/place step skip mark: null = not marked; ChestSkipNote.Silent = passed over with prior judged step; else judged fact.
+    public ChestSkipNote ChestSkip;
     // 상자분류정리 K5 (design.md 4-3-2 1): an LLM store step into the main base (SortScope Full) marked when the plan comes — the where stays as
     // written (the report, the decision record and PlanResult show it); the step-start gate puts it into role chests. Not in Text
     public bool StoreRoute;
@@ -292,7 +468,69 @@ public sealed class PlanStep
     public PlanStep Of;
     public PlanStep Origin => Of ?? this;
     public PlanStep(string d, string item, int count, string where = null, int keep = -1, int slot = -1, string mode = null, string second = null, int maxCount = -1, int maxOrder = -1) { Mode = AILifeGoalForm.Text(mode); Second = AILifeGoalForm.Text(second); Do = d; Item = item; Count = count; Where = string.IsNullOrEmpty(where) || where == "null" ? null : where; Keep = keep; Slot = slot; MaxCount = maxCount; MaxOrder = maxOrder; }
-    public string Text => (string.IsNullOrEmpty(Item) || Item == "null" ? Do : Count > 0 ? $"{Do} {Item} {Count}" : $"{Do} {Item}") + (Where != null ? " " + Where : "") + (Keep >= 0 ? $" keep={Keep}" : "") + (Slot >= 0 ? $" slot={Slot}" : "") + (Mode != null ? " mode=" + Mode : "") + (Second != null ? " second=" + Second : "") + ((Do == "farm" || Do == "cook") && Count > 0 && AILifeGoalForm.Text(Item) == null ? $" count={Count}" : "") + (MaxCount >= 0 ? $" max_count={MaxCount}(명시 상한)" : "") + (MaxOrder >= 1 ? $" max_order={MaxOrder}" : "") + (CountIs != null ? " count_is=" + CountIs : "") + (MaxSeconds >= 0 ? $" max_s={MaxSeconds}" : "") + (!string.IsNullOrEmpty(By) ? " by=" + By : "") + (FromAbove ? " 위에서정함" : "");
+    public PlanStep Copy() => CopyOf(this);
+
+    public static PlanStep CopyOf(PlanStep src)
+    {
+        if (src == null) return null;
+        var c = new PlanStep(src.Do, src.Item, src.Count, src.Where, src.Keep, src.Slot, src.Mode, src.Second, src.MaxCount, src.MaxOrder);
+        c.Slots = AIMaintenanceScript.CopySlots(src.Slots);
+        c.All = src.All;
+        c.SlotsInvalid = src.SlotsInvalid;
+        c.AllInvalid = src.AllInvalid;
+        c.AllGiven = src.AllGiven;
+        c.CountGiven = src.CountGiven;
+        c.CountIs = src.CountIs;
+        c.MaxSeconds = src.MaxSeconds;
+        c.By = src.By;
+        c.FromAbove = src.FromAbove;
+        c.ChestSkip = src.ChestSkip;
+        c.StoreRoute = src.StoreRoute;
+        c.WhereByCode = src.WhereByCode;
+        c.Covered = src.Covered;
+        c.Of = CopyOf(src.Of);
+        return c;
+    }
+    public string Text => (string.IsNullOrEmpty(Item) || Item == "null" ? Do : Count > 0 ? $"{Do} {Item} {Count}" : $"{Do} {Item}") + (Where != null ? " " + Where : "") + (Keep >= 0 ? $" keep={Keep}" : "") + (Slot >= 0 ? $" slot={Slot}" : "") + (Slots != null && Slots.Length > 0 ? " slots=" + string.Join(",", Slots) : "") + (All ? " all=true" : "") + (Mode != null ? " mode=" + Mode : "") + (Second != null ? " second=" + Second : "") + ((Do == "farm" || Do == "cook") && Count > 0 && AILifeGoalForm.Text(Item) == null ? $" count={Count}" : "") + (MaxCount >= 0 ? $" max_count={MaxCount}(명시 상한)" : "") + (MaxOrder >= 1 ? $" max_order={MaxOrder}" : "") + (CountIs != null ? " count_is=" + CountIs : "") + (MaxSeconds >= 0 ? $" max_s={MaxSeconds}" : "") + (!string.IsNullOrEmpty(By) ? " by=" + By : "") + (FromAbove ? " 위에서정함" : "");
+}
+
+// A step named in an event: the plan step as it was then (a PlanStep.CopyOf copy) or the goal's values then (GoalRefFact). Text
+// draws the words at render time from those values, so a later change of the plan or the goal does not change the event.
+public enum StepRefKind { None, Plan, Goal }
+public sealed class StepRefFact
+{
+    public static readonly StepRefFact None = new StepRefFact(StepRefKind.None, null, null);
+    public static readonly IReadOnlyList<StepRefFact> NoneList = System.Array.AsReadOnly(new StepRefFact[0]);
+    public StepRefKind Kind { get; }
+    private readonly PlanStep _step;
+    public GoalRefFact Goal { get; }
+    // the plan step's values (a fresh copy each read; null for a goal or none)
+    public PlanStep Step => PlanStep.CopyOf(_step);
+    private StepRefFact(StepRefKind kind, PlanStep step, GoalRefFact goal) { Kind = kind; _step = step; Goal = goal; }
+    public static StepRefFact Of(PlanStep step) => step == null ? None : new StepRefFact(StepRefKind.Plan, PlanStep.CopyOf(step), null);
+    public static StepRefFact Of(GoalRefFact goal) => goal == null ? None : new StepRefFact(StepRefKind.Goal, null, goal);
+    public string Text => Kind == StepRefKind.Plan ? _step.Text : Kind == StepRefKind.Goal ? Goal.Text : "";
+    public bool IsNone => Kind == StepRefKind.None;
+    public static IReadOnlyList<StepRefFact> List(IEnumerable<PlanStep> steps)
+    {
+        var l = new List<StepRefFact>();
+        if (steps != null) foreach (var s in steps) l.Add(Of(s));
+        return l.Count == 0 ? NoneList : l.AsReadOnly();
+    }
+    // a list kept by an event: the same entries (each is never changed) in a list of its own; null entries are None
+    public static IReadOnlyList<StepRefFact> Copy(IReadOnlyList<StepRefFact> src)
+    {
+        if (src == null || src.Count == 0) return NoneList;
+        var arr = new StepRefFact[src.Count];
+        for (int i = 0; i < src.Count; i++) arr[i] = src[i] ?? None;
+        return System.Array.AsReadOnly(arr);
+    }
+    public static List<string> Texts(IReadOnlyList<StepRefFact> refs)
+    {
+        var l = new List<string>();
+        if (refs != null) for (int i = 0; i < refs.Count; i++) l.Add(refs[i]?.Text ?? "");
+        return l;
+    }
 }
 
 public sealed partial class AIPlanQueue
@@ -379,7 +617,22 @@ public sealed partial class AIPlanQueue
     }
     (int Report, string Head, string Why) _stopAnswer;
     string StoppedWhyFor(int lastDecisionReport)
-        => _stopAnswer.Report > 0 && _stopAnswer.Report == lastDecisionReport && ReferenceEquals(_stopAnswer.Why, StoppedWhy) ? $"{_stopAnswer.Head}, {AIStepResult.AnswerPointer(_stopAnswer.Report)}" : StoppedWhy;
+        => StoppedWhyPointer(lastDecisionReport, out string pre, out string post) > 0
+            ? pre + AIStepResult.AnswerPointer(_stopAnswer.Report) + post
+            : StoppedWhy;
+
+    public int StoppedWhyPointer(int lastDecisionReport, out string ptrPre, out string ptrPost)
+    {
+        if (!IsHeld && StoppedWhy != null && _stopAnswer.Report > 0 && _stopAnswer.Report == lastDecisionReport && ReferenceEquals(_stopAnswer.Why, StoppedWhy))
+        {
+            ptrPre = $"{_stopAnswer.Head}, ";
+            ptrPost = "";
+            return _stopAnswer.Report;
+        }
+        ptrPre = "";
+        ptrPost = "";
+        return 0;
+    }
 
     public void Clear() { InterleaveReset("clear"); Held = null; RestartStep = null; _steps.Clear(); ByCode.Clear(); CodeKind.Clear(); Source = null; Index = -1; Paused = null; }
 

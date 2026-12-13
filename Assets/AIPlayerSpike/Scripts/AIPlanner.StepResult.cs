@@ -24,7 +24,9 @@ public static partial class AIPlanner
         }
         x.At = Time.realtimeSinceStartup; x.Unix = UnixNow;
         x.Carried = CarriedIds(x.Source);   // the orders its source follows now (Settle's OrderNote closes them after this)
-        x.Basis = Basis.Of(x).Words;
+        var basis = Basis.Of(x);
+        x.Basis = basis.Words;
+        x.BasisReason = basis.Reason;
         var r = AIStepResult.Decide(x);
         // a plan step's goal cleared outside the plan: its end was the last end (Cleared) — the Orphaned result, made as before, takes
         // what the report shows of it, so the end is shown once (not for an older end of the same plan)
@@ -55,7 +57,7 @@ public static partial class AIPlanner
         if (inPlan && r.Holds)
         {
             handled = CodeHandles(server, player, r, trigger, now);
-            k3Asks = !handled && K3Flow.Asks(AITestSwitches.CraftScript, trigger, S.Plan, S.K3);
+            k3Asks = !handled && K3Flow.Asks(trigger, S.Plan, S.K3);
         }
         RunSteps(server, player, r, AIStepResult.SettleSteps(r, inPlan, inPlan && !S.Plan.HasNext, handled, k3Asks), new SettleRun { Trigger = trigger, Done = done, Ended = ended, Queue = queue });
     }
@@ -100,15 +102,15 @@ public static partial class AIPlanner
                     if (S.Plan.Count > 1) trigger = "plan_done";
                     // a report sent while this plan ran is on the way (실게임3 M1): its answer is not stale for this end, and the plan_done /
                     // goal_done call is owed instead of sent — the answer decides (AIPlanRules.OwedCallGoes)
-                    if (_req != null && S._reqPlanSource != null && S._reqPlanSource == S.Plan.Source) { S._planEndedSource = S.Plan.Source; S._owedPlanTrigger = trigger; }
-                    AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: plan of {S.Plan.Count} steps done{(S._owedPlanTrigger != null ? $" (report #{_reqReport} about it on the way: {trigger} owed, not sent)" : "")}");
-                    if (S.Plan.Count > 1) AddEvent($"계획 {S.Plan.Count}단계를 모두 끝냄", true);   // the last step's own line (EventLine) names it
+                    if (HasWaitingRequest && S.Delivery.PlanSource != null && S.Delivery.PlanSource == S.Plan.Source) { S._planEndedSource = S.Plan.Source; S._owedPlanTrigger = trigger; }
+                    AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: plan of {S.Plan.Count} steps done{(S._owedPlanTrigger != null ? $" (report #{S.Delivery.ReportId} about it on the way: {trigger} owed, not sent)" : "")}");
+                    if (S.Plan.Count > 1) AddEventRecord(EventRecord.PlanAllDone(S.Plan.Count, S.Plan.Source, r.Unix, r.GoalRev), force: true, preserveGoalRev: true);   // the last step's own line (EventLine) names it
                     BagTidyPlanDone(S.Plan.Source);   // 안 쓰는 물건 정리 X2: the end report's tidy_ask mark (가), the plan's stash names end
                     S.Plan.Clear();
                     break;
                 case SettleStep.IdleStart:
                     // 사용자 플레이 3 A2: a plan / goal ended well with auto off — the idle work starts, so the periodic look keeps asking
-                    if (AITestSwitches.CraftScript && AIIdleWork.StartAfterDone(Auto, ended, S.Plan.Active, AIBrain.Goal.IsReal, S.Idle.Active, r.Source)) IdleStart(server, player, $"{r.Step}: 끝남", true);
+                    if (AIIdleWork.StartAfterDone(Auto, ended, S.Plan.Active, AIBrain.Goal.IsReal, S.Idle.Active, r.Source)) IdleStart(server, player, $"{r.Step}: 끝남", true);
                     break;
             }
         }
@@ -127,9 +129,9 @@ public static partial class AIPlanner
     private static bool CodeHandles(World server, Entity player, StepResult r, string trigger, float now)
     {
         if (r.Path == StepPath.CannotStart) return false;
-        if (S.Plan.IsFirst(S.Plan.Current) && K1PutBack(server, player, now, "blocked", r.Path == StepPath.Orphaned ? r.What : $"{trigger}: {r.What}")) { r.Handling = "제자리로 되돌림"; return true; }
+        if (S.Plan.IsFirst(S.Plan.Current) && K1PutBack(server, player, now, "blocked", K1PutBackKind.StepEnded, trigger: trigger, detail: r.What, orphaned: r.Path == StepPath.Orphaned)) { r.Handling = StepHandling.K1PutBack; return true; }
         if (r.Path == StepPath.Orphaned) return false;
-        if (RouteBlocked(server, player, trigger, r.What, out bool retriedOtherChest)) { if (retriedOtherChest) r.Handling = "다른 상자로 다시"; return true; }
+        if (RouteBlocked(server, player, trigger, r.What, r.GoalRev, out bool retriedOtherChest)) { if (retriedOtherChest) r.Handling = StepHandling.RetriedOtherChest; return true; }
         return false;
     }
 
@@ -164,10 +166,21 @@ public static partial class AIPlanner
     // before Hold, while the plan still runs at the step it is held at (the walk reads the running plan) — the claims stay.
     private static void HoldNow(World server, Entity player, StepResult r, float now)
     {
-        string text = S.Plan.Current?.Text ?? r.Step, ground = AIAreaVerdict.Sign(r);
-        int n = S.HoldLine.text == text ? S.HoldLine.n + 1 : 1;
-        if (n >= 2 && r.Path == StepPath.AreaEnd) r.Change = ground == S.HoldLine.ground ? "땅이 지난 막힘 때와 같음" : "땅이 지난 막힘 때와 달라짐";
-        S.HoldLine = (text, n, ground); r.Nth = n;
+        string text = S.Plan.Current?.Text ?? r.Step;
+        int n = 0;
+        if (r.Path == StepPath.Unconfirmed)
+        {
+            if (S.HoldLine.text != text) S.HoldLine = (text, 0, default);
+            r.Nth = 0;
+        }
+        else
+        {
+            var ground = AIAreaVerdict.Sign(r);
+            n = S.HoldLine.text == text ? S.HoldLine.n + 1 : 1;
+            if (n >= 2 && r.Path == StepPath.AreaEnd && !string.IsNullOrEmpty(ground.tiles) && ground.tiles == S.HoldLine.ground.tiles)
+                r.Change = ground.layers == S.HoldLine.ground.layers ? "땅이 지난 막힘 때와 같음" : "땅이 지난 막힘 때와 달라짐";
+            S.HoldLine = (text, n, ground); r.Nth = n;
+        }
         AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: held at step {S.Plan.Index + 1}/{S.Plan.Count} '{text}' (nth {n}); the rest waits for the answer ({S.Plan.Rest().Count} steps)");
         if (!S.Plan.WalkFits(AIShare.MyWalk)) PublishShareWalk(server, player);
         S.Plan.Hold(r, now);
@@ -213,7 +226,8 @@ public static partial class AIPlanner
     private static void RecordLast(StepResult r)
     {
         LastEnd = r;
-        AIPlayerSpikeMod.Log($"STEP-RESULT {AIAgent.Cur.Name}: {(r.InPlan ? $"{r.PlanAt}/{r.PlanOf} " : "")}'{r.Step}' {r.Outcome}{(r.DoneM >= 0 ? $" (된 칸 {r.DoneN}/{r.DoneM})" : "")}{(r.Cls != "" ? " cls=" + r.Cls : "")} trigger={r.Trigger ?? "-"}{(r.Handling != "" ? " handling=" + r.Handling : "")}{(r.By != EndBy.None ? $" (the Cleared end by={r.By} → {r.Path})" : "")}");
+        string handling = AIStepResult.HandlingWord(r.Handling);
+        AIPlayerSpikeMod.Log($"STEP-RESULT {AIAgent.Cur.Name}: {(r.InPlan ? $"{r.PlanAt}/{r.PlanOf} " : "")}'{r.Step}' {r.Outcome}{(r.DoneM >= 0 ? $" (된 칸 {r.DoneN}/{r.DoneM})" : "")}{(r.Cls != "" ? " cls=" + r.Cls : "")} trigger={r.Trigger ?? "-"}{(handling != "" ? " handling=" + handling : "")}{(r.By != EndBy.None ? $" (the Cleared end by={r.By} → {r.Path})" : "")}");
     }
 
     // A goal that ended outside Settle (a replace, a hold, /ai stop, /ai goal 없음, a code restart, a new plan whose first step cannot
@@ -224,10 +238,10 @@ public static partial class AIPlanner
     // Its orders: the ones the goal was set with, the ones its source follows now, and ordersBefore (read before the ending place
     // closed them: /ai stop). byAnswer: the answer being applied made this end — the end takes that answer (last_decision's report and
     // why), and why_ended points to last_decision for its reason.
-    internal static StepResult NoteCleared(AIGoal g, string outcome, EndBy by, string why, float at, bool sameAgain = false, int[] ordersBefore = null, bool byAnswer = false)
+    internal static StepResult NoteCleared(AIGoal g, string outcome, EndBy by, string why, float at, bool sameAgain = false, int[] ordersBefore = null, bool byAnswer = false, int goalRev = 0)
     {
         if (g == null || !g.IsReal || K3SideOwns(g.source)) return null;
-        var r = AIStepResult.Cleared(outcome, by, why, string.IsNullOrEmpty(g.stepText) ? g.Text : g.stepText, g.source, at, UnixNow, AIStepResult.OrdersOf(g.hostOrders, CarriedIds(g.source), ordersBefore));
+        var r = AIStepResult.Cleared(outcome, by, why, string.IsNullOrEmpty(g.stepText) ? g.Text : g.stepText, g.source, at, UnixNow, AIStepResult.OrdersOf(g.hostOrders, CarriedIds(g.source), ordersBefore), goalRev);
         r.SameAgain = sameAgain; r.Ended = EndedOf(g);
         if (byAnswer && LastAnswer != null) { r.Answer = LastAnswer.Report; r.AnswerWhy = LastAnswer.Why; }
         LastEnd = r;
@@ -237,7 +251,7 @@ public static partial class AIPlanner
 
     // the values of a goal as it ends (StepResult.Ended: AIGoals.EndIn, NoteCleared); the bridge reads them as body goal_facts.last
     internal static EndedGoal EndedOf(AIGoal g)
-        => g == null || !g.IsReal ? null : new EndedGoal { Do = AIGoalKinds.Of(g.kind)?.WireName ?? "", Item = g.item == ObjectID.None ? "" : g.item.ToString(), Mode = g.mode ?? "", Slot = g.slot };
+        => g == null || !g.IsReal ? null : new EndedGoal { Do = AIGoalKinds.Of(g.kind)?.WireName ?? "", Item = g.item == ObjectID.None ? "" : g.item.ToString(), Mode = g.mode ?? "", Slot = g.slot, Slots = g.slots != null ? (int[])g.slots.Clone() : null, All = g.all };
 
     // a goal source an answer's set gives (the set branch of the answer apply: "llm:<member>#<report>"), of the answer last_decision holds
     internal static bool IsAnswerSource(string source) => LastAnswer != null && source == $"llm:{AIAgent.Cur.Id}#{LastAnswer.Report}";
@@ -251,25 +265,20 @@ public static partial class AIPlanner
     // the words of a goal set with this source: the plan's step now when the plan owns it (ApplyStepExtras sets the step it started)
     internal static string StepTextOf(string source) => S.Plan.Owns(source) && S.Plan.Current != null ? StepShown(S.Plan.Current) : "";
 
-    // one short event line per result; a result pushed out before its report went turns its short line into the detailed one. The
-    // goal's completion observation with the result's own words (its completion basis, a range's verdict words) is not said twice.
+    // Structured step result event: removes matching goal-condition observations from both Pending and InFlight,
+    // then appends an immutable EventKind.StepResult record; AIReportEvents.RenderEvents decides short vs detailed by LatestResultEventSeq.
     private static void AddResultEvent(StepResult r)
     {
-        AIPlanRules.DropResultObservation(_events, r.What);
-        AIPlanRules.DropResultObservation(_events, r.Basis);
-        int i = S.LastEventLine == null ? -1 : _events.FindLastIndex(x => ReferenceEquals(x, S.LastEventLine));   // the line this put in (not one with the same words)
-        if (i >= 0 && S.LastEventOf != null) _events[i] = AIStepResult.EventLine(S.LastEventOf, true);
-        string line = AIStepResult.EventLine(r, false);
-        AddEvent(line, true);
-        S.LastEventLine = line; S.LastEventOf = r;
+        if (r == null) return;
+        int removed = S.Events.RemovePendingAndInFlight(ev => AIReportEvents.GoalConditionMatchesResult(ev, r));
+        if (removed > 0) AIPlayerSpikeMod.Log($"PLANNER: dropped {removed} goal-condition obs matching result '{r.Shown}' (goalRev={r.GoalRev})");
+        AddEventRecord(EventRecord.FromStepResult(r), force: true, preserveGoalRev: true);
     }
 
-    // An order event (OnOrderChanged): a change an answer made points to last_decision (AIHostOrders.EventWhy) and keeps, by its line,
-    // which answer it came from and its words in full (AIOrderEvents: a report built later shows it by its own last_decision)
-    private static void AddOrderEvent(HostOrder o, string why)
+    // Structured order state-change event: carries pointer eligibility, answer report, head code, and raw reason as values
+    // so AIReportEvents.RenderEvents renders pointer vs full purely from f.LastDecisionReport.
+    private static void AddOrderEvent(HostOrder o, string why, string wasSource)
     {
-        string line = $"호스트 지시 #{o.Id}을 {o.State}({AIHostOrders.EventWhy(o, why)})", full = $"호스트 지시 #{o.Id}을 {o.State}({why})";
-        AddEvent(line, true);
-        if (_events.Count > 0 && ReferenceEquals(_events[_events.Count - 1], line)) AIOrderEvents.Note(line, o.NoteReport, full);
+        AddEventRecord(EventRecord.FromOrderChanged(o, why, wasSource, UnixNow, AIBrain.GoalRevision), force: true);
     }
 }

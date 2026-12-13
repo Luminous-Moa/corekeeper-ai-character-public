@@ -17,10 +17,9 @@
 // deserialised, and written back from the server player entity periodically and on leave.
 //
 // Body skills (AIBody.cs): one input executor; idle = stand still. Test commands (host only): /ai look, inv,
-// goto me|x z, mine [x z|ore], attack, stop, walktest (old STEP3 pattern), route a|b (diagnostic input route).
+// goto me|x z, mine [x z|ore], stop, walktest (old STEP3 pattern), route a|b (diagnostic input route).
 //
-// Action selection (AIDecisions.cs): "/ai goal <item> N | 탐험 | 따라와 | 없음" — the decisions model (DecisionsSettings.provider) picks one candidate
-// action at a time from what the AI sees; the matching body skill runs. No goal = no API calls.
+// Scripts choose an action from what the AI sees and run the matching body skill.
 //
 // Several AI characters (AIAgents.cs, 2026-11-04): one per chatroom member (claude, gpt, gemini, grok), each its own thin
 // world on 127.0.0.1:7778+i, character file, playerGuid, memory and brain. Commands take a member: "/ai gemini goal 탐험",
@@ -192,7 +191,6 @@ public partial class AIPlayerSpikeMod : IMod
     {
         _quitting = true;
         if (!FlushLog("quit", 1000)) _quitFlushGaveUp = true;
-        try { AITestSwitches.Close(); } catch { }   // the decision log's last second (Shutdown, which closed it, does not run at quit)
     }
     // the lines posted so far are in Player.log (at most timeoutMs). When they are not, one line says so — written at once
     // on this thread past the queue (구현 2, review 2: behind a stuck writer it would never show)
@@ -231,14 +229,6 @@ public partial class AIPlayerSpikeMod : IMod
         // and the post; the write itself is the writer thread's, in the LOGQ 30 s line)
         using (AIFrameProf.S("log")) Emit(AILogQueue.KLog, $"[AIPlayerSpike] t={Time.realtimeSinceStartup:F1} {Who}{msg}");
         AIFrameProf.Logged(msg.Length);
-        // TEST ONLY decision log (AIPlayers/decisionlog.on): the decision, switch and skill lines in the same file as the
-        // whole inputs, so one file tells what was asked, answered and done
-        // 치트모드-전투보완 7: the scene marks (TEST-ONLY scene begin|end) too, so that file can be cut by scene
-        if (AITestSwitches.DecisionLog && (msg.StartsWith("DECISION #") || msg.StartsWith("SWITCH ") || msg.StartsWith("SKILL ") || AITestRules.IsSceneLine(msg)))
-        {
-            AITestSwitches.Write(msg);
-            if (AITestRules.IsSceneLine(msg)) AITestSwitches.Flush();   // 실기 1판 D6: a scene mark is on the disk at once
-        }
     }
 
     public static void LogError(string msg, Exception e = null)
@@ -343,7 +333,6 @@ public partial class AIPlayerSpikeMod : IMod
     public void Shutdown()
     {
         try { AIDecisionsApi.FlushUsage(); } catch (Exception e) { LogError("usage flush failed", e); }   // 7-실기2분석 A1: the last usage stays
-        AITestSwitches.Close();   // 실기 1판 D6: the decision log's buffered tail is written
         AIChatScreenLayer.Shutdown();
         AIInfoPanel.Shutdown();
         DisposeAll("mod shutdown");
@@ -381,7 +370,12 @@ public partial class AIPlayerSpikeMod : IMod
             try { AIBaseArea.Frame(hosted, server); } catch (Exception e) { LogError("basearea frame failed", e); }
         // 모드성능 S3 (설계 4-2 3, 5-1): the shared path worker before the members' ticks — the home distance maps in lanes (the combat lane
         // first, borrowing the preparations' share it takes this frame), within Path(T) of the frame
-        if (hosted) { try { using (AIFrameProf.Top("path")) AIPathWorker.Frame(server); } catch (Exception e) { LogError("path worker frame failed", e); } }
+        if (hosted)
+        {
+            _wasHostedForDebt = true;
+            if (!string.IsNullOrEmpty(WorldIdNow)) AIDigFillDebtBook.EnsureWorld(WorldIdNow, Time.realtimeSinceStartup);
+            try { using (AIFrameProf.Top("path")) AIPathWorker.Frame(server); } catch (Exception e) { LogError("path worker frame failed", e); }
+        }
         // Every member has its own state machine; members that are off just sit in Stage.Disabled.
         // charsave 구현 3 (review G2): out of the hosted game every member leaves this frame — one records flush after the last
         if (!hosted) LeaveGroupBegin();
@@ -409,11 +403,18 @@ public partial class AIPlayerSpikeMod : IMod
                 if (_stage == Stage.Walking)
                 {
                     a.TickMsSum += tickMs; a.TickN++; if (tickMs > a.TickMsMax) a.TickMsMax = tickMs;
-                    AIFrameProf.AgentState(a.Name, AIBrain.DecisionOnTheWay, AIBrain.DecisionAge, AIBrain.Preparing, AIPlanner.OnTheWay);
+                    AIFrameProf.AgentState(a.Name, AIBrain.Preparing, AIPlanner.OnTheWay);
                 }
             }
         }
         } finally { if (!hosted) LeaveGroupEnd("left the hosted game"); }
+        if (!hosted && (_wasHostedForDebt || AIDigFillDebtBook.HasPendingFlush || PendingBaseWallBook.Count > 0))
+        {
+            bool flushed = AIDigFillDebtBook.FlushForLeaving("left the hosted game", clearAfter: true);
+            PendingBaseWallBook.ClearAll("left the hosted game");
+            if (flushed) DigFillDebt.ClearAll();
+            _wasHostedForDebt = false;
+        }
         try { using (AIFrameProf.Top("ui.hint")) AIChatHint.Frame(hosted); } catch (Exception e) { LogError("chat hint failed", e); }   // hint only in our own world (검수 작은 지적 5)
         try { using (AIFrameProf.Top("ui.chat")) AIChatScreenLayer.Frame(hosted); } catch (Exception e) { LogError("chat screen layer failed", e); }
         try { using (AIFrameProf.Top("ui.panel")) AIInfoPanel.Frame(hosted, server); } catch (Exception e) { LogError("AI info UI failed", e); }
@@ -427,6 +428,7 @@ public partial class AIPlayerSpikeMod : IMod
     // charsave 구현 3 (review G2): members leaving together (DisposeAll, the host out of the hosted game) post their leave
     // saves and the records are flushed once after the last of them (one full wait, 5 s at most, not 5 s per member on a
     // stuck disk); a member leaving alone (/ai off, a restart) flushes in its own DisposeThinWorld as before.
+    private static bool _wasHostedForDebt;
     private static int _leaveGroup;
     private static bool _leaveGroupPosted;
     private static void LeaveGroupBegin() { _leaveGroup++; }
@@ -460,7 +462,10 @@ public partial class AIPlayerSpikeMod : IMod
         AIPlanner.StationBoard.Clear();   // 시설 계획 겹침: the rows of base stations taken go with the world (whatever the switch)
         // the world's talk goes with the world (검수 F5); the line numbers keep counting, so "new" stays right
         AIPlanner.Chat.Clear();
-        DigFillDebt.ClearAll();
+        bool flushed = AIDigFillDebtBook.FlushForLeaving(reason, clearAfter: true);
+        PendingBaseWallBook.ClearAll(reason);
+        if (flushed) DigFillDebt.ClearAll();
+        _wasHostedForDebt = false;
     }
 
     private static void SetStage(Stage s)
@@ -633,6 +638,7 @@ public partial class AIPlayerSpikeMod : IMod
             if (_thinWorld != null)
             {
                 DisposeThinWorld("restart after /ai on");
+                AIDigFillDebtBook.FlushForLeaving("restart after /ai on", clearAfter: false);
             }
             ResetState("restart after /ai on");
             float delay = ToggleDelaySeconds + JoinStaggerSeconds * order;
@@ -658,6 +664,7 @@ public partial class AIPlayerSpikeMod : IMod
             // who leaves), and save + dispose the thin world. DisposeThinWorld saves before tearing anything down.
             RequestServerDisconnect(server);
             DisposeThinWorld("turned off by host (/ai off)");
+            AIDigFillDebtBook.FlushForLeaving("turned off by host (/ai off)", clearAfter: false);
         }
         ResetState("turned off by host (/ai off)");
         SetStage(Stage.Disabled);
@@ -896,6 +903,7 @@ public partial class AIPlayerSpikeMod : IMod
         {
             LogError($"STEP 1 FAILED: thin world name does not parse to the AI playerGuid ({guid} != {AiPlayerGuid}); not joining");
             DisposeThinWorld("playerGuid mismatch");
+            AIDigFillDebtBook.FlushForLeaving("playerGuid mismatch", clearAfter: false);
             return;
         }
         SetStage(Stage.ThinWorldCreated);
@@ -1215,6 +1223,7 @@ public partial class AIPlayerSpikeMod : IMod
         ClientInput ci;
         using (AIFrameProf.S("body")) ci = AIBody.Tick(server, _serverPlayer, now);
         uint traceTick = 0;
+        uint sentTick = 0;
 
         if (!_serverSideInputFallback)
         {
@@ -1252,6 +1261,7 @@ public partial class AIPlayerSpikeMod : IMod
                             InternalInput = MakeInput(nt.ServerTick, nt.InterpolationTick, ci),
                         });
                         traceTick = nt.ServerTick.TickIndexForValidTick;
+                        sentTick = traceTick;
                     }
                 }
             }
@@ -1271,6 +1281,7 @@ public partial class AIPlayerSpikeMod : IMod
                     var nt = q.GetSingleton<NetworkTime>();
                     if (nt.ServerTick.IsValid)
                     {
+                        sentTick = nt.ServerTick.TickIndexForValidTick;
                         var buf = sem.GetBuffer<InputBufferData<ClientInputData>>(_serverPlayer);
                         // review G12: the press on route B too (this tick only; the two ticks ahead without it)
                         bool pressB = AIBody.UseBitFor(nt.ServerTick.TickIndexForValidTick);
@@ -1295,6 +1306,7 @@ public partial class AIPlayerSpikeMod : IMod
             }
         }
         if (AIAgent.Cur.Index == 0) AIMoveTrace.Frame(server, _serverPlayer, ci, traceTick, now);   // test-only (Claude only); off unless AIPlayers/movetrace.on exists
+        if (sentTick != 0) AIBody.NoteEmittedPrimary(ci, sentTick, now);
 
         // Route check only during the walking test (idle standing still is not a movement failure).
         if (AIBody.WalkTestActive)

@@ -106,6 +106,100 @@ public sealed class PlanShortRow
     public bool Chained; public int FromStep = -1;
     public string More = "";       // a more step: "이 단계에서 더 만들 수 n — 가방에 이미 m"
     public bool Estimated;         // the craft's recipe is an estimate (station out of view): said, never filled by P2 (검수 반영 15)
+
+    public static PlanShortRow CopyOf(PlanShortRow src)
+    {
+        if (src == null) return null;
+        return new PlanShortRow
+        {
+            Step = src.Step,
+            StepText = src.StepText ?? "",
+            Item = src.Item ?? "",
+            Need = src.Need,
+            Have = src.Have,
+            Missing = src.Missing,
+            HaveText = src.HaveText ?? "",
+            Chained = src.Chained,
+            FromStep = src.FromStep,
+            More = src.More ?? "",
+            Estimated = src.Estimated,
+        };
+    }
+}
+
+public sealed class PlanShortFacts
+{
+    private static readonly IReadOnlyList<PlanShortRow> EmptyRows = Array.AsReadOnly(new PlanShortRow[0]);
+    private static readonly IReadOnlyList<(string Item, int Missing)> EmptyItems = Array.AsReadOnly(new (string, int)[0]);
+    private static readonly IReadOnlyList<(string Item, string Note)> EmptyNotes = Array.AsReadOnly(new (string, string)[0]);
+    private static readonly IReadOnlyList<int> EmptyInts = Array.AsReadOnly(new int[0]);
+
+    public IReadOnlyList<PlanShortRow> Direct { get; }
+    public IReadOnlyList<(string Item, int Missing)> DirectByItem { get; }
+    public IReadOnlyList<PlanShortRow> Chained { get; }
+    public IReadOnlyList<(string Item, string Note)> SmeltNotes { get; }
+    public IReadOnlyList<int> NotAllButEnough { get; }
+    public bool HasShort => Direct.Count > 0 || Chained.Count > 0;
+
+    public PlanShortFacts(
+        IReadOnlyList<PlanShortRow> direct,
+        IReadOnlyList<(string Item, int Missing)> directByItem,
+        IReadOnlyList<PlanShortRow> chained,
+        IReadOnlyList<(string Item, string Note)> smeltNotes,
+        IReadOnlyList<int> notAllButEnough)
+    {
+        Direct = CopyRows(direct);
+        DirectByItem = CopyPairs(directByItem);
+        Chained = CopyRows(chained);
+        SmeltNotes = CopyNotes(smeltNotes);
+        NotAllButEnough = CopyInts(notAllButEnough);
+    }
+
+    public static PlanShortFacts FromWalk(PlanWalkResult walk)
+    {
+        if (walk == null || !walk.Short) return null;
+        var byItem = new List<(string, int)>(walk.DirectByItem.Count);
+        foreach (var kv in walk.DirectByItem) byItem.Add((kv.Key ?? "", kv.Value));
+        var smeltNotes = new List<(string, string)>(walk.SmeltNote.Count);
+        foreach (var kv in walk.SmeltNote) smeltNotes.Add((kv.Key ?? "", kv.Value ?? ""));
+        return new PlanShortFacts(walk.Direct, byItem, walk.Chained, smeltNotes, walk.NotAllButEnough);
+    }
+
+    public static PlanShortFacts CopyOf(PlanShortFacts src)
+        => src == null ? null : new PlanShortFacts(src.Direct, src.DirectByItem, src.Chained, src.SmeltNotes, src.NotAllButEnough);
+
+    private static IReadOnlyList<PlanShortRow> CopyRows(IReadOnlyList<PlanShortRow> src)
+    {
+        if (src == null || src.Count == 0) return EmptyRows;
+        var list = new List<PlanShortRow>(src.Count);
+        for (int i = 0; i < src.Count; i++)
+            if (src[i] != null) list.Add(PlanShortRow.CopyOf(src[i]));
+        return list.Count == 0 ? EmptyRows : Array.AsReadOnly(list.ToArray());
+    }
+
+    private static IReadOnlyList<(string Item, int Missing)> CopyPairs(IReadOnlyList<(string Item, int Missing)> src)
+    {
+        if (src == null || src.Count == 0) return EmptyItems;
+        var arr = new (string, int)[src.Count];
+        for (int i = 0; i < src.Count; i++) arr[i] = (src[i].Item ?? "", src[i].Missing);
+        return Array.AsReadOnly(arr);
+    }
+
+    private static IReadOnlyList<(string Item, string Note)> CopyNotes(IReadOnlyList<(string Item, string Note)> src)
+    {
+        if (src == null || src.Count == 0) return EmptyNotes;
+        var arr = new (string, string)[src.Count];
+        for (int i = 0; i < src.Count; i++) arr[i] = (src[i].Item ?? "", src[i].Note ?? "");
+        return Array.AsReadOnly(arr);
+    }
+
+    private static IReadOnlyList<int> CopyInts(IReadOnlyList<int> src)
+    {
+        if (src == null || src.Count == 0) return EmptyInts;
+        var arr = new int[src.Count];
+        for (int i = 0; i < src.Count; i++) arr[i] = src[i];
+        return Array.AsReadOnly(arr);
+    }
 }
 
 public sealed class PlanWalkResult
@@ -124,13 +218,89 @@ public sealed class PlanWalkResult
     public readonly Dictionary<string, int> StationRest = new Dictionary<string, int>(StringComparer.Ordinal);
 }
 
+public enum PlanInsertWhyKind { InStation = 1, Smelt = 2, Chest = 3 }
+
+/// <summary>One ground of a P2 insert: what a station still holds and its seconds until all out (InStation), the material and
+/// station of a smelt and its seconds (Smelt), or the chest a take draws from (Chest), each with its count.</summary>
+public sealed class PlanInsertWhyPart
+{
+    public PlanInsertWhyKind Kind { get; }
+    public int Count { get; }
+    public float Seconds { get; }
+    public string Item { get; }     // Smelt: the material
+    public string Place { get; }    // Smelt: the station; Chest: the chest key
+
+    PlanInsertWhyPart(PlanInsertWhyKind kind, int count, float seconds, string item, string place)
+    {
+        Kind = kind; Count = count; Seconds = seconds; Item = item ?? ""; Place = place ?? "";
+    }
+
+    public static PlanInsertWhyPart InStation(int count, float leftSeconds) => new PlanInsertWhyPart(PlanInsertWhyKind.InStation, count, leftSeconds, "", "");
+    public static PlanInsertWhyPart Smelt(string input, int count, string station, float seconds) => new PlanInsertWhyPart(PlanInsertWhyKind.Smelt, count, seconds, input, station);
+    public static PlanInsertWhyPart Chest(string chestKey, int count) => new PlanInsertWhyPart(PlanInsertWhyKind.Chest, count, 0f, "", chestKey);
+
+    public string Text
+    {
+        get
+        {
+            switch (Kind)
+            {
+                case PlanInsertWhyKind.InStation: return $"시설 안 {Count}개{(Seconds > 0f ? $", 약 {Seconds:F0}초 뒤 다 나옴" : "")}";
+                case PlanInsertWhyKind.Smelt: return $"{Item} {Count}개로, {Place}, 굽는 데 약 {Seconds:F0}초";
+                default: return $"상자 chest:{Place}에서 {Count}개";
+            }
+        }
+    }
+}
+
+/// <summary>The grounds of one P2 insert in the order found.</summary>
+public sealed class PlanInsertWhy
+{
+    public static readonly PlanInsertWhy Empty = new PlanInsertWhy(null);
+    public IReadOnlyList<PlanInsertWhyPart> Parts { get; }
+    public bool IsEmpty => Parts.Count == 0;
+
+    public PlanInsertWhy(IReadOnlyList<PlanInsertWhyPart> parts) { Parts = EventLists.Of(parts, null); }
+
+    public string Text
+    {
+        get
+        {
+            var l = new List<string>(Parts.Count);
+            foreach (var p in Parts) if (p != null) l.Add(p.Text);
+            return string.Join("; ", l);
+        }
+    }
+}
+
+/// <summary>A chest that has the item and no known way: its tile, the item and how many it holds.</summary>
+public sealed class PlanNoWayChest
+{
+    public int X { get; }
+    public int Y { get; }
+    public string Item { get; }
+    public int Count { get; }
+
+    public PlanNoWayChest(int x, int y, string item, int count) { X = x; Y = y; Item = item ?? ""; Count = count; }
+
+    // "가는 길 없는 상자 (31,16)에 CopperBar 5"
+    public string Text => $"{AIStockScope.NoWayMark} ({X},{Y})에 {Item} {Count}";
+
+    public static string Join(IReadOnlyList<PlanNoWayChest> l)
+    {
+        var parts = new List<string>(l?.Count ?? 0);
+        if (l != null) foreach (var c in l) parts.Add(c?.Text ?? "");
+        return string.Join("; ", parts);
+    }
+}
+
 public sealed class PlanFillResult
 {
     public PlanWalkResult Before, After;
-    public readonly List<(PlanStep before, List<PlanStep> steps, string why)> Inserts = new List<(PlanStep, List<PlanStep>, string)>();
+    public readonly List<(PlanStep before, List<PlanStep> steps, PlanInsertWhy why)> Inserts = new List<(PlanStep, List<PlanStep>, PlanInsertWhy)>();
     public List<PlanStep> Steps;                                   // the plan with the inserted steps (the answer's own objects kept)
     public readonly HashSet<string> ShortRaw = new HashSet<string>(StringComparer.Ordinal);   // raw materials it lacks (the idle work's ore first)
-    public readonly List<string> NoRoute = new List<string>();   // 실기 craftbase-1 s7: "가는 길 없는 상자 (x,y)에 Wood 4" (a chest with the item and no known way: no take put in)
+    public readonly List<PlanNoWayChest> NoRoute = new List<PlanNoWayChest>();   // 실기 craftbase-1 s7: a chest with the item and no known way (no take put in)
     // a take step the inserts fill: how many of its count the steps put in front of it bring (by the plan step, PlanStep.Origin)
     public readonly Dictionary<PlanStep, int> Covered = new Dictionary<PlanStep, int>();
     public bool Inserted => Inserts.Count > 0;
@@ -322,7 +492,7 @@ public static class AIPlanMaterials
                     void From(PlanChest c, bool late = false)
                     {
                         if (!late && w.ChestRoute != null && Get(c.Items, item) > 0 && !w.ChestRoute(c)) { later.Add(c); return; }
-                        if (late) noRoute.Add(NoWayAt(c, item));
+                        if (late) noRoute.Add(NoWayAt(c, item).Text);
                         bool sharedChest = Shared("chest:" + c.Key);
                         int can = sharedChest ? Avail(item, Get(c.Items, item), ShareSource.Now) : Get(c.Items, item);
                         int t = Math.Min(want - got, can); Add(c.Items, item, -t); got += t;
@@ -436,7 +606,7 @@ public static class AIPlanMaterials
             if (row == null) break;
             var at = r.Steps[row.Step];
             tried.Add(row.Item + "|" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(at));
-            var prep = new List<PlanStep>(); string why = "";
+            var prep = new List<PlanStep>(); var why = new List<PlanInsertWhyPart>();
             string station = at.Do == "smelt" ? (string.IsNullOrEmpty(at.Where) ? w.Smelt(at.Item, null)?.Station : at.Where) : at.Where;
             bool anyChest = at.Do == "give" || at.Do == "drop" || at.Do == "place";
             var takeDraws = at.Do == "take" ? TakeDraws(at, row.Item, w) : null;   // a take: the chests its own walk already drew from are no preparation
@@ -457,7 +627,7 @@ public static class AIPlanMaterials
                     prep.Add(new PlanStep("smelt", row.Item, k, sc.Station, mode: "take")); need -= k;
                     if (Lim(row.Item) && stShared) fb.Take(row.Item, k, ShareSource.Station, sc.Station);
                     float left = w.StationLeft.TryGetValue(Key(sc.Station, row.Item), out float l) ? l : 0f;
-                    why = $"시설 안 {inStation}개{(left > 0f ? $", 약 {left:F0}초 뒤 다 나옴" : "")}";
+                    why.Add(PlanInsertWhyPart.InStation(inStation, left));
                 }
                 if (need > 0)
                 {
@@ -473,7 +643,7 @@ public static class AIPlanMaterials
                         prep.Add(new PlanStep("smelt", row.Item, k, sc.Station, mode: "take"));
                         need -= k; Add(usedRaw, Key(sc.Station, sc.Input), k * Math.Max(1, sc.Per));
                         if (Lim(sc.Input)) fb.Take(sc.Input, Math.Max(0, k * Math.Max(1, sc.Per) - bagIn - nearOut), ShareSource.Near);
-                        why = (why == "" ? "" : why + "; ") + $"{sc.Input} {k * Math.Max(1, sc.Per)}개로, {sc.Station}, 굽는 데 약 {k * sc.Seconds:F0}초";
+                        why.Add(PlanInsertWhyPart.Smelt(sc.Input, k * Math.Max(1, sc.Per), sc.Station, k * sc.Seconds));
                         r.ShortRaw.Add(sc.Input);
                     }
                     else r.ShortRaw.Add(sc.Input);
@@ -497,11 +667,11 @@ public static class AIPlanMaterials
                     int k = Math.Min(need, Get(c.Items, row.Item)); if (Lim(row.Item) && chShared) k = Math.Min(k, fb.Left(row.Item, ShareSource.Now)); if (k <= 0) continue;
                     prep.Add(new PlanStep("take", row.Item, k, "chest:" + c.Key)); need -= k;
                     if (Lim(row.Item) && chShared) fb.Take(row.Item, k, ShareSource.Now);
-                    why = (why == "" ? "" : why + "; ") + $"상자 chest:{c.Key}에서 {k}개";
+                    why.Add(PlanInsertWhyPart.Chest(c.Key, k));
                 }
             if (prep.Count == 0) { if (sc == null && !anyChest) r.ShortRaw.Add(row.Item); continue; }
             r.Steps.InsertRange(row.Step, prep);
-            r.Inserts.Add((at, prep, why));
+            r.Inserts.Add((at, prep, new PlanInsertWhy(why)));
             // a take step: what the preparation brings into the bag is that much of its own count
             if (at.Do == "take" && at.Count > 0 && row.Missing - need > 0) r.Covered[at.Origin] = (r.Covered.TryGetValue(at.Origin, out int cv) ? cv : 0) + row.Missing - need;
         }
@@ -522,43 +692,104 @@ public static class AIPlanMaterials
     }
 
     // ---- the words (1-1)
-    // a chest with the item and no way: "가는 길 없는 상자 (31,16)에 CopperBar 5"
-    static string NoWayAt(PlanChest c, string item) => $"{AIStockScope.NoWayMark} ({c.X},{c.Y})에 {item} {Get(c.Items, item)}";
-    public static string ShortText(PlanWalkResult walk)
+    static PlanNoWayChest NoWayAt(PlanChest c, string item) => new PlanNoWayChest(c.X, c.Y, item, Get(c.Items, item));
+    public static string FormatShort(PlanShortFacts f)
     {
-        if (walk == null || !walk.Short) return null;
+        if (f == null || !f.HasShort) return null;
         var sb = new StringBuilder("계획 재료 부족 예상: ");
         var parts = new List<string>();
-        foreach (var kv in walk.DirectByItem)
+        for (int i = 0; i < f.DirectByItem.Count; i++)
         {
-            var rows = walk.Direct.FindAll(d => d.Item == kv.Key);
+            var kv = f.DirectByItem[i];
             var at = new List<string>();
-            foreach (var d in rows) at.Add($"{d.Step + 1}단계 {d.StepText}: {d.Have}/{d.Need}{(d.HaveText != "" ? " — " + d.HaveText : "")}{(d.More != "" ? "; " + d.More : "")}");
-            parts.Add($"{kv.Key} {kv.Value} 모자람({string.Join("; ", at)})");
+            for (int j = 0; j < f.Direct.Count; j++)
+            {
+                var d = f.Direct[j];
+                if (d.Item != kv.Item) continue;
+                at.Add($"{d.Step + 1}단계 {d.StepText}: {d.Have}/{d.Need}{(d.HaveText != "" ? " — " + d.HaveText : "")}{(d.More != "" ? "; " + d.More : "")}");
+            }
+            parts.Add($"{kv.Item} {kv.Missing} 모자람({string.Join("; ", at)})");
         }
         sb.Append(parts.Count > 0 ? string.Join(" · ", parts) : "직접 부족 없음");
-        if (walk.Chained.Count > 0)
+        if (f.Chained.Count > 0)
         {
-            var ch = new List<string>();
-            foreach (var c in walk.Chained) ch.Add($"{c.StepText}({(c.FromStep >= 0 ? (c.FromStep + 1) + "단계 부족에서 이어짐" : "앞 단계 부족에서 이어짐")})");
+            var ch = new List<string>(f.Chained.Count);
+            for (int i = 0; i < f.Chained.Count; i++)
+            {
+                var c = f.Chained[i];
+                ch.Add($"{c.StepText}({(c.FromStep >= 0 ? (c.FromStep + 1) + "단계 부족에서 이어짐" : "앞 단계 부족에서 이어짐")})");
+            }
             sb.Append(" · 이어진 부족: ").Append(string.Join(", ", ch));
         }
-        foreach (var kv in walk.SmeltNote) sb.Append($" · {kv.Key} {kv.Value}");
-        foreach (int s in walk.NotAllButEnough) sb.Append($" · {s + 1}단계는 다 못 함, 뒤 단계 재료는 충분");
+        for (int i = 0; i < f.SmeltNotes.Count; i++) sb.Append($" · {f.SmeltNotes[i].Item} {f.SmeltNotes[i].Note}");
+        for (int i = 0; i < f.NotAllButEnough.Count; i++) sb.Append($" · {f.NotAllButEnough[i] + 1}단계는 다 못 함, 뒤 단계 재료는 충분");
         return sb.Append('.').ToString();
+    }
+
+    public static string ShortText(PlanWalkResult walk) => FormatShort(PlanShortFacts.FromWalk(walk));
+
+    // Extracts confirmed direct shortages of the current step (index 0 in the walked slice), excluding estimated rows and
+    // items that also have direct shortages in later steps so counts stay aligned with ShortText totals.
+    public static Dictionary<string, int> CurrentStepDirectMissing(PlanWalkResult walk)
+    {
+        if (walk == null || !walk.Short || walk.Direct.Count == 0) return null;
+        Dictionary<string, int> missing = null;
+        HashSet<string> excluded = null;
+        for (int i = 0; i < walk.Direct.Count; i++)
+        {
+            var row = walk.Direct[i];
+            if (row == null || string.IsNullOrEmpty(row.Item) || row.Missing <= 0) continue;
+            if (row.Step != 0 || row.Estimated)
+            {
+                if (excluded == null) excluded = new HashSet<string>(StringComparer.Ordinal);
+                excluded.Add(row.Item);
+                continue;
+            }
+            if (missing == null) missing = new Dictionary<string, int>(StringComparer.Ordinal);
+            missing[row.Item] = (missing.TryGetValue(row.Item, out int prev) ? prev : 0) + row.Missing;
+        }
+        if (missing == null || missing.Count == 0) return null;
+        if (excluded != null)
+        {
+            foreach (var item in excluded) missing.Remove(item);
+        }
+        return missing.Count > 0 ? missing : null;
     }
     // a take step passed over: its whole count was counted as filled before it (the plan's count, not a receipt — bag: the bag now)
     public static string CoveredPassText(int step, int steps, PlanStep st, int bag)
-        => $"계획 {step}/{steps}단계 건너뜀: {st?.Text} — 이 단계 몫 {st?.Item} {st?.Covered}개를 앞 단계에서 채운 것으로 셈해 꺼낼 것이 남지 않음(지금 가방 {st?.Item} {Math.Max(0, bag)}개)";
+        => CoveredPassText(step, steps, StepRefFact.Of(st), st?.Item, st?.Covered ?? 0, bag);
+    public static string CoveredPassText(int step, int steps, StepRefFact stepRef, string item, int covered, int bag)
+        => $"계획 {step}/{steps}단계 건너뜀: {stepRef?.Text} — 이 단계 몫 {item} {covered}개를 앞 단계에서 채운 것으로 셈해 꺼낼 것이 남지 않음(지금 가방 {item} {Math.Max(0, bag)}개)";
     // a take step part of whose count was counted as filled before it: it takes only the rest
     public static string CoveredRestText(int step, int steps, PlanStep st)
-        => $"계획 {step}/{steps}단계 {st?.Text}: 이 단계 몫 {st?.Covered}개를 앞 단계에서 채운 것으로 셈해 남은 {st?.GoalCount}개만 꺼냄";
+        => CoveredRestText(step, steps, StepRefFact.Of(st), st?.Covered ?? 0, st?.GoalCount ?? 0);
+    public static string CoveredRestText(int step, int steps, StepRefFact stepRef, int covered, int restCount)
+        => $"계획 {step}/{steps}단계 {stepRef?.Text}: 이 단계 몫 {covered}개를 앞 단계에서 채운 것으로 셈해 남은 {restCount}개만 꺼냄";
+    public static void ExtractInserted(IList<(PlanStep before, List<PlanStep> steps, PlanInsertWhy why)> inserts, out List<StepRefFact> stepRefs, out List<PlanInsertWhy> whys)
+    {
+        stepRefs = new List<StepRefFact>();
+        whys = new List<PlanInsertWhy>();
+        if (inserts == null) return;
+        foreach (var x in inserts)
+        {
+            if (x.steps != null) foreach (var s in x.steps) stepRefs.Add(StepRefFact.Of(s));
+            if (x.why != null && !x.why.IsEmpty) whys.Add(x.why);
+        }
+    }
+    public static string FormatInserted(IReadOnlyList<StepRefFact> stepRefs, IReadOnlyList<PlanInsertWhy> whys)
+    {
+        if (stepRefs == null || stepRefs.Count == 0) return "";
+        var nonEmptyWhys = new List<string>();
+        if (whys != null)
+            for (int i = 0; i < whys.Count; i++)
+                if (whys[i] != null && !whys[i].IsEmpty) nonEmptyWhys.Add(whys[i].Text);
+        return $"계획에 준비 단계 {stepRefs.Count}개를 넣음: {string.Join(" → ", StepRefFact.Texts(stepRefs))}{(nonEmptyWhys.Count > 0 ? $" ({string.Join("; ", nonEmptyWhys)})" : "")}";
+    }
     public static string InsertText(PlanFillResult f)
     {
         if (f == null || !f.Inserted) return null;
-        var all = new List<string>(); var whys = new List<string>();
-        foreach (var x in f.Inserts) { foreach (var s in x.steps) all.Add(s.Text); if (!string.IsNullOrEmpty(x.why)) whys.Add(x.why); }
-        return $"계획에 준비 단계 {all.Count}개를 넣음: {string.Join(" → ", all)}{(whys.Count > 0 ? $" ({string.Join("; ", whys)})" : "")}";
+        ExtractInserted(f.Inserts, out var all, out var whys);
+        return FormatInserted(all, whys);
     }
     // the log line (설계 8장): PLAN … short (taken, told): <item> need n have m (…) fill=<…> left=n
     public static string LogLine(PlanFillResult f)

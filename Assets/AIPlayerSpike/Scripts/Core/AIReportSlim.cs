@@ -24,9 +24,6 @@
 // its lists (select.mjs) and adds the brief's paragraph about it (brief-slim.md).
 using System;
 using System.Collections.Generic;
-using System.Globalization;
-using System.Linq;
-using System.Text.RegularExpressions;
 
 public static class AIReportSlim
 {
@@ -36,16 +33,12 @@ public static class AIReportSlim
     // the caps of the other parts live beside their code (tools compile those files without this one): AIPlaces.SlimOreNear /
     // SlimWaterNear, ExpSlim.RecentLast / RecentPlaySec / RecentKeyLast / ByGoalCap, AIChatLog.SlimLast / SlimHostSec,
     // AIFightLog.SlimLast / SlimSec
-    public const int FieldNear = 10, WorkLast = 5, ItemNear = 10;
     public const int DownsLast = 3;
     public const double DownsSec = 1800;
     // 검수 K2: the bridge's repeated-down fact (select-retrieve.mjs downsNear: DOWN_RADIUS, DOWN_RECENT_H) counts the downs
     // within these tiles of the latest down and these hours before it; the slim list keeps them all, so the count stays.
     // select-review checks the two values against select-retrieve.mjs.
     public const double DownsNearRadius = 6, DownsNearHours = 24;
-    public const string FieldMark = "마지막 현장 관측", WorkMark = "원정 채집 작업 기록", FieldHeadEnd = "이후 상태는 재확인) ";
-    // 검수 G1: the field after the work log in AIExpedition.Report (the current step's own text has "; " in it)
-    public const string WorkEnd = "; 명시 수량 조건";
 
     // the count line of a cut list ("what" names its items; ExpSlim.More is the one wording)
     public static string More(int n, string what) => ExpSlim.More(n, what);
@@ -58,27 +51,27 @@ public static class AIReportSlim
         return r;
     }
 
-    // recent_downs entries (oldest first, AIDownLog.DownEntry): the last DownsLast, those within DownsSec of now,
-    // and those within DownsNearRadius tiles of the latest down and DownsNearHours before it. more: how many went.
     public static List<DownEntry> Downs(IReadOnlyList<DownEntry> entries, DateTime now, out int more)
+        => Downs(entries, now, ToLocalOffset(now), out more);
+
+    public static List<DownEntry> Downs(IReadOnlyList<DownEntry> entries, DateTime nowLocal, DateTimeOffset nowUtc, out int more)
     {
         more = 0;
         if (entries == null) return new List<DownEntry>();
-        int li = -1; double lx = 0, ly = 0; DateTime lat = default;
+        int li = -1; double lx = 0, ly = 0; DownEntry latest = null;
         for (int i = entries.Count - 1; i >= 0 && li < 0; i--)
         {
             var e = entries[i];
-            if (e != null && e.HasSpot && e.HasWall) { li = i; lx = e.X; ly = e.Z; lat = e.WallTime; }
+            if (e != null && e.HasSpot && HasTime(e)) { li = i; lx = e.X; ly = e.Z; latest = e; }
         }
         var keep = LastAnd(entries.Count, DownsLast, i =>
         {
             var e = entries[i];
-            if (e == null || !e.HasWall) return false;
-            var at = e.WallTime;
-            if ((now - at).TotalSeconds <= DownsSec && at <= now.AddSeconds(60)) return true;
+            if (!HasTime(e)) return false;
+            if (WithinRecentWindow(e, nowLocal, nowUtc)) return true;
             return li >= 0 && e.HasSpot
                 && Math.Sqrt((e.X - lx) * (e.X - lx) + (e.Z - ly) * (e.Z - ly)) <= DownsNearRadius
-                && (lat - at).TotalHours <= DownsNearHours && at <= lat;
+                && WithinNearHours(e, latest);
         });
         var r = new List<DownEntry>(keep.Count);
         foreach (int i in keep) r.Add(entries[i]);
@@ -86,114 +79,68 @@ public static class AIReportSlim
         return r;
     }
 
+    private static bool HasExactTime(DownEntry e) => e != null && e.HasExactUnix && AIDownLog.IsValidUnixSeconds(e.Unix);
+
+    private static bool HasTime(DownEntry e) => HasExactTime(e) || (e != null && e.HasWall);
+
+    private static DateTimeOffset ToLocalOffset(DateTime dt)
+    {
+        if (dt.Kind == DateTimeKind.Utc) return new DateTimeOffset(dt, TimeSpan.Zero);
+        try { return new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Local)); }
+        catch { return new DateTimeOffset(dt, TimeSpan.Zero); }
+    }
+
+    private static bool WithinRecentWindow(DownEntry e, DateTime nowLocal, DateTimeOffset nowUtc)
+    {
+        if (HasExactTime(e))
+        {
+            var atUtc = DateTimeOffset.FromUnixTimeSeconds(e.Unix);
+            double delta = (nowUtc - atUtc).TotalSeconds;
+            return delta <= DownsSec && delta >= -60.0;
+        }
+        if (e == null || !e.HasWall) return false;
+        var at = e.WallTime;
+        return (nowLocal - at).TotalSeconds <= DownsSec && at <= nowLocal.AddSeconds(60);
+    }
+
+    private static bool WithinNearHours(DownEntry e, DownEntry latest)
+    {
+        bool eExact = HasExactTime(e);
+        bool latExact = HasExactTime(latest);
+        if (eExact && latExact)
+        {
+            var atUtc = DateTimeOffset.FromUnixTimeSeconds(e.Unix);
+            var latUtc = DateTimeOffset.FromUnixTimeSeconds(latest.Unix);
+            return (latUtc - atUtc).TotalHours <= DownsNearHours && atUtc <= latUtc;
+        }
+        if ((!eExact && (e == null || !e.HasWall)) || (!latExact && (latest == null || !latest.HasWall)))
+            return false;
+        var at = eExact ? DateTimeOffset.FromUnixTimeSeconds(e.Unix).ToLocalTime().DateTime : e.WallTime;
+        var lat = latExact ? DateTimeOffset.FromUnixTimeSeconds(latest.Unix).ToLocalTime().DateTime : latest.WallTime;
+        return (lat - at).TotalHours <= DownsNearHours && at <= lat;
+    }
+
     // The experience keys the plan's steps and the extra goals name (by_goal keeps them past the 1–4 order). steps: (do
     // word, item) of each plan step; extra: the extra goals' items (a gather and a craft key each).
     public static List<string> PinKeys(IEnumerable<(string doWord, string item)> steps, IEnumerable<string> extra)
     {
+        if (steps == null) return PinKeys((IEnumerable<(string doWord, string item, string mode)>)null, extra);
+        var withMode = new List<(string doWord, string item, string mode)>();
+        foreach (var (d, it) in steps) withMode.Add((d, it, null));
+        return PinKeys(withMode, extra);
+    }
+
+    // Experience keys for steps that also carry a mode selector (such as explore mode=dig -> explore:dig).
+    public static List<string> PinKeys(IEnumerable<(string doWord, string item, string mode)> steps, IEnumerable<string> extra)
+    {
         var r = new List<string>();
         void Add(string k) { if (!string.IsNullOrEmpty(k) && !r.Contains(k)) r.Add(k); }
         if (steps != null)
-            foreach (var (d, it) in steps)
-                if (AIGoalKinds.TryWire(d ?? "", out var kind)) Add(AIGoalKinds.ExperienceKey(kind, it ?? "", !string.IsNullOrEmpty(it)));
+            foreach (var (d, it, mode) in steps)
+                if (AIGoalKinds.TryWire(d ?? "", out var kind)) Add(AIGoalKinds.ExperienceKey(kind, it ?? "", !string.IsNullOrEmpty(it), mode));
         if (extra != null)
             foreach (var it in extra)
                 if (!string.IsNullOrEmpty(it)) { Add(AIGoalKinds.ExperienceKey(GoalKind.Gather, it, true)); Add(AIGoalKinds.ExperienceKey(GoalKind.Craft, it, true)); }
         return r;
-    }
-
-    private static readonly Regex DistRx = new Regex(@"\) (\d+(?:\.\d+)?)칸|, (\d+(?:\.\d+)?)칸");
-    private static double Dist(string s)
-    {
-        var m = DistRx.Match(s ?? "");
-        if (!m.Success) return 1e9;
-        string v = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
-        return double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) ? d : 1e9;
-    }
-    private static bool Names(string s, string item)
-        => !string.IsNullOrEmpty(s) && !string.IsNullOrEmpty(item) && Regex.IsMatch(s, $"(?<![A-Za-z]){Regex.Escape(item)}(?![A-Za-z])");
-
-    // expedition_observation (AIExpedition.Report's text). The work log "원정 채집 작업 기록 지금: … / 지난 단계 … / …;" keeps
-    // its current step and its last WorkLast earlier steps (a count line before them); the field observation "마지막 현장
-    // 관측(<where>, 이후 상태는 재확인) <item> / <item> / …" keeps its head, the FieldNear nearest items, the items naming one
-    // of `items` (goal, plan steps, extra; the nearest ItemNear of each item) and the last item; before
-    // the last, the count line and, for each goal item with targets left out, "(그중 <item> 대상 N개)". Text it cannot read in this shape comes back as it is.
-    public static string Expedition(string text, ICollection<string> items)
-    {
-        if (string.IsNullOrEmpty(text)) return text;
-        int at = text.IndexOf(FieldMark, StringComparison.Ordinal);
-        string head = at < 0 ? text : text.Substring(0, at), field = at < 0 ? "" : text.Substring(at);
-        // the work log
-        int w = head.IndexOf(WorkMark, StringComparison.Ordinal);
-        if (w >= 0)
-        {
-            // 검수 G1: the log ends at the next field (the current step's text "지금: <goal>; 출처 …; …" has "; " in it); a piece
-            // not starting "지난 단계 " belongs to the one before (a " / " inside the current step's text)
-            int start = w + WorkMark.Length, end = head.IndexOf(WorkEnd, start, StringComparison.Ordinal);
-            string body = end < 0 ? "" : head.Substring(start, end - start);
-            var work = new List<string>();
-            if (body.Trim().Length > 0)
-                foreach (var piece in body.Trim().Split(new[] { " / " }, StringSplitOptions.None))
-                    if (work.Count > 0 && !piece.StartsWith("지난 단계 ", StringComparison.Ordinal)) work[work.Count - 1] += " / " + piece; else work.Add(piece);
-            var earlier = new List<int>();
-            for (int i = 0; i < work.Count; i++) if (work[i].StartsWith("지난 단계 ", StringComparison.Ordinal)) earlier.Add(i);
-            if (earlier.Count > WorkLast)
-            {
-                var drop = new HashSet<int>(earlier.GetRange(0, earlier.Count - WorkLast));
-                var kept = new List<string>();
-                bool marked = false;
-                for (int i = 0; i < work.Count; i++)
-                {
-                    if (drop.Contains(i)) continue;
-                    if (!marked && earlier.Contains(i)) { kept.Add(More(drop.Count, "지난 단계")); marked = true; }
-                    kept.Add(work[i]);
-                }
-                head = head.Substring(0, start) + " " + string.Join(" / ", kept) + (end < 0 ? "" : head.Substring(end));
-            }
-        }
-        if (field.Length > 0)
-        {
-            int h = field.IndexOf(FieldHeadEnd, StringComparison.Ordinal);
-            if (h >= 0)
-            {
-                string fhead = field.Substring(0, h + FieldHeadEnd.Length);
-                var fi = new List<string>(field.Substring(h + FieldHeadEnd.Length).Split(new[] { " / " }, StringSplitOptions.None));
-                if (fi.Count > FieldNear + 1)
-                {
-                    var keep = new HashSet<int> { fi.Count - 1 };
-                    var order = new List<int>();
-                    for (int i = 0; i < fi.Count - 1; i++) order.Add(i);
-                    order.Sort((a, b) => { int c = Dist(fi[a]).CompareTo(Dist(fi[b])); return c != 0 ? c : a.CompareTo(b); });
-                    for (int k = 0; k < order.Count && k < FieldNear; k++) keep.Add(order[k]);
-                    // HEAD 결정 (2026-11-16): each goal / plan / extra item keeps its nearest ItemNear targets; the rest of them counted
-                    var names = new List<string>();
-                    if (items != null) foreach (var it in items) if (!string.IsNullOrEmpty(it) && !names.Contains(it)) names.Add(it);
-                    names.Sort(StringComparer.Ordinal);
-                    var byItem = new List<(string item, List<int> hits)>();
-                    foreach (var it in names)
-                    {
-                        var hits = new List<int>();
-                        foreach (int i in order) if (Names(fi[i], it)) hits.Add(i);
-                        for (int k = 0; k < hits.Count && k < ItemNear; k++) keep.Add(hits[k]);
-                        byItem.Add((it, hits));
-                    }
-                    if (keep.Count < fi.Count)
-                    {
-                        var kept = new List<string>();
-                        for (int i = 0; i < fi.Count; i++)
-                        {
-                            if (i == fi.Count - 1)
-                            {
-                                // 검수 S1: one count of what went, then each goal item's part of it ("그중", not added on top)
-                                kept.Add(More(fi.Count - keep.Count, "관측 대상"));
-                                foreach (var (it, hits) in byItem) { int rest = hits.Count(x => !keep.Contains(x)); if (rest > 0) kept.Add($"(그중 {it} 대상 {rest}개)"); }
-                            }
-                            if (keep.Contains(i)) kept.Add(fi[i]);
-                        }
-                        field = fhead + string.Join(" / ", kept);
-                    }
-                }
-            }
-        }
-        return head + field;
     }
 }

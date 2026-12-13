@@ -308,11 +308,11 @@ public static class RecordLinkTests
         int iDiff = iApply < 0 ? -1 : planner.IndexOf("var changes = AvoidChange.Diff(before, new List<AvoidZone>(list.Zones));", iApply, StringComparison.Ordinal);
         int iCall = iApply < 0 ? -1 : planner.IndexOf("AIExperience.AvoidChanged(changes, list.Count, _reqReport, now);", iApply, StringComparison.Ordinal);
         Program.Check(iApply > 0 && iBefore > iApply && iBefore < iRep && iDiff > iRep && iCall > iDiff, "RL-P4. ApplyAvoid: the zones before, the replace, then the avoid events of what changed");
-        Program.Check(planner.Contains("Chat.Add(Time.realtimeSinceStartup, AIAgent.Cur.Id, AIAgent.Cur.Name, null, false, say, AIExperience.ChatExtra(say, AIExperience.TileNow()));"),
+        Program.Check(planner.Contains("Chat.Add(Time.realtimeSinceStartup, AIAgent.Cur.Id, AIAgent.Cur.Name, null, false, say, AIExperience.ChatExtra(say, AIExperience.TileNow()), unix: UnixNow);"),
             "RL-P5. a member's say goes to the world talk with the whole say and its tile");
         Program.Check(planner.Contains("AIPlayerSpikeMod.Reply($\"[{AIAgent.Cur.Name}] {say}\", ChatKind.Say);") && !planner.Contains("Trim(say, 80)"),
             "RL-P5b. 채팅-글자수: the chat window shows the whole say (no 80-char cut)");
-        Program.Check(chat.Contains("targets.ConvertAll(a => a.Id), all, text, AIExperience.ChatExtra(text, AIExperience.HostTile(server)));"),
+        Program.Check(chat.Contains("targets.ConvertAll(a => a.Id), all, text, AIExperience.ChatExtra(text, AIExperience.HostTile(server)), unix: DateTimeOffset.UtcNow.ToUnixTimeSeconds());"),
             "RL-P6. a host line with a mention goes to the world talk with the host's tile");
         Program.Check(mod.Contains("AIPlanner.Chat.File = chatFile;") && mod.Contains("WorldDir = () => !InHostedGame(out _) || string.IsNullOrEmpty(WorldId) ? null : Path.Combine(Application.persistentDataPath, \"AIPlayers\", WorldId),")
             && mod.Contains("chatFile.Append = (path, text) => AIRecords.Writer.Append(path, text, AIRecordWriter.Utf8, 0, null, null, chatFile.Failed);"),

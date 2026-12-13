@@ -47,12 +47,18 @@ public static class TileReadSourceTests
                 "f.Tileset = w.tileset;", "return f;", "f.Walkable = cell.Walkable;", "if (!f.Walkable)", "if (cell.HasRoot)", "var layer = cell.Root;",
                 "f.Break = PathBreak.RootTile; f.Tileset = layer.tileset;", "return f;"),
             "TR3b. ReadFact: the wall first (the last wall's tileset, then return), then the walkable top, the first big root only when not walkable");
-        // ---- FrontierJob.Cost (the frontier search)
-        int fj = tun.IndexOf("public FrontierJob(World server, Entity player, Func<int2, bool> skip)", StringComparison.Ordinal);
-        string cost = fj < 0 ? "" : Body(tun, "private int Cost(int2 t)", "\n        }\n", fj);
-        Program.Check(cost.Length > 0 && Count(cost, "_tr.Read(") == 1 && !cost.Contains("_tr.HasWall(") && !cost.Contains("_tr.Walkable(") && !cost.Contains("_tr.Layers(")
-            && InOrder(cost, "_tr.Read(t, out var cell);", "if (cell.HasWall)", "cell.Wall.tileset", "return cell.Walkable && !_objBlocked.Contains(t) ? 1 : -1;"),
-            "TR3c. FrontierJob.Cost: one Read, the wall first (by its tileset), then walkable and not an object's cell");
+        // ---- FrontierJob (shares PlanBatch.ForFrontier / ReadFact / CostOf; zero AIWayLayer references)
+        string tunJob = NoProgressTests.Src("AITunnel.Job.cs").Replace("\r\n", "\n");
+        int fj = tun.IndexOf("public FrontierJob(World server, Entity player, Func<int2, ObjectID, bool> closeWall, bool allowEdge, int maxFills = MoveRunParams.DefaultDigBlindMaxFills, int fillSig = 0, FillCaps existingFillCaps = null, bool unlimitedWalls = false)", StringComparison.Ordinal);
+        string evalCost = fj < 0 ? "" : Body(tun, "private int EvalCost(int2 t, out bool breaks, out bool isWall, out FillKind fillKind)", "\n        }\n", fj);
+        string fjStep = fj < 0 ? "" : Body(tun, "public bool Step(int n)", "\n        }\n", fj);
+        Program.Check(fj >= 0 && !tun.Contains("public FrontierJob(World server, Entity player, Func<int2, bool> skip)")
+            && evalCost.Length > 0 && evalCost.Contains("_batch.Fact(t)") && evalCost.Contains("_batch.CostOf(f, _batch.Damage)")
+            && evalCost.Contains("AIWallData.IsExplosive(_server, f.Object)") && evalCost.Contains("_batch.OpensEdge(t)")
+            && evalCost.Contains("_nodes") && tun.Contains("public FrontierBlockedCounts Blocked")
+            && fjStep.Contains("_batch.BeginReadStep()") && tunBatch.Contains("internal static PlanBatch ForFrontier(")
+            && !tun.Contains("AIWayLayer") && !tunBatch.Contains("AIWayLayer") && !tunJob.Contains("AIWayLayer"),
+            "TR3c. FrontierJob: single fill-aware ctor sharing PlanBatch.ForFrontier (Fact/CostOf/BeginReadStep/IsExplosive/_nodes/Blocked) with zero AIWayLayer refs");
         // ---- the bench's copies (what the tileread bench runs in their place) keep the same order
         string bFact = Body(bench, "static Fact ReadFactTiles(AITileReader tr, int2 t)", "#else");
         string bCost = Body(bench, "static int FrontierTiles(AITileReader tr, int2 t)", "#else");
@@ -60,6 +66,6 @@ public static class TileReadSourceTests
                 "f.Walkable = cell.Walkable;", "if (!f.Walkable && cell.HasRoot) { f.Root = true; f.Ts = cell.Root.tileset; }") && Count(bFact, "tr.Read(") == 1,
             "TR3d. the bench's ReadFact copy: the same order (one Read, wall and return, walkable, the first root when not walkable)");
         Program.Check(InOrder(bCost, "#if NEWREADER", "tr.Read(t, out var cell);", "if (cell.HasWall) return 100 + cell.Wall.tileset;", "return cell.Walkable ? 1 : -1;") && Count(bCost, "tr.Read(") == 1,
-            "TR3e. the bench's FrontierJob.Cost copy: the same order (one Read, the wall by its tileset, then walkable)");
+            "TR3e. the bench's FrontierTiles copy: one Read, wall by its tileset, then walkable");
     }
 }

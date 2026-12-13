@@ -97,19 +97,6 @@ public static class FarmRangeTests
                 && Same(AIFarmRange.Taken(mix, "harvest", false).Harvested, 2);
             Program.Check(ok, "RG10. Taken: hoe/harvest -> the harvest if any else the dig; water -> watered; seeder -> planted; no work -> nothing");
         }
-        // RG11 (farmrange 6, base14e 803/255): the life list's growing 'where' options are cut to the nearest ones, so with
-        // the fixed entries the list stays under the API's 255 whatever the world remembers
-        {
-            string f = System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs");
-            string src = System.IO.File.Exists(f) ? System.IO.File.ReadAllText(f) : "";
-            bool ok = src.Contains("public const int MaxTileOptions = 60, MaxRememberedOptions = 12;")
-                && src.Contains("var near = Nearest(eligible, o.pos, MaxTileOptions);")
-                && src.Contains("var nearPlots = Nearest(farPlots, o.pos, MaxRememberedOptions);")
-                && src.Contains("var nearWater = Nearest(farWater, o.pos, MaxRememberedOptions);")
-                && !src.Contains("if (request.Mode == \"fill\") foreach (var tile in S.water.Keys) if (!AIVision.CanSee(o.pos, tile)) result.Add(")
-                && 60 + 2 * 12 + 8 < 255;
-            Program.Check(ok, "RG11. AIFarm.cs: the 'tiles' list (60), remembered plots and remembered water (12 each) cut to the nearest; the cut told as a fact");
-        }
         // RG6: DidWork per act
         {
             var dug = new AIFarmRange.Result(); dug.Dug.Add(0);

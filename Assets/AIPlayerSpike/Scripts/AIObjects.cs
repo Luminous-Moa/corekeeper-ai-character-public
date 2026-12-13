@@ -199,6 +199,24 @@ public static class AIObjects
     public static HashSet<int2> BlockedInViewAt(World server, Entity player, float3 position, Dictionary<int2, Breakable> breakable) =>
         Compute(server, player, position, false, out _, breakable);
 
+    private static World _blockedQueryWorld;
+    private static EntityQuery _blockedQuery;
+    private static EntityQuery BlockedQueryOf(World server)
+    {
+        if (_blockedQueryWorld != server || !_blockedQueryWorld.IsCreated || !_blockedQueryWorld.EntityManager.IsQueryValid(_blockedQuery))
+        {
+            if (_blockedQueryWorld != null && _blockedQueryWorld != server && _blockedQueryWorld.IsCreated && _blockedQueryWorld.EntityManager.IsQueryValid(_blockedQuery))
+                _blockedQuery.Dispose();
+            _blockedQuery = server.EntityManager.CreateEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<LocalTransform>(), ComponentType.ReadOnly<Unity.Physics.PhysicsCollider>() },
+                None = new[] { ComponentType.ReadOnly<PlayerGhost>(), ComponentType.ReadOnly<EnemyCD>(), ComponentType.ReadOnly<PickUpItemCD>(), ComponentType.ReadOnly<TileCD>() }
+            });
+            _blockedQueryWorld = server;
+        }
+        return _blockedQuery;
+    }
+
     private static HashSet<int2> Compute(World server, Entity player, float3 me, bool remember, out string note, Dictionary<int2, Breakable> breakable = null)
     {
         var res = new HashSet<int2>();
@@ -208,17 +226,20 @@ public static class AIObjects
         var critters = new HashSet<int2>();
         if (remember && !_critterOnly.TryGetValue(player, out critters)) _critterOnly[player] = critters = new HashSet<int2>();
         critters.Clear(); var solid = new HashSet<int2>();
+        var unbreakable = breakable != null ? new HashSet<int2>() : null;
         var em = server.EntityManager;
         int n = 0, triggers = 0, underMe = 0, pressed = 0;
         var big = new List<string>(); var pressedLog = new List<string>();
         var bigMem = remember ? BigSeen(player) : new BigObjectMemory(); var seenIds = new HashSet<long>();
-        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<LocalTransform>(), ComponentType.ReadOnly<Unity.Physics.PhysicsCollider>()))
+        var q = BlockedQueryOf(server);
         using (var ents = q.ToEntityArray(Allocator.Temp))
+        using (var posArr = q.ToComponentDataArray<LocalTransform>(Allocator.Temp))
         {
-            foreach (var e in ents)
+            for (int i = 0; i < ents.Length; i++)
             {
-                if (e == player || em.HasComponent<PlayerGhost>(e) || em.HasComponent<EnemyCD>(e) || em.HasComponent<PickUpItemCD>(e) || em.HasComponent<TileCD>(e)) continue;
-                float3 p = em.GetComponentData<LocalTransform>(e).Position;
+                var e = ents[i];
+                if (e == player) continue;
+                float3 p = posArr[i].Position;
                 if (!AIVision.CanSee(me, p.xz)) continue;
                 seenIds.Add(EntKey(e));
                 var od = em.GetComponentData<ObjectDataCD>(e);
@@ -257,7 +278,12 @@ public static class AIObjects
                     {
                         int bred = em.HasComponent<DamageReductionCD>(e) ? em.GetComponentData<DamageReductionCD>(e).reduction : 0;
                         int span = math.max(1, math.min(size.x, size.y));
-                        for (int x = 0; x < size.x; x++) for (int y = 0; y < size.y; y++) breakable[baseT + new int2(x, y)] = new Breakable { e = e, id = od.objectID, hp = bhp, red = bred, span = span };
+                        var entry = new Breakable { e = e, id = od.objectID, hp = bhp, red = bred, span = span };
+                        for (int x = 0; x < size.x; x++) for (int y = 0; y < size.y; y++) AIPathBreak.RecordFootprint(baseT + new int2(x, y), critter, true, entry, breakable, unbreakable);
+                    }
+                    else
+                    {
+                        for (int x = 0; x < size.x; x++) for (int y = 0; y < size.y; y++) AIPathBreak.RecordFootprint(baseT + new int2(x, y), critter, false, default(Breakable), breakable, unbreakable);
                     }
                 }
                 AICritterWalk.Footprint(baseT, size, critter, critterOpen, od.objectID, res, critters, solid, what);   // critterpass A: an open critter's tiles named, not blocked
@@ -271,6 +297,7 @@ public static class AIObjects
                 }
             }
         }
+        AIPathBreak.RemoveUnbreakable(breakable, unbreakable);
         bigMem.Forget(seenIds, (x, y) => AIVision.CanSee(me, new float2(x, y)));
         note = $"objects {n} (+{triggers} trigger-only, {underMe} under the AI{(pressed > 0 ? $", {pressed} pressed against: {string.Join("; ", pressedLog)}" : "")}), blocked tiles {res.Count}{(big.Count > 0 ? ", large: " + string.Join("; ", big) : "")}";
         return res;

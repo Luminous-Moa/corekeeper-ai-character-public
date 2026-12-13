@@ -218,7 +218,7 @@ public static class RecWriterTests
             string scripts = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
             string Src(string f) => File.ReadAllText(Path.Combine(scripts, f));
             string mem = Src("AIMemory.cs"), known = Src("AIKnowledge.cs"), travel = Src("AITravel.cs"), exp = Src("AIExperience.cs"),
-                planner = Src("AIPlanner.cs"), mod = Src("AIPlayerSpikeMod.cs");
+                planner = Src("AIPlanner.cs") + "\n" + Src("AIPlanner.Delivery.cs"), mod = Src("AIPlayerSpikeMod.cs");
             Program.Check(exp.Contains("Writer = AIRecords.Writer, Prof = AIRecords.Prof") && exp.Contains("AIRecords.WaitUnder(r.Dir, \"fight tally\")"),
                 "RW7b. the mod's recorders use the shared writer; the first fight tally read waits for the folder's writes");
             Program.Check(!mem.Contains("File.Delete(_path)") && mem.Contains("AIRecords.Writer.Replace(_path, json") && !known.Contains("File.Delete(s.path)") && known.Contains("AIRecords.Writer.Replace(s.path, json")
@@ -227,11 +227,11 @@ public static class RecWriterTests
             Program.Check(mem.IndexOf("_dirty = false;", mem.IndexOf("string json = JsonUtility.ToJson(d);", StringComparison.Ordinal), StringComparison.Ordinal) > 0
                 && known.Contains("s.dirty = false;\r\n            s.lastSave") | known.Contains("s.dirty = false;\n            s.lastSave"),
                 "RW7d. the dirty flag goes down with the snapshot");
-            Program.Check(planner.Contains("S._reqNeed = AIRecords.Writer.Barrier();") && planner.Contains("S._reqHeld = !AIRecords.Writer.IsDone(S._reqNeed);") && planner.Contains("if (!S._reqHeld) { RecordsFailedBefore(rid); _req.SendWebRequest(); ClearSentEvents(built.SentEvents, built.SentChestHostGen); }")
-                && planner.IndexOf("if (S._reqHeld)", StringComparison.Ordinal) < planner.IndexOf("if (!_req.isDone)", StringComparison.Ordinal)
-                && planner.Contains("AIRecordGate.Report(AIRecords.Writer.Done, S._reqNeed, held)"),
+            Program.Check(planner.Contains("long needBarrier = AIRecords.Writer.Barrier();") && planner.Contains("bool held = !AIRecords.Writer.IsDone(needBarrier);") && planner.Contains("if (!d.Held)") && planner.Contains("DispatchDelivery(d, false, false, 0f);")
+                && planner.IndexOf("if (S.Delivery != null && S.Delivery.Held)", StringComparison.Ordinal) < planner.IndexOf("if (!S.Delivery.Req.isDone)", StringComparison.Ordinal)
+                && planner.Contains("AIRecordGate.Report(AIRecords.Writer.Done, d.NeedBarrier, held)"),
                 "RW7e. a built report is held until the writer has its barrier; Tick sends it before it looks for the answer");
-            Program.Check(planner.Contains("if (S._reqHeld) { S._reqSentLine = sentLine; S._reqSentBody = report; }") && planner.Contains("{S._reqSentLine} heldMs={held * 1000f:F1}: {S._reqSentBody}")
+            Program.Check(planner.Contains("SentLine = sentLine,") && planner.Contains("SentBody = report,") && planner.Contains("{d.SentLine} heldMs={heldSeconds * 1000f:F1}: {d.SentBody}")
                 && planner.Contains("RECWRITE: report #{rid} goes without record writes that failed before it ({f})"),
                 "RW7g. 구현 2: the 'report sent' line of a held report is written when it goes (heldMs; replay.mjs reads it as before); failed writes before it are said");
             string blocked = NewDir("exp-blocked-state");
@@ -328,7 +328,7 @@ public static class RecWriterTests
             long before = w.Barrier(); w.Flush(5000);
             w.RetryDelaysMs = FastRetry;
             var lockAll = new FileStream(r.EventsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-            r.GoalEnd(tok, "goal done", 5, new ExpCond());
+            r.GoalEnd(tok, "goal done", "completed", "", 5, new ExpCond());
             long need = w.Barrier();
             w.Flush(5000);
             lockAll.Dispose();
@@ -511,7 +511,7 @@ public static class RecWriterTests
         // ---------------------------------------------------------------- RW17 wiring (source text)
         {
             string scripts = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
-            string rep = File.ReadAllText(Path.Combine(scripts, "AIPlanReport.cs")), rec = File.ReadAllText(Path.Combine(scripts, "AIRecords.cs")), pl = File.ReadAllText(Path.Combine(scripts, "AIPlanner.cs"));
+            string rep = File.ReadAllText(Path.Combine(scripts, "AIPlanReport.cs")), rec = File.ReadAllText(Path.Combine(scripts, "AIRecords.cs")), pl = File.ReadAllText(Path.Combine(scripts, "AIPlanner.cs")) + "\n" + File.ReadAllText(Path.Combine(scripts, "AIPlanner.Delivery.cs"));
             string gat = File.ReadAllText(Path.Combine(scripts, "AIReportGather.cs"));
             var lapLines = rep.Split('\n').Where(l => l.Contains("Lap.") || l.Contains("lap?.")).ToList();
             var names = Regex.Matches(rep, "lap\\?\\.Mark\\(\"(rp\\.[a-z]+)\"\\)").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
@@ -520,8 +520,8 @@ public static class RecWriterTests
             Program.Check(lapLines.Count(l => Regex.IsMatch(l.TrimEnd('\r'), @"^\s*(lap\?\.Mark\(""rp\.[a-z]+""\)|Lap\.Start\(\));(\s*//.*)?$")) == names.Count + 1 && lapLines.Count == names.Count + 1
                 && names.SequenceEqual(new[] { "rp.obs", "rp.gather", "rp.goal", "rp.text", "rp.plan", "rp.fights", "rp.me", "rp.craft", "rp.cando", "rp.smelt", "rp.base", "rp.inv", "rp.food", "rp.places", "rp.exp", "rp.mates" })
                 && gLines.Count(l => Regex.IsMatch(l.TrimEnd('\r'), @"^\s*Lap\.Mark\(""rg\.[a-z]+""\);(\s*//.*)?$")) == gNames.Count
-                && gNames.SequenceEqual(new[] { "rg.obs", "rg.gather", "rg.goal", "rg.text", "rg.plan", "rg.fights", "rg.me", "rg.craft", "rg.cando", "rg.team", "rg.base", "rg.food", "rg.exp", "rg.mates" }),
-                "RW17a. ReportJson: Lap.Start, then Gather's 14 rg marks and Render's 16 rp marks, each a statement of its own between the report's statements (measuring only)");
+                && gNames.SequenceEqual(new[] { "rg.obs", "rg.gather", "rg.goal", "rg.text", "rg.plan", "rg.fights", "rg.me", "rg.craft", "rg.cando", "rg.team", "rg.base", "rg.food", "rg.nopath", "rg.exp", "rg.mates" }),
+                "RW17a. ReportJson: Lap.Start, then Gather's 15 rg marks and Render's 16 rp marks, each a statement of its own between the report's statements (measuring only)");
             Program.Check(rec.Contains("if (ok && path != null && !System.IO.File.Exists(path) && System.IO.File.Exists(path + \".old\"))"),
                 "RW17b. review R2: the .old put-back only after a wait that finished");
             Program.Check(pl.Contains("buildMs={reportMs:F1}{buildExtra}\"") && pl.Contains("AIPlanReport.Lap.Top(3)"), "RW17c. the sent line carries cpuMs, gc and (from 50 ms) the largest parts");
@@ -541,7 +541,7 @@ public static class RecWriterTests
             r.Play += 30;
             if (i % 5 == 0) r.Down(new List<string> { "Caveling" }, "test", c);
             r.Event("chat", r.Open?.run, null, "host", "{\"text\":\"hi " + i + "\"}");
-            r.GoalEnd(tok, i % 3 == 0 ? "goal done" : "더 모을 곳을 찾지 못함", i % 5, c);
+            r.GoalEnd(tok, i % 3 == 0 ? "goal done" : "더 모을 곳을 찾지 못함", i % 3 == 0 ? "completed" : "unknown", "", i % 5, c);
             if (i % 10 == 0) r.SaveState();
         }
         return r;

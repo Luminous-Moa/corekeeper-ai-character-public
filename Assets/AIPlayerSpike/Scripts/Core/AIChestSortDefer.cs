@@ -183,7 +183,7 @@ public static class AIChestSortDefer
     // review-ds1 C1 · C2: it starts with 'not put yet' and ends saying no store is needed again
     public static string DoneText(IList<(string item, int n)> l) => "아직 안 넣음 — 기지에 들어가면 용도 상자에 넣음(들고 다님): " + ListText(l) + " — 이미 미뤄 둠, 다시 store를 부르지 않아도 됨";
     // review-ds1 C4: a carried item let go; C7: the no-chest words' owner part (a carried item only: mine, not another's share)
-    public static string LetGoText(string item) => $"share_deposit: 넣을 용도 상자에 자리가 없거나 길이 없어 {item}을 그냥 들고 있음";
+    public static string LetGoText(string item) => $"넣을 용도 상자에 자리가 없거나 길이 없어 {item}을 그냥 들고 있음";
     public static string NoChestWho(bool carriedOnly) => carriedOnly ? "내가 기지에 넣기로 미룬" : "가방의 남의 몫·남는 것";
     // 규칙 7: me.bag_defer — not 'do not use': used, it is only fewer to put
     public static string BagText(IList<(string item, int n)> l) => l == null || l.Count == 0 ? "" : $"기지에 들어가면 넣을 것: {ListText(l)} (써도 됨 — 쓰면 그만큼 덜 넣음)";

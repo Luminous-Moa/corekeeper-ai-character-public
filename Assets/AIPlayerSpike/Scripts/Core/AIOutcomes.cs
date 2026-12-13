@@ -13,10 +13,9 @@ public enum SkillEnd { None, NoPath, Stuck, Timeout, Down, Killed }
 // A rejected upper-LLM answer: Stale (asked again later, AIPlanner.Apply) or Other (asked again at once).
 public enum RejectKind { None, Stale, Other }
 
-// A goal that ends: Why is the sentence AIBrain.ClearGoal always took (logs and the experience record keep it).
-// Outcome: completed | blocked | exhausted | cancelled | system | unknown (ExpRun.Classify's words).
-// Cls: the block class when the ending place alone decides it (only_wait, no_place, cannot_craft), null when the
-// sentence's content decides it (tool_weak / no_source: gather, farm and cook stalls; HEAD decision, review F6).
+// A goal that ends: Why is the sentence logs and experience records keep.
+// Outcome: completed | blocked | exhausted | cancelled | system | unknown.
+// Cls: explicit block class (e.g. tool_weak, no_source, no_place, cannot_craft, only_wait), or empty when not blocked.
 // Result: the step result the end came from (AIStepResult.Decide), null for an end that does not go through it.
 // By: who ended a goal that does not go through a result (the report's result word reads it: AIStepResult.OutcomeWord).
 // Said: the reason the report shows for such an end when Why is kept for the record only (a hold: "", its reason is the answer's why); null: Why.
@@ -71,7 +70,6 @@ public static class AIOutcomes
 {
     // ---- the sentence rules as they were (AIDecisions.cs:453, :466, :473; AIExplore.cs:1053; AIPlanner.cs:417)
     public static bool DownText(string reason) => reason != null && reason.StartsWith("AI가 쓰러짐");
-    public static bool KillText(string reason) => reason != null && reason.Contains("처치");
     public static bool StaleRejectText(string reject) => reject != null && reject.StartsWith("오래된 답");
     public static bool EmergencyText(string trigger) => trigger != null && (trigger.StartsWith("긴급") || trigger.StartsWith("체력 감소"));
     public static bool ToolShortText(string note) => note != null && note.Contains("도구 부족");
@@ -499,6 +497,9 @@ public static class AIDownCause
     // are what was in view, said after the cause and never as the cause. No ';' in it (the deaths.log line splits on it).
     // nearFoe (NearFoe): said between the two, apart from both.
     public static string Sentence(System.Collections.Generic.IList<HurtHit> hits, float now, string seenEnemies, int hunger, string nearFoe = "")
+        => Sentence(hits, now, seenEnemies, hunger, nearFoe, null);
+
+    public static string Sentence(System.Collections.Generic.IList<HurtHit> hits, float now, string seenEnemies, int hunger, string nearFoe, System.Collections.Generic.IList<DownBy> precomputedBy)
     {
         var l = Recent(hits, now);
         string seen = string.IsNullOrEmpty(seenEnemies) ? "보이는 적 없음" : $"쓰러질 때 보이던 적(원인이라는 뜻 아님): {seenEnemies}";
@@ -510,7 +511,7 @@ public static class AIDownCause
         sb.Append(l.Count == 1 ? $" — 한 번에 피해 {last.Dmg}(체력 {last.HpBefore} → 0)" : $" — 마지막 피해 {last.Dmg}(체력 {last.HpBefore} → 0)");
         if (l.Count > 1)
         {
-            var by = By(l, now);
+            var by = precomputedBy != null && precomputedBy.Count > 0 ? precomputedBy : By(l, now);
             var parts = new System.Collections.Generic.List<string>();
             foreach (var b in by) parts.Add($"{(b.Kind == "unknown" ? Unknown : b.Kind == "enemy" || b.Kind == "explosion" ? b.Name : KindKo(b.Kind) + " " + b.Name)}{(b.Src == "detonated" ? $"({DetonatedShort(b.By, b.BySure)})" : "")} {b.Dmg}({b.N}번)");
             sb.Append($", 최근 {System.Math.Max(1, (int)System.Math.Ceiling(now - l[0].T))}초 동안 받은 피해: {string.Join(", ", parts)}");
@@ -538,16 +539,23 @@ public static class AIDownCause
     }
     private static readonly System.Text.RegularExpressions.Regex LineRx = new System.Text.RegularExpressions.Regex(@"^(\S+ \S+) DOWN #\d+ at \(([-\d.]+),([-\d.]+)\).*?cause: (.*?)(?:; running skill: |$)");
     public const int CauseMax = 240;
-    // One deaths.log line as the report's recent_downs says it: "날짜 시각 (x,z) 원인". null when it is no down line.
-    // The whole cause up to the next field (it was cut at the first ';' and at 90 characters: "보이는 적 없음; 체력이
-    // 줄 때 …" lost what was found, and a long enemy list ended mid-word).
-    public static string ReportLine(string line)
+
+    public static bool TryParseRawLine(string line, out string wall, out string spotX, out string spotZ, out string cause)
     {
         var m = LineRx.Match(line ?? "");
-        if (!m.Success) return null;
-        string c = m.Groups[4].Value;
+        if (!m.Success) { wall = ""; spotX = ""; spotZ = ""; cause = ""; return false; }
+        wall = m.Groups[1].Value;
+        spotX = m.Groups[2].Value;
+        spotZ = m.Groups[3].Value;
+        cause = m.Groups[4].Value;
+        return true;
+    }
+
+    public static string ReportLine(string line)
+    {
+        if (!TryParseRawLine(line, out string wall, out string sx, out string sz, out string c)) return null;
         if (c.Length > CauseMax) c = c.Substring(0, CauseMax) + "…";
-        return $"{m.Groups[1].Value} ({m.Groups[2].Value},{m.Groups[3].Value}) {c}";
+        return $"{wall} ({sx},{sz}) {c}";
     }
     // The enemy kinds one deaths.log line counts a down for (AIVitals.DownsNear). A line with "by: […]" (from
     // 2026-11-11 on): the enemies among its causes, none when an explosion or a condition did it; with none among them

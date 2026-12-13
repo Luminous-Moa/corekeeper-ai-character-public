@@ -161,7 +161,7 @@ public static class BaseStockReaderTests
                     if (at < 0 || t.StartsWith("//", StringComparison.Ordinal)) continue;
                     calls++;
                 }
-            Program.Check(calls == 17, $"BSTT-wiring 1. reader call sites wired across game files: {calls} calls");
+            Program.Check(calls == 20, $"BSTT-wiring 1. reader call sites wired across game files: {calls} calls");
             string opened = Between(bas, "public static ChestMem NoteOpened(", "\n    }\n"), button = Between(bas, "public static void NoteButtonChests(", "\n    }\n"), cap = Between(inv, "internal static int ShareTakeCap(World world, Entity chest", "\n    }\n");
             string transfer = Between(inv, "private BodyInput TransferTick(", "\n    }\n");
             int openedChest = transfer.IndexOf("AIBase.NoteOpened(", StringComparison.Ordinal);
@@ -199,6 +199,7 @@ public static class BaseStockReaderTests
                 && read.Contains("res.NoneFound || res.Added.Count > 0 ? $\" cams {CameraWords(server)}\" : \"\"")
                 && hold.Contains("AILoadArea.BaseIn(circles, box, b.X, b.Y, AIShareRules.BaseChestRadius, LoadRing.Immediate) && AILoadArea.EnableBaseIn(cams, box, b.X, b.Y, AIShareRules.BaseChestRadius)")   /* C8 + basestock: by the range's box */
                 && hold.Contains("AILoadArea.TileIn(circles, c.X, c.Y, LoadRing.Immediate) && AILoadArea.EnableIn(cams, c.X, c.Y)")
+                && hold.Contains("AIShare.Board.Stations.Values")
                 && rd.Contains("NoteHold(Circles(server), EnablePoints(server), now);")
                 && pts.Contains("em.CreateEntityQuery(ComponentType.ReadOnly<PlayerGhost>())") && pts.Contains(".cameraPosition;") && !pts.Contains("IncludeDisabledEntities")
                 && circ.Contains("em.CreateEntityQuery(ComponentType.ReadOnly<KeepAreaLoadedCD>(), ComponentType.ReadOnly<LocalTransform>())") && circ.Contains("l.Add(new LoadCircle(t.x, t.y, k.KeepLoadedRadius, k.StartLoadRadius, k.ImmediateLoadRadius));"),

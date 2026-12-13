@@ -65,6 +65,17 @@ public static partial class AIGoalCount
         public int Broken;    // broken ones of the item in the bag, not worn (a fact for the report)
         public bool ChestsOn;
         public List<ChestCount> ByChest = new List<ChestCount>();
+
+        public HaveResult Copy() => new HaveResult
+        {
+            Total = Total,
+            Material = Material,
+            Bag = Bag,
+            Chests = Chests,
+            Broken = Broken,
+            ChestsOn = ChestsOn,
+            ByChest = ByChest == null ? new List<ChestCount>() : new List<ChestCount>(ByChest),
+        };
     }
 
     // bag: the player's buffer slots with the item. doneChests: the completion chests (2단계 rules: one count per tile,
@@ -139,16 +150,12 @@ public static partial class AIGoalCount
         return sb.ToString();
     }
 
-    // The expedition work record and field lines: what the count counts, the shortfall the same as step.left.
+    // The expedition work record uses the same shortfall as step.left.
     public static string WorkText(string countIs, int count, long haveTotal, long acquired)
     {
         long p = Progress(countIs, haveTotal, acquired);
         return (countIs == Total ? $"합계 {p}/{count}(가방)" : $"더 얻은 수 {p}/{count}") + "; 목표 부족 " + Math.Max(0L, count - p);
     }
-    // The field progress line of a total step (more keeps ExpeditionReportText.Progress).
-    public static string TotalLine(string itemName, int count, HaveResult have)
-        => $"{itemName} 합계 {have.Total}/{count}(가방{(have.ChestsOn ? $" {have.Bag} + 상자 {have.Chests}" : "")}, 입은 장비·부서진 것·커서 칸 제외)"
-           + (have.Broken > 0 ? $", 부서진 것 {have.Broken}개는 따로 있음(셈에 안 넣음)" : "");
 
     // ---- ended steps (facts for recent_ended)
 
@@ -160,7 +167,34 @@ public static partial class AIGoalCount
         public List<int> Orders = new List<int>();
         public float At; public long Unix;   // when it ended: realtime (the 30-minute window) and wall clock (its ago_s)
         public long Over = -1; public string MoreStop;   // gathermore: a step that went on past its count — how many more, why it stopped (null: not shown)
+
+        public EndedRow Copy() => CopyOf(this);
+
+        public static EndedRow CopyOf(EndedRow src)
+        {
+            if (src == null) return null;
+            var orders = new List<int>();
+            if (src.Orders != null)
+                for (int i = 0; i < src.Orders.Count; i++) orders.Add(src.Orders[i]);
+            return new EndedRow
+            {
+                Do = src.Do,
+                Item = src.Item,
+                CountIs = src.CountIs,
+                End = src.End,
+                By = src.By,
+                Count = src.Count,
+                HaveThen = src.HaveThen,
+                Got = src.Got,
+                Orders = orders,
+                At = src.At,
+                Unix = src.Unix,
+                Over = src.Over,
+                MoreStop = src.MoreStop,
+            };
+        }
     }
+
     // keeps the last EndedMax rows (oldest dropped first)
     public static void Record(List<EndedRow> list, EndedRow row)
     {
@@ -170,7 +204,7 @@ public static partial class AIGoalCount
     }
     // gather / craft rows only, newest first, one per (do, item) — the newest of that pair; that one is left out when it
     // ended more than RecentSeconds ago (an older row of the same pair is never shown instead), at most RecentMax rows
-    public static List<EndedRow> Recent(IList<EndedRow> ended, float now)
+    public static List<EndedRow> Recent(IReadOnlyList<EndedRow> ended, float now)
     {
         var res = new List<EndedRow>();
         var seen = new HashSet<string>();
@@ -186,7 +220,7 @@ public static partial class AIGoalCount
         return res;
     }
     // haveNow(do, item): the completion total now; unixNow: the report's wall clock (a row's ago_s is read from it, as every ended field's)
-    public static string RecentJson(IList<EndedRow> ended, float now, long unixNow, Func<string, string, int> haveNow, Func<string, string> esc)
+    public static string RecentJson(IReadOnlyList<EndedRow> ended, float now, long unixNow, Func<string, string, int> haveNow, Func<string, string> esc)
     {
         var rows = Recent(ended, now);
         var parts = new List<string>();

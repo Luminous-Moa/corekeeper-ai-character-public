@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using PugTilemap;
 using Unity.Entities;
 using Unity.Mathematics;
 using UnityEngine;
@@ -35,7 +36,7 @@ internal static partial class AIWayLayer
         bool allowEdge)
     {
         bool openOwnEdge = !allowEdge && AIBrain.MoveTrappedEdge(server, player, walk);
-        bool skipDigFill = walk == null || walk.UserCommand || walk.CombatDig || walk.WalkOnly
+        bool skipDigFill = walk == null || walk.UserCommand || walk.WalkOnly
             || AITestControl.Held || ReferenceEquals(preClose, TunnelSkill.WallsClosed);
         if (skipDigFill) return new WalkPolicyResult(null, false, openOwnEdge, false);
         bool startTrapped = AIBrain.MoveTrappedOpen(walk);
@@ -91,24 +92,53 @@ internal static partial class AIWayLayer
     {
         try
         {
-            var lk = look;
-            if (lk == null)
-            {
-                var stand = AIEdge.StandTile(server, AIWallData.BodyPos(server, player));
-                lk = AITravel.Judge(AITravel.Cell(stand));
-            }
-            if (lk == null) return TrappedVerdict.Unavailable;
-            var reader = tr ?? new AITileReader(server);
-            int dmg = miningDamage >= 0 ? miningDamage : AITunnel.PlannedDamage(server, player, out _, out _);
-            var placed = placedWall ?? PlacedWallCloser(server, player);
-            bool edgeActive = protectOwnEdge && AIEdge.AnyPlanActive;
-            var byTileset = new Dictionary<int, (int hits, ObjectID obj)>();
             using (AIFrameProf.S("way.trapped"))
+            {
+                var pos = AIWallData.BodyPos(server, player);
+                var lk = look;
+                if (lk == null)
+                {
+                    var stand = AIEdge.StandTile(server, pos);
+                    lk = AITravel.Judge(AITravel.Cell(stand));
+                }
+                if (lk == null) return TrappedVerdict.Unavailable;
+                var reader = tr ?? new AITileReader(server);
+                int dmg = miningDamage >= 0 ? miningDamage : AITunnel.PlannedDamage(server, player, out _, out _);
+                var halfView = AIVision.HalfExtents();
+                var objBlocked = AIObjects.BlockedInView(server, player, out _);
+                var breakables = objBlocked != null && objBlocked.Count > 0 ? AIObjects.BreakableInView(server, player) : null;
+                var placed = placedWall ?? PlacedWallCloser(server, player);
+                bool edgeActive = protectOwnEdge && AIEdge.AnyPlanActive;
+                var byTileset = new Dictionary<int, (int hits, ObjectID obj)>();
+                var byRoot = new Dictionary<int, int>();
+                int rootDmg = -1;
+                int breakDmg = -1;
+                int GetRootDmg()
+                {
+                    if (rootDmg < 0)
+                    {
+                        bool canRoot = AIBody.CanHold(server, player, true, out _, out _, wall: false);
+                        rootDmg = canRoot ? AITunnel.PlannedDamage(server, player, out _, out _, wall: false) : 0;
+                    }
+                    return rootDmg;
+                }
+                int GetBreakDmg()
+                {
+                    if (breakDmg < 0)
+                    {
+                        bool canBreak = AIBody.CanHitObject(server, player, out _, out _);
+                        breakDmg = canBreak ? AITunnel.PlannedBreakDamage(server, player, GetRootDmg(), out _) : 0;
+                    }
+                    return breakDmg;
+                }
                 return AIWayRules.Trapped(
                     lk,
-                    c => CanPassTrappedCell(server, reader, dmg, byTileset, placed, edgeActive, new int2(c.x, c.y)),
+                    c => CanPassTrappedCell(server, player, pos, halfView, reader, dmg, GetRootDmg, GetBreakDmg,
+                        objBlocked, breakables, byTileset, byRoot, placed, edgeActive, new int2(c.x, c.y)),
                     radius,
-                    blockedWalk: c => !AITravel.KnownWalkable(new int2(c.x, c.y)));
+                    blockedWalk: c => !AITravel.KnownWalkable(new int2(c.x, c.y))
+                        || !CanPassBlockedWalkCell(player, pos, halfView, GetBreakDmg, objBlocked, breakables, new int2(c.x, c.y)));
+            }
         }
         catch (Exception e)
         {
@@ -117,11 +147,41 @@ internal static partial class AIWayLayer
         }
     }
 
+    private static bool CanPassBlockedWalkCell(
+        Entity player,
+        float3 pos,
+        float2 halfView,
+        Func<int> getBreakDmg,
+        HashSet<int2> objBlocked,
+        Dictionary<int2, AIObjects.Breakable> breakables,
+        int2 t)
+    {
+        if (objBlocked == null || objBlocked.Count == 0 || !objBlocked.Contains(t)) return true;
+        bool door = AIEdge.PassDoorTile(t);
+        bool seen = AIVision.CanSee(pos, (float2)t, halfView);
+        bool obj = seen;
+        bool crit = obj && AIObjects.CritterOnly(player, t);
+        AIObjects.Breakable b = default;
+        bool brk = obj && !crit && breakables != null && breakables.TryGetValue(t, out b);
+        int hits = brk ? AIPathBreak.Hits(true, b.hp, b.red, getBreakDmg()) : 0;
+        var cell = new EscapeCellInput(door, walkableNow: true, root: false, hits: hits, seen: seen,
+            objectBlocked: obj, critterOnly: crit, breakableObject: brk, outOfViewMapWhy: AIMapWhy.Walk);
+        return AIWayRules.CanPassNonWallOnEscape(in cell);
+    }
+
     private static bool CanPassTrappedCell(
         World server,
+        Entity player,
+        float3 pos,
+        float2 halfView,
         AITileReader tr,
         int dmg,
+        Func<int> getRootDmg,
+        Func<int> getBreakDmg,
+        HashSet<int2> objBlocked,
+        Dictionary<int2, AIObjects.Breakable> breakables,
         Dictionary<int, (int hits, ObjectID obj)> byTileset,
+        Dictionary<int, int> byRoot,
         Func<int2, ObjectID, bool> placed,
         bool edgeActive,
         int2 t)
@@ -131,7 +191,27 @@ internal static partial class AIWayLayer
         if (!cell.HasWall)
         {
             bool walkableNow = cell.Walkable && !(cell.HasWater && !cell.HasBridge);
-            return AIWayRules.CanPassOnEscape(false, false, walkableNow, cell.HasRoot, 0, false);
+            if (cell.HasRoot)
+            {
+                int ts = cell.Root.tileset;
+                if (!byRoot.TryGetValue(ts, out int rh))
+                {
+                    bool ok = AIWallData.TryGetTile(server, TileType.bigRoot, ts, out int rhp, out int rred, out _);
+                    rh = AIPathBreak.Hits(ok, rhp, rred, getRootDmg());
+                    byRoot[ts] = rh;
+                }
+                var rootIn = new EscapeCellInput(false, walkableNow, true, rh, false, false, false, false, AIMapWhy.Root);
+                return AIWayRules.CanPassNonWallOnEscape(in rootIn);
+            }
+            bool seen = AIVision.CanSee(pos, (float2)t, halfView);
+            bool obj = seen && objBlocked != null && objBlocked.Contains(t);
+            bool crit = obj && AIObjects.CritterOnly(player, t);
+            AIObjects.Breakable b = default;
+        bool brk = obj && !crit && breakables != null && breakables.TryGetValue(t, out b);
+            int hits = brk ? AIPathBreak.Hits(true, b.hp, b.red, getBreakDmg()) : 0;
+            byte why = seen ? AIMapWhy.Walk : AITravel.MapWhy(t);
+            var nonWall = new EscapeCellInput(false, walkableNow, false, hits, seen, obj, crit, brk, why);
+            return AIWayRules.CanPassNonWallOnEscape(in nonWall);
         }
         if (edgeActive && AIEdge.OpensEdge(t)) return AIWayRules.CanPassOnEscape(false, true, false, false, 0, true);
         if (!byTileset.TryGetValue(cell.Wall.tileset, out var w))

@@ -37,6 +37,29 @@ public readonly struct TrappedVerdict
     public static TrappedVerdict Unavailable => new TrappedVerdict(TrappedKind.Unknown, TrappedReason.Unavailable);
 }
 
+public readonly struct EscapeCellInput
+{
+    public readonly bool Door, WalkableNow, Root;
+    public readonly int Hits;
+    public readonly bool Seen, ObjectBlocked, CritterOnly, BreakableObject;
+    public readonly byte OutOfViewMapWhy;
+
+    public EscapeCellInput(
+        bool door, bool walkableNow, bool root, int hits,
+        bool seen, bool objectBlocked, bool critterOnly, bool breakableObject, byte outOfViewMapWhy)
+    {
+        Door = door;
+        WalkableNow = walkableNow;
+        Root = root;
+        Hits = hits;
+        Seen = seen;
+        ObjectBlocked = objectBlocked;
+        CritterOnly = critterOnly;
+        BreakableObject = breakableObject;
+        OutOfViewMapWhy = outOfViewMapWhy;
+    }
+}
+
 public static partial class AIWayRules
 {
     public const int TrappedRadius = AIWindowLeg.Radius;
@@ -48,6 +71,20 @@ public static partial class AIWayRules
     // Classifies whether a blocked cell on the observed map can be crossed when checking for a way out.
     public static bool CanPassOnEscape(bool door, bool wall, bool walkable, bool root, int hits, bool protectedWall)
         => door || (!wall ? walkable || root : hits > 0 && !protectedWall);
+
+    // Classifies whether a non-wall cell can be crossed during escape BFS.
+    public static bool CanPassNonWallOnEscape(in EscapeCellInput c)
+    {
+        if (c.Door) return true;
+        if (c.Root) return c.Hits > 0;
+        if (!c.WalkableNow) return false;
+        if (c.Seen)
+        {
+            if (!c.ObjectBlocked || c.CritterOnly) return true;
+            return c.BreakableObject && c.Hits > 0;
+        }
+        return c.OutOfViewMapWhy != AIMapWhy.Object;
+    }
 
     // Evaluates whether the body at lk.At is enclosed within the decision window radius without crossing protected walls.
     public static TrappedVerdict Trapped(

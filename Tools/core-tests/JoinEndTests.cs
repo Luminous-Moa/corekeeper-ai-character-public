@@ -47,6 +47,9 @@ public static class JoinEndTests
         string old = "{\"text\":\"구리 광석 10개 캐 와\",\"was\":\"받음\",\"now\":\"따름\",\"why\":\"호스트 \\\"부탁\\\"\",\"report\":3,\"trigger\":\"host_said\",\"host\":\"Luminous\",\"tile\":[1,2],\"about\":[\"o:1\"]}";
         string got = AIJoinEnd.OrderD("구리 광석 10개 캐 와", "받음", "따름", "호스트 \"부탁\"", 3, "host_said", "Luminous", ",\"tile\":[1,2]", "", ",\"about\":[\"o:1\"]");
         Program.Check(got == old, "JE2a. OrderD without extra is the old order d, byte for byte — got " + got);
+        string withId = AIJoinEnd.OrderD("구리 광석 10개 캐 와", "받음", "따름", "호스트 \"부탁\"", 3, "host_said", "Luminous", ",\"tile\":[1,2]", AIJoinEnd.OrderIdExtra(7), ",\"about\":[\"o:1\"]");
+        Program.Check(withId == old.Replace(",\"about\":", ",\"id\":7,\"about\":") && AIJoinEnd.OrderIdExtra(0) == "" && AIJoinEnd.OrderIdExtra(-1) == "",
+            "JE2c. ordinary order changes add one positive instruction id while keeping place and about");
         Program.Check(AIJoinEnd.OrderD("a", "따름", "끝남", "", 0, "goal_done", "", "", null, "") == "{\"text\":\"a\",\"was\":\"따름\",\"now\":\"끝남\",\"why\":\"\",\"report\":0,\"trigger\":\"goal_done\",\"host\":\"\"}",
             "JE2b. no place, no host, no about: the old shape too");
 
@@ -90,16 +93,19 @@ public static class JoinEndTests
         string pl = File.ReadAllText(Path.Combine(scripts, "AIPlanner.cs")), exp = File.ReadAllText(Path.Combine(scripts, "AIExperience.cs")), mod = File.ReadAllText(Path.Combine(scripts, "AIPlayerSpikeMod.cs"));
         string reset = Between(pl, "public static void Reset(string why", "S.Orders.Clear();");
         int iClose = reset.IndexOf("bool joined = AIJoinEnd.ResetStep(S.Orders, S.Join, why, Time.realtimeSinceStartup, OnOrderClosedAtEnd,", StringComparison.Ordinal),
-            iOnReset = reset.IndexOf("AIExperience.OnReset(why, _reportId, closedIds, joined);", StringComparison.Ordinal), iAbort = reset.IndexOf("_req.Abort()", StringComparison.Ordinal);
+            iOnReset = reset.IndexOf("AIExperience.OnReset(why, _reportId, closedIds, joined);", StringComparison.Ordinal), iAbort = reset.IndexOf("d.Req.Abort()", StringComparison.Ordinal);
         Program.Check(iClose > 0 && iOnReset > iClose && iAbort > iOnReset && !reset.Substring(0, iClose).Contains("S.Orders") && pl.Contains("public static void MarkJoined() => S.Join.Set();"),
             "JE4a. AIPlanner.Reset: the closing step first (inside ResetStep's try, the mark taken there), then OnReset (the run's end, session_end), then the rest");
         Program.Check(AIJoinEnd.ShouldRecord() && Between(pl, "private static void OnOrderClosedAtEnd(", "\n    }").Contains("if (AIJoinEnd.ShouldRecord()) AIExperience.Order(")
             && Between(exp, "public static void OnReset(", "s.failedWorld = null;").Contains("if (joined && AIJoinEnd.ShouldRecord())"),
             "JE4f. 검수 M1: one switch for the join-end records (ShouldRecord, now always true) guards both writes");
+        string change = "AIExperience.Order(o.Text, was, o.State, why, _reqReport, _reqTrigger, S._orderAbout, extra: AIJoinEnd.OrderIdExtra(o.Id));";
+        string facts = File.ReadAllText(Path.Combine(scripts, "AIPlanner.GoalFacts.cs"));
         Program.Check(pl.Contains("AIExperience.Order(o.Text, c.Was, o.State, c.Why, _reqReport, AIJoinEnd.Trigger, null, \"game\", AIJoinEnd.CloseExtra(c, _reportId), noLoad: true);")
-            && !Between(pl, "private static void OnOrderClosedAtEnd(", "\n    }").Contains("AddEvent(")
-            && pl.Contains("AIExperience.Order(o.Text, was, o.State, why, _reqReport, _reqTrigger, S._orderAbout);"),
-            "JE4b. a close writes src game / session_end into the held recorder only, no AddEvent; the other order changes are called as before");
+            && !Between(pl, "private static void OnOrderClosedAtEnd(", "\n    }").Contains("AddEventRecord(")
+            && Between(pl, "private static void OnOrderChanged(", "\n    }").Contains(change)
+            && Between(facts, "private static void OnOrderStopped(", "\n    }").Contains(change),
+            "JE4b. join end writes to the held recorder only. Changes and /ai stop pass the instruction id to the existing event");
         string onReset = Between(exp, "public static void OnReset(", "s.failedWorld = null;");
         Program.Check(onReset.IndexOf("s.rec.End(", StringComparison.Ordinal) > 0 && onReset.IndexOf("held.Event(\"session_end\"", StringComparison.Ordinal) > onReset.IndexOf("s.rec.End(", StringComparison.Ordinal)
             && onReset.IndexOf("s.rec.SaveState();", StringComparison.Ordinal) > onReset.IndexOf("held.Event(\"session_end\"", StringComparison.Ordinal)

@@ -34,6 +34,13 @@ internal static partial class TestGroups
         ("RG4", ReportStockTests.Run),   // chest, base, station, team, inventory and plan.short report renderers (Core/AIReportStock)
         ("RV5", ReportVitalsTests.Run),  // HP, fights, downs, losses and grave ask report renderers (Core/AIReportVitals)
         ("RW6", ReportWorldTests.Run),   // smelt, cook, food and can_do core report renderers (Core/AIReportWorld)
+        ("EV", ReportEventsTests.Run),   // 프롬프트 구조 8a: EventQueue, ChatFacts, GoalFacts deep copy, H6/H8/H10 golden parity
+        ("RO7A", ReportObs7aTests.Run),   // structured observation fields, Celeris WorkObservation parity, immutability, Peek contracts
+        ("OR7B", ObsReplan7bTests.Run),   // upper obs boundary, structured 13 replan payloads, exec-fail payloads, decision-input parity
+        ("S9A-C1", Stage9aC1Tests.Run),   // P-014 purity, GearAlert S12/C21/N9, HostOrder.ChatSeq, StepHandling, DecisionFacts.Steps, StationPlaceReduced
+        ("S9A-C2", Stage9aC2Tests.Run),   // AlertEventQueue, Smelt/Find/Overlap structured queues, SmeltDeferred ms precision, SmeltStallFact, BaseBoundaryFacts, HostFacts
+        ("S9A-C3", Stage9aC3Tests.Run),   // AIDownLog, AIReportSlim.Downs, Vitals facts rendering, CombatPlayerDown, Failures owner, LastAnswerRejected, MeBodyFacts
+        ("S9A-C4", Stage9aC4Tests.Run),   // FitTeamFacts/TeamBudgetMetrics, A-H2 value DTOs, A-D1/F1-33/F1-34/A-D5 cleanup
         ("BRIEF-RULE", BriefRuleTests.Run),   // brief.md rule text vs code behavior checks
     };
 

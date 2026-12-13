@@ -7,6 +7,13 @@ using System.Text.Json;
 
 public static class ReportVitalsTests
 {
+    static string Names(JsonElement o)
+    {
+        var l = new List<string>();
+        foreach (var p in o.EnumerateObject()) l.Add(p.Name);
+        return string.Join(",", l);
+    }
+
     static string Src(string rel) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", rel)).Replace("\r\n", "\n");
 
     public static void Run()
@@ -187,7 +194,8 @@ public static class ReportVitalsTests
                 new DownFact
                 {
                     Unix = 1796483500, WallText = "2026-12-06 00:11:40",
-                    HasWall = true, HasSpot = true, X = -61.2, Z = 20.4,
+                    HasSpot = true, X = -61.2, Z = 20.4,
+                    SpotXText = "-61.2", SpotZText = "20.4", CauseText = "적 SlimeBoss의 공격",
                     Killer = "SlimeBoss", Enemies = new List<string> { "SlimeBoss" },
                     ReportLine = "2026-12-06 00:11:40 (-61.2,20.4) 적 SlimeBoss의 공격",
                 },
@@ -196,9 +204,10 @@ public static class ReportVitalsTests
             {
                 new DownLossFact
                 {
-                    Down = 1, AgoSeconds = 900, FellX = -61, FellZ = 20, ItemsCount = 3,
+                    Down = 1, At = 100f, AgoSeconds = 900, FellX = -61, FellZ = 20, ItemsCount = 3,
+                    Items = AIReportVitals.CopyMap(loss.Items),
                     GraveFound = true, GraveGone = false, GraveState = "남아 있음(마지막으로 본 때 기준)",
-                    GraveX = -62, GraveZ = 11, RecoverDowns = 0, Raw = loss,
+                    GraveX = -62, GraveZ = 11, GraveSeen = 950f, RecoverDowns = 0,
                 },
             },
             OpenRequests = new List<GraveAskFact>
@@ -213,7 +222,6 @@ public static class ReportVitalsTests
             && root.GetProperty("unix").GetInt64() == 1796484400
             && root.GetProperty("hp").GetProperty("now").GetInt32() == 47
             && root.GetProperty("hp").GetProperty("max").GetInt32() == 124
-            && root.GetProperty("hp").GetProperty("still_s").GetInt32() == 125
             && root.GetProperty("can_recover_grave").GetBoolean()
             && root.GetProperty("fights")[0].GetProperty("unix").GetInt64() == 1796484398
             && root.GetProperty("downs")[0].GetProperty("spot")[0].GetDouble() == -61.2
@@ -221,6 +229,15 @@ public static class ReportVitalsTests
             && root.GetProperty("losses")[0].GetProperty("items_count").GetInt32() == 3
             && root.GetProperty("open_requests")[0].GetProperty("grave").GetString() == "tile:-62,11",
             "RV5-20 BridgeJson v1 serializes hp, can_recover_grave, fights, double spot, items_count and open_requests");
+        // the members sent, in order: nothing the bridge does not read (hp regen/still/heal foods, fights_more, downs_more,
+        // a loss's recover_downs/ground_left/ground_near, a request's asked_unix) and nothing it reads missing
+        string hpNames = Names(root.GetProperty("hp")), rootNames = Names(root), lossNames = Names(root.GetProperty("losses")[0]),
+            graveNames = Names(root.GetProperty("losses")[0].GetProperty("grave")), askNames = Names(root.GetProperty("open_requests")[0]);
+        Program.Check(hpNames == "now,max,tile"
+            && rootNames == "v,unix,hp,can_recover_grave,fights,last_fight_downs,downs,losses,open_requests"
+            && lossNames == "down,ago_s,fell,items_count,grave" && graveNames == "found,gone,state,at"
+            && askNames == "grave,times,downs,heard",
+            $"RV5-20b BridgeJson v1 sends only the read members: hp {hpNames} | {rootNames} | loss {lossNames} | grave {graveNames} | ask {askNames}");
     }
 
     static void Wiring()
@@ -228,7 +245,7 @@ public static class ReportVitalsTests
         string combat = Src("AICombat.cs");
         string gather = Src("AIReportGather.cs");
         string report = Src("AIPlanReport.cs");
-        string planner = Src("AIPlanner.cs");
+        string planner = Src("AIPlanner.cs") + "\n" + Src("AIPlanner.Delivery.cs");
         string vfacts = Src("AIVitals.Facts.cs");
         string vrep = Src("AIVitals.Report.cs");
 

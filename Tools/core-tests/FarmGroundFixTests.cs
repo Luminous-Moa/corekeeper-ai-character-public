@@ -397,7 +397,7 @@ public static class FarmGroundFixTests
             $"GF31 밭 셈(FARMVIEW): a tilled fix tile of the wrong ground is not tilled / empty / plantable; GroundTodo {v.GroundTodo} (here 1, out 1) keeps the goal; none doable — the goal ends");
     }
 
-    // the wiring: the pit fill right after the widen line; AIFarm calls the run in three lines only; the shovel's and the fill's own
+    // the wiring: the pit fill right after the widen line; AIFarm calls the run in one line (the plan tile), the farm script offers the fix; the shovel's and the fill's own
     // skills unchanged; the pit fill reads the record whatever the switch (MoveRecordAny); the new dig asks GroundOn
     static void Wired()
     {
@@ -405,13 +405,14 @@ public static class FarmGroundFixTests
         string loop = S("AIBrain.Loop.cs"), farm = S("AIFarm.cs"), run = S("AIFarmGroundFixRun.cs"), mine = S("AIMineSkill.cs"), flow = S(System.IO.Path.Combine("Core", "AIFarmFlow.cs"));
         int widen = loop.IndexOf("if (AIBaseWidenRun.Owns(server, player, now)) return;", StringComparison.Ordinal), gf = loop.IndexOf("if (AIFarmGroundFixRun.Owns(server, player, now)) return;", StringComparison.Ordinal);
         int calls = System.Text.RegularExpressions.Regex.Matches(System.Text.RegularExpressions.Regex.Replace(farm, @"//[^\n]*", ""), @"AIFarmGroundFixRun\.").Count;
-        Program.Check(widen > 0 && gf > widen && loop.IndexOf('\n', widen) + 1 == gf - 8 && calls == 3
-                      && farm.Contains("AIFarmGroundFixRun.Mark(server, player, now.Farm, t, tr, ref ft);") && farm.Contains("\"기지 밭 자리 일구기\" + AIFarmGroundFixRun.HoeText()")
-                      && farm.Contains("if (request.Mode == \"hoe\" && AIFarmGroundFixRun.Offer(w, p, o, snap.plan, curKey, out var gfc, out var gfTo)")
+        Program.Check(widen > 0 && gf > widen && loop.IndexOf('\n', widen) + 1 == gf - 8 && calls == 1
+                      && farm.Contains("AIFarmGroundFixRun.Mark(server, player, now.Farm, t, tr, ref ft);")
+                      && !farm.Contains("AIFarmGroundFixRun.Offer(") && !run.Contains("internal static bool Offer(")
+                      && S("AIBrain.FarmScript.cs").Contains("AIFarmGroundFixRun.OfferForScript(server, player, o, snap.plan, curKey, gfOffers, out bool gfRun, out bool gfBud);")
                       && run.Contains("var rec = AIBasePlan.MoveRecordAny();") && run.Contains("AIFarmGroundFix.MemberWhy(AIBasePlan.GroundOn,")
                       && run.Contains("rec.Grounds.Add(AIFarmGroundFix.NewPit(_t.x, _t.y, _was, Me, unix, _to));") && run.Contains("{ FillMode = true, GroundFix = true,")
                       && !mine.Contains("GroundFix") && !flow.Contains("GroundFix"),
-            "GF32 배선: the pit fill right after the widen line; AIFarm calls the run in three places (the plan tile, the hoe line, the hoe step's option); the fill reads the record whatever the switch, a new dig asks GroundOn; the row written before the dig; MineSkill and AIFarmFlow unchanged");
+            "GF32 배선: the pit fill right after the widen line; AIFarm calls the run in one place (the plan tile), the hoe step's option is the farm script's OfferForScript; the fill reads the record whatever the switch, a new dig asks GroundOn; the row written before the dig; MineSkill and AIFarmFlow unchanged");
     }
 
     // a crop cut for blocks: the judgement's words (the blocks short, what they would give, the host's bag apart) saved on the crop and
@@ -458,26 +459,28 @@ public static class FarmGroundFixTests
     }
 
     // the game side: the crop read from the crop entities (the farm zone read's source); 'can I do it now' decided in Mark (the tile in view
-    // too), Offer reading it — a block in my bag first, the take only without one, a full bag leaves the tile out; the stop by the tile read
+    // too), OfferForScript reading it — a block in my bag first, the fetch only without one, a full bag leaves the tile out; the stop by the tile read
     // whoever holds the row; a failed fill left 120 s and said once; a refused fill stops at once; a lava pit only with a block that takes lava
     static void RunReads()
     {
         string S(string n) => Repo.Read(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", n)).Replace("\r\n", "\n");
         string run = S("AIFarmGroundFixRun.cs"), farm = S("AIBasePlan.Farm.cs");
-        int mark = run.IndexOf("internal static void Mark(", StringComparison.Ordinal), offer = run.IndexOf("internal static bool Offer(", StringComparison.Ordinal);
+        int mark = run.IndexOf("internal static void Mark(", StringComparison.Ordinal), offer = run.IndexOf("internal static void OfferForScript(", StringComparison.Ordinal);
         string offerBody = offer > 0 ? run.Substring(offer, run.IndexOf("internal static AISkill Make(", offer, StringComparison.Ordinal) - offer) : "";
         int clean = run.IndexOf("public override void Cleanup(World server)", StringComparison.Ordinal);
         string cleanBody = clean > 0 ? run.Substring(clean, run.IndexOf("public override string Progress(", clean, StringComparison.Ordinal) - clean) : "";
         Program.Check(run.Contains("var crops = CropsNow(server); r.Crop = crops == null || crops.ContainsKey((t.x, t.y));") && run.Contains("_crops = AIBasePlan.AllCrops(server);")
                       && farm.Contains("internal static Dictionary<(int x, int y), (ObjectID id, ObjectID harvest)> AllCrops(World server)")
                       && mark > 0 && run.IndexOf("if (ft.FixDo && ft.InView && AIFarmGroundFix.TileWhy(Read(server, player, tr, t), farm.Fixes[i].To) != \"\") ft.FixDo = false;", mark, StringComparison.Ordinal) > mark
-                      && !offerBody.Contains("TileWhy") && offerBody.Contains("if (!blocks.Exists(b => !b.InChest && b.N > 0 && b.Tileset == f.To))") && offerBody.Contains("if (!AIBody.BagHasRoomFor(server, player, want))")
+                      && !offerBody.Contains("TileWhy") && offerBody.Contains("if (bagByTileset.TryGetValue(ts, out int bagCount) && bagCount > 0)")
+                      && offerBody.IndexOf("if (bagByTileset.TryGetValue(ts, out int bagCount) && bagCount > 0)", StringComparison.Ordinal) < offerBody.IndexOf("AIFarmFetch.GroundFixBlockCandidate(", StringComparison.Ordinal)
+                      && offerBody.Contains("if (bagFull)\n            {\n                book.Ban(f.X, f.Y, unix);")
                       && cleanBody.Contains("bool open = !ground;") && !cleanBody.Contains("row.By == Me")
                       && run.Contains("var rows = rec == null ? new List<BasePlanGround>() : rec.Grounds.FindAll(g => !book.Out(g.X, g.Y, unix));") && run.Contains("var row = AIFarmGroundFix.Turn(rows, Me, members, 0, unix);") && run.Contains("else if (Status == SkillStatus.Failed) Book.MemberFailed(Me, _t.x, _t.y, AIBasePlan.Unix, Reason);")
                       && run.Contains("if (book.SayOnce($\"stop|{_t.x}|{_t.y}\"))") && run.Contains("if (look == AIFarmGroundFix.Step.Refuse || _fillTry >= _fills.Count) return Stopped();")
                       && run.Contains("if (LavaNow(server)) _fills.RemoveAll(id => !AIFillCrossGame.CanGoOnLava(id));") && run.Contains("&& AIFillCrossGame.CanGoOnPit(kv.Key)")
                       && farm.Contains("(g.To == \"\" || g.To == x.To) && (g.State == BasePlanGround.Done || g.State == BasePlanGround.Water)"),
-            "GF36 게임 쪽 읽기: crops from the crop entities; FixDo in Mark with the tile read in view, Offer uses it (bag block first, take without one, a full bag left out); the stop by the tile; a failed fill left 120 s and said once; Refuse stops; lava only with a lava block; pit blocks only; a closed row of the fix's target");
+            "GF36 게임 쪽 읽기: crops from the crop entities; FixDo in Mark with the tile read in view, OfferForScript uses it (bag block first, the fetch without one, a full bag left out); the stop by the tile; a failed fill left 120 s and said once; Refuse stops; lava only with a lava block; pit blocks only; a closed row of the fix's target");
     }
 
     static string RunSrc() => System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarmGroundFixRun.cs")).Replace("\r\n", "\n");
@@ -507,9 +510,10 @@ public static class FarmGroundFixTests
     // the take of a chest block: no take option now — the tile left 3 min (out of GroundTodo, the goal can end); a full bag said once a block kind
     static void NoTake()
     {
-        string offer = Between(RunSrc(), "internal static bool Offer(", "internal static AISkill Make(");
+        string offer = Between(RunSrc(), "internal static void OfferForScript(", "internal static AISkill Make(");
         var b = new GroundFixBook(); b.Ban(3, 3, U);
-        Program.Check(offer.Contains("if (takes.Count == 0) { book.Ban(f.X, f.Y, unix); continue; }") && offer.Contains("if (book.SayOnce($\"bagfull|{want}\"))")
+        Program.Check(offer.Contains("if (ok) continue;\n            if (run || bud) continue;") && offer.Contains("else\n            {\n                book.Ban(f.X, f.Y, unix);\n            }")
+                      && offer.Contains("if (book.SayOnce($\"bagfull|{ts}\"))")
                       && b.Out(3, 3, U + 100) && !AIFarmGroundFix.Doable(new GroundFixCell(3, 3, "Stone"), "", new List<GroundFixBlock> { B("WallStoneBlock", "Stone", false, true) }, b, U + 100),
             "GF39 꺼내기 후보 없음: no take option — the tile left 3 min, so it is not doable (out of GroundTodo); the full bag line once a block kind");
     }
@@ -581,7 +585,7 @@ public static class FarmGroundFixTests
                       && owns.Contains("m.BagBlock = BlocksOf(server, player, false).Exists(b => !lava || Enum.TryParse(b.Name, out ObjectID bid) && AIFillCrossGame.CanGoOnLava(bid));")
                       && run.Contains("static bool LavaIn(List<TileCD> layers) { foreach (var l in layers) if (l.tileType == TileType.water && l.tileset == AIFillCross.LavaTileset) return true; return false; }")
                       && run.Contains("Water = top.tileType == TileType.water || c.HasWater, Lava = lava,") && run.Contains("bool LavaNow(World server) => AIFarmGroundFixRun.LavaAt(new AITileReader(server), _t);")
-                      && run.Contains("if (AIBasePlan.InBaseOrFarm(rec, p)) continue;") && run.Contains("var way = _navOn ? _nav.PathTiles : null;"),
+                      && run.Contains("if (AIBasePlan.InBaseOrFarm(rec, p)) continue;") && run.Contains("var way = _walk.Active ? _walk.PathTiles : null;"),
             "GF44 용암 구덩이: a member whose bag has no block that takes lava is not the filler (BagBlock by the pit's kind, lava in any layer); the walk's planned way through a tile out of the main base is not walked");
     }
 
@@ -653,10 +657,10 @@ public static class FarmGroundFixTests
         i.Tiles.Add(new FarmPlanTile { X = 0, Y = 0, Seed = "CarrockSeed", InView = true, Fix = true, FixDo = true });
         var v = FarmPlanView.Make(i);
         string S(string n) => Repo.Read(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", n)).Replace("\r\n", "\n");
-        string done = Between(S("AIFarm.cs"), "public static bool GoalDone(World server, Entity player, out string text)", "// farmdefect 7 (base14g fhoe");
-        int guard = done.IndexOf("if ((AIBody.Current is FarmSkill || AIBody.Current is GroundFixSkill) && AIBody.Current.Status == SkillStatus.Running) return false;", StringComparison.Ordinal);
-        int ends = done.IndexOf("if (AIFarmPlotBook.PlanEnds(s, FieldSeen(s)))", StringComparison.Ordinal), keeps = done.IndexOf("if (AIFarmPlotBook.PlanKeeps(s)) return false;", StringComparison.Ordinal);
-        int field = done.IndexOf("if (s.plots == 0 || !FieldSeen(s)) return false;", StringComparison.Ordinal);
+        string done = Between(S("AIFarm.cs"), "public static bool GoalDone(World server, Entity player, out FarmGoalDoneFact fact)", "private static AIFarmPlotOrder.AreaEnd AreaJudge(");
+        int guard = done.IndexOf("if ((AIBody.Current is FarmSkill || AIBody.Current is GroundFixSkill) && AIBody.Current.Status == SkillStatus.Running)", StringComparison.Ordinal);
+        int ends = done.IndexOf("if (AIFarmPlotBook.PlanEnds(s, FieldSeen(s)))", StringComparison.Ordinal), keeps = done.IndexOf("if (AIFarmPlotBook.PlanKeeps(s))", StringComparison.Ordinal);
+        int field = done.IndexOf("if (s.plots == 0 || !FieldSeen(s))", StringComparison.Ordinal);
         Program.Check(v.GroundKeeps && !v.NothingLeft && guard > 0 && ends > guard && keeps > ends && field > keeps
                       && S("AIFarmPlotBook.cs").Contains("public static bool PlanKeeps(AIFarm.Snap s) => s?.plan != null && s.plan.GroundKeeps;"),
             "GF49 목표 끝: fix tiles left for me keep the farm goal — NothingLeft and GoalDone's field rule read GroundKeeps; a running ground fix skill is not cut by the end check");
@@ -698,29 +702,38 @@ public static class FarmGroundFixTests
     // the end of a fight with no goal stops a fight action left running — not the pit fill (its own hold, AIFarmGroundFixRun.Owns)
     static void DefenceEndKeeps()
     {
-        string loop = Repo.Read(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Loop.cs")).Replace("\r\n", "\n");
-        string end = Between(loop, "internal static void SelfDefenceEnd(", "// ------------------------------------------------------------------ request");
-        Program.Check(end.Length > 0 && end.Contains("SelfDefenceEnd") && end.Contains("if (Goal.kind == GoalKind.None && AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running && !(AIBody.Current is GroundFixSkill))"),
+        string end = RoslynScene.Method("AIBrain.Loop.Motion.cs", "AIBrain", "SelfDefenceEnd", 6);
+        Program.Check(end.Contains("if (Goal.kind == GoalKind.None && AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running && !(AIBody.Current is GroundFixSkill))")
+                      && end.Contains("AIBody.Stop(server, player, now, stopWhy);"),
             "GF52 싸움 끝: the self-defence end with no goal does not stop a running pit fill");
     }
 
-    // 실기 3회차 결함 1: the take of a fix tile's block out of a chest carries its own life selection (inventory / take, 1, not the goal's) —
-    // the choice surface leaves out a take with no life selection (it went to the bag menu only, never chosen) — and words that name it
+    // 실기 3회차 결함 1, now the farm script's ground fix offer (OfferForScript): a fix tile whose target block is not in the bag fetches
+    // it out of a counted chest — the block by TakeOrder (the tile's target only, chests first, a Ground… block before a Wall… block) and the
+    // count asked for every fix tile of that ground in and out of view, clamped to the bag's room (AskCount: no room → bag full, none
+    // asked); one fetch a ground; a block already in the bag fixes the tile in view at once; the take's words name the tile and the block
     static void TakeKept()
     {
-        var l = AIFarmGroundFix.TakeLife("WallStoneBlock", 7);
+        var blocks = new List<GroundFixBlock> { B("WallStoneBlock", "Stone", false, true, 9), B("GroundStoneBlock", "Stone", true, false, 2), B("GroundStoneBlock", "Stone", true, true, 4), B("GroundDirtBlock", "Dirt", true, true, 5) };
+        var order = AIFarmGroundFix.TakeOrder(blocks, "Stone");
+        bool material = order.Count == 3 && order[0].Name == "GroundStoneBlock" && order[0].InChest && order[1].Name == "WallStoneBlock" && order[2].Name == "GroundStoneBlock" && !order[2].InChest
+            && AIFarmGroundFix.TakeOrder(blocks, "Clay").Count == 0;
+        bool amount = FarmGroundFixBatchRules.AskCount(3, 10, out bool full3) == 3 && !full3
+            && FarmGroundFixBatchRules.AskCount(3, 2, out bool full2) == 2 && !full2
+            && FarmGroundFixBatchRules.AskCount(3, 0, out bool full0) == 0 && full0;
         string S(string n) => Repo.Read(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", n)).Replace("\r\n", "\n");
-        string offer = Between(RunSrc(), "internal static bool Offer(", "internal static AISkill Make(");
-        int take = offer.IndexOf("var takes = AIBase.ItemTakeCandidates(server, player, o, curKey, id => id == want, 1,", StringComparison.Ordinal);
-        int life = offer.IndexOf("c.life = AIFarmGroundFix.TakeLife(order[0].Name, AIGoals.GoalRevision);", StringComparison.Ordinal);
-        int words = offer.IndexOf("c.desc = AIFarmGroundFix.TakeWords(order[0].Name, c.kind == \"take\") + c.desc;", StringComparison.Ordinal);
-        Program.Check(l.Branch == "inventory" && l.Mode == "take" && l.Item == "WallStoneBlock" && l.RequestedCount == 1 && l.OfferedCount == 1 && l.GoalRevision == 7 && !l.MatchesGoal && l.Goal == null
-                      && LifeGoalPath.DirectFitsCursor("", l.Where) && LifeGoalPath.DirectFitsCursor("station:CopperWorkbench", l.Where)
-                      && AIFarmGroundFix.TakeWords("WallStoneBlock", true).StartsWith("밭 바닥 고르기 준비: 상자에서 WallStoneBlock 꺼냄", StringComparison.Ordinal)
-                      && AIFarmGroundFix.TakeWords("WallStoneBlock", false).StartsWith("밭 바닥 고르기 준비: WallStoneBlock", StringComparison.Ordinal)
-                      && take > 0 && life > take && words > life && offer.IndexOf("return true;", words, StringComparison.Ordinal) > words
-                      && S("AIBrain.Loop.cs").Contains("c.life == null && (c.kind == \"inventory\" || c.kind == \"store\" || c.kind == \"take\" && c.targetLabel != AIChestSort.StoredChestTakeLabel)"),
-            "GF53 꺼내기 후보가 선택지에 남음: the fix tile's block take carries its own life selection (inventory/take 1, not the goal's, no where) and words '밭 바닥 고르기 준비: 상자에서 … 꺼냄'; the surface leaves out only a take with no life selection (and not the stored chest's take of a store's chest preparation)");
+        string offer = Between(RunSrc(), "internal static void OfferForScript(", "internal static AISkill Make(");
+        string fetch = Between(S("AIFarmFetch.cs"), "internal static bool GroundFixBlockCandidate(", "// Restores missing farm-tool crafting material");
+        bool wired = offer.Contains("if (!plan.GroundHere.Contains((f.X, f.Y)) && !plan.GroundOut.Contains((f.X, f.Y))) continue;") && offer.Contains("needByTileset[ts] = curNeed + 1;")
+            && offer.Contains("if (here) offers.Add(new ScriptOffer { Candidate = MakeFixCandidate(f) });")
+            && offer.Contains("if (fetchByTileset.TryGetValue(ts, out var cached))")
+            && offer.Contains("int wantCount = needByTileset.TryGetValue(ts, out int needN) && needN > 0 ? needN : 1;")
+            && offer.Contains("ok = AIFarmFetch.GroundFixBlockCandidate(server, player, o, curKey, t, ts, blocks, out var fetchOffer, out run, out bud, out bagFull, needCount: wantCount);")
+            && fetch.Contains("var order = AIFarmGroundFix.TakeOrder(blocks, targetTileset);") && fetch.Contains("int ask = FarmGroundFixBatchRules.AskCount(needCount, bagRoom, out bool itemBagFull);")
+            && fetch.Contains("id => id == want, ask, $\"밭 바닥 고르기 ({fixTile.x},{fixTile.y})에 쓸 {name}이 기지 상자에 있음\", true,")
+            && !offer.Contains("c.life =") && !RunSrc().Contains("TakeLife(") && !S("Core/AIFarmGroundFix.cs").Contains("TakeLife(");
+        Program.Check(material && amount && wired,
+            $"GF53 바닥 재료·수령량: the fix tile's block by TakeOrder (chest Ground…, chest Wall…, bag Ground…; another ground none) {material}; asked every fix tile of the ground clamped to the bag's room, none with no room {amount}; OfferForScript counts the ground's fix tiles in and out of view, one fetch a ground, a bag block fixes at once, the take names the tile and block, no life selection of its own {wired}");
     }
 
     // 실기 3회차 결함 3 (K:20115 'not mine for -1 s'): a failed start of the pit fill whose Cleanup already noted the failure says the seconds

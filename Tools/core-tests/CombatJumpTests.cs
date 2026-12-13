@@ -181,8 +181,8 @@ public static class CombatJumpTests
             AIGameFacts.Monster(6839, 0, out var gp);
             var ep = new CombatThreatInfo { Name = "ElectroPest", Known = true, Jump = true, Facts = GameFactsHit.Found, OtherAttacks = "jump", JumpTell = JumpProfile.FromFacts(gp).Tell };
             var epc = AICombatHandoff.CategoryOf(new CombatCategoryIn { Mine = 1, Foe = ep, HasMelee = true });
-            Program.Check(!AICombatKind.JumpTellOk(0.4f) && AICombatKind.JumpTellOk(0.55f) && AICombatKind.JumpTellOk(0f) && epc == CombatFightCategory.OtherKind && AICombatScript.Safety(new[] { ep }, 0, true, new CombatScriptParams(), out _) == CombatSafety.Unsupported && !AICombatHandoff.HasBody(epc),
-                $"CJT 검수 1 I1: a jump kind whose wind-up ({ep.JumpTell:0.00}) is not longer than the stop (0.45) is ⑦c — refused by the valve (held), no body (the leave takes it to run)");
+            Program.Check(!AICombatKind.JumpTellOk(0.4f) && AICombatKind.JumpTellOk(0.55f) && AICombatKind.JumpTellOk(0f) && epc == CombatFightCategory.OtherKind && AICombatScript.Safety(new[] { ep }, 0, true, new CombatScriptParams(), out _) == CombatSafety.Unsupported && AICombatHandoff.HasBody(epc),
+                $"CJT short-tell jump ({ep.JumpTell:0.00} <= 0.45) is ⑦c OtherKind (not Jump body), handled by the common Many/Guess body (HasBody=true)");
         }
         {
             // 검수 1 S1: the hold (no strike) keeps out of reach instead of closing in
@@ -209,8 +209,8 @@ public static class CombatJumpTests
         var jc = AICombatHandoff.CategoryOf(new CombatCategoryIn { Mine = 1, Foe = slime, HasMelee = true });
         var jn = AICombatHandoff.CategoryOf(new CombatCategoryIn { Mine = 1, Foe = slime, HasMelee = false, HasOtherArm = true });
         Program.Check(jc == CombatFightCategory.Jump && jn == CombatFightCategory.Jump && AICombatHandoff.ScriptTakes(jc) && AICombatScript.Safety(new[] { slime }, 0, true, P, out _) == CombatSafety.Ok
-            && AICombatHandoff.HasBody(jc) && AICombatHandoff.CannotFleeAnswer(jc, false) == CombatHandAnswer.Hold && AICombatHandoff.FleeRestAnswer(jc, true) == CombatHandAnswer.Flee,
-            "CJT / CHO P2: ⑦b is taken (the valve passes a jump-only kind); with no melee weapon it is still ⑦b (runs away); no way → hold; its fleerest (slow: 1.5 tiles/s) → run again");
+            && AICombatHandoff.HasBody(jc) && AICombatHandoff.CannotFleeAnswer(jc, false) == CombatHandAnswer.Hold,
+            "CJT / CHO P2: ⑦b is taken (the valve passes a jump-only kind); with no melee weapon it is still ⑦b (runs away); no way → hold");
         var boss = slime; boss.Boss = true; boss.OtherAttacks = "bossJump";
         Program.Check(AICombatScript.Safety(new[] { boss }, 0, true, P, out _) != CombatSafety.Ok, "CJT: a boss slime is not the jump body's (⑧a: P1a runs away from it)");
 
@@ -222,7 +222,7 @@ public static class CombatJumpTests
         Program.Check(se.Contains("if (k.Known && k.Jump) { try { AIJumpRead.Read(em, e, player, st.Me, st.T, now, f); } catch { } }") && se.Contains("}, (x, y) => SlowCell(tr, new int2(x, y)));")
             && se.Contains("COMBAT-SCRIPT slow me=") && jr.Contains("f.JumpLand = new float2(land.x, land.z); f.JumpHasLand = true;") && ed.Contains("isTarget(AIJumpRead.Resolve(em, em.GetComponentData<JumpAttackStateCD>(e).target))"),
             "CJT wiring (3.4, I8f): the sense reads the jump (phase, landing at the air's start) and my slow conditions; the walk map marks the slow cells; AIEdge.Targets resolves the jump target");
-        Program.Check(bh.Contains("if (taking && safety == CombatSafety.Ok && !retakeWaits && noMelee)") && bh.Contains("if (jumpFlee && !flee) passAnswer = AICombatHandoff.CannotFleeAnswer(cat, CombatScriptSkill.LastResortPick(server, player, run.St, now, run.St.CannotFleeWhy));")
+        Program.Check(bh.Contains("if (taking && safety == CombatSafety.Ok && !retakeWaits && noMelee)") && bh.Contains("if (jumpFlee && !flee) passAnswer = AICombatHandoff.CannotFleeAnswer(cat, CombatScriptSkill.LastResortPick(server, player, run.St, now, run.St.CannotFleeWhy), run.St.BossFlee);")
             && bh.Contains("LeaveNow = leaveNow, Dodging = st.InCharge && st.Dodging && !newFight,") && bh.Contains("{CombatScriptJumpRound(st)}{CombatScriptRangeRound(st)}{CombatScriptShootRound(st)}{CombatScriptCommitRound(st)} downByBoss="),
             "CJT wiring (3.3 J '무기에 따라', I9a): a jump kind with nothing (원거리 R1: or a bow with combatranged.off — with it on the bow shoots, CSR) runs away (no G2), no way → hold; the hook knows a dodge under way; the round line has the jump counts");
     }

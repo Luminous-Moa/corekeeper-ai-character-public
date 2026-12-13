@@ -1,18 +1,5 @@
-// AIBrain — the four common hooks of the step scripts (실행층 정비 ① 설계 6장, 커밋 1; the frame is Core/AIStepScript.cs).
-// 이동탐험 커밋 1 (2026-11-13-이동탐험-설계 4-1): the hooks ask a table of areas (_stepAreas: the gather script first, the ①
-// rules second, the move rules third — 커밋 4) instead of calling each area's functions by name:
-//   StepScriptPickSafe  the end of a choice build, before anything is sent (AIBrain.Loop CompletePreparationSteps)
-//   StepScriptApply     the next brain tick, where a model answer is handled
-//   StepScriptFrame     every frame of the brain tick
-//   StepScriptEnded     every skill end (OnSkillEnded)
-// Decides / PickSafe: the first area in the table's order that is on and says it picks this build. Apply / Frame / Ended:
-// every area that is on. DropPicks: every area, on or off (as before: a pick made before a switch file appeared is dropped too).
-// What the brain loop reads of the area in charge is asked here as well (the same values as the lines it had by name):
-//   StepScriptInCharge       an area decides now: nothing is asked ahead, no call cost is checked (gsNow / csNow)
-//   StepScriptHeartbeat      the area whose running action is looked at again (the gather script's 5 s; the ① rules keep theirs in CraftScriptFrame)
-//   StepScriptKeepGoalDirect the goal's targets all stay direct in this Compose call (the gather script)
-// What stays the gather script's own (검수 C7; read only while the gather rules are in charge): GatherScriptWayOut (the build).
-// The remembered ores whose way was not found are the member's failure memory's (AIWayLayer.Memory.PlanNoneOut).
+// AIBrain — one area picks at the end of preparation. The next tick rechecks its pick before applying it.
+// Every area receives frame, end and cancellation hooks, even when ownership has changed.
 using System;
 using System.Collections.Generic;
 using Unity.Entities;
@@ -24,8 +11,6 @@ public static partial class AIBrain
     private sealed class StepArea
     {
         public string Name;
-        public Func<bool> On;                       // whether this area is enabled
-        public Func<bool, bool> Decides;            // (prefetch) -> this build is picked by this area
         public Func<World, Entity, float, Preparation, AIObservation, List<AICandidate>, bool> PickSafe;
         public Action<World, Entity, float> Apply;
         public Action<World, Entity, float, bool> Frame;
@@ -34,8 +19,12 @@ public static partial class AIBrain
         public Func<bool> Heartbeat;                // a running action is looked at again every HeartbeatSeconds, for HeartbeatWhy
         public float HeartbeatSeconds;
         public string HeartbeatWhy;
-        public Func<bool> InCharge;                 // the area decides now (no prefetch, no call cost)
+        public Func<bool> InCharge;
         public Func<bool> KeepGoalDirect;           // the goal's targets all stay direct (AIExpedition.KeepGoalDirect)
+        public Action<World, Entity, AIObservation, CandBuild, List<AICandidate>> Load;   // area rows loaded after InventoryChoiceSurface
+        public Func<bool> SuppressAfterBuildCheck;  // suppresses CheckGoalAfterBuild when this area owns build resolution
+        public Func<bool> HasPendingPick;           // true while this area holds an unapplied pick for the current agent
+        public Func<bool> HasSafetyPick;            // true while this area holds an unapplied retreat/keep-away pick
     }
 
     // the table's order is the order the areas are asked in; their goal kinds do not overlap (Core AIStepScripts)
@@ -43,44 +32,48 @@ public static partial class AIBrain
     {
         new StepArea
         {
-            Name = "gather", On = () => true,
-            Decides = GatherScriptDecides, PickSafe = GatherScriptPickSafe, Apply = GatherScriptApply, Frame = GatherScriptFrame, Ended = GatherScriptEnded,
+            Name = "gather",
+            PickSafe = GatherScriptPickSafe, Apply = GatherScriptApply, Frame = GatherScriptFrame, Ended = GatherScriptEnded,
             DropPick = why =>
             {
                 if (!_gsRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var g) || !(g.Pending || g.Pick != null)) return false;
-                var pick = g.Pick;
-                g.Pending = false; g.Pick = null; g.Row = null; g.Decision = null;
-                ClearUnappliedCommit(g.St, pick);
+                ClearGatherPick(g);
                 AIPlayerSpikeMod.Log($"SCRIPT pick dropped ({why})"); return true;
             },
             Heartbeat = () => GatherScriptInCharge, HeartbeatSeconds = GatherScriptHeartbeatSeconds, HeartbeatWhy = "채집 스크립트 점검",
             InCharge = () => GatherScriptInCharge,
             KeepGoalDirect = () => GatherScriptInCharge,
+            HasPendingPick = () => _gsRuns.TryGetValue(MbWho, out var g) && (g.Pending || g.Pick != null),
+            HasSafetyPick = () => _gsRuns.TryGetValue(MbWho, out var g) && g.Pending && IsSafetyPick(g.Pick),
         },
         new StepArea
         {
-            Name = "craft", On = () => AITestSwitches.CraftScript,
-            Decides = CraftScriptDecides, PickSafe = CraftScriptPickSafe, Apply = CraftScriptApply, Frame = CraftScriptFrame, Ended = CraftScriptEnded,
+            Name = "craft",
+            PickSafe = CraftScriptPickSafe, Apply = CraftScriptApply, Frame = CraftScriptFrame, Ended = CraftScriptEnded,
             DropPick = why =>
             {
                 if (!_csRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var c) || !(c.Pending || c.Pick != null)) return false;
-                var pick = c.Pick;
-                c.Pending = false; c.Pick = null; c.Row = null; c.Decision = null; c.IdleD = null; c.TidyD = null;
-                ClearUnappliedCommit(c.St, pick);
+                ClearCraftPick(c);
                 AIPlayerSpikeMod.Log($"SCRIPT ① pick dropped ({why})"); return true;
             },
             InCharge = () => CraftScriptInCharge || IdleInCharge || TidyWaitInCharge,   // 실기 6 K9: the idle work decides too   // 안 쓰는 물건 정리 X2 ⑥ (false off)
+            SuppressAfterBuildCheck = () => (CraftScriptInCharge && Goal.kind == GoalKind.Cook
+                && _csRuns.TryGetValue(MbWho, out var c) && c.Pending && c.Decision != null && !c.Decision.Blocked)
+                || (CraftScriptInCharge && Goal.kind == GoalKind.Sleep),
+            HasPendingPick = () => _csRuns.TryGetValue(MbWho, out var c) && (c.Pending || c.Pick != null),
+            HasSafetyPick = () => _csRuns.TryGetValue(MbWho, out var c) && c.Pending && IsSafetyPick(c.Pick),
         },
         // 이동탐험 커밋 4 (설계 4-1): the move rules (AIBrain.MoveScript.cs) — third, as in the Core registry (AIStepScripts); for the
         // steps they own only (MoveStepRules.Owns)
         new StepArea
         {
-            Name = "move", On = () => true,
-            Decides = MoveScriptDecides, PickSafe = MoveScriptPickSafe, Apply = MoveScriptApply, Frame = MoveScriptFrame, Ended = MoveScriptEnded,
+            Name = "move",
+            PickSafe = MoveScriptPickSafe, Apply = MoveScriptApply, Frame = MoveScriptFrame, Ended = MoveScriptEnded,
             DropPick = why =>
             {
                 if (!_msRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var m) || !(m.Pending || m.Pick != null)) return false;
                 var pick = m.Pick;
+                if (m.Decision != null && m.Decision.Replan) m.St?.CancelPendingReplan();
                 m.Pending = false; m.Pick = null; m.Row = null; m.Decision = null;
                 ClearUnappliedCommit(m.St, pick);
                 AIPlayerSpikeMod.Log($"SCRIPT pick dropped ({why}) area=move"); return true;
@@ -88,6 +81,62 @@ public static partial class AIBrain
             Heartbeat = () => MoveScriptInCharge, HeartbeatSeconds = MoveScriptHeartbeatSeconds, HeartbeatWhy = "이동탐험 스크립트 점검",
             InCharge = () => MoveScriptInCharge,
             KeepGoalDirect = () => MoveScriptInCharge,
+            SuppressAfterBuildCheck = () => Goal.kind == GoalKind.Follow,
+            HasPendingPick = () => _msRuns.TryGetValue(MbWho, out var m) && (m.Pending || m.Pick != null),
+            HasSafetyPick = () => _msRuns.TryGetValue(MbWho, out var m) && m.Pending && IsSafetyPick(m.Pick),
+        },
+        // The farm rules (AIBrain.FarmScript.cs) — fourth, matching AIStepScripts._rules
+        new StepArea
+        {
+            Name = "farm",
+            PickSafe = FarmScriptPickSafe, Apply = FarmScriptApply, Frame = FarmScriptFrame, Ended = FarmScriptEnded, Load = FarmScriptLoad,
+            DropPick = why =>
+            {
+                if (!_fsRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var f)) return false;
+                bool had = f.Pending || f.Pick != null || f.PendingStartMeta != null;
+                var pick = f.Pick;
+                f.Pending = false; f.Pick = null; f.Row = null; f.Meta = null; f.Box = null; f.Facts = null; f.Decision = null;
+                ClearPendingStart(f);
+                if (!had) return false;
+                ClearUnappliedCommit(f.St, pick);
+                AIPlayerSpikeMod.Log($"SCRIPT pick dropped ({why}) area=farm"); return true;
+            },
+            Heartbeat = () => FarmScriptInCharge, HeartbeatSeconds = FarmScriptHeartbeatSeconds, HeartbeatWhy = "농사 규칙 점검",
+            InCharge = () => FarmScriptInCharge,
+            KeepGoalDirect = () => FarmScriptInCharge,
+            SuppressAfterBuildCheck = () => FarmScriptInCharge,
+            HasPendingPick = () => _fsRuns.TryGetValue(MbWho, out var f) && (f.Pending || f.Pick != null),
+            HasSafetyPick = () => _fsRuns.TryGetValue(MbWho, out var f) && f.Pending && IsSafetyPick(f.Pick),
+        },
+        new StepArea
+        {
+            Name = "maintenance",
+            PickSafe = MaintenanceScriptPickSafe, Apply = MaintenanceScriptApply, Frame = MaintenanceScriptFrame, Ended = MaintenanceScriptEnded, Load = MaintenanceScriptLoad,
+            DropPick = why =>
+            {
+                if (!_mtsRuns.TryGetValue(AIAgent.Cur.Id ?? "", out var m)) return false;
+                bool had = m.Pending || m.Pick != null;
+                var pick = m.Pick;
+                m.Pending = false; m.Pick = null; m.Row = null; m.Meta = null; m.Box = null; m.Decision = null;
+                if (!had) return false;
+                ClearUnappliedCommit(m.St, pick);
+                AIPlayerSpikeMod.Log($"SCRIPT pick dropped ({why}) area=maintenance"); return true;
+            },
+            Heartbeat = () => MaintenanceScriptInCharge, HeartbeatSeconds = MaintenanceScriptHeartbeatSeconds, HeartbeatWhy = "정비 규칙 점검",
+            InCharge = () => MaintenanceScriptInCharge,
+            KeepGoalDirect = () => MaintenanceScriptInCharge,
+            SuppressAfterBuildCheck = () => MaintenanceScriptInCharge,
+            HasPendingPick = () => _mtsRuns.TryGetValue(MbWho, out var m) && (m.Pending || m.Pick != null),
+            HasSafetyPick = () => _mtsRuns.TryGetValue(MbWho, out var m) && m.Pending && IsSafetyPick(m.Pick),
+        },
+        new StepArea
+        {
+            Name = "none",
+            PickSafe = NoneScriptPickSafe, Apply = NoneScriptApply, Frame = NoneScriptFrame, Ended = NoneScriptEnded,
+            DropPick = NoneScriptDropPick,
+            InCharge = () => NoneIssueInCharge,
+            HasPendingPick = () => _nsRuns.TryGetValue(MbWho, out var n) && (n.Pending || n.Pick != null),
+            HasSafetyPick = () => _nsRuns.TryGetValue(MbWho, out var n) && n.Pending && IsSafetyPick(n.Pick),
         },
     };
 
@@ -120,24 +169,13 @@ public static partial class AIBrain
         if (_debtPicks.TryGetValue(MbWho, out var st)) { st.Ready = false; st.ReadyFrame = -1; }
     }
 
-    // True when no goal/issue/combat/idle-script permits an LLM call, so a debt-only wake with 0 debt left returns to idle.
-    private static bool DebtIdleNoLlm(Preparation prepared)
-    {
-        if (prepared == null || prepared.Prefetch) return false;
-        bool running = AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running;
-        return AIRunGate.IdleHold(running, Goal.kind == GoalKind.None, _inCombat,
-            S._needEmergency || prepared.Emergency,
-            S._urgentCharge || prepared.Urgent,
-            _issuePending, _treeStepNext, ChoiceViewOpen, IdleInCharge || TidyWaitInCharge);
-    }
-
-    // Fast short-circuiting guard shared by IdleHold, free-cost check, and StepScriptDecides for automatic basefill debt repayment.
+    // Shared by the idle gate and candidate ownership checks.
     internal static bool DebtWorkReady()
     {
-        DigFillDebt.SyncWorld(AIPlayerSpikeMod.WorldId);
+        if (!AIDigFillDebtBook.EnsureWorld(AIPlayerSpikeMod.WorldIdNow, UnityEngine.Time.realtimeSinceStartup)) return false;
         var d = DigFillDebt.Of(MbWho);
         if (d.Count == 0) return false;
-        if (_inCombat || S._needEmergency || S._urgentCharge || AITestControl.Held || ChoiceViewOpen) return false;
+        if (StepScriptBlockedByCombat || S._needEmergency || AITestControl.Held) return false;
         var cur = AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running ? AIBody.Current : null;
         if (cur != null) return false;
         var st = DebtStateOf(MbWho);
@@ -151,14 +189,18 @@ public static partial class AIBrain
         float minSq = DigFillRules.StandOffTiles * DigFillRules.StandOffTiles;
         float maxSq = DigFillDebt.DebtMaxDist * DigFillDebt.DebtMaxDist;
         bool anyInRange = false;
+        bool anyUntold = false;
         foreach (var it in d.Items)
         {
             float dx = it.X - pos.x, dy = it.Y - pos.z;
             float d2 = dx * dx + dy * dy;
-            if (d2 >= minSq && d2 <= maxSq) { anyInRange = true; break; }
+            if (d2 < minSq) continue;
+            if (!it.Told) anyUntold = true;
+            if (d2 <= maxSq) anyInRange = true;
         }
-        if (!anyInRange) { st.Ready = false; return false; }
-        st.Ready = AIShare.AvailWallBag(st.Server, st.Player).Count > 0;
+        if (!anyInRange && !anyUntold) { st.Ready = false; return false; }
+        bool hasWallBag = AIShare.AvailWallBag(st.Server, st.Player).Count > 0;
+        st.Ready = (anyInRange && hasWallBag) || (anyUntold && !hasWallBag);
         return st.Ready;
     }
 
@@ -167,7 +209,7 @@ public static partial class AIBrain
         var st = DebtStateOf(MbWho);
         st.Server = server; st.Player = player;
         if (now < st.BackoffUntil) return false;
-        if (prepared == null || prepared.Prefetch || prepared.Emergency || _inCombat || S._needEmergency || S._urgentCharge || AITestControl.Held || ChoiceViewOpen)
+        if (prepared == null || prepared.Emergency || StepScriptBlockedByCombat || S._needEmergency || AITestControl.Held)
             return false;
         var cur = AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running ? AIBody.Current : null;
         if (cur != null) return false;
@@ -192,8 +234,15 @@ public static partial class AIBrain
         }
         if (pick == null)
         {
-            st.BackoffUntil = now + 2f; st.Ready = false; st.ReadyFrame = -1;
-            if (string.IsNullOrEmpty(prepared.Key)) _retryAt = Math.Max(_retryAt, now + 2f);
+            bool anyUntold = false;
+            foreach (var it in d.Items)
+            {
+                float dx = it.X - me.x, dy = it.Y - me.z;
+                if (dx * dx + dy * dy >= minSq && !it.Told) { anyUntold = true; break; }
+            }
+            if (anyUntold || AIShare.AvailWallBag(server, player).Count > 0)
+                st.BackoffUntil = now + 2f;
+            st.Ready = false; st.ReadyFrame = -1;
             return false;
         }
         RecordScriptDecision(now, prepared, o, cands);
@@ -208,7 +257,7 @@ public static partial class AIBrain
     {
         if (!_debtPicks.TryGetValue(MbWho, out var st) || st.Pick == null) return;
         var c = st.Pick; int rev = st.Rev; st.Pick = null;
-        if (rev != Revision || _inCombat || S._needEmergency || S._urgentCharge || AITestControl.Held || ChoiceViewOpen) return;
+        if (rev != Revision || StepScriptBlockedByCombat || S._needEmergency || AITestControl.Held) return;
         var cur = AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running ? AIBody.Current : null;
         if (cur != null) return;
         string stale = AIActions.Stale(server, player, c);
@@ -222,46 +271,36 @@ public static partial class AIBrain
         Apply(server, player, now, c);
     }
 
-    // the build is picked by the rules in charge (false: the decision model's flow as before)
-    private static bool StepScriptDecides(bool prefetch)
-    {
-        foreach (var a in _stepAreas) if (a.On() && a.Decides != null && a.Decides(prefetch)) return true;
-        return !prefetch && (DebtWorkReady() || DebtIdleNoLlm(S.Preparation));
-    }
-
-    // true: a rule picked (nothing is sent); false: this build goes to the decision model
+    // A debt-only wake can expire during preparation. Return to rest before asking the no-goal area.
     private static bool StepScriptPickSafe(World server, Entity player, float now, Preparation prepared, AIObservation o, List<AICandidate> cands)
     {
         if (TryPickBaseFill(server, player, now, prepared, o, cands)) return true;
-        foreach (var a in _stepAreas) if (a.On() && a.Decides != null && a.Decides(false)) return a.PickSafe != null && a.PickSafe(server, player, now, prepared, o, cands);
-        if (DebtIdleNoLlm(prepared))
+        bool running = AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running;
+        if (IdleHold(running))
         {
             _needCall = false;
             S.AskedExecutionRevision = S.ExecutionRevision;
-            AIPlayerSpikeMod.Log("SCRIPT DF-빚메우기: no debt candidate left in idle state — returning to idle without LLM call");
             return true;
         }
-        return false;
+        var owner = StepScriptOwner();
+        if (owner == null) return false;
+        return owner.PickSafe(server, player, now, prepared, o, cands);
     }
 
     // Record the observation used by a script decision before its pick is queued for the next tick.
     private static float RecordScriptDecision(float now, Preparation prepared, AIObservation o, List<AICandidate> cands, string partialReason = null)
     {
         S.AskedExecutionRevision = S.ExecutionRevision;
-        S.ChoiceLimitNote = null; _onlyWait = 0;
         float prepMs = (float)prepared.Work.Elapsed.TotalMilliseconds;
         S.PrepMs.Add(prepMs); while (S.PrepMs.Count > 2000) S.PrepMs.RemoveAt(0);
         _reqId++;
-        S._reqUrgent = false; S._reqUrgentNext = false; S.PrepRestarts = 0;
-        _reqStart = now; _reqRev = Revision; _reqTrigger = prepared.Trigger; S._reqEmergency = prepared.Emergency;
-        _reqCands = cands; _reqPrefetch = false; _prefetchSkillDone = false;
+        S.PrepRestarts = 0;
+        _reqRev = Revision; _reqTrigger = prepared.Trigger; S._reqEmergency = prepared.Emergency;
         AIExpedition.LowerSent(cands);
         _lastCallStart = now; _treeStepNext = false;
-        _needCall = prepared.NeedReason != _needReason || prepared.KeptChanges != 0;
+        _needCall = prepared.IssueSeq != S._issueSeq || prepared.NeedReason != _needReason || prepared.KeptChanges != 0;
         if (partialReason != null) { _needCall = true; _needReason = partialReason; }
-        _hpAtLastCall = o.health; _reqHp = o.health;
-        _reqAdjacent.Clear();
-        foreach (var e in o.enemies) if (e.dist <= KnownNearTiles) _reqAdjacent.Add(e.entity);
+        _hpAtLastCall = o.health;
         foreach (var e in o.enemies) _seenEnemies.Add(e.entity);
         _callEnemies.Clear();
         foreach (var e in o.enemies) if (e.dist <= Settings().combatRange && !AIEdge.LastAssessedCannotCome(e.entity)) _callEnemies[e.entity] = e.id;
@@ -272,27 +311,26 @@ public static partial class AIBrain
     {
         if (AIDetonate.Waiting) return;   // 폭발 벽 2차 2-5 (F3): no pick of the look before the blast is applied while the brain waits
         ApplyDebtPick(server, player, now);
-        foreach (var a in _stepAreas) if (a.On() && a.Apply != null) a.Apply(server, player, now);
+        foreach (var a in _stepAreas) if (a.Apply != null) a.Apply(server, player, now);
     }
 
     private static void StepScriptFrame(World server, Entity player, float now, bool running)
     {
         var ds = DebtStateOf(MbWho); ds.Server = server; ds.Player = player;
-        if (!running && !_needCall && S.Preparation == null && _req == null && _queued == null && DebtWorkReady())
+        if (!running && !_needCall && S.Preparation == null && DebtWorkReady())
         { _needCall = true; _needReason = "놓인 벽 빚 메우기"; }
         // (호스트 문 모든 걸음: the host door look moved to AIBody.Tick — every body frame, any goal, AIBrain.HostDoorFrame)
-        foreach (var a in _stepAreas) if (a.On() && a.Frame != null) a.Frame(server, player, now, running);
+        foreach (var a in _stepAreas) if (a.Frame != null) a.Frame(server, player, now, running);
     }
 
-    // 폭발 벽 2차 R2 (detonate2-design-review-2): the dodge drops a pick the step scripts made from the look before the
-    // blast and have not applied yet (CancelPendingChoices keeps it: only a preparation in progress goes there)
     private static bool StepScriptBlockedByCombat => AICombatChoices.On || S._inCombat;
 
-    private static void ClearUnappliedCommit(StepScriptState st, AICandidate pick)
+    private static void ClearUnappliedCommit(StepScriptState st, AICandidate pick, bool pending = true)
     {
         if (st == null) return;
         var cur = AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running ? AIBody.Current : null;
-        if (pick == null || pick.kind != "continue" || cur == null || cur.Key != st.CommitRunKey)
+        // A pick can fail before posting a candidate. The live skill still owns its matching commit.
+        if (cur == null || cur.Key != st.CommitRunKey || (pending && pick?.kind != "continue"))
             st.ClearCommit();
     }
 
@@ -302,30 +340,56 @@ public static partial class AIBrain
         foreach (var a in _stepAreas) if (a.DropPick != null) a.DropPick(why);
     }
 
-    private static void StepScriptEnded(AISkill s, float now)
+    internal static bool StepScriptHasPendingPick()
     {
-        foreach (var a in _stepAreas) if (a.On() && a.Ended != null) a.Ended(s, now);
-    }
-
-    // an area decides now: the brain loop asks nothing ahead and checks no call cost (a pick takes no round trip and costs nothing)
-    private static bool StepScriptInCharge()
-    {
-        foreach (var a in _stepAreas) if (a.On() && a.InCharge != null && a.InCharge()) return true;
+        if (_debtPicks.TryGetValue(MbWho, out var ds) && ds.Pick != null) return true;
+        foreach (var a in _stepAreas) if (a.HasPendingPick != null && a.HasPendingPick()) return true;
         return false;
     }
 
-    // a running action is looked at again: the first area that is on and keeps its heartbeat in the brain loop now (null: none);
+    private static bool StepScriptHasSafetyPick()
+    {
+        foreach (var a in _stepAreas) if (a.HasSafetyPick != null && a.HasSafetyPick()) return true;
+        return false;
+    }
+
+    private static void StepScriptEnded(AISkill s, float now)
+    {
+        foreach (var a in _stepAreas) if (a.Ended != null) a.Ended(s, now);
+    }
+
+    private static StepArea StepScriptOwner()
+    {
+        foreach (var a in _stepAreas) if (a.InCharge()) return a;
+        return null;
+    }
+
+    private static bool StepScriptInCharge() => StepScriptOwner() != null || DebtWorkReady();
+
+    // a running action is looked at again: the first area that keeps its heartbeat in the brain loop now (null: none);
     // the loop reads its HeartbeatSeconds and HeartbeatWhy
     private static StepArea StepScriptHeartbeat()
     {
-        foreach (var a in _stepAreas) if (a.On() && a.Heartbeat != null && a.Heartbeat()) return a;
+        foreach (var a in _stepAreas) if (a.Heartbeat != null && a.Heartbeat()) return a;
         return null;
     }
 
     // the goal's targets all stay direct in the Compose call that follows (read by that call only)
     private static bool StepScriptKeepGoalDirect()
     {
-        foreach (var a in _stepAreas) if (a.On() && a.KeepGoalDirect != null && a.KeepGoalDirect()) return true;
+        foreach (var a in _stepAreas) if (a.KeepGoalDirect != null && a.KeepGoalDirect()) return true;
+        return false;
+    }
+
+    // Area-owned rows loaded right after InventoryChoiceSurface.
+    private static void StepScriptLoad(World server, Entity player, AIObservation o, CandBuild b, List<AICandidate> candidates)
+    {
+        foreach (var a in _stepAreas) if (a.Load != null) a.Load(server, player, o, b, candidates);
+    }
+
+    private static bool StepScriptSuppressAfterBuildCheck()
+    {
+        foreach (var a in _stepAreas) if (a.SuppressAfterBuildCheck != null && a.SuppressAfterBuildCheck()) return true;
         return false;
     }
 

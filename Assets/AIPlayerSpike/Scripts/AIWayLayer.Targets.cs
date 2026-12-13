@@ -83,11 +83,17 @@ internal static partial class AIWayLayer
         internal static float ChestExpiry() => Of()?.ChestExpiry(Time.realtimeSinceStartup) ?? float.PositiveInfinity;
         // a take's walk to a chest failed (AIBase.StoredTakeNoRoute — also a take inside another run, whose end does not reach the
         // entrance): a walk failure at the chest's cell; the entrance's end of the same take this frame is that record
-        internal static void NoteTakeWalk(int2 chest, string why)
+        internal static int NoteTakeWalk(int2 chest, string why, WalkFailWords walk = null, SkillEnd end = SkillEnd.None, string logKey = null)
         {
-            var h = HeldOf(AIAgent.InScope?.Id); if (h == null) { AIPlayerSpikeMod.Log($"way memory: a take's walk failure at chest ({chest.x},{chest.y}) outside a member's scope — not noted"); return; }
-            var r = h.Mem.NoteTakeWalk(NowHere(), chest.x, chest.y, why, ActOf(AIGoals.Goal.kind));
-            h.TakeAt = (chest.x, chest.y); h.TakeId = r?.Id ?? -1; h.TakeFrame = Time.frameCount;
+            var h = HeldOf(AIAgent.InScope?.Id); if (h == null) { AIPlayerSpikeMod.Log($"way memory: a take's walk failure at chest ({chest.x},{chest.y}) outside a member's scope — not noted"); return -1; }
+            bool noWayEnd = AIOutcomes.NoPath(end) || (walk != null && walk.NavFail != NavFail.None);
+            string key = walk != null ? walk.KeyFor(walk.Reason) : "";
+            string blk = walk != null ? walk.HeadFor(walk.Reason) : why;
+            var r = h.Mem.NoteTakeWalk(NowHere(), chest.x, chest.y, why, ActOf(AIGoals.Goal.kind), noWayEnd, key, blk);
+            int id = r?.Id ?? -1;
+            h.TakeAt = (chest.x, chest.y); h.TakeId = id; h.TakeFrame = Time.frameCount;
+            if (r != null) AIPlayerSpikeMod.Log($"WAY-END-MEM id={r.Id} key={(string.IsNullOrEmpty(logKey) ? $"take:{chest.x},{chest.y}" : logKey)} place={r.Place.Text} why={r.Reason} noWayEnd={(r.Ev.NoWayEnd ? 1 : 0)} blocks={r.Ev.Blocks}");
+            return id;
         }
         // the facts of a place (live records and tombstones, the latest first)
         internal static System.Collections.Generic.List<WayFact> FactsFor(in WayPlace at) => Of()?.FactsFor(at, NowHere()) ?? new System.Collections.Generic.List<WayFact>();

@@ -12,6 +12,32 @@ using System;
 public static class AIFollowFar
 {
     public const int AimRadius = 6;   // tiles around the host searched for a known walkable tile
+    public const int NearRadius = 2;  // tiles around a blocked host tile searched for a nearby standable tile
+    public const float NoWayGraceSeconds = 4f;
+    public const float NoWayRecheckSeconds = 1.0f;
+    public const float ProgressUnlockTiles = 0.5f;
+
+    // Nearest standable tile to target within NearRadius (target itself if standable and allowed; ties favor nearer me).
+    public static (int x, int y)? NearStandable((int x, int y) target, (int x, int y) me, Func<int, int, bool> standable, bool excludeMe = false)
+    {
+        if (standable == null) return null;
+        if (standable(target.x, target.y) && (!excludeMe || target != me)) return target;
+        (int x, int y)? best = null;
+        long bt = long.MaxValue, bm = long.MaxValue;
+        for (int r = 1; r <= NearRadius && best == null; r++)
+            for (int dx = -r; dx <= r; dx++)
+                for (int dy = -r; dy <= r; dy++)
+                {
+                    if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != r) continue;
+                    int x = target.x + dx, y = target.y + dy;
+                    if (excludeMe && x == me.x && y == me.y) continue;
+                    if (!standable(x, y)) continue;
+                    long dt = (long)dx * dx + (long)dy * dy;
+                    long dm = Sq(x - me.x) + Sq(y - me.y);
+                    if (dt < bt || dt == bt && dm < bm) { best = (x, y); bt = dt; bm = dm; }
+                }
+        return best;
+    }
 
     // The tile the walk aims at: the host's tile when known walkable; else the known walkable tile within AimRadius of it
     // nearest the host (ties: nearer this AI); else the first known walkable tile on the line from the host to this AI;
@@ -50,13 +76,15 @@ public static class AIFollowFar
     public static string ArrivedText(string name, int x, int y, float dist) => $"{name} 쪽 아는 칸 ({x},{y})까지 옴, {name}와 {dist:F1}칸";
     public static string StoodText(string name, int x, int y, float dist)
         => $"{name} 쪽 아는 칸 ({x},{y})에 이미 서 있음 — 더 가까운 아는 칸이 없어 움직이지 못함(진척 없음), {name}와 {dist:F1}칸";
+    public static string StoodShape(string name)
+        => $"{name} 쪽 아는 칸 (#,#)에 이미 서 있음 — 더 가까운 아는 칸이 없어 움직이지 못함(진척 없음), {name}와 #칸";
 
     // The option's words. live: the position read now from the game; else the last seen one, `agoSeconds` ago.
     public static string Desc(string name, int x, int y, float dist, string dir, bool live, float agoSeconds)
         => $"호스트 쪽으로 가기 — {name}, 화면 밖. {(live ? "지금 위치" : $"마지막으로 본 위치(약 {agoSeconds:F0}초 전, 지금 위치는 모름)")} ({x},{y}) {dir}쪽 {dist:F0}칸. "
          + (live ? "기존 따라가기로 걸어감: 호스트가 움직이면 방향을 바꾸고, 화면 밖이어도 멈추지 않음. 2.5칸 안에 들면 끝(최대 30초)."
                  : "그 위치까지 걸어감(호스트가 다시 보이면 거기서 따라가기를 고를 수 있음). 2.5칸 안에 들면 끝(최대 30초).")
-         + " 호스트 칸을 걸어 본 적이 없으면 그 근처의 아는 칸으로 먼저 감. 아는 길이 없으면 실패하고 그 길을 막은 칸을 알려 줌.";
+         + " 호스트 칸을 걸어 본 적이 없으면 그 근처의 아는 칸으로 먼저 감. 열린 길로 먼저 가고, 막히면 평소 규칙대로 벽 파기·좁은 물 메우기를 시도한 뒤 4초간 다가가지 못하면 길 막힘으로 보고.";
 
     // 사실 수정 2026-11-09 (재실기 #486 P078: under a follow goal the model took the way back; the exits said nothing about
     // the host): with a follow goal and a known host position each exploration exit says where the host is from this AI
@@ -72,23 +100,179 @@ public static class AIFollowFar
     }
 }
 
-// Tracks consecutive host-follow failures within one goal revision to pace near-instant retries and notify the planner once.
-public sealed class FollowRetryGuard
+public enum FollowMode { Fast, TryTunnel, WaitingNoWay }
+
+public enum Limit30Result { Continue, Done, FailNoPath }
+
+// Pure transition state machine for 3-stage follow: Fast -> TryTunnel -> WaitingNoWay with cumulative 4s no-progress grace.
+public sealed class FollowStateMachine
 {
-    public const float FastFailSeconds = 2f;
-    public const int ReplanAfterFails = 2;
-    int _rev = -1, _count;
-    bool _replanned;
+    public const float NoWayGraceSeconds = AIFollowFar.NoWayGraceSeconds;
+    public const float NoWayRecheckSeconds = AIFollowFar.NoWayRecheckSeconds;
+    public const float ProgressUnlockTiles = AIFollowFar.ProgressUnlockTiles;
 
-    public void Reset() { _count = 0; _replanned = false; }
+    public FollowMode Mode = FollowMode.Fast;
+    private float _noWaySince = -1f;
+    private float _lastApproachAt;
+    private (float x, float z) _prevMePos;
+    private double _approachAccum;
+    private float _nextRecheck;
+    private (int x, int y)? _tunnelTriedTarget;
+    private bool _triedFast;
+    private bool _triedTunnel;
+    private string _savedReason = "";
+    private WalkFailWords _savedWalk;
+    private WalkStop _savedStop;
+    private WalkStopFacts _savedStopFacts;
 
-    public (bool backoff, bool replan, int count) NoteFailed(int goalRev, float ranSeconds)
+    public bool InNoWay => _noWaySince >= 0f;
+    public float NoWaySince => _noWaySince;
+    public float LastApproachAt => _lastApproachAt;
+    public bool TriedFast => _triedFast;
+    public bool TriedTunnel => _triedTunnel;
+    public string SavedReason => _savedReason;
+    public WalkFailWords SavedWalk => _savedWalk;
+    public WalkStop SavedStop => _savedStop;
+    public WalkStopFacts SavedStopFacts => _savedStopFacts;
+
+    public void Reset(float startTime, (float x, float z) startPos)
     {
-        if (_rev != goalRev) { _rev = goalRev; _count = 0; _replanned = false; }
-        _count++;
-        bool backoff = _count >= ReplanAfterFails && ranSeconds < FastFailSeconds;
-        bool replan = _count >= ReplanAfterFails && !_replanned;
-        if (replan) _replanned = true;
-        return (backoff, replan, _count);
+        Mode = FollowMode.Fast;
+        _noWaySince = -1f;
+        _lastApproachAt = startTime;
+        _prevMePos = startPos;
+        _approachAccum = 0.0;
+        _nextRecheck = 0f;
+        _tunnelTriedTarget = null;
+        _triedFast = false;
+        _triedTunnel = false;
+        ClearSavedFailure();
+    }
+
+    public void ClearSavedFailure()
+    {
+        _savedReason = "";
+        _savedWalk = null;
+        _savedStop = WalkStop.None;
+        _savedStopFacts = null;
+    }
+
+    public void MarkTriedFast() => _triedFast = true;
+
+    public void MarkTriedTunnel() => _triedTunnel = true;
+
+    public bool CanTryTunnel((int x, int y) target)
+        => !_tunnelTriedTarget.HasValue || _tunnelTriedTarget.Value != target;
+
+    public void MarkTunnelTried((int x, int y) target) => _tunnelTriedTarget = target;
+
+    // Enters or continues the cumulative no-way grace window and stores failure details without touching AISkill fields.
+    public void EnterNoWay(float now, (float x, float z) mePos, string reason, WalkFailWords walk, WalkStop stop = WalkStop.None, WalkStopFacts stopFacts = null)
+    {
+        if (_noWaySince < 0f)
+        {
+            _noWaySince = now;
+            _prevMePos = mePos;
+            _approachAccum = 0.0;
+        }
+        _nextRecheck = now + NoWayRecheckSeconds;
+        string r = (walk != null && !string.IsNullOrEmpty(walk.Reason)) ? walk.Reason : (reason ?? "");
+        _savedReason = r;
+        _savedWalk = walk ?? WalkFailWords.Of("", r, null, null);
+        _savedStop = stop;
+        _savedStopFacts = stopFacts;
+        Mode = FollowMode.WaitingNoWay;
+    }
+
+    // Returns to WaitingNoWay after a periodic recheck finds no new target, keeping the stored failure and timer intact.
+    public void ResumeWaitingNoWay(float now)
+    {
+        _nextRecheck = now + NoWayRecheckSeconds;
+        Mode = FollowMode.WaitingNoWay;
+    }
+
+    // Accumulates each tick's self-displacement projected onto that tick's host direction; stationary ticks change nothing.
+    public bool NoteProgress(float now, (float x, float z) mePos, (float x, float z) hostPos)
+    {
+        double dx = mePos.x - _prevMePos.x;
+        double dz = mePos.z - _prevMePos.z;
+        if (dx * dx + dz * dz < 1e-8) return false;
+
+        double hx = hostPos.x - _prevMePos.x;
+        double hz = hostPos.z - _prevMePos.z;
+        double hLen = Math.Sqrt(hx * hx + hz * hz);
+        _prevMePos = mePos;
+        if (hLen < 1e-4) return false;
+
+        double stepProj = (dx * hx + dz * hz) / hLen;
+        _approachAccum = Math.Max(0.0, _approachAccum + stepProj);
+        if (_approachAccum < ProgressUnlockTiles) return false;
+
+        _approachAccum = 0.0;
+        _lastApproachAt = now;
+        _tunnelTriedTarget = null;
+        if (_noWaySince >= 0f)
+        {
+            _noWaySince = -1f;
+            ClearSavedFailure();
+            Mode = FollowMode.Fast;
+        }
+        return true;
+    }
+
+    // Counts active tunnel work (wall mined or gap filled) as progress, clearing the grace timer and stored failure without switching Mode.
+    public void NoteWorkProgress(float now, (float x, float z) mePos)
+    {
+        _lastApproachAt = now;
+        _prevMePos = mePos;
+        _approachAccum = 0.0;
+        _noWaySince = -1f;
+        ClearSavedFailure();
+    }
+
+    // Checks expiration across all modes once no-way grace has started.
+    public bool IsNoWayExpired(float now) => _noWaySince >= 0f && now - _noWaySince >= NoWayGraceSeconds;
+
+    // Triggers lightweight periodic rechecks while waiting in WaitingNoWay.
+    public bool ShouldRecheck(float now)
+    {
+        if (Mode != FollowMode.WaitingNoWay || now < _nextRecheck) return false;
+        _nextRecheck = now + NoWayRecheckSeconds;
+        return true;
+    }
+
+    // Evaluates the 30-second cap using the same self-approach progress reference as the 4-second grace timer.
+    public Limit30Result Check30s(float now, float startTime, bool holding)
+    {
+        if (now - startTime <= 30f || holding) return Limit30Result.Continue;
+        if (_noWaySince >= 0f || now - _lastApproachAt >= NoWayGraceSeconds) return Limit30Result.FailNoPath;
+        return Limit30Result.Done;
+    }
+
+    public string AttemptedNote()
+    {
+        if (_triedFast && _triedTunnel) return "열린 길·벽 파기·물 메우기 시도 후";
+        if (_triedTunnel) return "벽 파기·물 메우기 시도 후";
+        if (_triedFast) return "열린 길 시도 후";
+        return "";
+    }
+
+    // Preserves the base reason prefix so WalkFailWords.Owns(reason) stays true, distinguishing 4s grace from the 30s cap.
+    public string FormatNoWayReason(string fallbackReason, bool is30sLimit = false)
+    {
+        string baseReason = !string.IsNullOrEmpty(_savedReason) ? _savedReason : (fallbackReason ?? "");
+        return baseReason + FormatNoWaySuffix(is30sLimit);
+    }
+    public string FormatNoWaySuffix(bool is30sLimit = false)
+    {
+        string note = AttemptedNote();
+        string limitText = is30sLimit ? "30초 동안 다가가지 못함" : $"{NoWayGraceSeconds:0}초간 다가가지 못함";
+        return string.IsNullOrEmpty(note) ? $" ({limitText})" : $" ({note} {limitText})";
+    }
+    public string FormatNoWaySuffixShape(bool is30sLimit = false)
+    {
+        string note = AttemptedNote();
+        string limitShape = is30sLimit ? "#초 동안 다가가지 못함" : "#초간 다가가지 못함";
+        return string.IsNullOrEmpty(note) ? $" ({limitShape})" : $" ({note} {limitShape})";
     }
 }

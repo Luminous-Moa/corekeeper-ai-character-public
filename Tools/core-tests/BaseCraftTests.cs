@@ -62,28 +62,49 @@ public static class BaseCraftTests
         Program.Check(l0.Count == 1 && l0[0].main && l0[0].x == 0 && l0[0].y == 0 && l0[0].by == "" && l0[0].id == "base" && !m0.set && m0.x == 0 && w.MainText() == "코어 구역 귀환 지점 (0,0), 기본값",
             "BC 2 default: the main base is the return point (0,0), by '', one main entry, no outposts");
         // the host moves it and takes it back (the command and the answer share AIWorldBaseRules.Apply)
-        string mv = AIWorldBaseRules.Apply(w, "move_main", -81, 32, false, 100, "호스트", float.MaxValue, out string why1, out bool ch1);
-        string same = AIWorldBaseRules.Apply(w, "move_main", -81, 32, false, 101, "호스트", float.MaxValue, out string why2, out bool ch2);
+        string mv = Ap(w, "move_main", -81, 32, false, 100, float.MaxValue, out string why1, out bool ch1);
+        string same = Ap(w, "move_main", -81, 32, false, 101, float.MaxValue, out string why2, out bool ch2);
         var m1 = w.MainBase();
-        string back = AIWorldBaseRules.Apply(w, "move_main", 0, 0, true, 102, "호스트", float.MaxValue, out _, out bool ch3);
+        string back = Ap(w, "move_main", 0, 0, true, 102, float.MaxValue, out _, out bool ch3);
         Program.Check(ch1 && mv.Contains("(-81,32)") && m1.set && m1.x == -81 && m1.y == 32 && m1.unix == 100 && !ch2 && same == null && why2.Contains("이미") && ch3 && back.Contains("코어") && !w.MainBase().set,
             $"BC 2 host: the main base moved to the host's tile ({mv}), the same tile again changes nothing ({why2}), back to the core ({back})");
         // outposts: add, the same place again (two members answering one line) is not a second one, remove the nearest
         var o = new AIWorldBaseSet();
-        AIWorldBaseRules.Apply(o, "move_main", -81, 32, false, 1, "호스트", float.MaxValue, out _, out _);
-        string a1 = AIWorldBaseRules.Apply(o, "add_outpost", -32, 30, false, 2, "호스트", float.MaxValue, out _, out bool ca1);
-        string a2 = AIWorldBaseRules.Apply(o, "add_outpost", -30, 31, false, 3, "호스트", float.MaxValue, out string wa2, out bool ca2);
-        string a3 = AIWorldBaseRules.Apply(o, "add_outpost", 60, 2, false, 4, "호스트", float.MaxValue, out _, out bool ca3);
-        string a4 = AIWorldBaseRules.Apply(o, "add_outpost", -81, 32, false, 5, "호스트", float.MaxValue, out string wa4, out bool ca4);
+        Ap(o, "move_main", -81, 32, false, 1, float.MaxValue, out _, out _);
+        string a1 = Ap(o, "add_outpost", -32, 30, false, 2, float.MaxValue, out _, out bool ca1);
+        string a2 = Ap(o, "add_outpost", -30, 31, false, 3, float.MaxValue, out string wa2, out bool ca2);
+        string a3 = Ap(o, "add_outpost", 60, 2, false, 4, float.MaxValue, out _, out bool ca3);
+        string a4 = Ap(o, "add_outpost", -81, 32, false, 5, float.MaxValue, out string wa4, out bool ca4);
         var l1 = o.List();
         Program.Check(ca1 && !ca2 && wa2.Contains("(-32,30)") && ca3 && !ca4 && wa4.Contains("본 기지") && l1.Count == 3 && l1[0].main && l1[0].x == -81 && !l1[1].main && l1[1].id == "tile:-32,30" && l1[2].id == "tile:60,2" && l1[1].by == "호스트",
             $"BC 2 outposts: added ({a1} / {a3}); one 2 tiles from an outpost is that one ({wa2}); not on the main base ({wa4}); list = main first, then the outposts with tile ids");
-        string r1 = AIWorldBaseRules.Apply(o, "remove_outpost", 50, 0, false, 6, "호스트", AIBase_StandRadius, out _, out bool cr1);
-        string r2 = AIWorldBaseRules.Apply(o, "remove_outpost", 0, 0, false, 7, "호스트", AIBase_StandRadius, out string wr2, out bool cr2);
-        string r3 = AIWorldBaseRules.Apply(o, "remove_outpost", 0, 0, false, 8, "호스트", float.MaxValue, out _, out bool cr3);
-        string r4 = AIWorldBaseRules.Apply(o, "remove_outpost", 0, 0, false, 9, "호스트", float.MaxValue, out string wr4, out bool cr4);
+        string r1 = Ap(o, "remove_outpost", 50, 0, false, 6, AIBase_StandRadius, out _, out bool cr1);
+        string r2 = Ap(o, "remove_outpost", 0, 0, false, 7, AIBase_StandRadius, out string wr2, out bool cr2);
+        string r3 = Ap(o, "remove_outpost", 0, 0, false, 8, float.MaxValue, out _, out bool cr3);
+        string r4 = Ap(o, "remove_outpost", 0, 0, false, 9, float.MaxValue, out string wr4, out bool cr4);
         Program.Check(cr1 && r1.Contains("(60,2)") && !cr2 && wr2.Contains("20칸 안") && wr2.Contains("tile:-32,30") && cr3 && r3.Contains("(-32,30)") && !cr4 && wr4 == "전초기지가 없음" && o.Outposts.Count == 0 && o.MainBase().x == -81,
             $"BC 2 remove: the nearest outpost within 20 of the answer's at ({r1}); none within 20: unchanged ({wr2}); the host command: the nearest at any distance ({r3}); none left ({wr4}); the main base stays");
+        // the change as values: the kind, the tile, the bases before and after copied (a later change leaves them)
+        var vs = new AIWorldBaseSet();
+        var cm = AIWorldBaseRules.Apply(vs, "move_main", 4, 5, false, 1, "호스트", float.MaxValue);
+        var ca = AIWorldBaseRules.Apply(vs, "add_outpost", 40, 5, false, 2, "호스트", float.MaxValue);
+        var cn = AIWorldBaseRules.Apply(vs, "add_outpost", 42, 6, false, 3, "호스트", float.MaxValue);
+        var cr = AIWorldBaseRules.Apply(vs, "remove_outpost", 41, 5, false, 4, "호스트", 20f);
+        var cu = AIWorldBaseRules.Apply(vs, "jump", 0, 0, false, 5, "호스트", 20f);
+        Program.Check(cm.Changed && cm.Kind == BaseChangeKind.MainMoved && cm.X == 4 && !cm.Before.MainSet && cm.After.MainSet && cm.After.MainX == 4
+            && ca.Changed && ca.Kind == BaseChangeKind.OutpostAdded && ca.Before.Outposts.Count == 0 && ca.After.Outposts.Count == 1
+            && !cn.Changed && cn.Keep == BaseKeepKind.OutpostNear && cn.NearX == 40 && cn.After == cn.Before
+            && cr.Changed && cr.Kind == BaseChangeKind.OutpostRemoved && cr.X == 40 && cr.Y == 5 && cr.Before.Outposts.Count == 1 && cr.After.Outposts.Count == 0
+            && ca.After.Outposts.Count == 1 && AIWorldBaseRules.BasesText(ca.After) == "본 기지 (4,5), 호스트가 정함 · 전초기지 1곳: (40,5)" && vs.Text() == AIWorldBaseRules.BasesText(cr.After)
+            && !cu.Changed && cu.Keep == BaseKeepKind.UnknownAction && AIWorldBaseRules.KeepText(cu) == "모르는 기지 행동 'jump'(move_main·add_outpost·remove_outpost)",
+            "BC 2 values: a base change keeps its kind, tile and the bases before and after as copies; a later change does not move an earlier change's bases");
+        Program.Check(AIWorldBaseRules.AtText(new BaseAtFact(BaseAtKind.HostAtOrder, 3, -4, 7)) == "호스트가 지시 #7를 말할 때 선 자리 (3,-4)" && AIWorldBaseRules.AtText(new BaseAtFact(BaseAtKind.HostNow, 3, -4)) == "호스트 자리 (3,-4, 지시 때 자리 기록 없음)"
+            && AIWorldBaseRules.AtText(new BaseAtFact(BaseAtKind.Me, 1, 2, name: "Gemini")) == "Gemini 자리 (1,2)" && AIWorldBaseRules.AtText(new BaseAtFact(BaseAtKind.Member, 5, 6, name: "Claude")) == "Claude 자리 (5,6)"
+            && AIWorldBaseRules.AtText(new BaseAtFact(BaseAtKind.Core)) == "코어 구역 귀환 지점 (0,0)" && AIWorldBaseRules.AtText(new BaseAtFact(BaseAtKind.Tile, -9, 8)) == "(-9,8)"
+            && !new BaseAtFact(BaseAtKind.HostAbsent).Resolved && AIWorldBaseRules.AtText(new BaseAtFact(BaseAtKind.HostAbsent)) == "호스트가 월드에 없음"
+            && !new BaseAtFact(BaseAtKind.UnknownName, name: "Bob").Resolved && AIWorldBaseRules.AtText(new BaseAtFact(BaseAtKind.UnknownName, name: "Bob")) == "'Bob' — 월드에 있는 호스트나 멤버의 이름이 아님"
+            && AIWorldBaseRules.AtText(new BaseAtFact(BaseAtKind.HostAtOrder, 3, -4, 7)) != AIWorldBaseRules.AtText(new BaseAtFact(BaseAtKind.HostNow, 3, -4)),
+            "BC 2 at values (N2): the same host tile told apart by whether the instruction kept it (its number) or the host's tile now; a member by its shown name; core and a tile apart; a host not in the world and an unknown name are not resolved");
         // the store: written and read back; a bad file is not read
         var s = new AIWorldBaseSet(); s.SetMain(-81, 32, 1700000000, "호스트"); s.AddOutpost(-32, 30, 1700000100, "호스트", out _);
         bool rd = AIWorldBaseSet.TryRead(s.Write(), out var s2);
@@ -132,11 +153,11 @@ public static class BaseCraftTests
             && !AIWorldBaseRules.ParseAt("tile:1", out _, out _) && AIWorldBaseRules.IsAction("add_outpost") && !AIWorldBaseRules.IsAction("set_base");
         Program.Check(pa, "BC 2 at: the host by default and for here / 여기 (검수 1 S1), me only when named, core, tile:x,y, a place identifier with a tile, a name (p:<name> / @name); a shape or a bad tile is not a place");
         // 검수 1 S2: the host's tile when the instruction came is kept on it and is the host's place of its base actions
-        string pn2 = Src("AIPlanner.cs"), rb = Between(pn2, "private static bool ResolveBaseAt(World server, Entity player, BaseAt at, HostOrder from,", "var a = AIAgent.Find(at.Name);");
+        string pn2 = Src("AIPlanner.cs"), rb = Between(pn2, "private static BaseAtFact ResolveBaseAt(World server, Entity player, BaseAt at, HostOrder from,", "var a = AIAgent.Find(at.Name);");
         Program.Check(pn2.Contains("S.Orders.Add(HostTileNow(server, player, new HostOrder { Id = S.HostOrderSeq, Text = text, At = now, State = \"받음\", Line = ")
             && pn2.Contains("S.Orders.Add(HostTileNow(server, player, new HostOrder { Id = S.HostOrderSeq, Text = \"/ai goal \" + text,")
             && rb.IndexOf("if (from != null && from.HasHostTile) { tile = new int2(from.HostX, from.HostY);") >= 0 && rb.IndexOf("if (from != null && from.HasHostTile)") < rb.IndexOf("AIBody.HostPosition(server, player)")
-            && pn2.Contains("if (!ResolveBaseAt(server, player, at, from, out int2 tile, out string where))") && typeof(HostOrder).GetField("HostX") != null,
+            && pn2.Contains("var where = ResolveBaseAt(server, player, at, from, out int2 tile);") && typeof(HostOrder).GetField("HostX") != null,
             "BC 2 S2: a host instruction keeps the host's tile when it came (a mention and /ai goal); a base action's host place is that tile, the host now only when none was kept");
         // the answer's base field as the game reads it (one object alone is one action)
         var rep = AIPlanProtocol.Read("{\"answer\":{\"decision\":\"keep\",\"order\":\"done\",\"base\":[{\"do\":\"add_outpost\"},{\"do\":\"remove_outpost\",\"at\":\"tile:-32,30\"},7]}}");
@@ -164,8 +185,8 @@ public static class BaseCraftTests
             && pls.Contains("s.BasePin = AIBase.StandingBase(AIBody.Pos(server, player)); s.BaseRef = r;") && pls.Contains("public static string Resolve(World server, Entity player, PlaceRef r, out PlaceTarget t) => Resolve(server, player, r, out t, false);")
             && Src("Core/AIReportWorld.cs").Contains("Text = $\"base 본 기지 {p.BaseText}"),
             "BC 2 wiring: a place goal's base is the base it stood in when set (pinned), a goto / home base is the main base; the places line says base = the main base and the outposts follow");
-        string apply = Between(pn, "private static void ApplyBase(", "private static bool ResolveBaseAt(");
-        int notice = apply.IndexOf("bool noticeOpen = from != null && acts.TrueForAll("), gate = apply.IndexOf("string gate = AIWorldBaseRules.Gate(from, _baseOrdersApplied, noticeOpen);"), change = apply.IndexOf("AIBase.ChangeWorldBase("), mark = apply.IndexOf("if (tried) _baseOrdersApplied.Add(AIWorldBaseRules.OrderKey(from));");
+        string apply = Between(pn, "private static void ApplyBase(", "private static BaseAtFact ResolveBaseAt(");
+        int notice = apply.IndexOf("bool noticeOpen = from != null && acts.TrueForAll("), gate = apply.IndexOf("var gate = AIWorldBaseRules.Gate(from, _baseOrdersApplied, noticeOpen);"), change = apply.IndexOf("AIBase.ChangeWorldBase("), mark = apply.IndexOf("if (tried) _baseOrdersApplied.Add(AIWorldBaseRules.OrderKey(from));");
         Program.Check(pn.Contains("HostOrder baseOrder = an?.Base != null ? AIWorldBaseRules.OrderFor(a.order, a.orders, S.Orders, S._reqOrderSeq, _baseOrdersApplied) : null;")
             && pn.IndexOf("HostOrder baseOrder") < pn.IndexOf("try { followed = OnOrder(") && pn.Contains("ApplyBase(server, player, an?.Base, baseOrder);")
             && notice > 0 && gate > notice && change > gate && mark > change && Between(apply, "if (gate != null)", "foreach").Contains("return;") && apply.Contains("AIBase.StandRadius") && !apply.Contains("_baseLineRemoved"),
@@ -177,14 +198,14 @@ public static class BaseCraftTests
         var sameLine = new HostOrder { Id = 9, Text = "@Gemini 여기 전초기지로 하고 구리 캐 와", At = 812.25f, State = "받음" };   // another member's copy of the @모두 line
         var follow = new HostOrder { Id = 5, Text = "@Gemini 계속 따라와", At = 900f, State = "따름" };
         var applied = new HashSet<string>();
-        string g0 = AIWorldBaseRules.Gate(baseOrder, applied); applied.Add(AIWorldBaseRules.OrderKey(baseOrder));
-        string g1 = AIWorldBaseRules.Gate(baseOrder, applied), g2 = AIWorldBaseRules.Gate(sameLine, applied), g3 = AIWorldBaseRules.Gate(follow, applied), g4 = AIWorldBaseRules.Gate(null, applied);
+        string g0 = GateT(baseOrder, applied); applied.Add(AIWorldBaseRules.OrderKey(baseOrder));
+        string g1 = GateT(baseOrder, applied), g2 = GateT(sameLine, applied), g3 = GateT(follow, applied), g4 = GateT(null, applied);
         var again = new HostOrder { Id = 6, Text = "@Gemini 여기 전초기지로 하고 구리 캐 와", At = 1500f, State = "받음" };   // the host says it again later: a new request
         string bs = Src("../../../Tools/ai-bridge/select-brief.mjs".Replace("/", "" + Path.DirectorySeparatorChar));
-        Program.Check(g0 == null && g1 != null && g1.Contains("이미 기지를 바꿈") && g2 != null && g2.Contains("이미") && g3 != null && g3.Contains("기지 말") && g4 != null && AIWorldBaseRules.Gate(again, applied) == null
+        Program.Check(g0 == null && g1 != null && g1.Contains("이미 기지를 바꿈") && g2 != null && g2.Contains("이미") && g3 != null && g3.Contains("기지 말") && g4 != null && GateT(again, applied) == null
             && AIWorldBaseRules.TalksOfBase("본진 옮기자") && AIWorldBaseRules.TalksOfBase("make an OUTPOST here") && !AIWorldBaseRules.TalksOfBase("구리 캐 와")
             && bs.Contains("/" + AIWorldBaseRules.BaseWordPattern + "/i.test(J([r.host_order, r.host_orders_open]))") && bs.Contains(") && !filled(r.base?.area_notice)) drop.add('b.base');")
-            && AIWorldBaseRules.Gate(follow, applied, noticeOpen: true) == null && AIWorldBaseRules.Gate(follow, applied, false) == g3 && AIWorldBaseRules.Gate(baseOrder, applied, noticeOpen: true) == g1,
+            && GateT(follow, applied, noticeOpen: true) == null && GateT(follow, applied, false) == g3 && GateT(baseOrder, applied, noticeOpen: true) == g1,
             $"BC 2 B3: once per host instruction (same line by another member: not again — {g2}); not for an instruction without base words ({g3}) unless the mod's range notice was open (noticeOpen, still once); the host saying it again later is new; the words = select-brief's, and an open notice opens both");
         // 검수 2 N1 (review-2 탐침 G2): an @모두 line reaches each member tens of ms apart (At differs); the line key (HostOrder.Line,
         // the host's Chat seq) makes it one instruction — the second member's copy is not applied again
@@ -192,15 +213,15 @@ public static class BaseCraftTests
         var copyB = new HostOrder { Id = 3, Text = "@모두 여기 전초기지 빼", At = 2010.531f, State = "받음", Line = "chat#41" };
         var noLine = new HostOrder { Id = 3, Text = "@모두 여기 전초기지 빼", At = 2010.531f, State = "받음" };
         var applied2 = new HashSet<string>();
-        string ga = AIWorldBaseRules.Gate(copyA, applied2); applied2.Add(AIWorldBaseRules.OrderKey(copyA));
-        string gb = AIWorldBaseRules.Gate(copyB, applied2);
+        string ga = GateT(copyA, applied2); applied2.Add(AIWorldBaseRules.OrderKey(copyA));
+        string gb = GateT(copyB, applied2);
         var laterLine = new HostOrder { Id = 8, Text = "@모두 여기 전초기지 빼", At = 2100f, State = "받음", Line = "chat#57" };
         string chatSrc = Src("AIPlayerSpikeMod.Chat.cs");
         Program.Check(ga == null && gb != null && gb.Contains("이미 기지를 바꿈") && AIWorldBaseRules.OrderKey(copyA) == AIWorldBaseRules.OrderKey(copyB) && AIWorldBaseRules.OrderKey(noLine) != AIWorldBaseRules.OrderKey(copyA)
-            && AIWorldBaseRules.Gate(laterLine, applied2) == null
+            && GateT(laterLine, applied2) == null
             && chatSrc.Contains("var hostLine = AIPlanner.Chat.Add(") && chatSrc.Contains("AIPlanner.OnHostSaid(server, _serverPlayer, said, hostLine.Seq, ") && chatSrc.Contains("string said = text;")   // 기지범위 S4 C6: the line as AIBaseArea.HostSaid hands it on (the text itself unless it is an answer to an open question)
             && chatSrc.Contains("HostCommandSeq++;")
-            && pn2.Contains("Line = lineSeq > 0 ? \"chat#\" + lineSeq : \"\" })") && pn2.Contains("Line = \"cmd#\" + AIPlayerSpikeMod.HostCommandSeq })"),
+            && pn2.Contains("Line = lineSeq > 0 ? \"chat#\" + lineSeq : \"\", ChatSeq = lineSeq > 0 ? lineSeq : 0 })") && pn2.Contains("Line = \"cmd#\" + AIPlayerSpikeMod.HostCommandSeq })"),
             $"BC 2 N1: one @모두 line, two members' copies 19 ms apart — one key (the line's Chat seq), the second not applied ({gb}); the line said again later is new; /ai goal keyed by its command");
         // 검수 2 N2: the base instruction (#4) is not hidden by a later one about something else (#5) the answer also follows
         var ho4 = new AIHostOrders();
@@ -211,7 +232,7 @@ public static class BaseCraftTests
         var only4 = AIWorldBaseRules.OrderFor("defer", new Dictionary<int, string> { { 4, "follow" } }, ho4, 5);
         // K1 실기 결함 2: following #5 alone now takes the open base instruction #4 the report carried (it was refused for no base words)
         var only5Applied = AIWorldBaseRules.OrderFor("follow", null, ho4, 5, new HashSet<string> { AIWorldBaseRules.OrderKey(ho4.Find(4)) });
-        Program.Check(both45?.Id == 4 && AIWorldBaseRules.Gate(both45, new HashSet<string>()) == null && only5?.Id == 4 && only5Applied?.Id == 5 && AIWorldBaseRules.Gate(only5Applied, new HashSet<string>()).Contains("기지 말") && only4?.Id == 4,
+        Program.Check(both45?.Id == 4 && GateT(both45, new HashSet<string>()) == null && only5?.Id == 4 && only5Applied?.Id == 5 && GateT(only5Applied, new HashSet<string>()).Contains("기지 말") && only4?.Id == 4,
             "BC 2 N2: order follow #5 (copper) + orders {4: done} (outpost here) → the base instruction #4 is the one (applied); following #5 alone → the open base #4 (K1 실기 결함 2), or #5 refused for no base words once #4's base action was applied; #4 by orders alone → #4");
         Program.Check(Regex(ab, "ChangeWorldBase\\(").Count == 1 + 1 && pn.Contains("AIBase.ChangeWorldBase(") && Between(ab, "public static void Command(", "\n    }\n").Contains("ChangeWorldBase(server, player, act, h,")
             && Between(chat, "case \"기지\":", "AIBase.Command(server").Contains("if (order > 0) break;") && ab.Contains("public const string CommandHelp = \"/ai base 여기|해제 · /ai base 전초기지 여기|해제 · /ai base 목록\";"),
@@ -236,7 +257,7 @@ public static class BaseCraftTests
         var d = AIIdleWork.Decide(st, f, P);
         Program.Check(d.Action == "gather" && d.Row == 0 && st.FarOres == 1, $"BC 4: with the ore rows in the build the idle work mines the near one (R-b leaves out the one 16 tiles from the start): {d.Line}");
         string ex = Src("AIExpedition.cs");
-        int extra = ex.IndexOf("for (int i = 0; i < nearX.Count && i < DirectExtraTargets; i++) goalDirect.Add(nearX[i]);"), idle = ex.IndexOf("if (AITestSwitches.CraftScript && s.Goal.kind == GoalKind.None && AIBrain.IdleInCharge)"), browse = ex.IndexOf("var browseable = list.FindAll(");
+        int extra = ex.IndexOf("for (int i = 0; i < nearX.Count && i < DirectExtraTargets; i++) goalDirect.Add(nearX[i]);"), idle = ex.IndexOf("if (s.Goal.kind == GoalKind.None && AIBrain.IdleInCharge)"), browse = ex.IndexOf("var browseable = list.FindAll(");
         string blk = idle > 0 && browse > idle ? ex.Substring(idle, browse - idle) : "";
         Program.Check(extra > 0 && idle > extra && browse > idle && blk.Contains("c.kind == \"mine\"") && blk.Contains("tr.HasWall(c.tile, out _, out bool ore, out _) && ore") && blk.Contains("IdleWorkParams.NearestOreKeys(ores, IdleWorkParams.Default.DirectOres)") && blk.Contains("goalDirect.Add(c)"),
             "BC 4 wiring: Compose keeps the nearest single ore-wall mine rows direct while the idle work picks with no goal, before the list takes the rest");
@@ -321,13 +342,17 @@ public static class BaseCraftTests
         var noFill = AIWorldBaseLoad.Load(P, lockedMembers);
         Program.Check(bad && tmpOk && noFill == null && saves == 0,
             "BC 2 S4: a bad bases.json is kept as .bad and is the core (saved once, BaseFact 정리); a whole .tmp of a cut save is taken and moved in; a member file that cannot be read: null, nothing saved");
-        string change = Between(ab, "internal static string ChangeWorldBase(", "var set = Bases();");
+        string change = Between(ab, "internal static BaseChange ChangeWorldBase(", "var set = Bases();");
         Program.Check(ab.Contains("private static long SaveBases(string w, AIWorldBaseSet s) => AIRecords.Writer.Replace(BasesPath(w), s.Write(), AIRecordWriter.Utf8, null, BasesNotSaved);") /* mainfile A5: the writer's Replace: tmp + File.Replace, Move when new (RW tests) */
-            && ab.Contains("internal static bool BasesLoaded(string w) { Bases(); return WorldBaseCache.IsLoaded(w); }") && change.Contains("if (!BasesLoaded(w)) {"),
+            && ab.Contains("internal static bool BasesLoaded(string w) { Bases(); return WorldBaseCache.IsLoaded(w); }") && change.Contains("if (!BasesLoaded(w)) return BaseChange.Kept(act, BaseKeepKind.NotLoaded,"),
             "BC 2 S4 wiring: saved through a tmp file and File.Replace (Move when new); a failed read is not cached (tried again after 5 s) and no change is made or saved meanwhile");
     }
 
     const float AIBase_StandRadius = AIShareRules.BaseChestRadius;   // AIBase.StandRadius (Unity side)
+    // AIWorldBaseRules.Apply's change as its words: what changed (null: nothing), why not, changed
+    static string Ap(AIWorldBaseSet set, string act, int x, int y, bool core, long unix, float removeR, out string why, out bool changed)
+    { var c = AIWorldBaseRules.Apply(set, act, x, y, core, unix, "호스트", removeR); why = AIWorldBaseRules.KeepText(c); changed = c.Changed; return AIWorldBaseRules.DoneText(c); }
+    static string GateT(HostOrder from, ICollection<string> applied, bool noticeOpen = false) => AIWorldBaseRules.GateText(AIWorldBaseRules.Gate(from, applied, noticeOpen));
     static List<int> Regex(string s, string pat) { var l = new List<int>(); foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(s, pat)) l.Add(m.Index); return l; }
 
     // 합본 실기 결함 5 (2026-11-13 live-result.md 5): base chests are the remembered chests inside any of the world's bases, whoever placed them
@@ -391,7 +416,7 @@ public static class BaseCraftTests
         Program.Check(v1 == v0 && v2 > v1 && v3 > v25 && v4 > v35 && e1 == 180f && e2 == 190f && float.IsPositiveInfinity(m3.ChestExpiry(200f)) && e3 == 45f,
             $"BC7′: ChestVer moves at a one-cell PlanNone noted and at its let-go (found, recheck), not at a far walk's stop or an exit's dead end ({v0} {v1} {v2} / {v25}→{v3} / {v35}→{v4}); ChestExpiry is the earliest end of their time, a walk failure's 45 s too ({e1} {e2} {e3})");
         string bas = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBase.cs")).Replace("\r\n", "\n");
-        string st = bas.Substring(bas.IndexOf("internal static void StoredTakeNoRoute(", StringComparison.Ordinal), 400);
+        string st = bas.Substring(bas.IndexOf("internal static int StoredTakeNoRoute(", StringComparison.Ordinal), 700);
         Program.Check(!st.Substring(0, st.IndexOf("\n    }", StringComparison.Ordinal)).Contains("AIChestWay.NotFound") && !bas.Contains("ChestRouteBook") && !bas.Contains("chestRoutes"),
             "BC7′ wiring: StoredTakeNoRoute notes no way (the walk failure is the way layer's), AIBase keeps no chest route book");
         TakeWalk(bas);
@@ -412,11 +437,12 @@ public static class BaseCraftTests
         int failed = 0; foreach (var x in m2.Live) if (x.Reason == WayReason.Failed) failed++;
         bool once = failed == 1 && a.Count == 1;
         bool rule = !AIWayMemory.TakeEndNoted(false, 77, 77, (8, 8), end) && !AIWayMemory.TakeEndNoted(true, 76, 77, (8, 8), end) && !AIWayMemory.TakeEndNoted(true, 77, 77, (8, 9), end);
-        string st = bas.Substring(bas.IndexOf("internal static void StoredTakeNoRoute(", StringComparison.Ordinal), 400);
+        string st = bas.Substring(bas.IndexOf("internal static int StoredTakeNoRoute(", StringComparison.Ordinal), 700);
         string wl = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIWayLayer.Memory.cs")), tg = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIWayLayer.Targets.cs"));
-        bool wired = st.Contains("AIWayLayer.Memory.NoteTakeWalk(tile, \"상자로 가지 못함\");") && bas.Contains("r.NoRoute = routeCheck && AIChestWay.Of(new int2(x, y)).NoWay;")
+        bool wired = st.Contains("AIWayLayer.Memory.NoteTakeWalk(tile, walk != null ? walk.Reason : \"상자로 가지 못함\", walk, end, logKey);") && bas.Contains("r.NoRoute = routeCheck && AIChestWay.Of(new int2(x, y)).NoWay;")
+            && wl.Contains("if (AIWayMemory.TakePreRecorded(s is TakeSkill, preId)) { e.WayId = preId; return; }")
             && wl.Contains("if (AIWayMemory.TakeEndNoted(s is TakeSkill, h.TakeFrame, Time.frameCount, h.TakeAt, place)) { e.WayId = h.TakeId; return; }")
-            && tg.Contains("var r = h.Mem.NoteTakeWalk(NowHere(), chest.x, chest.y, why, ActOf(AIGoals.Goal.kind));") && tg.Contains("h.TakeAt = (chest.x, chest.y); h.TakeId = r?.Id ?? -1; h.TakeFrame = Time.frameCount;");
+            && tg.Contains("var r = h.Mem.NoteTakeWalk(NowHere(), chest.x, chest.y, why, ActOf(AIGoals.Goal.kind), noWayEnd, key, blk);") && tg.Contains("h.TakeAt = (chest.x, chest.y); h.TakeId = id; h.TakeFrame = Time.frameCount;");
         // opened or a way to it found (AIChestWay.Found → ChestFound): the walk failure at its cell lets go at once, with its way not found
         var m3 = new AIWayMemory(); me.M.T = 0f; m3.NoteTakeWalk(me, 8, 8, "상자로 가지 못함", WayNotes.ActOther); m3.NotePlanNone(me, 8, 8, "x", "chest:8,8", null, false, 1);
         me.M.T = 2f; bool held2 = m3.ChestWayAt(me, 8, 8).NoWay; int let = m3.ChestFound(me, 8, 8); bool opened = held2 && let == 2 && !m3.ChestWayAt(me, 8, 8).NoWay;

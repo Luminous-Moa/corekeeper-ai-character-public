@@ -15,10 +15,13 @@ public sealed class StockOutpostFact
 
 public sealed class StockBaseFacts
 {
-    public string Where = "";
+    public bool HasWhere;
+    public bool MainSet;
+    public int MainX, MainY;
+    public string MainBy = "";
     public int Distance;
     public List<StockOutpostFact> Outposts = new List<StockOutpostFact>();
-    public string AreaPart = "";
+    public BaseAreaFact Area;   // the main base's range record as read at Gather (null: no record or the switch off)
 }
 
 public sealed class StockBagStorable
@@ -39,7 +42,6 @@ public sealed class StockStationRow
     public string Kind = "";   // "station" | "pot"
     public string Id = "";
     public int X, Y;
-    public bool HasTile;
     public bool InView;
 }
 
@@ -59,46 +61,84 @@ public sealed class StockChestRow
     public Dictionary<string, int> Items = new Dictionary<string, int>(StringComparer.Ordinal);
 }
 
+// one chest area (AIChestAreas): its id, its tile square, how many chests and the nearest one's distance from the member
+public sealed class ChestAreaFact
+{
+    public string Id = "";
+    public int MinX, MinY, Size, Count;
+    public float Near;
+}
+
 public sealed class StockChestAreaLine
 {
-    public string AreaText = "";
+    public ChestAreaFact Area = new ChestAreaFact();
     public int OpenedCount;
     public int FoodChests;
     public List<string> Foods = new List<string>();
 }
 
+public enum StockChestIdKind { Chest, Area, Base }
+
+// one inventory_actions.chest_ids row: a chest (its object id, opened or not), an area (its chest count) or a base pick (main or outpost,
+// its tile and the distance from the member)
 public sealed class StockChestIdRow
 {
-    public string Id = "", Desc = "";
+    public string Id = "";
+    public StockChestIdKind Kind;
+    public string ObjectId = "";
+    public bool Opened;
+    public int AreaCount;
+    public bool Main;
+    public int X, Y, Dist;
 }
 
+// one bag slot: Amount is the item's amount (durability or fill when it has one), MaxDurability / MaxFullness 0 when it has none
 public sealed class StockBagSlotFact
 {
     public int Slot;
     public string Item = "";
     public int Variation;
-    public string State;
+    public int Amount, MaxDurability, MaxFullness;
+    public int Count;
+    public bool Usable;   // an item kind a use goal takes (AIInventory.UseKind)
+}
+
+// one worn equipment slot: the slot's name and index, the item and its state values (Role: what its wear means)
+public sealed class StockWornSlotFact
+{
+    public string Name = "";
+    public int Slot;
+    public string Item = "";
+    public int Variation;
+    public int Amount, MaxDurability, MaxFullness;
+    public GearRole Role;
     public int Count;
 }
 
 public sealed class StockInventoryFacts
 {
     public List<StockBagSlotFact> BagSlots = new List<StockBagSlotFact>();
-    public string Equipment = "";
+    public List<StockWornSlotFact> Worn = new List<StockWornSlotFact>();
+    // the equipment line after the worn slots as AIInventory.EquipmentTail says it: presets, pouches, the bag gate, a give's receipt,
+    // the inventory skill's last check
+    public string EquipmentTail = "";
     public List<StockChestIdRow> ChestIds = new List<StockChestIdRow>();
 }
 
+// one places chest line: a chest (InMain, SeenUnix 0 when never seen) or the nearest chest of an area (AreaId, AreaCount)
 public sealed class StockPlaceChestRow
 {
     public string Key = "";
     public bool IsChestArea;
     public float Dist;
-    public string Text = "";
+    public string AreaId = "";
+    public int AreaCount;
+    public bool InMain;
+    public long SeenUnix;
 }
 
 public sealed class ReportStockFacts
 {
-    public long AsOfUnixMs;
     public long AsOfUnix;
     public StockBaseFacts Base = new StockBaseFacts();
     public List<StockChestRow> Chests = new List<StockChestRow>();
@@ -112,8 +152,27 @@ public sealed class ReportStockFacts
     public StockInventoryFacts Inventory;
     public int FarmSeedsInChests;
     public List<StockPlaceChestRow> PlaceChests = new List<StockPlaceChestRow>();
-    public TeamText Team;
-    public string PlanShort;
+    public TeamFacts Team;
+}
+
+public readonly struct TeamRenderResult
+{
+    public static readonly TeamRenderResult None = default;
+
+    public readonly string Json;
+    public readonly ICollection<string> ShownIds;
+    public readonly ICollection<string> MemberNames;
+    public readonly bool Succeeded;
+
+    public bool IncludeTeamShownChests => !Succeeded;
+
+    public TeamRenderResult(string json, ICollection<string> shownIds, ICollection<string> memberNames, bool succeeded)
+    {
+        Json = json;
+        ShownIds = shownIds;
+        MemberNames = memberNames;
+        Succeeded = succeeded;
+    }
 }
 
 public static class AIReportStock
@@ -171,7 +230,7 @@ public static class AIReportStock
             {
                 if (a == null) continue;
                 string food = a.FoodChests > 0 ? $", 마지막으로 열었을 때 음식이 든 상자 {a.FoodChests}개({string.Join(", ", a.Foods)})" : "";
-                lines.Add($"\"{esc($"{a.AreaText} — 열어 본 것 {a.OpenedCount}개{food}; 상자별 내용은 그 구역에 가서 봄")}\"");
+                lines.Add($"\"{esc($"{AreaText(a.Area, false)} — 열어 본 것 {a.OpenedCount}개{food}; 상자별 내용은 그 구역에 가서 봄")}\"");
             }
             return lines;
         }
@@ -202,7 +261,8 @@ public static class AIReportStock
             }
         }
         string outPart = outposts.Count > 0 ? $",\"outposts\":[{string.Join(",", outposts)}]" : "";
-        return $"\"base\":{{\"where\":\"{esc(b.Where)}\",\"distance\":{b.Distance.ToString(CultureInfo.InvariantCulture)}{outPart}{b.AreaPart ?? ""}}}";
+        string where = b.HasWhere || b.MainSet ? AIWorldBaseSet.MainText(b.MainSet, b.MainX, b.MainY, b.MainBy) : "";
+        return $"\"base\":{{\"where\":\"{esc(where)}\",\"distance\":{b.Distance.ToString(CultureInfo.InvariantCulture)}{outPart}{AIBaseAreaReport.FieldsOf(b.Area, esc)}}}";
     }
 
     public static string BagStorableText(IList<StockBagStorable> list)
@@ -219,14 +279,37 @@ public static class AIReportStock
     public static string BaseAndChestsFields(ReportStockFacts f, Func<string, string> esc, bool includeTeamShown = false) =>
         $"{BaseJson(f, esc)},{ChestsJson(f, esc, includeTeamShown)},{BagStorableJson(f, esc)}";
 
+    public static string BaseAndChestsFields(ReportStockFacts f, Func<string, string> esc, TeamRenderResult team) =>
+        BaseAndChestsFields(f, esc, includeTeamShown: team.IncludeTeamShownChests);
+
     public static string TeamJson(ReportStockFacts f, Func<string, string> esc) =>
-        f?.Team == null ? null : AIShareBoard.TeamJson(f.Team, esc);
+        f?.Team == null ? null : AIShareBoard.RenderTeamJson(f.Team, esc);
+
+    // Renders team JSON and derives local mutual-exclusion sets only when team rendering succeeds.
+    // On failure or absent team, returns TeamRenderResult.None so outside-team paths recover without mutating Gather history or outside_lines.
+    public static TeamRenderResult RenderTeam(ReportStockFacts f, Func<string, string> esc, out Exception error)
+    {
+        error = null;
+        var t = f?.Team;
+        if (t == null) return TeamRenderResult.None;
+        try
+        {
+            string json = AIShareBoard.RenderTeamJson(t, esc);
+            if (string.IsNullOrEmpty(json)) return TeamRenderResult.None;
+            return new TeamRenderResult(json, AIShareBoard.ShownIdsOf(t), AIShareBoard.ShownMemberNames(t), succeeded: true);
+        }
+        catch (Exception e)
+        {
+            error = e;
+            return TeamRenderResult.None;
+        }
+    }
 
     public static string ChestIdsJson(IList<StockChestIdRow> rows, Func<string, string> esc)
     {
         if (rows == null || rows.Count == 0) return "[]";
         var parts = new List<string>(rows.Count);
-        foreach (var r in rows) if (r != null) parts.Add($"{{\"id\":\"{esc(r.Id)}\",\"desc\":\"{esc(r.Desc)}\"}}");
+        foreach (var r in rows) if (r != null) parts.Add($"{{\"id\":\"{esc(r.Id)}\",\"desc\":\"{esc(ChestIdDesc(r))}\"}}");
         return "[" + string.Join(",", parts) + "]";
     }
 
@@ -239,12 +322,72 @@ public static class AIReportStock
             foreach (var s in inv.BagSlots)
             {
                 if (s == null) continue;
-                string st = s.State == null ? "" : $"\"state\":\"{esc(s.State)}\",";
-                slots.Add($"{{\"slot\":{s.Slot.ToString(CultureInfo.InvariantCulture)},\"item\":\"{esc(s.Item)}\",\"variation\":{s.Variation.ToString(CultureInfo.InvariantCulture)},{st}\"count\":{s.Count.ToString(CultureInfo.InvariantCulture)}}}");
+                string state = SlotState(s);
+                string st = state == null ? "" : $"\"state\":\"{esc(state)}\",";
+                slots.Add($"{{\"slot\":{s.Slot.ToString(CultureInfo.InvariantCulture)},\"item\":\"{esc(s.Item)}\",\"variation\":{s.Variation.ToString(CultureInfo.InvariantCulture)},{st}\"count\":{s.Count.ToString(CultureInfo.InvariantCulture)}{(s.Usable ? ",\"usable\":true" : "")}}}");
             }
         }
         var chestRows = inv?.ChestIds ?? f?.ChestIds;
-        return "{\"bag_slots\":[" + string.Join(",", slots) + "],\"equipment\":\"" + esc(inv?.Equipment ?? "") + "\",\"chest_ids\":" + ChestIdsJson(chestRows, esc) + ",\"operations\":[\"equip\",\"unequip\",\"hold\",\"store\",\"take\",\"drop\",\"give\"]}";
+        return "{\"bag_slots\":[" + string.Join(",", slots) + "],\"equipment\":\"" + esc(inv == null ? "" : EquipmentText(inv)) + "\",\"chest_ids\":" + ChestIdsJson(chestRows, esc) + ",\"operations\":[\"equip\",\"unequip\",\"hold\",\"store\",\"take\",\"drop\",\"give\",\"use\"]}";
+    }
+
+    // "상자 묶음 area:… — 타일 (x,y)~(x,y)의 상자 n개, 가장 가까운 것 d칸" (choice: ". 고르면 그 안의 상자를 봄" after)
+    public static string AreaText(ChestAreaFact a, bool choice)
+    {
+        if (a == null) return "";
+        float near = a.Near;
+        return $"상자 묶음 {a.Id} — 타일 ({a.MinX},{a.MinY})~({a.MinX + a.Size - 1},{a.MinY + a.Size - 1})의 상자 {a.Count}개, 가장 가까운 것 {near:F0}칸{(choice ? ". 고르면 그 안의 상자를 봄" : "")}";
+    }
+
+    // a chest_ids row's desc: "CopperChest[, 안 열어 봄]" / "구역 상자 n개" / "본 기지 (x,y) d칸"
+    public static string ChestIdDesc(StockChestIdRow r)
+    {
+        if (r == null) return "";
+        if (r.Kind == StockChestIdKind.Area) return $"구역 상자 {r.AreaCount}개";
+        if (r.Kind == StockChestIdKind.Base) return AIBasePick.Desc(r.Main, r.X, r.Y, r.Dist);
+        return r.ObjectId + (!r.Opened ? ", 안 열어 봄" : "");
+    }
+
+    // a bag slot's state: the wear (AIGearWear.StateFacts) of a durability item, the fill of a fillable one, else null
+    public static string SlotState(StockBagSlotFact s)
+    {
+        if (s == null) return null;
+        if (s.MaxDurability > 0) return AIGearWear.StateFacts(s.Amount, s.MaxDurability);
+        return s.MaxFullness > 0 ? $"채움 {s.Amount}/{s.MaxFullness}" : null;
+    }
+
+    // a worn slot's state words: the wear with what it means (AIGearWear.StateText), the fill, else null
+    public static string WornState(StockWornSlotFact s)
+    {
+        if (s == null) return null;
+        if (s.MaxDurability > 0) return AIGearWear.StateText(s.Amount, s.MaxDurability, s.Role);
+        return s.MaxFullness > 0 ? $"채움 {s.Amount}/{s.MaxFullness}" : null;
+    }
+
+    // "착용: head[42]=CopperHelm(변형 0, …, 개수 1), …" / "착용: 없음"
+    public static string WornText(IList<StockWornSlotFact> worn)
+    {
+        var parts = new List<string>();
+        if (worn != null)
+            foreach (var s in worn)
+            {
+                if (s == null) continue;
+                string st = WornState(s);
+                parts.Add($"{s.Name}[{s.Slot}]={s.Item}(변형 {s.Variation}, {(st == null ? "" : st + ", ")}개수 {s.Count})");
+            }
+        return "착용: " + (parts.Count > 0 ? string.Join(", ", parts) : "없음");
+    }
+
+    public static string EquipmentText(StockInventoryFacts inv) => inv == null ? "" : WornText(inv.Worn) + (inv.EquipmentTail ?? "");
+
+    // a places chest line: "chest:… 공용 상자, 3칸[, 기지 안][, 2분 전에 봄]" / "chest:… 공용 상자, 32칸 — area:… 구역의 상자 45개 중 가장 가까운 것[, 기지 안]"
+    public static string PlaceChestText(StockPlaceChestRow r, long nowUnix)
+    {
+        if (r == null) return "";
+        float dist = r.Dist;
+        if (r.IsChestArea) return $"{r.Key} 공용 상자, {dist:F0}칸 — {r.AreaId} 구역의 상자 {r.AreaCount}개 중 가장 가까운 것{(r.InMain ? ", 기지 안" : "")}";
+        string ago = r.SeenUnix > 0 ? $", {Ago(r.SeenUnix, nowUnix)}에 봄" : "";
+        return $"{r.Key} 공용 상자, {dist:F0}칸{(r.InMain ? ", 기지 안" : "")}{ago}";
     }
 
     public static int FarmSeedsCount(ReportStockFacts f) => f?.FarmSeedsInChests ?? 0;
@@ -256,7 +399,7 @@ public static class AIReportStock
         foreach (var r in f.PlaceChests)
         {
             if (r == null) continue;
-            res.Add(new PlaceLine { Group = "other", Sub = "chest", Key = r.Key, IsChestArea = r.IsChestArea, Dist = r.Dist, Text = r.Text });
+            res.Add(new PlaceLine { Group = "other", Sub = "chest", Key = r.Key, IsChestArea = r.IsChestArea, Dist = r.Dist, Text = PlaceChestText(r, f.AsOfUnix) });
         }
         return res;
     }
@@ -275,11 +418,7 @@ public static class AIReportStock
                 if (!first) sb.Append(',');
                 first = false;
                 sb.Append(Str(p.Scope)).Append(":{\"label\":").Append(Str(p.Label)).Append(",\"summed\":").Append(p.Summed.ToString(CultureInfo.InvariantCulture));
-                if (p.Scope.StartsWith("base:", StringComparison.Ordinal))
-                {
-                    if (p.Read) sb.Append(",\"read_ago_s\":").Append(Math.Max(0L, (f.AsOfUnixMs - p.ReadMs) / 1000L).ToString(CultureInfo.InvariantCulture));
-                    sb.Append(",\"stale\":").Append(p.Stale ? "true" : "false");
-                }
+                if (p.Scope.StartsWith("base:", StringComparison.Ordinal)) sb.Append(",\"stale\":").Append(p.Stale ? "true" : "false");
                 sb.Append(",\"items\":").Append(ItemsJson(p.Items));
                 sb.Append(",\"unseen\":[");
                 for (int i = 0; i < p.Unseen.Count; i++) { if (i > 0) sb.Append(','); sb.Append($"{{\"at\":[{p.Unseen[i].X},{p.Unseen[i].Y}],\"base\":{Str(p.Unseen[i].BaseId)}}}"); }

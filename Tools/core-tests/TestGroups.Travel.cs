@@ -52,6 +52,14 @@ internal static partial class TestGroups
         ("BWL", BaseWallTests.Run),   // 기지벽 2026-11-14 (Core/AIBaseWalls.cs): placed walls within a base's radius on a way — fact and record only (GatherWayFact / SCRIPT-HAND)
         ("BWH", BaseWallHandTests.Run),   // 기지벽손 2026-11-15 (Core/AIGatherHand.cs Q1 line bw): a remembered target whose way breaks base walls is left out as line 1; all out → no (said upward, a K3 step ends)
         ("EXJ", ExploreJudgeTests.Run),   // 탐험 지도 판정 2026-11-11
+        ("TM1A", TravelMapStage1aTests.Run),   // 걷기-실행-통합 단계 1a: 타일 지도 CountUnknown · NoveltyRect · forceNothingNew · ProgressBucket
+        ("W2B", WalkStage2bTests.Run),
+        ("DIGEX", DigExploreModeTests.Run),
+        ("W3A", WalkStage3aTests.Run),
+        ("W3B", WalkStage3bTests.Run),
+        ("W4", WalkStage4Tests.Run),
+        ("FLW", FollowScriptTests.Run),
+        ("W5A", WalkStage5aTests.Run),
     };
 
     static readonly (string, Action)[] RootGathering = { ("RF", RootFastTests.Run) };

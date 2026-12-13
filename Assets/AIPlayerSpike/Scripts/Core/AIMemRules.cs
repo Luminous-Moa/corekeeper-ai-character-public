@@ -196,7 +196,9 @@ internal static partial class AIMemRules
         {
             var w = Ws.Split(st.Trim());
             if (!Verb.IsMatch(w[0])) continue;
-            string k = w.Length > 1 && Ident.IsMatch(w[1]) ? w[0] + ":" + w[1] : w[0];
+            string k = w[0] == "explore" && w.Length > 1 && Array.IndexOf(w, "mode=dig", 1) >= 0
+                ? "explore:dig"
+                : (w.Length > 1 && Ident.IsMatch(w[1]) ? w[0] + ":" + w[1] : w[0]);
             if (!keys.Contains(k)) keys.Add(k);
         }
         return keys;

@@ -52,10 +52,10 @@ public static class BasePlanSlotsTests
         // review-b9-fix (HEAD): the walk itself walk-only (꼭 2: the candidate → TunnelSkill.WalkOnly → both plans of the walk), the place goal
         // walks a member outside back first and offers no old spot (확인 D), a busy stop counted on its slots (확인 B)
         string act = NoComments(Src("AIActions.cs")), tun = NoComments(Src("AITunnelSkill.cs"));
-        int walkPlans = System.Text.RegularExpressions.Regex.Matches(tun, @"AITunnel\.Plan\(server, player, _target, out string why, allowEdge: wasFenced && _fw\.Escaped \? _initAllowEdge : _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, banFill: BanFillNow\);").Count;
-        int walkOpen = System.Text.RegularExpressions.Regex.Matches(tun, @"AITunnel\.Plan\(server, player, _target, out _, allowEdge: true, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: _preClose, banFill: BanFillNow\)").Count;
+        int walkPlans = System.Text.RegularExpressions.Regex.Matches(tun, @"AITunnel\.Plan\(server, player, _target, out string why, allowEdge: wasFenced && _fw\.Escaped \? _initAllowEdge : _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, banFill: BanFillNow, maxFills: RemainingMaxFills\);").Count;
+        int walkOpen = System.Text.RegularExpressions.Regex.Matches(tun, @"AITunnel\.Plan\(server, player, _target, out _, allowEdge: true, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: _preClose, banFill: BanFillNow, maxFills: RemainingMaxFills\)").Count;
         int planWay = System.Text.RegularExpressions.Regex.Matches(tun, @"TryPlan\(server, player, out (var )?plan, out string why\)").Count;
-        if (!tun.Contains("AITunnel.BeginBodyPlan(server, player, at, _target, allowEdge: _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, legHint: hint, banFill: BanFillNow);") || !tun.Contains("plan = PlanWay(server, player, out why, t, _pendingAsk0);")) planWay = -1;
+        if (!tun.Contains("AITunnel.BeginBodyPlan(server, player, at, _target, allowEdge: _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, legHint: hint, banFill: BanFillNow, maxFills: RemainingMaxFills);") || !tun.Contains("plan = PlanWay(server, player, out why, t, _pendingAsk0);")) planWay = -1;
         int wb =places.IndexOf("if (AIBasePlanPlace.LastWalkBack)", StringComparison.Ordinal), area = places.IndexOf("bool inArea = InArea(server, player, t);", StringComparison.Ordinal);
         Program.Check(hook.Contains("c.digWalkOnly = true;") && act.Contains("WalkOnly = c.digWalkOnly,") && walkPlans == 1 && walkOpen == 1 && planWay == 2 && !tun.Contains("_allowEdge, false, false, AvoidExplosive") && !tun.Contains("true, false, false, AvoidExplosive")
                       && wb > 0 && area > wb && places.IndexOf("AreaGo(server, player, curKey, t, $\"{g.item}을(를) 기지 설계 자리에 놓으려고\", res);", wb, StringComparison.Ordinal) is int go && go > wb && go < area
@@ -64,7 +64,9 @@ public static class BasePlanSlotsTests
             $"BASEPLANSLOTS wired (review-b9-fix): the slot walk plans and replans walk-only (candidate → TunnelSkill.WalkOnly → its {walkPlans} plans: no wall in the base broken); a place goal in the base with the member outside walks back before the area's old spots; a busy stop counted on its slots (third → bad), a slot placed on starts again");
         // review-b9-fix2 (HEAD): the walk back that goes on is not a blocked target (꼭 1); the place goal passes its arrive radius (확인 2);
         // The busy count is Core's. The base design's slot and boundary walks both stay walk-only.
-        Program.Check(places.Contains("s.LastWhy = AIPlaces.WalkBackWhy(s.LastWhy, g.item.ToString(), t.Label, out bool wbBlocked); if (wbBlocked) AIPlaceSpot.NoteBlocked(player, s.LastWhy);")
+        Program.Check(places.Contains("string wb = AIPlaces.WalkBackWhy(s.LastWhy?.Detail ?? \"\", g.item.ToString(), t.Label, out bool wbBlocked);")
+                      && places.Contains("s.LastWhy = string.IsNullOrEmpty(wb) ? PlaceNoChoiceFact.Empty : new PlaceNoChoiceFact(false, PlaceNoChoiceKind.NoRoute, wb);")
+                      && places.Contains("if (wbBlocked) AIPlaceSpot.NoteBlocked(player, s.LastWhy.Detail);")
                       && !places.Contains("먼저 기지 안으로 돌아가야 하는데 {t.Label}(으)로 갈 길이 없음")
                       && places.Contains("t.Ref.Kind == \"plan\" ? t.Ref.Item : null, t.ArriveR);")
                       && hook.Contains("foreach (var (s, n) in _holds.CountBusy(slots, item.ToString(), size.x, size.y, member, now, waitSince, onlyId, dig))") && !hook.Contains("_holds.BusyStop("),

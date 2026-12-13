@@ -187,14 +187,52 @@ public static partial class SmeltOverlap
     public static string AtTakeEvent(int takeNo, string station, string output, float w)
         => $"계획 {takeNo}단계 꺼내기({station} {output}): 같은 시설 줄이 늘어 모두 약 {Sec(w)}초 서 있게 될 것으로 어림됨(코드 어림)";
 
+    public static string FormatAhead(IReadOnlyList<(string Member, int Count)> ahead)
+    {
+        if (ahead == null || ahead.Count == 0) return "";
+        var parts = new string[ahead.Count];
+        for (int i = 0; i < ahead.Count; i++) parts[i] = $"{ahead[i].Member} {ahead[i].Count}개분";
+        return $"같은 시설에 {string.Join("·", parts)}이 더 들어올 계획";
+    }
+
+    public static string FormatAdjust(SmeltOverlapAdjustEntry e)
+    {
+        if (e == null) return "";
+        switch (e.Kind)
+        {
+            case SmeltOverlapAdjustKind.MovedAfterTake:
+                return $"답의 '{e.StepRef.Text}'는 '{e.TakeStepRef.Text}'의 결과물을 쓰는데 지금 모자라 꺼내기 바로 뒤로 옮김";
+            case SmeltOverlapAdjustKind.PutSkipped:
+                return $"답의 '{e.StepRef.Text}'는 이 계획이 이미 넣은 {e.Item} {e.CutCount}개분이라 건너뜀";
+            case SmeltOverlapAdjustKind.PutReduced:
+                return $"답의 '{e.StepRef.Text}'에서 이 계획이 이미 넣은 {e.Item} {e.CutCount}개분을 빼 {e.NewCount}개분으로 줄임";
+            default:
+                return "";
+        }
+    }
+
+    public static string FormatAfterSet(SmeltOverlapAfterSetEntry e)
+    {
+        if (e == null) return "";
+        switch (e.Kind)
+        {
+            case SmeltOverlapAfterSetKind.ExtraPutBetween:
+                return $"계획 {e.StepNo}단계 '{e.StepRef.Text}'가 {e.PutNo}단계 넣기와 {e.TakeNo}단계 꺼내기 사이에 같은 시설 넣기로 또 있어 꺼내기 기다림이 늘 수 있음(기다림이 늘면 다시 알림)";
+            case SmeltOverlapAfterSetKind.UnboundedBeforeTake:
+                return $"계획 {e.TakeNo}단계 꺼내기 앞에 끝이 정해지지 않은 단계 '{e.StepRef.Text}'가 있어 돌아오는 때는 네가 정함(step.stop/set). 다 구워지면 smelt_ready가 옴";
+            default:
+                return "";
+        }
+    }
+
     // ---------------------------------------------------------------- G2 (4-1, M3 · N1): the answer's puts this plan did already
     // credits: the put steps of the plan this answer replaces (its source) that ended done, in results (units ÷ PerOutput); runningPut:
     // "output|station" of the put running now, or null. Before the answer's first take: a put of the same result at the same station (or
     // with no where) is cut by what was put — 0: the step is passed over. The answer's first step being the put running now (N1: its own
-    // carry counts it) → nothing. Returns the steps (the same list items where nothing changed) and the words of each change.
-    public static List<PlanStep> CreditPuts(IList<PlanStep> steps, IList<SmeltPutCredit> credits, string source, string runningPut, out List<string> said)
+    // carry counts it) → nothing. Returns the steps (the same list items where nothing changed) and the structured entries of each change.
+    public static List<PlanStep> CreditPutsEntries(IList<PlanStep> steps, IList<SmeltPutCredit> credits, string source, string runningPut, out List<SmeltOverlapAdjustEntry> entries)
     {
-        said = new List<string>();
+        entries = new List<SmeltOverlapAdjustEntry>();
         var res = steps == null ? new List<PlanStep>() : new List<PlanStep>(steps);
         if (credits == null || res.Count == 0) return res;
         if (runningPut != null && IsPutOf(res[0], runningPut)) return res;
@@ -213,19 +251,36 @@ public static partial class SmeltOverlap
                 if (left[k] <= 0 || !IsPutOf(s, k)) continue;
                 int cut = Math.Min(left[k], s.Count); left[k] -= cut;
                 string item = AILifeGoalForm.Text(s.Item);
-                if (cut >= s.Count) { said.Add($"답의 '{s.Text}'는 이 계획이 이미 넣은 {item} {cut}개분이라 건너뜀"); res.RemoveAt(i); i--; }
-                else { var c2 = AIPlanShare.Copy(s, s.Count - cut); said.Add($"답의 '{s.Text}'에서 이 계획이 이미 넣은 {item} {cut}개분을 빼 {c2.Count}개분으로 줄임"); res[i] = c2; }
+                if (cut >= s.Count)
+                {
+                    entries.Add(new SmeltOverlapAdjustEntry(SmeltOverlapAdjustKind.PutSkipped, StepRefFact.Of(s), StepRefFact.None, item, cut, 0));
+                    res.RemoveAt(i); i--;
+                }
+                else
+                {
+                    var c2 = AIPlanShare.Copy(s, s.Count - cut);
+                    entries.Add(new SmeltOverlapAdjustEntry(SmeltOverlapAdjustKind.PutReduced, StepRefFact.Of(s), StepRefFact.None, item, cut, c2.Count));
+                    res[i] = c2;
+                }
                 break;
             }
         }
         return res;
     }
+
+    public static List<PlanStep> CreditPuts(IList<PlanStep> steps, IList<SmeltPutCredit> credits, string source, string runningPut, out List<string> said)
+    {
+        var res = CreditPutsEntries(steps, credits, source, runningPut, out List<SmeltOverlapAdjustEntry> entries);
+        said = new List<string>(entries.Count);
+        for (int i = 0; i < entries.Count; i++) said.Add(FormatAdjust(entries[i]));
+        return res;
+    }
     // ---------------------------------------------------------------- G1 (4-1, L4): a step between a put and its take that uses the take's
     // result and is short now (shortAt: the P1 walk of the steps as given, by their index) goes right after the take; one the bag already
-    // covers stays. Returns the steps and the words of each move.
-    public static List<PlanStep> MoveShortUsers(IList<PlanStep> steps, Func<int, string, bool> shortAt, Func<string, IList<string>> materials, out List<string> said)
+    // covers stays. Returns the steps and the structured entries of each move.
+    public static List<PlanStep> MoveShortUsersEntries(IList<PlanStep> steps, Func<int, string, bool> shortAt, Func<string, IList<string>> materials, out List<SmeltOverlapAdjustEntry> entries)
     {
-        said = new List<string>();
+        entries = new List<SmeltOverlapAdjustEntry>();
         var res = steps == null ? new List<PlanStep>() : new List<PlanStep>(steps);
         var given = new List<PlanStep>(res);
         for (int t = 0; t < res.Count; t++)
@@ -247,9 +302,17 @@ public static partial class SmeltOverlap
             foreach (var m in moved) res.Remove(m);
             int nt = res.IndexOf(take);
             res.InsertRange(nt + 1, moved);
-            foreach (var m in moved) said.Add($"답의 '{m.Text}'는 '{take.Text}'의 결과물을 쓰는데 지금 모자라 꺼내기 바로 뒤로 옮김");
+            foreach (var m in moved) entries.Add(new SmeltOverlapAdjustEntry(SmeltOverlapAdjustKind.MovedAfterTake, StepRefFact.Of(m), StepRefFact.Of(take), "", 0, 0));
             t = nt + moved.Count;
         }
+        return res;
+    }
+
+    public static List<PlanStep> MoveShortUsers(IList<PlanStep> steps, Func<int, string, bool> shortAt, Func<string, IList<string>> materials, out List<string> said)
+    {
+        var res = MoveShortUsersEntries(steps, shortAt, materials, out List<SmeltOverlapAdjustEntry> entries);
+        said = new List<string>(entries.Count);
+        for (int i = 0; i < entries.Count; i++) said.Add(FormatAdjust(entries[i]));
         return res;
     }
     // the first put of output in the stretch before take index t (back to the take of output before it): -1 none
@@ -289,13 +352,9 @@ public static partial class SmeltOverlap
     }
 
     // ---------------------------------------------------------------- G3 · G4 (4-1): after Set, words only — the plan stays as given
-    // G3: another put at the same station between a put and its take (the wait may grow: the new count follows as an event);
-    // G4: a step with no end between them (explore, follow, a farm step with no count): when it comes back to the take is the upper
-    // side's (step.stop / set); smelt_ready calls when it is done. G5 (a long step between: the share is kept while the take is in the plan)
-    // and G6 (no take: smelt_ready calls) say nothing.
-    public static List<string> AfterSetNotes(IList<PlanStep> steps, int from)
+    public static List<SmeltOverlapAfterSetEntry> AfterSetNoteEntries(IList<PlanStep> steps, int from)
     {
-        var res = new List<string>();
+        var res = new List<SmeltOverlapAfterSetEntry>();
         if (steps == null) return res;
         for (int t = Math.Max(0, from); t < steps.Count; t++)
         {
@@ -310,11 +369,19 @@ public static partial class SmeltOverlap
                 var s = steps[i];
                 if (s == null) continue;
                 if (s.Do == "smelt" && s.Mode == "put" && (AILifeGoalForm.Text(s.Where) ?? where) == where)
-                    res.Add($"계획 {i + 1}단계 '{s.Text}'가 {p + 1}단계 넣기와 {t + 1}단계 꺼내기 사이에 같은 시설 넣기로 또 있어 꺼내기 기다림이 늘 수 있음(새 어림은 사건 글로)");
+                    res.Add(new SmeltOverlapAfterSetEntry(SmeltOverlapAfterSetKind.ExtraPutBetween, i + 1, p + 1, t + 1, StepRefFact.Of(s)));
                 else if (Unbounded(s))
-                    res.Add($"계획 {t + 1}단계 꺼내기 앞에 끝이 정해지지 않은 단계 '{s.Text}'가 있어 돌아오는 때는 네가 정함(step.stop/set). 다 구워지면 smelt_ready가 옴");
+                    res.Add(new SmeltOverlapAfterSetEntry(SmeltOverlapAfterSetKind.UnboundedBeforeTake, i + 1, p + 1, t + 1, StepRefFact.Of(s)));
             }
         }
+        return res;
+    }
+
+    public static List<string> AfterSetNotes(IList<PlanStep> steps, int from)
+    {
+        var entries = AfterSetNoteEntries(steps, from);
+        var res = new List<string>(entries.Count);
+        for (int i = 0; i < entries.Count; i++) res.Add(FormatAfterSet(entries[i]));
         return res;
     }
 
@@ -329,31 +396,146 @@ public static partial class SmeltOverlap
 }
 
 public enum OverlapAct { Unknown, Under, Same, Dry, AtTake, Limit, Later, Call }
-// 검수 중2: the batch keys of the smelt_overlap words (and each one's call-again head), kept as ReportAlert keeps the words — Pending for the
-// next report, InFlight with the report on the way; an answer taken ends InFlight, a lost report (timeout, a dropped answer) puts them back
-public sealed class OverlapQueue
+
+// Structured smelt overlap alert event carried by OverlapAlertQueue and rendered in smelt_overlap.
+public sealed class OverlapAlertEvent
 {
-    public readonly Dictionary<string, string> Pending = new Dictionary<string, string>(StringComparer.Ordinal), InFlight = new Dictionary<string, string>(StringComparer.Ordinal);
-    public double QueuedAt = -1;   // unix seconds the first waiting key was queued (L9's 30 s)
-    public void Add(string key, string head, double now) { if (string.IsNullOrEmpty(key)) return; Pending[key] = head ?? ""; if (QueuedAt < 0) QueuedAt = now; }
-    public void Take(double now)
+    public long Id { get; }
+    public long Unix { get; }
+    public int GoalRev { get; }
+    public string BatchKey { get; }
+    public string Head { get; }
+    public double QueuedAt { get; }
+    public string AgainWho { get; }
+    public float BeforeW { get; }
+    public float NowW { get; }
+    public OverlapFacts Facts { get; }
+
+    public OverlapAlertEvent(
+        long id,
+        long unix,
+        int goalRev,
+        string batchKey,
+        string head,
+        double queuedAt,
+        string againWho,
+        float beforeW,
+        float nowW,
+        OverlapFacts facts)
+    {
+        Id = id;
+        Unix = unix;
+        GoalRev = goalRev;
+        BatchKey = batchKey ?? "";
+        Head = head ?? "";
+        QueuedAt = queuedAt;
+        AgainWho = againWho ?? "";
+        BeforeW = beforeW;
+        NowW = nowW;
+        Facts = facts?.Clone();
+        if (Facts != null && string.IsNullOrEmpty(Facts.Head) && !string.IsNullOrEmpty(Head))
+            Facts.Head = Head;
+    }
+
+    public OverlapAlertEvent Clone() => new OverlapAlertEvent(Id, Unix, GoalRev, BatchKey, Head, QueuedAt, AgainWho, BeforeW, NowW, Facts);
+}
+
+// Single structured queue for smelt_overlap alerts, batch keys, call-again heads, and hold timestamp.
+public sealed class OverlapAlertQueue
+{
+    private readonly AlertEventQueue<OverlapAlertEvent> _events = new AlertEventQueue<OverlapAlertEvent>();
+    private readonly Dictionary<string, string> _pendingHeads = new Dictionary<string, string>(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _inFlightHeads = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    public double QueuedAt { get; private set; } = -1;
+    public bool HasPending => _events.HasPending;
+    public bool HasInFlight => _events.HasInFlight;
+    public bool HasPendingKeys => _pendingHeads.Count > 0;
+    public int PendingKeyCount => _pendingHeads.Count;
+    public int InFlightKeyCount => _inFlightHeads.Count;
+    public IReadOnlyList<OverlapAlertEvent> Pending => _events.Pending;
+    public IReadOnlyList<OverlapAlertEvent> InFlight => _events.InFlight;
+
+    public bool ContainsPendingKey(string key) => !string.IsNullOrEmpty(key) && _pendingHeads.ContainsKey(key);
+    public bool ContainsInFlightKey(string key) => !string.IsNullOrEmpty(key) && _inFlightHeads.ContainsKey(key);
+    public bool TryGetPendingHead(string key, out string head)
+    {
+        if (!string.IsNullOrEmpty(key) && _pendingHeads.TryGetValue(key, out head)) return true;
+        head = null;
+        return false;
+    }
+
+    private static string OverlapDisplayKey(OverlapAlertEvent ev)
+        => ev?.Facts == null ? "" : SmeltOverlap.Text(ev.Facts);
+
+    public void Add(OverlapAlertEvent ev, double now)
+    {
+        if (ev == null) return;
+        string key = ev.BatchKey;
+        if (!string.IsNullOrEmpty(key))
+        {
+            _pendingHeads[key] = ev.Head ?? "";
+            if (QueuedAt < 0) QueuedAt = now;
+        }
+        _events.Add(ev.Clone(), OverlapDisplayKey);
+    }
+
+    // Replaces only the visible pending alerts while keeping hidden pending keys intact until Drop().
+    public void ReplacePendingVisible(IEnumerable<OverlapAlertEvent> events)
+    {
+        if (events == null) { _events.ReplacePending(null); return; }
+        var copy = new List<OverlapAlertEvent>();
+        foreach (var ev in events)
+            if (ev != null) copy.Add(ev.Clone());
+        _events.ReplacePending(copy);
+    }
+
+    public List<OverlapAlertEvent> Take(double now)
     {
         Lost(now);
-        InFlight.Clear(); foreach (var kv in Pending) InFlight[kv.Key] = kv.Value;
-        Pending.Clear(); QueuedAt = -1;
+        _inFlightHeads.Clear();
+        foreach (var kv in _pendingHeads) _inFlightHeads[kv.Key] = kv.Value;
+        _pendingHeads.Clear();
+        QueuedAt = -1;
+        return _events.Take(e => e.Clone(), OverlapDisplayKey);
     }
-    public void Answered() => InFlight.Clear();
+
+    public void Answered()
+    {
+        _events.Answered();
+        _inFlightHeads.Clear();
+    }
+
     public void Lost(double now)
     {
-        if (InFlight.Count == 0) return;
-        foreach (var kv in InFlight) if (!Pending.ContainsKey(kv.Key)) Pending[kv.Key] = kv.Value;
-        InFlight.Clear();
-        if (QueuedAt < 0) QueuedAt = now;
+        if (!_events.HasInFlight && _inFlightHeads.Count == 0) return;
+        _events.Lost(OverlapDisplayKey);
+        if (_inFlightHeads.Count > 0)
+        {
+            foreach (var kv in _inFlightHeads)
+                if (!_pendingHeads.ContainsKey(kv.Key)) _pendingHeads[kv.Key] = kv.Value;
+            _inFlightHeads.Clear();
+            if (QueuedAt < 0) QueuedAt = now;
+        }
     }
-    public void Drop() { Pending.Clear(); QueuedAt = -1; }
-    public void Clear() { Pending.Clear(); InFlight.Clear(); QueuedAt = -1; }
+
+    public void Drop()
+    {
+        _events.ReplacePending(null);
+        _pendingHeads.Clear();
+        QueuedAt = -1;
+    }
+
+    public void Clear()
+    {
+        _events.Clear();
+        _pendingHeads.Clear();
+        _inFlightHeads.Clear();
+        QueuedAt = -1;
+    }
 }
-// the facts of one take's smelt_overlap words (3-3)
+
+// Facts of one take's smelt_overlap alert.
 public sealed class OverlapFacts
 {
     public string Head = "", Me = "";
@@ -364,10 +546,119 @@ public sealed class OverlapFacts
     public List<SmeltPut> Line;
     public List<string> Unknown, Other;
     public string Between = "", After = "", OtherStations = "";
-    public bool Order;   // 공용 용광로 순서 on: the results are split by the order they went in (the words of a take with no count)
+    public bool Order;
+
+    public OverlapFacts Clone()
+    {
+        var copy = new OverlapFacts
+        {
+            Head = Head ?? "",
+            Me = Me ?? "",
+            TakeNo = TakeNo,
+            PlanCount = PlanCount,
+            TakeCount = TakeCount,
+            TakeText = TakeText ?? "",
+            Station = Station ?? "",
+            Output = Output ?? "",
+            Model = Model ?? "",
+            W = W,
+            Per = Per,
+            Now = Now,
+            Between = Between ?? "",
+            After = After ?? "",
+            OtherStations = OtherStations ?? "",
+            Order = Order,
+        };
+        if (Line != null)
+        {
+            copy.Line = new List<SmeltPut>(Line.Count);
+            for (int i = 0; i < Line.Count; i++)
+            {
+                var p = Line[i];
+                if (p == null) continue;
+                copy.Line.Add(new SmeltPut
+                {
+                    Who = p.Who ?? "",
+                    At = p.At,
+                    N = p.N,
+                    StepIndex = p.StepIndex,
+                    Done = p.Done,
+                    FixedEnd = p.FixedEnd,
+                    Owned = p.Owned,
+                    Start = p.Start,
+                    End = p.End,
+                });
+            }
+        }
+        if (Unknown != null) copy.Unknown = new List<string>(Unknown);
+        if (Other != null) copy.Other = new List<string>(Other);
+        return copy;
+    }
 }
 // G2: what a put step of a plan put (when it ended done)
 public sealed class SmeltPutCredit { public string Source = "", Station = "", Output = ""; public int Results; }
+
+public enum SmeltOverlapAdjustKind
+{
+    MovedAfterTake = 1,
+    PutSkipped = 2,
+    PutReduced = 3
+}
+
+public sealed class SmeltOverlapAdjustEntry
+{
+    public SmeltOverlapAdjustKind Kind { get; }
+    public StepRefFact StepRef { get; }
+    public StepRefFact TakeStepRef { get; }
+    public string Item { get; }
+    public int CutCount { get; }
+    public int NewCount { get; }
+
+    public SmeltOverlapAdjustEntry(
+        SmeltOverlapAdjustKind kind,
+        StepRefFact stepRef,
+        StepRefFact takeStepRef,
+        string item,
+        int cutCount,
+        int newCount)
+    {
+        Kind = kind;
+        StepRef = stepRef ?? StepRefFact.None;
+        TakeStepRef = takeStepRef ?? StepRefFact.None;
+        Item = item ?? "";
+        CutCount = cutCount;
+        NewCount = newCount;
+    }
+}
+
+public enum SmeltOverlapAfterSetKind
+{
+    ExtraPutBetween = 1,
+    UnboundedBeforeTake = 2
+}
+
+public sealed class SmeltOverlapAfterSetEntry
+{
+    public SmeltOverlapAfterSetKind Kind { get; }
+    public int StepNo { get; }
+    public int PutNo { get; }
+    public int TakeNo { get; }
+    public StepRefFact StepRef { get; }
+
+    public SmeltOverlapAfterSetEntry(
+        SmeltOverlapAfterSetKind kind,
+        int stepNo,
+        int putNo,
+        int takeNo,
+        StepRefFact stepRef)
+    {
+        Kind = kind;
+        StepNo = stepNo;
+        PutNo = putNo;
+        TakeNo = takeNo;
+        StepRef = stepRef ?? StepRefFact.None;
+    }
+}
 
 // Per-character smelt batch, defer and overlap calculation state.
 public sealed class SmeltOverlapState
@@ -380,7 +671,6 @@ public sealed class SmeltOverlapState
     public string OvSig, OvOthers, OvOthersBefore, OvShortSig;
     public Dictionary<int, (int shortBy, int per, string station)> OvShort;
     public readonly List<double> OvCalls = new List<double>();
-    public readonly OverlapQueue OvKeys = new OverlapQueue();
     public readonly List<SmeltPutCredit> PutCredits = new List<SmeltPutCredit>();
 
     // Clears world-scoped smelt overlap state while preserving tick cooldown timestamps (BatchAt, OvAt).
@@ -395,7 +685,6 @@ public sealed class SmeltOverlapState
         OvShortSig = null;
         OvShort = null;
         OvCalls.Clear();
-        OvKeys.Clear();
         PutCredits.Clear();
     }
 }

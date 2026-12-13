@@ -189,7 +189,6 @@ public static partial class AIBrain
         var room = new Dictionary<ObjectID, bool>();
         bool Room(ObjectID id) { if (!room.TryGetValue(id, out bool r)) { int u = -1; try { u = RootPull.RoomUnits(server, player, id, 0); } catch { } room[id] = r = u != 0; } return r; }
         string me = AIAgent.Cur.Id ?? "";
-        int nMore = 0, nOut = 0;
         for (int i = 0; i < cands.Count && i < rows.Count; i++)
         {
             var c = cands[i]; var t = c.kind == "expedition_resume" && c.resume != null ? c.resume : c; var r = rows[i];
@@ -198,7 +197,6 @@ public static partial class AIBrain
             bool extra = false; foreach (var id in items) if (extras.Contains(id)) extra = true;
             r.More = r.Progress || extra;
             if (!r.More) continue;
-            nMore++;
             int hits = -1; bool pick = t.kind == "mine" || t.kind == "dig" || t.kind == "root" || t.kind == "gather_group";
             try { hits = GatherMoreHits(server, player, prepared, tiles, t, r, est, rootDmg, breakDmg); } catch { hits = -1; }
             bool noRoom = items.Count > 0; foreach (var id in items) if (Room(id)) noRoom = false;
@@ -208,9 +206,7 @@ public static partial class AIBrain
             bool yields = AIGatherMore.Yields(me, names, t.tile.x, t.tile.y, now);
             r.MoreOut = AIGatherMore.TargetOut(hits, pickDur, pick, inBase, yields, noRoom) ?? "";
             if (r.MoreOut == "" && hits == 0 && (t.kind == "mine" || t.kind == "root" || t.kind == "break")) r.MoreOut = "tool";   // its tool does no damage to it (an extra item's wall the build did not judge)
-            if (r.MoreOut != "") nOut++;
         }
-        if (AITestSwitches.DecisionLog) AITestSwitches.Write($"GATHER-MORE look: rows {nMore} of the step's / extra items, {nOut} left out; pick durability {pickDur}, damage wall {est} root {rootDmg} object {breakDmg}");
     }
     // what a choice gives: the learned drops, a group's resources, its item, the wall's / ore's item, a dig's label
     private static List<ObjectID> GatherMoreProducts(World server, AICandidate t)

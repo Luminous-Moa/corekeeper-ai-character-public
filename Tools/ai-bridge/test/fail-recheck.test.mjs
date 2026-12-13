@@ -290,14 +290,14 @@ function caseCtx() {
 }
 const FIRST = { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm', count: 20 }, say: '원기베리 심을게!', standing: [{ text: '농사 맡기' }] };
 const SECOND = { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'rect:-18,-5,-12,1', count: 18 }, say: '흙 밭에 심을게!', standing: [{ text: '농사 맡기' }] };
-async function decide({ first = FIRST, reply = SECOND, chatOk = true, p90 = 10, deadlineMs = 120000, aborted = () => false, fr = null, logsDir = path.join(TMP, 'logs'), baseTurn = '보고 …', ctx = caseCtx(), member = 'claude', rounds = [] } = {}) {
+async function decide({ noPathLive, first = FIRST, reply = SECOND, chatOk = true, p90 = 10, deadlineMs = 120000, aborted = () => false, fr = null, logsDir = path.join(TMP, 'logs'), baseTurn = '보고 …', ctx = caseCtx(), member = 'claude', rounds = [] } = {}) {
   fs.mkdirSync(logsDir, { recursive: true });
   fr = fr || createFailRecheck({ logsDir });
   const loop = { answer: { ...first }, last: { ok: true, text: JSON.stringify(first) }, calls: [{ ok: true, ms: 5000 }], rounds, prefetch: null };
   const turns = [];
   const chat = async (turn, sec) => { turns.push({ turn, sec }); return chatOk ? { ok: true, text: typeof reply === 'string' ? reply : JSON.stringify(reply), ms: 6000 } : { ok: false, text: '', ms: 1, detail: 'cli down' }; };
   const t0 = Date.now();
-  const h = fr.on(member) ? await fr.run({ loop, chat, baseTurn, budget: 2, recvAt: t0, deadlineMs, p90Sec: p90, aborted, member, world: 'w0a', key: `w0a/${member}`, ctx, reportId: 20, trigger: 'action_replan', hostName: '1' }) : null;
+  const h = fr.on(member) ? await fr.run({ noPathLive, loop, chat, baseTurn, budget: 2, recvAt: t0, deadlineMs, p90Sec: p90, aborted, member, world: 'w0a', key: `w0a/${member}`, ctx, reportId: 20, trigger: 'action_replan', hostName: '1' }) : null;
   return { h, loop, turns, fr, logsDir };
 }
 {
@@ -479,7 +479,7 @@ console.log('13. persistent-only reask, designated coord reask, way-memory.json 
   const rPlan = resultHostChain({
     store: cStore,
     report: { why_ended: '막힘(된 칸 0/6) · 방금 — 안 된 칸 (-6,-10)', last_ended: { text: 'farm HeartBerrySeed rect:-7,-10,-5,-10 mode=plant' } },
-    goalFacts: { v: 3, now: null, last: { do: 'farm', item: 'HeartBerrySeed', mode: 'plant', slot: -1 }, plan: [], orders: [] },
+    goalFacts: { v: 5, now: null, last: { do: 'farm', item: 'HeartBerrySeed', mode: 'plant', slot: -1, answer_report: 0, ptr_pre: '', ptr_post: '', move_blocked: false, items: [] }, stopped: null, plan_now: null, recent_first: null, last_decision: null, plan: [], latest_order_id: 0, orders: [] },
     nowSec: 1795868209 + 3 * 86400, hostName: '1',
   });
   const rSolo = resultHostChain({
@@ -634,6 +634,142 @@ console.log('14. #12 cutMore overflow resolution, actText no-duplicate tail, and
   ok(wouldSuppressWithoutStrip && firesAfterStrip && keepsEventPresent && !strippedTurn0.includes('tile_fails'),
     'P2-5 C# FarmField cross-pin: without strip present() suppresses both, after stripFarmTileFails both re-ask while real events stay present',
     JSON.stringify({ wouldSuppressWithoutStrip, firesAfterStrip, keepsEventPresent }));
+}
+
+{
+  const A = 'station:Furnace@3,-7', B = 'station:Furnace@4,-7', pot = 'pot:CookingPot@3,-7';
+  const put = { do: 'smelt', mode: 'put', item: 'CopperBar', where: A, count: 1 }, take = { ...put, mode: 'take' };
+  const cook = { do: 'cook', mode: 'put', item: 'HeartBerry', second: 'BombPepper', where: pot, count: 1 };
+  const craft = { do: 'craft', item: 'Torch', where: 'station:Bench@3,-7', count: 1 };
+  const why = '시설 접근: 아는 길 없음', live = new Set(['42,3,-7']);
+  const okAt = (where, ok = 1) => ({ act: 'smelt.take', item: 'IronBar', where, ok, tiles: [[3, -7]] });
+  const failed = (s = put, run = 'r', patch = {}) => {
+    const key = s.do + ':' + s.item;
+    return [gs(run, key), { kind: 'act', run, d: { v: 1, act: s.mode ? s.do + '.' + s.mode : s.do, key, item: s.item,
+      step_item: s.item, second: s.second, res: 'fail', target: { type: s.where.split(':')[0], name: s.where.split(':')[1].split('@')[0], where: s.where },
+      tile: [3, -7], state: { way_id: 42, way_at: [3, -7] }, why, why_code: 'approach_no_path', ...patch } },
+      ge(run, key, 'blocked', { kind: s.do, acts: [] })];
+  };
+  const match = (events, goal = put, noPathLive = live) => failGroups(storeOf(events), answerSteps({ goal }), { noPathLive });
+  const pick = (store, goal, opts = {}) => decide({ ctx: { store }, first: { decision: 'set', goal },
+    reply: { decision: 'set', goal }, noPathLive: live, ...opts });
+  for (const [name, id, count] of [['restored or reused on the same tile', '42,3,-7', 1], ['reused elsewhere', '42,4,-7', 0],
+    ['new id', '43,3,-7', 0]]) {
+    const a = await pick(storeOf(failed()), put, { noPathLive: new Set([id]) });
+    ok(a.turns.length === count && (!count || a.h.log.kept_place), 'NoPath ' + name);
+  }
+  for (const state of [{}, { way_id: 42 }, { way_id: '42', way_at: [3, -7] }, { way_id: 42, way_at: ['3', -7] }])
+    ok(!match(failed(put, 'r', { state })).length, 'missing or invalid evidence ' + JSON.stringify(state));
+  ok(!match(failed().slice(0, 2)).length && !match(failed(put, 'r', { why_code: 'approach' })).length &&
+    !match(failed(), put, null).length && !match(failed(), put, new Set()).length, 'open, ordinary access, unknown or released');
+  for (const badWhy of ['', ' \t\r\n', '\x00\x1f'])
+    ok(!match(failed(put, 'r', { why: badWhy })).length, 'empty facility cause excluded ' + JSON.stringify(badWhy));
+  for (const field of ['do', 'mode', 'where', 'item', 'second']) {
+    const malformed = { ...cook, [field]: [cook[field]] };
+    ok(!(await pick(storeOf(failed(cook)), malformed)).turns.length, 'array in facility ' + field + ' cannot trigger a call');
+  }
+  ok(!match(failed(craft), { ...craft, mode: [] }).length, 'craft mode is absent or a string');
+  const success = a => ge('later', 'smelt:IronBar', 'completed', { acts: [a] });
+  for (const [a, expected] of [[okAt(A), 0], [okAt(B), 1], [okAt(A, '1'), 1], [okAt(A, 0), 1], [{ ...okAt(A), ok: undefined }, 1]])
+    ok(match([...failed(), success(a)].map(e => ({ ...e, t: 100 }))).length === expected, 'later closed success ' + JSON.stringify(a));
+  const own = failed(); own[2].d.acts.push(okAt(A));
+  ok(match([success(okAt(A)), ...own, gs('open', 'smelt:IronBar')]).length === 1, 'earlier, own and open run do not release');
+  ok(!match([...failed(cook), success({ ...okAt(pot), act: 'cook.fill' })], cook).length, 'another action at same pot releases');
+  for (const goal of [take, { ...put, where: B }, { ...put, item: 'IronBar' }, { ...put, where: '' }, { ...put, where: 'station:Other@3,-7' },
+    { ...craft, where: 'hand' }, { ...cook, mode: 'wait' }, { ...cook, second: '' }, { ...cook, item: cook.second, second: cook.item }])
+    ok(!match([...failed(), ...failed(cook, 'c'), ...failed(craft, 'b')], goal).length, 'different or implicit ' + JSON.stringify(goal));
+  for (const s of [cook, { ...cook, second: cook.item }, { ...cook, mode: 'fill', second: undefined }, { ...cook, mode: 'take', second: undefined }, craft])
+    ok(match(failed(s), s).length === 1, 'same explicit ' + JSON.stringify(s));
+  const store = storeOf([...failed(), ...failed(take, 't'), ...failed(cook, 'c'), ...failed(craft, 'b')]);
+  const many = await pick(store, put, { first: { decision: 'set', plan: [put, put, cook, craft, take] } });
+  ok(many.turns.length === 1 && many.h.log.asked_groups.length === 3 && many.h.log.asked_groups[0] === 'smelt.put|CopperBar||' + A &&
+    many.h.facts.includes('요리 put HeartBerry + BombPepper(' + pot + ')') && many.h.facts.includes('제작 만들기 Torch'), 'one ordered block, deduplicated and capped');
+  for (const [first, next, count] of [[put, put, 0], [put, take, 1], [cook, cook, 0]]) {
+    const a = await pick(store, first, { deadlineMs: 1 });
+    const text = a.fr.carried('w0a/claude');
+    const b = await pick(store, { ...next, count: 5 }, { baseTurn: text });
+    ok(!a.turns.length && a.h.log.not_asked === 'no_time' && a.h.log.asked_groups.length && text && !a.fr.carried('w0a/claude') &&
+      b.turns.length === count && (count || b.h.log.not_asked === 'present'), 'carry once, operation and pair visible ' + first.do + next.mode);
+  }
+  const splitWhy = '가공 시설 접근\r\n\t\x00\x1f아는 길 없음';
+  const splitStore = storeOf(failed(put, 'r', { why: splitWhy }));
+  const deferred = await pick(splitStore, put, { deadlineMs: 1 });
+  const carried = deferred.fr.carried('w0a/claude');
+  const again = await pick(splitStore, put, { baseTurn: carried });
+  ok(carried.includes('"가공 시설 접근 아는 길 없음"') && !again.turns.length && again.h?.log.not_asked === 'present',
+    'one-line facility reason survives carry without another call');
+  for (const [goal, title] of [[put, `자동 가공 넣기 — ${A}에 CopperBar 1개분 재료 넣기`],
+    [take, `자동 가공 꺼내기 — ${A}에서 CopperBar 2개 꺼내기`],
+    [cook, `요리하기(솥에 재료 넣기·다 된 요리 꺼내기) · mode=put · item=HeartBerry · second=BombPepper · where=${pot}`],
+    [craft, `횃불(Torch) 3개 만들기 · where=${craft.where}`]]) {
+    const a = await pick(store, goal, { baseTurn: JSON.stringify({ last_ended: { text: title }, why_ended: '막힘 — ' + why }) });
+    ok(a.h?.log.not_asked === 'present' && !a.turns.length, 'Korean goal ' + title);
+  }
+  const stopped = { at: `smelt CopperBar 2 ${A} mode=put`, why: '붙잡힘 — 막힘, 까닭은 why_ended' };
+  const retryWhy = '막힘 · 방금 — 선택한 시설로 가지 못함';
+  const retry = storeOf([...failed(), ...failed(put, 'retry', { why_code: 'approach', why: '선택한 시설로 가지 못함', state: {} })]);
+  for (const report of [
+    { last_ended: { text: stopped.at }, why_ended: retryWhy },
+    { goal: { text: stopped.at }, why_ended: retryWhy },
+    { plan: { stopped }, why_ended: retryWhy },
+    { plan: { stopped: { at: stopped.at, why: '붙잡힘 — ' + retryWhy } } },
+  ]) {
+    const result = await pick(retry, put, { baseTurn: JSON.stringify(report) });
+    ok(!result.turns.length && result.h?.log.not_asked === 'present', 'live NoPath then ordinary approach report ' + JSON.stringify(report));
+  }
+  for (const [text, reason] of [[stopped.at.replace(A, B), retryWhy], [stopped.at.replace('put', 'take'), retryWhy],
+    [stopped.at, '완료 — 막힘 없이 끝남']])
+    ok((await pick(retry, put, { baseTurn: JSON.stringify({ goal: { text }, why_ended: reason }) })).turns.length === 1,
+      'unrelated or completed report does not hide failure ' + text + reason);
+  const otherPair = `cook HeartBerry 1 ${pot} mode=put second=Carrock`;
+  ok((await pick(store, cook, { baseTurn: JSON.stringify({ last_ended: { text: otherPair }, why_ended: retryWhy }) })).turns.length === 1,
+    'a block with another second ingredient does not hide the selected pair');
+  const plainCause = JSON.stringify({ plan: { stopped }, why_ended: '가공 시설 접근 아는 길 없음' });
+  ok((await pick(splitStore, put, { baseTurn: plainCause })).h?.log.not_asked === 'present', 'normalized cause matches the stopped step');
+  const row = store.row(2), recall = '[e:2] 방금 ' + actText(row);
+  for (const [baseTurn, n] of [[JSON.stringify({ plan: { stopped }, why_ended: why }), 0], [recall, 0], [recall.slice(0, -15), 1],
+    [JSON.stringify({ plan: { stopped }, why_ended: '점유', facilities: [A], notes: why }), 1]])
+    ok((await pick(store, put, { baseTurn })).turns.length === n, 'paired evidence ' + baseTurn);
+  ok((await pick(store, cook, { baseTurn: '[e:8] 방금 ' + actText(store.row(8)) })).turns.length === 1, 'hidden second ingredient never counts');
+  const other = 'pot:CookingPot@6,-7', key = 'cook:HeartBerry';
+  const correction = [chat('옆 솥'), order('옆 솥', '따름', 3), gs('fix', key, { source: 'llm:claude#3' }),
+    planRes(3, `cook HeartBerry 1 ${other} mode=put second=BombPepper`),
+    ge('fix', key, 'completed', { acts: [{ act: 'cook.put', where: other, item: cook.item, ok: 1 }] })];
+  const chain = events => match([...failed(cook), ...events], cook)[0];
+  const continued = structuredClone(correction);
+  continued[2].kind = 'goal_continue';
+  continued[4].d.resets = 1;
+  continued.unshift(gs('fix', key, { source: 'llm:claude#2' }), planRes(2, `cook HeartBerry 1 ${pot} mode=fill`));
+  ok(chain(continued).chain.fixed, 'completed continuation with earlier segment on another pot');
+  continued[1].d.goal = correction[3].d.goal;
+  ok(!chain(continued).chain.fixed, 'mixed total cannot be credited to a correction');
+  const good = chain(correction);
+  ok(good.chain.fixed && factsText([good], { store: storeOf(correction) }).includes('mode=put second=BombPepper'), 'accepted correction includes second, start before acceptance');
+  const refused = structuredClone(correction);
+  refused[3].d.decision = 'set-refused';
+  const denied = chain(refused).chain;
+  ok(!denied.fixed && !denied.open.length, 'accepted set-refused has no host link');
+  const ambiguous = structuredClone(correction);
+  ambiguous[3].d.goal = correction[3].d.goal.replace('BombPepper', 'Carrock') + ' → ' + correction[3].d.goal;
+  const uncertain = chain(ambiguous).chain;
+  ok(!uncertain.fixed && !uncertain.doneElse && uncertain.open.length === 1, 'same pot and first ingredient cannot identify the executed pair');
+  const distinct = structuredClone(correction);
+  distinct[3].d.goal = `cook HeartBerry 1 ${other} mode=fill → ` + distinct[3].d.goal;
+  ok(chain(distinct).chain.fixed, 'the action uniquely identifies the corrected step');
+  const elsewhere = chain(correction.slice(2)).chain;
+  ok(!elsewhere.fixed && elsewhere.doneElse?.where === other, 'unambiguous pair still identifies work done elsewhere');
+  for (const change of [e => e[2].d.source = 'llm:claude#4', e => e[4].d.acts = [],
+    e => e.splice(4, 0, { ...e[2], kind: 'goal_continue' }), e => e[1].sess = 's2']) {
+    const e = structuredClone(correction); change(e);
+    ok(!chain(e).chain.fixed, 'no unsupported correction ' + change);
+  }
+  const farm = [0, 1, 2].flatMap(x => [gs('f' + x, 'farm:SeedA'), rangeFail('f' + x, 'tile:' + x + ',0', [[x, 0, 'Dirt']]), ge('f' + x, 'farm:SeedA', 'blocked')]);
+  const mixed = storeOf([...farm, ...failed()], [[0,0],[1,0],[2,0]]);
+  const seed = { do: 'farm', mode: 'plant', item: 'SeedA', where: 'farm' };
+  const first = { decision: 'set', plan: [put, seed, { ...seed, where: 'tile:0,0' }] };
+  const x = await pick(mixed, put, { first }), y = await pick(mixed, put, { first, baseTurn: x.h.facts });
+  ok(x.h.log.asked_groups.length === 3 && x.h.log.asked_groups.every(k => k.startsWith('farm.')) &&
+    y.h?.log.present === 3 && y.h.log.asked_groups.length === 1 && y.h.log.asked_groups[0].startsWith('smelt.'), 'farm priority and visible slots');
 }
 
 fs.rmSync(TMP, { recursive: true, force: true });

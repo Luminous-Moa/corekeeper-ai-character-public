@@ -6,7 +6,7 @@
 //   2. the craft / give rules (① 영역: craft, smelt, place, store, take, give, drop, equip, hold — Core/AICraftScript.cs)
 // The frame holds what every area needs and nothing of one area's choosing:
 //   - the state of what was picked (CommitKey / CommitRunKey / CommitCat / CommitTier / CommitAt) and its hold
-//   - the failure memory: a choice left out for a while (Exclude / Leave / Excluded)
+//   - the deferral table: a choice left out for a while (Defer / Leave / Excluded)
 //   - the progress clock — its time only: what counts as progress is the area's (design 2-0, "진척 시계(값은 영역이 줌)")
 //   - the self-recovery steps and their limit (StallSteps, LastStepAt), the upward-ask gate (one per ReplanGapSeconds)
 //   - the interrupts R1 danger → retreat, R3 lost health ≥ 85 % of a food's heal (or ≤ 30 % health) → eat, R4 hungry → eat (design 2-7: the craft rules use them too)
@@ -126,10 +126,10 @@ public interface IStepRules
     string BlockedWhy(StepScriptState state, StepPick pick);
 }
 
-// The rules in order: the first that owns a goal kind runs its steps (gather first, the craft rules second, the move rules third).
+// The rules in order: the first that owns a goal kind runs its steps (gather, craft, move, farm, maintenance).
 public static class AIStepScripts
 {
-    static readonly List<IStepRules> _rules = new List<IStepRules> { GatherStepRules.It, CraftStepRules.It, MoveStepRules.It };   // 이동탐험 커밋 4: the move rules third (the exploration step)
+    static readonly List<IStepRules> _rules = new List<IStepRules> { GatherStepRules.It, CraftStepRules.It, MoveStepRules.It, FarmStepRules.It, MaintenanceStepRules.It };
     public static IReadOnlyList<IStepRules> Rules => _rules;
     // the second area plugs in here (once; the order is the plugging order)
     public static void Plug(IStepRules rules) { if (rules != null && !_rules.Contains(rules)) _rules.Add(rules); }
@@ -170,33 +170,27 @@ public abstract class StepScriptState
     // ---- what was picked
     public string CommitKey = "", CommitRunKey = "", CommitCat = "", CommitTier = "";
     public float CommitAt;
-    public void ClearCommit() { CommitKey = ""; CommitRunKey = ""; CommitCat = ""; CommitTier = ""; }
+    public virtual void ClearCommit() { CommitKey = ""; CommitRunKey = ""; CommitCat = ""; CommitTier = ""; }
 
-    // ---- the failure memory: a choice left out until a time, with why
-    protected readonly Dictionary<string, (float until, string why)> _excl = new Dictionary<string, (float, string)>(StringComparer.Ordinal);
-    public bool Excluded(string exKey, float now) => !string.IsNullOrEmpty(exKey) && _excl.TryGetValue(exKey, out var e) && now < e.until;
-    public int ExcludedCount(float now) { int n = 0; foreach (var kv in _excl) if (now < kv.Value.until) n++; return n; }
-    public string ExcludedText(float now, int max = 4)
+    // Per-goal deferral table: choices temporarily left out until a deadline.
+    protected readonly StepDeferTable _defer = new StepDeferTable();
+    public bool Excluded(string exKey, float now) => _defer.ContainsActive(exKey, now);
+    public int ExcludedCount(float now) => _defer.ActiveCount(now);
+    public string ExcludedText(float now, int max = 4) => _defer.FormatActive(now, k => WayNotes.PlaceSay(k), max);
+    protected bool TryGetDefer(string exKey, float now, out StepDeferEntry entry) => _defer.TryGet(exKey, now, out entry);
+    protected void Defer(string exKey, float until, DeferKind kind, string why, string reason = null)
     {
-        var l = new List<string>();
-        foreach (var kv in _excl) if (now < kv.Value.until && l.Count < max) l.Add($"{WayNotes.PlaceSay(kv.Key)}: {kv.Value.why} — {kv.Value.until - now:F0}초 뒤 다시 고름");   // the policy's form: no inner key
-        return string.Join(", ", l);
+        if (_defer.Set(exKey, until, kind, why, reason)) Excluding(exKey);
     }
-    protected void Exclude(string exKey, float until, string why)
-    {
-        if (string.IsNullOrEmpty(exKey)) return;
-        if (_excl.TryGetValue(exKey, out var e) && e.until > until) return;
-        _excl[exKey] = (until, why ?? "");
-        Excluding(exKey);
-        if (_excl.Count > 256) { var gone = new List<string>(); foreach (var kv in _excl) if (kv.Value.until < until - 600f) gone.Add(kv.Key); foreach (var k in gone) _excl.Remove(k); }
-    }
-    // an area's own bookkeeping when a choice is left out (the gather script: a trip's target is no longer headed for)
+    public bool ReleaseDefer(string exKey) => _defer.Release(exKey);
+    public bool ReleaseFailRest(string exKey) => _defer.TryGetRaw(exKey, out var entry) && entry.Kind == DeferKind.FailRest && _defer.Release(exKey);
+    // Area-specific bookkeeping when a choice is newly deferred or extended.
     protected virtual void Excluding(string exKey) { }
-    // the brain could not start a pick (its target was gone when it was looked at again): not picked again for a moment
+    // Defers a pick that could not be started when rechecked.
     public void Leave(string exKey, float seconds, string why, float now)
     {
         TestWatch?.Invoke(this, "Leave", new object[] { exKey, seconds, why, now }, false, null);
-        Exclude(exKey, now + seconds, why); if (exKey == CommitKey) ClearCommit();
+        Defer(exKey, now + seconds, DeferKind.Stale, why, why); if (exKey == CommitKey) ClearCommit();
         TestWatch?.Invoke(this, "Leave", new object[] { exKey, seconds, why, now }, true, null);
     }
 
@@ -239,7 +233,8 @@ public abstract class StepScriptState
     // not null). Returns the pick, or null when no interrupt took a row; noRetreat / noFood: the sentences of a danger
     // without a way back and of a hunger / low health without food (for the request upward).
     protected TPick Interrupts<TRow, TPick>(IList<TRow> rows, StepFacts f, StepScriptParams P, float hpFrac, bool own, int cont,
-        Func<TRow, bool> usable, Func<int, string, string, string, string, TPick> take, out string noRetreat, out string noFood)
+        Func<TRow, bool> usable, Func<int, string, string, string, string, TPick> take, out string noRetreat, out string noFood,
+        bool skipEat = false)
         where TRow : StepRow where TPick : class
     {
         float now = f.Now;
@@ -280,6 +275,7 @@ public abstract class StepScriptState
         // next R1 is a new retreat (retreat picks one after another with no other pick between stay one flee; a retreat or
         // keep-away skill still running keeps the flee)
         if (f.Loop != null && !IsRetreatKey(f.RunningKey)) f.Loop.Fleeing = false;
+        if (skipEat) return null;
 
         // ---- R3 / R4 eating
         if (f.Hunger >= 0 && f.Hunger <= P.HungerEatStart) Feeding = true; else if (f.Hunger < 0 || f.Hunger >= P.HungerEatEnd) Feeding = false;

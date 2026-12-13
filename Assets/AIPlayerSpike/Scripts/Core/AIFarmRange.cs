@@ -158,7 +158,8 @@ public static class AIFarmRange
     {
         public int Left;                          // the request's tiles left (hoe, seeder: no more new than that); < 0 = no limit
         public bool HasWater;                     // water / fill: the can has water
-        public System.Func<int2, bool> InArea;    // hoe, water (farmdefect 2): the selection's area (null = anywhere)
+        public System.Func<int2, bool> InArea;    // hoe, water, seeder: the selection's area (null = anywhere)
+        public System.Func<int2, bool> PatchOk;   // seeder: the farm plan patch predicate for the target seed (null = anywhere)
         public IFarmField Field;                  // hoe: where a new plot may be (null = anywhere)
     }
     public struct Verdict
@@ -236,13 +237,61 @@ public static class AIFarmRange
             }
             case Purpose.Seed:
             {
-                int gain = 0; foreach (var y in c) if ((y.Dug || y.Watered) && !y.HasCrop && !y.Decor) gain++;
+                int gain = 0;
+                for (int i = 0; i < c.Length; i++)
+                {
+                    var y = c[i];
+                    if (!((y.Dug || y.Watered) && !y.HasCrop && !y.Decor)) continue;
+                    if (x.InArea != null && !x.InArea(tiles[i])) return No("Seed", $"outside the area {P(tiles[i])}");
+                    if (x.PatchOk != null && !x.PatchOk(tiles[i])) return No("Seed", $"outside the patch {P(tiles[i])}");
+                    gain++;
+                }
                 if (gain < 1) return No("Seed", "no empty dug ground");
                 if (x.Left >= 0 && gain > x.Left) return No("Seed", $"{gain} to sow > {x.Left} left");
                 return new Verdict { Ok = true, Action = "Seed", Gain = gain };
             }
         }
         return No("", "no area for this act");
+    }
+
+    // Final pre-press gate for seeder runs: requires an exact tool range, unchanged first seed/variation, valid area/patch verdict, and enough seed stock for the full effective gain.
+    public static bool SeederPrePressAllowed(
+        bool rangeExact,
+        bool hasFirstSeed,
+        string expectedSeedKey,
+        string actualSeedKey,
+        int seedCount,
+        Verdict verdict,
+        out string why)
+    {
+        why = "";
+        if (!rangeExact)
+        {
+            why = "씨앗 뿌리개 효과 범위를 정확히 읽지 못함";
+            return false;
+        }
+        if (!hasFirstSeed)
+        {
+            why = "가방에 씨앗 뿌리개가 쓸 종자 없음";
+            return false;
+        }
+        if (!string.Equals(expectedSeedKey, actualSeedKey, System.StringComparison.Ordinal))
+        {
+            why = $"핫바 교환 후 앞쪽 첫 종자 바뀜({expectedSeedKey}→{actualSeedKey})";
+            return false;
+        }
+        if (!verdict.Ok)
+        {
+            why = "범위·패치 판정 불일치(" + verdict.Why + ")";
+            return false;
+        }
+        int need = verdict.Gain > 1 ? verdict.Gain : 1;
+        if (seedCount < need)
+        {
+            why = $"종자 수량 부족({seedCount} < 효과 {verdict.Gain}칸)";
+            return false;
+        }
+        return true;
     }
     // the words of a hoe area whose act is not the wanted one: the act and its first cause, the reading when the two differ
     static string HoeWhy(Hoe narrow, Hoe wide, Hoe want, Cell[] c, List<int2> tiles)

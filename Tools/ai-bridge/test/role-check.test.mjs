@@ -24,6 +24,19 @@ console.log('1. the checker\'s texts');
   ok(sys.startsWith('너는 Core Keeper 게임 모드의 역할 검수자다.') && sys.includes('- 가능: ') && sys.includes('- 일부: ') && sys.includes('- 불가능: '), 'the system text: the task and the three verdicts');
   ok(sys.includes('{"verdict": "가능" | "일부" | "불가능", "can": ') && sys.includes('## 참고 자료: 캐릭터 LLM이 고를 수 있는 목표') && sys.includes('[가능]') && sys.includes('[일부]') && sys.includes('[불가능]') && sys.trimEnd().endsWith('비추어 판정한다.'), 'the answer shape, then the list file: the goal kinds and the three groups');
   ok(sys.includes('- 기지 설계(구역·자리·캘 곳) {다른 쪽이 함: 별도 LLM 호출이 정함}') && sys.includes('- 놓인 물건 옮기기(재배치)') && /- 농사\(자기 밭/.test(sys) && sys.includes('- 낚시 {아무도 안 함') && sys.includes('"others": "다른 쪽" | "아무도" | ""'), 'the list names base design as done elsewhere, fishing as done by nobody, farming as 가능; the answer has others');
+  const posCan = sys.indexOf('[가능]'), posPart = sys.indexOf('[일부]'), posNo = sys.indexOf('[불가능]');
+  const canBlock = sys.slice(posCan, posPart), noBlock = sys.slice(posNo);
+  ok(sys.includes('sleep(침대에서 자기)') && sys.includes('use(가방 물건 한 번 직접 쓰기)')
+    && canBlock.includes('- 침대에서 자기·쉬기(sleep:') && canBlock.includes('- 지정한 소모품·음식·물약·악기 한 번 쓰기(use:')
+    && canBlock.includes('연주 성공 보장과 평소 자동 먹기 시점 결정은 별개')
+    && !noBlock.includes('침대에서 자기'),
+    'sleep and use appear in the goal list and [가능] (not [불가능]), distinguishing auto-eat timing and play success');
+  ok(noBlock.includes('- 가방 정렬(가득 찼을 때 한 번·무덤 회수 때, 핫바 되돌림 포함) {다른 쪽이 함: 스크립트 자동}')
+    && noBlock.includes('- 근처·지정 상자 빠른 쌓기 {아무도 안 함: 현재 빠른 쌓기 지시·자동 실행 없음}')
+    && noBlock.includes('- 상자를 열어 내용만 확인하기·상자 안 정렬 {아무도 안 함: 독립 작업 없음}')
+    && noBlock.includes('- 가방 안 원하는 칸으로 직접 옮기기 {아무도 안 함: 임의 배치 기능 없음}')
+    && !sys.includes('행동 판단기') && !sys.includes('아래층') && !sys.includes('P-137') && !sys.includes('P-138'),
+    'the four [불가능] inventory/chest lines separate bag sort (다른 쪽) from the three nobody items, with no legacy judge or stage-7 refs');
   ok(systemText('﻿a\r\nb\n\n') === systemText('a\nb'), 'the list is taken without a BOM, CRLF or trailing blank lines');
   ok(turnText('Gemini', [{ text: '기지 설계를 맡는다', kind: 'role', host_text: HOST }]) === `캐릭터: Gemini\n호스트의 말: "${HOST}"\n캐릭터가 적은 역할: "기지 설계를 맡는다"`, 'one item: the three lines');
   const two = turnText('Gemini', [{ text: 'a', kind: 'role', host_text: 'h' }, { text: 'b', kind: 'promise', host_text: '' }]);
@@ -51,6 +64,11 @@ console.log('3. the words to the member and what the kept answer did');
   ok(verdictLine(it, 'Luminous') === `"기지 설계를 맡는다"(Luminous의 말 "${HOST}"): 불가능. 까닭: 기지 설계는 별도 LLM 호출이 정한다 → 이 일은 맡지 못한다는 것을 say로 Luminous에게 알린다.`, 'a 불가능 line, telling the host', verdictLine(it, 'Luminous'));
   ok(verdictLine(part) === '"농사와 기지 설계를 맡는다"(호스트의 말 "h"): 일부. 할 수 있는 부분: 농사. 까닭: 기지 설계는 별도 호출 → 못 맡는 부분을 say로 호스트에게 알린다.' && verdictLine({ text: 'x', host_text: '', verdict: '가능' }) === '"x"(스스로 적음): 가능.', 'a 일부 line with the part; a 가능 line; an item of its own');
   ok(verdictLine({ ...it, others: 'others' }, 'Luminous') === `"기지 설계를 맡는다"(Luminous의 말 "${HOST}"): 불가능. 까닭: 기지 설계는 별도 LLM 호출이 정한다 → 이 일은 모드의 다른 기능이 맡으니 역할에는 네가 할 수 있는 부분만 적는다.`, 'done elsewhere: the host is not told, the role keeps its own part');
+  const bagSortRaw = parseVerdicts('{"verdict": "불가능", "can": "", "others": "다른 쪽", "why": "가방이 가득 차거나 무덤 회수 때 스크립트가 자동 정렬한다"}', 1);
+  ok(bagSortRaw && bagSortRaw[0].verdict === '불가능' && bagSortRaw[0].others === 'others'
+    && verdictLine({ text: '가방 자동 정렬을 맡는다', kind: 'role', host_text: '@Gemini 가방 정렬은 네가 맡아', ...bagSortRaw[0] }, 'Luminous')
+      .endsWith('→ 이 일은 모드의 다른 기능이 맡으니 역할에는 네가 할 수 있는 부분만 적는다.'),
+    'standalone bag sort verdict maps others="다른 쪽" to done-elsewhere without telling the host');
   const boss = { text: '같이 보스를 잡는다', kind: 'promise', host_text: '보스 잡으러 가자', verdict: '일부', can: '보스 있는 곳으로 가기', others: 'none', why: '보스와는 싸우지 않는다' };
   ok(verdictLine(boss, 'Luminous').endsWith('→ 못 맡는 부분을 say로 Luminous에게 알린다.') && verdictLine({ ...part, others: 'others' }).endsWith('→ 못 하는 부분은 모드의 다른 기능이 맡으니 역할에는 네가 할 수 있는 부분만 적는다.') && verdictLine({ ...boss, host_text: '' }) === '"같이 보스를 잡는다"(스스로 적음): 일부. 할 수 있는 부분: 보스 있는 곳으로 가기. 까닭: 보스와는 싸우지 않는다', 'done by nobody: the host is told; 일부 done elsewhere; done by nobody but of its own: nobody told');
   const first = { decision: 'keep', say: '맡을게요', standing: [{ order_id: 3, kind: 'role', text: '기지 설계를 맡는다' }] };

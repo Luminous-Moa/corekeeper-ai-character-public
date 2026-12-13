@@ -182,7 +182,7 @@ public static partial class PerfCut2Tests
         {
             string g = Src("AIBrain.Candidates.Gather.cs"), c = Src("AIBrain.Candidates.cs"), l = Src("AIBrain.Loop.cs"), cb = Src("AIBrain.Candidates.Combat.cs"), h = Src("AIHomePath.cs"), bp = Src("AIBodyPlans.cs"), cm = Src("AICombat.cs"), ga = Src("AIGathering.cs");
             string[] want = { "cand.brk.scan", "cand.mem.list", "cand.mem.veins" }, wantC = { "cand.asm.select", "cand.asm.mark", "cand.asm.finish", "cand.asm.life" },
-                wantL = { "cand.compose\"", "cand.compose.travel", "cand.compose.exped", "cand.compose.inv", "cand.filter", "cand.finish", "goals.after", "input.build" };
+                wantL = { "cand.compose\"", "cand.compose.travel", "cand.compose.exped", "cand.compose.inv", "cand.filter", "cand.finish", "goals.after" };
             bool all = want.All(x => g.Contains("AIFrameProf.S(\"" + x)) && wantC.All(x => c.Contains("AIFrameProf.S(\"" + x)) && wantL.All(x => l.Contains("AIFrameProf.S(\"" + x))
                 && cb.Contains("AIFrameProf.S(\"cand.combat.threat\")") && cb.Contains("AIFrameProf.S(\"cand.combat.retreat\")") && cm.Contains("AIFrameProf.S(\"keepaway.pick\")") && ga.Contains("AIFrameProf.S(\"cand.compose.gather\")")
                 && h.Contains("AIFrameProf.S(\"home.sync\")") && h.Contains("AIFrameProf.S(\"home.origin\")") && h.Contains("AIFrameProf.S(\"home.step\")") && bp.Contains("oneMax={_oneMax:F2}");

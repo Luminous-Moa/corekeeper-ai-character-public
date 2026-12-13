@@ -21,13 +21,13 @@ public static partial class AISmelt
                     var r = Recipe(server, k.id, item);
                     if (r == null)
                     {
-                        string un = UnsupportedWhy(server, k.id, item);
-                        if (un != null) rows.Add(new SmeltCanDoRowFact { Output = item.ToString(), UnsupportedWhy = un });
+                        var un = Unsupported(server, k.id, item);
+                        if (un != null) rows.Add(new SmeltCanDoRowFact { Output = item.ToString(), Unsupported = un });
                         continue;
                     }
                     var mat = Id(r.Input);
                     int room = k.live != null ? SlotRoom(server, k.live.entity, 0, Unit(mat)) : AISmeltRules.RememberedInputRoom(k.view, r);
-                    Materials(server, player, k, mat, out int bag, out int chests, out string word, out string unseen);
+                    MaterialsSeen(server, player, k, mat, out int bag, out int chests, out var unseen);
                     float leftNow = k.view == null ? 0f : AISmeltRules.RemainingNow(k.view, r, Now);
                     rows.Add(new SmeltCanDoRowFact
                     {
@@ -35,10 +35,10 @@ public static partial class AISmelt
                         Recipe = r,
                         Bag = bag,
                         Chests = chests,
-                        ChestWord = word ?? "",
+                        ChestScope = AIStockScope.NearKind.Smelt,
                         InputRoom = room,
                         LeftNow = leftNow,
-                        Unseen = unseen ?? "",
+                        Unseen = unseen ?? new List<StockChest>(),
                     });
                 }
                 if (rows.Count > 0) res.Add(new SmeltCanDoStationFact { Key = k.key, Rows = rows });
@@ -61,7 +61,7 @@ public static partial class AISmelt
                 var r = k.view == null
                     ? null
                     : (InputRecipe(server, k.id, k.view) ?? (load != null ? new SmeltRecipe(load.Output, load.Input, load.PerOutput, load.Seconds) : null));
-                res.Add(AIReportWorld.MakeStationFact(k.key, k.id.ToString(), k.tile.x, k.tile.y, k.view, r, load, nowUnix, i < 6));
+                res.Add(AIReportWorld.MakeStationFact(k.key, k.tile.x, k.tile.y, k.view, r, load, nowUnix, i < 6));
             }
             catch (Exception e) { AIPlayerSpikeMod.LogError($"planner: smelt station {k?.key} failed", e); }
         }

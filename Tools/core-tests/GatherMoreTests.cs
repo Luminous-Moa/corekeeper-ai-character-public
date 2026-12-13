@@ -273,12 +273,13 @@ public static class GatherMoreTests
         string obs = ob < 0 ? "" : w.Substring(ob, w.IndexOf("\n    }\n", ob, StringComparison.Ordinal) - ob);
         Program.Check(obs.Contains("if (!g.IsReal || g.kind != GoalKind.Gather || !GatherMoreOnNow(server, player, out _)) return observed;"),
             "GMW 검수 중1. the '이어 캐는 중' words only for a step that goes on (GatherMoreOnNow: on or something gathered) — a met step's completion (log, why_ended, the execution observation) keeps the old words");
-        Program.Check(goals.Contains("if (progress >= Goal.count) observed = AIBrain.GatherMoreObserved(server, player, observed, what);")
+        Program.Check(goals.Contains("string gatherMore = AIBrain.GatherMoreObserved(server, player, \"\", what);")
+            && goals.Contains("nextFact = GoalCompletionFact.InventoryCountMet(what, progress, Goal.count, gatherMore);")
+            && Src("Core/AIReportObs.cs").Contains("if (!string.IsNullOrEmpty(c.GatherMoreText)) return c.GatherMoreText;")
             && goals.Contains("AIBrain.GatherMoreEnded(S.Ended, g, end);"),
-            "GMW. RefreshCompletion's words while going on (CompletionObserved stays true: AIExpedition.AfterBuild's premise request skipped as before) and the ended row's over / more_stop");
-        Program.Check(Src("AIExpedition.cs").Contains("frontierPending || AIGoals.CompletionObserved) return;")
-            && goals.Contains("if (AIInventory.OwnsGoal(Goal) && observed != \"\") Goal.note = observed;"),
-            "GMW 큰 위험 2. what assumes 'reached = ended': AIExpedition.AfterBuild (CompletionObserved: skipped while going on, as at the count before), Goal.note (inventory goals only, never a gather step), the experience record (its got counts the over too)");
+            "GMW. RefreshCompletion's words while going on and the ended row's over / more_stop");
+        Program.Check(goals.Contains("if (AIInventory.OwnsGoal(Goal) && observed != \"\") Goal.note = observed;"),
+            "GMW. only inventory goals copy the completion observation into Goal.note");
         Program.Check(gs.Contains("GatherMoreFill(server, player, prepared, o, cands, rows, f);") && gs.Contains("GatherMoreAfter(st, d, f);")
             && gs.IndexOf("GatherMoreFill(", StringComparison.Ordinal) < gs.IndexOf("var d = st.Decide(rows, f, P);", StringComparison.Ordinal) && gs.IndexOf("GatherMoreAfter(", StringComparison.Ordinal) > gs.IndexOf("var d = st.Decide(rows, f, P);", StringComparison.Ordinal),
             "GMW. the gather script's pick: the rows filled before Decide, the retreat / one-hit / verdict read after it");

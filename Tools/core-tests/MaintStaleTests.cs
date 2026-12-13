@@ -27,8 +27,6 @@ public static class MaintStaleTests
         // 검수 권고 1: a record settled (SettledResult) — the sentence keeps the revision its request was posted under
         public void Settle(string t, int postedRev, bool forGoalNow = false) { Text = t; TextRev = AIMaintenanceRules.RecordResultRev(postedRev, GoalRev, forGoalNow); }
         public Action Observe;   // what Report's own ObservePending settles first (null: nothing)
-        // 검수 권고 2: the life list's entry when the judgement made no candidate (ShownResult)
-        public string Entry() => AIMaintenanceRules.LastResultUse(TextRev, GoalRev, Runs, AIMaintenanceRules.CostGoal(Runs && Maint, Mode), true) == AIMaintenanceRules.LastShow && Text != "" ? Text : "선택 정비 조건 미확인";
         public string Report()
         {
             Observe?.Invoke(); Observe = null;
@@ -49,8 +47,9 @@ public static class MaintStaleTests
         using var data = JsonDocument.Parse(File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "test", "fixtures", "maintenance-stale-report.json")));
         var root = data.RootElement;
         string salvaged = root.GetProperty("salvage_result").GetString(), lack = root.GetProperty("lack_result").GetString();
-        // the live r77 / r78 lines end with the support words; the upper report's line now ends before them (the action model's line
-        // adds AIMaintenanceRules.ReportTail)
+        C(lack.EndsWith("ScrapPart 1개 부족(main 0/1). " + AIReportGear.ShortageHint("repair", false), StringComparison.Ordinal),
+            "MS0. the shared fixture keeps the missing amount and current repair hint");
+        // The bridge fixture retains the historical support suffix outside the upper report.
         string beforeLive = root.GetProperty("before").GetString(), afterLive = root.GetProperty("after").GetString();
         C(beforeLive.EndsWith(AIMaintenanceRules.ReportTail, StringComparison.Ordinal) && afterLive.EndsWith(AIMaintenanceRules.ReportTail, StringComparison.Ordinal), "MS0. the live lines end with the support words (ReportTail)");
         string before = beforeLive.Substring(0, beforeLive.Length - AIMaintenanceRules.ReportTail.Length), after = afterLive.Substring(0, afterLive.Length - AIMaintenanceRules.ReportTail.Length);
@@ -116,11 +115,16 @@ public static class MaintStaleTests
         // MS8. the sources the model stands for
         string scripts = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
         string src = File.ReadAllText(Path.Combine(scripts, "AIMaintenance.cs")).Replace("\r\n", "\n"), goals = File.ReadAllText(Path.Combine(scripts, "AIGoals.cs")).Replace("\r\n", "\n");
+        string salvageSrc = File.ReadAllText(Path.Combine(scripts, "AIMaintenance.Salvage.cs")).Replace("\r\n", "\n");
+        string allMaint = src + "\n" + salvageSrc;
         int Count(string s, string w) => s.Split(new[] { w }, StringSplitOptions.None).Length - 1;
-        C(src.Contains("public string LastResult { get => LastResultText; set { LastResultText = value; LastResultRev = AIGoals.GoalRevision; LastShortage = null; } }")
-            && Count(src, "LastResultText = ") == 2 && Count(src, "LastResultRev = ") == 3 && src.Contains("public int LastResultRev = -1;")
-            && src.Contains("s.LastResultRev = AIMaintenanceRules.RecordResultRev(p.PostedRev, AIGoals.GoalRevision, forGoalNow);"),
-            "MS8a. source: every write of the sentence goes through the setter that notes the goal revision; only SettledResult writes the revision again (the record's)");
+        string resSrc = File.ReadAllText(Path.Combine(scripts, "AIMaintenance.Results.cs")).Replace("\r\n", "\n");
+        C(src.Contains("public string LastResult") && src.Contains("get => AIMaintenanceFacts.RenderResult(LastResultFact);")
+            && src.Contains("set => RecordCheckFail(this, value);") && !src.Contains("LastResultText")
+            && Count(allMaint, "LastResultRev = ") == 1 && src.Contains("public int LastResultRev = -1;")
+            && resSrc.Contains("s.LastResultRev = rev;") && resSrc.Contains("s.LastShortage = shortage;") && resSrc.Contains("s.LastResultFact = fact;")
+            && src.Contains("AIMaintenanceRules.RecordResultRev(p.PostedRev, AIGoals.GoalRevision, forGoalNow)"),
+            "MS8a. source: every write of the result fact goes through the single WriteResult point in AIMaintenance.Results without LastResultText double storage; only SettledResult uses RecordResultRev");
         string rsrc = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIMaintenance.Report.cs")).Replace("\r\n", "\n");
         int at = rsrc.IndexOf("public static int ReportGather(World world, Entity player)", StringComparison.Ordinal);
         // ReportGather (the writes) and ReportDraw (the line), one after the other, behind Report
@@ -129,7 +133,7 @@ public static class MaintStaleTests
         {
             "bool runs = goal != null && goal.IsReal, cost = AIMaintenanceRules.CostGoal(runs && goal.kind == GoalKind.Maintenance, goal?.mode);",
             "int use = AIMaintenanceRules.LastResultUse(s.LastResultRev, AIGoals.GoalRevision, runs, cost, false);",
-            "if (use == AIMaintenanceRules.LastRecheck)",
+            "if (use == AIMaintenanceRules.LastRecheck && !AIBrain.MaintenanceScriptOwnsCandidates)",
             "try { ExactCandidate(world, player, null, \"\", AILife.ForGoal(goal)); }",
             "use = AIMaintenanceRules.LastResultUse(s.LastResultRev, AIGoals.GoalRevision, runs, cost, true);",
             "if (use == AIMaintenanceRules.LastHide) s.LastResult = \"\";",
@@ -140,8 +144,8 @@ public static class MaintStaleTests
         C(missing.Length == 0 && !report.Contains("+ s.LastResult +") && System.Text.RegularExpressions.Regex.Matches(report, @"\bs\.LastResult\b").Count == 2,
             "MS8b. source: Report asks LastResultUse, judges again by ExactCandidate under a repair / upgrade goal, and says the sentence only when shown", string.Join(" | ", missing));
         C(src.Contains("{cost.Item} {cost.Needed - cost.Available}개 부족(main {cost.Available}/{cost.Needed})")
-            && src.Contains("s.LastResult = $\"{chosen.Where} 장비 {AIInventory.Text(item)}: 실제 비용 {CostsText(request)}; {why}. {AIReportGear.ShortageHint(chosen.Mode, scrapShort)}\";")
-            && src.Contains("s.LastShortage = BuildShortageFact(request, chosen, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), AIGoals.GoalRevision);")
+            && src.Contains("RecordShortage(s, $\"{chosen.Where} 장비 {AIInventory.Text(item)}: 실제 비용 {CostsText(request)}; {why}. {AIReportGear.ShortageHint(chosen.Mode, scrapShort)}\",")
+            && src.Contains("BuildShortageFact(request, chosen, NowUnix(), AIGoals.GoalRevision));")
             && src.Contains("if (observation == null) observation = AIObservation.Take(world, player, false);"),
             "MS8c. source: the judgement writes the shortage with ShortageHint and LastShortage, and takes its own observation when given none (the report passes none)");
         C(goals.Contains("Revision++; if (real) S.GoalRevision++;") && goals.Contains("Revision++; S.GoalRevision++;"),
@@ -170,26 +174,29 @@ public static class MaintStaleTests
         // MS12. the same salvage goal set again took the request over (forGoalNow): its result is this goal's
         var h = new Sim(); h.Set(true, "salvage"); int first = h.GoalRev; h.Set(true, "salvage"); h.Settle(salvaged, first, true);
         C(h.Report() == before, "MS12. a salvage request taken over by the same goal set again: its settle sentence is said under that goal");
-        // MS13. 권고 2: the life list entry (no candidate made) reads the sentence by the same rule
-        var k = new Sim(); k.Set(true, "salvage"); k.Write(salvaged); k.Set(false, "");
-        string k1 = k.Entry(); k.Write("선택 조건에 맞는 자기 투입 pending 없음"); string k2 = k.Entry();
-        C(k1 == "선택 정비 조건 미확인" && k2 == "선택 조건에 맞는 자기 투입 pending 없음",
-            "MS13. life list under a gather goal (recover viewed, no pending): the old salvage sentence is not the entry; the judgement's own sentence is", k1 + " / " + k2);
-        // MS14. the sources: every post notes its revision, the six settle writes go through SettledResult, the life list asks ShownResult
+        // MS14. the sources: every post notes its revision, the six settle writes go through SettledResult
         string[] settle =
         {
-            "SettledResult(s, r, (repaired ? \"게시한 일반 수리의 실제 내구도 변화 확인\"",
-            "SettledResult(s, p, p.OwnTakeDone + (p.Upgraded ?",
-            "SettledResult(s, p, result, ReferenceEquals(s.SalvageEnded?.Goal, AIGoals.Goal)); fact = result;",
-            "SettledResult(s, p, $\"분해대 {p.Request.Where} 칸 {p.Request.InputSlot}에 넣어 둔 {AIInventory.Text(p.Current)}이(가) 그 칸에 없음",
-            "string shown = ShownResult(s);",
-            "return AIMaintenanceRules.LastResultUse(s.LastResultRev, AIGoals.GoalRevision, runs, cost, true) == AIMaintenanceRules.LastShow ? s.LastResult : \"\";",
+            "SettledResult(s, r, repairOutcome);",
+            "SettledResult(s, p, MaintenanceResultFact.UpgradeOwnTakeOutcome(p.OwnTakeDone, p.Upgraded, p.Request.BeforeLevel, p.Current.variation));",
+            "SettledResult(s, p, outcome, ReferenceEquals(s.SalvageEnded?.Goal, AIGoals.Goal), runId); fact = result;",
+            "SettledResult(s, p, MaintenanceResultFact.TextOutcome($\"분해대 {p.Request.Where} 칸 {p.Request.InputSlot}에 넣어 둔 {AIInventory.Text(p.Current)}이(가) 그 칸에 없음",
         };
-        var miss2 = Array.FindAll(settle, w => !src.Contains(w));
+        var miss2 = Array.FindAll(settle, w => !allMaint.Contains(w));
         TradeScene.TradeChecks.Posts();
-        C(miss2.Length == 0 && Count(src, "SettledResult(s, ") == 6
-            && !src.Contains(": s.LastResult });"),
-            "MS14. source: the repair / upgrade / salvage / put-failed / take-back / item-gone settles write by SettledResult; the life list entry by ShownResult",
-            string.Join(" | ", miss2) + " settled " + Count(src, "SettledResult(s, "));
+        C(miss2.Length == 0 && Count(allMaint, "SettledResult(s, ") == 7
+            && !allMaint.Contains(": s.LastResult });"),
+            "MS14. source: the repair / upgrade / salvage / put-failed / take-back / item-gone / station-gone settles write by SettledResult",
+            string.Join(" | ", miss2) + " settled " + Count(allMaint, "SettledResult(s, "));
+
+        string skillsSrc = File.ReadAllText(Path.Combine(scripts, "AIMaintenance.Skills.cs")).Replace("\r\n", "\n");
+        C(src.Contains("public static string Stale(World world, Entity player, AICandidate candidate) => candidate.maintenance == null ? \"정비 요청 payload 없음\" : Stale(world, player, candidate.maintenance);")
+            && src.Contains("internal static string StaleRequest(World world, Entity player, MaintenanceRequest request) => request == null ? \"정비 요청 payload 없음\" : Stale(world, player, request);")
+            && src.Contains("internal static string Stale(World world, Entity player, MaintenanceRequest request)")
+            && src.Contains("if (request == null || request.Player != player || request.Owner != AIAgent.Cur.Id || !ReferenceEquals(request.World, world)) return \"정비 요청 월드/캐릭터/플레이어 신원 변경\";")
+            && Count(skillsSrc, "AIMaintenance.StaleRequest(world, player, _request)") == 3
+            && !skillsSrc.Contains("new AICandidate") && !skillsSrc.Contains("MaintenanceAbandonSkill") && !src.Contains("request.Mode == \"abandon\""),
+            "MS15. source: StaleRequest preserves the null-payload and identity-mismatch reasons while the 3 skill stale checks call it directly without allocating AICandidate (no manual abandon skill or its stale mode)",
+            $"staleRequestCalls={Count(skillsSrc, "AIMaintenance.StaleRequest(world, player, _request)")}");
     }
 }

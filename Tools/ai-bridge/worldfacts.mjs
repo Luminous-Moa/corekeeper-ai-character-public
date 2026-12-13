@@ -1,11 +1,23 @@
 // worldfacts.mjs — reads the mod's body.world_facts v3 side value (Core/AIReportWorld.BridgeJson) under sidefacts.mjs.
 // Missing, mismatched version, or malformed required fields return known: false with a warning and never fall back to report text.
-import { readSide } from './sidefacts.mjs';
+import { readSide, markSide } from './sidefacts.mjs';
 
 export const WORLD_FACTS_V = 3;
 
 const isObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 const isIntMin = (v, min) => Number.isInteger(v) && v >= min;
+
+function livePaths(rows) {
+  if (!Array.isArray(rows)) return null;
+  const live = new Set(), ids = new Set();
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 3 || !row.every(n => isIntMin(n, -0x80000000) && n <= 0x7fffffff)
+        || row[0] <= 0 || ids.has(row[0])) return null;
+    ids.add(row[0]);
+    live.add(row.join(','));
+  }
+  return live;
+}
 
 function parseWorldV3(raw) {
   if (!isObj(raw.smelt)) return { why: 'invalid smelt' };
@@ -64,6 +76,7 @@ function parseWorldV3(raw) {
       food: { hunger: raw.food.hunger },
       farm: { hasWork: raw.farm.has_work },
       experience: { recent },
+      ...(raw.no_path_live === undefined ? {} : { noPathLive: livePaths(raw.no_path_live) }),
     },
   };
 }
@@ -75,7 +88,7 @@ export function readWorldFacts(raw) {
     unknown: '제련·요리·음식·밭·경험 값을 알 수 없음',
   });
   if (!r.known) {
-    return {
+    return markSide('world_facts', {
       known: false,
       warning: r.warning,
       smelt: { hasAlert: false, hasOverlap: false, hasDeferred: false, stations: [] },
@@ -83,9 +96,9 @@ export function readWorldFacts(raw) {
       food: { hunger: -1 },
       farm: { hasWork: false },
       experience: { recent: [] },
-    };
+    }, { provided: raw != null });
   }
-  return { known: true, warning: '', ...r.value };
+  return markSide('world_facts', { known: true, warning: '', ...r.value }, { provided: raw != null });
 }
 
 export function smeltOf(wf, nm) {

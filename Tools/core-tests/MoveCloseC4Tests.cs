@@ -256,7 +256,7 @@ public static class MoveCloseC4Tests
         string gathering = Src("AIGathering.cs");
         string widen = Src("AIBaseWidenRun.cs");
         string placement = Src("AIBasePlan.Placement.cs");
-        string nav = Src("AINavigator.cs");
+        string nav = Src("AIWalkStep.cs");
         string policy = Src("AIWayLayer.Policy.cs");
         string tunnel = Src("AITunnelSkill.cs");
         string mem = Src("AIMemory.cs");

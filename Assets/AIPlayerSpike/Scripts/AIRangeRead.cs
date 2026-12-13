@@ -1,6 +1,4 @@
-// AIRangeRead — 전투 전종 R 몸 앞당김 (2026-11-23; 전투 전종 설계 개정 2, 3.4 '원거리'): an enemy's range attack as the combat script reads
-// it every frame (AICombatSense.Read, for a kind with RangeAttackStateCD), and the decision model's tell read of it (AIFightSkill —
-// moved here; it took the one-tick Anticipating for the wind-up and the real wind-up, PreparingToShoot, for the attack).
+// AICombatSense.Read uses AIRangeRead each frame for enemies with RangeAttackStateCD.
 // From the decompiled RangeAttackStateSystem / RangeAttackStateRequest:
 //   - the state: Anticipating (one tick: the wind-up timer starts) → PreparingToShoot (the wind-up, anticipationDuration; the aim
 //     follows the target unless dontAllowReAimingDuringAntipation) → Shooting (the first tick shoots along shootDirection from the
@@ -19,10 +17,6 @@ public static class AIRangeRead
         if (!t.isRunning) return -1f;
         try { return math.max(0f, t.GetRemainingTime(now)); } catch { return -1f; }
     }
-
-    // the decision model's tell (AIFightSkill.Tell, which reads the timer's rest on its own clock): 1 the wind-up (Anticipating /
-    // PreparingToShoot), 2 the shot and its end
-    public static int TellPhase(in RangeAttackStateCD r) => AICombatRange.PhaseOf(true, (int)r.internalState) == RangePhase.Windup ? 1 : 2;
 
     public static bool Straight(in RangeAttackStateCD c)
         => AICombatRange.StraightState(c.projectilesPerShot, c.spreadAngle, c.spreadType == ProjectileSpreadType.None, c.projectileFollowsTarget, c.modifyBaseSpeedByTargetDistance, c.aimDegreesMax, c.projectileTargetsSelf, c.shootNewRandomTargetsPerProjectile,

@@ -189,7 +189,7 @@ public sealed partial class CombatScriptSkill
     // empty-hand hit is not read; the hold dodges). true: taken
     internal static bool LastResortPick(World server, Entity player, CombatScriptState st, float now, string why)
     {
-        if (st.HasArm || !AICombatSwitch.Ranged) return false;
+        if (st.HasArm) return false;
         var P = CombatScriptParams.Default;
         var arms = AICombatArms.ReadRanged(server, player);
         int k = AICombatFire.PickLastResort(arms, P);
@@ -202,14 +202,25 @@ public sealed partial class CombatScriptSkill
 
     // ---- 4.5 · design-2c 8.2-4 · 3.2 ①: the ranged weapon kept (a leave's reason, or null; a switch to melee sets _st.Ranged false)
     private string KeepRanged(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, float now)
+        => KeepRanged(server, player, sense, target, now, out _);
+    private string KeepRanged(World server, Entity player, AICombatSense.Reads sense, AICombatSense.Foe target, float now, out bool weaponLost)
     {
+        weaponLost = false;
         var P = CombatScriptParams.Default;
         int s = _st.RangedSlot;
         if (s >= 10)
         {
             int h = AICombatArms.ToHotbar(server, player, s, _st.MeleeSlot, -1, out string swap);
             if (h >= 0) { _st.RangedSlot = h; AIPlayerSpikeMod.Log($"COMBAT-SCRIPT weapon fight=#{_st.FightN} why=bag ranged slot{s}->slot{h} ({swap})"); }
-            else return ToMelee(server, player, target, now, "bag-no-room") ? null : "원거리 무기를 꺼낼 핫바 칸이 없고 근접 무기도 없음";
+            else if (!ToMelee(server, player, target, now, "bag-no-room"))
+            {
+                var ba = AICombatArms.RangedAt(server, player, s);
+                bool hasHealthy = (AICombatFire.RangedOk(ba, out _) && !AICombatFire.Worn(ba, P))
+                    || AICombatArms.PickRangedQuiet(server, player, s) >= 0
+                    || AICombatArms.Spare(server, player, -1);
+                weaponLost = !hasHealthy;
+                return "원거리 무기를 꺼낼 핫바 칸이 없고 근접 무기도 없음";
+            }
             return null;
         }
         if (now - _shKeepAt < P.RuleSeconds) return null;
@@ -243,19 +254,31 @@ public sealed partial class CombatScriptSkill
             int k = AICombatArms.PickRanged(server, player, _st, why, out var arm, s);
             if (k >= 0)
             {
-                if (k >= 10) { int h = AICombatArms.ToHotbar(server, player, k, _st.MeleeSlot, s >= 0 && s < 10 ? s : -1, out _); if (h < 0) return ToMelee(server, player, target, now, why) ? null : "원거리 무기 " + why + " — 예비를 꺼낼 칸이 없고 근접 무기도 없음"; k = h; }
+                if (k >= 10)
+                {
+                    int h = AICombatArms.ToHotbar(server, player, k, _st.MeleeSlot, s >= 0 && s < 10 ? s : -1, out _);
+                    if (h < 0)
+                    {
+                        if (ToMelee(server, player, target, now, why)) return null;
+                        weaponLost = false;
+                        return "원거리 무기 " + why + " — 예비를 꺼낼 칸이 없고 근접 무기도 없음";
+                    }
+                    k = h;
+                }
                 _st.RangedSlot = k; _st.RangedRecoil = arm.Recoil; _st.WeaponSwaps++; _st.Wields++;
                 AIPlayerSpikeMod.Log($"COMBAT-SCRIPT wield fight=#{_st.FightN} to=ranged why={why} slot{s}->slot{k}:{arm.Id} (4.5: the same kind's spare)");
                 return null;
             }
-            return ToMelee(server, player, target, now, why) ? null : $"원거리 무기 {why} — 바꿀 원거리·근접 무기 없음";
+            if (ToMelee(server, player, target, now, why)) return null;
+            weaponLost = true;
+            return $"원거리 무기 {why} — 바꿀 원거리·근접 무기 없음";
         }
         // design-2c 8.2-4: shots with no damage on the target (⑥r: its own progress clock — design 3.8 I5)
         if (_st.Category != CombatFightCategory.ManyRanged && _shStretchShots > 0 && AICombatFire.RangedStuck(_shStretchShots, now - Math.Max(_st.TargetHpAt, _shStretchAt), P))
         {
-            string why = $"noProgress:{now - Math.Max(_st.TargetHpAt, _shStretchAt):F0}s/{_shStretchShots}shots";
+            string why = $"noProgress:{AIFmt.F(now - Math.Max(_st.TargetHpAt, _shStretchAt), 0)}s/{_shStretchShots}shots";
             _shStretchShots = 0; _shStretchAt = now;
-            return ToMelee(server, player, target, now, why) ? null : $"원거리 진척 없음 — {P.RangedStuckSeconds:F0}초 동안 쏘아도 대상 체력 그대로, 근접 무기 없음";
+            return ToMelee(server, player, target, now, why) ? null : $"원거리 진척 없음 — {AIFmt.F(P.RangedStuckSeconds, 0)}초 동안 쏘아도 대상 체력 그대로, 근접 무기 없음";
         }
         // 3.2 ①: an enemy taken as one I cannot walk to — a way open now: the melee weapon
         if (_st.RangedWhy == "unreachable" && _st.MeleeSlot >= 0 && target != null && now - _shReachAt >= P.ReachRecheckSeconds)
@@ -405,6 +428,7 @@ public sealed partial class CombatScriptSkill
         {
             // a charging kind is R2's (Keep shots): the melee weapon, else away
             if (ToMelee(server, player, target, now, "charge")) return bi;
+            if (_st.GuardOnly) return EndGuardHelp("동료 돕기 중단 — 돌진 종 원거리 불가");
             return Leave(server, player, sense, target, "원거리 R1 — 돌진 종은 원거리로 상대하지 않음(R2)", now);
         }
         var line = FireNow(server, player, sense, target, now);

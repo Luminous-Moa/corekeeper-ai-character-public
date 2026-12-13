@@ -74,16 +74,41 @@ public static class CraftReviewFixTests
         Program.Check(cs.Contains("f.RunningOwn = AIIdleWork.RunningOwn(running?.Key, run.IdleRunKey);") && cs.Contains("run.IdleRunKey = AIIdleWork.RunKeyAfter(d.Action, c.kind, c.key, run.IdleRunKey);"),
             "review 3 (wiring): the idle work knows the skill it started and the build's continue row");
 
-        // ---- 5: '지금 할 수 있는 일' on one bag (r#15: bars 10; helm 6, chest 8, pants 7, sword 5)
-        var crafts = new List<(string, IList<(string, int)>)> {
-            ("craft CopperHelm 1", new List<(string, int)> { ("CopperBar", 6) }), ("craft CopperBreastArmor 1", new List<(string, int)> { ("CopperBar", 8) }),
-            ("craft CopperPantsArmor 1", new List<(string, int)> { ("CopperBar", 7) }), ("craft CopperSword 1", new List<(string, int)> { ("CopperBar", 5) }) };
-        string can = AIPlanSmeltWait.CanDoText("CopperBar", 10, crafts, new Dictionary<string, int> { ["CopperBar"] = 10 });
-        Program.Check(can == "가방 CopperBar 10 — 앞 단계부터 차례로 한 가방에서 셈: craft CopperHelm 1 가능(CopperBar 6)", "review 5: counted in order on one bag — the helm only (4 bars left: none of the rest): " + can);
+        // ---- 5: '지금 할 수 있는 일' on one bag (sequential deduction through ComputeCanDo -> FormatCanDo -> CraftSmeltWaitInfo -> RenderEvent)
+        var crafts = new List<(string doName, string item, int count, IList<(string item, int need)> costs)>
+        {
+            ("craft", "CopperHelm", 1, new List<(string, int)> { ("CopperBar", 6) }),
+            ("craft", "CopperBreastArmor", 1, new List<(string, int)> { ("CopperBar", 8) }),
+            ("craft", "CopperPantsArmor", 1, new List<(string, int)> { ("CopperBar", 7) }),
+            ("craft", "CopperSword", 1, new List<(string, int)> { ("CopperBar", 5) }),
+        };
+        var canDoItems = AIPlanSmeltWait.ComputeCanDo(crafts, new Dictionary<string, int> { ["CopperBar"] = 10 });
+        string can = AIPlanSmeltWait.FormatCanDo("CopperBar", 10, true, canDoItems);
+        string renderedCanDo = AIReportEvents.RenderEvent(EventRecord.CraftSmeltWaitInfo(1, "CopperBar", 70f, 10, 7f, 10, true, canDoItems), 0, 0);
+        Program.Check(canDoItems.Count == 1 && canDoItems[0].Item == "CopperHelm"
+            && can == "가방 CopperBar 10 — 앞 단계부터 차례로 한 가방에서 셈: craft CopperHelm 1 가능(CopperBar 6)"
+            && renderedCanDo == "받은 계획: 2단계 'smelt take CopperBar'에서 약 70초 시설 곁에서 기다리게 됨(CopperBar 10개, 1개 7초). 지금 할 수 있는 일: 가방 CopperBar 10 — 앞 단계부터 차례로 한 가방에서 셈: craft CopperHelm 1 가능(CopperBar 6).",
+            "review 5: ComputeCanDo deducts sequentially on one bag (CopperBar 10: helm 6 fits, 4 left so armor 8/pants 7/sword 5 do not) and renders full event: " + renderedCanDo);
+
+        var canDoTwo = AIPlanSmeltWait.ComputeCanDo(crafts, new Dictionary<string, int> { ["CopperBar"] = 14 });
+        string canTwo = AIPlanSmeltWait.FormatCanDo("CopperBar", 14, true, canDoTwo);
+        string renderedTwo = AIReportEvents.RenderEvent(EventRecord.CraftSmeltWaitInfo(1, "CopperBar", 70f, 10, 7f, 14, true, canDoTwo), 0, 0);
+        Program.Check(canDoTwo.Count == 2 && canDoTwo[0].Item == "CopperHelm" && canDoTwo[1].Item == "CopperBreastArmor"
+            && canTwo == "가방 CopperBar 14 — 앞 단계부터 차례로 한 가방에서 셈: craft CopperHelm 1 가능(CopperBar 6), craft CopperBreastArmor 1 가능(CopperBar 8)"
+            && renderedTwo == "받은 계획: 2단계 'smelt take CopperBar'에서 약 70초 시설 곁에서 기다리게 됨(CopperBar 10개, 1개 7초). 지금 할 수 있는 일: 가방 CopperBar 14 — 앞 단계부터 차례로 한 가방에서 셈: craft CopperHelm 1 가능(CopperBar 6), craft CopperBreastArmor 1 가능(CopperBar 8).",
+            "review 5: ComputeCanDo allows helm 6 + armor 8 with CopperBar 14 (0 left, pants 7/sword 5 skipped): " + renderedTwo);
+
+        var canDoNone = AIPlanSmeltWait.ComputeCanDo(crafts, new Dictionary<string, int> { ["CopperBar"] = 4 });
+        string canNone = AIPlanSmeltWait.FormatCanDo("CopperBar", 4, true, canDoNone);
+        string renderedNone = AIReportEvents.RenderEvent(EventRecord.CraftSmeltWaitInfo(1, "CopperBar", 70f, 10, 7f, 4, true, canDoNone), 0, 0);
+        Program.Check(canDoNone.Count == 0
+            && canNone == "가방 CopperBar 4 — 뒤 단계 가운데 지금 할 수 있는 것 없음"
+            && renderedNone == "받은 계획: 2단계 'smelt take CopperBar'에서 약 70초 시설 곁에서 기다리게 됨(CopperBar 10개, 1개 7초). 지금 할 수 있는 일: 가방 CopperBar 4 — 뒤 단계 가운데 지금 할 수 있는 것 없음.",
+            "review 5: ComputeCanDo with CopperBar 4 yields 0 doable items and renders full event: " + renderedNone);
 
         // ---- 7: the receive / C5 decisions as values (M3 · M4 · M5)
-        Program.Check(AIPlanReceive.Recheck(true, true, false) && AIPlanReceive.Recheck(true, false, true) && !AIPlanReceive.Recheck(true, false, false) && !AIPlanReceive.Recheck(false, true, true),
-            "M3: step 1 is checked again when it was short or P2 put a step first (switch on only)");
+        Program.Check(AIPlanReceive.Recheck(true, false) && AIPlanReceive.Recheck(false, true) && AIPlanReceive.Recheck(true, true) && !AIPlanReceive.Recheck(false, false),
+            "M3: step 1 is checked again when it was short or P2 put a step first");
         Program.Check(AIPlanReceive.After(null) == AIPlanReceive.Branch.Start && AIPlanReceive.After("가방에 없음") == AIPlanReceive.Branch.Hold && AIPlanReceive.After("모르는 품목") == AIPlanReceive.Branch.Hold,
             "M3: any error of that check goes to the give-first (P3), short or not (지킬 것 4)");
         var fs1 = AIPlanReceive.FailSteps(true); var fs0 = AIPlanReceive.FailSteps(false);
@@ -91,7 +116,7 @@ public static class CraftReviewFixTests
             "M4: the fail branch ends the goal that ran first (ClearGoal + CancelPendingChoices + Stop), then 'cannot start' without Advance, the report queued: " + string.Join(",", fs1));
         string pm = Src("AIPlanner.Materials.cs"), pl = Src("AIPlanner.cs");
         Program.Check(pm.Contains("foreach (var step in AIPlanReceive.FailSteps(AIBrain.Goal.IsReal))") && pm.Contains("case AIPlanReceive.FailStep.EndGoal: AIGoals.ClearGoal(") && pm.Contains("var all = AIPlanReceive.C5Inserts(f, st, out bool filled);")
-            && pl.Contains("AIPlanReceive.Recheck(AITestSwitches.CraftScript, firstShort != null, !ReferenceEquals(S.Plan.Current, first)))") && pl.Contains("if (AIPlanReceive.After(recheck) == AIPlanReceive.Branch.Hold)"),
+            && pl.Contains("AIPlanReceive.Recheck(firstShort != null, !ReferenceEquals(S.Plan.Current, first)))") && pl.Contains("if (AIPlanReceive.After(recheck) == AIPlanReceive.Branch.Hold)"),
             "M3 · M4 · M5 (wiring): Apply, ReceiveFailed and C5 carry out these values");
         var w = new PlanWorld { Craft = (i, wh) => i == "CopperSword" ? new PlanCraftCost { Costs = { ("CopperBar", 5) } } : null, Smelt = (o, wh) => o == "CopperBar" ? new PlanSmeltCost { Station = "station:Furnace@0,-2", Input = "CopperOre", Seconds = 7f } : null };
         w.BagMaterial["CopperBar"] = 2; w.BagTotal["CopperBar"] = 2; w.BagMaterial["CopperOre"] = 1; w.BagTotal["CopperOre"] = 1;
@@ -113,8 +138,15 @@ public static class CraftReviewFixTests
         var est = AIPlanMaterials.Fill(new List<PlanStep> { new PlanStep("craft", "CopperSword", 1, "station:Anvil@1,0") }, w);
         Program.Check(!est.Inserted && est.Before.Short && AIPlanMaterials.ShortText(est.Before).Contains("레시피 추정"), "review 15: an estimated recipe's shortage is said (marked '추정'), never filled by P2");
         // ---- 10 · 12 · 13 · 18 (wiring)
-        Program.Check(pl.Contains("S.PlanDrop.Clear();   // 실행층 정비 ① 검수 반영 12") && pl.Contains("if (S.Plan.Active || AIBrain.Goal.IsReal) return;") && pl.Contains("S.HeldWatch, S.Idle.Active, S.Plan.IsHeld);")
+        int disableAt = pl.IndexOf("public static void Disable(", StringComparison.Ordinal);
+        int disableEarly = pl.IndexOf("if (!Auto && S.Delivery == null) return;", disableAt, StringComparison.Ordinal);
+        int disableDropClear = pl.IndexOf("S.PlanDrop.Clear();", disableAt, StringComparison.Ordinal);
+        int turnOnAt = pl.IndexOf("private static void TurnOn(", StringComparison.Ordinal);
+        int turnOnEnd = pl.IndexOf("public static void OnHostSaid(", turnOnAt, StringComparison.Ordinal);
+        string turnOnBody = turnOnAt >= 0 && turnOnEnd > turnOnAt ? pl.Substring(turnOnAt, turnOnEnd - turnOnAt) : "";
+        Program.Check(disableAt >= 0 && disableDropClear > disableAt && disableDropClear < disableEarly && !turnOnBody.Contains("S.PlanDrop.Clear()")
+            && pl.Contains("if (S.Plan.Active || AIBrain.Goal.IsReal) return;") && pl.Contains("S.HeldWatch, S.Idle.Active, S.Plan.IsHeld);")
             && cs.Contains("g.kind == GoalKind.Give && CraftScriptInCharge);"),
-            "review 12 · 13 · 18: plan_dropped cleared at auto on; the idle work with auto off too, watched (사용자 플레이 3 A replaced 13); the give limits only while the rules run it");
+            "review 12 · 13 · 18: plan_dropped cleared in Disable before early return (not TurnOn); the idle work with auto off too, watched; the give limits only while the rules run it");
     }
 }

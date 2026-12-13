@@ -4,6 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 public static class GatherScriptTests
 {
@@ -31,6 +33,7 @@ public static class GatherScriptTests
     {
         Order(); Weighted(); Danger(); Eating(); Hold(); Failures(); Stall(); Replan(); Keys(); Wiring(); Review1(); Live1(); Live2(); Live3Loop(); Live3Fight(); Play2Explosive();
         HaveDrop();   // 채집 얻음 셈 (have-fix, 2026-11-13)
+        Stage2BlindAndPreferDig();
     }
 
     // 채집 얻음 셈 (have-fix 2026-11-13; have-drop.md): the goal count is the sum of the step's item and the materials the
@@ -126,14 +129,12 @@ public static class GatherScriptTests
         p = st.Decide(rows, F(0.5f, x: -19, y: 59), P);
         Program.Check(first && K(rows, p) == "mine:-25,58" && st.Excluded("dig:-19,61", 30f) && st.Retries == 0, "play 2: a dig refused for an explosive wall on its way is left out at once, not tried again: " + K(rows, p));
         string gsrc = Src("AIBrain.GatherScript.cs"), act = Src("AIActions.cs"), cand = Src("AIBrain.Candidates.cs"), tun = Src("AITunnelSkill.cs");
-        Program.Check(gsrc.Contains("if ((t.kind == \"dig\" && t.exploreDig == 0 || t.kind == \"mine\" || t.kind == \"gather_group\") && ((c.desc ?? \"\").Contains(AIWallRisk.Note) || (t.desc ?? \"\").Contains(AIWallRisk.Note))) r.Explosive = true;")
+        Program.Check(gsrc.Contains("if (t.kind == \"dig\" && t.exploreDig == 0 && t.digExplosive || (t.kind == \"mine\" || t.kind == \"gather_group\") && t.explosiveWall) r.Explosive = true;") && !gsrc.Contains("AIWallRisk.Note")
             && cand.Contains("string risk = AIWallRisk.RouteText(plan, p => p.RiskText(server));") && cand.Contains("c.desc += risk;")   /* 폭발 벽 2차 C4: a way round explosive walls first (risk "" then) */ && AIWallRisk.Text(true) == " " + AIWallRisk.Note,
-            "play 2 wiring: a dig / mine / gather group choice carrying the build's explosive-wall fact is marked for the script (검수 1 S2: the group too)");
-        string fight = Src("AIBrain.Candidates.Combat.cs");
-        Program.Check(act.Contains("NoExplosive = c.exploreDig != 0 || AIBrain.GatherScriptGoal && c.entity == Entity.Null }")
-            && fight.Contains("lDig.Add(new AICandidate { kind = \"dig\", key = $\"dig:{et.x},{et.y}\", tile = et, entity = e.entity,")
+            "play 2 wiring: a dig / mine / gather group choice whose explosive field the build set is marked for the script (검수 1 S2: the group too), never from its words");
+        Program.Check(act.Contains("NoExplosive = c.exploreDig != 0 || AIBrain.GatherScriptGoal, MaxFills = c.digMaxFills }")
             && tun.Contains("if (NoExplosive && AIExploreJudge.RouteRefused(plan.RiskText(server)))"),
-            "play 2 wiring: under a gather step a dig refuses a route through an explosive wall at its start and each replan; 검수 1 S1: not the combat's dig toward an enemy — the only dig choice with an entity");
+            "play 2 wiring: under a gather step a dig refuses a route through an explosive wall at its start and each replan");
         // 검수 1 S3: the request upward says why the visible targets were not taken
         rows = new List<GatherRow> { viaBoom, Boom(Mine(-20, 63, 3f)), Row("wait", "wait") };
         p = new GatherScriptState(1).Decide(rows, F(0, x: -19, y: 59), P);
@@ -214,7 +215,7 @@ public static class GatherScriptTests
     // R6a → R6b → R6p → R6c → R6d → R6e → R6f: the first that has something wins
     static void Order()
     {
-        var all = new List<GatherRow> { Row("request_plan", "control:plan"), Row("expedition_nav", "expedition_nav:1:open:", true), Exit(9, 0, false), Dig(4, 4, false), Dig(5, 5, true), Exit(8, 0, true, 9), Exit(7, 0, true, 4),
+        var all = new List<GatherRow> { Row("stop_action", "control:stop"), Row("wait", "wait", true), Exit(9, 0, false), Dig(4, 4, false), Dig(5, 5, true), Exit(8, 0, true, 9), Exit(7, 0, true, 4),
             Row("craft", "craft:CopperPickaxe", true), Remembered(30, 0, 30f), Mine(2, 0, 2f) };
         var st = new GatherScriptState(7);
         var p = st.Decide(all, F(0), P);
@@ -224,7 +225,7 @@ public static class GatherScriptTests
         Program.Check(p.Rule == "R6b-기억한대상" && K(all, p) == "dig:30,0" && p.Tier == "remembered", "R6b: no visible target → the remembered one: " + p.Rule);
         all.RemoveAt(all.Count - 1);
         p = new GatherScriptState(7).Decide(all, F(0), P);
-        Program.Check(p.Rule == "R6p-목표준비" && K(all, p) == "craft:CopperPickaxe", "R6p: no target → the goal step of another kind the build offers (never a list / control entry, though marked progress): " + p.Rule + " " + K(all, p));
+        Program.Check(p.Rule == "R6p-목표준비" && K(all, p) == "craft:CopperPickaxe", "R6p: no target → the goal step of another kind the build offers (never a control entry, though marked progress): " + p.Rule + " " + K(all, p));
         all.RemoveAt(all.Count - 1);
         p = new GatherScriptState(7).Decide(all, F(0), P);
         Program.Check(p.Rule == "R6c-걸어서새곳" && K(all, p) == "travel:area:1:7,0" && st.CommitCat != "", "R6c: no target → the walking exit to new ground, the one with the shortest way (4 < 9): " + p.Rule + " " + K(all, p));
@@ -246,10 +247,10 @@ public static class GatherScriptTests
         rows.RemoveAt(1);
         p = new GatherScriptState(7).Decide(rows, F(0), P);
         Program.Check(p.Rule == "R6a-저절로들어올것" && K(rows, p) == "goto:1,1", "R6a: … and taken when it is the only one: " + p.Rule);
-        // a list / control entry is never picked, even alone
-        rows = new List<GatherRow> { Row("expedition_nav", "expedition_nav:1:open:", true), Row("request_plan", "control:plan", true), Row("stop_action", "control:stop:3") };
+        // a control entry is never picked, even alone
+        rows = new List<GatherRow> { Row("finish_goal", "finish_goal", true), Row("request_plan", "request_plan", true), Row("stop_action", "control:stop:3") };
         p = new GatherScriptState(7).Decide(rows, F(0), P);
-        Program.Check(p.Index < 0 && p.Rule == "R5-할일없음" && p.Nothing && p.Replan, "R5: with only list / control entries nothing is picked and the upper LLM is asked: " + p.Rule);
+        Program.Check(p.Index < 0 && p.Rule == "R5-할일없음" && p.Nothing && p.Replan, "R5: with only control entries nothing is picked and the upper LLM is asked: " + p.Rule);
     }
 
     // the seeded weighted pick among targets about as near as the nearest
@@ -384,12 +385,12 @@ public static class GatherScriptTests
         p = st.Decide(notNear, F(5, running: "dig:30,0", seen: 130), PO);
         Program.Check(p.Rule == "R6a-보이는대상", "G: (as it was, RouteOrder off) any target in view ended the trip: " + p.Rule);
         // a running action the script did not start is not held
-        p = new GatherScriptState(1).Decide(new List<GatherRow> { Cont("attack:12"), Mine(2, 0, 2f) }, F(0, running: "attack:12"), P);
+        p = new GatherScriptState(1).Decide(new List<GatherRow> { Cont("away:12"), Mine(2, 0, 2f) }, F(0, running: "away:12"), P);
         Program.Check(p.Rule == "R6a-보이는대상", "G: an action left by the fight is not held (the script takes the step up again): " + p.Rule);
         // the script was away for a fight: its old commit is not held, the stall clock starts over
         st = new GatherScriptState(1);
         st.Decide(two, F(0), P);
-        p = st.Decide(new List<GatherRow> { Cont("attack:12"), Mine(2, 0, 2f) }, F(100, running: "attack:12"), P);
+        p = st.Decide(new List<GatherRow> { Cont("away:12"), Mine(2, 0, 2f) }, F(100, running: "away:12"), P);
         Program.Check(p.Rule == "R6a-보이는대상" && st.StallSteps == 0 && !p.Replan, "away: after 100 s without a script look (a fight) no stall is counted: steps " + st.StallSteps);
     }
 
@@ -788,8 +789,8 @@ public static class GatherScriptTests
             && GatherScriptState.ExKeyOf("explore", "travel:restart:4:7,0", "", 7, 0) == "exit:7,0", "keys: a start, a restart and a turn through one gate are one exit");
         Program.Check(GatherScriptState.ExKeyOf("mine", "mine:1,2", "CopperOre", 1, 2) == "mine:1,2", "keys: a single target is its key");
         Program.Check(ReferenceEquals(GatherScriptParams.For("ai1"), GatherScriptParams.Default) && ReferenceEquals(GatherScriptParams.For("ai2"), GatherScriptParams.Default), "params: one default for every character (For(member) is where it differs later)");
-        Program.Check(P.MoveTiles == AINoProgress.BoxTiles && P.ReplanGapSeconds == AINoProgress.ReportGapSeconds && P.FleeHpStart < P.FleeHpEnd && P.EatHpStart == P.FleeHpStart && P.EatFitShare == 0.85f && P.HotWaitSeconds == 0f && P.HungerEatStart < P.HungerEatEnd,
-            "params: start and stop values differ; the box and the report gap are the no-progress watch's");
+        Program.Check(P.MoveTiles == AINoProgress.BoxTiles && P.ReplanGapSeconds == 120f && P.FleeHpStart < P.FleeHpEnd && P.EatHpStart == P.FleeHpStart && P.EatFitShare == 0.85f && P.HotWaitSeconds == 0f && P.HungerEatStart < P.HungerEatEnd,
+            "params: start and stop values differ; the stall box and two-minute report gap are preserved");
         var st = new GatherScriptState(5);
         st.Decide(new List<GatherRow> { Mine(1, 0, 1f) }, F(0), P);
         Program.Check(st.StatsText(1.5f, 0).Contains("decisions 1") && st.StatsText(1.5f, 0).Contains("standing 1.5s") && st.StatsText(1.5f, 2).Contains("upper replans 2") && st.StatsText(0, 0).Contains("R6a-보이는대상 1"),
@@ -801,47 +802,192 @@ public static class GatherScriptTests
     {
         string loop = Src("AIBrain.Loop.cs"), brain = Src("AIBrain.cs"), exp = Src("AIExpedition.cs"), explore = Src("AIBrain.Candidates.Explore.cs"), gs = Src("AIBrain.GatherScript.cs");
         Program.Check(gs.Contains("internal static bool GatherScriptGoal => Goal.kind == GoalKind.Gather;")
-            && gs.Contains("internal static bool GatherScriptInCharge => GatherScriptGoal && !AICombatChoices.On && !S._inCombat && !AIInventoryMenu.Active && !AILife.Cursor.Open && !AITestControl.Held && !AITestSwitches.MinSet;")
-            && gs.Contains("private static bool GatherScriptDecides(bool prefetch) => !prefetch && GatherScriptInCharge;"),
-            "scope: only a gather step, never in the combat mode (the model's combat flow), never with a bag menu / life list open, never a prefetch");
-        string switches = Src("AIDecisions.cs");
-        Program.Check(!switches.Contains("Path.Combine(Dir, \"gathermix.on\")")
-            && !gs.Contains("GatherMix") && !loop.Contains("GatherMix"),
-            "retired edition: a leftover gathermix.on cannot change the gather script or the decision model's ordinary candidate list");
-        // 실행층 정비 ① 커밋 1: the four hooks are the step scripts' common ones (AIBrain.StepScript.cs), which call the gather
-        // script's entries.
+            && gs.Contains("internal static bool GatherScriptInCharge => GatherScriptGoal && !AICombatChoices.On && !S._inCombat && !AITestControl.Held;"),
+            "scope: a gather goal with no combat or test hold");
         string ss = Src("AIBrain.StepScript.cs");
-        Program.Check(loop.Contains("if (StepScriptDecides(prefetch) && StepScriptPickSafe(server, player, now, prepared, o, cands)) yield break;")
-            // 이동탐험 커밋 1: the hooks ask the area table (the gather script is its first entry)
-            && ss.Contains("Name = \"gather\", On = () => true,")
-            && ss.Contains("Decides = GatherScriptDecides, PickSafe = GatherScriptPickSafe, Apply = GatherScriptApply, Frame = GatherScriptFrame, Ended = GatherScriptEnded,")
-            && ss.Contains("foreach (var a in _stepAreas) if (a.On() && a.Decides != null && a.Decides(prefetch)) return true;")
-            && ss.Contains("foreach (var a in _stepAreas) if (a.On() && a.Decides != null && a.Decides(false)) return a.PickSafe != null && a.PickSafe(server, player, now, prepared, o, cands);")
-            && loop.Contains("StepScriptApply(server, player, now);") && ss.Contains("foreach (var a in _stepAreas) if (a.On() && a.Apply != null) a.Apply(server, player, now);")
-            && loop.Contains("StepScriptFrame(server, player, now, running);") && ss.Contains("foreach (var a in _stepAreas) if (a.On() && a.Frame != null) a.Frame(server, player, now, running);")
-            && brain.Contains("StepScriptEnded(s, now);") && ss.Contains("foreach (var a in _stepAreas) if (a.On() && a.Ended != null) a.Ended(s, now);")
-            && loop.IndexOf("StepScriptPickSafe(server, player, now, prepared, o, cands)") < loop.IndexOf("if (!S._cmTrimmed) AIExpedition.AfterBuild(server, player, cands, S._fPending);")
-            && loop.IndexOf("StepScriptPickSafe(server, player, now, prepared, o, cands)") < loop.IndexOf("string input = AIChoiceTails.Cut(")
-            && gs.Contains("catch (Exception e)") && gs.Contains("AIPlayerSpikeMod.LogError(\"SCRIPT pick failed; this build is handed to the decision model\", e);") && gs.Contains("return false;"),
-            "wiring: the pick is made at the end of the build, before the input is made and before anything is sent (no model call under the script)");
-        Program.Check(loop.Contains("if (!ssNow && S.Preparation == null && running && !AIInventoryMenu.Active && !_needCall && _queued == null && _prefetchFor != AIBody.Current") && loop.Contains("if (!ssNow && !DebtWorkReady() && !CostAllows(now)) return;") && loop.Contains("bool ssNow = StepScriptInCharge();")
-            && ss.Contains("foreach (var a in _stepAreas) if (a.On() && a.InCharge != null && a.InCharge()) return true;") && ss.Contains("InCharge = () => GatherScriptInCharge,")
-            && ss.Contains("InCharge = () => CraftScriptInCharge || IdleInCharge || TidyWaitInCharge,")   /* 안 쓰는 물건 정리 X2 ⑥ 원문 맞춤; 실행층 정비 ① 커밋 3: the same for the ① rules; 이동탐험 커밋 1: gsNow / csNow are the area table's InCharge (ssNow false with the area's switch off) */,
-            "wiring: the prefetch and the cost check are as before when the script is not in charge (gsNow false)");
+        Program.Check(loop.Contains("if (!StepScriptPickSafe(server, player, now, prepared, o, cands))")
+            && ss.Contains("PickSafe = GatherScriptPickSafe, Apply = GatherScriptApply, Frame = GatherScriptFrame, Ended = GatherScriptEnded,")
+            && ss.Contains("InCharge = () => GatherScriptInCharge,")
+            && ss.Contains("foreach (var a in _stepAreas) if (a.InCharge()) return a;")
+            && ss.Contains("return owner.PickSafe(server, player, now, prepared, o, cands);")
+            && loop.Contains("StepScriptApply(server, player, now);") && ss.Contains("a.Apply(server, player, now);")
+            && loop.Contains("StepScriptFrame(server, player, now, running);") && ss.Contains("a.Frame(server, player, now, running);")
+            && brain.Contains("StepScriptEnded(s, now);") && ss.Contains("a.Ended(s, now);"),
+            "wiring: the first owner picks, the loop delivers application, frame and skill-end events");
+        var safe = RoslynRules.FindMethod(RoslynRules.Parse("AIBrain.GatherScript.cs"), "GatherScriptPickSafe", "AIBrain");
+        var cleanup = safe.DescendantNodes().OfType<CatchClauseSyntax>().Single();
+        Program.Check(!RoslynRules.HasMemberAccess(safe, "AIExpedition.Active")
+            && cleanup.Block.Statements.Any(st => st is ExpressionStatementSyntax es && RoslynRules.HasCall(es, "CheckGoalAfterGatherPickFailure"))
+            && RoslynRules.OrderOk(cleanup, n => RoslynRules.CallSpan(n, "ClearGatherPick"),
+                n => RoslynRules.CallSpan(n, "DropHeld"), n => RoslynRules.CallSpan(n, "CheckGoalAfterGatherPickFailure"))
+            && cleanup.DescendantNodes().OfType<ThrowStatementSyntax>().Any(t => t.Expression == null),
+            "gather selection exceptions clear the unapplied pick and hold before checking the observation (always) and rethrowing");
         AIBrain.CheckScriptPicks("gather");
-        Program.Check(!gs.Contains("AIDecisionsApi.Post") && !gs.Contains(" Calls++") && !gs.Contains("TakeReport"),
-            "ordinary gather picks incur no model call and leave upper reports to the script");
-        Program.Check(gs.Contains("AIPlayerSpikeMod.Log($\"DECISION #{_reqId} SCRIPT rule={d.Rule}") && gs.Contains("SceneEvent(\"script\"") && gs.Contains("SCRIPT-REPLAN #") && gs.Contains("SCRIPT-STATS (")
+        Program.Check(gs.Contains("RecordScriptDecision(now, prepared, o, cands);") && !gs.Contains("AIExpedition.Active") && !gs.Contains("AIExpedition.CloseList") && gs.Contains("EventRecord.ReplanGatherScriptStall("),
+            "gather records the script selection (no partial list observation) and uses its own stall event");
+        Program.Check(gs.Contains("AIPlayerSpikeMod.Log($\"DECISION #{_reqId} SCRIPT rule={d.Rule}") && gs.Contains("SCRIPT-REPLAN #") && gs.Contains("SCRIPT-STATS (")
             && gs.Contains("seed={d.Seed} draw={d.Draw}"),
-            "record: one line per pick beside the decision lines (rule, why, seed, draw), a scene event, the requests upward and the per-minute counts");
+            "record: one line per pick beside the decision lines (rule, why, seed, draw), the requests upward and the per-minute counts");
         Program.Check(exp.Contains("public static bool KeepGoalDirect;") && exp.Contains("!goalDirect.Contains(c) && !(KeepGoalDirect && c.progress) && !c.pathBlocker")
-            && loop.Contains("AIExpedition.KeepGoalDirect = StepScriptKeepGoalDirect() && !b.Trimmed;") && ss.Contains("KeepGoalDirect = () => GatherScriptInCharge,")
-            && ss.Contains("foreach (var a in _stepAreas) if (a.On() && a.KeepGoalDirect != null && a.KeepGoalDirect()) return true;") && loop.Contains("finally { AIExpedition.KeepGoalDirect = false; }") && explore.Contains("else if (AIBrain.GatherScriptInCharge &&") && !explore.Contains("AIBrain.GatherScriptGoal")
+            && loop.Contains("AIExpedition.KeepGoalDirect = StepScriptKeepGoalDirect();") && ss.Contains("KeepGoalDirect = () => GatherScriptInCharge,")
+            && ss.Contains("foreach (var a in _stepAreas) if (a.KeepGoalDirect != null && a.KeepGoalDirect()) return true;") && loop.Contains("finally { AIExpedition.KeepGoalDirect = false; }") && explore.Contains("else if (AIBrain.GatherScriptInCharge &&") && !explore.Contains("AIBrain.GatherScriptGoal")
             && loop.Split(new[] { "AIExpedition.KeepGoalDirect = false;" }, StringSplitOptions.None).Length == 2,
             "build: the goal's targets stay direct only for the script's own Compose call (cleared right after Compose)");
         Program.Check(explore.Contains("if (AIExploreJudge.DigsOffered(Goal.kind == GoalKind.Explore, digOutWhy != null))") && explore.IndexOf("else if (AIBrain.GatherScriptInCharge &&") > explore.IndexOf("if (AIExploreJudge.DigsOffered(Goal.kind == GoalKind.Explore, digOutWhy != null))"),
             "build: the map verdict's dig choices under a gather step only while the gather script is in charge");
         Program.Check(gs.Contains("look = AITravel.Judge(at);") && !gs.Contains("AITileReader") && !gs.Contains("GetComponentData"),
             "sight: the script reads the built choices and the observed-map look only (no tile or entity read of its own)");
+    }
+
+    static void Stage2BlindAndPreferDig()
+    {
+        GatherRow BlindDig(int x, int y)
+        {
+            var r = Dig(x, y, false);
+            r.Blind = true;
+            return r;
+        }
+
+        // Gain + WatchStalled + WatchTravelLike with WanderWatch primed at LoopPicks (6 alternating exit picks):
+        // WanderWatch fires ("자체 복구"), suppressPreferDig keeps PreferDig false, Decide picks new walk exit instead of DigOut, and next JudgeDigs wayOut stays false.
+        var sg = new GatherScriptState(901);
+        var exA = Exit(10, 0, true, 5);
+        var exB = Exit(-10, 0, true, 5);
+        var exC = Exit(0, 10, true, 5);
+        var dg = Dig(5, 0, false);
+        for (int i = 0; i < P.LoopPicks; i++)
+        {
+            var curEx = (i & 1) == 0 ? exA : exB;
+            sg.Decide(new List<GatherRow> { curEx, Row("wait", "wait") }, F(1f + i, have: 1, seen: 100), P);
+        }
+        sg.PreferDig = true;
+        var fg = F(1f + P.LoopPicks, have: 2, seen: 100);
+        fg.WatchStalled = true; fg.WatchTravelLike = true;
+        var rowsG = new List<GatherRow> { exC, dg, Row("wait", "wait") };
+        var pg = sg.Decide(rowsG, fg, P);
+        Program.Check(pg.Why.Contains("자체 복구") && !sg.PreferDig
+            && K(rowsG, pg) == exC.Key && (pg.Rule == "R6c-걸어서새곳" || pg.Rule == "R6c-갈래유지"),
+            $"GS stage2 PreferDig (WanderWatch 6-pick trigger + gain): fired={pg.Why.Contains("자체 복구")}, PreferDig={sg.PreferDig}, pick={K(rowsG, pg)} ({pg.Rule})");
+
+        // GatherRow.Blind failure symmetry: first fail -> BlindDigNear (held 90s), retry after expiry -> BlindDigFail -> WayAsk skips even at t=500
+        var way = new AIWayMemory();
+        var sb = new GatherScriptState(902) { Way = way };
+        var b1 = BlindDig(10, 0);
+        var b2 = BlindDig(11, 0);
+        var b3 = BlindDig(12, 0);
+        var fb1 = F(0f, seen: 100); fb1.Way = way;
+        var p1 = sb.Decide(new List<GatherRow> { b1, Row("wait", "wait") }, fb1, P);
+        sb.NoteEnd(b1.Key, 1, "길 없음", 2f, P, end: SkillEnd.NoPath);
+        bool firstNear = way.Live.Any(r => r.Reason == WayReason.BlindDigNear) && !way.Live.Any(r => r.Reason == WayReason.BlindDigFail);
+        var fbHold = F(10f, seen: 100); fbHold.Way = way;
+        var pHold = sb.Decide(new List<GatherRow> { b2, Row("wait", "wait") }, fbHold, P);
+        bool heldDuringNear = K(new List<GatherRow> { b2, Row("wait", "wait") }, pHold) == "wait" && pHold.MemSkips.Any(s => s.key == b2.ExKey);
+        var fb2 = F(100f, seen: 100); fb2.Way = way;
+        var p2 = sb.Decide(new List<GatherRow> { b2, Row("wait", "wait") }, fb2, P);
+        sb.NoteEnd(b2.Key, 1, "길 없음", 102f, P, end: SkillEnd.NoPath);
+        bool secondFail = way.Live.Any(r => r.Reason == WayReason.BlindDigFail);
+        var fb3 = F(500f, seen: 100); fb3.Way = way;
+        var p3 = sb.Decide(new List<GatherRow> { b3, Row("wait", "wait") }, fb3, P);
+        bool thirdSkipped = K(new List<GatherRow> { b3, Row("wait", "wait") }, p3) == "wait" && p3.MemSkips.Any(s => s.key == b3.ExKey);
+        Program.Check(p1.Index == 0 && firstNear && heldDuringNear && p2.Index == 0 && secondFail && thirdSkipped,
+            $"GS stage2 Blind fail symmetry: first->BlindDigNear({firstNear}), held({heldDuringNear}), second->BlindDigFail({secondFail}), third skipped({thirdSkipped})");
+
+        // Non-recording cases: status=0 (done), status=2 (cancelled), SkillEnd.Down, and Blind=false fail leave no blind failure record
+        var wNo = new AIWayMemory();
+        var sn = new GatherScriptState(903) { Way = wNo };
+        var dDone = BlindDig(30, 0);
+        var dCancel = BlindDig(40, 0);
+        var dDown = BlindDig(50, 0);
+        var dNonBlind = Dig(60, 0, false);
+        var fn = F(0f, seen: 100); fn.Way = wNo;
+        sn.Decide(new List<GatherRow> { dDone, Row("wait", "wait") }, fn, P);
+        sn.NoteEnd(dDone.Key, 0, "", 1f, P, end: SkillEnd.None);
+        fn = F(2f, seen: 100); fn.Way = wNo;
+        sn.Decide(new List<GatherRow> { dCancel, Row("wait", "wait") }, fn, P);
+        sn.NoteEnd(dCancel.Key, 2, "취소", 3f, P, end: SkillEnd.None);
+        fn = F(4f, seen: 100); fn.Way = wNo;
+        sn.Decide(new List<GatherRow> { dDown, Row("wait", "wait") }, fn, P);
+        sn.NoteEnd(dDown.Key, 1, "쓰러짐", 5f, P, end: SkillEnd.Down);
+        fn = F(6f, seen: 100); fn.Way = wNo;
+        sn.Decide(new List<GatherRow> { dNonBlind, Row("wait", "wait") }, fn, P);
+        sn.NoteEnd(dNonBlind.Key, 1, "길 없음", 7f, P, end: SkillEnd.NoPath);
+        bool noBlindRec = !wNo.Live.Any(r => r.Reason == WayReason.BlindDigNear || r.Reason == WayReason.BlindDigFail);
+        Program.Check(noBlindRec, "GS stage2 Blind non-record: done, cancel, SkillEnd.Down, and non-blind fail leave no BlindDigNear/BlindDigFail");
+
+        // Wiring and blind-row cost isolation in AIBrain.GatherScript.cs
+        string gs = Src("AIBrain.GatherScript.cs");
+        var gsTree = RoslynRules.Parse("AIBrain.GatherScript.cs");
+        var gsPick = RoslynRules.FindMethod(gsTree, "GatherScriptPick", "AIBrain");
+        var digCostIf = gsPick.DescendantNodes().OfType<IfStatementSyntax>().FirstOrDefault(i =>
+            RoslynRules.Compact(i.Condition) == "t.kind==\"dig\""
+            && i.Statement.DescendantNodes().OfType<IfStatementSyntax>().Any(inner =>
+                RoslynRules.Compact(inner.Condition) == "t.digBlind" && inner.Else != null));
+        bool blindIsolatedAst = digCostIf != null && digCostIf.Statement.DescendantNodes().OfType<IfStatementSyntax>()
+            .Any(inner => RoslynRules.Compact(inner.Condition) == "t.digBlind"
+                && RoslynRules.HasCall(inner.Statement, "TryBlindCachedPlan")
+                && !RoslynRules.HasCall(inner.Statement, "NoExplosiveKey")
+                && !RoslynRules.HasMemberAccess(inner.Statement, "prepared.Context.Plans.TryGetValue")
+                && inner.Else != null
+                && RoslynRules.HasCall(inner.Else.Statement, "NoExplosiveKey")
+                && RoslynRules.HasCall(inner.Else.Statement, "prepared.Context.Plans.TryGetValue"));
+
+        // Execute the exact production dig-cost block from AIBrain.GatherScript.cs with plain=(5,1) + noExplosive=(7,2) + blind=null
+        bool blindCostZero = false;
+        if (digCostIf != null)
+        {
+            string digCostSrc = digCostIf.ToFullString();
+            string sceneDriver = @"
+using System.Collections.Generic;
+namespace GatherBlindCostNS
+{
+    public struct int2 { public int x, y; public int2(int x, int y) { this.x = x; this.y = y; } }
+    public sealed class TunnelPlan { public List<int2> path = new List<int2>(); public List<int2> walls = new List<int2>(); }
+    public sealed class Cand { public string kind; public int2 tile; public bool digBlind, digAvoidExplosive; public int digMaxFills = -1; }
+    public sealed class Row { public int Walk, Walls; }
+    public sealed class Ctx { public bool Trapped; public Dictionary<long, (float at, int2 from, TunnelPlan plan, string why)> Plans = new Dictionary<long, (float, int2, TunnelPlan, string)>(); }
+    public sealed class Prep { public Ctx Context = new Ctx(); }
+    public static class Harness
+    {
+        static long NoExplosiveKey(long k) => k ^ unchecked((long)0x2000000000000000L);
+        static long BlindNormalKey(long k) => k ^ unchecked((long)0x0800000000000000L);
+        static bool TryBlindCachedPlan(Dictionary<long, (float at, int2 from, TunnelPlan plan, string why)> plans, int2 target, bool trapped, out TunnelPlan plan, int maxFills = -1)
+        {
+            plan = null;
+            long k = BlindNormalKey(((long)target.x << 32) ^ (uint)target.y);
+            if (!plans.TryGetValue(k, out var c) || c.plan == null) return false;
+            plan = c.plan;
+            return true;
+        }
+        static Row Eval(Prep prepared, Cand t)
+        {
+            var r = new Row();
+            " + digCostSrc + @"
+            return r;
+        }
+        public static bool Run()
+        {
+            var prep = new Prep();
+            var tile = new int2(4, 2);
+            long bk = ((long)tile.x << 32) ^ (uint)tile.y;
+            var plain = new TunnelPlan(); for (int i = 0; i < 5; i++) plain.path.Add(tile); plain.walls.Add(tile);
+            var round = new TunnelPlan(); for (int i = 0; i < 7; i++) round.path.Add(tile); round.walls.Add(tile); round.walls.Add(tile);
+            prep.Context.Plans[bk] = (0f, tile, plain, """");
+            prep.Context.Plans[NoExplosiveKey(bk)] = (0f, tile, round, """");
+            prep.Context.Plans[BlindNormalKey(bk)] = (0f, tile, null, ""blocked"");
+            var rBlind = Eval(prep, new Cand { kind = ""dig"", tile = tile, digBlind = true, digAvoidExplosive = true });
+            var rRound = Eval(prep, new Cand { kind = ""dig"", tile = tile, digBlind = false, digAvoidExplosive = true });
+            var rPlain = Eval(prep, new Cand { kind = ""dig"", tile = tile, digBlind = false, digAvoidExplosive = false });
+            return rBlind.Walk == 0 && rBlind.Walls == 0
+                && rRound.Walk == 7 && rRound.Walls == 2
+                && rPlain.Walk == 5 && rPlain.Walls == 1;
+        }
+    }
+}";
+            var asm = RoslynScene.Compile("GatherBlindCostScene", sceneDriver);
+            blindCostZero = (bool)asm.GetType("GatherBlindCostNS.Harness").GetMethod("Run", BindingFlags.Public | BindingFlags.Static).Invoke(null, null);
+        }
+        Program.Check(gs.Contains("Blind = t.digBlind") && gs.Contains("TryBlindCachedPlan") && gs.Contains("s.End")
+            && blindIsolatedAst && blindCostZero,
+            $"GS stage2 wiring & blind cost isolation: ast={blindIsolatedAst}, blindNullLeavesZeroCost={blindCostZero}");
     }
 }

@@ -1328,14 +1328,14 @@ public static class AIBaseArea
     // ------------------------------------------------------------------ the report's area fields (11.1) — C7
 
     /// <summary>
-    /// 11.1 (AIBase.ReportFields, inside "base":{…}): ",\"area\":…" and, with open questions, ",\"area_ask\":[…]" — "" with the
-    /// switch off (basearea.off) or without a record of the base point now (the report byte for byte as before).
+    /// 11.1 (the report's "base":{…} area fields, AIBaseAreaReport.FieldsOf): the main base's range record read now — null with the
+    /// switch off (basearea.off) or without a record of the base point now (no area fields).
     /// </summary>
-    public static string ReportPart(Func<string, string> esc)
+    public static BaseAreaFact ReportFact()
     {
-        if (!On || _set == null || _world == null || _world != AIPlayerSpikeMod.WorldId) return "";
+        if (!On || _set == null || _world == null || _world != AIPlayerSpikeMod.WorldId) return null;
         var rec = Live(Main);
-        return rec == null ? "" : AIBaseAreaReport.Fields(rec, UnixSec, WallAndStop(), esc, _maps.TryGetValue(Main, out var m) ? m : null, NoticeNow());   // D1 하4: the map tells a wide base zone
+        return rec == null ? null : BaseAreaFact.Of(rec, UnixSec, WallAndStop(), _maps.TryGetValue(Main, out var m) ? m : null, NoticeNow());   // D1 하4: the map tells a wide base zone
     }
     // the report's area_notice: the open notice of the main base (what was said, seconds ago); null when none or past its time
     static (string said, long agoS)? NoticeNow()
@@ -1364,52 +1364,45 @@ public static class AIBaseArea
     /// <summary>
     /// The host stops the base range recognition (the host's '/ai base 범위 멈춤', the answer's base area_stop — AIBaseAreaStopApply):
     /// the open questions closed ("stopped"), a judgement on its way ended (its late answer dropped), the watch reset, the state saved
-    /// in base-areas.json. The range stays in use. Returns the lines to say; changed: it was on.
+    /// in base-areas.json. The range stays in use. Returns what came of it (its lines; Changed: it was on).
     /// </summary>
-    public static List<string> StopArea(string by, out bool changed)
+    public static BaseAreaReply StopArea(string by)
     {
-        changed = false;
-        if (!On || _set == null || _flow == null || _world != AIPlayerSpikeMod.WorldId) return new List<string> { "기지 범위를 아직 읽지 못해 지금은 멈출 수 없어(조금 뒤 다시)." };
+        if (!On || _set == null || _flow == null || _world != AIPlayerSpikeMod.WorldId) return new BaseAreaReply(AIBaseAreaStop.Stop, BaseAreaReplyKind.NotRead, false);
         var rec = Live(Main);
         int zones = rec?.ZonesChosen.Count ?? 0, tiles = TilesNow();
-        if (_set.Stopped != null) return AIBaseAreaStop.StoppedLines(zones, tiles, true);
+        if (_set.Stopped != null) return new BaseAreaReply(AIBaseAreaStop.Stop, BaseAreaReplyKind.AlreadyStopped, false, zones, tiles);
         _set.Stopped = new AreaStopped { Unix = UnixSec, By = by ?? "host" };
         int closed = 0; foreach (var r in _set.Bases) closed += AIBaseAreaStop.CloseAsks(r);
         _flow.Bump(Kind.Name, Main, "area stopped");
         WatchReset(); _heldAsk = null;
         Save(null, null);
-        changed = true;
         Log($"recognition stopped by {by}: questions closed {closed}, the range kept (zones {zones}, {tiles} tiles)");
-        return AIBaseAreaStop.StoppedLines(zones, tiles, false);
+        return new BaseAreaReply(AIBaseAreaStop.Stop, BaseAreaReplyKind.Stopped, true, zones, tiles);
     }
     /// <summary>The recognition on again ('/ai base 범위 켜기', the answer's base area_start): the state cleared, the watch from its start, one judgement.</summary>
-    public static string StartArea(string by, out bool changed)
+    public static BaseAreaReply StartArea(string by)
     {
-        changed = false;
-        if (!On || _set == null || _flow == null || _world != AIPlayerSpikeMod.WorldId) return "기지 범위를 아직 읽지 못해 지금은 켤 수 없어(조금 뒤 다시).";
-        if (_set.Stopped == null) return AIBaseAreaStop.StartedLine(true);
+        if (!On || _set == null || _flow == null || _world != AIPlayerSpikeMod.WorldId) return new BaseAreaReply(AIBaseAreaStop.Start, BaseAreaReplyKind.NotRead, false);
+        if (_set.Stopped == null) return new BaseAreaReply(AIBaseAreaStop.Start, BaseAreaReplyKind.AlreadyOn, false);
         _set.Stopped = null;
         WatchReset();
         Save(null, null);
         var p = BasePoint();
         var tr = _flow.Trigger(Kind, Main, p.x, p.y, JudgeWhy.HostAgain, NowMs);
-        changed = true;
         Log($"recognition started by {by}: the watch from its start, trigger T4 {tr}");
-        return AIBaseAreaStop.StartedLine(false);
+        return new BaseAreaReply(AIBaseAreaStop.Start, BaseAreaReplyKind.Started, true);
     }
 
     /// <summary>
     /// The range judged again for the host (the host's '/ai base 범위 다시': by "host", no order; the answer's base area_redo: by the
     /// member, from its host instruction, note the gist): the host's words kept as a note of the record (none without a record), one
     /// judgement (T4, the host gap; stopped: once, no question, still stopped), its result said by the mod when it comes. Returns the
-    /// line to say now.
+    /// line to say now (Changed: a judgement was started or joined; false: not read yet, the switch off, the trigger refused).
     /// </summary>
-    public static string Redo(string by, HostOrder from, string note) => Redo(by, from, note, out _);
-    /// <summary>Redo; applied: a judgement was started or joined (false: not read yet, the switch off, the trigger refused).</summary>
-    public static string Redo(string by, HostOrder from, string note, out bool applied)
+    public static BaseAreaReply Redo(string by, HostOrder from, string note)
     {
-        applied = false;
-        if (!On || _set == null || _flow == null || _world != AIPlayerSpikeMod.WorldIdNow) return "기지 범위를 아직 읽지 못해 지금은 다시 볼 수 없어(조금 뒤 다시).";
+        if (!On || _set == null || _flow == null || _world != AIPlayerSpikeMod.WorldIdNow) return new BaseAreaReply(AIBaseAreaStop.Redo, BaseAreaReplyKind.NotRead, false);
         by = string.IsNullOrEmpty(by) ? "host" : by;
         var p = BasePoint(); var rec = Live(Main);
         if (from != null && (!string.IsNullOrWhiteSpace(note) || !string.IsNullOrWhiteSpace(from.Text)))
@@ -1423,14 +1416,14 @@ public static class AIBaseArea
         }
         bool waiting = _flow.Waiting(Kind, Main, JudgeWhy.HostAgain, NowMs);   // a second redo joins the one already waiting
         var tr = _flow.Trigger(Kind, Main, p.x, p.y, JudgeWhy.HostAgain, NowMs);   // read from r 20
-        applied = tr != JudgeTrig.Refused;
+        bool applied = tr != JudgeTrig.Refused;
         if (applied)
         {
             var j = _flow.JobOf(Kind, Main);
             _redo = j.id >= 0 ? (Main, by, j.id, j.after) : ((string, string, int, bool)?)null;
         }
         Log($"trigger T4 host again ({by}): {tr}{(waiting ? " (already waiting)" : "")}{(_redo.HasValue ? $" — result said at #{_redo.Value.jobId}{(_redo.Value.after ? " +" : "")}" : "")}");
-        return AIBaseAreaReport.Again(tr, waiting, (_flow.NextAllowed(Kind, Main, JudgeWhy.HostAgain, NowMs) - NowMs) / 1000);
+        return new BaseAreaReply(AIBaseAreaStop.Redo, BaseAreaReplyKind.Judged, applied, trig: tr, waiting: waiting, waitSec: (_flow.NextAllowed(Kind, Main, JudgeWhy.HostAgain, NowMs) - NowMs) / 1000);
     }
 
     /// <summary>
@@ -1451,17 +1444,17 @@ public static class AIBaseArea
         }
         if (sub == "멈춤" || sub == "멈춰" || sub == "그만" || sub == "끄기")
         {
-            foreach (var line in StopArea("host", out _)) AIPlayerSpikeMod.Reply(line);
+            foreach (var line in StopArea("host").Lines()) AIPlayerSpikeMod.Reply(line);
             return;
         }
         if (sub == "켜기" || sub == "다시켜기" || sub == "다시" && sub2 == "켜기")
         {
-            AIPlayerSpikeMod.Reply(StartArea("host", out _));
+            AIPlayerSpikeMod.Reply(StartArea("host").FirstLine);
             return;
         }
         if (sub == "다시")
         {
-            AIPlayerSpikeMod.Reply(Redo("host", null, null));
+            AIPlayerSpikeMod.Reply(Redo("host", null, null).FirstLine);
             return;
         }
         if (sub == "여기" && (sub2 == "넣기" || sub2 == "빼기"))

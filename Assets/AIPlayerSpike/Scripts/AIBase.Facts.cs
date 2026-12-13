@@ -18,7 +18,6 @@ public static partial class AIBase
         var stock = new ReportStockFacts
         {
             AsOfUnix = f.Unix,
-            AsOfUnixMs = snap != null ? snap.AsOfUnixMs : f.Unix * 1000L,
             Scopes = new List<StockPart>(stockParts),
             Team = f.Team,
         };
@@ -28,9 +27,13 @@ public static partial class AIBase
         var worldBases = f.WorldBases ?? new List<(string id, bool main, int x, int y, long unix, string by)>();
         stock.Base = new StockBaseFacts
         {
-            Where = f.BaseText ?? "",
+            HasWhere = true,
+            MainSet = f.BaseMainSet,
+            MainX = f.BaseTile.x,
+            MainY = f.BaseTile.y,
+            MainBy = f.BaseMainBy ?? "",
             Distance = (int)math.round(math.distance(pos.xz, (float2)f.BaseTile)),
-            AreaPart = f.BaseAreaPart ?? "",
+            Area = f.BaseArea,
         };
         foreach (var ob in worldBases)
         {
@@ -129,7 +132,7 @@ public static partial class AIBase
                 }
                 areaLines.Add(new StockChestAreaLine
                 {
-                    AreaText = AIChestAreas.Text(a, c => new int2(c.X, c.Y), pos.xz, false),
+                    Area = AIChestAreas.Fact(a, c => new int2(c.X, c.Y), pos.xz),
                     OpenedCount = opened,
                     FoodChests = foodChests,
                     Foods = new List<string>(foods),
@@ -159,7 +162,7 @@ public static partial class AIBase
                 if (inView) existing.InView = true;
                 return;
             }
-            var row = new StockStationRow { Key = key, Kind = kind, Id = id, X = x, Y = y, HasTile = true, InView = inView };
+            var row = new StockStationRow { Key = key, Kind = kind, Id = id, X = x, Y = y, InView = inView };
             stationByKey[key] = row;
             stock.Stations.Add(row);
         }
@@ -198,7 +201,7 @@ public static partial class AIBase
                 if (stationByKey.TryGetValue(sKey, out var es)) es.InView = true;
                 else if (stationByKey.TryGetValue(pKey, out var ep)) ep.InView = true;
                 else if (viewOnlyIds.Add(nid))
-                    stock.Stations.Add(new StockStationRow { Key = "", Kind = "station", Id = nid, X = 0, Y = 0, HasTile = false, InView = true });
+                    stock.Stations.Add(new StockStationRow { Key = "", Kind = "station", Id = nid, X = 0, Y = 0, InView = true });
             }
         }
 
@@ -217,39 +220,36 @@ public static partial class AIBase
             stock.BagStorable.Add(new StockBagStorable { Item = name, Count = bagCounts[name] });
 
         // inventory_actions (single source chest_ids from f.StockSnap.Chests + WorldBases)
-        var inv = new StockInventoryFacts { Equipment = AIInventory.PromptLine(server, player) };
+        var inv = new StockInventoryFacts { Worn = AIInventory.WornFacts(server, player), EquipmentTail = AIInventory.EquipmentTail(server, player) };
         int mainStart = AIInventory.MainStart(server, player), mainEnd = AIInventory.MainEnd(server, player);
         for (int i = mainStart; i < mainEnd; i++)
         {
             if (AIInventory.Read(server, player, i, out var a) && a.objectID != ObjectID.None)
             {
-                inv.BagSlots.Add(new StockBagSlotFact
-                {
-                    Slot = i,
-                    Item = a.objectID.ToString(),
-                    Variation = a.variation,
-                    State = AIGearState.SlotFacts(a),
-                    Count = AIInventory.Quantity(a),
-                });
+                inv.BagSlots.Add(AIGearState.BagSlot(i, a, AIInventory.Quantity(a), usable: AIInventory.UseKind(AIInventory.Info(a))));
             }
         }
         var idAreas = AIChestAreas.Split(stock.Chests, c => new int2(c.X, c.Y), null);
         if (idAreas == null)
         {
             foreach (var c in stock.Chests)
-                stock.ChestIds.Add(new StockChestIdRow { Id = $"chest:{c.X},{c.Y}", Desc = c.Id + (!c.Opened ? ", 안 열어 봄" : "") });
+                stock.ChestIds.Add(new StockChestIdRow { Id = $"chest:{c.X},{c.Y}", Kind = StockChestIdKind.Chest, ObjectId = c.Id, Opened = c.Opened });
         }
         else
         {
             foreach (var a in idAreas)
-                stock.ChestIds.Add(new StockChestIdRow { Id = a.id, Desc = $"구역 상자 {a.items.Count}개" });
+                stock.ChestIds.Add(new StockChestIdRow { Id = a.id, Kind = StockChestIdKind.Area, AreaCount = a.items.Count });
         }
         foreach (var b in worldBases)
         {
             stock.ChestIds.Add(new StockChestIdRow
             {
                 Id = AIBasePick.Of(b.id, b.x, b.y),
-                Desc = AIBasePick.Desc(b.main, b.x, b.y, (int)math.round(math.distance(pos.xz, new float2(b.x, b.y)))),
+                Kind = StockChestIdKind.Base,
+                Main = b.main,
+                X = b.x,
+                Y = b.y,
+                Dist = (int)math.round(math.distance(pos.xz, new float2(b.x, b.y))),
             });
         }
         inv.ChestIds = stock.ChestIds;
@@ -282,7 +282,9 @@ public static partial class AIBase
                     Key = best.Key,
                     IsChestArea = true,
                     Dist = best.Dist,
-                    Text = $"{best.Key} 공용 상자, {best.Dist:F0}칸 — {a.id} 구역의 상자 {a.items.Count}개 중 가장 가까운 것{(inMain ? ", 기지 안" : "")}",
+                    AreaId = a.id,
+                    AreaCount = a.items.Count,
+                    InMain = inMain,
                 });
             }
         }
@@ -291,13 +293,13 @@ public static partial class AIBase
             foreach (var c in stock.Chests)
             {
                 bool inMain = !string.IsNullOrEmpty(c.BaseId) && c.BaseId == mainBaseId;
-                string ago = c.SeenUnix > 0 ? $", {AIReportStock.Ago(c.SeenUnix, f.Unix)}에 봄" : "";
                 stock.PlaceChests.Add(new StockPlaceChestRow
                 {
                     Key = c.Key,
                     IsChestArea = false,
                     Dist = c.Dist,
-                    Text = $"{c.Key} 공용 상자, {c.Dist:F0}칸{(inMain ? ", 기지 안" : "")}{ago}",
+                    InMain = inMain,
+                    SeenUnix = c.SeenUnix,
                 });
             }
         }

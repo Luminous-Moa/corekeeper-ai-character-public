@@ -179,10 +179,10 @@ public static class BaseAreaD1Tests
 
         // the game side: Waiting looked at before Trigger, the words from Core
         string src = Src("AIBaseArea.cs");
-        int at = src.IndexOf("public static string Redo(", StringComparison.Ordinal);   // '/ai base 범위 다시' and the answer's area_redo both
+        int at = src.IndexOf("public static BaseAreaReply Redo(", StringComparison.Ordinal);   // '/ai base 범위 다시' and the answer's area_redo both
         string body = at < 0 ? "" : src.Substring(at, Math.Min(3000, src.Length - at));
         int wi = body.IndexOf("_flow.Waiting(Kind, Main, JudgeWhy.HostAgain, NowMs)", StringComparison.Ordinal), ti = body.IndexOf("_flow.Trigger(Kind, Main, p.x, p.y, JudgeWhy.HostAgain", StringComparison.Ordinal);
-        Program.Check(wi > 0 && ti > wi && body.Contains("AIBaseAreaReport.Again(tr, waiting,") && !body.Contains("\"기지 범위: 다시 판단할게(전에 남긴 말도 함께 봐)\""),
+        Program.Check(wi > 0 && ti > wi && body.Contains("new BaseAreaReply(AIBaseAreaStop.Redo, BaseAreaReplyKind.Judged, applied, trig: tr, waiting: waiting,") && !body.Contains("\"기지 범위: 다시 판단할게(전에 남긴 말도 함께 봐)\""),
             "BASEAREAD1 D4 wiring: '/ai base 범위 다시' (AIBaseArea.Redo) looks at Waiting before Trigger and says AIBaseAreaReport.Again");
     }
 
@@ -284,7 +284,7 @@ public static class BaseAreaD1Tests
         Program.Check(!AIBaseAreaReport.Area(small, 1600, null, n).Contains("넓은 굴") && !AIBaseAreaReport.Area(host, 1600, null, m).Contains("넓은 굴") && !AIBaseAreaReport.Area(moved, 1600, null, m).Contains("넓은 굴"),
             "BASEAREAD1 하4: not told for a small base zone, a host range, or a map of another base point");
         string s = Src("AIBaseArea.cs");
-        Program.Check(s.Contains("AIBaseAreaReport.Fields(rec, UnixSec, WallAndStop(), esc, _maps.TryGetValue(Main, out var m) ? m : null, NoticeNow())")
+        Program.Check(s.Contains("BaseAreaFact.Of(rec, UnixSec, WallAndStop(), _maps.TryGetValue(Main, out var m) ? m : null, NoticeNow())")
                       && s.Contains("AIBaseAreaReport.Area(rec, UnixSec, WallAndStop(), _maps.TryGetValue(Main, out var bm) ? bm : null)"),
             "BASEAREAD1 하4 wiring: the report part and '/ai base 범위' give the judged map (and the a · d′ note with the stop line, 묶음 4)");
     }

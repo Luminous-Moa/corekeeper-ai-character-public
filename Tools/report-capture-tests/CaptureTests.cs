@@ -13,6 +13,7 @@ public static class CaptureTests
         TestCookCaptureReport();
         TestWorldGatherCapture();
         TestGearReadAndHeldShortageCapture();
+        TestObsPrepAndTeamExclusionCapture();
     }
 
     static void TestSmeltCaptureCanDo()
@@ -28,42 +29,21 @@ public static class CaptureTests
             ? new[] { ObjectID.CopperBar, ObjectID.Glass, ObjectID.TinBar }
             : new[] { ObjectID.CopperBar };
         AISmelt.OnRecipe = (_, id, item) => item == ObjectID.CopperBar ? bar : null;
-        AISmelt.OnUnsupportedWhy = (_, id, item) => item == ObjectID.Glass ? "태그 레시피" : null;
+        AISmelt.OnUnsupported = (_, id, item) => item == ObjectID.Glass ? new SmeltUnsupported { Kind = SmeltUnsupportedKind.Tag, Tag = "Fuel", Material = "Coal" } : null;
         AISmelt.OnSlotRoom = (_, e, slot, unit) => e == liveEnt && slot == 0 ? 777 : 0;
-        AISmelt.OnMaterials = (k, mat) => (bag: 10, chests: 5, word: AIStockScope.NearSmeltLabel, unseen: "안을 모르는 상자 1개((2,3))");
+        var unseenChest = new StockChest { Key = "chest:InventoryChest@2,3", X = 2, Y = 3 };
+        AISmelt.OnMaterials = (k, mat) => (bag: 10, chests: 5, unseen: new List<StockChest> { unseenChest });
 
         var known = new List<AISmelt.Known>();
         // Index 0: live furnace (live != null -> uses SlotRoom)
-        known.Add(new AISmelt.Known
-        {
-            key = "station:Furnace@1,0",
-            id = ObjectID.Furnace,
-            tile = new int2(1, 0),
-            live = new AISmelt.Live { entity = liveEnt },
-            view = new SmeltView { Key = "station:Furnace@1,0", Station = "Furnace", InputItem = "CopperOre", InputN = 10, TimerLeft = 3f, Visible = true, SeenUnix = 1000 },
-        });
+        known.Add(TestCaptureInputs.SmeltKnown("station:Furnace@1,0", ObjectID.Furnace, 1, 0, liveEnt,
+            new SmeltView { Key = "station:Furnace@1,0", Station = "Furnace", InputItem = "CopperOre", InputN = 10, TimerLeft = 3f, Visible = true, SeenUnix = 1000 }));
         // Index 1: remembered furnace (live == null -> uses AISmeltRules.RememberedInputRoom)
         var memView = new SmeltView { Key = "station:SmelterKiln@2,0", Station = "SmelterKiln", InputItem = "CopperOre", InputN = 15, TimerLeft = 4f, Visible = false, SeenUnix = 996 };
-        known.Add(new AISmelt.Known
-        {
-            key = "station:SmelterKiln@2,0",
-            id = ObjectID.SmelterKiln,
-            tile = new int2(2, 0),
-            live = null,
-            view = memView,
-        });
+        known.Add(TestCaptureInputs.SmeltKnown("station:SmelterKiln@2,0", ObjectID.SmelterKiln, 2, 0, null, memView));
         // Indices 2..6: total 7 stations to verify 6-station cap
         for (int i = 2; i < 7; i++)
-        {
-            known.Add(new AISmelt.Known
-            {
-                key = $"station:SmelterKiln@{i + 1},0",
-                id = ObjectID.SmelterKiln,
-                tile = new int2(i + 1, 0),
-                live = null,
-                view = null,
-            });
-        }
+            known.Add(TestCaptureInputs.SmeltKnown($"station:SmelterKiln@{i + 1},0", ObjectID.SmelterKiln, i + 1, 0));
 
         var emptyRes = AISmelt.CaptureCanDo(world, player, null);
         var res = AISmelt.CaptureCanDo(world, player, known);
@@ -76,21 +56,23 @@ public static class CaptureTests
         var supportedRow = st0.Rows.Find(r => r.Output == "CopperBar");
         var unsupportedRow = st0.Rows.Find(r => r.Output == "Glass");
         Program.Check(st0.Rows.Count == 2
-            && supportedRow != null && supportedRow.UnsupportedWhy == null
-            && unsupportedRow != null && unsupportedRow.UnsupportedWhy == "태그 레시피"
+            && supportedRow != null && supportedRow.Unsupported == null
+            && unsupportedRow != null && unsupportedRow.Unsupported != null && unsupportedRow.Unsupported.Kind == SmeltUnsupportedKind.Tag
+            && unsupportedRow.Unsupported.Tag == "Fuel" && unsupportedRow.Unsupported.Material == "Coal"
             && !st0.Rows.Exists(r => r.Output == "TinBar"),
-            "RC2 AISmelt.CaptureCanDo emits UnsupportedWhy rows and skips null-why recipes");
+            "RC2 AISmelt.CaptureCanDo emits Unsupported rows (the kind, tag and material) and skips supported-null recipes");
 
         var st1 = res[1];
         var memRow = st1.Rows[0];
         Program.Check(AISmelt.SlotRoomCalls == 1
             && supportedRow.InputRoom == 777
             && memRow.InputRoom == expectedMemRoom
-            && supportedRow.ChestWord == AIStockScope.NearSmeltLabel
+            && supportedRow.ChestScope == AIStockScope.NearKind.Smelt
             && supportedRow.Bag == 10 && supportedRow.Chests == 5
-            && supportedRow.Unseen.Contains("(2,3)")
+            && supportedRow.Unseen.Count == 1 && supportedRow.Unseen[0].X == 2 && supportedRow.Unseen[0].Y == 3
+            && AIStockScope.UnseenWords(supportedRow.Unseen) == "안을 모르는 상자 1개((2,3))"
             && supportedRow.LeftNow > 0f && res[2].Rows[0].LeftNow == 0f,
-            "RC3 AISmelt.CaptureCanDo branches live SlotRoom vs RememberedInputRoom and passes AIStockScope.NearSmeltLabel");
+            "RC3 AISmelt.CaptureCanDo branches live SlotRoom vs RememberedInputRoom and keeps the near-smelt scope and the unseen chests");
     }
 
     static void TestSmeltCaptureStations()
@@ -161,7 +143,7 @@ public static class CaptureTests
         // Case A: HungerCD absent x bagFoodCount (1 vs 0) with another member's output in an in-view pot
         AICook.InViewPotsList = new List<AICook.PotView>
         {
-            new AICook.PotView { tile = new int2(1, 2), outN = 2, Empty = true, Text = "CookingPot (1,2)", useKind = PotUseKind.Use, outputMine = false },
+            new AICook.PotView { tile = new int2(1, 2), outN = 2, Empty = true, Look = new PotLook { Id = "CookingPot", X = 1, Y = 2, OutId = "CookedSoup", OutN = 2 }, outputMine = false },
         };
         AIInventory.MainBag = new List<ContainedObjectsBuffer>();
         var invEmpty = new Dictionary<ObjectID, int>();
@@ -182,11 +164,12 @@ public static class CaptureTests
         // Case C: SelectCookPairs full-bag-only vs split main slots + MemPots Avoid/AgoText formatting
         AICook.InViewPotsList = new List<AICook.PotView>
         {
-            new AICook.PotView { tile = new int2(4, 4), outN = 0, Empty = true, Text = "CookingPot (4,4)", useKind = PotUseKind.Use, outputMine = false },
+            new AICook.PotView { tile = new int2(4, 4), outN = 0, Empty = true, Look = new PotLook { Id = "CookingPot", X = 4, Y = 4 }, outputMine = false },
         };
-        AICook.S.pots["pot:sec"] = new AICook.PotMem { tile = new int2(1, 1), seenUnix = 9955, last = "비어 있음", avoid = "" };
-        AICook.S.pots["pot:min"] = new AICook.PotMem { tile = new int2(2, 2), seenUnix = 9700, last = "출력 CookedSoup 1", avoid = "피할 구역", outN = 0, busy = true };
-        AICook.S.pots["pot:hr"] = new AICook.PotMem { tile = new int2(3, 3), seenUnix = 2800, last = "비어 있음", avoid = "", busy = false };
+        var minLook = new PotLook { Id = "CookingPot", X = 2, Y = 2, Dist = 2.8f, InA = "HeartBerry", NA = 1 };
+        AICook.S.pots["pot:sec"] = new AICook.PotMem { tile = new int2(1, 1), seenUnix = 9955, lastLook = new PotLook { Id = "CookingPot", X = 1, Y = 1, Dist = 1.4f } };
+        AICook.S.pots["pot:min"] = new AICook.PotMem { tile = new int2(2, 2), seenUnix = 9700, lastLook = minLook, avoidUse = new PotUse { Kind = PotUseKind.Avoid, Stalled = true, By = "Grok" }, outN = 0, busy = true };
+        AICook.S.pots["pot:hr"] = new AICook.PotMem { tile = new int2(3, 3), seenUnix = 2800, busy = false };
 
         var fullBagInv = new Dictionary<ObjectID, int>
         {
@@ -209,15 +192,20 @@ public static class CaptureTests
         var memSec = bagOnlyRes.MemPots.Find(m => m.X == 1 && m.Y == 1);
         var memMin = bagOnlyRes.MemPots.Find(m => m.X == 2 && m.Y == 2);
         var memHr = bagOnlyRes.MemPots.Find(m => m.X == 3 && m.Y == 3);
+        string cookJson = AIReportWorld.CookField(new ReportWorldFacts { Unix = 10000, Cook = new CookFacts { MemPots = bagOnlyRes.MemPots } }, s => s);
 
         Program.Check(bagOnlyRes.Ingredients.Count == 2
             && bagOnlyRes.BestText == "HeartBerry+Mushroom x2" && bagOnlyRes.BestWhy == "배고픔 이득"
             && !bagOnlyRes.CanCook
             && mainSplitRes.BestText == "Mushroom+Mushroom x1" && mainSplitRes.CanCook
-            && memSec != null && memSec.AgoText == "45초 전" && memSec.Avoid == ""
-            && memMin != null && memMin.AgoText == "5분 전" && memMin.Avoid == "피할 구역"
-            && memHr != null && memHr.AgoText == "2시간 전",
-            "RC7 AICook.CaptureReport distinguishes full-bag vs main-slot cook pairs, filters non-ingredients, and formats MemPots AgoText/Avoid");
+            && memSec != null && memSec.SeenUnix == 9955 && memSec.Avoid == null
+            && memMin != null && memMin.SeenUnix == 9700 && memMin.Avoid != null && memMin.Avoid.Stalled && memMin.Avoid.By == "Grok"
+            && memMin.Last != null && !ReferenceEquals(memMin.Last, minLook) && memMin.Last.InA == "HeartBerry"
+            && memHr != null && memHr.SeenUnix == 2800 && memHr.Last == null
+            && cookJson.Contains("(1,1) 화면 밖, 45초 전에 봄: CookingPot (1,1) 1.4칸: 입력 [빈 칸, 빈 칸], 출력 빈 칸;")
+            && cookJson.Contains("(2,2) 화면 밖, 5분 전에 봄: CookingPot (2,2) 2.8칸: 입력 [HeartBerry 1, 빈 칸], 출력 빈 칸 — 한쪽 입력만 남아 멈춤(Grok가 넣음);")
+            && cookJson.Contains("(3,3) 화면 밖, 2시간 전에 봄: 상태 모름"),
+            "RC7 AICook.CaptureReport distinguishes full-bag vs main-slot cook pairs, filters non-ingredients, and captures MemPots SeenUnix/Avoid for CookField");
     }
 
     static void TestWorldGatherCapture()
@@ -248,7 +236,7 @@ public static class CaptureTests
         };
         AIFoodSource.Entries = new List<AIFoodSource.Entry>
         {
-            new AIFoodSource.Entry { info = new AIFoodSource.Info { food = ObjectID.Mushroom }, how = "땅에 난 Mushroom", pos = new float3(4f, 0f, -7f), dist = 5.4f },
+            new AIFoodSource.Entry { info = new AIFoodSource.Info { food = ObjectID.Mushroom, look = new FoodSourceLook { Kind = FoodSourceKind.Ground, Id = "Mushroom", Harvest = "Mushroom", N = 1, Hunger = 10 } }, pos = new float3(4f, 0f, -7f), dist = 5.4f },
         };
         AIDrops.Entries = new List<AIDrops.Entry>
         {
@@ -270,7 +258,8 @@ public static class CaptureTests
         AIReportWorldGather.CaptureFoodSources(world, player, obs, gather, out var vis, out var drp, out var lrn, out bool visFail, out bool lrnFail);
         Program.Check(AIMemory.LoadCalls == 1
             && !visFail && !lrnFail
-            && vis.Count == 1 && vis[0].How == "땅에 난 Mushroom"
+            && vis.Count == 1 && vis[0].Source != null && vis[0].Source.Kind == FoodSourceKind.Ground && vis[0].Source.Id == "Mushroom"
+            && vis[0].Source.Text == "땅에 난 Mushroom — 부수면 Mushroom가 떨어짐(배고픔 +10)"
             && lrn.Count == 2 && lrn[0].Source == "bigRoot" && lrn[0].Item == "HeartBerry" && lrn[1].Source == "HeartBerryPlant"
             && drp.Count == 1 && drp[0].Id == "GlowTulip" && drp[0].Hunger == 8
             && gather.Count == 3 && gather.Contains("Mushroom") && gather.Contains("HeartBerry") && gather.Contains("GlowTulip"),
@@ -314,7 +303,7 @@ public static class CaptureTests
             },
             KnownPots = new List<AICook.PotMem>
             {
-                new AICook.PotMem { id = ObjectID.CookingPot, tile = new int2(2, 0), seenUnix = 980, avoid = "보스" },
+                new AICook.PotMem { id = ObjectID.CookingPot, tile = new int2(2, 0), seenUnix = 980, avoidUse = new PotUse { Kind = PotUseKind.Avoid, Putting = true, By = "Grok" } },
             },
             MemoryStations = new List<AIMemory.Station>
             {
@@ -328,7 +317,7 @@ public static class CaptureTests
         Program.Check(placesSnap.EdgePlanActive
             && placesSnap.Outposts.Count == 1 && placesSnap.Outposts[0].Id == "base:2" && placesSnap.Outposts[0].By == "Claude"
             && placesSnap.FarmCount == 2 && Math.Abs(placesSnap.FarmMinDist - 5f) < 0.01f
-            && placesSnap.Pots.Count == 1 && placesSnap.Pots[0].InMain && placesSnap.Pots[0].Avoid == "보스"
+            && placesSnap.Pots.Count == 1 && placesSnap.Pots[0].InMain && placesSnap.Pots[0].Avoid != null && placesSnap.Pots[0].Avoid.Why == "Grok가 넣는 중"
             && placesSnap.Stations.Count == 2
             && placesSnap.Stations[0].Id == "WoodenWorkBench" && placesSnap.Stations[0].X == 4 && placesSnap.Stations[0].InMain
             && placesSnap.Stations[1].Id == "SalvageAndRepairStation" && placesSnap.Stations[1].X == 22 && !placesSnap.Stations[1].InMain
@@ -350,7 +339,7 @@ public static class CaptureTests
             BagStorable = new List<StockBagStorable> { new StockBagStorable { Item = "CopperOre", Count = 4 } },
             PlaceChests = new List<StockPlaceChestRow>
             {
-                new StockPlaceChestRow { Key = "chest:InventoryChest@2,0", Dist = 2f, Text = "chest:InventoryChest@2,0 공용 상자, 2칸" },
+                new StockPlaceChestRow { Key = "chest:InventoryChest@2,0", Dist = 2f },
             },
         };
         var rfWithPlan = new ReportFacts
@@ -420,7 +409,7 @@ public static class CaptureTests
             && wfWithPlan.Farm.CanFarm
             && wfWithPlan.Farm.SeedsInChests == AIReportStock.FarmSeedsCount(stockWithData)
             && wfWithPlan.Farm.NextRipeSeconds == 13
-            && wfWithPlan.HostDistance == 10
+            && wfWithPlan.Host.InWorld && wfWithPlan.Host.Distance == 10
             && wfWithPlan.Places.ChestLines.Count == 1
             && wfWithPlan.CanDo.CanHome && wfWithPlan.CanDo.CanStore && wfWithPlan.CanDo.CanCook
             && wfNoPlan.Farm.EmptyAll == -1 && !wfNoPlan.Farm.CanFarm
@@ -430,6 +419,17 @@ public static class CaptureTests
             && AIPlayerSpikeMod.Errors.Count == 0,
             "RC11 AIReportWorldGather.WorldFactsGather sets FarmFacts CanFarm and EmptyAll, SeedsInChests from AIReportStock.FarmSeedsCount, and CanHome/CanStore/CanCook");
 
+        // can_do.sleep: the report's one CanSleep read goes into the facts; the render reads those facts only
+        var rfBed = new ReportFacts { Unix = 5000, O = new AIObservation { pos = new float3(0f, 0f, 0f), hunger = 70 }, BaseTile = new int2(0, 0), Stock = new ReportStockFacts(), CanSleep = true };
+        var wfBed = AIReportWorldGather.WorldFactsGather(rfBed);
+        string cdBed = AIReportWorld.CanDoField(wfBed, false, x => x);
+        rfBed.CanSleep = false;
+        string cdBedAgain = AIReportWorld.CanDoField(wfBed, false, x => x);
+        string cdNoBed = AIReportWorld.CanDoField(wfNoPlan, false, x => x);
+        Program.Check(wfBed.CanDo.CanSleep && !wfNoPlan.CanDo.CanSleep && cdBed == cdBedAgain
+            && cdBed.EndsWith("\"recover_grave\":false,\"sleep\":true},") && cdNoBed.EndsWith("\"sleep\":false},"),
+            "RC11b WorldFactsGather carries ReportFacts.CanSleep to CanDo.CanSleep; can_do.sleep renders from those facts only (a later change of the gathered value does not reach it)");
+
         // Per-station exception isolation in AISmelt.CaptureCanDo & CaptureStations
         AISmelt.Reset();
         var sList = new List<AISmelt.Known>();
@@ -437,7 +437,7 @@ public static class CaptureTests
             sList.Add(new AISmelt.Known { key = $"station:Furnace@{i},0", id = ObjectID.Furnace, tile = new int2(i, 0), view = new SmeltView { InputItem = "CopperOre", InputN = 5 } });
         AISmelt.OnStationRecipes = (sw, sid) => new[] { ObjectID.CopperBar };
         AISmelt.OnRecipe = (sw, sid, sit) => new SmeltRecipe("CopperBar", "CopperOre", 5, 4f);
-        AISmelt.OnMaterials = (sk, smat) => sk.key == "station:Furnace@2,0" ? throw new InvalidOperationException("bad smelt") : (10, 0, "", "");
+        AISmelt.OnMaterials = (sk, smat) => sk.key == "station:Furnace@2,0" ? throw new InvalidOperationException("bad smelt") : (10, 0, new List<StockChest>());
         AISmelt.OnInputRecipe = (sw, sid, sv) => new SmeltRecipe("CopperBar", "CopperOre", 5, 4f);
         var cdIso = AISmelt.CaptureCanDo(world, player, sList);
         AISmelt.OnInputRecipe = (sw, sid, sv) => sv == sList[6].view ? throw new InvalidOperationException("7th fail") : new SmeltRecipe("CopperBar", "CopperOre", 5, 4f);
@@ -463,14 +463,14 @@ public static class CaptureTests
         var world = new World();
         var playerNoBuf = world.EntityManager.New();
         bool readNoBuf = AIGearState.TryRead(world, playerNoBuf, out var itemsNoBuf);
-        var rfNoBuf = new ReportFacts { Unix = 1000, O = new AIObservation(), GearItems = itemsNoBuf };
+        var rfNoBuf = TestCaptureInputs.GearReportFacts(itemsNoBuf);
         var gearNoBuf = AIMaintenance.GearFactsGather(world, playerNoBuf, rfNoBuf);
         string jsonNoBuf = AIReportGear.BridgeJson(gearNoBuf, s => s);
         Program.Check(!readNoBuf && itemsNoBuf == null && gearNoBuf.Inventory == null && jsonNoBuf.Contains("\"has_damaged_gear\":null"),
             "RC13 missing ContainedObjectsBuffer yields TryRead=false, Inventory=null, and has_damaged_gear:null");
 
         // Even if a non-null empty item list is passed while ContainedObjectsBuffer is absent, ReadInventorySnapshot returns null
-        var gearMissingBufDirect = AIMaintenance.GearFactsGather(world, playerNoBuf, new ReportFacts { Unix = 1000, O = new AIObservation(), GearItems = new List<GearItem>() });
+        var gearMissingBufDirect = AIMaintenance.GearFactsGather(world, playerNoBuf, TestCaptureInputs.GearReportFacts(new List<GearItem>()));
         Program.Check(gearMissingBufDirect.Inventory == null,
             "RC13b ReadInventorySnapshot returns null when ContainedObjectsBuffer is absent");
 
@@ -484,19 +484,19 @@ public static class CaptureTests
         AIInventory.GearSlotsList = new List<(string, int, ObjectType)> { ("head", 2, ObjectType.Helm) };
 
         bool readHealthy = AIGearState.TryRead(world, player, out var itemsHealthy);
-        var gearHealthy = AIMaintenance.GearFactsGather(world, player, new ReportFacts { Unix = 1000, O = new AIObservation(), GearItems = itemsHealthy });
+        var gearHealthy = AIMaintenance.GearFactsGather(world, player, TestCaptureInputs.GearReportFacts(itemsHealthy));
         string jsonHealthy = AIReportGear.BridgeJson(gearHealthy, s => s);
         Program.Check(readHealthy && gearHealthy.Inventory != null && !gearHealthy.Inventory.HasDamagedGear && jsonHealthy.Contains("\"has_damaged_gear\":false"),
             "RC14 completely readable healthy bag yields has_damaged_gear:false");
 
         // 3. Valid slot read failure in main bag or gear slots -> Inventory == null, has_damaged_gear: null
         AIInventory.OnReadFailSlot = slot => slot == 1;
-        var gearMainFail = AIMaintenance.GearFactsGather(world, player, new ReportFacts { Unix = 1000, O = new AIObservation(), GearItems = itemsHealthy });
+        var gearMainFail = AIMaintenance.GearFactsGather(world, player, TestCaptureInputs.GearReportFacts(itemsHealthy));
         AIInventory.OnReadFailSlot = slot => slot == 2;
-        var gearWornFail = AIMaintenance.GearFactsGather(world, player, new ReportFacts { Unix = 1000, O = new AIObservation(), GearItems = itemsHealthy });
+        var gearWornFail = AIMaintenance.GearFactsGather(world, player, TestCaptureInputs.GearReportFacts(itemsHealthy));
         AIInventory.OnReadFailSlot = null;
         AIInventory.OnGearSlots = (_, __) => throw new InvalidOperationException("gear slots read error");
-        var gearSlotsEx = AIMaintenance.GearFactsGather(world, player, new ReportFacts { Unix = 1000, O = new AIObservation(), GearItems = itemsHealthy });
+        var gearSlotsEx = AIMaintenance.GearFactsGather(world, player, TestCaptureInputs.GearReportFacts(itemsHealthy));
         AIInventory.OnGearSlots = null;
         Program.Check(gearMainFail.Inventory == null && AIReportGear.BridgeJson(gearMainFail, s => s).Contains("\"has_damaged_gear\":null")
             && gearWornFail.Inventory == null && AIReportGear.BridgeJson(gearWornFail, s => s).Contains("\"has_damaged_gear\":null")
@@ -506,7 +506,7 @@ public static class CaptureTests
         // 4. Bag with damaged item -> Inventory != null, has_damaged_gear: true
         buf[0] = new ContainedObjectsBuffer { objectID = ObjectID.CopperMiningPick, amount = 10 };
         bool readDamaged = AIGearState.TryRead(world, player, out var itemsDamaged);
-        var gearDamaged = AIMaintenance.GearFactsGather(world, player, new ReportFacts { Unix = 1000, O = new AIObservation(), GearItems = itemsDamaged });
+        var gearDamaged = AIMaintenance.GearFactsGather(world, player, TestCaptureInputs.GearReportFacts(itemsDamaged));
         string jsonDamaged = AIReportGear.BridgeJson(gearDamaged, s => s);
         Program.Check(readDamaged && gearDamaged.Inventory != null && gearDamaged.Inventory.HasDamagedGear && jsonDamaged.Contains("\"has_damaged_gear\":true"),
             "RC16 bag with worn item yields has_damaged_gear:true");
@@ -523,7 +523,7 @@ public static class CaptureTests
         };
         AIMaintenance.States[owner] = new AIMaintenance.State
         {
-            LastResult = "수리 재료 부족 문장",
+            LastResultFact = new MaintenanceResultFact { Kind = MaintenanceResultKind.Shortage, Text = "수리 재료 부족 문장", GoalRev = 3 },
             LastResultRev = 3,
             LastShortage = shortMatch,
         };
@@ -535,14 +535,7 @@ public static class CaptureTests
                 new SideStep { At = "left", Do = "home", Slot = -1 },
             },
         };
-        var rfHeldMatch = new ReportFacts
-        {
-            Unix = 1000,
-            O = new AIObservation(),
-            GearItems = itemsDamaged,
-            MaintUse = AIMaintenanceRules.LastHide,
-            Goal = heldGoal,
-        };
+        var rfHeldMatch = TestCaptureInputs.GearReportFacts(itemsDamaged, 1000, AIMaintenanceRules.LastHide, heldGoal);
         var gearHeldMatch = AIMaintenance.GearFactsGather(world, player, rfHeldMatch);
 
         var shortWrongSlot = shortMatch.Clone(); shortWrongSlot.TargetSlot = 5;
@@ -553,14 +546,73 @@ public static class CaptureTests
         AIMaintenance.States[owner].LastShortage = shortWrongMode;
         var gearHeldWrongMode = AIMaintenance.GearFactsGather(world, player, rfHeldMatch);
 
-        Program.Check(gearHeldMatch.Maintenance.LastResult == ""
+        Program.Check(gearHeldMatch.Maintenance.Result == null
             && gearHeldMatch.Shortage != null && gearHeldMatch.Shortage.TargetSlot == 14 && gearHeldMatch.Shortage.Mode == "repair" && gearHeldMatch.Shortage.Items.Count == 1
             && gearHeldWrongSlot.Shortage == null
             && gearHeldWrongMode.Shortage == null,
-            "RC17 production ReadMaintenanceState carries shortage for matching held maintenance step under LastHide, keeps LastResult hidden, and rejects wrong slot/mode");
+            "RC17 production ReadMaintenanceState carries shortage for matching held maintenance step under LastHide, keeps Result hidden, and rejects wrong slot/mode");
 
         AIInventory.Reset();
         PugDatabase.Reset();
         AIMaintenance.Reset();
+    }
+
+    static void TestObsPrepAndTeamExclusionCapture()
+    {
+        var world = new World();
+        var player = world.EntityManager.New();
+        AIBrain.ResetObsStub();
+
+        // Production AIReportObsGather.ObsFactsGather captures structured CraftPrepEntry, StepRefFact GoalRef/ActiveGoalRef, and DigExploreFact.
+        var plainShort = CraftPrepEntry.CraftShortage("CopperPick", "목표 품목", true, "", 0f, 0f, 0f, true, AIStockScope.NearKind.Hand,
+            new[] { new CraftPrepShortageItem("CopperBar", 2) }, "", isPlainCurrentCraftShortage: true);
+        var stationNote = CraftPrepEntry.UpperStationPlaceBlocked("CopperPick", "목표 품목", "CopperWorkbench");
+        AIBrain.PrepFactsResult = new CraftPrepFacts(true, 6, 6, new[] { plainShort, stationNote }, false, null);
+        AIBrain.DigExploreResult = new DigExploreFact(true, 12, 18);
+        var prevGoal = StepRefFact.Of(new GoalRefFact(GoalKind.Gather, "CopperOre", true, "구리", 5, -1, -1, -1, -1, null, false, "", "", "", false));
+        AIBrain.ExecutionObsResult = new ExecutionObsFact("벽 파기 끝", "파들어가기", "k1", false, 5, prevGoal, 3, 100, 6, -1, StepRefFact.None, 0, "", null);
+        var rf = new ReportFacts
+        {
+            Goal = new GoalFacts { Real = true, Item = "CopperPick" },
+            PlanShortActiveOwnsGoal = true,
+            PlanShortCurrentMissing = new Dictionary<string, int>(StringComparer.Ordinal) { ["CopperBar"] = 2 },
+        };
+        var obs = AIReportObsGather.ObsFactsGather(world, player, rf);
+        string craftField = AIReportObs.CraftNeededField(obs.Prep, AIReportStock.Esc);
+        string obsSide = AIReportObs.BridgeJson(obs, AIReportStock.Esc);
+        string execField = AIReportObs.ExecutionField(obs.Execution, obs.Life, AIReportStock.Esc);
+        Program.Check(craftField == "\"craft_needed\":\"CopperPick(목표 품목): 가방에 CopperWorkbench 있으나 상위 제작대라 자동 놓기 안 함 — place로 놓아야 함\","
+            && obsSide == "{\"v\":1,\"suppressed_craft_items\":[\"CopperBar\"]}"
+            && execField == "\"execution_observation\":\"앞 목표 '구리(CopperOre) 5개 모으기' 실행 결과: 벽 파기 끝 / 채굴 탐험 누적: 판 벽 12개 · 시작점에서 18칸\",",
+            "RC18 production AIReportObsGather captures structured CraftPrepEntry, StepRefFact GoalRef, and DigExploreFact with suppression parity");
+
+        // Core AIReportStock.RenderTeam drives mutual exclusion on success and recovers outside-team paths on failure.
+        var teamFacts = new TeamFacts(
+            members: new[] { new BoardMember { Name = "Gemini", Index = 1, Now = "1/1 gather Wood", Where = "기지 2칸" } },
+            shownIds: new[] { "station:Furnace@1,0", "chest:InventoryChest@2,0" });
+        var stockFacts = new ReportStockFacts
+        {
+            AsOfUnix = 1000,
+            Team = teamFacts,
+            Chests = new List<StockChestRow>
+            {
+                new StockChestRow { Key = "chest:InventoryChest@2,0", Id = "InventoryChest", X = 2, Y = 0, BaseId = "base", Opened = true, OpenedUnix = 995, Free = 5, Slots = 18, ShownInTeam = true },
+            },
+            OutsideLines = new List<StockOutsideLine>
+            {
+                new StockOutsideLine { X = 30, Y = 30, Line = 0, Items = new Dictionary<string, int>(StringComparer.Ordinal) { ["Wood"] = 4 } },
+            },
+        };
+        var okTeam = AIReportStock.RenderTeam(stockFacts, AIReportStock.Esc, out Exception okErr);
+        var failTeam = AIReportStock.RenderTeam(stockFacts, _ => throw new InvalidOperationException("boom"), out Exception failErr);
+        string okChests = AIReportStock.BaseAndChestsFields(stockFacts, AIReportStock.Esc, okTeam);
+        string failChests = AIReportStock.BaseAndChestsFields(stockFacts, AIReportStock.Esc, failTeam);
+        string bridgeAfter = AIReportStock.BridgeJson(stockFacts);
+        Program.Check(okErr == null && okTeam.Succeeded && !okChests.Contains("InventoryChest (2,0)")
+            && failErr != null && !failTeam.Succeeded && failChests.Contains("InventoryChest (2,0)")
+            && bridgeAfter.Contains("\"outside_lines\":[{\"at\":[30,30],\"line\":0,\"items\":{\"Wood\":4}}]"),
+            "RC19 Core AIReportStock.RenderTeam mutual exclusion and failure recovery preserve outside_lines");
+
+        AIBrain.ResetObsStub();
     }
 }

@@ -38,7 +38,7 @@ public static class WayMemoryTests
 
     public static void Run()
     {
-        SameKey(); AnyActivity(); Chooser(); LettingGo(); FarNoPath(); WayOut(); IndexSearch(); Saved(); LegacyEnumDeserialization(); SeedRows(); Entrance(); EndPlace(); HaltWayOut(); KindForKind(); ZeroStep(); Wiring();
+        SameKey(); AnyActivity(); Chooser(); LettingGo(); FarNoPath(); LiveNoPath(); WayOut(); IndexSearch(); Saved(); LegacyEnumDeserialization(); SeedRows(); Entrance(); EndPlace(); HaltWayOut(); KindForKind(); ZeroStep(); Wiring();
         ScaledRule(); TripStops(); PlanNoneCells(); Fills();
         MultiStrongestVerdict(); MultiInfiniteCapPriority(); MultiExpiredAndTieBreak();
     }
@@ -261,6 +261,46 @@ public static class WayMemoryTests
     }
 
     // WM5
+    static void LiveNoPath()
+    {
+        var m = new AIWayMemory(); var me = new Me { ToolV = 3 };
+        var tile = WayPlace.Tile(40, 0);
+        var ev = WayRing.Of(me, new[] { (40, 0) }, m.P.DestRing, false);
+        ev.FromKnown = true; ev.From = (0, 0); ev.FromRoom = 1; ev.InRange = true; ev.Tool = 3;
+        var r = N(m, me, tile, WayReason.NoPath, ev: ev);
+        int version = m.Ver, high = m.ToolHigh; bool dirty = m.Dirty;
+        bool Live(int x, int room)
+        {
+            me.B = (x, 0); me.R = room;
+            var paths = AIWayMemory.CaptureNoPaths(m, me);
+            return paths.errors == null && paths.live.Count == 1 && paths.live[0] == (r.Id, 40, 0);
+        }
+        Check(Live(0, 1) && Live(-1, 1) && Live(-60, 2), "live at 40, 41 and farther away in a different room");
+        Check(Live(12, 2) && !Live(13, 2) && Live(13, 0) && Live(13, 1) && Live(0, 1), "moved only beyond 12 in another known room with target in range");
+        me.Map[(40, 0)] = WayRing.Walk; me.T = 4.9f;
+        Check(Live(0, 1), "map comparison waits five seconds");
+        me.T = 5;
+        Check(!Live(0, 1), "changed map releases at comparison");
+        me.Map.Clear(); me.ToolV = 4;
+        Check(!Live(0, 1) && r.Live && r.CheckedAt == 0 && m.Ver == version && m.ToolHigh == high && m.Dirty == dirty && m.Asks == 0 && m.Checks == 0,
+            "tool and map checks do not mutate memory");
+
+        me.ToolV = 3;
+        var other = N(m, me, WayPlace.Tile(-3, 7), WayReason.NoPath,
+            ev: WayRing.Of(me, new[] { (-3, 7) }, m.P.DestRing, false));
+        N(m, me, WayPlace.Tile(2, 0), WayReason.NoPath, ev: new WayEvidence { MapRingKnown = true });
+        N(m, me, WayPlace.Tile(3, 0), WayReason.NoPath, ev: WayRing.Of(me, new[] { (4, 0) }, m.P.DestRing, false));
+        var bad = WayRing.Of(me, new[] { (5, 0) }, m.P.DestRing, false);
+        bad.RingTiles = m.P.DestRing + 1;
+        N(m, me, WayPlace.Tile(5, 0), WayReason.NoPath, ev: bad);
+        me.T += 5;
+        var (live, errors) = AIWayMemory.CaptureNoPaths(m, me);
+        Check(errors == null && live.Count == 2 && other.Id != r.Id && live.Contains((r.Id, 40, 0)) && live.Contains((other.Id, -3, 7)),
+            "only intact destination rings keep their own ID and tile");
+        var json = AIReportWorld.BridgeJson(new ReportWorldFacts { NoPathLive = live }, s => s);
+        Check(json.Contains($"[{r.Id},40,0]") && json.Contains($"[{other.Id},-3,7]"), "both live identities reach the report");
+    }
+
     static void FarNoPath()
     {
         var me = new Me { B = (0, 0), R = 3 }; var m = new AIWayMemory(); var at = WayPlace.Tile(20, 0);
@@ -516,15 +556,18 @@ public static class WayMemoryTests
         }
         var thing = new byte[10]; thing[AIMapWhy.Critter] = 1;
         WalkEnd F(WalkStop stop = WalkStop.None, SkillEnd end = SkillEnd.None) => new WalkEnd { Status = WalkEndStatus.Failed, Stop = stop, End = end, FailKey = "길 없음" };
-        bool ends = WayNotes.OfEnd(F(), true, false, false, false) == WayReason.Failed
-            && WayNotes.OfEnd(F(), false, false, false, false) == WayReason.None && WayNotes.OfEnd(F(), true, true, false, false) == WayReason.None && WayNotes.OfEnd(F(), true, false, true, false) == WayReason.None
-            && WayNotes.OfEnd(F(end: SkillEnd.Down), true, false, false, false) == WayReason.None && WayNotes.OfEnd(F(), true, false, false, true) == WayReason.None
-            && WayNotes.OfEnd(new WalkEnd { Status = WalkEndStatus.Done }, true, false, false, false) == WayReason.None && WayNotes.OfEnd(new WalkEnd { Status = WalkEndStatus.Cancelled }, true, false, false, false) == WayReason.None;
+        bool ends = WayNotes.OfEnd(F(), true, false, false) == WayReason.Failed
+            && WayNotes.OfEnd(F(), false, false, false) == WayReason.None && WayNotes.OfEnd(F(), true, true, false) == WayReason.None && WayNotes.OfEnd(F(), true, false, true) == WayReason.None
+            && WayNotes.OfEnd(F(end: SkillEnd.Down), true, false, false) == WayReason.None
+            && WayNotes.OfEnd(new WalkEnd { Status = WalkEndStatus.Done }, true, false, false) == WayReason.None && WayNotes.OfEnd(new WalkEnd { Status = WalkEndStatus.Cancelled }, true, false, false) == WayReason.None;
         // an act failed (a key, not a walk skill's own failure; a walk the blast filter held): ActFailed — not wait, a short action, a fall
         WalkEnd K(string key, SkillEnd end = SkillEnd.None) => new WalkEnd { Status = WalkEndStatus.Failed, ChoiceKey = key, RunKey = key, End = end, FailKey = "실패" };
-        bool acts = WayNotes.OfEnd(K("mine:5,5"), false, false, false, false) == WayReason.ActFailed && WayNotes.OfEnd(K("dig:5,5"), true, false, true, false) == WayReason.ActFailed
-            && WayNotes.OfEnd(K("wait"), false, false, false, false) == WayReason.None && WayNotes.OfEnd(K("step:left:2"), false, true, false, false) == WayReason.None
-            && WayNotes.OfEnd(K("mine:5,5", SkillEnd.Down), false, false, false, false) == WayReason.None && WayNotes.OfEnd(K("goto:x"), false, false, false, true) == WayReason.None;
+        bool acts = WayNotes.OfEnd(K("mine:5,5"), false, false, false) == WayReason.ActFailed && WayNotes.OfEnd(K("dig:5,5"), true, false, true) == WayReason.ActFailed
+            && WayNotes.OfEnd(K("wait"), false, false, false) == WayReason.None && WayNotes.OfEnd(K("wait:host:10"), false, false, false) == WayReason.None
+            && WayNotes.IsWaitKey("wait") && WayNotes.IsWaitKey("wait:host:10") && !WayNotes.IsWaitKey("waiter")
+            && AIWayMemory.ChoiceKindOf("wait", "wait:host:10") == WayChoiceKind.Skip && AIWayMemory.ChoiceKindOf("other", "wait:host:10") == WayChoiceKind.Skip
+            && WayNotes.OfEnd(K("step:left:2"), false, true, false) == WayReason.None
+            && WayNotes.OfEnd(K("mine:5,5", SkillEnd.Down), false, false, false) == WayReason.None;
         var p1 = WayNotes.PlaceOfEnd(new WalkEnd { ChoiceKey = "exit:4,5", RunKey = "travel:area:1:4,5" }); var p2 = WayNotes.PlaceOfEnd(new WalkEnd { ChoiceKey = "dig:7,8", RunKey = "dig:7,8" });
         var p3 = WayNotes.PlaceOfEnd(new WalkEnd { ChoiceKey = "goto:x", RunKey = "goto:x", Place = new WalkPlace { Kind = WalkPlaceKind.Tile, X = 1, Y = 2 } });
         var p4 = WayNotes.PlaceOfEnd(new WalkEnd { ChoiceKey = "inventory:errand_store:2,-12:7:0:18:5", RunKey = "inventory:errand_store:2,-12:7:0:18:5" });

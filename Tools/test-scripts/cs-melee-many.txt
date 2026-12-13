@@ -1,4 +1,4 @@
-# cs-melee-many — 근접여러마리 설계 4.2 장면(슬라임 2 + 1, 철 칼·철 갑옷: safetyheld 0, 판단기 0, many take weapon=melee (⑥m)). 한 파일 = 한 판. 활 없음.
+# cs-melee-many — 근접여러마리 설계 4.2 장면(슬라임 2 + 1, 철 칼·철 갑옷: safetyheld 0, many take weapon=melee (⑥m)). 한 파일 = 한 판. 활 없음.
 /ai upper off
 /ai gemini stop
 /ai gemini hold on

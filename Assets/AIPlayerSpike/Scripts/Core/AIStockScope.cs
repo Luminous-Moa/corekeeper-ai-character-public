@@ -35,7 +35,7 @@ public sealed class StockPart         // what one scope holds of every item
     public List<StockChest> In = new List<StockChest>();       // the chests counted (Summed of them)
     public List<StockChest> Unseen = new List<StockChest>();   // chests in scope whose contents no one read
     public List<StockChest> NoWay = new List<StockChest>();    // chests of the scope left out of Items: a walk found no way
-    public long ReadMs; public bool Stale, Read;                 // base scopes: the table's last read of that base
+    public bool Stale;                                          // base scopes: the table's stale mark of that base
     public int Count(string item) => item != null && Items.TryGetValue(item, out int n) ? n : 0;
 }
 
@@ -136,6 +136,13 @@ public static class AIStockScope
 
     // ---- words
     public static string At(StockChest c) => $"({c.X},{c.Y})";
+    // the chests' keys and places only, copied
+    public static List<StockChest> PlacesOf(IReadOnlyList<StockChest> chests)
+    {
+        var res = new List<StockChest>();
+        if (chests != null) foreach (var c in chests) if (c != null) res.Add(new StockChest { Key = c.Key, X = c.X, Y = c.Y, BaseId = c.BaseId });
+        return res;
+    }
     // "안을 모르는 상자 2개((8,-6) (-32,-1))" — at most UnseenShown places, the rest counted ("… 외 2개")
     // tail: words after a place (a named chest found with no way: AIStockWords.UnseenNoWay)
     public static string UnseenWords(IReadOnlyList<StockChest> unseen, Func<StockChest, string> tail = null)

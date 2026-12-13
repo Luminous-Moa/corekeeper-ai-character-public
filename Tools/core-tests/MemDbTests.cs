@@ -2,7 +2,7 @@
 // the real winsqlite3 P/Invoke path — Core/AISqlite.cs, AIMemDb.cs, AIMemWriter.cs, AIMemFeed.cs — and ExpRecorder's
 // MemSink. Every database is made under %TEMP%\memdb-tests-*; nothing reads or writes the game's AIPlayers.
 // Also two modes for the bridge reader's node test (Tools/ai-bridge/test/memdb.test.mjs):
-//   --memdb-e2e <root> <phase 1|2>     an ExpRecorder (its files under <root>/AIPlayers/W/claude) with the feed attached
+//   --memdb-e2e <root> <phase 1|2|orders|recovered-acts>  an ExpRecorder with the feed attached
 //   --memdb-stream <db> <world> <n> <ms>   n batches, one every ms, then stop (the node reader polls meanwhile)
 using System;
 using System.Collections.Generic;
@@ -38,19 +38,30 @@ public static class MemDbTests
         rec.MemSink = feed;   // after Load, as AIExperience attaches it
         feed.Session(rec.Sess, rec.Clock(), rec.Play);
         rec.ReplayLoadClose(); rec.ReplayLoadStart();   // as AIExperience.Rec does next (B1: Load's session_start, d {"play"} only)
-        if (phase == "1")
+        bool reopen = phase == "orders" || phase == "recovered-acts";
+        if (reopen)
+        {
+            if (phase == "orders") OrderRuns(rec);
+            else ActLogTests.SaveDamagedCounts(rec);
+            var reopened = new ExpRecorder(charDir, World, "claude") { Clock = () => clock++ };
+            reopened.Load();
+            reopened.MemSink = feed;
+            feed.Session(reopened.Sess, reopened.Clock(), reopened.Play);
+            reopened.ReplayLoadClose(); reopened.ReplayLoadStart();
+        }
+        else if (phase == "1")
         {
             var tok = new object();
             rec.GoalStart(tok, null, "gather:CopperOre", "gather", "CopperOre", 12, "host", new ExpCond { cell = "1,2", area = "Dirt" });
             rec.Event("chat", null, new[] { "player:호스트" }, "host", "{\"text\":\"구리 12개 모아줘\"}");
             feed.Begin("observe");
             feed.Cells("seen", new[] { 0, 0, 1, 0, 1, 1 }, clock);
-            feed.Cells("visited", new[] { 0, 0 }, clock);
+            feed.Cells("visited", new[] { 0, 0 }, clock, 4);
             feed.Chest("p1:7:1", "Chest", 1100, 10, 20, "contents", "opened", true, clock, 18, 16, new[] { new KeyValuePair<string, int>("CopperBar", 12), new KeyValuePair<string, int>("Wood", 5) }, new[] { 100, 101 });
             feed.Known("seen", new[] { "CopperOre", "Chest" }, new[] { 33, 1100 }, clock);
             feed.Known("held", new[] { "WoodMiningPick" }, new[] { 20 }, clock);
             feed.End();
-            rec.GoalEnd(tok, "구리 광석 12개를 모았다", "completed", null, 12, new ExpCond { cell = "1,2", area = "Dirt" });
+            rec.GoalEnd(tok, "구리 광석 12개를 모았다", "completed", "", 12, new ExpCond { cell = "1,2", area = "Dirt" });
         }
         else
         {
@@ -63,7 +74,66 @@ public static class MemDbTests
         Console.WriteLine($"E2E phase {phase}: flushed={ok} {w.StatusLine()} generation={w.Generation}");
         w.Stop(3000);
         w.Pump(m => Console.WriteLine("  note: " + m));
-        return ok ? 0 : 1;
+        return ok && (!reopen || w.ContiguousOk == w.Accepted && !w.Off) ? 0 : 1;
+    }
+
+    // Synthetic gameplay inputs, production order changes, step text, recorder, reload and writer.
+    private static void OrderRuns(ExpRecorder rec)
+    {
+        var orders = new AIHostOrders();
+        var request = new HostOrder { Id = 7, Text = "@Claude 밭에서 원기베리 15칸을 거두고 보관해 줘.", State = "받음" };
+        var host = new[] { "player:Luminous" };
+        var cond = new ExpCond { area = "Slime", cell = "0,-1" };
+        var farm = new PlanStep("farm", null, 15, "farm", mode: "harvest");
+        var store = new PlanStep("store", "HeartBerry", 0, "base");
+        const string src3 = "llm:claude#3", src5 = "llm:claude#5";
+        int[] Ids(string source) => orders.Carried(source).ConvertAll(o => o.Id).ToArray();
+        void Changed(HostOrder o, string was, string why, string wasSource) =>
+            rec.Event("order", rec.Open?.run, host, "llm", AIJoinEnd.OrderD(o.Text, was, o.State, why, o.State == "따름" ? 3 : 5,
+                o.State == "따름" ? "host_said" : "periodic", "Luminous", "", AIJoinEnd.OrderIdExtra(o.Id), ""));
+        void Plan(int report, string trigger, PlanStep step) =>
+            rec.Event("plan_result", rec.Open.run, null, "llm", "{\"result\":\"accepted\",\"report\":" + report
+                + ",\"trigger\":" + ExpJson.S(trigger) + ",\"decision\":\"set\",\"goal\":" + ExpJson.S(step.Text) + ",\"why\":\"\",\"say\":\"\",\"reason\":\"\",\"secs\":1}");
+
+        rec.Play = 1;
+        rec.Event("chat", null, host, "host", "{\"role\":\"host\",\"from\":\"Luminous\",\"text\":" + ExpJson.S(request.Text) + ",\"to\":[\"Claude\"],\"all\":false}");
+        orders.Add(request, Changed);
+        orders.ApplyAnswer("follow", null, "host_said", 7, false, OrderNoteValue.Of(""), "", Changed, null);
+        request.Source = src3;
+        var a = new object();
+        rec.GoalStart(a, null, "farm", "farm", "", farm.Count, src3, cond, 0, mode: farm.Mode, where: farm.Where);
+        int[] atSet = Ids(src3);
+        Plan(3, "host_said", farm);
+        foreach (var (x, y) in new[] { (14,-5), (14,-4), (15,-4), (15,-5), (15,-6), (15,-7), (16,-6), (16,-5), (16,-4), (17,-4), (17,-5), (17,-6) })
+            rec.ActOk("farm.harvest", "", "farm", x, y, "Dirt");
+
+        rec.Play = 10;
+        var carry = orders.ApplyAnswer("follow", null, "periodic", 7, false, OrderNoteValue.Of(""), "", Changed, null);
+        var before = Ids(src3);
+        foreach (var o in carry) o.Source = src5;
+        var replacement = new ExpEndExtra { tile = new[] { -1, -3 } };
+        replacement.SelectOrders(true, atSet, null, before, Ids(src3));
+        var b = new object();
+        rec.GoalStart(b, a, "store:HeartBerry", "store", store.Item, store.Count, src5, cond, 0, prevEnd: replacement);
+        Plan(5, "periodic", store);
+        var atStore = Ids(src5);
+        rec.Play = 12;
+        var stop = Ids(src5);
+        orders.CloseAll("멈춤", "/ai stop", "/ai stop", Changed);
+        var stopped = new ExpEndExtra { by = EndBy.Host };
+        stopped.SelectOrders(true, atStore, stop, null, Ids(src5));
+        rec.GoalEnd(b, "/ai stop", "cancelled", "", -1, cond, extra: stopped);
+
+        var c = new object(); var d = new object();
+        rec.GoalStart(c, null, "gather:Wood", "gather", "Wood", 4, "llm:claude#6", cond, 3);
+        rec.GoalStart(d, c, "gather:Wood", "gather", "Wood", 5, "llm:claude#7", cond, 4);
+        var none = new ExpEndExtra { got = 1 };
+        none.SelectOrders(true, Ids("llm:claude#7"), null, null, Ids("llm:claude#7"));
+        rec.GoalEnd(d, "남은 나무 없음", "blocked", "no_source", none.got, cond, extra: none);
+        var unstarted = new object();
+        rec.GoalStart(unstarted, null, "craft:CopperBar", "craft", "CopperBar", 1, "llm:claude#8", cond, -1);
+        rec.GoalEnd(unstarted, "재료 부족", "blocked", "cannot_craft", -1, cond, extra: new ExpEndExtra());
+        rec.GoalStart(new object(), null, "gather:CopperOre", "gather", "CopperOre", 3, "llm:claude#9", cond, 0);
     }
 
     // ------------------------------------------------------------------ stream mode (the node WAL test)
@@ -127,7 +197,7 @@ public static class MemDbTests
         C(AISqliteNative.Version().StartsWith("3."), $"MDB0 winsqlite3 loads by P/Invoke ({AISqliteNative.Version()}, {IntPtr.Size * 8}-bit, threadsafe {AISqliteNative.sqlite3_threadsafe()})");
         TeammateScene.SightTests.Run();
         Create(); Reopen(); Refusals(); R1Boundary(); R1RealLock(); AckLost(); RestartAfterFailure();
-        FilesUnchanged(); GoalAtomic(); Chests(); R3(); Ids(); CellsGrants(); Exposure(); FreshStart(); Unparsed(); SwitchWiring();
+        FilesUnchanged(); GoalAtomic(); OrderPersistence(); Chests(); R3(); Ids(); CellsGrants(); Exposure(); FreshStart(); Unparsed(); SwitchWiring();
         MemCatalogTests.Run();   // 단계 C: the catalog, schema 2, the chest-only views
         MemDbReviewTests.Run();   // the review of 2026-11-15: open failures, rejected counting, the load's end of a known run, receipts
         MemSessionTests.Run();   // 기억 SQLite B1: Load's session_start replayed after the attach (d {"play"} only), rejoins, the leave's session_end and the stop (U2)
@@ -328,7 +398,7 @@ public static class MemDbTests
         r.Down(new List<string> { "Slime" }, "hp 0", new ExpCond { cell = "0,0" });
         r.GoalStart(tok, tok, "gather:CopperOre", "gather", "CopperOre", 12, "host", new ExpCond());   // continue
         r.GoalStart(tok2, tok, "craft:CopperBar", "craft", "CopperBar", 2, "llm:plan", new ExpCond());   // replaces
-        r.GoalEnd(tok2, "취소됨", "cancelled", null, -1, new ExpCond());
+        r.GoalEnd(tok2, "취소됨", "cancelled", "", -1, new ExpCond());
     }
 
     private static string Files(string dir)
@@ -392,6 +462,60 @@ public static class MemDbTests
         w.Flush(5000);
         C(S(db, "SELECT outcome FROM goal_runs WHERE run_id = ?", runs[1][0]) == "cancelled", "MDB-B2 an ended run is not ended again (the first end stays)");
         w.Stop(2000);
+    }
+
+    private static void OrderPersistence()
+    {
+        string db = NewDb(out var root), dir = Path.Combine(root, "c");
+        var writer = W(db, sync: true);
+        try
+        {
+            var rec = Rec(dir);
+            rec.MemSink = new AIMemFeed(writer, "claude");
+            rec.ReplayLoadStart();
+            int saves = 0;
+            rec.Prof = (what, ms) => { if (what == "exp.state") saves++; };
+            AIMemBatch replacement = null;
+            writer.BeforeCommit = batch =>
+            {
+                if (!batch.Records.OfType<AIMemGoalRun>().Any(g => g.Outcome == "replaced")) return;
+                replacement = batch;
+                throw new IOException("test: roll back the replacement");
+            };
+            OrderRuns(rec);
+            C(replacement != null && writer.FailedBatch == replacement.Id && N(db, "SELECT COUNT(*) FROM goal_runs") == 1
+                && N(db, "SELECT COUNT(*) FROM goal_runs WHERE outcome IS NOT NULL OR summary_json IS NOT NULL") == 0
+                && N(db, "SELECT COUNT(*) FROM events WHERE kind = 'goal_end'") == 0 && File.ReadAllLines(rec.GoalsPath).Length == 4,
+                "MDB-Orders a failed replacement commits neither the farm end nor the store start, files continue independently");
+            C(saves == 10 && !File.ReadAllText(rec.StatePath).Contains("\"orders_") && !File.ReadAllText(rec.StateBak).Contains("\"orders_")
+                && !File.ReadLines(rec.EventsPath).Any(l => (l.Contains("\"kind\":\"goal_start\"") || l.Contains("\"kind\":\"goal_continue\"")) && l.Contains("\"orders_")),
+                "MDB-Orders only the five starts, one continue and four ends save state. Open runs never persist order snapshots");
+            writer.BeforeCommit = null;
+            C(writer.Flush(5000) && writer.ContiguousOk == writer.Accepted, "MDB-Orders retry commits the whole queue in order");
+            long committed = writer.Committed;
+            if (replacement != null) writer.Post(replacement);
+            C(writer.Duplicates == 1 && writer.Committed == committed && N(db, "SELECT COUNT(*) FROM events WHERE kind = 'goal_end'") == 4
+                && N(db, "SELECT COUNT(*) FROM events WHERE source_event_id IN (6,7) AND committed_sequence = (SELECT end_sequence FROM goal_runs WHERE goal_key = 'farm')") == 2,
+                "MDB-Orders replaying a committed replacement preserves one farm end and its store start in the same commit");
+
+            var reopened = Rec(dir);
+            reopened.MemSink = rec.MemSink;
+            reopened.ReplayLoadClose(); reopened.ReplayLoadClose();
+            string[] summaries = File.ReadAllLines(rec.GoalsPath);
+            var endEvents = File.ReadLines(rec.EventsPath).Where(l => l.Contains("\"kind\":\"goal_end\"")).ToArray();
+            using (var reader = Ro(db))
+            {
+                var rows = reader.Rows("SELECT e.payload_json,g.summary_json FROM goal_runs g JOIN events e ON e.event_id = g.end_event ORDER BY g.start_sequence");
+                C(rows.Count == 5 && summaries.SequenceEqual(rows.Select(r => r[1])) && summaries.SequenceEqual(rows.Select(r => r[0]))
+                    && endEvents.Length == 5 && endEvents.Select((line, i) => line.EndsWith("\"d\":" + summaries[i] + "}", StringComparison.Ordinal)).All(ok => ok),
+                    "MDB-Orders every goal_end body equals its file and DB summary including the single recovery");
+            }
+            C(N(db, "SELECT COUNT(*) FROM events WHERE kind = 'order' AND json_extract(payload_json,'$.id') = 7 AND source_event_id IN (3,9)") == 2
+                && summaries[0].Contains("\"orders_set\":[7],\"orders_end\":[7]") && summaries[1].Contains("\"orders_set\":[7],\"orders_end\":[7]")
+                && summaries[2].Contains("\"orders_set\":[],\"orders_end\":[]") && !summaries[3].Contains("\"orders_") && !summaries[4].Contains("\"orders_"),
+                "MDB-Orders event and instruction ids differ. Replacement and stop retain #7, continued run has [], unstarted and recovered runs omit ids");
+        }
+        finally { writer.Stop(2000); }
     }
 
     // B3 (design 13): a chest's contents per member, seen again from afar, emptied, removed and replaced
@@ -477,8 +601,8 @@ public static class MemDbTests
         f.Begin("observe"); f.Cells("seen", new[] { 1, 1 }, 200); f.Known("seen", new[] { "Slime" }, new[] { 9 }, 200); f.Known("held", new[] { "Slime" }, new[] { 9 }, 200); f.End();
         w.Flush(5000);
         C(N(db, "SELECT COUNT(*) FROM spatial_cells WHERE state = 'seen'") == 2 && N(db, "SELECT COUNT(*) FROM spatial_cells WHERE state = 'visited'") == 1, "MDB-B6 seen and visited cells kept apart");
-        C(N(db, "SELECT first_sequence FROM spatial_cells WHERE cx = 1 AND cy = 1 AND state = 'seen'") == 1 && N(db, "SELECT last_sequence FROM spatial_cells WHERE cx = 1 AND cy = 1 AND state = 'seen'") == 2 && N(db, "SELECT cell_size FROM spatial_cells LIMIT 1") == 4,
-            "MDB-B6 a cell seen again: first sequence kept, last moved; the cell size (4) is named");
+        C(N(db, "SELECT first_sequence FROM spatial_cells WHERE cx = 1 AND cy = 1 AND state = 'seen'") == 1 && N(db, "SELECT last_sequence FROM spatial_cells WHERE cx = 1 AND cy = 1 AND state = 'seen'") == 2 && N(db, "SELECT cell_size FROM spatial_cells LIMIT 1") == 1,
+            "MDB-B6 a cell seen again: first sequence kept, last moved; the default cell size (1) is named");
         C(N(db, "SELECT COUNT(*) FROM knowledge_grants WHERE grant_type = 'seen'") == 1 && N(db, "SELECT known_sequence FROM knowledge_grants WHERE grant_type = 'seen'") == 1 && N(db, "SELECT known_sequence FROM knowledge_grants WHERE grant_type = 'held'") == 2,
             "MDB-B6 the seen grant keeps its first evidence; held is its own grant");
         C(N(db, "SELECT COUNT(*) FROM knowledge_grants g JOIN events e ON e.event_id = g.evidence_event WHERE e.kind LIKE 'known_%' AND e.committed_sequence = g.known_sequence") == 2, "MDB-B6 each grant names its evidence event of the same commit");
@@ -568,7 +692,7 @@ public static class MemDbTests
     private static void SwitchWiring()
     {
         string scripts = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Assets", "AIPlayerSpike", "Scripts"));
-        var hooked = new[] { "AIBase.cs", "AIMemory.cs", "AIKnowledge.cs", "AIExperience.cs", "AIRecords.cs" };
+        var hooked = new[] { "AIBase.cs", "AIMemory.cs", "AITravel.cs", "AIKnowledge.cs", "AIExperience.cs", "AIRecords.cs" };
         int calls = 0; var bad = new List<string>();
         foreach (var f in hooked)
         {

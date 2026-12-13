@@ -13,6 +13,7 @@ import { STATES, situationsOf, retrieve, loadTable, DOWN_RADIUS, DOWN_RECENT_H }
 import { createSelector } from '../select.mjs';
 import { situationState, fallbackQueries, codeQueries } from '../front.mjs';
 import { vitalsFrom } from './vitals-fixture.mjs';
+import { goalFrom } from './goal-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const briefRaw = fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8');
@@ -163,7 +164,7 @@ const validV1 = vitalsFrom({
   // Scene 3: short fight_end (< 2s, endHp < 50%) -> R21 fallbackQueries about MushroomBrute
   const s3Rep = { trigger: 'fight_end', plan: { step: 1, of: 1, now: 'home', next: [] } };
   const s3Vf = { ...validV1, fights: [{ unix: 1796484398, ago_s: 2, secs: 1.4, top_enemy: 'MushroomBrute', enemies: { MushroomBrute: 1 }, fell: {}, downs: 0, damage: 72, end_hp: 48, max_hp: 120 }] };
-  const s3Fq = fallbackQueries(s3Rep, { vitalsFacts: s3Vf });
+  const s3Fq = fallbackQueries(s3Rep, { vitalsFacts: s3Vf, goalFacts: goalFrom(s3Rep) });
   ok(JSON.stringify(s3Fq) === '[{"q":"about","target":"MushroomBrute"},{"q":"goal","key":"g:home"}]',
     'VF14 scene 3 (short fight_end): fallbackQueries uses vitals_facts top_enemy', JSON.stringify(s3Fq));
 

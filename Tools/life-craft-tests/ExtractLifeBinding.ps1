@@ -1,8 +1,9 @@
-# The whole production AILife verbatim: cursor lifecycle, matching, binding, Resolve, quantity calculations and (since
-# 가방상자 실기2 검수 1, 2026-11-11) the life page assembly Compose with its Entries dispatch. The other branches' entries
-# (farm, cook, maintenance, rest) are boundaries in Stubs.cs; the craft branch is the production AICraft.LifeEntries.
+# The whole production AILife verbatim: goal sync, matching, binding, Resolve, quantity calculations, ExecuteStale and the
+# execution lifecycle (Starting / Ended with its result fact and repeated-failure queue).
 $lifeSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../Assets/AIPlayerSpike/Scripts/AILife.cs') -Raw -Encoding UTF8
-if ($lifeSource.IndexOf('    public static List<AICandidate> Compose(') -lt 0) { throw 'Production AILife.Compose not found' }
+foreach ($marker in @('    public static void Starting(', '    public static void Ended(')) {
+    if ($lifeSource.IndexOf($marker) -lt 0) { throw "Production AILife member not found: $marker" }
+}
 $generated = Join-Path $PSScriptRoot '.generated'
 New-Item -ItemType Directory -Force $generated | Out-Null
 [System.IO.File]::WriteAllText((Join-Path $generated 'LifeBindingSource.cs'),$lifeSource,[System.Text.UTF8Encoding]::new($false))

@@ -10,7 +10,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { viewFromJson, codeHashOf } from '../ai-bridge/scene-record.mjs';
 import { bridgeDir, cutFolder, loadScene, sceneIds, manifestOf, saveManifest, writeJson, checkKg } from './scene.mjs';
-import { diffReports, clockOnly, parseGList } from './firstreport.mjs';
+import { diffReports, clockOnly, parseGList, compareWireDirs, wireBodies, decodeWire } from './firstreport.mjs';
 import { splitPromptParts } from './facts.mjs';
 
 export const PROMPT_MODULES = ['select.mjs', 'select-retrieve.mjs', 'select-brief.mjs', 'recall-loop.mjs', 'memquery.mjs', 'memstore.mjs', 'memory.mjs', 'memderive.mjs', 'lastjoin.mjs'];
@@ -53,7 +53,7 @@ function openCut(t, run, id, sc) {
 }
 
 // form 'new': body.report / body.stock; 'mid': body.report_mid / body.stock (falls back to body.report); 'old': body.report_old / body.stock_old (each falls back to the new one). The side values
-// a tree's select may read (body.goal_facts) go to every tree: a tree that does not read them leaves them. The bridge's 'now' is
+// a tree's select may read (body.goal_facts, body.events_facts, etc.) go to every tree: a tree that does not read them leaves them. The bridge's 'now' is
 // the tree's own: its select.mjs asOfSec(body, recvAt) when it has one (body.report_unix), else the scene's nowSec (recvAt).
 // A tree with assemble.mjs builds the prompt with it (the bridge's own assembly, given the scene's blocks); an older tree with
 // the lines below, the same order. Returns {brief, turn, report (the one used), cut, chunks}.
@@ -78,13 +78,32 @@ export async function rebuildScene(t, run, id, sc, form = 'new', { strip = [] } 
   const report = stripPaths(form === 'old' && body.report_old ? body.report_old : form === 'mid' && body.report_mid ? body.report_mid : body.report || {}, strip);
   const stock = form === 'old' && body.stock_old ? body.stock_old : body.stock;
   const goalFacts = form === 'old' && body.goal_facts_old != null ? body.goal_facts_old : body.goal_facts;
+  const eventsFacts = form === 'old' && body.events_facts_old != null ? body.events_facts_old : body.events_facts;
   const vitalsFacts = form === 'old' && body.vitals_facts_old != null ? body.vitals_facts_old : body.vitals_facts;
+  const obsFacts = form === 'old' && body.obs_facts_old != null ? body.obs_facts_old : body.obs_facts;
   Object.assign(t.md.LINKS, si.links || {});
   const raw = briefRaw(t, si.memoryIndex, si.memTime);
   const whole = raw.split('{{name}}').join(sc.name);
   let brief = t.sb.isSlim(report) ? t.sb.slimBrief(whole) : whole;
   const ctx = sc.mem_state ? openCut(t, run, id, sc) : null;
-  if (ctx) ctx.view = si.widened_at_memory && t.game ? t.ret.viewForCall(t.game, viewFromJson(si.view0), report) : viewFromJson(si.view0);
+  const side = typeof t.sel.readSideBundle === 'function' && ((ctx && si.widened_at_memory && t.game) || si.on)
+    ? t.sel.readSideBundle({
+      stock,
+      goal_facts: goalFacts,
+      events_facts: eventsFacts,
+      gear_facts: body.gear_facts,
+      vitals_facts: vitalsFacts,
+      world_facts: body.world_facts,
+      obs_facts: obsFacts,
+    }, report)
+    : null;
+  if (ctx) {
+    ctx.view = si.widened_at_memory && t.game
+      ? (side
+        ? t.ret.viewForCall(t.game, viewFromJson(si.view0), report, null, null, null, side)
+        : t.ret.viewForCall(t.game, viewFromJson(si.view0), report, goalFacts, eventsFacts, obsFacts))
+      : viewFromJson(si.view0);
+  }
   const pk = `${sc.world}/${sc.member}`;
   const nowSec = nowOf(t, sc);
   const selectorOf = () => selectorFor(t, si, raw, pk);
@@ -94,10 +113,12 @@ export async function rebuildScene(t, run, id, sc, form = 'new', { strip = [] } 
   const lastjoin = lastjoinOf();
   const a = t.asm.assemble({ selector: si.on ? selectorOf() : null, body: { report_id: sc.report_id, goal_rev: sc.goal_rev, report }, brief, index: b.index, searchNote: b.searchNote, lasting: b.lasting, resultChain: b.resultChain || '',
     blocks: { pf: b.pf, front: b.front, lastjoin, failCarried: b.failCarried } },
-    { pk, report, view: ctx?.view || null, name: sc.name, hostName: si.hostName || '', recall: !!si.recall, mem: ctx, nowSec, stock, goalFacts, gearFacts: body.gear_facts, vitalsFacts, worldFacts: body.world_facts });
+    { pk, report, view: ctx?.view || null, name: sc.name, hostName: si.hostName || '', recall: !!si.recall, mem: ctx, nowSec, stock, goalFacts, eventsFacts, gearFacts: body.gear_facts, vitalsFacts, worldFacts: body.world_facts, obsFacts, ...(side ? { side } : {}) });
   if (a.error) throw a.error;   // a selection that throws stops the rebuild (the scene's own selection did not throw: select_in.on)
-  return { brief: a.brief, turn: a.turn, report, cut: ctx?._cut || null, chunks: a.sel ? a.sel.log?.varying_ids || a.sel.log?.sections || null : null };
+  return { brief: a.brief, turn: a.turn, sys_hash: sysHashOf(a.brief), report, cut: ctx?._cut || null, chunks: a.sel ? a.sel.log?.varying_ids || a.sel.log?.sections || null : null };
 }
+// plan.mjs's sys_hash of a brief: the first 8 hex of its SHA-256
+export const sysHashOf = (brief) => crypto.createHash('sha256').update(brief).digest('hex').slice(0, 8);
 export const promptText = (brief, turn) => `===== BRIEF =====\n${brief}\n===== TURN =====\n${turn}\n`;
 export const parsePrompt = splitPromptParts;
 const firstDiff = (a, b) => { let k = 0; while (k < a.length && k < b.length && a[k] === b[k]) k++; return k === a.length && k === b.length ? -1 : k; };
@@ -166,6 +187,8 @@ async function checkScenes(run, { tree, g = null, kg = null, identity, scenesRun
         const kb = firstDiff(r.brief, sc.out.brief), kt = firstDiff(r.turn, sc.out.turn);
         row.same = kb < 0 && kt < 0;
         if (!row.same && !(tree === 'mid' && !identity)) { row.left_out = 'rebuilt ≠ dump'; row.first_diff = kb >= 0 ? { part: 'brief', at: kb, rebuilt: around(r.brief, kb), recorded: around(sc.out.brief, kb) } : { part: 'turn', at: kt, rebuilt: around(r.turn, kt), recorded: around(sc.out.turn, kt) }; }
+        else if (row.same && sc.out.sys_hash == null) { row.same = false; row.left_out = 'missing recorded sys_hash'; }
+        else if (row.same && sc.out.sys_hash !== r.sys_hash) { row.same = false; row.left_out = `recorded sys_hash ${sc.out.sys_hash} is not its brief's ${r.sys_hash}`; }
       }
     }
     if (sc.body?.report_old) {
@@ -268,4 +291,113 @@ export async function build(run, { kg = null } = {}) {
   }
   writeJson(builtOf(run), { at: new Date().toISOString(), checks: checksHashOf(run), ids: made.map((m) => m.id) });
   return made;
+}
+
+// ---------------------------------------------------------------- build --stage 9b
+// The no-change gate of stage 9b. a, b: the bodies the game sent at the base commit (revA) and at the candidate (revB), kept by
+// the fake bridge. Every body of a is paired with b by its report and compared as bytes (firstreport compareWire). Every scene
+// the last check of tree-new kept is rebuilt twice: tree-old with the body of a, tree-new with the body of b — each side its own
+// body whole, nothing taken from the other — and the two briefs, first turns and sys_hashes are compared (compareSides9b). A scene
+// must be the moment of its pair (its body is the body of a or of b), with a body on both sides. A tree made from a commit must
+// be the commit its bodies name. ok only when the wire is ok, at least one scene is compared and every scene is the same.
+// Writes prompts-9b/<id>/{old,new}.txt, meta.json and build-9b.json (the result).
+export function compareSides9b(o, n) {
+  const kb = firstDiff(o.brief, n.brief), kt = firstDiff(o.turn, n.turn);
+  const hashOk = { old: o.sys_hash === sysHashOf(o.brief), new: n.sys_hash === sysHashOf(n.brief) };
+  const out = { brief_same: kb < 0, turn_same: kt < 0, sys_hash_same: o.sys_hash === n.sys_hash, sys_hash_ok: hashOk, sys_hash: { old: o.sys_hash, new: n.sys_hash } };
+  out.ok = out.brief_same && out.turn_same && out.sys_hash_same && hashOk.old && hashOk.new;
+  if (kb >= 0) out.first_diff = { part: 'brief', at: kb, old: around(o.brief, kb), new: around(n.brief, kb) };
+  else if (kt >= 0) out.first_diff = { part: 'turn', at: kt, old: around(o.turn, kt), new: around(n.turn, kt) };
+  else if (!out.ok) out.first_diff = { part: 'sys_hash', old: o.sys_hash, new: n.sys_hash };
+  return out;
+}
+const isHexSha = (s) => typeof s === 'string' && /^[0-9a-f]{7,40}$/i.test(s);
+const isSysHash = (s) => typeof s === 'string' && /^[0-9a-f]{8}$/i.test(s);
+const revMatches = (commit, rev) => isHexSha(commit) && isHexSha(rev) && commit.toLowerCase().startsWith(rev.toLowerCase());
+export async function build9b(run, { a, b, revA, revB, kg = null, drops } = {}) {
+  if (!a || !b) throw new Error('build --stage 9b needs --a and --b (the bodies of the base and of the candidate)');
+  if (!revA || !revB) throw new Error('build --stage 9b needs --a-rev and --b-rev (the commits the bodies were sent by)');
+  const man = manifestOf(run), kgDir = kg || man.kg, out = path.join(run, 'prompts-9b'), resFile = path.join(run, 'build-9b.json');
+  fs.rmSync(out, { recursive: true, force: true }); fs.rmSync(resFile, { force: true });
+  const no = buildRefusal(run);
+  if (no) throw new Error(`build --stage 9b needs the last checks of tree-new and tree-old to hold — tree-${no.tree}: ${no.why}`);
+  const trees = { old: man.trees?.old || {}, new: man.trees?.new || {} };
+  const revs = { old: { rev: revA, commit: trees.old.commit || null, code: codeHashOf(bridgeDir(path.join(run, 'tree-old'))) }, new: { rev: revB, commit: trees.new.commit || null, code: codeHashOf(bridgeDir(path.join(run, 'tree-new'))) } };
+  const revWhy = [];
+  for (const [k, r] of [['old', revA], ['new', revB]]) {
+    if (!isHexSha(revs[k].commit)) revWhy.push(`tree-${k} has no confirmed commit SHA (commit: ${revs[k].commit ?? 'null'})`);
+    else if (!revMatches(revs[k].commit, r)) revWhy.push(`the bodies' rev ${r} is not tree-${k}'s commit ${revs[k].commit.slice(0, 9)}`);
+  }
+  const wire = compareWireDirs(a, b, { ...(drops ? { drops } : {}), revA, revB });
+  const A = wireBodies(a), B = wireBodies(b);
+  const recNew = JSON.parse(fs.readFileSync(recordOf(run, 'new'), 'utf8'));
+  const recOld = JSON.parse(fs.readFileSync(recordOf(run, 'old'), 'utf8'));
+  const oldSrc = recOld.scenes_run || run;
+  const allNewIds = sceneIds(run), allOldIds = sceneIds(oldSrc);
+  const gateWhy = [];
+  const leftOutNew = new Map((recNew.left_out || []).map((x) => [x.id, x.why]));
+  const leftOutOld = new Map((recOld.left_out || []).map((x) => [x.id, x.why]));
+  if (leftOutNew.size > 0) gateWhy.push(`checked-new left out ${leftOutNew.size} scene(s): ${[...leftOutNew.entries()].map(([i, w]) => `${i} (${w})`).join(', ')}`);
+  if (leftOutOld.size > 0) gateWhy.push(`checked-old left out ${leftOutOld.size} scene(s): ${[...leftOutOld.entries()].map(([i, w]) => `${i} (${w})`).join(', ')}`);
+  const newKeptSet = new Set(recNew.ids || []), oldKeptSet = new Set(recOld.ids || []);
+  if (allNewIds.length !== newKeptSet.size || allNewIds.some((id) => !newKeptSet.has(id))) {
+    gateWhy.push(`checked-new kept ${newKeptSet.size}/${allNewIds.length} scenes (0 left out required)`);
+  }
+  if (allOldIds.length !== oldKeptSet.size || allOldIds.some((id) => !oldKeptSet.has(id))) {
+    gateWhy.push(`checked-old kept ${oldKeptSet.size}/${allOldIds.length} scenes (0 left out required)`);
+  }
+  if (oldSrc === run) {
+    const oldSorted = [...oldKeptSet].sort(), newSorted = [...newKeptSet].sort();
+    if (oldSorted.length !== newSorted.length || oldSorted.some((id, idx) => id !== newSorted[idx])) {
+      gateWhy.push('checked-old and checked-new kept scene ids do not match 1:1');
+    }
+  }
+  const oldReportKeys = [];
+  for (const id of allOldIds) {
+    const osc = loadScene(oldSrc, id);
+    oldReportKeys.push(`${osc.world}|${osc.member}|${osc.report_id}`);
+    const oHash = osc.out?.sys_hash;
+    const oBriefHash = typeof osc.out?.brief === 'string' ? sysHashOf(osc.out.brief) : null;
+    if (!isSysHash(oHash)) gateWhy.push(`old scene ${id}: missing or invalid recorded sys_hash`);
+    else if (oHash !== oBriefHash) gateWhy.push(`old scene ${id}: recorded sys_hash ${oHash} is not its brief's ${oBriefHash}`);
+  }
+  const newReportKeys = allNewIds.map((id) => { const nsc = loadScene(run, id); return `${nsc.world}|${nsc.member}|${nsc.report_id}`; });
+  const oldKeysSorted = [...oldReportKeys].sort(), newKeysSorted = [...newReportKeys].sort();
+  if (oldKeysSorted.length !== newKeysSorted.length || oldKeysSorted.some((k, idx) => k !== newKeysSorted[idx])) {
+    gateWhy.push(`checked-old (${oldKeysSorted.length}) and checked-new (${newKeysSorted.length}) scene report identities do not match 1:1`);
+  }
+  const to = await loadTree(path.join(run, 'tree-old'), kgDir), tn = await loadTree(path.join(run, 'tree-new'), kgDir);
+  const rows = [];
+  for (const id of allNewIds) {
+    const sc = loadScene(run, id), key = `${sc.world}|${sc.member}|${sc.report_id}`;
+    const row = { id, report: key, member: sc.member, report_id: sc.report_id };
+    rows.push(row);
+    if (leftOutNew.has(id)) { row.ok = false; row.why = `checked-new left out: ${leftOutNew.get(id)}`; continue; }
+    const recHash = sc.out?.sys_hash;
+    const recBriefHash = typeof sc.out?.brief === 'string' ? sysHashOf(sc.out.brief) : null;
+    if (!isSysHash(recHash)) { row.ok = false; row.why = 'missing or invalid recorded sys_hash'; continue; }
+    if (recHash !== recBriefHash) { row.ok = false; row.why = `recorded sys_hash ${recHash} is not its brief's ${recBriefHash}`; continue; }
+    const ka = [...A.by.keys()].filter((k) => k.startsWith(`${key}#`)), kb = [...B.by.keys()].filter((k) => k.startsWith(`${key}#`));
+    if (ka.length !== 1 || kb.length !== 1) { row.ok = false; row.why = !ka.length ? 'no body in A' : !kb.length ? 'no body in B' : `the report was sent more than once (A ${ka.length}, B ${kb.length})`; continue; }
+    const bodyA = JSON.parse(decodeWire(A.by.get(ka[0]).buf)), bodyB = JSON.parse(decodeWire(B.by.get(kb[0]).buf));
+    const own = JSON.stringify(sc.body);
+    row.scene_side = own === JSON.stringify(bodyB) ? 'b' : own === JSON.stringify(bodyA) ? 'a' : null;
+    if (!row.scene_side) { row.ok = false; row.why = 'the scene body is neither body of its report'; continue; }
+    const o = await rebuildScene(to, run, id, { ...sc, body: bodyA }, 'new'), n = await rebuildScene(tn, run, id, { ...sc, body: bodyB }, 'new');
+    Object.assign(row, compareSides9b(o, n));
+    const ownBuilt = row.scene_side === 'b' ? n : o;
+    if (ownBuilt.brief !== sc.out.brief || ownBuilt.turn !== sc.out.turn || ownBuilt.sys_hash !== recHash) {
+      row.ok = false;
+      row.why = 'rebuilt scene does not match recorded out';
+    }
+    const dir = path.join(out, id); fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'old.txt'), promptText(o.brief, o.turn)); fs.writeFileSync(path.join(dir, 'new.txt'), promptText(n.brief, n.turn));
+    writeJson(path.join(dir, 'meta.json'), { ...row, rev: revs });
+  }
+  const compared = rows.filter((r) => 'brief_same' in r).length;
+  const res = { ok: wire.ok && !revWhy.length && !gateWhy.length && compared > 0 && compared === allNewIds.length && rows.every((r) => r.ok), stage: '9b', at: new Date().toISOString(), revs, rev_why: revWhy, gate_why: gateWhy,
+    scenes: rows.length, compared, differ: rows.filter((r) => !r.ok).length, wire: { ok: wire.ok, pairs: wire.pairs, differ: wire.differ, bad: wire.bad, why: wire.why, rows: wire.rows.filter((r) => !r.ok) }, rows,
+    ...(compared === 0 ? { why: 'no scene compared' } : {}) };
+  writeJson(resFile, res);
+  return res;
 }

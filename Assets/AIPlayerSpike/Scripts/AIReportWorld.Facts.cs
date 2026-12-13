@@ -6,6 +6,10 @@ using Unity.Mathematics;
 
 internal static class AIReportWorldGather
 {
+    private static readonly IReadOnlyList<SmeltAlertEvent> EmptySmeltAlerts = Array.AsReadOnly(new SmeltAlertEvent[0]);
+    private static readonly IReadOnlyList<OverlapAlertEvent> EmptyOverlapAlerts = Array.AsReadOnly(new OverlapAlertEvent[0]);
+    private static readonly IReadOnlyList<SmeltDeferredRowFact> EmptySmeltDeferred = Array.AsReadOnly(new SmeltDeferredRowFact[0]);
+
     internal static List<string> CaptureNearStationKeys(List<AICraft.Station> near)
     {
         var res = new List<string>();
@@ -40,7 +44,7 @@ internal static class AIReportWorldGather
             foreach (var s in seenVisible)
             {
                 if (!gatherIds.Contains(s.info.food)) gatherIds.Add(s.info.food);
-                visOut.Add(new VisibleFoodSourceFact { How = s.how ?? "", X = s.pos.x, Z = s.pos.z, Dist = s.dist });
+                visOut.Add(new VisibleFoodSourceFact { Source = s.info.look?.Copy(), X = s.pos.x, Z = s.pos.z, Dist = s.dist });
             }
             foreach (var it in o.items)
             {
@@ -125,7 +129,7 @@ internal static class AIReportWorldGather
                         X = p.tile.x,
                         Y = p.tile.y,
                         InMain = AtBase(p.tile),
-                        Avoid = p.avoid ?? "",
+                        Avoid = PotUse.AvoidCopy(p.avoidUse),
                         SeenUnix = p.seenUnix,
                     });
                 }
@@ -172,8 +176,9 @@ internal static class AIReportWorldGather
                 placeList.Add(new CanDoPlaceFact { Item = e.id.ToString(), Count = e.count });
         }
 
-        var places = f.PlacesSnap ?? new PlacesFacts();
-        places.ChestLines = f.Stock != null ? AIReportStock.PlacesChestLines(f.Stock) : new List<PlaceLine>();
+        var places = PlacesFacts.WithChestLines(
+            f.PlacesSnap,
+            f.Stock != null ? AIReportStock.PlacesChestLines(f.Stock) : new List<PlaceLine>());
 
         var visiblePlayers = new List<VisiblePlayerFact>();
         if (f.Mates != null)
@@ -185,10 +190,10 @@ internal static class AIReportWorldGather
                     Name = p.name ?? "",
                     IsAi = p.isAi,
                     Distance = (int)math.round(p.dist),
-                    Direction = p.dir ?? "",
+                    Direction = p.heading,
                     Health = p.health,
                     MaxHealth = p.maxHealth,
-                    Doing = p.doing ?? "",
+                    Doing = MateDoing.CopyOf(p.seenDoing),
                 });
             }
         }
@@ -227,27 +232,28 @@ internal static class AIReportWorldGather
                 WaterKnown = f.FarmWaterKnown,
                 CanFarm = f.CanFarmWhy == null,
                 PlanText = f.FarmPlanText ?? "",
+                FixNotes = FarmFacts.CopyFixNotes(f.FarmFixNotes),
                 TileFails = f.FarmTileFails ?? new List<FarmTileFailFact>(),
             };
         }
         else
         {
-            farm = new FarmFacts
-            {
-                SeedsInChests = AIReportStock.FarmSeedsCount(f.Stock),
-                WaterKnown = f.FarmWaterKnown,
-                CanFarm = f.CanFarmWhy == null,
-                PlanText = f.FarmPlanText ?? "",
-                TileFails = f.FarmTileFails ?? new List<FarmTileFailFact>(),
-            };
+            farm = FarmFacts.FromNullScan(
+                AIReportStock.FarmSeedsCount(f.Stock),
+                f.FarmWaterKnown,
+                f.CanFarmWhy == null,
+                f.FarmPlanText,
+                f.FarmFixNotes,
+                f.FarmTileFails);
         }
 
         return new ReportWorldFacts
         {
             Unix = f.Unix,
-            FindAlert = f.FindAlert ?? "",
-            BaseBoundary = f.BoundaryText,
-            HostDistance = hostDist,
+            NoPathLive = f.NoPathLive,
+            Finds = f.FindAlertFacts ?? new FindEventFacts(),
+            BaseBoundary = f.BoundaryFacts,
+            Host = new HostFacts { InWorld = true, Distance = hostDist },
             AvoidZones = f.AvoidZones ?? new List<AvoidZone>(),
             Places = places,
             Memory = f.MemoryCounts ?? new MemoryFacts(),
@@ -255,14 +261,14 @@ internal static class AIReportWorldGather
             VisiblePlayers = visiblePlayers,
             SmeltEvents = new SmeltEventFacts
             {
-                AlertText = f.SmeltAlert ?? "",
-                OverlapText = f.OverlapAlert ?? "",
-                DeferredText = f.SmeltDeferred ?? "",
+                Alerts = f.SmeltAlertEvents ?? EmptySmeltAlerts,
+                Overlaps = f.OverlapAlertEvents ?? EmptyOverlapAlerts,
             },
             Smelt = new SmeltStateFacts
             {
                 CanDo = f.SmeltCanDoFacts ?? new List<SmeltCanDoStationFact>(),
                 Stations = f.SmeltStationFacts ?? new List<SmeltStationFact>(),
+                Deferred = f.SmeltDeferredRows ?? EmptySmeltDeferred,
             },
             Food = new FoodFacts
             {
@@ -287,6 +293,7 @@ internal static class AIReportWorldGather
                 CanStore = canStore,
                 CanHome = canHome,
                 CanCook = f.CookSnap != null && f.CookSnap.CanCook,
+                CanSleep = f.CanSleep,
             },
         };
     }

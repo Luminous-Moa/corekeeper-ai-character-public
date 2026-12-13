@@ -1174,32 +1174,36 @@ public static class AIBaseAreaReport
     /// <summary>"본 기지 범위: 구역 7개 1245칸, 2시간 전 claude 판단 · 호스트 고정 2곳 · 호스트에게 물음: ① 밭 공간(답 기다림, 답은 범위 판단이 읽음)".
     /// m (D1 하4): the record's judged map, when there is one — the base point's zone wide and chosen (it is never asked, F1) is told:
     /// " · 기지가 넓은 굴 안(10201칸) — 굴 전체가 기지(판단·기지 상자 모두)" (기지범위-판정-통일 2026-11-26: every base judgement takes the range).</summary>
-    public static string Area(AreaRecord rec, long nowSec, string wallNote, AreaMap m = null)
+    public static string Area(AreaRecord rec, long nowSec, string wallNote, AreaMap m = null) => rec == null ? "" : AreaText(BaseAreaFact.Of(rec, nowSec, wallNote, m, null));
+
+    /// <summary>The area line from the values read off the record (BaseAreaFact.Of); "" for null.</summary>
+    public static string AreaText(BaseAreaFact f)
     {
-        if (rec == null) return "";
-        int zones = rec.ZonesChosen.Count, tiles = rec.ToRange().Inside.Count;   // the range in use (the disk: its tiles, the drop ones out)
+        if (f == null) return "";
+        int zones = f.Zones, tiles = f.Tiles;
         var sb = new StringBuilder("본 기지 범위: ");
         // 기지범위 v2 (5장): an empty record — no zone chosen, the disk of 20
-        if (rec.IsEmpty && rec.Local) sb.Append($"코드가 정함(흔적 없음, 기지점 방이 없거나 넓음) — 기준점 둘레 {AIBaseAreaMap.DiskR}칸({tiles}칸)으로 봐").Append(zones > 0 ? $" + 호스트가 넣은 곳 {zones}개" : "");
-        else if (rec.IsEmpty) sb.Append(rec.Source == "fallback" ? $"고른 곳 없음(LLM 판단 못 함) — 기준점 둘레 {AIBaseAreaMap.DiskR}칸({tiles}칸)으로 봐"
-            : $"고른 곳 없음({(string.IsNullOrEmpty(rec.Member) ? "LLM" : rec.Member)}: \"{Cut(rec.Why, 40)}\") — 기준점 둘레 {AIBaseAreaMap.DiskR}칸({tiles}칸)으로 봐")
+        if (f.IsEmpty && f.Local) sb.Append($"코드가 정함(흔적 없음, 기지점 방이 없거나 넓음) — 기준점 둘레 {AIBaseAreaMap.DiskR}칸({tiles}칸)으로 봐").Append(zones > 0 ? $" + 호스트가 넣은 곳 {zones}개" : "");
+        else if (f.IsEmpty) sb.Append(f.Source == "fallback" ? $"고른 곳 없음(LLM 판단 못 함) — 기준점 둘레 {AIBaseAreaMap.DiskR}칸({tiles}칸)으로 봐"
+            : $"고른 곳 없음({(string.IsNullOrEmpty(f.Member) ? "LLM" : f.Member)}: \"{Cut(f.Why, 40)}\") — 기준점 둘레 {AIBaseAreaMap.DiskR}칸({tiles}칸)으로 봐")
             .Append(zones > 0 ? $" + 호스트가 넣은 곳 {zones}개" : "");   // 검수 중요 2: a zone the host added lies over the disk
-        else if (rec.Source == "fallback") sb.Append($"임시 범위(LLM 판단 못 함{(string.IsNullOrEmpty(rec.Why) ? "" : ": " + Cut(rec.Why, 50))}), 구역 {zones}개 {tiles}칸");
-        else if (rec.Source == "host") sb.Append($"호스트가 정한 범위, 구역 {zones}개 {tiles}칸");
-        else if (rec.Local) sb.Append($"코드가 정함(흔적 없음): 기지점이 있는 방 구역 {zones}개 {tiles}칸, {Ago(nowSec - rec.Unix)} 전");
-        else if (rec.EmptyCore) sb.Append($"고른 곳 없음({(string.IsNullOrEmpty(rec.Member) ? "LLM" : rec.Member)}) — 기지점이 있는 방 {tiles}칸으로 봐");
-        else sb.Append($"구역 {zones}개 {tiles}칸, {Ago(nowSec - rec.Unix)} 전 {(string.IsNullOrEmpty(rec.Member) ? "LLM" : rec.Member)} 판단");
-        if (rec.Pins.Places > 0) sb.Append($" · 호스트 고정 {rec.Pins.Places}곳");
-        int dug = rec.Pins.DugTiles().Count;
+        else if (f.Source == "fallback") sb.Append($"임시 범위(LLM 판단 못 함{(string.IsNullOrEmpty(f.Why) ? "" : ": " + Cut(f.Why, 50))}), 구역 {zones}개 {tiles}칸");
+        else if (f.Source == "host") sb.Append($"호스트가 정한 범위, 구역 {zones}개 {tiles}칸");
+        else if (f.Local) sb.Append($"코드가 정함(흔적 없음): 기지점이 있는 방 구역 {zones}개 {tiles}칸, {Ago(f.NowSec - f.Unix)} 전");
+        else if (f.EmptyCore) sb.Append($"고른 곳 없음({(string.IsNullOrEmpty(f.Member) ? "LLM" : f.Member)}) — 기지점이 있는 방 {tiles}칸으로 봐");
+        else sb.Append($"구역 {zones}개 {tiles}칸, {Ago(f.NowSec - f.Unix)} 전 {(string.IsNullOrEmpty(f.Member) ? "LLM" : f.Member)} 판단");
+        if (f.PinPlaces > 0) sb.Append($" · 호스트 고정 {f.PinPlaces}곳");
+        int dug = f.Dug;
         if (dug > 0) sb.Append($" · 캐서 넓힌 칸 {dug}");
-        var open = rec.Asks.FindAll(a => a.Open);
+        var open = f.Open;
         foreach (var a in open) if (a.Why == "wide") sb.Append($" · 넓은 구역 포함({a.N}칸, 호스트 답 없음)");
         foreach (var a in open) if (a.Why == "endless") sb.Append($" · 끝없이 넓은 구역 포함({a.N}칸, 호스트 답 없음)");
-        if (rec.Partial) sb.Append(" · 아직 못 본 칸에 닿음(보이면 다시 판단)");
-        var bz = WideBase(rec, m);
-        if (bz != null) sb.Append($" · 기지가 넓은 굴 안({bz.Area}칸) — 굴 전체가 기지(판단·기지 상자 모두)");
-        if (open.Count > 0) sb.Append($" · 호스트에게 물음: {string.Join(", ", open.ConvertAll(a => a.No + " " + a.Short))}(답 기다림 — 답은 모드가 번호로 읽음, 네 말로는 범위가 그대로임 — 범위를 다시 보라는 말이면 base area_redo)");
-        if (!string.IsNullOrEmpty(wallNote)) sb.Append(" · ").Append(wallNote);
+        if (f.Partial) sb.Append(" · 아직 못 본 칸에 닿음(보이면 다시 판단)");
+        if (f.HasWide) sb.Append($" · 기지가 넓은 굴 안({f.WideArea}칸) — 굴 전체가 기지(판단·기지 상자 모두)");
+        var asks = new List<string>(open.Count);
+        foreach (var a in open) asks.Add(a.No + " " + a.Short);
+        if (open.Count > 0) sb.Append($" · 호스트에게 물음: {string.Join(", ", asks)}(답 기다림 — 답은 모드가 번호로 읽음, 네 말로는 범위가 그대로임 — 범위를 다시 보라는 말이면 base area_redo)");
+        if (!string.IsNullOrEmpty(f.WallNote)) sb.Append(" · ").Append(f.WallNote);
         return sb.ToString();
     }
 
@@ -1220,13 +1224,17 @@ public static class AIBaseAreaReport
     /// host of the range and how many seconds ago, while it is open (area_notice); null: none (the fields as before).
     /// </summary>
     public static string Fields(AreaRecord rec, long nowSec, string wallNote, Func<string, string> esc, AreaMap m = null, (string said, long agoS)? notice = null)
+        => rec == null || esc == null ? "" : FieldsOf(BaseAreaFact.Of(rec, nowSec, wallNote, m, notice), esc);
+
+    /// <summary>The fields inside "base":{…} from the values read at Gather; "" for null (the report as before without a record).</summary>
+    public static string FieldsOf(BaseAreaFact f, Func<string, string> esc)
     {
-        if (rec == null || esc == null) return "";
+        if (f == null || esc == null) return "";
         var sb = new StringBuilder();
-        sb.Append(",\"area\":\"").Append(esc(Area(rec, nowSec, wallNote, m))).Append('"');
-        if (notice.HasValue && !string.IsNullOrEmpty(notice.Value.said))
-            sb.Append(",\"area_notice\":{\"said\":\"").Append(esc(notice.Value.said)).Append("\",\"ago_s\":").Append(Math.Max(0, notice.Value.agoS).ToString(CultureInfo.InvariantCulture)).Append('}');
-        var open = rec.Asks.FindAll(a => a.Open);
+        sb.Append(",\"area\":\"").Append(esc(AreaText(f))).Append('"');
+        if (f.HasNotice && !string.IsNullOrEmpty(f.NoticeSaid))
+            sb.Append(",\"area_notice\":{\"said\":\"").Append(esc(f.NoticeSaid)).Append("\",\"ago_s\":").Append(Math.Max(0, f.NoticeAgoS).ToString(CultureInfo.InvariantCulture)).Append('}');
+        var open = f.Open;
         if (open.Count > 0)
         {
             sb.Append(",\"area_ask\":[");
@@ -1238,5 +1246,50 @@ public static class AIBaseAreaReport
             sb.Append(']');
         }
         return sb.ToString();
+    }
+}
+
+/// <summary>An open host question of the base range as the report says it (copied from AreaAsk at Gather).</summary>
+public sealed class BaseAreaAskFact
+{
+    public string No = "", Place = "", More = "", Short = "", Why = "";
+    public int N, X0, Y0, X1, Y1;
+    public string Box => $"x{AreaTileRuns.I(X0)}~{AreaTileRuns.I(X1)} y{AreaTileRuns.I(Y0)}~{AreaTileRuns.I(Y1)}";
+}
+
+/// <summary>
+/// The main base's range as the report's base.area fields need it, read off the record at Gather: how it was decided (Source, Local,
+/// IsEmpty, EmptyCore, Member, the judge's Why), zones and tiles in use, host pins, dug tiles, the open questions, a wide base zone
+/// (WideArea when HasWide), the record's and the report's time. WallNote is the watch's wall and stop note as the game side says it;
+/// NoticeSaid is what the mod told the host of the range (area_notice) and NoticeAgoS its age.
+/// </summary>
+public sealed class BaseAreaFact
+{
+    public int Zones, Tiles, PinPlaces, Dug;
+    public bool IsEmpty, Local, EmptyCore, Partial;
+    public string Source = "", Member = "", Why = "";
+    public long Unix, NowSec;
+    public bool HasWide; public int WideArea;
+    public List<BaseAreaAskFact> Open = new List<BaseAreaAskFact>();
+    public string WallNote;
+    public bool HasNotice; public string NoticeSaid = ""; public long NoticeAgoS;
+
+    public static BaseAreaFact Of(AreaRecord rec, long nowSec, string wallNote, AreaMap m, (string said, long agoS)? notice)
+    {
+        if (rec == null) return null;
+        var f = new BaseAreaFact
+        {
+            Zones = rec.ZonesChosen.Count, Tiles = rec.ToRange().Inside.Count,
+            IsEmpty = rec.IsEmpty, Local = rec.Local, EmptyCore = rec.EmptyCore, Partial = rec.Partial,
+            Source = rec.Source, Member = rec.Member, Why = rec.Why, Unix = rec.Unix, NowSec = nowSec,
+            PinPlaces = rec.Pins.Places, Dug = rec.Pins.DugTiles().Count,
+            WallNote = wallNote,
+        };
+        foreach (var a in rec.Asks)
+            if (a.Open) f.Open.Add(new BaseAreaAskFact { No = a.No, Place = a.Place, More = a.More, Short = a.Short, Why = a.Why, N = a.N, X0 = a.X0, Y0 = a.Y0, X1 = a.X1, Y1 = a.Y1 });
+        var bz = AIBaseAreaReport.WideBase(rec, m);
+        if (bz != null) { f.HasWide = true; f.WideArea = bz.Area; }
+        if (notice.HasValue) { f.HasNotice = true; f.NoticeSaid = notice.Value.said; f.NoticeAgoS = notice.Value.agoS; }
+        return f;
     }
 }

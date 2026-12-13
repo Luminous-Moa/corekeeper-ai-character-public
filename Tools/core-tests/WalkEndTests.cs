@@ -64,7 +64,7 @@ public static class WalkEndTests
             "WE1. the one log line of a stop: " + WalkEnds.Line(e));
     }
 
-    sealed class Kid : SrcCut.AISkill { }
+    sealed class Kid : SrcCut.AISkill { public override bool IsWalkSkill => true; }
     sealed class Parent : SrcCut.AISkill { }
 
     // WE2: the navigator's failure rides with the words (Of) and up into a parent's words (Carry) when they are the step's reason

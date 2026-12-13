@@ -324,10 +324,161 @@ public static class BasePlanV3Tests
         var called = w.B.Signals(rec, w.Look, new[] { SignalNow.Slot("Workbench", 1, 1, false) }, w.Now, w.Unix);
         Program.Check(free && none && dug && called.Count == 0 && rec.Signal("slot:station1x1") == null,
             "BASEPLANV3 S-slot standing (N5): worked out again from the record — a free slot of the size → not standing (the key dropped, no try, no P3); none → standing; only on tiles still dug → left as it is");
-        string places = NoComments(Src("AIPlaces.cs")), widen = NoComments(Src("AIBaseWidenRun.cs")), plan = BasePlanSources.Placement;
-        Program.Check(places.Contains("&& !AIBasePlanPlace.Deferred(kv.Key)) res.Add((kv.Key, kv.Value));") && widen.Contains("AIBasePlanPlace.WaitKey(a.Name) == key || AIBasePlanPlace.DefersKey(a.Name, key)")
-                      && plan.Contains("var st = PlanDefers.Stands(rec.Slots, k, DigTodo());"),
-            "BASEPLANV3 deferral wiring: can_do.place leaves the member's deferred item out; the widen worker counts a no-slot deferral of its key; the S-slot count keeps a deferral's key with its standing worked out again");
+        RunDeferralWiringScenes();
+    }
+
+    // 원문: AIPlaces.BagPlaceableEntries, AIBaseWidenRun.Members (+SelfFresh/_self), AIBasePlan.SignalLook (+SlotWaited/SlotWaitedByHook/_slotNow)
+    // 드라이버: AIBody·AIBasePlanPlace·AIAgent·AIPlayerSpikeMod·DigTodo·Save 스텁 (PlanDefers·BasePlanBrain은 Core 실물)
+    static void RunDeferralWiringScenes()
+    {
+        string bagSrc = RoslynScene.Method("AIPlaces.cs", "AIPlaceGoal", "BagPlaceableEntries", 2);
+        string membersSrc = RoslynScene.Method("AIBaseWidenRun.cs", "AIBaseWidenRun", "Members", 2);
+        string selfFreshSrc = RoslynScene.Field("AIBaseWidenRun.cs", "AIBaseWidenRun", "SelfFresh");
+        string selfDictSrc = RoslynScene.Field("AIBaseWidenRun.cs", "AIBaseWidenRun", "_self");
+        string sigLookSrc = RoslynScene.Method("AIBasePlan.Placement.cs", "AIBasePlan", "SignalLook", 4);
+        string slotWaitedSrc = RoslynScene.Method("AIBasePlan.Placement.cs", "AIBasePlan", "SlotWaited", 1);
+        string slotWaitedHookSrc = RoslynScene.Method("AIBasePlan.Placement.cs", "AIBasePlan", "SlotWaitedByHook", 1);
+        string slotNowSrc = RoslynScene.Field("AIBasePlan.Placement.cs", "AIBasePlan", "_slotNow");
+
+        string driver = @"
+using System;
+using System.Collections.Generic;
+using Unity.Mathematics;
+
+namespace BasePlanDeferSceneNS
+{
+    public class World { }
+    public struct Entity { }
+    public enum ObjectID { WoodenWorkBench = 1, InventoryChest = 2 }
+    public class Agent { public string Name; public bool Joined = true; }
+    public static class AIAgent { public static List<Agent> All = new List<Agent>(); }
+    public static class AIPlayerSpikeMod { public static bool IsJoined(Agent a) => a.Joined; }
+    public static class AIBody
+    {
+        public static Dictionary<ObjectID, int> Bag = new Dictionary<ObjectID, int>();
+        public static float3 Pos(World w, Entity p) => float3.zero;
+        public static int2 TileOf(float3 f) => int2.zero;
+        public static Dictionary<ObjectID, int> InventoryCounts(World w, Entity p) => Bag;
+    }
+    public static class AIBasePlanPlace
+    {
+        public static int RefreshCalls;
+        public static HashSet<ObjectID> DeferredItems = new HashSet<ObjectID>();
+        public static Dictionary<string, string> WaitByMember = new Dictionary<string, string>(StringComparer.Ordinal);
+        public static Dictionary<string, string> DeferByMember = new Dictionary<string, string>(StringComparer.Ordinal);
+        public static HashSet<string> ActiveDeferKeys = new HashSet<string>(StringComparer.Ordinal);
+        public static bool InMain(int2 t) => true;
+        public static void Refresh(World w, Entity p) { RefreshCalls++; }
+        public static bool PlaceStopped(World w, ObjectID id) => false;
+        public static bool Deferred(ObjectID id) => DeferredItems.Contains(id);
+        public static string WaitKey(string member, bool judgementOnly = false) => WaitByMember.TryGetValue(member, out var k) ? k : """";
+        public static bool DefersKey(string member, string key) => DeferByMember.TryGetValue(member, out var k) && k == key;
+        public static HashSet<string> DeferKeys() => new HashSet<string>(ActiveDeferKeys, StringComparer.Ordinal);
+    }
+
+    public static class AIPlaceGoal
+    {
+        static bool IsPlaceable(World w, ObjectID id, out string why) { why = null; return true; }
+        " + bagSrc + @"
+    }
+
+    public static class AIBaseWidenRun
+    {
+        " + selfFreshSrc + @"
+        " + selfDictSrc + @"
+        " + membersSrc + @"
+        public static List<WidenMember> CallMembers(float now, string key) => Members(now, key);
+    }
+
+    public static class AIBasePlan
+    {
+        public static bool On = true;
+        public static HashSet<string> FarmWaiters = new HashSet<string>(StringComparer.Ordinal);
+        public static bool FarmWaiting(string name) => FarmWaiters.Contains(name);
+        public static BasePlanBrain _brain;
+        public static long NowMs = 10_000, UnixSec = 1_700_000_000;
+        public static HashSet<(int x, int y)> DigTodoTiles;
+        public static int SaveCalls;
+        static HashSet<(int x, int y)> DigTodo() => DigTodoTiles;
+        static SignalNow FarmSignal(World server, BasePlanRecord rec) => null;
+        static void Log(string msg) { }
+        static void Save(string path) { SaveCalls++; }
+        " + slotNowSrc + @"
+        " + sigLookSrc + @"
+        " + slotWaitedSrc + @"
+        " + slotWaitedHookSrc + @"
+        public static void CallSignalLook(BasePlanRecord rec, BasePlanLook l, string only) => SignalLook(null, rec, l, only);
+        public static bool TryGetSlotNow(string k, out bool v) => _slotNow.TryGetValue(k, out v);
+        public static void ClearSlotNow() => _slotNow.Clear();
+    }
+
+    public static class Harness
+    {
+        public static bool Run(out string detail)
+        {
+            // 1. BagPlaceableEntries: Refresh called, deferred item excluded, non-deferred included (positive control)
+            AIBody.Bag = new Dictionary<ObjectID, int> { [ObjectID.WoodenWorkBench] = 1, [ObjectID.InventoryChest] = 2 };
+            AIBasePlanPlace.DeferredItems = new HashSet<ObjectID> { ObjectID.WoodenWorkBench };
+            AIBasePlanPlace.RefreshCalls = 0;
+            var entries = AIPlaceGoal.BagPlaceableEntries(null, default(Entity));
+            if (AIBasePlanPlace.RefreshCalls != 1 || entries.Count != 1 || entries[0].id != ObjectID.InventoryChest || entries[0].count != 2)
+            {
+                detail = $""BagPlaceableEntries failed: refresh={AIBasePlanPlace.RefreshCalls} count={entries.Count}"";
+                return false;
+            }
+            AIBasePlanPlace.DeferredItems.Clear();
+            var entriesPos = AIPlaceGoal.BagPlaceableEntries(null, default(Entity));
+            if (entriesPos.Count != 2) { detail = $""BagPlaceableEntries positive control failed: count={entriesPos.Count}""; return false; }
+
+            // 2. AIBaseWidenRun.Members: WaitKey==key, DefersKey==true, unrelated false, FarmKey branch
+            AIAgent.All = new List<Agent> { new Agent { Name = ""A"" }, new Agent { Name = ""B"" }, new Agent { Name = ""C"" } };
+            AIBasePlanPlace.WaitByMember = new Dictionary<string, string> { [""A""] = ""slot:station1x1"" };
+            AIBasePlanPlace.DeferByMember = new Dictionary<string, string> { [""B""] = ""slot:station1x1"" };
+            AIBasePlan.FarmWaiters = new HashSet<string> { ""C"" };
+            var mSlot = AIBaseWidenRun.CallMembers(10f, ""slot:station1x1"");
+            var mFarm = AIBaseWidenRun.CallMembers(10f, AIBaseWiden.FarmKey);
+            bool slotOk = mSlot.Count == 3 && mSlot[0].Waiting && mSlot[1].Waiting && !mSlot[2].Waiting;
+            bool farmOk = mFarm.Count == 3 && !mFarm[0].Waiting && !mFarm[1].Waiting && mFarm[2].Waiting;
+            if (!slotOk || !farmOk) { detail = $""Members failed: slotOk={slotOk} farmOk={farmOk}""; return false; }
+
+            // 3. AIBasePlan.SignalLook: PlanDefers.Stands false (free slot -> removed), true (none -> kept), null (dug -> unchanged)
+            AIBasePlan.ClearSlotNow();
+            AIBasePlanPlace.WaitByMember.Clear();
+            AIBasePlanPlace.ActiveDeferKeys = new HashSet<string> { ""slot:station1x1"" };
+            AIBasePlan._brain = new BasePlanBrain(new JudgeFlow());
+            var look = new BasePlanLook { X = 0, Y = 0 };
+            var rec = new BasePlanRecord { BaseId = ""base"" };
+            rec.Slots.Add(new BasePlanSlot { Id = ""s1"", Item = ""station"", X = 0, Y = 5, State = BasePlanSlot.Placed });
+            AIBasePlan.DigTodoTiles = null;
+            // (a) no free slot -> Stands == true -> _slotNow has true
+            AIBasePlan.CallSignalLook(rec, look, null);
+            bool standsTrue = AIBasePlan.TryGetSlotNow(""slot:station1x1"", out bool vTrue) && vTrue;
+            // (b) free slot only on dug tiles -> Stands == null -> _slotNow unchanged (stays true)
+            rec.Slots.Add(new BasePlanSlot { Id = ""s2"", Item = ""station"", X = 3, Y = 9, State = BasePlanSlot.Free });
+            AIBasePlan.DigTodoTiles = new HashSet<(int x, int y)> { (3, 9) };
+            AIBasePlan.CallSignalLook(rec, look, null);
+            bool standsNull = AIBasePlan.TryGetSlotNow(""slot:station1x1"", out bool vNull) && vNull;
+            // (c) free slot not being dug -> Stands == false -> removed from _slotNow
+            AIBasePlan.DigTodoTiles = null;
+            AIBasePlan.CallSignalLook(rec, look, null);
+            bool standsFalse = !AIBasePlan.TryGetSlotNow(""slot:station1x1"", out _);
+            if (!standsTrue || !standsNull || !standsFalse)
+            {
+                detail = $""SignalLook failed: true={standsTrue} null={standsNull} false={standsFalse}"";
+                return false;
+            }
+
+            detail = ""BagPlaceableEntries(1/2), Members(slot+farm), SignalLook(true->null->false)"";
+            return true;
+        }
+    }
+}
+";
+        var asm = RoslynScene.Compile("BasePlanDeferScene", driver);
+        var mi = asm.GetType("BasePlanDeferSceneNS.Harness").GetMethod("Run", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+        var args = new object[] { null };
+        bool ok = (bool)mi.Invoke(null, args);
+        Program.Check(ok, $"BASEPLANV3 deferral scenes: BagPlaceableEntries · Members · SignalLook ({args[0]})");
     }
 
     // 검수 중요 1 · 2 (A안): when a deferral ends — by behaviour, with the hook's own usable rule (a free slot of the kind and size, Ordered)

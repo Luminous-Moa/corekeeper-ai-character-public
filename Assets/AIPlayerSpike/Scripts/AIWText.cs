@@ -1,18 +1,17 @@
-// The canonical text of game state values for the scene W layer (scene replay 설계 3판 2.3, 2.8; S0w). One JSON text
+// Canonical text of state and memory journal values. One JSON text
 // per value, the same every time for the same value: numbers as AIFmt.Raw, enums by name (the names are in the data
 // table), Unity.Mathematics vectors as arrays, an Entity as "e:index.version", a dictionary as [[key, value], …] and a
 // set as [element, …] in ordinal order of their text, a list in its order, any other struct or class as {field: value}
 // in ordinal field order (depth ≤ 5, a reference seen twice is "<cycle>"). Handles (a World, a request, a task, a
-// delegate, a Unity object) are "<handle:Type>": not facts. A choice (AICandidate) is a previous-scene reference
-// {"ref":"<scene id>|<key>"} when the scene it was offered in is known (AISceneLog.RefOf), else its kind, key, value
-// and words with the mark prev-text (2.7). A running action (AISkill) is its name, key, tag, run and start.
+// delegate, a Unity object) are "<handle:Type>". A choice keeps its kind, key, value and description.
+// A running action keeps its name, key, tag, run and start.
 // Used by AIWState (the S and M fields), the journals (entries) and the hooks.
 // S0 live run (중단판 분석): the text is made on the scene writer's thread, not at the observation. The main thread
 // only freezes a value (Freeze: a copy that cannot change any more — plain values as they are, a collection of values
 // as an array copy, any other collection or object field by field, a choice / an action / a handle / a cycle / a too
 // deep value already as its text) and Of(frozen) writes the same text Of(value) would have written at the freeze. The
 // type caches publish without a lock (S0 formal run), the cycle path is per thread, so Of runs on both threads. A
-// choice is frozen as its reference or words (FChoice), its text made on the writer.
+// choice is frozen as its words (FChoice), its text made on the writer.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -124,7 +123,7 @@ public static class AIWText
     }
     [ThreadStatic] static HashSet<object> _seenT;
     static HashSet<object> _seen => _seenT ?? (_seenT = new HashSet<object>(RefEq.I));
-    /// <summary>Marks the last Of() / Freeze() call added on this thread (prev-text when a choice had no known scene).</summary>
+    /// <summary>Marks added by Of() and Freeze() on this thread.</summary>
     public static List<string> Marks => _marksT ?? (_marksT = new List<string>());
     [ThreadStatic] static List<string> _marksT;
 
@@ -238,8 +237,6 @@ public static class AIWText
 
     static void Choice(StringBuilder sb, AICandidate c)
     {
-        string r = AISceneLog.RefOf(c);
-        if (r != null) { sb.Append("{\"ref\":"); AISceneJson.Str(sb, r); sb.Append('}'); return; }
         if (!Marks.Contains("prev-text")) Marks.Add("prev-text");
         sb.Append("{\"kind\":"); AISceneJson.Str(sb, c.kind ?? "");
         sb.Append(",\"key\":"); AISceneJson.Str(sb, c.key ?? "");
@@ -272,7 +269,8 @@ public static class AIWText
         var l = new List<FieldInfo>();
         for (var x = t; x != null && x != typeof(object) && x != typeof(ValueType); x = x.BaseType)
             foreach (var fi in x.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-                if (!fi.Name.Contains("<")) l.Add(fi);   // auto-property backing fields keep their property's name below
+                if (!fi.Name.Contains("<") && !(fi.DeclaringType == typeof(AIGoal) && fi.Name == nameof(AIGoal.ordersBeforeTransfer)))
+                    l.Add(fi);   // auto-property backing fields keep their property's name below
         foreach (var x in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
             if (x.Name.Contains("k__BackingField") && !l.Contains(x)) l.Add(x);
         l.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
@@ -510,13 +508,12 @@ public static class AIWText
         internal override void Write(StringBuilder sb, int depth) => sb.Append(Json);
     }
 
-    // a choice: its scene reference or its words as Choice writes them (the strings are kept, a text is never changed)
+    // Keep the choice strings as they were at the observation.
     sealed class FChoice : Frozen
     {
-        public string Ref, Kind, Key, Value, Desc;
+        public string Kind, Key, Value, Desc;
         internal override void Write(StringBuilder sb, int depth)
         {
-            if (Ref != null) { sb.Append("{\"ref\":"); AISceneJson.Str(sb, Ref); sb.Append('}'); return; }
             sb.Append("{\"kind\":"); AISceneJson.Str(sb, Kind ?? "");
             sb.Append(",\"key\":"); AISceneJson.Str(sb, Key ?? "");
             sb.Append(",\"value\":"); AISceneJson.Str(sb, Value ?? "");
@@ -653,10 +650,8 @@ public static class AIWText
                 return v;
             case AICandidate c:
             {
-                // S0 formal run: the choice's scene reference (it can change later) and its words now; the text on the writer
-                string r = AISceneLog.RefOf(c);
-                if (r == null && !Marks.Contains("prev-text")) Marks.Add("prev-text");
-                return new FChoice { Ref = r, Kind = c.kind, Key = c.key, Value = c.value, Desc = c.desc };
+                if (!Marks.Contains("prev-text")) Marks.Add("prev-text");
+                return new FChoice { Kind = c.kind, Key = c.key, Value = c.value, Desc = c.desc };
             }
             case AISkill _:
                 { var sb = new StringBuilder(); Write(sb, v, depth); return new FRaw { Json = sb.ToString() }; }

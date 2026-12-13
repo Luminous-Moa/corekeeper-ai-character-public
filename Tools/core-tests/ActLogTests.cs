@@ -13,10 +13,10 @@ public static class ActLogTests
 
     public static void Run()
     {
-        EmptyFail(); RangeCut(); Fact(); Sums(); Failures();
+        EmptyFail(); RangeCut(); Fact(); Facility(); Sums(); Failures();
         string dir = Path.Combine(Path.GetTempPath(), "actlog-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
-        try { Recorder(dir); Held(dir); }
+        try { Recorder(dir); Held(dir); RecoverSums(dir); }
         finally { try { Directory.Delete(dir, true); } catch { } }
         Rules();
         Pins();
@@ -53,6 +53,23 @@ public static class ActLogTests
         Program.Check(b != null && b[0] == -8 && b[1] == -11 && b[2] == -4 && b[3] == -9 && AIActFact.Bounds(null) == null, "ACT7. the rect shown is the bounds of the failed tiles");
     }
 
+    static void Facility()
+    {
+        string where = "pot:CookingPot@3,-7";
+        var f = AIFacilityAct.Failure(GoalKind.Cook, "put", "HeartBerry#v0", "BombPepper#v1", where, "접근 실패", (42, 3, -7));
+        string json = f.ToJson();
+        Program.Check(f.Act == "cook.put" && f.TargetName == "CookingPot" && f.Item == "HeartBerry" && f.Why == "접근 실패"
+            && json.Contains("\"second\":\"BombPepper\"") && json.Contains("\"tile\":[3,-7]") && json.Contains("\"way_id\":42,\"way_at\":[3,-7]")
+            && f.WhyCode == "approach_no_path", "facility identity, ordered ingredients, body and way place");
+        foreach (var kind in new[] { GoalKind.Craft, GoalKind.Smelt, GoalKind.Cook })
+        {
+            var a = AIFacilityAct.Failure(kind, "take", "Output", "Extra", kind == GoalKind.Cook ? where : "station:Table@3,-7", "walk", default);
+            Program.Check(a.WhyCode == "approach" && !a.ToJson().Contains("way_id") && !a.ToJson().Contains("second"), "ordinary access " + kind);
+        }
+        Program.Check(AIFacilityAct.Failure(GoalKind.Craft, "", "Output", "", "hand", "", default) == null
+            && AIFacilityAct.Failure(GoalKind.Cook, "wait", "", "", where, "", default) == null, "no facility failure for hand or wait");
+    }
+
     static void Fact()
     {
         var f = new AIActFact
@@ -71,13 +88,10 @@ public static class ActLogTests
         Program.Check(st != null && ExpJson.GetI(st, "empty") == 6 && ExpJson.GetO(st, "cut") != null && st.TryGetValue("cut_tiles", out var ct) && (ct as List<object>).Count == 2
             && !st.ContainsKey("tileset") && !st.ContainsKey("cut_more") && !d.ContainsKey("detail") && !d.ContainsKey("me"),
             "ACT9. state carries only what was set (a range: empty, seeds_bag, cut, cut_tiles, seed_grounds, fix_left)");
-        var tile = new AIActFact { Act = "farm.plant", Item = "HeartBerrySeed", TargetType = "tile", HasTile = true, X = 1, Y = 2, Tileset = "Crystal", Dug = true, Wet = false, Crop = "", Why = "눌러도 칸 상태가 바뀌지 않음", WhyCode = AIActFact.FarmWhyCode("눌러도 칸 상태가 바뀌지 않음") };
+        var tile = new AIActFact { Act = "farm.plant", Item = "HeartBerrySeed", TargetType = "tile", HasTile = true, X = 1, Y = 2, Tileset = "Crystal", Dug = true, Wet = false, Crop = "", Why = "눌러도 칸 상태가 바뀌지 않음", WhyCode = "no_change" };
         var td = P(tile.ToJson());
         Program.Check(ExpJson.GetS(ExpJson.GetO(td, "state"), "tileset") == "Crystal" && tile.ToJson().Contains("\"state\":{\"tileset\":\"Crystal\",\"dug\":true,\"wet\":false,\"crop\":\"\"}") && ExpJson.GetS(td, "why_code") == "no_change",
             "ACT10. a tile failure's state starts with its ground (tileset), then dug, wet, crop");
-        Program.Check(AIActFact.FarmWhyCode("괭이 3x3 범위 누름이 작물을 해침(누르지 않고 건너뜀)") == "harm" && AIActFact.FarmWhyCode("누르기 직전 확인에서 3번 멈춰 건너뜀") == "hold"
-            && AIActFact.FarmWhyCode("RootPlant은 괭이로 못 거두는데(게임 규칙) 쳐서 거둘 손 칸이 없음") == "no_hand" && AIActFact.FarmWhyCode("가지 못함") == "no_reach"
-            && AIActFact.FarmWhyCode("Hoe 크기 1~3 모두 막힘(누르지 않고 건너뜀)") == "size", "ACT11. the farm failure's why_code from its cause words");
         Program.Check(AIActFact.ItemName("HeartBerrySeed#v0") == "HeartBerrySeed" && AIActFact.ItemName(null) == "", "ACT12. item names without the #v tail");
     }
 
@@ -98,6 +112,84 @@ public static class ActLogTests
         var back = ExpActSum.ListFrom(ExpJson.Parse(j));
         Program.Check(back.Count == l.Count && ExpActSum.ListJson(back) == j && j.Contains("\"act\":\"farm.groundfix\",\"item\":\"\",\"where\":\"\",\"ok\":1,\"fail\":0,\"tiles\":[[3,4,\"Dirt\"]]"),
             "ACT15. the sums read back to the same JSON; a ground fix's tile carries its ground — " + (j.Length > 200 ? j.Substring(0, 200) : j));
+        var fill = new List<ExpActSum>();
+        for (int i = 0; i < 2; i++) ExpActSum.AddOk(fill, "farm.fill", "", "farm", 11, -5, "Water");
+        Program.Check(fill.Single().ok == 1 && fill.Single().tiles.Count == 1, "ACT15b. filling twice at the same water tile records one location");
+        foreach (string invalid in new[] { null, "null", "\"1\"", "true", "-1", "1.5", "2147483648" })
+        {
+            string field = invalid == null ? "" : ",\"ok\":" + invalid;
+            var sum = ExpActSum.From(P("{\"act\":\"farm.harvest\",\"fail\":2,\"tiles\":[[14,-5]]" + field + "}"));
+            Program.Check(sum.ok == -1 && !P(sum.ToJson()).ContainsKey("ok") && sum.fail == 2 && sum.tiles.Count == 1,
+                "ACT15c. missing or invalid successes stay unknown without dropping other evidence " + (invalid ?? "(missing)"));
+        }
+        var zero = ExpActSum.From(P("{\"act\":\"farm.harvest\",\"ok\":0,\"tiles\":[[14,-5]]}"));
+        Program.Check(zero.ok == 0 && P(zero.ToJson()).ContainsKey("ok") && zero.tiles.Count == 1 && zero.tilesMore == 0
+            && zero.fail < 0 && !P(zero.ToJson()).ContainsKey("fail"), "ACT15d. explicit zero, absent failure count and omitted tile overflow stay distinct");
+
+        ExpRun WithCounts(string value) => ExpRun.From(P("{\"run\":\"a.1\",\"key\":\"farm\",\"acts_fail_more\":" + value
+            + ",\"acts\":[{\"act\":\"farm.harvest\",\"ok\":1,\"tiles\":[[14,-5]],\"fail\":" + value + ",\"tiles_more\":" + value + "}]}"));
+        foreach (string invalid in new[] { "null", "\"1\"", "true", "-1", "0.5", "1.9", "2147483648" })
+        {
+            var restored = WithCounts(invalid);
+            var bad = restored.acts.Single();
+            var saved = P(bad.ToJson());
+            var reread = ExpActSum.From(saved);
+            Program.Check(bad.ok == 1 && bad.fail < 0 && bad.tilesMore < 0 && restored.actsFailMore < 0 && bad.tiles.Count == 0
+                && !saved.ContainsKey("fail") && !P(restored.ToJson()).ContainsKey("acts_fail_more")
+                && saved.TryGetValue("tiles_more", out var more) && more == null && reread.tilesMore < 0 && reread.ToJson() == bad.ToJson(),
+                "ACT15e. recovery keeps invalid tile overflow as null across reads and omits invalid failure counts " + invalid);
+        }
+        var valid = WithCounts("0");
+        Program.Check(valid.actsFailMore == 0 && valid.acts.Single().tilesMore == 0 && valid.acts.Single().tiles.Count == 1
+            && valid.acts.Single().ToJson().Contains("\"fail\":0") && !P(valid.acts.Single().ToJson()).ContainsKey("tiles_more"),
+            "ACT15f. zero overflow preserves the tile and explicit zero failures");
+    }
+
+    internal static void SaveDamagedCounts(ExpRecorder rec)
+    {
+        rec.GoalStart(new object(), null, "farm", "farm", "", 2, "llm:claude#3", new ExpCond(), 0, mode: "harvest", where: "farm");
+        const string facts = "\"acts_fail_more\":2.5,\"acts\":["
+            + "{\"act\":\"farm.harvest\",\"where\":\"farm\",\"ok\":1,\"fail\":1.9,\"tiles\":[[14,-5]],\"tiles_more\":0.5},"
+            + "{\"act\":\"farm.water\",\"where\":\"farm\",\"ok\":1,\"fail\":2,\"tiles\":[[16,-5]],\"tiles_more\":0},"
+            + "{\"act\":\"farm.hoe\",\"where\":\"farm\",\"ok\":1,\"fail\":0,\"tiles\":[[17,-4]]}],";
+        string state = File.ReadAllText(rec.StatePath);
+        File.WriteAllText(rec.StatePath, state.Replace("\"open\":{", "\"open\":{" + facts));
+    }
+
+    static void RecoverSums(string root)
+    {
+        string dir = Path.Combine(root, "AIPlayers", "w3", "claude");
+        var first = new ExpRecorder(dir, "w3", "claude");
+        first.Load();
+        first.GoalStart(new object(), null, "farm", "farm", "", 12, "llm:claude#3", new ExpCond(), mode: "harvest");
+        string state = File.ReadAllText(first.StatePath);
+        const string facts = "\"orders_set\":[7],\"orders_end\":[8],\"acts\":["
+            + "{\"act\":\"farm.harvest\",\"ok\":12,\"fail\":2,\"tiles\":[[null,-5],[\"\",-4],[true,-3],[14.5,-6],[14,-4.5],[2147483648,0],[0,-2147483649],[14,-5],[-2147483648,2147483647,\"Dirt\"]]},"
+            + "{\"act\":\"farm.water\",\"fail\":1,\"tiles\":[[14,-5]]}],";
+        File.WriteAllText(first.StatePath, state.Replace("\"open\":{", "\"open\":{" + facts));
+        var recovered = new ExpRecorder(dir, "w3", "claude");
+        recovered.Load();
+        var ended = recovered.Book.Rows.Single();
+        var harvested = ended.acts[0];
+        Program.Check(harvested.ok == 12 && harvested.fail == 2 && harvested.tiles.Count == 2 && harvested.tiles[0] == (14, -5, (string)null)
+            && harvested.tiles[1] == (int.MinValue, int.MaxValue, "Dirt"), "ACT-R1. recovery rejects invalid axes before conversion and keeps the original success count");
+        string line = File.ReadAllLines(recovered.GoalsPath).Single();
+        Program.Check(ended.outcome == "unknown" && !line.Contains("\"orders_") && ended.acts[1].ok == -1 && !P(ended.acts[1].ToJson()).ContainsKey("ok")
+            && File.ReadAllLines(recovered.EventsPath).Single(t => t.Contains("\"kind\":\"goal_end\"")).Contains("\"d\":" + line),
+            "ACT-R2. load closes once with unknown identity, discards any saved ids and never changes missing successes to zero");
+        SaveDamagedCounts(recovered);
+        var next = new ExpRecorder(dir, "w3", "claude");
+        next.Load();
+        var sums = next.Book.Rows.Last().acts;
+        Program.Check(sums[0].ok == 1 && sums[0].tiles.Count == 0 && sums[0].fail < 0 && sums[1].tiles.Single().x == 16
+            && ExpActSum.Fails(sums) == 2 && !File.ReadLines(next.GoalsPath).Last().Contains("\"acts_fail_more\""),
+            "ACT-R3. malformed overflow suppresses only the affected locations and leaves measured successes and other failures intact");
+        var reloaded = new ExpRecorder(dir, "w3", "claude");
+        reloaded.Load();
+        var row = reloaded.Book.Rows.Last();
+        Program.Check(row.acts.Select(a => a.tilesMore).SequenceEqual(new[] { -1, 0, 0 })
+            && row.ToJson() == File.ReadLines(next.GoalsPath).Last() && row.acts[0].ToJson().Contains("\"tiles_more\":null"),
+            "ACT-R4. a second load preserves unknown overflow separately from explicit or omitted zero");
     }
 
     // the farm failure words with the ground (Q7): a ground per cause, said once; the key (Shape) and the coordinates as before
@@ -106,7 +198,7 @@ public static class ActLogTests
         TileFailures Make(bool ground, List<string> added)
         {
             var f = new TileFailures("심을 칸");
-            if (ground) { f.GroundOf = (x, y) => x < 0 ? "Crystal" : "Dirt"; f.Added = (x, y, c, d) => added.Add($"{x},{y}:{c}"); }
+            if (ground) { f.GroundOf = (x, y) => x < 0 ? "Crystal" : "Dirt"; f.Added = (x, y, c, d, _) => added.Add($"{x},{y}:{c}"); }
             f.Add(-6, -10, "눌러도 칸 상태가 바뀌지 않음", "4번 누름");
             f.Add(-5, -10, "눌러도 칸 상태가 바뀌지 않음", "4번 누름");
             f.Add(-6, -10, "눌러도 칸 상태가 바뀌지 않음", "4번 누름");   // the same tile again: nothing
@@ -237,19 +329,21 @@ public static class ActLogTests
     {
         string scripts = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
         string R(string f) => File.ReadAllText(Path.Combine(scripts, f)).Replace("\r\n", "\n");
-        string exp = R("AIExperience.cs"), life = R("AILife.cs"), farm = R("AIFarm.cs"), brain = R("AIBrain.cs"), seed = R("AIFarmSeedGround.cs"), fix = R("AIFarmGroundFixRun.cs");
+        string exp = R("AIExperience.cs"), farm = R("AIFarm.cs"), farmSkills = R("AIFarm.Skills.cs"), brain = R("AIBrain.cs"), seed = R("AIFarmSeedGround.cs"), fix = R("AIFarmGroundFixRun.cs");
         int gs = exp.IndexOf("public static void GoalStarting(", StringComparison.Ordinal), ge = exp.IndexOf("public static void GoalEnding(", StringComparison.Ordinal);
         int gsF = exp.IndexOf("AIActLog.FlushRunning(server, player);", gs, StringComparison.Ordinal), gsR = exp.IndexOf("var r = Rec(server, player);", gs, StringComparison.Ordinal);
         int geF = exp.IndexOf("AIActLog.FlushRunning(s.server, s.player);", ge, StringComparison.Ordinal), geE = exp.IndexOf("r.GoalEnd(g, why", ge, StringComparison.Ordinal);
         Program.Check(gs > 0 && gsF > gs && gsF < gsR && ge > 0 && geF > ge && geF < geE, "ACT-P1. GoalStarting and GoalEnding write the running skill's held failures first (FlushRunning), before the run ends");
         Program.Check(exp.Contains("bool acts = AITestSwitches.ActLog && g.kind == GoalKind.Farm;") && exp.Contains("acts ? g.mode ?? \"\" : null, acts ? g.where ?? \"\" : null"), "ACT-P2. a farm goal's mode / where go to GoalStart only while the record is on");
-        int chk = life.IndexOf("bool emptyHeld = look.Empty.Check(", StringComparison.Ordinal), ea = life.IndexOf("if (emptyReport != null) AIFarm.EmptyActWrite(world, player, emptyKey);", StringComparison.Ordinal);
-        Program.Check(chk > 0 && ea > chk && ea - chk < 300, "ACT-P3. the range failure is made where the empty facts are told once (AILife.Compose), not in the candidate build");
-        int ef = farm.IndexOf("private static bool EmptyFacts(", StringComparison.Ordinal), note = farm.IndexOf("NoteEmptyAct(request, snap, me, code, why, key);", ef, StringComparison.Ordinal);
-        Program.Check(ef > 0 && note > ef, "ACT-P4. EmptyFacts notes its facts (no tile read there)");
-        Program.Check(brain.Contains("AIActLog.SkillEnded(s);") && farm.Contains("ActWire();") && farm.Contains("public partial class FarmSkill") && farm.Contains("public static partial class AIFarm"), "ACT-P5. the skill end and the farm skill's failures reach the record");
-        Program.Check(seed.Contains("var left = Cut(w, p, seed, empty, out var grounds, tr);") && fix.Contains("ActGround(server, player, read.Ground);"), "ACT-P6. the plant words count the same Cut the record reads; the ground fix's done tile is recorded");
         string acts = R("AIFarm.Acts.cs");
+        int chk = acts.IndexOf("internal static void RecordEmptyActNow(", StringComparison.Ordinal), ea = chk < 0 ? -1 : acts.IndexOf("EmptyActWrite(w, p, actKey);", chk, StringComparison.Ordinal);
+        Program.Check(chk > 0 && ea > chk && ea - chk < 900 && !farm.Contains("EmptyActWrite("), "ACT-P3. the range failure is written where the farm script records the empty step (RecordEmptyActNow), not in the candidate build");
+        int note = acts.IndexOf("NoteEmptyAct(request, snap, me, code ?? \"\", why ?? \"\", actKey);", chk < 0 ? 0 : chk, StringComparison.Ordinal);
+        Program.Check(farm.Contains("if (EmptyFacts(w, p, me, effReq, read, out string eKey, out string eText, out _, recordAct: false))") && farm.Split(new[] { "EmptyFacts(w, p, " }, StringSplitOptions.None).Length == 2
+                && farm.Contains("if (recordAct) NoteEmptyAct(") && note > chk && note < ea,
+            "ACT-P4. the script's read of the empty facts records nothing (EmptyFacts' one caller passes recordAct: false); the facts are noted and written once by RecordEmptyActNow");
+        Program.Check(brain.Contains("AIActLog.SkillEnded(s);") && farmSkills.Contains("ActWire();") && farmSkills.Contains("public partial class FarmSkill") && farm.Contains("public static partial class AIFarm"), "ACT-P5. the skill end and the farm skill's failures reach the record");
+        Program.Check(seed.Contains("var left = Cut(w, p, seed, empty, out var grounds, tr);") && fix.Contains("ActGround(server, player, read.Ground);"), "ACT-P6. the plant words count the same Cut the record reads; the ground fix's done tile is recorded");
         Program.Check(acts.Contains("InWhere(new int2(x, y), request.Where) && InWhere(new int2(x, y), upper)") && acts.Contains("string upper = GoalWhere(request);"),
             "ACT-P7. the range failure keeps the cut tiles of the step's own range (its where and the goal's bound, as Eligible)");
     }

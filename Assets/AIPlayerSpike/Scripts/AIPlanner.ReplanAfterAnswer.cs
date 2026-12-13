@@ -12,9 +12,11 @@ public static partial class AIPlanner
     static readonly ConditionalWeakTable<State, ReplanWaitBox> _replanWait = new ConditionalWeakTable<State, ReplanWaitBox>();
     static ReplanWaitBox ReplanWaitOf => _replanWait.GetOrCreateValue(S);
 
-    public static void RequestReplan(World server, Entity player, string reason, bool aboutGoal = true)
+    public static void RequestReplan(World server, Entity player, EventRecord ev, bool aboutGoal = true)
     {
-        AddEvent(reason, true);
+        if (ev == null) return;
+        bool preserveGoalRev = ev.Payload is LifeRepeatFailurePayload;
+        AddEventRecord(ev.WithReplanContext(AIBrain.Goal.source, aboutGoal), force: true, preserveGoalRev: preserveGoalRev);
         if (_req != null)
         {
             if (!PendingFree) return;

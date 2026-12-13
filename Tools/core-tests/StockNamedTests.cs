@@ -21,15 +21,16 @@ public static class StockNamedTests
         // the game side: the goal chest's errand row (ChestErrand) uses the rule with the goal's own chest; the take naming no chest or a base
         // still offers only chests seen holding the item (ScriptChestErrand, PickedBaseErrand)
         string menu = NoComments(Src("AIInventoryMenu.cs"));
-        string ce = Body(menu, "private static AICandidate ChestErrand(");
+        string ce = Body(menu, "private static AICandidate ChestErrandCore(");
         Program.Check(ce.Contains("bool directNamed = !g.byCode && AIInventory.GoalChestWhere(store ? \"store\" : \"take\", out int2 goalTile) != null && math.all(goalTile == memory.tile);")
-                      && ce.Contains("int unseen = seen <= 0 ? AIBaseStockTake.UnseenNamedTakeCount(directNamed, confirmed, g.count, AIInventory.MovedForGoal(g)) : -1;")
+                      && ce.Contains("bool allowUnopened = directNamed || (visible == Entity.Null && memory.openedUnix == 0);")
+                      && ce.Contains("int unseen = seen <= 0 ? AIBaseStockTake.UnseenNamedTakeCount(allowUnopened, confirmed, g.count, AIInventory.MovedForGoal(g)) : -1;")
                       && ce.Contains("if (seen <= 0 && unseen < 0) return null;"),
-            "STK-named the goal chest's errand: a named unconfirmed chest gets the take errand (walk, open, take what is there)");
-        Program.Check(Body(menu, "internal static AICandidate ScriptChestErrand(").Contains("if (g.kind == GoalKind.Take && Remembered(memory, it) <= 0) continue;")
-                      && Body(menu, "internal static AICandidate PickedBaseErrand(").Contains("if (g.kind == GoalKind.Take && Remembered(memory, it) <= 0) continue;")
+            "STK-named the goal chest's errand: a named unconfirmed chest (and unopened non-named chest) gets the take errand (walk, open, take what is there)");
+        Program.Check(Body(menu, "internal static AICandidate ScriptChestErrand(").Contains("bool unopened = vis == Entity.Null && memory.openedUnix == 0;")
+                      && Body(menu, "internal static AICandidate PickedBaseErrand(").Contains("bool unopened = vis == Entity.Null && memory.openedUnix == 0;")
                       && !NoComments(Src("Core/AICraftScript.cs")).Contains("C6-상자열어보기"),
-            "STK-named a take with no where or a base where never walks to a chest no one read inside (no open-chest rule)");
+            "STK-named non-named take tries holding chests first then unopened chests without a separate C6-상자열어보기 rule");
         // at the chest: less than the take wants takes nothing and says what is there (the errand's existing end); the chest is read then
         string inv = Src("AIInventory.cs");
         Program.Check(inv.Contains("if (has < _move.count)") && inv.Contains("기억 {(_move.errandRemembered >= 0 ? _move.errandRemembered + \"개\" : \"모름\")} → 지금 {has}개")

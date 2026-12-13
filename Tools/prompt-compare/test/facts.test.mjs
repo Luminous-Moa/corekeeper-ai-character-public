@@ -3,10 +3,11 @@
 // coverage and the value net; metrics' kind matching.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePrompt, measure, pair, xyOf } from '../facts.mjs';
+import { parsePrompt, measure, pair, xyOf, classifyExecEvent, summarizeEvents8b } from '../facts.mjs';
 import { kindOf, loadKinds } from '../metrics.mjs';
+import { makePrompt } from './test-inputs.mjs';
 
-const prompt = (report, { facts = '', lead = '', more = '' } = {}) => `===== BRIEF =====\n안내\n===== TURN =====\n${lead ? `${lead}\n\n` : ''}이번 구간 보고(JSON):\n${JSON.stringify(report)}\n${facts ? `\n${facts}\n` : ''}${more ? `\n${more}\n` : ''}\n보고 번호 1, 목표 수정 번호 2.\n답은 JSON 하나만.\n`;
+const prompt = (report, opts = {}) => makePrompt(report, { ...opts, tail: '답은 JSON 하나만.\n' });
 const kinds = loadKinds();
 const conflicts = (d) => { const m = measure(d); return Object.entries(m).filter(([k]) => k !== '__overlaps').flatMap(([f, ks]) => ks.filter((k) => k.conflict).map((k) => ({ f, key: k.key, kind: kindOf(f, k, kinds) }))); };
 
@@ -235,4 +236,153 @@ test('cook.ingredients, host.dist, farm.seeds, farm.water, farm.work, hp.max nor
   // hp.max
   const hpBad = { me: { hp: '50/100' }, experience: { now: '최대 체력 120' } };
   assert.deepEqual(conflicts(parsePrompt(prompt(hpBad))), [{ f: 'hp.max', key: '', kind: 'M-k' }]);
+});
+
+test('stage 8b events.noise & events.obs_allowed: whitelist-based classification catches non-whitelist lines and remaining #11 headers while preserving all 6 whitelist groups', () => {
+  // Blocked lines beyond any 5-phrase blacklist (branch/loop/dead-end/2s refresh/life/nav/door)
+  const blockedLines = [
+    '실행 관측(통로 탐색: 갈래 2개 발견)',
+    '실행 관측(통로 탐색: 순환 감지, 방향 전환)',
+    '실행 관측(통로 탐색: 막다른 길)',
+    '실행 관측(묶음 채집: 대상 1개 남음 (대기 조건 재관측, 현재 실행 2.0초 경과))',
+    '실행 관측(요리 · 1접시 꺼내기 결과: 완료)',
+    '실행 관측(이동 (3,4): 벽 막힘)',
+    '실행 관측(지난 문 (1,2) 닫기: 닫음)',
+    '실행 관측([현재 목표 탐험, 목표 세대 2, 실행 5] 파들어가기: 진행 중)',
+  ];
+  for (const line of blockedLines) {
+    assert.equal(classifyExecEvent(line).kind, 'blocked', line);
+  }
+
+  // All 6 whitelist groups (AIGoals.cs:588,589,599,624,644; AIGoalFeatures.StallNote; AIExpedition.cs:310)
+  const allowedBodies = [
+    '목표 조건 관측: 요청 수량 확보 (5/5). 프로그램이 이 단계를 완료함',
+    "목표 '구리 광석(CopperOre) 5개 모으기'의 완료 조건을 다시 확인할 수 없음. 가방 합계 4/5",
+    "단계 완료 선택을 현재 사실로 재검사함. 목표 '구리 광석(CopperOre) 5개 모으기'.",
+    '완료 판정 보류: 추가 확인 필요',
+    '목표 진척 후보 없음. 주변에 광석 없음',
+    '새 탐색 후보 없음. 경계 없음',
+    '따라가기 진행 후보 없음. 지난 실패로 뺀 후보: follow:1',
+    '명시 확보 조건으로 추가 몸 입력 보류: 상한 10 도달. 원래 목표는 유지',
+    '갈 방법이 없음 — 길 없음',
+    '놓을 방법이 없음 — 빈 칸 없음',
+    '밭 일을 할 방법이 없음 — 씨앗 없음',
+    '요리할 방법이 없음 — 솥 없음',
+    '기지로 갈 방법이 없음 — 기지 미설정',
+    '넣을 방법이 없음 — 상자 가득',
+    '자동 가공 put: 실행할 선택지 없음; 상태 모름; 이번 단계 넣음 0·꺼냄 0',
+    '장비 정비: 자기 pending 없음',
+    '내 무덤을 열 방법이 없음 — 무덤 안 보임',
+    '내 무덤이 열림 — 물건이 가방에 들어오기를 기다림',
+    '바닥에 남은 내 물건 (3,-4)에 갈 방법이 없음 — 진행할 후보 없음',
+    '본 기지 범위 안에 지금 넣을 수 있는 상자/슬롯이 없음',
+    '요청과 일치하는 현재 가방 물품·유효 목적 슬롯이 없음',
+  ];
+  for (const body of allowedBodies) {
+    assert.equal(classifyExecEvent(`실행 관측(${body})`).kind, 'allowed', body);
+    assert.equal(classifyExecEvent(`실행 관측([현재 목표 탐험, 목표 세대 1, 실행 0] ${body})`).kind, 'allowed_with_head', body);
+  }
+
+  // Clean 8b report: 0 noise, > 0 obs_allowed, dup = 0, no conflict
+  const cleanRep = {
+    goal_now: { text: '탐험' },
+    events: [
+      '실행 관측(목표 조건 관측: 요청 수량 확보 (5/5))',
+      '실행 관측(새 탐색 후보 없음. 경계 없음)',
+      '계획 2단계를 모두 끝냄',
+    ],
+  };
+  const mClean = measure(parsePrompt(prompt(cleanRep)));
+  assert.deepEqual(mClean['events.noise'], []);
+  assert.equal(mClean['events.obs_allowed'].length, 2);
+  assert.equal(mClean['events.obs_allowed'].reduce((s, k) => s + k.n - 1, 0), 0);
+  assert.deepEqual(summarizeEvents8b(cleanRep), {
+    obs_allowed: 2,
+    obs_allowed_with_head: 0,
+    obs_total_allowed: 2,
+    blocked: 0,
+    malformed: 0,
+    noise: 0,
+    other_events: 1,
+    preserved_total: 3,
+    total_events: 3,
+  });
+
+  // Malformed unclosed "실행 관측(" line must be caught as malformed noise (never silently classified as other)
+  const malformedLine = '실행 관측(통로 탐색: 갈래 2개';
+  assert.equal(classifyExecEvent(malformedLine).kind, 'malformed');
+  const mMalformed = measure(parsePrompt(prompt({ events: [malformedLine] })));
+  assert.equal(mMalformed['events.noise'].length, 1);
+  assert.equal(mMalformed['events.noise'][0].n - 1, 1);
+  assert.equal(mMalformed['events.noise'][0].conflict, true);
+  assert.equal(summarizeEvents8b({ events: [malformedLine] }).malformed, 1);
+  assert.equal(summarizeEvents8b({ events: [malformedLine] }).noise, 1);
+  assert.equal(summarizeEvents8b({ events: [malformedLine] }).other_events, 0);
+
+  // 1 blocked line or 1 remaining #11 header triggers events.noise conflict with dup = 1
+  const leakBlocked = measure(parsePrompt(prompt({ events: ['실행 관측(통로 탐색: 갈래 2개)'] })));
+  assert.equal(leakBlocked['events.noise'].length, 1);
+  assert.equal(leakBlocked['events.noise'][0].n - 1, 1);
+  assert.equal(leakBlocked['events.noise'][0].conflict, true);
+
+  const leakHead = measure(parsePrompt(prompt({ events: ['실행 관측([현재 목표 탐험, 목표 세대 1, 실행 0] 목표 조건 관측: 완료)'] })));
+  assert.equal(leakHead['events.noise'][0].n - 1, 1);
+  assert.equal(leakHead['events.noise'][0].conflict, true);
+  assert.equal(leakHead['events.obs_allowed'].length, 1);
+
+  // pair(): #11 header stripping keeps events.obs_allowed covered; deleting allowed obs or non-exec event reports lost
+  const oldP = parsePrompt(prompt({
+    goal_now: { text: '탐험' },
+    events: [
+      '실행 관측([현재 목표 탐험, 목표 세대 1, 실행 2] 통로 탐색: 갈래 2개)',
+      '실행 관측([현재 목표 탐험, 목표 세대 1, 실행 0] 목표 조건 관측: 완료)',
+      '계획 2단계를 모두 끝냄',
+    ],
+  }));
+  const newClean = parsePrompt(prompt({
+    goal_now: { text: '탐험' },
+    events: [
+      '실행 관측(목표 조건 관측: 완료)',
+      '계획 2단계를 모두 끝냄',
+    ],
+  }));
+  const pClean = pair(oldP, newClean);
+  assert.ok(!pClean.lost.some((l) => l.startsWith('events.obs_allowed/')), JSON.stringify(pClean.lost));
+  assert.ok(!pClean.lost.includes('events.line/계획 2단계를 모두 끝냄'), JSON.stringify(pClean.lost));
+
+  const newDroppedAllowed = parsePrompt(prompt({ goal_now: { text: '탐험' }, events: ['계획 2단계를 모두 끝냄'] }));
+  assert.ok(pair(oldP, newDroppedAllowed).lost.includes('events.obs_allowed/#0:목표 조건 관측: 완료'));
+
+  const newDroppedOther = parsePrompt(prompt({ goal_now: { text: '탐험' }, events: ['실행 관측(목표 조건 관측: 완료)'] }));
+  assert.ok(pair(oldP, newDroppedOther).lost.includes('events.line/계획 2단계를 모두 끝냄'));
+
+  // Duplicate allowed obs loss (2 -> 1) and order swap ([A, B] -> [B, A]) are both caught by pair()
+  const oldDup = parsePrompt(prompt({
+    goal_now: { text: '탐험' },
+    events: [
+      '실행 관측([현재 목표 탐험, 목표 세대 1, 실행 0] 목표 조건 관측: 완료)',
+      '실행 관측([현재 목표 탐험, 목표 세대 1, 실행 1] 목표 조건 관측: 완료)',
+    ],
+  }));
+  const newDupLostOne = parsePrompt(prompt({
+    goal_now: { text: '탐험' },
+    events: ['실행 관측(목표 조건 관측: 완료)'],
+  }));
+  assert.ok(pair(oldDup, newDupLostOne).lost.includes('events.obs_allowed/#1:목표 조건 관측: 완료'));
+
+  const oldOrdered = parsePrompt(prompt({
+    goal_now: { text: '탐험' },
+    events: [
+      '실행 관측(목표 조건 관측: A)',
+      '실행 관측(새 탐색 후보 없음. B)',
+    ],
+  }));
+  const newSwapped = parsePrompt(prompt({
+    goal_now: { text: '탐험' },
+    events: [
+      '실행 관측(새 탐색 후보 없음. B)',
+      '실행 관측(목표 조건 관측: A)',
+    ],
+  }));
+  assert.ok(pair(oldOrdered, newSwapped).lost.length >= 2, JSON.stringify(pair(oldOrdered, newSwapped).lost));
 });

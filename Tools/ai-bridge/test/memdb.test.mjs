@@ -98,10 +98,18 @@ try {
   const e2e = path.join(tmp, 'e2e');
   const p1 = await finished(runCore(['--memdb-e2e', e2e, '1']));
   const er = new MemDbReader(memDbPath(path.join(e2e, 'AIPlayers'), 'w-test-0001'));
-  const a = er.read(q => ({ runs: q.goalRuns('claude'), stock: q.stock('claude', 'CopperBar'), grants: q.grants('claude').length, kinds: q.events({ member: 'claude' }).map(e => e.kind) }));
+  const a = er.read(q => ({
+    runs: q.goalRuns('claude'), stock: q.stock('claude', 'CopperBar'), grants: q.grants('claude').length, kinds: q.events({ member: 'claude' }).map(e => e.kind),
+    cells: q.all("SELECT cx, cy, cell_size, coord_sys, state FROM spatial_cells WHERE member_id = ? ORDER BY cell_size, state, cx, cy", 'claude'),
+  }));
   ok(p1.code === 0 && a.ok && a.value.runs.length === 1 && a.value.runs[0].outcome === 'completed' && a.value.runs[0].got === 12 && a.value.runs[0].target === 'CopperOre', 'phase 1: the goal run (completed, got 12, target CopperOre)');
   ok(a.ok && a.value.stock.amount === 12 && a.value.grants === 3 && a.value.kinds.includes('chat') && a.value.kinds[0] === 'session_start' && a.value.kinds.filter(k => k === 'session_start').length === 1,
     "phase 1: chest 12, 3 grants, the chat event; Load's session_start replayed first (B1), once");
+  ok(a.ok && a.value.cells.every(c => c.coord_sys === 'world')
+    && a.value.cells.filter(c => Number(c.cell_size) === 1 && c.state === 'seen').length === 3
+    && a.value.cells.filter(c => Number(c.cell_size) === 1 && c.state === 'visited').length === 0
+    && a.value.cells.filter(c => Number(c.cell_size) === 4 && c.state === 'visited').length === 1,
+    `phase 1: spatial_cells coord_sys=world, cell_size=1 seen(3)/visited(0), legacy cell_size=4 coexists (${JSON.stringify(a.value.cells)})`);
   const p2 = await finished(runCore(['--memdb-e2e', e2e, '2']));
   const b = er.read((q, bd) => ({ bd, stock: q.stock('claude', 'CopperBar'), alts: q.alternatives('claude').length }));
   ok(p2.code === 0 && b.ok && b.boundary.generation === a.boundary.generation && b.boundary.committed === a.boundary.committed + 4, `phase 2 (restart): same generation, ${a.boundary.committed} -> ${b.boundary.committed}`);

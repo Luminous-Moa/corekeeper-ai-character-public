@@ -336,9 +336,11 @@ public class SeenPlayer
     public bool isAi;            // another AI character (one of AIAgent.All)
     public Unity.Mathematics.float3 pos;
     public float dist;
-    public string dir;           // 동/서/북/남 from this character
+    public Compass heading;      // the side it is on from this character
+    public string dir => CompassWords.Word(heading);
     public int health, maxHealth;
-    public string doing = "";    // observable: walking (direction) / swinging / standing / down
+    public MateDoing seenDoing;  // observable: walking (direction) / swinging / standing / down (null: not read)
+    public string doing => seenDoing == null ? "" : seenDoing.Text;
     public string role => isAi ? "AI 동료" : "호스트";
 }
 
@@ -417,7 +419,7 @@ public static class AITeammates
     private static void ReadDetails(Unity.Entities.EntityManager em, SeenPlayer sp, Unity.Mathematics.float3 me)
     {
         var v = sp.pos.xz - me.xz;
-        sp.dir = Unity.Mathematics.math.abs(v.x) >= Unity.Mathematics.math.abs(v.y) ? (v.x > 0 ? "동" : "서") : (v.y > 0 ? "북" : "남");
+        sp.heading = CompassWords.Of(v.x, v.y);
         if (em.HasComponent<HealthCD>(sp.entity))
         {
             var health = em.GetComponentData<HealthCD>(sp.entity);
@@ -464,28 +466,27 @@ public static class AITeammates
             if (!sp.isAi) { s.hostSeen = e; s.hostSeenPos = p; s.hostSeenAt = now; s.hostSeenName = sp.name; }   // N2: the last place the host was seen
             ReadDetails(em, sp, me);
             // what can be seen: down, swinging (the swing animation), walking (moved since the last look)
-            string doing;
-            if (sp.maxHealth > 0 && sp.health <= 0) doing = "쓰러져 있음";
+            var doing = new MateDoing();
+            if (sp.maxHealth > 0 && sp.health <= 0) doing.Down = true;
             else
             {
                 bool swing = false;
                 try { swing = AIMotion.Swing(server, e, out _, out _, out _); } catch { }
-                string walk = "";
+                doing.Swing = swing;
                 if (s.last.TryGetValue(e, out var l) && now - l.t >= 0.2f && now - l.t < 3f)
                 {
                     var d = p.xz - l.pos.xz;
                     float sp2 = Unity.Mathematics.math.length(d) / (now - l.t);
-                    if (sp2 > 1f) walk = $"{(Unity.Mathematics.math.abs(d.x) >= Unity.Mathematics.math.abs(d.y) ? (d.x > 0 ? "동" : "서") : (d.y > 0 ? "북" : "남"))}쪽으로 걷는 중";
+                    if (sp2 > 1f) { doing.Walking = true; doing.WalkTo = CompassWords.Of(d.x, d.y); }
                 }
-                doing = swing ? (walk == "" ? "무기·도구를 휘두르는 중" : walk + ", 휘두르는 중") : walk == "" ? "서 있음" : walk;
             }
             if (enemies != null)
             {
                 SeenEnemy ne = null; float nd = float.MaxValue;
                 foreach (var en in enemies) { float dd = Unity.Mathematics.math.distance(en.pos.xz, p.xz); if (dd < nd) { nd = dd; ne = en; } }
-                if (ne != null && nd <= 3f) doing += $", 적 {ne.id}이(가) {nd:F1}칸 옆에 있음";
+                if (ne != null && nd <= 3f) { doing.Enemy = ne.id.ToString(); doing.EnemyDist = nd; }
             }
-            sp.doing = doing;
+            sp.seenDoing = doing;
             if (!s.last.TryGetValue(e, out var old) || now - old.t >= 0.3f) s.last[e] = (p, now);
             res.Add(sp);
         }
@@ -512,23 +513,32 @@ public static class AITeammates
     }
 }
 
-// Follow a player (host or teammate) the AI can see: walk toward them, re-aim the walk as they move, done within 2.5
-// tiles. One stable key per player ("follow:<entity>") so choosing it again on the next call continues it.
+// Follow a player (host or teammate): try open FastWalk first, fall back to standard TunnelSkill when blocked, and
+// report NoPath only after 4 cumulative seconds without self-approach progress.
 public class FollowSkill : AISkill
 {
     private readonly Unity.Entities.Entity _who;
     private readonly string _name;
-    private GotoSkill _child;
+    private TunnelSkill _child;
     private Unity.Mathematics.int2 _childTarget;
     private float _lastSeen;
-    // N2 (재실기 2026-11-09): the follow goal's host off screen — the walk does not stop for being out of view (the position is
-    // the game's value), aims at a known walkable tile near the host when the host's tile is not known (AIFollowFar.AimTile),
-    // and with no readable host goes to the last seen position (`_lastKnown`).
     private readonly bool _offScreen;
     private readonly Unity.Mathematics.float3? _lastKnown;
     private Unity.Mathematics.int2 _aimFrom;
+    private readonly FollowStateMachine _state = new FollowStateMachine();
+    private int _obsFrame = -1;
+    private int _lastTunnelWallsMined;
+    private int _lastTunnelCrossFilled;
+    private Unity.Mathematics.int2? _recheckBlockedAim;
+    private int _recheckMapRev = -1;
+
+    public override bool IsWalkSkill => false;
+    public override bool CanDigOrFill => true;
+    public override bool HoldsDoor => _child != null && _child.HoldsDoor;
+    private bool Holding => HoldsDoor || (_child != null && _child.FillPendingDug);
+
     public FollowSkill(Unity.Entities.Entity who, string name, bool offScreen = false, Unity.Mathematics.float3? lastKnown = null)
-    { Name = "따라가기"; _who = who; _name = name; Key = "follow:" + who.Index; _offScreen = offScreen; _lastKnown = offScreen ? lastKnown : null; }
+    { Name = "따라가기"; _who = who; _name = name; string rawKey = "follow:" + who.Index; SetWorkKey(rawKey, FailureWorkKeyFact.Named(rawKey, "follow:#")); _offScreen = offScreen; _lastKnown = offScreen ? lastKnown : null; }
 
     private bool Where(Unity.Entities.World server, out Unity.Mathematics.float3 p)
     {
@@ -543,62 +553,456 @@ public class FollowSkill : AISkill
         return true;
     }
 
+    private void ObserveOncePerFrame(Unity.Entities.World server, Unity.Entities.Entity player)
+    {
+        int frame = UnityEngine.Time.frameCount;
+        if (_obsFrame == frame) return;
+        AITravel.ObserveView(server, player, true);
+        _obsFrame = frame;
+    }
+
+    // Resolves a standable aim tile near the host (or nearest known walkable tile when off-screen or surrounded).
+    private bool ResolveFollowAim(Unity.Entities.World server, Unity.Entities.Entity player, Unity.Mathematics.float3 hostPos, Unity.Mathematics.float3 mePos, out Unity.Mathematics.int2 hostTile, out Unity.Mathematics.int2 aim, bool excludeMe = true)
+    {
+        ObserveOncePerFrame(server, player);
+        hostTile = AIEdge.StandTile(server, hostPos);
+        var mt = AIEdge.StandTile(server, mePos);
+        var inView = AIObjects.BlockedInView(server, player, out _);
+        Func<int, int, bool> standable = (x, y) =>
+        {
+            var q = new Unity.Mathematics.int2(x, y);
+            return AITravel.KnownWalkable(q) && (inView == null || !inView.Contains(q));
+        };
+        var near = AIFollowFar.NearStandable((hostTile.x, hostTile.y), (mt.x, mt.y), standable, excludeMe: excludeMe);
+        if (near.HasValue)
+        {
+            aim = new Unity.Mathematics.int2(near.Value.x, near.Value.y);
+            return true;
+        }
+        var far = AIFollowFar.AimTile((hostTile.x, hostTile.y), (mt.x, mt.y), standable);
+        if (far.HasValue && (!excludeMe || far.Value.x != mt.x || far.Value.y != mt.y))
+        {
+            aim = new Unity.Mathematics.int2(far.Value.x, far.Value.y);
+            return true;
+        }
+        aim = mt;
+        return false;
+    }
+
+    // Resolves a tunnel target near the host, falling back to known walkable tiles (such as floor behind a wall).
+    private bool ResolveTunnelTarget(Unity.Entities.World server, Unity.Entities.Entity player, Unity.Mathematics.float3 hostPos, Unity.Mathematics.float3 mePos, out Unity.Mathematics.int2 target)
+    {
+        if (ResolveFollowAim(server, player, hostPos, mePos, out var hostTile, out var aim, excludeMe: true))
+        {
+            target = aim;
+            return true;
+        }
+        var mt = AIEdge.StandTile(server, mePos);
+        var nearKnown = AIFollowFar.NearStandable((hostTile.x, hostTile.y), (mt.x, mt.y),
+            (x, y) => AITravel.KnownWalkable(new Unity.Mathematics.int2(x, y)), excludeMe: true);
+        if (nearKnown.HasValue)
+        {
+            target = new Unity.Mathematics.int2(nearKnown.Value.x, nearKnown.Value.y);
+            return true;
+        }
+        target = default;
+        return false;
+    }
+
+    private static float FarNoDigTiles => MoveRunParams.For(AIAgent.Cur?.Id).FollowFarNoDigTiles;
+    private static bool FarNoDig(float d) => AIBrain.Goal.kind == GoalKind.Follow && d > FarNoDigTiles;
+
+    private BodyInput FinishFarNoDig(float d)
+    {
+        Stop = WalkStop.None;
+        StopFacts = null;
+        string reason = $"{_name}이(가) {d:F0}칸 밖에 있어 벽을 파지 않음";
+        string shape = $"{_name}이(가) #칸 밖에 있어 벽을 파지 않음";
+        NoteWalk(WalkFailWords.Of("", reason, null, null, "", NavFail.None, null, "", shape));
+        return Finish(SkillStatus.Failed, Failure, SkillEnd.NoPath);
+    }
+
+    // Finalizes all NoPath grace-expired and 30s no-progress endings in one place with a non-null WalkFailWords.
+    private BodyInput FinishNoWay(float d, bool is30sLimit)
+    {
+        string fallback = $"{_name} 쪽으로 다가가지 못함({d:F1}칸)";
+        string fallbackShape = $"{_name} 쪽으로 다가가지 못함(#칸)";
+        WalkFailWords baseWalk;
+        if (_state.SavedWalk != null && !string.IsNullOrEmpty(_state.SavedWalk.Reason))
+        {
+            Stop = _state.SavedStop;
+            StopFacts = _state.SavedStopFacts;
+            baseWalk = _state.SavedWalk;
+        }
+        else
+        {
+            Stop = WalkStop.None;
+            StopFacts = null;
+            baseWalk = WalkFailWords.Of("", fallback, null, null, "", NavFail.None, null, "", fallbackShape);
+        }
+        string tail = _state.FormatNoWaySuffix(is30sLimit);
+        string tailShape = _state.FormatNoWaySuffixShape(is30sLimit);
+        NoteWalk(baseWalk);
+        var fact = baseWalk.ToFailureFact(baseWalk.Reason).AppendBodyTail("", FailureReasonFact.Fixed(tail, tailShape));
+        string reason = fact.Text;
+        SetFailure(fact);
+        return Finish(SkillStatus.Failed, reason, SkillEnd.NoPath);
+    }
+
+    private BodyInput HandleChildFailed(Unity.Entities.World server, Unity.Entities.Entity player, float now, Unity.Mathematics.float3 me, TunnelSkill c)
+    {
+        var end = c.End;
+        bool wasFast = c.IsFastWalk;
+        var failedTarget = _childTarget;
+        try { c.Cleanup(server); } catch { }
+        _child = null;
+
+        if (end == SkillEnd.Down)
+        {
+            string downReason = Carry(c, "걷기 실패: ");
+            Walk = null;
+            Stop = WalkStop.None;
+            StopFacts = null;
+            return Finish(SkillStatus.Failed, downReason, end);
+        }
+
+        if (wasFast)
+        {
+            _recheckBlockedAim = failedTarget;
+            _recheckMapRev = AITravel.MapRev;
+            if (end == SkillEnd.NoPath || end == SkillEnd.Timeout || end == SkillEnd.Stuck)
+            {
+                _state.Mode = FollowMode.TryTunnel;
+                return BodyInput.Idle;
+            }
+            if (c.End == SkillEnd.None && c.Walk == null && c.Stop == WalkStop.None && c.StopFacts == null)
+                return Finish(SkillStatus.Failed, Carry(c, "걷기 실패: "), SkillEnd.None);
+            _state.Mode = FollowMode.TryTunnel;
+            return BodyInput.Idle;
+        }
+
+        _state.MarkTunnelTried((failedTarget.x, failedTarget.y));
+
+        if (c.End == SkillEnd.None && c.Walk == null && c.Stop == WalkStop.None && c.StopFacts == null)
+            return Finish(SkillStatus.Failed, Carry(c, "걷기 실패: "), SkillEnd.None);
+
+        string reason = $"걷기 실패: {c.Reason}";
+        var cf = c.ResolveFailure();
+        var walkWords = c.Walk != null
+            ? WalkFailWords.Carry(c.Walk, c.Reason, "걷기 실패: ", "", null, null, null, null, cf.Shape, cf.ReasonTarget)
+            : WalkFailWords.Of("", reason, null, null, "", NavFail.None, null, "", "걷기 실패: " + cf.Shape, null, null, cf.ReasonTarget);
+        _state.EnterNoWay(now, (me.x, me.z), reason, walkWords, c.Stop, c.StopFacts);
+        return BodyInput.Idle;
+    }
+
+    private BodyInput HandleChildEnded(Unity.Entities.World server, Unity.Entities.Entity player, float now, Unity.Mathematics.float3 me, Unity.Mathematics.float3 hostPos, float d, out bool finished)
+    {
+        finished = false;
+        var c = _child;
+        var endedTarget = _childTarget;
+        bool wasFast = c.IsFastWalk;
+        if (c.Status == SkillStatus.Failed)
+        {
+            var r = HandleChildFailed(server, player, now, me, c);
+            finished = Status != SkillStatus.Running;
+            return r;
+        }
+        try { c.Cleanup(server); } catch { }
+        _child = null;
+
+        if (!wasFast)
+        {
+            _state.MarkTunnelTried((endedTarget.x, endedTarget.y));
+            _state.Mode = FollowMode.Fast;
+            return BodyInput.Idle;
+        }
+
+        bool aimFound = ResolveFollowAim(server, player, hostPos, me, out var ht, out var aim, excludeMe: false);
+        if (_offScreen && aimFound && aim.Equals(endedTarget) && !AIFollowFar.Stood(Unity.Mathematics.math.distance(me.xz, StartPos.xz)))
+        {
+            finished = true;
+            return Finish(SkillStatus.Done, AIFollowFar.ArrivedText(_name, aim.x, aim.y, d));
+        }
+
+        var mt = AIEdge.StandTile(server, me);
+        if (aimFound && !aim.Equals(endedTarget) && !aim.Equals(mt))
+        {
+            _recheckBlockedAim = null;
+            _state.Mode = FollowMode.Fast;
+            return BodyInput.Idle;
+        }
+
+        _recheckBlockedAim = endedTarget;
+        _recheckMapRev = AITravel.MapRev;
+        var checkTarget = aimFound ? (aim.x, aim.y) : (ht.x, ht.y);
+        if (_state.CanTryTunnel(checkTarget))
+            _state.Mode = FollowMode.TryTunnel;
+        else if (_state.InNoWay)
+            _state.ResumeWaitingNoWay(now);
+        else
+        {
+            string stood = AIFollowFar.StoodText(_name, endedTarget.x, endedTarget.y, d);
+            string stoodShape = AIFollowFar.StoodShape(_name);
+            _state.EnterNoWay(now, (me.x, me.z), stood, WalkFailWords.Of("", stood, null, null, "", NavFail.None, null, "", stoodShape, null, null, $"({endedTarget.x},{endedTarget.y})"));
+        }
+        return BodyInput.Idle;
+    }
+
+    private BodyInput StartTunnelStep(Unity.Entities.World server, Unity.Entities.Entity player, float now, Unity.Mathematics.float3 me, Unity.Mathematics.float3 hostPos, float d, out bool finished)
+    {
+        finished = false;
+        if (FarNoDig(d))
+        {
+            Cleanup(server);
+            finished = true;
+            return FinishFarNoDig(d);
+        }
+        if (!ResolveTunnelTarget(server, player, hostPos, me, out var target))
+        {
+            if (_state.InNoWay)
+            {
+                _state.ResumeWaitingNoWay(now);
+            }
+            else
+            {
+                var mt = AIEdge.StandTile(server, me);
+                var ht = AIEdge.StandTile(server, hostPos);
+                string reason = _offScreen
+                    ? $"{_name} 쪽에 걸어 본 칸이 없음(({ht.x},{ht.y}) 둘레 {AIFollowFar.AimRadius}칸과 가는 줄 위)"
+                    : AIFollowFar.StoodText(_name, mt.x, mt.y, d);
+                string shape = _offScreen
+                    ? $"{_name} 쪽에 걸어 본 칸이 없음((#,#) 둘레 #칸과 가는 줄 위)"
+                    : AIFollowFar.StoodShape(_name);
+                string rt = _offScreen ? $"({ht.x},{ht.y})" : $"({mt.x},{mt.y})";
+                _state.EnterNoWay(now, (me.x, me.z), reason, WalkFailWords.Of("", reason, null, null, "", NavFail.None, null, "", shape, null, null, rt));
+            }
+            return BodyInput.Idle;
+        }
+
+        if (!_state.CanTryTunnel((target.x, target.y)))
+        {
+            if (_state.InNoWay)
+            {
+                _state.ResumeWaitingNoWay(now);
+            }
+            else
+            {
+                string stood = AIFollowFar.StoodText(_name, target.x, target.y, d);
+                string stoodShape = AIFollowFar.StoodShape(_name);
+                _state.EnterNoWay(now, (me.x, me.z), stood, WalkFailWords.Of("", stood, null, null, "", NavFail.None, null, "", stoodShape, null, null, $"({target.x},{target.y})"));
+            }
+            return BodyInput.Idle;
+        }
+
+        var dig = new TunnelSkill(target, targetIsWall: false, openIsEnough: false, _name)
+        {
+            NoExplosive = AIBrain.GatherScriptGoal || AIBrain.Goal.kind == GoalKind.Follow,
+            WalkOnly = AIBrain.DestApproachWalkOnlyForBody
+        };
+        dig.StartTime = now;
+        dig.StartPos = me;
+        _childTarget = target;
+        _aimFrom = AIEdge.StandTile(server, hostPos);
+
+        if (dig.Start(server, player, now))
+        {
+            _state.MarkTriedTunnel();
+            _child = dig;
+            _lastTunnelWallsMined = dig.WallsMined;
+            _lastTunnelCrossFilled = dig.CrossFilled;
+            return BodyInput.Idle;
+        }
+
+        if (dig.Status == SkillStatus.Done)
+        {
+            try { dig.Cleanup(server); } catch { }
+            _state.MarkTunnelTried((target.x, target.y));
+            if (d <= 2.5f && !Holding)
+            {
+                finished = true;
+                return Finish(SkillStatus.Done, $"{_name} 곁에 옴({d:F1}칸)");
+            }
+            if (_state.InNoWay)
+            {
+                _state.ResumeWaitingNoWay(now);
+            }
+            else
+            {
+                string stood = AIFollowFar.StoodText(_name, target.x, target.y, d);
+                string stoodShape = AIFollowFar.StoodShape(_name);
+                _state.EnterNoWay(now, (me.x, me.z), stood, WalkFailWords.Of("", stood, null, null, "", NavFail.None, null, "", stoodShape, null, null, $"({target.x},{target.y})"));
+            }
+            return BodyInput.Idle;
+        }
+
+        var failResult = HandleChildFailed(server, player, now, me, dig);
+        finished = Status != SkillStatus.Running;
+        return failResult;
+    }
+
     public override bool Start(Unity.Entities.World server, Unity.Entities.Entity player, float now)
     {
         if (!Where(server, out var p)) { Status = SkillStatus.Failed; Reason = $"{_name}이(가) 없음"; return false; }
+        var me = AIBody.Pos(server, player);
         _lastSeen = now;
+        _obsFrame = -1;
+        _lastTunnelWallsMined = 0;
+        _lastTunnelCrossFilled = 0;
+        _recheckBlockedAim = null;
+        _recheckMapRev = -1;
+        _state.Reset(now, (me.x, me.z));
         Facts.Add($"follow {_name} at ({p.x:F1},{p.z:F1})");
         return true;
     }
 
     public override BodyInput Tick(Unity.Entities.World server, Unity.Entities.Entity player, float now)
     {
-        if (!Where(server, out var p)) return Finish(SkillStatus.Failed, $"{_name}이(가) 없어짐");
+        if (!Where(server, out var p))
+        {
+            Cleanup(server);
+            return Finish(SkillStatus.Failed, $"{_name}이(가) 없어짐");
+        }
         var me = AIBody.Pos(server, player);
         float d = Unity.Mathematics.math.distance(me.xz, p.xz);
         if (AIVision.CanSee(me, p.xz)) _lastSeen = now;
-        else if (!_offScreen && now - _lastSeen > 3f) return Finish(SkillStatus.Failed, $"{_name}이(가) 화면 밖으로 감");
-        if (d <= 2.5f) return Finish(SkillStatus.Done, $"{_name} 곁에 옴({d:F1}칸)");
-        if (now - StartTime > 30f) return Finish(SkillStatus.Done, $"30초 따라감, {_name}와 {d:F1}칸");
-        var t = AIBody.TileOf(p);
-        if (_child == null || _child.Status != SkillStatus.Running || Unity.Mathematics.math.cmax(Unity.Mathematics.math.abs(t - _aimFrom)) >= 2)
+        else if (!_offScreen && now - _lastSeen > 3f && !Holding)
         {
-            bool arrived = _child != null && _child.Status == SkillStatus.Done;
-            var aim = t;
-            if (_offScreen)
+            Cleanup(server);
+            return Finish(SkillStatus.Failed, $"{_name}이(가) 화면 밖으로 감");
+        }
+
+        if (_state.NoteProgress(now, (me.x, me.z), (p.x, p.z)))
+            _recheckBlockedAim = null;
+        if (_child != null && !_child.IsFastWalk
+            && (_child.WallsMined > _lastTunnelWallsMined || _child.CrossFilled > _lastTunnelCrossFilled))
+        {
+            _lastTunnelWallsMined = _child.WallsMined;
+            _lastTunnelCrossFilled = _child.CrossFilled;
+            _recheckBlockedAim = null;
+            _state.NoteWorkProgress(now, (me.x, me.z));
+        }
+
+        if (_child != null && !_child.IsFastWalk && FarNoDig(d))
+        {
+            if (!Holding || _child.Status != SkillStatus.Running)
             {
-                var mt = AIBody.TileOf(me);
-                var a = AIFollowFar.AimTile((t.x, t.y), (mt.x, mt.y), (x, y) => AITravel.KnownWalkable(new Unity.Mathematics.int2(x, y)));
-                if (a == null) { if (_child != null) { try { _child.Cleanup(server); } catch { } } _child = null; return Finish(SkillStatus.Failed, $"{_name} 쪽에 걸어 본 칸이 없음(({t.x},{t.y}) 둘레 {AIFollowFar.AimRadius}칸과 가는 줄 위)", SkillEnd.NoPath); }
-                aim = new Unity.Mathematics.int2(a.Value.x, a.Value.y);
-                // the known tile nearest the host reached and no nearer one known yet: this walk is over (the next decision chooses).
-                // S5: a body that was already there did nothing — a failure for want of a known way (D5 / D16), not a 0 s "done"
-                if (arrived && aim.Equals(_childTarget))
+                Cleanup(server);
+                return FinishFarNoDig(d);
+            }
+            _child.HaltNewDig(server);
+        }
+
+        if (d <= 2.5f && !Holding)
+        {
+            Cleanup(server);
+            return Finish(SkillStatus.Done, $"{_name} 곁에 옴({d:F1}칸)");
+        }
+        if (!Holding && _state.IsNoWayExpired(now))
+        {
+            Cleanup(server);
+            return FinishNoWay(d, is30sLimit: false);
+        }
+        var lim30 = _state.Check30s(now, StartTime, Holding);
+        if (lim30 == Limit30Result.FailNoPath)
+        {
+            Cleanup(server);
+            return FinishNoWay(d, is30sLimit: true);
+        }
+        if (lim30 == Limit30Result.Done)
+        {
+            Cleanup(server);
+            return Finish(SkillStatus.Done, $"30초 따라감, {_name}와 {d:F1}칸");
+        }
+
+        bool running = _child != null && _child.Status == SkillStatus.Running;
+        if (!running && _child != null)
+        {
+            var endedResult = HandleChildEnded(server, player, now, me, p, d, out bool finished);
+            if (finished) return endedResult;
+        }
+
+        if (_state.Mode == FollowMode.WaitingNoWay && !running && _state.ShouldRecheck(now))
+        {
+            if (ResolveFollowAim(server, player, p, me, out _, out var recheckAim))
+            {
+                bool sameBlocked = _recheckBlockedAim.HasValue
+                    && _recheckBlockedAim.Value.Equals(recheckAim)
+                    && AITravel.MapRev == _recheckMapRev;
+                if (!sameBlocked)
                 {
-                    if (_child != null) { try { _child.Cleanup(server); } catch { } } _child = null;
-                    return AIFollowFar.Stood(Unity.Mathematics.math.distance(me.xz, StartPos.xz))
-                        ? Finish(SkillStatus.Failed, AIFollowFar.StoodText(_name, aim.x, aim.y, d), SkillEnd.NoPath)
-                        : Finish(SkillStatus.Done, AIFollowFar.ArrivedText(_name, aim.x, aim.y, d));
+                    _recheckBlockedAim = null;
+                    _state.Mode = FollowMode.Fast;
                 }
             }
-            // 호스트 문 모든 걸음 검수 1 상1: the host moved while the walk runs — the same walk is re-aimed (its navigator keeps the
-            // door try, a door step under way and the owed close of a door it opened); a new walk only when none runs
-            bool running = _child != null && _child.Status == SkillStatus.Running;
-            if (running && _child.Retarget(server, aim, now)) { _childTarget = aim; _aimFrom = t; }
-            // 호스트 문 모든 걸음 검수 2 중C: the host's tile is not known walkable now (it stands in a door tile, which the travel map
-            // holds blocked): the running walk goes on to its old tile and _aimFrom stays — the next tick re-aims once the host is off it
-            else if (running) { }
+        }
+
+        bool needFastStart = !running && _state.Mode == FollowMode.Fast;
+        var curHostTile = AIEdge.StandTile(server, p);
+        bool needRetarget = running && _child.IsFastWalk && Unity.Mathematics.math.cmax(Unity.Mathematics.math.abs(curHostTile - _aimFrom)) >= 2;
+        if (needRetarget || needFastStart)
+        {
+            bool aimFound = ResolveFollowAim(server, player, p, me, out var ht, out var aim);
+            if (running && aimFound && _child.Retarget(server, aim, now))
+            {
+                _childTarget = aim;
+                _aimFrom = ht;
+            }
+            else if (running)
+            {
+                // Keep the running walk when the new aim cannot be retargeted (e.g. host stands in a door tile).
+            }
             else
             {
-                if (_child != null) { try { _child.Cleanup(server); } catch { } }
-                _child = new GotoSkill(aim, _name);
-                _child.StartTime = now; _child.StartPos = me; _childTarget = aim; _aimFrom = t;
-                if (!_child.Start(server, player, now)) { var c = _child; _child = null; return Finish(SkillStatus.Failed, Carry(c, "걷기 시작 실패: ")); }
+                if (aimFound)
+                {
+                    _state.MarkTriedFast();
+                    var fast = TunnelSkill.FastWalk(aim, _name);
+                    fast.StartTime = now;
+                    fast.StartPos = me;
+                    if (fast.Start(server, player, now))
+                    {
+                        _child = fast;
+                        _childTarget = aim;
+                        _aimFrom = ht;
+                        running = true;
+                    }
+                    else
+                    {
+                        _recheckBlockedAim = aim;
+                        _recheckMapRev = AITravel.MapRev;
+                        _state.Mode = FollowMode.TryTunnel;
+                    }
+                }
+                else
+                {
+                    _state.Mode = FollowMode.TryTunnel;
+                }
             }
         }
+
+        if (!running && _state.Mode == FollowMode.TryTunnel)
+        {
+            var tunnelResult = StartTunnelStep(server, player, now, me, p, d, out bool finished);
+            if (finished) return tunnelResult;
+            running = _child != null && _child.Status == SkillStatus.Running;
+        }
+
+        if (!running) return BodyInput.Idle;
+
+        if (AIBrain.DestApproachWalkOnlyForBody && _child != null && !_child.IsFastWalk && !_child.WalkOnly)
+        {
+            Cleanup(server);
+            return Finish(SkillStatus.Failed, "기지 안 벽 보호(WalkOnly) 접근 중이라 따라가기 파기 중단");
+        }
+
         var bi = _child.Tick(server, player, now);
-        // N2: a walk that found no way keeps its end (NoPath), so the follow goal's D16 names the cells blocking the way
-        if (_child.Status == SkillStatus.Failed) { var c = _child; var end = _child.End; try { _child.Cleanup(server); } catch { } _child = null; return Finish(SkillStatus.Failed, Carry(c, "걷기 실패: "), end); }
+        if (_child.Status != SkillStatus.Running && !_child.IsFastWalk && FarNoDig(d) && _child.End != SkillEnd.Down)
+        {
+            Cleanup(server);
+            return FinishFarNoDig(d);
+        }
+        if (_child.Status == SkillStatus.Failed)
+            return HandleChildFailed(server, player, now, me, _child);
         return bi;
     }
 

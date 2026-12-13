@@ -128,18 +128,10 @@ public static class ViewRectTests
                 && !vision.Contains("math.abs(");
             Program.Check(one, "VR3a. AIVision.CanSee/3 is Core's AIViewRect.Sees, CanSee/2 goes through it, ViewRect(pos[, half]) is AIViewRect.Of; AIVision has no arithmetic of its own");
 
-            // a rounding (floor, ceil, Ceiling, round, (int)) and the view's half on one line of code is a view box of its own;
-            // only the 4x4 cell counts of AIMemory (cell centres judged by CanSee: not a tile scan) may do it
-            var allowed = new Dictionary<string, string>
-            {
-                ["AIMemory.cs|int2 c0 = CellOf(new int2((int)math.floor(pos.x - half.x), (int)math.floor(pos.z - half.y)));"] = "AIMemory.Observe's cells in view",
-                ["AIMemory.cs|int2 c1 = CellOf(new int2((int)math.ceil(pos.x + half.x), (int)math.ceil(pos.z + half.y)));"] = "AIMemory.Observe's cells in view",
-                ["AIMemory.cs|int2 c0 = CellOf(new int2((int)math.floor(t.x - half.x), (int)math.floor(t.y - half.y)));"] = "AIMemory.Novelty's cells",
-                ["AIMemory.cs|int2 c1 = CellOf(new int2((int)math.ceil(t.x + half.x), (int)math.ceil(t.y + half.y)));"] = "AIMemory.Novelty's cells",
-            };
+            // A rounding (floor, ceil, Ceiling, round, (int)) and the view's half on one line of code is a view box of its own: none allowed.
             var round = new Regex(@"(?<![A-Za-z])([Ff]loor|[Cc]eil|[Rr]ound)|\(int\)");
             var halfRe = new Regex(@"[Hh]alf");
-            var found = new List<string>(); var allowSeen = new HashSet<string>();
+            var found = new List<string>();
             foreach (var f in Directory.GetFiles(Scripts, "*.cs", SearchOption.AllDirectories))
             {
                 string name = Path.GetRelativePath(Scripts, f).Replace('\\', '/');
@@ -148,13 +140,11 @@ public static class ViewRectTests
                 {
                     string code = lines[i]; int cm = code.IndexOf("//", StringComparison.Ordinal); if (cm >= 0) code = code.Substring(0, cm);
                     if (!round.IsMatch(code) || !halfRe.IsMatch(code)) continue;
-                    string key = name + "|" + code.Trim();
-                    if (allowed.ContainsKey(key)) { allowSeen.Add(key); continue; }
                     found.Add($"{name}:{i + 1}");
                 }
             }
-            Program.Check(found.Count == 0 && allowSeen.Count == allowed.Count,
-                $"VR3b. no view box of its own (a rounding with the half on one line) outside the {allowed.Count} named cell lines of AIMemory ({allowSeen.Count} found): {(found.Count == 0 ? "none" : string.Join(", ", found))}");
+            Program.Check(found.Count == 0,
+                $"VR3b. no view box of its own (a rounding with the half on one line): {(found.Count == 0 ? "none" : string.Join(", ", found))}");
 
             string obs = Src("AIObservation.cs"), cap = Src("AIWCapture.cs");
             Program.Check(obs.Contains("var view = AIVision.ViewRect(o.pos, o.half);") && cap.Contains("var view = AIVision.ViewRect(o.pos, o.half);")

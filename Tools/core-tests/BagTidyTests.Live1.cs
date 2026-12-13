@@ -46,8 +46,12 @@ public static partial class BagTidyTests
         // D1-4 the wiring: main base → rows for every report, put with tidy_ask or standalone tidy_put
         string rep = Src("AIPlanner.BagTidy.cs"), rows = Src("AIShare.BagTidy.cs"), rg = Src("Core/AIReportGear.cs");
         Check(rep.Contains("if (inMain) AIShare.TidyAskRows(server, player, S.Plan.Active ? S.Plan.Source : \"\", out bag, out soon, put);")
-              && rep.Contains("bool putDue = psig != null && led.PutShows(psig, trigger == \"host_said\", now);") && rep.Contains("if (!putDue)\n            {\n                if (keptLine == \"\" || !led.KeptAlone(ksig, trigger == \"host_said\")) return null;")
-              && rep.Contains("return new BagTidyDraft { FallbackJson = AIBagTidy.PutTopJson(put, esc) + Kept() };") && rep.Contains("PutPartJson = AIBagTidy.PutPart(put, esc),") && rg.Contains("return $\"\\\"tidy_ask\\\":{{{string.Join(\",\", parts)}}},{draft.KeptJson}\";")
+              && rep.Contains("bool putDue = psig != null && led.PutShows(psig, trigger == \"host_said\", now);") && rep.Contains("if (!putDue)\n            {\n                if (keptRows == null || keptRows.Count == 0 || !led.KeptAlone(ksig, trigger == \"host_said\")) return null;")
+              && rep.Contains("return new BagTidyDraft { Fallback = BagTidyFallbackKind.PutAndKept, PutRows = BagTidyDraft.CopyRows(put), KeptRows = TakeKept() };")
+              && rep.Contains("PutRows = BagTidyDraft.CopyRows(put),")
+              && rg.Contains("case BagTidyFallbackKind.PutAndKept: return AIBagTidy.PutTopJson(draft.PutRows, E) + keptJson;")
+              && rg.Contains("string putPart = AIBagTidy.PutPart(draft.PutRows, E);")
+              && rg.Contains("return $\"\\\"tidy_ask\\\":{{{string.Join(\",\", parts)}}},{keptJson}\";")
               && rep.Contains("if (!AITestSwitches.ChestSortActive) return null;")
               && rows.Contains("bool tell = put != null && AIShareRules.PutTellKind(k);") && rows.Contains("(ask ? bag : defer ? soon : put).Add(row);"),
             "LIVE1 D1-4 wiring: the main base reads the put row every report (chest sorting on only), it rides tidy_ask or standalone tidy_put");

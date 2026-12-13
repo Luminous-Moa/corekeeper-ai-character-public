@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 
 public static partial class BasePlanMoveTests
 {
-    static void Gone() { GoneWatch(); GoneGain(); GoneJudge(); GoneHand(); GoneWaits(); GoneGrave(); GoneWords(); GoneGame(); GoneMore(); }
+    static void Gone() { GoneWatch(); GoneGain(); GoneJudge(); GoneHand(); GoneWaits(); GoneGrave(); GoneWords(); GoneGame(); GoneMore(); GoneTakeChest(); }
 
     static BasePlanMove GwMove(string id, string item, string state, string phase = "", string worker = "", string carrier = "", int x = 5, int y = -7)
         => new BasePlanMove { Id = id, Item = item, EntX = x, EntY = y, Owner = "ai", Origin = "ai", State = state, Phase = phase, Worker = worker, Carrier = carrier, To = "s" + id };
@@ -317,19 +317,15 @@ public static partial class BasePlanMoveTests
     // W28: the words
     static void GoneWords()
     {
-        var life = AIBasePlanMove.TakeLife("WoodenWorkBench", 7);
         Program.Check(AIBasePlanAsk.HandText("WoodenWorkBench") == "아까 주운 작업대를 기지 설계 자리에 놓을게요."
                       && AIBasePlanAsk.TakenText("WoodenWorkBench") == "상자에서 꺼낸 작업대를 기지 설계 자리에 놓을게요."
-                      && AIBasePlanAsk.ChestWaitText("WoodenWorkBench", 2, -1) == "작업대가 기지 상자(2,-1)에 들어가 있어요 — 30분 안에 누가 꺼내면 기지 설계 자리에 놓을게요."
+                      && AIBasePlanAsk.ChestWaitText("WoodenWorkBench", 2, -1) == "작업대가 기지 상자(2,-1)에 들어가 있어요 — 하던 일 끝나면 꺼내서 기지 설계 자리에 놓을게요."
                       && AIBasePlanAsk.ChestLostText("Furnace", 2, -1) == "화로가 상자(2,-1)에 들어가 있어요 — 옮기기는 그만둘게요."
                       && AIBasePlanAsk.HostText("WoodenWorkBench") == "작업대를 주우셨네요 — 옮기기는 그만둘게요."
                       && AIBasePlanAsk.OtherText("WoodenWorkBench", 5, -7, "InventoryChest") == "작업대가 있던 자리(5,-7)에 다른 물건(상자)이 있어서 옮기기는 그만둘게요."
                       && AIBasePlanAsk.GraveText("WoodenWorkBench", 3, 4, false) == "작업대를 들고 있다가 쓰러졌어요 — 무덤(3,4)에 있을 거예요. 되찾으면 기지 설계 자리에 놓을게요."
-                      && AIBasePlanAsk.GraveText("Furnace", 3, 4, true) == "화로를 들고 있다가 쓰러졌어요 — 무덤(3,4)에 있을 거예요. 되찾으면 원래 자리에 놓을게요."
-                      && AIBasePlanAsk.MoveTakeWords("WoodenWorkBench", true) == "기지 설계 준비: 상자에서 작업대 꺼냄 — "
-                      && AIBasePlanAsk.MoveTakeWords("WoodenWorkBench", false) == "기지 설계 준비: 작업대를 꺼낼 상자로 가기 — "
-                      && life.Branch == "inventory" && life.Mode == "take" && life.Item == "WoodenWorkBench" && life.RequestedCount == 1 && life.OfferedCount == 1 && life.GoalRevision == 7 && !life.MatchesGoal && life.Goal == null,
-            "BASEPLANMOVE W28: the lines — picked up, taken out, in a chest (30 min), a put back in a chest, the host picked it up, another object there, down with it (place / put back), the take's words and its life selection (not the goal's)");
+                      && AIBasePlanAsk.GraveText("Furnace", 3, 4, true) == "화로를 들고 있다가 쓰러졌어요 — 무덤(3,4)에 있을 거예요. 되찾으면 원래 자리에 놓을게요.",
+            "BASEPLANMOVE W28: the lines — picked up, taken out, in a chest, a put back in a chest, the host picked it up, another object there, down with it (place / put back)");
     }
 
     // W29: the game's lines
@@ -354,11 +350,10 @@ public static partial class BasePlanMoveTests
         Program.Check(none > 0 && circ > none && placed > none && look.Contains("!AIBasePlan.MoveOn") && !watch.Contains("PlacedAt(") && !Regex.IsMatch(watch, @"\b(AILoadArea|LoadHold|LoadRing)\b")
                       && look.Contains("AIBaseStockReader.MoveHeld(\"move:\" + Key(rec, m), sure(m.EntX, m.EntY), now)") && GwBody(GwSrc("AIBaseStock.cs"), "public static Func<int, int, bool> SureTiles(World server)").Contains("AILoadArea.TileIn(circles, x, y, LoadRing.Immediate) && AILoadArea.EnableIn(cams, x, y)") && AIBasePlanMove.GapMs == LoadHold.GapMs
                       && watch.Contains("using (AIFrameProf.S(\"baseplan.movewatch\")) Look(server, rec);") && watch.Contains("AIBaseStockReader.ChestEntities(server)")
-                      && Regex.IsMatch(GwBody(watch, "public static List<AICandidate> TakeOffer("), @"AIBase\.TakeFromChest\([^;]*, false\)\)")
+                      && !watch.Contains("TakeOffer(")
                       && Array.IndexOf(AIPerfWatch.Watched, "baseplan.movewatch") == AIPerfWatch.Watched.Length - 1,
-            "BASEPLANMOVE W29b: nothing to watch ends the look before any query; the tiles' load by the immediate and enable circles held 3 s; the placed objects in one query (no PlacedAt); measured as baseplan.movewatch; the chests by the stock reader's query; the take offered with no goal progress");
+            "BASEPLANMOVE W29b: nothing to watch ends the look before any query; the tiles' load by the immediate and enable circles held 3 s; the placed objects in one query (no PlacedAt); measured as baseplan.movewatch; the chests by the stock reader's query; old TakeOffer removed");
 
-        string take = GwBody(bas, "public static List<AICandidate> TakeFromChest(");
         string start = GwBody(run, "public override bool Start(World server, Entity player, float now)"), tick = GwBody(run, "public override BodyInput Tick(World server, Entity player, float now)");
         string owns = GwBody(run, "public static bool Owns(World server, Entity player, float now)");
         int sk = start.IndexOf("if (m.State == BasePlanMove.Doing && m.Phase == \"seek\")", StringComparison.Ordinal), goOn = start.IndexOf("if (m.State == BasePlanMove.Carry || m.State == BasePlanMove.Grave ||", StringComparison.Ordinal);
@@ -366,7 +361,7 @@ public static partial class BasePlanMoveTests
         int fail = start.IndexOf("AIBasePlanMove.Failed(rec, m, \"object changed: \" + bad, unix);", StringComparison.Ordinal);
         int settle = owns.IndexOf("AIBaseTidyWatch.Settle(server, rec, mv, sight, Me, unix)", StringComparison.Ordinal), claim = owns.IndexOf("AIBasePlanMove.Claim(mv, Me, unix)", StringComparison.Ordinal);
         int reread = tick.IndexOf("AIBody.InventoryCounts(server, player).TryGetValue(_item, out _bagBefore);", StringComparison.Ordinal), brk = tick.IndexOf("m.Phase = \"break\"; m.Bag0 = _bagBefore;", StringComparison.Ordinal);
-        Program.Check(take.Contains("TakeOrGo(server, player, c, item, 1, has,") && !take.Contains("NoteNeed(")
+        Program.Check(!bas.Contains("TakeFromChest(")
                       && sk > 0 && goOn > sk && start.Substring(sk, goOn - sk).Contains("OnGone(") && gone > 0 && fail > gone && settle > 0 && claim > settle
                       && GwBody(run, "bool OnGone(").Contains("AIBaseTidyWatch.Settle(server, rec, m, sight, Me, AIBasePlan.Unix)")
                       && GwBody(run, "bool StartPick(World server, Entity player, float now)").Contains("return OnGone(")
@@ -375,13 +370,13 @@ public static partial class BasePlanMoveTests
                       && tick.Contains("inBag >= _placeBag &&") && !run.Contains("inBag > m.Bag0") && GwBody(run, "bool StartPlace(World server, Entity player, float now, bool restore)").Contains("TryGetValue(_item, out _placeBag);")
                       && tick.Contains("AIBaseTidyWatch.Apply(server, rec, m, AIBasePlanMove.GoneAct.Hand, who, Me, unix);") && tick.Contains("AIBaseTidyWatch.Apply(server, rec, m, AIBasePlanMove.GoneAct.ChestWait, who, Me, unix);")
                       && watch.Contains("Say(who, AIBasePlanAsk.HandText(m.Item, m.Phase == \"restore\"));") && run.Contains("if (End == SkillEnd.Down) AIBaseTidyWatch.CarrierDown(Me, _lastTile);"),
-            "BASEPLANMOVE W29c: the take out of the chest is TakeOrGo with the server's contents (no need noted); a seek judged again before the going-on block; not on its tile → judged (never 'object changed: tile'), before the claim too; another object at the strike told; the bag read again before the first swing; the place watched against the bag when it began; a search's pick-up and chest by the watch's hand over; down → CarrierDown");
+            "BASEPLANMOVE W29c: old TakeFromChest removed; a seek judged again before the going-on block; not on its tile → judged (never 'object changed: tile'), before the claim too; another object at the strike told; the bag read again before the first swing; the place watched against the bag when it began; a search's pick-up and chest by the watch's hand over; down → CarrierDown");
 
         Program.Check(GwBody(moves, "public static bool MovingNow(string item, string except)").Contains("m.Phase != \"seek\"") && GwBody(moves, "static int CarriedForMove(string member, string item)").Contains("m.Phase != \"seek\"")
                       && GwBody(moves, "public static bool MoveDropAt(").Contains("m.Phase == \"seek\"")
                       && GwBody(combat, "private static void Down(World server").Contains("AIBaseTidyWatch.CarrierDown(AIAgent.Cur?.Name, dt);")
-                      && feats.Contains("dest.AddRange(AIBaseTidyWatch.TakeOffer(server, player, o, curKey));"),
-            "BASEPLANMOVE W29d: a seek holds nothing (not carried, not in another placing) and its drop is left to it; a member's down grave its carried moves; the take offered under any goal");
+                      && !feats.Contains("TakeOffer(") && owns.Contains("case AIBasePlanMove.TidyAct.TakeChest:"),
+            "BASEPLANMOVE W29d: a seek holds nothing (not carried, not in another placing) and its drop is left to it; a member's down grave its carried moves; chest take runs via AIBaseTidyRun TakeChest (no TakeOffer in AIGoalFeatures)");
     }
 
     // W31 ~ W39: the counts from the first empty look and its holder, '/ai stop' on every carry, the grave's share, the put back's words, the
@@ -448,9 +443,12 @@ public static partial class BasePlanMoveTests
             "BASEPLANMOVE W36: a claim judged a seek — its skill walks without judging (and saving) again that frame");
 
         string tick = GwBody(run, "public override BodyInput Tick(World server, Entity player, float now)");
-        Program.Check(tick.Contains("if (ns == NavStatus.Arrived) { _nav.Dispose(server); _navOn = false; if (!_seekGround) { _ph = Ph.Search; _searchAt = now; return BodyInput.Idle; } mv = AIBody.DirTo(me, _seekAt);")
+        string walkStep = GwSrc("AIWalkStep.cs");
+        Program.Check(tick.Contains("_walk.Step(server, player, now, out var walkIn, arriveNow: reached, holdSlot: 0, directOk: () => AIEdge.DirectStepOk(server, me, dir), directDir: dir)")
+                      && tick.Contains("if (ns == WalkStatus.Arrived)")
+                      && walkStep.Contains("var sm = AIDoorPass.SkillMove(0f, 0f, directOk, directDir.x, directDir.y);")
                       && GwBody(run, "bool SeekThere(World server, Entity player, float3 me, BasePlanMove m)").Contains("AutoPickUpItemCD>(player).pickupDistance"),
-            "BASEPLANMOVE W37: a seek to a drop arrives when the drop is within the pick-up reach — past the way's end it goes straight at the drop");
+            "BASEPLANMOVE W37: a seek to a drop arrives when the drop is within the pick-up reach — past the way's end AIWalkStep goes straight at the drop");
 
         string look = GwBody(watch, "static void Look(World server, BasePlanRecord rec)");
         Program.Check(look.Contains("var placed = tiles.Count > 0 ? AIEdge.PlacedOn(server, tiles) : null;") && look.Contains("if (l) tiles.Add(new int2(m.EntX, m.EntY));")
@@ -461,5 +459,222 @@ public static partial class BasePlanMoveTests
         Program.Check(watch.Contains("static string Key(BasePlanRecord rec, BasePlanMove m) => (rec?.BaseId ?? \"\") + \"|\" + (m?.Id ?? \"\");")
                       && !Regex.IsMatch(watch, @"_(watch|wait)(\.TryGetValue|\.Remove|\[)\(?m\.Id"),
             "BASEPLANMOVE W39: the watch, the chest waits and the load hold keyed by the record and the move (not the id alone)");
+    }
+
+    // W40 ~ W45: chest-wait TakeChest flow, mutual exclusion, real-goal non-preemption, scope checks, /ai stop order, byte invariance, resurrection guards
+    static void GoneTakeChest()
+    {
+        // W40: TidyAct.TakeChest basic, CanTakeChest==null compat, Claim priority over TakeChest, AnyTakeRunning blocks BEFORE Claim, RunningTake Hold/Pause
+        var r = new BasePlanRecord { BaseId = "base", BaseX = 0, BaseY = 0 };
+        var cw = GwMove("m1", "WoodenWorkBench", "ok"); AIBasePlanMove.ChestWait(cw, 2, -1, Now);
+        var ok = GwMove("m2", "Furnace", "ok");
+        r.Moves.Add(cw); r.Moves.Add(ok);
+        var kCompat = Look("Gemini", 0);   // CanTakeChest == null
+        var tCompat = AIBasePlanMove.Tidy(new BasePlanRecord { BaseId = "base", Moves = { cw } }, kCompat, new Dictionary<string, float>());
+        var kPri = Look("Gemini", 0); kPri.CanTakeChest = _ => true;
+        var tPri = AIBasePlanMove.Tidy(r, kPri, new Dictionary<string, float>());   // Claim wins over TakeChest
+        var kAny = Look("Grok", 0); kAny.AnyTakeRunning = true; kAny.CanTakeChest = _ => true;
+        var tAny = AIBasePlanMove.Tidy(r, kAny, new Dictionary<string, float>());   // AnyTakeRunning blocks even Ok Claim
+        ok.State = BasePlanMove.Done;
+        var kTake = Look("Gemini", 0); kTake.CanTakeChest = _ => true;
+        var tTake = AIBasePlanMove.Tidy(r, kTake, new Dictionary<string, float>());
+        var kHold = Look("Gemini", 0, running: true); kHold.RunningTake = true;
+        var kCombat = Look("Gemini", 0, running: true, combat: true); kCombat.RunningTake = true;
+        var kDown = Look("Gemini", 0, running: true, down: true); kDown.RunningTake = true;
+        var kDanger = Look("Gemini", 0, running: true); kDanger.RunningTake = true; kDanger.Danger = true;
+        bool guardCalled = false;
+        var kBusy = Look("Gemini", 0, running: true); kBusy.CanTakeChest = _ => { guardCalled = true; return true; };
+        var kOff = Look("Gemini", 0); kOff.MoveOn = false; kOff.CanTakeChest = _ => { guardCalled = true; return true; };
+        var kOther = Look("Gemini", 0); kOther.Here = false; kOther.CanTakeChest = _ => { guardCalled = true; return true; };
+        var tBusy = AIBasePlanMove.Tidy(r, kBusy, new Dictionary<string, float>());
+        var tOff = AIBasePlanMove.Tidy(r, kOff, new Dictionary<string, float>());
+        var tOther = AIBasePlanMove.Tidy(r, kOther, new Dictionary<string, float>());
+        Program.Check(tCompat.act == AIBasePlanMove.TidyAct.None
+                      && tPri == (AIBasePlanMove.TidyAct.Claim, ok)
+                      && tAny.act == AIBasePlanMove.TidyAct.None
+                      && tTake == (AIBasePlanMove.TidyAct.TakeChest, cw)
+                      && AIBasePlanMove.Tidy(r, kHold, new Dictionary<string, float>()).act == AIBasePlanMove.TidyAct.Hold
+                      && AIBasePlanMove.Tidy(r, kCombat, new Dictionary<string, float>()).act == AIBasePlanMove.TidyAct.Pause
+                      && AIBasePlanMove.Tidy(r, kDown, new Dictionary<string, float>()).act == AIBasePlanMove.TidyAct.Pause
+                      && AIBasePlanMove.Tidy(r, kDanger, new Dictionary<string, float>()).act == AIBasePlanMove.TidyAct.Pause
+                      && tBusy.act == AIBasePlanMove.TidyAct.None && tOff.act == AIBasePlanMove.TidyAct.None && tOther.act == AIBasePlanMove.TidyAct.None && !guardCalled,
+            "BASEPLANMOVE W40: TidyAct.TakeChest (null compat, Claim before TakeChest, AnyTakeRunning blocks before Claim, RunningTake Hold/Pause on combat/down/danger, guards skip CanTakeChest)");
+
+        // W41: RealGoalChoiceBusy blocks preemption; per-member own-tick eligibility; world-scoped backoff & failure ladder (60/180/600s)
+        var r2 = new BasePlanRecord { BaseId = "base", BaseX = 0, BaseY = 0 };
+        var cw2 = GwMove("m1", "WoodenWorkBench", "ok"); AIBasePlanMove.ChestWait(cw2, 2, -1, Now); r2.Moves.Add(cw2);
+        var trBack = new BasePlanTakeTracker();
+        string tkW1 = BasePlanTakeTracker.TakeKey("world-1", r2, cw2);
+        string tkW2 = BasePlanTakeTracker.TakeKey("world-2", r2, cw2);
+        trBack.RecordFail(tkW1, Now); // 60s
+        bool f1In = trBack.IsBackedOff(tkW1, Now + 59) && !trBack.IsBackedOff(tkW1, Now + 60) && !trBack.IsBackedOff(tkW2, Now + 10);
+        trBack.RecordFail(tkW1, Now + 60); // 180s
+        bool f2In = trBack.IsBackedOff(tkW1, Now + 239) && !trBack.IsBackedOff(tkW1, Now + 240);
+        trBack.RecordFail(tkW1, Now + 240); // 600s
+        bool f3In = trBack.IsBackedOff(tkW1, Now + 839) && !trBack.IsBackedOff(tkW1, Now + 840);
+        var clocks2 = new Dictionary<string, float>(StringComparer.Ordinal);
+        var kNear = Look("Near", 0); kNear.CanTakeChest = m => !trBack.IsBackedOff(BasePlanTakeTracker.TakeKey("world-1", r2, m), Now + 30);
+        var kFar = Look("Far", 0); kFar.CanTakeChest = m => !trBack.IsBackedOff(BasePlanTakeTracker.TakeKey("world-2", r2, m), Now + 30);
+        var tNear = AIBasePlanMove.Tidy(r2, kNear, clocks2);
+        var tFar = AIBasePlanMove.Tidy(r2, kFar, clocks2);
+        string brain = GwSrc("AIBrain.cs"), run = GwSrc("AIBaseTidyRun.cs"), cmds = GwSrc("AIBody.Commands.cs");
+        string invSrc = GwSrc("AIInventory.cs"), invMoveSrc = GwSrc("AIInventoryMove.cs");
+        string canTake = GwBody(run, "static bool CanTakeChest(");
+        int busyIdx = canTake.IndexOf("if (AIBrain.RealGoalChoiceBusy) return false;", StringComparison.Ordinal);
+        int inMainIdx = canTake.IndexOf("AIBasePlanPlace.InMain(", StringComparison.Ordinal);
+        Program.Check(f1In && f2In && f3In && tNear.act == AIBasePlanMove.TidyAct.None && tFar == (AIBasePlanMove.TidyAct.TakeChest, cw2)
+                      && brain.Contains("internal static bool RealGoalChoiceBusy => Goal.IsReal && (S.Preparation != null || _held != null || StepScriptHasPendingPick());")
+                      && busyIdx >= 0 && inMainIdx > busyIdx && !run.Contains("NearestEligibleForChest")
+                      && canTake.Contains("takeRun.HostStopRev == AIGoals.GoalRevision")
+                      && canTake.Contains("AIBody.BagHasRoomFor(server, player, item)")
+                      && canTake.Contains("_takeTracker.IsBackedOff(TakeKey(rec, m), unix)"),
+            "BASEPLANMOVE W41: RealGoalChoiceBusy checked first, world-scoped backoff 60/180/600s, and own-tick eligibility via BasePlanTakeTracker");
+
+        // W42 & R5: actual BasePlanTakeTracker.AnyTakeRunning + SettleTakeRun across two-member tick orders:
+        // (1) reversed tick order + 2000ms ChestLook protected by actual SettleTakeRun 5s grace backoff (taken=1, hand=1, placed=1)
+        // (2) R5: when A's running take becomes invalid (move expired / base moved / switch off), B's tick excludes A from mutual exclusion
+        //     WITHOUT clearing A's TakeRun, so A's next tick still sees myTake=true and reaches SameScopeAndMoveValid==false -> AIBody.Stop!
+        var r3 = new BasePlanRecord { BaseId = "base", BaseX = 0, BaseY = 0 };
+        r3.Slots.Add(new BasePlanSlot { Id = "sm1", X = -5, Y = 3, ForMove = "m1" });
+        var cw3 = GwMove("m1", "WoodenWorkBench", "ok"); cw3.To = "sm1"; AIBasePlanMove.ChestWait(cw3, 2, -1, Now); r3.Moves.Add(cw3);
+        var waitBase = GwCount(-1, ("A", 0), ("B", 0));
+        var tracker = new BasePlanTakeTracker();
+        string tk3 = BasePlanTakeTracker.TakeKey("w1", r3, cw3);
+        var skillStatus = new Dictionary<object, BasePlanTakeStatus>();
+        object skillA = new object();
+        int takenCount = 0, handCount = 0, placedCount = 0;
+        var clocks3 = new Dictionary<string, float>(StringComparer.Ordinal);
+        // t=0: A starts TakeChest
+        var kA0 = Look("A", 0); kA0.CanTakeChest = m => !tracker.IsBackedOff(BasePlanTakeTracker.TakeKey("w1", r3, m), Now);
+        if (AIBasePlanMove.Tidy(r3, kA0, clocks3).act == AIBasePlanMove.TidyAct.TakeChest)
+        {
+            takenCount++;
+            skillStatus[skillA] = BasePlanTakeStatus.Running;
+            var trA = tracker.TakeOf("A");
+            trA.Handle = skillA; trA.WorldId = "w1"; trA.BaseId = "base"; trA.BaseX = 0; trA.BaseY = 0;
+            trA.MoveId = "m1"; trA.MoveKey = tk3; trA.Item = "WoodenWorkBench"; trA.ChestX = 2; trA.ChestY = -1; trA.StartAt = 0f;
+        }
+        // t=0.5: B ticks while A is running -> actual AnyTakeRunning returns true
+        bool bSeesRunning = tracker.AnyTakeRunning("B", "w1", r3, true, true, true, Now, _ => true, h => skillStatus[h], _ => "");
+        var kB0 = Look("B", 0.5f); kB0.AnyTakeRunning = bSeesRunning; kB0.CanTakeChest = m => !tracker.IsBackedOff(BasePlanTakeTracker.TakeKey("w1", r3, m), Now);
+        bool bBlockedRunning = AIBasePlanMove.Tidy(r3, kB0, clocks3).act == AIBasePlanMove.TidyAct.None;
+        // t=1 (unix=Now+1): A's take finishes Done; reversed order: B ticks BEFORE A's next tick and BEFORE 2000ms ChestLook
+        skillStatus[skillA] = BasePlanTakeStatus.Done;
+        bool bAnyAfterDone = tracker.AnyTakeRunning("B", "w1", r3, true, true, true, Now + 1, _ => true, h => skillStatus[h], _ => "");
+        bool bBlockedGrace = true;
+        for (int dt = 1; dt <= 5; dt++)
+        {
+            long u = Now + dt;
+            var kBg = Look("B", dt + 1); kBg.Unix = u; kBg.AnyTakeRunning = bAnyAfterDone;
+            kBg.CanTakeChest = m => !tracker.IsBackedOff(BasePlanTakeTracker.TakeKey("w1", r3, m), u);
+            if (AIBasePlanMove.Tidy(r3, kBg, clocks3).act != AIBasePlanMove.TidyAct.None) bBlockedGrace = false;
+        }
+        // t=3 (2s after Done): ChestLook sees A gained 1 -> HandOver to A (carry)
+        string whoTaken = AIBasePlanMove.ChestTaken(r3, cw3, waitBase, GwCount(-1, ("A", 1), ("B", 0)), _ => true, null);
+        if (whoTaken == "A") { AIBasePlanMove.HandOver(cw3, "A", 0, Now + 3); handCount++; }
+        var tResA = AIBasePlanMove.Tidy(r3, Look("A", 4), clocks3);
+        if (tResA == (AIBasePlanMove.TidyAct.Resume, cw3)) { AIBasePlanMove.Placed(r3, cw3, Now + 4); placedCount++; }
+
+        // R5 two-tick test: A's running take becomes invalid (move dropped / base moved / switch off); B ticks first, then A ticks
+        var r5 = new BasePlanRecord { BaseId = "base", BaseX = 0, BaseY = 0 };
+        var cw5 = GwMove("m5", "Furnace", "ok"); AIBasePlanMove.ChestWait(cw5, 4, 2, Now);
+        var ok5 = GwMove("m6", "Anvil", "ok");
+        r5.Moves.Add(cw5); r5.Moves.Add(ok5);
+        var tr5 = new BasePlanTakeTracker();
+        object skillA5 = new object();
+        var runA5 = tr5.TakeOf("A");
+        runA5.Handle = skillA5; runA5.WorldId = "w1"; runA5.BaseId = "base"; runA5.BaseX = 0; runA5.BaseY = 0;
+        runA5.MoveId = "m5"; runA5.MoveKey = BasePlanTakeTracker.TakeKey("w1", r5, cw5); runA5.Item = "Furnace"; runA5.ChestX = 4; runA5.ChestY = 2;
+        // Move expires (Dropped) while skillA5 is still Running
+        cw5.State = BasePlanMove.Dropped;
+        // Tick 1: B ticks first -> AnyTakeRunning excludes A (returns false) WITHOUT clearing A's Handle
+        bool bAnyInvalid = tr5.AnyTakeRunning("B", "w1", r5, true, true, true, Now + 2, _ => true, _ => BasePlanTakeStatus.Running, _ => "");
+        bool aHandlePreservedForOwnStop = ReferenceEquals(tr5.TakeOf("A").Handle, skillA5);
+        var bCanProceed = AIBasePlanMove.Tidy(r5, new TidyLook { Me = "B", On = true, MoveOn = true, Here = true, Now = 2, Unix = Now + 2, AnyTakeRunning = bAnyInvalid, CanTakeChest = _ => true }, new Dictionary<string, float>());
+        // Tick 2: A ticks -> sees myTake == true, SameScopeAndMoveValid == false -> stops & clears own TakeRun
+        bool aMyTake = ReferenceEquals(skillA5, tr5.TakeOf("A").Handle);
+        bool aStillValid = BasePlanTakeTracker.SameScopeAndMoveValid("w1", r5, true, true, true, tr5.TakeOf("A"), "A");
+        if (aMyTake && !aStillValid) BasePlanTakeTracker.ClearTakeRun(tr5.TakeOf("A"));
+        // Member leave (!joined("A")) does clear A's stale record
+        var trLeave = new BasePlanTakeTracker();
+        var runAL = trLeave.TakeOf("A");
+        runAL.Handle = new object(); runAL.WorldId = "w1"; runAL.BaseId = "base"; runAL.MoveId = "m6"; runAL.Item = "Anvil";
+        bool bAnyAfterLeave = trLeave.AnyTakeRunning("B", "w1", r5, true, true, true, Now + 3, n => n != "A", _ => BasePlanTakeStatus.Running, _ => "");
+        bool leftMemberCleared = trLeave.TakeOf("A").Handle == null;
+
+        Program.Check(takenCount == 1 && bSeesRunning && bBlockedRunning && !bAnyAfterDone && bBlockedGrace && handCount == 1 && placedCount == 1 && cw3.State == BasePlanMove.Done
+                      && !bAnyInvalid && aHandlePreservedForOwnStop && bCanProceed == (AIBasePlanMove.TidyAct.Claim, ok5)
+                      && aMyTake && !aStillValid && tr5.TakeOf("A").Handle == null
+                      && !bAnyAfterLeave && leftMemberCleared,
+            "BASEPLANMOVE W42/R5: real BasePlanTakeTracker enforces reversed-tick 5s grace (taken=1,hand=1,placed=1) and preserves invalid running TakeRun for owner's own Stop");
+
+        // W43 & R6: sameScope 7-field snapshot + StartTakeChest silentFailure isolation (ErrandEnded / RecordFailure 0)
+        var recMove = new BasePlanRecord { BaseId = "base", BaseX = 0, BaseY = 0 };
+        bool atOrigin = recMove.AtPoint(0, 0);
+        recMove.BaseX = 12; recMove.BaseY = -4;
+        bool atMoved = recMove.AtPoint(0, 0);
+        string owns = GwBody(run, "public static bool Owns(World server, Entity player, float now)");
+        string startTake = GwBody(run, "static bool StartTakeChest(");
+        Program.Check(atOrigin && !atMoved
+                      && owns.Contains("BasePlanTakeTracker.SameScopeAndMoveValid(")
+                      && startTake.Contains("AIBaseStockReader.ChestEntities(server)")
+                      && startTake.Contains("AIBase.View(server, e, float3.zero)")
+                      && startTake.Contains("AIBase.KnownChests()")
+                      && startTake.Contains("BasePlanTakeTracker.TakeMemWaitBackoffSeconds")
+                      && startTake.Contains("AIInventory.ErrandRoute(server, player, mem, out int steps")
+                      && startTake.Contains("AIInventory.ErrandMove(\"errand_take\", mem, item, -1, 1, -1, default,")
+                      && startTake.Contains("move.silentFailure = true;")
+                      && startTake.Contains("AIInventory.Stale(server, player, move)")
+                      && startTake.Contains("AIBrain.CancelPendingChoices(") && startTake.Contains("AIBrain.StepScriptDropPicks(")
+                      && startTake.Contains("AIActions.Make(AIInventory.MenuCandidate(move))") && startTake.Contains("AIBody.StartSkill(server, player, skill, now)")
+                      && startTake.Contains("takeRun.WorldId =") && startTake.Contains("takeRun.BaseX = rec.BaseX;") && startTake.Contains("takeRun.BaseY = rec.BaseY;")
+                      && invMoveSrc.Contains("public bool silentFailure;")
+                      && invSrc.Contains("public override bool SuppressFailureReport => _move != null && _move.silentFailure;")
+                      && invSrc.Contains("if (AIInventory.Errand(_move.mode) && !_move.silentFailure) _errandGoal = AIGoals.Goal;")
+                      && invSrc.Contains("if (_move == null || !_move.silentFailure)")
+                      && brain.Contains("|| s.SuppressFailureReport;"),
+            "BASEPLANMOVE W43/R6: SameScopeAndMoveValid, ErrandMove pipeline with silentFailure=true, and ErrandEnded/RecordFailure isolation verified");
+
+        // W44: /ai stop order (HostStop < ClearGoal < SalvTakeHostStop < TakeHostStop < hard Stop), TakeHostStop preserves HostStopRev, backoff ladder & serialization byte invariance
+        int stopAt = cmds.IndexOf("case \"stop\":", StringComparison.Ordinal);
+        int iHost = cmds.IndexOf("AIBaseTidyRun.HostStop();", stopAt, StringComparison.Ordinal);
+        int iClear = cmds.IndexOf("AIBrain.ClearGoal(", stopAt, StringComparison.Ordinal);
+        int iSalv = cmds.IndexOf("AIBrain.SalvTakeHostStop();", stopAt, StringComparison.Ordinal);
+        int iTake = cmds.IndexOf("AIBaseTidyRun.TakeHostStop();", stopAt, StringComparison.Ordinal);
+        int iHard = cmds.IndexOf("Stop(server, player, now, \"/ai stop\", hard: true);", stopAt, StringComparison.Ordinal);
+        string takeStop = GwBody(run, "public static void TakeHostStop()");
+        var rSer = new BasePlanRecord { BaseId = "base", BaseX = 0, BaseY = 0 };
+        var cwSer = GwMove("m1", "Furnace", "ok"); AIBasePlanMove.ChestWait(cwSer, 2, -1, Now); rSer.Moves.Add(cwSer);
+        var setSer = new AIBasePlanSet(); setSer.Put(rSer);
+        string bytesBefore = setSer.Write();
+        var kSer = Look("Gemini", 0); kSer.CanTakeChest = _ => true;
+        var serAct = AIBasePlanMove.Tidy(rSer, kSer, new Dictionary<string, float>());
+        string bytesAfter = setSer.Write();
+        bool noMoveMutation = !startTake.Contains("mv.State =") && !startTake.Contains("mv.Fail =") && !startTake.Contains("mv.Unix =") && !startTake.Contains("mv.NextTry =")
+                              && !takeStop.Contains(".State =") && !takeStop.Contains(".Fail =");
+        var revTest = new BasePlanTakeTracker();
+        var revRun = revTest.TakeOf("A"); revRun.HostStopRev = 7; revRun.Handle = new object();
+        BasePlanTakeTracker.ClearTakeRun(revRun);
+        Program.Check(stopAt > 0 && iHost > stopAt && iClear > iHost && iSalv > iClear && iTake > iSalv && iHard > iTake
+                      && takeStop.Contains("run.HostStopRev = AIGoals.GoalRevision;") && takeStop.Contains("BasePlanTakeTracker.ClearTakeRun(run);")
+                      && revRun.HostStopRev == 7 && revRun.Handle == null
+                      && BasePlanTakeTracker.TakeFailLadder.Length == 3 && BasePlanTakeTracker.TakeFailLadder[0] == 60 && BasePlanTakeTracker.TakeFailLadder[1] == 180 && BasePlanTakeTracker.TakeFailLadder[2] == 600
+                      && BasePlanTakeTracker.TakeLimitSeconds == 30f && BasePlanTakeTracker.TakeHandoverGraceSeconds == 5 && BasePlanTakeTracker.TakeMemWaitBackoffSeconds == 5
+                      && serAct == (AIBasePlanMove.TidyAct.TakeChest, cwSer) && bytesBefore == bytesAfter && noMoveMutation,
+            "BASEPLANMOVE W44: /ai stop calls TakeHostStop after ClearGoal/SalvTakeHostStop, ClearTakeRun preserves HostStopRev, ladder 60/180/600s, BasePlanMove bytes unchanged");
+
+        // W45: scoped resurrection guards (removed dead functions stay gone; the ground fix's block take is OfferForScript's fetch)
+        string flowSrc = GwSrc("Core/AIBasePlanMoveFlow.cs"), askSrc = GwSrc("Core/AIBasePlanAsk.cs");
+        string watchSrc = GwSrc("AIBaseTidyWatch.cs"), featsSrc = GwSrc("AIGoalFeatures.cs"), baseSrc = GwSrc("AIBase.cs");
+        string gfixSrc = GwSrc("Core/AIFarmGroundFix.cs");
+        Program.Check(!flowSrc.Contains("TakeLife(")
+                      && !askSrc.Contains("MoveTakeWords(")
+                      && !watchSrc.Contains("TakeOffer(")
+                      && !featsSrc.Contains("TakeOffer(")
+                      && !baseSrc.Contains("TakeFromChest(")
+                      && !gfixSrc.Contains("TakeLife(")
+                      && GwSrc("AIFarmGroundFixRun.cs").Contains("ok = AIFarmFetch.GroundFixBlockCandidate(server, player, o, curKey, t, ts, blocks, out var fetchOffer, out run, out bud, out bagFull, needCount: wantCount);")
+                      && GwSrc("AIFarmFetch.cs").Contains("int ask = FarmGroundFixBatchRules.AskCount(needCount, bagRoom, out bool itemBagFull);"),
+            "BASEPLANMOVE W45: removed dead functions (AIBasePlanMove.TakeLife, AIBasePlanAsk.MoveTakeWords, AIBaseTidyWatch.TakeOffer, AIBase.TakeFromChest, AIFarmGroundFix.TakeLife) stay gone; the ground fix's block take is OfferForScript's fetch of the tile's block, asked by the ground's fix tiles (AskCount)");
     }
 }

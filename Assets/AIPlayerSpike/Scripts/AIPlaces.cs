@@ -5,7 +5,7 @@
 // - goto: walk there with the dig option every "go to X" already uses (AIBrain.PlanC -> TunnelSkill: digging, own and
 //   my doors on the way); done when there.
 // - place: walk to the place, then the place options of AIPlaceSpot (each spot with what placing there does, the place's
-//   area in the facts) — the decision model picks the spot; a rect / line places its tiles in order (PlaceTilesSkill).
+//   area in the facts) — the script picks the spot; a rect / line places its tiles in order (PlaceTilesSkill).
 //   Done when PlaceSkill saw the item placed in the area as many times as the goal asked (every tile of a shape holds it).
 // - The report's places list and can_do.place.
 using System;
@@ -41,9 +41,11 @@ public static partial class AIPlaceGoal
         public bool ExactTile;
         public readonly List<(ObjectID item, int2 at, float t)> Placed = new List<(ObjectID, int2, float)>();
         public int ShapeCursor;
-        public string LastWhy = "";
+        public PlaceNoChoiceFact LastWhy = PlaceNoChoiceFact.Empty;
+        public bool LastWhyNoWay;
         public string RouteFact = "";   // 실게임 D1: the edge fact of the walk option offered last (for the stall sentence)
-        public string NoChoice = "";    // 가방상자 실기결함 4: why the last build had no place / walk choice of the goal ("" it had one)
+        public PlaceNoChoiceFact NoChoice = PlaceNoChoiceFact.Empty;    // why the last build had no place / walk choice of the goal
+        public bool NoChoiceNoWay;
         // 검수 F4: tiles of a rect / line left out — refused when the goal was taken, or failed while placing — with why
         public readonly List<(int2 at, string why)> Skipped = new List<(int2, string)>();
         public readonly Dictionary<string, string> LastLog = new Dictionary<string, string>();
@@ -51,7 +53,7 @@ public static partial class AIPlaceGoal
         // tiles then, the target); the last walk into the area that found no way (its stands, when, from where, the words)
         public readonly AIPlaces.AreaSeen Area = new AIPlaces.AreaSeen();
         public string FullWhy = "", FullKey = ""; public int FullFilled;
-        public string NoWalkAsk = "", NoWalkWhy = ""; public float NoWalkAt; public int2 NoWalkFrom;
+        public string NoWalkAsk = ""; public PlaceNoChoiceFact NoWalkWhy = PlaceNoChoiceFact.Empty; public bool NoWalkNoWay; public float NoWalkAt; public int2 NoWalkFrom;
         // 공용생활 3 (커밋 8): the place check of this goal — the goal it was made for, when, and the skip words (null: go)
         public AIGoal ShareGoal; public float ShareAt = -100f; public string ShareSkip; public int ShareCount0;
         // 상자분류정리 K3 (3-2 · 검수 B3): the chest decision of this place goal, held with ShareSkip / ShareCount0 (chestsort.on only)
@@ -73,9 +75,9 @@ public static partial class AIPlaceGoal
     public static void OnGoalSet(World server, Entity player, AIGoal g, PlaceRef r)
     {
         var s = S;
-        s.Ref = r; s.Start = g.startTime; s.LastWhy = ""; s.NoChoice = "";
+        s.Ref = r; s.Start = g.startTime; s.LastWhy = PlaceNoChoiceFact.Empty; s.LastWhyNoWay = false; s.NoChoice = PlaceNoChoiceFact.Empty; s.NoChoiceNoWay = false;
         s.Placed.Clear(); s.Skipped.Clear(); s.RouteFact = ""; s.ShapeCursor = 0;
-        s.Area.Clear(); s.FullWhy = s.FullKey = ""; s.FullFilled = 0; s.NoWalkAsk = s.NoWalkWhy = "";
+        s.Area.Clear(); s.FullWhy = s.FullKey = ""; s.FullFilled = 0; s.NoWalkAsk = ""; s.NoWalkWhy = PlaceNoChoiceFact.Empty; s.NoWalkNoWay = false;
         g.note = "";
         s.BaseRef = null; s.RangeRef = null; s.RangeStands.Clear(); s.RangeWhy = "";
         s.ExactTile = g.kind == GoalKind.Place && r != null && AIPlaces.IsExactTile(r.Kind, math.max(1, g.count));
@@ -139,12 +141,13 @@ public static partial class AIPlaceGoal
         var s = S;
         if (IsSkipped(s, t)) return;
         s.Skipped.Add((t, why));
-        s.LastWhy = $"({t.x},{t.y}) {why}";
+        s.LastWhy = new PlaceNoChoiceFact(false, PlaceNoChoiceKind.TileSkipped, $"({t.x},{t.y}) {why}");
     }
 
-    // 재검수 N2: the batch stopped for a cause that is not a tile (the hand slot): the stall sentence says it (also a
-    // goto / place walk stopped on edge walls it did not state, 실게임 D1)
-    public static void NoteStop(string why) { S.LastWhy = why; }
+    public static void NoteStop(string why)
+    {
+        S.LastWhy = string.IsNullOrEmpty(why) ? PlaceNoChoiceFact.Empty : new PlaceNoChoiceFact(AIBrain.Goal.kind == GoalKind.Goto, PlaceNoChoiceKind.Stopped, why);
+    }
 
     // 실게임 D1: the walls of a dig route that open the base edge, with the edge sentences (shared with the enemy dig
     // option and the home walk)
@@ -388,7 +391,7 @@ public static partial class AIPlaceGoal
         if (form != null) return AIStepRefusal.WhereWords(form);
         AIPlaces.Parse(where, out var r, out _);
         string err = Resolve(server, player, r, out var t);
-        if (err != null) return AIStepRefusal.WhereWords(err);
+        if (err != null) { if (!string.IsNullOrEmpty(r?.Item)) AIStepRefusal.AddItem(r.Item); return AIStepRefusal.WhereWords(err); }
         if (r.Kind == "here") return AIStepRefusal.MetWords("goto here — 이미 지금 자리");
         if (Arrived(server, player, t, out float d)) return AIStepRefusal.MetWords($"이미 {t.Label}에 있음({d:F1}칸)");
         return null;
@@ -408,10 +411,9 @@ public static partial class AIPlaceGoal
         if (have <= 0)
         {
             shortWhy = AICraft.KnownRecipe(server, player, id, out string at) ? $"가방에 {id} 없음 — 먼저 craft {id}(만드는 곳 {at})" : $"가방에 {id} 없음 — {AICraft.CraftFact(server, player, id)}";
-            if (!AITestSwitches.CraftScript) return shortWhy;   // 실행층 정비 ① 커밋 5 (지킬 것 7): with the switch on the place and its shape are checked first
         }
         string err = Resolve(server, player, r, out var t, true);
-        if (err != null) return AIStepRefusal.WhereWords(err);
+        if (err != null) { if (!string.IsNullOrEmpty(r?.Item)) AIStepRefusal.AddItem(r.Item); return AIStepRefusal.WhereWords(err); }
         if (r.IsShape)
         {
             // 검수 F4: a shape with no tile left to place is refused with what is on its tiles
@@ -422,20 +424,16 @@ public static partial class AIPlaceGoal
         }
         if (AIPlaces.IsExactTile(r.Kind, placeCount))
         {
-            var tr = new AITileReader(server);
             float3 me = AIBody.Pos(server, player);
-            int2 size = AIPlaceSpot.SizeOf(id);
+            int2 sz = AIPlaceSpot.SizeOf(id);
             bool allVisible = true;
-            for (int fx = 0; fx < size.x && allVisible; fx++)
-                for (int fy = 0; fy < size.y && allVisible; fy++)
+            for (int fy = 0; fy < sz.y && allVisible; fy++)
+                for (int fx = 0; fx < sz.x && allVisible; fx++)
                     if (!AIVision.CanSee(me, (float2)(t.Center + new int2(fx, fy)))) allVisible = false;
             if (allVisible)
             {
-                if (Holds(server, tr, id, t.Center)) return $"칸 ({t.Center.x},{t.Center.y})에 이미 {id} 놓여 있음";
-                HashSet<int2> occupied;
-                try { occupied = AIObjects.OccupiedInView(server, player); } catch { occupied = new HashSet<int2>(); }
-                string tileWhy = TileRefusal(tr, occupied, id, t.Center);
-                if (tileWhy != null) return $"칸 ({t.Center.x},{t.Center.y})에 {id} 놓을 수 없음 — {tileWhy}";
+                string visRefusal = ExactTileVisibleRefusal(server, player, me, id, t.Center);
+                if (visRefusal != null) return visRefusal;
             }
         }
         if (shortWhy != null) { AIStepShort.Mark(); return shortWhy; }   // short only: every other check passed
@@ -571,15 +569,26 @@ public static partial class AIPlaceGoal
             : AIPlaceSpot.EntityOn(server, item, p, new int2(1, 1), null) != Entity.Null;
     }
 
+    private static string ExactTileVisibleRefusal(World server, Entity player, float3 me, ObjectID item, int2 center)
+    {
+        if (!AllFootprintVisible(me, center, AIPlaceSpot.SizeOf(item))) return null;
+        var tr = new AITileReader(server);
+        if (Holds(server, tr, item, center)) return $"칸 ({center.x},{center.y})에 이미 {item} 놓여 있음";
+        HashSet<int2> occupied;
+        try { occupied = AIObjects.OccupiedInView(server, player); } catch { occupied = new HashSet<int2>(); }
+        string tileWhy = TileRefusal(tr, occupied, item, center);
+        return tileWhy != null ? $"칸 ({center.x},{center.y})에 {item} 놓을 수 없음 — {tileWhy}" : null;
+    }
+
     // tiles of a shape that do not hold the item yet (a tile item: its layer; an object: one on the tile)
-    private static List<int2> Remaining(World server, Entity player, ObjectID item, List<int2> shape)
+    private static List<int2> Remaining(World server, Entity player, ObjectID item, List<int2> shape, bool recordSkip = true)
     {
         var res = new List<int2>();
         var tr = new AITileReader(server);
         foreach (var p in shape)
         {
             if (!Holds(server, tr, item, p)) { res.Add(p); continue; }
-            if (!S.Placed.Exists(k => k.item == item && math.all(k.at == p))) NoteSkip(p, $"이미 {item} 놓여 있음");
+            if (recordSkip && !S.Placed.Exists(k => k.item == item && math.all(k.at == p))) NoteSkip(p, $"이미 {item} 놓여 있음");
         }
         return res;
     }
@@ -589,7 +598,7 @@ public static partial class AIPlaceGoal
         var g = AIBrain.Goal;
         AIBody.InventoryCounts(server, player).TryGetValue(g.item, out int have);
         var s = S;
-        string why = string.IsNullOrEmpty(s.LastWhy) ? "진행할 후보 없음" : s.LastWhy;
+        string why = s.LastWhy == null || s.LastWhy.IsEmpty ? "진행할 후보 없음" : s.LastWhy.Detail;
         string sk = AIPlaces.SkippedText(SkipList(s));   // 검수 F4
         string rf = string.IsNullOrEmpty(s.RouteFact) || why.Contains(s.RouteFact) ? "" : " · 가는 길: " + s.RouteFact;   // 실게임 D1
         return g.kind == GoalKind.Place ? $"{why} · 가방에 {g.item} {have}개{(sk == "" ? "" : " · " + sk)}{rf}" : why + rf;
@@ -597,54 +606,393 @@ public static partial class AIPlaceGoal
 
     // ------------------------------------------------------------------ options for the action model
 
+    private static bool IsDirectNamedPlace(AIGoal g, PlaceTarget t)
+    {
+        if (g == null || g.byCode || !g.whereExplicit || t == null) return false;
+        if (t.ExactTile) return true;
+        string k = t.Ref?.Kind ?? "";
+        return k == "tile" || k == "rect" || k == "line" || k == "plan"
+            || k == "station" || k == "chest" || k == "pot" || k == "water" || k == "ore";
+    }
+
+    private static bool AllFootprintVisible(float3 me, int2 anchor, int2 size)
+    {
+        int sx = math.max(1, size.x), sy = math.max(1, size.y);
+        for (int dx = 0; dx < sx; dx++)
+            for (int dy = 0; dy < sy; dy++)
+                if (!AIVision.CanSee(me, (float2)(anchor + new int2(dx, dy)))) return false;
+        return true;
+    }
+
+    private static int ProbeGoRoute(World server, Entity player, PlaceTarget t, int maxTries, out string routeWhy)
+    {
+        routeWhy = "";
+        if (t.Stands.Count == 0)
+        {
+            if (!AIPlaces.DigInOffered(0, false, t.ArriveR))
+            {
+                routeWhy = $"{t.Label} 둘레에 아는 걸을 수 있는 칸 없음";
+                return -1;
+            }
+            var dplan = AIBrain.PlanC(server, player, t.Center, out string dwhy);
+            if (dplan != null) return dplan.path.Count;
+            routeWhy = dwhy ?? "";
+            return -1;
+        }
+        for (int i = 0; i < t.Stands.Count && i < maxTries; i++)
+        {
+            var plan = AIBrain.PlanC(server, player, t.Stands[i], out string w);
+            if (plan != null) return plan.path.Count;
+            routeWhy = w ?? "";
+        }
+        return -1;
+    }
+
+    private static int ProbeAreaGoRoute(World server, Entity player, float3 me, PlaceTarget t, bool towardCentre, out int freeStandCount, out int filledNow, out string routeWhy)
+    {
+        filledNow = 0;
+        if (t.Ref.Kind != "tile" || t.AreaR <= 0f)
+        {
+            if (towardCentre) { freeStandCount = 0; routeWhy = ""; return -1; }
+            freeStandCount = math.max(1, t.Stands.Count);
+            return ProbeGoRoute(server, player, t, 3, out routeWhy);
+        }
+        var tr = new AITileReader(server);
+        HashSet<int2> occ;
+        try { occ = new HashSet<int2>(AIObjects.OccupiedInView(server, player)); occ.UnionWith(AIObjects.BlockedInView(server, player, out _)); } catch { occ = new HashSet<int2>(); }
+        bool Ground(int2 p) => tr.Walkable(p) && !AIFarm.IsWater(tr, p);
+        bool Free(int2 p) => Ground(p) && !occ.Contains(p);
+        int r = (int)math.ceil(t.AreaR);
+        var seen = S.Area;
+        Dictionary<int2, string> known = null;
+        for (int dx = -r; dx <= r; dx++)
+            for (int dy = -r; dy <= r; dy++)
+            {
+                var p = t.Center + new int2(dx, dy);
+                if (math.length(new float2(dx, dy)) > t.AreaR) continue;
+                bool inView = AIVision.CanSee(me, (float2)p), occupied = occ.Contains(p);
+                if (!occupied && !inView)
+                {
+                    if (known == null) known = RememberedObjects();
+                    if (seen.Holds((p.x, p.y), out _) || known.ContainsKey(p)) { occupied = true; occ.Add(p); }
+                }
+                if (occupied) filledNow++;
+            }
+        int2 meT = AIEdge.StandTile(server, me);
+        var reached = AIPlaces.AreaGoStands((meT.x, meT.y), me.x, me.z, (t.Center.x, t.Center.y), t.AreaR, (x, y) => Free(new int2(x, y)),
+            (x, y) => Ground(new int2(x, y)), out _, out _, out bool fallback, out _);
+        var stands = reached.ConvertAll(p => new int2(p.x, p.y));
+        if (towardCentre)
+        {
+            float mine = math.distance(me.xz, (float2)t.Center);
+            stands.RemoveAll(p => math.distance((float2)p, (float2)t.Center) >= mine - 1f);
+            stands.Sort((a, b) => math.distance((float2)a, (float2)t.Center).CompareTo(math.distance((float2)b, (float2)t.Center)));
+        }
+        freeStandCount = stands.Count;
+        if (stands.Count == 0) { routeWhy = $"{t.Label}에 설 수 있는 빈 칸 없음"; return -1; }
+        var into = new PlaceTarget { Ref = t.Ref, Label = t.Label, Center = t.Center, ArriveR = t.ArriveR, AreaR = t.AreaR };
+        into.Stands.AddRange(stands);
+        int tries = fallback ? AIPlaces.OldWalkTries : AIPlaces.AreaWalkTries;
+        return ProbeGoRoute(server, player, into, tries, out routeWhy);
+    }
+
+    // Read-only place approach probe sharing target, shape, boundary, base-plan slot, exact-tile, and area spot checks without side effects.
+    internal static DestApproachProbe EvaluatePlaceApproach(World server, Entity player, AIObservation o, AIGoal g, string stickyTargetKey, int placeFails, int placeTileFailsLimit)
+    {
+        var probe = new DestApproachProbe();
+        if (g == null || !g.IsReal || g.byCode || g.kind != GoalKind.Place) return probe;
+        if (placeFails >= placeTileFailsLimit) return probe;
+        AIBody.InventoryCounts(server, player).TryGetValue(g.item, out int have);
+        if (have <= 0) return probe;
+        int savedCursor = S.ShapeCursor;
+        try
+        {
+            var t = Target(server, player, out _);
+            if (t == null || t.Ref.Kind == "here") return probe;
+            return EvaluatePlaceApproachCore(server, player, o, g, stickyTargetKey, t, probe);
+        }
+        finally { S.ShapeCursor = savedCursor; }
+    }
+
+    private static DestApproachProbe EvaluatePlaceApproachCore(World server, Entity player, AIObservation o, AIGoal g, string stickyTargetKey, PlaceTarget t, DestApproachProbe probe)
+    {
+
+        float3 me = o != null ? o.pos : AIBody.Pos(server, player);
+        int2 meT = AIEdge.StandTile(server, me);
+        bool directNamed = IsDirectNamedPlace(g, t);
+
+        if (BoundaryGoal(g, t))
+        {
+            var boundary = AIBasePlan.WallBoundary(server, player);
+            if (boundary == null || boundary.Targets.Count == 0) return probe;
+            var immediate = AIPlaceSpot.Candidates(server, player, g.item, $"{g.item} 놓기", "", true,
+                out _, out _, false, null, areaOnly: false, hold: null, plan: false, boundary: boundary.Targets);
+            if (immediate.Count > 0)
+            {
+                probe.Eligible = true; probe.DirectNamed = directNamed; probe.HasAlternative = !directNamed;
+                probe.CanActNow = true; probe.RouteSteps = 0; probe.WalkOnly = true;
+                probe.X = immediate[0].tile.x; probe.Y = immediate[0].tile.y;
+                probe.Prefix = "놓기 자리 접근"; probe.TargetLabel = "본 기지 경계";
+                probe.TargetKey = $"place:boundary:{probe.X},{probe.Y}";
+                return probe;
+            }
+            var tr = new AITileReader(server);
+            var gaps = new List<int2>(boundary.Targets);
+            gaps.Sort((a, b) => math.distancesq(me.xz, (float2)a).CompareTo(math.distancesq(me.xz, (float2)b)));
+            var farGaps = new List<int2>();
+            var stands = new List<int2>();
+            foreach (var tile in gaps)
+            {
+                if (math.cmax(math.abs(tile - meT)) <= AIPlaceSpot.SearchR) continue;
+                farGaps.Add(tile);
+                if (stands.Count < 3) SideStands(tr, me, tile, stands);
+            }
+            if (farGaps.Count == 0) return probe;
+            var route = AIApproachSearch.FirstOfThree<int2, TunnelPlan>(stands,
+                (int2 tile, out string note) => AIBrain.PlanC(server, player, tile, out note, walkOnly: true), out int2 stand, out string bwhy);
+            if (route != null && route.walls.Count == 0)
+            {
+                probe.Eligible = true; probe.DirectNamed = directNamed; probe.HasAlternative = !directNamed;
+                probe.CanActNow = false; probe.RouteSteps = route.path.Count; probe.WalkOnly = true;
+                probe.X = stand.x; probe.Y = stand.y;
+                probe.Prefix = "놓기 자리 접근"; probe.TargetLabel = $"본 기지 경계 틈 ({stand.x},{stand.y})";
+                probe.TargetKey = $"place:boundary:{stand.x},{stand.y}";
+                return probe;
+            }
+            int2 chosenGap = stands.Count > 0 ? stands[0] : farGaps[0];
+            if (!string.IsNullOrEmpty(stickyTargetKey))
+            {
+                foreach (var fg in farGaps)
+                    if (string.Equals(stickyTargetKey, $"place:boundary:{fg.x},{fg.y}", StringComparison.Ordinal)) { chosenGap = fg; break; }
+                foreach (var st in stands)
+                    if (string.Equals(stickyTargetKey, $"place:boundary:{st.x},{st.y}", StringComparison.Ordinal)) { chosenGap = st; break; }
+            }
+            probe.Eligible = true; probe.DirectNamed = directNamed; probe.HasAlternative = false;
+            probe.CanActNow = false; probe.RouteSteps = -1; probe.WalkOnly = true;
+            probe.X = chosenGap.x; probe.Y = chosenGap.y;
+            probe.Prefix = "놓기 자리 접근"; probe.TargetLabel = $"본 기지 경계 틈 ({chosenGap.x},{chosenGap.y})";
+            probe.TargetKey = $"place:boundary:{chosenGap.x},{chosenGap.y}";
+            probe.RouteWhy = route != null ? $"벽을 부숴야 갈 수 있음({route.walls.Count}개) — 기지 안은 벽 뚫기 0" : (bwhy ?? "");
+            return probe;
+        }
+
+        if (t.Shape != null)
+        {
+            if (AITestSwitches.ChestSortActive && WouldChestSkipReadOnly(server, player, g, t))
+                return probe;
+            var left = Remaining(server, player, g.item, t.Shape, recordSkip: false);
+            left.RemoveAll(p => IsSkipped(S, p));
+            if (left.Count == 0) return probe;
+            left.Sort((a, b) => math.distance(me.xz, (float2)a).CompareTo(math.distance(me.xz, (float2)b)));
+            int2 first = left[0];
+            if (math.distance(me.xz, (float2)first) <= 6f)
+            {
+                probe.Eligible = true; probe.DirectNamed = directNamed; probe.HasAlternative = !directNamed;
+                probe.CanActNow = true; probe.RouteSteps = 0;
+                probe.X = first.x; probe.Y = first.y;
+                probe.Prefix = "놓기 자리 접근"; probe.TargetLabel = $"{t.Label} ({first.x},{first.y})";
+                probe.TargetKey = $"place:{first.x},{first.y}";
+                return probe;
+            }
+            var near = new PlaceTarget { Ref = t.Ref, Label = $"{t.Label}의 가장 가까운 칸 ({first.x},{first.y})", Center = first };
+            var tr = new AITileReader(server);
+            if (tr.Walkable(first)) near.Stands.Add(first); else SideStands(tr, me, first, near.Stands);
+            int steps = ProbeGoRoute(server, player, near, 3, out string swhy);
+            probe.Eligible = true; probe.DirectNamed = directNamed; probe.HasAlternative = !directNamed && steps >= 0;
+            probe.CanActNow = false; probe.RouteSteps = steps;
+            probe.X = first.x; probe.Y = first.y;
+            probe.Prefix = "놓기 자리 접근"; probe.TargetLabel = $"{t.Label} ({first.x},{first.y})";
+            probe.TargetKey = $"place:{first.x},{first.y}";
+            probe.RouteWhy = steps < 0 ? swhy : "";
+            return probe;
+        }
+
+        bool planWalkBack = false;
+        if (PlanPlace(t))
+        {
+            var pp = AIBasePlanPlace.ProbePlanSlot(server, player, g.item, t.Center, t.Ref.Kind == "plan" ? t.Ref.Item : null, t.ArriveR, stickyTargetKey);
+            if (pp.Handled)
+            {
+                if (pp.ConfirmedImpossible || pp.Waiting) return probe;
+                if (!pp.HasTarget && !pp.CanActNow && pp.RouteSteps < 0) return probe;
+                probe.Eligible = true;
+                probe.DirectNamed = directNamed;
+                probe.HasAlternative = !directNamed && (pp.CanActNow || pp.RouteSteps >= 0);
+                probe.CanActNow = pp.CanActNow;
+                probe.RouteSteps = pp.RouteSteps;
+                probe.WalkOnly = true;
+                probe.X = pp.X;
+                probe.Y = pp.Y;
+                probe.Prefix = "놓기 자리 접근";
+                probe.TargetLabel = $"기지 계획 자리 ({pp.X},{pp.Y})";
+                probe.TargetKey = pp.TargetKey ?? $"plan:{pp.X},{pp.Y}";
+                probe.RouteWhy = pp.RouteSteps < 0 ? (pp.RouteWhy ?? "") : "";
+                return probe;
+            }
+            planWalkBack = pp.WalkBack;
+        }
+
+        if (t.ExactTile && !planWalkBack)
+        {
+            int far = math.max(math.abs(t.Center.x - meT.x), math.abs(t.Center.y - meT.y));
+            if (far <= AIPlaceSpot.SearchR)
+            {
+                if (AIPlaceSpot.ForTile(server, player, g.item, t.Center, false, null, null, out _, out _, out bool noStand))
+                {
+                    probe.Eligible = true; probe.DirectNamed = directNamed; probe.HasAlternative = !directNamed;
+                    probe.CanActNow = true; probe.RouteSteps = 0;
+                    probe.X = t.Center.x; probe.Y = t.Center.y;
+                    probe.Prefix = "놓기 자리 접근"; probe.TargetLabel = $"{t.Label} ({t.Center.x},{t.Center.y})";
+                    probe.TargetKey = $"place:{t.Center.x},{t.Center.y}";
+                    return probe;
+                }
+                if (!noStand && AllFootprintVisible(me, t.Center, AIPlaceSpot.SizeOf(g.item)))
+                    return probe;
+            }
+            else if (ExactTileVisibleRefusal(server, player, me, g.item, t.Center) != null)
+            {
+                return probe;
+            }
+            int steps = ProbeGoRoute(server, player, t, 3, out string ewhy);
+            probe.Eligible = true; probe.DirectNamed = directNamed; probe.HasAlternative = !directNamed && steps >= 0;
+            probe.CanActNow = false; probe.RouteSteps = steps;
+            probe.X = t.Center.x; probe.Y = t.Center.y;
+            probe.Prefix = "놓기 자리 접근"; probe.TargetLabel = $"{t.Label} ({t.Center.x},{t.Center.y})";
+            probe.TargetKey = $"place:{t.Center.x},{t.Center.y}";
+            probe.RouteWhy = steps < 0 ? ewhy : "";
+            return probe;
+        }
+
+        bool inArea = !planWalkBack && InArea(server, player, t);
+        bool area0 = !planWalkBack && t.Ref.Kind != "base" && t.Plots == null;
+        string fullKey = $"{g.item}@{t.Center.x},{t.Center.y},{t.AreaR:F1}";
+        if (!inArea && !(area0 && AIPlaces.PlaceFromHere(math.distance(me.xz, (float2)t.Center), t.AreaR, AIPlaceSpot.SearchR)))
+        {
+            int steps = ProbeAreaGoRoute(server, player, me, t, false, out _, out int filledNow, out string awhy);
+            if (!planWalkBack && S.FullWhy != "" && S.FullKey == fullKey && AIPlaces.KeepFull(true, S.FullFilled, filledNow))
+                return probe;
+            probe.Eligible = true; probe.DirectNamed = directNamed; probe.HasAlternative = !directNamed && steps >= 0;
+            probe.CanActNow = false; probe.RouteSteps = steps;
+            probe.X = t.Center.x; probe.Y = t.Center.y;
+            probe.Prefix = "놓기 자리 접근"; probe.TargetLabel = $"{t.Label} ({t.Center.x},{t.Center.y})";
+            probe.TargetKey = $"place:{t.Center.x},{t.Center.y}";
+            probe.RouteWhy = steps < 0 ? awhy : "";
+            return probe;
+        }
+
+        int done = 0; foreach (var p in S.Placed) if (p.item == g.item && p.t >= S.Start && CountsIn(t, g.item, p.at)) done++;
+        var area = t.AreaR > 0f ? new PlaceArea { center = t.Center, radius = t.AreaR, word = t.Label } : null;
+        var opts = AIPlaceSpot.Candidates(server, player, g.item, $"{g.item} 놓기", "", true, out _, out _, false, area, areaOnly: true,
+            hold: t.Ref.Kind == "tile" ? new PlaceHold { x = t.Center.x, y = t.Center.y, left = math.max(1, g.count) - done } : null, plan: false);
+        if (opts.Count > 0)
+        {
+            probe.Eligible = true; probe.DirectNamed = directNamed; probe.HasAlternative = !directNamed;
+            probe.CanActNow = true; probe.RouteSteps = 0;
+            probe.X = opts[0].tile.x; probe.Y = opts[0].tile.y;
+            probe.Prefix = "놓기 자리 접근"; probe.TargetLabel = $"{t.Label} ({t.Center.x},{t.Center.y})";
+            probe.TargetKey = $"place:{t.Center.x},{t.Center.y}";
+            return probe;
+        }
+        if (inArea)
+        {
+            if (area == null) return probe;
+            bool beyond = AIPlaces.AreaBeyondLook(meT.x, meT.y, t.Center.x, t.Center.y, t.AreaR, AIPlaceSpot.SearchR);
+            if (!beyond) return probe;
+            int steps = ProbeAreaGoRoute(server, player, me, t, true, out int freeCount, out _, out string bwhy);
+            if (freeCount <= 0) return probe;
+            probe.Eligible = true; probe.DirectNamed = directNamed; probe.HasAlternative = !directNamed && steps >= 0;
+            probe.CanActNow = false; probe.RouteSteps = steps;
+            probe.X = t.Center.x; probe.Y = t.Center.y;
+            probe.Prefix = "놓기 자리 접근"; probe.TargetLabel = $"{t.Label} ({t.Center.x},{t.Center.y})";
+            probe.TargetKey = $"place:{t.Center.x},{t.Center.y}";
+            probe.RouteWhy = steps < 0 ? bwhy : "";
+            return probe;
+        }
+        {
+            int steps = ProbeAreaGoRoute(server, player, me, t, false, out int freeCount, out _, out string gwhy);
+            if (freeCount <= 0 && AIVision.CanSee(me, (float2)t.Center)) return probe;
+            probe.Eligible = true; probe.DirectNamed = directNamed; probe.HasAlternative = !directNamed && steps >= 0;
+            probe.CanActNow = false; probe.RouteSteps = steps;
+            probe.X = t.Center.x; probe.Y = t.Center.y;
+            probe.Prefix = "놓기 자리 접근"; probe.TargetLabel = $"{t.Label} ({t.Center.x},{t.Center.y})";
+            probe.TargetKey = $"place:{t.Center.x},{t.Center.y}";
+            probe.RouteWhy = steps < 0 ? gwhy : "";
+            return probe;
+        }
+    }
+
+    // Summarizes the current place target label, coordinates, and last no-choice reason for approach-blocked reports.
+    internal static string ApproachBlockFact(World server, Entity player, int x, int y)
+    {
+        int savedCursor = S.ShapeCursor;
+        try
+        {
+            var t = Target(server, player, out _);
+            string label = t != null && !string.IsNullOrEmpty(t.Label) ? t.Label : $"({x},{y})";
+            string why = NoChoiceWhy;
+            return string.IsNullOrEmpty(why) ? $"놓기 대상 {label} ({x},{y})" : $"놓기 대상 {label} ({x},{y}) — {why}";
+        }
+        finally { S.ShapeCursor = savedCursor; }
+    }
+
     // 가방상자 실기결함 4: the goal's choices vanished with the reason told to nobody (LastWhy only reached a stall sentence that
     // a build with a menu open never made). Each build keeps why it had no goal choice; the goal observation (decision input
     // "작업 관측", report goal_observation) and the bag menu's line of the goal item carry it.
     public static List<AICandidate> Candidates(World server, Entity player, AIObservation o, string curKey)
     {
-        var res = CandidatesNow(server, player, o, curKey);
         var s = S; var g = AIBrain.Goal;
+        s.LastWhyNoWay = false;
+        var res = CandidatesNow(server, player, o, curKey);
         bool running = !string.IsNullOrEmpty(curKey) && (curKey.StartsWith("place", StringComparison.Ordinal) || curKey.StartsWith("dig", StringComparison.Ordinal));
         bool has = running || res.Exists(c => c.progress);
-        // 검수 1 s6: the bag menu says "지금 있음" only for a place choice itself (a walk alone is not one)
-        bool placeNow = g.kind == GoalKind.Place && (running && curKey.StartsWith("place", StringComparison.Ordinal) || res.Exists(c => c.progress && (c.kind == "place" || c.kind == "placetiles")));
-        s.NoChoice = has || (g.kind != GoalKind.Place && g.kind != GoalKind.Goto) ? "" : string.IsNullOrEmpty(s.LastWhy) ? "진행할 후보 없음" : s.LastWhy;
-        if (g.kind == GoalKind.Place) try { AIInventoryMenu.NotePlaceChoice(placeNow, placeNow ? "" : running && curKey.StartsWith("dig", StringComparison.Ordinal) ? "놓을 곳으로 걸어가는 중(도착하면 놓기 선택지)" : has ? "먼저 걸어가기 선택지로 놓을 곳에 가야 함" : s.NoChoice); } catch (Exception e) { AIPlayerSpikeMod.LogError("place: menu note failed", e); }   // 검수 2 n3: a walk already running
+        bool isGoto = g.kind == GoalKind.Goto;
+        if (has || (g.kind != GoalKind.Place && !isGoto))
+            s.NoChoice = PlaceNoChoiceFact.Empty;
+        else if (s.LastWhy == null || s.LastWhy.IsEmpty)
+            s.NoChoice = new PlaceNoChoiceFact(isGoto, PlaceNoChoiceKind.NoCandidate, "진행할 후보 없음");
+        else
+            s.NoChoice = s.LastWhy.WithIsGoto(isGoto);
+        s.NoChoiceNoWay = !has && (g.kind == GoalKind.Place || isGoto) && s.LastWhyNoWay;
         return res;
     }
-    // "놓기 선택지 지금 없음 — 이유" ("" while the goal has its choice); the same words the stall sentence starts with
     public static string NoChoiceText(GoalKind kind)
     {
-        string why = S.NoChoice;
-        return why == "" ? "" : (kind == GoalKind.Goto ? "가기" : "놓기") + " 선택지 지금 없음 — " + why;
+        var nc = S.NoChoice;
+        return nc == null || nc.IsEmpty ? "" : AIReportObs.RenderPlaceNoChoice(nc.WithIsGoto(kind == GoalKind.Goto));
     }
-    internal static string NoChoiceWhy => string.IsNullOrEmpty(S.NoChoice) || S.NoChoice == "진행할 후보 없음" ? "" : S.NoChoice;
+    // Reads the place/goto no-choice fact without creating per-character state.
+    internal static PlaceNoChoiceFact PeekNoChoice(GoalKind kind)
+    {
+        var cur = AIAgent.Cur;
+        var s = cur != null && cur.Slots != null && AISlot.PlaceGoal < cur.Slots.Length ? cur.Slots[AISlot.PlaceGoal] as State : null;
+        var nc = s?.NoChoice;
+        return nc == null || nc.IsEmpty ? PlaceNoChoiceFact.Empty : new PlaceNoChoiceFact(kind == GoalKind.Goto, nc.Kind, nc.Detail);
+    }
+    // Reads the place/goto no-choice text without creating per-character state.
+    internal static string PeekNoChoiceText(GoalKind kind)
+        => AIReportObs.RenderPlaceNoChoice(PeekNoChoice(kind));
+    internal static string NoChoiceWhy => S.NoChoice == null || S.NoChoice.IsEmpty || S.NoChoice.Kind == PlaceNoChoiceKind.NoCandidate || S.NoChoice.Detail == "진행할 후보 없음" ? "" : S.NoChoice.Detail;
+    internal static bool NoChoiceNoWay => NoChoiceWhy.Length > 0 && S.NoChoiceNoWay;
     private static List<AICandidate> CandidatesNow(World server, Entity player, AIObservation o, string curKey)
     {
         var res = new List<AICandidate>();
         var s = S;
         var g = AIBrain.Goal;
         var t = Target(server, player, out string err);
-        if (t == null) { s.LastWhy = err; return res; }
+        if (t == null) { s.LastWhy = string.IsNullOrEmpty(err) ? PlaceNoChoiceFact.Empty : new PlaceNoChoiceFact(g.kind == GoalKind.Goto, PlaceNoChoiceKind.TargetError, err); return res; }
         float3 me = o.pos;
         if (g.kind == GoalKind.Goto)
         {
-            if (Arrived(server, player, t, out _)) { s.LastWhy = $"이미 {t.Label}에 있음"; return res; }   // 검수 1 s6: not an older reason
-            // fardest 1 (Core/AIFarDest): a tile goal whose tile and sides give no walk (Go added nothing and said why) — the walk into the range
-            // around it (AreaGo over AIFarDest.Radius, the tiles this AI knows only), arrived anywhere in it or on its stands. Off: as before.
-            // 검수 사소 3: the point is tried on every build with the range taken too (PlanC keeps a no-way 10 s, so mostly the cache: the old
-            // cost of a goto build) — a way there again lets the range go (RANGE released) and the point's option is offered as before
+            if (Arrived(server, player, t, out _)) { s.LastWhy = new PlaceNoChoiceFact(true, PlaceNoChoiceKind.AlreadyArrived, $"이미 {t.Label}에 있음"); return res; }
             bool ranged = InRange(t);
-            string why0 = s.LastWhy; s.LastWhy = null;
+            PlaceNoChoiceFact why0 = s.LastWhy; s.LastWhy = null;
             var point = ranged ? new List<AICandidate>() : res; int before = point.Count;
-            // 재검수 사소 B: with the range taken the point's route line has its own key — the two no-way lines (point, range) each say once,
-            // not one after the other on every build
             RouteKey = ranged ? "route-point" : "route";
             try { Go(server, player, curKey, t, "목표 — 그곳으로 가기", point); } finally { RouteKey = "route"; }
             bool noWay = point.Count == before && s.LastWhy != null;
             if (ranged && !noWay)
             {
-                if (point.Count == 0) { s.LastWhy = why0; return res; }   // (no option and no reason: nothing changed — kept as it was)
+                if (point.Count == 0) { s.LastWhy = why0; return res; }
                 s.RangeRef = null; s.RangeWhy = ""; s.RangeStands.Clear();
                 LogChanged("range", AIFarDest.RangeReleasedLine(t.Label));
                 res.AddRange(point); s.LastWhy = why0; return res;
@@ -652,28 +1000,30 @@ public static partial class AIPlaceGoal
             var range = new PlaceTarget { Ref = t.Ref, Label = t.Label, Center = t.Center, ArriveR = t.ArriveR, AreaR = AIFarDest.Radius };
             if (!ranged)
             {
-                if (s.LastWhy == null) s.LastWhy = why0;   // (an option, or the walk there goes on: the reason as before)
+                if (s.LastWhy == null) s.LastWhy = why0;
                 if (!AIFarDest.RangeGoto(t.Ref.Kind == "tile", noWay)) return res;
-                // 실기 반영 (live-result.md, 사용자 "가로 하자"): the range's stands first — none (its ground not seen: a far goto in unseen land) takes
-                // no range: the point's no-way as before (its reason, no range line); taken once a stand is known
-                string pointWhy = s.LastWhy; s.LastWhy = ""; var probe = new List<AICandidate>();
+                PlaceNoChoiceFact pointWhy = s.LastWhy; s.LastWhy = PlaceNoChoiceFact.Empty; var probe = new List<AICandidate>();
                 AreaGo(server, player, curKey, range, "목표 — 그 둘레(범위)로 가기", probe, false, out _, out _, true);
                 if (!AIFarDest.TakeRange(t.Ref.Kind == "tile", noWay, s.RangeStands.Count)) { s.RangeStands.Clear(); s.LastWhy = pointWhy; return res; }
-                s.RangeRef = t.Ref; s.RangeWhy = pointWhy;
-                LogChanged("range", AIFarDest.RangeLine(t.Label, pointWhy));
+                s.RangeRef = t.Ref; s.RangeWhy = pointWhy?.Detail ?? "";
+                LogChanged("range", AIFarDest.RangeLine(t.Label, s.RangeWhy));
                 res.AddRange(probe);
-                s.LastWhy = probe.Count == 0 && !string.IsNullOrEmpty(s.LastWhy) ? AIFarDest.NoWayWhy(s.RangeWhy, s.LastWhy) : why0;
+                s.LastWhy = probe.Count == 0 && s.LastWhy != null && !s.LastWhy.IsEmpty
+                    ? new PlaceNoChoiceFact(true, PlaceNoChoiceKind.NoRoute, AIFarDest.NoWayWhy(s.RangeWhy, s.LastWhy.Detail))
+                    : why0;
                 return res;
             }
-            s.RangeWhy = s.LastWhy;   // 검수 중요 2: the point's reason held apart (this build's), overwritten — never appended to
-            s.LastWhy = ""; int before2 = res.Count;
+            s.RangeWhy = s.LastWhy?.Detail ?? "";
+            s.LastWhy = PlaceNoChoiceFact.Empty; int before2 = res.Count;
             AreaGo(server, player, curKey, range, "목표 — 그 둘레(범위)로 가기", res, false, out _, out _, true);
-            s.LastWhy = res.Count == before2 && !string.IsNullOrEmpty(s.LastWhy) ? AIFarDest.NoWayWhy(s.RangeWhy, s.LastWhy) : why0;
+            s.LastWhy = res.Count == before2 && s.LastWhy != null && !s.LastWhy.IsEmpty
+                ? new PlaceNoChoiceFact(true, PlaceNoChoiceKind.NoRoute, AIFarDest.NoWayWhy(s.RangeWhy, s.LastWhy.Detail))
+                : why0;
             return res;
         }
         if (g.kind != GoalKind.Place) return res;
         AIBody.InventoryCounts(server, player).TryGetValue(g.item, out int have);
-        if (have <= 0) { s.LastWhy = $"가방에 {g.item} 없음"; return res; }
+        if (have <= 0) { s.LastWhy = new PlaceNoChoiceFact(false, PlaceNoChoiceKind.MissingItem, $"가방에 {g.item} 없음"); return res; }
         if (BoundaryGoal(g, t))
         {
             var boundary = AIBasePlan.WallBoundary(server, player);
@@ -684,7 +1034,7 @@ public static partial class AIPlaceGoal
         {
             var left = Remaining(server, player, g.item, t.Shape);
             left.RemoveAll(p => IsSkipped(s, p));   // 검수 F4
-            if (left.Count == 0) { s.LastWhy = s.Skipped.Count > 0 ? $"남은 칸은 모두 놓을 수 없음 — {AIPlaces.SkippedText(SkipList(s))}" : "모양의 남은 칸이 없음(모두 놓임)"; return res; }   // 검수 1 s6
+            if (left.Count == 0) { s.LastWhy = new PlaceNoChoiceFact(false, PlaceNoChoiceKind.NoSpot, s.Skipped.Count > 0 ? $"남은 칸은 모두 놓을 수 없음 — {AIPlaces.SkippedText(SkipList(s))}" : "모양의 남은 칸이 없음(모두 놓임)"); return res; }
             left.Sort((a, b) => math.distance(me.xz, (float2)a).CompareTo(math.distance(me.xz, (float2)b)));
             int2 first = left[0];
             if (math.distance(me.xz, (float2)first) > 6f)
@@ -696,7 +1046,7 @@ public static partial class AIPlaceGoal
                 return res;
             }
             var order = Chain(left, first);
-            if (AITestSwitches.ChestSortActive && AITestSwitches.CraftScript)
+            if (AITestSwitches.ChestSortActive)
             {
                 // 상자분류정리 K3 검수 B3 (review-k34): a chest shape — asked here too (the batch may be built before the goal's first check);
                 // skipped / one already down: no batch (GoalDone ends the goal with the words); allowed: one tile
@@ -721,20 +1071,21 @@ public static partial class AIPlaceGoal
             var po = AIBasePlanPlace.Options(server, player, g.item, $"{g.item} 놓기", $"까닭: 목표 — {g.item}을(를) {t.Label}에 놓기(기지 설계 계획 자리).", true, false, out string pnone, t.Center, t.Ref.Kind == "plan" ? t.Ref.Item : null, t.ArriveR);
             if (po != null)
             {
-                if (po.Count == 0) { s.LastWhy = pnone ?? $"{g.item} 계획 자리 없음"; AIPlaceSpot.NoteBlocked(player, s.LastWhy); }
+                if (po.Count == 0) { s.LastWhy = new PlaceNoChoiceFact(false, PlaceNoChoiceKind.NoSpot, pnone ?? $"{g.item} 계획 자리 없음"); AIPlaceSpot.NoteBlocked(player, s.LastWhy.Detail); }
                 res.AddRange(po);
                 return res;
             }
-            // review-b9-fix 확인 D (HEAD): the place in the main base, the member outside it — the walk back into the area as before B9,
-            // and no spot of the old rules on the way (the hook takes it once the member is inside)
             if (AIBasePlanPlace.LastWalkBack)
             {
                 int before = res.Count;
-                s.LastWhy = "";
+                s.LastWhy = PlaceNoChoiceFact.Empty;
                 AreaGo(server, player, curKey, t, $"{g.item}을(를) 기지 설계 자리에 놓으려고", res);
-                // review-b9-fix2 꼭 1 (HEAD): no option added — the walk there goes on ('continue': walking back, not a blocked target) or
-                // there is no way (the search's own words, a blocked target)
-                if (res.Count == before) { s.LastWhy = AIPlaces.WalkBackWhy(s.LastWhy, g.item.ToString(), t.Label, out bool wbBlocked); if (wbBlocked) AIPlaceSpot.NoteBlocked(player, s.LastWhy); }
+                if (res.Count == before)
+                {
+                    string wb = AIPlaces.WalkBackWhy(s.LastWhy?.Detail ?? "", g.item.ToString(), t.Label, out bool wbBlocked);
+                    s.LastWhy = string.IsNullOrEmpty(wb) ? PlaceNoChoiceFact.Empty : new PlaceNoChoiceFact(false, PlaceNoChoiceKind.NoRoute, wb);
+                    if (wbBlocked) AIPlaceSpot.NoteBlocked(player, s.LastWhy.Detail);
+                }
                 return res;
             }
         }
@@ -744,6 +1095,13 @@ public static partial class AIPlaceGoal
             int far = math.max(math.abs(t.Center.x - meT.x), math.abs(t.Center.y - meT.y));
             if (far > AIPlaceSpot.SearchR)
             {
+                string visRefusal = ExactTileVisibleRefusal(server, player, me, g.item, t.Center);
+                if (visRefusal != null)
+                {
+                    s.LastWhy = new PlaceNoChoiceFact(false, PlaceNoChoiceKind.NoSpot, visRefusal);
+                    AIPlaceSpot.NoteBlocked(player, s.LastWhy.Detail);
+                    return res;
+                }
                 Go(server, player, curKey, t, $"{g.item}을(를) 지정한 칸 ({t.Center.x},{t.Center.y})에 놓으려고", res);
                 return res;
             }
@@ -755,31 +1113,28 @@ public static partial class AIPlaceGoal
                 if (noStand)
                 {
                     int before = res.Count;
-                    s.LastWhy = "";
+                    s.LastWhy = PlaceNoChoiceFact.Empty;
                     Go(server, player, curKey, t, $"{g.item}을(를) 지정한 칸 ({t.Center.x},{t.Center.y})에 놓으려고", res);
-                    if (res.Count > before || string.IsNullOrEmpty(s.LastWhy)) return res;
-                    exactNone = string.IsNullOrEmpty(exactNone) ? s.LastWhy : $"{exactNone}; {s.LastWhy}";
+                    if (res.Count > before || s.LastWhy == null || s.LastWhy.IsEmpty) return res;
+                    exactNone = string.IsNullOrEmpty(exactNone) ? s.LastWhy.Detail : $"{exactNone}; {s.LastWhy.Detail}";
                 }
-                s.LastWhy = exactNone ?? $"({t.Center.x},{t.Center.y})에 {g.item} 놓을 수 없음";
-                AIPlaceSpot.NoteBlocked(player, s.LastWhy);
+                s.LastWhy = new PlaceNoChoiceFact(false, PlaceNoChoiceKind.NoSpot, exactNone ?? $"({t.Center.x},{t.Center.y})에 {g.item} 놓을 수 없음");
+                AIPlaceSpot.NoteBlocked(player, s.LastWhy.Detail);
                 return res;
             }
             s.FullWhy = "";
             res.Add(exactOpt);
             return res;
         }
-        // 가방상자 실기결함 3: within the area + the options' look (AIPlaces.PlaceFromHere) the spots are looked for first
         bool inArea = InArea(server, player, t);
         bool area0 = t.Ref.Kind != "base" && t.Plots == null;
         string fullKey = $"{g.item}@{t.Center.x},{t.Center.y},{t.AreaR:F1}";
         if (!inArea && !(area0 && AIPlaces.PlaceFromHere(math.distance(me.xz, (float2)t.Center), t.AreaR, AIPlaceSpot.SearchR)))
         {
-            // 가방상자 실기4 결함 3: the area was found full standing in it, and by what is seen and remembered it still is — the
-            // fact stays (no walk back into it; before, out of view its chests read as free tiles to walk to)
             if (s.FullWhy != "" && s.FullKey == fullKey)
             {
                 AreaGo(server, player, "", t, "", null, false, out int filledNow, out _);   // the count only
-                if (AIPlaces.KeepFull(true, s.FullFilled, filledNow)) { s.LastWhy = s.FullWhy; AIPlaceSpot.NoteBlocked(player, s.LastWhy); return res; }
+                if (AIPlaces.KeepFull(true, s.FullFilled, filledNow)) { s.LastWhy = new PlaceNoChoiceFact(false, PlaceNoChoiceKind.NoSpot, s.FullWhy); AIPlaceSpot.NoteBlocked(player, s.LastWhy.Detail); return res; }
                 s.FullWhy = "";
             }
             AreaGo(server, player, curKey, t, $"{g.item}을(를) 놓으려고", res);
@@ -788,34 +1143,29 @@ public static partial class AIPlaceGoal
         int done = 0; foreach (var p in s.Placed) if (p.item == g.item && p.t >= s.Start && CountsIn(t, g.item, p.at)) done++;
         var area = t.AreaR > 0f ? new PlaceArea { center = t.Center, radius = t.AreaR, word = t.Label } : null;
         var opts = AIPlaceSpot.Candidates(server, player, g.item, $"{g.item} 놓기", $"까닭: 목표 — {g.item}을(를) {t.Label}에 놓기({done}/{math.max(1, g.count)}).", true, out string none, out int outside, false, area, areaOnly: true,
-            // 실기결함 3 / 실기2 [1]: the target tile itself last — left out of the spots before one spot per kind is kept
             hold: t.Ref.Kind == "tile" ? new PlaceHold { x = t.Center.x, y = t.Center.y, left = math.max(1, g.count) - done } : null, plan: false);
         if (opts.Count == 0)
         {
-            s.LastWhy = none ?? $"{t.Label}에서 {g.item} 놓을 자리가 없음";
+            s.LastWhy = new PlaceNoChoiceFact(false, PlaceNoChoiceKind.NoSpot, none ?? $"{t.Label}에서 {g.item} 놓을 자리가 없음");
             if (!inArea)
             {
-                // nothing in reach of the area from here: the walk into it (and both reasons when there is none)
-                string here = s.LastWhy; int before = res.Count;
+                string here = s.LastWhy.Detail; int before = res.Count;
                 AreaGo(server, player, curKey, t, $"{g.item}을(를) 놓으려고", res);
-                if (res.Count == before) s.LastWhy = here + "; " + s.LastWhy;
+                if (res.Count == before) s.LastWhy = new PlaceNoChoiceFact(false, PlaceNoChoiceKind.NoRoute, here + "; " + (s.LastWhy?.Detail ?? ""));
             }
             else if (area != null)
             {
-                // 검수 2 N1: standing in the area. At its edge part of it lies beyond the look: a walk toward the centre; else (or no
-                // stand nearer the centre) the area is full — said with its filled tiles, not "go into the area"
-                int2 meT = AIEdge.StandTile(server, me);   // the options look around this tile (AIPlaceSpot.Grid)
+                int2 meT = AIEdge.StandTile(server, me);
                 bool beyond = AIPlaces.AreaBeyondLook(meT.x, meT.y, t.Center.x, t.Center.y, t.AreaR, AIPlaceSpot.SearchR);
                 if (!(beyond && AreaGo(server, player, curKey, t, $"{g.item}을(를) 놓으려고", res, true, out int filled, out string kinds)))
                 {
-                    AreaGo(server, player, "", t, "", null, false, out filled, out kinds);   // the count only (no walk)
-                    s.LastWhy = $"{g.item} 놓기: " + AIPlaces.InAreaNoSpotText(t.Label, t.AreaR, filled, kinds, outside);
-                    // 실기4 결함 3: kept away from the area too — 검수 1 작은 것 3: only a verdict made with the whole area in the look
-                    if (AIPlaces.FullVerdictLasts(beyond && AIPlaces.AreaBeyondLookFree(meT.x, meT.y, t.Center.x, t.Center.y, t.AreaR, AIPlaceSpot.SearchR, (x, y) => s.Area.Holds((x, y), out _)))) { s.FullWhy = s.LastWhy; s.FullKey = fullKey; s.FullFilled = filled; } else s.FullWhy = "";
+                    AreaGo(server, player, "", t, "", null, false, out filled, out kinds);
+                    s.LastWhy = new PlaceNoChoiceFact(false, PlaceNoChoiceKind.NoSpot, $"{g.item} 놓기: " + AIPlaces.InAreaNoSpotText(t.Label, t.AreaR, filled, kinds, outside));
+                    if (AIPlaces.FullVerdictLasts(beyond && AIPlaces.AreaBeyondLookFree(meT.x, meT.y, t.Center.x, t.Center.y, t.AreaR, AIPlaceSpot.SearchR, (x, y) => s.Area.Holds((x, y), out _)))) { s.FullWhy = s.LastWhy.Detail; s.FullKey = fullKey; s.FullFilled = filled; } else s.FullWhy = "";
                 }
-                else s.LastWhy = "";
+                else s.LastWhy = PlaceNoChoiceFact.Empty;
             }
-            if (s.LastWhy != "") AIPlaceSpot.NoteBlocked(player, s.LastWhy);
+            if (s.LastWhy != null && !s.LastWhy.IsEmpty) AIPlaceSpot.NoteBlocked(player, s.LastWhy.Detail);
             return res;
         }
         s.FullWhy = "";   // spots exist: the area is not full
@@ -830,7 +1180,7 @@ public static partial class AIPlaceGoal
         {
             var options = AIPlaceSpot.Candidates(server, player, g.item, $"{g.item} 놓기", "본 기지의 열린 경계 틈 메우기", true,
                 out _, out _, false, null, areaOnly: false, hold: null, plan: false, boundary: boundary.Targets);
-            if (options.Count > 0) { s.LastWhy = ""; return options; }
+            if (options.Count > 0) { s.LastWhy = PlaceNoChoiceFact.Empty; return options; }
             var me = AIBody.Pos(server, player);
             var tr = new AITileReader(server);
             var gaps = new List<int2>(boundary.Targets);
@@ -851,12 +1201,13 @@ public static partial class AIPlaceGoal
                 var walk = AIApproach.WalkCandidate(stand, "본 기지 경계", true, $"열린 경계 틈을 막으러 옆 ({stand.x},{stand.y})까지 걸어가기");
                 walk.digWalkOnly = true;
                 res.Add(walk);
-                s.LastWhy = "";
+                s.LastWhy = PlaceNoChoiceFact.Empty;
                 return res;
             }
         }
-        s.LastWhy = boundary.Describe();
-        AIPlaceSpot.NoteBlocked(player, s.LastWhy);
+        string desc = boundary.Describe();
+        s.LastWhy = string.IsNullOrEmpty(desc) ? PlaceNoChoiceFact.Empty : new PlaceNoChoiceFact(false, PlaceNoChoiceKind.NoSpot, desc);
+        if (!s.LastWhy.IsEmpty) AIPlaceSpot.NoteBlocked(player, s.LastWhy.Detail);
         return res;
     }
 
@@ -927,9 +1278,9 @@ public static partial class AIPlaceGoal
         }
         else if (stands.Count == 0)
         {
-            // 실기2 [2]: free tiles closed in by objects are said as such (before: the planner's reason for the nearest three)
-            S.LastWhy = freeTiles > 0 && objectsOnly ? AIPlaces.UnreachedStandText(t.Label, t.AreaR, unreached, filled, kindsText) : AIPlaces.NoStandText(t.Label, t.AreaR, filled, kindsText);
-            if (!knownOnly) LogChanged(RouteKey, "PLACEGOAL: no stand in " + t.Label + ": " + S.LastWhy);   // (fardest 실기 반영: the goto range's own words go with its reason only)
+            string standWhy = freeTiles > 0 && objectsOnly ? AIPlaces.UnreachedStandText(t.Label, t.AreaR, unreached, filled, kindsText) : AIPlaces.NoStandText(t.Label, t.AreaR, filled, kindsText);
+            S.LastWhy = new PlaceNoChoiceFact(AIBrain.Goal.kind == GoalKind.Goto, PlaceNoChoiceKind.NoStand, standWhy);
+            if (!knownOnly) LogChanged(RouteKey, "PLACEGOAL: no stand in " + t.Label + ": " + standWhy);
             return false;
         }
         // (AreaGoStands gives them nearest to the AI first)
@@ -947,12 +1298,17 @@ public static partial class AIPlaceGoal
         var ask = new System.Text.StringBuilder(towardCentre ? "c" : "a");
         for (int i = 0; i < stands.Count && i < tries; i++) ask.Append('|').Append(stands[i].x).Append(',').Append(stands[i].y);
         var st = S; float nowT = Time.realtimeSinceStartup;
-        if (AIPlaces.ReuseNoWalk(st.NoWalkAsk == ask.ToString(), nowT - st.NoWalkAt, math.cmax(math.abs(meT - st.NoWalkFrom)))) { st.LastWhy = st.NoWalkWhy; return false; }
-        string prevWhy = st.LastWhy; st.LastWhy = null;
-        Go(server, player, curKey, into, purpose, res, tries, areaFact);
-        if (st.LastWhy != null) { st.NoWalkAsk = ask.ToString(); st.NoWalkAt = nowT; st.NoWalkFrom = meT; st.NoWalkWhy = st.LastWhy; }   // Go found no way
-        else { st.LastWhy = prevWhy; st.NoWalkAsk = ""; }
-        return res.Count > before;
+        return TryAreaGoCached(st, ask, nowT, meT, () => Go(server, player, curKey, into, purpose, res, tries, areaFact), () => res.Count > before);
+    }
+
+    private static bool TryAreaGoCached(State st, System.Text.StringBuilder ask, float nowT, int2 meT, Action runGo, Func<bool> hasNewChoice)
+    {
+        if (AIPlaces.ReuseNoWalk(st.NoWalkAsk == ask.ToString(), nowT - st.NoWalkAt, math.cmax(math.abs(meT - st.NoWalkFrom)))) { st.LastWhy = st.NoWalkWhy; st.LastWhyNoWay = st.NoWalkNoWay; return false; }
+        PlaceNoChoiceFact prevWhy = st.LastWhy; st.LastWhy = null; bool prevNoWay = st.LastWhyNoWay; st.LastWhyNoWay = false;
+        runGo();
+        if (st.LastWhy != null) { st.NoWalkAsk = ask.ToString(); st.NoWalkAt = nowT; st.NoWalkFrom = meT; st.NoWalkWhy = st.LastWhy; st.NoWalkNoWay = st.LastWhyNoWay; }
+        else { st.LastWhy = prevWhy; st.LastWhyNoWay = prevNoWay; st.NoWalkAsk = ""; st.NoWalkNoWay = false; }
+        return hasNewChoice();
     }
     // crossfill2 C4 (실기 P1:10944·11082, 4-2): a tile goal on a chest / station (remembered, or an object in view) is reached from its side — before,
     // the tile itself was the stand (its ground reads walkable), the walk ended "길 없음" a tile short and the LLM read a wall round it
@@ -971,7 +1327,7 @@ public static partial class AIPlaceGoal
     {
         var res = new Dictionary<int2, string>();
         try { foreach (var c in AIBase.OwnChests()) res[c.tile] = c.id.ToString(); } catch { }
-        try { foreach (var m in AIMemory.AllStations()) res[m.tile] = m.id.ToString(); } catch { }
+        try { foreach (var m in AIMemory.AllStations()) if (!AIShare.IsBaseGone(AIPlaces.ObjectId("station", m.id.ToString(), m.tile.x, m.tile.y), m.seenUnix)) res[m.tile] = m.id.ToString(); } catch { }
         return res;
     }
 
@@ -998,32 +1354,34 @@ public static partial class AIPlaceGoal
         var tr = new AITileReader(server);
         if (tr.Walkable(tile) && !ObjectOnTile(server, player, tile)) t.Stands.Add(tile); else SideStands(tr, AIBody.Pos(server, player), tile, t.Stands);   // crossfill2 C4
         var s = S;
-        string lastWhy = s.LastWhy, routeFact = s.RouteFact;
-        s.LastWhy = "";
+        PlaceNoChoiceFact lastWhy = s.LastWhy; string routeFact = s.RouteFact;
+        bool lastWhyNoWay = s.LastWhyNoWay;
+        s.LastWhy = PlaceNoChoiceFact.Empty; s.LastWhyNoWay = false;
         int before = res.Count;
         Go(server, player, curKey, t, purpose, res);
-        string why = res.Count > before ? "" : s.LastWhy;
-        s.LastWhy = lastWhy; s.RouteFact = routeFact;
+        string why = res.Count > before ? "" : (s.LastWhy?.Detail ?? "");
+        s.LastWhy = lastWhy; s.LastWhyNoWay = lastWhyNoWay; s.RouteFact = routeFact;
         return why;
     }
 
-    // maxTries: the stands tried in order (3; the area walk-in tries up to AreaWalkTries (6) reached ones, 실기2 [2]); failFact: the reason kept
+    // maxTries: the stands tried in order (3; the area walk-in tries up to AreaWalkTries (6) reached ones); failFact: the reason kept
     // when none has a route (null: the planner's reason)
     private static void Go(World server, Entity player, string curKey, PlaceTarget t, string purpose, List<AICandidate> res, int maxTries = 3, string failFact = null)
     {
         var s = S;
+        bool isGoto = AIBrain.Goal.kind == GoalKind.Goto;
         float3 me = AIBody.Pos(server, player);
         if (t.Stands.Count == 0)
         {
-            // 반복오류 E: no stand around the place — the dig walk to its own tile (the same key form; ends 1.2 tiles from it)
-            if (!AIPlaces.DigInOffered(0, AIBrain.Goal.kind == GoalKind.Goto, t.ArriveR)) { s.LastWhy = $"{t.Label} 둘레에 아는 걸을 수 있는 칸 없음"; return; }
+            if (!AIPlaces.DigInOffered(0, isGoto, t.ArriveR)) { s.LastWhy = new PlaceNoChoiceFact(isGoto, PlaceNoChoiceKind.NoStand, $"{t.Label} 둘레에 아는 걸을 수 있는 칸 없음"); s.LastWhyNoWay = true; return; }
             string dk = $"dig:{t.Center.x},{t.Center.y}";
             if (dk == curKey) return;
             TunnelPlan dplan = null; string dwhy = "";
             try { dplan = AIBrain.PlanC(server, player, t.Center, out dwhy); } catch (Exception e) { AIPlayerSpikeMod.LogError("place: dig-in plan failed", e); dwhy = e.GetType().Name; }
             if (dplan == null)
             {
-                s.LastWhy = AIPlaces.NoStandNoWayText(t.Label, dwhy);
+                s.LastWhy = new PlaceNoChoiceFact(isGoto, PlaceNoChoiceKind.NoStand, AIPlaces.NoStandNoWayText(t.Label, dwhy));
+                s.LastWhyNoWay = true;
                 LogChanged(RouteKey, $"PLACEGOAL: no stand around {t.Label} and no dig route: {dwhy}");
                 return;
             }
@@ -1056,7 +1414,8 @@ public static partial class AIPlaceGoal
             res.Add(walk);
             return;
         }
-        s.LastWhy = failFact ?? $"{t.Label}(으)로 갈 길 없음({why})";
+        s.LastWhy = new PlaceNoChoiceFact(isGoto, PlaceNoChoiceKind.NoRoute, failFact ?? $"{t.Label}(으)로 갈 길 없음({why})");
+        s.LastWhyNoWay = true;
         LogChanged(RouteKey, $"PLACEGOAL: no route to {t.Label}: {why}{(failFact != null ? " — said as: " + failFact : "")}");
     }
 
@@ -1084,12 +1443,39 @@ public static partial class AIPlaceGoal
             var lost = AIChestSortPlan.PlacingLost(held, g.item.ToString(), host);
             s.ChestHold.Put(g, lost);
             AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {lost.Log} at the skill start ({g.source})");
-            AIPlanner.AddEvent(lost.Why, true);
+            AIPlanner.AddEventRecord(EventRecord.StorageChestPlace(lost.Fact, host ? "host" : ""), force: true);
             if (host) AIPlanner.NoteChestHostEvent();
-            why = AIChestSortPlan.Bare(lost.Why);
+            why = lost.Why;
             return false;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("place: chest skill start check failed (placed as before)", e); return true; }
+    }
+
+    private static bool SkipsBy(ChestPlaceDecision d, PlaceTarget t, bool placedAny)
+        => d != null && d.Checked && (!d.Allow || (t.Shape != null && placedAny));
+
+    // Non-mutating counterpart of ChestSkip for approach probes: mirrors skip conditions without writing
+    // ChestHold, ChestAskAt, StorageChestPlace events, ChestTaken/placing marks, or g.count.
+    private static bool WouldChestSkipReadOnly(World server, Entity player, AIGoal g, PlaceTarget t)
+    {
+        var s = S;
+        try
+        {
+            var held = s.ChestHold.Held(g);
+            bool placedAny = false;
+            foreach (var p in s.Placed) if (p.item == g.item && p.t >= s.Start) { placedAny = true; break; }
+            ChestPlaceDecision d = held;
+            if (held == null || !held.Checked)
+            {
+                d = AIShare.ChestPlaceCheck(server, player, g, t.Center.x, t.Center.y, readOnly: true);
+            }
+            else if (Time.realtimeSinceStartup - s.ChestAskAt >= 2f && held.Allow && !placedAny && !AIShare.CanRenewChestPlacingReadOnly(held))
+            {
+                return true;
+            }
+            return SkipsBy(d, t, placedAny);
+        }
+        catch { return false; }
     }
 
     private static string ChestSkip(World server, Entity player, AIGoal g, PlaceTarget t)
@@ -1109,23 +1495,26 @@ public static partial class AIPlaceGoal
                 if (cd != null && cd.Checked)
                 {
                     if (fresh) AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {cd.Log} ({g.source})");
-                    if (!cd.Allow) { if (fresh) { AIPlanner.AddEvent(cd.Why, true); if (host) AIPlanner.NoteChestHostEvent(); AIShare.ChestTaken(cd); } }
+                    if (!cd.Allow) { if (fresh) { AIPlanner.AddEventRecord(EventRecord.StorageChestPlace(cd.Fact, host ? "host" : g.source), force: true); if (host) AIPlanner.NoteChestHostEvent(); AIShare.ChestTaken(cd); } }
                     // the 'one placed' words once: a plan's chest steps said them when the plan came (AIPlanner.ChestMarkPlan) unless cut here
-                    else if (fresh) { if (g.count > cd.Count || host) { AIPlanner.AddEvent(cd.Why, true); if (host) AIPlanner.NoteChestHostEvent(); } AIShare.ChestTaken(cd); }
+                    else if (fresh) { if (g.count > cd.Count || host) { AIPlanner.AddEventRecord(EventRecord.StorageChestPlace(cd.Fact, host ? "host" : g.source), force: true); if (host) AIPlanner.NoteChestHostEvent(); } AIShare.ChestTaken(cd); }
                     else if (!placedAny && !AIShare.ChestPlacingRenew(cd))
                     {
                         var lost = AIChestSortPlan.PlacingLost(cd, g.item.ToString(), host);
                         s.ChestHold.Put(g, lost);
                         AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {lost.Log} ({g.source})");
-                        AIPlanner.AddEvent(lost.Why, true);
+                        AIPlanner.AddEventRecord(EventRecord.StorageChestPlace(lost.Fact, host ? "host" : g.source), force: true);
                         if (host) AIPlanner.NoteChestHostEvent();
                     }
                 }
             }
             var d = s.ChestHold.Held(g);
-            if (d == null || !d.Checked) return null;
-            if (!d.Allow) return AIChestSortPlan.Bare(d.Why);
-            if (t.Shape == null) { if (g.count > d.Count) g.count = Math.Max(1, d.Count); return null; }
+            if (!SkipsBy(d, t, placedAny))
+            {
+                if (d != null && d.Checked && t.Shape == null && g.count > d.Count) g.count = Math.Max(1, d.Count);
+                return null;
+            }
+            if (!d.Allow) return d.Why;
             return placedAny ? AIChestSortPlan.OneOfShape(g.item.ToString()) : null;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("place: chest check failed (placed as before)", e); }
@@ -1136,8 +1525,8 @@ public static partial class AIPlaceGoal
     {
         var s = S;
         bool chestSort = AITestSwitches.ChestSortActive;   // 상자분류정리 K3 (3-2): chests too — a shape place of a chest as well
-        if (chestSort && AITestSwitches.CraftScript && g != null && t != null && t.Shape != null) return ChestSkip(server, player, g, t);
-        if (!AITestSwitches.CraftScript || g == null || t == null || t.Shape != null) return null;
+        if (chestSort && g != null && t != null && t.Shape != null) return ChestSkip(server, player, g, t);
+        if (g == null || t == null || t.Shape != null) return null;
         if (ReferenceEquals(s.ShareGoal, g) && s.ShareSkip != null) return s.ShareSkip;
         float now = Time.realtimeSinceStartup;
         if (ReferenceEquals(s.ShareGoal, g) && now - s.ShareAt < 2f) return null;
@@ -1158,7 +1547,13 @@ public static partial class AIPlaceGoal
             var d = AIShareBoard.PlaceCheck(kind, s.ShareCount0, IsCraftStation(server, g.item), host, AIShare.InSharedBase(t.Center.x, t.Center.y), AIShareBoard.ReportOf(g.source), shown, nowOfKind, AIPlanner.StationIntentCredit(g.source, kind, t.Center.x, t.Center.y));   // 시설 계획 겹침: less what the answer's filter counted
             if (first || !d.Go) AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {(d.Go ? "PLACE-CHECK go" : "PLACE-SKIP")} {kind} ({g.source}): {d.Log}");
             if (!d.Go) { s.ShareSkip = d.Text; return d.Text; }
-            if (d.Count < Math.Max(1, g.count) && d.Text != "") { AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {d.Text}"); AIPlanner.AddEvent("share_place: " + d.Text); g.count = d.Count; }
+            if (d.Count < Math.Max(1, g.count) && d.Text != "")
+            {
+                AIPlayerSpikeMod.Log($"PLACEGOAL {AIAgent.Cur.Name}: {d.Text}");
+                var idleCoords = d.NewIdle.ConvertAll(x => (x.Kind ?? "", x.X, x.Y));
+                AIPlanner.AddEventRecord(EventRecord.StorageStationPlaceReduced(d.StationKind, d.OrigCount, d.Count, d.ReportId, idleCoords, g.source), force: false);
+                g.count = d.Count;
+            }
             else if (s.ShareCount0 > 0 && d.Go && d.Count > g.count) g.count = d.Count;   // the idle station got busy again: back to the count as decided
             if (chestSort && t != null) { int cb = s.ChestHold.CountBack(g, s.ShareCount0); if (cb >= 1 && g.count > cb) g.count = cb; }   // 상자분류정리 K3 (검수 B3): a chest cut to 1 is not put back to the count as decided
         }
@@ -1191,7 +1586,12 @@ public class PlaceTilesSkill : AISkill
     private int _i, _done;
     private PlaceSkill _cur;
     private readonly List<string> _log = new List<string>();
-    public PlaceTilesSkill(ObjectID item, List<int2> tiles) { Name = "여러 칸 놓기"; _item = item; _tiles = tiles ?? new List<int2>(); Key = _tiles.Count > 0 ? $"placetiles:{item}@{_tiles[0].x},{_tiles[0].y}" : $"placetiles:{item}"; }
+    public PlaceTilesSkill(ObjectID item, List<int2> tiles)
+    {
+        Name = "여러 칸 놓기"; _item = item; _tiles = tiles ?? new List<int2>();
+        if (_tiles.Count > 0) SetWorkKey($"placetiles:{item}@{_tiles[0].x},{_tiles[0].y}", FailureWorkKeyFact.AtTile($"placetiles:{item}@#,#", _tiles[0].x, _tiles[0].y));
+        else SetWorkKey($"placetiles:{item}", FailureWorkKeyFact.Plain($"placetiles:{item}"));
+    }
 
     public override bool Start(World server, Entity player, float now)
     {
@@ -1211,17 +1611,18 @@ public class PlaceTilesSkill : AISkill
             bool has = info != null && info.tileType != TileType.none ? tr.Layers(t).Exists(l => l.tileType == info.tileType) : AIPlaceSpot.EntityOn(server, _item, t, new int2(1, 1), null) != Entity.Null;
             if (has) { _i++; _log.Add($"({t.x},{t.y}) 이미 있음"); continue; }
             AIBody.InventoryCounts(server, player).TryGetValue(_item, out int have);
-            if (have <= 0) return Finish(SkillStatus.Failed, $"재료 떨어짐: {_tiles.Count}칸 중 {_done}칸 놓음, 남은 {_tiles.Count - _i}칸(다음 ({t.x},{t.y}))");
+            if (have <= 0) return Finish(SkillStatus.Failed, FailureReasonFact.Fixed($"재료 떨어짐: {_tiles.Count}칸 중 {_done}칸 놓음, 남은 {_tiles.Count - _i}칸(다음 ({t.x},{t.y}))", "재료 떨어짐: #칸 중 #칸 놓음, 남은 #칸(다음 (#,#))", $"({t.x},{t.y})"));
             _cur = new PlaceSkill(_item, t);
             // 검수 F4: a tile that does not take is skipped (named with why for the goal's end / stall), the rest go on
             if (!_cur.Start(server, player, now))
             {
-                string why = _cur.Reason; bool tileFault = _cur.TileFault; _cur = null;
+                var cur = _cur; _cur = null;
+                string why = cur.Reason; bool tileFault = cur.TileFault;
                 // 재검수 N2: a cause that is not the tile (the bag, the hand slot) ends the batch instead of skipping every tile
                 if (AIPlaces.OnTileStartFail(tileFault) == AIPlaces.TileStartFail.Stop)
                 {
                     try { AIPlaceGoal.NoteStop(why); } catch (Exception e) { AIPlayerSpikeMod.LogError("place: note stop failed", e); }
-                    return Finish(SkillStatus.Failed, $"멈춤: {why}; {_tiles.Count}칸 중 {_done}칸 놓은 뒤");
+                    return Finish(SkillStatus.Failed, Carry(cur, "멈춤: ", $"; {_tiles.Count}칸 중 {_done}칸 놓은 뒤", "멈춤: ", "; #칸 중 #칸 놓은 뒤"));
                 }
                 Skip(t, why); continue;
             }

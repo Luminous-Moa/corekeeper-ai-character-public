@@ -62,6 +62,12 @@ public static class Program
             return 0;
         }
         if (!canMerge) { Console.WriteLine("FAIL: this AITunnel has no PlanBatch.MergeOff (old code: use lines)"); return 1; }
+        var material = Type.GetType("MaterialPlanCheck")?.GetMethod("Run");
+        if (cmd == "material")
+        {
+            if (material == null) { Console.WriteLine("MATERIAL PLAN CHECKS FAILED: this tree has no PlanMaterial"); return 1; }
+            return (int)material.Invoke(null, null);
+        }
         if (cmd == "slice") return SliceCheck(seed, n);
         // 모드성능 S3: the home distance map against the real walk-only plans (HomeCheck.cs, built only when the tree has AIHomeMap)
         // (the home map is compared with the old unbounded walk-only plan: the window off — 모드성능 S4)
@@ -79,6 +85,7 @@ public static class Program
         // crossfill X2 (CrossFillCheck.cs, built only when the tree has Core/AIFillCross): the fill tiles on water / pit / lava bands
         if (cmd == "crossfill-alloc") { var ca = Type.GetType("CrossFillCheck"); if (ca == null) { Console.WriteLine("CROSSFILL ALLOC FAILED: this tree has no AIFillCross"); return 1; } return (int)ca.GetMethod("AllocOn").Invoke(null, new object[] { seed, n == 400 ? 40 : n }); }   // 재검수 N1: the switch on against off, bytes and notes
         if (cmd == "crossfill") { var cf = Type.GetType("CrossFillCheck"); if (cf == null) { Console.WriteLine("CROSSFILL CHECKS FAILED: this tree has no AIFillCross"); return 1; } return (int)cf.GetMethod("Run").Invoke(null, new object[] { seed, n }); }
+        if (cmd == "frontier") { var fc = Type.GetType("FrontierCheck"); if (fc == null) { Console.WriteLine("FRONTIER CHECKS FAILED: this tree has no FrontierCheck"); return 1; } return (int)fc.GetMethod("Run").Invoke(null, null); }
         if (cmd == "homebench") { var hb = Type.GetType("HomeBench")?.GetMethod("Run"); return hb == null ? 1 : (int)hb.Invoke(null, null); }
         if (cmd == "home") { var hm = Type.GetType("HomeCheck")?.GetMethod("Run"); if (hm == null) { Console.WriteLine("HOME CHECKS FAILED: this tree has no AIHomeMap"); return 1; } return (int)hm.Invoke(null, new object[] { seed, n }); }
         ulong digest = 14695981039346656037UL; int lines = 0, jobs = 0, fallbacks = 0, edgeExtra = 0;
@@ -110,6 +117,7 @@ public static class Program
         Console.WriteLine($"scenarios {n + 4}, jobs {jobs}, merged requests {requests}, answered from an existing expansion {fromExisting}, fallbacks {fallbacks}, edge asks only merged {edgeExtra}");
         Console.WriteLine($"expansions: separate {sepExp}, merged {madeExp} ({(sepExp == 0 ? 0 : 100.0 * (sepExp - madeExp) / sepExp):F1}% fewer)");
         Console.WriteLine($"DIGEST {digest:x16} lines {lines}");
+        if (cmd == "check" && material != null) failures += (int)material.Invoke(null, null);
         Console.WriteLine(failures == 0 ? "MERGE SEARCH CHECKS OK" : $"MERGE SEARCH CHECKS FAILED ({failures})");
         return failures;
     }
@@ -424,6 +432,8 @@ public static class Program
 
     internal static string Flags(Ask a) => $"w{(a.WalkOnly ? 1 : 0)}x{(a.NoExplosive ? 1 : 0)}e{(a.AllowEdge ? 1 : 0)}g{a.Damage}";
 
+    internal static TunnelPlan InnerPlan(AITunnel.PlanJob job) => (TunnelPlan)PlanField.GetValue(job);
+
     internal static string Describe(AITunnel.PlanJob job, Ask a, int i)
     {
         var sb = new StringBuilder();
@@ -431,7 +441,7 @@ public static class Program
         var plan = job.Result;
         Plan(sb, plan);
         sb.Append(" inner ");   // the job's own plan object, also when no way was found (its facts feed the reason and the log)
-        plan = (TunnelPlan)PlanField.GetValue(job);
+        plan = InnerPlan(job);
         Plan(sb, plan);
         object Get() => VisitedProp != null ? VisitedProp.GetValue(job) : VisitedField.GetValue(job);
         var visitedObj = Get();

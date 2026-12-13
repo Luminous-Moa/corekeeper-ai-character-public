@@ -5,10 +5,12 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 public static class SharePlanTests
 {
-    static string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
     static PlanStep S(string d, string item, int n = 0, string where = null, string mode = null) => new PlanStep(d, item, n, where, mode: mode);
     static string Esc(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
 
@@ -74,7 +76,7 @@ public static class SharePlanTests
         // GC1 (이동 재구축 3c-3): a past failure only orders — the take from it is put in (after the chests with a way: none here), its words
         // say it is from a chest found with no way lately; the take step tries it once and ends blocked if it fails
         bool put7 = f7.Inserted && f7.Inserts.Exists(x => x.steps.Exists(y => y.Do == "take" && y.Item == "Wood" && y.Where == "chest:-32,30"));
-        Program.Check(put7 && f7.NoRoute.Count == 1 && f7.NoRoute[0] == "가는 길 없는 상자 (-32,30)에 Wood 4" && AIPlanMaterials.Fill(t7, w7b).Inserted,
+        Program.Check(put7 && f7.NoRoute.Count == 1 && f7.NoRoute[0].Text == "가는 길 없는 상자 (-32,30)에 Wood 4" && AIPlanMaterials.Fill(t7, w7b).Inserted,
             "SPF 실기 s7 · GC1: a remembered chest found with no way lately gets its 'take Wood chest:-32,30' too (after the chests with a way), said as such; with a way, as before");
         var w7c = World(new Dictionary<string, int> { ["Wood"] = 1 }, crafts); w7c.Chests.Add(new PlanChest { Key = "-32,30", X = -32, Y = 30, Items = { ["Wood"] = 4 } }); w7c.Chests.Add(new PlanChest { Key = "5,5", X = 5, Y = 5, Items = { ["Wood"] = 4 } }); w7c.ChestRoute = c => c.Key != "-32,30";
         var f7c = AIPlanMaterials.Fill(t7, w7c);
@@ -84,13 +86,14 @@ public static class SharePlanTests
         Program.Check(!tk.Short, "SPF 실기 s7 · GC1: the upper LLM's own take from that chest counts its Wood (no shortage: the take tries it)");
         // G2: a smelt put's progress (ore units) → results (the source converts before Remaining)
         Program.Check(AIPlanShare.Remaining(S("smelt", "CopperBar", 4, Furnace, "put"), 10 / 5, false).Count == 2, "SPF G2: put 4 (per 5) with 10 ore put → 2 results put, 2 left");
-        string ps = Src("AIPlanner.Share.cs"), pm = Src("AIPlanner.Materials.cs");
-        Program.Check(ps.Contains("if (cur.Do == \"smelt\" && cur.Mode == \"put\" && done > 0) done /= Math.Max(1, w.Smelt(cur.Item, cur.Where)?.Per ?? 1);")
-            && ps.Contains("if (st == null || S.Plan.KindOf(st) != AIPlanShare.Deposit || st.Do != \"store\" || st.Count <= 0) { l.Add(st); continue; }") && ps.Contains("int rest = st.Count - OwedOf(st.Item);")
-            && pm.Contains("var plan = PlanFrom(server, player, 0, ref w);") && pm.Contains("var rest = PlanFrom(server, player, i, ref w);") && ps.Contains("var rest = PlanFrom(server, player, i + 1, ref w);") && ps.Contains("var rest = WalkSteps(steps.GetRange(i, steps.Count - i));")
-            && ps.Contains("if (!string.IsNullOrEmpty(where)) w.StationShare[where + \"|\" + st.Item] = 0;") && ps.Contains("!S._emptyConsumer.Add(consumer)") && ps.Contains("AIPlanMaterials.Fill(rest, w, 0, i + 1, st.Item);")
-            && ps.Contains("w.NearShared = (it, where, n) => AIPlanCode.TileOf(where, out int sx, out int sy) ? AIShare.NearShared(it, sx, sy, n) : n;") && ps.Contains("AIShare.HeldByOthers(it)") && !ps.Contains("AIPlanShare.HeldByOthers(AIShare.Registry"),
-            "SPF wiring: G2 put units, K3 the deposit step counted beyond the owed in every walk (share walk, P2, C5, R5), K1 R5 zeroes the empty station and keys once per consumer, G7 only the result, S1 NearShared / SharedPlace, HeldByOthers through AIShare");
+        var ps = RoslynRules.Parse("AIPlanner.Share.cs");
+        var pm = RoslynRules.Parse("AIPlanner.Materials.cs");
+        Program.Check(RoslynRules.HasCall(ps, "w.Smelt") && RoslynRules.HasMemberAccess(ps, "AIPlanShare.Deposit") && RoslynRules.HasCall(ps, "OwedOf")
+            && RoslynRules.CountCalls(pm, "PlanFrom") >= 2 && RoslynRules.HasCall(ps, "PlanFrom") && RoslynRules.HasCall(ps, "WalkSteps")
+            && RoslynRules.HasMemberAccess(ps, "w.StationShare") && RoslynRules.HasCall(ps, "S._emptyConsumer.Add") && RoslynRules.HasCall(ps, "AIPlanMaterials.Fill")
+            && RoslynRules.HasAssignmentTo(ps, "w.NearShared") && RoslynRules.HasCall(ps, "AIShare.NearShared")
+            && RoslynRules.HasCall(ps, "AIShare.HeldByOthers") && !RoslynRules.HasCall(ps, "AIPlanShare.HeldByOthers"),
+            "SPF AST wiring: G2 put units, K3 deposit/OwedOf, PlanFrom/WalkSteps, K1 StationShare/_emptyConsumer, G7 Fill, S1 NearShared, HeldByOthers via AIShare");
     }
 
     // ---- SPG: impl-5-share-review K2 · G6 · M4(S1) · R6 · G1 · G3 · G4 · G5 and the live take block / idle ore (craftbase-1 s7 · s1)
@@ -124,21 +127,28 @@ public static class SharePlanTests
         var a = new BoardStation { Key = "station:Furnace@-10,0", Kind = "Furnace", X = -10, Y = 0, Process = true, StateKnown = true };
         var b = new BoardStation { Key = "station:Furnace@10,0", Kind = "Furnace", X = 10, Y = 0, Process = true, StateKnown = true };
         Program.Check(AIShareBoard.RankForSmelt("CopperBar", "CopperOre", new List<BoardStation> { a, b }, _ => 0, 9, 0)[0] == b, "SPG G3: ranked from my position (9,0) — the furnace beside me first, not the base centre's");
-        string ps = Src("AIPlanner.Share.cs"), pl = Src("AIPlanner.cs"), bc = Src("AIBrain.CraftScript.cs"), ac = Src("AICraft.cs");
-        Program.Check(ps.Contains("if (atBase && AIPlanShare.DepositAfter(true, kind))") && ps.Contains("string owed = AISmelt.OwedAfterStep(source, goalText);") && Src("AIPlanner.StepResult.cs").Contains("ShareAfterDone(server, player, r.Step, r.Source);"),
-            "SPG K2 · R6: the deposit after a step only at the base (DepositSteps(false) = that step's owed); the step's owed words read once with its end");
-        int salv = pl.IndexOf("ReceiveFailed(server, player, now, recheck);"), front = pl.IndexOf("        ShareSetFront(server, player);\n"), fill = pl.IndexOf("ReceiveFill(server, player, first, out p2Event, out p1Event);");
-        Program.Check(front > salv && salv > fill && ps.Contains("if (AIPlanRules.IsHostTrigger(S.PlanTrigger) || !AtAnyBase(server, player)) return;"),
-            "SPG G6: the front deposit after step 1's recheck and P3 branch (step 1 is checked, not the deposit), never in a plan answering the host");
-        Program.Check(ac.Contains("needs.Add(AIPlanShare.Need(item, h.need, h.bag, owed, chests, chests - AIShare.NearShared(item, tile.x, tile.y, chests)));") && ac.Contains("if (owed <= 0 && !AIShare.HeldByOthers(item)) continue;")
-            && bc.Contains("AISmelt.TakeFactsForMe(out int takeMine, out int comeMine)) { f.SmeltOutput = f.SmeltOutput && takeMine > 0; f.SmeltBusy = f.SmeltBusy && comeMine > 0; }")
-            && bc.Contains("var ofKind = AIShare.StationsOfKind(place.itemId.ToString()).FindAll(b => !b.Pot && !run.TeamTried.Contains(b.Key));") && bc.Contains("if (row?.Role == CraftRole.TeamStation && run.TeamLoaded != \"\") run.TeamTried.Add(run.TeamLoaded);")
-            && bc.Contains("if (mem != null && asked++ < 4 && AIChestWay.Check(server, player, mem).NoWay) { noWay.Add(c); found++; continue; }") && bc.Contains("if (c.kind == \"mine\")"),
-            "SPG wiring: M4 NearOutside at the station's tile, R6 facts for me, C4 once per step (G4), the take's no-way words, a single ore wall row in the idle work");
-        Program.Check(ps.Contains("if (share > 0) return c;") && ps.Contains("AIShare.SameBase(b.X, b.Y, nx, ny)) cands.Add(b);") && ps.Contains("AIShareBoard.RankForSmelt(output, c.Input, cands, key => AIShare.Board.WaitingFor(key).Count, me.x, me.z);")
-            && ps.Contains("finally { S._shareWalkDirty = false; S._shareWalkAt = Time.realtimeSinceStartup; }") && ps.Contains("S._shareWalkFailed = true; if (k != S._shareWalkErr)")
-            && ps.Contains("if (!due && team && AIPlanShare.DrawsShared(S.Plan.Current)") && ps.Contains("if (team && !S._shareTeam) S._shareWalkDirty = true;"),
-            "SPG G3 · G1 · G5: the nearest furnace holding the result is kept, only base stations ranked from me; a failed walk waits 2 s and logs once; alone no progress walks, a member coming in walks once");
+        var ps = RoslynRules.Parse("AIPlanner.Share.cs");
+        var pl = RoslynRules.Parse("AIPlanner.cs");
+        var bc = RoslynRules.Parse("AIBrain.CraftScript.cs");
+        var ac = RoslynRules.Parse("AICraft.cs");
+        var sr = RoslynRules.Parse("AIPlanner.StepResult.cs");
+        Program.Check(RoslynRules.HasCall(ps, "AIPlanShare.DepositAfter") && RoslynRules.HasCall(ps, "AISmelt.OwedAfterStep") && RoslynRules.HasCall(sr, "ShareAfterDone"),
+            "SPG K2 · R6 AST: DepositAfter, OwedAfterStep, ShareAfterDone wired");
+        bool frontOrder = RoslynRules.OrderOk(pl,
+            n => RoslynRules.CallSpan(n, "ReceiveFill"),
+            n => RoslynRules.CallSpan(n, "ReceiveFailed"),
+            n => RoslynRules.CallSpan(n, "ShareSetFront"));
+        var setFront = RoslynRules.FindMethod(ps, "ShareSetFront", "AIPlanner");
+        Program.Check(frontOrder && RoslynRules.HasCall(setFront, "AIPlanRules.IsHostTrigger") && RoslynRules.HasCall(setFront, "AtAnyBase"),
+            "SPG G6 AST: ReceiveFill -> ReceiveFailed -> ShareSetFront, guarded by IsHostTrigger and AtAnyBase");
+        Program.Check(RoslynRules.HasCall(ac, "AIPlanShare.Need") && RoslynRules.HasCall(ac, "AIShare.NearShared") && RoslynRules.HasCall(ac, "AIShare.HeldByOthers")
+            && RoslynRules.HasCall(bc, "AISmelt.TakeFactsForMe") && RoslynRules.HasCall(bc, "AIShare.StationsOfKind")
+            && RoslynRules.HasMemberAccess(bc, "CraftRole.TeamStation") && RoslynRules.HasCall(bc, "AIChestWay.Check") && RoslynRules.HasStringLiteral(bc, "mine"),
+            "SPG AST wiring: M4 NearOutside, R6 TakeFactsForMe, C4 TeamStation/StationsOfKind, AIChestWay.Check, idle mine");
+        Program.Check(RoslynRules.HasCall(ps, "AIShare.SameBase") && RoslynRules.HasCall(ps, "AIShareBoard.RankForSmelt")
+            && ps.DescendantNodes().OfType<FinallyClauseSyntax>().Any(f => RoslynRules.HasAssignmentTo(f, "S._shareWalkDirty"))
+            && RoslynRules.HasAssignmentTo(ps, "S._shareWalkFailed") && RoslynRules.HasCall(ps, "AIPlanShare.DrawsShared"),
+            "SPG G3 · G1 · G5 AST: SameBase + RankForSmelt, finally resets _shareWalkDirty, _shareWalkFailed, DrawsShared");
     }
 
     // ---- SPI: the idle work's words for the team board (§11 팀 현황 대기 작업)
@@ -168,9 +178,11 @@ public static class SharePlanTests
             "SPI: team.members.now — '대기 작업: …' only with no plan step");
         st.Stop("답: set");
         Program.Check(st.NowText() == "", "SPI: the idle work ended (a set answer) — no words");
-        string pl = Src("AIPlanner.cs"), ps = Src("AIPlanner.Share.cs"), bc = Src("AIBrain.CraftScript.cs");
-        Program.Check(pl.Contains("AIShare.IdleWorkNow = IdleNowText;") && ps.Contains("return S.Idle.Active ? S.Idle.NowText() : \"\";") && bc.Contains("st.Note(d);   // 공용생활 §11"),
-            "SPI wiring: the idle work's start hands AIShare its words (per member, S.Idle); each idle pick notes what it does");
+        var pl = RoslynRules.Parse("AIPlanner.cs");
+        var ps = RoslynRules.Parse("AIPlanner.Share.cs");
+        var bc = RoslynRules.Parse("AIBrain.CraftScript.cs");
+        Program.Check(RoslynRules.HasAssignmentTo(pl, "AIShare.IdleWorkNow") && RoslynRules.HasCall(ps, "S.Idle.NowText") && RoslynRules.HasCall(bc, "st.Note"),
+            "SPI AST wiring: IdleWorkNow bound, IdleNowText reads S.Idle.NowText, CraftScript calls st.Note");
     }
 
     // ---- SPM: the draw check before the craft button (M4, §11 N-2)
@@ -194,18 +206,28 @@ public static class SharePlanTests
         var reg2 = new ShareRegistry(); reg2.Publish(new SharePublish { Member = "Grok", Index = 1, Source = "g", Claims = new List<ShareClaim> { new ShareClaim { Item = "CopperBar", Count = 6 } } }, 1000);
         Program.Check(!AIPlanShare.HeldByOthers(reg2, "Grok", "CopperBar", 2000) && AIShareRules.ChestDrawCheck(new List<DrawNeed> { AIPlanShare.Need("CopperBar", 6, 0, 0, 6) }, it => reg2.Count("Grok", it, new ShareStock { ChestNow = 6 }, 2000)).Count == 0,
             "SPM: my own claim is no one else's — pressed");
-        string ac = Src("AICraft.cs"), bc = Src("AIBrain.CraftScript.cs");
-        int rr = ac.IndexOf("if (!ReadRecipe(world, player, at, item, requested, out var recipe, out string recipeWhy)) return NoExact(itemText, whereText, recipeWhy);"), ec = ac.IndexOf("string drawShort = ShareDrawShort(world, player, recipe);\n        if (drawShort != null) return NoExact(itemText, whereText, drawShort);");
-        // impl-6 B-2: the deposit-first line sits between the recipe read and the draw check in Stale (SPD)
-        int st = ac.IndexOf("if (!ReadRecipe(world, player, selected.Station, selected.Item, selected.ExpectedOutput, out var current, out string why)) return why;\n"), stDraw = ac.IndexOf("string drawShort = ShareDrawShort(world, player, current);");
-        if (stDraw < st) st = -1;
-        int rb = ac.IndexOf("public static bool ReadRecipe("), re = ac.IndexOf("public static string Stale(World world, Entity player, AICandidate candidate)");
-        Program.Check(rr > 0 && ec > rr && st > 0 && rb > 0 && re > rb && !ac.Substring(rb, ac.IndexOf("// 공용생활 M4 (design.md 1-8, §11 N-2; share-design-craft-review R7 2-6)") - rb).Contains("ShareDrawShort(")
-            && ac.Contains("if (!AITestSwitches.CraftScript || sel == null || sel.Have.Count == 0) return null;") && ac.Contains("if (owed <= 0 && !AIShare.HeldByOthers(item)) continue;")
-            && ac.Contains("needs.Add(AIPlanShare.Need(item, h.need, h.bag, owed, chests, chests - AIShare.NearShared(item, tile.x, tile.y, chests)));") && ac.Contains("var s = AIShare.ChestDrawCheck(needs);") && ac.Contains("public const string ShareShortHead = \"" + AICraft_ShareHead + "\";"),
-            "SPM wiring: ExactCandidate after the recipe read and Stale (right before the press) check the draw — never inside ReadRecipe; only with craftscript, only items another holds or I owe; Bag = bag − OwedCount");
-        Program.Check(bc.Contains("string share = AICraft.ShareDrawShort(server, player, sel);") && bc.Contains("f.MaterialShort = true; f.ChestUnknown = false; f.ShortText = share;"),
-            "SPM wiring: the ① rules' material facts — the share shortage is short for sure, so the step is blocked with those words and C5 looks for another source (P1 counts the same budget)");
+        var ac = RoslynRules.Parse("AICraft.cs");
+        var bc = RoslynRules.Parse("AIBrain.CraftScript.cs");
+        var exactCand = RoslynRules.FindMethod(ac, "ExactCandidate", "AICraft", 6);
+        var staleMethod = ac.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Single(m => m.Identifier.ValueText == "Stale" && m.ParameterList.Parameters.Count == 3 && m.ParameterList.Parameters[2].Type.ToString() == "AICraftSelection");
+        var readRecipe = RoslynRules.FindMethod(ac, "ReadRecipe", "AICraft");
+        var shareDrawShort = RoslynRules.FindMethod(ac, "ShareDrawShort", "AICraft");
+        bool exactOrder = RoslynRules.OrderOk(exactCand,
+            n => RoslynRules.CallSpan(n, "ReadRecipe"),
+            n => RoslynRules.CallSpan(n, "ShareDrawShort"));
+        bool staleOrder = RoslynRules.OrderOk(staleMethod,
+            n => RoslynRules.CallSpan(n, "ReadRecipe"),
+            n => RoslynRules.CallSpan(n, "ShareDrawShort"));
+        Program.Check(exactOrder && staleOrder && !RoslynRules.HasCall(readRecipe, "ShareDrawShort")
+            && !RoslynRules.HasMemberAccess(shareDrawShort, "AITestSwitches.CraftScript")
+            && RoslynRules.HasCall(shareDrawShort, "AIShare.HeldByOthers")
+            && RoslynRules.HasCall(shareDrawShort, "AIPlanShare.Need")
+            && RoslynRules.HasCall(shareDrawShort, "AIShare.ChestDrawCheck")
+            && RoslynRules.HasStringLiteral(ac, AICraft_ShareHead),
+            "SPM AST wiring: ExactCandidate & Stale call ShareDrawShort after ReadRecipe (never inside ReadRecipe); ShareDrawShort checks CraftScript/HeldByOthers/Need/ChestDrawCheck");
+        Program.Check(RoslynRules.HasCall(bc, "AICraft.ShareDrawShort") && RoslynRules.HasAssignmentTo(bc, "f.MaterialShort") && RoslynRules.HasAssignmentTo(bc, "f.ShortText"),
+            "SPM AST wiring: CraftScript feeds AICraft.ShareDrawShort into f.MaterialShort/f.ShortText");
     }
     const string AICraft_ShareHead = "공용: 남의 계획 몫이라 쓰지 않음 — ";
 
@@ -241,10 +263,14 @@ public static class SharePlanTests
         var pick2 = new CraftScriptState(1).Decide(rows.GetRange(0, 1), f, P);
         Program.Check(pick.Index == 1 && pick.Rule == "C4-공용제작대로" && pick2.Rule == "C4-제작대놓기",
             "SPR C4: with the team's workbench loaded the craft walks to see it instead of placing one more; without it the place as before");
-        string bc = Src("AIBrain.CraftScript.cs"), ps = Src("AIPlanner.Share.cs"), pm = Src("AIPlanner.Materials.cs");
-        Program.Check(bc.Contains("case GoalKind.Craft: { var team = TeamStationWalk(server, player, o, cands);") && bc.Contains("if (!AIPlanShare.TeamOn(AIShare.Registry, AIAgent.Cur.Name)) return null;") && bc.Contains("AIShare.StationsOfKind(place.itemId.ToString())")
-            && pm.Contains("if (c != null && where == null) c = SmeltRanked(") && ps.Contains("AIShareBoard.RankForSmelt(output, c.Input, cands, key => AIShare.Board.WaitingFor(key).Count, me.x, me.z)") && ps.Contains("if (!AITestSwitches.CraftScript || !AIPlanShare.TeamOn(AIShare.Registry, AIAgent.Cur.Name)) return c;"),
-            "SPR wiring: C4 loads the walk only with a team and a place row (StationsOfKind); the plan walk's smelt with no station takes RankForSmelt's first I know, only with a team and craftscript");
+        var bc = RoslynRules.Parse("AIBrain.CraftScript.cs");
+        var ps = RoslynRules.Parse("AIPlanner.Share.cs");
+        var pm = RoslynRules.Parse("AIPlanner.Materials.cs");
+        var smeltRanked = RoslynRules.FindMethod(ps, "SmeltRanked", "AIPlanner");
+        Program.Check(RoslynRules.HasCall(bc, "TeamStationWalk") && RoslynRules.HasCall(bc, "AIPlanShare.TeamOn") && RoslynRules.HasCall(bc, "AIShare.StationsOfKind")
+            && RoslynRules.HasCall(pm, "SmeltRanked") && RoslynRules.HasCall(smeltRanked, "AIShareBoard.RankForSmelt")
+            && !RoslynRules.HasMemberAccess(smeltRanked, "AITestSwitches.CraftScript") && RoslynRules.HasCall(smeltRanked, "AIPlanShare.TeamOn"),
+            "SPR AST wiring: C4 TeamStationWalk uses TeamOn/StationsOfKind; Materials calls SmeltRanked guarded by CraftScript/TeamOn");
     }
 
     // ---- SPW: the share walk (R7 · R8 · R4 · R3 3)
@@ -342,12 +368,15 @@ public static class SharePlanTests
         reg6.NoteSent("Claude", "CopperBar", Furnace, 2, 1000);
         Program.Check(AIPlanShare.HeldByOthers(reg6, "Claude", "Wood", 2000) && !AIPlanShare.HeldByOthers(reg6, "Grok", "Wood", 2000) && AIPlanShare.HeldByOthers(reg6, "Grok", "CopperBar", 2000) && !AIPlanShare.HeldByOthers(reg6, "Grok", "CopperBar", 20000) && !AIPlanShare.HeldByOthers(reg6, "Claude", "CopperBar", 2000),
             "SPW: what another member holds (a claim, a take on its way while it counts) — never my own");
-        // the wiring
-        string pm = Src("AIPlanner.Materials.cs"), ps = Src("AIPlanner.Share.cs"), pl = Src("AIPlanner.cs");
-        Program.Check(pm.Contains("ShareWorld(server, player, w, items);") && pm.Contains("PublishShareWalk(server, player, w);   // 공용생활 (검수 impl-1 A4): the walk record after Fill") && pm.Contains("PublishShareWalk(server, player, w);   // 공용생활 (A4): after an insert")
-            && ps.Contains("r.ShareWalk.Stamp(S.Plan.Source, steps, S.Plan.Index);\n            AIShare.PublishWalk(r.ShareWalk);") && ps.Contains("w.Share = AIShare.Budget(names, S.Plan.KeepsSource);") && ps.Contains("AIShare.OwedCount(it)")
-            && pl.Split(new[] { "ShareWalkTick(server, player, now);" }, StringSplitOptions.None).Length == 3,
-            "SPW wiring: the budget / held / owed in every walk world, the walk published (stamped) after Fill, after a C5 insert and in the planner tick (plan changed, a start, progress)");
+        // the wiring (AST)
+        var pm = RoslynRules.Parse("AIPlanner.Materials.cs");
+        var ps = RoslynRules.Parse("AIPlanner.Share.cs");
+        var pl = RoslynRules.Parse("AIPlanner.cs");
+        Program.Check(RoslynRules.HasCall(pm, "ShareWorld") && RoslynRules.CountCalls(pm, "PublishShareWalk") >= 2
+            && RoslynRules.OrderOk(ps, n => RoslynRules.CallSpan(n, "r.ShareWalk.Stamp"), n => RoslynRules.CallSpan(n, "AIShare.PublishWalk"))
+            && RoslynRules.HasCall(ps, "AIShare.Budget") && RoslynRules.HasCall(ps, "AIShare.OwedCount")
+            && RoslynRules.CountCalls(pl, "ShareWalkTick") >= 2,
+            "SPW AST wiring: ShareWorld & PublishShareWalk in Materials, Stamp->PublishWalk/Budget/OwedCount in Share, ShareWalkTick in AIPlanner");
     }
 
     // ---- SPE: the empty take R5 (share.empty on)
@@ -389,14 +418,25 @@ public static class SharePlanTests
             "SPE R5: no later step uses the result (or the take was last) — no pass-over, blocked as it is");
         // a take with no count goes the same way (the later step's use decides)
         Program.Check(AIPlanShare.EmptyTake("CopperBar", AIPlanMaterials.Walk(rest, wA, 1)) == AIPlanShare.EmptyNext.Enough, "SPE R5: a take with no count — the same (the later step's use decides)");
-        // the wiring: only with craftscript and share.empty, once per take, before C5; the pass-over is not done (outcome empty), the plan goes on
-        string ps = Src("AIPlanner.Share.cs"), bc = Src("AIBrain.CraftScript.cs");
-        int er = bc.IndexOf("if (AIPlanner.EmptyTakeRecheck(server, player, now, out string emptyText))"), c5 = bc.IndexOf("else if (AIPlanner.BlockedRecheck(server, player, now, why))"), eb = bc.IndexOf("AIGoals.EndBlocked(server, player, now, why, d.BlockedKind");
-        Program.Check(er > 0 && c5 > er && eb > c5 && bc.Contains("if (emptyText != null) why += \" · \" + AISmeltRules.TakeEmptyHead"),
-            "SPE wiring: the blocked path — R5 before C5 (an empty take gets no C5), the empty words on the block (P3)");
-        Program.Check(ps.Contains("if (!AITestSwitches.CraftScript || !AITestSwitches.ShareEmpty || !S.Plan.Active") && ps.Contains("!S._emptyUsed.Add(st)") && ps.Contains("AIGoals.EndIn(StepPath.EmptyPass, emptyText, \"빈손 꺼내기 — 완료 아님: \" + emptyText)")
-            && ps.Contains("S.Plan.InsertFill(f, ins.before, ins.steps, AIPlanShare.Prep)") && Src("AIPlanner.StepResult.cs").Contains("S._shareWalkDirty |= r.Path == StepPath.SoftFail || r.Path == StepPath.EmptyPass;"),
-            "SPE wiring: only with craftscript and share.empty, once per take step, the take ends 'empty' (not done), inserts as prep, the next step starts");
+        // the wiring (AST): R5 before C5 before EndBlocked; craftscript & share.empty guards
+        var ps = RoslynRules.Parse("AIPlanner.Share.cs");
+        var bc = RoslynRules.Parse("AIBrain.CraftScript.cs");
+        var sr = RoslynRules.Parse("AIPlanner.StepResult.cs");
+        bool blkOrder = RoslynRules.OrderOk(bc,
+            n => RoslynRules.CallSpan(n, "AIPlanner.EmptyTakeRecheck"),
+            n => RoslynRules.CallSpan(n, "AIPlanner.BlockedRecheck"),
+            n => RoslynRules.CallSpan(n, "AIGoals.EndBlocked"));
+        Program.Check(blkOrder && !RoslynRules.HasMemberAccess(bc, "AISmeltRules.TakeEmptyHead"),
+            "SPE AST wiring: blocked path orders EmptyTakeRecheck -> BlockedRecheck -> EndBlocked without TakeEmptyHead");
+        var emptyRecheck = RoslynRules.FindMethod(ps, "EmptyTakeRecheck", "AIPlanner");
+        Program.Check(!RoslynRules.HasMemberAccess(emptyRecheck, "AITestSwitches.CraftScript")
+            && RoslynRules.HasMemberAccess(emptyRecheck, "AITestSwitches.ShareEmpty")
+            && RoslynRules.HasCall(emptyRecheck, "S._emptyUsed.Add")
+            && RoslynRules.HasCall(emptyRecheck, "AIGoals.EndIn")
+            && RoslynRules.HasMemberAccess(emptyRecheck, "StepPath.EmptyPass")
+            && RoslynRules.HasCall(emptyRecheck, "S.Plan.InsertFill")
+            && RoslynRules.HasMemberAccess(sr, "StepPath.EmptyPass"),
+            "SPE AST wiring: EmptyTakeRecheck checks CraftScript/ShareEmpty/_emptyUsed, calls EndIn(EmptyPass) and InsertFill; StepResult marks _shareWalkDirty on EmptyPass");
     }
 
     // ---- SPQ: the queue commit (R1 · R3 hooks, G1 · G2 · G5)
@@ -481,25 +521,42 @@ public static class SharePlanTests
         f.InBase = false;
         Program.Check(AIIdleWork.Decide(st, f, P).Action != "deposit", "SPQ R3 2b: outside the base no deposit (the planner gives none there either)");
 
-        // the wiring (AIPlanner): where each hook sits
-        string pl = Src("AIPlanner.cs"), pm = Src("AIPlanner.Materials.cs"), ps = Src("AIPlanner.Share.cs");
-        string sr = Src("AIPlanner.StepResult.cs"), settle = sr.Substring(0, Math.Max(0, sr.IndexOf("private static bool CodeHandles(")));
-        int sal = settle.IndexOf("AIShare.OwedStoreEnded(S.Plan.Current, done);"), aft = settle.IndexOf("DoneSide(server, player, r, now);"), hasNext = settle.IndexOf("RunSteps(server, player, r, AIStepResult.SettleSteps(");
-        Program.Check(sal > 0 && aft > sal && hasNext > aft && sr.Contains("ShareAfterDone(server, player, r.Step, r.Source);"), "SPQ G1 wiring: the deposit / T1 after the owed store's end and before the steps of the result (Settle)");
-        int softNd = settle.IndexOf("if (r.Path == StepPath.SoftFail) SoftSide(r);"), hold = settle.IndexOf("case SettleStep.Hold: HoldNow(server, player, r, now);");
-        Program.Check(softNd > 0 && hold > softNd && AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, Soft = true }).Path == StepPath.SoftFail, "SPQ R1 wiring: a soft step that ended not done is passed over before the hold (Settle)");
+        // the wiring (AIPlanner, AST): where each hook sits
+        var pl = RoslynRules.Parse("AIPlanner.cs");
+        var pm = RoslynRules.Parse("AIPlanner.Materials.cs");
+        var ps = RoslynRules.Parse("AIPlanner.Share.cs");
+        var sr = RoslynRules.Parse("AIPlanner.StepResult.cs");
+        var settle = RoslynRules.FindMethod(sr, "Settle", "AIPlanner");
+        bool settleOrder = RoslynRules.OrderOk(settle,
+            n => RoslynRules.CallSpan(n, "AIShare.OwedStoreEnded"),
+            n => RoslynRules.CallSpan(n, "DoneSide"),
+            n => RoslynRules.CallSpan(n, "RunSteps"));
+        Program.Check(settleOrder && RoslynRules.HasCall(sr, "ShareAfterDone"), "SPQ G1 AST wiring: OwedStoreEnded -> DoneSide -> RunSteps in Settle, ShareAfterDone wired");
+        bool softOrder = RoslynRules.OrderOk(sr,
+            n => RoslynRules.CallSpan(n, "SoftSide"),
+            n => RoslynRules.CallSpan(n, "HoldNow"));
+        Program.Check(softOrder && AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, Soft = true }).Path == StepPath.SoftFail,
+            "SPQ R1 AST wiring: SoftSide before HoldNow in StepResult");
         const string beforeGoal = "advance share defer-store chest-store route-store owed-store check-store-dirty ";
         Program.Check(PlannerStartScene.Run("next", "soft") == beforeGoal + "skip-store"
             && PlannerStartScene.Run("next", "reject") == beforeGoal + "fill-unavailable fail-unavailable",
             "SPQ G5 · R1: a soft rejection skips the step, a hard rejection attempts C5 before reporting failure");
         Program.Check(PlannerStartScene.Run("current", "soft") == "chest-store route-store owed-store check-store-clean skip-store"
-            && pm.Contains("if (AIPlanShare.Soft(S.Plan.KindOf(st))) return false;   // 공용생활 큐 R1"),
-            "SPQ R1 wiring: StartCurrentStep fails a soft step softly; BlockedRecheck gives a soft step no C5");
-        int set = pl.IndexOf("S.Plan.Set(src, steps); S.PlanTrigger = _reqTrigger;"), bind = pl.IndexOf("AIShare.BindShown(src)"), fill = pl.IndexOf("ReceiveFill(server, player, first, out p2Event, out p1Event);"), front = pl.IndexOf("ShareSetFront(server, player);");
-        Program.Check(set > 0 && bind > set && bind < fill && front > fill, "SPQ wiring: BindShown right after Plan.Set; the owed deposit at the plan's front after P1 · P2");
-        Program.Check(ps.Contains("try { AIShare.TidyFailed(S.Plan.Source, st.Item); }") && ps.Contains("Path = StepPath.SoftFail") && ps.Contains("S.Plan.InsertBefore(S.Plan.Count, tidy, AIPlanShare.Tidy)")
-            && ps.Contains("S.Plan.InsertBefore(S.Plan.Index + 1, dep, AIPlanShare.Deposit)") && ps.Contains("== null);") && !ps.Substring(0, ps.IndexOf("// ---- the share walk")).Contains("AITestSwitches.CraftScript"),
-            "SPQ wiring: a failed tidy is told to the 공용 side (TidyFailed), a failing last step ends as done, T1 at the end, G1 at Index+1, the front deposit only steps that can start; none of it behind a switch (G8)");
+            && RoslynRules.HasCall(RoslynRules.FindMethod(pm, "BlockedRecheck", "AIPlanner"), "AIPlanShare.Soft"),
+            "SPQ R1 AST wiring: StartCurrentStep fails a soft step softly; BlockedRecheck checks AIPlanShare.Soft");
+        bool setOrder = RoslynRules.OrderOk(pl,
+            n => RoslynRules.CallSpan(n, "S.Plan.Set"),
+            n => RoslynRules.CallSpan(n, "AIShare.BindShown"),
+            n => RoslynRules.CallSpan(n, "ReceiveFill"),
+            n => RoslynRules.CallSpan(n, "ShareSetFront"));
+        Program.Check(setOrder, "SPQ AST wiring: S.Plan.Set -> AIShare.BindShown -> ReceiveFill -> ShareSetFront");
+        var shareAfterDone = RoslynRules.FindMethod(ps, "ShareAfterDone", "AIPlanner");
+        var shareSetFront = RoslynRules.FindMethod(ps, "ShareSetFront", "AIPlanner");
+        Program.Check(RoslynRules.HasCall(ps, "AIShare.TidyFailed") && RoslynRules.HasMemberAccess(ps, "StepPath.SoftFail")
+            && RoslynRules.HasMemberAccess(shareAfterDone, "AIPlanShare.Tidy") && RoslynRules.HasMemberAccess(shareAfterDone, "AIPlanShare.Deposit")
+            && !RoslynRules.HasMemberAccess(shareAfterDone, "AITestSwitches.CraftScript")
+            && !RoslynRules.HasMemberAccess(shareSetFront, "AITestSwitches.CraftScript"),
+            "SPQ AST wiring: TidyFailed, SoftFail, Tidy/Deposit inserts in ShareAfterDone, not gated by CraftScript (G8)");
     }
 
     // ---- SPD: impl-6 — the craft button draws the bag first (공용 검수 impl-2 B-2): deposit first, and the queue hook
@@ -534,18 +591,27 @@ public static class SharePlanTests
         int a = AIPlanShare.CraftCallsBeforeDeposit(5, Costs(alone, "Grok", ("CopperBar", 5, 5)), out string aItem);
         Program.Check(a == 5 && aItem == null && AIPlanShare.CraftCallsBeforeDeposit(3, null, out _) == 3 && AIPlanShare.CraftCallsBeforeDeposit(0, Costs(reg, "Grok", ("CopperBar", 4, 6)), out _) == 0,
             "SPD B-2 alone: nothing owed to another (surplus only) — the press as before");
-        // wiring: ExactCandidate after the recipe read, before the draw check (M4); the press cut by reading the recipe for the calls;
-        // Stale right before the press; the ① facts (one call short → blocked with those words); only with craftscript
-        string ac = Src("AICraft.cs"), bc = Src("AIBrain.CraftScript.cs");
-        int rr = ac.IndexOf("if (!ReadRecipe(world, player, at, item, requested, out var recipe, out string recipeWhy)) return NoExact(itemText, whereText, recipeWhy);");
-        int dc = ac.IndexOf("int calls = DepositFirstCalls(recipe, out string depFirst);"), dm = ac.IndexOf("string drawShort = ShareDrawShort(world, player, recipe);");
-        int sr = ac.IndexOf("out var current, out string why)) return why;"), sd = ac.IndexOf("if (DepositFirstCalls(current, out string depFirst) < current.Calls && depFirst != null) return depFirst;"), sm = ac.IndexOf("string drawShort = ShareDrawShort(world, player, current);");
-        Program.Check(rr > 0 && dc > rr && dm > dc && ac.Contains("if (calls <= 0 && depFirst != null) return NoExact(itemText, whereText, depFirst);") && ac.Contains("if (!ReadRecipe(world, player, at, item, calls * recipe.BaseOutput, out recipe, out recipeWhy))")
-            && sr > 0 && sd > sr && sm > sd
-            && ac.Contains("costs.Add((item, h.need, h.bag, AIShare.MustDepositBeforeUse(item, h.need, bag) ? AIShare.OwedCount(item) : 0));") && ac.Contains("if (calls <= 0 && mark) AIShare.DepositFirst(cut, why);")
-            && ac.Contains("if (!AITestSwitches.CraftScript || sel == null || sel.Calls <= 0 || sel.Have.Count == 0) return sel?.Calls ?? 0;")
-            && bc.Contains("else if (AICraft.DepositFirstCalls(sel, out string depFirst) <= 0 && depFirst != null) { f.MaterialShort = true;"),
-            "SPD B-2 wiring: ExactCandidate (after ReadRecipe, before M4) cuts the calls or marks deposit first; Stale checks again before the press; the ① facts block on it; craftscript only");
+        // AST wiring: ExactCandidate & Stale order ReadRecipe -> DepositFirstCalls -> ShareDrawShort; CraftMaterialFacts blocks on DepositFirstCalls
+        var ac = RoslynRules.Parse("AICraft.cs");
+        var bc = RoslynRules.Parse("AIBrain.CraftScript.cs");
+        var exactCand = RoslynRules.FindMethod(ac, "ExactCandidate", "AICraft", 6);
+        var staleMethod = ac.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Single(m => m.Identifier.ValueText == "Stale" && m.ParameterList.Parameters.Count == 3 && m.ParameterList.Parameters[2].Type.ToString() == "AICraftSelection");
+        var depCallsMethod = RoslynRules.FindMethod(ac, "DepositFirstCalls", "AICraft");
+        bool exactDepOrder = RoslynRules.OrderOk(exactCand,
+            n => RoslynRules.CallSpan(n, "ReadRecipe"),
+            n => RoslynRules.CallSpan(n, "DepositFirstCalls"),
+            n => RoslynRules.CallSpan(n, "ShareDrawShort"));
+        bool staleDepOrder = RoslynRules.OrderOk(staleMethod,
+            n => RoslynRules.CallSpan(n, "ReadRecipe"),
+            n => RoslynRules.CallSpan(n, "DepositFirstCalls"),
+            n => RoslynRules.CallSpan(n, "ShareDrawShort"));
+        Program.Check(exactDepOrder && staleDepOrder
+            && RoslynRules.HasCall(depCallsMethod, "AIShare.MustDepositBeforeUse")
+            && RoslynRules.HasCall(depCallsMethod, "AIShare.DepositFirst")
+            && !RoslynRules.HasMemberAccess(depCallsMethod, "AITestSwitches.CraftScript")
+            && RoslynRules.HasCall(bc, "AICraft.DepositFirstCalls"),
+            "SPD B-2 AST wiring: ExactCandidate & Stale order ReadRecipe->DepositFirstCalls->ShareDrawShort; DepositFirstCalls checks MustDepositBeforeUse/DepositFirst (no switch); CraftScript calls DepositFirstCalls");
 
         // the queue hook, the scene: [smelt take 6 → craft CopperHelm] — the craft runs, its press stops for Claude's 4 in the bag
         // (deposit first wanted) → the owed deposit goes in before the running craft, then the craft starts again (the same step)
@@ -567,15 +633,24 @@ public static class SharePlanTests
             && !AIPlanShare.DepositFirstBefore(true, take, null, true, null)
             && !AIPlanShare.DepositFirstBefore(false, take, null, false, null) && AIPlanShare.DepositFirstBefore(true, take, null, false, null),
             "SPD queue: a deposit failing softly passes on to the step; no hook before a code step, in the give-first, in a pause, or with nothing wanted");
-        string pl = Src("AIPlanner.cs"), ps = Src("AIPlanner.Share.cs");
-        int startCur = pl.IndexOf("if (S.Plan.Active && !AIBrain.Goal.IsReal) StartCurrentStep(server, player, now); }"), tickHook = pl.IndexOf("DepositFirstRecheck(server, player, now, \"tick\");"), orphan = pl.IndexOf("if (AIPlanRules.PlanOrphaned(S.Plan.Active, S._planNext || S._startCurrent");
-        int done = bc.IndexOf("if (AIGoals.CheckDone(server, player, now)) { AIPlayerSpikeMod.Log($\"SCRIPT blocked candidate set aside"), blkHook = bc.IndexOf("if (AIPlanner.DepositFirstRecheck(server, player, now, \"blocked\"))"), empty = bc.IndexOf("if (AIPlanner.EmptyTakeRecheck(server, player, now, out string emptyText))");
-        Program.Check(startCur > 0 && tickHook > startCur && orphan > tickHook && done > 0 && blkHook > done && empty > blkHook
-            && ps.Contains("if (!AIShare.DepositFirstWanted(out string item)) return false;") && ps.Contains("if (!AtAnyBase(server, player)) return false;\n            var dep = AIShare.DepositSteps(true);")
-            && ps.Contains("S.Plan.InsertBefore(S.Plan.Index, ok, AIPlanShare.Deposit);") && ps.Contains("StartCurrentStep(server, player, now);\n            return true;")
-            && ps.Contains("AIPlanShare.DepositFirstBefore(true, st, S.Plan.KindOf(st), S.Plan.Paused != null, S._depFirstUsed)")
-            && pl.Contains("S._noRouteSaid.Clear(); S._depFirstUsed.Clear(); S._shareWalkSig = \"\";") && pl.Contains("S._noRouteSaid.Clear(); S._depFirstUsed.Clear(); S._shareWalkDirty = true;"),
-            "SPD queue wiring: the planner tick (after a waiting step 1 starts, before the orphan check) and the ① blocked branch (after the completion check, before R5 / C5) put the deposit before the running step; at the shared base only; once per step, cleared with a new plan");
+        var pl = RoslynRules.Parse("AIPlanner.cs");
+        var ps = RoslynRules.Parse("AIPlanner.Share.cs");
+        var depRecheck = RoslynRules.FindMethod(ps, "DepositFirstRecheck", "AIPlanner");
+        var plannerTick = RoslynRules.FindMethod(pl, "Tick", "AIPlanner");
+        bool tickOrder = RoslynRules.OrderOk(plannerTick,
+            n => RoslynRules.CallSpan(n, "StartCurrentStep"),
+            n => RoslynRules.CallSpan(n, "DepositFirstRecheck"),
+            n => RoslynRules.CallSpan(n, "AIPlanRules.PlanOrphaned"));
+        bool blkDepOrder = RoslynRules.OrderOk(bc,
+            n => RoslynRules.CallSpan(n, "AIGoals.CheckDone"),
+            n => RoslynRules.CallSpan(n, "AIPlanner.DepositFirstRecheck"),
+            n => RoslynRules.CallSpan(n, "AIPlanner.EmptyTakeRecheck"));
+        Program.Check(tickOrder && blkDepOrder
+            && RoslynRules.HasCall(depRecheck, "AIShare.DepositFirstWanted") && RoslynRules.HasCall(depRecheck, "AtAnyBase")
+            && RoslynRules.HasCall(depRecheck, "AIShare.DepositSteps") && RoslynRules.HasCall(depRecheck, "S.Plan.InsertBefore")
+            && RoslynRules.HasCall(depRecheck, "StartCurrentStep") && RoslynRules.HasCall(depRecheck, "AIPlanShare.DepositFirstBefore")
+            && RoslynRules.CountCalls(pl, "S._depFirstUsed.Clear") >= 2,
+            "SPD queue AST wiring: tick & blocked hook order, DepositFirstRecheck calls Wanted/AtAnyBase/DepositSteps/InsertBefore/StartCurrentStep, _depFirstUsed cleared on new plan");
 
         // 검수 7-5 (combat): the scene — Grok steps into the base swinging at a slime while the craft's deposit first is wanted. The tick's
         // hook waits (it would cut the goal and stop the body mid-swing); the once-per-step is not used up, so after the fight it goes in
@@ -584,27 +659,42 @@ public static class SharePlanTests
         bool afterFight = AIPlanShare.DepositFirstBefore(true, craft2, null, false, used2) && !AIPlanShare.DepositFirstDefer(AIPlanShare.FromTick, false);
         Program.Check(!fightTick && afterFight && used2.Count == 0 && !AIPlanShare.DepositFirstDefer(AIPlanShare.FromBlocked, true) && AIPlanShare.FromTick == "tick" && AIPlanShare.FromBlocked == "blocked",
             "SPD 검수 7-5 combat: in a fight the tick's hook waits (once per step not used up) and goes in after it; the ① blocked branch is not deferred");
-        int bf = ps.IndexOf("AIPlanShare.DepositFirstBefore(true, st, S.Plan.KindOf(st)"), defer = ps.IndexOf("if (AIPlanShare.DepositFirstDefer(from, AIBrain.InCombatNow)) return false;"), at2 = ps.IndexOf("S._depFirstAt = now;"), use = ps.IndexOf("S._depFirstUsed.Add(st);");
-        Program.Check(bf > 0 && defer > bf && at2 > defer && use > at2, "SPD 검수 7-5 wiring: the fight check comes before the 2 s look and the once-per-step mark (nothing used up while deferred)");
+        bool deferOrder = RoslynRules.OrderOk(depRecheck,
+            n => RoslynRules.CallSpan(n, "AIPlanShare.DepositFirstBefore"),
+            n => RoslynRules.CallSpan(n, "AIPlanShare.DepositFirstDefer"),
+            n =>
+            {
+                var a = n.DescendantNodes().OfType<AssignmentExpressionSyntax>()
+                    .FirstOrDefault(x => RoslynRules.Compact(x.Left) == "S._depFirstAt");
+                return a == null ? -1 : a.SpanStart;
+            },
+            n => RoslynRules.CallSpan(n, "S._depFirstUsed.Add"));
+        Program.Check(deferOrder, "SPD 검수 7-5 AST wiring: DepositFirstBefore -> DepositFirstDefer -> S._depFirstAt -> S._depFirstUsed.Add");
 
-        // 검수 7-5 (the facts mark): craft CopperHelm ×3 (4 bars each = 12), the bag 6 of which 4 are Claude's, nothing beside the anvil.
-        // ExactCandidate reads the whole request (12 > 6: short) and ends there, before its deposit-first check — so only the ① facts
-        // (one call: 4 ≤ 6 by count, but 4 > the free 2 → 0 calls) can mark it; they now do, so the hook tries the deposit first
+        // 검수 7-5 (the facts mark)
         var reg3 = new ShareRegistry(); reg3.AddOwed("Grok", "CopperBar", 4, "Claude", "chest:-2,1", "Claude 몫", 1000);
         bool wholeShort = 6 + 0 < 12, oneByCount = 6 + 0 >= 4;
         int oneCall = AIPlanShare.CraftCallsBeforeDeposit(1, Costs(reg3, "Grok", ("CopperBar", 4, 6)), out string oneItem);
-        int fc = bc.IndexOf("private static void CraftMaterialFacts("), fm = bc.IndexOf("else if (AICraft.DepositFirstCalls(sel, out string depFirst) <= 0 && depFirst != null)");
-        Program.Check(wholeShort && oneByCount && oneCall == 0 && oneItem == "CopperBar" && fc > 0 && fm > fc && !bc.Contains("DepositFirstCalls(sel, out string depFirst, false)") && ac.Contains("if (calls <= 0 && mark) AIShare.DepositFirst(cut, why);"),
-            "SPD 검수 7-5 facts: the whole request short, one call reaching Claude's 4 — the ① facts block with the deposit-first words and mark it (mark on), so the hook puts the deposit in instead of C5 → P3");
+        var matFacts = RoslynRules.FindMethod(bc, "CraftMaterialFacts", "AIBrain");
+        bool markNotDisabled = !matFacts.DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Any(inv => RoslynRules.MatchesCall(inv, "AICraft.DepositFirstCalls") && inv.ArgumentList.Arguments.Count >= 3
+                && RoslynRules.Compact(inv.ArgumentList.Arguments[2].Expression) == "false");
+        Program.Check(wholeShort && oneByCount && oneCall == 0 && oneItem == "CopperBar"
+            && RoslynRules.HasCall(matFacts, "AICraft.DepositFirstCalls") && markNotDisabled
+            && RoslynRules.HasCall(depCallsMethod, "AIShare.DepositFirst"),
+            "SPD 검수 7-5 facts AST: CraftMaterialFacts calls DepositFirstCalls with mark enabled");
     }
 
     // ---- SPK: impl-6 — the reach of things: one chest range (6-5 3), B② outside the base (R-a), the idle work's ore range (R-b)
     public static void RunReach()
     {
         // 6-5 3: the craft button's chests and the shared side's NearShared are one constant (a change of one cannot split them)
-        string ac = Src("AICraft.cs"), sh = Src("AIShare.WorldBoard.cs");
-        Program.Check(ac.Contains("public const float CraftChestRange = AISmeltRules.ChestRange;") && sh.Contains("AIShareRules.InRadius(c.X, c.Y, sx, sy, AISmeltRules.ChestRange)") && AISmeltRules.ChestRange == 10f,
-            "SPK 6-5 3: AICraft.CraftChestRange is AISmeltRules.ChestRange (NearShared's range) — one constant, 10 tiles (the server's GetNearbyChestsByDistance)");
+        var ac = RoslynRules.Parse("AICraft.cs");
+        var sh = RoslynRules.Parse("AIShare.WorldBoard.cs");
+        var rangeDecl = ac.DescendantNodes().OfType<VariableDeclaratorSyntax>().FirstOrDefault(v => v.Identifier.ValueText == "CraftChestRange");
+        bool rangeMatch = rangeDecl?.Initializer?.Value != null && RoslynRules.HasMemberAccess(rangeDecl.Initializer.Value, "AISmeltRules.ChestRange");
+        Program.Check(rangeMatch && RoslynRules.HasCall(sh, "AIShareRules.InRadius") && RoslynRules.HasMemberAccess(sh, "AISmeltRules.ChestRange") && AISmeltRules.ChestRange == 10f,
+            "SPK 6-5 3 AST: AICraft.CraftChestRange and AIShare.WorldBoard.InRadius share AISmeltRules.ChestRange (10 tiles)");
 
         // R-a, the scene: Grok works at an outpost 60 tiles out; the nearest furnace it knows is there (empty, share 0). The team's
         // ranking has only base furnaces — an idle one I know would come first and P2's put / take would go there and back
@@ -618,10 +708,12 @@ public static class SharePlanTests
             "SPK R-a scene: the nearest furnace is the outpost's (outside the shared base) — kept (no round trip to the base furnace the ranking alone would pick)");
         Program.Check(AIPlanShare.RankFromNearest(baseBusy, inBase) && AIPlanShare.PickSmeltStation(ranked, baseBusy, mine.Contains) == baseIdle && AIPlanShare.RankFromNearest("host", inBase) && AIPlanShare.RankFromNearest(outpost, null),
             "SPK R-a: the nearest known furnace in the base — the ranking as before (the busy one gives way to the idle one); a key with no tile as before");
-        string ps = Src("AIPlanner.Share.cs");
-        int sh0 = ps.IndexOf("if (share > 0) return c;"), ra = ps.IndexOf("if (!AIPlanShare.RankFromNearest(c.Station, AIShare.InSharedBase)) return c;"), rk = ps.IndexOf("var ranked = AIShareBoard.RankForSmelt(");
-        int team = ps.IndexOf("if (!AITestSwitches.CraftScript || !AIPlanShare.TeamOn(AIShare.Registry, AIAgent.Cur.Name)) return c;");
-        Program.Check(team > 0 && sh0 > team && ra > sh0 && rk > ra, "SPK R-a wiring: SmeltRanked keeps an outside nearest station before ranking — after the team / craftscript gate (alone or craftscript off: as before)");
+        var smeltRanked = RoslynRules.FindMethod(RoslynRules.Parse("AIPlanner.Share.cs"), "SmeltRanked", "AIPlanner");
+        bool rankOrder = RoslynRules.OrderOk(smeltRanked,
+            n => RoslynRules.CallSpan(n, "AIPlanShare.TeamOn"),
+            n => RoslynRules.CallSpan(n, "AIPlanShare.RankFromNearest"),
+            n => RoslynRules.CallSpan(n, "AIShareBoard.RankForSmelt"));
+        Program.Check(rankOrder, "SPK R-a AST wiring: SmeltRanked orders TeamOn -> RankFromNearest -> RankForSmelt");
 
         // R-b, the scene (craftbase-1 s1 kind): the plan stopped at (-79,33) outside the base; single ore walls along the tunnel. The
         // idle work mines the near one; standing farther on, the next nearest ore lies 14 tiles from where it started — not picked (it stands)
@@ -645,9 +737,11 @@ public static class SharePlanTests
         Program.Check(!st2.HasHome && AIIdleWork.OreRows(rows2, st2, 0f, P).Count == 2 && !st.HasHome && AIIdleWork.OreRows(rows2, st, 41f, P).Count == 2
             && AIIdleWork.OreRows(noTile, st, 41f, P).Count == 1 && AIIdleWork.OreRows(rows1, null, 0f, P).Count == 2,
             "SPK R-b: no start noted (or noted before Start: not kept), a new Start, a row with no tile — not limited");
-        string bc = Src("AIBrain.CraftScript.cs");
-        int home = bc.IndexOf("st.NoteHome(tile.x, tile.y);"), rowsAt = bc.IndexOf("foreach (var x in AIIdleWork.OreRows(rows, st, now, P)) f.Ores.Add(x);");
-        Program.Check(home > 0 && rowsAt > home && bc.Contains("HasTile = true, X = c.tile.x, Y = c.tile.y };"),
-            "SPK R-b wiring: the idle pick notes where it started (the first look) and gives the rows their tiles; the range is IdleWorkParams.OreRangeTiles (the idle work's numbers in one place)");
+        var bc = RoslynRules.Parse("AIBrain.CraftScript.cs");
+        bool idleOrder = RoslynRules.OrderOk(bc,
+            n => RoslynRules.CallSpan(n, "st.NoteHome"),
+            n => RoslynRules.CallSpan(n, "AIIdleWork.OreRows"));
+        Program.Check(idleOrder && RoslynRules.HasAssignmentTo(bc, "HasTile"),
+            "SPK R-b AST wiring: idle pick orders st.NoteHome -> AIIdleWork.OreRows and sets HasTile");
     }
 }

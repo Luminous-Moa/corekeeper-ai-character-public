@@ -30,7 +30,7 @@ public static class ChestSortK3Tests
     }
     static Func<PlanStep, ChestStepKind, IList<PlanStep>, ChestPlaceDecision> Judge(bool empty, List<string> asked = null) =>
         (st, k, places) => { asked?.Add($"{st.Do}:{places.Count}"); return AIChestSort.PlaceAllowed(Facts(empty, k == ChestStepKind.Craft, Math.Max(1, st.Count))); };
-    static string Marks(IList<PlanStep> l) => string.Join(" ", new List<PlanStep>(l).ConvertAll(s => s.ChestSkip == null ? "-" : s.ChestSkip == "" ? "skip" : "SKIP"));
+    static string Marks(IList<PlanStep> l) => string.Join(" ", new List<PlanStep>(l).ConvertAll(s => s.ChestSkip == null ? "-" : s.ChestSkip.IsSilent ? "skip" : "SKIP"));
 
     public static void Run()
     {
@@ -44,9 +44,9 @@ public static class ChestSortK3Tests
         var asked = new List<string>();
         var d20 = AIChestSortPlan.Mark(p20, KindOf, Judge(true, asked));
         Check(d20 != null && d20.Checked && !d20.Allow && d20.BaseId == "base" && asked.Count == 1 && asked[0] == "craft:1", $"20 judged once, at the craft, with its one later place ({string.Join(",", asked)})");
-        Check(p20[0].ChestSkip == null && p20[1].ChestSkip != null && p20[1].ChestSkip.StartsWith("share_craft: craft InventoryChest 건너뜀 — 기지에 빈 상자 1개", StringComparison.Ordinal)
-              && p20[1].ChestSkip.Contains("재료를 쓰지 않음") && p20[2].ChestSkip == "",
-            $"20 the take as it is, the craft marked with the share_craft words, the place passed over silently ({Marks(p20)}): '{p20[1].ChestSkip}'");
+        Check(p20[0].ChestSkip == null && p20[1].ChestSkip != null && AIChestSort.FormatPlace(p20[1].ChestSkip).StartsWith("craft InventoryChest 건너뜀 — 기지에 빈 상자 1개", StringComparison.Ordinal)
+              && AIChestSort.FormatPlace(p20[1].ChestSkip).Contains("재료를 쓰지 않음") && p20[2].ChestSkip != null && p20[2].ChestSkip.IsSilent,
+            $"20 the take as it is, the craft marked with the skip note, the place passed over silently ({Marks(p20)}): '{AIChestSort.FormatPlace(p20[1].ChestSkip)}'");
         Check(AIChestSortPlan.OutOfWalk(p20[1], true) && AIChestSortPlan.OutOfWalk(p20[2], true) && !AIChestSortPlan.OutOfWalk(p20[0], true) && !AIChestSortPlan.OutOfWalk(p20[1], false),
             "20 재검수 B'10: the marked craft / place are out of the P1 · P2 walk (its wood is not spent, P2 puts in no preparation for it); off: walked");
         Check(p20[1].Count == 2 && p20[1].Text == "craft InventoryChest 2", "20 a mark is not in the step's text (the plan line the LLM reads is the same)");
@@ -54,16 +54,16 @@ public static class ChestSortK3Tests
         // ---- 8-1 21 (#120 form, 검수 B2): place chest 1 base → place chest 1 base
         var p21 = new List<PlanStep> { S("place", "InventoryChest", 1, "base"), S("place", "InventoryChest", 1, "base") };
         AIChestSortPlan.Mark(p21, KindOf, Judge(true));
-        Check(p21[0].ChestSkip != null && p21[0].ChestSkip.StartsWith("share_place: place InventoryChest 건너뜀", StringComparison.Ordinal) && p21[1].ChestSkip == "",
+        Check(p21[0].ChestSkip != null && AIChestSort.FormatPlace(p21[0].ChestSkip).StartsWith("place InventoryChest 건너뜀", StringComparison.Ordinal) && p21[1].ChestSkip != null && p21[1].ChestSkip.IsSilent,
             $"21 skipped: both places marked (the second never meets 'not in the bag' at its start check) ({Marks(p21)})");
         var p21b = new List<PlanStep> { S("place", "InventoryChest", 2, "base"), S("place", "InventoryChest", 1, "base") };
         var d21b = AIChestSortPlan.Mark(p21b, KindOf, Judge(false));
-        Check(d21b.Allow && d21b.Count == 1 && p21b[0].ChestSkip == null && p21b[0].Count == 1 && p21b[1].ChestSkip == "", $"21 allowed: the first place 1 (was 2), the second passed over ({Marks(p21b)})");
+        Check(d21b.Allow && d21b.Count == 1 && p21b[0].ChestSkip == null && p21b[0].Count == 1 && p21b[1].ChestSkip != null && p21b[1].ChestSkip.IsSilent, $"21 allowed: the first place 1 (was 2), the second passed over ({Marks(p21b)})");
         var p21c = new List<PlanStep> { S("craft", "InventoryChest", 2), S("place", "InventoryChest", 1, "base"), S("place", "InventoryChest", 1, "base"), S("craft", "InventoryChest", 1) };
         var d21c = AIChestSortPlan.Mark(p21c, KindOf, Judge(false));
-        Check(d21c.Allow && p21c[0].Count == 1 && p21c[0].ChestSkip == null && p21c[1].ChestSkip == null && p21c[1].Count == 1 && p21c[2].ChestSkip == "" && p21c[3].ChestSkip == "",
+        Check(d21c.Allow && p21c[0].Count == 1 && p21c[0].ChestSkip == null && p21c[1].ChestSkip == null && p21c[1].Count == 1 && p21c[2].ChestSkip != null && p21c[2].ChestSkip.IsSilent && p21c[3].ChestSkip != null && p21c[3].ChestSkip.IsSilent,
             $"18 · 21 allowed after a craft: craft 1, the first later place 1, the other place and the second craft passed over ({Marks(p21c)})");
-        Check(d21c.Why.StartsWith("share_craft: InventoryChest 1개 만듦 — 빈 상자 없고 기지 상자가 모두 가득", StringComparison.Ordinal), $"18 the allowed words: '{d21c.Why}'");
+        Check(d21c.Why.StartsWith("InventoryChest 1개 만듦 — 빈 상자 없고 기지 상자가 모두 가득", StringComparison.Ordinal), $"18 the allowed words: '{d21c.Why}'");
 
         // ---- 8-1 22 (검수 A3 · 재검수 새5): step 1 a chest craft — the goal that ran ends in ReceiveFailed's order, then the start helper
         Check(PlannerStartScene.DeferFirst(true) == "end-cancelled cancel stop-True next-tick ended=True"
@@ -87,12 +87,12 @@ public static class ChestSortK3Tests
             "gate: an unmarked place runs unjudged here (its place goal's own check judges it: AIPlaces.ShareSkip)");
         var pc = new List<PlanStep> { S("craft", "InventoryChest", 1), S("place", "InventoryChest", 1, "base"), S("place", "InventoryChest", 1, "base") };
         var gs = AIChestSortPlan.Gate(pc[0], ChestStepKind.Craft, new List<PlanStep> { pc[1], pc[2] }, KindOf, () => AIChestSort.PlaceAllowed(Facts(true, true, 1)), out var gsd);
-        Check(gs == AIChestSortPlan.GateDo.Skip && gsd != null && !gsd.Allow && pc[0].ChestSkip.StartsWith("share_craft", StringComparison.Ordinal) && pc[1].ChestSkip == "" && pc[2].ChestSkip == "",
+        Check(gs == AIChestSortPlan.GateDo.Skip && gsd != null && !gsd.Allow && pc[0].ChestSkip != null && pc[0].ChestSkip.IsCraft && pc[1].ChestSkip != null && pc[1].ChestSkip.IsSilent && pc[2].ChestSkip != null && pc[2].ChestSkip.IsSilent,
             $"gate: an unmarked craft judged again — an empty chest now: skipped, every later place marked ({Marks(pc)})");
         var pg = new List<PlanStep> { S("craft", "InventoryChest", 3), S("place", "InventoryChest", 1, "base"), S("place", "InventoryChest", 1, "base") };
-        pg[1].ChestSkip = ""; pg[2].ChestSkip = "";   // marked when the plan came; the base is full now
+        pg[1].ChestSkip = ChestSkipNote.Silent; pg[2].ChestSkip = ChestSkipNote.Silent;   // marked when the plan came; the base is full now
         var ga = AIChestSortPlan.Gate(pg[0], ChestStepKind.Craft, new List<PlanStep> { pg[1], pg[2] }, KindOf, () => AIChestSort.PlaceAllowed(Facts(false, true, 3)), out _);
-        Check(ga == AIChestSortPlan.GateDo.Run && pg[0].Count == 1 && pg[1].ChestSkip == null && pg[2].ChestSkip == "", $"gate: judged again and allowed — craft 1, the later places re-marked: the first runs ({Marks(pg)})");
+        Check(ga == AIChestSortPlan.GateDo.Run && pg[0].Count == 1 && pg[1].ChestSkip == null && pg[2].ChestSkip != null && pg[2].ChestSkip.IsSilent, $"gate: judged again and allowed — craft 1, the later places re-marked: the first runs ({Marks(pg)})");
 
         // ---- 8-1 23: another item's craft, a step outside every base, the table not Live (17a)
         var p23 = new List<PlanStep> { S("craft", "WoodTable", 1), S("place", "WoodTable", 1, "base") };
@@ -109,15 +109,15 @@ public static class ChestSortK3Tests
         // ---- 검수 C7: the repeat count at one base within 30 minutes
         var rep = new ChestSkipRepeat();
         int r1 = rep.Note("base", 0), r2 = rep.Note("base", 60000), r3 = rep.Note("out", 60000), r4 = rep.Note("base", AIChestSortPlan.RepeatMs + 1000);
-        string w4 = AIChestSortPlan.WithRepeat("share_craft: craft InventoryChest 건너뜀 — 기지에 빈 상자 8개. 재료를 쓰지 않음", 4);
-        Check(r1 == 1 && r2 == 2 && r3 == 1 && r4 == 2 && w4 == "share_craft: craft InventoryChest 건너뜀(이 기지에서 30분 안 4번째) — 기지에 빈 상자 8개. 재료를 쓰지 않음"
-              && AIChestSortPlan.WithRepeat("x 건너뜀 — y", 1) == "x 건너뜀 — y", $"C7 repeats counted per base in 30 min ({r1},{r2},{r3},{r4}); the words: '{w4}'");
-        Check(AIChestSortPlan.Bare("share_place: 호스트 요청 — place InventoryChest 건너뜀 — a") == "호스트 요청 — place InventoryChest 건너뜀 — a" && AIChestSortPlan.Bare("이미 놓음: a") == "이미 놓음: a",
-            "the goal's end words without the event head");
+        var skipBase = new ChestSkipNote(ChestPlaceEventKind.Skipped, isCraft: true, item: "InventoryChest", skipKind: ChestSkipKind.HasEmpty, emptyTotal: 8, emptyCoords: new[] { "0,1" });
+        string w4 = AIChestSort.FormatPlace(skipBase.WithRepeat(4));
+        string w1 = AIChestSort.FormatPlace(skipBase.WithRepeat(1));
+        Check(r1 == 1 && r2 == 2 && r3 == 1 && r4 == 2 && w4.StartsWith("craft InventoryChest 건너뜀(이 기지에서 30분 안 4번째) — 기지에 빈 상자 8개", StringComparison.Ordinal)
+              && w1.StartsWith("craft InventoryChest 건너뜀 — 기지에 빈 상자 8개", StringComparison.Ordinal), $"C7 repeats counted per base in 30 min ({r1},{r2},{r3},{r4}); the words: '{w4}'");
 
         // ---- 8-1 15 host / test: the same skip, marked in the words
         var fh = Facts(true, false, 1); fh.Host = true; var dh = AIChestSort.PlaceAllowed(fh);
-        Check(!dh.Allow && dh.Why.StartsWith("share_place: 호스트 요청 — place InventoryChest 건너뜀", StringComparison.Ordinal) && dh.BaseId == "base", $"15 a host goal skipped the same, '호스트 요청': '{dh.Why}'");
+        Check(!dh.Allow && dh.Why.StartsWith("호스트 요청 — place InventoryChest 건너뜀", StringComparison.Ordinal) && dh.BaseId == "base", $"15 a host goal skipped the same, '호스트 요청': '{dh.Why}'");
 
         Review34();
         Wiring();
@@ -150,7 +150,7 @@ public static class ChestSortK3Tests
         var lost = AIChestSortPlan.PlacingLost(da, "InventoryChest", false);
         var h2 = new ChestPlaceHold(); object g2 = new object(); h2.Ask(g2, () => da); h2.Put(g2, lost);
         Check(bBegan && !aRenew && !lost.Allow && lost.Checked && lost.Count == 0 && lost.BaseId == "base" && ReferenceEquals(h2.Held(g2), lost) && h2.CountBack(g2, 1) == 0
-              && lost.Why == "share_place: place InventoryChest 건너뜀 — 다른 멤버가 이 기지에 상자를 놓는 중. 가방의 InventoryChest는 그대로 둠",
+              && lost.Why == "place InventoryChest 건너뜀 — 다른 멤버가 이 기지에 상자를 놓는 중. 가방의 InventoryChest는 그대로 둠",
             $"A2 the renew finds B's mark → the held go becomes a skip (count 0): '{lost.Why}'");
 
         // D-K5b on the new base: what this plan took out stays in the bag — the chest check's 'what it would be for' leaves it out as T1 does,
@@ -194,10 +194,10 @@ public static class ChestSortK3Tests
             goals = Src("AIGoals.cs"), cmds = Src("AIBody.Commands.cs"), abase = Src("AIBase.cs"), place = Src("AIPlace.cs"), pshare = Src("AIPlanner.Share.cs"),
             chat = Src("AIPlayerSpikeMod.Chat.cs"), helper = Src("AIChestSortBase.cs");
         // 2026-11-17 기본 켬(사용자 결정, 합본): the switch is chestsort.off — no file = on, the off file wins (was chestsort.on, default off)
-        Check(dec.Contains("public static bool ChestSortActive => ChestSort && CraftScript;") && dec.Contains("File.Exists(Path.Combine(Dir, ChestSortOffFile))")
+        Check(dec.Contains("public static bool ChestSortActive => ChestSort;") && dec.Contains("File.Exists(Path.Combine(Dir, ChestSortOffFile))")
               && dec.Contains("ChestSortOffFile = \"chestsort.off\"") && dec.Contains("bool chsOn = !chsOff;") && !dec.Contains("\"chestsort.on\"")
-              && dec.Contains("!chsOn ? (_chestSortSaid == null ? null") && dec.Contains("ON but inactive"),
-            "7-1 the switch: chestsort.off (기본 켬); Active = chestsort + craftscript; no line while it was off from the start; 'ON but inactive' said once");
+              && dec.Contains("!chsOn ? (_chestSortSaid == null ? null") && dec.Contains("return !File.Exists(Path.Combine(Dir, ChestSortOffFile));"),
+            "7-1 the switch: chestsort.off (기본 켬); the same switch controls the first file read and subsequent snapshots");
         // every public entry of the game side returns 'as before' first when not active
         foreach (var head in new[] { "public static ChestSortScope SortScope(", "public static ChestPlaceDecision ChestPlaceCheck(", "public static ChestPlaceDecision ChestCraftCheck(",
             "public static ChestPlaceDecision ChestPlaceStepCheck(", "public static ChestPlaceDecision ChestPlaceCheckAt(", "public static void ChestPlacingBegin(", "public static void ChestPlaced(",
@@ -214,8 +214,8 @@ public static class ChestSortK3Tests
         // the call sites
         string skip = Body(places, "private static string ShareSkip("), chestSkip = Body(places, "private static string ChestSkip(");
         int csAt = skip.IndexOf("if (chestSort) { string cs = ChestSkip(server, player, g, t);", StringComparison.Ordinal);
-        Check(skip.Contains("bool chestSort = AITestSwitches.ChestSortActive;") && skip.Contains("if (!AITestSwitches.CraftScript || g == null || t == null || t.Shape != null) return null;")
-              && skip.Contains("if (chestSort && AITestSwitches.CraftScript && g != null && t != null && t.Shape != null) return ChestSkip(")
+        Check(skip.Contains("bool chestSort = AITestSwitches.ChestSortActive;") && skip.Contains("if (g == null || t == null || t.Shape != null) return null;")
+              && skip.Contains("if (chestSort && g != null && t != null && t.Shape != null) return ChestSkip(")
               && csAt > 0 && csAt < skip.IndexOf("AIShareBoard.PlaceCheck(", StringComparison.Ordinal) && skip.Contains("if (chestSort && t != null) { int cb = s.ChestHold.CountBack(g, s.ShareCount0); if (cb >= 1 && g.count > cb) g.count = cb; }") && skip.Contains("AIShareBoard.PlaceCheck(kind, s.ShareCount0, IsCraftStation(server, g.item), host,")
               && chestSkip.Contains("s.ChestHold.Ask(g, () => AIShare.ChestPlaceCheck(server, player, g, t.Center.x, t.Center.y))"),
             "3-2 · 3-5 ShareSkip: the chest check before the station check (B9: Target → ChestPlaceCheck → PlaceCheck), held per goal, a shape too — all behind chestSort; the old lines as they were");
@@ -227,7 +227,7 @@ public static class ChestSortK3Tests
         string skStart = Body(place, "public override bool Start(World server, Entity player, float now)"), css = Body(places, "internal static bool ChestSkillStart(out string why)");
         Check(skStart.Contains("if (!Judged && AITestSwitches.ChestSortActive && AIBrain.Goal.kind == GoalKind.Place && AIBase.IsChestItem(server, _item) && !AIPlaceGoal.ChestSkillStart(out string renewWhy)) { Status = SkillStatus.Failed; Reason = renewWhy; return false; }")
               && skStart.IndexOf("AIPlaceGoal.ChestSkillStart(", StringComparison.Ordinal) > skStart.IndexOf("if (!Pick(server, player, out string why))", StringComparison.Ordinal)
-              && css.Contains("if (held == null || !held.Checked || !held.Allow || AIShare.ChestPlacingRenew(held)) return true;") && css.Contains("s.ChestHold.Put(g, lost);") && css.Contains("why = AIChestSortPlan.Bare(lost.Why);"),
+              && css.Contains("if (held == null || !held.Checked || !held.Allow || AIShare.ChestPlacingRenew(held)) return true;") && css.Contains("s.ChestHold.Put(g, lost);") && css.Contains("why = lost.Why;"),
             "review-k34b N1: a place goal's chest skill start renews the base's mark (a long skill keeps it); lost to another member → the skill fails, the goal ends skipped");
         Check(planner.Contains("var chestMarks = steps != null ? ChestMarkPlan(server, player, steps) : null;") && planner.IndexOf("ChestMarkTaken(chestMarks);", StringComparison.Ordinal) > planner.IndexOf("S.Plan.Set(src, steps);", StringComparison.Ordinal) && planner.IndexOf("ChestMarkPlan(server, player, steps)", StringComparison.Ordinal) < planner.IndexOf("reject = CheckReason(", StringComparison.Ordinal)
               && planner.Contains("AIChestSortPlan.FirstPassed(steps, AITestSwitches.ChestSortActive) ? null : CheckGoal(server, player, steps[0].Do")
@@ -253,7 +253,7 @@ public static class ChestSortK3Tests
         string pstart = Body(place, "public override bool Start(World server, Entity player, float now)");
         int takenAt = pstart.IndexOf("AIShare.ChestPrepPlaceTaken(server, player, _item, out string chestWhy)", StringComparison.Ordinal);
         Check(offer.Length > 0 && !offer.Contains("ChestPlacingBegin(") && craftT.Length > 0 && !craftT.Contains("ChestPlacingBegin(")
-              && taken.Contains("ChestTaken(d);") && taken.Contains("if (d.Allow) return true;") && taken.Contains("why = AIChestSortPlan.Bare(d.Why);")
+              && taken.Contains("ChestTaken(d);") && taken.Contains("if (d.Allow) return true;") && taken.Contains("why = d.Why;")
               && pstart.Contains("if (!Judged && AITestSwitches.ChestSortActive && AIBrain.Goal.kind == GoalKind.Store && !AIShare.ChestPrepPlaceTaken(") && takenAt > 0
               && takenAt > pstart.IndexOf("if (!Pick(server, player, out string why))", StringComparison.Ordinal) && pstart.Contains("{ Status = SkillStatus.Failed; Reason = chestWhy; return false; }"),
             "3-7 2 the chest path's place line: offering it checks only (no placing mark); taken (PlaceSkill.Start under a store goal) it is asked again — allowed: the mark begins, skipped: the skill fails with the words");

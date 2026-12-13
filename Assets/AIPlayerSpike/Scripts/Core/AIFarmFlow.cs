@@ -36,11 +36,21 @@ public enum FarmTileMode { Tool, Hit, Skip }
 // tile skipped, the game side said why)
 public enum FarmCheck { Press, Wait, Hold, Skip }
 
+// Walk output carried through AIFarmFlow, including door-step facing, interact press, and settle nudge.
+public struct FarmWalkInput
+{
+    public float2 Move, Face;
+    public int UsePress, Nudge;
+}
+
 // what the body does this tick (FarmSkill turns it into a BodyInput)
 public struct FarmAct
 {
     public FarmActKind Kind;
-    public float2 Move;      // Walk: the navigator's direction (slot -1)
+    public float2 Move;      // Walk: movement direction (slot -1)
+    public float2 Face;      // Walk: optional door-step facing
+    public int UsePress;     // Walk: optional door interact press id
+    public int Nudge;        // Walk: optional settle nudge id
     public bool Press;       // Aim: hold the use (secondary for a tool, primary for a hit)
     public FarmEnd End;      // Finish
     public FarmStop Stop;
@@ -48,7 +58,7 @@ public struct FarmAct
     public bool Summarize;   // Finish (Hand): the reason goes into the run's summary (else as it is)
     public int RotateId, RotateTool;   // Rotate: the press's id (> 0) and the tool's ObjectID
 
-    public static FarmAct Walk(float2 move) => new FarmAct { Kind = FarmActKind.Walk, Move = move };
+    public static FarmAct Walk(FarmWalkInput wi) => new FarmAct { Kind = FarmActKind.Walk, Move = wi.Move, Face = wi.Face, UsePress = wi.UsePress, Nudge = wi.Nudge };
     public static FarmAct Rotate(int id, int tool) => new FarmAct { Kind = FarmActKind.Rotate, RotateId = id, RotateTool = tool };
     public static FarmAct Select() => new FarmAct { Kind = FarmActKind.Select };
     public static FarmAct Aimed(bool press) => new FarmAct { Kind = FarmActKind.Aim, Press = press };
@@ -67,6 +77,7 @@ public struct FarmInput
     public float2 move, face, point;
     public bool primary, secondary, aim, hasPoint;
     public int slot;
+    public int usePress, nudge;
     public int rotatePress, rotateTool;   // farmflow C3: a rotate press (0 = none)
 }
 public struct FarmOut
@@ -76,6 +87,7 @@ public struct FarmOut
     public bool Done;        // Finish: done, else failed
     public FarmStop Stop;
     public string Why;       // Finish: the reason ("" = the summary alone)
+    public string WhyShape;  // Finish: structural reason shape (null = same as Why)
     public bool Summarize;   // Finish: Summary(Why) (else Why as it is)
     public bool Unknown;     // Finish: the act was not one Out knows (FarmSkill logs it)
 }
@@ -101,7 +113,7 @@ public interface IFarmGame
     FarmTileMode TileMode();         // once per tile: a RootPlant of a hoe harvest is hit (Skip: no hand to hit with)
     float2 Off(bool reread);         // |tile - body| per axis; reread = the body's position read again (after a walk)
     bool StartWalk();                // a stand found and the navigator started; false = no stand
-    FarmNav WalkTick(out float2 move);
+    FarmNav WalkTick(bool arriveNow, out FarmWalkInput wi);
     void StopWalk();
     void WalkFail(FarmWalkFail why);
     int Hand(out FarmAct fail);      // the hotbar slot to hold; fail.Kind == Finish when there is none
@@ -148,7 +160,7 @@ public sealed class AIFarmFlow
     {
         switch (a.Kind)
         {
-            case FarmActKind.Walk: return new FarmOut { Input = new FarmInput { move = a.Move, slot = -1 } };
+            case FarmActKind.Walk: return new FarmOut { Input = new FarmInput { move = a.Move, face = a.Face, usePress = a.UsePress, nudge = a.Nudge, slot = -1 } };
             case FarmActKind.Select: return new FarmOut { Input = new FarmInput { slot = slot, face = DirTo(me, (float2)tile) } };   // select first
             case FarmActKind.Aim:
                 return new FarmOut { Input = attacking
@@ -166,10 +178,11 @@ public sealed class AIFarmFlow
                 {
                     case FarmStop.AllTiles: o.Why = a.Why ?? ""; break;
                     case FarmStop.BadStop: o.Why = badStop; break;
-                    case FarmStop.Requested: o.Why = $"요청 {requested}칸에 닿음(범위 누름 포함)"; break;
+                    case FarmStop.Requested: o.Why = $"요청 {requested}칸에 닿음(범위 누름 포함)"; o.WhyShape = "요청 #칸에 닿음(범위 누름 포함)"; break;
                     case FarmStop.Limit: case FarmStop.Stale: case FarmStop.Hand: o.Why = a.Why; o.Summarize = a.Summarize; break;
                     default: o.Done = false; o.Unknown = true; o.Why = $"농사 흐름이 끝난 까닭이 없음({a.Stop}) — 실패로 멈춤"; break;
                 }
+                if (o.WhyShape == null) o.WhyShape = o.Why;
                 return o;
         }
         return new FarmOut { Finish = true, Done = false, Stop = FarmStop.Unknown, Unknown = true, Summarize = true, Why = $"농사 흐름이 모르는 행동({a.Kind})을 냄 — 실패로 멈춤" };
@@ -244,21 +257,21 @@ public sealed class AIFarmFlow
         // (AIFarmApproach.InHit), the walk's tolerance HitTolerance
         bool hit = g.Attacking;
         float2 off = g.Off(false);
-        if (_approach.NeedWalk(off, hit))
+        bool needWalk = _approach.NeedWalk(off, hit);
+        if (needWalk || NavOn)
         {
             if (!NavOn)
             {
                 if (!g.StartWalk()) { g.WalkFail(FarmWalkFail.NoStand); return Next(g, now); }
                 NavOn = true;
             }
-            var st = g.WalkTick(out float2 move);
+            var st = g.WalkTick(!needWalk, out var wi);
             if (st == FarmNav.Failed) { g.StopWalk(); NavOn = false; g.WalkFail(FarmWalkFail.NavFailed); return Next(g, now); }
-            if (st == FarmNav.Moving) { _approach.Moving(); return FarmAct.Walk(move); }
+            if (st == FarmNav.Moving) { _approach.Moving(); return FarmAct.Walk(wi); }
             g.StopWalk(); NavOn = false;
-            if (!_approach.Arrive(g.Off(true), hit, out bool reAim)) { g.WalkFail(FarmWalkFail.NotReached); return Next(g, now); }
+            if (!_approach.Arrive(g.Off(true), hit, out bool reAim) && needWalk) { g.WalkFail(FarmWalkFail.NotReached); return Next(g, now); }
             if (reAim) TileAt = now;
         }
-        else if (NavOn) { g.StopWalk(); NavOn = false; if (_approach.Arrive(off, hit, out bool reAim2) && reAim2) TileAt = now; }
         // tool / seed in a hotbar slot (re-checked per tile: a swap may have moved it)
         int slot = g.Hand(out FarmAct fail);
         if (fail.Kind == FarmActKind.Finish) return fail;
@@ -286,6 +299,7 @@ public sealed class AIFarmFlow
     // the next tile: the per-tile state starts again; the hand is released between targets
     private FarmAct Next(IFarmGame g, float now)
     {
+        if (NavOn) { g.StopWalk(); NavOn = false; }
         Index++; Presses = 0; PressAt = -1f; TileAt = now; _approach.NewTile();
         _tileModeSet = false; TileHit = false;   // farmfix A·B: per tile
         g.NewTile();
@@ -310,7 +324,7 @@ public sealed class AIFarmSizer
     public struct Tool { public bool Read; public int Max, Var, K; public bool Resizable; }
     public struct Plan { public int K; public int2 S; public AIFarmRange.Verdict V; public string Note; }
     // Log: a line as it is (the turner's FARM TOOL lines); Skip: Why, NoPlan = no size takes the area (Why = each k's refusal)
-    public struct Step { public FarmSize Size; public int RotateId; public string Log; public bool Drop; public string Why; public bool NoPlan; }
+    public struct Step { public FarmSize Size; public int RotateId; public string Log; public bool Drop; public string Why; public string WhyShape; public bool NoPlan; }
 
     readonly AIFarmRange.Purpose _p;
     Plan _plan; bool _has; AIToolSize.Turner _turn; int _asked, _holds; float _waitFrom = -1f;
@@ -370,6 +384,7 @@ public sealed class AIFarmSizer
                     _has = false;
                     res.Size = FarmSize.Skip;
                     res.Why = $"크기 {_plan.K}에 닿지 못함({st.Why}) — 지금 크기 {k}도 막힘({v.Why})";
+                    res.WhyShape = $"크기 #에 닿지 못함({st.Why}) — 지금 크기 #도 막힘({v.Why})";
                 }
                 break;
             }

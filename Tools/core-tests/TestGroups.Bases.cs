@@ -31,6 +31,7 @@ internal static partial class TestGroups
     {
         ("BASEPLAN", BasePlanTests.Run),   // 기지 설계 ①단계 B1 2026-11-15 (Core/AIBasePlanData.cs): base-plan.json v1 round trip, old / newer files, one field dropped alone, the store, OpenDigs = doing only
         ("PLACEDWALLS", PlacedWallsTests.Run),   // 기지 설계 ①단계 B2 (Core/AIPlacedWalls.cs, AIPlacedWallBook.cs): the placed-wall ledger, 128 tiles, seen again → dropped, the 5 s batch, one line in PlaceSkill
+        ("WORLDBOOK", WorldBookTests.Run),       // 공용 월드 영속 저장소 AIWorldBookStore<T> + DigFillDebt 영속화 (C0, G2·G3)
         ("PLACEDOBJ", PlacedObjectsTests.Run),   // 기지 설계 ②단계 N0 (Core/AIPlacedObjects.cs, AIPlacedObjectBook.cs): the placed-object ledger, origin ai / unknown, moved, a base read drops the gone rows, one note per PlaceSkill confirm
         ("PLACEOBSERVE", PlaceObserveTests.Run),   // 2026-11-23: PlaceSkill's pending observations (ObserveOnce) are code, not comment (합본 42682bff glued pending-1 onto a comment)
         ("BASEPLANMAP", () => BaseWidenTests.Off(BasePlanMapTests.Run)),   // 기지 넓히기 1차 X6: with SealFlow off (the flag-on words: BASEWIDENFLOW)   // 기지 설계 ①단계 B3 (Core/AIBasePlanMap.cs, Core/AIBasePlanRules.cs): the design map marks and window, Check 1~12, Fill, the path walk, the S2 dump's map text

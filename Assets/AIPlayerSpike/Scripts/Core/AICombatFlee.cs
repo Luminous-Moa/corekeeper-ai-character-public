@@ -1,6 +1,6 @@
 // AICombatFlee — 전투 스크립트 2a-2: running away (design 5.6), "cannot flee" (3.1), and which event a fight's end sends
 // (5.3, 9.6-7). Unity-free (core-tests CSN, CSE). The body that walks is S/AICombatFlee.cs (the combat skill holds an
-// AINavigator itself, plans with AITunnel.Plan walk-only — the precedents are KeepAwaySkill / RetreatSkill).
+// AIWalkStep itself and plans with AITunnel.Plan in walk-only mode).
 //
 // Where to (design 5.6's table). The move side's Heading(member) is NOT in this tree, so only the last row is reachable:
 // "no heading → the retreat point or an open tile away from the enemy, end Released(Escaped), never Deferred". Route()
@@ -167,28 +167,9 @@ public static class AICombatFlee
     public static CombatReleaseWhy StaleWhy(bool escaped, bool fleeing, bool allKilled)
         => fleeing || escaped ? CombatReleaseWhy.Escaped : allKilled ? CombatReleaseWhy.AllKilled : CombatReleaseWhy.ModeEnded;
 
-    // 검수 S4: the decision model fights the enemy it ran away from — its running skill is an attack, a single swing or an
-    // approach at that enemy (the keys "attack:<i>[:…]", "hit:<i>", "approach:<i>")
-    public static bool ModelFights(string skillKey, int foe)
-    {
-        if (string.IsNullOrEmpty(skillKey) || foe < 0) return false;
-        foreach (var head in new[] { "attack:", "hit:", "approach:" })
-        {
-            string k = head + foe;
-            if (skillKey == k || skillKey.StartsWith(k + ":", StringComparison.Ordinal)) return true;
-        }
-        return false;
-    }
-
     // design 6: the same enemy taken again within FleeReentrySeconds (30) of an escape from it — counted (cs-flee)
     public static bool Reentry(int lastFoe, float lastAt, int foe, float now, CombatScriptParams P)
         => foe >= 0 && foe == lastFoe && lastAt >= 0f && now - lastAt <= P.FleeReentrySeconds;
-    // 2026-11-15 검수 중5: no second health flight from the same enemy — the last HEALTH flight escaped from foe (lastFoe, at
-    // lastAt, my health then lastHp), it is the same enemy within HealthFleeRestSeconds and my health is not above lastHp.
-    // The caller (AIBrain's engage observation) lets the fight go to the decision model instead of running again; with my
-    // health risen, another enemy, or later, the leave runs as before (and with no way to run the cannot-flee row fights)
-    public static bool FleeRest(int lastFoe, float lastAt, int lastHp, int foe, int hp, float now, CombatScriptParams P)
-        => foe >= 0 && foe == lastFoe && lastAt >= 0f && now - lastAt <= P.HealthFleeRestSeconds && hp <= lastHp;
 
     // ---- P1a (전투 전종 설계 개정 2, 3.5.1-6, R2-I3): the escapes of HEALTH flights from one enemy — ONE count both take paths read
     // (the engage's and the leave of a fight the script does not hold). A health flight escaped from `foe` at `now`: the count

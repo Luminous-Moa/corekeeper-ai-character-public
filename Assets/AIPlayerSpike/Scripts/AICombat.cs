@@ -1,14 +1,13 @@
-// AICombat — combat support for the decision layer. Design: 행동설계 v2 §4·§5·§8; work
-// work/2026-11/2026-11-04-전투-선택지.md (session 코어키퍼-AI-캐릭터).
+// Combat observations, eating, retreat, motion boundaries and the test arena.
 //
 // - AIVitals: always on while the AI is present (goal or not). Samples health/hunger/position/nearby enemies every
 //   0.5 s, logs every down (health 0) and stand-up with position, health history, nearby enemies, the last choices
-//   and the observable cause; appends to AIPlayers/<world>/<member>/deaths.log (per character). Learns from observation: damage per hit of
-//   the held weapon (from the attack skill) and damage taken per enemy kind (health drops while one kind is the
+//   and the observable cause; appends to AIPlayers/<world>/<member>/deaths.log (per character). Reads historical damage per hit of
+//   the held weapon and records damage taken per enemy kind (health drops while one kind is the
 //   only enemy within 2.5 tiles). These are facts for the candidates, marked as observed estimates.
 // - AIItems: which items heal, from the game data (GivesConditionsWhenConsumedBuffer: HealthAddition,
 //   HealthAdditionPercentage, HealOverTime).
-// - EatSkill / KeepAwaySkill / RetreatSkill: actions the decision model can choose. They never start on their own.
+// - EatSkill: uses a specified food and observes the result.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -18,6 +17,28 @@ using Unity.Entities;
 using Unity.Mathematics;
 using Unity.Transforms;
 using UnityEngine;
+
+// How an attacked target ended (HEAD review item 6): a kill only when the death is seen.
+public static class AITargetEnd
+{
+    public static SkillEnd How(EntityManager em, Entity t, int hpLast, out string why)
+    {
+        if (em.Exists(t))
+        {
+            bool hasHp = em.HasComponent<HealthCD>(t);
+            int hp = hasHp ? em.GetComponentData<HealthCD>(t).health : -1;
+            bool destroyed = em.HasComponent<EntityDestroyedCD>(t) && em.IsComponentEnabled<EntityDestroyedCD>(t);
+            // review: the health must be read (hp -1 was "no health component", counted as a kill when being destroyed)
+            if (AIRunGate.KilledSeen(true, hasHp, hp)) { why = "처치"; return SkillEnd.Killed; }
+            if (em.HasComponent<Disabled>(t)) { why = "대상이 비활성(멀어져 게임이 멈춤, 죽음 아님)"; return SkillEnd.None; }
+            if (destroyed) { why = $"대상이 없어지는 중({(hasHp ? $"체력 {hp}" : "체력 못 읽음")}, 죽음 확인 못 함)"; return SkillEnd.None; }
+            if (!hasHp) { why = "대상의 체력을 읽을 수 없음(죽음 확인 못 함)"; return SkillEnd.None; }
+            why = $"대상 체력 {hp}"; return SkillEnd.None;
+        }
+        why = $"대상이 사라짐(죽음 확인 못 함, 마지막으로 본 체력 {hpLast})";
+        return SkillEnd.None;
+    }
+}
 
 public static partial class AIVitals
 {
@@ -44,7 +65,7 @@ public static partial class AIVitals
         // largest health taken to 0 in one hit, per kind; 전투-근접결함 re-review 3: the defense (-1 unknown: an old record) and max
         // health (0 unknown) at that hit — the record outlives the armor
         public readonly Dictionary<ObjectID, (int hp, int def, int max)> _lethal = new Dictionary<ObjectID, (int, int, int)>();
-        public string _hurtWhy = ""; public float _hurtWhyAt = -999f, _hurtLogAt = -999f;   // 실측결함수정3 N8
+        public float _hurtLogAt = -999f;   // 실측결함수정3 N8
         // 쓰러진 원인 (2026-11-11): every health drop of the last seconds with what did it (AIDownCause), the explosive
         // walls this AI broke or that vanished near it, the explosive walls near at the last sample, and the last down
         public readonly List<HurtHit> _hits = new List<HurtHit>();
@@ -144,7 +165,6 @@ public static partial class AIVitals
     private static Dictionary<ObjectID, float> _ate => S._ate;
     public static void NoteAte(ObjectID id, float now) { _ate[id] = now; }
     public static bool AteRecently(ObjectID id, float now, out float ago) { ago = 0f; if (!_ate.TryGetValue(id, out float t)) return false; ago = now - t; return true; }
-    public static IEnumerable<ObjectID> AteFoods() => _ate.Keys;
     // 검수 낮-9 (2026-11-16): seconds since any food was last eaten (-1: none) — the combat script waits for the buff of an eat
     // just done (AICombatDecide.EatJustAte)
     public static float LastAteAgo(float now) { float best = -1f; foreach (var t in _ate.Values) if (now >= t && (best < 0f || now - t < best)) best = now - t; return best; }
@@ -192,7 +212,7 @@ public static partial class AIVitals
     public static void Reset()
     {
         _hist.Clear(); _down = false; _prevHp = -1; Downs = 0; _choices.Clear();
-        S._hits.Clear(); S._blasts.Clear(); S._expNear.Clear(); S._lastDown = null; S._hurtWhy = ""; S._hurtWhyAt = -999f; S._evidenceErr = false;
+        S._hits.Clear(); S._blasts.Clear(); S._expNear.Clear(); S._lastDown = null; S._evidenceErr = false;
         S._lastDmgTick = -1; S._recordErr = false;
         S._bagAlive = null; S._gravesAlive = null; S._downLoss = null; S.Losses.Clear(); S.Graves.Clear();
         int askEnded = AIGraveAsk.Close(S.Asks, AIGraveAsk.StSessionEnd);   // 무덤 도움 요청: the connection ends, its open requests close
@@ -448,21 +468,6 @@ public static partial class AIVitals
     public const int BrokenKeyOffset = 1 << 24;
     public static ObjectID HitKey(ObjectID weapon, bool broken) => broken && weapon != ObjectID.None ? (ObjectID)((int)weapon + BrokenKeyOffset) : weapon;
 
-    // Called from the attack skill whenever the target's health changes (weapon = HitKey).
-    public static void RecordHit(ObjectID weapon, int damage, float now)
-    {
-        if (damage <= 0 || damage > 1000) return;
-        _hit.TryGetValue(weapon, out var h);
-        // the average follows the recent ~20 hits (it was over every hit ever: 607 hits of a sword that had broken
-        // kept a working sword at ~10/hit, ai2 Claude 2026-11-04)
-        if (h.n >= 20) { h.sum = (int)math.round(h.sum * 19f / h.n); h.n = 19; }
-        if (h.gapN >= 20) { h.gapMs = (int)math.round(h.gapMs * 19f / h.gapN); h.gapN = 19; }
-        if (h.n > 0 && now - h.lastT < 2f && now > h.lastT) { h.gapMs += (int)((now - h.lastT) * 1000f); h.gapN++; }
-        h.sum += damage; h.n++; h.lastT = now;
-        _hit[weapon] = h;
-        AIMemory.MarkDirty();
-    }
-
     // Observed average damage per hit with this weapon and seconds per hit (null when not observed yet).
     public static bool HitStats(ObjectID weapon, out float perHit, out float secPerHit)
     {
@@ -479,15 +484,6 @@ public static partial class AIVitals
     public static void LethalContext(ObjectID enemy, out int def, out int max) { def = -1; max = 0; if (S._lethal.TryGetValue(enemy, out var v)) { def = v.def; max = v.max; } }
     // the AI's defense now (the game's summarized Armor effect; -1 when it cannot be read)
     public static int Defense(World server, Entity player) { try { return EntityUtility.GetConditionEffectValue(ConditionEffect.Armor, player, server); } catch (Exception) { return -1; } }
-
-    // Observed seconds between consecutive hits from this enemy kind (n >= 1 interval).
-    public static bool TakenGap(ObjectID enemy, out float sec)
-    {
-        sec = 0f;
-        if (!S._takenGap.TryGetValue(enemy, out var g) || g.gapN < 1) return false;
-        sec = math.max(0.2f, g.gapMs / 1000f / g.gapN);
-        return true;
-    }
 
     // How many of this character's downs (its own deaths.log) this kind is counted for: a down written with its causes
     // ("by: […]", 2026-11-11 on) counts for the enemies among them — none when an explosion did it; an older line for
@@ -539,8 +535,6 @@ public static partial class AIVitals
 
     // 코어-안전지대 단계 3 recheck R1: health lost within `seconds` that a lower max health does not explain (hunger
     // lowers the max; AIBaseGuard.HurtBy)
-    // 전투 선택지정비 검수 고칠 것 3: the cause last read for a health drop (HurtWhy), "" when none within `within` s
-    public static string RecentHurtCause(float now, float within = 3f) => now - S._hurtWhyAt <= within ? S._hurtWhy : "";
     public static bool HurtRecently(float seconds, float now) => AIBaseGuard.HurtWithin(_hist.Count, i => _hist[i].t, i => _hist[i].hp, i => _hist[i].maxHp, seconds, now);
 
     public static void Tick(World server, Entity player, float now)
@@ -573,7 +567,6 @@ public static partial class AIVitals
             if (o.enemies.Count == 0)
             {
                 string why = HurtWhy(server, player, pos);
-                if (why != "") { S._hurtWhy = why; S._hurtWhyAt = now; }
                 if (now - S._hurtLogAt >= 1f) { S._hurtLogAt = now; AIPlayerSpikeMod.Log($"VITALS: hurt with no enemy in view: health {_prevHp} -> {h.health}; {(why != "" ? why : "no damage-over-time condition, no projectile within 4 tiles")}{(hit.Kind == "explosion" ? $"; explosion {hit.Name} ({hit.Src})" : "")}"); }
             }
         }
@@ -1084,17 +1077,13 @@ public static partial class AIVitals
     {
         _down = true; _downAt = now; Downs++;
         var dt = AIBody.TileOf(pos);
-        S._downLoss = new DownLoss { Down = Downs, At = now, X = dt.x, Z = dt.y };   // 실기 D9: counted at the stand-up
-        try { AIBaseTidyWatch.CarrierDown(AIAgent.Cur?.Name, dt); } catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: carrier down failed", e); }   // a base design move it carries → grave
+        S._downLoss = new DownLoss { Down = Downs, At = now, X = dt.x, Z = dt.y };
+        try { AIBaseTidyWatch.CarrierDown(AIAgent.Cur?.Name, dt); } catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: carrier down failed", e); }
         var hp = new List<string>();
         int step = math.max(1, _hist.Count / 8);
         for (int i = 0; i < _hist.Count; i += step) hp.Add($"{now - _hist[i].t:F0}s ago {_hist[i].hp}");
         string lastEnemies = _hist.Count > 0 ? _hist[_hist.Count - 1].enemies : "";
-        // 쓰러진 원인 (2026-11-11): the health drops of the last seconds summed by what did them (it was "적 근처" for any
-        // enemy in the last sample, however far, and "원인 모름" for an explosion). The enemies seen are said after it.
         var by = AIDownCause.By(S._hits, now);
-        // 검수 1-2: nothing explains this down and enemies of one kind only are within reach — that kind is named apart
-        // ("가까이 있던 적(때렸는지는 모름)") and the down is counted for it (not a cause)
         string near = "";
         List<string> seenNow = null;
         try
@@ -1104,39 +1093,28 @@ public static partial class AIVitals
             foreach (var e in o.enemies) if (e.dist <= AIDownCause.FoeReach) { kinds.Add(e.id.ToString()); if (nearText == "") nearText = $"{e.id} {e.dist:F1}칸"; }
             near = AIDownCause.NearFoe(by, kinds);
             if (near != "") near = nearText;
-            seenNow = AIDownCause.SeenNearestFirst(o.enemies.ConvertAll(e => (e.id.ToString(), e.dist)));   // 기억 정비 R3
+            seenNow = AIDownCause.SeenNearestFirst(o.enemies.ConvertAll(e => (e.id.ToString(), e.dist)));
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("vitals: near enemy at the down failed", e); }
         ExpCond condNow = null;
-        try { condNow = AIExperience.Cond(server, player); }   // 기억 정비 R3: the down's own moment
+        try { condNow = AIExperience.Cond(server, player); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("vitals: conditions at the down failed", e); }
         string nearKind = near == "" ? "" : near.Substring(0, near.IndexOf(' '));
-        string cause = AIDownCause.Sentence(S._hits, now, lastEnemies, hunger, near);
-        string when = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}";
-        var info = new DownInfo { Cause = $"{when} ({pos.x:F1},{pos.z:F1}) {cause}", By = by, TileX = dt.x, TileZ = dt.y, Near = nearKind };
-        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(lastEnemies, @"([A-Za-z]\w*) [\d.]+ hp-?\d+"))
-            if (!info.Seen.Contains(m.Groups[1].Value)) info.Seen.Add(m.Groups[1].Value);
+        string cause = AIDownCause.Sentence(S._hits, now, lastEnemies, hunger, near, by);
         string cur = AIBody.Current != null ? $"{AIBody.Current.Name} {AIBody.Current.Key}" : "없음";
-        // 기억 정비 R1·R3: the goal, the running skill and the last choice, the conditions and the enemies at this moment
-        info.Goal = AIDownCause.GoalAtDown(AIBrain.Goal != null && AIBrain.Goal.IsReal, AIBrain.Goal?.Text); info.Skill = cur;
-        info.Last = _choices.Count > 0 ? _choices[_choices.Count - 1] : ""; info.Cond = condNow; info.SeenNow = seenNow;
+        var built = AIDownLog.BuildDown(Downs, DateTimeOffset.UtcNow, pos.x, pos.z, hunger, hp, by, nearKind, cause, lastEnemies, cur, AIBrain.Goal?.Text, _choices);
+        var info = new DownInfo { Cause = built.InfoCause, By = by, TileX = dt.x, TileZ = dt.y, Near = nearKind, Goal = AIDownCause.GoalAtDown(AIBrain.Goal != null && AIBrain.Goal.IsReal, AIBrain.Goal?.Text), Skill = cur, Last = _choices.Count > 0 ? _choices[_choices.Count - 1] : "", Cond = condNow, SeenNow = seenNow };
+        info.Seen.AddRange(built.Seen);
         S._lastDown = info;
-        try { AIGrave.OnDown(AIDownCause.FirstName(by)); } catch (Exception e) { AIPlayerSpikeMod.LogError("vitals: grave recovery down count failed", e); }   // 무덤 회수 되풀이
-        S._hits.Clear(); S._hurtWhy = "";
-        string line = $"DOWN #{Downs} at ({pos.x:F1},{pos.z:F1}) hunger {hunger}; health [{string.Join(", ", hp)}]; {AIDownCause.ByLog(by, nearKind)}; cause: {cause}; running skill: {cur}; goal: {AIBrain.Goal.Text}; last choices: [{string.Join(" | ", _choices)}]";
-        AIPlayerSpikeMod.Log("VITALS: " + line);
-        AIPlayerSpikeMod.Reply($"AI 쓰러짐 #{Downs}: ({pos.x:F0},{pos.z:F0}), {cause}", ChatKind.Status);
-        AIPlanner.AddEvent($"쓰러짐({cause})");
+        try { AIGrave.OnDown(AIDownCause.FirstName(by)); } catch (Exception e) { AIPlayerSpikeMod.LogError("vitals: grave recovery down count failed", e); }
+        S._hits.Clear();
+        AIPlayerSpikeMod.Log(built.VitalsLogLine);
+        AIPlayerSpikeMod.Reply(built.ChatLine, ChatKind.Status);
+        AIPlanner.AddEventRecord(EventRecord.CombatPlayerDown(built.CauseFact), force: false);
         try
         {
             string w = AIPlayerSpikeMod.WorldId;
-            if (!string.IsNullOrEmpty(w))
-            {
-                // goals.check 대기 5.1: the line joins the lines in memory and the append goes to the record writer's thread (the
-                // same bytes: UTF-8 without BOM, as the old direct append wrote them here); a failed append is posted once more and said
-                var log = DownLogFor(w);
-                if (log != null) log.Add($"{when} {line}\n", AIRecords.Writer, m => AIPlayerSpikeMod.Log(m));
-            }
+            if (!string.IsNullOrEmpty(w)) DownLogFor(w)?.Add(built.Entry, built.DiskLine, AIRecords.Writer, m => AIPlayerSpikeMod.Log(m));
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("vitals: deaths.log write failed", e); }
     }
@@ -1144,14 +1122,19 @@ public static partial class AIVitals
 
 public static class AIItems
 {
-    private static readonly Dictionary<long, string> _cache = new Dictionary<long, string>();
+    private static readonly Dictionary<long, (string text, bool overTime)> _cache = new Dictionary<long, (string, bool)>();
 
     // "" when the item does not heal; otherwise a short description such as "즉시 체력 +30" or "12초 동안 체력 회복 5/…".
-    public static string HealInfo(World server, ObjectID id, int variation)
+    public static string HealInfo(World server, ObjectID id, int variation) => Heal(server, id, variation).text;
+
+    // true when the item gives the HealOverTime condition (read with HealInfo, one cache entry)
+    public static bool HealOverTime(World server, ObjectID id, int variation) => Heal(server, id, variation).overTime;
+
+    private static (string text, bool overTime) Heal(World server, ObjectID id, int variation)
     {
         long key = ((long)id << 16) | (uint)variation;
-        if (_cache.TryGetValue(key, out string c)) return c;
-        string res = "";
+        if (_cache.TryGetValue(key, out var c)) return c;
+        string res = ""; bool overTime = false;
         try
         {
             var em = server.EntityManager;
@@ -1170,7 +1153,7 @@ public static class AIItems
                             var cd = b[i].conditionDataContainer.conditionData;
                             if (cd.conditionID == ConditionID.HealthAddition) parts.Add($"즉시 체력 +{cd.value}");
                             else if (cd.conditionID == ConditionID.HealthAdditionPercentage) parts.Add($"즉시 체력 +{cd.value}%");
-                            else if (cd.conditionID == ConditionID.HealOverTime) parts.Add($"{cd.duration:F0}초 동안 체력 회복(값 {cd.value})");
+                            else if (cd.conditionID == ConditionID.HealOverTime) { parts.Add($"{cd.duration:F0}초 동안 체력 회복(값 {cd.value})"); overTime = true; }
                         }
                         res = string.Join(", ", parts);
                     }
@@ -1178,8 +1161,8 @@ public static class AIItems
             }
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError($"heal info for {id} failed", e); }
-        _cache[key] = res;
-        return res;
+        _cache[key] = (res, overTime);
+        return (res, overTime);
     }
 
     // 사실 수정 2026-11-09: the timed conditions running on the player now (ConditionsBuffer: removeTick against the server
@@ -1254,7 +1237,7 @@ public static class AIItems
         }
         return null;
     }
-    // The eat option's tail and the 내 상태 line part (사실 수정 2026-11-09)
+    // Match the current effect and remaining time to the food choice.
     public static string RunningTail(World server, Entity player, ObjectID id, int variation, List<(ConditionID id, int value, float left)> running)
     {
         var r = RunningOf(server, player, id, variation, running);
@@ -1262,30 +1245,6 @@ public static class AIItems
         float ago = AIVitals.AteRecently(id, Time.realtimeSinceStartup, out float a) && a <= r.Value.duration + 1f ? a : -1f;   // this AI ate it within the effect time
         return AIFoodEffectText.OptionTail(id.ToString(), r.Value.effect, r.Value.left, ago);
     }
-    public static string RunningStateLine(World server, Entity player)
-    {
-        var running = RunningConditions(server, player);
-        if (running.Count == 0) return "";
-        var found = new List<(string, string, float)>(); var seen = new HashSet<string>();
-        var em = server.EntityManager;
-        if (em.HasBuffer<ContainedObjectsBuffer>(player))
-        {
-            var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
-            for (int i = 0; i < buf.Length; i++)
-            {
-                var id = buf[i].objectID;
-                if (id == ObjectID.None || !seen.Add(id + ":" + buf[i].variation)) continue;
-                ObjectInfo info = PugDatabase.GetObjectInfo(id, buf[i].variation);
-                if (info == null || info.objectType != ObjectType.Eatable) continue;
-                var r = RunningOf(server, player, id, buf[i].variation, running);
-                if (r != null) found.Add((id.ToString(), r.Value.effect, r.Value.left));
-            }
-        }
-        // a food eaten last (no longer in the bag) still names its effect
-        foreach (var kv in S_AteFoods()) if (!seen.Contains(kv + ":0")) { var r = RunningOf(server, player, kv, 0, running); if (r != null && !found.Exists(f => f.Item1 == kv.ToString())) found.Add((kv.ToString(), r.Value.effect, r.Value.left)); }
-        return AIFoodEffectText.StateLine(found);
-    }
-    private static IEnumerable<ObjectID> S_AteFoods() => AIVitals.AteFoods();
 
     // Healing items in the inventory: (id, variation, count, info), one entry per kind.
     public static List<(ObjectID id, int variation, int count, string info)> HealingInInventory(World server, Entity player)
@@ -1342,7 +1301,7 @@ public static class AIItems
 
 // Eats one healing item: hold it, hold "second interact" (EatableSlot eats on secondInteractHeld). Done when the
 // item count drops by one; reports the health change 1 s later. If the request is not confirmed after 3 s, release
-// the input and report it to the model while watching the count, so a delayed response cannot cause another eat.
+// the input and keep watching the count so a delayed response cannot cause another eat.
 public class EatSkill : AISkill
 {
     private readonly ObjectID _id;
@@ -1350,6 +1309,7 @@ public class EatSkill : AISkill
     private int _slot, _countBefore, _hpBefore;
     private float _ateAt;
     private bool _enemyNear;   // 검수 고칠 것-2
+    public bool CombatOwned;
     public EatSkill(ObjectID id, int variation) { Name = "먹기"; _id = id; _variation = variation; Key = $"eat:{id}"; }
 
     private static int Count(World server, Entity player, ObjectID id)
@@ -1407,8 +1367,6 @@ public class EatSkill : AISkill
         return new BodyInput { slot = _slot, secondary = hold };
     }
 
-    // After eating (count dropped) the skill waits a fixed 1.0 s for the health change: that part is exact.
-    public override float EtaSeconds(World server, Entity player) => _ateAt > 0f ? math.max(0f, 1.0f - (Time.realtimeSinceStartup - _ateAt)) : -1f;
     // P1a (전투 전종 설계 3.5.1-5): seconds the secondary has been held with the food in the hand (-1: not yet, or already eaten) —
     // the combat script's leave lets such an eat finish first (AICombatScript.LeaveWaitsForEat)
     internal float HeldFor(float now) => _ateAt > 0f ? -1f : now - StartTime - 0.4f;
@@ -1425,7 +1383,7 @@ public class KeepAwaySkill : AISkill
     public const string FarKey = "away:far";   // the far keep-away (low health, no open way to the retreat point): FarDist from every enemy, FarSeconds at most
     public const float FarDist = 12f, FarSeconds = 6f;
     private readonly float _minDist, _maxSeconds;
-    private AINavigator _nav = new AINavigator();
+    private AIWalkStep _walk = new AIWalkStep();
     private int2 _to;
     public int2 To => _to;   // the tile it is going to now (for "same way as the running move" in the options)
     private ObjectID _id;
@@ -1508,7 +1466,7 @@ public class KeepAwaySkill : AISkill
     public override bool Start(World server, Entity player, float now)
     {
         if (!Nearest(server, player, out float d0, out _id, out float3 ep)) { Status = SkillStatus.Failed; Reason = "보이는 적이 없음"; return false; }
-        if (d0 >= _minDist) { Status = SkillStatus.Failed; Reason = $"가장 가까운 적과 이미 {d0:F1}칸 떨어져 있음"; return false; }
+        if (d0 >= _minDist) { Status = SkillStatus.Failed; SetFailure(FailureReasonFact.Fixed($"가장 가까운 적과 이미 {d0:F1}칸 떨어져 있음", "가장 가까운 적과 이미 #칸 떨어져 있음")); return false; }
         if (!PickTile(server, player, _minDist, out _to, out float gain, out _way, _offered)) { Status = SkillStatus.Failed; Reason = AIKeepAwayPick.NoTileReason; return false; }
         Facts.Add($"nearest enemy={_id} at ({ep.x:F1},{ep.z:F1}) d={d0:F1} to=({_to.x},{_to.y}) gain≈{gain:F1} way {(_way?.Count ?? 0)} tiles{(_offered.HasValue ? (_offered.Value.Equals(_to) ? " (the option's tile)" : $" (the option's ({_offered.Value.x},{_offered.Value.y}) no longer valid)") : "")}");
         _wayIdx = 0; _hop = -1;
@@ -1524,7 +1482,7 @@ public class KeepAwaySkill : AISkill
     // Keeps the distance for the whole duration (2026-11-04): it used to end as soon as the nearest enemy was 5 tiles
     // away (~1 s); in a chase the enemies came back at once, the next call picked an explore walk toward them and the
     // call after that keep-away again (away -> walk -> away ... 9 of 10 switches in Claude's 20.9 s fight, ai2 swarm1).
-    // Now it stays a running action the model can continue or leave: when an enemy comes within the distance again it
+    // While the skill runs, when an enemy comes within the distance again it
     // picks a new tile; it ends at the time cap, when no enemy is within combat range, or when no tile gets farther.
     // review fix 4: also when an enemy comes onto the rest of the way (a zone over its next tiles) it picks again or ends.
     private bool _reached;
@@ -1537,39 +1495,41 @@ public class KeepAwaySkill : AISkill
         if (d >= _minDist && !_reached) { _reached = true; AIVitals.NoteAway(_id, true); }
         if (now - StartTime > _maxSeconds) { if (!_reached) AIVitals.NoteAway(_id, false); return Finish(SkillStatus.Done, $"{_maxSeconds:F0}초 끝, 가장 가까운 적 {nid}와 {d:F1}칸"); }
         float2 meXZ = AIBody.Pos(server, player).xz;
-        // the way's progress: the tiles already reached
-        while (_way != null && _wayIdx < _way.Count - 1 && math.distance(meXZ, new float2(_way[_wayIdx + 1].x, _way[_wayIdx + 1].y)) < 0.6f) _wayIdx++;
+        bool inDoor = _walk.Active && _walk.InDoorStep;
+        if (!inDoor)
+            while (_way != null && _wayIdx < _way.Count - 1 && math.distance(meXZ, new float2(_way[_wayIdx + 1].x, _way[_wayIdx + 1].y)) < 0.6f) _wayIdx++;
         bool crossed = false;
         if (now - _zoneCheck >= 0.25f) { _zoneCheck = now; crossed = AIKeepAwayPick.PathCrossesZone(_way, _wayIdx + 1, Foes(server, player)); }
-        NavStatus st = NavStatus.Moving; float2 move = float2.zero;
-        bool final = _way == null || _wayIdx >= _way.Count - 1;
+        WalkStatus st = WalkStatus.Moving; BodyInput walkIn = BodyInput.Idle;
+        bool final = !inDoor && (_way == null || _wayIdx >= _way.Count - 1);
         if (!crossed && !final)
         {
-            int hop = AIKeepAwayPick.HopFor(_way.Count, _wayIdx, _hop);   // re-review 1: a new hop (and navigator) only once the current one is reached
-            if (hop != _hop) { _hop = hop; _nav.Dispose(server); _nav = new AINavigator(); _nav.Start(server, player, new int2(_way[hop].x, _way[hop].y), hop == _way.Count - 1 ? 0.5f : 0.35f, now); }
-            st = _nav.Tick(server, player, now, out move);
-            if (st == NavStatus.Arrived && hop < _way.Count - 1) { _wayIdx = hop; return new BodyInput { move = move, slot = -1 }; }   // a hop reached: the next one at the next tick
+            if (!inDoor)
+            {
+                int hop = AIKeepAwayPick.HopFor(_way.Count, _wayIdx, _hop);
+                if (hop != _hop) { _hop = hop; _walk.Stop(); _walk = new AIWalkStep(); _walk.Start(server, player, new int2(_way[hop].x, _way[hop].y), hop == _way.Count - 1 ? 0.5f : 0.35f, now); }
+            }
+            st = _walk.Step(server, player, now, out walkIn, holdSlot: -1);
+            if (st == WalkStatus.Moving && (inDoor || _walk.InDoorStep)) return walkIn;
+            if (st == WalkStatus.Arrived && _way != null && _hop >= 0 && _hop < _way.Count - 1) { _wayIdx = _hop; return walkIn; }
         }
-        else if (final) st = NavStatus.Arrived;
-        if (!crossed && (st == NavStatus.Arrived || st == NavStatus.Failed) && d >= _minDist) return BodyInput.Idle;   // far enough: hold here
-        if (crossed || st == NavStatus.Arrived || st == NavStatus.Failed || (d < _minDist - 1f && now - _lastPick >= 0.5f && math.distance(meXZ, (float2)_to) < 1.5f))
+        else if (final) st = WalkStatus.Arrived;
+        if (!crossed && (st == WalkStatus.Arrived || st == WalkStatus.Failed) && d >= _minDist) return BodyInput.Idle;
+        if (crossed || st == WalkStatus.Arrived || st == WalkStatus.Failed || (d < _minDist - 1f && now - _lastPick >= 0.5f && math.distance(meXZ, (float2)_to) < 1.5f))
         {
             if (now - _lastPick < 0.3f) return BodyInput.Idle;
             _lastPick = now;
-            if (!PickTile(server, player, _minDist, out int2 to, out _, out var way))
-            { if (!_reached) AIVitals.NoteAway(_id, false); return Finish(st == NavStatus.Failed ? SkillStatus.Failed : SkillStatus.Done, st == NavStatus.Failed ? _nav.FailWords(this, "이동 실패: ") : $"{AIKeepAwayPick.NoTileReason}, 가장 가까운 적 {nid}와 {d:F1}칸{(crossed ? "(적이 가는 길에 들어옴)" : "")}"); }
+            if (!PickTile(server, player, _minDist, out int2 to, out _, out var way)) { if (!_reached) AIVitals.NoteAway(_id, false); return st == WalkStatus.Failed ? FinishWalkFail(_walk, "이동 실패: ") : Finish(SkillStatus.Done, $"{AIKeepAwayPick.NoTileReason}, 가장 가까운 적 {nid}와 {d:F1}칸{(crossed ? "(적이 가는 길에 들어옴)" : "")}"); }
             _repicks++;
+            _walk.Stop();
             _to = to; _way = way; _wayIdx = 0; _hop = -1;
             if (crossed) AIPlayerSpikeMod.Log($"AWAY: an enemy came onto the way; new tile ({to.x},{to.y}), way {way?.Count ?? 0} tiles");
             return BodyInput.Idle;
         }
-        return new BodyInput { move = move, slot = -1 };
+        return walkIn;
     }
 
-    public override void Cleanup(World server) { _nav.Dispose(server); }
-
-    // Known end: the time cap (exact). Leaving combat range can end it earlier (not estimated).
-    public override float EtaSeconds(World server, Entity player) => math.max(0f, _maxSeconds - (Time.realtimeSinceStartup - StartTime));
+    public override void Cleanup(World server) { _walk.Stop(); }
 }
 
 // Retreat toward the retreat point (AIBaseInside.RetreatPoint: inside the main base's range, else the ring off its base point) along an open known route (no digging). Ends: arrived within
@@ -1580,7 +1540,6 @@ public class RetreatSkill : AISkill
     private readonly string _label;
     private AISkill _child;
     private float _clearSince = -1f;
-    private bool _lastLeg;
     private readonly bool _inside;   // the point is a walkable inside tile of the base (arrived = inside too; the walk passes doors, whoever hung them)
     public int2 Point => _point;
     private (int2 from, IReadOnlyList<int2> path) _offeredRoute;
@@ -1588,7 +1547,7 @@ public class RetreatSkill : AISkill
     public RetreatSkill(int2 point, string label, bool inside = false, (int2 from, IReadOnlyList<int2> path) offeredRoute = default)
     {
         Name = "물러나기"; _point = point; _label = label; _inside = inside; _offeredRoute = offeredRoute;
-        Key = $"retreat:{point.x},{point.y}";
+        SetWorkKey($"retreat:{point.x},{point.y}", FailureWorkKeyFact.AtTile("retreat:#,#", point.x, point.y));
     }
 
     internal static bool NeedsKnownFirstLeg(float3 pos, int2 point) => !AIVision.CanSee(pos, point) && !AITravel.KnownWalkable(point);
@@ -1601,31 +1560,23 @@ public class RetreatSkill : AISkill
             t => AIHomeCost.Live(server, tr, t, pos, blocked) >= 0, AITravel.KnownWalkable, out wp);
     }
 
-    private bool TryWalk(World server, Entity player, float now, float3 pos, int2 wp, bool lastLeg, bool segment, out string reason)
+    private bool TryWalk(World server, Entity player, float now, float3 pos, int2 wp, bool segment, out AISkill failedWalk)
     {
         float tolerance = AIFarDest.SegmentTolerance(segment);
         if (math.distancesq(pos.xz, (float2)wp) <= tolerance * tolerance) tolerance = AIFarDest.OldTolerance;
-        var walk = new GotoSkill(wp, _label, tolerance) { StartTime = now, StartPos = pos };
-        if (!walk.Start(server, player, now)) { reason = walk.Reason; return false; }
-        _child = walk;
-        _lastLeg = lastLeg;
-        _offeredWalk = false;
-        reason = "";
+        var walk = TunnelSkill.FastWalk(wp, _label, tolerance);
+        walk.StartTime = now;
+        walk.StartPos = pos;
+        if (!walk.Start(server, player, now)) { failedWalk = walk; return false; }
+        _child = walk; _offeredWalk = false; failedWalk = null;
         return true;
     }
 
-    private bool StartWalk(World server, Entity player, float now, float3 pos, int2 wp, bool lastLeg, bool segment = false)
-    {
-        if (TryWalk(server, player, now, pos, wp, lastLeg, segment, out string reason)) return true;
-        Finish(SkillStatus.Failed, "걷기 시작 실패: " + reason);
-        return false;
-    }
+    private bool StartWalk(World server, Entity player, float now, float3 pos, int2 wp, bool segment = false)
+    { if (TryWalk(server, player, now, pos, wp, segment, out var failedWalk)) return true; Finish(SkillStatus.Failed, Carry(failedWalk, "걷기 시작 실패: ")); return false; }
 
     private void DropOldPlans()
-    {
-        AIBodyPlans.Cancel(_oldDig); AIBodyPlans.Cancel(_oldOpen);
-        _oldDig = null; _oldOpen = null; _oldWaiting = false; _straightFailed = false;
-    }
+    { AIBodyPlans.Cancel(_oldDig); AIBodyPlans.Cancel(_oldOpen); _oldDig = null; _oldOpen = null; _oldWaiting = false; _straightFailed = false; _straightWalk = null; _straightEnd = SkillEnd.None; _straightStop = WalkStop.None; _straightStopFacts = null; }
 
     // Prefer a ready home-map leg. While it is being prepared, walk to the known point or along the offered route.
     private bool _provisional; private int _homeTryFrame = -1000;
@@ -1648,18 +1599,18 @@ public class RetreatSkill : AISkill
             if (!home.Reached || home.Way.Count > legTiles)
             {
                 var t = home.Way[math.min(home.Way.Count, legTiles) - 1];
-                wp = GotoSkill.RangeEnd(this, $"SKILL {Name}: {Key}", server, player, new int2(t.x, t.y), blocked, out _);
+                wp = TunnelSkill.RangeEnd(this, $"SKILL {Name}: {Key}", server, player, new int2(t.x, t.y), blocked, out _);
             }
             bool last = home.Reached && math.all(wp == _point);
             _provisional = false;
-            return StartWalk(server, player, now, pos, wp, last, !last);
+            return StartWalk(server, player, now, pos, wp, !last);
         }
         if (exactOnly) return true;   // keep the current provisional walk while the map is repaired
 
         bool wait = home.Kind == AIHomePath.Kind.Wait;
         bool needsWaypoint = NeedsKnownFirstLeg(pos, _point);
         if (needsWaypoint && TryKnownWaypoint(server, new AITileReader(server), pos, blocked, me, offered, out int2 first)
-            && TryWalk(server, player, now, pos, first, false, true, out _))
+            && TryWalk(server, player, now, pos, first, true, out _))
         {
             DropOldPlans();
             _provisional = wait;
@@ -1671,7 +1622,7 @@ public class RetreatSkill : AISkill
         if (!_provisional) return OldLeg(server, player, now);
         DropOldPlans();
         Facts.Add($"home map not ready ({home.Why}): walking straight to the point until it is");
-        return StartWalk(server, player, now, pos, _point, false);
+        return StartWalk(server, player, now, pos, _point);
     }
 
     // 모드성능 S5 (설계 5-1): the old way's two plans (the dig plan, then walk-only when it has a wall) on the path worker's combat lane,
@@ -1683,7 +1634,7 @@ public class RetreatSkill : AISkill
     // crossfill2 검수5 M6: that wait has a cap — a body plan waits at most 48 frames in the live runs 1~3 (PATH lines' body waitF max, 462 lines),
     // 2.4 s even at 20 fps; past StraightWaitSeconds (plans begun again and again: the table changed) the retreat ends with the facts
     internal const float StraightWaitSeconds = 3f;
-    private float _straightFailedAt; private string _straightWhy = ""; private WalkFailWords _straightWalk;   // the straight walk's failure, with its walk facts
+    private float _straightFailedAt; private string _straightWhy = "", _straightWhyShape = ""; private WalkFailWords _straightWalk; private SkillEnd _straightEnd; private WalkStop _straightStop; private WalkStopFacts _straightStopFacts;
     private bool OldLeg(World server, Entity player, float now)
     {
         float3 opos = AIBody.Pos(server, player); int2 ome = AIEdge.StandTile(server, opos);
@@ -1702,13 +1653,13 @@ public class RetreatSkill : AISkill
                 return true;
             }
             Facts.Add("the old leg's plans on the path worker: walking straight to the point until they are there");
-            return StartWalk(server, player, now, opos, _point, false);
+            return StartWalk(server, player, now, opos, _point);
         }
-        _oldWaiting = false; _straightFailed = false;
+        _oldWaiting = false; _straightFailed = false; _straightWalk = null; _straightEnd = SkillEnd.None; _straightStop = WalkStop.None; _straightStopFacts = null;
         if (_child != null) { try { _child.Cleanup(server); } catch { } _child = null; }
         // 검수 F1: walk only — the open known route, even when the dig plan would break a jar or a root object (or mine a
         // wall) as a shortcut; the dig plan is read only to say what blocks when no open route exists
-        var plan = _oldDig.Result; string why = _oldDig.Reason;
+        var plan = _oldDig.Result; string why = _oldDig.Reason, whyShape = _oldDig.ReasonShape;
         if (plan != null && !plan.Open && _oldOpen?.Result != null) plan = _oldOpen.Result;
         // crossfill2 검수5 I1 (HEAD 결정 2026-11-25): a pocket's leg goes back to the old edge leg, the option's rule
         // (TunnelPlan.RetreatWalk); none: the pocket's leg (no open way, below)
@@ -1716,18 +1667,19 @@ public class RetreatSkill : AISkill
         plan = TunnelPlan.RetreatWalk(plan, () => walkPlan);
         int2 planFrom = walkPlan != null && (ReferenceEquals(plan, walkPlan) || ReferenceEquals(plan, walkPlan.edgeLeg)) ? _oldOpen.Start : _oldDig.Start;
         _oldDig = null; _oldOpen = null;
-        // into the base past a door: the tile plan sees the closed door as blocked; the walk (AINavigator)
+        // into the base past a door: the tile plan sees the closed door as blocked; the walk (AIWalkStep)
         // opens and passes doors (whoever hung them), so walk to the point directly
         bool needsWaypoint = NeedsKnownFirstLeg(opos, _point);
         if ((plan == null || !plan.Open || plan.ShutLeg) && !needsWaypoint && _inside && !AIBaseInside.InShapeNow(server, player))
         {
             Facts.Add("no open tile route (a door on the way): walking to the point through doors (whoever hung them)");
-            return StartWalk(server, player, now, opos, _point, true);
+            return StartWalk(server, player, now, opos, _point);
         }
+        PrepareFailure(plan == null ? (string.IsNullOrEmpty(whyShape) ? why : whyShape) : $"열린 길 없음({plan.BlockCountFillShape()})");
         if (plan == null || !plan.Open) { Finish(SkillStatus.Failed, plan == null ? why : $"열린 길 없음({plan.BlockCountFill()})"); return false; }
-        // crossfill2 F1: a pocket's leg is no open way (the option's rule, TunnelPlan.WalkOpen: the home map had none, or this is not
-        // reached); a front gate's leg is walked to its end (the gate), not straight to the point past it
+        PrepareFailure($"열린 길 없음(아는 땅 끝 (#,#)에서 막힘: {(string.IsNullOrEmpty(plan.frontWordsShape) ? plan.frontWords : plan.frontWordsShape)})", $"({plan.gate.x},{plan.gate.y})");
         if (plan.ShutLeg) { Finish(SkillStatus.Failed, $"열린 길 없음(아는 땅 끝 ({plan.gate.x},{plan.gate.y})에서 막힘: {plan.frontWords})"); return false; }
+        PrepareFailure(null);
         if (plan.partial || needsWaypoint)
         {
             HashSet<int2> blocked;
@@ -1737,26 +1689,38 @@ public class RetreatSkill : AISkill
                 Finish(SkillStatus.Failed, "걷기 시작 실패: 지금 걸음을 시작할 아는 구간 없음");
                 return false;
             }
-            return StartWalk(server, player, now, opos, leg, false, true);
+            return StartWalk(server, player, now, opos, leg, true);
         }
         bool segment = plan.path.Count > AIRetreatWaypoint.LegTiles;
-        int2 wp = segment ? GotoSkill.RangeEnd(this, $"SKILL {Name}: {Key}", server, player,
+        int2 wp = segment ? TunnelSkill.RangeEnd(this, $"SKILL {Name}: {Key}", server, player,
             plan.path[AIRetreatWaypoint.LegTiles - 1], null, out _) : _point;
         bool last = math.all(wp == _point);
-        return StartWalk(server, player, now, opos, wp, last, !last && segment);
+        return StartWalk(server, player, now, opos, wp, !last && segment);
     }
 
-    private void WaitForOldLeg(float now, string reason, WalkFailWords walk = null)
+    private void WaitForOldLeg(float now, string reason, AISkill ended = null)
     {
-        _straightFailed = true; _straightFailedAt = now; _straightWhy = reason; _straightWalk = walk;
+        _straightFailed = true; _straightFailedAt = now; _straightWhy = reason;
+        _straightWhyShape = ended != null ? ended.ResolveFailure().Shape : reason;
+        _straightWalk = ended?.Walk; _straightEnd = ended?.End ?? SkillEnd.None;
+        _straightStop = ended?.Stop ?? WalkStop.None; _straightStopFacts = ended?.StopFacts;
         Facts.Add($"the straight walk cannot start or continue ({reason}): waiting for the old leg's plans");
     }
 
-    public override bool Start(World server, Entity player, float now)
+    private BodyInput FinishStraightWait()
     {
-        Facts.Add($"to {_label} ({_point.x},{_point.y})");
-        return NextLeg(server, player, now);
+        Stop = _straightStop; StopFacts = _straightStopFacts;
+        string tail = $"; 곧장 걷기가 길을 못 찾은 뒤 물러날 길 계획을 {StraightWaitSeconds:F0}초 기다렸으나 오지 않음";
+        string tailShape = "; 곧장 걷기가 길을 못 찾은 뒤 물러날 길 계획을 #초 기다렸으나 오지 않음";
+        if (_straightWalk != null)
+        {
+            string why = NoteWalk(WalkFailWords.Carry(_straightWalk, _straightWhy, "걷기 실패: ", tail, "걷기 실패: ", tailShape, null, null, _straightWhyShape));
+            return Finish(SkillStatus.Failed, why, _straightEnd);
+        }
+        return Finish(SkillStatus.Failed, FailureReasonFact.Fixed("걷기 실패: " + _straightWhy + tail, "걷기 실패: " + (_straightWhyShape ?? _straightWhy) + tailShape), _straightEnd);
     }
+
+    public override bool Start(World server, Entity player, float now) { Facts.Add($"to {_label} ({_point.x},{_point.y})"); return NextLeg(server, player, now); }
 
     public override BodyInput Tick(World server, Entity player, float now)
     {
@@ -1771,8 +1735,7 @@ public class RetreatSkill : AISkill
         if (_provisional && _child != null && Time.frameCount - _homeTryFrame >= 6 && AIHomePath.ReadyFor(AIEdge.StandTile(server, me), _point) && !NextLeg(server, player, now, true)) return BodyInput.Idle;
         if (_oldWaiting && (_child != null || _straightFailed) && (_oldDig == null || _oldDig.Done) && (_oldOpen == null || _oldOpen.Done) && !OldLeg(server, player, now)) return BodyInput.Idle;   // 모드성능 S5
         if (_child == null && _straightFailed)   // crossfill2 F1: standing while the old way's plans run (검수5 M6: at most StraightWaitSeconds)
-            return now - _straightFailedAt <= StraightWaitSeconds ? BodyInput.Idle
-                : Finish(SkillStatus.Failed, NoteWalk(WalkFailWords.Carry(_straightWalk, _straightWhy, "걷기 실패: ", $"; 곧장 걷기가 길을 못 찾은 뒤 물러날 길 계획을 {StraightWaitSeconds:F0}초 기다렸으나 오지 않음")));
+            return now - _straightFailedAt <= StraightWaitSeconds ? BodyInput.Idle : FinishStraightWait();
         if (_child == null && (!NextLeg(server, player, now) || _child == null)) return BodyInput.Idle;
         var bi = _child.Tick(server, player, now);
         if (_child.Status != SkillStatus.Running)
@@ -1789,7 +1752,7 @@ public class RetreatSkill : AISkill
             }
             if (!done && _oldWaiting)   // crossfill2 F1: the plans' leg decides
             {
-                WaitForOldLeg(now, r, ended.Walk);
+                WaitForOldLeg(now, r, ended);
                 return BodyInput.Idle;
             }
             if (!done) return Finish(SkillStatus.Failed, Carry(ended, "걷기 실패: "));
@@ -1798,22 +1761,9 @@ public class RetreatSkill : AISkill
     }
 
     public override void Cleanup(World server) { if (_child != null) { try { _child.Cleanup(server); } catch { } _child = null; } AIBodyPlans.Cancel(_oldDig); AIBodyPlans.Cancel(_oldOpen); _oldDig = _oldOpen = null; }
-
-    // Known end conditions: arriving within 2 tiles of the point on the last leg (straight distance at the measured walk
-    // speed), or the 2 s "no enemy within 10 tiles" wait once it has started. Otherwise unknown.
-    public override float EtaSeconds(World server, Entity player)
-    {
-        float eta = -1f;
-        float d = math.distance(AIBody.Pos(server, player).xz, (float2)_point);
-        if (_lastLeg && _child != null) eta = math.max(0f, d - 2f) / AIBody.WalkSpeed;
-        if (_clearSince >= 0f) { float c = math.max(0f, 2f - (Time.realtimeSinceStartup - _clearSince)); eta = eta < 0f ? c : math.min(eta, c); }
-        return eta;
-    }
 }
 
-// Motion boundaries (HEAD decision 2026-11-04, user question "판단속도는 최대로, 모션에 따른 판단속도 제한?"): Decisions
-// is still asked as fast as possible, but a switch to another action is applied only at a natural breakpoint of the
-// motion in progress, never in the middle of a swing, a one-tile step or eating (emergencies excepted, AIBrain).
+// Except in emergencies the script changes skills at a motion boundary.
 // The swing timing is the game's own effective value for this player right now, read every frame:
 // - EquipmentSlot.AttackWithItem (Pug.Other/EquipmentSlot.cs:248-253): cooldownTime = 0.4 s / max(1 + stat[40]/1000 +
 //   stat[65]/1000, 0.1) (SummarizedConditionEffectsBuffer: melee attack speed from gear, buffs, food, set bonuses), then
@@ -1837,7 +1787,7 @@ public static class AIMotion
         public readonly Dictionary<ObjectID, int> swings = new Dictionary<ObjectID, int>();
         public readonly Dictionary<ObjectID, float> cooldown = new Dictionary<ObjectID, float>();
         public bool boundary = true; public string mid = ""; public float swingLeft, swingLen;
-        public int swingSeq; public bool timerOk;   // swing starts seen so far; the game's swing timer could be read this frame (HitOnceSkill)
+        public int swingSeq;   // swing starts seen so far
         public int frame = -1;
     }
     private static State StateOf(AIAgent a) => a.Get<State>(AISlot.Motion);
@@ -1847,7 +1797,6 @@ public static class AIMotion
     public static string Mid => S.mid;            // what is in progress when not at a boundary ("" at a boundary)
     public static float SwingLeft => S.swingLeft; // seconds left of the current swing (0 = none)
     public static int SwingSeq => S.swingSeq;     // number of swing starts seen (a new swing increments it)
-    public static bool TimerOk => S.timerOk;      // the swing timer was readable this frame
 
     private static uint _tickRate;
     private static int _tickFrame = -1; private static bool _tickOk; private static Unity.NetCode.NetworkTick _tick;
@@ -1941,7 +1890,6 @@ public static class AIMotion
         float left = 0f, len = 0f; uint start = 0;
         try { swinging = Swing(server, player, out left, out len, out start); } catch (Exception e) { AIPlayerSpikeMod.LogError("motion: swing timer read failed", e); }
         s.swingLeft = swinging ? left : 0f; s.swingLen = len;
-        s.timerOk = ServerTick(server, out _) && (em.HasBuffer<SyncedPlayerSharedCooldownTimersCD>(player) || em.HasComponent<PlayerAttackCooldownCD>(player));
         if (start != 0 && (!s.hadStart || start != s.lastStart))
         {
             // a new swing started: observed interval since the previous one (per held item)
@@ -2201,14 +2149,8 @@ public static class AIArena
         int n = parts.Length >= 4 && int.TryParse(parts[3], out int nn) ? nn : 4;
         ObjectID kind = parts.Length >= 5 && Enum.TryParse(parts[4], out ObjectID k) ? k : ObjectID.MushroomEnemy;
         float r = parts.Length >= 6 && float.TryParse(parts[5], out float rr) ? rr : 5f;
-        // "... explore" (7th word): give this member the explore goal in the same frame, before the enemies appear, so
-        // the first decision of the fight already has the goal (A/B of the close-fight set; with the goal sent as a
-        // separate chat line ~5 s earlier the AI had walked 10 tiles away before the spawn)
+        // Apply the explore goal in the same frame as the test spawn.
         if (parts.Length >= 7 && (parts[6] == "explore" || parts[6] == "탐험")) AIBrain.SetGoal(server, player, GoalKind.Explore, ObjectID.None, "", 0, "host");
-        // "... kill" (7th word, combat stage 2 test ②): the close-fight input of this member gets the line "이번 교전 목표: 이 버섯
-        // 야수 처치(호스트 지시)." — a test switch only, no goal kind; every spawn sets or clears it
-        AIBrain.KillIntent = parts.Length >= 7 && (parts[6] == "kill" || parts[6] == "처치");
-        if (AIBrain.KillIntent) AIPlayerSpikeMod.Log("TEST-ONLY arena spawn: kill intent line on for this member's close fight");
         int cleared = add ? 0 : Clear(em);
         BlobAssetReference<PugDatabase.PugDatabaseBank> bank;
         using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<PugDatabase.DatabaseBankCD>()))

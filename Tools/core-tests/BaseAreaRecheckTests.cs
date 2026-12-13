@@ -286,7 +286,10 @@ public static class BaseAreaRecheckTests
               && s.Contains("const float NoticeOpenSec = 600f;") && s.Contains("NoticeNow());") && s.Contains("bool upper; using (AIAgent.Enter(who)) upper = AIPlanner.UpperUsable();"),
             "game: the notice — cleared on entering and leaving, open 10 min from when it was said (the host's line by its own time), the report's area_notice, the tail by the speaking member");
         Check(pl.Contains("&& AIBaseArea.NoticeOpen(AIWorldBaseSet.MainId, from.At);") && pl.Contains("AIWorldBaseRules.Gate(from, _baseOrdersApplied, noticeOpen);")
-              && ap.Contains("string reply = AIBaseArea.Redo(who?.Id, from, b?.Note, out changed);") && ap.Contains("evt?.Invoke(changed ? $\"기지 범위 다시 봄(호스트 지시 #{from?.Id})\" : \"기지 범위 다시 보기 안 함: \" + reply);"),
+              && ap.Contains("reply = AIBaseArea.Redo(who?.Id, from, b?.Note);")
+              && ap.Contains("evt?.Invoke(PolicyEventKind.BaseAreaRedo, orderId, reply);")
+              && AIReportEvents.RenderEvent(EventRecord.PolicyBaseArea(PolicyEventKind.BaseAreaRedo, 3, new BaseAreaReply(AIBaseAreaStop.Redo, BaseAreaReplyKind.Judged, true, trig: JudgeTrig.Merged, waiting: true), 1, 100, 1), 0, 0) == "기지 범위 다시 봄(호스트 지시 #3)"
+              && AIReportEvents.RenderEvent(EventRecord.PolicyBaseArea(PolicyEventKind.BaseAreaRedo, 3, new BaseAreaReply(AIBaseAreaStop.Redo, BaseAreaReplyKind.Judged, false, trig: JudgeTrig.Limited, waitSec: 0), 1, 100, 1), 0, 0) == "기지 범위 다시 보기 안 함: 기지 범위: 방금 다시 판단했음 — 1초 뒤 다시",
             "game: the answer's area_redo — the gate opened by the notice (area_redo only), applied through AIBaseArea.Redo with the note");
     }
 }

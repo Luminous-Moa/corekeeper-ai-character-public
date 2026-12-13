@@ -1,21 +1,16 @@
 # cs-retake — 전투 스크립트 2c-p 실기 장면: 1:1에 셋째 적이 끼었다 빠지면 스크립트가 그 싸움을 다시 맡는가(설계 design-2c.md 8.3,
 #   재검수 중-B; 구현 검수 review-2cp 중-4로 세 판) (2026-11-15). 구현 기록: 작업 세션 폴더의 work/2026-11/2026-11-15-원거리스크립트-설계/impl-2cp.md
 # 차림: 동검(CopperSword — 첫 동굴인이 오래 살게) + 철 방어구. 세 판이 같은 자리를 쓴다("arena go" 세 줄을 함께 바꾼다).
-# 판 A(cs-retake-pre, 맡기 전 붙들림): 동굴인 1, 4초 뒤 1 더(add), 그다음 AI를 푼다(둘 다 노리면 맡는 순간 ManyThreats).
-#   3초 뒤 둘째를 `arena drop`으로 치운다(gone → 바로 다시 맡음).
-#   기대: `COMBAT-SCRIPT safetyheld … why='안 맡음 — 나를 노리는 위협 2…' cat=⑥many` → `TEST-ONLY arena drop removed=1`
-#   → 같은 틀 안에 `COMBAT-SCRIPT retake … retakes=1` → `take … cat=①melee retakes=1` → 처치.
-# 판 B(cs-retake-mid, 맡은 중 붙들림): 동굴인 1로 AI를 풀어 1:1을 맡게 한 뒤(`take` 줄) 1.5초 뒤 둘째를 더한다.
-#   기대: `safetyheld … why='안전판 — …'`(스킬이 스스로 끝남, 이 때 round 줄은 안 나옴) → 3초 뒤 drop → `retake … retakes=1` → 처치.
-# 판 C(cs-retake-model, 판단모델이 둘째를 잡음 — drop 없음): 판 A처럼 둘을 만든 뒤 풀고 그대로 둔다. 둘째가 죽거나 표적을
-#   바꾸면 다시 맡는다 — 표적만 바꾼 귀환은 `RetakeStableSeconds`(2초) 동안 1:1이 이어진 뒤에만(`retake` 줄의 heldFor).
-# 판마다 볼 것: round 줄 `holds= ≤ 3`, `retakes= ≤ 2`(MaxRetakes — 넘으면 `release … 다시 맡기 한도`), `heldAtEnd=`.
-#   둘째가 AI를 노리지 않아 붙들림(safetyheld)이 없던 판, 첫 동굴인이 drop 전에 죽은 판은 세지 않고 다시 돌린다.
-#   예전(2b, SafetyRetakeOn=false)이면 `pass`/`release … 안전판` 뒤 그 싸움에 take가 다시 없다.
-# 통과(설계 12절 2c-p, 판 A·B 각 10판): retake 판 ≥ 9, drop 뒤 3초 넘게 AI 휘두르기(`COMBAT-SCRIPT swing`·판단모델 공격)가 없는 판 0.
-#   판 C는 holds/retakes 상한과 hold ↔ retake가 1~2초마다 되풀이되지 않는지(retake 사이 ≥ 2초)를 본다.
-# 11.3 줄(모든 판): `node Tools/combat-script-tally.mjs <Player.log> --scene cs-retake-pre`(… -mid, -model).
-# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬; combatwatch.on · combatmeasure.on 없음).
+# 판 A(cs-retake-pre). AI를 풀기 전에 동굴인 둘을 만든다. 둘이 모두 노리면 여럿을 맡는 `many take`를 확인한다.
+#   AI를 풀고 3초 뒤 둘째를 `arena drop`으로 치운다. `TEST-ONLY arena drop removed=1` 뒤 남은 적과의 싸움이 이어져야 한다.
+# 판 B(cs-retake-mid). 먼저 1:1 `take`를 확인한다. 1.5초 뒤 둘째를 더해 `many shift`로 넘어가는지 보고 3초 뒤 치운다.
+# 판 C(cs-retake-model). AI를 풀기 전에 둘을 만든 뒤 치우지 않는다. 둘째가 죽거나 표적을 바꾼 시각과 이후 행동을 본다.
+#   세 판 모두 같은 싸움 번호에서 위협 수, `many end`·`many shift`와 다음 공격, `round`의 처치·쓰러짐을 대조한다.
+#   실제 안전 보류(safetyheld)가 생긴 경우에만 `retake`와 heldFor를 확인한다. 표적만 바뀐 경우 1:1이 2초 이어져야 한다.
+#   round 줄의 holds ≤ 3, retakes ≤ 2, heldAtEnd를 확인한다. 둘째가 노리지 않았거나 첫째가 drop 전에 죽은 판은 다시 돌린다.
+#   판 A·B 각 10판에서 drop 뒤 남은 적에게 싸움을 이어가는 판은 9판 이상, 3초 넘게 멈춘 판은 0이어야 한다.
+#   node Tools/combat-script-tally.mjs <Player.log> --scene cs-retake-pre (판 B는 cs-retake-mid, 판 C는 cs-retake-model)
+# 스위치: AIPlayers\testcmds.on 사용. combatmeasure.on 없이 실행한다.
 # 적은 반경 100칸으로 치운다(그 안의 자연 적도 사라진다 — 끝나면 월드를 되돌린다).
 # 실행: /ai run cs-retake   멈추기: /ai run stop
 # 주의: equip·give … slot=N·take 줄은 입고 있던 장비와 그 칸의 물품, 가방의 무기·도구·음식을 없앤다(시험용 캐릭터로만).
@@ -120,7 +115,7 @@ wait 6
 mark end cs-retake-mid
 /ai gemini hold on
 
-# 판 C(판단모델이 둘째를 잡음): 판 A처럼 둘을 만들고 풀어 그대로 둔다(drop 없음)
+# 판 C는 둘째를 치우지 않고 표적 변화와 처치 뒤의 동작을 본다.
 /ai gemini take CavelingBread
 /ai gemini take Mushroom
 /ai gemini arena go -24 81 keep

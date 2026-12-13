@@ -106,28 +106,35 @@ public static partial class AIShare
         AIPlanner.UnusedRowApplied(item, where);   // 안 쓰는 물건 정리 X7a: the gear move this row carries (none: a bag row)
     }
     // it ended: done — the event 'tidy: …' (where it went); not done — the item is left out of this wait, an event
-    internal static void TidyErrandEnded(bool wait, bool ok, string why)
+    internal static void TidyErrandEnded(bool wait, bool ok, TidyFailKind failKind = TidyFailKind.SkillFailed, string skillReason = "")
     {
         var r = Bag; string item = r.DoingItem, where = r.DoingWhere; int n = r.DoingCount;
         if (!wait) r.T3Running = false;
         r.Doing = ""; r.DoingItem = ""; r.DoingWhere = "";
-        AIPlanner.UnusedRowEnded(ok);   // 안 쓰는 물건 정리 X7a: a gear row's move ended (its ledger)
+        AIPlanner.UnusedRowEnded(ok);
         if (item == "") return;
-        string role = RoleAt(where);
-        if (ok) { AIPlanner.AddEvent($"tidy: {item} {n} → {(role == "" ? "" : role + " ")}{Tile(where)}", true); TidyPut(item, where); }
+        if (ok) { AIPlanner.AddEventRecord(EventRecord.StorageTidyMoved(item, n, RoleFactAt(where), Tile(where)), force: true); TidyPut(item, where); }
         else
         {
             if (wait) AIPlanner.Cur.TidyWait.Failed.Add(item); else r.T3Failed.Add(item);
-            AIPlanner.AddEvent($"tidy: {item} 넣기 못 함 — {why}(이번 대기에서는 다시 넣지 않음)", true);
+            AIPlanner.AddEventRecord(EventRecord.StorageTidyFailed(item, failKind, skillReason), force: true);
         }
-        AIPlayerSpikeMod.Log($"{(wait ? "TIDYWAIT" : "SHARE " + AIAgent.Cur.Name + ": tidy T3")} row {item} {n} {where} {(ok ? "ok" : "failed: " + why)}");
+        string logWhy = failKind == TidyFailKind.NoChestRoute ? "넣을 상자 줄을 만들지 못함(길·자리)" : (skillReason ?? "");
+        AIPlayerSpikeMod.Log($"{(wait ? "TIDYWAIT" : "SHARE " + AIAgent.Cur.Name + ": tidy T3")} row {item} {n} {where} {(ok ? "ok" : "failed: " + logWhy)}");
     }
-    // me.bag_tidy (design 2-5, K7 me.bag_sort's form): "…" while an idle tidy errand runs; "" otherwise (always "" with chest sorting inactive)
-    internal static string BagTidyJson(Func<string, string> esc)
+    internal static void TidyErrandYield(bool wait)
+    {
+        var r = Bag;
+        if (!wait) r.T3Running = false;
+        r.Doing = "";
+        r.DoingItem = "";
+        r.DoingWhere = "";
+        AIPlanner.UnusedRowYield();
+    }
+    internal static string CaptureBagTidyDoing()
     {
         if (!AITestSwitches.ChestSortActive) return "";
-        string d = Bag.Doing;
-        return d == "" ? "" : $"\"bag_tidy\":\"{esc(d)}\",";
+        return Bag.Doing ?? "";
     }
     static string Tile(string where) => AIPlanCode.TileOf(where, out int x, out int y) ? $"{x},{y}" : where ?? "";
 
@@ -192,15 +199,8 @@ public static partial class AIShare
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("bag tidy: stored_special failed", e); return null; }
         foreach (var f in found) led.Stored[f.item] = f.where;
-        foreach (var g in gone) { led.Stored.Remove(g); AIPlanner.AddEvent($"tidy: 상자에 넣었던 {g}이(가) 본 기지 상자에서 안 보임 — 넣은 귀한 물건 목록에서 뺌", true); }
+        foreach (var g in gone) { led.Stored.Remove(g); AIPlanner.AddEventRecord(EventRecord.StorageTidySpecialMissing(g), force: true); }
         return found;
-    }
-    // the me.stored_special part from StoredSpecialGather's rows ("" none)
-    internal static string StoredSpecialJson(List<(string item, int n, string where)> found, Func<string, string> esc)
-    {
-        if (found == null) return "";
-        string line = AIBagTidy.StoredLine(found);
-        return line == "" ? "" : $"\"stored_special\":\"{esc(line)}\",";
     }
     // 재검수 3 사소-2: the put rows' chests (the role and tile, as the bag / soon rows) — read only for a report that carries them
     internal static void PutRowsTo(World w, Entity p, List<AIBagTidy.Row> put)
@@ -210,20 +210,12 @@ public static partial class AIShare
         foreach (var r in put)
             try { if (Enum.TryParse(r.Item, out ObjectID id)) { var spot = DepositChestIn(w, p, id, m.X, m.Y, main); if (spot != null) { string role = RoleAt(spot.Key); r.To = (role == "" ? "" : role + " ") + Tile(spot.Key); } } } catch { }
     }
-    // the bag's kinds to ask about outside the main base (2-4 ③: three or more → stash_hint), their signature
-    internal static string AskKindsSig(World w, Entity p, out int count)
+    static string RoleAt(string where) => RoleFactAt(where).Text;
+    static ChestRoleFact RoleFactAt(string where)
     {
-        count = 0; var l = new List<string>();
-        if (!AITestSwitches.ChestSortActive || w == null) return "";
-        foreach (var kv in TidyBag(w, p, true)) if (AIShareRules.AskKind(KindOn(w, kv.Key))) l.Add(kv.Key.ToString());
-        l.Sort(string.CompareOrdinal); count = l.Count;
-        return string.Join(",", l);
-    }
-    static string RoleAt(string where)
-    {
-        if (!AIPlanCode.TileOf(where, out int x, out int y)) return "";
+        if (!AIPlanCode.TileOf(where, out int x, out int y)) return ChestRoleFact.None;
         var c = AIBase.KnownChests().Find(k => k.tile.x == x && k.tile.y == y);
-        return c == null ? "" : ChestRoleWord(c.id, x, y).Trim();
+        return c == null ? ChestRoleFact.None : ChestRoleOf(c.id, x, y);
     }
 
     // 안 쓰는 물건 정리 X2 ① (design 2-3, 검수 M3 · 재검수 L3-3): the new plan's front at the main base — the stash and the foretold torch /
@@ -289,7 +281,7 @@ public static partial class AIShare
             if (!AIShareRules.IsGearKind(t.Kind)) t.Stash = led.KeepFor(t.Item, planSource, now);
             t.Foretold = led.Foretold(t.Item, now);
             if (trigger != null && t.Stash != AIBagStash.NoStash && t.Stash >= 0 && t.PlanNeed > 0 && t.Bag > t.Stash && m.Said.Add("stash-need:" + planSource + ":" + t.Item))
-                AIPlanner.AddEvent($"stash: {t.Item} {Math.Min(t.Bag, t.PlanNeed + t.Stash)} 남김 — 남은 단계가 씀");
+                AIPlanner.AddEventRecord(EventRecord.StorageStashPlanKept(t.Item, Math.Min(t.Bag, t.PlanNeed + t.Stash)), force: false);
         }
     }
     // 안 쓰는 물건 정리 X1 (design 2-1 갈래 가리기): the kind with chest sorting active — gear first (its own answer, never stash), the Special items

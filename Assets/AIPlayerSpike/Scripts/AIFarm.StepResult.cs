@@ -11,7 +11,7 @@ using Unity.Mathematics;
 
 public static partial class AIFarm
 {
-    sealed class AreaVerdictNow { public AIAreaVerdict Count; public string Basis, Ground; }
+    sealed class AreaVerdictNow { public AIAreaVerdict Count; public string Basis; public (string tiles, string layers) Ground; }
     // per goal object (a goal is one character's): the last judgement of its range that found it done
     static readonly ConditionalWeakTable<AIGoal, AreaVerdictNow> _areaVerdicts = new ConditionalWeakTable<AIGoal, AreaVerdictNow>();
 
@@ -44,9 +44,35 @@ public static partial class AIFarm
                 if (dug == null && (l.tileType == TileType.dugUpGround || l.tileType == TileType.wateredGround)) dug = ((Tileset)l.tileset).ToString();
                 else if (ground == null && l.tileType == TileType.ground) ground = ((Tileset)l.tileset).ToString();
             }
+            if (dug == null && ground == null && !tr.Loaded(t, out _)) return null;
             res.Add((t.x, t.y, dug ?? ground ?? "-"));
         }
         return res;
+    }
+
+    // Records AreaVerdictNote for non-range countless farm steps with remaining not-done tiles so
+    // AIGoals.EndGoal(StepPath.Finished) -> AreaVerdictFor -> StepPath.AreaEnd delivers blocked n/m.
+    internal static void RecordAreaVerdictForScript(World server, Entity player, AIGoal g, LifeSelection request, Snap snap, List<int2> held, List<int2> rootLeft, string text)
+    {
+        if (g == null) return;
+        var area = new List<int2>();
+        var seen = new HashSet<int2>();
+        void Add(int2 t) { if (seen.Add(t)) area.Add(t); }
+
+        if (g.mode == "hoe")
+        {
+            foreach (var t in AreaTiles(g.where)) Add(t);
+        }
+        else if (snap != null)
+        {
+            string upper = GoalWhere(request);
+            foreach (var t in snap.field)
+                if (InWhere(t, request?.Where) && InWhere(t, upper)) Add(t);
+        }
+        if (held != null) foreach (var t in held) Add(t);
+        if (rootLeft != null) foreach (var t in rootLeft) Add(t);
+
+        AreaVerdictNote(server, player, g, request, snap, area, held ?? new List<int2>(), rootLeft ?? new List<int2>(), text ?? "");
     }
 
     // The goal's end reads the range's verdict: the step result is AreaEnd with its n/m and tiles (false: not a judged range step)

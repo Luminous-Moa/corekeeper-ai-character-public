@@ -1,12 +1,4 @@
-// The read window (scene replay 설계 3판 2.4): the one way generation code reads the game. Core code asks IAIWorld for
-// raw facts by key; the game's AILiveWorld answers from the live game with the value pinning of user decision 5, the
-// replay's AIReplayWorld answers from a recorded scene. Values are canonical text (int: invariant decimal, float:
-// AIFmt.Raw, bool: "1"/"0", text as it is), so a value reads back the same on every runtime.
-// Pinning (2.4, 결정 5): within one preparation a snapshot key answers its value at the observation, a mod-state key the
-// view at the preparation's memRev (S0w), any other key the value it had when first read (recorded in "reads").
-// The scene keeps W = { obs, reads, calc, memRev } (AIWorldRecord); the replay answers obs → memory journal (S0w) →
-// reads, and a key found nowhere is missing(X) (a leak when the same code rebuilds, 3.1).
-// Query partials per area: AIWorld.<area>.cs names that area's keys (and its typed reads) so parallel work does not meet.
+// Live preparation window and the canonical values kept in calculation records.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -14,7 +6,7 @@ using System.Text;
 
 public interface IAIWorld
 {
-    /// <summary>The canonical text of a key; null when this world has no value for it (replay: missing).</summary>
+    /// <summary>The canonical text of a key; null when this world has no value for it.</summary>
     string Get(string key);
 }
 
@@ -73,7 +65,7 @@ public static partial class AIWorldKeys
     /// <summary>
     /// The wide W keys of S0w (설계 3판 2.3): "s:<AIWFields key>" an S field of the per-character state, "w." a fact of
     /// the observation (w.me.*, w.bag.*, w.ent.*, w.view.*, w.time.*, w.set.*), "mem:<AIWFields key>|<entry>" an entry of
-    /// an M field at the scene's memRev, "tile:x,y" a tile's layers ("type.set,…"; in view: at the observation).
+    /// an M field at the observation's memRev, "tile:x,y" a tile's layers ("type.set,…"; in view: at the observation).
     /// </summary>
     public static class Wide
     {
@@ -104,7 +96,7 @@ public static partial class AIWorldKeys
     }
 }
 
-/// <summary>The W part of a scene (2.1): the observation snapshot, the first reads, the calculation references.</summary>
+/// <summary>The observation snapshot, first reads and calculation references of a preparation.</summary>
 public sealed class AIWorldRecord
 {
     // 1 (S0b): obs, reads, calc, memRev, pinOff. 2 (S0w): the tile view (rect, rev at the observation, rev at the
@@ -119,7 +111,7 @@ public sealed class AIWorldRecord
     public readonly List<KeyValuePair<string, string>> Reads = new List<KeyValuePair<string, string>>();
     public readonly List<AICalcRef> Calc = new List<AICalcRef>();
     public long MemRev = -1;
-    public bool PinOff;   // TEST ONLY pin.off: values were read live (every read is in Reads, in order); not an exact replay
+    public bool PinOff;   // Legacy records can contain a sequence of unpinned reads.
     // S0w: the tiles. In the view rectangle [X0..X1]×[Y0..Y1] a tile answers the tile journal at TileRev (its value at
     // the observation); outside it at TileRevEnd (its first read, recorded in the journal by then) unless TileOverride
     // has it (a first read the journal had changed again by the send). TileRev < 0: no tiles recorded.
@@ -137,7 +129,7 @@ public sealed class AIWorldRecord
 
     public bool InView(int x, int y) => TileRev >= 0 && x >= X0 && x <= X1 && y >= Y0 && y <= Y1;
 
-    /// <summary>A copy (the background writer adds the wide parts to it while the game keeps the window).</summary>
+    /// <summary>Copy the recorded snapshot and reads.</summary>
     public AIWorldRecord Copy()
     {
         var r = new AIWorldRecord { MemRev = MemRev, StateRev = StateRev, PinOff = PinOff, TileRev = TileRev, TileRevEnd = TileRevEnd, X0 = X0, Y0 = Y0, X1 = X1, Y1 = Y1 };
@@ -233,7 +225,7 @@ public sealed class AIWorldRecord
     }
 }
 
-/// <summary>A scene's reference to a calculation record (2.5 (나)): which calculation, how old, how far the AI moved since.</summary>
+/// <summary>A preparation's reference to a calculation record (2.5 (나)): which calculation, how old, how far the AI moved since.</summary>
 public sealed class AICalcRef
 {
     public string Id = "";
@@ -250,10 +242,7 @@ public sealed class AICalcRef
 }
 
 /// <summary>
-/// A calculation record (2.5 (나), the .calc.jsonl.gz lines): a calculation whose result outlives one decision (the
-/// explore frontier search, long route plans) is its own small "preparation": it reads through the window with the same
-/// pinning, and keeps its start, memRev, snapshot reference and first reads. A scene names it by id (AICalcRef); the
-/// replay runs the calculation again with the new code. S0 fixes the format; the explore area fills it (W1, worker C).
+/// A calculation record keeps the original timestamp, memory revision, arguments and observations.
 /// </summary>
 public sealed class AICalcRecord
 {
@@ -300,76 +289,5 @@ public sealed class AICalcRecord
         foreach (var kv in w.Obs) r.World.Obs[kv.Key] = kv.Value;
         r.World.Reads.AddRange(w.Reads); r.World.Calc.AddRange(w.Calc); r.World.MemRev = w.MemRev; r.World.PinOff = w.PinOff;
         return r;
-    }
-}
-
-/// <summary>
-/// The replay's window (2.4): a recorded W answers. Order: an override of a variant run, the observation snapshot, the
-/// tiles (in view: the tile journal at the observation's revision; outside: an override, else the journal at the send's
-/// revision), the memory journal at memRev ("mem:" keys: absent there = "" when the journal covers memRev), the first
-/// reads. A key found nowhere is missing; Missing lists them (unrecorded-read / leak, 3.1).
-/// </summary>
-public sealed class AIReplayWorld : IAIWorld
-{
-    readonly AIWorldRecord _w;
-    readonly AIJournal _tiles, _mem, _sdef, _state;
-    readonly Dictionary<string, string> _reads = new Dictionary<string, string>(StringComparer.Ordinal);
-    public readonly List<string> Missing = new List<string>();
-    /// <summary>Overrides for a variant run (rebuild --set key=value): answered before the record.</summary>
-    public readonly Dictionary<string, string> Set = new Dictionary<string, string>(StringComparer.Ordinal);
-
-    /// <param name="journals">the play's journals up to this scene (AIScenePlay); null: a scene read alone</param>
-    public AIReplayWorld(AIWorldRecord w, AIJournals journals = null, string agent = null)
-    {
-        _w = w ?? new AIWorldRecord();
-        _tiles = journals?.Tiles;
-        _sdef = journals?.SDef;
-        _mem = journals != null && agent != null && journals.Mem.TryGetValue(agent, out var m) ? m : null;
-        _state = journals != null && agent != null && journals.State.TryGetValue(agent, out var st) ? st : null;
-        foreach (var kv in _w.Reads) if (!_reads.ContainsKey(kv.Key)) _reads[kv.Key] = kv.Value;   // the first read is the pinned value
-    }
-
-    /// <summary>2차 수정: the text of a state key at a revision of the state journal (a split field composed from its entries).</summary>
-    public static string StateTextAt(AIJournal state, string key, long rev, string value)
-    {
-        if (!AIWStateParts.IsMarker(value) || state == null) return value;
-        string prefix = key + "|";
-        var raw = state.EntriesAt(rev, prefix);
-        var entries = new List<KeyValuePair<string, string>>(raw.Count);
-        foreach (var kv in raw) entries.Add(new KeyValuePair<string, string>(kv.Key.Substring(prefix.Length), kv.Value));
-        return AIWStateParts.Compose(value, entries);
-    }
-
-    public string Get(string key)
-    {
-        if (Set.TryGetValue(key, out var o)) return o;
-        if (_w.Obs.TryGetValue(key, out var v)) return v;
-        if (key.StartsWith(AIWorldKeys.Wide.State, StringComparison.Ordinal) && _w.StateRev >= 0)
-        {
-            // the state journal at the observation's revision; a field not there had its default (sdef). S0 code review
-            // F4: only when the journal covers that revision — a lost or missing revision is missing, never the default
-            if (_state != null && _state.KnownAt(_w.StateRev))
-            {
-                v = _state.At(key, _w.StateRev) ?? _sdef?.Current(key);
-                // 2차 수정: a split field (marker) is composed from its entries at that revision
-                if (v != null) return StateTextAt(_state, key, _w.StateRev, v);
-            }
-        }
-        if (AIWorldKeys.Wide.ParseTile(key, out int x, out int y))
-        {
-            string e = AIWorldKeys.Wide.TileEntry(x, y);
-            if (!_w.InView(x, y) && _w.TileOverride.TryGetValue(e, out v)) return v;
-            long trev = _w.InView(x, y) ? _w.TileRev : _w.TileRevEnd;
-            if (_tiles != null && _w.TileRev >= 0 && _tiles.KnownAt(trev))   // F3: a revision lost lines touched is not known
-            {
-                v = _tiles.At(e, trev);
-                if (v != null) return v;
-            }
-        }
-        else if (key.StartsWith(AIWorldKeys.Wide.Mem, StringComparison.Ordinal) && _mem != null && _w.MemRev >= 0 && _mem.KnownAt(_w.MemRev))
-            return _mem.At(key.Substring(AIWorldKeys.Wide.Mem.Length), _w.MemRev) ?? "";
-        if (_reads.TryGetValue(key, out v)) return v;
-        if (!Missing.Contains(key)) Missing.Add(key);
-        return null;
     }
 }

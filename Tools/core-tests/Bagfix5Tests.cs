@@ -1,5 +1,5 @@
 // BF5 — 가방상자 실기 4판 (bagfix3 7b11756e, 2026-11-11, work/2026-11/2026-11-10-가방상자-실기2/analysis-4.md): the Unity-free
-// rules and the wiring of the fixes. The menus run in Tools/inventory-menu-tests (Bagfix5*), the life page in
+// rules and the wiring of the fixes. The direct inventory rows run in Tools/inventory-menu-tests (DirectRowCases), the life page in
 // Tools/life-craft-tests (Bagfix5Life*).
 using System;
 using System.IO;
@@ -7,48 +7,46 @@ using System.IO;
 public static class Bagfix5Tests
 {
     static string Src(string name) => Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", name));
+    static string Between(string s, string a, string b) { int i = s.IndexOf(a, StringComparison.Ordinal); if (i < 0) return ""; int j = s.IndexOf(b, i, StringComparison.Ordinal); return j < 0 ? "" : s.Substring(i, j - i); }
     public static void Run()
     {
-        CloseNotice7();
+        LifeResultAttribution();
         ConnectDown8();
         RecoverySlot9();
         PlaceArea3();
-        KeptEndWords();
         FullVerdictEdge();
         AreaMemoryLasting();
         BodyDidSomething();
         DirectLeads();
     }
 
-    // 실기5 고칠 것 4: the goal chest's direct errand leads the choice list (wiring; the leaf itself runs in
-    // Tools/inventory-menu-tests Bagfix5DirectFromStart)
+    // 실기5 고칠 것 4: the goal chest's direct errand leads the choice list (wiring; the errand itself runs in
+    // Tools/inventory-menu-tests DirectFirstSupply)
     static void DirectLeads()
     {
         string loop = Src("AIBrain.Loop.cs"), menu = Src("AIInventoryMenu.cs");
-        int add = loop.IndexOf("ordinary.AddRange(menu);", StringComparison.Ordinal), lead = loop.IndexOf("AIFieldChoices.LeadAfterCombat(ordinary, AIInventoryMenu.IsGoalChestDirect,", StringComparison.Ordinal),
-            val = loop.IndexOf("for (int i = 0; i < ordinary.Count; i++) ordinary[i].value = AIRequestText.Value(i);", add < 0 ? 0 : add, StringComparison.Ordinal);
+        int add = loop.IndexOf("ordinary.Add(first);", StringComparison.Ordinal), lead = loop.IndexOf("AIFieldChoices.LeadAfterCombat(ordinary, AIInventoryMenu.IsGoalChestDirect,", StringComparison.Ordinal),
+            done = loop.IndexOf("return ordinary;", add < 0 ? 0 : add, StringComparison.Ordinal);
         int last = loop.IndexOf("AIFieldChoices.LeadAfterCombat(candidates, AIInventoryMenu.IsGoalChestDirect,", StringComparison.Ordinal), exits = loop.IndexOf("AIFieldChoices.ExitsFirst(candidates,", StringComparison.Ordinal);
-        Program.Check(add > 0 && lead > add && val > lead && last > 0 && exits > last && loop.Contains("|| c.kind == \"continue\" || AIInventoryMenu.IsGoalChestDirect(c));"),
-            "BF5 B4a. wiring: the goal chest's direct errand is led (after the combat options) where the bag choices are added and again just before the exits are placed, and the exits stay behind it");
+        Program.Check(add > 0 && lead > add && done > lead && last > 0 && exits > last && loop.Contains("|| c.kind == \"continue\" || AIInventoryMenu.IsGoalChestDirect(c));"),
+            "BF5 B4a. wiring: the goal chest's direct errand is led (after the combat options) where it is added and again just before the exits are placed, and the exits stay behind it");
         // 검수 B-1: the order on real lists with the build's own predicates — combat options or none × a waiting corridor run's exits or none
-        var leadRule = typeof(AIFieldChoices).GetMethod("LeadAfterCombat");
         Func<string[], string> order = kinds =>
         {
             var rows = new System.Collections.Generic.List<(string kind, string key)>();
             foreach (var k in kinds) rows.Add(k == "exit" ? ("travel_turn", "travel:turn:1") : k == "restart" ? ("explore", "travel:restart:1:0,1") : k == "leaf" ? ("inventory", "LEAF") : (k, k));
             Func<(string kind, string key), bool> isLeaf = r => r.key == "LEAF", isCombat = r => AIFieldChoices.IsCombat(r.kind, r.key);
-            if (leadRule != null) leadRule.MakeGenericMethod(typeof((string kind, string key))).Invoke(null, new object[] { rows, isLeaf, isCombat });
-            else { int i = rows.FindIndex(r => isLeaf(r)); if (i > 0) { var l = rows[i]; rows.RemoveAt(i); rows.Insert(0, l); } }   // the first fix (index 0), to show what fails
-            AIFieldChoices.ExitsFirst(rows, r => AIFieldChoices.IsExitChoice(r.kind, r.key), r => isCombat(r) || r.kind == "continue" || leadRule != null && isLeaf(r));
+            AIFieldChoices.LeadAfterCombat(rows, isLeaf, isCombat);
+            AIFieldChoices.ExitsFirst(rows, r => AIFieldChoices.IsExitChoice(r.kind, r.key), r => isCombat(r) || r.kind == "continue" || isLeaf(r));
             return string.Join(" ", rows.ConvertAll(r => r.key == "LEAF" ? "leaf" : r.kind == "travel_turn" ? "exit" : r.key.StartsWith("travel:restart") ? "restart" : r.kind));
         };
-        string a1 = order(new[] { "attack", "retreat", "continue", "eat", "exit", "exit", "explore", "inventory_menu", "leaf" }),
-            a2 = order(new[] { "continue", "eat", "exit", "restart", "inventory_menu", "leaf" }),
-            a3 = order(new[] { "attack", "continue", "eat", "explore", "inventory_menu", "leaf" }),
-            a4 = order(new[] { "life", "explore", "explore", "inventory_menu", "leaf" });
-        Program.Check(a1 == "attack retreat leaf continue exit exit eat explore inventory_menu", "BF5 B4c. combat options and a waiting corridor run: combat, the leaf, continue, the exits, the rest — " + a1);
-        Program.Check(a2 == "leaf continue exit restart eat inventory_menu", "BF5 B4d. no combat, a waiting corridor run: the leaf first, continue, the exits, the rest — " + a2);
-        Program.Check(a3 == "attack leaf continue eat explore inventory_menu", "BF5 B4e. combat options, no exits: the leaf right after them — " + a3);
+        string a1 = order(new[] { "away", "retreat", "continue", "eat", "exit", "exit", "explore", "wait", "leaf" }),
+            a2 = order(new[] { "continue", "eat", "exit", "restart", "wait", "leaf" }),
+            a3 = order(new[] { "retreat", "continue", "eat", "explore", "wait", "leaf" }),
+            a4 = order(new[] { "life", "explore", "explore", "wait", "leaf" });
+        Program.Check(a1 == "away retreat leaf continue exit exit eat explore wait", "BF5 B4c. safety rows, the leaf, continue, the exits and the rest — " + a1);
+        Program.Check(a2 == "leaf continue exit restart eat wait", "BF5 B4d. no combat, a waiting corridor run: the leaf first, continue, the exits, the rest — " + a2);
+        Program.Check(a3 == "retreat leaf continue eat explore wait", "BF5 B4e. without exits the leaf follows retreat — " + a3);
         // 검수 작은 것 5: a direct errand that failed on its way ('가지 못함' — no memory change) led the next decision again. The
         // failure memory reads it by its chest's cell (the walk failures the entrance notes there): the goal chest named, it is never
         // left out — its failures are said; another chest's errand has none; 45 s on, none
@@ -60,59 +58,29 @@ public static class Bagfix5Tests
         Program.Check(typeof(AICandidateAssembler).GetMethod("FailNote") == null && once.Kind == WayVerdictKind.UseWithFact && onceNote.Contains("실패 1회")
                       && twice.Kind == WayVerdictKind.UseWithFact && twice.Rec.Count == 2 && later.Kind == WayVerdictKind.Use && other.Kind == WayVerdictKind.Use,
             "BF5 B4g. the direct errand on the failure memory: its chest's walk failures said after one and after two (named: never left out), none 45 s on or for another chest");
-        string named = "foreach (var c in menu) if (AIInventoryMenu.IsGoalChestDirect(c)) c.desc += AIWayLayer.Choices.NamedNote(c.kind, c.key);";
-        Program.Check(loop.Contains(named) && loop.IndexOf(named, StringComparison.Ordinal) < loop.IndexOf("ordinary.AddRange(menu);", StringComparison.Ordinal) && !loop.Contains("goal chest direct errand left out"),
-            "BF5 B4h. wiring: the choice surface asks the failure memory for the direct errand as named (its facts said, never left out) before the bag choices are added");
-        Program.Check(a4 == "leaf life explore explore inventory_menu", "BF5 B4f. corridor starts only (e5 #42): the leaf is the first choice — " + a4);
-        Program.Check(menu.Contains("var chestDirect = GoalChestDirect(world, player, observation, currentKey);") && menu.IndexOf("if (chestDirect != null) result.Add(chestDirect);", StringComparison.Ordinal) < menu.IndexOf("if (repeatHeld && !goalWay) return result;", StringComparison.Ordinal)
-            && menu.Contains("if (goalWay && chestDirect == null) {"), "BF5 B4b. wiring: the bag menu offers it before the entry's hold is applied, and not twice beside a kept entry");
+        string named = "first.desc += AIWayLayer.Choices.NamedNote(first.kind, first.key);";
+        Program.Check(loop.Contains(named) && loop.IndexOf(named, StringComparison.Ordinal) < loop.IndexOf("ordinary.Add(first);", StringComparison.Ordinal) && !loop.Contains("goal chest direct errand left out"),
+            "BF5 B4h. wiring: the choice surface asks the failure memory for the direct errand as named (its facts said, never left out) before it is added");
+        Program.Check(a4 == "leaf life explore explore wait", "BF5 B4f. corridor starts only (e5 #42): the leaf is the first choice — " + a4);
+        string first = Between(menu, "internal static AICandidate GoalChestFirst(", "private static ObjectID GoalItem()"),
+            direct = Between(menu, "private static AICandidate GoalChestDirect(", "public static bool IsGoalChestDirect(");
+        string surface = Between(loop, "private static List<AICandidate> InventoryChoiceSurface(", "return ordinary;\n    }\n");
+        Program.Check(first.Contains("if (!Readable(world, player)) return null;") && first.Contains("var direct = GoalChestDirect(world, player, observation, currentKey);") && first.Contains("if (direct != null) direct.goalChestDirect = true;")
+            && menu.Split(new[] { "GoalChestDirect(world, player, observation, currentKey)" }, StringSplitOptions.None).Length == 2
+            && direct.Contains("if (direct == null) direct = ScriptChestErrand(world, player, observation, currentKey);")
+            && menu.Contains("public static bool IsGoalChestDirect(AICandidate c) => c != null && c.goalChestDirect && c.inventory != null && AIInventory.Errand(c.inventory.mode);")
+            && surface.Contains("first = AIInventoryMenu.GoalChestFirst(server, player, observation, AIBody.Current?.Key ?? \"\");")
+            && surface.Split(new[] { "AIInventoryMenu.GoalChestFirst(" }, StringSplitOptions.None).Length == 2 && !surface.Contains("ScriptChestErrand(")
+            && surface.IndexOf("ordinary.RemoveAll(", StringComparison.Ordinal) < surface.IndexOf("AIInventoryMenu.GoalChestFirst(", StringComparison.Ordinal),
+            "BF5 B4b. wiring: the first supply is asked once by the build after the inventory row filter and marks what it gives (named or not); the mark, not the words, is the direct errand; ScriptChestErrand is reached through GoalChestDirect, not the build");
     }
 
-    // 실기5 고칠 것 3 (noway: bag menu empty looks at t1011.4, 1016.2, 1025.8, 1098.0 … with a 0-cell corridor start between
-    // them — '몸 행동 없이 3번' held only at t1108.1): a chosen action starts the empty looks over only once it did something.
-    // The watch is read by reflection so this fails before the fix.
+    // the gather/move list is gone: choosing, a build and an ended skill keep no list look memory
     static void BodyDidSomething()
     {
-        var type = Type.GetType("BodyActionWatch");
-        Program.Check(type != null, "BF5 A3a. the body action watch exists");
-        if (type == null) return;
-        object w = Activator.CreateInstance(type);
-        // (the first form took rounded tiles: with it these calls throw, and the checks below fail)
-        Func<string, object[], object> call = (name, args) => { try { return type.GetMethod(name).Invoke(w, args); } catch (Exception) { return false; } };
-        Action<float, float> chosen = (x, y) => call("Chosen", new object[] { x, y });
-        Func<float, float, bool> moved = (x, y) => (bool)call("Moved", new object[] { x, y });
-        Func<bool, float, float, bool> ended = (d, x, y) => (bool)call("Ended", new object[] { d, x, y });
-        // the live loop: three empty looks, a corridor start that halted after 0 cells and was stopped between each
-        var m = new ListBrowseMemory(); float t = 0;
-        for (int i = 0; i < 3; i++)
-        {
-            m.Opened(t += 1f, "A"); m.Closed(t += 0.5f);
-            chosen(-46, 6);                                  // '북쪽 통로로 출발' chosen on (-46,6)
-            if (moved(-46, 6)) m.BodyAction();               // the next build: still on (-46,6)
-            if (ended(false, -46, 6)) m.BodyAction();        // '지금 동작 중단': the run ends cancelled, 0 cells
-        }
-        Program.Check(m.Repeated && m.EmptyCloses == 3, "BF5 A3b. an action that went nowhere and did not finish between the looks leaves the empty looks counted (3 in a row, " + m.EmptyCloses + ")");
-        // an action that walked: the looks start over, once
-        chosen(-46, 6);
-        Program.Check(!moved(-46, 6) && moved(-46, 7) && !moved(-46, 8), "BF5 A3c. once the body is a tile from where the action was chosen the looks start over (once)");
-        // an action that ended done without moving (a craft, a chest errand in reach): done counts; failed / stopped does not
-        chosen(0, 0); bool done = ended(true, 0, 0); chosen(0, 0); bool failed = ended(false, 0, 0); chosen(0, 0); bool failedFar = ended(false, 3, 0);
-        Program.Check(done && !failed && failedFar && !ended(true, 0, 0), "BF5 A3d. an action that ended done counts, a failed / stopped one only when the body moved; nothing waits after it ended");
-        // 검수 작은 것 3: a body near a tile's border nudged over it has not moved a tile (the live run stood at y = 5.52)
-        chosen(-45.99f, 5.52f);
-        Program.Check(!moved(-45.99f, 5.49f) && !moved(-45.6f, 5.2f) && moved(-45.99f, 6.53f), "BF5 A3f. 'moved' is a tile's distance from where the action was chosen — a nudge over a tile border (y 5.52 → 5.49) is not, a step of one tile is");
         string exp = Src("AIExpedition.cs");
-        // 검수 작은 것 2: choosing must not start the looks over by itself — in Choosing the only BodyDid is the one behind 'moved'
-        int c0 = exp.IndexOf("public static void Choosing(", StringComparison.Ordinal), c1 = c0 < 0 ? -1 : exp.IndexOf("if (SameExploration(c) || !Travel(c)) return;", c0, StringComparison.Ordinal);
-        string choosing = c0 >= 0 && c1 > c0 ? exp.Substring(c0, c1 - c0) : "";
-        Program.Check(choosing != "" && choosing.Split(new[] { "BodyDid(" }, StringSplitOptions.None).Length - 1 == 1 && choosing.Contains("if (s.Body.Moved(at.x, at.z)) BodyDid(s);") && !choosing.Contains(".BodyAction()"),
-            "BF5 A3g. wiring: Choosing itself never starts the looks over — its one BodyDid is behind 'the waiting action moved' (an unconditional one is the old behaviour)");
-        Program.Check(exp.Contains("if (s.Body.Moved(at.x, at.z)) BodyDid(s);") && exp.Contains("s.Body.Chosen(at.x, at.z); s.BodyBefore = AIBody.Current;")
-            && exp.Contains("private static void BodyDid(State s) { s.Browse.BodyAction(); AIInventoryMenu.BodyAction(); AILife.BodyAction(); }")
-            && exp.Contains("if (ReferenceEquals(skill, s.BodyBefore)) s.BodyBefore = null;") && exp.Contains("else if (s.Body.Ended(skill.Status == SkillStatus.Done,")
-            && exp.Contains("if (s.Server != null && s.Body.Moved(s.LastX, s.LastY)) BodyDid(s);")
-            && exp.Split(new[] { ".BodyAction()" }, StringSplitOptions.None).Length - 1 == 3,
-            "BF5 A3e. wiring: choosing an action only makes it wait; the three lists' looks (gather / move list, bag menu, life list) start over together when it moved (at the choice, at a build) or ended done — the replaced action's end is not the new one's");
+        Program.Check(!exp.Contains("BodyDid(") && !exp.Contains("BodyActionWatch") && !exp.Contains(".BodyAction()") && !exp.Contains("BodyBefore") && !exp.Contains("s.Browse"),
+            "BF5 A3e. wiring: the expedition keeps no list look memory (no BodyDid / BodyActionWatch / BodyBefore / Browse)");
     }
 
     // A critter's tile seen in the area must not stay in the area memory as an object once out of view.
@@ -140,18 +108,7 @@ public static class Bagfix5Tests
         Program.Check(bf != null && !free((x, y) => true) && free((x, y) => false) && free((x, y) => !(x == -35 && y == 13)) && !free((x, y) => x == -35),
             "BF5 R3c. from the west edge of (-38,13) radius 3 (look 5) only the tile (-35,13) lies beyond the look: the verdict lasts when that tile holds an object, not when it may be free");
         string p = Src("AIPlaces.cs");
-        Program.Check(p.Contains("AIPlaceSpot.SearchR, (x, y) => s.Area.Holds((x, y), out _)))) { s.FullWhy = s.LastWhy; s.FullKey = fullKey; s.FullFilled = filled; } else s.FullWhy = \"\";"), "BF5 R3b. wiring: a verdict made with part of the area beyond the look is not kept (and clears an older one)");
-    }
-
-    // 검수 1 작은 것 1: the kept entry is withheld after KeptLoops looks of the hold counted across body actions — its report said
-    // '몸 행동 없이 6번' (MenuRepeatHold.Text). Read by reflection so this fails before the fix.
-    static void KeptEndWords()
-    {
-        var m = typeof(MenuRepeatHold).GetMethod("KeptEndText");
-        string text = m == null ? "" : (string)m.Invoke(null, new object[] { "가방 메뉴", 6, "1초 전 분류 목록 — 고른 것 없이 닫음" });
-        Program.Check(text.Contains("6번 열고 고른 것 없이 닫음") && !text.Contains("몸 행동 없이 6번") && text.Contains("입구를 내지 않음"), "BF5 R1a. the withheld kept entry's report does not claim the looks had no body action between them: " + text);
-        string menu = Src("AIInventoryMenu.cs");
-        Program.Check(menu.Contains("string ended = MenuRepeatHold.KeptEndText(\"가방 메뉴\", heldLooks,") && menu.Contains("look.stall.Add(ended);") && !menu.Contains("MenuRepeatHold.Text(\"가방 메뉴\", heldLooks,"), "BF5 R1b. wiring: the bag menu uses those words when it withholds the kept entry");
+        Program.Check(p.Contains("AIPlaceSpot.SearchR, (x, y) => s.Area.Holds((x, y), out _)))) { s.FullWhy = s.LastWhy.Detail; s.FullKey = fullKey; s.FullFilled = filled; } else s.FullWhy = \"\";"), "BF5 R3b. wiring: a verdict made with part of the area beyond the look is not kept (and clears an older one)");
     }
 
     // 결함 3 (placefull t1423-1480, (-38,13) radius 3: 24 own chests out of view read as free — "빈 칸 29곳 중 가까운 6곳에 아는 길이
@@ -190,7 +147,7 @@ public static class Bagfix5Tests
         Program.Check(ru(true, 0.55f, 0) && ru(true, 9.9f, 2) && !ru(true, 10.1f, 0) && !ru(true, 1f, 3) && !ru(false, 1f, 0), "BF5 3h. a walk-in that found no way is not planned again for the same stands within 10 s and 2 tiles");
         string p = Src("AIPlaces.cs");
         Program.Check(p.Contains("seen.Note((p.x, p.y), inView, AIPlaces.LastingObject(occupied, AIObjects.CritterOnly(player, p)), k);") && p.Contains("if (seen.Holds((p.x, p.y), out k) || known.TryGetValue(p, out k)) { occupied = true; occ.Add(p);")
-            && p.Contains("if (AIPlaces.KeepFull(true, s.FullFilled, filledNow)) { s.LastWhy = s.FullWhy;") && p.Contains("{ s.FullWhy = s.LastWhy; s.FullKey = fullKey; s.FullFilled = filled; }")
+            && p.Contains("if (AIPlaces.KeepFull(true, s.FullFilled, filledNow)) { s.LastWhy = new PlaceNoChoiceFact(false, PlaceNoChoiceKind.NoSpot, s.FullWhy);") && p.Contains("{ s.FullWhy = s.LastWhy.Detail; s.FullKey = fullKey; s.FullFilled = filled; }")
             && p.Contains("if (AIPlaces.ReuseNoWalk(st.NoWalkAsk == ask.ToString(), nowT - st.NoWalkAt,"),
             "BF5 3i. wiring: the area count reads the memory for tiles out of view, the full verdict is kept away from the area, and a failed walk-in is reused");
     }
@@ -205,15 +162,16 @@ public static class Bagfix5Tests
         Program.Check(slot != null && slot(13, true, false, true, 11) == 11 && slot(13, true, true, false, 11) == 11 && slot(51, false, true, true, 11) == 11 && slot(-1, false, false, false, 11) == 11 && slot(13, true, false, true, -1) == -1,
             "BF5 9b. its own slot taken meanwhile, not allowed for it, or no main bag slot (a worn slot): the first fitting main slot as before (none: none)");
         string m = Src("AIMaintenance.cs").Replace("\r\n", "\n");
-        string Body(string signature)
+        string ms = Src("AIMaintenance.Salvage.cs").Replace("\r\n", "\n");
+        string Body(string text, string signature)
         {
-            int start = m.IndexOf(signature, StringComparison.Ordinal);
-            int end = start < 0 ? -1 : m.IndexOf("\n    }\n", start, StringComparison.Ordinal);
-            return end < 0 ? "" : m.Substring(start, end - start);
+            int start = text.IndexOf(signature, StringComparison.Ordinal);
+            int end = start < 0 ? -1 : text.IndexOf("\n    }\n", start, StringComparison.Ordinal);
+            return end < 0 ? "" : text.Substring(start, end - start);
         }
-        Program.Check(Body("private static int RecoveryDestination(").Contains("AIMaintenanceRules.RecoverySlot(source, sourceMain,"), "BF5 9c. wiring: the maintenance recovery destination asks the rule with the original slot");
+        Program.Check(Body(m, "private static int RecoveryDestination(").Contains("AIMaintenanceRules.RecoverySlot(source, sourceMain,"), "BF5 9c. wiring: the maintenance recovery destination asks the rule with the original slot");
         const string destination = "RecoveryDestination(world, player, request.SourceSlot, p.Current, out int room)";
-        Program.Check(Body("internal static AIInventoryMove Take(").Contains(destination) && Body("internal static bool ReturnTake(").Contains(destination),
+        Program.Check(Body(m, "internal static AIInventoryMove Take(").Contains(destination) && Body(ms, "internal static bool ReturnTake(").Contains(destination),
             "BF5 9d. wiring: both recovery moves — the upgrade slot's (Take) and the salvage station's (ReturnTake) — ask the rule");
     }
 
@@ -230,23 +188,29 @@ public static class Bagfix5Tests
         Program.Check(alive > 0 && gate > alive && was > gate, "BF5 8b. wiring: the brain reads the rule before it marks a down (no down / stand-up line from the connect's 0)");
     }
 
-    // 결함 7 (#179: no '현재 경로' line in the input after the program closed the life list): T_cut dropped the closed life root
-    // line whole, and the program's close notice with it
-    static void CloseNotice7()
+    static void LifeResultAttribution()
     {
-        string nav = "생활 목록 닫힘. 생활 목록 안에서 6번 오가며 실행을 고르지 않아 프로그램이 생활 목록을 닫음(고른 것 없이 닫음으로 셈). 목표/몸 동작 유지. 보관/꺼내기 · 상자에서 꺼내기 결과: 목표 요청 5개 / 이번 실행이 시도한 1개";
-        string cut = AIChoiceTails.Cut("목표: Wood 5개 꺼내기\n" + nav + "\n다른 줄");
-        Program.Check(cut.Contains("프로그램이 생활 목록을 닫음") && cut.Contains("6번 오가며") && !cut.Contains("생활 목록 닫힘.") && !cut.Contains("결과:"),
-            "BF5 7a. the program's close of the life list stays in the decision input as one line (the rest of the closed root line is cut): " + cut.Replace("\n", " / "));
-        string fail = "생활 목록 닫힘. 고른 생활 실행이 진척 없이 실패해 프로그램이 생활 목록을 닫음(같은 선택을 바로 다시 고르지 않게). 목표 유지.";
-        cut = AIChoiceTails.Cut("목표: Wood 2개 꺼내기\n" + fail + "\n다른 줄");
-        Program.Check(cut.Contains("생활 목록: 고른 생활 실행이 진척 없이 실패해 프로그램이 생활 목록을 닫음"), "BF5 7b. the close after a failed execution too: " + cut.Replace("\n", " / "));
-        string plain = "생활 목록 닫힘.";
-        cut = AIChoiceTails.Cut("목표: Wood 2개 꺼내기\n" + plain + "\n다른 줄");
-        Program.Check(cut == "목표: Wood 2개 꺼내기\n다른 줄", "BF5 7c. a closed life root line without a notice is cut as before");
-        // the words Cut looks for are the words AILife says
-        string life = Src("AILife.cs");
-        int n = life.Split(new[] { "프로그램이 생활 목록을 닫음" }, StringSplitOptions.None).Length - 1;
-        Program.Check(n >= 2, "BF5 7d. AILife's two program-close notices use the words T_cut keeps (" + n + ")");
+        const string reason = "상자에서 꺼내기 실패";
+        var fact = new LifeResultFact("inventory", "take", true, 2, 2, 0, 0, 2, "", LifeResultOutcome.AllFailed, reason);
+        var same = new LifeObsFact(fact, 42, 1000, 7);
+        var nextRun = new LifeObsFact(fact, 43, 1010, 7);
+        var nextGoal = new LifeObsFact(fact, 42, 1020, 8);
+        ExecutionObsFact Execution(int currentRev)
+            => new ExecutionObsFact(reason, "꺼내기", "chest:3,0", true, 7, "Wood 2개 꺼내기", 42, 1000,
+                currentRev, -1, "", 0, "", null);
+        Program.Check(AIReportObs.ExecutionField(Execution(7), same, s => s) == "\"execution_observation\":\"없음\","
+            && AIReportObs.ExecutionField(Execution(7), nextRun, s => s) == "\"execution_observation\":\"상자에서 꺼내기 실패\","
+            && AIReportObs.ExecutionField(Execution(7), nextGoal, s => s) == "\"execution_observation\":\"상자에서 꺼내기 실패\",",
+            "BF5 7a. a life result suppresses only the execution with the same starting goal revision and run");
+        const string prior = "\"execution_observation\":\"앞 목표 'Wood 2개 꺼내기' 실행 결과: 상자에서 꺼내기 실패\",";
+        Program.Check(AIReportObs.ExecutionField(Execution(8), same, s => s) == prior
+            && AIReportObs.ExecutionField(Execution(8), nextGoal, s => s) == prior
+            && AIReportObs.LifeField(LifeObsFact.Empty, s => s) == "",
+            "BF5 7b. a delayed result names its original goal and no menu-only life observation is emitted");
+        string life = Src("AILife.cs"), brain = Src("AIBrain.cs");
+        Program.Check(life.Contains("var binding = candidate.life.Copy();") && life.Contains("s.Runs[skill] = (binding, candidate.itemId);")
+            && life.Contains("s.ResultRun = skill.Run;") && life.Contains("s.ResultGoalRev = binding.GoalRevision;")
+            && brain.Contains("oldLife ? s.ObservationGoalText :") && brain.Contains("oldLife ? s.ObservationGoalRevision : -1"),
+            "BF5 7c. life results use the start binding, and late failures keep the original goal in the failure ledger");
     }
 }

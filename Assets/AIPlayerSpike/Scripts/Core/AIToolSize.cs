@@ -29,6 +29,19 @@ public static class AIToolSize
         if (variation < 0 || variation >= Unset) return max;   // 254: not set yet (set when the tool is first held)
         return math.min(variation, max - 1) + 1;
     }
+
+    // Confirms active tool size from read metadata; refuses promotion to an exact range when
+    // resizable metadata or the equipment size buffer was not read for a multi-tile tool.
+    public static bool ResolveRange(int max, bool prefabRead, bool resizable, bool bufferRead, int variation, out int k)
+    {
+        if (max < 1) { k = -1; return false; }
+        if (max == 1) { k = 1; return true; }
+        if (!prefabRead) { k = -1; return false; }
+        if (!resizable) { k = max; return true; }
+        if (!bufferRead || variation < 0) { k = -1; return false; }
+        k = Size(max, true, variation);
+        return k >= 1;
+    }
     // the buffer after one turn (ChangeSize; nothing turns when max <= 1)
     public static int Next(int variation, int max) => max <= 1 ? variation : (math.min(math.max(variation, 0), max - 1) + 1) % max;
     // turns from the buffer to size k (each turn +1, wrapping): (k-1 - cur) mod max, cur = min(var, max-1) (254 = max-1)

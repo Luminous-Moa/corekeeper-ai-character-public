@@ -531,32 +531,6 @@ public static class AIBaseStock
         if (s.Stale) return $"{head}({Ago(nowMs, s.ReadMs)} 읽은 값 — 기지가 멀어 지금 못 읽음)";
         return $"{head}({Ago(nowMs, s.ReadMs)} 읽음)";
     }
-    /// <summary>
-    /// 기지 자원 원칙 ② (2026-11-15, 기지자원동기화 live-k5/principle-gap.md 2-3 3): the bag menu entry's one line of what the base chests
-    /// of the table hold (AIInventoryMenu, basestock.on only) — sum: item → count over those chests; first: the items the member needs
-    /// (the goal's, then the shown needs), in that order; then the most held, the name on a tie (ordinal). At most max kinds, the rest
-    /// counted. oldest: the oldest read's words ("12초 전"); stale: some base was far at the last read. "" when they hold nothing.
-    /// "기지 상자 합(표, 상자 3개, 가장 오래된 값 12초 전): Wood 44·CopperBar 6 외 2종"
-    /// </summary>
-    public const int SumKinds = 12;
-    public static string SumLine(int chests, string oldest, bool stale, IDictionary<string, int> sum, IList<string> first, int max = SumKinds)
-    {
-        var kinds = new List<KeyValuePair<string, int>>();
-        if (sum != null) foreach (var kv in sum) if (kv.Value > 0) kinds.Add(kv);
-        if (kinds.Count == 0) return "";
-        int Rank(string k) { int i = first == null ? -1 : first.IndexOf(k); return i < 0 ? int.MaxValue : i; }
-        kinds.Sort((a, b) =>
-        {
-            int ra = Rank(a.Key), rb = Rank(b.Key);
-            if (ra != rb) return ra < rb ? -1 : 1;
-            if (a.Value != b.Value) return a.Value > b.Value ? -1 : 1;
-            return string.CompareOrdinal(a.Key, b.Key);
-        });
-        var parts = new List<string>();
-        for (int i = 0; i < kinds.Count && i < max; i++) parts.Add($"{kinds[i].Key} {kinds[i].Value}");
-        return $"기지 상자 합(표, 상자 {chests}개, 가장 오래된 값 {oldest}{(stale ? ", 일부는 기지가 멀어 그 뒤로 못 읽음" : "")}): {string.Join("·", parts)}"
-            + (kinds.Count > max ? $" 외 {kinds.Count - max}종" : "");
-    }
 
     // K5b N1 (live-k5b-result P2: ChatGPT's chest_ids kept A chest:-80,37, which the table had dropped as gone; the upper plan stored
     // to it and the executor — KnownChestWhere, on KnownChests — refused it 3 times '알고 있는 상자 식별자가 아님'): the memory chests the

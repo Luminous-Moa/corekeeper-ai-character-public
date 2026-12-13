@@ -57,6 +57,8 @@ namespace FarmPlotScene
     {
         public sealed class FarmPlanNow
         {
+            public string BaseId = "";
+            public long RecUnix;
             public BasePlanFarm Farm;
             public readonly List<(int x, int y, string seed)> Tiles = new List<(int x, int y, string seed)>();
             public readonly Dictionary<string, List<string>> Grounds = new Dictionary<string, List<string>>(StringComparer.Ordinal);

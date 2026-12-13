@@ -23,17 +23,20 @@ public static class NoProgressFixTests
         string kept = AIExecLabel.Head(27, "ore:CopperOre@11,-13(으)로 가기", 24, 28, "탐험");
         Program.Check(kept.StartsWith("[현재 목표 탐험, 목표 세대 28") && !kept.Contains("[이전 목표") && kept.Contains("실행 24은(는) 앞 목표 'ore:CopperOre@11,-13(으)로 가기'(목표 세대 27) 때 시작해 이어지는 중]"),
             "F: after the goal changed, the head names the goal that holds now and says the run was started under the earlier one (was '[이전 목표 ore:…, 목표 세대 27, 실행 24]'): " + kept);
-        Program.Check(kept.IndexOf("] ", StringComparison.Ordinal) < 0 && kept.EndsWith("]"), "F: the head stays one bracket (the input trim reads what follows '] ')");
-        Program.Check(AIInputTrim.WorkObservation("통로 탐색: 새 공간 출구 선택 필요 / 다른 관측", kept + " 통로 탐색: 새 공간 출구 선택 필요.") == "다른 관측", "F: the work observation still drops the part the execution observation repeats under the new head");
-        string run = AIExecLabel.RunLine("ore:CopperOre@11,-13(으)로 가기", 27, 24, 28, "탐험");
-        Program.Check(run == "현재 실행(실행 24)은 앞 목표 'ore:CopperOre@11,-13(으)로 가기'(목표 세대 27) 때 시작해 지금 목표 '탐험'(목표 세대 28) 아래 이어지는 중 — 그 실행" && !run.Contains("원래 목표"),
-            "F: the running action's condition list says the same (was '현재 실행의 원래 목표 ore:…'): " + run);
-        Program.Check(AIExecLabel.RunLine("탐험", 28, 25, 28, "탐험") == "현재 실행의 원래 목표 '탐험'(목표 세대 28, 실행 25)", "F: a run of the goal that holds keeps its line");
+        var active = new[] { new ActiveObsEntry("blocked", "경로 막힘") };
+        var previous = new ExecutionObsFact("", "", "", false, 28, "", 0, 0, 28, 27, "ore:CopperOre@11,-13(으)로 가기", 24, "이동", active);
+        var current = new ExecutionObsFact("", "", "", false, 28, "", 0, 0, 28, 28, "탐험", 25, "탐험", active);
+        Program.Check(AIReportObs.ExecutionField(previous, LifeObsFact.Empty, s => s)
+                == "\"execution_observation\":\"앞 목표 'ore:CopperOre@11,-13(으)로 가기'에서 이어 실행 중: 경로 막힘\","
+            && AIReportObs.ExecutionField(current, LifeObsFact.Empty, s => s)
+                == "\"execution_observation\":\"실행 중 관측: 경로 막힘\",",
+            "F: the upper observation distinguishes a carried run from one started under the current goal");
         string loop = Src("AIBrain.Loop.cs"), report = Src("AIPlanReport.cs");
-        Program.Check(!loop.Contains("\"이전 목표\"") && loop.Contains("AIExecLabel.Head(S.ExecutionGoalRevision, S.ExecutionGoalText, S.ExecutionRun, AIGoals.GoalRevision, AIGoals.Goal.Text)") && loop.Contains("AIExecLabel.RunLine(cur.ObservationGoalText, cur.ObservationGoalRevision, cur.Run, AIGoals.GoalRevision, Goal.Text)"),
-            "F wiring: the action model's input takes both from AIExecLabel (no '이전 목표' head)");
-        Program.Check(report.Contains("AIExecLabel.RunLine(AIBody.Current.ObservationGoalText, AIBody.Current.ObservationGoalRevision, AIBody.Current.Run, AIGoals.GoalRevision, AIGoals.Goal.Text)") && !report.Contains("현재 실행의 원래 목표 '{"),
-            "F wiring: the upper report's execution_observation too");
+        Program.Check(loop.Contains("AIExecLabel.Head(S.ExecutionGoalRevision, S.ExecutionGoalRef != null ? S.ExecutionGoalRef.Text : \"\", S.ExecutionRun, AIGoals.GoalRevision, AIGoals.Goal.Text)")
+            && loop.Contains("activeGoalRev = running.ObservationGoalRevision;"),
+            "F wiring: status and upper execution keep the goal under which the skill started");
+        Program.Check(report.Contains("AIReportObs.ExecutionField(obs.Execution, obs.Life, Esc)") && !report.Contains("현재 실행의 원래 목표 '{"),
+            "F wiring: the upper report renders execution_observation via AIReportObs.ExecutionField");
     }
 
     // A (t210-334, 366-568): the explore goal inside the base, closed by walls on every side; exits offered by bearing.
@@ -65,7 +68,7 @@ public static class NoProgressFixTests
             && travel.Contains("var exits = OrderExits(area.Exits, entrance);") && travel.Contains("if (!JudgeExits) return exits;"),
             "A wiring: the start choices, the asked exits and the restarts of a space are ordered by visits (the way in last)");
         // 검수 1 고칠 것 2: "no walk shows anything new" alone offers nothing (it is the ordinary state); the watch does
-        int why0 = explore.IndexOf("string digOutWhy = AIBrain.DigOutWanted ?", StringComparison.Ordinal), steps0 = explore.IndexOf("foreach (var step in DigOutSteps(digOutWhy ?? blindWhy, digOutWhy == null && blindWhy != null)) yield return step;", StringComparison.Ordinal);
+        int why0 = explore.IndexOf("string digOutWhy = AIBrain.DigOutWanted ?", StringComparison.Ordinal), steps0 = explore.IndexOf("foreach (var step in DigOutSteps(digOutTargetWhy, digOutWhy != null)) yield return step;", StringComparison.Ordinal);
         string between = why0 > 0 && steps0 > why0 ? explore.Substring(why0, steps0 - why0) : "";
         Program.Check(between.Contains("if (digOutWhy != null)") && between.Contains("digOutWhy += \"; \" + AITravelRules.ClosedText(closedCells)") && !between.Contains("digOutWhy = AITravelRules.ClosedText") && !between.Contains("GoalKind.Gather") && explore.Contains("digOut = true"),
             "A wiring: the dig-out choices are built only while the watch wants them; the closed-space fact is added to their reason, it does not offer them");
@@ -82,7 +85,7 @@ public static class NoProgressFixTests
     }
 
     // E (t334-364): step "goto ore:CopperOre@11,-13", the ore inside the wall: no walkable tile on its four sides, so the
-    // step had no choice ('둘레에 아는 걸을 수 있는 칸 없음'), then request_plan and exploring.
+    // step had no choice ('둘레에 아는 걸을 수 있는 칸 없음'), then explored.
     static void E()
     {
         const float oreArrive = 1.5f;   // AIPlaceGoal.Resolve: ore / tile / water places
@@ -97,7 +100,7 @@ public static class NoProgressFixTests
         string places = Src("AIPlaces.cs");
         int go = places.IndexOf("private static void Go(World server, Entity player, string curKey, PlaceTarget t,", StringComparison.Ordinal);
         string goBody = go > 0 ? places.Substring(go, Math.Min(3200, places.Length - go)) : "";
-        Program.Check(goBody.Contains("AIPlaces.DigInOffered(0, AIBrain.Goal.kind == GoalKind.Goto, t.ArriveR)") && goBody.Contains("AIBrain.PlanC(server, player, t.Center, out dwhy)") && goBody.Contains("kind = \"dig\", key = dk, tile = t.Center, digWall = false"),
+        Program.Check(goBody.Contains("bool isGoto = AIBrain.Goal.kind == GoalKind.Goto;") && goBody.Contains("AIPlaces.DigInOffered(0, isGoto, t.ArriveR)") && goBody.Contains("AIBrain.PlanC(server, player, t.Center, out dwhy)") && goBody.Contains("kind = \"dig\", key = dk, tile = t.Center, digWall = false"),
             "E wiring: the walk to a place (ore, tile, water, the nearest tile of a shape, WalkTo) digs toward the place's tile when it has no stand");
     }
 
@@ -132,7 +135,7 @@ public static class NoProgressFixTests
         string doneBody = done > 0 && next > done ? tunnel.Substring(done, next - done) : "";
         Program.Check(doneBody.Contains("<= ArriveTiles") && !doneBody.Contains("<= 1.2f") && tunnel.Contains("private float ArriveTiles => AIPlaces.WalkArrive(Arrive);"), "C wiring: the walk's 'arrived' is the choice's distance (was a fixed 1.2 tiles)");
         int sites = 0;
-        foreach (var f in new[] { "AIBase.cs", "AIBrain.Prep.cs", "AICook.cs", "AICraft.cs", "AIFarm.cs", "AIInventory.cs", "AIMaintenance.cs", "AIPlaces.cs", "AISmelt.cs" })
+        foreach (var f in new[] { "AIBase.cs", "AIBrain.Prep.cs", "AICook.cs", "AICraft.cs", "AIFarm.cs", "AIInventory.cs", "AIMaintenance.cs", "AIMaintenance.Salvage.cs", "AIPlaces.cs", "AISmelt.cs" })
         {
             string t = Src(f); int at = 0;
             while ((at = t.IndexOf("AIApproach.WalkCandidate(", at, StringComparison.Ordinal)) >= 0) { sites++; at++; }
@@ -162,14 +165,13 @@ public static class NoProgressFixTests
         var list = new List<FieldChoice>
         {
             Group("WallDirtBlock"),
-            new FieldChoice { kind = "life_nav", key = "life_nav:62:open:", desc = "생활 선택지 열기" },
-            new FieldChoice { kind = "expedition_nav", key = "expedition_nav:0:open:", desc = "채집·이동 목록 펼치기" },
-            new FieldChoice { kind = "inventory_menu", key = "inventory-menu:1:root:enter", desc = "인벤토리" },
+            new FieldChoice { kind = "store", key = "store:WallDirtBlock:chest:3,4", desc = "상자에 넣기", progress = true },
+            new FieldChoice { kind = "inventory", key = "inventory:store:12", desc = "가방 12번 칸 넣기", progress = true },
         };
         string removed = AIFieldChoices.Refine(list, store);
         Program.Check(list[0].removed && !list[0].desc.Contains("주요 목표") && removed.Contains("목표와 무관한 채집 gather_group"), "B: under the store step the dirt-wall group is not kept for the step's item and carries no '(주요 목표 … 나옴)': " + removed);
-        Program.Check(!list[1].removed && !list[3].removed, "B: the store step's ways (the life list, the bag menu) stay");
-        Program.Check(!list[2].desc.Contains("목표 품목") && AIFieldChoices.HiddenGoal(store).Count == 0, "B: the gather/move list's open no longer says it holds the goal item");
+        Program.Check(!list[1].removed && !list[2].removed, "B: the store step's ways (the direct store and inventory rows) stay");
+        Program.Check(AIFieldChoices.HiddenGoal(store).Count == 0, "B: an observed dirt wall is no goal target of the store step");
 
         var gather = new FieldGoal { kind = GoalKind.Gather, item = "WallDirtBlock" }; gather.wanted.Add("WallDirtBlock");
         var gl = new List<FieldChoice> { Group("WallDirtBlock") };
@@ -192,17 +194,19 @@ public static class NoProgressFixTests
         Program.Check(!el[0].removed && el[0].desc.Contains("보조 목표 Wood 나옴, 3/10") && el[1].removed, "B: an unfilled secondary goal's gathering stays under a store step");
 
         // the store step's way before any gathering that is still offered
-        var order = new List<string> { "follow", "eat", "gather_group:Wood", "life_nav", "request_plan", "explore", "mine:Wood", "inventory_menu" };
-        int moved = AIFieldChoices.WayBeforeGather(order, c => c == "life_nav" || c == "inventory_menu", c => c.StartsWith("gather_group") || c.StartsWith("mine"));
-        Program.Check(moved == 2 && string.Join(" ", order) == "follow eat life_nav request_plan explore inventory_menu gather_group:Wood mine:Wood", "B: the store step's ways come before the gathering: " + string.Join(" ", order));
+        var order = new List<string> { "follow", "eat", "gather_group:Wood", "store:Wood", "continue", "explore", "mine:Wood", "inventory:store:12" };
+        int moved = AIFieldChoices.WayBeforeGather(order, c => c.StartsWith("store") || c.StartsWith("take") || c.StartsWith("inventory"), c => c.StartsWith("gather_group") || c.StartsWith("mine"));
+        Program.Check(moved == 2 && string.Join(" ", order) == "follow eat store:Wood continue explore inventory:store:12 gather_group:Wood mine:Wood", "B: the store step's direct rows come before the gathering: " + string.Join(" ", order));
         var noWay = new List<string> { "gather_group:Wood", "eat" };
-        Program.Check(AIFieldChoices.WayBeforeGather(noWay, c => false, c => c.StartsWith("gather")) == 0 && noWay[0] == "gather_group:Wood", "B: without a way in the list nothing moves");
-        Program.Check(AIFieldChoices.ListGoal(GoalKind.Store) && AIFieldChoices.ListGoal(GoalKind.Give) && AIFieldChoices.ListGoal(GoalKind.Equip) && !AIFieldChoices.ListGoal(GoalKind.Gather) && !AIFieldChoices.ListGoal(GoalKind.Place), "B: the goals carried out through the lists");
+        Program.Check(AIFieldChoices.WayBeforeGather(noWay, c => false, c => c.StartsWith("gather")) == 0 && noWay[0] == "gather_group:Wood", "B: without a direct row of the goal nothing moves");
+        Program.Check(AIFieldChoices.ListGoal(GoalKind.Store) && AIFieldChoices.ListGoal(GoalKind.Give) && AIFieldChoices.ListGoal(GoalKind.Equip) && !AIFieldChoices.ListGoal(GoalKind.Gather) && !AIFieldChoices.ListGoal(GoalKind.Place), "B: the store and inventory goals");
 
         string loop = Src("AIBrain.Loop.cs"), cands = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Candidates.cs"));
         Program.Check(loop.Contains("AIFieldChoices.GoalItemFor(Goal.kind, Goal.item.ToString())") && !loop.Contains("item = Goal.IsReal && Goal.item != ObjectID.None ? Goal.item.ToString() : \"\","),
             "B wiring: the field refinement's goal item goes through GoalItemFor (was Goal.item whatever the goal kind)");
-        Program.Check(cands.Contains("Goal.item != ObjectID.None && AIFieldChoices.GoalItemGathered(Goal.kind)) roles[Goal.item.ToString()] = \"목표 품목\""), "B wiring: the gather/move list's '목표 품목' rows follow the same rule");
-        Program.Check(loop.IndexOf("AIFieldChoices.WayBeforeGather(candidates,", StringComparison.Ordinal) > loop.IndexOf("candidates = RefineForGoal(server, player, candidates);", StringComparison.Ordinal), "B wiring: the store step's way is ordered before gathering after the refinement");
+        Program.Check(cands.Contains("Goal.item != ObjectID.None && AIFieldChoices.GoalItemGathered(Goal.kind)) roles[Goal.item.ToString()] = \"목표 품목\""), "B wiring: the expedition query's '목표 품목' role follows the same rule");
+        Program.Check(loop.IndexOf("AIFieldChoices.WayBeforeGather(candidates,", StringComparison.Ordinal) > loop.IndexOf("candidates = RefineForGoal(server, player, candidates);", StringComparison.Ordinal)
+            && loop.Contains("AIFieldChoices.WayBeforeGather(candidates, c => c.progress && (c.kind == \"store\" || c.kind == \"take\" || c.kind == \"inventory\"),"),
+            "B wiring: the store step's direct store / take / inventory rows are ordered before gathering after the refinement");
     }
 }

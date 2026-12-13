@@ -7,18 +7,21 @@ import { findGame } from '../memgraph.mjs';
 import * as kg from '../../knowledge/kg.mjs';
 import { retrieve, viewForCall, loadTable } from '../select-retrieve.mjs';
 import { readStock, inKnow, knowText } from '../stock.mjs';
+import { goalFrom, eventsFrom, stockFacts, makeReport } from './report-fixture.mjs';
 
 let fails = 0, checks = 0;
 const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${extra}` : ''}`); } else console.log(`  [OK] ${what}`); };
 
 // the mod's body.stock v2 (Core/AIReportStock.BridgeJson)
-const STOCK = (know, base = null, lines = [], more = {}) => ({
-  v: 2,
-  scopes: { know: { label: '아는 상자 합(남의 몫 포함)', summed: 2, unseen: [], noway: [], ...know }, ...(base ? { 'base:base': { label: '본 기지 상자 합', summed: 2, read_ago_s: 1, stale: false, unseen: [], noway: [], ...base } } : {}) },
-  outside_lines: lines,
-  stations: more.stations || [{ key: 'station:Furnace@3,0', kind: 'station', id: 'Furnace', x: 3, y: 0, in_view: false }, { key: 'station:CopperWorkbench@4,0', kind: 'station', id: 'CopperWorkbench', x: 4, y: 0, in_view: false }],
-  chests: more.chests || [],
-});
+const STOCK = (know, base = null, lines = [], more = {}) => stockFacts(
+  { summed: 2, ...know },
+  {
+    base: base ? { summed: 2, read_ago_s: 1, stale: false, ...base } : null,
+    outside_lines: lines,
+    stations: more.stations || [{ key: 'station:Furnace@3,0', kind: 'station', id: 'Furnace', x: 3, y: 0, in_view: false }, { key: 'station:CopperWorkbench@4,0', kind: 'station', id: 'CopperWorkbench', x: 4, y: 0, in_view: false }],
+    chests: more.chests || [],
+  },
+);
 const S2 = STOCK({ items: { AncientCoin: 48, CopperOre: 22, Wood: 9 }, noway: [{ at: [31, 16], items: { CopperBar: 5 } }], unseen: [{ at: [-32, -1], base: '' }] },
   { items: { AncientCoin: 48, CopperOre: 22, Wood: 9 }, noway: [{ at: [31, 16], items: { CopperBar: 5 } }] }, [{ at: [-32, -1], line: 0, items: {} }]);
 
@@ -46,17 +49,17 @@ else {
   console.log('T2. the fact lines read the know scope (S2: CopperBar only in a chest with no way)');
   const id = (n) => +game.byName.get(n).slice(2);
   const known = { seenId: ['CopperWorkbench', 'Furnace', 'CopperOre', 'CopperBar', 'CopperAnvil', 'Wood'].map(id), heldId: ['WoodMiningPick'].map(id) };
-  const mk = (patch = {}) => ({
-    trigger: 'host_said', goal: null, goal_now: { text: '없음', by: 'none' }, step: null, extra: [], plan: null,
-    host_order: { id: 9, text: '@Gemini 구리 모루 1개 만들어 줘', ago_s: 3, state: '받음' }, host_orders_open: [], chat: [{ from: 'Luminous', host: true, text: '@Gemini 구리 모루 1개 만들어 줘' }],
-    last_decision: null, last_answer_rejected: null, craft_needed: '', events: [], me: { hp: '100/100', bag: { CopperBar: 5 }, gear: '' },
-    recent_downs: [], lost_on_down: [], avoid: [], can_do: { smelt: { 'station:Furnace@3,0': ['CopperBar: CopperOre 1개당 1개'] }, stations_in_view: [] },
+  const mk = (patch = {}) => makeReport({
+    host_order: { id: 9, text: '@Gemini 구리 모루 1개 만들어 줘', ago_s: 3, state: '받음' },
+    chat: [{ from: 'Luminous', host: true, text: '@Gemini 구리 모루 1개 만들어 줘' }],
+    me: { hp: '100/100', bag: { CopperBar: 5 }, gear: '' },
+    can_do: { smelt: { 'station:Furnace@3,0': ['CopperBar: CopperOre 1개당 1개'] }, stations_in_view: [] },
     smelt_stations: ['station:Furnace@3,0: 입력 빈 칸'], places: ['station:Furnace@3,0 본 제작대, 3칸', 'station:CopperWorkbench@4,0 본 제작대, 4칸'],
-    chests: ['InventoryChest (-32,-1) 4칸, 공용 상자: 안을 아직 못 봄'], places_more: {}, experience: { running: null, recent: [], by_goal: [] }, host: { in_world: true },
+    chests: ['InventoryChest (-32,-1) 4칸, 공용 상자: 안을 아직 못 봄'], places_more: {},
     team: { base: ['공용 상자 8개(1초 전 읽음): 본 기지 상자 합(상자 7개) AncientCoin 48·CopperOre 22·Wood 9 · chest:InventoryChest@2,3 빈 칸 14/18',
       '가는 길 없는 상자 [장비] chest:InventoryAncientChest@31,16 빈 칸 11/18: CopperBar 5 — 2분 전 (11,16)에서 길 못 찾음(벽)'] }, ...patch,
   });
-  const facts = (r, stock) => retrieve(r, { game, view: viewForCall(game, kg.openView(game, known), r), table, stock }).facts.join('\n');
+  const facts = (r, stock) => { const gf = goalFrom(r), ef = eventsFrom(r); return retrieve(r, { game, view: viewForCall(game, kg.openView(game, known), r, gf, ef), table, stock, goalFacts: gf, eventsFacts: ef }).facts.join('\n'); };
   const F = facts(mk(), S2);
   ok(/구리 주괴\(CopperBar\) ×\d+ \[가방 5\/\d+, 아는 상자 합\(남의 몫 포함\)에 없음; 가는 길 없는 상자 \(31,16\)에 5 → \d+개 모자람 · 안을 모르는 상자 1개\(\(-32,-1\)\)/.test(F) && !/꺼내면 충족\]/.test(F.split('\n')[0].replace(/구리 광석[^\]]*\]/g, '')),
     'the S2 bars: the know scope has none, the chest with no way said by place and not counted, the unseen chest by place — no "꺼내면 충족" for the bars', F);
@@ -68,7 +71,8 @@ else {
   const Fn = facts(mk(), null);
   ok(/구리 주괴\(CopperBar\) ×8 \[가방 5\/8, 상자 수 모름/.test(Fn) && !/아는 상자 합|꺼내면 충족|모자람/.test(Fn), 'no body.stock: "상자 수 모름", nothing counted from team.base and no shortage judged', Fn);
   // the kept chest lines when a list is cut: the outside chests' lines body.stock names
-  const R = retrieve(mk({ me: { hp: '100/100', bag: {}, gear: '' } }), { game, view: viewForCall(game, kg.openView(game, known), mk()), table, stock: STOCK({ items: { CopperOre: 22 } }, null, [{ at: [-32, -1], line: 0, items: { CopperOre: 4 } }, { at: [-40, 2], line: 1, items: { Wood: 9 } }]) });
+  const rCut = mk({ me: { hp: '100/100', bag: {}, gear: '' } }), gfCut = goalFrom(rCut), efCut = eventsFrom(rCut);
+  const R = retrieve(rCut, { game, view: viewForCall(game, kg.openView(game, known), rCut, gfCut, efCut), table, goalFacts: gfCut, eventsFacts: efCut, stock: STOCK({ items: { CopperOre: 22 } }, null, [{ at: [-32, -1], line: 0, items: { CopperOre: 4 } }, { at: [-40, 2], line: 1, items: { Wood: 9 } }]) });
   ok((R.forced.get('chests') || new Set()).has(0) && !(R.forced.get('chests') || new Set()).has(1), 'an item in the chests: only the outside chest lines that hold it (body.stock says what each holds) are kept when the chests list is cut', JSON.stringify([...(R.forced.get('chests') || [])]));
 }
 

@@ -1,4 +1,4 @@
-# cs-melee-many-noweapon — 근접여러마리 설계 4.2 장면. 무기 없이 슬라임 2: noMelee 길 도망 1줄, 판단기 0, 도망 뒤 fight spot kind=Other. 한 파일 = 한 판. 활 없음.
+# cs-melee-many-noweapon — 근접여러마리 설계 4.2 장면. 무기 없이 슬라임 2: noMelee 길 도망 1줄, 도망 뒤 fight spot kind=Other. 한 파일 = 한 판. 활 없음.
 /ai upper off
 /ai gemini stop
 /ai gemini hold on

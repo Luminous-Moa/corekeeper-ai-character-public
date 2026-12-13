@@ -24,13 +24,13 @@ public static class DigFillTests
     static void WalkRules()
     {
         // 하1: the open way is planned only when the closed way was held by the band and could be more than N longer than any open way
-        C(DigFillRules.PlanOpen(true, false, false, true, -1, 10), "DGF plan-open: no closed way and it asked the band → the open way is planned");
-        C(!DigFillRules.PlanOpen(true, false, false, true, 28, 10), "DGF plan-open (하1): closed 28, straight 10 (18 ≤ N) → no second plan");
-        C(DigFillRules.PlanOpen(true, false, false, true, 31, 10), "DGF plan-open: closed 31, straight 10 → the open way is planned");
-        C(!DigFillRules.PlanOpen(true, false, false, false, -1, 10), "DGF plan-open: the closed planning asked no band cell → none");
-        C(!DigFillRules.PlanOpen(false, false, false, true, -1, 10)
-            && !DigFillRules.PlanOpen(true, false, true, true, -1, 10) && !DigFillRules.PlanOpen(true, true, false, true, -1, 10),
-            "DGF plan-open: not a fill walk, a way-opens walk, already in fill mode → none");
+        C(DigFillRules.PlanOpen(true, false, true, -1, 10), "DGF plan-open: no closed way and it asked the band → the open way is planned");
+        C(!DigFillRules.PlanOpen(true, false, true, 28, 10), "DGF plan-open (하1): closed 28, straight 10 (18 ≤ N) → no second plan");
+        C(DigFillRules.PlanOpen(true, false, true, 31, 10), "DGF plan-open: closed 31, straight 10 → the open way is planned");
+        C(!DigFillRules.PlanOpen(true, false, false, -1, 10), "DGF plan-open: the closed planning asked no band cell → none");
+        C(!DigFillRules.PlanOpen(false, false, true, -1, 10)
+            && !DigFillRules.PlanOpen(true, true, true, -1, 10),
+            "DGF plan-open: not a fill walk or already in fill mode → none");
         C(DigFillRules.LowerBound(0, 0, 3, -7) == 7, "DGF plan-open: the straight lower bound (Chebyshev)");
         var sw = DigFillRules.Switch(-1, 12, false, true, true);
         C(!sw.Dig && sw.Why.Contains("깨지 않음"), "DGF switch: an open way that breaks no band cell decides nothing");
@@ -127,16 +127,16 @@ public static class DigFillTests
         C(tn.Contains("DigFillRules.Line(\"opened\"") && tn.Contains("DigFillRules.Line(\"filled\"") && tn.Contains("DigFillRules.Line(\"left-open\""), "DGF walk: log lines opened / filled / left-open");
         int cl = tn.IndexOf("public override void Cleanup(World server)", tn.IndexOf("public class TunnelSkill", StringComparison.Ordinal), StringComparison.Ordinal);
         int ow = tn.IndexOf("        if (_fw.AnyOpen)\n", cl, StringComparison.Ordinal);
-        C(cl > 0 && ow > cl && tn.IndexOf("foreach (var c in _fw.EndOwes()) Owe(c, why);", cl, StringComparison.Ordinal) > ow,
+        C(cl > 0 && ow > cl && tn.IndexOf("foreach (var c in _fw.EndOwes()) Owe(c, whyKind, whyDetail);", cl, StringComparison.Ordinal) > ow,
             "DGF debt walk: Cleanup owes every open cell whatever the end (no status condition)");
-        C(tn.Contains("DigFillDebt.Of(_who).Add(c.X, c.Y, c.Obj, c.Depth, Key, why, c.Placed);"), "DGF debt walk: owed per character (its id at Start)");
-        C(tn.Contains("if (place is PlaceSkill ps && ps.TileFault && !DigFillRules.IsOverlapStale(place.Reason))") && tn.Contains("AIPlanner.AddEvent(DigFillDebt.DropEvent(c.X, c.Y,"), "DGF walk: a non-overlap tile fault fill is not owed, told upward once");
+        C(tn.Contains("DigFillDebt.Of(_who).Add(c.X, c.Y, c.Obj, c.Depth, Key, whyKind, whyDetail, c.Placed);"), "DGF debt walk: owed per character (its id at Start)");
+        C(tn.Contains("if (place is PlaceSkill ps && ps.TileFault && !DigFillRules.IsOverlapStale(place.Reason))") && tn.Contains("AIPlanner.AddEventRecord(EventRecord.BaseWorldDigFillDropped(c.X, c.Y, DigFillDropKind.PlaceFailed, detail: place.Reason), force: false);"), "DGF walk: a non-overlap tile fault fill is not owed, told upward once");
         string cand = Src("AIBrain.Candidates.cs");
-        C(cand.Contains("if (!combatPrep && !menuReuse) { try { AddEdge(AIBrain.DigFillRows(server, player, guardBlocks)); }"), "DGF debt rows: every build (not a combat prep) offers the owed cells after the base keeping's rows");
+        C(cand.Contains("            try { AddEdge(AIBrain.DigFillRows(server, player, guardBlocks)); }"), "DGF debt rows: each preparation offers the owed cells after the base keeping's rows");
         C(bw.Contains("int gone = d.Settle(c => AIWallData.TryReadLoadedWall(server, new int2(c.x, c.y), out bool loaded, out bool hasWall, out _) && loaded && hasWall);") && bw.Contains("kind = \"place\", key = $\"place:{id}@{t.x},{t.y}\", itemId = id, tile = t, placeAt = true, placeDebtFill = true, progress = false, targetLabel = DigFillDebt.RowTag,")
-            && bw.Contains("desc = DigFillDebt.RowDesc(t.x, t.y, id.ToString(), r.it.Why, r.it.Placed),"), "DGF debt rows: settled wall dropped; place row tagged basefill");
-        C(bw.Contains("if (!it.Told) { it.Told = true; AIPlanner.AddEvent(DigFillDebt.NoBlockEvent(it.X, it.Y, it.Why, it.Placed));"), "DGF debt rows: no wall block told upward once, kept for later");
-        C(bw.Contains("foreach (var it in expired) DigFillDrop(it.X, it.Y, it.Obj,") && br.Contains("DigFillDebtEnded(s);") && bw.Contains("bool tileFault = ps.TileFault && !DigFillRules.IsOverlapStale(s.Reason);") && bw.Contains("if (d.Failed(x, y, tileFault)) DigFillDrop("),
+            && bw.Contains("desc = DigFillDebt.RowDesc(t.x, t.y, id.ToString(), r.it.WhyKind, r.it.WhyDetail, r.it.Placed),"), "DGF debt rows: settled wall dropped; place row tagged basefill");
+        C(bw.Contains("if (!it.Told) { d.MarkTold(it); AIPlanner.AddEventRecord(EventRecord.BaseWorldDigFillNoBlock(it.X, it.Y, it.WhyKind, it.WhyDetail), force: true);"), "DGF debt rows: no wall block told upward once (MarkTold persisted, force: true), kept for later");
+        C(bw.Contains("foreach (var it in expired) DigFillDrop(it.X, it.Y, it.Obj,") && br.Contains("DigFillDebtEnded(s);") && bw.Contains("bool tileFault = ps.TileFault && !DigFillRules.IsOverlapStale(s.Reason);") && bw.Contains("if (d.Failed(x, y, tileFault))"),
             "DGF debt rows: expired items and failed debt places are dropped and told");
     }
 
@@ -228,10 +228,18 @@ public static class DigFillTests
         t.Add(2, 2, 9, 1, "walk", "x");
         C(t.Failed(2, 2, true) && t.Count == 0, "DGF debt (중3): a place the tile cannot take (object, water, no stand) drops it at once");
         C(!t.Failed(9, 9, true), "DGF debt: not an owed cell → nothing");
-        t.Add(3, 3, 9, 1, "walk", "x");
-        t.Rows(new List<(int, int)> { (9, 1) }, 100f, out _, out var ex0);
-        var rr = t.Rows(new List<(int, int)> { (9, 1) }, 100f + DigFillRules.DebtSeconds + 1f, out _, out var ex1);
-        C(ex0.Count == 0 && ex1.Count == 1 && rr.Count == 0 && t.Count == 0, "DGF debt (중3): expired DebtSeconds after first offered — no row, given to the caller to tell");
+        long fakeUnix = 100000;
+        var prevClock = DigFillDebt.UnixNow;
+        DigFillDebt.UnixNow = () => fakeUnix;
+        try
+        {
+            t.Add(3, 3, 9, 1, "walk", "x");
+            t.Rows(new List<(int, int)> { (9, 1) }, 100f, out _, out var ex0);
+            fakeUnix += (long)DigFillRules.DebtSeconds + 1;
+            var rr = t.Rows(new List<(int, int)> { (9, 1) }, 100f + DigFillRules.DebtSeconds + 1f, out _, out var ex1);
+            C(ex0.Count == 0 && ex1.Count == 1 && rr.Count == 0 && t.Count == 0, "DGF debt (중3): expired DebtSeconds after creation (Unix clock) — no row, given to the caller to tell");
+        }
+        finally { DigFillDebt.UnixNow = prevClock; }
         DigFillDebt.ClearAll();
     }
 
@@ -283,23 +291,55 @@ public static class DigFillTests
         var digs = lk.Digs(hits, 1); bool trapped = false;
         if (ownBase && digs.Count == 0 && AIWayRules.Trapped(lk, c => !Wall(c)).IsTrapped)
         {
+            trapped = true;
             edgeRule = false;
             var w0 = lk.Digs(hits, MoveStepRules.JudgeKeyTrapped(1));
-            if (w0.Count > 0) { trapped = true; digs = w0; }
+            if (w0.Count > 0) digs = w0;
+        }
+        return (trapped, AIExploreJudge.Pick(digs, false, lk.Walk.New).Count);
+    }
+    static (bool trapped, int picked) VerdictThick(int wallThickness)
+    {
+        bool Wall((int x, int y) c) { int r = Ring(c.x, c.y); return (r >= 1 && r <= wallThickness) || r > wallThickness + 6; }
+        var lk = AIExploreJudge.LookFrom(new AITravelRules.Cell(2, 2), c => Ring(c.X, c.Y) > wallThickness + 6 ? -1 : Wall((c.X, c.Y)) ? 0 : 1, 24);
+        bool edgeRule = true;
+        Func<AITravelRules.Cell, int> hits = c =>
+        {
+            if (!Wall((c.X, c.Y))) return 0;
+            if (edgeRule && Ring(c.X, c.Y) == 1) return 0;
+            return 1;
+        };
+        var digs = lk.Digs(hits, 1); bool trapped = false;
+        if (digs.Count == 0 && AIWayRules.Trapped(lk, c => !Wall(c)).IsTrapped)
+        {
+            trapped = true;
+            edgeRule = false;
+            var w0 = lk.Digs(hits, MoveStepRules.JudgeKeyTrapped(1));
+            if (w0.Count > 0) digs = w0;
         }
         return (trapped, AIExploreJudge.Pick(digs, false, lk.Walk.New).Count);
     }
     static void Review2()
     {
         var own = Verdict(true); var brick = Verdict(false);
+        var thick = VerdictThick(5);
         C(own.trapped && own.picked > 0, $"DGF review2 own base: sealed in — trapped, dig out offered ({own.picked})");
+        C(thick.trapped && thick.picked == 0, $"DGF review2 thick base enclosure: sealed in behind 5+ walls — trapped propagates even when JudgeDigs finds 0 digs ({thick.picked})");
         C(brick.picked > 0, $"DGF review2 placed wall ring: dig out offered ({brick.picked})");
         string ex = Src("AIBrain.Candidates.Explore.cs");
+        var exAst = RoslynRules.Parse("AIBrain.Candidates.Explore.cs");
+        var jdAst = RoslynRules.FindMethod(exAst, "JudgeDigs", "CandBuild");
+        string jdText = jdAst.ToFullString();
+        int idxTrappedIf = jdText.IndexOf("if (trappedVerdict.IsTrapped)", StringComparison.Ordinal);
+        int idxTrappedTrue = jdText.IndexOf("trapped = true;", StringComparison.Ordinal);
+        int idxTrappedTrueLast = jdText.LastIndexOf("trapped = true;", StringComparison.Ordinal);
+        int idxWithoutDigsIf = jdText.IndexOf("if (withoutDigs.Count > 0)", StringComparison.Ordinal);
         C(ex.Contains("if (AIEdge.AnyPlanActive && digs.Count == 0)")
             && ex.Contains("trappedVerdict = AIWayLayer.Trapped(server, player, look, protectOwnEdge: true, tr: tr, miningDamage: dmg);")
             && ex.Contains("if (trappedVerdict.IsTrapped)")
-            && ex.Contains("if (edgeRule && AIEdge.AnyPlanActive && AIEdge.OpensEdge(t)) return 0;"),
-            "DGF review2 wiring: JudgeDigs relaxes own-base edge when PlanActive and enclosed");
+            && ex.Contains("if (edgeRule && AIEdge.AnyPlanActive && AIEdge.OpensEdge(t)) return default;")
+            && idxTrappedIf > 0 && idxTrappedTrue > idxTrappedIf && idxTrappedTrue < idxWithoutDigsIf && idxTrappedTrue == idxTrappedTrueLast,
+            "DGF review2 wiring: JudgeDigs relaxes own-base edge when PlanActive and enclosed, and sets trapped=true once right inside trappedVerdict.IsTrapped before withoutDigs");
         Func<(int x, int y), bool> ring = c => Ring(c.x, c.y) == 1;
         Func<(int x, int y), object, bool> placedW = (c, o) => ring(c);
         var w = new DigFillWalk { FillOn = true };

@@ -41,6 +41,16 @@ public static class AIPlanDropped
         return res;
     }
 
+    // the steps' words: each step's text; the one that ran (runningAt) with its progress when it was dropped, "(빠질 때 6개 꺼냄)"
+    public static List<string> StepTexts(IReadOnlyList<StepRefFact> steps, int runningAt, string progress)
+    {
+        var l = new List<string>();
+        if (steps != null)
+            for (int i = 0; i < steps.Count; i++)
+                l.Add((steps[i]?.Text ?? "") + (i == runningAt && progress != null ? $" (빠질 때 {progress})" : ""));
+        return l;
+    }
+
     // the event (1-1)
     public static string EventText(string from, IList<string> steps, string hostGoal)
     {
@@ -72,8 +82,42 @@ public sealed partial class PlanDroppedNote
     public int LastReport { get; private set; } = -1;   // the report built once the owner was no longer active (its answer ends it)
     public void Set(string from, int byReport, List<PlanStep> steps, PlanStep running, string progress, string owner) { From = from; ByReport = byReport; Steps = steps; Running = running; Progress = progress; Owner = owner; LastReport = -1; }
     public void Clear() { From = null; Steps = null; Running = null; Progress = null; Owner = null; LastReport = -1; }
-    // the steps' words: each step's text; the one that ran with its progress when it was dropped, "(빠질 때 6개 꺼냄)"
-    public List<string> StepTexts() => Steps == null ? new List<string>() : Steps.ConvertAll(x => x.Text + (ReferenceEquals(x, Running) && Progress != null ? $" (빠질 때 {Progress})" : ""));
+
+    public PlanDroppedNote Clone() => CloneOf(this);
+
+    public static PlanDroppedNote CloneOf(PlanDroppedNote src)
+    {
+        if (src == null) return null;
+        var copy = new PlanDroppedNote();
+        copy.From = src.From;
+        copy.ByReport = src.ByReport;
+        copy.Progress = src.Progress;
+        copy.Owner = src.Owner;
+        copy.LastReport = src.LastReport;
+        if (src.Steps != null)
+        {
+            var steps = new List<PlanStep>(src.Steps.Count);
+            for (int i = 0; i < src.Steps.Count; i++)
+            {
+                var orig = src.Steps[i];
+                var cloned = PlanStep.CopyOf(orig);
+                steps.Add(cloned);
+                if (orig != null && ReferenceEquals(orig, src.Running)) copy.Running = cloned;
+            }
+            copy.Steps = steps;
+            if (src.Running != null && copy.Running == null) copy.Running = PlanStep.CopyOf(src.Running);
+        }
+        else if (src.Running != null)
+        {
+            copy.Running = PlanStep.CopyOf(src.Running);
+        }
+        return copy;
+    }
+    // the steps as an event keeps them: copies, the index of the one that ran (-1: none); Progress: its progress (null: not counted)
+    public IReadOnlyList<StepRefFact> StepRefs() => StepRefFact.List(Steps);
+    public int RunningAt() => Steps == null || Running == null ? -1 : Steps.FindIndex(x => ReferenceEquals(x, Running));
+    // the steps' words (AIPlanDropped.StepTexts)
+    public List<string> StepTexts() => AIPlanDropped.StepTexts(StepRefs(), RunningAt(), Progress);
     // the owner plan is still there: running or held at a step (a held plan keeps what it dropped until it ends)
     public bool OwnerLive(AIPlanQueue plan) => Owner != null && plan != null && plan.Keeps && plan.KeepsSource == Owner;
     // building report reportId: the key to carry (null: none); ownerLive — the owner plan is still there (OwnerLive)

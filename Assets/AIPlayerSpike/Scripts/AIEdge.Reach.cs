@@ -52,7 +52,7 @@ public static partial class AIEdge
                 int i = x * n + y;
                 bool inView = AIVision.CanSee(me, (float2)t);
                 g.view[i] = inView;
-                if (!(inView || AIMemory.SeenTile(t))) continue;   // unknown
+                if (!(inView || AITravel.Known(t))) continue;   // unknown
                 // 재검수 R4: someone else's closed door is a door; 실측결함수정3 N4: out of view an own door is the last look
                 // (one that fell unseen is still the door; a door seen gone is open: the memory layer, AIBaseGuard.Reach).
                 // 내문-판정 결함 1·2: own = edge doors and my doors alike (IsWalkDoorTile) — a closed my door is the AI's
@@ -86,6 +86,15 @@ public static partial class AIEdge
         return s.reach;
     }
 
+    public static bool ReachDoorAlt(World server, Entity player, int2 enemyTile, out int steps, out int2 door)
+    {
+        steps = -1; door = default;
+        var m = ReachNow(server, player);
+        if (!AIBaseGuard.ReachDoorAlt(m, (enemyTile.x, enemyTile.y), out steps, out var d)) return false;
+        door = new int2(d.x, d.y);
+        return true;
+    }
+
     // the remembered base for the reach map (null without a plan)
     private static BaseMemory MemoryNow()
     {
@@ -107,7 +116,7 @@ public static partial class AIEdge
 
     // Live-run fix 2 (사실 2): the tile the AI stands on — a shut door is no tile to stand on (pressed against one, the
     // rounded position is the door tile), so the nearest tile it can stand on (AIBaseGuard.StandTile). 재실측 결함 2:
-    // the one "where the AI stands" of every skill and walk plan (AINavigator plans from it through
+    // the one "where the AI stands" of every skill and walk plan (AIWalkStep plans from it through
     // AIBaseGuard.PlanFrom); an enemy pressed against a shut door is read the same way (its side of the door)
     // 검수 S2: the one rule for a tile to stand on next to a target (mine, harvest, root): walkable, no shut door (anyone's;
     // 재실측 N-c) and no object on it (BlockedInView; a pot next to a field, an object against a wall). Each skill keeps
@@ -212,10 +221,18 @@ public static partial class AIEdge
     public static bool? AssessThreatWithinRange(World server, Entity player, Entity e, ObjectID id, float3 pos, float dist, float range, out bool comes, out bool way)
     {
         comes = false; way = true;
-        // 전투-동료보호: beyond the combat range only the guard rule can hold (an enemy after the host / a mate, in view)
-        if (dist > range) return GuardThreat(server, player, e, id, pos, dist) ? true : (bool?)null;
+        // New entries require dist <= range; an active guard target continues beyond 8 tiles while in view and targeting a mate.
+        bool keepingGuard = AIBrain.CombatScriptIsGuarding(e);
+        if (dist > range && !keepingGuard) return null;
+        if (AIApproachRules.IsStuckPassed(e, Time.realtimeSinceStartup)) return false;
         var r = ReachOf(server, player, EnemyTile(server, pos), id, e);   // 재실측: an enemy pressed against a shut door is on its side
+        if (dist > range)
+        {
+            if (GuardThreat(server, player, e, id, pos, dist, r)) { comes = AIBaseGuard.GuardComes(r); return true; }
+            return null;
+        }
         bool hurt = AIVitals.HurtRecently(AIBaseGuard.HurtSeconds, Time.realtimeSinceStartup);   // recheck R1: not a lower max (hunger)
+        if (hurt && AIBrain.CombatScriptSuppressesHurt(Time.realtimeSinceStartup)) hurt = false;
         bool mine = false;
         try { mine = TargetsMe(server, e, player); }
         catch (Exception ex)
@@ -230,30 +247,41 @@ public static partial class AIEdge
         bool passing = t && AIApproachRules.IsPassing(e), pre = !t && AIApproachRules.IsPreStrike(e);
         if (passing) return false;   // walked past: no threat (and no 'no known way' line)
         if (pre) t = true;
-        if (!t && GuardThreat(server, player, e, id, pos, dist)) { comes = AIBaseGuard.GuardComes(r); return true; }   // 전투-동료보호 (its words are set there)
+        if (!t && GuardThreat(server, player, e, id, pos, dist, r)) { comes = AIBaseGuard.GuardComes(r); return true; }   // mate-guard threat (entry or active guard maintenance)
         comes = t;
         if (t) { S.guardOnly.Remove(e); var tw = S.threatWhy; if (tw.Count > 64) tw.Clear(); tw[e] = ($"{id} {AIFmt.F(dist, 1)}칸: {AIBaseGuard.CombatThreatWhy(r, dist, hurt, mine)}", Time.realtimeSinceStartup); }   // N11
         if (pre) S.threatWhy[e] = ($"{id} {AIFmt.F(dist, 1)}칸: " + (AIApproachRules.IsLoopFight(e) ? $"같은 적 때문에 물러나기 {RetreatLoop.LoopMax}번 뒤라 싸움" : $"채집 중 {AIFmt.F(ApproachParams.Default.PreStrikeTiles, 0)}칸 안이라 먼저 침"), Time.realtimeSinceStartup);
         if (!t && r.comes && !_maybeLogged.Contains(e.Index)) { _maybeLogged.Add(e.Index); if (_maybeLogged.Count > 256) _maybeLogged.Clear(); AIPlayerSpikeMod.Log($"EDGE threat {id} {dist:F1}: no combat — {(mine ? "targets this AI but no known way and no hit across" : "has not noticed this AI (not targeting it, not the one hitting it)")}"); }
         return t;
     }
-    // 전투-동료보호 (user decision 2026-11-10): the enemy has the host or another AI character as its attack target and is in
-    // this AI's view (AIBaseGuard.IsGuardThreat) — the combat mode starts for it like for one after this AI; the entry words
-    // say whom it is after. A read failure is no guard (the old rule still decides).
-    private static bool GuardThreat(World server, Entity player, Entity e, ObjectID id, float3 pos, float dist)
+    // Checks whether an enemy targeting the host or an ally qualifies for mate-guard entry or maintenance.
+    private static bool GuardThreat(World server, Entity player, Entity e, ObjectID id, float3 pos, float dist, EnemyReach reach)
     {
         var mate = MateTarget.None;
         try { mate = TargetsMate(server, e, player); } catch (Exception) { return false; }
         if (mate == MateTarget.None) return false;
         bool inView = AIVision.CanSee(AIBody.Pos(server, player), pos.xz);
         if (!AIBaseGuard.IsGuardThreat(mate, inView)) return false;
+        float now = Time.realtimeSinceStartup;
+        if (!AIBrain.CombatScriptIsGuarding(e))
+        {
+            if (!AICombatRules.EvaluateGuardHelp(server, player, e, id, pos, dist, reach, now, AIBrain.CombatScriptRecoveryWait, out var ev))
+            {
+                var logKey = (e.Index, ev.Why ?? "");
+                if (_guardAvoidLogged.Count > 128) _guardAvoidLogged.Clear();
+                if (_guardAvoidLogged.Add(logKey))
+                    AIPlayerSpikeMod.Log($"EDGE guard-avoid e={e.Index} {id} {AIFmt.F(dist, 1)}칸: {ev.Why}");
+                return false;
+            }
+        }
         var tw = S.threatWhy; if (tw.Count > 64) tw.Clear();
-        tw[e] = ($"{id} {AIFmt.F(dist, 1)}칸: {AIBaseGuard.GuardThreatWhy(mate)}", Time.realtimeSinceStartup);
+        tw[e] = ($"{id} {AIFmt.F(dist, 1)}칸: {AIBaseGuard.GuardThreatWhy(mate)}", now);
         if (S.guardOnly.Count > 64) S.guardOnly.Clear();
-        S.guardOnly.Add(e);   // review G3: its entry words stay readable while it is not an enemy that comes
+        S.guardOnly.Add(e);
         return true;
     }
     private static readonly HashSet<int> _maybeLogged = new HashSet<int>();
+    private static readonly HashSet<(int, string)> _guardAvoidLogged = new HashSet<(int, string)>();
     private static float _targetErrorAt; private static int _targetErrors;   // 검수 작은 것 4: the target read failure line's rate
 
     // Combat entry 2026-11-08 (b): the enemy has this AI as its current attack target, read from the enemy's own state

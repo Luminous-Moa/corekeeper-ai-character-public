@@ -119,7 +119,7 @@ public sealed class WayFail
     public float CheckedAt;                               // when its evidence was last compared (CheckSeconds)
     public long FirstUnix, LastUnix;                      // reports and saving only
     public int Count;
-    public int Acts;                                      // the activities that noted it (bits; the gather script keeps its own walk failures by them)
+    public int Acts;                                      // the activities that noted it (bits)
     public string Words = "";                             // the words the failure was said with
     // PlanNone: the member's map revision and the session's best dig power when its way was last planned (a recheck is due when
     // either moved on), when it was last rechecked (-1 never). Not saved
@@ -152,11 +152,11 @@ public interface IWayNow
     int GroundAt(int x, int y);                           // -1 not known
     byte TileState(int x, int y);                         // 255 not known
 }
-// what the asker adds: the reasons asked about (null: all), the sub key of a place-less ask, the seed / act of a plot ask;
-// OwnActs: a walk failure (Failed) noted only by these activities does not meet (the asker keeps its own);
+// what the asker adds: the reasons asked about (null: all), a record-level exclusion predicate (null: none),
+// the sub key of a place-less ask, the seed / act of a plot ask;
 // Wherever: a fact read — a PlanNone meets wherever the body stands now; MinFails: for a choice the code makes, a walk or an act
 // failed (Failed · ActFailed) fewer times than this is kept with its fact (0: left out at the first)
-public struct WayAskFor { public Func<WayReason, bool> Reasons; public string Sub; public int Seed; public string Act; public bool HasSeed; public int OwnActs; public bool Wherever; public int MinFails; }
+public struct WayAskFor { public Func<WayReason, bool> Reasons; public Func<WayFail, bool> Ignore; public string Sub; public int Seed; public string Act; public bool HasSeed; public bool Wherever; public int MinFails; }
 // a knowledge that tells whether the body's cell was read (one that does not tell: known)
 public interface IWayBodyKnown { bool BodyKnown { get; } }
 
@@ -440,8 +440,7 @@ public sealed partial class AIWayMemory
             default: return p.Kind == WayPlaceKind.None && p.Key == (at.Key ?? "");
         }
     }
-    // … and the record is about the asker's situation: a walk failure noted only by the asker's own activities is the asker's to
-    // keep (OwnActs); a no-way judged for the body elsewhere (moved off into another space) is not this place's when the target is
+    // … and the record is about the asker's situation: a no-way judged for the body elsewhere (moved off into another space) is not this place's when the target is
     // in range now; out of range a no-way judged in range holds; a way not found from elsewhere (past its distance rule) is not
     // this place's for a choice the code makes (a fact read — Wherever — reads it wherever); with the body not known now nothing
     // has moved; another seed or act is another record
@@ -449,7 +448,7 @@ public sealed partial class AIWayMemory
     {
         if (r.Reason == WayReason.Fled) return false;
         if (extra.Reasons != null && !extra.Reasons(r.Reason)) return false;
-        if (r.Reason == WayReason.Failed && extra.OwnActs != 0 && r.Acts != 0 && (r.Acts & ~extra.OwnActs) == 0) return false;
+        if (extra.Ignore != null && extra.Ignore(r)) return false;
         if (at.Kind == WayPlaceKind.None && r.Sub != (extra.Sub ?? "")) return false;
         if (!PlaceMeets(r, at, P.ChoiceMovedTiles)) return false;
         if (r.Reason == WayReason.GroundMismatch && extra.HasSeed && r.Ev.Seed >= 0 && extra.Seed != r.Ev.Seed) return false;
@@ -470,16 +469,18 @@ public sealed partial class AIWayMemory
 
     // ---- letting go
     // whether a live record lets go now, and by what (time, map, tool, plan, layer, ground, farm)
-    bool LetsGo(WayFail r, IWayNow me, out string by)
+    bool LetsGo(WayFail r, IWayNow me, out string by) => LetsGoCore(r, me, false, out by);
+
+    bool LetsGoCore(WayFail r, IWayNow me, bool readOnly, out string by)
     {
         by = "";
         float now = me.Now, age = now - r.At;
         if (age >= Cap(r)) { by = "time"; return true; }
         if (TimeOnly(r.Reason) || r.Reason == WayReason.Fled) return false;
         if (age < Floor(r)) return false;
-        if (ToolRose(r, me)) { by = "tool"; return true; }
+        if (ToolRoseCore(r, me, readOnly)) { by = "tool"; return true; }
         if (now - r.CheckedAt < P.CheckSeconds) return false;
-        r.CheckedAt = now; Checks++;
+        if (!readOnly) { r.CheckedAt = now; Checks++; }
         return Changed(r, me, out by);
     }
     bool Changed(WayFail r, IWayNow me, out string by)
@@ -520,7 +521,13 @@ public sealed partial class AIWayMemory
     public int ToolHigh = -1;
     public int SeeTool(int raw) => ToolHigh = Math.Max(ToolHigh, raw);
     // a record planned with a dig power below the best one held since (asked at every look, before the evidence's gap)
-    bool ToolRose(WayFail r, IWayNow me) => r.Ev.Tool >= 0 && SeeTool(me.Tool) >= 0 && ToolHigh > r.Ev.Tool;
+    bool ToolRose(WayFail r, IWayNow me) => ToolRoseCore(r, me, false);
+    bool ToolRoseCore(WayFail r, IWayNow me, bool readOnly)
+    {
+        if (r.Ev.Tool < 0) return false;
+        int best = readOnly ? Math.Max(ToolHigh, me.Tool) : SeeTool(me.Tool);
+        return best >= 0 && best > r.Ev.Tool;
+    }
     void Let(WayFail r, string by, float now, long unix)
     {
         if (!r.Live) return;
@@ -680,17 +687,24 @@ public sealed partial class AIWayMemory
     }
 
     WayVerdict AskPlace(WayChooser who, in WayPlace at, IWayNow me, in WayAskFor extra, int minFails, bool noSkip)
+        => AskPlaceCore(who, at, me, extra, minFails, noSkip, false);
+
+    WayVerdict AskPlaceCore(WayChooser who, in WayPlace at, IWayNow me, in WayAskFor extra, int minFails, bool noSkip, bool readOnly)
     {
         var best = new WayVerdict { Kind = WayVerdictKind.Use };
         List<(WayFail r, string by)> gone = null;
         foreach (var r in Near(at))
         {
             if (!r.Live || !Meets(r, at, me, extra)) continue;
-            if (LetsGo(r, me, out string by)) { (gone ?? (gone = new List<(WayFail, string)>())).Add((r, by)); continue; }
+            if (LetsGoCore(r, me, readOnly, out string by))
+            {
+                if (!readOnly) (gone ?? (gone = new List<(WayFail, string)>())).Add((r, by));
+                continue;
+            }
             var v = JudgeRecord(who, r, me, minFails, noSkip);
             if (BetterVerdict(v, best)) best = v;
         }
-        if (gone != null) foreach (var g in gone) Let(g.r, g.by, me.Now, me.Unix);
+        if (!readOnly && gone != null) foreach (var g in gone) Let(g.r, g.by, me.Now, me.Unix);
         return best;
     }
 
@@ -701,6 +715,32 @@ public sealed partial class AIWayMemory
         Took(t0);
         return v;
     }
+
+    // Read-only verdict query matching Ask without mutating counters, timestamps, tombstones, version, or release callbacks.
+    public WayVerdict PeekAsk(WayChooser who, in WayPlace at, IWayNow me, WayAskFor extra = default)
+        => AskPlaceCore(who, at, me, extra, extra.MinFails, false, true);
+
+    public static (List<(int id, int x, int y)> live, List<Exception> errors) CaptureNoPaths(AIWayMemory mem, IWayNow now)
+    {
+        List<Exception> errors = null;
+        var live = new List<(int, int, int)>();
+        foreach (var r in mem.Live)
+        {
+            if (r == null || !r.Live || r.Id <= 0 || r.Reason != WayReason.NoPath || r.Place.Kind != WayPlaceKind.Tile || r.Place.R != 0) continue;
+            var ev = r.Ev;
+            if (ev == null || !ev.MapRingKnown || ev.RingAt == null || ev.RingAt.Length != 1
+                || ev.RingAt[0].x != r.Place.X || ev.RingAt[0].y != r.Place.Y || ev.RingTiles != mem.P.DestRing) continue;
+            try
+            {
+                var filter = new WayAskFor { Reasons = why => why == WayReason.NoPath, Ignore = other => other.Id != r.Id };
+                if (mem.PeekAsk(WayChooser.Named, r.Place, now, filter).Rec?.Id == r.Id)
+                    live.Add((r.Id, r.Place.X, r.Place.Y));
+            }
+            catch (Exception e) { (errors ??= new List<Exception>()).Add(e); }
+        }
+        return (live, errors);
+    }
+
     // the latest live record that meets a place by its time at `now` alone (nothing let go, no evidence read) — MoveRunState.WayLeftOut, read by the tests
     public WayFail Peek(in WayPlace at, float now)
     {

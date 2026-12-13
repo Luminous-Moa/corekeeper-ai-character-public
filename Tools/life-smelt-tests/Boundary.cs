@@ -7,12 +7,6 @@ using Unity.Entities;
 using Unity.Mathematics;
 namespace Unity.Collections { public enum Allocator { Temp } }
 namespace Unity.Transforms { public struct LocalTransform { public float3 Position; } }
-namespace Unity.Mathematics {
- public struct int2 { public int x,y; public int2(int a,int b){x=a;y=b;} }
- public struct float2 {public float x,y;public float2(float a,float b){x=a;y=b;}}
- public struct float3 {public float x,y,z;public float3(float a,float b,float c){x=a;y=b;z=c;}public float2 xz=>new float2(x,z);}
- public static class math { public static int min(int a,int b)=>Math.Min(a,b);public static int max(int a,int b)=>Math.Max(a,b);public static float distance(float2 a,float2 b)=>(float)Math.Sqrt((a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y)); }
-}
 namespace Unity.Entities {
  public struct Entity : IEquatable<Entity> {public int Index,Version;public static Entity Null=>default;public bool Equals(Entity o)=>Index==o.Index&&Version==o.Version;public override bool Equals(object o)=>o is Entity e&&Equals(e);public override int GetHashCode()=>HashCode.Combine(Index,Version);public static bool operator==(Entity a,Entity b)=>a.Equals(b);public static bool operator!=(Entity a,Entity b)=>!a.Equals(b);}
  public struct BlobAssetReference<T> {public T Value;}
@@ -51,20 +45,34 @@ public struct CraftingTimerSlotBuffer { public float timeLeftToCraft; }
 
 // ---- mod boundaries (Unity side, not smelt policy)
 public static class AISlot { public const int Smelt = 21; }
-public sealed class AIAgent { public string Name = "test"; public static AIAgent Cur = new AIAgent(); readonly Dictionary<int, object> s = new Dictionary<int, object>(); public T Get<T>(int key) where T : class, new() { if (!s.ContainsKey(key)) s[key] = new T(); return (T)s[key]; } }
+public sealed class AIAgent { public string Name = "test"; public static AIAgent Cur = new AIAgent(); public static readonly List<AIAgent> All = new List<AIAgent> { Cur }; readonly Dictionary<int, object> s = new Dictionary<int, object>(); public T Get<T>(int key) where T : class, new() { if (!s.ContainsKey(key)) s[key] = new T(); return (T)s[key]; } }
+public struct FrameProfScope : IDisposable { public void Dispose() { } }
+public static class AIFrameProf { public static FrameProfScope S(string name) => default; }
 public static class AIPlayerSpikeMod { public static readonly List<string> Logs = new List<string>(); public static void Log(string s) => Logs.Add(s); public static void LogError(string s, Exception e) => Logs.Add("ERROR " + s + " " + e); public static void Reply(string s) {} }
 public static class AIMemory
 {
-    public sealed class Data { public string[] smeltText; public long[] smeltNum; }
+    public sealed class Data { public string[] smeltText; public long[] smeltNum; public int smeltOrderSaved; public string[] smeltOrderText; public long[] smeltOrderNum; }
     public struct Station { public ObjectID id; public int2 tile; public long seenUnix; public bool placed; }
     public static readonly List<Station> Stations = new List<Station>();
     public static List<Station> RememberedStations(float3 pos) => Stations.Where(s => !AIVision.CanSee(pos, s.tile)).ToList();
     public static void MarkDirty() {}
 }
 public sealed class AIObservation { public float3 pos; }
-public sealed class AIGoal { public GoalKind kind; public string mode = "", where = "", source = ""; public ObjectID item; public int count; public string Text => $"{kind} {mode} {item} {count}"; }   // source / Text: 재실기 N7 (AISmelt.UnusedAfterStep)
+public static class AIExperience
+{
+    public static readonly List<string> Confirmations = new List<string>();
+    public static void FacilityOk(AIGoal goal, string mode, string item, string where)
+        => Confirmations.Add(mode + "|" + item + "|" + where);
+}
+public sealed class AIGoal { public GoalKind kind; public string mode = "", where = "", source = ""; public ObjectID item; public int count; public bool whereExplicit, byCode; public bool IsReal => kind != GoalKind.None; public string Text => $"{kind} {mode} {item} {count}"; }   // source / Text: 재실기 N7 (AISmelt.UnusedAfterStep)
 public static class AIGoals { public static AIGoal Goal = new AIGoal(); public static int GoalRevision; }
-public static class AIVision { public static bool Visible = true; public static bool CanSee(float3 a, float2 b) => Visible; public static bool CanSee(float3 a, int2 b) => Visible; }
+public static class AIVision
+{
+    public static bool Visible = true;
+    public static Func<int2, bool> VisibleAt;
+    public static bool CanSee(float3 a, float2 b) => VisibleAt != null ? VisibleAt(new int2((int)MathF.Round(b.x), (int)MathF.Round(b.y))) : Visible;
+    public static bool CanSee(float3 a, int2 b) => VisibleAt != null ? VisibleAt(b) : Visible;
+}
 public static class AIBody
 {
     public static AISkill Current;
@@ -83,10 +91,19 @@ public static class AIInventory
     public static bool Identity(ContainedObjectsBuffer a, ContainedObjectsBuffer b) => a.objectID == b.objectID && a.variation == b.variation && a.auxDataIndex == b.auxDataIndex;
     public static int Quantity(ContainedObjectsBuffer x) => x.objectID == ObjectID.None ? 0 : x.amount;
 }
-public sealed class Plan { public List<int2> path = new List<int2> { default, default }; public float EstimatedSeconds = 7; }
+public sealed class TunnelPlan { public List<int2> path = new List<int2> { default, default }; public float EstimatedSeconds = 7; }
 public static class AIApproach
 {
-    public static Plan FirstCached(World w, Entity p, IList<int2> t, out int2 st, out string why) { st = t.Count > 0 ? t[0] : default; why = t.Count > 0 ? "" : "no stand"; return t.Count > 0 ? new Plan() : null; }
+    public static readonly HashSet<int2> BlockedStands = new HashSet<int2>();
+    public static TunnelPlan FirstCached(World w, Entity p, IList<int2> t, out int2 st, out string why)
+    {
+        for (int i = 0; i < t.Count; i++)
+        {
+            if (BlockedStands.Contains(t[i])) continue;
+            st = t[i]; why = ""; return new TunnelPlan();
+        }
+        st = default; why = t.Count > 0 ? "길 막힘" : "no stand"; return null;
+    }
     public static AICandidate WalkCandidate(int2 tile, string label, bool progress, string text) => new AICandidate { kind = "dig", key = $"dig:{tile.x},{tile.y}", desc = text, progress = progress };
 }
 public static class AIBase
@@ -95,16 +112,60 @@ public static class AIBase
     public static int ButtonChestNotes;   // 사실 수정 2026-11-09: a confirmed put reads the nearby remembered chests again
     public static void NoteButtonChests(World server, Entity player, Entity station) { ButtonChestNotes++; }
     public sealed class ChestMem { public ObjectID id; public int2 tile; public long openedUnix; public Dictionary<ObjectID, int> items = new Dictionary<ObjectID, int>(); }
+    public sealed class ChestView { public float3 pos; public Dictionary<ObjectID, int> items = new Dictionary<ObjectID, int>(); }
     public static readonly List<ChestMem> Remembered = new List<ChestMem>();
     public static List<ChestMem> OwnChests() => new List<ChestMem>(Remembered);
+    public static ChestView View(World server, Entity chest, float3 me)
+    {
+        var em = server.EntityManager;
+        if (!em.Exists(chest) || !em.HasComponent<Unity.Transforms.LocalTransform>(chest) || !em.HasBuffer<ContainedObjectsBuffer>(chest)) return null;
+        var v = new ChestView { pos = em.GetComponentData<Unity.Transforms.LocalTransform>(chest).Position };
+        foreach (var x in em.GetBuffer<ContainedObjectsBuffer>(chest, true))
+            if (x.objectID != ObjectID.None && x.amount > 0) v.items[x.objectID] = (v.items.TryGetValue(x.objectID, out int cur) ? cur : 0) + x.amount;
+        return v;
+    }
+}
+public static class AIChestStock
+{
+    public static StockPart Near(int2 at, string key, AIStockScope.NearKind kind)
+    {
+        var chests = new List<StockChest>();
+        foreach (var m in AIBase.OwnChests())
+        {
+            var items = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var kv in m.items) if (kv.Value > 0) items[kv.Key.ToString()] = kv.Value;
+            chests.Add(new StockChest { Key = $"chest:{m.id}@{m.tile.x},{m.tile.y}", X = m.tile.x, Y = m.tile.y, Opened = m.openedUnix != 0, Items = items });
+        }
+        return AIStockScope.Part(AIStockScope.NearKey(key), AIStockScope.NearLabel(kind), AIStockScope.Near(chests, at.x, at.y), false);
+    }
+    public static StockPart NearNow(World w, Entity p, Entity station, StockPart part)
+    {
+        if (part == null) return null;
+        var em = w.EntityManager;
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var c in AICraft.CraftChests(w, p, station))
+            if (em.HasBuffer<ContainedObjectsBuffer>(c))
+                foreach (var x in em.GetBuffer<ContainedObjectsBuffer>(c, true))
+                    if (x.objectID != ObjectID.None && x.amount > 0) counts[x.objectID.ToString()] = (counts.TryGetValue(x.objectID.ToString(), out int cur) ? cur : 0) + x.amount;
+        var merged = new StockPart { Scope = part.Scope, Label = part.Label };
+        foreach (var kv in counts) merged.Items[kv.Key] = kv.Value;
+        return merged;
+    }
 }
 public static class AIPlanner
 {
     public static readonly List<PlanStep> Rest = new List<PlanStep>(); public static List<PlanStep> PlanRest() => new List<PlanStep>(Rest);
+    public static List<PlanStep> PlanRestWithEarly() => new List<PlanStep>(Rest);
+    public static string FirstTakeStation() => "";
     // 공용생활 커밋 6–7 (검수 impl-2 9): the running plan the take split reads (none here: inPlan false) and the events it says
     public sealed class State { public AIPlanQueue Plan = new AIPlanQueue(); }
     public static State Cur = new State();
-    public static readonly List<string> Events = new List<string>(); public static void AddEvent(string text, bool now = false) => Events.Add(text);
+    public static readonly List<string> Events = new List<string>();
+    public static long AddEventRecord(EventRecord draft, bool force = true, bool preserveGoalRev = false)
+    {
+        if (draft != null) Events.Add(AIReportEvents.RenderEvent(draft, 0, 0));
+        return Events.Count;
+    }
 }
 public struct MoveRequest { public Entity From, To; public int FromSlot, ToSlot, Cursor, N; }
 public struct CraftActionData { public Entity craftingEntity, playerEntity; public int multiplier, recipeIndex; public bool mod1; }
@@ -130,11 +191,10 @@ public static class AICraft
     public static List<int2> StandTilesFor(World w, Entity p, AIMemory.Station s) => new List<int2> { new int2(s.tile.x + 1, s.tile.y) };
     public static List<ObjectID> HandRecipes(World w, Entity p) => new List<ObjectID> { ObjectID.WoodenWorkBench };
 }
-public enum NavStatus { Arrived, Failed, Moving }
-public sealed class AINavigator { public string FailReason = ""; public void Start(World w, Entity p, int2 tile, float reach, float now, Entity target) {} public NavStatus Tick(World w, Entity p, float now, out float2 move) { move = default; return NavStatus.Arrived; } public void Dispose(World w) {} }
+public sealed class AIWalkStep { public bool Active { get; private set; } public string FailReason = ""; public SkillEnd FailCode; public void Start(World w, Entity p, int2 tile, float reach, float now, StallPolicy stall = default) { Active = true; } public WalkStatus Step(World w, Entity p, float now, out BodyInput input, bool? arriveNow = null, bool bypassDoorWait = false, int holdSlot = -1, Func<bool> directOk = null, float2 directDir = default) { input = new BodyInput { slot = holdSlot }; return WalkStatus.Arrived; } public void Stop() { Active = false; } public WalkFailWords Words(string lead, string tail = "", string leadShape = null, string tailShape = null, string leadTarget = null, string tailTarget = null) => WalkFailWords.Of(lead, FailReason, null, null, tail, NavFail.None, null, leadShape, FailReason, null, tailShape, leadTarget ?? tailTarget); }
 public enum SkillStatus { Running, Done, Failed, Cancelled }
 public struct BodyInput { public float2 face, move; public int slot; public static BodyInput Idle => new BodyInput { slot = -1 }; }
-public abstract class AISkill { public string Name, Key, Reason; public float StartTime; public SkillStatus Status = SkillStatus.Running; public List<string> Facts = new List<string>(); public abstract bool Start(World w, Entity p, float now); public abstract BodyInput Tick(World w, Entity p, float now); public virtual string Progress(World w, Entity p) => ""; public virtual void Cleanup(World w) {} protected BodyInput Finish(SkillStatus s, string why) { Status = s; Reason = why; return BodyInput.Idle; } }
+public abstract class AISkill { public string Name, Key, Reason; public FailureWorkKeyFact WorkKey; public FailureReasonFact Failure; public SkillEnd End; public WalkFailWords Walk; public float StartTime; public SkillStatus Status = SkillStatus.Running; public List<string> Facts = new List<string>(); public abstract bool Start(World w, Entity p, float now); public abstract BodyInput Tick(World w, Entity p, float now); public virtual string Progress(World w, Entity p) => ""; public virtual void Cleanup(World w) {} public void SetWorkKey(string key, FailureWorkKeyFact workKey) { Key = key ?? ""; WorkKey = workKey; } public void SetFailure(FailureReasonFact fact) { Failure = fact; Reason = fact.Text ?? ""; } protected void PrepareFailure(string shape, string reasonTarget = null) { } public FailureReasonFact ResolveFailure() => Failure.HasValue ? Failure : Walk != null && Walk.Owns(Reason) ? Walk.ToFailureFact(Reason) : FailureReasonFact.Fixed(Reason); public string NoteWalk(WalkFailWords w) { Walk = w; Failure = w != null ? w.ToFailureFact(w.Reason) : default; return w.Reason; } protected BodyInput Finish(SkillStatus s, string why) { Status = s; Reason = why; return BodyInput.Idle; } protected BodyInput Finish(SkillStatus s, string why, SkillEnd end) { End = end; return Finish(s, why); } protected BodyInput Finish(SkillStatus s, FailureReasonFact fact) { SetFailure(fact); Status = s; return BodyInput.Idle; } protected BodyInput Finish(SkillStatus s, FailureReasonFact fact, SkillEnd end) { End = end; return Finish(s, fact); } protected BodyInput FinishWalkFail(AIWalkStep walk, string lead, string tail = "", string leadShape = null, string tailShape = null, string leadTarget = null, string tailTarget = null) { var w = walk.Words(lead, tail, leadShape, tailShape, leadTarget, tailTarget); NoteWalk(w); return Finish(SkillStatus.Failed, w.Reason, walk.FailCode); } }
 public class WaitSkill : AISkill { public readonly float Seconds; public WaitSkill(float s) { Seconds = s; Key = "wait"; } public override bool Start(World w, Entity p, float now) => true; public override BodyInput Tick(World w, Entity p, float now) => BodyInput.Idle; }
 public sealed class AICandidate { public string kind, key, desc, actionMode; public ObjectID itemId; public int itemCount, waitSeconds; public Entity entity; public int2 tile; public bool progress; public AISmelt.Selection smelt; }
-public static class AITestSwitches { public static bool CraftScript, ShareEmpty; }   // 실행층 정비 ① 커밋 5: craftscript (off here: the smelt checks as before; the short mark is core-tests')   // 공용생활 커밋 2: share.empty (off here: the take ends as before)
+public static class AITestSwitches { public static bool ShareEmpty; }

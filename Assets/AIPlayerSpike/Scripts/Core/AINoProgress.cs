@@ -3,12 +3,12 @@
 // going back and forth inside the closed base, dig:0,0 chosen 343 times with "벽 0개" each, dirt walls mined for 6.8
 // minutes under a "store" step, a corridor restart chosen 16-18 times in 6 s). Unity-free (core-tests NP).
 //
-// Every usable answer of the action model is noted here (kind, key, where the character stood) with the facts that count
+// Each script choice is noted here (kind, key, where the character stood) with the facts that count
 // as progress: the goal revision, the bag, the cells seen so far, the running action's work. Progress empties the window; a
 // fight holds it (no answer counted, no verdict) and the first facts after it are compared with those before it. A verdict is
 // "stalled" when, in the last WindowSeconds (at least MinDecisions answers when they came slower), the character stayed
 // inside a BoxTiles box and one choice shape (the key with its numbers taken out) was picked SameCount times, or two
-// shapes took turns. The watch only orders and marks choices and reports the facts upward; it never removes a choice.
+// shapes took turns. The watch only orders and marks choices; it never removes a choice.
 //
 // The numbers (근거: Tools/noprogress-scan on scenes-0719; core-tests NP replays the same decisions):
 //  - WindowSeconds 20 / MinDecisions 12: the dirt-wall loop answered every ~3.3 s (9 answers in 20 s), dig:0,0 every 0.4 s.
@@ -68,9 +68,6 @@ public static class AINoProgress
     public const float BoxTiles = 12f;
     public const float SharePercent = 80f;     // the repeated shape(s) are at least this share of the window
     public const float StaleSeconds = 30f;     // no answer for this long: the window says nothing about now
-    // no second report upward within this, whatever shapes repeat (a goal change starts over). 120 s: the upper LLM's own
-    // periodic report comes every 120 s, so a stall that goes on is told once per such period (60 s gave 17 for the live run)
-    public const float ReportGapSeconds = 120f;
     public const int MaxEntries = 96;
 
     // The shape of a choice: its key with every number taken out and a list of targets cut after the first one
@@ -100,14 +97,13 @@ public static class AINoProgress
     public static bool TravelShape(string shape) => (shape ?? "").StartsWith("travel:", StringComparison.Ordinal);
 
     // Choices that are not counted as a shape: standing by choice (wait, smeltwait, cookwait, farmwait: a wait for a station / crop is not
-    // a loop) and the steps inside the lists (their own look memory judges those: ListBrowseMemory, MenuRepeatHold).
+    // a loop).
     // 검수 1 작은 것: the "continue" of a running wait (kind continue, key smeltwait:… / cookwait:… / wait) is a wait too.
     public static bool Counted(string kind, string key = "")
     {
         string k = kind ?? "";
         if (k == "" || k.IndexOf("wait", StringComparison.Ordinal) >= 0) return false;
-        if (k == "continue" && WaitKey(key)) return false;
-        return k != "life_nav" && k != "inventory_menu" && k != "expedition_nav";
+        return !(k == "continue" && WaitKey(key));
     }
     static bool WaitKey(string key)
     {
@@ -120,7 +116,7 @@ public static class AINoProgress
 
     // Exploration / movement goals: a stalled window brings the "dig out" choice to the front (사용자 결정 2026-11-11:
     // "같은 공간을 배회하면 벽을 부수는 선택지를 우선순위로 뜨게").
-    public static bool MoveGoal(GoalKind kind, bool chestApproach = false) => chestApproach || kind == GoalKind.Explore || kind == GoalKind.Goto || kind == GoalKind.Home || kind == GoalKind.Grave;
+    public static bool MoveGoal(GoalKind kind, bool destApproach = false) => destApproach || kind == GoalKind.Explore || kind == GoalKind.Goto || kind == GoalKind.Home || kind == GoalKind.Grave;
 
     // Goals that are done by moving things out of the bag: a gain is not their progress (the dirt-wall loop under
     // "기지 상자에 WallDirtBlock 보관": the bag went 41 -> 110+ and nothing was stored).
@@ -156,7 +152,7 @@ public static class AINoProgress
     // exploration / movement goal, or with exploration moves repeated under any goal. ("No walk shows anything new" alone
     // is the ordinary state in this game — every wall beside a seen floor is seen too: 1006 of the 1015 scenes of the live
     // run — so it is only a fact said on the choice, never the reason to offer it.)
-    public static bool DigOutWanted(NoProgressVerdict v, GoalKind goal, bool chestApproach = false) => v != null && v.Stalled && (MoveGoal(goal, chestApproach) || v.TravelLike);
+    public static bool DigOutWanted(NoProgressVerdict v, GoalKind goal, bool destApproach = false) => v != null && v.Stalled && (MoveGoal(goal, destApproach) || v.TravelLike);
 
     // The end of a choice build as one rule (the brain passes its candidates): the fact on every repeated choice and on
     // the dig-out choices brought forward, then the order. Returns (repeated marked, dig-out in front). Nothing is removed.
@@ -176,8 +172,6 @@ public static class AINoProgress
         Order(list, c => !(digOutFront && isDigOut(c)) && v.Repeats(kind(c), key(c)) && !(keepsPlace != null && keepsPlace(c)), c => digOutFront && isDigOut(c), staysAhead);
         return (marked, dug);
     }
-    // the head of a "dig out" choice (walls 0: the remembered end is reached on foot)
-    public static string DigOutHead(int walls) => walls > 0 ? "벽을 파서 새 구역으로 나가기(기억한 탐색 끝으로)" : "새 구역으로 나가기(기억한 탐색 끝으로, 걸어서)";
 
     // Order only: the "dig out" choices right after the leading combat choices, the repeated choices at the end; the
     // rest keeps its order. Nothing is removed.
@@ -195,12 +189,6 @@ public static class AINoProgress
 
     static string N(float v) => ((int)Math.Round(v)).ToString();
     public static string BoxText(NoProgressVerdict v) => $"x {N(v.MinX)}~{N(v.MaxX)}, y {N(v.MinY)}~{N(v.MaxY)}";
-    static string ShapesText(NoProgressVerdict v)
-    {
-        if (v.Shapes.Count == 1) return $"같은 선택 '{v.Shapes[0].Key}' {v.Shapes[0].Value}번";
-        var l = new List<string>(); foreach (var kv in v.Shapes) l.Add($"'{kv.Key}' {kv.Value}번");
-        return $"선택 {v.Shapes.Count}가지({string.Join(", ", l)})를 번갈아";
-    }
 
     // On a repeated choice: "방금 N번 골랐고 변화 없음".
     public static string ChoiceFact(NoProgressVerdict v, string kind, string key)
@@ -213,14 +201,6 @@ public static class AINoProgress
     // On the "dig out" choice brought to the front.
     public static string DigOutFact(NoProgressVerdict v)
         => v == null || !v.Stalled ? "" : $" [같은 곳을 맴도는 중: 최근 {N(v.Seconds)}초·결정 {v.Decisions}개 동안 위치 {BoxText(v)} 안, 새로 본 칸 없음 — 벽을 파서 나가는 길]";
-    public static string ReportText(NoProgressVerdict v, string goalText, string recentFailures)
-    {
-        string text = ReportText(v, goalText);
-        return string.IsNullOrEmpty(recentFailures) ? text : text + " 최근 실행 실패: " + recentFailures;
-    }
-    // For the upper LLM (facts only).
-    public static string ReportText(NoProgressVerdict v, string goalText)
-        => $"진척 없는 반복(행동 판단): 목표 '{goalText}' 아래 최근 {N(v.Seconds)}초·결정 {v.Decisions}개 동안 {ShapesText(v)} 고름. 그동안 위치 범위 {BoxText(v)}, 가방 변화 0, 목표 진척 변화 0, 새로 본 칸 0. 프로그램은 되풀이된 선택을 목록 뒤로 보내고 표시만 함(막지 않음).";
 }
 
 // 반복오류 2026-11-11 (C): a walk that ended in its Start with the body already "there" (no step, nothing dug) did nothing.
@@ -258,7 +238,6 @@ public sealed class NoProgressWatch
     struct Entry { public double t, x, y; public string shape; }   // doubles of the float values (the scan tool computes the same way)
     readonly List<Entry> _win = new List<Entry>();
     bool _has; int _goalRev, _seen = -1; Dictionary<string, int> _bag; string _lastKind = ""; int _run = -1, _runWork = -1;
-    float _reportedAt = -9999f;
     public string LastReset = "";              // why the window was last emptied (log / tests)
     public int Count => _win.Count;
 
@@ -295,7 +274,7 @@ public sealed class NoProgressWatch
         _has = true; _goalRev = f.goalRev; _run = f.run; _runWork = f.runWork;
         if (f.seenCells >= 0) _seen = f.seenCells;
         if (f.bag != null) _bag = new Dictionary<string, int>(f.bag, StringComparer.Ordinal);
-        if (why != "") { Reset(why); if (why == "목표 바뀜") _reportedAt = -9999f; }
+        if (why != "") Reset(why);
         else if (wasHeld && !float.IsNaN(heldAt) && !float.IsNaN(f.at) && f.at > heldAt)
         {
             double away = f.at - heldAt;
@@ -303,7 +282,7 @@ public sealed class NoProgressWatch
         }
     }
 
-    // One usable answer of the action model (applied, navigated, queued or dropped as stale alike).
+    // One script choice before it is applied or rechecked.
     public void Note(float t, float x, float y, string kind, string key, NoProgressFacts f)
     {
         Observe(f);
@@ -359,16 +338,5 @@ public sealed class NoProgressWatch
         v.Stalled = true;
         for (int i = 0; i < take; i++) v.Shapes.Add(top[i]);
         return v;
-    }
-
-    // True at most once per ReportGapSeconds, whatever shapes repeat (검수 1 고칠 것 1: the gap was kept per shape set, so a
-    // stall whose shapes changed — two exit shapes, then three — was reported again 2-9 s later: 22 reports for the live
-    // run). A goal change starts over: another goal is another scene.
-    public bool TakeReport(NoProgressVerdict v, float now)
-    {
-        if (v == null || !v.Stalled) return false;
-        if (now - _reportedAt < AINoProgress.ReportGapSeconds) return false;
-        _reportedAt = now;
-        return true;
     }
 }

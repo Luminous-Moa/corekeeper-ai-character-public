@@ -64,9 +64,9 @@ public static partial class BagTidyTests
             && named.Contains("var walk = m.Walk != null && m.Walk.PlanSource == source ? m.Walk : null;") && named.Contains("foreach (var mat in AICraft.Materials(w, p, cid, Math.Max(1, s.Count))) named.Add(mat.id.ToString());")
             && !bt.Contains("AIPlanMaterials.Walk(") && !Body(sh, "private static void ShareFrontTidy(").Contains("Walk("),
             "X2-5 wiring: ① after the owed deposit, not for the host's words, the new plan's walk record (no second Walk), the steps' names without it; the foretold cleared after ①");
-        string pc = Src("AIPlanner.cs");
+        string pc = Src("AIPlanner.cs"), del = Src("AIPlanner.Delivery.cs");
         int recv = pc.IndexOf("ReceiveFill(server, player, first, out p2Event, out p1Event); }", StringComparison.Ordinal), setFront = pc.IndexOf("        ShareSetFront(server, player);", StringComparison.Ordinal);
-        Check(recv > 0 && setFront > recv && pc.Contains("BagTidyAnswerEnd(answered); }") && pl.Contains("if (led.FrontPending) { led.FrontPending = false; led.ClearForetold(); }"),
+        Check(recv > 0 && setFront > recv && del.Contains("BagTidyAnswerEnd(rid, alertsAccepted);") && pl.Contains("if (led.FrontPending) { led.FrontPending = false; led.ClearForetold(); }"),
             "X2-5 ① reads the record ReceiveFill published before ShareSetFront; a set whose ① did not run clears the foretold at the answer's end");
         // 6. ② a step's end at the main base with a next step: the stash only, after the deposit; the last step has none (T1 does it); not while a report is on the way
         string after = Body(sh, "private static void ShareAfterDone(");
@@ -120,21 +120,21 @@ public static partial class BagTidyTests
         int releases = Count(pc + pl + Src("AIGoals.cs"), "HostHeldRelease(\"");
         Check(rel.All(x => x) && releases == 6 && AITidyWaitRules.ReleasedBy.Length == 6,
             $"X2-12c the host's stop is released at the six places only ({string.Join("", rel.Select(x => x ? "1" : "0"))}, {releases} calls): no keep / ask / periodic / down release");
-        int setAt = pc.IndexOf("        HostHeldRelease(\"set\");", StringComparison.Ordinal), limit = pc.IndexOf("string limitOwner = AIExpedition.BindPlanLimits(steps, carry);", StringComparison.Ordinal), refused = pc.IndexOf("        if (refusedAll)\n", StringComparison.Ordinal);
+        int setAt = pc.IndexOf("        HostHeldRelease(\"set\");", StringComparison.Ordinal), limit = pc.IndexOf("var limitReject = AIExpedition.BindPlanLimits(steps, carry);", StringComparison.Ordinal), refused = pc.IndexOf("        if (refusedAll)\n", StringComparison.Ordinal);
         int overlapKeep = pc.IndexOf("BagTidyOverlapKeep();", StringComparison.Ordinal), planSet = pc.IndexOf("        S.Plan.Set(src, steps); S.PlanTrigger = _reqTrigger;", StringComparison.Ordinal);
         Check(setAt > limit && limit > refused && refused > 0 && overlapKeep > limit && setAt > overlapKeep && planSet > setAt, "X2-12c a set not taken (limitOwner), refusedAll, TalkOnly and an overlap answer kept as keep (고침 1 하-2) return before the release line; the release right before the plan is set");
         // 12f. a keep / ask to the host's words while nothing runs sets it; with a plan running it does not
         Check(AITidyWaitRules.HeldByKeep(true, false, false, false) && !AITidyWaitRules.HeldByKeep(true, true, false, false) && !AITidyWaitRules.HeldByKeep(false, false, false, false)
             && !AITidyWaitRules.HeldByKeep(true, false, false, true) && AITidyWaitRules.After("keep", true, false, false, false, false, null).SetHeld && !AITidyWaitRules.After("keep", true, false, true, false, false, null).SetHeld,
             "X2-12f keep / ask to the host while nothing runs stands: the host's stop; not with a plan / the idle work, not periodic");
-        // 12d. the seven gates: Loop · CraftScriptDecides · StepScript added; the retry hold, the pick and the apply its own; the ore line not
+        // 12d. the idle gate and the craft owner include tidy; the retry hold, the pick and the apply its own; the ore line not
         string loop = Src("AIBrain.Loop.cs"), step = Src("AIBrain.StepScript.cs"), exp = Src("AIExpedition.cs");
-        Check(loop.Contains("ChoiceViewOpen, IdleInCharge || TidyWaitInCharge || DebtWorkReady()))") && cs.Contains("private static bool CraftScriptDecides(bool prefetch) => !prefetch && (CraftScriptInCharge || IdleInCharge || TidyWaitInCharge);")
+        Check(loop.Contains("IdleInCharge || TidyWaitInCharge,") && cs.Contains("bool tidy = TidyWaitInCharge;")
             && loop.Contains("(IdleRetryHold(now) || TidyWaitRetryHold(now))") && cs.Contains("internal static bool TidyWaitRetryHold(float now) => TidyWaitInCharge && _csRuns.TryGetValue(AIAgent.Cur.Id ?? \"\", out var r) && now < r.TidyRetryAt;")
-            && cs.Contains("if (IdleInCharge) { IdlePick(server, player, now, prepared, o, cands); return; }\n        if (TidyWaitInCharge) { TidyWaitPick(server, player, now, prepared, o, cands); return; }")
+            && cs.Contains("if (idle) IdlePick(server, player, now, prepared, o, cands);") && cs.Contains("else TidyWaitPick(server, player, now, prepared, o, cands);")
             && cs.Contains("if (run.TidyD != null) { TidyWaitApply(server, player, now, run, c); return; }") && Body(cs, "private static void TidyWaitApply(").Contains("if (run.Rev != Revision || !TidyWaitInCharge)")
-            && step.Contains("InCharge = () => CraftScriptInCharge || IdleInCharge || TidyWaitInCharge,") && exp.Contains("if (AITestSwitches.CraftScript && s.Goal.kind == GoalKind.None && AIBrain.IdleInCharge)"),
-            "X2-12d the seven gates: Loop, CraftScriptDecides, StepScript take ⑥; its own retry hold, pick and apply; the ore line (AIExpedition) not");
+            && step.Contains("InCharge = () => CraftScriptInCharge || IdleInCharge || TidyWaitInCharge,") && exp.Contains("if (s.Goal.kind == GoalKind.None && AIBrain.IdleInCharge)"),
+            "X2-12d the idle gate and craft owner take ⑥; its own retry hold, pick and apply; the ore line (AIExpedition) not");
         string twp = Body(cs, "private static void TidyWaitPick(");
         Check(twp.Contains("AIIdleWork.DecideTidyOnly(tw, f, P)") && !twp.Contains("IdleDeposits") && !twp.Contains("SortIdleFacts") && !twp.Contains("NoteHome") && !twp.Contains("OreRows") && !twp.Contains("IdleRetryAt")
             && cs.Contains("internal static bool TidyWaitInCharge => AITestSwitches.ChestSortActive && !Goal.IsReal && !AIPlanner.Idle.Active && AIPlanner.TidyWaitOpen && !AIPlanner.HostHoldOpen"),
@@ -172,8 +172,8 @@ public static partial class BagTidyTests
             "X2-16 a host plan's T1 puts the torch (its end report carries no tidy_ask to foretell it in); an LLM plan's T1 defers it");
         // the words: T3 / ⑥ rows logged once when they change ('SHARE … tidy T3', 'TIDYWAIT take', 재검수 9-4), me.bag_tidy while an errand runs, 'tidy:' after it
         Check(rows.Contains("AIPlayerSpikeMod.Log($\"TIDYWAIT take {me}: {sig}\");") && rows.Contains("AIPlayerSpikeMod.Log($\"SHARE {me}: tidy T3: {sig}\");")
-            && Src("AIPlanReport.cs").Contains("\\\"enemies_in_view\\\":{o.enemies.Count},{AIShare.BagTidyJson(Esc)}{AIShare.StoredSpecialJson(f.Stored, Esc)}\\\"gear\\\"") && Src("AIReportGather.cs").Contains("F.Stored = AIShare.StoredSpecialGather();") && Body(bt, "internal static string BagTidyJson(").Contains("if (!AITestSwitches.ChestSortActive) return \"\";")
-            && Body(bt, "internal static void TidyErrandEnded(").Contains("AIPlanner.AddEvent($\"tidy: {item} {n} → {(role == \"\" ? \"\" : role + \" \")}{Tile(where)}\", true);"),
+            && Src("AIPlanReport.cs").Contains("AIReportGear.MeField(f.Me, f.Vitals, f.Gear, Esc)") && Src("AIReportGather.cs").Contains("var storedSpecial = AIShare.StoredSpecialGather();") && Body(bt, "internal static string CaptureBagTidyDoing(").Contains("if (!AITestSwitches.ChestSortActive) return \"\";")
+            && Body(bt, "internal static void TidyErrandEnded(").Contains("AIPlanner.AddEventRecord(EventRecord.StorageTidyMoved(item, n, RoleFactAt(where), Tile(where)), force: true);"),
             "X2 words: the rows once per change, me.bag_tidy while it runs (\"\" off), the event 'tidy: <item> <n> → [role] x,y' after a confirmed store");
     }
 }

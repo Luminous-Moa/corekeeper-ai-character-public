@@ -144,7 +144,7 @@ public static class PlacedWallsTests
         foreach (var f in Directory.GetFiles(dir, "*.cs", SearchOption.AllDirectories))
         {
             string name = Path.GetFileName(f), s = NoComments(File.ReadAllText(f));
-            if (name == "AIPlacedWallBook.cs" || name == "AIPlacedWalls.cs" || name == "AIPlacedObjectBook.cs" || name == "AIFarmPlotBook.cs") continue;   // ②단계 N0: the object book shares the batch writer and the disk files (PLACEDOBJ checks it); the farm ledger (AIFarmPlotBook) too
+            if (name == "AIPlacedWallBook.cs" || name == "AIPlacedWalls.cs" || name == "AIPlacedObjectBook.cs" || name == "AIFarmPlotBook.cs" || name == "AIDigFillDebtBook.cs") continue;   // ②단계 N0: the object book shares the batch writer and the disk files (PLACEDOBJ checks it); the farm ledger (AIFarmPlotBook) and dig-fill debt book (AIDigFillDebtBook) too
             // 기지 설계 B8b: the base design reads the ledger (its dig facts) at its map read and writes the waiting batch on leaving the
             // world — AIBasePlan.cs names the book only for Ledger · State · ForgetGone · FlushNow, each once
             if (BasePlanSources.IsFile(dir, f, "AIBasePlan.cs", "AIBasePlan.Judge.cs"))

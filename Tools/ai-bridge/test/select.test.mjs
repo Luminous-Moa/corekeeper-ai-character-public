@@ -17,8 +17,7 @@ import { createSelector, FACTS_HEAD } from '../select.mjs';
 import { cutReport, cutMark, BIG_CHARS } from '../select-report.mjs';
 import { splitBrief, composeBrief, dropRules } from '../select-brief.mjs';
 import { retrieve, viewForCall, loadTable, findMentions, linkOrderRecords } from '../select-retrieve.mjs';
-import { vitalsFrom } from './vitals-fixture.mjs';
-import { worldFrom } from './world-fixture.mjs';
+import { vitalsFrom, worldFrom, goalFrom, eventsFrom, gearFacts, makePlanBody, makeSideBundle } from './report-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 let fails = 0, checks = 0;
@@ -42,15 +41,17 @@ const recent = [];
 for (let i = 0; i < 60; i++) recent.push(`${i < 2 ? '방금' : `${i}분 전`} follow(LLM) → 다른 목표로 바뀜, ${i + 3}초, Slime에서`);
 recent[30] = '9분 전 smelt:CopperBar×5(LLM) → 완료, 13초, Slime에서';
 recent[50] = '67분 전 smelt:CopperBar×5(LLM) → 완료, 13초, Slime에서';
-// the last item of the field list of expedition_observation (the cut keeps it)
-const FIELD_LAST = '부수기 — Mushroom (59,59) 59.0칸, 체력 10. 목표와 별개로 부술 수 있는 관측 물체.';
+// structured expedition_observation.near items (over BIG_CHARS so cutReport slices near)
+const expNear = Array.from({ length: 60 }, (_, i) => `ResourceKind${String(i).padStart(2, '0')} ${i + 1}곳(최소 ${i + 1}칸, 주변 관측 요약 테스트 항목)`);
+expNear[42] = 'CopperOre 5곳(최소 43칸, 대표 42,42, 주변 관측 요약 테스트 항목)';
+const expLimits = [{ order: 1, item: 'CopperOre', acquired: 2, max: 15 }];
 const downs = Array.from({ length: 40 }, (_, i) => `2026-11-0${1 + (i % 9)} 09:${String(10 + i)}:00 (${i < 30 ? 300 + i * 20 : -6 + (i % 3)}.5,${i < 30 ? 40 : -2}.1) 적 근처(마지막으로 본 적: MushroomBrute 0.8 hp540, MushroomEnemy 5.2 hp105)`);
 const baseReport = () => ({
   trigger: 'host_said',
   goal: { source: 'host', text: 'CopperMiningPick(CopperMiningPick) 1개 만들기', now: true },
   goal_now: { text: 'CopperMiningPick(CopperMiningPick) 1개 만들기', by: 'host', for_s: 0, mode: '', second: '', where: '', count: 1 },
   step: { acquired: 0, count: 1, left: 1, close: true }, extra: [], plan: null, plan_max: 0,
-  expedition_observation: `원정: 원래 부탁 x; 현재 작업 y; 마지막 현장 관측(1,1, 이후 상태는 재확인) ${Array.from({ length: 60 }, (_, i) => `부수기 — Mushroom (${i},${i}) ${i}.0칸, 체력 10. 목표와 별개로 부술 수 있는 관측 물체.`).join(' / ')}`,
+  expedition_observation: { at: '1,1', near: [...expNear], limits: expLimits.map((x) => ({ ...x })), limit_error: '원부탁 확인 필요' },
   host_order: { id: 18, text: '@Gemini 구리 곡괭이 1개 만들어 줘', ago_s: 5, state: '받음', note: '' },
   host_orders_open: [{ id: 3, text: '@Gemini 구리 광석을 용광로에 넣어 구리 주괴 5개를 제련해 줘.', ago_s: 617, state: '따름', note: '' }],
   chat: [{ from: 'Luminous', to: 'Gemini', to_me: true, ago_s: 5, text: '@Gemini 구리 곡괭이 1개 만들어 줘', host: true }],
@@ -85,7 +86,21 @@ console.log('report: what is carried');
   const d = cuts.find((c) => c.id === 'recent_downs');
   ok(d && downs.slice(-6).every((x) => out.recent_downs.includes(x)) && !out.recent_downs.includes(downs[0]), 'recent_downs: the last 6 stay');
   const f = cuts.find((c) => c.id === 'exp_field');
-  ok(f && out.expedition_observation.startsWith('원정: 원래 부탁 x; 현재 작업 y; 마지막 현장 관측(1,1') && out.expedition_observation.endsWith(` / ${FIELD_LAST}`) && out.expedition_observation.includes(cutMark(f.n, f.m)), 'the field list of expedition_observation is cut inside the string, head and last item kept');
+  ok(f && f.n === 60 && f.m === 10
+    && out.expedition_observation.near.length === 11
+    && out.expedition_observation.near.slice(0, 10).every((x, i) => x === expNear[i])
+    && out.expedition_observation.near.at(-1) === cutMark(f.n, f.m)
+    && out.expedition_observation.at === '1,1'
+    && same(out.expedition_observation.limits, expLimits)
+    && out.expedition_observation.limit_error === '원부탁 확인 필요',
+    'expedition_observation.near is cut as a standard list (first 10 + cutMark) while sibling keys at/limits/limit_error stay intact');
+  const rExpSit = baseReport(); rExpSit.goal_now.text = 'CopperOre 5개 모으기';
+  const oExpSit = cutReport(rExpSit, { forced: new Map([['exp_field', new Set([55])]]) });
+  ok(oExpSit.report.expedition_observation.near.includes(expNear[42])
+    && oExpSit.report.expedition_observation.near.includes(expNear[55])
+    && oExpSit.report.expedition_observation.near.at(-1) === cutMark(60, 12)
+    && rExpSit.expedition_observation.near.length === 60,
+    'expedition_observation.near keeps situation matches and forced indexes without mutating the source object');
   const failures = Array.from({ length: 100 }, (_, i) => ({ skill: '농사', reason: `실패 ${i} ` + 'x'.repeat(40) }));
   const rfReport = baseReport(); rfReport.recent_failures = failures;
   ok(same(cutReport(rfReport, {}).report.recent_failures, failures) && JSON.stringify(failures).length > BIG_CHARS, 'recent failures pass through without truncation');
@@ -124,9 +139,10 @@ const S = splitBrief(briefRaw);
   // the rule words of the report fields are in the fixed part (the system prompt) of every call, also when the
   // report has no cook / food field (fixed field lines and always chunks), and never in the varying part
   {
-    const moved = ['게임 규칙: 배고픔은 0~100', '배고프면 먹기: 채집·제작·이동 규칙이 맡는 단계(gather·craft·explore·goto 등)', '게임 규칙: 요리 솥 입력 칸 둘에',
+    const moved = ['게임 규칙: 배고픔은 0~100', '배고프면 먹기: 채집·제작·이동·농사·정비 규칙이 맡는 단계(gather·craft·explore·goto·follow·unequip·farm·maintain 등', '게임 규칙: 요리 솥 입력 칸 둘에',
       'state의 부서짐(내구도 0)은 그 물건의 효과가 없다는 뜻이다', '기지의 desc는 기지 이름·좌표와 떨어진 칸 수다', '도착은 보관·제작·부탁의 완료와 별개다',
-      '정비는 일반 수리·단일 레벨 업그레이드·물건 하나 분해(salvage)만 지원하고', '목록 밖의 일: 건축', '- hp_note: 체력이 저절로 차는지', '저절로 차는 것 말고 체력을 채우는 길은 회복 효과가 있는 음식·물약을 먹는 것이다', '누가 언제 먹나: ① gather·craft·smelt', '④ 답 decision hold로 목표 없이 서 있는 동안은 스스로 먹지 않음', 'goal_observation은 목표 조건을 프로그램이 관측한 글이고(관측한 것이 있을 때 실림)'];
+      'limits가 걸린 품목은 상한을 넘겨 채집하지 않으며, 상한 초과를 막을 수 없으면 프로그램이 실행을 보류한다.',
+      '정비는 일반 수리·단일 레벨 업그레이드·물건 하나 분해(salvage)만 지원하고', '목록 밖의 일: 건축', '- hp_note: 체력이 저절로 차는지', '저절로 차는 것 말고 체력을 채우는 길은 회복 효과가 있는 음식·물약을 먹는 것(가방의 것, 기지 상자에서 꺼낸 것, 요리; 지정한 음식·물약 한 회는 use)과 보이는 내 침대·빈 침대에서 자는 것(sleep)이다.', '누가 언제 먹나: ① gather·craft·smelt', '③ 답 decision hold(손에 들기 goal.do hold와 다름)로 목표 없이 서 있는 평시에는 스스로 먹지 않으며', 'goal_observation은 목표 조건을 프로그램이 관측한 글이고(관측한 것이 있을 때 실림)'];
     const bare = cutReport(baseReport(), {}).report; delete bare.cook; delete bare.hunger_note; delete bare.food; delete bare.inventory_actions;
     const calls = [composeBrief(S, { report: aRep, name: 'Gemini', vitalsFacts: vitalsFrom(aRep), worldFacts: worldFrom(aRep) }), composeBrief(S, { report: bare, name: 'Gemini', vitalsFacts: vitalsFrom(bare), worldFacts: worldFrom(bare) })];
     const miss = moved.filter((m) => !calls.every((c) => c.brief.includes(m) && !c.varying.includes(m)));
@@ -147,7 +163,25 @@ const S = splitBrief(briefRaw);
   ok(a.brief.startsWith('너는 Gemini다.') && !a.brief.includes('{{name}}') && !a.brief.includes('[['), 'the head starts as brief.md does; no marks left');
   ok(a.brief.slice(0, a.headChars).includes('goal.do 전체 목록') && a.brief.slice(0, a.headChars).includes('- 농사(farm):') && a.brief.slice(0, a.headChars).includes('위 goal.do 설명에 상세 사용법이 없는 행동은, 그 행동의 조건이 이번 보고에 있을 때') && a.brief.includes('보고 차례 맨 앞의 "이번 보고에 맞춰 붙인 부분"'), 'the one-line list of every goal.do is in the fixed head, and the head says where the varying part is');
   const doLines = a.brief.slice(0, a.headChars).split('\n').filter((l) => /^- .+\([a-z_·]+\): /.test(l));
-  ok(doLines.length === 15 && doLines.every((l) => l.split(' · ').length === 3 && l.includes(' · 얻는 것: ') && l.includes(' · 필요한 것: ')), 'every line of the list has the same three parts (하는 일 · 얻는 것 · 필요한 것)', String(doLines.length));
+  ok(doLines.length === 17 && doLines.every((l) => l.split(' · ').length === 3 && l.includes(' · 얻는 것: ') && l.includes(' · 필요한 것: '))
+    && doLines.some((l) => l.startsWith('- 잠자기(sleep):') && l.includes('보이는 내 침대나 빈 침대'))
+    && doLines.some((l) => l.startsWith('- 사용(use):') && l.includes('item') && l.includes('선택 slot') && l.includes('입력만 확인되면 결과 모름')),
+    'every line of the list has the same three parts (하는 일 · 얻는 것 · 필요한 것), including sleep and use', String(doLines.length));
+  {
+    const rv = baseReport(); rv.host_order = { id: 19, text: '@Gemini 값진 광석 보이면 알려 줘', ago_s: 3, state: '받음', note: '' };
+    const v = composeBrief(S, { report: rv, name: 'Gemini', vitalsFacts: vitalsFrom(rv), worldFacts: worldFrom(rv) });
+    ok(a.split && b.split && v.split
+      && a.brief.includes('- goal.do:') && a.brief.includes('sleep(인자 없음)') && a.brief.includes('use(item 필수, slot 선택, 한 번)')
+      && a.brief.includes('진행 중인 sleep 또는 같은 물품·요청 칸의 use를 set이나 새 계획 첫 단계로 다시 주면 하던 한 회를 이어 가며, 깨우거나 다시 쓰지 않는다.')
+      && !a.brief.includes('- valuable(선택)') && !a.brief.includes('- avoid(선택)') && !a.brief.includes('  - recover_grave(')
+      && a.dropped.includes('b.valuable') && a.dropped.includes('b.avoid') && a.dropped.includes('b.do.grave')
+      && !a.varying.includes('- valuable(선택)') && !a.varying.includes('- avoid(선택)') && !a.varying.includes('  - recover_grave(')
+      && v.varyingIds.includes('b.valuable') && v.varying.includes('- valuable(선택)') && !v.varying.includes('행동 판단기')
+      && b.varyingIds.includes('b.avoid') && b.varying.includes('- avoid(선택)') && !b.varying.includes('행동 판단기')
+      && b.varyingIds.includes('b.do.grave') && b.varying.includes('  - recover_grave(')
+      && !briefRaw.includes('행동 판단기') && !briefRaw.includes('아래층') && !briefRaw.includes('P-137') && !briefRaw.includes('P-138'),
+      'goal.do syntax stays fixed while valuable/avoid/recover_grave appear only in varying when selected, with split active and no legacy judge/stage-7 text');
+  }
   ok(a.dropped.includes('b.do.farm') && a.dropped.includes('b.do.grave') && a.dropped.includes('b.r.periodic') && !a.brief.includes('  - farm: mode는'), 'host_said, no farm, no grave: the farm, grave and periodic sections are dropped');
   ok(a.sections.includes('b.r.host') && a.sections.includes('b.recall') && a.sections.includes('b.do.craft') && a.sections.includes('b.do.smelt') && a.sections.includes('b.r.inventory'), 'host_said: the host rules, recall, craft, smelt, inventory sections stay');
   ok(b.sections.includes('b.do.grave') && b.sections.includes('b.avoid') && b.sections.includes('b.do.farm') && ['b.do.grave', 'b.avoid', 'b.do.farm'].every((id) => b.varyingIds.includes(id)) && b.varying.includes('  - farm: mode는') && bNoFarmWork.dropped.includes('b.do.farm'), 'back_up with a grave and ripe crops: grave, avoid and farm stay in the varying part, and flipping farm.has_work false drops b.do.farm');
@@ -206,6 +240,33 @@ const S = splitBrief(briefRaw);
   ok(grown.ok && grown.notes.length === 1 && grown.chunks.find((x) => x.id === 'b.do.farm').kind === 'always', 'a chunk whose line count changed is carried always', grown.notes.join(' / '));
 }
 
+{
+  const id = 'b.r.smelt-approach';
+  const line = S.chunks.find((c) => c.id === id).text;
+  const report = { ...baseReport(), trigger: 'goal_stalled', why_ended: '시설 접근 막힘',
+    plan: { stopped: { at: 'smelt CopperBar 1 mode=put', why: '붙잡힘 — 같은 단계 2번째 막힘', left: [] } } };
+  const step = { at: 'held', do: 'smelt', mode: 'put', item: 'CopperBar', count: 1, count_is: '', slot: -1 };
+  const stopped = { at_do: 'smelt', at_item: 'CopperBar', answer_report: 0, ptr_pre: '', ptr_post: '', move_blocked: true, items: [] };
+  const facts = goalFrom({}, { plan: [step], stopped });
+  const draw = (goalFacts, input = report) => composeBrief(S, { report: input, name: 'Gemini', goalFacts });
+  const yes = draw(facts);
+  const no = draw({ ...facts, stopped: { ...stopped, move_blocked: false } });
+  ok(yes.varyingIds.includes(id) && yes.varying.split(line).length === 2 && !yes.brief.includes(line)
+    && yes.brief === no.brief && yes.varying.replace('\n' + line, '') === no.varying,
+    'held smelt put: only a movement block adds one varying line, leaving the fixed brief unchanged');
+  ok(draw(facts, { trigger: 'goal_stalled' }).varyingIds.includes(id)
+    && !draw(facts, { ...report, trigger: 'host_said' }).varyingIds.includes(id),
+    'smelt approach uses goal facts without display text or a station name, and skips host questions');
+  const others = [{ mode: 'take' }, { do: 'craft' }, { at: 'next' }, { at: 'left' }]
+    .map((change) => ({ ...facts, plan: [{ ...step, ...change }] }));
+  ok([...others, null, { ...facts, v: 4 }, { ...facts, plan: [] }, { ...facts, stopped: null },
+    { ...facts, stopped: { ...stopped, move_blocked: 'true' } }].every((f) => draw(f).dropped.includes(id)),
+    'smelt approach skips other steps, missing or invalid goal facts even when the displayed text suggests a match');
+  const whole = composeBrief(S, { report, name: 'Gemini', sw: { brief: false } });
+  ok(!whole.split && !whole.varying && whole.brief.split(line).length === 2,
+    'section selection off: the complete brief retains the conditional smelt paragraph once');
+}
+
 // ---------------------------------------------------------------- 2b. team (공용생활 2026-11-12 커밋 5, design.md 4-4 · 4-5)
 console.log('team: the shared base field');
 {
@@ -251,9 +312,11 @@ else {
     chests: more.chests || baseChests,
   });
   const baseStock = know({ WallDirtBlock: 403, CopperOre: 22, Wood: 48 }, { lines: [{ at: [-32, 30], line: 1, items: { WallDirtBlock: 403, CopperOre: 22, Wood: 48 } }] });
-  const baseGoalFacts = { v: 3, now: { do: 'craft', item: 'CopperMiningPick', count: 1, count_is: 'total', mode: '', slot: -1 }, last: null, plan: [], orders: [] };
-  const baseGearFacts = { v: 2, hand: { item: 'WoodMiningPick', slot: 0, wear: 'usable', broken: false, worn: false }, worn: [], usable_picks: 2, broken_bag_slots: [], has_damaged_gear: false, alert: { has: false, trigger: '', items: [] }, repair_station: { known: false, x: 0, y: 0, in_bag: false, in_base: false }, maintain_options: { shown: false, count: 0 }, maintenance: { has_pending: false, pending_kind: '', has_salvage: false, has_repair: false }, shortages: null, first_repair: { shown: false, field: '' } };
-  const run = (r, known = knownAll, stock = baseStock, goalFacts = baseGoalFacts, gearFacts = baseGearFacts, vitalsFacts = vitalsFrom(r), worldFacts = worldFrom(r)) => retrieve(r, { game, view: viewForCall(game, kg.openView(game, known), r), table, stock, goalFacts, gearFacts, vitalsFacts, worldFacts });
+  const baseGoalNow = { do: 'craft', item: 'CopperMiningPick', count: 1, mode: '', slot: -1 };
+  const goalFactsOf = (r) => goalFrom(r, { now: baseGoalNow });
+  const baseGoalFacts = goalFactsOf(baseReport());
+  const baseGearFacts = gearFacts({ hand: { item: 'WoodMiningPick', slot: 0, wear: 'usable', broken: false, worn: false } });
+  const run = (r, known = knownAll, stock = baseStock, goalFacts = goalFactsOf(r), gearFacts = baseGearFacts, vitalsFacts = vitalsFrom(r), worldFacts = worldFrom(r), eventsFacts = eventsFrom(r)) => retrieve(r, { game, view: viewForCall(game, kg.openView(game, known), r, goalFacts, eventsFacts), table, stock, goalFacts, gearFacts, vitalsFacts, worldFacts, eventsFacts });
   // nothing in the bag: the pick opens to bars and wood, the bars open to ore; ore and wood are in a chest
   const R1 = run(baseReport());
   const F1 = R1.facts.join('\n');
@@ -297,10 +360,11 @@ else {
   ok(links.some((l) => l.i === 30 && l.numHit && l.done) && !links.some((l) => l.i === 50) && linksNoWf.length === 0, 'the order (617 s ago) is linked to the 9-minutes-old record via world_facts v2 (not to the 67-minutes-old one), and stays empty without world_facts');
   ok(R1.forced.get('exp.recent')?.has(30) && !/완료 기록|기억 기록/.test(F1), 'that record is kept in the cut list; without the memory graph no fact line says whose work it is', F1);
   const sel = createSelector({ game, briefRaw });
-  const s1 = sel.select({ report: baseReport(), view: kg.openView(game, knownAll), name: 'Gemini', hostName: 'Luminous', worldFacts: worldFrom(baseReport()) });
+  const brS1 = baseReport();
+  const s1 = sel.select({ report: brS1, view: kg.openView(game, knownAll), name: 'Gemini', hostName: 'Luminous', goalFacts: goalFactsOf(brS1), eventsFacts: eventsFrom(brS1), worldFacts: worldFrom(brS1) });
   ok(s1.report.experience.recent.includes(recent[30]) && s1.facts.startsWith(FACTS_HEAD), 'select(): the record line is in the report that is sent; the facts have their head line');
   ok(s1.report.places.some((p) => p.startsWith('station:Furnace@-18,38')) && s1.report.places.some((p) => p.startsWith('station:CopperWorkbench@-44,16')), 'select(): the stations of the opened conditions stay in the cut places list');
-  const s1s = sel.select({ report: baseReport(), view: kg.openView(game, knownAll), name: 'Gemini', hostName: 'Luminous', stock: baseStock });
+  const s1s = sel.select({ report: brS1, view: kg.openView(game, knownAll), name: 'Gemini', hostName: 'Luminous', stock: baseStock, goalFacts: goalFactsOf(brS1), eventsFacts: eventsFrom(brS1) });
   ok(s1s.log.stock_scopes === 1 && /아는 상자 합\(남의 몫 포함\)에 22 → 꺼내면 충족/.test(s1s.facts) && /상자 수 모름/.test(s1.facts) && /body\.stock missing/.test(s1.log.stock_warning) && s1s.log.stock_warning === undefined && !('stock' in s1s.report),
     'select(): body.stock reaches the fact lines (the log counts its scopes); without it "상자 수 모름" and the log warning; the report sent carries no stock', s1s.facts);
   // situations of the bridge table
@@ -322,7 +386,7 @@ else {
   // the host's name
   ok(s1.report.host.name === 'Luminous' && s1.log.host_name && same(Object.keys(s1.report.host), ['in_world', 'distance', 'name']), 'the host name the bridge knows goes into host');
   const rn = baseReport(); rn.chat = [];
-  ok(!('name' in sel.select({ report: rn, view: null, name: 'Gemini' }).report.host) && sel.select({ report: baseReport(), view: null, name: 'Gemini' }).report.host.name === 'Luminous', 'no name known: nothing added; else the name of the chat line marked host');
+  ok(!('name' in sel.select({ report: rn, view: null, name: 'Gemini', eventsFacts: eventsFrom(rn) }).report.host) && sel.select({ report: brS1, view: null, name: 'Gemini', eventsFacts: eventsFrom(brS1) }).report.host.name === 'Luminous', 'no name known: nothing added; else the name of the chat line marked host');
   // the log of one call
   const lg = s1.log;
   ok(lg.on === true && lg.report_chars > lg.sent_chars && lg.cuts.some((c) => c.list === 'places' && c.n === 205 && c.m < 205) && Array.isArray(lg.sections) && lg.facts === s1.facts.split('\n').length - 1 && typeof lg.ms === 'number', 'the log: chars before and after, N/M per cut list, sections, fact lines, ms', JSON.stringify(lg).slice(0, 300));
@@ -338,7 +402,15 @@ console.log('plan(): off, on, exception');
   const mk = (selector) => createPlan({ MEMBERS, cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: true, recall: true, recallBudget: {} }, call: fake, game: null,
     briefFor: (m) => fullBrief(MEMBERS[m].name), busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: (o) => logs.push(o), recallLog: () => {},
     lat: { gemini: [] }, p90Sec: () => 10, DEADLINE_SEC: 120, selector, promptDump: (o) => dumps.push(o) });
-  const body = () => { const r = baseReport(); return { member: 'gemini', world: 'not-a-world', report_id: 11, goal_rev: 2, report: r, vitals_facts: vitalsFrom(r) }; };
+  const body = (r = baseReport(), extra = {}) => makePlanBody({
+    member: 'gemini',
+    world: 'not-a-world',
+    report_id: 11,
+    goal_rev: 2,
+    report: r,
+    sides: makeSideBundle(r, {}, { include: ['goal_facts', 'events_facts', 'vitals_facts'] }),
+    ...extra,
+  });
   // what the bridge sent before this change (recall-loop.mjs reportTurn as it was, plan.mjs's note for "no memory")
   const NOTE = '이번 판단에는 기억 찾아보기(recall)를 쓸 수 없다(이번에는 기억을 읽을 수 없다).';
   const oldTurn = (b) => [`보고 번호 ${b.report_id}, 목표 수정 번호 ${b.goal_rev}.`, '이번 구간 보고(JSON):', JSON.stringify(b.report), '', NOTE, '', `답은 JSON 하나만. "for"에는 {"report": ${b.report_id}, "goal_rev": ${b.goal_rev}}를 그대로 넣는다.`].join('\n');
@@ -363,7 +435,7 @@ console.log('plan(): off, on, exception');
     const sha = crypto.createHash('sha256').update(on.brief).digest('hex').slice(0, 8);
     ok(logs.at(-1).sys_hash === sha && logs.at(-1).sys_chars === on.brief.length && dumps.at(-1).sys_hash === sha && lg.fixed_chars === on.brief.length && lg.varying_chars > 0 && on.turn.slice(lg.varying_chars, lg.varying_chars + 2) === '\n\n', 'plan.jsonl: sys_hash (sha256, 8 hex) and sys_chars of the system prompt; select: fixed_chars, varying_chars');
     const r2 = baseReport(); r2.trigger = 'back_up'; r2.chat = []; r2.lost_on_down = [{ down: 1, grave: { at: 'tile:1,1' } }];
-    await plan({ ...body(), report_id: 12, report: r2, vitals_facts: vitalsFrom(r2) });
+    await plan(body(r2, { report_id: 12 }));
     ok(seen.at(-1).brief === on.brief && logs.at(-1).sys_hash === sha && seen.at(-1).turn !== on.turn, 'another report (back_up, no chat, a grave): the same system prompt bytes, a different turn'); }
   fs.writeFileSync(offFile, '');
   await plan(body());
@@ -416,7 +488,7 @@ console.log('the report\'s now: body.report_unix');
         source: 'host', source_raw: 'host', t0: NOW - 65, t1: NOW - 45, play0: PLAY - 65, play1: PLAY - 45 }, RUN),
       E(45, 'order', { text: CMD, was: '따름', now: '막힘', why: 'goal stuck', report: 7, trigger: 'host_goal', host: 'Luminous' }),
     ]) idx.add(e);
-    const mem = { idx, play: PLAY, cond: idx.lastCond, game, member: 'gemini' }, o = { id: 9, text: CMD, ago_s: 60, state: '막힘' };
+    const mem = { idx, play: PLAY, cond: idx.lastCond, game, member: 'gemini' }, o = { id: 9, text: CMD, is_cmd: true, ago_s: 60, unix: 0, state: '막힘' };
     const atRead = orderInGraph(o, mem, asOfSec({ report_unix: NOW - 5 }, NOW * 1000)), atArrival = orderInGraph(o, mem, asOfSec({}, NOW * 1000));
     ok(GIVEN_SLACK === 3 && atRead?.rs.map((u) => u.run).join() === RUN && atArrival && atArrival.rs.length === 0,
       `orderInGraph: given = report_unix − ago_s — the goal the order started is its own (${atRead?.rs.map((u) => u.run).join()}); from the arrival (5 s held, slack 3 s) it is not (${atArrival?.rs.length})`);

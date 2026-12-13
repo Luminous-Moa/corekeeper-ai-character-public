@@ -39,7 +39,6 @@ public static partial class AIPlanner
     // K1 실기 결함 8: the plan's take step ended done (OnGoalEnded) — an open K1 wait at it ends '가공 끝' now, before the plan moves on
     private static void K1TakeDone(float now)
     {
-        if (!AITestSwitches.CraftScript) return;
         var cur = S.Plan.Current;
         string k = K1Flow.TakeDone(S.K1, cur != null && cur.Do == "smelt" && cur.Mode == "take", now, out float waited);
         // 제련 겹침 안전망 A (N5): a take ended as deferred closes its open wait once, as '미룸' (its decision is K1Defer's NoteCode)
@@ -47,10 +46,19 @@ public static partial class AIPlanner
     }
 
     // the step done first could not go on (blocked, cannot start, its goal lost, too long): back to its place, the take again
-    private static bool K1PutBack(World server, Entity player, float now, string end, string why)
+    private static bool K1PutBack(
+        World server,
+        Entity player,
+        float now,
+        string end,
+        K1PutBackKind kind,
+        double elapsedSec = 0d,
+        double leftAtStartSec = 0d,
+        string trigger = "",
+        string detail = "",
+        bool orphaned = false)
     {
         var it = S.Plan.Interleave; if (it == null) return false;
-        // 검수 G4: a count_is=more X running now goes back with what it still has to do
         int newCount = -1;
         try
         {
@@ -60,10 +68,13 @@ public static partial class AIPlanner
                 newCount = K1Rule.MoreLeft(x0.Count, got);
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: K1 more progress failed", e); }
-        var x = S.Plan.MoveBack(end, why, newCount);
+        var draft = new CraftK1PutBackPayload(StepRefFact.Of(it.Step), kind, elapsedSec, leftAtStartSec, trigger, detail, orphaned);
+        string fullWhy = draft.FormatFullWhy();
+        var x = S.Plan.MoveBack(end, fullWhy, newCount);
         if (x == null) return false;
-        AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: K1 step '{x.Text}' put back to its place ({end}: {Trim(why, 120)}){(it.CountWas > 0 ? $" with {x.Count} of {it.CountWas} left (count_is=more)" : "")}; step {S.Plan.Index + 1}/{S.Plan.Count} '{S.Plan.Current?.Text}' again");
-        AddEvent($"먼저 하던 뒤 단계 '{x.Text}'가 {(end == "budget" ? "오래 걸려" : "막혀")}({Trim(why, 60)}) 원래 차례로 되돌리고 꺼내기로 돌아옴", true);
+        var payload = x.Text == draft.StepRef.Text ? draft : new CraftK1PutBackPayload(StepRefFact.Of(x), kind, elapsedSec, leftAtStartSec, trigger, detail, orphaned);
+        AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: K1 step '{x.Text}' put back to its place ({end}: {Trim(fullWhy, 120)}){(it.CountWas > 0 ? $" with {x.Count} of {it.CountWas} left (count_is=more)" : "")}; step {S.Plan.Index + 1}/{S.Plan.Count} '{S.Plan.Current?.Text}' again");
+        AddEventRecord(EventRecord.CraftK1PutBack(payload, S.Plan.Source), force: true);
         if (AIBrain.Goal.IsReal)
         {
             AIGoals.ClearGoal(new GoalEnd("먼저 하던 뒤 단계를 원래 차례로 되돌림", "cancelled") { By = EndBy.Code });
@@ -84,12 +95,12 @@ public static partial class AIPlanner
         if (outcome == StepStart.Handled) return;
         if (outcome == StepStart.Rejected)
         {
-            if (S.Plan.IsFirst(st) && K1PutBack(server, player, now, "blocked", "시작할 수 없음 — " + bad)) return;
+            if (S.Plan.IsFirst(st) && K1PutBack(server, player, now, "blocked", K1PutBackKind.CannotStart, detail: bad)) return;
             StepCannotStart(server, player, now, st, bad, false);
             return;
         }
         AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: step {S.Plan.Index + 1}/{S.Plan.Count} '{st.Text}' starts{(S.Plan.IsFirst(st) ? " (done first while the smelting runs)" : "")}");
-        SetGoalFrom(server, player, st.Do, st.Item, st.GoalCount, S.Plan.Source, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder, st.CountIs);
+        SetGoalFrom(server, player, st.Do, st.Item, st.GoalCount, S.Plan.Source, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder, st.CountIs, st.Slots, st.All);
         ApplyStepExtras(st);
         if (S.Plan.IsFirst(st)) S.Plan.Interleave.Budget(true, now);   // 검수 G5: X's own clock starts now
     }
@@ -99,7 +110,7 @@ public static partial class AIPlanner
     {
         var it = S.Plan.Interleave;
         if (it == null || !it.Budget(S.Plan.IsFirst(S.Plan.Current), now)) return;   // 검수 G5: from X's own start
-        K1PutBack(server, player, now, "budget", $"{now - it.StartedAt:F0}초째 진행 중(시작 때 남은 가공 {it.LeftAtStart:F0}초)");
+        K1PutBack(server, player, now, "budget", K1PutBackKind.BudgetExceeded, elapsedSec: now - it.StartedAt, leftAtStartSec: it.LeftAtStart);
     }
 
     // ---- the facts of the take the member waits at
@@ -298,7 +309,7 @@ public static partial class AIPlanner
             return;
         }
         AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: K1 step '{x.Text}' moved before the take '{take.Text}' (wait ~{left}s, {how}); step {S.Plan.Index + 1}/{S.Plan.Count}, the take is next");
-        AddEvent($"제련(남은 약 {left}초)을 기다리는 동안 뒤 단계 '{x.Text}'를 먼저 함(코드 판단). 끝나면 꺼내기로 돌아감", true);
+        AddEventRecord(EventRecord.CraftK1MovedAhead(left, StepRefFact.Of(x), S.Plan.Source), force: true);
         AISmelt.HoldForK1();   // 검수 B1: the take's progress (took, owed) comes back when the take is set again
         AIGoals.ClearGoal(new GoalEnd("제련 기다리는 동안 뒤 단계 먼저", "cancelled") { By = EndBy.Code });
         AIBrain.CancelPendingChoices("K1 step first");

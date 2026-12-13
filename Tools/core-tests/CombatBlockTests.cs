@@ -23,7 +23,7 @@ public static class CombatBlockTests
         // ---- what blocked it
         Program.Check(AICombatMode.BlockKinds("", "hold") == "hold" && AICombatMode.BlockKinds("hold", "tp") == "hold+tp" && AICombatMode.BlockKinds("hold+tp", "hold") == "hold+tp"
             && AICombatMode.BlockKinds("hold+tp", "tp") == "hold+tp" && AICombatMode.BlockKinds(null, "down") == "down" && AICombatMode.BlockKinds("down", "") == "down" && AICombatMode.BlockKinds("hold", "h") == "hold+h",
-            "CBK2. the kinds are joined once each with '+' (no parentheses: COMBAT MODE exit (...) is read by Tools/combat-choice-tally.mjs)");
+            "CBK2. the kinds are joined once each with '+' without parentheses inside the exit reason");
         foreach (var k in new[] { "hold", "tp", "arena-return", "detonate-lock", "down" })
             Program.Check(k.IndexOf('(') < 0 && k.IndexOf(')') < 0 && k.IndexOf('+') < 0, "CBK2. kind '" + k + "' has no parenthesis or '+'");
 
@@ -98,20 +98,38 @@ public static class CombatBlockTests
         int iRule = ch.IndexOf("var close = AICombatMode.AfterBlock(s.On, ref s.Last, AIBrain._sd, ref sdLast, kinds, hurtAt, now, out float last);", iFn, StringComparison.Ordinal);
         int iTrack = ch.IndexOf("AIBrain.CombatTrack(now, false, \"두뇌 멈춤 뒤\");", iFn, StringComparison.Ordinal);
         int iSdEnd = ch.IndexOf("AIBrain.SelfDefenceEnd(server, player, now, \"두뇌 멈춤 뒤\", why, ", iFn, StringComparison.Ordinal);
+        int iRelease = ch.IndexOf("AIBrain._inCombat = false;", iFn, StringComparison.Ordinal);
         int iEnd = ch.IndexOf("End(why);", iFn, StringComparison.Ordinal);
-        Program.Check(iFn > 0 && iHp > iFn && iClear > iHp && iRule > iClear && iTrack > iRule && iSdEnd > iTrack && iEnd > iSdEnd,
+        Program.Check(iFn > 0 && iHp > iFn && iClear > iHp && iRule > iClear && iTrack > iRule && iSdEnd > iTrack && iRelease > iSdEnd && iEnd > iRelease,
             "CBK6. CombatAfterBlock: still down waits for the stand-up; then the block is cleared, the quiet rule decides; closing ends the measure's COMBAT #k (낮-7), the episode by its own end (낮-4) or the mode alone");
-        int iSdFn = loop.IndexOf("internal static void SelfDefenceEnd(World server, Entity player, float now, string sdWhy, string modeWhy, string stopWhy)", StringComparison.Ordinal);
-        int iSdBody = loop.IndexOf("_inCombat = false; _sd = false; _sdWhy = sdWhy; _issuePending = false;", iSdFn, StringComparison.Ordinal);
-        int iSdMode = loop.IndexOf("AICombatChoices.End(modeWhy);", iSdFn, StringComparison.Ordinal);
-        int iSdStop = loop.IndexOf("AIBody.Stop(server, player, now, stopWhy);", iSdFn, StringComparison.Ordinal);
+        string motion = Src("AIBrain.Loop.Motion.cs");
+        int iSdFn = motion.IndexOf("internal static void SelfDefenceEnd(World server, Entity player, float now, string sdWhy, string modeWhy, string stopWhy)", StringComparison.Ordinal);
+        int iSdBody = motion.IndexOf("_inCombat = false; _sd = false; _sdWhy = sdWhy;", iSdFn, StringComparison.Ordinal);
+        int iSdMode = motion.IndexOf("AICombatChoices.End(modeWhy);", iSdFn, StringComparison.Ordinal);
+        int iSdStop = motion.IndexOf("AIBody.Stop(server, player, now, stopWhy);", iSdFn, StringComparison.Ordinal);
         Program.Check(iSdFn > 0 && iSdBody > iSdFn && iSdMode > iSdBody && iSdStop > iSdMode
-            && loop.Contains("SelfDefenceEnd(server, player, now, \"위협 없음\", \"자기 방어 끝: 위협 없음\", \"자기 방어 끝: 위협이 보이지 않음(목표 없음)\");"),
-            "CBK6. 낮-4: the episode's own end and the end after a block share one body (no pending issue, the mode's end, a no-goal fight action stopped softly)");
+            && motion.Contains("NoteNoneReobserveAfterCombat();")
+            && motion.Contains("SelfDefenceEnd(server, player, now, \"위협 없음\", \"자기 방어 끝: 위협 없음\", \"자기 방어 끝: 위협이 보이지 않음(목표 없음)\");"),
+            "CBK6. 낮-4: the episode's own end and the end after a block share one body (one re-observation, the mode ends and a no-goal fight action stops softly)");
         Program.Check(ch.Contains("float hurtAt = AIVitals.LastHurtAt, sdLast = AIBrain._sdLastThreat;") && ch.Contains("AIBrain._sdLastThreat = sdLast;") && ch.Contains("if (s.BlockSince < 0f) s.BlockSince = now;"),
             "CBK6. the rule (Core AICombatMode.AfterBlock, CBK7) reads the mode's and the episode's last threat and the body's last hit; the episode's moves back; the block's start is its first frame");
         Program.Check(ch.Contains("string why = $\"두뇌 멈춤 뒤 — {kinds} {blocked:F1}초, 마지막 위협·피격 {now - last:F1}초 전\";"),
             "CBK6. the exit reason names the block and has no parenthesis (COMBAT MODE #N exit (...) stays readable)");
+        var world = new CombatGuardScene.World();
+        var member = new CombatGuardScene.Entity { Index = 1, Version = 1 };
+        foreach (bool groundFix in new[] { false, true })
+        {
+            CombatGuardScene.AIBrain.Reset(true, true);
+            CombatGuardScene.AIBrain._sd = true;
+            CombatGuardScene.AIBrain.WakeNoneIssue();
+            CombatGuardScene.AIBody.Current = groundFix ? new CombatGuardScene.GroundFixSkill() : new CombatGuardScene.SkillStub();
+            CombatGuardScene.AIBrain.SelfDefenceEnd(world, member, 10f, "quiet", "quiet", "stop");
+            Program.Check(!CombatGuardScene.AIBrain._sd && !CombatGuardScene.AIBrain._inCombat && !CombatGuardScene.AICombatChoices.On
+                && CombatGuardScene.AIBrain.ReobserveCalls == 1 && CombatGuardScene.AIBrain._issuePending
+                && CombatGuardScene.AIBody.StopCalls == (groundFix ? 0 : 1)
+                && (CombatGuardScene.AIBody.Current.Status == CombatGuardScene.SkillStatus.Running) == groundFix,
+                $"CBK6. defence releases ownership, preserves a newer issue and protects a pit fill (groundFix={groundFix})");
+        }
         var brain = Src("AIBrain.cs");
         Program.Check(ch.Contains("public string BlockKinds = \"\";") && ch.Contains("public float BlockSince = -1f;")
             && ch.Contains("internal static void ResetBlock() { var s = S; s.BlockKinds = \"\"; s.BlockSince = -1f; }")
@@ -184,5 +202,5 @@ public static class CombatBlockTests
             "CBK7. 결함 4: … the Caveling's reading enters #14 and the script's state starts again (not released, observation owed)");
     }
 
-    static CombatHookIn In(int fightN, float now) => new CombatHookIn { SwitchOn = true, Supported = true, FightOn = true, FightN = fightN, Candidate = true, Now = now };
+    static CombatHookIn In(int fightN, float now) => new CombatHookIn { Supported = true, FightOn = true, FightN = fightN, Candidate = true, Now = now };
 }

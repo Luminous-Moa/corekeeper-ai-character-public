@@ -122,7 +122,7 @@ function contract(s) {
   const sp = s.spatial();
   const strip = (l) => (l || []).map(({ i, ...p }) => p);
   if (sp) for (const k of ['stations', 'ores', 'chests', 'farm', 'water', 'exits', 'avoid', 'finds', 'noDamage']) out[`spatial.${k}`] = ser(strip(sp[k]));
-  if (sp) { out['spatial.cells'] = ser({ seen: [...sp.seen].sort(), visited: [...sp.visited].sort() }); out['spatial.findsKept'] = ser(sp.findsKept); }
+  if (sp) { out['spatial.cells'] = ser({ seen: [...sp.seen].sort() }); out['spatial.findsKept'] = ser(sp.findsKept); }
   let hd = s.heard();
   if (hd && !hd.lines.length && !hd.extraCount) hd = null;   // nothing heard: as no file (heardOf gives null for both)
   const hl = (l) => ser(l.map(({ h, n, play }) => { const { _named, ...x } = h; return { h: x, n, play }; }));
@@ -408,7 +408,7 @@ export function makeWorld(root, world, game, { clean = false } = {}) {
     chestItems: [0, id('CopperBar'), 12, 0, id('Wood'), 30, 1, id('Wood'), 0],
     oreId: [id('CopperOre'), id('CopperOre'), id('TinOre'), id('IronOre')], oreXY: [10, 10, 11, 10, -4, 8, 30, 30], oreTs: [1, 1, 2, 3], oreSeen: [T0 + 60, T0 + 61, T0 + 62, T0 + 63],
     waterXY: [7, 7, 7, 8, 8, 7], waterSeen: [T0 + 70, T0 + 71, T0 + 72],
-    seen: [0, 0, 0, 1, 1, 0], visited: [0, 0], baseSet: true, baseXY: [1, 1],
+    seen: [99, 99], visited: [88, 88], baseSet: true, baseXY: [1, 1],
     // B11 (design 4.2): four rare finds (two giant mushrooms 2x2 — one with a no-damage hit by its footprint —, a gold ore
     // boulder 1x1, the unnamed amber larva boulder), a no-damage record by no find (never shown)
     noDmgId: [5501, 5501], noDmgXY: [47, -35, 90, 90], noDmgSeen: [T0 + 95, T0 + 96],
@@ -418,7 +418,7 @@ export function makeWorld(root, world, game, { clean = false } = {}) {
   // B11 (R5): a zone at a named place (no tile in its at: its tile only in this file); its newest event is the exp avoid_clear
   fs.writeFileSync(path.join(dir, 'avoid-zones.json'), JSON.stringify({ version: 1, zones: [{ at: 'tile:20,20', x: 20, y: 20, r: 6, why: '브루트', set: T0 + 430 }, { at: 'core', x: 0, y: 0, r: 3, why: '코어', set: T0 + 445 }] }));
   // B11 (HEAD: H2 / H3 / H4 removed): exits blocked, dead ends, one taken with no result yet, a key the bridge does not read
-  fs.writeFileSync(path.join(dir, 'travel-memory.json'), JSON.stringify({ exitKeys: ['g:5,5:N', 'g:12,3:E', 'g:-4,9:W', 'g:30,31:S', 'g:7,-2:N', 'bad-key'], exitOutcomes: ['막다른 길(통로 끝 또는 막힘)', '고른 출구가 사라짐', '결과 확인 전에 기록이 끊김', '공간 3로 이어짐', '고른 쪽 끝이 막힘', 'x'],
+  fs.writeFileSync(path.join(dir, 'travel-memory.json'), JSON.stringify({ version: 5, xy: [0, 0, 0, 1, 1, 0], walk: [true, true, false], exitKeys: ['g:5,5:N', 'g:12,3:E', 'g:-4,9:W', 'g:30,31:S', 'g:7,-2:N', 'bad-key'], exitOutcomes: ['막다른 길(통로 끝 또는 막힘)', '고른 출구가 사라짐', '결과 확인 전에 기록이 끊김', '공간 3로 이어짐', '고른 쪽 끝이 막힘', 'x'],
     exitSteps: [3, 0, 0, 7, 2, 1], exitVisits: [1, 3, 1, 2, 4, 1], exitSeq: [1, 9, 12, 5, 11, 2] }));
   // gpt: a short record, no memory.json; grok: no known.json (C5)
   for (const [m, known] of [['gpt', true], ['grok', false]]) {

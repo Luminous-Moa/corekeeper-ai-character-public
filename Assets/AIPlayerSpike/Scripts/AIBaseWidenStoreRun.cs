@@ -185,7 +185,7 @@ public class BaseStoreSkill : BaseStepSkill
             return TakeOrMake(server, player, d, have, now);
         }
         // the bag: told once (an event), the step goes on
-        AIPlanner.AddEvent($"basewiden_store: 캔 블록 {_block} {n}개를 넣을 상자가 없어 가방에 둠");
+        AIPlanner.AddEventRecord(EventRecord.StorageBaseWidenNoChest(_block.ToString(), n), force: false);
         _done.Add(_block);
         return BodyInput.Idle;
     }

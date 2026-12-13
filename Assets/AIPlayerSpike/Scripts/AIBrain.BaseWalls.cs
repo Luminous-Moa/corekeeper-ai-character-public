@@ -63,45 +63,50 @@ public static partial class AIBrain
     internal static List<AICandidate> DigFillRows(World server, Entity player, List<string> blocks)
     {
         var res = new List<AICandidate>();
-        DigFillDebt.SyncWorld(AIPlayerSpikeMod.WorldId);
+        if (string.IsNullOrEmpty(AIPlayerSpikeMod.WorldIdNow)) return res;
+        if (PendingBaseWallBook.Count > 0) PendingBaseWallBook.Drain(server, UnityEngine.Time.realtimeSinceStartup);
+        if (!AIDigFillDebtBook.EnsureWorld(AIPlayerSpikeMod.WorldIdNow, UnityEngine.Time.realtimeSinceStartup)) return res;
         var d = DigFillDebt.Of(MbWho);
         if (d.Count == 0) return res;
         int gone = d.Settle(c => AIWallData.TryReadLoadedWall(server, new int2(c.x, c.y), out bool loaded, out bool hasWall, out _) && loaded && hasWall);
-        if (gone > 0) AIPlayerSpikeMod.Log($"SKILL 파들어가기: base wall debt — {gone} cell(s) a wall again, dropped; {d.Count} owed");
+        if (gone > 0) { InvalidateDebtReady(); AIPlayerSpikeMod.Log($"SKILL 파들어가기: base wall debt — {gone} cell(s) a wall again, dropped; {d.Count} owed"); }
         if (d.Count == 0) return res;
         var classify = AIWayLayer.ClassifyWall(server, player);
-        int outScope = d.Settle(c => !classify(new int2(c.x, c.y), ObjectID.None).InScope);
-        if (outScope > 0) AIPlayerSpikeMod.Log($"SKILL 파들어가기: base wall debt — {outScope} cell(s) outside base scope, dropped; {d.Count} owed");
+        int outScope = d.Settle(c => !classify(new int2(c.x, c.y), ObjectID.None).InScope && !AIEdge.IsProtectedWall(new int2(c.x, c.y)));
+        if (outScope > 0) { InvalidateDebtReady(); AIPlayerSpikeMod.Log($"SKILL 파들어가기: base wall debt — {outScope} cell(s) outside base scope, dropped; {d.Count} owed"); }
         if (d.Count == 0) return res;
         var bag = AIShare.AvailWallBag(server, player);
         float3 me = AIWallData.BodyPos(server, player);
         var rows = d.Rows(bag, UnityEngine.Time.realtimeSinceStartup, me.x, me.z, DigFillRules.StandOffTiles, DigFillDebt.DebtMaxDist, out var noBlock, out var expired);
-        foreach (var it in expired) DigFillDrop(it.X, it.Y, it.Obj, $"{DigFillRules.DebtSeconds:F0}초 안에 메우지 못함", true, it.Placed);
+        foreach (var it in expired) DigFillDrop(it.X, it.Y, it.Obj, DigFillDropKind.Expired, seconds: (int)DigFillRules.DebtSeconds, remove: true);
         foreach (var r in rows)
         {
             var id = (ObjectID)r.block; var t = new int2(r.it.X, r.it.Y);
             res.Add(new AICandidate
             {
                 kind = "place", key = $"place:{id}@{t.x},{t.y}", itemId = id, tile = t, placeAt = true, placeDebtFill = true, progress = false, targetLabel = DigFillDebt.RowTag,
-                desc = DigFillDebt.RowDesc(t.x, t.y, id.ToString(), r.it.Why, r.it.Placed),
+                desc = DigFillDebt.RowDesc(t.x, t.y, id.ToString(), r.it.WhyKind, r.it.WhyDetail, r.it.Placed),
             });
         }
+        bool toldAny = false;
         foreach (var it in noBlock)
         {
-            if (!it.Told) { it.Told = true; AIPlanner.AddEvent(DigFillDebt.NoBlockEvent(it.X, it.Y, it.Why, it.Placed)); AIPlayerSpikeMod.Log($"SKILL 파들어가기: {DigFillRules.Line("left-open", it.X, it.Y, ((ObjectID)it.Obj).ToString(), "debt: no wall block in the bag — told upward")}"); }
+            if (!it.Told) { d.MarkTold(it); AIPlanner.AddEventRecord(EventRecord.BaseWorldDigFillNoBlock(it.X, it.Y, it.WhyKind, it.WhyDetail), force: true); toldAny = true; AIPlayerSpikeMod.Log($"SKILL 파들어가기: {DigFillRules.Line("left-open", it.X, it.Y, ((ObjectID)it.Obj).ToString(), "debt: no wall block in the bag — told upward")}"); }
             blocks?.Add($"{DigFillRules.WallWord()} ({it.X},{it.Y}) 메우기: 메울 벽 블록이 없음");
         }
+        if (expired.Count > 0 || toldAny) InvalidateDebtReady();
         return res;
     }
 
     internal static void DigFillDebtStale(int2 tile, string why)
     {
         if (DigFillRules.IsOverlapStale(why)) return;
+        AIDigFillDebtBook.EnsureWorld(AIPlayerSpikeMod.WorldIdNow, UnityEngine.Time.realtimeSinceStartup);
         var d = DigFillDebt.Of(MbWho);
         if (!d.Has(tile.x, tile.y)) return;
-        int obj = 0; bool placed = false;
-        foreach (var it in d.Items) if (it.X == tile.x && it.Y == tile.y) { obj = it.Obj; placed = it.Placed; }
-        if (d.Failed(tile.x, tile.y, false)) DigFillDrop(tile.x, tile.y, obj, $"{DigFillRules.DebtTries}번 놓지 못함({why})", false, placed);
+        int obj = 0;
+        foreach (var it in d.Items) if (it.X == tile.x && it.Y == tile.y) obj = it.Obj;
+        if (d.Failed(tile.x, tile.y, false)) DigFillDrop(tile.x, tile.y, obj, DigFillDropKind.StaleTries, tries: DigFillRules.DebtTries, detail: why, remove: false);
     }
 
     internal static void DigFillDebtEnded(AISkill s)
@@ -112,24 +117,130 @@ public static partial class AIBrain
         int at = s.Key.LastIndexOf('@'); if (at < 0) return;
         var xy = s.Key.Substring(at + 1).Replace(":out", "").Split(',');
         if (xy.Length != 2 || !int.TryParse(xy[0], out int x) || !int.TryParse(xy[1], out int y)) return;
+        AIDigFillDebtBook.EnsureWorld(AIPlayerSpikeMod.WorldIdNow, UnityEngine.Time.realtimeSinceStartup);
         var d = DigFillDebt.Of(MbWho);
         if (!d.Has(x, y)) return;
         if (s.Status == SkillStatus.Done)
         {
             d.Remove(x, y);
+            AIEdge.NoteSharedEscape(new int2(x, y), MbWho, refilled: true, detail: "debt-filled");
             InvalidateDebtReady();
             AIPlayerSpikeMod.Log($"SKILL 파들어가기: base wall debt ({x},{y}) filled — {d.Count} owed");
             return;
         }
-        int obj = 0; bool placed = false; foreach (var it in d.Items) if (it.X == x && it.Y == y) { obj = it.Obj; placed = it.Placed; }
+        int obj = 0; foreach (var it in d.Items) if (it.X == x && it.Y == y) obj = it.Obj;
         bool tileFault = ps.TileFault && !DigFillRules.IsOverlapStale(s.Reason);
-        if (d.Failed(x, y, tileFault)) DigFillDrop(x, y, obj, tileFault ? $"놓을 수 없음({s.Reason})" : $"{DigFillRules.DebtTries}번 놓지 못함({s.Reason})", false, placed);
+        if (d.Failed(x, y, tileFault))
+        {
+            if (tileFault) DigFillDrop(x, y, obj, DigFillDropKind.PlaceFailed, detail: s.Reason, remove: false);
+            else DigFillDrop(x, y, obj, DigFillDropKind.TriesFailed, tries: DigFillRules.DebtTries, detail: s.Reason, remove: false);
+        }
     }
 
-    private static void DigFillDrop(int x, int y, int obj, string why, bool remove = true, bool placed = false)
+    private static void DigFillDrop(int x, int y, int obj, DigFillDropKind kind, int seconds = 0, int tries = 0, string detail = "", bool remove = true)
     {
         if (remove) DigFillDebt.Of(MbWho).Remove(x, y);
-        AIPlanner.AddEvent(DigFillDebt.DropEvent(x, y, why, placed));
-        AIPlayerSpikeMod.Log($"SKILL 파들어가기: {DigFillRules.Line("left-open", x, y, ((ObjectID)obj).ToString(), $"debt dropped: {why} — told upward")}");
+        AIPlanner.AddEventRecord(EventRecord.BaseWorldDigFillDropped(x, y, kind, seconds, tries, detail), force: true);
+        AIPlayerSpikeMod.Log($"SKILL 파들어가기: {DigFillRules.Line("left-open", x, y, ((ObjectID)obj).ToString(), $"debt dropped: {DigFillDebt.FormatDropWhy(kind, seconds, tries, detail)} — told upward")}");
+    }
+
+    // Routes a disk-load expired debt drop event into its owning member's event queue (not the current member's).
+    internal static void ReportExpiredDebt(string who, DigFillDebt.Item it)
+    {
+        if (it == null) return;
+        AIAgent owner = null;
+        foreach (var a in AIAgent.All)
+            if (a != null && string.Equals(a.Id, who, StringComparison.Ordinal)) { owner = a; break; }
+        if (owner != null)
+        {
+            using (AIAgent.Enter(owner))
+                DigFillDrop(it.X, it.Y, it.Obj, DigFillDropKind.Expired, seconds: (int)DigFillRules.DebtSeconds, remove: false);
+        }
+        else
+        {
+            AIPlayerSpikeMod.Log($"SKILL 파들어가기: {DigFillRules.Line("left-open", it.X, it.Y, ((ObjectID)it.Obj).ToString(), $"debt dropped (owner '{who}' offline): {DigFillDebt.FormatDropWhy(DigFillDropKind.Expired, (int)DigFillRules.DebtSeconds, 0, "")}")}");
+        }
+    }
+}
+
+// Single-owner game adapter for swung base walls whose chunk unloaded or swing observation lagged before confirmation.
+internal static class PendingBaseWallBook
+{
+    private static readonly PendingBaseWallQueue _queue = new PendingBaseWallQueue();
+
+    internal static int Count => _queue.Count;
+
+    internal static bool Enqueue(
+        string worldId, string who, int fightN, int x, int y, int wallObjId, float now,
+        bool requireSwingConfirmation = false, int swingSeqBefore = 0, float claimWindowUntil = 0f)
+    {
+        if (!_queue.Enqueue(worldId, who, fightN, x, y, wallObjId, now, out var evicted, requireSwingConfirmation, swingSeqBefore, claimWindowUntil)) return false;
+        if (evicted != null)
+        {
+            AIBrain.CombatScriptAdjustGuardBaseWallCounts(evicted.Who, evicted.FightN, reservedDelta: -1, dugDelta: 0);
+            AIPlayerSpikeMod.Log($"COMBAT-SCRIPT guard-breach pending evicted (cap {PendingBaseWallQueue.MaxPerMember}) who={evicted.Who} fight=#{evicted.FightN} tile=({evicted.X},{evicted.Y}) world={evicted.WorldId}");
+        }
+        AIPlayerSpikeMod.Log($"COMBAT-SCRIPT guard-breach pending enqueued who={who} fight=#{fightN} tile=({x},{y}) wall={(ObjectID)wallObjId} world={worldId}");
+        return true;
+    }
+
+    internal static void Drain(World server, float now)
+    {
+        if (_queue.Count == 0) return;
+        string worldNow = AIPlayerSpikeMod.WorldIdNow;
+        AITileReader tr = null;
+        if (!string.IsNullOrEmpty(worldNow) && server != null && server.IsCreated)
+        {
+            try { tr = new AITileReader(server); } catch { tr = null; }
+        }
+        _queue.Drain(
+            worldNow,
+            now,
+            tr != null && tr.Ok
+                ? (Func<int, int, (bool ok, bool loaded, bool hasWall)>)((x, y) =>
+                {
+                    bool ok = AIWallData.TryReadLoadedWall(tr, server, new int2(x, y), out bool loaded, out bool hasWall, out _);
+                    return (ok, loaded, hasWall);
+                })
+                : null,
+            onDropped: (it, why) =>
+            {
+                AIBrain.CombatScriptAdjustGuardBaseWallCounts(it.Who, it.FightN, reservedDelta: -1, dugDelta: 0);
+                AIPlayerSpikeMod.Log($"COMBAT-SCRIPT guard-breach pending dropped ({why}) who={it.Who} fight=#{it.FightN} tile=({it.X},{it.Y}) world={it.WorldId}");
+            },
+            onResolved: (it, hasWall) =>
+            {
+                AIBrain.CombatScriptAdjustGuardBaseWallCounts(it.Who, it.FightN, reservedDelta: -1, dugDelta: hasWall ? 0 : 1);
+                if (!hasWall)
+                {
+                    AIDigFillDebtBook.EnsureWorld(it.WorldId, now);
+                    DigFillDebt.Of(it.Who).Add(it.X, it.Y, it.WallObjId, 0, "guard-breach", DigFillWhyKind.Other, "동료 돕기 기지 벽 돌파", placed: true);
+                    AIEdge.NoteSharedEscape(new int2(it.X, it.Y), it.Who, refilled: false, detail: "guard-breach");
+                    AIBrain.InvalidateDebtReady();
+                    AIPlayerSpikeMod.Log($"COMBAT-SCRIPT guard-breach pending settled missing-wall -> debt recorded who={it.Who} fight=#{it.FightN} tile=({it.X},{it.Y}) wall={(ObjectID)it.WallObjId}");
+                }
+                else
+                {
+                    AIPlayerSpikeMod.Log($"COMBAT-SCRIPT guard-breach pending settled wall-intact who={it.Who} fight=#{it.FightN} tile=({it.X},{it.Y})");
+                }
+            },
+            readSwingSeq: who =>
+            {
+                foreach (var a in AIAgent.All)
+                    if (a != null && string.Equals(a.Id, who, StringComparison.Ordinal))
+                        using (AIAgent.Enter(a)) return AIMotion.SwingSeq;
+                return 0;
+            });
+    }
+
+    internal static void ClearAll(string reason)
+    {
+        var dropped = _queue.ClearAll();
+        for (int i = 0; i < dropped.Count; i++)
+        {
+            var it = dropped[i];
+            AIBrain.CombatScriptAdjustGuardBaseWallCounts(it.Who, it.FightN, reservedDelta: -1, dugDelta: 0);
+            AIPlayerSpikeMod.Log($"COMBAT-SCRIPT guard-breach pending cleared ({reason}) who={it.Who} fight=#{it.FightN} tile=({it.X},{it.Y}) world={it.WorldId}");
+        }
     }
 }

@@ -136,7 +136,7 @@ public static class AIUnusedGearFacts
         foreach (var p in f.Pieces)
         {
             if (kind != null && p.Kind != kind) continue;
-            sb.Append($"\n  {p.Kind} {p.Item} v{p.Variation} Lv{p.Level} {(p.Value >= 0 ? p.ValueWord + " " + p.Value : "값 없음")} {(p.Max > 0 ? $"{p.Amount}/{p.Max}" : "내구 없음")} {(p.Effects.Count > 0 ? "{" + string.Join(",", p.Effects) + "}" : "")} {AIUnusedGear.Where(p, f.Me)}{(p.Guard ? " 지킴" : "")}{(p.PlanUse != "" ? " " + p.PlanUse : "")}");
+            sb.Append($"\n  {p.Kind} {p.Item} v{p.Variation} Lv{p.Level} {(p.Value >= 0 ? p.ValueWord + " " + p.Value : "값 없음")} {(p.Max > 0 ? $"{p.Amount}/{p.Max}" : "내구 없음")} {(p.Effects.Count > 0 ? "{" + string.Join(",", p.Effects) + "}" : "")} {AIUnusedGear.Where(p, f.Me)}{(p.Guard ? " 지킴" : "")}{(p.PlanUse.Any ? " " + p.PlanUse.Text : "")}");
         }
         AIPlayerSpikeMod.Log("UNUSED-FACTS " + sb.ToString().Replace("\n", " |"));
         AIPlayerSpikeMod.Reply(sb.ToString());

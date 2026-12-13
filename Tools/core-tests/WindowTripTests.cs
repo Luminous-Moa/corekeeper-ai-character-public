@@ -175,13 +175,13 @@ public static class WindowTripTests
         // (critterpass C 2026-11-26: a critter-only first blocked tile waits and plans again — CP10; fardest 3: an object plans again at once, capped — FDS6; any other block ends as before)
         {
             string S(string fn) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", fn)).Replace("\r\n", "\n");
-            string tun = S("AITunnelSkill.cs"), nav = S("AINavigator.cs"), obj = S("AIObjects.cs");
-            int ce = tun.IndexOf("private bool ChildEnded(", StringComparison.Ordinal);
-            int lg = tun.IndexOf("if (c is GotoSkill && c.End == SkillEnd.NoPath)\n            {\n                AIPlayerSpikeMod.Log($\"SKILL 파들어가기: step {_steps}: the walk to ({_childTarget.x},{_childTarget.y}) found no way — {RouteBlockWords(server, player, out int2? blockedAt)}\");\n                if (blockedAt.HasValue && CritterRetry(server, player, now, \"the walk found no way\", blockedAt.Value)) return true;\n                if (blockedAt.HasValue && ObjectRetry(server, player, now, \"the walk found no way\", blockedAt.Value)) return true;   // fardest 3\n            }\n            int2 k = _childTarget;", ce, StringComparison.Ordinal);
+            string tun = S("AITunnelSkill.cs"), nav = S("AIWalkStep.cs"), obj = S("AIObjects.cs");
+            int wf = tun.IndexOf("private bool WalkSegmentFailed(", StringComparison.Ordinal);
+            int lg = tun.IndexOf("if (res.FailEnd == SkillEnd.NoPath)\n        {\n            AIPlayerSpikeMod.Log($\"SKILL 파들어가기: step {_steps}: the walk to ({_childTarget.x},{_childTarget.y}) found no way — {RouteBlockWords(server, player, out int2? blockedAt)}\");\n            if (blockedAt.HasValue && CritterRetry(server, player, now, \"the walk found no way\", blockedAt.Value)) return true;\n            if (blockedAt.HasValue && ObjectRetry(server, player, now, \"the walk found no way\", blockedAt.Value)) return true;\n        }\n        int2 k = _childTarget;", wf, StringComparison.Ordinal);
             // the failure goes on to the same Finish; the ways out in between are the critter retry and (fardest 3, FDS6) the object retry
-            int fin = tun.IndexOf("Finish(SkillStatus.Failed, Carry(c, lead, full.Substring(lead.Length + (c.Reason ?? \"\").Length)), c.End);", ce, StringComparison.Ordinal);   // the step's end carried (its walk facts with it)
+            int fin = tun.IndexOf("Finish(SkillStatus.Failed, NoteWalk(WalkFailWords.Carry(res.FailWords, reason, lead, tail, leadShape, tailShape, $\"({at.x},{at.y})\")), res.FailEnd);", wf, StringComparison.Ordinal);
             string between = lg > 0 && fin > lg ? tun.Substring(lg, fin - lg) : "";
-            bool tunWired = ce > 0 && lg > ce && fin > lg && !between.Contains("NextStep(") && between.Split("return ").Length == 3
+            bool tunWired = wf > 0 && lg > wf && fin > lg && !between.Contains("NextStep(") && between.Split("return ").Length == 3
                 && tun.Contains("blockedAt = t;\n            return $\"route tile ({t.x},{t.y}) blocked: {AIObjects.BlockWhat(player, t, ob)}\";");
             bool navWired = nav.Contains("replanning — {AIObjects.BlockWhat(player, _path[i], ob)}") && obj.Contains("public static string BlockWhat(Entity player, int2 t, HashSet<int2> blocked)");
             Program.Check(tunWired && navWired,
@@ -215,7 +215,7 @@ public static class WindowTripTests
                 && cand.Contains("c.desc += plan?.FarNote() ?? \"\";") && cand.Contains("c.desc += TunnelSkill.TripMemoryNote(server, c.tile);")
                 && tun.Contains("그 뒤 약 {estRestTiles}칸은 가로세로 칸 수로 어림") && !tun.Contains("직선 거리로 어림") && !tsk.Contains("직선 거리로 어림")
                 && comb.Contains("rp.partial ? \"열린 아는 첫 구간\" : \"열린 아는 길\"") && comb.Contains("{rp.path.Count}칸, 예상 약 {rp.EstimatedSeconds:F0}초") && !comb.Contains("rp.path.Count / AIBody.WalkSpeed")
-                && exp.Split("float secs = plan.EstimatedSeconds;").Length == 3 && !exp.Contains("plan.path.Count / WalkTilesPerSecond");
+                && exp.Split("float secs = plan.EstimatedSeconds;").Length == 2 && !exp.Contains("plan.path.Count / WalkTilesPerSecond");
             bool whole = tun.Contains("public float EstimatedSeconds => AIMoveEstimate.Seconds(path.Count + (partial ? estRestTiles : 0) + fills.Count * (AIFillCross.FillCost - 1), totalHits);");   // (crossfill2 X8: + the fill tiles; none: as before)
             Program.Check(note.Contains("1분 전 (12,5)에서 멈춤 — 먼 목표 (200,0)까지") && note.Contains("(29,0)") && !note.Contains("멤버 공용") && other == "" && whole && wired,
                 $"WT9′ a trip stopped by the stop rule is the member's own (TripStop; {note.Trim()}) — another member does not know it ('{other}'); TunnelSkill notes it, says it on the target's option (still offered) and lets it go when reached in one line each, AITripMemory gone; a far retreat / explore end says the whole trip's time (the first leg + the estimated rest: EstimatedSeconds); the rest is 'tiles across and up', not 'straight-line' ({wired})");

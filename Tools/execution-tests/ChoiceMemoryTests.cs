@@ -103,7 +103,7 @@ public static class ChoiceMemoryTests
         check(shown.Exists(c => c.key == stored) && !shown.Exists(c => c.key == material) && !p.Blocked && p.Rule == "C6-상자준비" && p.Index >= 0 && rows[p.Index].Key == stored
               && none.Blocked && none.BlockedWhy == "넣을 상자 없음",
             $"● stored chest take: the labelled take passes the bag surface (the material take does not: {string.Join(" ", shown.ConvertAll(c => c.key))}); the store step takes it ({p.Rule} {(p.Index >= 0 ? rows[p.Index].Key : "-")}, blocked {p.Blocked}); without it: '{none.BlockedWhy}'");
-        AIInventoryMenu.Reset();
+        AIInventoryMenu.ResetForTest();
     }
 
     // ● the direct errand: two walk failures of the goal's chest across two goals (the entrance notes them at the chest's cell) — the
@@ -117,9 +117,7 @@ public static class ChoiceMemoryTests
         Walk(k5); Walk(k3);
         List<AICandidate> Surface(string key)
         {
-            AIInventoryMenu.Choices.Clear();
-            AIInventoryMenu.Choices.Add(new AICandidate { kind = "inventory", key = key, desc = "상자 chest:2,-12에 넣기" });
-            AIInventoryMenu.GoalChestDirect = c => c.key == key;
+            AIInventoryMenu.ChestErrandHook = (_, __, ___, ____) => new AICandidate { kind = "inventory", key = key, desc = "상자 chest:2,-12에 넣기", inventory = new AIInventoryMove { mode = "errand_store" } };
             return AIBrain.Surface(Harness.World, Harness.Player, new AIObservation(), new List<AICandidate>());
         }
         var walked = Surface(k3).Find(c => c.key == k3);
@@ -129,7 +127,7 @@ public static class ChoiceMemoryTests
         var acted = Surface(k3).Find(c => c.key == k3);
         check(walked != null && walked.desc.Contains("최근 이 대상에서 실패 2회") && walked.desc.Contains("그 뒤 바뀐 것 없음") && acted != null && acted.desc.Contains("최근 이 대상에서 실패 2회"),
             $"● direct errand: the goal chest's errand stays after two walk failures with its fact ('{walked?.desc}'); two acts failed with another count are one record ('{acted?.desc}')");
-        AIInventoryMenu.Reset();
+        AIInventoryMenu.ResetForTest();
     }
 
     // Goal-designated candidate (NoSkip): passes AskChoice(Named, NoSkip) after PlanNone and Failed x2 with Named ChoiceNote wording.

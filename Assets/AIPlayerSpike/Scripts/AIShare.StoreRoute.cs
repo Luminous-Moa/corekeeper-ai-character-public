@@ -64,11 +64,11 @@ public static partial class AIShare
             pick = PickByWay(server, player, spots, mem, s => AIStoreRoute.DepositChestRoled(s, (x, y) => AIChestSortBase.InBase(b, x, y), fromX, fromY, stack, rows, roles, g, name, out rank), order);
             if (order != null) return true;   // the order only: nothing logged or said
             var row = pick == null ? null : AIStoreRoute.RowAt(rows, pick.X, pick.Y);
-            string label = row == null ? "" : roles.Label(row.Key);
-            LogChest("deposit:" + name, $"SHARE-SORT {AIAgent.Cur.Name}: deposit {name} ({ChestGroup.Short(g)}) → {(pick == null ? "none (the bag keeps it)" : $"{pick.Key} {label} rank {rank}")}");
+            var role = row == null ? ChestRoleFact.None : roles.RoleOf(row.Key);
+            LogChest("deposit:" + name, $"SHARE-SORT {AIAgent.Cur.Name}: deposit {name} ({ChestGroup.Short(g)}) → {(pick == null ? "none (the bag keeps it)" : $"{pick.Key} {role.Text} rank {rank}")}");
             // 4-2: past g's chests, its spares and pair → one event per base and group until g's own chests take it again
             string k = (b.Id ?? "") + "|" + g;
-            if (pick != null && g >= 1 && rank >= 4) { if (_overSaid.Add(k)) AIPlanner.AddEvent(AIStoreRoute.DepositOverText(g, name, pick.X, pick.Y, label), true); }
+            if (pick != null && g >= 1 && rank >= 4) { if (_overSaid.Add(k)) AIPlanner.AddEventRecord(EventRecord.StorageDepositOverflow(g, name, pick.X, pick.Y, role), force: true); }
             else if (pick != null && g >= 1) _overSaid.Remove(k);
             return true;
         }
@@ -206,11 +206,11 @@ public static partial class AIShare
     // 4-3-5: the 'no chest takes it' line (the items' group, how old the base's table is)
     internal static string StoreNoRoomText(World server, Entity player, ExpandResult r, bool host, string where)
         => AIStoreRoute.NoRoomText(r, it => GroupOfName(server, it), host, StoreTableAge(server, player, where));
-    // how long ago the base table of a store's where was read ("" not known) — the no-room line's and N3's held words' (AIOwedStore.TableFullWords)
-    internal static string StoreTableAge(World server, Entity player, string where)
+    // how long ago the base table of a store's where was read (None: not known) — the no-room line's and N3's held words' (AIOwedStore.TableFullWords)
+    internal static ChestTableAge StoreTableAge(World server, Entity player, string where)
     {
         try { if (StoreBase(server, player, where, out var b)) return AIChestSortBase.TableAge(b.Id, NowMs); } catch { }
-        return "";
+        return ChestTableAge.None;
     }
 
     // ---------------------------------------------------------------- 4-3-3 the host's store goal (N5 · 재검수 B'5)
@@ -233,8 +233,9 @@ public static partial class AIShare
             if (next == ExpandNext.Blocked && owedRouted) { AIPlayerSpikeMod.Reply("보관: " + OwedHostBlocked(server, player, item, n, keep, slot, r, destination)); return false; }   // merge-bs (HEAD 결정): held, the owed stays
             if (next == ExpandNext.Blocked)
             {
-                string why = StoreNoRoomText(server, player, r, true, destination);
-                AIPlanner.AddEvent(why, true);
+                var snap = StoreNoRoomSnap.From(r, it => GroupOfName(server, it), true, StoreTableAge(server, player, destination));
+                string why = AIStoreRoute.FormatNoRoom(snap);
+                AIPlanner.AddEventRecord(EventRecord.StorageStoreNoRoom(snap, "host"), force: true);
                 AIPlanner.NoteChestHostEvent();
                 AIPlayerSpikeMod.Reply($"AI 목표 안 걸음: {why.Substring("store: ".Length)}", ChatKind.Status);
                 return false;
@@ -271,8 +272,8 @@ public static partial class AIShare
             return true;
         }
         _hostStore.Remove(me);
-        string line = AIChestSort.RouteText(new List<ExpandResult> { h.R }, true);
-        if (line != "") { AIPlanner.AddEvent(line, true); AIPlanner.NoteChestHostEvent(); }
+        var snap = AIChestSort.StoreRouteSnap.From(new List<ExpandResult> { h.R });
+        if (!snap.IsEmpty) { AIPlanner.AddEventRecord(EventRecord.StorageStoreRouted(true, snap, "host"), force: true); AIPlanner.NoteChestHostEvent(); }
         return false;
     }
     // /ai goal 보관 with no item (ScriptChestErrand, where none): every storable item's role chest first — true when the roles decide (picks:

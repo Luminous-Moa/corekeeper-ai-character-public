@@ -28,6 +28,8 @@ public sealed class AITrip
     public (int x, int y) BestAt, At;
     public bool HasGate; public (int x, int y) Gate;
     public string Stop;   // the stop's facts; null while it goes on
+    public string StopShape;   // normalized shape of Stop without re-parsing
+    public string NextWordsShape;   // optional normalized shape for the next NoCloser call
     public enum StopKind { None, Drift, NoGain, NoCloser }
     public StopKind StopWhy;   // which stop rule made Stop
     private bool _hasLast; private (int x, int y) _last;
@@ -54,6 +56,7 @@ public sealed class AITrip
         {
             StopWhy = StopKind.Drift;
             Stop = $"먼 목표 ({Target.x},{Target.y})까지 구간 {Legs}개를 갔으나 가장 가까웠던 직선 거리 {Best:F0}칸보다 {Up(drift)}칸 멀어져 멈춤(헤맴 상한 +{DriftTiles}칸){GateWords()}";
+            StopShape = $"먼 목표 (#,#)까지 구간 #개를 갔으나 가장 가까웠던 직선 거리 #칸보다 #칸 멀어져 멈춤(헤맴 상한 +#칸){GateShape()}";
         }
         return Stop;
     }
@@ -75,6 +78,7 @@ public sealed class AITrip
         {
             StopWhy = StopKind.NoGain;
             Stop = $"먼 목표 ({Target.x},{Target.y})까지 구간 {Legs - 1}개를 갔으나 {NoGainLegs}구간 동안 {NoGainTiles}칸 넘게 가까워지지 않아 멈춤(가장 가까웠던 직선 거리 {Best:F0}칸){GateWords()}";
+            StopShape = $"먼 목표 (#,#)까지 구간 #개를 갔으나 #구간 동안 #칸 넘게 가까워지지 않아 멈춤(가장 가까웠던 직선 거리 #칸){GateShape()}";
         }
         return true;
     }
@@ -84,19 +88,23 @@ public sealed class AITrip
     // farleg (design-3-farleg 5-3, 사용자 결정 D2): no known tile brings the walk closer (AIWindowLeg front gate none) — it stops where
     // it stands, before walking, and says what is on the target's side (words: AIWindowLeg.BlockWords). A trip not begun yet too
     // (Legs 0: the first plan of the walk)
-    public string NoCloser((int x, int y) at, string words)
+    public string NoCloser((int x, int y) at, string words, string wordsShape = null)
     {
+        string shape = wordsShape ?? NextWordsShape ?? words;
+        NextWordsShape = null;
         Moved(at, false);
         if (Stop == null)
         {
             StopWhy = StopKind.NoCloser;
             Stop = $"먼 목표 ({Target.x},{Target.y}) 쪽으로 아는 땅에서 더 가까워질 길이 없어 멈춤(지금 직선 {Dist(at, Target):F0}칸·가장 가까웠던 {Best:F0}칸{(Legs > 0 ? $"·구간 {Legs}개 감" : "")}; {words}){GateWords()}";
+            StopShape = $"먼 목표 (#,#) 쪽으로 아는 땅에서 더 가까워질 길이 없어 멈춤(지금 직선 #칸·가장 가까웠던 #칸{(Legs > 0 ? "·구간 #개 감" : "")}; {shape}){GateShape()}";
         }
         return Stop;
     }
     // the leg's end reached (the next leg starts there): its gate on the taboo list (설계 5-2 4 "다녀온 관문 칸 둘레"; once — L6)
     public void Reached() { if (HasGate && !Hint.Taboo.Contains(Gate)) Hint.Taboo.Add(Gate); }
     private string GateWords() => HasGate ? $"; 마지막 관문 ({Gate.x},{Gate.y})" : "";
+    private string GateShape() => HasGate ? "; 마지막 관문 (#,#)" : "";
 
     // 검수 3 M2: the rest of a leg walked on without a search (TunnelSkill.ContinueLeg, ≤ one leg's tiles) holds only while each tile
     // is as planned — an open tile still one the walk accepts, a wall to dig still a wall (a root / an object to break: its own child

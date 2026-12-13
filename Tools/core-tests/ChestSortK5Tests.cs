@@ -59,7 +59,7 @@ public static class ChestSortK5Tests
         var q = new AIPlanQueue();
         var s1 = new PlanStep("store", "CopperOre", 10, "chest:-4,1") { StoreRoute = true }; var s2 = new PlanStep("gather", "Wood", 10); var s3 = new PlanStep("store", "Wood", 10, "chest:-4,1") { StoreRoute = true };
         q.Set("llm:A#1", new List<PlanStep> { s1, s2, s3 });
-        var r = new ExpandResult { Named = "chest:-4,1", NamedKey = K(-4, 1), NamedLabel = "[블록]" }; r.Steps.Add(new RouteStep { Item = "CopperOre", Count = 10, Chest = K(2, -2), X = 2, Y = -2, Rank = 0, Group = 1, Label = "[광물]" });
+        var r = new ExpandResult { Named = "chest:-4,1", NamedKey = K(-4, 1), NamedRole = ChestRoleFact.Group(ChestGroup.Block) }; r.Steps.Add(new RouteStep { Item = "CopperOre", Count = 10, Chest = K(2, -2), X = 2, Y = -2, Rank = 0, Group = 1, Role = ChestRoleFact.Group(ChestGroup.Mineral) });
         var o = new StoreRouteOrigin { Step = s1, Ask = new StoreAsk() }; o.Results.Add(r);
         q.RouteReplace(0, AIStoreRoute.StepsOf(r), o);
         var rs = q.Current;
@@ -185,7 +185,7 @@ public static class ChestSortK5Tests
             }
             finally { ChestRoleTable.UnusedOn = prevUnused; }
         }
-        string sr = Src("AIShare.StoreRoute.cs"), pr = Src("AIPlanner.StoreRoute.cs"), planner = Src("AIPlanner.cs"), cs = Src("AIShare.ChestSort.cs"), deps = Src("AIShare.Deposits.cs");
+        string sr = Src("AIShare.StoreRoute.cs"), pr = Src("AIPlanner.StoreRoute.cs"), planner = Src("AIPlanner.cs") + "\n" + Src("AIPlanner.Delivery.cs"), cs = Src("AIShare.ChestSort.cs"), deps = Src("AIShare.Deposits.cs");
         string facts = Body(sr, "private static (List<SortChest> rows, ChestRoleTable roles, bool live) RoledFacts(");
         string storeAll = Body(sr, "private static bool StoreRoledChestsOf(");
         Check(facts.Contains("AIStoreRoute.FactsFresh(e.ver, ver, e.ms, now, fresh ? 0 : RoledMinMs)") && facts.Contains("AIChestSortBase.TableVer()") && !sr.Contains("frameCount")
@@ -431,7 +431,7 @@ public static class ChestSortK5Tests
         Check(one.Split(new[] { "store:" }, StringSplitOptions.None).Length == 2 && one.Contains("CopperOre 12→[광물] 2,-2") && one.Contains("Wood 30→[블록] -4,1") && one.Length <= 100, $"30 two stores of a plan → one line: '{one}'");
         var full = ChestSortTests.Base18(); foreach (var c in full) { c.Free = 0; if (c.Empty) c.Items["Trophy"] = 1; } foreach (var c in full) c.Items.Remove("CopperOre");
         var nr = AIChestSort.Expand(new StoreAsk { Item = "CopperOre", Count = 12, Named = "base" }, bag, full, AIChestSort.Assign(ChestSortTests.Base18(), true, null, G, St), true, 0, 0);
-        string nt = AIStoreRoute.NoRoomText(nr, G, false, "3초 전"), nh = AIStoreRoute.NoRoomText(nr, G, true, "");
+        string nt = AIStoreRoute.NoRoomText(nr, G, false, new ChestTableAge(true, 10_000, 13_999)), nh = AIStoreRoute.NoRoomText(nr, G, true, ChestTableAge.None);
         // K5-1 (이동 재구축 3c-3): the table full is a fact known before any walk — blocked as before (nothing walks), the words name the chests
         // the item would go to (their rank order, 3 and '외 n곳'), when the table was read before the block and what lets it go; not cut
         var order = AIChestSort.RoleOrder(full, AIChestSort.Assign(ChestSortTests.Base18(), true, null, G, St), 1, "CopperOre", 9999, 0, 0, anyRoom: true);
@@ -440,8 +440,8 @@ public static class ChestSortK5Tests
               && nt.StartsWith("store: CopperOre 12 넣을 상자 없음 — [광물]·여분·[블록]·나머지 기지 상자 모두 가득(표는 막힘 3초 전 읽음): (" + order[0].c.X + "," + order[0].c.Y + ")", StringComparison.Ordinal)
               && nt.EndsWith($" · 외 {order.Count - 3}곳. 이 가운데 하나에 빈 칸이 생기거나 상자를 더 놓으면 넣을 수 있음 — 가방에 둠", StringComparison.Ordinal) && !nt.EndsWith("…") && !nt.Contains("표 3초 전)") && !nt.Contains("team.base 규칙")
               && nh.StartsWith("store: 호스트 요청 — CopperOre 12 넣을 상자 없음") && nr.Why == "넣을 상자 없음 — 용도·넘침 상자 모두 가득(표)", $"4-3-5 · K5-1 no chest: '{nt}'");
-        string ov = AIStoreRoute.DepositOverText(ChestGroup.Mineral, "CopperBar", -4, 1, "[블록]");
-        Check(ov == "share_deposit: [광물] 상자 가득 — CopperBar는 chest:-4,1([블록] 상자)에 넣음", $"4-2 the overflow line: '{ov}'");
+        string ov = AIStoreRoute.DepositOverText(ChestGroup.Mineral, "CopperBar", -4, 1, ChestRoleFact.Group(ChestGroup.Block));
+        Check(ov == "[광물] 상자 가득 — CopperBar는 chest:-4,1([블록] 상자)에 넣음", $"4-2 the overflow line: '{ov}'");
     }
 
     static string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
@@ -502,7 +502,7 @@ public static class ChestSortK5Tests
         int iTrue = blocked.IndexOf("retriedOtherChest = true;", StringComparison.Ordinal);
         Check(blocked.Contains("out bool retriedOtherChest)")
               && iFalse > 0 && iStart > iFalse && iTrue > iStart && Count(blocked, "retriedOtherChest = true;") == 1
-              && handles.Contains("if (RouteBlocked(server, player, trigger, r.What, out bool retriedOtherChest)) { if (retriedOtherChest) r.Handling = \"다른 상자로 다시\"; return true; }"),
+              && handles.Contains("if (RouteBlocked(server, player, trigger, r.What, r.GoalRev, out bool retriedOtherChest)) { if (retriedOtherChest) r.Handling = StepHandling.RetriedOtherChest; return true; }"),
             "RouteBlocked sets retriedOtherChest only in the other-chest retry branch and CodeHandles assigns Handling only when true");
         Check(Body(planner, "public static void OnHostGoal(").Contains("if (_hostGoOn) {") && Body(pr, "private static bool HostStoreGoOn(").Contains("try { AIGoals.SetGoal(server, player, GoalKind.Store, item, item.ToString(), count, \"host\", where, keep, slot); }\n            finally { _hostGoOn = false; }"),
             "재검수 B'5 the next share is a host goal set quietly (no host_goal report, the host order as it is)");
@@ -513,9 +513,8 @@ public static class ChestSortK5Tests
               && goals.Contains("SetGoal(server, player, kind, item, nm, n, \"host\", destination, keep, slot);\n                if (AITestSwitches.ChestSortActive) AIShare.HostStoreBound(Goal);"),
             "4-3-3 (N5) the host's /ai goal 보관 <item>: to its first role chest before SetGoal (only when active)");
         // 4-3-4: the quick stacks off in the sorted base, the old lines as they were
-        Check(inv.Contains("if (!AIShare.QuickStackOff(world, nearby))") && inv.Contains("if (!AIShare.QuickStackOff(world, new List<Entity> { chest }))") && inv.Contains("Add(new AIInventoryMove { mode = \"quickstack_nearby\", label = $\"근처 상자 {nearby.Count}개(10칸 안)에 같은 종류 빠른 쌓기")
-              && menu.Contains("if (mode == \"errand_stack\" && AIShare.QuickStackOffAt(world, memory.tile.x, memory.tile.y)) continue;"),
-            "4-3-4 the three quick stacks (nearby, the opened chest, the chest errand) not offered into the sorted base");
+        Check(inv.Contains("if (!AIShare.QuickStackOff(world, nearby))") && inv.Contains("if (!AIShare.QuickStackOff(world, new List<Entity> { chest }))") && inv.Contains("Add(new AIInventoryMove { mode = \"quickstack_nearby\", label = $\"근처 상자 {nearby.Count}개(10칸 안)에 같은 종류 빠른 쌓기"),
+            "4-3-4 the two quick stacks (nearby, the opened chest) not offered into the sorted base");
         // 3-7 1 · 4: the chest path's direct store and walk to a remembered chest — not into the sorted base; the place line as it was (BSTP)
         // 기지 선택 검수 중요 1: both loops ask AIBase.StoreChestFor, which ends with PrepStoreOk (ErrandScene BP-8 runs it)
         Check(Count(abase, "if (!StoreChestFor(server, g, m, sortOn, namedWhere)) continue;") == 2 && abase.Contains("        return AIShare.PrepStoreOk(server, m.tile.x, m.tile.y);\n    }")
@@ -527,8 +526,8 @@ public static class ChestSortK5Tests
         // 기지 선택 base 통일: where=base reads the main base's roles (StoreRoledChestsMain), where none the base I stand in's (ErrandScene BU-1~4)
         int rl = script.IndexOf("AIShare.StoreRoledChests(world, player, items, out roled)", StringComparison.Ordinal);
         Check(rl > script.IndexOf("if (items.Count == 0) return null;", StringComparison.Ordinal) && rl < script.IndexOf("var chests = ScriptChestOrder(world, player, observation.pos.xz, g, named, tile, baseWord, out bool mainNext);", StringComparison.Ordinal)
-              && script.Contains("g.kind == GoalKind.Store && !named && (baseWord ? AIShare.StoreRoledChestsMain(world, player, items, out var roled) : AIShare.StoreRoledChests(") && Count(menu, "AIBase.KnownChests()") == 13,   // 기지 선택: +1 PickedBaseErrand (ScriptChestErrand's in ScriptChestOrder now)
-            "4-3-3 the host's store with no item: each item's role chest first (no nearest chest after it); the menu's KnownChests places as they were (BSTC-menu 13)");
+              && script.Contains("g.kind == GoalKind.Store && !named && (baseWord ? AIShare.StoreRoledChestsMain(world, player, items, out var roled) : AIShare.StoreRoledChests(") && Count(menu, "AIBase.KnownChests()") == 5,   // 기지 선택: PickedBaseErrand (ScriptChestErrand's in ScriptChestOrder now)
+            "4-3-3 the host's store with no item: each item's role chest first (no nearest chest after it); the errand places' KnownChests as they were (BSTC-menu 5)");
         Check(cs.Contains("StoreRouteClear();") && Body(sr, "private static void StoreRouteClear()").Contains("_hostStore.Clear();"), "leaving the world clears the K5 tables (beside ChestSortClear)");
         // the basestock reads through the thin helper only (InBase, rows, the table's age)
         Check(!sr.Contains("AIShareBases.InBase(") && !sr.Contains("BaseChestRows(") && !sr.Contains("AIBaseStockReader") && !pr.Contains("AIBaseStockReader") && !pr.Contains("KnownChests(")

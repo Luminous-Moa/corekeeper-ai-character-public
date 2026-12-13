@@ -36,11 +36,11 @@ public static class MateGuardTests
         // wiring
         string dir = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
         string reach = File.ReadAllText(Path.Combine(dir, "AIEdge.Reach.cs"));
-        Program.Check(reach.Contains("if (dist > range) return GuardThreat(server, player, e, id, pos, dist) ? true : (bool?)null;")
-            && reach.Contains("if (!t && GuardThreat(server, player, e, id, pos, dist)) { comes = AIBaseGuard.GuardComes(r); return true; }")
+        Program.Check(reach.Contains("if (dist > range && !keepingGuard) return null;")
+            && reach.Contains("if (!t && GuardThreat(server, player, e, id, pos, dist, r)) { comes = AIBaseGuard.GuardComes(r); return true; }")
             && reach.Contains("TargetsMate(server, e, player)") && reach.Contains("AIVision.CanSee(AIBody.Pos(server, player), pos.xz)")
             && reach.Contains("AIBaseGuard.IsGuardThreat(mate, inView)") && reach.Contains("AIBaseGuard.GuardThreatWhy(mate)"),
-            "MG9. AssessThreatWithinRange (every combat-threat reading: premise watch, idle watch, build, self-defence) adds the guard rule, in and beyond the combat range");
+            "MG9. AssessThreatWithinRange applies the guard rule (8-tile cap for new entry, V4 in-view maintenance for active guard target)");
         string loop = Repo.Read(Path.Combine(dir, "AIBrain.Loop.cs"));
         Program.Check(loop.Contains("EnemiesWithin(server, player, math.max(Settings().combatRange, math.length(vh)))"),
             "MG10. the idle watch looks out to the view's corner (an enemy after the mate in view starts the mode while idle)");
@@ -78,9 +78,9 @@ public static class MateGuardTests
             && combat.Contains("ComponentType.ReadOnly<ProjectileCD>()") && combat.Contains("if (DamageOverTimeOn(server, player)) return true;"),
             "MG21. the attribution checks damage over time, another kind's ranged attacker in view, a projectile within 4 tiles (unless the near kind is ranged)");
         Program.Check(combat.Contains("AITakenFacts.Credit(1, near.Exists(e => TargetsMeSafe(server, e.entity, player)), HitFromElsewhere(")
-            && loop.Contains("AITakenFacts.FightTail(has, n, per, AIVitals.LethalHit(e.id), myHp, gap,") && loop.Contains("AITakenFacts.Short(known, n, per, lethal, LethalCtxOf(")   // 전투-근접결함 review fix 6
+            && loop.Contains("AITakenFacts.Short(known, n, per, lethal, LethalCtxOf(")   // 전투-근접결함 review fix 6
             && !loop.Contains("int hits = (int)math.ceil(myHp / math.max(1f, per));"),
-            "MG17. the attribution and both option texts use AITakenFacts");
+            "MG17. the attribution and the damage note use AITakenFacts");
 
         // review G3: a guard-only threat comes (walk reference, the preparation's threat set) only with a known way here
         Program.Check(AIBaseGuard.GuardComes(new EnemyReach { known = true }) && !AIBaseGuard.GuardComes(new EnemyReach { known = false }),

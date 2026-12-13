@@ -155,7 +155,10 @@ public static class ReportSlimTests
         Program.Check(selfSlim.Contains("\"내 옛말\"") && !selfSlim.Contains("\"new\":true,\"text\":\"내 옛말\""),
             "chat slim: own say pushed outside last 10 is preserved after seenSeq without marking new");
         Program.Check(log.ReportJsonSlim(3000, "grok", 0, esc, name, null, out int gm) == log.ReportJson(3000, "grok", 0, esc, name) && gm == 0, "chat slim: every line new to me: the full chat, nothing counted");
-        Program.Check(AIChatLog.OrderSeqs(new[] { "chat#3", "cmd#2", "", null, "chat#x", "chat#12" }).SequenceEqual(new[] { 3, 12 }), "chat: the open orders' chat seqs");
+        var orderSeqOrders = new[] { new HostOrder { ChatSeq = 3, Line = "chat#3" }, new HostOrder { ChatSeq = 0, Line = "cmd#2" }, new HostOrder { ChatSeq = 0, Line = "" }, new HostOrder { ChatSeq = 12, Line = "chat#12" } };
+        var pinnedSeqs = new List<int>();
+        for (int i = 0; i < orderSeqOrders.Length; i++) if (orderSeqOrders[i].ChatSeq > 0) pinnedSeqs.Add(orderSeqOrders[i].ChatSeq);
+        Program.Check(pinnedSeqs.SequenceEqual(new[] { 3, 12 }) && HostOrder.CopyOf(orderSeqOrders[3]).ChatSeq == 12, "chat: open orders expose ChatSeq directly without Line parsing");
         var small = new AIChatLog(); small.Add(10, "host", "Luminous", new List<string> { "claude" }, false, "@클로드 안녕");
         Program.Check(small.ReportJsonSlim(20, "claude", 0, esc, name, null, out _) == small.ReportJson(20, "claude", 0, esc, name), "chat slim: a short chat is the full chat");
     }
@@ -198,56 +201,70 @@ public static class ReportSlimTests
         Program.Check(mk.SequenceEqual(new[] { mix[0], mix[2], mix[4], mix[5], mix[6] }) && mm == 2, $"downs slim (검수 K2): within 6 tiles (5 yes, 7 no) and 24 h before the latest; another place no: {string.Join(" | ", mk)}");
     }
 
-    // the last item of the field list (AIReportSlim.Expedition keeps it whatever it names)
-    const string FieldLast = "부수기 — Mushroom (14,0) 34.5칸, 체력 10. 목표와 별개로 부술 수 있는 관측 물체";
-
-    static string Exp(int earlier, int field, string farItem = null)
+    static List<string> ExpNear(ExpeditionObsFact obs, bool slim)
     {
-        // 검수 G1: the current step as AIExpedition writes it (ExpeditionRecord.Text: "; " and a " / " inside)
-        var work = new List<string> { "지금: CopperOre(CopperOre) 5개 모으기; 출처 llm:grok#12; 더 얻은 수 1/5; 목표 부족 4; 작업 장소 tile:-50,-19; 선택 대상 파들어가기 CopperOre (-50,-19) / 다음 칸. 재개 여부·남은 목표는 상위 판단, 현재 상태 재확인 필요" };
-        for (int i = 0; i < earlier; i++) work.Add($"지난 단계 나무(Wood) {i + 1}개 모으기: 확보 {i + 1}/{i + 1}");
-        var f = new List<string>();
-        for (int i = 0; i < field; i++) f.Add($"부수기 — {(i == field - 2 && farItem != null ? farItem : "Mushroom")} ({i},0) {20 + i}.5칸, 체력 10. 목표와 별개로 부술 수 있는 관측 물체");
-        return "원정: 원래 부탁 ; 현재 작업 CopperOre 5개; 원정 채집 작업 기록 " + string.Join(" / ", work) + "; 명시 수량 조건 ; 실행 경계 ; 마지막 현장 관측(1,2, 이후 상태는 재확인) " + string.Join(" / ", f);
+        string json = "{" + AIReportObs.ExpeditionField(obs, slim, s => s).TrimEnd(',') + "}";
+        var root = ExpJson.Parse(json) as Dictionary<string, object>;
+        var exp = root["expedition_observation"] as Dictionary<string, object>;
+        var arr = exp["near"] as List<object>;
+        return arr.Select(x => x as string).ToList();
     }
 
     static void Expedition()
     {
-        var items = new HashSet<string> { "CopperOre" };
-        string full = Exp(8, 15, "CopperOre");
-        string s = AIReportSlim.Expedition(full, items);
-        Program.Check(s.Contains("원정 채집 작업 기록 지금: CopperOre(CopperOre) 5개 모으기; 출처 llm:grok#12; 더 얻은 수 1/5; 목표 부족 4; 작업 장소 tile:-50,-19; 선택 대상 파들어가기 CopperOre (-50,-19) / 다음 칸. 재개 여부·남은 목표는 상위 판단, 현재 상태 재확인 필요 / (지난 단계 3개 더 있음 — 기억 검색으로) / 지난 단계 나무(Wood) 4개") && !s.Contains("나무(Wood) 3개") && s.Contains("나무(Wood) 8개 모으기: 확보 8/8; 명시 수량 조건"),
-            "expedition slim work log: the current step + the last 5 earlier ones, a count line before them");
-        string field = s.Substring(s.IndexOf("마지막 현장 관측", StringComparison.Ordinal));
-        var fi = field.Substring(field.IndexOf("재확인) ", StringComparison.Ordinal) + 5).Split(new[] { " / " }, StringSplitOptions.None);
-        Program.Check(field.StartsWith("마지막 현장 관측(1,2, 이후 상태는 재확인) 부수기 — Mushroom (0,0) 20.5칸"), "expedition slim field: its head (where it was seen) stays");
-        Program.Check(fi.Length == 10 + 1 + 1 + 1 && fi.Count(x => x.Contains("Mushroom (")) == 11 && fi.Any(x => x.Contains("CopperOre (13,0)")), $"expedition slim field: the nearest 10, the goal item's target and the last item ({fi.Length})");
-        Program.Check(fi[fi.Length - 2] == "(관측 대상 3개 더 있음 — 기억 검색으로)" && fi[fi.Length - 1] == FieldLast, "expedition slim field: the count line before the last item, the last item kept");
-        Program.Check(!AIReportSlim.Expedition(Exp(8, 15, "CopperOre"), null).Contains("CopperOre (13,0)"), "expedition slim field: without goal items only the nearest");
-        // HEAD 결정 (2026-11-16): a goal item keeps its nearest 10 targets, the rest of them counted on its own line
+        // Priority items keep all kinds with representative coordinates; slim caps non-priority kinds to NearNormalKindCap (6)
+        // with terrain walls sorted after non-wall resources, and appends ExpSlim.More(omitted, "관측 대상").
+        var entries = new List<ExpeditionNearEntry>
         {
-            var f = new List<string>();
-            for (int i = 0; i < 12; i++) f.Add($"부수기 — Mushroom ({i},0) {1 + i}.5칸, 체력 10");
-            for (int i = 0; i < 25; i++) f.Add($"캐기 — 벽 WallDirtBlock ({i},9) {50 + i}.5칸, 벽 체력 135");
-            for (int i = 0; i < 3; i++) f.Add($"캐기 — CopperOre ({i},7) {90 + i}.5칸");
-            f.Add("부수기 — Mushroom (0,9) 99.5칸");
-            string t = "원정: x; 마지막 현장 관측(1,2, 이후 상태는 재확인) " + string.Join(" / ", f);
-            var g = AIReportSlim.Expedition(t, new List<string> { "WallDirtBlock", "CopperOre" });
-            var gi = g.Substring(g.IndexOf("재확인) ", StringComparison.Ordinal) + 5).Split(new[] { " / " }, StringSplitOptions.None);
-            int walls = gi.Count(x => x.Contains("WallDirtBlock ("));
-            Program.Check(walls == 10 && gi.Contains("캐기 — 벽 WallDirtBlock (9,9) 59.5칸, 벽 체력 135") && !gi.Contains("캐기 — 벽 WallDirtBlock (10,9) 60.5칸, 벽 체력 135") && gi.Count(x => x.Contains("CopperOre (")) == 3,
-                $"expedition slim field: a goal item keeps its nearest 10 targets, another with fewer keeps all ({walls} walls)");
-            Program.Check(gi.Length == 10 + 10 + 3 + 2 + 1 && gi[gi.Length - 3] == "(관측 대상 17개 더 있음 — 기억 검색으로)" && gi[gi.Length - 2] == "(그중 WallDirtBlock 대상 15개)" && gi[gi.Length - 1] == "부수기 — Mushroom (0,9) 99.5칸",
-                $"expedition slim field (검수 S1): one count of what went, the goal item's part of it after it, the last item kept: {string.Join(" | ", gi.Skip(gi.Length - 3))}");
+            new ExpeditionNearEntry("CopperOre", "", 13, 0, 33.5, isPriority: true, isTerrainWall: false),
+            new ExpeditionNearEntry("CopperOre", "", 14, 0, 35.0, isPriority: true, isTerrainWall: false),
+        };
+        for (int i = 0; i < 8; i++)
+        {
+            entries.Add(new ExpeditionNearEntry($"Plant{i}", "", i, 1, 2.0 + i, isPriority: false, isTerrainWall: false));
+            entries.Add(new ExpeditionNearEntry($"Plant{i}", "", i, 2, 3.0 + i, isPriority: false, isTerrainWall: false));
         }
-        string small = Exp(5, 11);
-        Program.Check(AIReportSlim.Expedition(small, items) == small && AIReportSlim.Expedition("원정: 없음", items) == "원정: 없음" && AIReportSlim.Expedition("", items) == "", "expedition slim: short records and other text as they are");
+        entries.Add(new ExpeditionNearEntry("WallDirtBlock", "", 0, 0, 1.0, isPriority: false, isTerrainWall: true));
+        entries.Add(new ExpeditionNearEntry("WallDirtBlock", "", 1, 0, 1.5, isPriority: false, isTerrainWall: true));
+
+        var obs = new ExpeditionObsFact("1,2", 1000, entries, Array.Empty<ExpeditionLimitFact>());
+        var slimNear = ExpNear(obs, slim: true);
+        Program.Check(slimNear.Count == 1 + AIReportObs.NearNormalKindCap + 1
+            && slimNear[0] == "CopperOre 2곳(최소 34칸, 대표 13,0)"
+            && slimNear[1] == "Plant0 2곳(최소 2칸)"
+            && slimNear[6] == "Plant5 2곳(최소 7칸)"
+            && slimNear[7] == ExpSlim.More(6, "관측 대상"),
+            $"expedition slim structured near: priority first with rep tile, 6 normal kinds, omitted count (Plant6 2 + Plant7 2 + WallDirtBlock 2 = 6): {string.Join(" | ", slimNear)}");
+
+        var fullNear = ExpNear(obs, slim: false);
+        Program.Check(fullNear.Count == 10
+            && fullNear[0] == "CopperOre 2곳(최소 34칸, 대표 13,0)"
+            && fullNear[8] == "Plant7 2곳(최소 9칸)"
+            && fullNear[9] == "WallDirtBlock 2곳(최소 1칸)"
+            && !fullNear.Any(x => x.Contains("더 있음")),
+            $"expedition full structured near: all 10 groups kept, terrain wall after non-wall resources: {string.Join(" | ", fullNear)}");
+
+        // Priority terrain wall stays in priority tier; no omitted marker when normal kinds <= 6
+        var smallObs = new ExpeditionObsFact("1,2", 1000, new[]
+        {
+            new ExpeditionNearEntry("WallDirtBlock", "", 5, 9, 50.5, isPriority: true, isTerrainWall: true),
+            new ExpeditionNearEntry("Wood", "root", 2, 0, 3.0, isPriority: false, isTerrainWall: false),
+            new ExpeditionNearEntry("TinOre", "pickup", 4, 0, 4.0, isPriority: false, isTerrainWall: false),
+        }, Array.Empty<ExpeditionLimitFact>());
+        var smallSlim = ExpNear(smallObs, slim: true);
+        Program.Check(smallSlim.SequenceEqual(new[] { "WallDirtBlock 1곳(최소 50칸, 대표 5,9)", "Wood(큰 뿌리) 1곳(최소 3칸)", "TinOre(바닥) 1곳(최소 4칸)" }),
+            $"expedition slim short: priority wall kept first, root/pickup labels intact, no More line: {string.Join(" | ", smallSlim)}");
+
+        var emptySlim = ExpNear(ExpeditionObsFact.Empty, slim: true);
+        Program.Check(emptySlim.Count == 0, "expedition slim empty: empty near array");
     }
 
     static void Pins()
     {
         var k = AIReportSlim.PinKeys(new[] { ("gather", "CopperOre"), ("craft", "CopperBar"), ("explore", (string)null), ("nope", "X"), ("gather", "CopperOre") }, new[] { "TinOre", "" });
         Program.Check(k.SequenceEqual(new[] { "gather:CopperOre", "craft:CopperBar", "explore", "gather:TinOre", "craft:TinOre" }), $"pin keys: the plan's steps and the extra items (gather and craft), each once: {string.Join(", ", k)}");
-        Program.Check(AIReportSlim.PinKeys(null, null).Count == 0, "pin keys: none");
+        var km = AIReportSlim.PinKeys(new[] { ("explore", (string)null, "dig"), ("explore", (string)null, (string)null), ("gather", "Wood", (string)null) }, null);
+        Program.Check(km.SequenceEqual(new[] { "explore:dig", "explore", "gather:Wood" }), $"pin keys with mode: explore+dig maps to explore:dig: {string.Join(", ", km)}");
+        Program.Check(AIReportSlim.PinKeys((IEnumerable<(string, string)>)null, null).Count == 0 && AIReportSlim.PinKeys((IEnumerable<(string, string, string)>)null, null).Count == 0, "pin keys: none");
     }
 }

@@ -1,15 +1,15 @@
 // AIExplore — exploration memory and "dig toward" (tunnelling) for the AI body.
 // Design: work/2026-11/2026-11-03-파들어가기-탐색기억.md (session 코어키퍼-AI-캐릭터).
 //
-// - AIMemory: per world, what the AI has actually seen (4x4-tile cells inside its view rectangle), where it has stood,
-//   and ore walls it has seen (with the time). Persisted next to the per-world AI character:
+// - AIMemory: per world, remembered ore walls, crafting stations, rare finds, no-damage hits, and per-character world memory.
+//   Persisted next to the per-world AI character:
 //   <persistentDataPath>/AIPlayers/<world ServerGuid>/<member id>/memory.json (per character). Remembered ores are offered to the decision layer
 //   only as "remembered (last seen T ago)" — never as live observations. A remembered ore is forgotten when the AI
 //   sees that tile again without the ore.
 // - AITunnel.Plan: cheapest route from the AI to a target through walkable tiles and diggable walls (Dijkstra; a wall
 //   costs by estimated hits = ceil(hp / (damage - reduction))). Only tiles the AI can see now or has seen before are
 //   used; walls the estimated damage can't hurt are avoided and counted as "도구 부족".
-// - TunnelSkill: alternates mining the next wall on the planned route (MineSkill) and walking (GotoSkill), replanning
+// - TunnelSkill: alternates mining the next wall on the planned route (MineSkill) and walking (AIFastWalkRunner), replanning
 //   after every step, with observed progress/fail facts.
 using System;
 using System.Collections.Generic;
@@ -31,8 +31,6 @@ public static class AIMemory
         public readonly Dictionary<(int id, int2 t), long> _noDamage = new Dictionary<(int, int2), long>();
         public string _world;
         public string _path;
-        public readonly HashSet<int2> _seen = new HashSet<int2>();
-        public readonly HashSet<int2> _visited = new HashSet<int2>();
         public readonly Dictionary<int2, Ore> _ores = new Dictionary<int2, Ore>();
         public bool _dirty;
         public float _lastObserve = -999f;
@@ -48,14 +46,10 @@ public static class AIMemory
     private static State S => StateOf(AIAgent.Cur);
     internal static string WorldOfPeek(AIAgent a) => a.Peek<State>(AISlot.Memory)?._world;   // The world a member's memory was loaded for, without creating a slot.
 
-    public const int CellSize = 4;
-
     [Serializable]
     public class Data
     {
         public int version = 1;
-        public int[] seen = new int[0];      // x0,y0,x1,y1,... cell coordinates
-        public int[] visited = new int[0];
         // remembered ores as parallel primitive arrays (JsonUtility drops nested custom classes in mod-compiled code)
         public int[] oreXY = new int[0];     // x0,y0,x1,y1,...
         public int[] oreId = new int[0];
@@ -149,18 +143,11 @@ public static class AIMemory
 
     private static string _world { get => S._world; set => S._world = value; }
     private static string _path { get => S._path; set => S._path = value; }
-    private static HashSet<int2> _seen => S._seen;
-    private static HashSet<int2> _visited => S._visited;
     private static Dictionary<int2, Ore> _ores => S._ores;
     private static bool _dirty { get => S._dirty; set => S._dirty = value; }
     private static float _lastObserve { get => S._lastObserve; set => S._lastObserve = value; }
     private static float _lastSave { get => S._lastSave; set => S._lastSave = value; }
-    public static int SeenCount => _seen.Count;
-    public static int VisitedCount => _visited.Count;
     public static int OreCount => _ores.Count;
-
-    public static int2 CellOf(int2 t) => new int2((int)math.floor(t.x / (float)CellSize), (int)math.floor(t.y / (float)CellSize));
-    public static bool SeenTile(int2 t) { Ensure(); return _seen.Contains(CellOf(t)); }
 
     // Per character (multi-AI decision 2026-11-04: each character remembers only what it saw itself, like a person):
     // <persistentDataPath>/AIPlayers/<world>/<member id>/ holds memory.json and deaths.log.
@@ -203,7 +190,7 @@ public static class AIMemory
         if (w == _world) return true;
         if (_world != null) Save(true);
         _world = w;
-        _seen.Clear(); _visited.Clear(); _ores.Clear(); _stations.Clear(); _noDamage.Clear(); S._findBook.Clear(); AIDrops.Clear(); AIObjects.ClearMemory(); AIBlastWatch.Clear(); AIBase.ClearMemory(); AIFarm.ClearMemory(); AICook.ClearMemory(); AISmelt.ClearMemory(); AIEdge.ClearWorld(); _dirty = false;   // 호스트문채집 검수 2 N3: another world — the edge memory and my doors (ClearWorld; the test command's ClearMemory keeps my doors)
+        _ores.Clear(); _stations.Clear(); _noDamage.Clear(); S._findBook.Clear(); AIDrops.Clear(); AIObjects.ClearMemory(); AIBlastWatch.Clear(); AIBase.ClearMemory(); AIFarm.ClearMemory(); AICook.ClearMemory(); AISmelt.ClearMemory(); AIEdge.ClearWorld(); _dirty = false;   // 호스트문채집 검수 2 N3: another world — the edge memory and my doors (ClearWorld; the test command's ClearMemory keeps my doors)
         _path = Path.Combine(CharDir(w, true), "memory.json");
         try
         {
@@ -215,8 +202,6 @@ public static class AIMemory
                 var d = JsonUtility.FromJson<Data>(text);
                 if (d != null)
                 {
-                    for (int i = 0; d.seen != null && i + 1 < d.seen.Length; i += 2) _seen.Add(new int2(d.seen[i], d.seen[i + 1]));
-                    for (int i = 0; d.visited != null && i + 1 < d.visited.Length; i += 2) _visited.Add(new int2(d.visited[i], d.visited[i + 1]));
                     for (int i = 0; d.toolId != null && d.toolBonus != null && i < d.toolId.Length && i < d.toolBonus.Length; i++)
                         if (!AITunnel.ToolBonus.ContainsKey((ObjectID)d.toolId[i])) AITunnel.ToolBonus[(ObjectID)d.toolId[i]] = d.toolBonus[i];
                     AIVitals.ImportLearned(d.combatLearned);
@@ -238,7 +223,7 @@ public static class AIMemory
                     S._findBook.Import(d.findId, d.findXY, d.findWH, d.findFirst, d.findSeen, AIRareFinds.HasArrays(text));
                 }
             }
-            AIPlayerSpikeMod.Log($"MEMORY loaded for world {w}: seen cells {_seen.Count}, visited cells {_visited.Count}, remembered ores {_ores.Count}, stations {_stations.Count} [{StationsText()}], learned drops [{AIDrops.Summary()}], no-damage objects {_noDamage.Count}{(S._finds.Count > 0 ? $", rare finds {S._finds.Count} [{FindsText()}]" : "")} ({_path})");
+            AIPlayerSpikeMod.Log($"MEMORY loaded for world {w}: remembered ores {_ores.Count}, stations {_stations.Count} [{StationsText()}], learned drops [{AIDrops.Summary()}], no-damage objects {_noDamage.Count}{(S._finds.Count > 0 ? $", rare finds {S._finds.Count} [{FindsText()}]" : "")} ({_path})");
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError($"MEMORY: reading {_path} failed; starting empty", e); }
         AIVitals.LoadDowns(w);   // goals.check 대기 5.1: deaths.log into memory once here (after the legacy copy); reports and decisions read that
@@ -256,8 +241,6 @@ public static class AIMemory
         try
         {
             var d = new Data();
-            var s = new List<int>(_seen.Count * 2); foreach (var c in _seen) { s.Add(c.x); s.Add(c.y); }
-            var v = new List<int>(_visited.Count * 2); foreach (var c in _visited) { v.Add(c.x); v.Add(c.y); }
             var oxy = new List<int>(); var oid = new List<int>(); var ots = new List<int>(); var osn = new List<long>();
             foreach (var kv in _ores) { oxy.Add(kv.Key.x); oxy.Add(kv.Key.y); oid.Add((int)kv.Value.ore); ots.Add(kv.Value.tileset); osn.Add(kv.Value.seenUnix); }
             var ti = new List<int>(); var tb = new List<int>();
@@ -276,7 +259,7 @@ public static class AIMemory
             AICook.Export(d);
             AISmelt.Export(d);
             AIEdge.Export(d);
-            d.seen = s.ToArray(); d.visited = v.ToArray(); d.oreXY = oxy.ToArray(); d.oreId = oid.ToArray(); d.oreTs = ots.ToArray(); d.oreSeen = osn.ToArray();
+            d.oreXY = oxy.ToArray(); d.oreId = oid.ToArray(); d.oreTs = ots.ToArray(); d.oreSeen = osn.ToArray();
             var finds = S._findBook;
             finds.Export(out d.findId, out d.findXY, out d.findWH, out d.findFirst, out d.findSeen);
             string json = JsonUtility.ToJson(d);
@@ -304,22 +287,9 @@ public static class AIMemory
         if (em.HasComponent<HealthCD>(player) && em.GetComponentData<HealthCD>(player).health <= 0) return;
         float3 pos = em.GetComponentData<LocalTransform>(player).Position;
         float2 half = AIVision.HalfExtents();
-        int2 me = AIBody.TileOf(pos);
-        bool memSql = AIMemSql.On;   // 기억 통합 SQLite (on unless AIPlayers/memsql.off): this tick's cells, chests and kinds go to the database as one batch
-        if (memSql) { AIMemSql.BeginObserve(); AIMemSql.Cell(true, CellOf(me).x, CellOf(me).y); }
+        bool memSql = AIMemSql.On;   // 기억 통합 SQLite (on unless AIPlayers/memsql.off): this tick's chests and kinds go to the database as one batch
+        if (memSql) AIMemSql.BeginObserve();
         var changes = memSql ? new AIMemoryChanges() : null;   // 기억 SQLite B4: what this tick changed (ores, stations, water, plots, known pots) for the database; null while memsql is off
-        if (_visited.Add(CellOf(me))) { _dirty = true; if (AISceneLog.On) AIWState.Note("AIMemory.State._visited", CellOf(me), "1", true); }   // scene replay S0w: the memory journal (hook)
-
-        // cells whose centre is inside the view rectangle
-        int2 c0 = CellOf(new int2((int)math.floor(pos.x - half.x), (int)math.floor(pos.z - half.y)));
-        int2 c1 = CellOf(new int2((int)math.ceil(pos.x + half.x), (int)math.ceil(pos.z + half.y)));
-        for (int cx = c0.x; cx <= c1.x; cx++)
-            for (int cy = c0.y; cy <= c1.y; cy++)
-            {
-                float2 centre = new float2(cx * CellSize + (CellSize - 1) * 0.5f, cy * CellSize + (CellSize - 1) * 0.5f);
-                if (AIVision.CanSee(pos, centre) && _seen.Add(new int2(cx, cy))) { _dirty = true; if (AISceneLog.On) AIWState.Note("AIMemory.State._seen", new int2(cx, cy), "1", true); }
-                if (memSql && AIVision.CanSee(pos, centre)) AIMemSql.Cell(false, cx, cy);   // in view now (the database's own set: not the old memory.json's)
-            }
 
         // ore walls in view: remember (with time); a remembered ore seen again without its ore is forgotten
         var tr = new AITileReader(server);
@@ -543,33 +513,8 @@ public static class AIMemory
     public static List<AIRareFindBook.Find> FindsNow() { Ensure(); return new List<AIRareFindBook.Find>(S._findBook.All); }
     public static bool FindsKept { get { Ensure(); return S._findBook.Ever; } }
     public static List<(int id, int2 t, long seen)> NoDamageNow() { Ensure(); var l = new List<(int, int2, long)>(); foreach (var kv in _noDamage) l.Add((kv.Key.id, kv.Key.t, kv.Value)); return l; }
-    public static List<int2> CellsNow(bool visited) { Ensure(); return new List<int2>(visited ? _visited : _seen); }
 
     public static bool NoDamageAt(ObjectID id, float3 p, out long when) { Ensure(); return _noDamage.TryGetValue(((int)id, AIBody.TileOf(p)), out when); }
-
-    // Not-yet-seen cells that standing at tile t would bring into view (same rule as Observe: cell centre inside
-    // the view rectangle around t). After the AI has stood at t this is 0, so a reached spot is not offered again.
-    // TEST ONLY (/ai nonew): pretend every cell has been seen, to exercise the "nothing left to explore" path.
-    public static bool TestOnlyNothingNew;
-
-    public static int Novelty(int2 t)
-    {
-        Ensure();
-        if (TestOnlyNothingNew) return 0;
-        float2 half = AIVision.HalfExtents();
-        var at = new float3(t.x, 0f, t.y);
-        int2 c0 = CellOf(new int2((int)math.floor(t.x - half.x), (int)math.floor(t.y - half.y)));
-        int2 c1 = CellOf(new int2((int)math.ceil(t.x + half.x), (int)math.ceil(t.y + half.y)));
-        int n = 0;
-        for (int cx = c0.x; cx <= c1.x; cx++)
-            for (int cy = c0.y; cy <= c1.y; cy++)
-            {
-                float2 centre = new float2(cx * CellSize + (CellSize - 1) * 0.5f, cy * CellSize + (CellSize - 1) * 0.5f);
-                // 2-tile margin: arriving a tile or two off the exact spot must still count the spot as explored
-                if (AIVision.CanSee(at, centre) && math.all(math.abs(centre - at.xz) <= half - 2f) && !_seen.Contains(new int2(cx, cy))) n++;
-            }
-        return n;
-    }
 
     // Remembered ores of a given object (None = any), nearest first, excluding tiles the AI can see right now.
     public static List<(int2 p, Ore o)> RememberedOres(float3 aiPos, ObjectID want, int max)
@@ -588,11 +533,8 @@ public static class AIMemory
         return r;
     }
 
-    // Copy of the seen cells (for the information-leak check of a walk: what was known when it started).
     public static void MarkDirty() { _dirty = true; }
     public static void Load() { Ensure(); }
-
-    public static HashSet<int2> SnapshotSeen() { Ensure(); return new HashSet<int2>(_seen); }
 
     public static int CountOres(ObjectID want)
     {
@@ -608,10 +550,16 @@ public static class AIMemory
         return s < 60 ? $"{s}초 전" : s < 3600 ? $"{s / 60}분 전" : $"{s / 3600}시간 전";
     }
 
+    public static string AgoShape(long unix)
+    {
+        long s = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - unix;
+        return s < 60 ? "#초 전" : s < 3600 ? "#분 전" : "#시간 전";
+    }
+
     public static string Summary()
     {
         Ensure();
-        return AIReportWorld.MemorySummaryText(_seen.Count, _visited.Count, _ores.Count, _stations.Count);
+        return AIReportWorld.MemorySummaryText(AITravel.ObservedCount, _ores.Count, _stations.Count);
     }
 
     // Captures memory counts in a single Ensure() pass for the report's memory field.
@@ -626,8 +574,7 @@ public static class AIMemory
         }
         return new MemoryFacts
         {
-            Seen = _seen.Count,
-            Visited = _visited.Count,
+            Seen = AITravel.ObservedCount,
             Ores = _ores.Count,
             Stations = _stations.Count,
             CopperOres = copper,

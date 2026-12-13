@@ -67,7 +67,7 @@ public static class GoalCountTests
         Program.Check(AIGoalCount.RunGot(madeOne, 0) == 1 && AIGoalCount.RunGot(madeOne, 3) == 0 && AIGoalCount.RunGot(null, 0) == -1,
             "fix 2: a goal run's got counts the counted bag (the broken pick is not made; never below 0; no facts = -1)");
         string expSrc = Src("AIExperience.cs");
-        string ending = Between(expSrc, "public static void GoalEnding(AIGoal g, GoalEnd end)", "private static (int miss, int st) CraftState(");
+        string ending = Between(expSrc, "public static void GoalEnding(AIGoal g, GoalEnd end,", "private static (int miss, int st) CraftState(");
         Program.Check(ending.Contains("AIGoalCountSources.Have(s.server, s.player, g.item, default, false)") && ending.Contains("got = AIGoalCount.RunGot(have, start);") && !ending.Contains("InventoryCounts"),
             "fix 2: GoalEnding counts got by AIGoalCount.Have.Bag (no broken, worn or cursor), not InventoryCounts");
 
@@ -107,7 +107,6 @@ public static class GoalCountTests
         Program.Check(wt == "합계 20/25(가방); 목표 부족 5" && wm == "더 얻은 수 17/25; 목표 부족 8"
             && Regex.Match(AIGoalCount.StepJson("total", 25, Bag(20), 3, 20), "\"left\":(\\d+)").Groups[1].Value == "5",
             "S14: the work record's shortfall is the step's left (total 5, more 8)");
-        Program.Check(AIGoalCount.TotalLine("구리 광석", 25, Bag(27)) == "구리 광석 합계 27/25(가방, 입은 장비·부서진 것·커서 칸 제외)", "the field line of a total step");
 
         // ---- Ended / recent_ended (4-2, 4-3: S5, S13, S16, S18)
         var ended = new List<AIGoalCount.EndedRow>();
@@ -150,7 +149,7 @@ public static class GoalCountTests
         // ---- wiring in the Unity sources (read as text)
         string goals = Src("AIGoals.cs"), planner = Src("AIPlanner.cs"), report = Src("AIPlanReport.cs"), exped = Src("AIExpedition.cs");
         // S5b: ClearGoal is the one place for every end but an overwrite; EndGoal clears first and records nothing itself
-        string clear = Between(goals, "public static void ClearGoal(GoalEnd e)", "// Free time was removed");
+        string clear = Between(goals, "public static void ClearGoal(GoalEnd e)", "public static void HandleGoalCommand(");
         Program.Check(Count(clear, "RecordEnded(") == 2 && clear.Contains("e.Outcome") && clear.IndexOf("RecordEnded(") < clear.IndexOf("Goal = new AIGoal();"),
             "S5b: ClearGoal records the end with e.Outcome before the goal is cleared");
         string endGoal = Between(goals, "public static void EndGoal(", "public enum EndOrder");
@@ -162,8 +161,8 @@ public static class GoalCountTests
         Program.Check(setGoal.Contains("g.countIs = AIGoalCount.Resolve(countIs, GoalSource.IsHost(source));") && setGoal.Contains("g.hostOrders = "),
             "SetGoal resolves count_is by who set it and takes the host orders then (R2)");
         // S12: the step's CountIs reaches SetGoal on both start paths and survives BindPlanLimits
-        Program.Check(planner.Contains("st.MaxOrder, st.CountIs);") && planner.Contains("steps[0].MaxOrder, steps[0].CountIs);")
-            && planner.Contains("maxCount, maxOrder, countIs);") && planner.Contains("{ CountIs = an?.GoalCountIs }"),
+        Program.Check(planner.Contains("st.MaxOrder, st.CountIs, st.Slots, st.All);") && planner.Contains("steps[0].MaxOrder, steps[0].CountIs, steps[0].Slots, steps[0].All);")
+            && planner.Contains("maxCount, maxOrder, countIs, slots: slots, all: all);") && planner.Contains("{ CountIs = an?.GoalCountIs,"),
             "S12: SetGoalFrom passes CountIs on both start paths; the one-goal answer carries its count_is");
         Program.Check(!Regex.IsMatch(exped, @"steps\[i\]\s*=\s*new PlanStep") && exped.Contains("step.MaxOrder=owner.Id;"),
             "S12: BindPlanLimits changes MaxOrder in place (no new PlanStep that would lose CountIs)");
@@ -187,7 +186,7 @@ public static class GoalCountTests
         Program.Check(goals.Contains("have = AIGoalCountSources.Have(server, player, g.item, default, false);") && sources.Contains("if (material && server != null"),
             "S7: the completion count does not query the craft chests (material false)");
         // S5: the host orders are taken after OnHostGoal (the new host order made, the one before stopped)
-        int onHost = setGoal.IndexOf("AIPlanner.OnHostGoal(server, player, g.Text);"), orders = setGoal.IndexOf("g.hostOrders = AIPlanner.Cur.Orders.Carried(source)");
+        int onHost = setGoal.IndexOf("AIPlanner.OnHostGoal(server, player, g);"), orders = setGoal.IndexOf("g.hostOrders = AIPlanner.Cur.Orders.Carried(source)");
         Program.Check(onHost >= 0 && orders > onHost && Count(setGoal, "g.hostOrders =") == 1, "S5: hostOrders is taken after OnHostGoal");
         Program.Check(Src("AIBrain.cs").Contains("AIGoals.ResetEnded();"), "S10: a world entry clears the ended rows");
         // 검수 1 M1·S1: the brief says what the code does (a left-out count_is is total; a lower count ends the step)

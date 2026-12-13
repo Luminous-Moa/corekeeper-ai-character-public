@@ -1,7 +1,7 @@
 // AIShare — 공용 용광로 몫을 넣은 순서로 나누기 (2026-11-19 design.md v5, session 코어키퍼-AI-캐릭터,
 // work/2026-11/2026-11-19-공용용광로-순서): the switch and the order book's game side. The rules are Unity-free in Core/AISmeltOrder.cs.
 //  - smeltorder.off (사용자 결정 Q5: 기본 켬): every decision as before; the book is still written as a shadow (the put / take records,
-//    the trim watch, memory.json). Only with craftscript on. This class reads the switch.
+//    the trim watch, memory.json). This class reads the switch.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -18,7 +18,7 @@ public static partial class AIShare
     public const string SmeltOrderOffFile = "smeltorder.off";
     private static bool _sordOff, _sordSaid; private static float _sordAt = float.NegativeInfinity;
     // 고침 1 (하2): the first read (before any Tick: the planner runs first) reads the file at once — no frame on with smeltorder.off
-    public static bool SmeltOrderOn { get { if (!_sordSaid) SmeltOrderSwitch(Time.realtimeSinceStartup); return AITestSwitches.CraftScript && !_sordOff; } }
+    public static bool SmeltOrderOn { get { if (!_sordSaid) SmeltOrderSwitch(Time.realtimeSinceStartup); return !_sordOff; } }
     // the switch file, read at most every 2 s (from Tick); its SWITCH-FILE line at the first read and when it changes
     private static void SmeltOrderSwitch(float now)
     {
@@ -28,7 +28,7 @@ public static partial class AIShare
         try { off = File.Exists(Path.Combine(Application.persistentDataPath, "AIPlayers", SmeltOrderOffFile)); } catch { }
         if (off == _sordOff && _sordSaid) return;
         _sordOff = off; _sordSaid = true;
-        AIPlayerSpikeMod.Log($"SWITCH-FILE smelt order: {(off ? "OFF (smeltorder.off: a shared furnace's shares as before; the order book is kept as a shadow only)" : "ON (default; a shared furnace's results are split by the order they went in; AIPlayers/smeltorder.off turns it off; craftscript on only)")}");
+        AIPlayerSpikeMod.Log($"SWITCH-FILE smelt order: {(off ? "OFF (smeltorder.off: a shared furnace's shares as before; the order book is kept as a shadow only)" : "ON (default; a shared furnace's results are split by the order they went in; AIPlayers/smeltorder.off turns it off)")}");
     }
 
     // ---- 4-4: my signal, every tick before the publish gate (on only; off: none — every line reads Public, the shadow)
@@ -46,11 +46,12 @@ public static partial class AIShare
             var steps = st.Keeps ? st.KeepsSteps() : new List<PlanStep>();   // a held plan holds its order lines too
             int from = st.Keeps ? st.KeepsIndex : 0;
             var g = AIGoals.Goal; string hereSt = null, hereOut = null;
-            if (g != null && g.kind == GoalKind.Smelt && g.mode == "take" && !string.IsNullOrEmpty(g.where))
+            string smeltWhere = g != null && g.kind == GoalKind.Smelt && g.mode == "take" ? AISmelt.ActiveStationKeyOrGoal(g) : "";
+            if (!string.IsNullOrEmpty(smeltWhere))
             {
                 string item = g.item == ObjectID.None ? null : g.item.ToString();
-                steps.Add(new PlanStep("smelt", item, 0, g.where, mode: "take"));
-                if (AISmelt.HereAt(server, player, g.where)) { hereSt = g.where; hereOut = item; }
+                steps.Add(new PlanStep("smelt", item, 0, smeltWhere, mode: "take"));
+                if (AISmelt.HereAt(server, player, smeltWhere)) { hereSt = smeltWhere; hereOut = item; }
             }
             var sig = SmeltOrderRules.Signal(me, steps, from, Order.LinesOf(me), Order.HoldsOf(me), PickupOf, hereSt, hereOut);
             if (!Order.Signals.TryGetValue(me, out var was) || was.Sig() != sig.Sig()) AIPlayerSpikeMod.Log($"SMELT-ORDER {me}: holds [{string.Join(", ", sig.Holds)}]{(sig.Picks.Count > 0 ? $" picks [{string.Join(", ", sig.Picks)}]" : "")}{(sig.Here != "" ? $" here {sig.Here}" : "")}");
@@ -83,14 +84,14 @@ public static partial class AIShare
 
     // ---- 4-3 (commit 3): the owed of a take / clear by the book — an Away line's part moved for its owner (FromOrder: its reservation, carried
     // to a chest by the deposit step right after), the public part by the claims as any surplus (DepositOwners, no backed share first: 꼭3)
-    public static string NoteOwedOrder(string item, SmeltOrderTook took, string where, string toChest)
+    public static OwedBatchSnap NoteOwedOrder(string item, SmeltOrderTook took, string where, string toChest)
     {
-        if (took == null || string.IsNullOrEmpty(item)) return "";
-        string me = AIAgent.Cur.Name; long ms = NowMs; var parts = new List<string>(); int n = 0;
+        if (took == null || string.IsNullOrEmpty(item)) return null;
+        string me = AIAgent.Cur.Name; long ms = NowMs; var parts = new List<OwedPartSnap>(); int n = 0;
         foreach (var (who, k) in took.Moved)
         {
             Registry.AddOwed(me, item, k, who, toChest ?? "", $"{where}에서 {who}가 먼저 넣은 몫을 옮김(상자로만)", ms, from: where, fromOrder: true);
-            parts.Add($"{who} {k}(옮김)"); n += k;
+            parts.Add(new OwedPartSnap(who, k, moved: true, surplus: false)); n += k;
         }
         int pub = took.Freed + took.UnknownDeposit;
         if (pub > 0)
@@ -98,10 +99,10 @@ public static partial class AIShare
             RecordPublicOwed(me, item, pub, where, toChest, false, ms, parts);
             n += pub;
         }
-        if (n <= 0) return "";
-        string text = $"{item} {n}({string.Join("·", parts)})";
-        AIPlayerSpikeMod.Log($"SHARE {me}: owed {text} from {where} by the order book{(string.IsNullOrEmpty(toChest) ? "" : " → " + toChest)}");
-        return text;
+        if (n <= 0) return null;
+        var batch = new OwedBatchSnap(item, n, parts);
+        AIPlayerSpikeMod.Log($"SHARE {me}: owed {AISmeltRules.FormatOwedBatch(batch)} from {where} by the order book{(string.IsNullOrEmpty(toChest) ? "" : " → " + toChest)}");
+        return batch;
     }
     // 4-7: my Keep (on only) for the publish, and after it what it let go: my moved shares of those items are public now
     private static HashSet<string> OrderKeep() => SmeltOrderOn && Order.Signals.TryGetValue(AIAgent.Cur.Name, out var s) ? new HashSet<string>(s.Keep, StringComparer.Ordinal) : null;
@@ -161,7 +162,7 @@ public static partial class AIShare
         foreach (var c in chests) if (string.IsNullOrEmpty(chest) || c.chest == chest || ChestTile(c.chest) == ChestTile(chest)) { whole += c.whole; cut += c.cut; }
         if (!SmeltOrderBackJudge.PickupGone(whole, cut, _pickZero, $"{AIAgent.Cur.Name}|{ChestTile(chest)}|{item}", NowMs)) return false;
         note = SmeltOrderBack.PickupShortText(item, want, moved);
-        AIPlanner.AddEvent("share_pickup: " + note, true);
+        AIPlanner.AddEventRecord(EventRecord.CraftSharePickupShort(item, want, moved), force: true);
         return true;
     }
     private static string ChestTile(string key) => AIPlanCode.TileOf(key ?? "", out int x, out int y) ? $"{x},{y}" : key ?? "";

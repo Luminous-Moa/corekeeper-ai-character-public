@@ -1,12 +1,11 @@
 using System;
+using System.Collections.Generic;
 
 public static partial class AIPlanner
 {
-    public static void RecordFailure(string skill, string key, string reason, string goal, float now, IFailureFacts facts = null) => S.Failures.Add(skill, key, reason, goal, now, facts);
-    internal static string TakeRecentFailuresJson(float now, Func<string, string> esc)
-    {
-        var groups = S.Failures.Take(out int moreGroups, out int moreCount);
-        return FailureReportBuffer.ToReportJson(groups, moreGroups, moreCount, now, esc);
-    }
-    internal static string RecentFailuresSummary(int maxGroups = 3) => FailureReportBuffer.SummaryText(S.Failures.PeekAll(), maxGroups);
+    public static void RecordFailure(string skill, string normalizedKey, string reasonShape, string reason, IReadOnlyList<string> targets, string goal, float now, int goalRev = -1)
+        => S.Failures.AddStructured(skill, normalizedKey, reasonShape, reason, targets, goal, now, UnixNow, goalRev >= 0 ? goalRev : AIBrain.GoalRevision);
+
+    internal static ReportFailuresFacts TakeRecentFailuresFacts(long nowUnix, float nowT)
+        => S.Failures.TakeFacts(nowUnix, nowT);
 }

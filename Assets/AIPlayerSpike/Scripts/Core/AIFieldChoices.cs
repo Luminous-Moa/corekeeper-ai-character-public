@@ -8,10 +8,6 @@
 //    no hunger food and hunger is low (AIFood.NeedsFood). Each kept one says so at its end:
 //    "(주요 목표 X 나옴)" / "(주요 목표 재료 X 나옴)" / "(보조 목표 X 나옴, have/count)".
 //  - "wait" goes when other body work is offered, except under a follow goal (standing near the host is following).
-//  - menus: the life list and the bag menu go for goals that never use them (gather, explore, follow, goto, home); the
-//    gather/move list's "open" goes when a direct choice already gives the step's item, or the goal does not travel by
-//    it (follow). An open life view, an active bag menu or an opened gather/move list keeps every entry (the model is
-//    inside it).
 //  - explore / exit choices of a gather or craft step get "화면에 목표 X 없음 — 목표 X 탐색을 위한 이동." when no kept
 //    visible choice gives the step's item.
 // Everything else stays as built: combat, eating, control, continues (no-effect continues are not built), doors and the
@@ -42,10 +38,8 @@ public sealed class FieldGoal
     public Dictionary<string, string> prepFor = new Dictionary<string, string>(StringComparer.Ordinal);   // ⑨ a preparation craft's material → what it makes
     public List<(string item, int have, int count)> extra = new List<(string, int, int)>();   // unfilled secondary goals
     public bool foodNeed;
-    public bool lifeOpen, bagMenuActive;
-    // review 고칠 것-1: items of visible targets that sit only inside the gather/move list (this build's catalog)
+    // items of visible targets this build observed but offers no direct row for (AIExpedition.HiddenVisibleItems)
     public HashSet<string> hiddenVisible = new HashSet<string>(StringComparer.Ordinal);
-    public bool bagFull;   // review 작은 것 5: the bag cannot take more (the bag menu stays)
 }
 
 public static class AIFieldChoices
@@ -67,10 +61,20 @@ public static class AIFieldChoices
     // short of ore, a preparation craft's material: "주요 목표 재료" / "준비 재료").
     public static bool GoalItemGathered(GoalKind k) => AIGoalKinds.Of(k)?.Completion == GoalCompletion.Inventory;
     public static string GoalItemFor(GoalKind k, string item) => GoalItemGathered(k) ? item ?? "" : "";
+    // Selects the representative item for an unreachable wall tile, preserving the matched main/secondary goal item.
+    public static T PickWallTarget<T>(T obj, T ore, bool hasOre, bool objMain, bool oreMain, bool objExtra, bool oreExtra, out bool isOre)
+    {
+        if (hasOre && oreMain) { isOre = true; return ore; }
+        if (objMain) { isOre = false; return obj; }
+        if (hasOre && oreExtra) { isOre = true; return ore; }
+        if (objExtra) { isOre = false; return obj; }
+        isOre = hasOre;
+        return hasOre ? ore : obj;
+    }
 
-    // B: under a goal carried out through the lists (store, take, drop, give, equip, unequip, hold) the goal's way — the
-    // life list's goal branch, the bag menu, a direct store / take — comes before any gathering still offered (a secondary
-    // goal's, food). Order only; nothing is removed. Returns how many gathering choices moved.
+    // B: under a store or inventory goal (store, take, drop, give, equip, unequip, hold) the goal's way — a direct store /
+    // take / inventory row — comes before any gathering still offered (a secondary goal's, food). Order only; nothing is
+    // removed. Returns how many gathering choices moved.
     public static bool ListGoal(GoalKind k) => k == GoalKind.Store || AIGoalKinds.IsInventory(k);
     public static int WayBeforeGather<T>(List<T> list, Func<T, bool> isWay, Func<T, bool> isGather)
     {
@@ -95,17 +99,8 @@ public static class AIFieldChoices
 
     public static bool IsGather(FieldChoice c) => Array.IndexOf(GatherKinds, c.kind) >= 0 || c.kind == "dig" && c.products.Count > 0;
 
-    static readonly string[] NotBodyWork = { "wait", "eat", "stop_action", "request_plan", "finish_goal", "life_nav", "inventory_menu", "expedition_nav" };
+    static readonly string[] NotBodyWork = { "wait", "eat", "stop_action", "request_plan", "finish_goal" };
     static bool IsBodyWork(FieldChoice c) => Array.IndexOf(NotBodyWork, c.kind) < 0;
-
-    static bool MenuFree(GoalKind k) => k == GoalKind.Gather || k == GoalKind.Explore || k == GoalKind.Follow || k == GoalKind.Goto || k == GoalKind.Home || k == GoalKind.Smelt || k == GoalKind.Grave;   // smelt: its put / take / wait options are direct (no life tree); recover_grave (실기 D9) too
-
-    // The expedition nav op from its key "expedition_nav:<rev>:<op>:<value>".
-    public static string NavOp(string key)
-    {
-        var p = (key ?? "").Split(':');
-        return p.Length > 2 ? p[2] : "";
-    }
 
     // review 막음-2 (2026-11-08): one choice as the refinement sees it. A gathering choice is judged by what the builder knows
     // it yields (gives: learned drops, the wood of a woody object or a root, the food of a food source), then by the
@@ -128,21 +123,10 @@ public static class AIFieldChoices
         return f;
     }
 
-    // Tree-only (2026-11-08 user decision, correcting the design): while a tree is open — the gather/move list, the life
-    // list or the bag menu — the field options are that tree's own entries (its nav entries and leaves; a leaf that
-    // starts a body action stays). No other new body action is offered (gather groups, wait, other menus, explore, the
-    // continue of a run); the running body action is not stopped (browsing a tree is a lookup). Survival exceptions only:
-    // the combat options while in combat (the combat-entry rule) and eating while hunger is in the danger band.
-    // 검수 F2 (2026-11-08): the combat options' healing eat (kind HealKind: a healing item eaten because health is down) is a
-    // combat survival option — kept in combat like the attack and the retreat. Out of combat it is an eat like any other
-    // (kept only in the hunger danger band).
-    // tree: "exp" / "life" / "bag" for an entry of that tree, "" otherwise. Live evidence: decisions-224158 #641/#654/#661
-    // (gather list open -> dirt-wall groups chosen), #700/#710 (life list open in a craft step, 85-95 options).
+    // The combat options' kinds.
     public static readonly string[] CombatKinds = { "attack", "attacknow", "retreat", "away", "step", "hit", "combo", "approach", "hold", "doorclose", "fight", "move", "wield" };   // fight/move/wield: 전투 선택지정비
     public static bool IsCombat(string kind, string key) => Array.IndexOf(CombatKinds, kind) >= 0
         || kind == "continue" && Array.IndexOf(CombatKinds, (key ?? "").Split(':')[0]) >= 0;
-    public const int HungerDanger = 25;   // below this the game lowers max health and attack (AIFood.Meaning)
-    public const string HealKind = "heal";   // 검수 F2: the row kind of the combat options' healing eat
 
     // D15 (2026-11-09 2nd run #139-#212): while the corridor run stands waiting for an exit choice ("새 공간 출구 선택 필요")
     // its exit choices (travel_turn) and the restarts of a stopped run come right after the combat options and "continue"
@@ -170,22 +154,6 @@ public static class AIFieldChoices
         int at = 0;
         while (at < list.Count && isCombat(list[at])) at++;
         list.Insert(at, lead);
-    }
-
-    public static string TreeOnly(List<(string kind, string key, string tree)> list, bool expOpen, bool lifeOpen, bool bagActive, bool inCombat, int hunger, out bool[] keep)
-    {
-        keep = new bool[list.Count];
-        if (!expOpen && !lifeOpen && !bagActive) { for (int i = 0; i < keep.Length; i++) keep[i] = true; return ""; }
-        var removed = new SortedDictionary<string, int>(StringComparer.Ordinal);
-        for (int i = 0; i < list.Count; i++)
-        {
-            var c = list[i];
-            bool mine = c.tree == "exp" && expOpen || c.tree == "life" && lifeOpen || c.tree == "bag" && bagActive;
-            keep[i] = mine || inCombat && (IsCombat(c.kind, c.key) || c.kind == HealKind) || hunger < HungerDanger && (c.kind == "eat" || c.kind == HealKind);
-            if (!keep[i]) removed[c.kind] = removed.TryGetValue(c.kind, out int n) ? n + 1 : 1;
-        }
-        var parts = new List<string>(); foreach (var kv in removed) parts.Add($"{kv.Key} {kv.Value}");
-        return string.Join(", ", parts);
     }
 
     public static string Tag(FieldChoice c, FieldGoal g)
@@ -228,18 +196,7 @@ public static class AIFieldChoices
         => $" {goalWord} 길을 막고 있음 — {goalWord}가 길 없음으로 실패했고, 그쪽으로 파서 가는 길의 막힌 칸 {total}개 중 {index}번째{(index == 1 ? "(가장 가까운 칸)" : "")}를 이것이 치움.{(string.IsNullOrEmpty(why) ? "" : " " + why)}";
 
     // review 고칠 것-1: the items of visible goal targets (the step's item, its missing materials, an unfilled secondary goal)
-    // that sit only inside the gather/move list, sorted. F1 (검수 2026-11-09): the same set is that list's goal way.
-    public static string HiddenGoalText(List<string> hidden, FieldGoal g)
-    {
-        var parts = new List<string>();
-        var item = hidden.FindAll(h => h == g.item && g.item != "");
-        var mat = hidden.FindAll(h => !(h == g.item && g.item != "") && g.wanted.Contains(h));
-        var extra = hidden.FindAll(h => !(h == g.item && g.item != "") && !g.wanted.Contains(h));
-        if (item.Count > 0) parts.Add($"목표 품목 {string.Join("·", item)}");
-        if (mat.Count > 0) parts.Add($"목표 재료 {string.Join("·", mat)}");
-        if (extra.Count > 0) parts.Add($"보조 목표 {string.Join("·", extra)}");
-        return $" · {string.Join(", ", parts)} 보이는 대상 포함(펼쳐서 고름).";
-    }
+    // this build observed without a direct row, sorted
     public static List<string> HiddenGoal(FieldGoal g)
     {
         var hiddenGoal = new List<string>();
@@ -251,10 +208,8 @@ public static class AIFieldChoices
     // Marks removed choices, appends tags and the search note. Returns one line per removed kind for the log.
     public static string Refine(List<FieldChoice> list, FieldGoal g)
     {
-        if (g.kind == GoalKind.None || g.lifeOpen || g.bagMenuActive) return "";
+        if (g.kind == GoalKind.None) return "";
         g.item = GoalItemFor(g.kind, g.item);   // 반복오류 B: a store / place / … step's item is not something to gather
-        bool listOpened = list.Exists(c => c.kind == "expedition_nav" && NavOp(c.key) != "open");
-        if (listOpened) return "";
         var removed = new SortedDictionary<string, int>(StringComparer.Ordinal);
         void Drop(FieldChoice c, string why) { c.removed = true; removed[why] = removed.TryGetValue(why, out int n) ? n + 1 : 1; }
         foreach (var c in list)
@@ -268,24 +223,13 @@ public static class AIFieldChoices
                 if (c.handOffOre) continue;   // 채집결함고침 2: Q2's row — before, dropped here so Q2 was never asked
                 Drop(c, "목표와 무관한 채집 " + c.kind);
             }
-            else if (c.kind == "life_nav" && MenuFree(g.kind)) Drop(c, c.kind);
-            else if (c.kind == "inventory_menu" && MenuFree(g.kind) && !g.bagFull) Drop(c, c.kind);   // review 작은 것 5: a full bag keeps a way to empty it
         }
         // "wait" goes only when other body work is offered; a follow goal keeps it (standing near the host is following —
         // the graded best answer in logged follow cases, decisions-145406 #24 / 201223 #1)
         if (g.kind != GoalKind.Follow && list.Exists(c => !c.removed && IsBodyWork(c)))
             foreach (var c in list) if (!c.removed && c.kind == "wait") Drop(c, "wait");
-        bool directGoal = list.Exists(c => !c.removed && IsGather(c) && c.products.Exists(p => g.wanted.Contains(p) || p == g.item && g.item != ""));
-        // review 고칠 것-1: visible goal targets that sit only inside the gather/move list keep its "open" (marked) and count as a
-        // goal in view (no "화면에 목표 없음")
-        var hiddenGoal = HiddenGoal(g);
-        bool goalInView = hiddenGoal.Count > 0 || list.Exists(c => !c.removed && (c.goalTarget || c.visible && IsGather(c) && Serves(c, g)));
-        foreach (var c in list)
-            if (!c.removed && c.kind == "expedition_nav" && NavOp(c.key) == "open")
-            {
-                if (g.kind == GoalKind.Follow || directGoal && hiddenGoal.Count == 0) Drop(c, "expedition_nav open");
-                else if (hiddenGoal.Count > 0) c.desc += HiddenGoalText(hiddenGoal, g);   // 사실 수정 2026-11-09: 품목 / 재료 / 보조 목표 apart (재실기 #44 "목표 품목 Wood" under a CopperOre goal)
-            }
+        // visible goal targets observed without a direct row count as a goal in view (no "화면에 목표 없음")
+        bool goalInView = HiddenGoal(g).Count > 0 || list.Exists(c => !c.removed && (c.goalTarget || c.visible && IsGather(c) && Serves(c, g)));
         if (StepGathers(g.kind) && g.wanted.Count > 0 && !goalInView)
         {
             var names = new List<string>(g.wanted); names.Sort(StringComparer.Ordinal);

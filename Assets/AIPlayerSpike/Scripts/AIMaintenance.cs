@@ -16,7 +16,7 @@ public sealed class MaintenanceCost
 
 public sealed class MaintenanceRequest
 {
-    public string Mode, Where, Key;
+    public string Mode, Where, Key, NormalizedKey;
     public string Owner;
     public World World;
     public LifeSelection Selection;
@@ -47,11 +47,16 @@ public static partial class AIMaintenance
         public Pending Salvage;   // a salvage (2026-11-11): the item put into the station's own slot, then the salvage request
         public SalvageEnd SalvageEnded;    // the goal whose one salvage request was posted, and how it came out
         public SalvagePin SalvagePinned;   // the exact item of the salvage goal, fixed when the goal was set
-        public string LastResultText = "";
         public int LastResultRev = -1;
         public MaintenanceShortageFact LastShortage;
+        public MaintenanceResultFact LastResultFact;
         public int RepairScrapNeed = -1, RepairNeedRev = -1;
-        public string LastResult { get => LastResultText; set { LastResultText = value; LastResultRev = AIGoals.GoalRevision; LastShortage = null; } }
+        public GoalRepairState RepairGoal;
+        public string LastResult
+        {
+            get => AIMaintenanceFacts.RenderResult(LastResultFact);
+            set => RecordCheckFail(this, value);
+        }
     }
     private static readonly Dictionary<AIAgent, State> States = new Dictionary<AIAgent, State>();
     private static State Sync(World world, Entity player)
@@ -79,16 +84,23 @@ public static partial class AIMaintenance
             { result.TryGetValue(item.objectID, out int n); result[item.objectID] = n + AIInventory.Quantity(item); }
         return result;
     }
-    private static string MaterialChanges(World world, Entity player, Pending pending)
+    private static MaintenanceMaterialDelta[] ReadMaterialDeltas(World world, Entity player, Pending pending)
     {
-        var now = Main(world, player); var facts = new List<string>();
-        foreach (var cost in pending.Request.Costs)
+        var now = Main(world, player);
+        var costs = pending?.Request?.Costs;
+        if (costs == null || costs.Count == 0) return Array.Empty<MaintenanceMaterialDelta>();
+        var deltas = new MaintenanceMaterialDelta[costs.Count];
+        for (int i = 0; i < costs.Count; i++)
         {
-            pending.MaterialsBefore.TryGetValue(cost.Item, out int before); now.TryGetValue(cost.Item, out int after);
-            facts.Add($"{cost.Item} 가방·파우치 {before}→{after}, 실제 감소 {math.max(0, before - after)}, 요청 비용 {cost.Needed}");
+            var cost = costs[i];
+            pending.MaterialsBefore.TryGetValue(cost.Item, out int before);
+            now.TryGetValue(cost.Item, out int after);
+            deltas[i] = new MaintenanceMaterialDelta(cost.Item.ToString(), before, after, cost.Needed);
         }
-        return string.Join(" / ", facts);
+        return deltas;
     }
+    private static string MaterialChanges(World world, Entity player, Pending pending)
+        => AIMaintenanceFacts.RenderMaterialChanges(ReadMaterialDeltas(world, player, pending));
     private static void BeforeMaterials(World world, Entity player, Pending pending)
     {
         pending.MaterialsBefore.Clear();
@@ -114,13 +126,29 @@ public static partial class AIMaintenance
         }
         why = null; return true;
     }
+    // Enumerates server entities matching kind with ObjectDataCD and LocalTransform; optionally includes disabled entities.
+    private static List<(Entity entity, float3 pos)> FindStations(World world, ObjectID kind, bool includeDisabled = false)
+    {
+        var result = new List<(Entity, float3)>();
+        var em = world.EntityManager;
+        var desc = new EntityQueryDesc
+        {
+            All = new[] { ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<LocalTransform>() },
+            Options = includeDisabled ? EntityQueryOptions.IncludeDisabledEntities : default(EntityQueryOptions),
+        };
+        using (var q = em.CreateEntityQuery(desc))
+        using (var entities = q.ToEntityArray(Allocator.Temp))
+            foreach (var e in entities)
+                if (!(em.HasComponent<EntityDestroyedCD>(e) && em.IsComponentEnabled<EntityDestroyedCD>(e))
+                    && em.GetComponentData<ObjectDataCD>(e).objectID == kind)
+                    result.Add((e, em.GetComponentData<LocalTransform>(e).Position));
+        return result;
+    }
     private static List<(Entity entity, ObjectID id, int2 tile)> Stations(World world, Entity player, string mode)
     {
-        var result = new List<(Entity, ObjectID, int2)>(); var em = world.EntityManager; ObjectID wanted = Facility(mode);
-        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<LocalTransform>()))
-        using (var entities = q.ToEntityArray(Allocator.Temp))
-            foreach (var entity in entities)
-                if (em.GetComponentData<ObjectDataCD>(entity).objectID == wanted && Station(world, player, entity, wanted, out var tile, out _, out _)) result.Add((entity, wanted, tile));
+        var result = new List<(Entity, ObjectID, int2)>(); ObjectID wanted = Facility(mode);
+        foreach (var (entity, _) in FindStations(world, wanted))
+            if (Station(world, player, entity, wanted, out var tile, out _, out _)) result.Add((entity, wanted, tile));
         return result;
     }
     // The public game helper supplies costs; this method only copies its result and compares main inventory quantities.
@@ -192,14 +220,12 @@ public static partial class AIMaintenance
         bool eligible = Eligible(world, player, slot, mode, out _, out bool gear);
         ObjectID wanted = Facility(mode);
         Entity station = Entity.Null; int2 tile = default; float best = float.MaxValue; float3 me = AIBody.Pos(world, player);
-        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<LocalTransform>()))
-        using (var entities = q.ToEntityArray(Allocator.Temp))
-            foreach (var e in entities)
-            {
-                if (em.GetComponentData<ObjectDataCD>(e).objectID != wanted || em.HasComponent<PlayerGhost>(e)) continue;
-                float d = math.distance(em.GetComponentData<LocalTransform>(e).Position.xz, me.xz);
-                if (d < best) { best = d; station = e; tile = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position); }
-            }
+        foreach (var (e, pos) in FindStations(world, wanted))
+        {
+            if (em.HasComponent<PlayerGhost>(e)) continue;
+            float d = math.distance(pos.xz, me.xz);
+            if (d < best) { best = d; station = e; tile = AIBody.TileOf(pos); }
+        }
         if (station == Entity.Null) { log = $"slot={slot} mode={mode} item={item.objectID} result='no {wanted} on the server'"; return $"{slot}번 칸 {AIInventory.Text(item)}: 서버에 {wanted} 없음(비용은 시설이 있어야 읽음)"; }
         string where = Where(wanted, tile);
         bool seen = AIVision.CanSee(me, tile);
@@ -214,21 +240,29 @@ public static partial class AIMaintenance
         log = $"slot={slot} mode={mode} item={item.objectID} where='{where}' seen={seen} eligible={eligible} costs=[{CostsText(request)}] missing=[{missing ?? ""}] before={(mode == "repair" ? request.BeforeAmount : request.BeforeLevel)} after={(mode == "repair" ? request.ExpectedAmount : request.ExpectedLevel)}";
         return $"{slot}번 칸 {AIInventory.Text(item)} {mode}: 비용 {CostsText(request)}; {effect}; {(missing == null ? "재료 충분" : missing)}; 시설 where={where}{(seen ? "" : "(지금 안 보임)")}{(eligible ? "" : "; 이 칸·물품은 정비 선택 대상이 아님(착용 중·쌓이는 물품 등)")}";
     }
-    private static string Missing(MaintenanceRequest request)
+    private static string Missing(MaintenanceRequest request) => MissingFact(request)?.Text;
+    private static FailureReasonFact? MissingFact(MaintenanceRequest request)
     {
         var missing = new List<string>();
-        foreach (var cost in request.Costs) if (cost.Available < cost.Needed) missing.Add($"{cost.Item} {cost.Needed - cost.Available}개 부족(main {cost.Available}/{cost.Needed})");
-        return missing.Count == 0 ? null : string.Join(", ", missing);
+        var shapes = new List<string>();
+        foreach (var cost in request.Costs)
+            if (cost.Available < cost.Needed)
+            {
+                missing.Add($"{cost.Item} {cost.Needed - cost.Available}개 부족(main {cost.Available}/{cost.Needed})");
+                shapes.Add($"{cost.Item} #개 부족(main #/#)");
+            }
+        return missing.Count == 0 ? (FailureReasonFact?)null : FailureReasonFact.Fixed(string.Join(", ", missing), string.Join(", ", shapes));
     }
     // unusedfix-8c (사용자 결정 나): the take row of a repair's ScrapPart shortfall — the known chests (AIBase.KnownChests, the same chests ScrapHad's shared
     // count comes from) seen holding ScrapPart, what it may take of each (ShareTakeCap: another member's share, a reserved one stay), nearest the station,
     // then nearest the member (AIRepairFacts.PlanScrap); the row is the chest take errand with no goal (AIInventoryMenu.IdleTakeRow). null: none to
     // take; still: what stays short after the chests ("" when the bag's shortfall is no ScrapPart). Graves are not looked at.
-    private static AICandidate ScrapFetch(World world, Entity player, AIObservation observation, string currentKey, MaintenanceRequest request, int2 station, out string still)
+    private static AICandidate ScrapFetch(World world, Entity player, AIObservation observation, string currentKey, MaintenanceRequest request, int2 station, out string still, int totalShortBy = -1)
     {
         still = "";
-        int shortBy = 0; foreach (var c in request.Costs) if (c.Item == ObjectID.ScrapPart && c.Available < c.Needed) shortBy += c.Needed - c.Available;
-        if (shortBy <= 0) return null;
+        int firstShortBy = 0; foreach (var c in request.Costs) if (c.Item == ObjectID.ScrapPart && c.Available < c.Needed) firstShortBy += c.Needed - c.Available;
+        if (firstShortBy <= 0) return null;
+        int shortBy = totalShortBy > firstShortBy ? totalShortBy : firstShortBy;
         var chests = new List<AIRepairFacts.ScrapChest>();
         foreach (var m in AIBase.KnownChests())
         {
@@ -239,22 +273,22 @@ public static partial class AIMaintenance
         }
         if (observation == null) observation = AIObservation.Take(world, player, false);
         int2 me = AIBody.TileOf(observation.pos);
-        // unusedfix-8d (⑩ 실기 12-4: "chests give 51" while the table said 40): the chests' remembered counts may include stale or out-of-table ones — capped
-        // by what maintain_options says it may use of the shared stock (AIShare.Usable, as ScrapHad)
         int usable = -1; try { usable = Math.Max(0, AIShare.Usable(ObjectID.ScrapPart.ToString()).MineChestNow); } catch { }
         var plan = AIRepairFacts.PlanScrap(chests, shortBy, station.x, station.y, me.x, me.y, usable);
-        // 재검수 하-a2: the chests in that order, the first one a row can be made for (a chest of no table, no way, the running take: the next)
+        if (plan.Total < firstShortBy)
+        {
+            still = AIRepairFacts.StillShortWords(firstShortBy, plan.Total);
+            return null;
+        }
         foreach (var c in plan.Order)
         {
             int take = Math.Min(shortBy, Math.Min(c.May, c.Seen));
-            var row = AIInventoryMenu.IdleTakeRow(world, player, observation, ObjectID.ScrapPart, take, c.Key, currentKey);
+            var row = AIInventoryMenu.IdleTakeRow(world, player, observation, ObjectID.ScrapPart, take, c.Key, currentKey, customHead: AIRepairFacts.FetchWords(take, c.Key, shortBy));
             if (row == null) continue;
-            // 재검수 하-a1: the repair's reason only (the idle sort's head IdleTakeRow puts first is left out)
-            row.desc = AIRepairFacts.FetchWords(take, c.Key, shortBy) + AIRepairFacts.WithoutIdleHead(row.desc);
             AIPlayerSpikeMod.Log($"MAINT {AIAgent.Cur?.Name}: repair short of ScrapPart {shortBy} in the bag — take {take} from {c.Key} (chests give {plan.Total})");
             return row;
         }
-        still = AIRepairFacts.StillShortWords(shortBy, 0);   // 하-a2: nothing could be taken — what stays short is all of it
+        still = AIRepairFacts.StillShortWords(firstShortBy, 0);
         return null;
     }
     // 재검수 하-a3 (사용자: 이번에는 좁게, 일반 폐품 지킴은 리팩터링 뒤 자동 수리 일에서): the ScrapPart this member's active repair goal is about to spend —
@@ -273,6 +307,7 @@ public static partial class AIMaintenance
     }
     private static string CostsText(MaintenanceRequest request) => request.Costs.Count == 0 ? "게임 helper 비용0" : string.Join(", ", request.Costs.ConvertAll(c => $"{c.Item} {c.Needed}(main {c.Available})"));
     private static string Identity(ContainedObjectsBuffer item) => $"{item.objectID}:v{item.variation}:a{item.auxDataIndex}:n{item.amount}:u{item.variationUpdateCount}";
+    private static string IdentityShape(ContainedObjectsBuffer item) => $"{item.objectID}:v#:a#:n#:u#";
     private static bool Eligible(World world, Entity player, int slot, string mode, out ContainedObjectsBuffer item, out bool gear)
     {
         item = default;
@@ -289,56 +324,121 @@ public static partial class AIMaintenance
     }
 #pragma warning restore CS0618
     public static string CheckGoal(World world, Entity player, ObjectID item, int slot, string mode, string where)
+        => CheckGoal(world, player, item, slot, mode, where, null, false);
+
+    public static string CheckGoal(World world, Entity player, ObjectID item, int slot, string mode, string where, int[] slots, bool all)
     {
         if (!AIMaintenanceRules.Mode(mode)) return "정비 mode는 " + AIMaintenanceRules.Modes + "만 가능";
         var state = Sync(world, player); ObservePending(world, player, state);
-        if (mode == "salvage")
+        switch (mode)
         {
-            // 분해 (2026-11-11): the item and the exact bag slot, both, and the slot holds that item now — or it is the item
-            // this character already put into the station under the same goal words (the salvage is taken up again)
-            string name = item == ObjectID.None ? null : item.ToString();
-            string form = AIMaintenanceRules.SalvageForm(name, slot); if (form != null) return form;
-            var parked = state.Salvage;
-            bool parkedNames = parked != null && parked.PutConfirmed && parked.Request.BeforeItem.objectID == item && parked.Request.SourceSlot == slot;
-            // 검수(2026-11-15) M3: an item of that name in the slot now is the goal's item (PinSalvage fixes it), checked as a
-            // new request — the parked one is then taken back first, not salvaged by this goal
-            bool slotHolds = AIInventory.Read(world, player, slot, out var atSlot) && atSlot.objectID == item;
-            if (AIMaintenanceRules.SalvageGoalResumes(parkedNames, slotHolds))
+            case "salvage":
             {
-                // M2: the parked item is looked at again now (not when its request is already out: L2, the goal takes it over)
-                string last = parked.PostedKind == "put" ? LastTool(world, player, -1, parked.Current) : null;
-                if (last != null) return $"분해대에 넣어 둔 {AIInventory.Text(parked.Current)}: {last}";
+                string name = item == ObjectID.None ? null : item.ToString();
+                string form = AIMaintenanceRules.SalvageForm(name, slot); if (form != null) return form;
+                var parked = state.Salvage;
+                bool parkedNames = parked != null && parked.PutConfirmed && parked.Request.BeforeItem.objectID == item && parked.Request.SourceSlot == slot;
+                bool slotHolds = AIInventory.Read(world, player, slot, out var atSlot) && atSlot.objectID == item;
+                if (AIMaintenanceRules.SalvageGoalResumes(parkedNames, slotHolds))
+                {
+                    string last = parked.PostedKind == "put" ? LastTool(world, player, -1, parked.Current) : null;
+                    if (last != null) return $"분해대에 넣어 둔 {AIInventory.Text(parked.Current)}: {last}";
+                }
+                else { string target = SalvageSlot(world, player, slot, name, slot, out _); if (target != null) return target; }
+                break;
             }
-            else { string target = SalvageSlot(world, player, slot, name, slot, out _); if (target != null) return target; }
-        }
-        else
-        if (mode == "recover") return state.Pending?.PutConfirmed == true && (item == ObjectID.None || item == state.Pending.Request.BeforeItem.objectID)
-            && (slot < 0 || slot == state.Pending.Request.SourceSlot) && AIMaintenanceRules.WhereMatches(where, state.Pending.Request.Where)
-            ? null : "현재 캐릭터가 정상 투입을 확인한 해당 장비/시설의 pending 물품 없음";
-        if (mode == "salvage") { }   // its item and slot were checked above (SalvageSlot, or the item already put into the station)
-        else if (slot >= 0)
-        {
-            if (!ActiveSlot(world, player, slot, out _) || !AIInventory.Read(world, player, slot, out var selected) || selected.objectID == ObjectID.None || item != ObjectID.None && selected.objectID != item) return "지정한 현재 장비 슬롯/품목이 일치하지 않음";
-        }
-        else if (item != ObjectID.None)
-        {
-            bool found = false; var slots = SourceSlots(world, player);
-            foreach (int source in slots) if (AIInventory.Read(world, player, source, out var selected) && selected.objectID == item) { found = true; break; }
-            if (!found) return "지정한 장비 품목이 main/활성 장비 슬롯에 없음";
+            case "recover":
+                return state.Pending?.PutConfirmed == true && (item == ObjectID.None || item == state.Pending.Request.BeforeItem.objectID)
+                    && (slot < 0 || slot == state.Pending.Request.SourceSlot) && AIMaintenanceRules.WhereMatches(where, state.Pending.Request.Where)
+                    ? null : "현재 캐릭터가 정상 투입을 확인한 해당 장비/시설의 pending 물품 없음";
+            case "upgrade":
+            {
+                string upForm = AIMaintenanceRules.UpgradeForm(item == ObjectID.None ? null : item.ToString(), slot);
+                if (upForm != null) return upForm;
+                if (!ActiveSlot(world, player, slot, out _) || !AIInventory.Read(world, player, slot, out var selected) || selected.objectID != item)
+                    return "지정한 현재 장비 슬롯/품목이 일치하지 않음";
+                break;
+            }
+            case "repair":
+            {
+                if (slots != null)
+                {
+                    if (slots.Length == 0 || slots.Length > 64) return "정비 slots는 1..64개의 중복 없는 0 이상 정수 배열이어야 함";
+                    int eligibleCount = 0, fullCount = 0, readFailCount = 0;
+                    for (int i = 0; i < slots.Length; i++)
+                    {
+                        bool elig = TryCheckRepairSlot(world, player, slots[i], out _, out _, out _, out bool rf, out bool full);
+                        if (rf) readFailCount++;
+                        else if (full) fullCount++;
+                        else if (elig) eligibleCount++;
+                    }
+                    if (eligibleCount == 0)
+                    {
+                        if (readFailCount > 0) return "지정한 수리 슬롯의 장비·게임 DB를 읽지 못함 — 잠시 뒤 다시 시도";
+                        if (fullCount == slots.Length) return "지정한 수리 슬롯의 장비가 모두 이미 최대 내구도임";
+                        return "지정한 slots에 수리 가능한 장비가 없음";
+                    }
+                }
+                else if (all)
+                {
+                    var ranks = CollectRepairRanks(world, player, out bool anyReadFailed);
+                    string itemFilter = item != ObjectID.None ? item.ToString() : "";
+                    var ordered = AIMaintenanceScript.PickRepairOrder(ranks, itemFilter, explicitTarget: false);
+                    if (ordered.Count == 0)
+                    {
+                        if (anyReadFailed) return "수리 대상 장비의 게임 DB를 읽지 못함 — 잠시 뒤 다시 시도";
+                        return AIMaintenanceRules.NoAutoRepairTargetWords;
+                    }
+                }
+                else if (slot >= 0)
+                {
+                    if (!ActiveSlot(world, player, slot, out _) || !AIInventory.Read(world, player, slot, out var selected) || selected.objectID == ObjectID.None || item != ObjectID.None && selected.objectID != item)
+                        return "지정한 현재 장비 슬롯/품목이 일치하지 않음";
+                    bool elig = TryCheckRepairSlot(world, player, slot, out _, out _, out _, out bool rf, out bool full);
+                    if (rf) return "지정한 수리 슬롯의 장비·게임 DB를 읽지 못함 — 잠시 뒤 다시 시도";
+                    if (full) return "지정한 장비가 이미 최대 내구도임";
+                    if (!elig) return "지정한 슬롯의 장비는 수리 대상이 아님";
+                }
+                else if (item != ObjectID.None)
+                {
+                    bool found = false;
+                    foreach (int source in SourceSlots(world, player))
+                        if (AIInventory.Read(world, player, source, out var selected) && selected.objectID == item) { found = true; break; }
+                    if (!found) return "지정한 장비 품목이 main/활성 장비 슬롯에 없음";
+                    var ranks = CollectRepairRanks(world, player, out bool anyReadFailed);
+                    var ordered = AIMaintenanceScript.PickRepairOrder(ranks, item.ToString(), explicitTarget: true);
+                    if (ordered.Count == 0)
+                    {
+                        if (anyReadFailed) return "수리 대상 장비의 게임 DB를 읽지 못함 — 잠시 뒤 다시 시도";
+                        return "지정한 장비가 모두 이미 최대 내구도이거나 수리 대상이 아님";
+                    }
+                }
+                else
+                {
+                    var ranks = CollectRepairRanks(world, player, out bool anyReadFailed);
+                    var ordered = AIMaintenanceScript.PickRepairOrder(ranks, "", explicitTarget: false);
+                    if (ordered.Count == 0)
+                    {
+                        if (anyReadFailed) return "수리 대상 장비의 게임 DB를 읽지 못함 — 잠시 뒤 다시 시도";
+                        return AIMaintenanceRules.NoAutoRepairTargetWords;
+                    }
+                }
+                break;
+            }
         }
         if (!string.IsNullOrEmpty(where) && where.IndexOf('@') < 0)
         {
             // 가방상자 실기결함 2: the kind alone — taken when exactly one such station is known (the tile is filled at the choice)
             AIMaintenanceRules.ResolveWhere(where, Facility(mode).ToString(), KnownWheres(world, player, mode), out string bareWhy);
-            return bareWhy;
+            return bareWhy == null ? null : AIStepRefusal.ItemWords(bareWhy, Facility(mode).ToString());
         }
         if (!string.IsNullOrEmpty(where))
         {
-            string prefix = "station:" + Facility(mode) + "@";
-            if (!where.StartsWith(prefix, StringComparison.Ordinal)) return "정비 작업과 지정 시설의 종류가 다름";
-            bool known = Stations(world, player, mode).Exists(x => Where(x.id, x.tile) == where);
-            foreach (var memory in AIMemory.RememberedStations(AIBody.Pos(world, player))) if (Where(memory.id, memory.tile) == where) known = true;
-            if (!known) return "지정 정비 시설은 현재 관측/기존 기억에 없음";
+            string facility = Facility(mode).ToString();
+            string prefix = "station:" + facility + "@";
+            if (!where.StartsWith(prefix, StringComparison.Ordinal)) return AIStepRefusal.ItemWords("정비 작업과 지정 시설의 종류가 다름", facility);
+            bool known = KnownStationsFor(world, player, mode).Exists(x => x.where == where);
+            if (!known) return AIStepRefusal.ItemWords("지정 정비 시설은 현재 관측/기존 기억에 없음", facility);
         }
         return null;
     }
@@ -349,103 +449,48 @@ public static partial class AIMaintenance
         foreach (var gear in AIInventory.GearSlots(world, player)) if (!slots.Contains(gear.slot)) slots.Add(gear.slot);
         slots.Sort(); return slots;
     }
-    public static List<AILife.Entry> LifeEntries(World world, Entity player, AIObservation observation, string currentKey, LifeSelection selection)
+    // Returns known maintenance stations for mode: in-view, then personal memory (excluding base-gone), then base-area board stations.
+    internal static List<(string where, ObjectID id, int2 tile, Entity visibleEntity, bool inView, long seenUnix)> KnownStationsFor(World world, Entity player, string mode)
     {
-        var s = Sync(world, player); ObservePending(world, player, s); var result = new List<AILife.Entry>();
-        if (string.IsNullOrEmpty(selection.Mode))
+        var list = new List<(string where, ObjectID id, int2 tile, Entity visibleEntity, bool inView, long seenUnix)>();
+        ObjectID facility = Facility(mode);
+        if (facility == ObjectID.None) return list;
+        var seen = new HashSet<int2>();
+        float3 pos = AIBody.Pos(world, player);
+        var visible = Stations(world, player, mode);
+        visible.Sort((a, b) => math.distancesq(pos.xz, (float2)a.tile).CompareTo(math.distancesq(pos.xz, (float2)b.tile)));
+        long now = NowUnix();
+        foreach (var x in visible)
         {
-            result.Add(new AILife.Entry { Op = "mode", Id = "repair", Text = "일반 수리 — 장비 하나의 실제 내구도/비용 확인(내구 강화 아님)" });
-            result.Add(new AILife.Entry { Op = "mode", Id = "upgrade", Text = "레벨 업그레이드 — 정확 장비 하나를 자기 업그레이드 칸에 넣어 대장간에서 한 단계 올리고 main 가방으로 회수" });
-            if (s.Pending?.PutConfirmed == true) result.Add(new AILife.Entry { Op = "mode", Id = "recover", Text = "자기 pending 회수 — 게시 요청 처리 확인 뒤 정확 투입물만 회수" });
-            if (s.Pending != null) result.Add(new AILife.Entry { Text = PendingText(s.Pending) });
-            if (s.Repair != null) result.Add(new AILife.Entry { Text = PendingText(s.Repair) });
-            // 분해: offered only under the upper goal that names the item and the slot (it cannot be undone)
-            if (SalvageGoal() != null) result.Add(new AILife.Entry { Op = "mode", Id = "salvage", Text = "분해 — 현재 목표가 item·slot으로 정한 가방 물건 하나를 분해대에 넣어 폐품 조각(ScrapPart)과 재료 일부로 바꿈(되돌릴 수 없음)" });
-            if (s.Salvage != null) result.Add(new AILife.Entry { Text = SalvageText(s.Salvage) });
-            var back = ReturnCandidate(world, player, observation);
-            if (back != null) result.Add(new AILife.Entry { Id = back.key, Text = back.desc, Candidate = back });
-            var abandon = AbandonCandidate(world, player, s);
-            if (abandon != null) result.Add(new AILife.Entry { Id = abandon.key, Text = abandon.desc, Candidate = abandon });
-            return result;
+            if (!seen.Add(x.tile)) continue;
+            list.Add((Where(x.id, x.tile), x.id, x.tile, x.entity, true, now));
         }
-        if (!AIMaintenanceRules.Mode(selection.Mode)) { result.Add(new AILife.Entry { Text = "알 수 없는 정비 mode; " + AIMaintenanceRules.Modes + "만 지원" }); return result; }
-        if (selection.Slot < 0)
+        foreach (var memory in AIMemory.RememberedStations(pos))
         {
-            if (selection.Mode == "salvage")
-            {
-                // only the goal's own slot is listed: the action model never picks another thing to destroy
-                var g = SalvageGoal();
-                if (g == null) result.Add(new AILife.Entry { Text = "분해는 되돌릴 수 없어 현재 목표가 item·slot을 둘 다 정한 물건만 가능; 지금 그런 목표 없음" });
-                else if (s.Salvage != null)
-                {
-                    // 검수(2026-11-15) L3: '이어서 분해' only when the choice would take it (the same rule as SalvageCandidate)
-                    string why = EndedFor(s, g)?.Fact ?? ResumeWhy(world, player, s, s.Salvage, g);
-                    result.Add(why != null ? new AILife.Entry { Text = SalvageText(s.Salvage) + "; " + why }
-                        : new AILife.Entry { Op = "slot", Id = g.slot.ToString(), Text = $"원래 슬롯 {g.slot}: {AIInventory.Text(s.Salvage.Current)} — 이미 분해대 칸에 넣어 둠; 이어서 분해. {SalvageText(s.Salvage)}" });
-                }
-                else
-                {
-                    ContainedObjectsBuffer target = default;
-                    string why = EndedFor(s, g)?.Fact ?? SalvageSlot(world, player, g.slot, g.item.ToString(), g.slot, out target) ?? PinWhy(s, g, target);
-                    result.Add(why != null ? new AILife.Entry { Text = why }
-                        : new AILife.Entry { Op = "slot", Id = g.slot.ToString(), Text = $"가방 슬롯 {g.slot}: {AIInventory.Text(target)} — 현재 목표가 정한 분해 대상(되돌릴 수 없음). 시설 선택 후 예상 결과 확인" });
-                }
-                return result;
-            }
-            if (selection.Mode == "recover")
-            {
-                if (s.Pending?.PutConfirmed == true) result.Add(new AILife.Entry { Op = "slot", Id = s.Pending.Request.SourceSlot.ToString(), Text = $"자기 pending: 원래 장비 슬롯 {s.Pending.Request.SourceSlot}, {AIInventory.Text(s.Pending.Current)}. {PendingText(s.Pending)}" });
-                else result.Add(new AILife.Entry { Text = "자기 투입을 확인한 pending 없음; 기존 대장간 물품을 채택하지 않음" });
-                return result;
-            }
-            foreach (int slot in SourceSlots(world, player))
-                if (Eligible(world, player, slot, selection.Mode, out var item, out bool gear))
-                {
-                    var resolved = selection.Copy(); resolved.Item = item.objectID.ToString(); resolved.Slot = slot; resolved = AILife.Resolve(resolved);
-                    result.Add(new AILife.Entry { Op = "slot", Id = slot.ToString(), Text = $"{(gear ? "활성 착용" : "main 가방")} 슬롯 {slot}: {AIInventory.Text(item)} — {(resolved.MatchesGoal ? "현재 목표의 정확 장비 선택" : "원래 단계 밖의 별도 행동1회; 목표 진척 제외")}. 시설 선택 후 실제 효과/비용 확인" });
-                }
-            if (result.Count == 0) result.Add(new AILife.Entry { Text = "현재 main/활성 장비 슬롯에서 해당 정비 규칙이 확인된 장비 없음" });
-            return result;
+            if (memory.id != facility) continue;
+            string key = Where(memory.id, memory.tile);
+            if (AIShare.IsBaseGone(key, memory.seenUnix)) continue;
+            if (!seen.Add(memory.tile)) continue;
+            list.Add((key, memory.id, memory.tile, Entity.Null, false, memory.seenUnix));
         }
-        if (string.IsNullOrEmpty(selection.Where))
+        var board = new List<BoardStation>();
+        foreach (var b in AIShare.StationsOfKind(facility.ToString()))
+            if (b != null && AIBaseStockReader.BaseOf(b.X, b.Y) != null) board.Add(b);
+        board.Sort((a, b) => math.distancesq(pos.xz, new float2(a.X, a.Y)).CompareTo(math.distancesq(pos.xz, new float2(b.X, b.Y))));
+        foreach (var b in board)
         {
-            if (selection.Mode == "recover")
-            {
-                if (s.Pending?.PutConfirmed == true) result.Add(new AILife.Entry { Op = "where", Id = s.Pending.Request.Where, Text = s.Pending.Request.Where + " — 자신의 정확 pending 위치; " + PendingText(s.Pending) });
-                return result;
-            }
-            var visible = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var station in Stations(world, player, selection.Mode))
-            {
-                string id = Where(station.id, station.tile); visible.Add(id);
-                result.Add(new AILife.Entry { Op = "where", Id = id, Text = $"{id} — 현재 관측, 거리 {math.distance(observation.pos.xz, (float2)station.tile):F1}칸" });
-            }
-            foreach (var memory in AIMemory.RememberedStations(observation.pos))
-            {
-                string id = Where(memory.id, memory.tile);
-                if (memory.id != Facility(selection.Mode) || visible.Contains(id)) continue;
-                result.Add(new AILife.Entry { Op = "where", Id = id, Text = $"{id} — 화면 밖, {AIMemory.Ago(memory.seenUnix)} 마지막 관측; 현재 입력/비용 상태 모름, 가서 확인" });
-            }
-            if (result.Count == 0) result.Add(new AILife.Entry { Text = "해당 수리대/대장간이 현재 관측 또는 기존 제작대 기억에 없음" });
-            return result;
+            var tile = new int2(b.X, b.Y);
+            if (!seen.Add(tile)) continue;
+            if (AIVision.CanSee(pos, tile) && FindAt(world, facility, tile, includeDisabled: true) == Entity.Null) continue;
+            list.Add((Where(facility, tile), facility, tile, Entity.Null, false, b.SeenMs / 1000));
         }
-        var candidate = ExactCandidate(world, player, observation, currentKey, selection);
-        if (candidate != null) result.Add(new AILife.Entry { Id = candidate.key, Text = candidate.desc, Candidate = candidate });
-        else
-        {
-            string shown = ShownResult(s);   // 결함 8 검수 권고 2: not the sentence of another goal
-            result.Add(new AILife.Entry { Text = shown == "" ? "선택 정비 조건 미확인; 현재 장비/시설/재료/자기 pending을 다시 확인" : shown });
-            var abandon = selection.Mode == "recover" ? AbandonCandidate(world, player, s) : null;
-            if (abandon != null) result.Add(new AILife.Entry { Id = abandon.key, Text = abandon.desc, Candidate = abandon });
-        }
-        return result;
+        return list;
     }
-    // 가방상자 실기결함 2: the station:<ID>@x,y of every known station of the mode's kind (in view, then remembered)
+
     private static List<string> KnownWheres(World world, Entity player, string mode)
     {
         var list = new List<string>();
-        foreach (var x in Stations(world, player, mode)) list.Add(Where(x.id, x.tile));
-        foreach (var memory in AIMemory.RememberedStations(AIBody.Pos(world, player))) if (memory.id == Facility(mode)) list.Add(Where(memory.id, memory.tile));
+        foreach (var x in KnownStationsFor(world, player, mode)) list.Add(x.where);
         return list;
     }
     // 검수 1 M1: the where a new maintenance goal keeps (AIGoals.SetGoal) — a kind-only where becomes the one known station
@@ -477,7 +522,7 @@ public static partial class AIMaintenance
         if (s.Repair != null && selection.Mode != "recover") { s.LastResult = PendingText(s.Repair) + "; 게시한 수리 요청 처리 확인 전 새 정비 없음"; return null; }
         if (selection.Mode == "recover") return null;
         // 가방상자 실기결함 2: the reasons a direct choice is not made are said (the input's maintenance line had none)
-        if (selection.Slot < 0) { s.LastResult = "정비할 장비 칸이 정해지지 않음(생활 목록 '장비 정비'에서 장비를 고르거나 계획에 slot)"; return null; }
+        if (selection.Slot < 0) { s.LastResult = "정비할 장비 칸이 정해지지 않음"; return null; }
         string where = AIMaintenanceRules.ResolveWhere(selection.Where, Facility(selection.Mode).ToString(), KnownWheres(world, player, selection.Mode), out string whereWhy);
         if (where == null) { s.LastResult = whereWhy; return null; }
         if (!Eligible(world, player, selection.Slot, selection.Mode, out var item, out bool gear)) { s.LastResult = "정확한 현재 main/활성 장비 슬롯의 대상/정비 규칙이 없음"; return null; }
@@ -487,21 +532,22 @@ public static partial class AIMaintenance
         var chosen = selection.Copy(); chosen.Item = item.objectID.ToString(); chosen.Where = where; chosen = AILife.Resolve(chosen);
         if (AILife.RequestSatisfied(chosen)) { s.LastResult = "현재 정비 요청량1의 실제 결과가 이미 확인됨"; return null; }
         if (observation == null) observation = AIObservation.Take(world, player, false);
-        var stations = Stations(world, player, chosen.Mode); var at = stations.Find(x => Where(x.id, x.tile) == chosen.Where);
-        if (at.entity == Entity.Null)
+        var hit = KnownStationsFor(world, player, chosen.Mode).Find(x => AIMaintenanceRules.WhereMatches(chosen.Where, x.where));
+        if (hit.where == null) { s.LastResult = "선택 시설의 현재 모습 또는 기존 기억 없음"; return null; }
+        if (chosen.Where != hit.where) { chosen.Where = hit.where; chosen = AILife.Resolve(chosen); }
+        if (!hit.inView)
         {
-            foreach (var memory in AIMemory.RememberedStations(observation.pos))
-            {
-                if (memory.id != Facility(chosen.Mode) || Where(memory.id, memory.tile) != chosen.Where || AIVision.CanSee(observation.pos, memory.tile)) continue;
-                var route = AIApproach.FirstCached(world, player, AICraft.StandTilesFor(world, player, memory), out int2 stand, out string routeWhy);
-                if (route == null) { s.LastResult = $"{chosen.Where}로 가는 길 없음({routeWhy})"; return null; }
-                var move = AIApproach.WalkCandidate(stand, "기억한 정비 시설", false, $"{chosen.Where}로 가서 확인 — {AIMemory.Ago(memory.seenUnix)} 마지막 관측; 현재 입력·비용 상태 모름. 도착 뒤 정비를 다시 선택", WalkTargetKind.Maintenance); move.life = chosen; s.LastShortage = null; return move;
-            }
-            s.LastResult = "선택 시설의 현재 모습 또는 기존 기억 없음"; return null;
+            if (AIVision.CanSee(observation.pos, hit.tile)) { s.LastResult = "선택 시설의 현재 모습 또는 기존 기억 없음"; return null; }
+            var memory = new AIMemory.Station { id = hit.id, tile = hit.tile, seenUnix = hit.seenUnix };
+            var route = AIApproach.FirstCached(world, player, AICraft.StandTilesFor(world, player, memory), out int2 stand, out string routeWhy);
+            if (route == null) { s.LastResult = $"{chosen.Where}로 가는 길 없음({routeWhy})"; return null; }
+            s.LastShortage = null;
+            return MakeStationWalkCandidate(stand, chosen.Where, memory.seenUnix, chosen, progress: false);
         }
-        if (!Station(world, player, at.entity, Facility(chosen.Mode), out var tile, out int input, out string why)) { s.LastResult = why; return null; }
-        var request = new MaintenanceRequest { Mode = chosen.Mode, Selection = chosen.Copy(), World = world, Owner = AIAgent.Cur.Id, Player = player, SourceSlot = chosen.Slot, SourceGear = gear, BeforeItem = item, Station = at.entity, Tile = tile, Where = chosen.Where, InputSlot = input };
-        if (!ReadCosts(world, player, at.entity, chosen.Mode, item, request, out why)) { s.LastResult = why; return null; }
+        Entity atEntity = hit.visibleEntity;
+        if (!Station(world, player, atEntity, Facility(chosen.Mode), out var tile, out int input, out string why)) { s.LastResult = why; return null; }
+        var request = new MaintenanceRequest { Mode = chosen.Mode, Selection = chosen.Copy(), World = world, Owner = AIAgent.Cur.Id, Player = player, SourceSlot = chosen.Slot, SourceGear = gear, BeforeItem = item, Station = atEntity, Tile = tile, Where = chosen.Where, InputSlot = input };
+        if (!ReadCosts(world, player, atEntity, chosen.Mode, item, request, out why)) { s.LastResult = why; return null; }
         if (chosen.Mode == "repair" && chosen.MatchesGoal)   // 하-a3: what the active repair goal spends — tidy keeps it in the bag (RepairKeep)
         { int need = 0; foreach (var c in request.Costs) if (c.Item == ObjectID.ScrapPart) need += c.Needed; s.RepairScrapNeed = need; s.RepairNeedRev = AIGoals.GoalRevision; }
         why = Missing(request);
@@ -510,14 +556,14 @@ public static partial class AIMaintenance
             // unusedfix-8c (사용자 결정 나): the repair's ScrapPart short in the bag — take the shortfall from a shared chest it may use first, then repair
             // (the take is the repair's own way, not a separate goal: no goal on the row; the repair is chosen again once the bag has it)
             var fetch = ScrapFetch(world, player, observation, currentKey, request, tile, out string still);
-            if (fetch != null) { fetch.life = AIRepairFacts.FetchLife(chosen, fetch.itemCount); fetch.progress = chosen.MatchesGoal; s.LastResult = $"{chosen.Where} 장비 {AIInventory.Text(item)}: 실제 비용 {CostsText(request)}; {why} — {fetch.desc}"; s.LastShortage = null; return fetch; }
+            if (fetch != null) { fetch.life = AIRepairFacts.FetchLife(chosen, fetch.itemCount); fetch.progress = chosen.MatchesGoal; RecordShortage(s, $"{chosen.Where} 장비 {AIInventory.Text(item)}: 실제 비용 {CostsText(request)}; {why} — {fetch.desc}", null); return fetch; }
             if (still != "") why += "; " + still;
         }
         if (why != null)
         {
             bool scrapShort = request.Costs.Exists(c => c.Item == ObjectID.ScrapPart && c.Available < c.Needed);
-            s.LastResult = $"{chosen.Where} 장비 {AIInventory.Text(item)}: 실제 비용 {CostsText(request)}; {why}. {AIReportGear.ShortageHint(chosen.Mode, scrapShort)}";
-            s.LastShortage = BuildShortageFact(request, chosen, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), AIGoals.GoalRevision);
+            RecordShortage(s, $"{chosen.Where} 장비 {AIInventory.Text(item)}: 실제 비용 {CostsText(request)}; {why}. {AIReportGear.ShortageHint(chosen.Mode, scrapShort)}",
+                BuildShortageFact(request, chosen, NowUnix(), AIGoals.GoalRevision));
             return null;
         }
         if (chosen.Mode == "upgrade")
@@ -528,11 +574,13 @@ public static partial class AIMaintenance
             why = AIInventory.CapacityAfterRemoval(world, player, chosen.Slot); if (why != null) { s.LastResult = why; return null; }
         }
         string stage = chosen.Mode == "repair" ? "max" + request.ExpectedAmount : $"level{request.BeforeLevel}>{request.ExpectedLevel}";
-        request.Key = $"maintain:{chosen.Mode}:{player.Index}.{player.Version}:s{chosen.Slot}:{Identity(item)}:{at.entity.Index}.{at.entity.Version}:i{input}:{stage}:one";
+        string stageShape = chosen.Mode == "repair" ? "max#" : "level#>#";
+        request.Key = $"maintain:{chosen.Mode}:{player.Index}.{player.Version}:s{chosen.Slot}:{Identity(item)}:{atEntity.Index}.{atEntity.Version}:i{input}:{stage}:one";
+        request.NormalizedKey = $"maintain:{chosen.Mode}:#:s#:{IdentityShape(item)}:#:i#:{stageShape}:one";
         chosen.OfferedCount = 1;
         string effect = chosen.Mode == "repair" ? $"내구도 {request.BeforeAmount}→{request.ExpectedAmount}" : $"레벨 {request.BeforeLevel}→{request.ExpectedLevel}, 자기 업그레이드 칸 투입·대장간 강화 뒤 main 회수까지";
         s.LastShortage = null;
-        return new AICandidate { kind = "maintain", key = request.Key, desc = $"장비 정비 {chosen.Mode} — 슬롯 {chosen.Slot} {AIInventory.Text(item)}, {chosen.Where}, {effect}. 실제 비용 {CostsText(request)}. 거리 {math.distance(observation.pos.xz, (float2)tile):F1}칸. 요청1회; 정상 요청 처리와 장비/재료/가방 결과를 구별해 확인", entity = at.entity, tile = tile, itemId = item.objectID, itemVariation = item.variation, itemCount = 1, life = chosen, maintenance = request, progress = chosen.MatchesGoal };
+        return new AICandidate { kind = "maintain", key = request.Key, desc = $"장비 정비 {chosen.Mode} — 슬롯 {chosen.Slot} {AIInventory.Text(item)}, {chosen.Where}, {effect}. 실제 비용 {CostsText(request)}. 거리 {math.distance(observation.pos.xz, (float2)tile):F1}칸. 요청1회; 정상 요청 처리와 장비/재료/가방 결과를 구별해 확인", entity = atEntity, tile = tile, itemId = item.objectID, itemVariation = item.variation, itemCount = 1, life = chosen, maintenance = request, progress = chosen.MatchesGoal };
     }
     private static bool SameOriginalGoal(Pending p) => p.Request.Selection?.Goal != null && ReferenceEquals(p.Request.Selection.Goal, AIGoals.Goal) && p.Request.Selection.GoalRevision == AIGoals.GoalRevision;
     private static AICandidate Recovery(World world, Entity player, LifeSelection selection, State s)
@@ -551,65 +599,85 @@ public static partial class AIMaintenance
         if (!p.TakeConfirmed && (why = QueueReady(world, player, p, true)) != null) { s.LastResult = why; return null; }
         var request = new MaintenanceRequest { Mode = "recover", Selection = chosen.Copy(), World = world, Owner = AIAgent.Cur.Id, Player = player, SourceSlot = p.Request.SourceSlot, SourceGear = p.Request.SourceGear, BeforeItem = p.Request.BeforeItem, BeforeInput = p.Current, Station = p.Request.Station, Tile = p.Request.Tile, Where = p.Request.Where, InputSlot = p.Request.InputSlot, BeforeLevel = p.Request.BeforeLevel, ExpectedLevel = p.Request.ExpectedLevel, PendingRun = p.Run };
         request.Key = $"maintain:recover:{player.Index}.{player.Version}:p{p.Run}:{Identity(p.Current)}:{request.Station.Index}.{request.Station.Version}:i{request.InputSlot}:level{request.BeforeLevel}>{request.ExpectedLevel}:one";
+        request.NormalizedKey = $"maintain:recover:#:p#:{IdentityShape(p.Current)}:#:i#:level#>#:one";
         return new AICandidate { kind = "maintain", key = request.Key, entity = request.Station, tile = request.Tile, itemId = p.Current.objectID, itemVariation = p.Current.variation, itemCount = 1, life = chosen, maintenance = request, progress = chosen.MatchesGoal,
             desc = $"자기 pending 회수 — 자기 업그레이드 칸 {p.Request.InputSlot}(강화 대장간 {p.Request.Where}), {AIInventory.Text(p.Current)}. {(finishes ? "이미 강화된 정확 물품을 받아 현재 업그레이드 단계 마무리; 강화 재요청 없음" : p.Upgraded ? "확인된 업그레이드 물품 회수; 이전/새 upgrade 목표 진척에는 합산하지 않음" : "강화되지 않은 원본 회수; upgrade 성공 아님")}. {PendingText(p)}" };
     }
+    [ThreadStatic] internal static string LastFailShape;
     public static string Stale(World world, Entity player, AICandidate candidate) => candidate.maintenance == null ? "정비 요청 payload 없음" : Stale(world, player, candidate.maintenance);
+    internal static string StaleRequest(World world, Entity player, MaintenanceRequest request) => request == null ? "정비 요청 payload 없음" : Stale(world, player, request);
     internal static string Stale(World world, Entity player, MaintenanceRequest request)
     {
+        LastFailShape = null;
         if (request == null || request.Player != player || request.Owner != AIAgent.Cur.Id || !ReferenceEquals(request.World, world)) return "정비 요청 월드/캐릭터/플레이어 신원 변경";
+        var f = StaleFact(world, player, request);
+        if (!f.HasValue) return null;
+        LastFailShape = f.Value.Shape;
+        return f.Value.Text;
+    }
+    internal static FailureReasonFact? StaleFact(World world, Entity player, MaintenanceRequest request)
+    {
+        if (request == null || request.Player != player || request.Owner != AIAgent.Cur.Id || !ReferenceEquals(request.World, world)) return FailureReasonFact.Fixed("정비 요청 월드/캐릭터/플레이어 신원 변경");
         var s = Sync(world, player); ObservePending(world, player, s);
-        if (request.Mode == "abandon") return s.Pending != null && s.Pending.Run == request.PendingRun && s.Pending.Lost != null ? null : "포기할 회수 불가 pending이 바뀜(다시 확인됨/이미 정리됨)";
-        if (request.Mode == "salvage_return") return ReturnStale(world, player, request, s);
-        if (!AIMaintenanceRules.Mode(request.Mode)) return "정비 mode가 유효하지 않음";
-        string common = AILife.ExecuteStale(new AICandidate { life = request.Selection }); if (common != null) return common;
-        if (request.Mode == "salvage") return SalvageStale(world, player, request, s);
-        string salvaging = SalvageInFlight(world, player, s); if (salvaging != null) return salvaging;
+        if (request.Mode == "salvage_return") { string rs = ReturnStale(world, player, request, s); return rs != null ? FailureReasonFact.Fixed(rs) : (FailureReasonFact?)null; }
+        if (!AIMaintenanceRules.Mode(request.Mode)) return FailureReasonFact.Fixed("정비 mode가 유효하지 않음");
+        string common = AILife.ExecuteStale(new AICandidate { life = request.Selection }); if (common != null) return FailureReasonFact.Fixed(common);
+        if (request.Mode == "repair" && s.RepairGoal != null && s.RepairGoal.IsBatch && s.RepairGoal.GoalRev == AIGoals.GoalRevision)
+        {
+            if (!s.RepairGoal.CanRunPin(request.SourceSlot, request.BeforeItem.objectID.ToString(), request.BeforeItem.variation, request.BeforeItem.auxDataIndex))
+                return FailureReasonFact.Fixed("현재 수리 큐 핀과 슬롯/장비가 일치하지 않음");
+        }
+        if (request.Mode == "salvage") { string sw = SalvageStale(world, player, request, s); return sw != null ? FailureReasonFact.Fixed(sw, LastFailShape ?? AIMaintenanceRules.LastRoomShape ?? sw) : (FailureReasonFact?)null; }
+        string salvaging = SalvageInFlight(world, player, s); if (salvaging != null) return FailureReasonFact.Fixed(salvaging);
         if (request.Mode == "recover")
         {
-            if (s.Pending == null || s.Pending.Run != request.PendingRun || !s.Pending.PutConfirmed) return "정확한 자기 pending이 바뀜";
-            if (AIInventory.UpgradeSlot(world, player) != request.InputSlot) return "자기 업그레이드 칸 위치 변경";   // D5: own slot, no forge needed
-            return s.Pending.TakeConfirmed ? null : QueueReady(world, player, s.Pending, true);
+            if (s.Pending == null || s.Pending.Run != request.PendingRun || !s.Pending.PutConfirmed) return FailureReasonFact.Fixed("정확한 자기 pending이 바뀜");
+            if (AIInventory.UpgradeSlot(world, player) != request.InputSlot) return FailureReasonFact.Fixed("자기 업그레이드 칸 위치 변경");   // D5: own slot, no forge needed
+            string qr = s.Pending.TakeConfirmed ? null : QueueReady(world, player, s.Pending, true);
+            return qr != null ? FailureReasonFact.Fixed(qr) : (FailureReasonFact?)null;
         }
-        if (s.Repair != null) return "기존 자기 수리 요청의 처리가 남아 있음";
-        if (request.Mode == "repair") { string blocked = RepairBlockedBy(world, player, s); if (blocked != null) return blocked; }
-        else if (s.Pending != null) return "기존 자기 정비 요청/투입물의 처리가 남아 있음";
-        if (!ActiveSlot(world, player, request.SourceSlot, out bool gear) || gear != request.SourceGear || !AIInventory.Read(world, player, request.SourceSlot, out var item) || !item.EqualsExact(request.BeforeItem)) return "선택 장비의 슬롯/활성 프리셋/variation/aux/상태가 바뀜";
-        if (!Station(world, player, request.Station, Facility(request.Mode), out var t, out int at, out string reason) || math.any(t != request.Tile) || at != request.InputSlot) return reason ?? "선택 정비 시설 위치/입력 변경";
-        string gate = AIInventory.Gate(world, player); if (gate != null) return gate;
+        if (s.Repair != null) return FailureReasonFact.Fixed("기존 자기 수리 요청의 처리가 남아 있음");
+        if (request.Mode == "repair") { string blocked = RepairBlockedBy(world, player, s); if (blocked != null) return FailureReasonFact.Fixed(blocked); }
+        else if (s.Pending != null) return FailureReasonFact.Fixed("기존 자기 정비 요청/투입물의 처리가 남아 있음");
+        if (!ActiveSlot(world, player, request.SourceSlot, out bool gear) || gear != request.SourceGear || !AIInventory.Read(world, player, request.SourceSlot, out var item) || !item.EqualsExact(request.BeforeItem)) return FailureReasonFact.Fixed("선택 장비의 슬롯/활성 프리셋/variation/aux/상태가 바뀜");
+        if (!Station(world, player, request.Station, Facility(request.Mode), out var t, out int at, out string reason) || math.any(t != request.Tile) || at != request.InputSlot) return FailureReasonFact.Fixed(reason ?? "선택 정비 시설 위치/입력 변경");
+        string gate = AIInventory.Gate(world, player); if (gate != null) return FailureReasonFact.Fixed(gate);
         var costs = new MaintenanceRequest();
-        if (!ReadCosts(world, player, request.Station, request.Mode, item, costs, out reason)) return reason;
-        if (!CostsEqual(request, costs)) return "선택 뒤 실제 정비 비용/효과가 바뀜";
-        reason = Missing(costs); if (reason != null) return reason;
+        if (!ReadCosts(world, player, request.Station, request.Mode, item, costs, out reason)) return FailureReasonFact.Fixed(reason);
+        if (!CostsEqual(request, costs)) return FailureReasonFact.Fixed("선택 뒤 실제 정비 비용/효과가 바뀜");
+        var missing = MissingFact(costs); if (missing.HasValue) return missing;
         if (request.Mode == "upgrade")
         {
-            if (!AIInventory.Read(world, player, request.InputSlot, out var input) || !input.EqualsExact(request.BeforeInput) || input.objectID != ObjectID.None) return "자기 업그레이드 칸이 바뀜; 기존 물품을 대체하지 않음";
-            if (AIInventory.Destination(world, player, item, true, out int room) < 0 || room < 1) return "main 회수 공간이 사라짐";
-            if (!AIInventory.CanRemove(world, player, request.SourceSlot)) return "출발 슬롯 꺼내기 제한";
-            return AIInventory.CapacityAfterRemoval(world, player, request.SourceSlot);
+            if (!AIInventory.Read(world, player, request.InputSlot, out var input) || !input.EqualsExact(request.BeforeInput) || input.objectID != ObjectID.None) return FailureReasonFact.Fixed("자기 업그레이드 칸이 바뀜; 기존 물품을 대체하지 않음");
+            if (AIInventory.Destination(world, player, item, true, out int room) < 0 || room < 1) return FailureReasonFact.Fixed("main 회수 공간이 사라짐");
+            if (!AIInventory.CanRemove(world, player, request.SourceSlot)) return FailureReasonFact.Fixed("출발 슬롯 꺼내기 제한");
+            return AIInventory.CapacityAfterRemovalFact(world, player, request.SourceSlot);
         }
         return null;
     }
-    public static AISkill Make(AICandidate candidate) => candidate.maintenance?.Mode == "abandon"
-        ? (AISkill)new MaintenanceAbandonSkill(candidate.maintenance) { Key = candidate.key }
-        : candidate.maintenance?.Mode == "salvage" ? (AISkill)new SalvageSkill(candidate.maintenance) { Key = candidate.key }
-        : candidate.maintenance?.Mode == "salvage_return" ? (AISkill)new SalvageReturnSkill(candidate.maintenance) { Key = candidate.key }
-        : new MaintenanceSkill(candidate.maintenance) { Key = candidate.key };
+    public static AISkill Make(AICandidate candidate)
+    {
+        AISkill s = candidate.maintenance?.Mode == "salvage"
+            ? (AISkill)new SalvageSkill(candidate.maintenance)
+            : candidate.maintenance?.Mode == "salvage_return" ? (AISkill)new SalvageReturnSkill(candidate.maintenance)
+            : new MaintenanceSkill(candidate.maintenance);
+        if (!string.IsNullOrEmpty(candidate.key))
+        {
+            string norm = candidate.maintenance?.NormalizedKey;
+            s.SetWorkKey(candidate.key, !string.IsNullOrEmpty(norm) ? FailureWorkKeyFact.Named(candidate.key, norm) : FailureWorkKeyFact.Plain(candidate.key));
+        }
+        return s;
+    }
     private static string PendingText(Pending p) => AIReportGear.RenderPending(SnapshotOf(p, p?.Request?.Mode ?? "upgrade"));
     // 결함 8 검수 권고 1: a record settled under a later goal (the observer, the report's own ObservePending) is the fact of
     // the goal its last request was posted under, not of the goal that runs when it is seen; forGoalNow: the record's goal
     // is the one of now (a salvage request taken over by the same goal set again)
-    private static void SettledResult(State s, Pending p, string text, bool forGoalNow = false)
+    private static void SettledResult(State s, Pending p, MaintenanceResultFact fact, bool forGoalNow = false, int runId = 0)
     {
-        s.LastResult = text;
-        s.LastResultRev = AIMaintenanceRules.RecordResultRev(p.PostedRev, AIGoals.GoalRevision, forGoalNow);
-    }
-    // 검수 권고 2: the result sentence as the goal of now may see it (the same rule as Report, after its judgement)
-    private static string ShownResult(State s)
-    {
-        var goal = AIGoals.Goal;
-        bool runs = goal != null && goal.IsReal, cost = AIMaintenanceRules.CostGoal(runs && goal.kind == GoalKind.Maintenance, goal?.mode);
-        return AIMaintenanceRules.LastResultUse(s.LastResultRev, AIGoals.GoalRevision, runs, cost, true) == AIMaintenanceRules.LastShow ? s.LastResult : "";
+        var slotKind = SlotKindOf(s, p);
+        if (slotKind == MaintenanceSlotKind.None && p?.Request != null)
+            slotKind = p.Request.Mode == "repair" ? MaintenanceSlotKind.Repair : p.Request.Mode == "salvage" || p.Request.Mode == "salvage_return" ? MaintenanceSlotKind.Salvage : MaintenanceSlotKind.Pending;
+        RecordOutcome(s, fact, AIMaintenanceRules.RecordResultRev(p.PostedRev, AIGoals.GoalRevision, forGoalNow), runId, slotKind);
     }
     // M3 (02-spec §6 blocks a new item input only): a repair puts nothing into a forge. It waits only while the forge
     // pending's own posted request is unprocessed, so two requests are never in flight at once.
@@ -620,82 +688,118 @@ public static partial class AIMaintenance
         return PendingText(p) + "; 자기 업그레이드/회수 요청 처리 확인 뒤 일반 수리 가능";
     }
     // ------------------------------------------------------------------ M2: a pending that cannot be recovered
-    private static string LostText(Pending p)
-    {
-        string what = $"자기 pending 장비 {AIInventory.Text(p.Current)}(원래 슬롯 {p.Request.SourceSlot}, 투입 {(p.PutConfirmed ? "확인" : "미확인")}, 레벨 변화 {(p.Upgraded ? "확인" : "미확인")})를 {p.Request.Where}에서 돌려받을 수 없음: {p.Lost}(직접 보고 확인)";
-        return what + ". " + LostWho(p);
-    }
-    private static string LostWho(Pending p)
-    {
-        return "자기 업그레이드 칸은 이 캐릭터의 칸이라 다른 플레이어가 꺼낼 수 없음; 어디로 갔는지는 확인 못 함";
-    }
+    private static MaintenanceLostFact CaptureLost(Pending p, bool auto)
+        => new MaintenanceLostFact(
+            auto,
+            p?.Request?.Mode ?? "upgrade",
+            p?.Request != null ? p.Request.SourceSlot : -1,
+            p != null ? ItemFactOf(p.Current) : MaintenanceItemFact.Empty,
+            p?.Request?.Where ?? "",
+            p?.Lost ?? "",
+            p?.Run ?? 0,
+            p?.PutConfirmed == true,
+            p?.Upgraded == true);
+    private static string LostText(Pending p) => AIMaintenanceFacts.RenderLostFact(CaptureLost(p, auto: false));
     private static void ObserveLoss(World world, Entity player, Pending p)
     {
-        // D5: the item is in the player's own upgrade slot — a missing forge only stops the upgrade, never loses the item
-        string lost = null;
-        if (p.PutConfirmed && !p.TakeConfirmed && (!p.Posted || QueueReady(world, player, p, false) == null)
-            && AIInventory.Read(world, player, p.Request.InputSlot, out var item) && !SameObject(item, p.Request.BeforeItem))
-        {
-            if (p.PostedKind == "take")
-            {
-                // Review-3 R2: the own take counts as received only when one more of the exact item was seen on the player
-                // after it was posted (still held now, or seen arriving earlier and moved since).
-                if (p.TakeArrivedSeen || HeldCount(world, player, p.Current) > p.HeldBeforeTake)
-                {
-                    bool held = HeldCount(world, player, p.Current) > p.HeldBeforeTake;
-                    p.OwnTakeDone = held ? $"자기 회수 요청 처리 확인, 장비 {AIInventory.Text(p.Current)}가 이 캐릭터에게 들어온 것을 봄(지금 지님)"
-                        : $"자기 회수 요청 처리 확인, 장비 {AIInventory.Text(p.Current)}가 이 캐릭터에게 들어온 것을 봤고 그 뒤 옮겨짐(옮긴 곳은 이 기록으로 확인하지 않음)";
-                    return;
-                }
-                // Processed, the input no longer holds it, and it never arrived here: someone may have taken it first.
-                lost = item.objectID == ObjectID.None ? "자기 회수 요청은 처리됐지만 장비가 이 캐릭터에게 들어온 것을 보지 못함(대장간 입력 칸 빔; 남이 먼저 꺼냈거나, 받은 직후 관측 전에 몸에서 나갔을 수 있음)"
-                    : $"자기 회수 요청은 처리됐지만 장비가 이 캐릭터에게 들어온 것을 보지 못함(자기 업그레이드 칸에 다른 물건 {AIInventory.Text(item)})";
-            }
-            else
-            lost = item.objectID == ObjectID.None ? "자기 업그레이드 칸이 비어 있음" : $"자기 업그레이드 칸에 다른 물건({AIInventory.Text(item)})";
-        }
-        if (lost == null) { p.Lost = null; p.LostPlayers = null; return; }
-        if (p.Lost == lost) return;
-        p.Lost = lost; p.LostPlayers = null;   // the upgrade slot is this player's own; nobody else takes from it
+        p.LostFresh = false;
+        if (!p.PutConfirmed || p.TakeConfirmed || p.Posted && QueueReady(world, player, p, false) != null) { p.Lost = null; return; }
+        if (AIInventory.UpgradeSlot(world, player) != p.Request.InputSlot) return;
+        if (!AIInventory.Read(world, player, p.Request.InputSlot, out var item)) return;
+        bool same = SameObject(item, p.Request.BeforeItem);
+        bool postedTake = !same && p.PostedKind == "take";
+        bool heldNow = postedTake && HeldCount(world, player, p.Current) > p.HeldBeforeTake;
+        int step = AIMaintenanceRules.StepPendingLoss(
+            true, true, true, same, postedTake, p.TakeArrivedSeen, heldNow, item.objectID == ObjectID.None,
+            same ? "" : AIInventory.Text(p.Current), same ? "" : AIInventory.Text(item),
+            ref p.Lost, ref p.LostFresh, out string ownTakeDone);
+        if (step == AIMaintenanceRules.PendingLossTakeDone) p.OwnTakeDone = ownTakeDone;
     }
-    // How many of this exact item (kind, level, aux identity) the player holds anywhere in its buffer.
+    // Counts exact item matches across the player's inventory buffer excluding the player's upgrade slot.
     private static int HeldCount(World world, Entity player, ContainedObjectsBuffer item)
     {
         var em = world.EntityManager; if (item.objectID == ObjectID.None || !em.HasBuffer<ContainedObjectsBuffer>(player)) return 0;
+        int upg = AIInventory.UpgradeSlot(world, player);
         var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true); int n = 0;
-        for (int i = 0; i < buf.Length; i++) if (buf[i].objectID == item.objectID && (item.auxDataIndex != 0 ? buf[i].auxDataIndex == item.auxDataIndex : buf[i].variation == item.variation)) n++;   // review-4 F4: an aux identity does not depend on the level the pending last saw
+        for (int i = 0; i < buf.Length; i++)
+            if (i != upg && buf[i].objectID == item.objectID && (item.auxDataIndex != 0 ? buf[i].auxDataIndex == item.auxDataIndex : buf[i].variation == item.variation)) n++;
         return n;
     }
-    private static AICandidate AbandonCandidate(World world, Entity player, State s)
+    // Automatically clears an unrecoverable upgrade pending record when no maintenance skill is running.
+    internal static bool AutoAbandonLost(World world, Entity player, out string fact, out bool blocksCurrentGoal, out string itemId)
     {
-        var p = s.Pending; if (p?.Lost == null) return null;
-        var request = new MaintenanceRequest { Mode = "abandon", World = world, Owner = AIAgent.Cur.Id, Player = player, PendingRun = p.Run, SourceSlot = p.Request.SourceSlot, BeforeItem = p.Current, Station = p.Request.Station, Tile = p.Request.Tile, Where = p.Request.Where };
-        request.Key = $"maintain:abandon:{player.Index}.{player.Version}:p{p.Run}";
-        return new AICandidate { kind = "maintain", key = request.Key, maintenance = request, progress = false, itemId = p.Current.objectID, itemVariation = p.Current.variation,
-            desc = $"자기 pending 장비 포기 — {LostText(p)}. 고르면 이 장비의 회수 기록만 지움(장비는 돌아오지 않음); 이후 수리·업그레이드를 다시 고를 수 있음. 잃은 상황은 위쪽 판단에 알림" };
-    }
-    // The action model chose to give the pending up: it is cleared, and the upper LLM is told what happened (it decides
-    // whether to say anything to anyone; no instruction is given).
-    internal static string Abandon(World world, Entity player, MaintenanceRequest request)
-    {
+        fact = ""; blocksCurrentGoal = false; itemId = "";
+        if (!States.TryGetValue(AIAgent.Cur, out var known) || known.Pending == null) return false;
+        if (AIBody.Current is MaintenanceSkill running && running.Status == SkillStatus.Running) return false;
         var s = Sync(world, player); ObservePending(world, player, s);
-        string stale = Stale(world, player, request); if (stale != null) return stale;
-        var p = s.Pending; string fact = LostText(p);
-        s.Pending = null; s.LastResult = "회수 불가 자기 pending 포기(장비 미회수): " + fact;
-        AIPlanner.RequestReplan(world, player, $"정비 장비를 잃음 — 행동 판단이 회수를 포기함: {fact}", false);   // told once: not about the goal of the time
-        return null;
+        var p = s.Pending;
+        if (p == null || p.Lost == null || !p.LostFresh) return false;
+        var lost = CaptureLost(p, auto: true);
+        fact = AIMaintenanceFacts.RenderLostFact(lost);
+        itemId = p.Current.objectID != ObjectID.None ? p.Current.objectID.ToString() : "";
+        var g = AIGoals.Goal;
+        blocksCurrentGoal = g != null && g.IsReal && g.kind == GoalKind.Maintenance
+            && (g.mode == "recover" || g.mode == "upgrade" && SameOriginalGoal(p));
+        s.Pending = null;
+        RecordOutcome(s, MaintenanceResultFact.PendingLost(lost, AIGoals.GoalRevision, NowUnix(), 0), AIGoals.GoalRevision, 0, MaintenanceSlotKind.Pending);
+        if (!blocksCurrentGoal)
+        {
+            var ev = EventRecord.ReplanMaintenanceLost(lost);
+            AIPlanner.RequestReplan(world, player, ev, false);
+        }
+        return true;
     }
     public static string StallNote(World world, Entity player) => Report(world, player);
-    public static bool GoalDone(World world, Entity player, out string note)
+    public static bool GoalDone(World world, Entity player, out MaintenanceGoalDoneFact fact)
     {
-        note = Report(world, player);
-        if (AIGoals.Goal.kind != GoalKind.Maintenance) return false;
+        string reportNote = Report(world, player);
+        if (AIGoals.Goal.kind != GoalKind.Maintenance)
+        {
+            fact = new MaintenanceGoalDoneFact(MaintenanceDoneKind.NotDone, reportNote: reportNote);
+            return false;
+        }
+        if (AIGoals.Goal.mode == "repair" && States.TryGetValue(AIAgent.Cur, out var rst) && rst.RepairGoal != null && rst.RepairGoal.GoalRev == AIGoals.GoalRevision)
+        {
+            if (rst.RepairGoal.IsBatch)
+            {
+                if (!rst.RepairGoal.IsCompleted)
+                {
+                    fact = new MaintenanceGoalDoneFact(MaintenanceDoneKind.NotDone, reportNote: reportNote);
+                    return false;
+                }
+                fact = new MaintenanceGoalDoneFact(MaintenanceDoneKind.BatchRepairDone, rst.RepairGoal.DoneItems, rst.RepairGoal.SkippedFull, reportNote);
+                return true;
+            }
+            if (rst.RepairGoal.IsCompleted)
+            {
+                fact = new MaintenanceGoalDoneFact(MaintenanceDoneKind.SingleRepairDone, null, rst.RepairGoal.SkippedFull, reportNote);
+                return true;
+            }
+            if (rst.RepairGoal.AllSkippedFull)
+            {
+                fact = new MaintenanceGoalDoneFact(MaintenanceDoneKind.RepairAllSkippedFull, null, rst.RepairGoal.SkippedFull, reportNote);
+                return false;
+            }
+            if (rst.RepairGoal.EndedWithSkippedChanged)
+            {
+                fact = new MaintenanceGoalDoneFact(MaintenanceDoneKind.RepairSkippedChanged, rst.RepairGoal.DoneItems, rst.RepairGoal.SkippedFull, reportNote);
+                return false;
+            }
+        }
         var selected = AILife.ForGoal(AIGoals.Goal);
-        bool done = AILife.RequestSatisfied(selected);
-        if (done) note = "정확 장비 정비 작업1의 실제 결과 확인. " + note;
-        // 분해: the request's skill was gone when the change was seen (ObserveSalvage) — the seen change still completes it
-        if (!done && States.TryGetValue(AIAgent.Cur, out var st) && EndedFor(st, AIGoals.Goal)?.Stage == 1) { done = true; note = "분해 요청 뒤 실제 결과 확인(스킬이 끝난 뒤 관측). " + note; }
-        return done;
+        if (AILife.RequestSatisfied(selected))
+        {
+            fact = new MaintenanceGoalDoneFact(MaintenanceDoneKind.ExplicitRequestDone, reportNote: reportNote);
+            return true;
+        }
+        // Salvage: a change observed after the request's skill already ended still completes the goal.
+        if (States.TryGetValue(AIAgent.Cur, out var st) && EndedFor(st, AIGoals.Goal)?.Stage == 1)
+        {
+            fact = new MaintenanceGoalDoneFact(MaintenanceDoneKind.SalvageObservedAfterSkill, reportNote: reportNote);
+            return true;
+        }
+        fact = new MaintenanceGoalDoneFact(MaintenanceDoneKind.NotDone, reportNote: reportNote);
+        return false;
     }
     private static bool SameChange(InventoryChangeData a, InventoryChangeData b) => a.inventoryAction == b.inventoryAction && a.inventory1 == b.inventory1 && a.entityOrInventory2 == b.entityOrInventory2 && a.index1 == b.index1 && a.index2 == b.index2;
     private static bool SameCraft(CraftActionData a, CraftActionData b) => a.craftAction == b.craftAction && a.targetInventoryEntity == b.targetInventoryEntity && a.int0 == b.int0 && a.craftingEntity == b.craftingEntity;
@@ -744,14 +848,13 @@ public static partial class AIMaintenance
         {
             // A repair targets this player's own slot. Once processing is proven, no station inventory is read.
             bool stationVisible = Station(world, player, r.Request.Station, ObjectID.SalvageAndRepairStation, out _, out _, out string stationWhy);
-            bool repaired = ConfirmRepair(world, player, r.Request, new PendingHandle(r), out string fact);
-            SettledResult(s, r, (repaired ? "게시한 일반 수리의 실제 내구도 변화 확인" : "게시한 일반 수리 요청 소비 확인; target 변화 미확인") + ". " + fact
-                + (stationVisible ? "" : ". 시설 현재 관측: " + stationWhy + "; 시설 buffer는 읽지 않음"));
+            ConfirmRepair(world, player, r.Request, new PendingHandle(r), out var repairOutcome, lateObserver: true, stationMissingWhy: stationVisible ? "" : stationWhy);
+            SettledResult(s, r, repairOutcome);
             // The original skill records its own ILifeResult, if still running. Observation never records a second run.
             s.Repair = null;
         }
         var p = s.Pending; if (p == null) return;
-        Rebind(world, p, ObjectID.UpgradeForge);
+        RebindForge(world, p);
         if (p.Posted && p.PostedKind == "take" && !p.TakeArrivedSeen && HeldCount(world, player, p.Current) > p.HeldBeforeTake) p.TakeArrivedSeen = true;   // review-3 R2
         ObserveUpgrade(world, player, p);
         ObserveLoss(world, player, p);
@@ -759,50 +862,57 @@ public static partial class AIMaintenance
         if (p.OwnTakeDone != null && !(AIBody.Current is MaintenanceSkill running && running.Status == SkillStatus.Running && running.PendingRun == p.Run))
         {
             s.Pending = null;
-            SettledResult(s, p, p.OwnTakeDone + (p.Upgraded ? $"; 레벨 {p.Request.BeforeLevel}→{p.Current.variation} 변화는 대장간에서 확인됨" : "; 업그레이드 레벨 변화는 확인 못 함") + ". 이 정비 기록을 마침(회수 완료로 기록)");
+            SettledResult(s, p, MaintenanceResultFact.UpgradeOwnTakeOutcome(p.OwnTakeDone, p.Upgraded, p.Request.BeforeLevel, p.Current.variation));
         }
     }
     // The server unloads a chunk with no player near it and makes a new entity when it loads again
     // (UnloadToSerializeWorldSystem), so the pending's forge is found again by its tile and kind before anything reads it.
-    private static bool AtTile(EntityManager em, Entity e, ObjectID id, int2 tile) => e != Entity.Null && em.Exists(e) && em.HasComponent<ObjectDataCD>(e)
+    private static bool AtTile(EntityManager em, Entity e, ObjectID id, int2 tile) => e != Entity.Null && em.Exists(e)
+        && !(em.HasComponent<EntityDestroyedCD>(e) && em.IsComponentEnabled<EntityDestroyedCD>(e))
+        && em.HasComponent<ObjectDataCD>(e)
         && em.GetComponentData<ObjectDataCD>(e).objectID == id && em.HasComponent<LocalTransform>(e) && math.all(AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position) == tile);
-    private static Entity FindAt(World world, ObjectID id, int2 tile)
+    private static Entity FindAt(World world, ObjectID id, int2 tile, bool includeDisabled = false)
     {
-        var em = world.EntityManager;
-        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<LocalTransform>()))
-        using (var entities = q.ToEntityArray(Allocator.Temp))
-            foreach (var e in entities) if (AtTile(em, e, id, tile)) return e;
+        foreach (var (e, pos) in FindStations(world, id, includeDisabled))
+            if (math.all(AIBody.TileOf(pos) == tile)) return e;
         return Entity.Null;
     }
-    private static void Rebind(World world, Pending p, ObjectID id)
+    // Rebinds an UpgradeForge entity after chunk reload; updates only Station and move chest references (player owns fromEntity/toEntity).
+    private static void RebindForge(World world, Pending p)
     {
         var em = world.EntityManager; var old = p.Request.Station;
-        if (AtTile(em, old, id, p.Request.Tile)) return;
-        var found = FindAt(world, id, p.Request.Tile); if (found == Entity.Null) return;
-        p.Request.Station = found;   // D5: the item stays in the player's upgrade slot; only the crafting forge is found again
-        foreach (var move in new[] { p.PutMove, p.TakeMove }) if (move != null && move.chest == old) move.chest = found;
-        p.Observation = $"대장간 엔티티가 다시 만들어짐(청크 재로드로 보임); 같은 자리 {p.Request.Where}의 대장간에 다시 연결";
+        if (AtTile(em, old, ObjectID.UpgradeForge, p.Request.Tile)) return;
+        var found = FindAt(world, ObjectID.UpgradeForge, p.Request.Tile); if (found == Entity.Null) return;
+        p.Request.Station = found;
+        if (p.PutMove != null && p.PutMove.chest == old) p.PutMove.chest = found;
+        if (p.TakeMove != null && p.TakeMove.chest == old) p.TakeMove.chest = found;
+        SetSlotObservation(p, $"대장간 엔티티가 다시 만들어짐(청크 재로드로 보임); 같은 자리 {p.Request.Where}의 대장간에 다시 연결");
     }
     private static void ObserveUpgrade(World world, Entity player, Pending p)
     {
         if (AIInventory.UpgradeSlot(world, player) != p.Request.InputSlot)
-        { p.Observation = "자기 업그레이드 칸 위치가 바뀜; 마지막 pending 관측만 보존"; return; }
+        { SetSlotObservation(p, "자기 업그레이드 칸 위치가 바뀜; 마지막 pending 관측만 보존"); return; }
         if (!p.PutConfirmed && p.PutMove != null && p.Posted && p.PostedKind == "put" && QueueReady(world, player, p, false) == null && p.PutMove.ObservedAmount(world, pendingMaintenance: true) == 1)
-        { p.ConfirmForgePut(world); p.Observation = "정상 투입의 출발 감소/자기 업그레이드 칸 증가1 확인"; }
+        { p.ConfirmForgePut(world); SetSlotObservation(p, "정상 투입의 출발 감소/자기 업그레이드 칸 증가1 확인"); }
         if (!p.PutConfirmed) return;
         if (p.PostedKind == "craft" && AIInventory.Read(world, p.Request.Player, p.Request.InputSlot, out var item) && SameObject(item, p.Request.BeforeItem))
         {
             if (p.Upgraded)
             {
-                if (!item.EqualsExact(p.Current)) p.Observation = "이미 확인한 업그레이드 물품의 정확 variation/내구도/상태 stamp가 바뀜; pending 재채택/회수 차단";
+                if (!item.EqualsExact(p.Current)) SetSlotObservation(p, "이미 확인한 업그레이드 물품의 정확 variation/내구도/상태 stamp가 바뀜; pending 재채택/회수 차단");
             }
-            else if (item.variation == p.Request.ExpectedLevel) { p.Current = item; p.Upgraded = true; p.MaterialFact = MaterialChanges(world, player, p) + (p.RepairBeforeLevel ? "; 레벨 변화를 보기 전에 일반 수리를 게시해 그 재료 소비가 위 감소에 섞였을 수 있음" : ""); p.Observation = $"레벨 {p.Request.BeforeLevel}→{item.variation} 변화 확인, 가방 미회수. {p.MaterialFact}"; }
+            else if (item.variation == p.Request.ExpectedLevel)
+            {
+                p.Current = item; p.Upgraded = true;
+                p.MaterialDeltas = ReadMaterialDeltas(world, player, p);
+                SetSlotObservation(p, $"레벨 {p.Request.BeforeLevel}→{item.variation} 변화 확인, 가방 미회수. {AIMaintenanceFacts.RenderMaterialChanges(p.MaterialDeltas, p.RepairBeforeLevel)}");
+            }
             else if (item.variation == p.Request.BeforeItem.variation) p.Current = item;
-            else p.Observation = "예상과 다른 레벨 변화; 임의 재강화/회수 대상 대체 없음";
+            else SetSlotObservation(p, "예상과 다른 레벨 변화; 임의 재강화/회수 대상 대체 없음");
         }
         if (!p.TakeConfirmed && p.TakeMove != null && p.PostedKind == "take" && QueueReady(world, player, p, false) == null && p.TakeMove.ObservedAmount(world, pendingMaintenance: true) == 1
             && p.ConfirmForgeTake(world, p.TakeMove))
-            p.Observation = "자기 pending 출발 감소와 main 가방 정확 snapshot 수령1 확인";
+            SetSlotObservation(p, "자기 pending 출발 감소와 main 가방 정확 snapshot 수령1 확인");
     }
     public static string StaleMove(World world, Entity player, AIInventoryMove move)
     {
@@ -840,7 +950,7 @@ public static partial class AIMaintenance
         var s = Sync(world, player); var p = s.Pending;
         if (p == null || move.maintenance == null || move.maintenance.PendingRun != p.Run) return;
         p.RecordPost(tick, data, move.mode == AIInventoryMove.ForgePut ? "put" : "take");
-        p.Observation = "정상 이동 요청 게시; 처리/양쪽 이동 미확인";
+        SetSlotObservation(p, "정상 이동 요청 게시; 처리/양쪽 이동 미확인");
         if (p.PostedKind == "take") { p.HeldBeforeTake = HeldCount(world, player, p.Current); p.TakeArrivedSeen = false; }
     }
     public static string MoveReceiptReady(World world, Entity player, AIInventoryMove move)
@@ -865,7 +975,7 @@ public static partial class AIMaintenance
         if (confirmed != 1 || p == null || move.maintenance?.PendingRun != p.Run) return;
         if (move.mode == AIInventoryMove.ForgePut) p.ConfirmForgePut(world);
         else p.ConfirmForgeTake(world, move);
-        p.Observation = move.mode == AIInventoryMove.ForgePut ? "양쪽 변화로 자기 투입1 확인" : "양쪽 변화로 자기 pending main 회수1 확인";
+        SetSlotObservation(p, move.mode == AIInventoryMove.ForgePut ? "양쪽 변화로 자기 투입1 확인" : "양쪽 변화로 자기 pending main 회수1 확인");
     }
     internal static PendingHandle Begin(World world, Entity player, MaintenanceRequest request)
     {
@@ -888,7 +998,7 @@ public static partial class AIMaintenance
     internal static AIInventoryMove Put(World world, Entity player, MaintenanceRequest request, PendingHandle handle)
     {
         var p = handle.Value;
-        var move = new AIInventoryMove { mode = AIInventoryMove.ForgePut, key = request.Key + ":put", label = "정확 장비 자기 업그레이드 칸 투입1", fromEntity = player, toEntity = player, from = request.SourceSlot, to = request.InputSlot, count = 1, beforeFrom = request.BeforeItem, beforeTo = request.BeforeInput, chest = request.Station, goal = null, maintenance = request };
+        var move = new AIInventoryMove { mode = AIInventoryMove.ForgePut, key = request.Key + ":put", normalizedKey = (request.NormalizedKey ?? request.Key) + ":put", label = "정확 장비 자기 업그레이드 칸 투입1", fromEntity = player, toEntity = player, from = request.SourceSlot, to = request.InputSlot, count = 1, beforeFrom = request.BeforeItem, beforeTo = request.BeforeInput, chest = request.Station, goal = null, maintenance = request };
         p.PutMove = move; return move;
     }
     internal static AIInventoryMove Take(World world, Entity player, MaintenanceRequest request, PendingHandle handle, out string why)
@@ -896,7 +1006,7 @@ public static partial class AIMaintenance
         var p = handle.Value; why = QueueReady(world, player, p, true); if (why != null) return null;
         int slot = RecoveryDestination(world, player, request.SourceSlot, p.Current, out int room);
         if (slot < 0 || room < 1 || !AIInventory.Read(world, player, slot, out var before)) { why = "정확 main 가방 회수 공간 없음; 자기 업그레이드 칸에 그대로 둠"; return null; }
-        var move = new AIInventoryMove { mode = AIInventoryMove.ForgeTake, key = request.Key + ":take", label = "자기 업그레이드 칸에서 main 가방 회수1", fromEntity = player, toEntity = player, from = request.InputSlot, to = slot, count = 1, beforeFrom = p.Current, beforeTo = before, chest = request.Station, goal = null, maintenance = request };
+        var move = new AIInventoryMove { mode = AIInventoryMove.ForgeTake, key = request.Key + ":take", normalizedKey = (request.NormalizedKey ?? request.Key) + ":take", label = "자기 업그레이드 칸에서 main 가방 회수1", fromEntity = player, toEntity = player, from = request.InputSlot, to = slot, count = 1, beforeFrom = p.Current, beforeTo = before, chest = request.Station, goal = null, maintenance = request };
         p.TakeMove = move; return move;
     }
     private static int RecoveryDestination(World world, Entity player, int source, ContainedObjectsBuffer item, out int room)
@@ -910,28 +1020,32 @@ public static partial class AIMaintenance
         return slot;
     }
     internal static bool Post(World world, Entity player, MaintenanceRequest request, PendingHandle handle, out string why)
+        => Post(world, player, request, handle, out why, out _);
+
+    internal static bool Post(World world, Entity player, MaintenanceRequest request, PendingHandle handle, out string why, out string whyShape)
     {
+        whyShape = null;
         var p = handle.Value;
-        if (!Station(world, player, request.Station, Facility(request.Mode), out var tile, out int input, out why) || math.any(tile != request.Tile) || input != request.InputSlot) { why = why ?? "정비 시설 위치/입력 변경"; return false; }
-        if (math.distance(AIBody.Pos(world, player).xz, (float2)request.Tile) > AICraft.StationRange) { why = "정비 요청 직전 시설 거리 이탈"; return false; }
-        string gate = AIInventory.Gate(world, player); if (gate != null) { why = gate; return false; }
-        if (p.Posted && QueueReady(world, player, p, request.Mode != "repair") != null) { why = "직전 자기 요청 처리 미확인; 새 정비 요청 없음"; return false; }
+        if (!Station(world, player, request.Station, Facility(request.Mode), out var tile, out int input, out why) || math.any(tile != request.Tile) || input != request.InputSlot) { why = whyShape = why ?? "정비 시설 위치/입력 변경"; return false; }
+        if (math.distance(AIBody.Pos(world, player).xz, (float2)request.Tile) > AICraft.StationRange) { why = whyShape = "정비 요청 직전 시설 거리 이탈"; return false; }
+        string gate = AIInventory.Gate(world, player); if (gate != null) { why = whyShape = gate; return false; }
+        if (p.Posted && QueueReady(world, player, p, request.Mode != "repair") != null) { why = whyShape = "직전 자기 요청 처리 미확인; 새 정비 요청 없음"; return false; }
         var actual = new MaintenanceRequest(); var item = request.BeforeItem;
         if (request.Mode == "upgrade")
         {
-            if (!p.PutConfirmed || !ObserveExactInput(world, p)) { why = "자기 투입/정확 forge 입력 미확인"; return false; }
+            if (!p.PutConfirmed || !ObserveExactInput(world, p)) { why = whyShape = "자기 투입/정확 forge 입력 미확인"; return false; }
             item = p.Current;
         }
         else if (!ActiveSlot(world, player, request.SourceSlot, out bool gear) || gear != request.SourceGear || !AIInventory.Read(world, player, request.SourceSlot, out item) || !item.EqualsExact(request.BeforeItem))
-        { why = "게시 직전 선택 장비 슬롯/프리셋/정확 상태 변경"; return false; }
-        if (!ReadCosts(world, player, request.Station, request.Mode, item, actual, out why) || !CostsEqual(request, actual)) { why = why ?? "게시 직전 실제 비용/효과 변경"; return false; }
-        why = Missing(actual); if (why != null) return false;
+        { why = whyShape = "게시 직전 선택 장비 슬롯/프리셋/정확 상태 변경"; return false; }
+        if (!ReadCosts(world, player, request.Station, request.Mode, item, actual, out why) || !CostsEqual(request, actual)) { why = whyShape = why ?? "게시 직전 실제 비용/효과 변경"; return false; }
+        var missing = MissingFact(actual); if (missing.HasValue) { why = missing.Value.Text; whyShape = missing.Value.Shape; return false; }
         var data = request.Mode == "repair" ? Create.RepairOrReinforce(player, request.SourceSlot, item.objectID, 1, request.Station, player, false, false)
             : Create.Upgrade(player, player, request.Station, request.InputSlot, item.objectID, 1, false);   // D5: target inventory = the player (its upgrade slot), crafter = the forge
         BeforeMaterials(world, player, p);
-        if (!AICraft.QueueCraftAction(world, player, data, out var tick, out why)) return false;
+        if (!AICraft.QueueCraftAction(world, player, data, out var tick, out why)) { whyShape = why; return false; }
         p.RecordPost(tick, data);
-        p.Observation = "정상 정비 요청 게시; 소비/장비 변화 미확인";
+        SetSlotObservation(p, "정상 정비 요청 게시; 소비/장비 변화 미확인");
         return true;
     }
     internal static string Processed(World world, Entity player, PendingHandle handle, bool input) => QueueReady(world, player, handle.Value, input);
@@ -943,7 +1057,19 @@ public static partial class AIMaintenance
         return p.TakeConfirmed && p.TakeMove != null && p.TakeMove.MatchesEquipmentReceipt(p.ReceivedItem) && p.TakeMove.beforeFrom.EqualsExact(p.Current)
             && SameObject(p.ReceivedItem, p.Request.BeforeItem);
     }
-    internal static string Changes(World world, Entity player, PendingHandle handle) => handle.Value.MaterialFact ?? MaterialChanges(world, player, handle.Value);
+    internal static string Changes(World world, Entity player, PendingHandle handle)
+    {
+        var p = handle.Value;
+        return p.MaterialDeltas != null
+            ? AIMaintenanceFacts.RenderMaterialChanges(p.MaterialDeltas, p.RepairBeforeLevel)
+            : MaterialChanges(world, player, p);
+    }
+    internal static MaintenanceResultFact UpgradeOutcome(World world, Entity player, PendingHandle handle, bool upgraded)
+    {
+        var p = handle.Value;
+        var deltas = p.MaterialDeltas ?? ReadMaterialDeltas(world, player, p);
+        return MaintenanceResultFact.UpgradeOutcome(upgraded, deltas, p.MaterialDeltas != null && p.RepairBeforeLevel);
+    }
     internal static string LiveTarget(World world, Entity player, MaintenanceRequest request, PendingHandle handle)
     {
         if (!ReferenceEquals(request.World, world) || request.Player != player || request.Owner != AIAgent.Cur.Id) return "정비 실행 중 월드/캐릭터/플레이어 신원 변경";
@@ -967,139 +1093,82 @@ public static partial class AIMaintenance
         }
         return null;
     }
-    internal static bool ConfirmRepair(World world, Entity player, MaintenanceRequest request, PendingHandle handle, out string fact)
+    internal static bool ConfirmRepair(World world, Entity player, MaintenanceRequest request, PendingHandle handle, out MaintenanceResultFact outcome, bool lateObserver = false, string stationMissingWhy = "")
     {
         var p = handle.Value;
-        if (!AIInventory.Read(world, player, request.SourceSlot, out var item)) { fact = "수리 대상 슬롯 미관측"; return false; }
+        if (!AIInventory.Read(world, player, request.SourceSlot, out var item))
+        {
+            outcome = MaintenanceResultFact.RepairOutcome(false, lateObserver, false, ItemFactOf(request.BeforeItem), MaintenanceItemFact.Empty, Array.Empty<MaintenanceMaterialDelta>(), stationMissingWhy);
+            RecordRepairConfirmed(Sync(world, player), p, false);
+            return false;
+        }
         bool same = AIInventory.Identity(item, request.BeforeItem);
         int confirmed = AIMaintenanceRules.RepairConfirmed(same, request.BeforeItem.amount, item.amount, request.ExpectedAmount);
-        fact = $"장비 {AIInventory.Text(request.BeforeItem)}→{AIInventory.Text(item)}, 내구도 변화 {(confirmed == 1 ? "확인" : "미확인")}. {MaterialChanges(world, player, p)}";
+        outcome = MaintenanceResultFact.RepairOutcome(confirmed == 1, lateObserver, true, ItemFactOf(request.BeforeItem), ItemFactOf(item), ReadMaterialDeltas(world, player, p), stationMissingWhy);
         if (confirmed == 1) NoteGearMove(request.SourceSlot, request.BeforeItem, GearSlotChangeKind.Repaired);
+        RecordRepairConfirmed(Sync(world, player), p, confirmed == 1);
         return confirmed == 1;
     }
-    internal static void Complete(World world, Entity player, PendingHandle handle, string result)
+    private static void RecordRepairConfirmed(State s, Pending p, bool repaired)
     {
-        var s = Sync(world, player); s.LastResult = result;
-        if (ReferenceEquals(s.Pending, handle.Value)) s.Pending = null;
-        if (ReferenceEquals(s.Repair, handle.Value)) s.Repair = null;
-        if (ReferenceEquals(s.Salvage, handle.Value)) s.Salvage = null;
+        if (s == null || p == null) return;
+        var rg = s.RepairGoal;
+        if (rg == null) return;
+        string itemId = p.Request != null && p.Request.BeforeItem.objectID != ObjectID.None ? p.Request.BeforeItem.objectID.ToString() : "";
+        int slot = p.Request != null ? p.Request.SourceSlot : -1;
+        if (rg.RecordConfirmed(p.Run, p.PostedRev, repaired, slot, itemId))
+        {
+            if (p.Request != null && !string.IsNullOrEmpty(p.Request.Where))
+                AIBrain.NotifyDestApproachProgress(p.Request.Where);
+            return;
+        }
+        if (!repaired && p.PostedRev == rg.GoalRev && slot >= 0)
+            rg.NoteUnconfirmedRetry(p.Run, slot);
     }
-    internal static void Retain(World world, Entity player, PendingHandle handle, string result)
+    internal static void Complete(World world, Entity player, PendingHandle handle, MaintenanceResultFact outcome, int runId = 0)
     {
-        var s = Sync(world, player); s.LastResult = result; if (handle != null) handle.Value.Observation = result;
+        var s = Sync(world, player);
+        var target = handle?.Value;
+        var slotKind = SlotKindOf(s, target);
+        RecordOutcome(s, outcome, AIGoals.GoalRevision, runId, slotKind);
+        if (ReferenceEquals(s.Pending, target)) s.Pending = null;
+        if (ReferenceEquals(s.Repair, target)) s.Repair = null;
+        if (ReferenceEquals(s.Salvage, target)) s.Salvage = null;
     }
-    internal static void CleanupIntent(World world, Entity player, PendingHandle handle)
+    internal static void Retain(World world, Entity player, PendingHandle handle, string result, int runId = 0)
+    {
+        var s = Sync(world, player);
+        RecordRetain(s, handle?.Value, runId, result);
+    }
+    internal static void CleanupIntent(World world, Entity player, PendingHandle handle, int runId = 0)
     {
         if (handle == null || !States.TryGetValue(AIAgent.Cur, out var s) || !ReferenceEquals(s.World, world) || s.Player != player) return;
         var p = handle.Value;
         if (p.Posted || p.PutConfirmed) return;
-        if (ReferenceEquals(s.Pending, p)) s.Pending = null;
-        else if (ReferenceEquals(s.Repair, p)) s.Repair = null;
-        else if (ReferenceEquals(s.Salvage, p)) s.Salvage = null;
+        var slotKind = SlotKindOf(s, p);
+        if (slotKind == MaintenanceSlotKind.Pending) s.Pending = null;
+        else if (slotKind == MaintenanceSlotKind.Repair) s.Repair = null;
+        else if (slotKind == MaintenanceSlotKind.Salvage) s.Salvage = null;
         else return;
-        s.LastResult = "게시/로컬 큐 등록·실제 투입이 없던 정비 intent 정리; 물품/목표 변경 없음";
+        RecordOutcome(s, "게시/로컬 큐 등록·실제 투입이 없던 정비 intent 정리; 물품/목표 변경 없음", AIGoals.GoalRevision, runId, slotKind);
     }
 
-    // ================================================================== salvage (분해, 2026-11-11)
-    // The game's salvage (decomp C:/Dev/_ref/corekeeper-decomp): the station is an inventory of its own
-    // (SalvageAndRepairUI: 2×3 slots; SalvageAndRepairStation.Use opens it as the active crafting handler). The player puts
-    // items into it and the button posts ONE inventory change, the SalvageAll of Create.cs:510-521 with (station, player,
-    // playerPos, start, size) (SalvageAndRepairUI.Salvage → InventoryHandler.SalvageAll :453-460), which the server runs as
-    // InventoryUtility.SalvageAll (:1205-1247; InventoryUpdateSystem.cs:964): every salvageable item in that slot range is
-    // destroyed, the player gets ScrapPart (sum) and a part of each item's recipe materials (TrySalvageObject :1267-1345).
-    // Not the CraftAction family of repair: a normal MoveAmount into the station, then that inventory change.
-    // The AI's request is narrower than the button on purpose: the range is the ONE station slot it put its item into
-    // (start = that slot, size = 1), so nothing another player left in the station is ever salvaged with it. The station must
-    // carry a RandomCD: without it the server destroys the item first and then gives nothing (:1280-1292).
-    //
-    // 검수 뒤 보강 (2026-11-11): what one run does next is AIMaintenanceRules.SalvageNext (the skill and the observer both);
-    // a goal gets ONE salvage request (SalvageEnd: after it is posted the goal never puts or posts again, and it ends as
-    // completed only by the seen change, else closed as it is); the exact item is fixed when the goal is set (SalvagePin);
-    // the results must fit the bag before anything is posted; the last usable pick / weapon is refused; an item left in
-    // the station is offered back to the bag when the current goal is not its salvage.
-    internal sealed class SalvageEnd
-    {
-        public AIGoal Goal;
-        public int Stage;      // 0 = the request is posted, result not seen yet; 1 = done (item gone + ScrapPart up); 2 = processed, result not fully confirmed
-        public string Fact = "";
-        public string Where = "";   // the station of the request (L2: the same goal set again takes the request over)
-    }
-    internal sealed class SalvagePin
-    {
-        public AIGoal Goal;
-        public bool Known;     // the goal's item was read in the goal's slot when the goal was set
-        public ContainedObjectsBuffer Item;
-    }
-    private static AIGoal SalvageGoal()
-    {
-        var g = AIGoals.Goal;
-        return g != null && g.kind == GoalKind.Maintenance && g.mode == "salvage" && g.item != ObjectID.None && g.slot >= 0 ? g : null;
-    }
-    private static SalvageEnd EndedFor(State s, AIGoal g) => g != null && s.SalvageEnded != null && ReferenceEquals(s.SalvageEnded.Goal, g) ? s.SalvageEnded : null;
-    // AIGoals.SetGoal: the exact item in the goal's slot now is the one this goal salvages (AIMaintenanceRules.SalvagePinned).
-    public static void PinSalvage(World world, Entity player, AIGoal g)
-    {
-        if (g == null || g.mode != "salvage") return;
-        var s = Sync(world, player);
-        var pin = new SalvagePin { Goal = g };
-        pin.Known = g.slot >= 0 && AIInventory.Read(world, player, g.slot, out pin.Item) && pin.Item.objectID != ObjectID.None && pin.Item.objectID == g.item;
-        s.SalvagePinned = pin;
-        // 검수(2026-11-15) L2: the same goal set again while this character's request for the old one is out and not settled
-        // takes that request over — its result completes or closes this goal, and this goal never posts again
-        var e = s.SalvageEnded;
-        if (e != null && e.Goal != null && !ReferenceEquals(e.Goal, g)
-            && AIMaintenanceRules.SalvageTakesOver(e.Stage == 0, e.Goal.item == g.item && e.Goal.slot == g.slot, AIMaintenanceRules.WhereMatches(g.where, e.Where), pin.Known))
-            e.Goal = g;
-    }
-    private static string PinWhy(State s, AIGoal g, ContainedObjectsBuffer item)
-    {
-        var pin = s.SalvagePinned; bool known = pin != null && g != null && ReferenceEquals(pin.Goal, g) && pin.Known;
-        return AIMaintenanceRules.SalvagePinned(known, known && item.EqualsExact(pin.Item));
-    }
-    // AIGoals.CheckDone: this goal's one salvage request was processed and the result was not fully seen — the goal is
-    // closed as it is (not completed), with the fact for the report.
-    public static bool SalvageUnconfirmed(World world, Entity player, AIGoal g, out string fact)
-    {
-        fact = "";
-        var s = Sync(world, player); ObservePending(world, player, s);
-        var ended = EndedFor(s, g);
-        if (ended == null || ended.Stage != 2) return false;
-        fact = ended.Fact; return true;
-    }
-    // 분해대 되찾기 자동 (2026-11-25): the put item is taken back by the code (AutoTake below) unless a salvage goal of that
-    // item and slot takes it up; the record's last verdict words (AutoNote) say why it still sits there
-    private static string SalvageText(Pending p) => AIReportGear.RenderSalvage(SnapshotOf(p, "salvage"));
-    // A posted salvage step (the put, the salvage or the take back) the server has not shown as processed yet: nothing else is posted meanwhile.
-    private static string SalvageInFlight(World world, Entity player, State s)
-    {
-        var p = s.Salvage;
-        if (p == null || !p.Posted || QueueReady(world, player, p, false) == null) return null;
-        return SalvageText(p) + "; 게시한 분해 요청 처리 확인 전 새 정비 없음";
-    }
-    private static string SalvageBarrier(World world, Entity player, Pending p, AIInventoryMove move)
-    {
-        if (p == null || !p.Posted || QueueReady(world, player, p, false) == null) return null;
-        return Touches(move, player, p.Request.SourceSlot) || Touches(move, p.Request.Station, p.Request.InputSlot) || p.TakeMove != null && Touches(move, player, p.TakeMove.to)
-            ? "자기 분해 요청 처리 미확인; 해당 정확 슬롯 교환/이동 대기" : null;
-    }
     // Nearest remembered repair station currently loaded on the server.
     private static Entity RepairStationKnown(World world, Entity player, out int2 tile)
     {
         tile = default; Entity best = Entity.Null; float bd = float.MaxValue; var me = AIBody.Pos(world, player).xz;
         var known = new HashSet<int2>();
-        foreach (var s in AIMemory.AllStations()) if (s.id == ObjectID.SalvageAndRepairStation) known.Add(s.tile);
+        foreach (var s in KnownStationsFor(world, player, "repair")) known.Add(s.tile);
         if (known.Count == 0) return Entity.Null;
         var em = world.EntityManager;
-        using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<ObjectDataCD>(), ComponentType.ReadOnly<LocalTransform>()))
-        using (var entities = q.ToEntityArray(Allocator.Temp))
-            foreach (var e in entities)
-            {
-                if (em.GetComponentData<ObjectDataCD>(e).objectID != ObjectID.SalvageAndRepairStation || em.HasComponent<PlayerGhost>(e)) continue;
-                var t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
-                if (!known.Contains(t)) continue;
-                float d = math.distance((float2)t, me);
-                if (d < bd) { bd = d; best = e; tile = t; }
-            }
+        foreach (var (e, pos) in FindStations(world, ObjectID.SalvageAndRepairStation))
+        {
+            if (em.HasComponent<PlayerGhost>(e)) continue;
+            var t = AIBody.TileOf(pos);
+            if (!known.Contains(t)) continue;
+            float d = math.distance((float2)t, me);
+            if (d < bd) { bd = d; best = e; tile = t; }
+        }
         return best;
     }
     // one piece's repair ScrapPart as maintain_options counts it: the game's cost at the known station (the bag slot read with the level its
@@ -1162,845 +1231,742 @@ public static partial class AIMaintenance
         return AIGearCompare.Pick(all, miners, weapons);
     }
 
-    // The goal's item in the goal's slot, in a bag / pouch slot that is neither worn, nor the hand, nor the pick / weapon this
-    // character works with (AIInventory.TryChosenHand), not its last usable pick / weapon, of a kind the game salvages.
-    private static string SalvageSlot(World world, Entity player, int slot, string goalItem, int goalSlot, out ContainedObjectsBuffer item)
+    private static AICandidate MakeStationWalkCandidate(int2 stand, string where, long seenUnix, LifeSelection chosen, bool progress)
     {
-        item = default;
-        bool chosen = AIInventory.TryChosenHand(world, player, true, out int pick, out _, out _) && pick == slot || AIInventory.TryChosenHand(world, player, false, out int weapon, out _, out _) && weapon == slot;
-        string place = AIMaintenanceRules.SalvagePlace(AIInventory.IsCarried(world, player, slot), AIInventory.IsGear(world, player, slot), slot == AIInventory.HeldSlot(world, player), chosen);
-        if (place != null) return place;
-        if (!AIInventory.Read(world, player, slot, out item)) return "분해할 가방 칸을 읽을 수 없음";
-        if (AIShare.SortCarried(world, player, item.objectID)) return "정리 운반 중인 기지 공용 물건이라 분해하지 않음(곧 용도 상자에 넣음)";   // 상자분류정리 K7 review-k7 F2 (버리기 없음; off: never)
-        string target = AIMaintenanceRules.SalvageTarget(goalItem, goalSlot, item.objectID.ToString(), slot); if (target != null) return target;
-        string last = LastTool(world, player, slot, item); if (last != null) return last;
-        return SalvageKind(world, item);
+        var move = AIApproach.WalkCandidate(stand, "기억한 정비 시설", progress, $"{where}로 가서 확인 — {AIMemory.Ago(seenUnix)} 마지막 관측; 현재 입력·비용 상태 모름. 도착 뒤 정비를 다시 선택", WalkTargetKind.Maintenance);
+        move.life = chosen;
+        return move;
     }
-    // 검수 3절: with or without a hold record, the last not-broken pick (mining tool) or weapon the character carries stays.
-    private static string LastTool(World world, Entity player, int slot, ContainedObjectsBuffer item)
+
+    private static RepairSlotProbe ProbeRepairSlot(World world, Entity player, int slot)
     {
-        var info = AIInventory.Info(item); if (info == null) return null;
-        bool mines = AIHandCapabilities.Mines(info.objectType.ToString(), item.objectID.ToString()), weapon = AIHandCapabilities.IsWeapon(info.objectType.ToString());
-        if (!mines && !weapon) return null;
-        // 검수(2026-11-15) M6: the count is AIMaintenanceRules.SalvageLastToolSeen; here only what each carried slot holds.
-        // slot -1: the item is not in the bag (it sits in the station: the resume and the request, review M2)
-        var carried = AIInventory.CarriedSlots(world, player);
-        return AIMaintenanceRules.SalvageLastToolSeen(mines, weapon, PlayerController.ItemIsBroken(item.objectData), carried.Count, k =>
+        bool elig = TryCheckRepairSlot(world, player, slot, out var item, out _, out _, out bool rf, out bool full);
+        return new RepairSlotProbe
         {
-            int i = carried[k];
-            if (i == slot || !AIInventory.Read(world, player, i, out var other) || other.objectID == ObjectID.None) return (false, false, false, false);
-            var o = AIInventory.Info(other); if (o == null) return (false, false, false, false);
-            return (true, PlayerController.ItemIsBroken(other.objectData), AIHandCapabilities.Mines(o.objectType.ToString(), other.objectID.ToString()), AIHandCapabilities.IsWeapon(o.objectType.ToString()));
-        });
+            Eligible = elig,
+            ReadFailed = rf,
+            AlreadyFull = full,
+            ItemId = item.objectID != ObjectID.None ? item.objectID.ToString() : "",
+            Variation = item.variation,
+            AuxDataIndex = item.auxDataIndex,
+        };
     }
-#pragma warning disable CS0618 // The approved runtime entry is the game's public PugQuerySystem singleton API.
-    private static bool Bank(World world, out PugDatabase.DatabaseBankCD bank)
+
+    // Initializes goal-scoped repair queue and station pin immediately after GoalRevision increments.
+    public static void OnGoalSet(World world, Entity player, AIGoal g)
     {
-        bank = default;
-        var q = world.GetExistingSystemManaged<PugQuerySystem>();
-        return q != null && q.TryGetSingleton<PugDatabase.DatabaseBankCD>(out bank);
+        if (world == null || !world.IsCreated || player == Entity.Null || g == null || !g.IsReal || g.kind != GoalKind.Maintenance)
+            return;
+        var s = Sync(world, player);
+        bool isBatch = g.mode == "repair" && ((g.slots != null && g.slots.Length > 0) || g.all);
+        var rg = new GoalRepairState { GoalRev = AIGoals.GoalRevision, IsBatch = isBatch };
+        if (g.mode == "repair")
+        {
+            string itemFilter = g.item != ObjectID.None ? g.item.ToString() : "";
+            AIMaintenanceScript.InitRepairQueue(
+                rg,
+                g.slots,
+                g.all,
+                g.slot,
+                itemFilter,
+                sl => ProbeRepairSlot(world, player, sl),
+                () =>
+                {
+                    var ranks = CollectRepairRanks(world, player, out bool anyRf);
+                    return (ranks, anyRf);
+                });
+        }
+        s.RepairGoal = rg;
+    }
+
+    // Returns remaining uncompleted repair slot indices for the current goal revision, or null if inactive.
+    public static int[] RemainingRepairSlots()
+    {
+        if (AIAgent.Cur != null && States.TryGetValue(AIAgent.Cur, out var s) && s.RepairGoal != null && s.RepairGoal.GoalRev == AIGoals.GoalRevision)
+            return GoalRepairState.CopyRemainingSlots(s.RepairGoal);
+        return null;
+    }
+
+    // Clears per-goal repair queue state when a goal ends.
+    public static void OnGoalEnded()
+    {
+        if (AIAgent.Cur != null && States.TryGetValue(AIAgent.Cur, out var s))
+            s.RepairGoal = null;
+    }
+
+    internal static string ActivePinnedWhere()
+    {
+        if (AIAgent.Cur != null && States.TryGetValue(AIAgent.Cur, out var s) && s.RepairGoal != null && s.RepairGoal.GoalRev == AIGoals.GoalRevision)
+            return s.RepairGoal.PinnedWhere ?? "";
+        return "";
+    }
+
+    internal static string PartialDoneSummary()
+    {
+        if (AIAgent.Cur != null && States.TryGetValue(AIAgent.Cur, out var s) && s.RepairGoal != null && s.RepairGoal.GoalRev == AIGoals.GoalRevision)
+            return s.RepairGoal.PartialDoneWords();
+        return "";
+    }
+
+    internal static int ConfirmedRepairCount()
+    {
+        if (AIAgent.Cur != null && States.TryGetValue(AIAgent.Cur, out var s) && s.RepairGoal != null && s.RepairGoal.GoalRev == AIGoals.GoalRevision)
+            return s.RepairGoal.DoneItems.Count;
+        return 0;
+    }
+
+    internal static string AlternativeStationNote(World world, Entity player, string mode, string excludeWhere)
+    {
+        var others = new List<string>();
+        foreach (var st in KnownStationsFor(world, player, mode))
+        {
+            if (string.Equals(st.where, excludeWhere, StringComparison.Ordinal)) continue;
+            if (others.Count < 3) others.Add(st.where);
+        }
+        return others.Count == 0 ? "" : "다른 아는 시설: " + string.Join(", ", others);
+    }
+
+#pragma warning disable CS0618
+    // Reads item level, rarity, and max durability from game lookups.
+    internal static bool ReadItemTier(World world, ContainedObjectsBuffer item, out int level, out int rarity, out int maxDurability)
+    {
+        level = 0; rarity = 0; maxDurability = 0;
+        if (item.objectID == ObjectID.None) return false;
+        var info = AIInventory.Info(item) ?? PugDatabase.GetObjectInfo(item.objectID, item.variation);
+        if (info == null || info.isStackable) return false;
+        rarity = (int)info.rarity;
+        maxDurability = AIGearState.MaxDurability(item);
+        int prefabLevel = 0;
+        if (Bank(world, out var bank))
+        {
+            var em = world.EntityManager;
+            Entity primary = PugDatabase.GetPrimaryPrefabEntity(item.objectID, bank.databaseBankBlob, item.variation);
+            if (primary != Entity.Null && em.Exists(primary) && em.HasComponent<LevelCD>(primary))
+                prefabLevel = em.GetComponentData<LevelCD>(primary).level;
+        }
+        level = item.variation > 0 ? item.variation : prefabLevel;
+        return true;
+    }
+
+    private static bool TryCheckRepairSlot(World world, Entity player, int slot, out ContainedObjectsBuffer item, out bool gear, out int maxDurability, out bool readFailed, out bool alreadyFull)
+    {
+        item = default; gear = false; maxDurability = 0; readFailed = false; alreadyFull = false;
+        if (!ActiveSlot(world, player, slot, out gear)) return false;
+        if (!AIInventory.Read(world, player, slot, out item)) { readFailed = true; return false; }
+        if (item.objectID == ObjectID.None) return false;
+        var info = AIInventory.Info(item);
+        if (info == null) { readFailed = true; return false; }
+        if (info.isStackable) return false;
+        try
+        {
+            var q = world.GetExistingSystemManaged<PugQuerySystem>();
+            if (q == null || !q.TryGetSingleton<PugDatabase.DatabaseBankCD>(out var bank)) { readFailed = true; return false; }
+            var primary = PugDatabase.GetPrimaryPrefabEntity(item.objectID, bank.databaseBankBlob, item.variation);
+            if (primary == Entity.Null) { readFailed = true; return false; }
+            var durability = q.GetComponentLookup<DurabilityCD>(true);
+            if (!durability.TryGetComponent(primary, out var d) || d.maxDurability <= 0) return false;
+            maxDurability = d.maxDurability;
+            if (item.amount >= d.maxDurability) { alreadyFull = true; return false; }
+            return InventoryUtility.CanBeRepaired(primary, item, q.GetBufferLookup<LevelEntitiesBuffer>(true), durability, false);
+        }
+        catch { readFailed = true; return false; }
     }
 #pragma warning restore CS0618
-    private static string SalvageKind(World world, ContainedObjectsBuffer item)
+
+    private static List<MaintSlotRank> CollectRepairRanks(World world, Entity player, out bool anyReadFailed)
     {
-        try
+        anyReadFailed = false;
+        var list = new List<MaintSlotRank>();
+        foreach (int slot in SourceSlots(world, player))
         {
-            var info = AIInventory.Info(item); var baseInfo = PugDatabase.GetObjectInfo(item.objectID) ?? info;
-            if (info == null || !Bank(world, out var bank)) return "분해 대상의 게임 물품 정보 미확인";
-            var em = world.EntityManager;
-            // the server judges the prefab without the variation (TrySalvageObject :1273)
-            Entity primary = PugDatabase.GetPrimaryPrefabEntity(item.objectID, bank.databaseBankBlob);
-            if (primary == Entity.Null || !em.Exists(primary)) return "분해 대상의 게임 prefab 미확인";
-            bool levelled = em.HasBuffer<LevelEntitiesBuffer>(primary);
-            bool tagged = em.HasComponent<ObjectCategoryTagsCD>(primary) && ObjectCategoryTagsCD.HasTag(em.GetComponentData<ObjectCategoryTagsCD>(primary).tagsBitMask, ObjectCategoryTag.CanBeSalvaged);
-            return AIMaintenanceRules.SalvageKind(info.isStackable || baseInfo.isStackable, levelled, tagged, info.rarity == Rarity.Legendary || baseInfo.rarity == Rarity.Legendary);
-        }
-        catch (Exception e) { return "분해 대상 규칙 미확인: " + e.GetType().Name; }
-    }
-    // What the game's formulas give for this exact item (GetScrapPartsValue :1249-1263 with the item's variation prefab;
-    // the materials from the base ObjectInfo and the base prefab's max durability, TrySalvageObject :1281-1300).
-    private static bool SalvageExpect(World world, ContainedObjectsBuffer item, MaintenanceRequest request, out string why)
-    {
-        why = "분해 예상 결과 미확인"; request.Parts.Clear();
-        try
-        {
-            if (!Bank(world, out var bank)) return false;
-            var em = world.EntityManager;
-            Entity varied = PugDatabase.GetPrimaryPrefabEntity(item.objectID, bank.databaseBankBlob, item.variation), primary = PugDatabase.GetPrimaryPrefabEntity(item.objectID, bank.databaseBankBlob);
-            bool both = varied != Entity.Null && em.Exists(varied) && em.HasComponent<DurabilityCD>(varied) && em.HasComponent<LevelCD>(varied);
-            request.ExpectedScrap = AIMaintenanceRules.SalvageScrap(both, both ? em.GetComponentData<LevelCD>(varied).level : 0, both ? em.GetComponentData<DurabilityCD>(varied).repairCostMultiplier : 0f);
-            int max = primary != Entity.Null && em.Exists(primary) && em.HasComponent<DurabilityCD>(primary) ? em.GetComponentData<DurabilityCD>(primary).maxDurability : 0;
-            var info = PugDatabase.GetObjectInfo(item.objectID) ?? AIInventory.Info(item);
-            if (info?.requiredObjectsToCraft != null)
-                foreach (var part in info.requiredObjectsToCraft)
-                {
-                    if (part == null || part.objectID == ObjectID.None) continue;
-                    AIMaintenanceRules.SalvageMaterial(part.amount, item.amount, max, info.salvageMultiplier, out int lo, out int hi);
-                    if (hi > 0) request.Parts.Add((part.objectID, lo, hi));
-                }
-            why = null; return true;
-        }
-        catch (Exception e) { why = "분해 예상 결과 미확인: " + e.GetType().Name; return false; }
-    }
-    private static string ExpectText(MaintenanceRequest request)
-    {
-        string parts = request.Parts.Count == 0 ? "" : ", 재료 일부 " + string.Join(", ", request.Parts.ConvertAll(x => $"{x.item} {(x.min == x.max ? x.min.ToString() : x.min + "~" + x.max)}"));
-        return $"ScrapPart {request.ExpectedScrap}{parts}(게임 식으로 계산한 예상)";
-    }
-    // 검수 고칠 것 1: do the results fit the main bag? Seen before the put and again before the salvage request
-    // (AIMaintenanceRules.SalvageRoom). itemInBag: the item still sits in its bag slot, which the put will empty.
-    // A stack "has room" when the most that can come still fits under the game's 9999 (CreateObject :411-412).
-    // 검수(2026-11-15) M5: the count is AIMaintenanceRules.SalvageRoomSeen; here only what each main slot holds (a slot that
-    // cannot be read counts as nothing: neither empty nor a stack).
-    private static string SalvageRoomWhy(World world, Entity player, MaintenanceRequest request, bool itemInBag)
-    {
-        int start = AIInventory.MainStart(world, player), end = AIInventory.MainEnd(world, player);
-        var parts = request.Parts;
-        return AIMaintenanceRules.SalvageRoomSeen(Math.Max(0, end - start), k =>
-        {
-            if (!AIInventory.Read(world, player, start + k, out var x)) return (-1, 0, false);
-            return x.objectID == ObjectID.None ? (0, 0, false) : ((int)x.objectID, x.amount, AIInventory.Info(x)?.isStackable == true);
-        }, itemInBag && AIInventory.IsMain(world, player, request.SourceSlot), (int)ObjectID.ScrapPart, request.ExpectedScrap, parts.Count, j => ((int)parts[j].item, parts[j].max));
-    }
-    // The station's own slots (inventory 0, the range the game's button sends) and the RandomCD the server needs.
-    private static bool SalvageInventory(World world, Entity station, out int start, out int size, out string why)
-    {
-        start = 0; size = 0; var em = world.EntityManager;
-        if (!em.Exists(station) || !em.HasBuffer<InventoryBuffer>(station) || !em.HasBuffer<ContainedObjectsBuffer>(station)) { why = "분해대의 보관 칸(InventoryBuffer)을 읽을 수 없음"; return false; }
-        var inventories = em.GetBuffer<InventoryBuffer>(station, true);
-        if (inventories.Length == 0 || inventories[0].size <= 0) { why = "분해대 보관 칸 설정 없음"; return false; }
-        start = inventories[0].startIndex; size = inventories[0].size;
-        if (start < 0 || start + size > em.GetBuffer<ContainedObjectsBuffer>(station, true).Length) { why = "분해대 보관 칸 범위가 실제 칸 수와 다름"; return false; }
-        if (inventories[0].cantAddObjectsToInventory) { why = "분해대 보관 칸 넣기 제한"; return false; }
-        if (!em.HasComponent<RandomCD>(station)) { why = "분해대에 RandomCD 없음(게임이 물건만 없애고 결과를 주지 않는 경우라 요청하지 않음)"; return false; }
-        why = null; return true;
-    }
-    // 검수(2026-11-15) M2·L3: whether the current goal salvages the item already put into the station, by one rule
-    // (AIMaintenanceRules.SalvageResumeWhy) for the choice, the life list, the revalidation and the take-back offer; the
-    // last usable pick / weapon is looked at again now (the bag without the put item).
-    private static string ResumeWhy(World world, Entity player, State s, Pending p, AIGoal g)
-    {
-        if (g == null || p == null) return "분해 목표 또는 분해대 투입 기록 없음";
-        var pin = s.SalvagePinned; bool pinned = pin != null && ReferenceEquals(pin.Goal, g) && pin.Known;
-        return AIMaintenanceRules.SalvageResumeWhy(new AIMaintenanceRules.SalvageResumeFacts
-        {
-            Closed = EndedFor(s, g) != null,
-            PutSeenIdle = p.PutConfirmed && p.PostedKind == "put",
-            NamesPutItemAndSlot = g.slot == p.Request.SourceSlot && g.item == p.Request.BeforeItem.objectID,
-            PinKnown = pinned, PinIsThePutItem = pinned && pin.Item.EqualsExact(p.Request.BeforeItem),
-            LastTool = LastTool(world, player, -1, p.Current),
-        });
-    }
-    private static bool ResumesIt(World world, Entity player, State s, Pending p, AIGoal g) => g != null && p != null && ResumeWhy(world, player, s, p, g) == null;
-    private static AICandidate SalvageCandidate(World world, Entity player, AIObservation observation, LifeSelection selection, State s)
-    {
-        var g = SalvageGoal();
-        if (g == null) { s.LastResult = "분해는 되돌릴 수 없어 현재 목표가 item·slot을 둘 다 정한 물건만 실행(행동 판단기의 별도 선택으로는 하지 않음)"; return null; }
-        // one salvage request per goal: after it was posted this goal never puts or posts again
-        var ended = EndedFor(s, g);
-        if (ended != null) { s.LastResult = ended.Fact + " 이 목표로는 다시 넣거나 분해하지 않음"; return null; }
-        if (s.Repair != null) { s.LastResult = PendingText(s.Repair) + "; 게시한 수리 요청 처리 확인 전 분해 없음"; return null; }
-        if (s.Pending != null && s.Pending.Posted && QueueReady(world, player, s.Pending, false) != null) { s.LastResult = PendingText(s.Pending) + "; 자기 업그레이드/회수 요청 처리 확인 뒤 분해 가능"; return null; }
-        var p = s.Salvage;
-        if (p != null && (!p.PutConfirmed || p.PostedKind != "put")) { s.LastResult = SalvageText(p) + "; 게시한 분해대 요청의 처리·결과 확인 대기"; return null; }
-        bool resume = p != null;
-        if (selection.Slot < 0) { s.LastResult = "분해할 가방 칸이 정해지지 않음"; return null; }
-        ContainedObjectsBuffer item; string where;
-        if (resume)
-        {
-            string resumeWhy = selection.Slot != p.Request.SourceSlot || !AIMaintenanceRules.WhereMatches(selection.Where, p.Request.Where) ? AIMaintenanceRules.ResumeNotThisGoal : ResumeWhy(world, player, s, p, g);
-            if (resumeWhy != null) { s.LastResult = SalvageText(p) + "; " + resumeWhy; return null; }
-            item = p.Current; where = p.Request.Where;
-        }
-        else
-        {
-            where = AIMaintenanceRules.ResolveWhere(selection.Where, Facility("salvage").ToString(), KnownWheres(world, player, "salvage"), out string whereWhy);
-            if (where == null) { s.LastResult = whereWhy; return null; }
-            string target = SalvageSlot(world, player, selection.Slot, g.item.ToString(), g.slot, out item) ?? PinWhy(s, g, item);
-            if (target != null) { s.LastResult = target; return null; }
-        }
-        var chosen = selection.Copy(); chosen.Item = item.objectID.ToString(); chosen.Where = where; chosen = AILife.Resolve(chosen);
-        if (!chosen.MatchesGoal) { s.LastResult = "고른 분해 선택이 현재 목표의 item·slot·where와 다름; 분해하지 않음"; return null; }
-        if (AILife.RequestSatisfied(chosen)) { s.LastResult = "현재 분해 요청1의 실제 결과가 이미 확인됨"; return null; }
-        if (observation == null) observation = AIObservation.Take(world, player, false);
-        var at = Stations(world, player, "salvage").Find(x => Where(x.id, x.tile) == chosen.Where);
-        if (at.entity == Entity.Null)
-        {
-            foreach (var memory in AIMemory.RememberedStations(observation.pos))
+            bool ok = TryCheckRepairSlot(world, player, slot, out var item, out _, out int maxDur, out bool rf, out _);
+            if (rf) { anyReadFailed = true; continue; }
+            if (!ok || maxDur <= 0) continue;
+            ReadItemTier(world, item, out int level, out int rarity, out _);
+            list.Add(new MaintSlotRank
             {
-                if (memory.id != ObjectID.SalvageAndRepairStation || Where(memory.id, memory.tile) != chosen.Where || AIVision.CanSee(observation.pos, memory.tile)) continue;
-                var route = AIApproach.FirstCached(world, player, AICraft.StandTilesFor(world, player, memory), out int2 stand, out string routeWhy);
-                if (route == null) { s.LastResult = $"{chosen.Where}로 가는 길 없음({routeWhy})"; return null; }
-                var move = AIApproach.WalkCandidate(stand, "기억한 정비 시설", false, $"{chosen.Where}로 가서 확인 — {AIMemory.Ago(memory.seenUnix)} 마지막 관측; 현재 보관 칸 상태 모름. 도착 뒤 분해를 다시 선택", WalkTargetKind.Maintenance); move.life = chosen; return move;
-            }
-            s.LastResult = "선택 시설의 현재 모습 또는 기존 기억 없음"; return null;
+                Slot = slot,
+                ItemId = item.objectID.ToString(),
+                Variation = item.variation,
+                AuxDataIndex = item.auxDataIndex,
+                Level = level,
+                Rarity = rarity,
+                Amount = item.amount,
+                MaxDurability = maxDur,
+            });
         }
-        if (!Station(world, player, at.entity, ObjectID.SalvageAndRepairStation, out var tile, out _, out string why)) { s.LastResult = why; return null; }
-        if (!SalvageInventory(world, at.entity, out int start, out int size, out why)) { s.LastResult = why; return null; }
-        int input; ContainedObjectsBuffer beforeInput = default;
-        if (resume)
-        {
-            input = p.Request.InputSlot;
-            if (p.Request.Station != at.entity || !AIInventory.Read(world, at.entity, input, out var inside) || !inside.EqualsExact(p.Current)) { s.LastResult = SalvageText(p) + "; 분해대 그 칸의 물건을 넣은 그대로 확인하지 못함"; return null; }
-        }
-        else
-        {
-            Entity stationEntity = at.entity;
-            input = AIMaintenanceRules.SalvageInputSlot(start, size, i => AIInventory.Read(world, stationEntity, i, out var x) && x.objectID == ObjectID.None);
-            if (input < 0) { s.LastResult = $"{chosen.Where} 분해대 보관 칸 {size}개가 모두 차 있음; 넣을 빈칸 없음"; return null; }
-            if (!AIInventory.Read(world, at.entity, input, out beforeInput)) { s.LastResult = "분해대 빈칸을 읽을 수 없음"; return null; }
-            if (!AIInventory.CanRemove(world, player, chosen.Slot)) { s.LastResult = "분해 대상 출발 슬롯 꺼내기 제한"; return null; }
-            why = AIInventory.SlotAllows(world, at.entity, input, item); if (why != null) { s.LastResult = "분해대 칸: " + why; return null; }
-        }
-        var request = new MaintenanceRequest { Mode = "salvage", Selection = chosen.Copy(), World = world, Owner = AIAgent.Cur.Id, Player = player, SourceSlot = chosen.Slot, SourceGear = false, BeforeItem = resume ? p.Request.BeforeItem : item, BeforeInput = beforeInput, Station = at.entity, Tile = tile, Where = chosen.Where, InputSlot = input, Resume = resume, PendingRun = resume ? p.Run : 0 };
-        if (!SalvageExpect(world, item, request, out why)) { s.LastResult = why; return null; }
-        // the results must fit the bag before anything is posted (they are dropped at the feet otherwise)
-        why = SalvageRoomWhy(world, player, request, !resume); if (why != null) { s.LastResult = $"{chosen.Where} {AIInventory.Text(item)}: {why}"; return null; }
-        request.Key = $"maintain:salvage:{player.Index}.{player.Version}:s{chosen.Slot}:{Identity(item)}:{at.entity.Index}.{at.entity.Version}:i{input}:{(resume ? "resume" + p.Run : "new")}:one";
-        chosen.OfferedCount = 1;
-        return new AICandidate { kind = "maintain", key = request.Key, entity = at.entity, tile = tile, itemId = item.objectID, itemVariation = item.variation, itemCount = 1, life = chosen, maintenance = request, progress = chosen.MatchesGoal,
-            desc = $"물건 분해 salvage — 슬롯 {chosen.Slot} {AIInventory.Text(item)}, {chosen.Where}{(resume ? $"(이미 분해대 칸 {input}에 넣어 둠; 이어서 분해)" : "")}. 되돌릴 수 없음: 이 물건이 사라지고 {ExpectText(request)}을(를) 가방으로 받음. 거리 {math.distance(observation.pos.xz, (float2)tile):F1}칸. {(resume ? "" : "분해대 빈칸에 넣기1회 뒤 ")}그 칸만 분해 요청1회; 요청 처리와 물건 사라짐·가방의 폐품 조각 증가를 구별해 확인" };
-    }
-    // The goal still names this item and slot, and it is the goal this request was chosen for.
-    private static bool GoalNames(MaintenanceRequest request)
-    {
-        var g = SalvageGoal();
-        return g != null && g.item == request.BeforeItem.objectID && g.slot == request.SourceSlot && ReferenceEquals(request.Selection?.Goal, g);
-    }
-    // The checks of a new (not yet put) salvage: the goal still names this item and slot, the slot still holds the exact
-    // item fixed when the goal was set, the results fit the bag, the chosen station slot is still empty and takes it.
-    private static string SalvagePutReady(World world, Entity player, MaintenanceRequest request, State s)
-    {
-        if (!GoalNames(request)) return "분해 목표(item·slot)가 바뀜; 분해하지 않음";
-        var g = SalvageGoal();
-        string target = SalvageSlot(world, player, request.SourceSlot, g.item.ToString(), g.slot, out var item) ?? PinWhy(s, g, item); if (target != null) return target;
-        if (!item.EqualsExact(request.BeforeItem)) return "선택 뒤 분해 대상의 variation/aux/상태가 바뀜";
-        string room = SalvageRoomWhy(world, player, request, true); if (room != null) return room;
-        if (!AIInventory.Read(world, request.Station, request.InputSlot, out var input) || !input.EqualsExact(request.BeforeInput) || input.objectID != ObjectID.None) return "고른 분해대 빈칸이 더는 비어 있지 않음";
-        if (!AIInventory.CanRemove(world, player, request.SourceSlot)) return "분해 대상 출발 슬롯 꺼내기 제한";
-        return AIInventory.SlotAllows(world, request.Station, request.InputSlot, item);
-    }
-    private static string SalvageStale(World world, Entity player, MaintenanceRequest request, State s)
-    {
-        if (!GoalNames(request)) return "분해 목표(item·slot)가 바뀜; 분해하지 않음";
-        var ended = EndedFor(s, SalvageGoal()); if (ended != null) return ended.Fact + " 이 목표로는 다시 넣거나 분해하지 않음";
-        if (s.Repair != null) return "기존 자기 수리 요청의 처리가 남아 있음";
-        if (s.Pending != null && s.Pending.Posted && QueueReady(world, player, s.Pending, false) != null) return "기존 자기 업그레이드/회수 요청의 처리가 남아 있음";
-        if (!Station(world, player, request.Station, ObjectID.SalvageAndRepairStation, out var t, out _, out string reason) || math.any(t != request.Tile)) return reason ?? "선택 분해대 위치 변경";
-        if (!SalvageInventory(world, request.Station, out _, out _, out reason)) return reason;
-        string gate = AIInventory.Gate(world, player); if (gate != null) return gate;
-        var p = s.Salvage;
-        if (request.Resume)
-        {
-            if (p == null || p.Run != request.PendingRun || !p.PutConfirmed || p.PostedKind != "put") return "이어서 분해할 자기 투입 기록이 바뀜";
-            if (QueueReady(world, player, p, false) != null) return "직전 자기 분해 요청 처리 미확인";
-            if (!AIInventory.Read(world, request.Station, request.InputSlot, out var inside) || !inside.EqualsExact(p.Current)) return "분해대에 넣어 둔 물건이 그 칸에서 바뀜; 분해하지 않음";
-            return ResumeWhy(world, player, s, p, SalvageGoal()) ?? SalvageRoomWhy(world, player, request, false);
-        }
-        if (p != null) return "기존 자기 분해 요청/투입물의 처리가 남아 있음";
-        return SalvagePutReady(world, player, request, s);
-    }
-    internal static PendingHandle BeginSalvage(World world, Entity player, MaintenanceRequest request)
-    {
-        var s = Sync(world, player);
-        if (EndedFor(s, request.Selection?.Goal as AIGoal) != null) return null;
-        if (request.Resume) return s.Salvage != null && s.Salvage.Run == request.PendingRun && s.Salvage.PutConfirmed && s.Salvage.PostedKind == "put" ? new PendingHandle(s.Salvage) : null;
-        if (s.Salvage != null || s.Repair != null || s.Pending != null && s.Pending.Posted && QueueReady(world, player, s.Pending, false) != null) return null;
-        var p = new Pending { Run = ++s.NextRun, Request = request, Current = request.BeforeItem };
-        request.PendingRun = p.Run; s.Salvage = p;
-        return new PendingHandle(p);
-    }
-    internal static string SalvageLive(World world, Entity player, MaintenanceRequest request)
-    {
-        if (!ReferenceEquals(request.World, world) || request.Player != player || request.Owner != AIAgent.Cur.Id) return "분해 실행 중 월드/캐릭터/플레이어 신원 변경";
-        if (!Station(world, player, request.Station, ObjectID.SalvageAndRepairStation, out var tile, out _, out string why) || math.any(tile != request.Tile)) return why ?? "분해대 위치 변경";
-        return math.distance(AIBody.Pos(world, player).xz, (float2)tile) > AICraft.StationRange ? "분해 중 시설 거리 이탈" : null;
-    }
-    // What this run does next (AIMaintenanceRules.SalvageNext) from what is seen now; why = the words of a wait or a refusal.
-    internal static string SalvageStep(World world, Entity player, MaintenanceRequest request, PendingHandle handle, out string why)
-    {
-        var p = handle.Value; var s = Sync(world, player); why = null;
-        ObserveSalvagePut(world, player, p);
-        string waiting = p.Posted ? QueueReady(world, player, p, false) : null;
-        var f = new AIMaintenanceRules.SalvageFacts
-        {
-            Closed = EndedFor(s, request.Selection?.Goal as AIGoal) != null,
-            GoalNames = GoalNames(request),
-            PutPosted = p.Posted || p.PutConfirmed,
-            PutProcessed = p.PostedKind != "put" || waiting == null,
-            PutSeen = p.PutConfirmed,
-            ExactInStation = AIInventory.Read(world, request.Station, request.InputSlot, out var inside) && inside.EqualsExact(p.Current),
-            SalvagePosted = p.PostedKind == "salvage",
-            SalvageProcessed = p.PostedKind == "salvage" && waiting == null,
-        };
-        string room = f.SalvagePosted ? null : SalvageRoomWhy(world, player, request, !f.PutPosted);
-        f.Room = room == null;
-        if (f.SalvagePosted && f.SalvageProcessed) SalvageSeen(world, player, p, out f.ItemGone, out f.ScrapUp);
-        string step = AIMaintenanceRules.SalvageNext(f);
-        switch (step)
-        {
-            case AIMaintenanceRules.StepWaitPut: case AIMaintenanceRules.StepWaitSalvage: why = waiting ?? "요청 처리 미확인"; break;
-            case AIMaintenanceRules.StepRefuseClosed: why = EndedFor(s, request.Selection?.Goal as AIGoal)?.Fact + " 이 목표로는 다시 넣거나 분해하지 않음"; break;
-            case AIMaintenanceRules.StepRefuseGoal: why = f.PutSeen ? "분해 목표(item·slot)가 바뀜; 분해하지 않음(물건은 분해대 칸에 남음; 분해대 가까이에서 프로그램이 자동으로 가방에 되찾음)" : "분해 목표(item·slot)가 바뀜; 분해하지 않음"; break;
-            case AIMaintenanceRules.StepRefuseRoom: why = room + (f.PutSeen ? "(물건은 분해대 칸에 남음; 다른 목표로 가방을 비우는 동안 프로그램이 물건을 가방 빈칸으로 되찾음 — 비운 뒤 같은 item·slot으로 다시 분해)" : ""); break;
-            case AIMaintenanceRules.StepRefuseChanged: why = "분해대 칸의 물건이 넣은 것과 다름; 분해하지 않음"; break;
-        }
-        return step;
-    }
-    // Step 1: the normal MoveAmount of the exact item from the bag slot into the chosen empty station slot (what dragging
-    // it into the station's window sends). Posted once; ObserveSalvagePut tells when both sides show it.
-    internal static bool SalvagePut(World world, Entity player, MaintenanceRequest request, PendingHandle handle, out string why)
-    {
-        var p = handle.Value; var s = Sync(world, player);
-        if (!ReferenceEquals(s.Salvage, p)) { why = "자기 분해 기록이 바뀜; 넣지 않음"; return false; }
-        if (p.Posted) { why = "이미 게시한 분해 요청이 있음; 다시 넣지 않음"; return false; }
-        if (EndedFor(s, request.Selection?.Goal as AIGoal) != null) { why = "이 목표의 분해 요청은 이미 나갔음; 다시 넣지 않음"; return false; }
-        why = SalvagePutReady(world, player, request, s); if (why != null) return false;
-        if (!SalvageInventory(world, request.Station, out int start, out int size, out why)) return false;
-        why = AIInventory.Gate(world, player); if (why != null) return false;
-        var move = new AIInventoryMove { mode = "salvage_put", key = request.Key + ":put", label = "정확 물건 분해대 빈칸 투입1", fromEntity = player, toEntity = request.Station, from = request.SourceSlot, to = request.InputSlot, count = 1, beforeFrom = request.BeforeItem, beforeTo = request.BeforeInput, chest = request.Station, goal = null, maintenance = request };
-        why = Barrier(world, player, s.Pending, move); if (why != null) return false;
-        var change = Create.MoveAmount(player, request.SourceSlot, request.Station, request.InputSlot, start + size, 1, false);
-        if (!AICraft.QueueInventoryChange(world, player, change, out var tick, out why)) return false;
-        p.PutMove = move;
-        p.RecordPost(tick, change, "put");
-        p.Observation = "분해대 투입 요청 게시; 처리/양쪽 이동 미확인";
-        return true;
-    }
-    // The put as seen: the request was processed and the chosen station slot holds exactly the item — the bag slot lost it (both
-    // sides counted) or, 실기 결함 후보 1 (2026-11-26, PL:2478), the bag slot no longer holds it because something else filled it right
-    // after the put (AIMaintenanceRules.SalvagePutSeen). Then the record stays "put" (the item is in the station): the same goal
-    // salvages it on, any other goal has it taken back by the code (AutoTake), and the report says so.
-    private static void ObserveSalvagePut(World world, Entity player, Pending p)
-    {
-        if (p.PutConfirmed || !p.Posted || p.PostedKind != "put" || p.PutMove == null || QueueReady(world, player, p, false) != null) return;
-        bool both = p.PutMove.ObservedAmount(world, pendingMaintenance: true) == 1;
-        bool inStation = AIInventory.Read(world, p.Request.Station, p.Request.InputSlot, out var put) && p.PutMove.MatchesEquipmentReceipt(put);
-        bool stillInBag = AIInventory.Read(world, player, p.Request.SourceSlot, out var from) && from.EqualsExact(p.Request.BeforeItem);
-        if (AIMaintenanceRules.SalvagePutSeen(both, inStation, stillInBag))
-            p.ConfirmSalvagePut(put, both ? null : $"투입 확인: 분해대 칸 {p.Request.InputSlot}에 넣은 물건 그대로 있음(가방 칸 {p.Request.SourceSlot}은 그새 {AIInventory.Text(from)}(으)로 바뀜)");
-    }
-    // The put request was processed and the move is not seen: the record ends with what is seen (no retry, no salvage).
-    internal static string SalvagePutFailed(World world, Entity player, PendingHandle handle) => SalvagePutFailed(world, player, Sync(world, player), handle.Value);
-    private static string SalvagePutFailed(World world, Entity player, State s, Pending p)
-    {
-        bool untouched = AIInventory.Read(world, player, p.Request.SourceSlot, out var from) && from.EqualsExact(p.Request.BeforeItem);
-        string fact = untouched ? "분해대 투입 요청은 처리됐지만 물건이 가방 칸에 그대로 있음(이동 없음); 분해하지 않음"
-            : $"분해대 투입 요청은 처리됐지만 고른 분해대 칸 {p.Request.InputSlot}에서 물건을 확인하지 못함(가방 칸 {p.Request.SourceSlot}은 바뀜; {p.Request.Where}의 보관 칸을 직접 확인); 분해 요청 없음";
-        if (ReferenceEquals(s.Salvage, p)) s.Salvage = null;
-        SettledResult(s, p, fact);
-        return fact;
-    }
-    // Step 2: the game's salvage inventory change on the one station slot that holds the confirmed item. Never repeated:
-    // from here on the goal it was posted for is closed for any further put or request (SalvageEnd).
-    internal static bool PostSalvage(World world, Entity player, MaintenanceRequest request, PendingHandle handle, out string why)
-    {
-        var p = handle.Value; var s = Sync(world, player);
-        if (!ReferenceEquals(s.Salvage, p)) { why = "자기 분해 기록이 바뀜; 분해 요청 없음"; return false; }
-        if (p.PostedKind != "put") { why = "이미 게시한 분해대 요청이 있음; 다시 요청하지 않음"; return false; }
-        var g = SalvageGoal();
-        // 검수(2026-11-15): whether the request goes out is AIMaintenanceRules.SalvagePostWhy; M2: the last usable pick /
-        // weapon is looked at again here (the item sits in the station, so the bag is counted without it), resume or not
-        bool names = GoalNames(request);
-        bool exact = g != null && AIInventory.Read(world, request.Station, request.InputSlot, out var inside) && inside.EqualsExact(p.Current) && inside.objectID == g.item;
-        why = AIMaintenanceRules.SalvagePostWhy(new AIMaintenanceRules.SalvagePostFacts
-        {
-            GoalNames = names, Closed = EndedFor(s, g) != null,
-            Station = SalvageLive(world, player, request) ?? (SalvageInventory(world, request.Station, out _, out _, out string inventoryWhy) ? null : inventoryWhy) ?? AIInventory.Gate(world, player),
-            PutSeen = p.PutConfirmed, PrevProcessed = QueueReady(world, player, p, false) == null, ExactInStation = exact,
-            Kind = exact ? SalvageKind(world, p.Current) : null,
-            Room = SalvageRoomWhy(world, player, request, false),
-            LastTool = exact ? LastTool(world, player, -1, p.Current) : null,
-        });
-        if (why != null) return false;
-        p.MaterialsBefore.Clear(); var held = Main(world, player);
-        held.TryGetValue(ObjectID.ScrapPart, out int scrap); p.MaterialsBefore[ObjectID.ScrapPart] = scrap;
-        foreach (var part in request.Parts) { held.TryGetValue(part.item, out int n); p.MaterialsBefore[part.item] = n; }
-        var data = Create.SalvageAll(request.Station, player, AIBody.Pos(world, player), request.InputSlot, 1);
-        if (!AICraft.QueueInventoryChange(world, player, data, out var tick, out why)) return false;
-        p.Request.ExpectedScrap = request.ExpectedScrap;
-        if (!ReferenceEquals(p.Request, request)) { p.Request.Parts.Clear(); p.Request.Parts.AddRange(request.Parts); }
-        p.RecordPost(tick, data, "salvage");
-        p.Observation = "분해 요청 게시; 소비/물건·가방 변화 미확인";
-        s.SalvageEnded = new SalvageEnd { Goal = g, Stage = 0, Where = request.Where, Fact = $"이 목표의 분해 요청은 이미 게시됨({AIInventory.Text(p.Current)}, {request.Where} 칸 {request.InputSlot}); 처리·결과 확인 대기." };
-        return true;
-    }
-    // What is seen after the salvage request: the item left the station slot / the bag's ScrapPart went up.
-    private static void SalvageSeen(World world, Entity player, Pending p, out bool gone, out bool scrapUp)
-    {
-        gone = AIInventory.Read(world, p.Request.Station, p.Request.InputSlot, out var inside) && !SameObject(inside, p.Current);
-        var now = Main(world, player); now.TryGetValue(ObjectID.ScrapPart, out int after); p.MaterialsBefore.TryGetValue(ObjectID.ScrapPart, out int before);
-        scrapUp = after > before;
-    }
-    private static bool ConfirmSalvage(World world, Entity player, Pending p, out string fact, out bool read, out bool gone, out bool exact)
-    {
-        var request = p.Request;
-        read = AIInventory.Read(world, request.Station, request.InputSlot, out var inside);
-        gone = read && !SameObject(inside, p.Current);
-        exact = read && inside.EqualsExact(p.Current);
-        var now = Main(world, player); now.TryGetValue(ObjectID.ScrapPart, out int after); p.MaterialsBefore.TryGetValue(ObjectID.ScrapPart, out int before);
-        int confirmed = AIMaintenanceRules.SalvageConfirmed(gone, before, after);
-        var parts = new List<string>();
-        foreach (var part in request.Parts)
-        {
-            if (part.item == ObjectID.ScrapPart) continue;
-            p.MaterialsBefore.TryGetValue(part.item, out int b); now.TryGetValue(part.item, out int a);
-            parts.Add($"{part.item} {b}→{a}(예상 +{(part.min == part.max ? part.min.ToString() : part.min + "~" + part.max)})");
-        }
-        // 검수(2026-11-15) M1: the reason of "gone, ScrapPart not up" from what is seen now (AIMaintenanceRules.SalvageNoScrapWhy),
-        // not always a full bag — room was looked at right before the request
-        string noScrap = "";
-        if (gone && after <= before)
-        {
-            bool roomNow = SalvageRoomWhy(world, player, new MaintenanceRequest { ExpectedScrap = request.ExpectedScrap, SourceSlot = -1 }, false) == null;
-            noScrap = "; " + AIMaintenanceRules.SalvageNoScrapWhy(roomNow, inside.objectID == ObjectID.None, AIInventory.Text(inside));
-        }
-        fact = $"분해 대상 {AIInventory.Text(p.Current)}: 분해대 칸 {request.InputSlot}{(gone ? "에서 사라짐 확인" : exact ? "에 넣은 그대로 있음(분해되지 않음)" : read ? "에 같은 물건이 있으나 넣은 때와 상태가 다름(직접 확인)" : " 미관측")}; ScrapPart 가방·파우치 {before}→{after}(예상 +{request.ExpectedScrap})"
-            + (parts.Count == 0 ? "" : "; 재료 " + string.Join(", ", parts))
-            + noScrap;
-        return confirmed == 1;
-    }
-    // The processed salvage request is settled once, by the running skill or by the observer: the record ends, and the
-    // goal it was posted for is marked done (seen change) or unconfirmed (closed as it is by AIGoals.CheckDone) — in
-    // both cases that goal never puts or posts again.
-    internal static bool SettleSalvage(World world, Entity player, PendingHandle handle, out string fact) => SettleSalvage(world, player, Sync(world, player), handle.Value, out fact);
-    private static bool SettleSalvage(World world, Entity player, State s, Pending p, out string fact)
-    {
-        bool done = ConfirmSalvage(world, player, p, out fact, out bool read, out bool gone, out bool exact);
-        // 검수(2026-11-15) M1: the item seen exactly as put, still in the station slot — the record stays as "put and left
-        // there", so the take back (ReturnCandidate) is offered; the goal is still closed and never posts again
-        string settle = AIMaintenanceRules.SalvageSettle(done, read, gone, exact);
-        bool keep = settle == AIMaintenanceRules.SettleKeepPut;
-        string result = (done ? "분해 대상 사라짐과 가방의 폐품 조각 증가 확인. "
-            : keep ? $"분해 요청은 처리됐으나 물건이 분해대 칸 {p.Request.InputSlot}에 넣은 그대로 남음(분해되지 않음; 완료로 치지 않고 이 목표를 닫음; 같은 목표로 다시 분해하지 않음). 물건은 분해대 가까이에서 프로그램이 자동으로 가방에 되찾음. "
-            : "분해 요청은 처리됐으나 결과 확인이 완전하지 않음(완료로 치지 않고 이 목표를 닫음; 같은 item·slot으로 이어서 분해하지 않음). ") + fact;
-        if (s.SalvageEnded != null && s.SalvageEnded.Stage == 0) { s.SalvageEnded.Stage = done ? 1 : 2; s.SalvageEnded.Fact = result; }
-        if (ReferenceEquals(s.Salvage, p))
-        {
-            if (keep) p.RetainSalvageInput();
-            else s.Salvage = null;
-        }
-        SettledResult(s, p, result, ReferenceEquals(s.SalvageEnded?.Goal, AIGoals.Goal)); fact = result;
-        return done;
+        return list;
     }
 
-    // ---- 검수 고칠 것 4: an item put into the station and left there is taken back to the bag (not salvaged)
-    private static bool ReturnOffered(World world, Entity player, State s)
+    // Returns true when an in-view station is within station range or reachable by a walk-only route without digging.
+    internal static bool CanActAtVisibleStation(World world, Entity player, ObjectID stationId, int2 tile)
     {
-        var p = s.Salvage; if (p == null) return false;
-        return AIMaintenanceRules.SalvageOfferReturn(p.PutConfirmed && p.PostedKind == "put", p.PostedKind == "salvage", p.Posted && QueueReady(world, player, p, false) != null, ResumesIt(world, player, s, p, SalvageGoal()));
+        float dist = math.distance(AIBody.Pos(world, player).xz, (float2)tile);
+        if (dist <= AICraft.StationRange) return true;
+        var stands = AICraft.StandTilesFor(world, player, new AIMemory.Station { id = stationId, tile = tile });
+        bool walkRoute = AIApproach.FirstCached(world, player, stands, out _, out _, walkOnly: true) != null;
+        return AIMaintenanceScript.CanActAtVisible(dist, AICraft.StationRange, walkRoute);
     }
-    // Offered under any goal (AIGoalFeatures) while the current goal is not this item's salvage: the action model takes the
-    // item back; then another salvage goal is free to run.
-    public static AICandidate ReturnCandidate(World world, Entity player, AIObservation observation)
+
+    // Shared server-authoritative pre-check used by both script candidate loading and destination approach probing.
+    internal static bool PreCheckGoalAction(
+        World world, Entity player, AIGoal g,
+        out StepWhy blockKind, out string blockWhy, out List<string> relatedItems,
+        out bool postedWaiting, out bool upgradePendingHold, out string upgradePendingItem,
+        out bool allSkippedFull, out bool readFailed, out int readFailCount,
+        out bool unconfirmedLimit, bool countReadFailure = true)
     {
-        if (!States.TryGetValue(AIAgent.Cur, out var known) || known.Salvage == null) return null;
-        var s = Sync(world, player); ObservePending(world, player, s);
-        var p = s.Salvage;
-        if (p == null || !ReturnOffered(world, player, s)) return null;
-        if (!Station(world, player, p.Request.Station, ObjectID.SalvageAndRepairStation, out var tile, out _, out _) || math.any(tile != p.Request.Tile)) return null;
-        if (!AIInventory.Read(world, p.Request.Station, p.Request.InputSlot, out var inside) || !inside.EqualsExact(p.Current)) return null;
-        if (AIInventory.Destination(world, player, p.Current, true, out int room) < 0 || room < 1) return null;
-        var request = new MaintenanceRequest { Mode = "salvage_return", World = world, Owner = AIAgent.Cur.Id, Player = player, PendingRun = p.Run, SourceSlot = p.Request.SourceSlot, BeforeItem = p.Current, Station = p.Request.Station, Tile = tile, Where = p.Request.Where, InputSlot = p.Request.InputSlot };
-        request.Key = $"maintain:salvage_return:{player.Index}.{player.Version}:p{p.Run}";
-        float3 pos = observation != null ? observation.pos : AIBody.Pos(world, player);
-        return new AICandidate { kind = "maintain", key = request.Key, entity = request.Station, tile = tile, itemId = p.Current.objectID, itemVariation = p.Current.variation, itemCount = 1, maintenance = request, progress = false,
-            desc = $"분해대에 넣어 둔 물건 되찾기 — {request.Where} 칸 {request.InputSlot}의 {AIInventory.Text(p.Current)}을(를) 가방으로 되돌림(분해하지 않음). 지금 목표는 이 물건의 분해가 아니며, 되찾기 전에는 다른 분해를 시작할 수 없음. 거리 {math.distance(pos.xz, (float2)tile):F1}칸. 정상 이동 요청1회; 양쪽 변화로 확인" };
-    }
-    // 분해대 되찾기 자동 (2026-11-25, 사용자 결정 "코드가 할 수 있는 간단한 일은 코드가 한다"; AIBrain.SalvTake.cs): the brain's
-    // step-boundary look. The facts of the put record, the goal now (ResumesIt), the station and the bag are read here,
-    // AIMaintenanceRules.AutoTake judges them, and the verdict's words go on the record (the report's salvage line). On "go"
-    // the take is ReturnCandidate's — the same request, skill and guards as the decision model's '되찾기' choice.
-    // on / busy / hostStopped: the brain's (the switch; a skill runs, a fight, a menu …; the host's /ai stop with no goal since);
-    // danger: AIBaseTidyRun.Danger, read only when everything else says go (an observation; 재검수 하-R3: its own verdict and words).
-    // null when nothing is started now.
-    public static AICandidate AutoTake(World world, Entity player, float now, bool on, bool busy, bool hostStopped, Func<bool> danger, out string verdict, out long run)
-    {
-        verdict = AIMaintenanceRules.AutoTakeNone; run = 0;
-        if (!States.TryGetValue(AIAgent.Cur, out var known) || known.Salvage == null) return null;   // one dictionary lookup without a record
-        var s = Sync(world, player); ObservePending(world, player, s);
-        var p = s.Salvage; if (p == null) return null;
-        run = p.Run;
-        bool seen = Station(world, player, p.Request.Station, ObjectID.SalvageAndRepairStation, out var tile, out _, out _) && !math.any(tile != p.Request.Tile);
-        bool there = seen && AIInventory.Read(world, p.Request.Station, p.Request.InputSlot, out var inside) && inside.EqualsExact(p.Current);
-        bool bagRoom = AIInventory.Destination(world, player, p.Current, true, out int room) >= 0 && room >= 1;
-        int rev = AIGoals.GoalRevision;
-        var f = new AIMaintenanceRules.AutoTakeFacts
+        blockKind = StepWhy.None; blockWhy = ""; relatedItems = null;
+        postedWaiting = false; upgradePendingHold = false; upgradePendingItem = "";
+        allSkippedFull = false; readFailed = false; readFailCount = 0; unconfirmedLimit = false;
+
+        if (g == null || !g.IsReal || g.kind != GoalKind.Maintenance || !AIMaintenanceRules.Mode(g.mode))
         {
-            On = on, Busy = busy, HostStopped = hostStopped,
-            PutSeen = p.PutConfirmed && p.PostedKind == "put", SalvagePosted = p.PostedKind == "salvage", InFlight = p.Posted && QueueReady(world, player, p, false) != null,
-            GoalResumes = ResumesIt(world, player, s, p, SalvageGoal()),   // the one rule of the choice, the revalidation and the model's take-back offer
-            StationSeen = seen, ItemThere = there, BagRoom = bagRoom,
-            Dist = math.distance(AIBody.Pos(world, player).xz, (float2)p.Request.Tile),
-            Fails = AIMaintenanceRules.AutoTakeFailsNow(p.AutoFails, p.AutoFailRev, rev),   // 검수 하-4: a new goal counts again
-            FailsAll = p.AutoFailsAll, SinceFail = p.AutoFailsAll > 0 ? now - p.AutoFailAt : 0f,   // 재검수 하-R2: the wait and the cap over every goal
-            LetGos = AIMaintenanceRules.AutoTakeFailsNow(p.AutoLetGos, p.AutoLetGoRev, rev), SinceLetGo = p.AutoLetGos > 0 ? now - p.AutoLetGoAt : 0f,   // 재검수 하-R1
-        };
-        verdict = AIMaintenanceRules.AutoTake(f);
-        if (verdict == AIMaintenanceRules.AutoTakeGo && danger != null && danger()) { f.Danger = true; verdict = AIMaintenanceRules.AutoTake(f); }
-        p.AutoNote = AIMaintenanceRules.AutoTakeNote(verdict, f.Dist, seen, p.AutoLastFail);
-        if (verdict != AIMaintenanceRules.AutoTakeGo) return null;
-        var c = ReturnCandidate(world, player, null);
-        if (c == null) { verdict = AIMaintenanceRules.AutoTakeNone; p.AutoNote = ""; }
-        return c;
-    }
-    // The brain's take skill for that put failed (AIMaintenanceRules.AutoTakeEndCounts: a cancel — a goal change, /ai stop, a
-    // reconnect, a fight — is no failure; the time limit is one): counted under the goal of now and over every goal, so the next
-    // try waits (AutoTakeRetrySeconds from this failure, any goal) and the code stops after AutoTakeMaxFails for this goal or
-    // AutoTakeMaxFailsAll for this put. A settled record (taken back, or gone from the slot) is no longer there: nothing to count.
-    public static void AutoTakeFailed(World world, Entity player, long run, string why, float now)
-    {
-        if (!States.TryGetValue(AIAgent.Cur, out var s) || s.Salvage == null || s.Salvage.Run != run) return;
-        var p = s.Salvage;
-        p.AutoFails = AIMaintenanceRules.AutoTakeFailsNow(p.AutoFails, p.AutoFailRev, AIGoals.GoalRevision) + 1; p.AutoFailRev = AIGoals.GoalRevision; p.AutoFailsAll++; p.AutoFailAt = now; p.AutoLastFail = string.IsNullOrEmpty(why) ? "이유 없음" : why.Length > 60 ? why.Substring(0, 60) : why;
-        p.AutoNote = AIMaintenanceRules.AutoTakeNote(p.AutoFailsAll >= AIMaintenanceRules.AutoTakeMaxFailsAll ? AIMaintenanceRules.AutoTakeGaveUpAll : p.AutoFails >= AIMaintenanceRules.AutoTakeMaxFails ? AIMaintenanceRules.AutoTakeGaveUp : AIMaintenanceRules.AutoTakeWait, 0f, true, p.AutoLastFail);
-    }
-    // 재검수 하-R1: the brain let the code's take go for danger / a fight (no failure): no start for AutoTakeLetGoWaitSeconds, and the
-    // code stops for this goal after AutoTakeMaxLetGos (an enemy that never comes near the station's way cannot make it walk back and forth)
-    public static void AutoTakeLetGo(long run, float now)
-    {
-        if (!States.TryGetValue(AIAgent.Cur, out var s) || s.Salvage == null || s.Salvage.Run != run) return;
-        var p = s.Salvage;
-        p.AutoLetGos = AIMaintenanceRules.AutoTakeFailsNow(p.AutoLetGos, p.AutoLetGoRev, AIGoals.GoalRevision) + 1; p.AutoLetGoRev = AIGoals.GoalRevision; p.AutoLetGoAt = now;
-        p.AutoNote = AIMaintenanceRules.AutoTakeNote(p.AutoLetGos >= AIMaintenanceRules.AutoTakeMaxLetGos ? AIMaintenanceRules.AutoTakeLetGoOut : AIMaintenanceRules.AutoTakeLetGoWait, 0f, true, p.AutoLastFail);
-    }
-    private static string ReturnStale(World world, Entity player, MaintenanceRequest request, State s)
-    {
-        var p = s.Salvage;
-        if (p == null || p.Run != request.PendingRun || !p.PutConfirmed || p.PostedKind == "salvage") return "되찾을 분해대 투입 기록이 바뀜(이미 정리됐거나 분해 요청이 나감)";
-        if (p.PostedKind == "take") return null;   // posted by the running skill: it waits for the result
-        if (ResumesIt(world, player, s, p, SalvageGoal())) return "현재 목표가 이 물건의 분해를 이어 감; 되찾지 않음";
-        if (QueueReady(world, player, p, false) != null) return "직전 자기 분해대 요청 처리 미확인";
-        if (!Station(world, player, request.Station, ObjectID.SalvageAndRepairStation, out var t, out _, out string reason) || math.any(t != request.Tile)) return reason ?? "분해대 위치 변경";
-        string gate = AIInventory.Gate(world, player); if (gate != null) return gate;
-        return AIInventory.Read(world, request.Station, request.InputSlot, out var inside) && inside.EqualsExact(p.Current) ? null : "분해대에 넣어 둔 물건이 그 칸에서 바뀜";
-    }
-    internal static bool ReturnTake(World world, Entity player, MaintenanceRequest request, out string why)
-    {
-        var s = Sync(world, player); var p = s.Salvage;
-        why = ReturnStale(world, player, request, s); if (why != null) return false;
-        if (p.PostedKind != "put") { why = "이미 되찾기 요청을 게시함"; return false; }
-        if (math.distance(AIBody.Pos(world, player).xz, (float2)request.Tile) > AICraft.StationRange) { why = "되찾기 직전 시설 거리 이탈"; return false; }
-        int slot = RecoveryDestination(world, player, request.SourceSlot, p.Current, out int room);
-        if (slot < 0 || room < 1 || !AIInventory.Read(world, player, slot, out var before) || before.objectID != ObjectID.None) { why = "가방에 되찾을 빈칸 없음; 분해대 칸에 그대로 둠"; return false; }
-        var move = new AIInventoryMove { mode = "salvage_take", key = request.Key + ":take", label = "분해대 칸에서 가방으로 되찾기1", fromEntity = request.Station, toEntity = player, from = request.InputSlot, to = slot, count = 1, beforeFrom = p.Current, beforeTo = before, chest = request.Station, goal = null, maintenance = request };
-        why = Barrier(world, player, s.Pending, move); if (why != null) return false;
-        var change = Create.MoveAmount(request.Station, request.InputSlot, player, slot, AIInventory.InventoryEnd(world, player, slot), 1, false);
-        if (!AICraft.QueueInventoryChange(world, player, change, out var tick, out why)) return false;
-        p.TakeMove = move;
-        p.RecordPost(tick, change, "take");
-        p.Observation = "되찾기 요청 게시; 처리/양쪽 이동 미확인";
+            blockKind = StepWhy.Stalled; blockWhy = "유효한 정비 목표가 아님";
+            return false;
+        }
+        var s = Sync(world, player);
+        ObservePending(world, player, s);
+
+        if (s.Repair != null) { postedWaiting = true; return true; }
+        if (s.Pending != null && s.Pending.Posted && QueueReady(world, player, s.Pending, false) != null) { postedWaiting = true; return true; }
+        if (s.Salvage != null && s.Salvage.Posted && QueueReady(world, player, s.Salvage, false) != null) { postedWaiting = true; return true; }
+
+        switch (g.mode)
+        {
+            case "recover":
+                if (s.Pending == null || !s.Pending.PutConfirmed)
+                {
+                    blockKind = StepWhy.Stalled;
+                    blockWhy = "현재 회수할 자기 투입 pending 물품 없음";
+                    return false;
+                }
+                if (s.Pending.Lost != null)
+                {
+                    blockKind = StepWhy.Stalled;
+                    blockWhy = LostText(s.Pending);
+                    relatedItems = s.Pending.Current.objectID != ObjectID.None ? new List<string> { s.Pending.Current.objectID.ToString() } : null;
+                    return false;
+                }
+                if (AIInventory.UpgradeSlot(world, player) != s.Pending.Request.InputSlot)
+                {
+                    blockKind = StepWhy.Stalled;
+                    blockWhy = "자기 업그레이드 칸 위치가 바뀜";
+                    return false;
+                }
+                return true;
+
+            case "upgrade":
+                if (s.Pending != null)
+                {
+                    if (s.Pending.Upgraded && SameOriginalGoal(s.Pending)) return true;
+                    upgradePendingHold = true;
+                    upgradePendingItem = s.Pending.Current.objectID != ObjectID.None ? s.Pending.Current.objectID.ToString() : "";
+                    blockKind = StepWhy.Stalled;
+                    blockWhy = "기존 미회수 강화 물품이 자기 업그레이드 칸에 남아 있음 — recover로 회수 뒤 다시 강화";
+                    return false;
+                }
+                if (g.slot < 0)
+                {
+                    blockKind = StepWhy.Stalled;
+                    blockWhy = "업그레이드 대상 슬롯이 지정되지 않음";
+                    relatedItems = g.item != ObjectID.None ? new List<string> { g.item.ToString() } : null;
+                    return false;
+                }
+                if (!Eligible(world, player, g.slot, "upgrade", out var upItem, out _))
+                {
+                    blockKind = StepWhy.Stalled;
+                    blockWhy = "선택 슬롯의 장비가 업그레이드 대상이 아님";
+                    relatedItems = g.item != ObjectID.None ? new List<string> { g.item.ToString() } : null;
+                    return false;
+                }
+                string upChanged = AIMaintenanceRules.SlotItemChanged(g.item == ObjectID.None ? "" : g.item.ToString(), upItem.objectID.ToString(), g.slot);
+                if (upChanged != null)
+                {
+                    blockKind = StepWhy.Stalled; blockWhy = upChanged;
+                    relatedItems = new List<string> { upItem.objectID.ToString() };
+                    return false;
+                }
+                int upSlot = AIInventory.UpgradeSlot(world, player);
+                if (upSlot < 0 || !AIInventory.Read(world, player, upSlot, out var curUp) || curUp.objectID != ObjectID.None)
+                {
+                    blockKind = StepWhy.Stalled;
+                    blockWhy = upSlot < 0 ? "플레이어 업그레이드 칸(UpgradeSlotCD) 없음" : "자기 업그레이드 칸에 이미 물품이 있음; 옮기거나 자기 pending으로 채택하지 않음";
+                    relatedItems = new List<string> { upItem.objectID.ToString() };
+                    return false;
+                }
+                if (AIInventory.Destination(world, player, upItem, true, out int upRoom) < 0 || upRoom < 1)
+                {
+                    blockKind = StepWhy.Stalled;
+                    blockWhy = "업그레이드 전 main 가방 회수 공간 없음";
+                    relatedItems = new List<string> { upItem.objectID.ToString() };
+                    return false;
+                }
+                if (!AIInventory.CanRemove(world, player, g.slot))
+                {
+                    blockKind = StepWhy.Stalled;
+                    blockWhy = "선택 장비 출발 슬롯 꺼내기 제한";
+                    relatedItems = new List<string> { upItem.objectID.ToString() };
+                    return false;
+                }
+                string capWhy = AIInventory.CapacityAfterRemoval(world, player, g.slot);
+                if (capWhy != null)
+                {
+                    blockKind = StepWhy.Stalled; blockWhy = capWhy;
+                    relatedItems = new List<string> { upItem.objectID.ToString() };
+                    return false;
+                }
+                return true;
+
+            case "salvage":
+            {
+                var sg = SalvageGoal();
+                if (sg == null)
+                {
+                    blockKind = StepWhy.Stalled;
+                    blockWhy = AIMaintenanceRules.SalvageForm(g.item == ObjectID.None ? null : g.item.ToString(), g.slot);
+                    return false;
+                }
+                var ended = EndedFor(s, sg);
+                if (ended != null)
+                {
+                    if (ended.Stage == 0) { postedWaiting = true; return true; }
+                    return true;
+                }
+                if (s.Salvage != null)
+                {
+                    if (!s.Salvage.PutConfirmed || s.Salvage.PostedKind != "put") { postedWaiting = true; return true; }
+                    string rWhy = ResumeWhy(world, player, s, s.Salvage, sg);
+                    if (rWhy != null)
+                    {
+                        blockKind = StepWhy.Stalled;
+                        blockWhy = SalvageText(s.Salvage) + "; " + rWhy;
+                        relatedItems = new List<string> { sg.item.ToString() };
+                        return false;
+                    }
+                    return true;
+                }
+                string sWhy = SalvageSlot(world, player, sg.slot, sg.item.ToString(), sg.slot, out var sItem) ?? PinWhy(s, sg, sItem);
+                if (sWhy != null)
+                {
+                    blockKind = StepWhy.Stalled; blockWhy = sWhy;
+                    relatedItems = new List<string> { sg.item.ToString() };
+                    return false;
+                }
+                return true;
+            }
+
+            case "repair":
+            {
+                if (s.RepairGoal == null || s.RepairGoal.GoalRev != AIGoals.GoalRevision)
+                    OnGoalSet(world, player, g);
+                string itemFilter = g.item != ObjectID.None ? g.item.ToString() : "";
+                return AIMaintenanceScript.AdvanceRepairQueue(
+                    s.RepairGoal,
+                    g.slots,
+                    g.all,
+                    g.slot,
+                    itemFilter,
+                    countReadFailure,
+                    sl => ProbeRepairSlot(world, player, sl),
+                    () =>
+                    {
+                        var ranks = CollectRepairRanks(world, player, out bool anyRf);
+                        return (ranks, anyRf);
+                    },
+                    MaintenanceScriptParams.Default.MaxNoConfirmRetries,
+                    out allSkippedFull,
+                    out readFailed,
+                    out readFailCount,
+                    out unconfirmedLimit,
+                    out blockKind,
+                    out blockWhy,
+                    out relatedItems);
+            }
+        }
         return true;
     }
-    // null while the take request is not processed yet (wait = the words); then the record is settled: got = received.
-    internal static string ReturnSeen(World world, Entity player, MaintenanceRequest request, out bool settled, out bool got)
+
+    // Loads structured maintenance candidates and facts for StepArea("maintenance").Load.
+    internal static void ScriptLoadCandidates(
+        World world, Entity player, AIObservation observation, string currentKey,
+        AIGoal goal, AIBrain.MaintBuildBox box, List<AICandidate> candidates)
     {
-        var s = Sync(world, player); var p = s.Salvage; settled = false; got = false;
-        if (p == null || p.Run != request.PendingRun || p.PostedKind != "take") { settled = true; return s.LastResult; }
-        string waiting = QueueReady(world, player, p, false); if (waiting != null) return waiting;
-        settled = true; return SettleReturn(world, player, s, p, out got);
-    }
-    private static string SettleReturn(World world, Entity player, State s, Pending p, out bool got)
-    {
-        got = p.TakeMove != null && p.TakeMove.ObservedAmount(world, pendingMaintenance: true) == 1 && AIInventory.Read(world, player, p.TakeMove.to, out var received) && p.TakeMove.MatchesEquipmentReceipt(received);
-        if (got && AIInventory.Read(world, player, p.TakeMove.to, out var taken)) NoteGearMove(p.TakeMove.to, taken, GearSlotChangeKind.TakenFromStation);
-        string fact = got ? $"분해대 {p.Request.Where} 칸 {p.Request.InputSlot}에 넣어 둔 {AIInventory.Text(p.Current)}을(를) 가방 칸 {p.TakeMove.to}(으)로 되찾음(분해하지 않음; 양쪽 변화 확인)"
-            : $"분해대 되찾기 요청은 처리됐지만 양쪽 이동을 확인하지 못함({p.Request.Where}의 보관 칸과 가방을 직접 확인); 이 분해 기록을 마침";
-        if (ReferenceEquals(s.Salvage, p)) s.Salvage = null;
-        SettledResult(s, p, fact);
-        return fact;
-    }
-    private static void ObserveSalvage(World world, Entity player, State s)
-    {
-        var p = s.Salvage; if (p == null) return;
-        var em = world.EntityManager;
-        // the server makes a new entity when the station's chunk loads again: found by its tile and kind (as the forge, Rebind)
-        if (!AtTile(em, p.Request.Station, ObjectID.SalvageAndRepairStation, p.Request.Tile))
+        if (goal == null || box == null) return;
+        if (observation == null) observation = AIObservation.Take(world, player, false);
+        var s = Sync(world, player);
+
+        bool preOk = PreCheckGoalAction(world, player, goal,
+            out StepWhy preKind, out string preWhy, out var preRel,
+            out bool postedWaiting, out bool upgradePendingHold, out string upgradePendingItem,
+            out bool allSkippedFull, out bool readFailed, out int readFailCount,
+            out bool unconfirmedLimit, countReadFailure: true);
+
+        box.PostedWaiting = postedWaiting;
+        box.UpgradePendingHold = upgradePendingHold;
+        box.UpgradePendingWhy = preWhy;
+        box.UpgradePendingItem = upgradePendingItem;
+        box.AllSkippedFull = allSkippedFull;
+        box.ReadFailed = readFailed;
+        box.ReadFailCount = readFailCount;
+
+        if (postedWaiting || upgradePendingHold || allSkippedFull || readFailed) return;
+        if (!preOk)
         {
-            var found = FindAt(world, ObjectID.SalvageAndRepairStation, p.Request.Tile);
-            if (found != Entity.Null) { p.Request.Station = found; if (p.PutMove != null) { p.PutMove.toEntity = found; p.PutMove.chest = found; } }
-        }
-        bool running = AIBody.Current is SalvageSkill skill && skill.Status == SkillStatus.Running && skill.PendingRun == p.Run
-            || AIBody.Current is SalvageReturnSkill back && back.Status == SkillStatus.Running && back.PendingRun == p.Run;
-        if (running || !p.Posted) return;   // the running skill settles its own steps; an unposted intent is cleared by its Cleanup
-        if (QueueReady(world, player, p, false) != null) return;
-        // 검수 2절 (a): the salvage request was posted and its skill is gone — settled here by the same rule; the goal
-        // it was posted for is done or closed, never taken up again
-        if (p.PostedKind == "salvage") { SettleSalvage(world, player, s, p, out _); return; }
-        if (p.PostedKind == "take") { SettleReturn(world, player, s, p, out _); return; }
-        if (!p.PutConfirmed)
-        {
-            ObserveSalvagePut(world, player, p);
-            if (!p.PutConfirmed) SalvagePutFailed(world, player, s, p);
+            box.BlockedNow = true;
+            box.UnconfirmedLimitBlocked = unconfirmedLimit;
+            box.BlockedKind = preKind == StepWhy.None ? StepWhy.Stalled : preKind;
+            box.BlockedWhy = preWhy;
+            box.RelatedItems = preRel;
             return;
         }
-        // put and left there (the skill was stopped before the salvage request): still there?
-        if (AIInventory.Read(world, p.Request.Station, p.Request.InputSlot, out var inside) && !inside.EqualsExact(p.Current))
-        {
-            SettledResult(s, p, $"분해대 {p.Request.Where} 칸 {p.Request.InputSlot}에 넣어 둔 {AIInventory.Text(p.Current)}이(가) 그 칸에 없음(지금 {AIInventory.Text(inside)}; 누가 꺼냈거나 분해했을 수 있음, 직접 확인). 이 분해 기록을 마침");
-            s.Salvage = null;
-        }
-    }
-}
 
-public abstract class MaintenanceStationSkill : AISkill
-{
-    protected readonly MaintenanceRequest _request;
-    protected string _phase = "created";
-    private readonly string _arrivalPhase;
-    private readonly AINavigator _nav = new AINavigator();
-    internal long PendingRun => _request?.PendingRun ?? 0;
-    protected virtual bool NeedsStation => true;
+        if (goal.mode == "repair" && s.RepairGoal != null && s.RepairGoal.IsCompleted) return;
+        if (goal.mode == "salvage" && EndedFor(s, SalvageGoal()) != null) return;
 
-    protected MaintenanceStationSkill(MaintenanceRequest request, string name, string arrivalPhase)
-    {
-        _request = request; Name = name; Key = request?.Key ?? "maintain:missing"; _arrivalPhase = arrivalPhase;
-    }
-    public sealed override bool Start(World world, Entity player, float now)
-    {
-        string why = AIMaintenance.Stale(world, player, new AICandidate { maintenance = _request });
-        if (why != null) { Status = SkillStatus.Failed; Reason = why; return false; }
-        if (NeedsStation && math.distance(AIBody.Pos(world, player).xz, (float2)_request.Tile) > AICraft.StationRange)
-        {
-            _nav.Start(world, player, _request.Tile, AICraft.StationRange - 0.2f, now, _request.Station);
-            _phase = "approach";
-        }
-        else _phase = _arrivalPhase;
-        return true;
-    }
-    public sealed override BodyInput Tick(World world, Entity player, float now)
-    {
-        if (_phase == "approach")
-        {
-            var status = _nav.Tick(world, player, now, out float2 move);
-            if (status == NavStatus.Failed) return Finish(SkillStatus.Failed, _nav.FailWords(this, "정비 시설 접근 실패: "));
-            if (status != NavStatus.Arrived) return new BodyInput { move = move, slot = -1 };
-            _nav.Dispose(world); _phase = _arrivalPhase;
-        }
-        return WorkTick(world, player, now);
-    }
-    protected abstract BodyInput WorkTick(World world, Entity player, float now);
-    public override void Cleanup(World world) => _nav.Dispose(world);
-}
+        var existingKeys = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < candidates.Count; i++)
+            if (!string.IsNullOrEmpty(candidates[i].key)) existingKeys.Add(candidates[i].key);
 
-
-// 분해 (2026-11-11): one exact bag item → the station's empty slot (normal MoveAmount) → the game's salvage request on that
-// one slot → done when the item is seen gone and the bag's ScrapPart is seen up. Each request is posted once. What comes
-// next is AIMaintenanceRules.SalvageNext from what is seen now (AIMaintenance.SalvageStep).
-public sealed class SalvageSkill : MaintenanceStationSkill, ILifeResult
-{
-    private bool _putNoted;
-    private AIMaintenance.PendingHandle _pending;
-    public int RequestedWork => 1;
-    public int ConfirmedWork { get; private set; }
-    public int ConfirmedReceived { get; private set; }
-    public string ResultStage { get; private set; } = "미실행";
-    public SalvageSkill(MaintenanceRequest request) : base(request, "물건 분해", "revalidate") { }
-    protected override BodyInput WorkTick(World world, Entity player, float now)
-    {
-        if (_phase == "revalidate")
+        void AddMaintCand(AICandidate c, MaintRole role, string stWhere, int tSlot)
         {
-            string stale = AIMaintenance.Stale(world, player, new AICandidate { maintenance = _request });
-            if (stale != null) return Finish(SkillStatus.Failed, stale);
-            if (math.distance(AIBody.Pos(world, player).xz, (float2)_request.Tile) > AICraft.StationRange) return Finish(SkillStatus.Failed, "분해 요청 직전 시설 거리 이탈");
-            _pending = AIMaintenance.BeginSalvage(world, player, _request);
-            if (_pending == null) return Finish(SkillStatus.Failed, "다른 자기 정비 intent/pending이 이미 있거나 이 목표의 분해 요청이 이미 나갔음");
-            _phase = "run";
-        }
-        if (_pending == null) return BodyInput.Idle;
-        string step = AIMaintenance.SalvageStep(world, player, _request, _pending, out string why);
-        _phase = step;
-        // the posted salvage request is waited for and settled even when the station went out of reach meanwhile
-        if (step != AIMaintenanceRules.StepWaitSalvage && step != AIMaintenanceRules.StepDone && step != AIMaintenanceRules.StepUnconfirmed)
-        {
-            string live = AIMaintenance.SalvageLive(world, player, _request);
-            if (live != null) { AIMaintenance.Retain(world, player, _pending, live); ResultStage = live; return Finish(SkillStatus.Failed, live); }
-        }
-        switch (step)
-        {
-            case AIMaintenanceRules.StepPut:
-                if (!AIMaintenance.SalvagePut(world, player, _request, _pending, out why)) return Refuse(world, player, why);
-                ResultStage = "분해대 투입 요청1회 게시; 처리/양쪽 이동 확인 중";
-                return BodyInput.Idle;
-            case AIMaintenanceRules.StepWaitPut:
-            case AIMaintenanceRules.StepWaitSalvage:
-                ResultStage = why; ObserveOnce("salvage-" + step, why);
-                return BodyInput.Idle;
-            case AIMaintenanceRules.StepPutFailed:
-                why = AIMaintenance.SalvagePutFailed(world, player, _pending); ResultStage = why;
-                return Finish(SkillStatus.Failed, why);
-            case AIMaintenanceRules.StepPost:
-                if (!_request.Resume && !_putNoted) { _putNoted = true; Facts.Add("분해대 빈칸 투입1: 가방 칸 감소와 분해대 칸 증가 확인"); }
-                if (!AIMaintenance.PostSalvage(world, player, _request, _pending, out why)) return Refuse(world, player, why);
-                ResultStage = "분해 요청1회 게시; 처리/물건·가방 변화 확인 중";
-                return BodyInput.Idle;
-            case AIMaintenanceRules.StepDone:
-            case AIMaintenanceRules.StepUnconfirmed:
-                bool done = AIMaintenance.SettleSalvage(world, player, _pending, out string fact);
-                ConfirmedWork = done ? 1 : 0;
-                ResultStage = done ? "분해 대상 사라짐과 가방의 폐품 조각 증가 확인" : "분해 요청 처리 확인, 결과(물건 사라짐·폐품 조각 증가) 확인이 완전하지 않음; 재요청 없음, 이 목표는 닫힘";
-                Facts.Add(fact);
-                return Finish(SkillStatus.Done, fact);
-            default:
-                return Refuse(world, player, why ?? "분해 조건이 바뀜");
-        }
-    }
-    private BodyInput Refuse(World world, Entity player, string why)
-    {
-        ResultStage = why; AIMaintenance.Retain(world, player, _pending, why);
-        return Finish(SkillStatus.Failed, why);
-    }
-    public override string Progress(World world, Entity player) => _phase + ": " + ResultStage;
-    public override void Cleanup(World world) { base.Cleanup(world); if (_request != null) AIMaintenance.CleanupIntent(world, _request.Player, _pending); }
-}
-
-// 검수 고칠 것 4 (2026-11-11): the item this character put into the station and did not salvage goes back to its bag —
-// one normal MoveAmount from the station slot to an empty main slot, done when both sides show it.
-public sealed class SalvageReturnSkill : MaintenanceStationSkill
-{
-    private string _stage = "미실행";
-    public SalvageReturnSkill(MaintenanceRequest request) : base(request, "분해대에 넣어 둔 물건 되찾기", "take") { }
-    protected override BodyInput WorkTick(World world, Entity player, float now)
-    {
-        if (_phase == "take")
-        {
-            if (!AIMaintenance.ReturnTake(world, player, _request, out string why)) { _stage = why; return Finish(SkillStatus.Failed, why); }
-            _phase = "wait"; _stage = "되찾기 요청1회 게시; 처리/양쪽 이동 확인 중";
-            return BodyInput.Idle;
-        }
-        if (_phase == "wait")
-        {
-            string text = AIMaintenance.ReturnSeen(world, player, _request, out bool settled, out bool got);
-            _stage = text;
-            if (!settled) { ObserveOnce("salvage-return-pending", text); return BodyInput.Idle; }
-            Facts.Add(text);
-            return Finish(got ? SkillStatus.Done : SkillStatus.Failed, text);
-        }
-        return BodyInput.Idle;
-    }
-    public override string Progress(World world, Entity player) => _phase + ": " + _stage;
-}
-
-// M2: the action model gives a pending up that cannot be recovered (no body action).
-public sealed class MaintenanceAbandonSkill : AISkill
-{
-    private readonly MaintenanceRequest _request;
-    public MaintenanceAbandonSkill(MaintenanceRequest request) { _request = request; Name = "회수 불가 정비 물품 포기"; Key = request?.Key ?? "maintain:abandon"; }
-    public override bool Start(World world, Entity player, float now)
-    {
-        string why = AIMaintenance.Stale(world, player, new AICandidate { maintenance = _request });
-        if (why != null) { Status = SkillStatus.Failed; Reason = why; return false; }
-        return true;
-    }
-    public override BodyInput Tick(World world, Entity player, float now)
-    {
-        string why = AIMaintenance.Abandon(world, player, _request);
-        return why != null ? Finish(SkillStatus.Failed, why) : Finish(SkillStatus.Done, "회수 불가 자기 pending 포기; 장비 미회수, 위쪽 판단에 상황 알림");
-    }
-}
-
-public sealed class MaintenanceSkill : MaintenanceStationSkill, ILifeResult
-{
-    private AIMaintenance.PendingHandle _pending;
-    private InventorySkill _move;
-    public int RequestedWork => 1;
-    public int ConfirmedWork { get; private set; }
-    public int ConfirmedReceived { get; private set; }
-    public string ResultStage { get; private set; } = "미실행";
-    public MaintenanceSkill(MaintenanceRequest request) : base(request, request?.Mode == "repair" ? "장비 일반 수리" : request?.Mode == "recover" ? "자기 정비 물품 회수" : "장비 단일 레벨 업그레이드", "revalidate") { }
-    protected override bool NeedsStation => _request.Mode != "recover";   // recovery uses the player’s upgrade slot
-    protected override BodyInput WorkTick(World world, Entity player, float now)
-    {
-        if (_phase == "revalidate")
-        {
-            string stale = AIMaintenance.Stale(world, player, new AICandidate { maintenance = _request });
-            if (stale != null) return Finish(SkillStatus.Failed, stale);
-            if (_request.Mode != "recover" && math.distance(AIBody.Pos(world, player).xz, (float2)_request.Tile) > AICraft.StationRange) return Finish(SkillStatus.Failed, "정비 요청 직전 시설 거리 이탈");
-            _pending = AIMaintenance.Begin(world, player, _request);
-            if (_pending == null) return Finish(SkillStatus.Failed, "다른 자기 정비 intent/pending이 이미 있음");
-            if (_request.Mode == "recover") _phase = "take";
-            else if (_request.Mode == "upgrade")
+            if (c == null || string.IsNullOrEmpty(c.key) || c.key == currentKey) return;
+            if (box.MetaByKey.ContainsKey(c.key)) return;
+            box.MetaByKey[c.key] = new AIBrain.MaintRowMeta { Role = role, StationWhere = stWhere ?? "", TargetSlot = tSlot };
+            box.SuppliedActionCount++;
+            box.SuppliedMaintKeys.Add(c.key);
+            if (existingKeys.Add(c.key))
             {
-                _move = new InventorySkill(AIMaintenance.Put(world, player, _request, _pending));
-                if (!_move.Start(world, player, now)) return Finish(SkillStatus.Failed, Carry(_move, ""));
-                _phase = "put";
+                candidates.Add(c);
+                if (c.kind == "dig" && c.exploreDig == 0 && !c.digBlind)
+                    box.LateDigs.Add(c);
             }
-            else _phase = "queue";
         }
-        if (_pending != null)
+
+        var baseSel = AILife.ForGoal(goal);
+        if (goal.mode == "recover" || (goal.mode == "upgrade" && s.Pending != null && s.Pending.Upgraded && SameOriginalGoal(s.Pending)))
         {
-            string live = AIMaintenance.LiveTarget(world, player, _request, _pending);
-            if (live != null) { AIMaintenance.Retain(world, player, _pending, live); ResultStage = live; return Finish(SkillStatus.Failed, live); }
-        }
-        if (_phase == "put")
-        {
-            var input = _move.Tick(world, player, now);
-            if (_move.Status == SkillStatus.Failed) { AIMaintenance.Retain(world, player, _pending, _move.Reason); return Finish(SkillStatus.Failed, Carry(_move, "")); }
-            if (_move.Status != SkillStatus.Done) { ResultStage = "정상 투입 요청/양쪽 이동·게시 처리 미확인"; return input; }
-            Facts.AddRange(_move.Facts); _move.Cleanup(world); _move = null; _phase = "queue";
-        }
-        if (_phase == "queue")
-        {
-            if (!AIMaintenance.Post(world, player, _request, _pending, out string why))
-            { ResultStage = why; AIMaintenance.Retain(world, player, _pending, why); return Finish(SkillStatus.Failed, why); }
-            _phase = "observe"; ResultStage = "정상 정비 요청1회 게시; 처리/장비/재료 변화 확인 중";
-            return BodyInput.Idle;
-        }
-        if (_phase == "observe")
-        {
-            bool upgrade = _request.Mode == "upgrade";
-            bool changed = upgrade && AIMaintenance.Upgraded(world, player, _pending);
-            string waiting = AIMaintenance.Processed(world, player, _pending, upgrade);
-            if (waiting != null) { ResultStage = waiting; ObserveOnce("maintenance-consumer-pending", waiting); return BodyInput.Idle; }
-            if (!upgrade)
+            var rec = Recovery(world, player, baseSel, s);
+            if (rec != null)
             {
-                bool repaired = AIMaintenance.ConfirmRepair(world, player, _request, _pending, out string fact);
-                ConfirmedWork = repaired ? 1 : 0; ResultStage = repaired ? "실제 내구도 변화 확인; 재료 결과는 별도" : "요청 처리 확인, 수리 상태 변화 미확인; 재요청 없음";
-                Facts.Add(fact); AIMaintenance.Complete(world, player, _pending, ResultStage + ". " + fact);
-                return Finish(SkillStatus.Done, ResultStage + ". " + fact);
+                AddMaintCand(rec, MaintRole.Recover, s.Pending?.Request?.Where ?? "", s.Pending?.Request?.SourceSlot ?? -1);
+                return;
             }
-            if (!changed)
+            box.BlockedNow = true;
+            box.BlockedKind = StepWhy.Stalled;
+            box.BlockedWhy = string.IsNullOrEmpty(s.LastResult) ? "자기 pending 회수 후보를 만들 수 없음" : s.LastResult;
+            return;
+        }
+
+        string effectiveWhere = goal.where ?? "";
+        if (goal.mode == "salvage" && s.Salvage != null && s.Salvage.PutConfirmed && s.Salvage.PostedKind == "put")
+            effectiveWhere = s.Salvage.Request.Where;
+
+        var known = KnownStationsFor(world, player, goal.mode);
+        var usableKnown = new List<(string where, ObjectID id, int2 tile, Entity visibleEntity, bool inView, long seenUnix)>(known.Count);
+        var options = new List<MaintStationOption>(known.Count);
+        var routes = new List<(int2 stand, TunnelPlan route, string routeWhy)>(known.Count);
+        float2 mePos = observation.pos.xz;
+
+        for (int i = 0; i < known.Count; i++)
+        {
+            var st = known[i];
+            if (!st.inView && AIVision.CanSee(observation.pos, st.tile)) continue;
+            bool canAct = st.inView && CanActAtVisibleStation(world, player, st.id, st.tile);
+            int2 stand = default;
+            TunnelPlan route = null;
+            string routeWhy = "";
+            if (!canAct)
             {
-                ResultStage = "업그레이드 요청 처리 확인, 예상 레벨 변화 없음; work0, 명시 recover 필요";
-                string fact = AIMaintenance.Changes(world, player, _pending); Facts.Add(fact); AIMaintenance.Retain(world, player, _pending, ResultStage + ". " + fact);
-                return Finish(SkillStatus.Done, ResultStage);
+                var mem = new AIMemory.Station { id = st.id, tile = st.tile, seenUnix = st.seenUnix };
+                route = AIApproach.FirstCached(world, player, AICraft.StandTilesFor(world, player, mem), out stand, out routeWhy);
             }
-            ResultStage = "레벨 변화 확인, 가방 미회수"; _phase = "take";
+            usableKnown.Add(st);
+            options.Add(new MaintStationOption
+            {
+                Where = st.where,
+                X = st.tile.x,
+                Y = st.tile.y,
+                InView = st.inView,
+                CanActNow = canAct,
+                HasCachedRoute = route != null,
+                RouteSteps = route != null ? route.path.Count : -1,
+                Dist = math.distance(mePos, (float2)st.tile),
+                Exhausted = AIBrain.IsDestApproachExhausted(st.where),
+            });
+            routes.Add((stand, route, routeWhy));
         }
-        if (_phase == "take")
+
+        string pinned = s.RepairGoal != null && s.RepairGoal.GoalRev == AIGoals.GoalRevision ? (s.RepairGoal.PinnedWhere ?? "") : "";
+        int pickedIdx = AIMaintenanceScript.ChooseMaintenanceStation(options, effectiveWhere, pinned, out bool directNamed, out _);
+        if (pickedIdx < 0)
         {
-            if (AIMaintenance.Received(_pending)) return Received(world, player);
-            var move = AIMaintenance.Take(world, player, _request, _pending, out string why);
-            if (move == null) { ResultStage = why; AIMaintenance.Retain(world, player, _pending, why); ObserveOnce("maintenance-take-blocked", why); return BodyInput.Idle; }
-            _move = new InventorySkill(move);
-            if (!_move.Start(world, player, now)) { ResultStage = _move.Reason; AIMaintenance.Retain(world, player, _pending, ResultStage); return Finish(SkillStatus.Failed, ResultStage); }
-            _phase = "receive";
+            string fac = Facility(goal.mode).ToString();
+            box.BlockedNow = true;
+            box.RelatedItems = new List<string> { fac };
+            if (directNamed)
+            {
+                bool existsExhausted = options.Exists(o => string.Equals(o.Where, effectiveWhere, StringComparison.Ordinal) && o.Exhausted);
+                box.BlockedKind = existsExhausted ? StepWhy.Stalled : StepWhy.WrongWhere;
+                box.MoveBlocked = existsExhausted;
+                box.BlockedWhy = existsExhausted
+                    ? $"지정 정비 시설 {effectiveWhere}까지 갈 길을 찾지 못함"
+                    : $"지정 정비 시설을 찾을 수 없음({effectiveWhere})";
+            }
+            else if (options.Count == 0)
+            {
+                box.BlockedKind = StepWhy.NoItem;
+                box.BlockedWhy = $"정비 시설 {fac}이(가) 현재 관측·기억에 없음";
+            }
+            else
+            {
+                box.BlockedKind = StepWhy.Stalled;
+                box.MoveBlocked = true;
+                box.BlockedWhy = $"아는 {fac} 시설까지 갈 길을 찾지 못함";
+            }
+            return;
         }
-        if (_phase == "receive")
+
+        var chosenSt = usableKnown[pickedIdx];
+        var chosenOpt = options[pickedIdx];
+        var chosenRoute = routes[pickedIdx];
+        if (s.RepairGoal != null && s.RepairGoal.GoalRev == AIGoals.GoalRevision)
+            s.RepairGoal.PinnedWhere = chosenSt.where;
+
+        var chosenSel = baseSel.Copy();
+        chosenSel.Where = chosenSt.where;
+        int targetSlot = goal.slot;
+        if (goal.mode == "repair" && s.RepairGoal != null && s.RepairGoal.HasCurrent)
         {
-            var input = _move.Tick(world, player, now);
-            if (_move.Status == SkillStatus.Failed) { AIMaintenance.Retain(world, player, _pending, _move.Reason); return Finish(SkillStatus.Failed, Carry(_move, "")); }
-            if (_move.Status != SkillStatus.Done) { ResultStage = "레벨/원본 상태와 별개로 main 가방 회수 미확인"; return input; }
-            Facts.AddRange(_move.Facts); _move.Cleanup(world); _move = null; return Received(world, player);
+            var pin = s.RepairGoal.CurrentPin;
+            chosenSel.Slot = pin.Slot;
+            chosenSel.Item = pin.ItemId;
+            targetSlot = pin.Slot;
         }
-        return BodyInput.Idle;
+        chosenSel = AILife.Resolve(chosenSel);
+
+        if (chosenOpt.InView && chosenOpt.CanActNow)
+        {
+            if (goal.mode == "salvage")
+            {
+                var sc = SalvageCandidate(world, player, observation, chosenSel, s);
+                if (sc != null)
+                {
+                    AddMaintCand(sc, MaintRole.Salvage, chosenSt.where, targetSlot);
+                    return;
+                }
+                box.BlockedNow = true;
+                box.BlockedKind = StepWhy.Stalled;
+                box.BlockedWhy = string.IsNullOrEmpty(s.LastResult) ? "분해 실행 조건 미충족" : s.LastResult;
+                box.RelatedItems = goal.item != ObjectID.None ? new List<string> { goal.item.ToString() } : null;
+                return;
+            }
+
+            if (!Station(world, player, chosenSt.visibleEntity, Facility(goal.mode), out var tile, out int input, out string stWhy))
+            {
+                box.BlockedNow = true; box.BlockedKind = StepWhy.Stalled; box.BlockedWhy = stWhy;
+                return;
+            }
+            if (!ActiveSlot(world, player, chosenSel.Slot, out bool gear) || !AIInventory.Read(world, player, chosenSel.Slot, out var item) || item.objectID == ObjectID.None)
+            {
+                box.BlockedNow = true; box.BlockedKind = StepWhy.Stalled; box.BlockedWhy = "정비 대상 슬롯을 읽을 수 없음";
+                return;
+            }
+            var request = new MaintenanceRequest { Mode = chosenSel.Mode, Selection = chosenSel.Copy(), World = world, Owner = AIAgent.Cur.Id, Player = player, SourceSlot = chosenSel.Slot, SourceGear = gear, BeforeItem = item, Station = chosenSt.visibleEntity, Tile = tile, Where = chosenSt.where, InputSlot = input };
+            if (!ReadCosts(world, player, chosenSt.visibleEntity, chosenSel.Mode, item, request, out string costWhy))
+            {
+                s.LastResult = costWhy;
+                box.BlockedNow = true; box.BlockedKind = StepWhy.Stalled; box.BlockedWhy = costWhy;
+                return;
+            }
+            int totalShortBy = -1;
+            if (chosenSel.Mode == "repair" && chosenSel.MatchesGoal)
+            {
+                int bagScrap = 0;
+                Main(world, player).TryGetValue(ObjectID.ScrapPart, out bagScrap);
+                var remainingCosts = new List<int>();
+                int firstCost = 0; foreach (var c in request.Costs) if (c.Item == ObjectID.ScrapPart) firstCost += c.Needed;
+                remainingCosts.Add(firstCost);
+                if (s.RepairGoal != null && s.RepairGoal.IsBatch && s.RepairGoal.GoalRev == AIGoals.GoalRevision)
+                {
+                    for (int qi = s.RepairGoal.Cursor + 1; qi < s.RepairGoal.Queue.Count; qi++)
+                    {
+                        var qpin = s.RepairGoal.Queue[qi];
+                        if (!AIInventory.Read(world, player, qpin.Slot, out var qitem) || !qpin.Matches(qitem.objectID.ToString(), qitem.variation, qitem.auxDataIndex))
+                            continue;
+                        var qreq = new MaintenanceRequest { Mode = "repair", World = world, Player = player, SourceSlot = qpin.Slot, BeforeItem = qitem, Station = chosenSt.visibleEntity, Tile = tile };
+                        if (ReadCosts(world, player, chosenSt.visibleEntity, "repair", qitem, qreq, out _))
+                        {
+                            int qcost = 0;
+                            foreach (var c in qreq.Costs) if (c.Item == ObjectID.ScrapPart) qcost += c.Needed;
+                            remainingCosts.Add(qcost);
+                        }
+                    }
+                }
+                AIRepairFacts.BatchScrapNeed(remainingCosts, bagScrap, out _, out int totalNeeded, out _, out totalShortBy);
+                s.RepairScrapNeed = totalNeeded; s.RepairNeedRev = AIGoals.GoalRevision;
+            }
+            string missWhy = Missing(request);
+            if (missWhy != null && chosenSel.Mode == "repair")
+            {
+                var fetch = ScrapFetch(world, player, observation, currentKey, request, tile, out string still, totalShortBy);
+                if (fetch != null)
+                {
+                    fetch.life = AIRepairFacts.FetchLife(chosenSel, fetch.itemCount);
+                    fetch.progress = true;
+                    RecordShortage(s, $"{chosenSt.where} 장비 {AIInventory.Text(item)}: 실제 비용 {CostsText(request)}; {missWhy} — {fetch.desc}", null);
+                    AddMaintCand(fetch, MaintRole.ScrapFetch, chosenSt.where, chosenSel.Slot);
+                    return;
+                }
+                if (still != "") missWhy += "; " + still;
+            }
+            if (missWhy != null)
+            {
+                bool scrapShort = request.Costs.Exists(c => c.Item == ObjectID.ScrapPart && c.Available < c.Needed);
+                string msg = $"{chosenSt.where} 장비 {AIInventory.Text(item)}: 실제 비용 {CostsText(request)}; {missWhy}. {AIReportGear.ShortageHint(chosenSel.Mode, scrapShort)}";
+                RecordShortage(s, msg, BuildShortageFact(request, chosenSel, NowUnix(), AIGoals.GoalRevision));
+                string partial = s.RepairGoal != null ? s.RepairGoal.PartialDoneWords() : "";
+                var rel = new List<string>();
+                foreach (var c in request.Costs) if (c.Available < c.Needed) rel.Add(c.Item.ToString());
+                box.BlockedNow = true;
+                box.BlockedKind = StepWhy.MaterialShort;
+                box.BlockedWhy = (partial != "" ? partial + ", 남은 슬롯 " + chosenSel.Slot + " " + item.objectID + " 막힘: " : "") + msg;
+                box.RelatedItems = rel;
+                return;
+            }
+            if (chosenSel.Mode == "upgrade")
+            {
+                if (!AIInventory.Read(world, player, input, out request.BeforeInput) || request.BeforeInput.objectID != ObjectID.None)
+                {
+                    box.BlockedNow = true; box.BlockedKind = StepWhy.Stalled;
+                    box.BlockedWhy = "자기 업그레이드 칸에 이미 물품이 있음; 옮기거나 자기 pending으로 채택하지 않음";
+                    return;
+                }
+            }
+            string stage = chosenSel.Mode == "repair" ? "max" + request.ExpectedAmount : $"level{request.BeforeLevel}>{request.ExpectedLevel}";
+            string stageShape = chosenSel.Mode == "repair" ? "max#" : "level#>#";
+            request.Key = $"maintain:{chosenSel.Mode}:{player.Index}.{player.Version}:s{chosenSel.Slot}:{Identity(item)}:{chosenSt.visibleEntity.Index}.{chosenSt.visibleEntity.Version}:i{input}:{stage}:one";
+            request.NormalizedKey = $"maintain:{chosenSel.Mode}:#:s#:{IdentityShape(item)}:#:i#:{stageShape}:one";
+            chosenSel.OfferedCount = 1;
+            string effect = chosenSel.Mode == "repair" ? $"내구도 {request.BeforeAmount}→{request.ExpectedAmount}" : $"레벨 {request.BeforeLevel}→{request.ExpectedLevel}, 자기 업그레이드 칸 투입·대장간 강화 뒤 main 회수까지";
+            s.LastShortage = null;
+            var cand = new AICandidate
+            {
+                kind = "maintain",
+                key = request.Key,
+                desc = $"장비 정비 {chosenSel.Mode} — 슬롯 {chosenSel.Slot} {AIInventory.Text(item)}, {chosenSt.where}, {effect}. 실제 비용 {CostsText(request)}. 거리 {AIFmt.F(math.distance(mePos, (float2)tile), 1)}칸. 요청1회; 정상 요청 처리와 장비/재료/가방 결과를 구별해 확인",
+                entity = chosenSt.visibleEntity,
+                tile = tile,
+                itemId = item.objectID,
+                itemVariation = item.variation,
+                itemCount = 1,
+                life = chosenSel,
+                maintenance = request,
+                progress = true,
+            };
+            AddMaintCand(cand, chosenSel.Mode == "repair" ? MaintRole.Repair : MaintRole.Upgrade, chosenSt.where, chosenSel.Slot);
+            return;
+        }
+
+        if (chosenRoute.route != null)
+        {
+            var walk = MakeStationWalkCandidate(chosenRoute.stand, chosenSt.where, chosenSt.seenUnix, chosenSel, progress: true);
+            AddMaintCand(walk, MaintRole.StationWalk, chosenSt.where, targetSlot);
+            return;
+        }
+
+        // Station is out of reach with no cached route; AIDestApproach steers movement when active.
+        if (AIBrain.IsDestApproachExhausted(chosenSt.where))
+        {
+            box.BlockedNow = true;
+            box.BlockedKind = StepWhy.Stalled;
+            box.MoveBlocked = true;
+            box.BlockedWhy = $"정비 시설 {chosenSt.where}까지 갈 길을 찾지 못함";
+            box.RelatedItems = new List<string> { Facility(goal.mode).ToString() };
+        }
     }
-    private BodyInput Received(World world, Entity player)
+
+    // Probe for AIDestApproach("maintenance"): advances this goal's queue by the same rules as Load; read failures are not counted.
+    internal static DestApproachProbe ProbeDestApproach(
+        World world, Entity player, AIObservation observation, AIGoal goal,
+        string stickyTargetKey, Func<string, bool> isExhausted)
     {
-        bool upgraded = AIMaintenance.Upgraded(world, player, _pending);
-        bool recoveringUpgrade = _request.Selection?.Mode == "upgrade";
-        bool exactReceived = AIMaintenance.ReceivedIdentity(_pending, out int observedLevel);
-        if (!exactReceived)
+        var p = new DestApproachProbe();
+        if (goal == null || !goal.IsReal || goal.byCode || goal.kind != GoalKind.Maintenance || goal.mode == "recover")
+            return p;
+
+        bool preOk = PreCheckGoalAction(world, player, goal,
+            out _, out _, out _, out bool postedWaiting, out bool upgradePendingHold, out _,
+            out bool allSkippedFull, out bool readFailed, out _, out _, countReadFailure: false);
+        if (!preOk || postedWaiting || upgradePendingHold || allSkippedFull || readFailed)
+            return p;
+
+        var s = Sync(world, player);
+        if (goal.mode == "upgrade" && s.Pending != null && s.Pending.Upgraded && SameOriginalGoal(s.Pending))
+            return p;
+        if (goal.mode == "repair" && s.RepairGoal != null && s.RepairGoal.IsCompleted)
+            return p;
+        if (goal.mode == "salvage" && EndedFor(s, SalvageGoal()) != null)
+            return p;
+
+        var obs = observation ?? AIObservation.Take(world, player, false);
+        string effectiveWhere = goal.where ?? "";
+        if (goal.mode == "salvage" && s.Salvage != null && s.Salvage.PutConfirmed && s.Salvage.PostedKind == "put")
+            effectiveWhere = s.Salvage.Request.Where;
+
+        var known = KnownStationsFor(world, player, goal.mode);
+        if (known.Count == 0) return p;
+
+        var options = new List<MaintStationOption>(known.Count);
+        var routeWhys = new List<string>(known.Count);
+        float2 mePos = obs.pos.xz;
+        for (int i = 0; i < known.Count; i++)
         {
-            ResultStage = "회수된 main 물품의 정확 신원/variation/상태가 pending snapshot과 다름; 작업/확보 미확인";
-            AIMaintenance.Retain(world, player, _pending, ResultStage); return Finish(SkillStatus.Failed, ResultStage);
+            var st = known[i];
+            if (!st.inView && AIVision.CanSee(obs.pos, st.tile)) continue;
+            bool canAct = st.inView && CanActAtVisibleStation(world, player, st.id, st.tile);
+            TunnelPlan route = null;
+            string rWhy = "";
+            if (!canAct)
+            {
+                var mem = new AIMemory.Station { id = st.id, tile = st.tile, seenUnix = st.seenUnix };
+                route = AIApproach.FirstCached(world, player, AICraft.StandTilesFor(world, player, mem), out _, out rWhy);
+            }
+            options.Add(new MaintStationOption
+            {
+                Where = st.where,
+                X = st.tile.x,
+                Y = st.tile.y,
+                InView = st.inView,
+                CanActNow = canAct,
+                HasCachedRoute = route != null,
+                RouteSteps = route != null ? route.path.Count : -1,
+                Dist = math.distance(mePos, (float2)st.tile),
+                Exhausted = isExhausted != null && isExhausted(st.where),
+            });
+            routeWhys.Add(rWhy ?? "");
         }
-        ConfirmedReceived = 1;
-        ConfirmedWork = _request.Mode == "upgrade" || recoveringUpgrade ? AIMaintenanceRules.UpgradeConfirmed(upgraded && exactReceived, observedLevel, _request.ExpectedLevel, true) : 1;
-        ResultStage = upgraded ? "정확한 레벨 변화와 main 가방 회수1 확인" : "미강화 원본 main 회수1 확인; upgrade 성공 아님";
-        string fact = AIMaintenance.Changes(world, player, _pending); Facts.Add(fact); AIMaintenance.Complete(world, player, _pending, ResultStage + ". " + fact);
-        return Finish(SkillStatus.Done, ResultStage + ". " + fact);
+
+        string pinned = !string.IsNullOrEmpty(stickyTargetKey)
+            ? stickyTargetKey
+            : (s.RepairGoal != null && s.RepairGoal.GoalRev == AIGoals.GoalRevision ? (s.RepairGoal.PinnedWhere ?? "") : "");
+        int pickedIdx = AIMaintenanceScript.ChooseMaintenanceStation(options, effectiveWhere, pinned, out bool directNamed, out bool hasAlt);
+        if (pickedIdx < 0) return p;
+
+        var opt = options[pickedIdx];
+        p.Eligible = true;
+        p.DirectNamed = directNamed;
+        p.HasAlternative = hasAlt;
+        p.CanActNow = opt.CanActNow;
+        p.RouteSteps = opt.CanActNow ? 0 : opt.RouteSteps;
+        p.X = opt.X;
+        p.Y = opt.Y;
+        p.Prefix = "정비 시설 접근";
+        p.TargetLabel = opt.Where;
+        p.TargetKey = opt.Where;
+        p.RouteWhy = routeWhys[pickedIdx];
+        p.StationId = Facility(goal.mode).ToString();
+        p.WalkOnly = false;
+        return p;
     }
-    public override string Progress(World world, Entity player) => _phase + ": " + ResultStage;
-    public override void Cleanup(World world) { base.Cleanup(world); _move?.Cleanup(world); if (_request != null) AIMaintenance.CleanupIntent(world, _request.Player, _pending); }
 }

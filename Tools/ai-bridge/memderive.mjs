@@ -136,7 +136,9 @@ export function planGoalKeys(goal) {
   for (const st of String(goal || '').split(/\s*→\s*/)) {
     const w = st.trim().split(/\s+/);
     if (!/^[a-z_]+$/.test(w[0] || '')) continue;
-    const k = w[1] && /^[A-Z][A-Za-z0-9_]*$/.test(w[1]) ? `${w[0]}:${w[1]}` : w[0];
+    const k = w[0] === 'explore' && w.slice(1).includes('mode=dig')
+      ? 'explore:dig'
+      : (w[1] && /^[A-Z][A-Za-z0-9_]*$/.test(w[1]) ? `${w[0]}:${w[1]}` : w[0]);
     if (!keys.includes(k)) keys.push(k);
   }
   return keys;
@@ -309,6 +311,39 @@ export function mealsOf(store) {
 // host name on orders) are linked through the host's name the fights recorded and the answer that set the goal.
 
 const strip = (w) => String(w || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+export const itemName = (s) => { const t = s == null ? '' : String(s); const i = t.indexOf('#v'); const n = i < 0 ? t : t.slice(0, i); return n === 'all' || n === 'ground' || n === 'null' ? '' : n; };
+
+// a plan_result's goal text (the mod's PlanStep.Text joined by " → ": "farm HeartBerrySeed 18 rect:-18,-5,-12,1 mode=plant",
+// "farm farm mode=harvest count=20", "farm rect:-18,-5,-12,1 mode=hoe count=18") -> [{do, item, count, where, mode}]. The where is the
+// first plain word after do / item / count and before any key=value word.
+export function planSteps(text) {
+  const out = [];
+  for (const st of String(text || '').split(/\s*→\s*/)) {
+    const w = st.trim().split(/\s+/).filter(Boolean);
+    if (!w.length || !/^[a-z_]+$/.test(w[0])) continue;
+    const s = { do: w[0], item: '', count: 0, where: '', mode: '' };
+    let i = 1, kv = false, second;
+    if (w[i] && /^[A-Z][A-Za-z0-9_]*(#v\d+)?$/.test(w[i])) { s.item = itemName(w[i]); i++; if (w[i] && /^\d+$/.test(w[i])) { s.count = +w[i]; i++; } }
+    for (; i < w.length; i++) {
+      const m = w[i].match(/^([a-z_]+)=(.*)$/);
+      if (m) { kv = true; if (m[1] === 'mode') s.mode = m[2]; else if (m[1] === 'second') second = itemName(m[2]); else if (m[1] === 'count') s.count = parseInt(m[2], 10) || s.count; continue; }
+      if (!kv && !s.where) s.where = w[i];
+    }
+    if (s.do === 'cook' && s.mode === 'put' && second) s.second = second;
+    out.push(s);
+  }
+  return out;
+}
+
+export const observedCount = (v) => Number.isInteger(v) && v >= 0 && v <= 0x7fffffff;
+
+// A blocked step that never started can have a positive got calculated against -1.
+export function measuredGot(u) {
+  if (!observedCount(u.got) || u.start === -1) return null;
+  if (/^(gather|craft):/.test(u.key) && !observedCount(u.start)) return null;
+  return u.got;
+}
+
 const withHas = (r, name) => (r.with || []).some((w) => lc(strip(w)) === lc(name));
 const keyHas = (r, name) => r.keys.some((k) => k.startsWith('p:') && lc(k.slice(2)) === lc(name));
 const givesIn = (goal) => [...String(goal || '').matchAll(/give\s+(\S+)\s+\d+\s+([^\s→]+)/g)].map((m) => [m[1], m[2]]);
@@ -345,7 +380,7 @@ export function orderLinker(store) {
 // instruction of its session belongs to it. Two instructions followed at once: the attempt gets none (a missing link is
 // better than a wrong one). /ai goal instructions keep orderLinker's own link. Returns
 // {byRun: run -> {key (sess|text), fol (the 따름 event that opened the span)}, byGroup: key -> [runs]}.
-export function orderChains(store) {
+export function orderChains(store, linker = null) {
   const groups = new Map();
   for (const r of store.rows()) if (r.kind === 'order' && !/^\/ai goal\b/.test(r.text)) {
     const k = `${r.sess}|${r.text}`;
@@ -355,9 +390,11 @@ export function orderChains(store) {
   const spans = [];   // {key, sess, a, b, fol}
   // 검수 1-1: only an instruction that itself set goals (orderLinker: a goal set in the report that followed it) opens a
   // span — words followed without a goal of their own ("@Gemini", a font test) do not take the attempts after them
-  const L = orderLinker(store);
+  const L = linker || orderLinker(store);
+  // Without /ai goal, L.of(g).rs is nonempty exactly when a followed report set a run.
+  const reports = new Set(L.runs.map(L.runReport));
   for (const [key, os] of groups) {
-    if (!L.of({ text: os[0].text, orders: os, cmd: false }).rs.length) continue;
+    if (!os.some(o => o.now === '따름' && o.report != null && reports.has(`${o.sess}#${o.report}`))) continue;
     let open = null;
     for (const o of [...os].sort((x, y) => x.play - y.play || x.id - y.id)) {
       if (o.now === '따름') { if (!open) open = { key, sess: o.sess, a: o.play, b: Infinity, fol: o }; }
@@ -384,16 +421,71 @@ export function orderChains(store) {
   return { byRun, byGroup };
 }
 
-// I1: many attempts under one instruction, in one line: counts by result and the goals with their last result.
+// Detailed recall sees only the visible contiguous part of a join. The same process may
+// leave and re-enter with the same sess. A closing order is still on the old side.
+export function queryOrders(store, linker) {
+  const groups = new Map(), section = new Map(), owner = new Map();
+  let part, prev;
+  for (const r of store.rows()) {
+    const joined = !prev || prev.sess !== r.sess || prev.id >= r.id || prev.kind === 'session_end' || r.kind === 'session_start';
+    if (joined || prev.id + 1 !== r.id) {
+      part = { join: joined ? r : part.join, ids: new Map(), legacy: new Map(), follows: new Map() };
+    }
+    prev = r;
+    section.set(r, part);
+    if (r.kind !== 'order') continue;
+    const old = part.legacy.get(r.text);
+    // A join-end id was written even when the original instruction had no id.
+    let g = r.oid ? part.ids.get(r.oid) : old;
+    if (!g && r.atEnd && old?.orders.at(-1).now === r.was) g = old;
+    if (!g || (!r.oid && (r.was === '받음' || g.orders.at(-1).now !== r.was))) {
+      g = { text: r.text, orders: [], cmd: /^\/ai goal\b/.test(r.text), plans: [], rs: [], chained: 0 };
+      groups.set(r.id, g);
+      if (r.oid) part.ids.set(r.oid, g);
+      else part.legacy.set(r.text, g);
+    }
+    const last = g.orders.at(-1);
+    if (r.oid === null || (last && (last.now !== r.was || last.text !== r.text || (last.host && r.host && last.host !== r.host)))) g.conflict = true;
+    g.orders.push(r);
+    owner.set(r, g);
+    if (r.now === '따름' && r.report != null) {
+      if (!part.follows.has(r.report)) part.follows.set(r.report, []);
+      part.follows.get(r.report).push(r);
+    }
+  }
+  const commands = new Map();
+  for (const g of groups.values()) {
+    const first = g.orders[0];
+    if (g.cmd) {
+      for (const u of linker.of(g).rs) if (!linker.runReport(u)) {
+        if (!commands.has(u.run)) commands.set(u.run, []);
+        commands.get(u.run).push(g);
+      }
+    }
+    for (const o of g.orders) if (o.now === '따름' && o.report != null) {
+      const ps = (linker.planBy.get(`${o.sess}#${o.report}`) || []).filter(p => section.get(p) === section.get(first));
+      if (ps.length === 1 && ps[0].result === 'accepted' && ps[0].decision === 'set' && ps[0].goal && !g.plans.includes(ps[0])) g.plans.push(ps[0]);
+    }
+  }
+  return { groups, section, owner, commands };
+}
 
-export function playerRelations(ctx, name) {
+export function playerRelations(ctx, name, links = null, visible = null) {
   const store = ctx.store, host = store.meta().hostName, isHost = !!name && !!host && lc(name) === lc(host), pk = `p:${name}`;
   // a name as a record wrote it: "host"/"호스트" is the host; case does not matter (the game's recipient match, review F2)
   const same = (w, n) => { w = String(w || '').trim(); if (/^(host|호스트)$/i.test(w)) w = host; return !!w && lc(w) === lc(n); };
-  const L = orderLinker(store), { planBy, runReport, runs } = L;
+  const L = links?.linker || orderLinker(store), { planBy, runReport, runs } = L;
   const recipient = (u) => {
+    if (links && !String(u.key).startsWith('give:')) return '';
     if (u.to) return u.to;
     if (!String(u.key).startsWith('give:')) return '';
+    // A plan can give the same item to different people. Only the single
+    // step matched to this run can supply a missing recipient during recall.
+    if (links) {
+      const step = links.step.get(u.run);
+      if (step?.do !== 'give' || (visible && (!visible(links.starts.get(u.run)) || !visible(links.plan.get(u.run))))) return '';
+      return step.where;
+    }
     for (const p of planBy.get(runReport(u)) || []) for (const [it, who] of givesIn(p.goal)) if (it === u.item) return who;
     return '';
   };
@@ -402,24 +494,27 @@ export function playerRelations(ctx, name) {
   const ask = [], answered = [];
   const usedRuns = new Set();
   if (isHost) {
-    const groups = new Map();
-    for (const r of store.rows()) if (r.kind === 'order' && (!r.host || same(r.host, name))) {
+    const groups = links?.groups || new Map();
+    if (!links) for (const r of store.rows()) if (r.kind === 'order' && (!r.host || same(r.host, name))) {
       const k = `${r.sess}|${r.text}`;
       if (!groups.has(k)) groups.set(k, { text: r.text, orders: [], cmd: /^\/ai goal\b/.test(r.text) });
       groups.get(k).orders.push(r);
     }
-    const CH = orderChains(store);
+    const CH = links ? null : orderChains(store);
     for (const [gk, g] of groups) {
+      if (g.orders.some(o => o.host && !same(o.host, name))) continue;
       // I2 (2026-11-12): words only answered (받음→답함, a question or small talk) were not a request: they stay under
       // 나눈 말 (the host's chat line), not 부탁받은 일.
       // 검수 1-6: an older record without the host's chat lines (1109-a66) keeps the words as the order line under 나눈 말
       if (!g.cmd && g.orders.every((o) => o.now === '답함')) { answered.push(g); continue; }
-      const { plans, rs } = L.of(g);
+      const { plans, rs } = links ? g : L.of(g);
       // I1: and the attempts set while it was being followed
-      const more = (CH.byGroup.get(gk) || []).filter((u) => !rs.includes(u));
+      const more = (CH?.byGroup.get(gk) || []).filter((u) => !rs.includes(u));
       const all = more.length ? [...rs, ...more].sort((a, b) => a.play1 - b.play1) : rs;
       all.forEach((u) => usedRuns.add(u.run));
-      ask.push({ play: Math.max(...g.orders.map((o) => o.play)), g, plans, rs: all, chained: more.length });
+      g.candidates?.forEach(u => usedRuns.add(u.run));
+      ask.push({ play: Math.max(...g.orders.map((o) => o.play)), g, plans, rs: all, chained: links ? g.chained : more.length,
+        ...(g.candidates?.length ? { candidates: g.candidates } : {}) });
     }
     for (const u of runs) if (u.source === 'host' && !usedRuns.has(u.run)) ask.push({ play: u.play1, direct: u });
   }

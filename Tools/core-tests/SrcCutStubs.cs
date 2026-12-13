@@ -8,6 +8,10 @@ namespace SrcCut
     public partial class AISkill
     {
         public WalkStop Stop; public WalkStopFacts StopFacts; public WalkFailWords Walk; public string Reason = "";
+        public FailureReasonFact Failure;
+        public SkillEnd End;
+        public virtual bool IsWalkSkill => false;
+        public virtual bool HoldsDoor => false;
         public string NoteWalk(WalkFailWords w) { Walk = w; return w.Reason; }
     }
 

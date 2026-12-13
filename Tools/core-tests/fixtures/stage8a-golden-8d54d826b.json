@@ -1,0 +1,73 @@
+{
+  "source_commit_full": "8d54d826b2160efae6eb970582d5209da9a88aee",
+  "base_commit_full": "e5b6bcc3d80ccdd70bce95883b8d0481b5c0d95c",
+  "extraction_procedure": [
+    "Checkout Core files (AIChatLog.cs, AIHostOrders.cs, AIStepResult.cs, AIReportGoal.cs) at commit 8d54d826b2160efae6eb970582d5209da9a88aee (=894314160 unchanged Core).",
+    "Run the fixed inputs below through AIOrderEvents.For (ev_pointer / ev_full), AIStepResult.EventLine (sr_short / sr_detailed), AIChatLog.ReportJson / SlimReportJson (chat_full / chat_slim / chat_slim_more), and AIReportGoal.BridgeJson / Tail (bridge_v3 / goal_tail_before).",
+    "Freeze all 9 serialized outputs verbatim under outputs for Stage 8a byte-exact parity and single-field revert-diff verification."
+  ],
+  "fixed_inputs": {
+    "events": {
+      "order_id": 5,
+      "answer_report": 12,
+      "pointer_last_decision_report": 12,
+      "full_last_decision_report": 13,
+      "step_result": {
+        "path": "Finished",
+        "step": "gather Wood 10",
+        "source": "llm:claude#1",
+        "goal_do": "gather",
+        "detail": "요청 수량 확보 \"10/10\"",
+        "in_plan": true,
+        "plan_at": 1,
+        "plan_of": 2,
+        "at": 100,
+        "unix": 1794320000
+      }
+    },
+    "chat": {
+      "now": 5000,
+      "me_id": "claude",
+      "seen": 12,
+      "pinSeqs": [3],
+      "lines": [
+        { "seq": 1, "ago_s": 2000, "from_id": "claude", "from": "Claude", "text": "오래된 내 말(2000초 전)" },
+        { "seq": 2, "ago_s": 1000, "from_id": "claude", "from": "Claude", "text": "최근 내 말(1000초 전)" },
+        { "seq": 3, "ago_s": 500, "from_id": "host", "from": "Host", "to": ["claude"], "text": "호스트 지시(열림 핀)" },
+        { "seq": "4..14", "ago_s": "400..300 (step -10)", "from_id": "gpt", "from": "GPT", "to": ["claude"], "text": "동료 말 1..11" }
+      ]
+    },
+    "goal": {
+      "now": 100,
+      "unix": 1794320000,
+      "do": "gather",
+      "item": "Wood",
+      "count": 10,
+      "plan_next": "craft WoodChest 1",
+      "order": { "id": 5, "state": "따름", "do": "gather", "item": "Wood", "count": 10 },
+      "last_decision": {
+        "report": 12,
+        "decision": "set",
+        "why": "나무 확보 후 상자 제작",
+        "unix": 1794319960
+      }
+    }
+  },
+  "outputs": {
+    "ev_pointer": [
+      "호스트 지시 #5을 미룸(hold, 까닭은 last_decision(보고 #12 답))",
+      "평범한 사건 줄"
+    ],
+    "ev_full": [
+      "호스트 지시 #5을 미룸(hold, 장비 먼저 수리)",
+      "평범한 사건 줄"
+    ],
+    "sr_short": "계획 1/2단계 완료: gather Wood 10",
+    "sr_detailed": "계획 1/2단계 완료: gather Wood 10 — 요청 수량 확보 \"10/10\"",
+    "chat_full": "[{\"from\":\"Claude(나)\",\"ago_s\":2000,\"text\":\"오래된 내 말(2000초 전)\"},{\"from\":\"Claude(나)\",\"ago_s\":1000,\"text\":\"최근 내 말(1000초 전)\"},{\"from\":\"Host\",\"to\":\"Claude\",\"to_me\":true,\"ago_s\":500,\"text\":\"호스트 지시(열림 핀)\",\"host\":true},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":400,\"text\":\"동료 말 1\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":390,\"text\":\"동료 말 2\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":380,\"text\":\"동료 말 3\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":370,\"text\":\"동료 말 4\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":360,\"text\":\"동료 말 5\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":350,\"text\":\"동료 말 6\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":340,\"text\":\"동료 말 7\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":330,\"text\":\"동료 말 8\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":320,\"text\":\"동료 말 9\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":310,\"new\":true,\"text\":\"동료 말 10\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":300,\"new\":true,\"text\":\"동료 말 11\"}]",
+    "chat_slim": "[{\"from\":\"Claude(나)\",\"ago_s\":1000,\"text\":\"최근 내 말(1000초 전)\"},{\"from\":\"Host\",\"to\":\"Claude\",\"to_me\":true,\"ago_s\":500,\"text\":\"호스트 지시(열림 핀)\",\"host\":true},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":390,\"text\":\"동료 말 2\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":380,\"text\":\"동료 말 3\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":370,\"text\":\"동료 말 4\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":360,\"text\":\"동료 말 5\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":350,\"text\":\"동료 말 6\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":340,\"text\":\"동료 말 7\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":330,\"text\":\"동료 말 8\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":320,\"text\":\"동료 말 9\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":310,\"new\":true,\"text\":\"동료 말 10\"},{\"from\":\"GPT\",\"to\":\"Claude\",\"ago_s\":300,\"new\":true,\"text\":\"동료 말 11\"}]",
+    "chat_slim_more": 2,
+    "bridge_v3": "{\"v\":3,\"now\":{\"do\":\"gather\",\"item\":\"Wood\",\"count\":10,\"count_is\":\"\",\"mode\":\"\",\"slot\":-1},\"last\":{\"do\":\"gather\",\"item\":\"\",\"mode\":\"\",\"slot\":-1},\"plan\":[{\"do\":\"craft\",\"item\":\"WoodChest\",\"count\":1,\"count_is\":\"\",\"mode\":\"\",\"where\":\"\",\"slot\":-1,\"at\":\"next\"}],\"orders\":[{\"id\":5,\"state\":\"따름\",\"goal\":{\"do\":\"gather\",\"item\":\"Wood\",\"count\":10}}]}",
+    "goal_tail_before": "\"last_decision\":{\"ago_s\":40,\"what\":\"set — 나무 확보 후 상자 제작\"},\"why_ended\":\"완료 · 방금 — 요청 수량 확보 \\\"10/10\\\"\","
+  }
+}

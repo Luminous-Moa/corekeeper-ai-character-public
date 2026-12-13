@@ -1,5 +1,5 @@
 // 전투 스크립트 2c-p (2026-11-15; design-2c.md 개정 3 11.3): the count lines every measure and live run of 2c (and 2d) reports
-// apart, whatever the scene is about — read from a Player.log (or a decision log).
+// apart, whatever the scene is about — read from Player.log.
 //   node Tools/combat-script-tally.mjs <Player.log> [--who Gemini] [--scene <name>]
 //   node Tools/combat-script-tally.mjs selftest
 // Lines read (AIBrain.CombatScript.cs, AICombatRules.cs, AICombatScriptSkill*.cs):
@@ -22,7 +22,7 @@
 // In the rest the escape point writes no health leave line (AICombatRules.Escape), so the escape count holds as it is.
 // Note: engage rule=cannot-flee is written whenever 'cannot flee' is latched, health leave or not (11.3's own definition).
 // P1a (2026-11-22, 전투 전종 설계 개정 2 3.5.1-8 · 6.3): the leave of a fight the script did not hold — COMBAT-SCRIPT leave-held …
-// → take src=<held|released|escaped> body=<b> (and its bossflee line); the round line's leaveHeld= fleeAgain= fleeRetry= bossFlee=;
+// → take src=<held|released|escaped> body=<b> (and its bossflee line); the round line's leaveHeld= fleeRetry= bossFlee=;
 // the flight's retreat to the retreat point (flee retreat / flee retreat none).
 // R 몸 (2026-11-23, 전투 전종 설계 3.3 R · 6.3 'dodge kind='): the straight shot's side step — COMBAT-SCRIPT dodge kind=range go … (a walk started:
 // start=early|shot|locked, forced=) and dodge kind=range end … body=<fight|hold|retry|flee> moved=0|1 forced= hit=0|1 (once per shot at me);
@@ -30,7 +30,21 @@
 import fs from 'fs';
 import { pathToFileURL } from 'url';
 import { sceneLines } from './scene-filter.mjs';
-import { parseArgs } from './combat-choice-tally.mjs';
+
+export function parseArgs(a) {
+  const r = { file: null, who: null, scene: null, error: null };
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === '--who' || a[i] === '--scene') {
+      const v = a[i + 1];
+      if (v === undefined || v.startsWith('--')) { r.error = a[i] + ' needs a name'; return r; }
+      r[a[i].slice(2)] = v; i++;
+    } else if (a[i].startsWith('--')) { r.error = 'unknown option ' + a[i]; return r; }
+    else if (r.file === null) r.file = a[i];
+    else { r.error = 'one log file at a time (' + r.file + ', ' + a[i] + ')'; return r; }
+  }
+  if (r.file === null) r.error = 'no log file';
+  return r;
+}
 
 const HEALTH_RULES = new Set(['one-hit-down', 'unavoidable']);
 
@@ -39,7 +53,7 @@ export function tally(text, who = null) {
   const chars = new Map();
   const C = (w) => {
     if (!chars.has(w)) chars.set(w, { rounds: 0, downed: 0, downBy: {}, downBrute: 0, downBoss: 0, engageLeave: 0, retreatLeave: 0, leaveByRule: {}, fleeHealth: 0, fleeEnd: {}, fled: 0,
-      cannotFleeEngage: 0, cannotFleeRetreat: 0, cannotFleeFlight: 0, fleerest: 0, unavoidable: 0, held: 0, retake: 0, answers: {}, roundHolds: 0, roundRetakes: 0, heldAtEnd: 0,
+      cannotFleeEngage: 0, cannotFleeRetreat: 0, cannotFleeFlight: 0, fleerest: 0, reentries: 0, unavoidable: 0, held: 0, retake: 0, answers: {}, roundHolds: 0, roundRetakes: 0, heldAtEnd: 0,
       fleeEndOther: {}, engageRested: 0, _engageAt: new Map(), _healthFlight: new Set(),
       leaveHeldTake: 0, leaveHeldBy: {}, leaveHeldBody: {}, bossFleeLines: 0, roundLeaveHeld: 0, roundFleeAgain: 0, roundFleeRetry: 0, roundBossFlee: 0, retreat: 0, retreatNone: 0, eatWait: 0,
       commitRounds: 0, chargesAfterTake: 0, chargeHits: 0, punishSwings: 0, offWindowSwings: 0, forced: 0, relocations: 0, commitKilled: 0, chargeGo: 0, chargeGoForced: 0, relocateStart: 0, relocateArrived: 0, relocateNone: 0, relocateRetry: 0, restPunishFar: 0,
@@ -97,7 +111,7 @@ export function tally(text, who = null) {
       if (/ fled=1\b/.test(s)) c.fled++;
       if ((x = / holds=(\d+) retakes=(\d+) heldAtEnd=(\d)/.exec(s))) { c.roundHolds += +x[1]; c.roundRetakes += +x[2]; c.heldAtEnd += +x[3]; }
       if ((x = / rangeShots=(\d+) rangeHits=(\d+)/.exec(s))) { c.roundRangeShots += +x[1]; c.roundRangeHits += +x[2]; }   // R 몸
-      if ((x = / leaveHeld=(\d+) fleeAgain=(\d+) fleeRetry=(\d+) bossFlee=(\d+)/.exec(s))) { c.roundLeaveHeld += +x[1]; c.roundFleeAgain += +x[2]; c.roundFleeRetry += +x[3]; c.roundBossFlee += +x[4]; }   // P1a
+      if ((x = / leaveHeld=(\d+)(?: fleeAgain=(\d+))? fleeRetry=(\d+) bossFlee=(\d+)/.exec(s))) { c.roundLeaveHeld += +x[1]; if (x[2]) c.roundFleeAgain += +x[2]; c.roundFleeRetry += +x[3]; c.roundBossFlee += +x[4]; }   // P1a
       // 2d-1a (design-2d.md 4.9): the charge body's counts of a round it took against the brute
       if (/ cat=⑦a-charge\b/.test(s) && / taken=1\b/.test(s) && (x = / chargesAfterTake=(\d+|-) chargeHits=(\d+) punishSwings=(\d+) offWindowSwings=(\d+) forced=(\d+) relocations=(\d+)/.exec(s))) {
         c.commitRounds++; c.chargesAfterTake += x[1] === '-' ? 0 : +x[1]; c.chargeHits += +x[2]; c.punishSwings += +x[3]; c.offWindowSwings += +x[4]; c.forced += +x[5]; c.relocations += +x[6];
@@ -129,6 +143,7 @@ export function tally(text, who = null) {
     else if (/^COMBAT-SCRIPT flee start /.test(s)) { if (fight) c._healthFlight.delete(fight); }
     else if ((x = /^COMBAT-SCRIPT flee end .*outcome=(\S+)/.exec(s))) { const to = fight && c._healthFlight.has(fight) ? c.fleeEnd : c.fleeEndOther; to[x[1]] = (to[x[1]] || 0) + 1; }
     else if (/^COMBAT-SCRIPT cannotflee .* a health leave: fights on/.test(s)) c.cannotFleeFlight++;
+    else if (s.startsWith('COMBAT-SCRIPT reentry ')) c.reentries++;
     else if (s.startsWith('COMBAT-SCRIPT fleerest ')) {
       c.fleerest++;
       const r = fight && c._engageAt.get(fight);
@@ -151,9 +166,9 @@ export function report(t) {
     out.push(`  health leave acted: engage ${c.engageLeave} · escape ${c.retreatLeave} [${Object.entries(c.leaveByRule).map(([k, n]) => `${k} ${n}`).join(', ')}] (engage leaves the rest stopped, not counted: ${c.engageRested})`);
     out.push(`    ran away: health flights ${c.fleeHealth} (ends [${Object.entries(c.fleeEnd).map(([k, n]) => `${k} ${n}`).join(', ')}], rounds fled=1 ${c.fled})`);
     out.push(`    cannot flee → fought on: engage ${c.cannotFleeEngage} · escape ${c.cannotFleeRetreat} · during the flight ${c.cannotFleeFlight}`);
-    out.push(`  fleerest ${c.fleerest} · (reference) unavoidable ${c.unavoidable} · other (non-health) flights' ends [${Object.entries(c.fleeEndOther).map(([k, n]) => `${k} ${n}`).join(', ')}]`);
+    out.push(`  reentries ${c.reentries}${c.fleerest ? ` · fleerest ${c.fleerest}` : ''} · (reference) unavoidable ${c.unavoidable} · other (non-health) flights' ends [${Object.entries(c.fleeEndOther).map(([k, n]) => `${k} ${n}`).join(', ')}]`);
     out.push(`  2c-p: safety holds ${c.held} (round holds ${c.roundHolds}, held at the end ${c.heldAtEnd}) · retakes ${c.retake} (round ${c.roundRetakes}) · answers [${Object.entries(c.answers).map(([k, n]) => `${k} ${n}`).join(', ')}]`);
-    out.push(`  P1a: leave-held takes ${c.leaveHeldTake} [by ${Object.entries(c.leaveHeldBy).map(([k, n]) => `${k} ${n}`).join(', ') || '-'}; body ${Object.entries(c.leaveHeldBody).map(([k, n]) => `${k} ${n}`).join(', ') || '-'}] (eat waits ${c.eatWait}) · round leaveHeld ${c.roundLeaveHeld} fleeAgain ${c.roundFleeAgain} fleeRetry ${c.roundFleeRetry} bossFlee ${c.roundBossFlee} (bossflee lines ${c.bossFleeLines}) · retreat ${c.retreat} (none ${c.retreatNone})`);
+    out.push(`  P1a: leave-held takes ${c.leaveHeldTake} [by ${Object.entries(c.leaveHeldBy).map(([k, n]) => `${k} ${n}`).join(', ') || '-'}; body ${Object.entries(c.leaveHeldBody).map(([k, n]) => `${k} ${n}`).join(', ') || '-'}] (eat waits ${c.eatWait}) · round leaveHeld ${c.roundLeaveHeld}${c.roundFleeAgain ? ` fleeAgain ${c.roundFleeAgain}` : ''} fleeRetry ${c.roundFleeRetry} bossFlee ${c.roundBossFlee} (bossflee lines ${c.bossFleeLines}) · retreat ${c.retreat} (none ${c.retreatNone})`);
     if (c.rangeShots || c.rangeGo) {
       const kv = (o) => Object.entries(o).map(([k, n]) => `${k} ${n}`).join(', ') || '-';
       out.push(`  R: shots at me ${c.rangeShots}, hit ${c.rangeHit} (${c.rangeShots ? (100 * c.rangeHit / c.rangeShots).toFixed(0) : '-'} %) · stepped out ${c.rangeMoved} (hit anyway ${c.rangeHitMoved}; forced ${c.rangeForced}) · by body [${kv(c.rangeByBody)}] hits by body [${kv(c.rangeHitByBody)}] · go lines ${c.rangeGo} (early ${c.rangeGoEarly}, back ${c.rangeGoBack}, forced ${c.rangeGoForced}) · hit gaps [${c.rangeHitGaps.join(', ') || '-'}] · round rangeShots ${c.roundRangeShots} rangeHits ${c.roundRangeHits}`);
@@ -188,6 +203,7 @@ function selftest() {
     L(7, "COMBAT-SCRIPT engage fight=#3 e=7 Caveling rule=cannot-flee call=fight cannotFlee=1 why='q'"),
     L(8, "COMBAT-SCRIPT cannotflee fight=#3 why='①' leave='x' — a health leave: fights on (held 15s)"),
     L(8.5, "COMBAT-SCRIPT engage fight=#4 e=5 Caveling rule=one-hit-down call=leave acted=1 (taken to run away) cannotFlee=0 why='r'"),
+    L(8.9, 'COMBAT-SCRIPT reentry fight=#4 e=5 3.0s after escaping from it (re-entries 1)'),
     L(9, 'COMBAT-SCRIPT fleerest fight=#4 e=5 3.0s after'),
     L(9.1, "COMBAT-SCRIPT flee start fight=#12 planned=1 why='진척 없음' health=0 route=a"),
     L(9.2, "COMBAT-SCRIPT flee end fight=#12 outcome=Escaped why='y' after 3.0s"),
@@ -211,7 +227,7 @@ function selftest() {
     L(24.2, "COMBAT-SCRIPT punish fight=#20 e=9 #6 arriveVulnLeft=2.10 swings=4 dmg=[] endBy=cap startDist=5.40 closeDist=1.20 mode=rest relocating=1 foeHp=0"),
     L(25, 'COMBAT-SCRIPT round fight=#20 mode=fight how=ModeEnded taken=1 killed=1 downed=0 fled=0 holds=0 retakes=0 heldAtEnd=0 answers=0 stuckAnswers=0 cat=⑦a-charge charges=5 chargesAfterTake=4 chargeHits=1 punishSwings=6 offWindowSwings=0 forced=1 relocations=1 downByBoss=0 downBy=-'),
     L(26, "COMBAT-SCRIPT leave-held fight=#21 src=held why='x' worst=Shaman → take body=flee cat=⑦c-other light=[]"),
-    L(26.1, "COMBAT-SCRIPT leave-held fight=#22 wait=eat held 0.10s — the decision model's eat finishes first (3.5.1-5)"),
+    L(26.1, "COMBAT-SCRIPT leave-held fight=#22 wait=eat held 0.10s — the running eat finishes first (3.5.1-5)"),
     L(26.2, "COMBAT-SCRIPT leave-held fight=#22 src=released why='x' → take body=fleeRetry cat=⑦c-other light=[]"),
     L(26.3, "COMBAT-SCRIPT bossflee fight=#23 e=4 Boss — reported upward"),
     L(26.4, "COMBAT-SCRIPT flee retreat fight=#24 e=4 to=core (1,2) way=9 tiles"),
@@ -227,7 +243,7 @@ function selftest() {
     L(28.8, 'COMBAT-SCRIPT shot fight=#40 n=2 e=5 d=6.00 line=shut:wall dur=255 gate=-0.400 lead=1.000 next=1.00(approach) foePhase=0 hp=163 foeHp=470'),
     L(29.2, 'COMBAT-SCRIPT shot end fight=#40 n=2 fate=stopped d=6.00 flight=0.20s found=1 stop=(3,0) dmg=0 stopRule=learned (3,0) (shots 2, hits 1)'),
     L(29.5, 'COMBAT-SCRIPT wield fight=#40 to=melee why=durability:5 slot0->slot1 wields=1'),
-    L(27, 'COMBAT-SCRIPT round fight=#21 mode=fight how=fightEnded taken=1 downed=0 fled=0 holds=0 retakes=0 heldAtEnd=0 answers=0 stuckAnswers=0 leaveHeld=1 fleeAgain=2 fleeRetry=1 bossFlee=0 cat=⑦c-other downByBoss=0 downBy=-'),
+    L(27, 'COMBAT-SCRIPT round fight=#21 mode=fight how=fightEnded taken=1 downed=0 fled=0 holds=0 retakes=0 heldAtEnd=0 answers=0 stuckAnswers=0 leaveHeld=1 fleeRetry=1 bossFlee=0 cat=⑦c-other downByBoss=0 downBy=-'),
     // ⑥r 여러 마리 원거리 (2026-11-26)
     L(40, "COMBAT-SCRIPT many take fight=#50 foes=3 kinds=melee:1,jump:2,charge:0,shooter:0,unknown:0 weapon=slot2:WoodBow melee=slot0 why='x' (⑥r)"),
     L(40, "COMBAT-SCRIPT many engage fight=#50 stay worst=Caveling oneHit=83 hitsICanTake=3"),
@@ -244,16 +260,18 @@ function selftest() {
       && all.manyEnds === 1 && all.manyStay === 1 && all.manyOneHit[0] === 'Caveling:83' && report(tally(log)).includes('1.33/s') && all.manyEndShots === 12 && all.manyEndHits === 1 && report(tally(log)).includes('⑥r: takes 1')
       && all.manyLeave === 1 && all.manyOneHit[1] === ':0' && all.manyWalk.orbit && all.manyWalk.orbit.n === 1 && all.manyWay.orbit === 1 && report(tally(log)).includes('⑥r by walk: orbit 1'),
     all.leaveHeldTake === 2 && all.leaveHeldBy.held === 1 && all.leaveHeldBy.released === 1 && all.leaveHeldBody.flee === 1 && all.leaveHeldBody.fleeRetry === 1 && all.eatWait === 1 && all.bossFleeLines === 1 && all.retreat === 1 && all.retreatNone === 1
-      && all.roundLeaveHeld === 1 && all.roundFleeAgain === 2 && all.roundFleeRetry === 1 && all.roundBossFlee === 0 && report(tally(log)).includes('P1a: leave-held takes 2'),
+      && all.roundLeaveHeld === 1 && all.roundFleeAgain === 0 && all.roundFleeRetry === 1 && all.roundBossFlee === 0 && report(tally(log)).includes('P1a: leave-held takes 2'),
     all.rangeHitGaps.length === 1 && all.rangeHitGaps[0] === 0.62 && all.rangeGo === 2 && all.rangeGoEarly === 1 && all.rangeGoForced === 1 && all.rangeShots === 3 && all.rangeMoved === 2 && all.rangeHit === 1 && all.rangeHitMoved === 1 && all.rangeForced === 1 && all.rangeByBody.flee === 2 && all.rangeByBody.fight === 1 && all.rangeHitByBody.flee === 1
       && (() => { const r = tally(L(1, 'COMBAT-SCRIPT round fight=#30 mode=fight how=fightEnded taken=1 downed=0 fled=0 holds=0 retakes=0 heldAtEnd=0 answers=0 stuckAnswers=0 leaveHeld=0 fleeAgain=0 fleeRetry=0 bossFlee=0 cat=⑦r-range rangeShots=3 rangeHits=1 rangeDodges=2 rangeForced=1 downByBoss=0 downBy=-')).Gemini; return r.roundRangeShots === 3 && r.roundRangeHits === 1 && r.rounds === 1; })() && report(tally(log)).includes('R: shots at me 3, hit 1 (33 %) · stepped out 2 (hit anyway 1; forced 1)'),
     all.rounds === 7 && all.downed === 4 && all.downBrute === 1 && all.downBoss === 1 && all.downBy.SlimeBoss === 1 && all.downBy.unread === 1 && all.downBy.Caveling === 1,
     all.engageLeave === 2 && all.engageRested === 1 && all.leaveByRule['engage:one-hit-down'] === 1 && all.retreatLeave === 1 && all.leaveByRule['engage:unavoidable'] === 1 && all.fleeHealth === 1 && all.fleeEnd.Escaped === 1 && all.fleeEndOther.Escaped === 1 && all.fled === 1,
-    all.cannotFleeEngage === 1 && all.cannotFleeRetreat === 1 && all.cannotFleeFlight === 1 && all.fleerest === 1 && all.unavoidable === 1,
+    all.cannotFleeEngage === 1 && all.cannotFleeRetreat === 1 && all.cannotFleeFlight === 1 && all.fleerest === 1 && all.reentries === 1 && all.unavoidable === 1,
     all.held === 1 && all.retake === 1 && all.answers['stuck:flee'] === 1 && all.roundHolds === 2 && all.roundRetakes === 1 && all.heldAtEnd === 1,
     sc.rounds === 4 && sc.downed === 3 && !sc.downBy.Caveling,
     report(tally(log)).includes('downed by MushroomBrute 1 · by a boss 1'),
-    parseArgs(['--scene', 'cs-x', 'a.log']).file === 'a.log',
+    parseArgs(['--scene', 'cs-x', 'a.log']).file === 'a.log' && parseArgs(['a.log', '--who', 'Gemini', '--scene', 'cs-x']).who === 'Gemini'
+      && parseArgs(['--who', 'Gemini', 'a.log']).file === 'a.log' && parseArgs(['a.log', '--scene']).error && parseArgs(['--scene', 'cs-x']).error
+      && parseArgs(['a.log', 'b.log']).error && !!parseArgs(['a.log', '--nope']).error,
     all.rangedTakes === 1 && all.myShots === 2 && all.myShotsShut === 1 && all.myFates.hit === 1 && all.myFates.stopped === 1 && all.myStopRules === 1 && all.wieldTo['ranged:rangedOnly'] === 1 && all.wieldTo['melee:durability'] === 1 && report(tally(log)).includes('R1: ranged takes 1 · my shots 2 (line shut 1)'),
     all.commitRounds === 1 && all.commitKilled === 1 && all.chargesAfterTake === 4 && all.chargeHits === 1 && all.punishSwings === 6 && all.forced === 1 && all.relocations === 1
       && all.chargeGo === 2 && all.chargeGoForced === 1 && all.relocateStart === 1 && all.relocateArrived === 1 && all.relocateNone === 0 && all.relocateRetry === 1 && all.restPunishFar === 1 && report(tally(log)).includes('2d-1a: brute rounds taken 1 (killed 1) · charges after the take 4, hit 1 (25 %)') && report(tally(log)).includes('none 0 retry 1 (round 1)'),

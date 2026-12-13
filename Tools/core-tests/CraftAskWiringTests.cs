@@ -14,7 +14,7 @@ public static class CraftAskWiringTests
     {
         string pl = Src("AIPlanner.cs"), ca = Src("AIPlanner.CraftAsk.cs"), mat = Src("AIPlanner.Materials.cs"), sm = Src("AISmelt.cs"), sw = Src(Path.Combine("Core", "AIPlanSmeltWait.cs"));
         string tick = Between(ca, "private static void TickSmeltWait(", "private static void K1Apply(");
-        Program.Check(pl.Contains("if (AITestSwitches.CraftScript) TickSmeltWait(server, player, now);") && !pl.Contains("private static void TickSmeltWait(") && tick != ""
+        Program.Check(pl.Contains("        TickSmeltWait(server, player, now);") && !pl.Contains("private static void TickSmeltWait(") && tick != ""
             && !tick.Contains("RequestReplan") && !tick.Contains("Report(") && !sw.Contains("TakeText(") && !pl.Contains("AIPlanSmeltWait.TakeText"),
             "K1C take: the upper LLM call at the take (TakeText, RequestReplan) is gone; the 2 s look is K1's, behind craftscript");
         Program.Check(!tick.Contains("AIYesNo.Ask(") && !tick.Contains("AIYesNo.TryGet(")
@@ -25,7 +25,7 @@ public static class CraftAskWiringTests
         Program.Check(ca.Contains("AIYesNo.Note(AIAgent.Cur, e.AskKey, K1Json.Outcome(") && ca.Contains("K1Json.WaitOutcome(") && ca.Contains("CRAFT-ASK q=K1"),
             "K1C record: the outcome of a step done first and of a wait are Notes of the same key; CRAFT-ASK log lines");
         string apply = Between(ca, "private static void K1Apply(", "internal static string FirstTakeStation");
-        Program.Check(apply.Contains("S.Plan.MoveToCurrent(x, takeKey, key, now, left, station, output)") && apply.Contains("AddEvent($\"제련(남은 약 {left}초)을 기다리는 동안 뒤 단계 '{x.Text}'를 먼저 함(") && apply.Contains(", true);")
+        Program.Check(apply.Contains("S.Plan.MoveToCurrent(x, takeKey, key, now, left, station, output)") && apply.Contains("AddEventRecord(EventRecord.CraftK1MovedAhead(left, StepRefFact.Of(x), S.Plan.Source), force: true);")
             && apply.Contains("AIGoals.ClearGoal(") && apply.Contains("StartMovedStep(server, player, now);") && !apply.Contains("Report(") && !apply.Contains("RequestReplan"),
             "K1C apply: the step is moved before the take, the event is kept for the next report (no call), the take goal is put down and the moved step starts");
         Program.Check(PlannerStartScene.Run("moved", "reject", first: true) == "share-first defer-store chest-store route-store owed-store check-store-dirty back"
@@ -33,12 +33,12 @@ public static class CraftAskWiringTests
             "K1C start: StartNextStep without Advance (the 공용 side's ShareBeforeStep only called); a step done first that cannot start goes back");
         string sr = Src("AIPlanner.StepResult.cs"), notDone = Between(sr, "internal static void Settle(", "\n    }\n");
         int hook = sr.IndexOf("handled = CodeHandles(", StringComparison.Ordinal), hold = sr.IndexOf("case SettleStep.Hold: HoldNow(server, player, r, now);", StringComparison.Ordinal);
-        Program.Check(hook >= 0 && hold > hook && Between(sr, "private static bool CodeHandles(", "\n    }\n").Contains("K1PutBack(server, player, now, \"blocked\","), "K1C blocked: a step done first that ends not done goes back before the hold and the report");
-        Program.Check(Between(sr, "private static bool CodeHandles(", "\n    }\n").Contains("if (S.Plan.IsFirst(S.Plan.Current) && K1PutBack(server, player, now, \"blocked\", r.Path == StepPath.Orphaned ? r.What :") && pl.Contains("Path = StepPath.Orphaned"),
+        Program.Check(hook >= 0 && hold > hook && Between(sr, "private static bool CodeHandles(", "\n    }\n").Contains("K1PutBack(server, player, now, \"blocked\", K1PutBackKind.StepEnded,"), "K1C blocked: a step done first that ends not done goes back before the hold and the report");
+        Program.Check(Between(sr, "private static bool CodeHandles(", "\n    }\n").Contains("if (S.Plan.IsFirst(S.Plan.Current) && K1PutBack(server, player, now, \"blocked\", K1PutBackKind.StepEnded, trigger: trigger, detail: r.What, orphaned: r.Path == StepPath.Orphaned))") && pl.Contains("Path = StepPath.Orphaned"),
             "K1C lost goal: a step done first whose goal was cleared outside the plan goes back (no stop)");
         Program.Check(Between(mat, "internal static bool BlockedRecheck(", "internal static string BlockedAgain(").Contains("if (S.Plan.IsFirst(st)) return false;"),
             "K1C C5: the blocked recheck (preparation put in) is not run for a step done first — it goes back instead");
-        Program.Check(Between(sm, "public static string TakeReady()", "public static void Command(").Contains("AIPlanner.FirstTakeStation()")
+        Program.Check(Between(sm, "public static List<SmeltAlertEvent> TakeReadyEvents()", "public static void Command(").Contains("AIPlanner.FirstTakeStation()")
             && Between(sm, "private static void RecordUnused(", "public static string UnusedAfterStep(").Contains("AIPlanner.PlanRestWithEarly()"),
             "K1C smelt: no smelt_ready for the take a step is done first for; the 'unused result' pause counts the steps done first");
         Program.Check(ca.Contains("K1Budget(server, player, now);") && ca.Contains("it.Budget(S.Plan.IsFirst(S.Plan.Current), now)"), "K1C budget: a step done first running too long goes back (the 2 s tick)");

@@ -1,8 +1,4 @@
-// The wide observation snapshot of a preparation (scene replay 설계 3판 2.3 W, 2.4; S0w). At the observation the main
-// thread copies the facts (the observation's me / view / entities, the bag buffer, the running conditions, the clock,
-// the per-character state's S fields as text, the memory journal's revision, the view's tiles into the tile journal);
-// the background writer turns the copies into W obs text ("w.*" keys, AIWCapture.FillObs) and the live window answers
-// the same text on demand (Get). Nothing here changes what the game does.
+// The wide snapshot of a preparation. The live window reads w.* keys from copies taken at observation time.
 // S0 live run (중단판 분석): the S and M fields are frozen here (AIWState.Freeze), their texts and the state / memory
 // journals' revisions are made by the scene writer (AIWState.Process, queued at once: AISceneLog.CaptureState); a view
 // tile whose layers are the ones the tile journal already has is not written again (AIWTiles.SetLayers).
@@ -38,23 +34,17 @@ public sealed class AIWCapture
     public AIWState.Done Done;
     bool _processed;
     public string Agent => Frame?.Agent;
-    /// <summary>Main-thread marks (until the scene is queued).</summary>
+    /// <summary>Main-thread observation marks.</summary>
     public readonly SortedSet<string> Marks = new SortedSet<string>(StringComparer.Ordinal);
-    public readonly SortedDictionary<string, string> Prev = new SortedDictionary<string, string>(StringComparer.Ordinal);
     public long TileRev = -1;
     public long MemRev => Done?.MemRev ?? -1;
-    public long StateRev => Done?.StateRev ?? -1;
     public int X0, Y0, X1, Y1;
     /// <summary>The view's tile count at the observation (its tiles are in the tile journal at TileRev).</summary>
     public int ViewCount;
-    public AIJournal.Line TileLine;   // the tile revision this observation closed (written before the scene)
+    public AIJournal.Line TileLine;   // the tile revision this observation closed
     public double Ms, StateMs, MemMs, TileMs;
     /// <summary>M2: the memory hooks' time in this preparation's observation (AIBrain.StepPreparation sets it).</summary>
     public double HookMs;
-    /// <summary>F9: the game's journal hashes at this scene's revisions (main thread: tile; tileEnd at the send; the writer adds mem, state).</summary>
-    public readonly SortedDictionary<string, string> Hashes = new SortedDictionary<string, string>(StringComparer.Ordinal);
-    /// <summary>F3: the writer's drop count when this capture began; a drop until the send marks the scene journal-gap(drop).</summary>
-    public long DropEpoch;
     Dictionary<string, string> _obs;            // the live window's w.* texts (made on first use)
 
     public static long TileKey(int x, int y) => ((long)x << 32) ^ (uint)y;
@@ -64,7 +54,7 @@ public sealed class AIWCapture
     {
         long t0 = Stopwatch.GetTimestamp();
         AISceneLog.BeforeCapture();
-        var c = new AIWCapture { DropEpoch = AISceneLog.DropEpoch };
+        var c = new AIWCapture();
         var agent = AIAgent.Cur;
         try
         {
@@ -94,12 +84,10 @@ public sealed class AIWCapture
             }
             catch { }
             c.SettingsRev = AISceneLog.SettingsRev; c.DataHash = AISceneLog.DataTableHash;
-            // S0 final review F2: a whole capture waits for its warm-up (AIWState.Warm, over the frames before); until then
-            // this scene has no state, memory or tiles (noCapture(warm): it names no revision, a replay needing them says missing)
+            // Wait for the warm-up before capturing state, memory and tiles.
             bool warming = agent != null && !AIWState.Ready(agent);
             if (warming) c.Marks.Add("noCapture(warm)");
-            // the per-character state (S) and the memory journal (M): frozen here, written by the scene writer (queued now:
-            // a preparation that never sends still makes its revisions, in capture order)
+            // Queue the frozen fields immediately so revisions follow observation order.
             if (agent != null && !warming)
             {
                 c.Frame = AIWState.Freeze(agent, player, c.Marks, out c.StateMs, out c.MemMs);
@@ -116,12 +104,8 @@ public sealed class AIWCapture
                 c.ViewCount = o.grid.Count;
                 c.TileRev = AIWTiles.Close(out c.TileLine);
                 AISceneLog.Journal(c.TileLine);
-                c.Hashes["tile"] = AIWTiles.HashAt(c.TileRev);
             }
             else c.Marks.Add("noTiles");
-            // previous-scene references (2.7): the running action's choice
-            var cur = AIBody.Current;
-            if (cur != null && cur.Status == SkillStatus.Running) { string r = AISceneLog.RefOfSkill(cur); if (r != null) c.Prev["skill"] = r; }
             long t1 = Stopwatch.GetTimestamp();
             c.TileMs = ToMs(t1 - tt);
         }
@@ -147,7 +131,7 @@ public sealed class AIWCapture
     static string F(float v) { var sb = new StringBuilder(); AISceneJson.Num(sb, v); return sb.ToString(); }
     static string N(object e) => AISceneJson.Str(e.ToString());
 
-    /// <summary>The w.* keys of this capture into a W obs map (the background writer; the live window on first use).</summary>
+    /// <summary>The live window's w.* keys, filled on first use.</summary>
     public void FillObs(IDictionary<string, string> obs)
     {
         var sb = new StringBuilder(256);
@@ -213,29 +197,11 @@ public sealed class AIWCapture
 
     /// <summary>The live window's text of an "s:" key (main thread, from the frozen copy).</summary>
     public string StateText(string key) => AIWState.StateText(Frame, key);
-
-    /// <summary>The wide parts into a scene's W (the background writer).</summary>
-    public void Into(AIWorldRecord w)
-    {
-        FillObs(w.Obs);
-        bool done; lock (this) done = _processed;
-        if (Frame != null && !done) w.Marks.Add("journal-gap(drop)");   // F3: its frozen parts never reached the writer
-        w.MemRev = MemRev; w.StateRev = StateRev;
-        if (TileRev >= 0) { w.TileRev = TileRev; if (w.TileRevEnd < TileRev) w.TileRevEnd = TileRev; w.X0 = X0; w.Y0 = Y0; w.X1 = X1; w.Y1 = Y1; }
-        foreach (var kv in Prev) w.Prev[kv.Key] = kv.Value;
-        foreach (var m in Marks) w.Marks.Add(m);
-        foreach (var kv in Hashes) if (kv.Value != "") w.Hashes[kv.Key] = kv.Value;
-        if (done && Done != null)
-        {
-            foreach (var m in Done.Marks) w.Marks.Add(m);
-            foreach (var kv in Done.Hashes) if (kv.Value != "") w.Hashes[kv.Key] = kv.Value;
-        }
-    }
 }
 
 /// <summary>
 /// The world's tile journal (main thread; kind "tile"): what the AI saw in view and read through the window outside it.
-/// One revision per observation (Close) and per send (the first reads outside the view). A new world starts again.
+/// An observation closes the revision. A new world starts the journal again.
 /// </summary>
 public static class AIWTiles
 {
@@ -323,10 +289,7 @@ public static class AIWTiles
 }
 
 /// <summary>
-/// Calculation records (scene replay 설계 3판 2.5 (나); S0w): a calculation whose result outlives one decision. S0w
-/// records the explore frontier search: its start (agent, time, memRev, tile revision, start tile, position), its result
-/// and work; a scene that used the result names it (W.calc: id, age, moved). The search still reads the game directly
-/// (W1(C) moves its reads to the window), so the record says exact=0 and the replay uses the recorded result.
+/// The explore frontier search records its starting facts, result and work independently of the preparation.
 /// </summary>
 public static class AIWCalc
 {
@@ -363,7 +326,6 @@ public static class AIWCalc
             if (result != null) foreach (var kv in result) r.Args[kv.Key] = kv.Value;
             _capSeq.TryGetValue(r, out var sq);
             AISceneLog.Calc(r, sq?.Agent, sq?.Seq ?? 0);
-            AISceneLog.EventCur("calc", AIScene.F("calc", r.Id), AIScene.F("kind", r.Kind));
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("scenes: calc record end failed", e); }
     }

@@ -1,13 +1,15 @@
 // ReportGearTests — pure value snapshots and report renderers for gear, repair station and maintenance (Core/AIReportGear).
 using System;
 using System.Collections.Generic;
-using System.IO;
+using System.Linq;
 using System.Text.Json;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 public static class ReportGearTests
 {
-    static string Esc(string s) => (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", " ");
-    static string Src(string rel) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", rel)).Replace("\r\n", "\n");
+    static string Esc(string s) => TestReportInputs.Esc(s);
     static void Check(bool cond, string msg) => Program.Check(cond, msg);
 
     public static void Run()
@@ -21,6 +23,7 @@ public static class ReportGearTests
         Rg3_6();
         Rg3_7();
         Rg3_8();
+        A20FirstRepairAndBagTidyValues();
     }
 
     static ReportGearFacts SampleFacts()
@@ -48,13 +51,12 @@ public static class ReportGearTests
         };
         return new ReportGearFacts
         {
-            Unix = 1794320000,
             Hand = new HandSnapshot { ItemId = "CopperMiningPick", Slot = 0, Amount = 0, Max = 90, Role = GearRole.Pick, IsHandTool = true },
             Inventory = inv,
             RepairStation = rs,
             MaintainOptions = new MaintainOptionsSnapshot { ShowFull = false },
-            Maintenance = new MaintenanceStateSnapshot { LastResult = "" },
-            FirstRepair = new FirstRepairSnapshot { Form = 'b', Field = AIFirstRepairRules.Field, Why = "가방에 수리대(Fb)" },
+            Maintenance = new MaintenanceStateSnapshot(),
+            FirstRepair = new FirstRepairSnapshot { Form = 'b' },
         };
     }
 
@@ -81,9 +83,9 @@ public static class ReportGearTests
         Check(AIReportGear.MaintenanceObservationField(f) == "장비 정비: 자기 pending 없음", "RG3-0 maintenance_observation idle");
         f.Maintenance.Pending = new MaintenanceSlotFact
         {
-            Run = 3, Kind = "upgrade", Mode = "upgrade", Where = "station:UpgradeForge@2,1", SourceSlot = 12,
+            Kind = "upgrade", Mode = "upgrade", Where = "station:UpgradeForge@2,1", SourceSlot = 12,
             ItemId = "CopperMiningPick", ItemVariation = 0, ItemAmount = 40, ItemMax = 90, ItemQuantity = 1, ItemRole = GearRole.Pick,
-            PutConfirmed = true, Upgraded = false, TakeConfirmed = false, Posted = true, PostedKind = "put",
+            PutConfirmed = true, Upgraded = false, TakeConfirmed = false, Posted = true,
             Observation = "대기 중",
         };
         Check(AIReportGear.RenderPending(f.Maintenance.Pending) == "진행 중 정비(upgrade, station:UpgradeForge@2,1, 원래 슬롯 12): 투입 양쪽 확인, 레벨 변화 미확인, 가방 회수 미확인, 요청 처리 대기 중. 대기 중",
@@ -91,7 +93,7 @@ public static class ReportGearTests
 
         Check(AIReportGear.FirstRepairField(f, Esc) == AIFirstRepairRules.Json(new FirstRepairPick { Form = 'b', Field = AIFirstRepairRules.Field, Text = AIFirstRepairRules.TextFb }, Esc),
             "RG3-0 first_repair_station Fb matches AIFirstRepairRules");
-        f.FirstRepair = new FirstRepairSnapshot { Form = 'N', Field = AIFirstRepairRules.NoteField };
+        f.FirstRepair = new FirstRepairSnapshot { Form = 'N' };
         var mats = new List<FirstRepairMat>
         {
             new FirstRepairMat { Item = "Wood", Need = 5, Bag = 12, Shared = 9 },
@@ -271,7 +273,7 @@ public static class ReportGearTests
             Id = 1, Unix = 1794320000, Trigger = "gear_broken",
             Items = new List<GearAlertItemFact> { new GearAlertItemFact { Slot = 0, ItemId = "CopperMiningPick", Role = GearRole.Pick, Broken = true, AmountAtEvent = 0, MaxAtEvent = 90, HeldAtEvent = true } }
         });
-        f.FirstRepair = new FirstRepairSnapshot { Form = 'N', Field = AIFirstRepairRules.NoteField, Why = "없음" };
+        f.FirstRepair = new FirstRepairSnapshot { Form = 'N' };
         string alert = AIReportGear.GearAlertField(f);
         string gear = AIReportGear.GearSummary(f);
         string fr = AIReportGear.FirstRepairField(f, Esc);
@@ -299,8 +301,9 @@ public static class ReportGearTests
         Check(ulines.Count == 1 && ulines[0].Contains("Wood 5(가방 12·상자 몫 9)·CopperBar 5(가방 5·상자 몫 0)"),
             "RG3-2 tidy_ask.gear uses the same RepairStationSnapshot BuildRecipe");
         Check(typeof(FirstRepairSnapshot).GetField("Text") == null && typeof(FirstRepairSnapshot).GetProperty("Text") == null
-              && AIReportGear.FirstRepairField(new ReportGearFacts { FirstRepair = new FirstRepairSnapshot { Form = 'b', Field = "" } }, Esc) == "",
-            "RG3-2 FirstRepairSnapshot stores pure values and empty Field renders empty string");
+              && typeof(FirstRepairSnapshot).GetField("Field") == null && typeof(FirstRepairSnapshot).GetProperty("Field") == null
+              && AIReportGear.FirstRepairField(new ReportGearFacts { FirstRepair = new FirstRepairSnapshot { Form = '\0' } }, Esc) == "",
+            "RG3-2 FirstRepairSnapshot stores pure values without Text/Field and empty Form renders empty string");
     }
 
     // RG3-3: me.gear suppresses repair text when maintain_options is shown (ShowFull && Cases.Count > 0), keeps it on empty Cases, and groups identical repair text per role
@@ -353,11 +356,15 @@ public static class ReportGearTests
               && AIGearCompare.Full("periodic", false, false, false, "곡괭이 수리해 줘")
               && !AIGearCompare.Full("periodic", false, false, false, "나무 10개 캐 와"),
             "RG3-4 AIGearCompare.Full evaluates trigger, stateChanged, hasGearAlert, maintainGoalOrPlan, and hostSpeechText");
-        string mf = Src("AIMaintenance.Facts.cs");
-        Check(mf.Contains("string.Equals(d, \"maintain\", StringComparison.Ordinal)")
-              && mf.Contains("string.Equals(item, \"SalvageAndRepairStation\", StringComparison.Ordinal)")
-              && mf.Contains("string.Equals(item, \"ScrapPart\", StringComparison.Ordinal)")
-              && mf.Contains("private static string HostSpeechText()") && !mf.Contains("o.Note"),
+        var mf = RoslynRules.Parse("AIMaintenance.Facts.cs");
+        var maintainOrPlan = RoslynRules.FindMethod(mf, "MaintainGoalOrPlan");
+        var isMaintainStep = RoslynRules.FindMethod(mf, "IsMaintainStep");
+        var hostSpeech = RoslynRules.FindMethod(mf, "HostSpeechText");
+        Check(RoslynRules.HasCall(maintainOrPlan, "IsMaintainStep")
+              && RoslynRules.HasStringLiteral(isMaintainStep, "maintain", false)
+              && RoslynRules.HasStringLiteral(isMaintainStep, "SalvageAndRepairStation", false)
+              && RoslynRules.HasStringLiteral(isMaintainStep, "ScrapPart", false)
+              && hostSpeech != null && !RoslynRules.HasMemberAccess(mf, "o.Note"),
             "RG3-4 MaintainGoalOrPlan covers maintain/SalvageAndRepairStation/ScrapPart and HostSpeechText reads host chat Text only");
     }
 
@@ -407,19 +414,24 @@ public static class ReportGearTests
     // RG3-6: A7 salvage hint on repair ScrapPart shortage + s.LastShortage lifecycle rules
     static void Rg3_6()
     {
-        Check(AIReportGear.ShortageHint("repair", true) == "상자 꺼내기·장비 분해(maintain salvage)로 폐품 조각 확보 또는 request_plan 필요"
-              && AIReportGear.ShortageHint("upgrade", true) == "상자 꺼내기/준비 또는 request_plan 필요"
-              && AIReportGear.ShortageHint("repair", false) == "상자 꺼내기/준비 또는 request_plan 필요",
+        Check(AIReportGear.ShortageHint("repair", true) == "상자 꺼내기·장비 분해(maintain salvage)로 폐품 조각 확보 필요"
+              && AIReportGear.ShortageHint("upgrade", true) == "상자 꺼내기/준비 필요"
+              && AIReportGear.ShortageHint("repair", false) == "상자 꺼내기/준비 필요",
             "RG3-6 ShortageHint adds maintain salvage hint only on repair ScrapPart shortage");
-        string mt = Src("AIMaintenance.cs"), mf = Src("AIMaintenance.Facts.cs");
-        Check(mt.Contains("public string LastResult { get => LastResultText; set { LastResultText = value; LastResultRev = AIGoals.GoalRevision; LastShortage = null; } }")
-              && mt.Contains("s.LastShortage = null; return fetch;")
-              && mt.Contains("AIReportGear.ShortageHint(chosen.Mode, scrapShort)")
-              && mt.Contains("s.LastShortage = BuildShortageFact(request, chosen, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), AIGoals.GoalRevision);")
-              && mt.Contains("s.LastShortage = null;\n        return new AICandidate")
-              && mf.Contains("s.LastShortage != null && s.LastShortage.GoalRev == s.LastResultRev")
-              && mf.Contains("AIReportGear.ShouldCarryShortage(use, s.LastShortage, s.LastResultRev, planSteps)"),
-            "RG3-6 LastShortage clears on non-shortage/ScrapFetch/candidate returns and carries for LastShow or matching held maintenance step");
+        var mt = RoslynRules.Parse("AIMaintenance.cs");
+        var mr = RoslynRules.Parse("AIMaintenance.Results.cs");
+        var mf = RoslynRules.Parse("AIMaintenance.Facts.cs");
+        var lastResultProp = mt.DescendantNodes().OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == "LastResult");
+        var writeResultMethod = mr.DescendantNodes().OfType<MethodDeclarationSyntax>().First(m => m.Identifier.ValueText == "WriteResult" && m.ParameterList.Parameters.Count == 4);
+        Check(RoslynRules.HasCall(lastResultProp, "RecordCheckFail")
+              && RoslynRules.HasAssignmentTo(writeResultMethod, "LastResultFact") && RoslynRules.HasAssignmentTo(writeResultMethod, "LastResultRev") && RoslynRules.HasAssignmentTo(writeResultMethod, "LastShortage")
+              && RoslynRules.CountAssignmentsTo(mt, "s.LastShortage") >= 3
+              && RoslynRules.HasCall(mt, "AIReportGear.ShortageHint")
+              && RoslynRules.HasCall(mt, "BuildShortageFact")
+              && RoslynRules.HasMemberAccess(mf, "s.LastShortage.GoalRev") && RoslynRules.HasMemberAccess(mf, "s.LastResultRev")
+              && RoslynRules.HasCall(mf, "AIReportGear.ShouldCarryShortage")
+              && typeof(MaintenanceStateSnapshot).GetField("LastResult") == null,
+            "RG3-6 LastShortage clears via single WriteResult point and carries for LastShow or matching held maintenance step");
 
         // Held maintenance step carries matching shortage even when LastResultUse returns LastHide for an unrelated running goal
         var heldSteps = new List<SideStep>
@@ -447,20 +459,20 @@ public static class ReportGearTests
             "RG3-6b ShouldCarryShortage carries held maintenance shortage under LastHide only when GoalRev, mode, slot, and item match");
     }
 
-    // RG3-7: D6 removes internal run/PostedKind/PostedTick jargon while keeping Celeris IdleReport/DropMaintenanceLine invariant
+    // RG3-7: D6 removes internal run/PostedKind/PostedTick jargon while keeping slot facts.
     static void Rg3_7()
     {
         var pending = new MaintenanceSlotFact
         {
-            Run = 7, Kind = "upgrade", Mode = "upgrade", Where = "station:UpgradeForge@2,1", SourceSlot = 12,
-            PutConfirmed = true, Upgraded = false, TakeConfirmed = false, Posted = true, PostedKind = "put",
+            Kind = "upgrade", Mode = "upgrade", Where = "station:UpgradeForge@2,1", SourceSlot = 12,
+            PutConfirmed = true, Upgraded = false, TakeConfirmed = false, Posted = true,
             Observation = "대기 중",
         };
         var salvage = new MaintenanceSlotFact
         {
-            Run = 9, Kind = "salvage", Mode = "salvage", Where = "station:SalvageAndRepairStation@3,4", SourceSlot = 12, InputSlot = 0,
+            Kind = "salvage", Mode = "salvage", Where = "station:SalvageAndRepairStation@3,4", SourceSlot = 12, InputSlot = 0,
             ItemId = "CopperMiningPick", ItemVariation = 0, ItemAmount = 0, ItemMax = 90, ItemQuantity = 1, ItemRole = GearRole.Pick,
-            PutConfirmed = true, Posted = true, PostedKind = "salvage",
+            PutConfirmed = true, Posted = true,
             Observation = "분해 대기",
         };
         string pt = AIReportGear.RenderPending(pending);
@@ -473,15 +485,22 @@ public static class ReportGearTests
               && st.Contains("양쪽 확인(물건은 분해대 칸에 있음)")
               && !st.Contains("프로그램이 자동으로 가방에 되찾음")
               && st.Contains("요청 처리 대기 중. 분해 대기")
-              && !st.Contains("run9") && !st.Contains("게시 ") && typeof(MaintenanceSlotFact).GetField("PostedTickText") == null,
-            "RG3-7 RenderSalvage keeps factual slot confirmation without auto-return rule tail or internal jargon: " + st);
-        Check(AIMaintenanceRules.IdleReport == "장비 정비: 자기 pending 없음" + AIMaintenanceRules.ReportTail
-              && AIInputTrim.DropMaintenanceLine(AIMaintenanceRules.IdleReport, GoalKind.Gather)
-              && !AIInputTrim.DropMaintenanceLine(AIMaintenanceRules.ReportText(pt, null, null, "") + AIMaintenanceRules.ReportTail, GoalKind.Gather),
-            "RG3-7 Celeris IdleReport, ReportTail and DropMaintenanceLine remain invariant");
-        string mt = Src("AIMaintenance.cs");
-        Check(mt.Contains("private static string PendingText(Pending p) => AIReportGear.RenderPending(SnapshotOf(p, p?.Request?.Mode ?? \"upgrade\"));")
-              && mt.Contains("private static string SalvageText(Pending p) => AIReportGear.RenderSalvage(SnapshotOf(p, \"salvage\"));"),
+              && !st.Contains("run9") && !st.Contains("게시 ")
+              && typeof(MaintenanceSlotFact).GetField("PostedTickText") == null
+              && typeof(MaintenanceSlotFact).GetField("Run") == null
+              && typeof(MaintenanceSlotFact).GetField("PostedKind") == null
+              && typeof(MaintainOptionsSnapshot).GetField("StateChanged") == null
+              && typeof(ReportGearFacts).GetField("Unix") == null
+              && typeof(MaintenanceSlotFact).GetField("RetainRunId") != null,
+            "RG3-7 RenderSalvage keeps factual slot confirmation and A-D1 removes 4 unused snapshot fields while keeping RetainRunId: " + st);
+        Check(AIMaintenanceRules.ReportText(pt, null, null, "").Contains(pt),
+            "RG3-7 pending maintenance keeps the complete slot and processing state");
+        var mt = RoslynRules.Parse("AIMaintenance.cs");
+        var ms = RoslynRules.Parse("AIMaintenance.Salvage.cs");
+        var pendingText = RoslynRules.FindMethod(mt, "PendingText");
+        var salvageText = RoslynRules.FindMethod(ms, "SalvageText");
+        Check(RoslynRules.HasCall(pendingText, "AIReportGear.RenderPending") && RoslynRules.HasCall(pendingText, "SnapshotOf")
+              && RoslynRules.HasCall(salvageText, "AIReportGear.RenderSalvage") && RoslynRules.HasCall(salvageText, "SnapshotOf"),
             "RG3-7 AIMaintenance PendingText/SalvageText delegate to AIReportGear");
     }
 
@@ -502,6 +521,7 @@ public static class ReportGearTests
         f.Inventory.HasDamagedGear = true;
         string json = AIReportGear.BridgeJson(f, Esc);
         var doc = JsonDocument.Parse(json).RootElement;
+        var shortage = doc.GetProperty("shortages").GetProperty("list")[0];
         Check(doc.GetProperty("v").GetInt32() == 2
               && doc.GetProperty("hand").GetProperty("item").GetString() == "CopperMiningPick"
               && doc.GetProperty("hand").GetProperty("broken").GetBoolean()
@@ -511,7 +531,9 @@ public static class ReportGearTests
               && doc.GetProperty("has_damaged_gear").GetBoolean()
               && doc.GetProperty("alert").GetProperty("has").GetBoolean()
               && doc.GetProperty("repair_station").GetProperty("known").GetBoolean()
-              && doc.GetProperty("shortages").GetProperty("list")[0].GetProperty("lack").GetInt32() == 3,
+              && shortage.GetProperty("item").GetString() == "ScrapPart"
+              && shortage.GetProperty("need").GetInt32() == 5 && shortage.GetProperty("have").GetInt32() == 2
+              && shortage.GetProperty("lack").GetInt32() == 3,
             "RG3-8 BridgeJson parses cleanly with all v:2 fields including has_damaged_gear");
         Check(AIReportGear.BridgeJson(null, Esc) == "{\"v\":0}", "RG3-8 BridgeJson null -> v:0");
 
@@ -560,16 +582,149 @@ public static class ReportGearTests
               && nullDoc.GetProperty("usable_picks").GetInt32() == 0
               && nullDoc.GetProperty("broken_bag_slots").GetArrayLength() == 0,
             "RG3-8 Inventory == null produces summary fallback, read-failure alert note, and valid v:2 BridgeJson with null has_damaged_gear: " + nullAlert);
-        string gather = Src("AIReportGather.cs"), facts = Src("AIMaintenance.Facts.cs");
-        int iRead = gather.IndexOf("F.GearItems = AIGearState.TryRead(server, player, out var gearItems) ? gearItems : null;", StringComparison.Ordinal);
-        int iMaint = gather.IndexOf("F.MaintUse = AIMaintenance.ReportGather(server, player);", StringComparison.Ordinal);
-        int iHist = gather.IndexOf("F.GearSlotHistory = AIPlanner.SnapshotGearSlotHistory();", StringComparison.Ordinal);
-        int iSig = gather.IndexOf("AIMaintenance.UpdateOptionsSig(server, player, F.GearItems);", StringComparison.Ordinal);
-        Check(iRead > 0 && iMaint > iRead && iHist > iMaint && iSig > iHist
-              && gather.Contains("catch (Exception e) { F.GearItems = null;")
-              && gather.Contains("if (F.GearItems != null)")
-              && facts.Contains("if (items == null || server == null || !server.IsCreated) return null;"),
-            "RG3-8 gear TryRead, ReportGather, slot history snapshot, and options sig preserve Read -> ReportGather -> SnapshotGearSlotHistory -> UpdateOptionsSig order");
+        var gather = RoslynRules.Parse("AIReportGather.cs");
+        var facts = RoslynRules.Parse("AIMaintenance.Facts.cs");
+        var delivery = RoslynRules.Parse("AIPlanner.Delivery.cs");
+        var gatherMethod = gather.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Single(m => RoslynRules.HasCall(m, "AIGearState.TryRead"));
+        bool orderOk = RoslynRules.OrderOk(gatherMethod,
+            n => RoslynRules.CallSpan(n, "AIGearState.TryRead"),
+            n => RoslynRules.CallSpan(n, "AIMaintenance.ReportGather"),
+            n => RoslynRules.CallSpan(n, "AIPlanner.SnapshotGearSlotHistory"),
+            n => RoslynRules.CallSpan(n, "AIMaintenance.PeekOptionsSigChanged"));
+        bool catchClearsGear = gatherMethod.DescendantNodes().OfType<CatchClauseSyntax>().Any(cc =>
+            RoslynRules.HasAssignmentTo(cc.Block, "F.GearItems"));
+        bool guardsGearItems = gatherMethod.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasMemberAccess(i.Condition, "F.GearItems"));
+        bool itemsNullGuard = facts.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+            RoslynRules.HasIdentifier(i.Condition, "items") && RoslynRules.HasIdentifier(i.Condition, "server"));
+        Check(orderOk && catchClearsGear && guardsGearItems
+              && RoslynRules.HasCall(delivery, "AIMaintenance.CommitOptionsSig")
+              && itemsNullGuard,
+            "RG3-8 gear TryRead, ReportGather, slot history snapshot, and options sig preserve Read -> ReportGather -> SnapshotGearSlotHistory -> PeekOptionsSigChanged order with CommitOptionsSig at settlement");
+    }
+
+    // 9b-A20: FirstRepairSnapshot derives report key + BridgeJson field from Form; BagTidyDraft stores copied rows + fallback kind and renders in Core
+    static void A20FirstRepairAndBagTidyValues()
+    {
+        // 1. FirstRepair FieldOf + FirstRepairField + BridgeJson parity across all forms ('F', 'b', 'c', 'N', '\0', unknown)
+        Check(AIFirstRepairRules.FieldOf('F') == AIFirstRepairRules.Field
+              && AIFirstRepairRules.FieldOf('b') == AIFirstRepairRules.Field
+              && AIFirstRepairRules.FieldOf('c') == AIFirstRepairRules.Field
+              && AIFirstRepairRules.FieldOf('N') == AIFirstRepairRules.NoteField
+              && AIFirstRepairRules.FieldOf('\0') == ""
+              && AIFirstRepairRules.FieldOf('?') == "",
+            "9b-A20 first_repair 1 FieldOf maps F/b/c -> first_repair_station, N -> repair_station_note, none/unknown -> empty");
+
+        var baseGear = SampleFacts();
+        var mats = new List<FirstRepairMat>
+        {
+            new FirstRepairMat { Item = "Wood", Need = 5, Bag = 12, Shared = 9 },
+            new FirstRepairMat { Item = "CopperBar", Need = 5, Bag = 5, Shared = 0 },
+        };
+        var forms = new (char form, string chestKey, int chestN, bool shown, string field, string expectedFieldJson)[]
+        {
+            ('F', "", 0, true, AIFirstRepairRules.Field, AIFirstRepairRules.Json(new FirstRepairPick { Form = 'F', Field = AIFirstRepairRules.Field, Text = AIFirstRepairRules.TextF(mats) }, Esc)),
+            ('b', "", 0, true, AIFirstRepairRules.Field, AIFirstRepairRules.Json(new FirstRepairPick { Form = 'b', Field = AIFirstRepairRules.Field, Text = AIFirstRepairRules.TextFb }, Esc)),
+            ('c', "chest:WoodenChest@-80,30", 2, true, AIFirstRepairRules.Field, AIFirstRepairRules.Json(new FirstRepairPick { Form = 'c', Field = AIFirstRepairRules.Field, Text = AIFirstRepairRules.TextFc("chest:WoodenChest@-80,30", 2) }, Esc)),
+            ('N', "", 0, true, AIFirstRepairRules.NoteField, AIFirstRepairRules.Json(new FirstRepairPick { Form = 'N', Field = AIFirstRepairRules.NoteField, Text = AIFirstRepairRules.TextN(mats) }, Esc)),
+            ('\0', "", 0, false, "", ""),
+            ('?', "", 0, false, "", ""),
+        };
+        bool allFormsOk = true;
+        foreach (var c in forms)
+        {
+            baseGear.FirstRepair = new FirstRepairSnapshot { Form = c.form, ChestKey = c.chestKey, ChestN = c.chestN };
+            string fieldJson = AIReportGear.FirstRepairField(baseGear, Esc);
+            var doc = JsonDocument.Parse(AIReportGear.BridgeJson(baseGear, Esc)).RootElement;
+            var frEl = doc.GetProperty("first_repair");
+            bool shown = frEl.GetProperty("shown").GetBoolean();
+            string field = frEl.GetProperty("field").GetString();
+            if (fieldJson != c.expectedFieldJson || shown != c.shown || field != c.field)
+                allFormsOk = false;
+        }
+        // DefaultRecipe fallback when BuildRecipe is empty
+        var emptyRecipeGear = new ReportGearFacts { FirstRepair = new FirstRepairSnapshot { Form = 'F' } };
+        string defaultF = AIReportGear.FirstRepairField(emptyRecipeGear, Esc);
+        string expectedDefaultF = AIFirstRepairRules.Json(new FirstRepairPick { Form = 'F', Field = AIFirstRepairRules.Field, Text = AIFirstRepairRules.TextF(AIFirstRepairRules.DefaultRecipe) }, Esc);
+        string frSrc = BagTidyTests.Src("AIFirstRepair.cs");
+        Check(allFormsOk && defaultF == expectedDefaultF
+              && frSrc.Contains("St.Sent(id, reportId, now, p.Carry);")
+              && frSrc.Contains("return new FirstRepairSnapshot { Form = p.Form, ChestKey = f.ChestKey ?? \"\", ChestN = f.ChestN };"),
+            "9b-A20 first_repair 2 FirstRepairField and BridgeJson derive report key and side field consistently from Form while keeping wait/settlement unchanged");
+
+        // 2. BagTidyDraft removes PutPartJson/KeptJson/FallbackJson and deep-copies PutRows/KeptRows
+        Check(typeof(BagTidyDraft).GetField("PutPartJson") == null && typeof(BagTidyDraft).GetProperty("PutPartJson") == null
+              && typeof(BagTidyDraft).GetField("KeptJson") == null && typeof(BagTidyDraft).GetProperty("KeptJson") == null
+              && typeof(BagTidyDraft).GetField("FallbackJson") == null && typeof(BagTidyDraft).GetProperty("FallbackJson") == null,
+            "9b-A20 bagtidy 1 BagTidyDraft removes PutPartJson, KeptJson, and FallbackJson string fields");
+
+        var stash = new AIBagStash();
+        stash.Set("llm:a#1", new Dictionary<string, int>
+        {
+            ["Mushroom"] = 0,
+            ["HeartBerrySeed"] = AIBagStash.AllStay,
+            ["BombPepperSeed"] = 2,
+        }, "set #1", 0f);
+        stash.Carry(null, 100f);
+        var inBag = new HashSet<string>(StringComparer.Ordinal) { "Mushroom", "HeartBerrySeed", "BombPepperSeed" };
+        float now = 100f + 18f * 60f;
+        var keptRows = stash.KeptRows(inBag.Contains, now, out string ksigRows);
+        string legacyKeptLine = stash.KeptLine(inBag.Contains, now, AIBagTidy.KeptChars, out string ksigLine);
+        string renderedKeptLine = AIBagTidy.KeptLine(keptRows, AIBagTidy.KeptChars);
+        var putSrc = new List<AIBagTidy.Row>
+        {
+            new AIBagTidy.Row { Item = "BombPepperSeed", N = 2, To = "[음식] -80,36", Word = "씨앗" },
+            new AIBagTidy.Row { Item = "HeartBerrySeed", N = 6, To = "[음식] -80,36", Word = "씨앗" },
+        };
+        var putCopy = BagTidyDraft.CopyRows(putSrc);
+        var keptCopy = BagTidyDraft.CopyKept(keptRows);
+        // Mutate sources after snapshot copy
+        putSrc[0].Item = "MutatedPut"; putSrc[0].N = 999; putSrc.Clear();
+        keptRows[0].Item = "MutatedKept"; keptRows[0].Keep = 99; keptRows[0].LeftMinutes = 1; keptRows.Clear();
+
+        string expectedPutTop = AIBagTidy.PutTopJson(putCopy, Esc);
+        string expectedKeptJson = AIBagTidy.KeptJson(legacyKeptLine, Esc);
+        string fallbackPutAndKept = AIReportGear.BagTidyJson(new BagTidyDraft { Fallback = BagTidyFallbackKind.PutAndKept, PutRows = putCopy, KeptRows = keptCopy }, null, Esc);
+        string fallbackKeptOnly = AIReportGear.BagTidyJson(new BagTidyDraft { Fallback = BagTidyFallbackKind.KeptOnly, KeptRows = keptCopy }, null, Esc);
+        string fallbackNone = AIReportGear.BagTidyJson(new BagTidyDraft { Fallback = BagTidyFallbackKind.None, PutRows = putCopy, KeptRows = keptCopy }, null, Esc);
+        Check(ksigRows == ksigLine && renderedKeptLine == legacyKeptLine
+              && fallbackPutAndKept == expectedPutTop + expectedKeptJson
+              && fallbackKeptOnly == expectedKeptJson
+              && fallbackNone == "",
+            "9b-A20 bagtidy 2 KeptRows/CopyKept/CopyRows stay immutable after source mutation and match PutTopJson+KeptJson/KeptJson/None parity");
+
+        // 3. Empty gear regression on HasTidyAsk=true when bag/soon/put are empty -> falls back to stash_kept only (no empty tidy_ask:{})
+        var emptyGearDraft = new BagTidyDraft { HasTidyAsk = true, KeptRows = keptCopy };
+        var emptyGearNoKept = new BagTidyDraft { HasTidyAsk = true };
+        string emptyGearWithKept = AIReportGear.BagTidyJson(emptyGearDraft, new ReportGearFacts(), Esc);
+        string emptyGearNullGear = AIReportGear.BagTidyJson(emptyGearDraft, null, Esc);
+        string emptyGearBlank = AIReportGear.BagTidyJson(emptyGearNoKept, new ReportGearFacts(), Esc);
+        var bagSrc = new List<AIBagTidy.Row> { new AIBagTidy.Row { Item = "Mushroom", N = 4, To = "[음식] -2,1", Word = "음식" } };
+        string askWithPutAndKept = AIReportGear.BagTidyJson(new BagTidyDraft
+        {
+            HasTidyAsk = true, ShowBag = true, BagRows = BagTidyDraft.CopyRows(bagSrc), PutRows = putCopy, KeptRows = keptCopy,
+        }, new ReportGearFacts(), Esc);
+        string expectedAsk = $"\"tidy_ask\":{{\"bag\":\"{Esc(AIBagTidy.Line(bagSrc, AIBagTidy.BagChars))}\",{AIBagTidy.PutPart(putCopy, Esc)}}},{expectedKeptJson}";
+        Check(emptyGearWithKept == expectedKeptJson && emptyGearNullGear == expectedKeptJson && emptyGearBlank == ""
+              && askWithPutAndKept == expectedAsk,
+            "9b-A20 bagtidy 3 HasTidyAsk with empty gear/bag/soon/put emits stash_kept only (or empty) without empty tidy_ask; full tidy_ask matches exact bytes");
+
+        // 4. KeptTold throttle wiring: KeptTold is called only via TakeKept on emitted paths, never on null return when !putDue && !KeptAlone
+        string btSrc = BagTidyTests.Src("AIPlanner.BagTidy.cs");
+        int gStart = btSrc.IndexOf("internal static BagTidyDraft BagTidyGather(", StringComparison.Ordinal);
+        int gEnd = gStart > 0 ? btSrc.IndexOf("\n    }\n", gStart, StringComparison.Ordinal) : -1;
+        string gatherBody = gStart > 0 && gEnd > gStart ? btSrc.Substring(gStart, gEnd - gStart) : "";
+        int keptToldCount = gatherBody.Split(new[] { "led.KeptTold(reportId, ksig);" }, StringSplitOptions.None).Length - 1;
+        int takeKeptHelper = gatherBody.IndexOf("IReadOnlyList<AIBagTidy.KeptRow> TakeKept()", StringComparison.Ordinal);
+        int notPutDue = gatherBody.IndexOf("if (!putDue)", StringComparison.Ordinal);
+        int returnNull = notPutDue > 0 ? gatherBody.IndexOf("return null;", notPutDue, StringComparison.Ordinal) : -1;
+        string notPutDueHead = notPutDue > 0 && returnNull > notPutDue ? gatherBody.Substring(notPutDue, returnNull - notPutDue) : "";
+        Check(keptToldCount == 1 && takeKeptHelper > 0 && !notPutDueHead.Contains("TakeKept") && !notPutDueHead.Contains("KeptTold")
+              && gatherBody.Contains("KeptRows = TakeKept(),")
+              && gatherBody.Contains("Fallback = BagTidyFallbackKind.KeptOnly, KeptRows = TakeKept()")
+              && gatherBody.Contains("Fallback = BagTidyFallbackKind.PutAndKept, PutRows = BagTidyDraft.CopyRows(put), KeptRows = TakeKept()"),
+            "9b-A20 bagtidy 4 KeptTold runs only through TakeKept on the 3 emitted branches and never on the suppressed null branch");
     }
 
 }

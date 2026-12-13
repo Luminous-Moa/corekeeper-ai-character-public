@@ -1,8 +1,8 @@
 // CMT: 전투 스크립트 2d-1a (2026-11-19; design-2d.md 개정 2, 4.10) — the charge body (Core/AICombatCommit.cs) and its wiring.
 // What is checked:
-//   1 the safety valve: MushroomBrute 1:1 with CommitKnown passes; combatcommit.off (no CommitKnown), other charging kinds,
+//   1 the safety valve: MushroomBrute 1:1 with CommitKnown passes; an unknown charge, other charging kinds,
 //     a charging kind that also swings, a boss → refused; the category ⑦a; ScriptTakes(⑦a) only for the charge body's kind
-//   2 the weapon branches (제안 2 — no answer, built as recommended): melee → the charge body, bow only → no-melee (model),
+//   2 the weapon branches (제안 2 — no answer, built as recommended): melee → the charge body, bow only → no-melee,
 //     nothing → no-weapon (runs away, with the charge dodge on the way)
 //   3 the charge duel model (the product's AICombatCommit.Step against a brute that follows the measured numbers): a walled
 //     box at 2.0~6.0 tiles → no hit, every swing started in the window, killed; 0.9~2.5 at its anticipation → back first, no
@@ -232,7 +232,7 @@ public static class CombatCommitTests
         int hLower = host.IndexOf("case AITestScriptRules.OneHitStep.Lower:"), hSet = host.IndexOf("AIBody.TestSetHp(Server, p, target);"), hReset = host.IndexOf("_ohLowers++; _ohChangeAt = now;"), hFirst = host.IndexOf("if (first) { _ohChangeAt = now; _ohLowers = 0; }");
         Program.Check(hOne > 0 && hEnter > hOne && hNow > hEnter && hSettle > hNow && hLower > hSettle && hSet > hLower && hReset > hSet && hFirst > hOne && hFirst < hEnter
             && cmds.Contains("if (!TestOneHit(server, player, kind, max, now, out CombatHitTaken t, out why)) return false;") && cmds.Contains("if ((target = AITestRules.OneHitHp(t, max)) <= 0)")
-            && cmds.Contains("if (AITestSwitches.CombatScript) AICombatSense.NoteTestHp(hp);")
+            && cmds.Contains("AICombatSense.NoteTestHp(hp);")
             && rules.Contains("case TestLineKind.WaitOneHit: r = host.OneHit(l.Member, l.Name, first, now, out why); break;") && rules.Contains("bool first = _waitSince < 0f;"),
             "CMT 16 wiring (live-4): the game's wait onehit reads the health and the hit in the member's scope with hp onehit's own reckoning, asks OneHitSettle, lowers with the test health setter (not a hit) and starts its clock again");
         // the scenes: the health is settled while held, then the hold is let go, then the brute
@@ -256,9 +256,9 @@ public static class CombatCommitTests
         var brute = T("MushroomBrute");
         Program.Check(AICombatCommit.Takes("MushroomBrute") && !AICombatCommit.Takes("Shrooman") && !AICombatCommit.Takes("NatureCicadaEnemy") && !AICombatCommit.Takes("Caveling"),
             "CMT 1 (제안 1 정함): the charge body takes MushroomBrute only (Shrooman and the cicadas are 2d-1b, each after its measurement)");
-        Program.Check(AICombatScript.Safety(new[] { brute }, 0, true, P, out _) == CombatSafety.Ok, "CMT 1: MushroomBrute 1:1 with CommitKnown (no combatcommit.off) passes the safety valve");
+        Program.Check(AICombatScript.Safety(new[] { brute }, 0, true, P, out _) == CombatSafety.Ok, "CMT 1: MushroomBrute 1:1 with CommitKnown passes the safety valve");
         Program.Check(AICombatScript.Safety(new[] { T("MushroomBrute", commit: false) }, 0, true, P, out string offWhy) == CombatSafety.Unsupported && offWhy.Contains("charge"),
-            "CMT 1: combatcommit.off (no CommitKnown) — refused as before 2d (the decision model)");
+            "CMT 1: a charge without CommitKnown is unsupported");
         Program.Check(AICombatScript.Safety(new[] { T("Shrooman") }, 0, true, P, out _) == CombatSafety.Unsupported && AICombatScript.Safety(new[] { T("Mimite") }, 0, true, P, out _) == CombatSafety.Unsupported
             && AICombatScript.Safety(new[] { T("GeobotMiner", other: "charge,range") }, 0, true, P, out _) == CombatSafety.Unsupported,
             "CMT 1: other charging kinds (Shrooman until 2d-1b, Mimite, Geobot) are refused");
@@ -276,7 +276,7 @@ public static class CombatCommitTests
             var bow = AICombatDecide.Engage(new CombatEngageFacts { HasWeapon = false, OtherArms = true, HitsToKill = int.MaxValue, HitsICanTake = 3, HpRatio = 1f }, P);
             var none = AICombatDecide.Engage(new CombatEngageFacts { HasWeapon = false, OtherArms = false, HitsToKill = int.MaxValue, HitsICanTake = 3, HpRatio = 1f }, P);
             Program.Check(melee.Decided && melee.Fight, "CMT 2 (제안 2, 추천대로): a melee weapon — the fight is taken (the charge body)");
-            Program.Check(bow.Decided && !bow.Fight && bow.NoFlee && bow.Rule == "no-melee", "CMT 2 (제안 2, 추천대로): a bow only — no-melee: the decision model fights (2c-1 again)");
+            Program.Check(bow.Decided && !bow.Fight && bow.NoFlee && bow.Rule == "no-melee", "CMT 2 (제안 2, 추천대로): a bow only yields the no-melee rule with NoFlee set");
             Program.Check(none.Decided && !none.Fight && !none.NoFlee && none.Rule == "no-weapon", "CMT 2 (제안 2, 추천대로): nothing — no-weapon: the script runs away (the charge dodge on the way: CMT 4)");
         }
 
@@ -358,11 +358,11 @@ public static class CombatCommitTests
             Program.Check(chg.Dodge && chg.DodgeKind == "side" && chg.ChargeGo && Math.Abs(chg.MoveX) > 0.8f, "CMT 4 (제안 5): it charges at me — the side step (a charge go)");
         }
 
-        // ---- 5. 제안 6 (정함, 바뀜): the ⑦a answers and the rest's 3 tiles
+        // ---- 5. ⑦a answers and commit rest 3-tile window
         {
             var C = CombatFightCategory.Charge;
-            Program.Check(AICombatHandoff.Answer(CombatHandBranch.FleeRest, C) == CombatHandAnswer.Hold && AICombatHandoff.Answer(CombatHandBranch.NonHealthCannotFlee, C) == CombatHandAnswer.FightOn && AICombatHandoff.Answer(CombatHandBranch.Stuck, C) == CombatHandAnswer.LetGo,
-                "CMT 5 (제안 6 정함): ⑦a — FleeRest → the charge body's rest (Hold), NonHealthCannotFlee → fight on, Stuck → let go (as before)");
+            Program.Check(AICombatHandoff.Answer(CombatHandBranch.NonHealthCannotFlee, C) == CombatHandAnswer.FightOn && AICombatHandoff.Answer(CombatHandBranch.Stuck, C) == CombatHandAnswer.Flee,
+                "CMT 5 (C3): ⑦a — NonHealthCannotFlee → FightOn, Stuck → Flee (no decider hand-off)");
             var g = new CombatGround(7); g.Build(0f, 0f, 0f, (x, y) => CombatGround.Open);
             CommitBodyOut W(float dist, CommitMode mode, float vuln = 3.0f)
             {
@@ -446,19 +446,16 @@ public static class CombatCommitTests
                 "CMT 7 wiring: the body counts window hits only into the seen mean; the reckoning marks the brute CapWindow");
         }
 
-        // ---- 8. the charge flags (H6)
+        // ---- 8. Charge takeover and release.
         {
-            Program.Check(AICombatCommit.DropsCall(true, AICombatCommit.ChargeReason) && !AICombatCommit.DropsCall(true, "기술 끝") && !AICombatCommit.DropsCall(false, AICombatCommit.ChargeReason),
-                "CMT 8 (H6): the call the charge raised while the script held the fight is dropped at the hand-back; another call stays");
-            string cs = Src("AIBrain.CombatScript.cs"), loop = Src("AIBrain.Loop.cs");
-            int hb = cs.IndexOf("if (fx.HandBack)\n        {"), drop = cs.IndexOf("if (AICombatCommit.DropsCall(_needCall, _needReason)) { _needCall = false;");
-            Program.Check(hb > 0 && drop > hb && drop < cs.IndexOf("CombatScriptDropWalkObservations(s, st);", hb) && loop.Contains("string why = AICombatCommit.ChargeReason;"),
-                "CMT 8 wiring: the hand-back (a let-go, a safety hold, the fight's end) drops the charge call with the other charge flags; the trigger uses the same text");
-            // while held the brain tick returns at the hook — no request is built (requestsWhileHeld 0)
+            string cs = Src("AIBrain.CombatScript.cs");
+            int hb = cs.IndexOf("if (fx.HandBack) S._needEmergency = false;", StringComparison.Ordinal);
+            Program.Check(hb > 0 && cs.IndexOf("CombatScriptDropWalkObservations(s, st);", hb, StringComparison.Ordinal) > hb,
+                "CMT 8 wiring: hand-back clears the emergency flag and drops observations of the skill");
             var st = new CombatScriptState(3);
-            var o = AICombatScript.Hook(new CombatHookIn { SwitchOn = true, Supported = true, FightOn = true, FightN = 1, Candidate = true, Event = true, Now = 1f }, st, P,
+            var o = AICombatScript.Hook(new CombatHookIn { Supported = true, FightOn = true, FightN = 1, Candidate = true, Event = true, Now = 1f }, st, P,
                 taking => new CombatObserved { FightOn = true, FightN = 1, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, Category = CombatFightCategory.Charge }, () => true, () => false);
-            Program.Check(o.Start && o.Handled && st.InCharge && st.Category == CombatFightCategory.Charge, "CMT 8: a ⑦a fight that passes the valve is taken (the brain tick returns: no request while held)");
+            Program.Check(o.Start && o.Handled && st.InCharge && st.Category == CombatFightCategory.Charge, "CMT 8: a ⑦a fight that passes the valve is taken");
         }
 
         // ---- 9. wiring
@@ -467,14 +464,14 @@ public static class CombatCommitTests
             int br = sk.IndexOf("if (commit) return CommitFight("), bin = sk.IndexOf("var bin = new CombatBodyIn"), eat = sk.IndexOf("var eat = EatStep(server, player, sense, target, now);"), esc = sk.IndexOf("var call = AICombatRules.Escape(");
             Program.Check(br > eat && eat > esc && br < bin && sk.Contains("bool commit = CommitKind(target); int chargeN = 0;"),
                 "CMT 9 wiring: Fight branches to the charge body after the doors, the weapon, the escape rows and the eat, before the melee body (the melee body is unchanged for every other kind)");
-            Program.Check(cm.Contains("internal static bool CommitKind(AICombatSense.Foe f) => f != null && AICombatSwitch.Commit && AICombatCommit.Takes(f.Id.ToString());") && cm.Contains("Mode = _st.HoldNoStrike ? CommitMode.Rest : CommitMode.Fight"),
-                "CMT 9 wiring: the charge body only for its kind with the switch on; the health flight's rest (HoldNoStrike) is its Rest mode (제안 6)");
+            Program.Check(cm.Contains("internal static bool CommitKind(AICombatSense.Foe f) => f != null && AICombatCommit.Takes(f.Id.ToString());") && cm.Contains("Mode = _st.HoldNoStrike ? CommitMode.Rest : CommitMode.Fight"),
+                "CMT 9 wiring: the charge body runs unconditionally for its kind; the health flight's rest (HoldNoStrike) is its Rest mode");
             Program.Check(fl.Contains("if (target != null && CommitKind(target))") && fl.Contains("CommitDodge(server, player, now, sense, target, out float2 cm, out chargeDodge)") && cm.Contains("Mode = CommitMode.DodgeOnly"),
                 "CMT 9 wiring (제안 5): the running-away body dodges the charge body's kind with the same step (DodgeOnly)");
-            Program.Check(sw.Contains("public static bool Commit = true;") && sw.Contains("commit = !AIFileFlags.Exists(Path.Combine(dir, \"combatcommit.off\"))") && !sw.Contains("combatcommit.on"),
-                "CMT 9 (제안 12 정함): on by default; only AIPlayers/combatcommit.off turns it off");
-            Program.Check(se.Contains("CommitKnown = AICombatSwitch.Commit && AICombatCommit.Takes(id.ToString())") && cw.Contains("v.capKnown = b.maxDmg >= 0; v.capOff = b.maxDmg == 0;"),
-                "CMT 9 wiring: CommitKnown from the switch and the kind (the observation's threat facts); the window = maxDamagePerHit 0 (H3)");
+            Program.Check(!sw.Contains("combatcommit.off") && !sw.Contains("combatcommit.on"),
+                "CMT 9: combatcommit switch removed (always enabled)");
+            Program.Check(se.Contains("CommitKnown = AICombatCommit.Takes(id.ToString())") && cw.Contains("v.capKnown = b.maxDmg >= 0; v.capOff = b.maxDmg == 0;"),
+                "CMT 9 wiring: CommitKnown from AICombatCommit.Takes; the window = maxDamagePerHit 0 (H3)");
             foreach (var line in new[] { "COMBAT-SCRIPT commit fight=#", "COMBAT-SCRIPT charge go fight=#", "COMBAT-SCRIPT charge end fight=#", "COMBAT-SCRIPT punish fight=#", "COMBAT-SCRIPT relocate fight=#" })
                 Program.Check(cm.Contains(line), $"CMT 9 lines (design 4.9): {line}");
             int rd = cs.IndexOf("{CombatScriptCommitRound(st)} downByBoss={downBoss} downBy={downBy}");
@@ -486,7 +483,7 @@ public static class CombatCommitTests
         // ---- 10. the scenes (design 4.11, 개정 2: cs-brute-low for 제안 6, cs-brute-narrow / cs-brute-trap for 제안 7)
         {
             string dir = Path.Combine(Repo.Root, "Tools", "test-scripts");
-            foreach (string sc in new[] { "cs-brute", "cs-brute-iron", "cs-brute-weak", "cs-brute-open", "cs-brute-low", "cs-brute-narrow", "cs-brute-trap", "cs-brute-base" })
+            foreach (string sc in new[] { "cs-brute", "cs-brute-iron", "cs-brute-weak", "cs-brute-open", "cs-brute-low", "cs-brute-narrow", "cs-brute-trap" })
             {
                 string path = Path.Combine(dir, sc + ".txt");
                 string text = File.Exists(path) ? File.ReadAllText(path) : "";
@@ -494,9 +491,8 @@ public static class CombatCommitTests
                 int Ix(Predicate<TestLine> p) { if (ls == null) return -1; for (int q = 0; q < ls.Count; q++) if (p(ls[q])) return q; return -1; }
                 int b = Ix(l => l.Kind == TestLineKind.Mark && l.Begin && l.Name == sc), e = Ix(l => l.Kind == TestLineKind.Mark && !l.Begin && l.Name == sc);
                 int off = Ix(l => l.Text == "/ai gemini hold off"), spawn = Ix(l => l.Text.StartsWith("/ai gemini spawn MushroomBrute ")), w1 = off >= 0 ? ls.FindIndex(off, l => l.Kind == TestLineKind.WaitSeconds) : -1;
-                bool shape = ok && b >= 0 && e > b && off > b && w1 > off && spawn > w1 && e > spawn && !ls.Exists(l => l.Text.Contains("nodeath")) && text.Contains("design-2d.md 개정 2, 4.11") && text.Contains("combat-script-tally.mjs")
-                    && text.Contains(sc == "cs-brute-base" ? @"AIPlayers\combatcommit.off 있음" : @"AIPlayers\combatcommit.off 없음");
-                Program.Check(shape, $"CMT 10 scene {sc}: a valid command script — the brute made 1 s after the hold is let go (the first charge is watched), no no-death, the switch files and the tally named{(ok ? "" : ": " + er)}");
+                bool shape = ok && b >= 0 && e > b && off > b && w1 > off && spawn > w1 && e > spawn && !ls.Exists(l => l.Text.Contains("nodeath")) && text.Contains("design-2d.md 개정 2, 4.11") && text.Contains("combat-script-tally.mjs");
+                Program.Check(shape, $"CMT 10 scene {sc}: a valid command script — the brute made 1 s after the hold is let go (the first charge is watched), no no-death, and the tally named{(ok ? "" : ": " + er)}");
             }
             string narrow = File.ReadAllText(Path.Combine(dir, "cs-brute-narrow.txt")), trap = File.ReadAllText(Path.Combine(dir, "cs-brute-trap.txt")), low = File.ReadAllText(Path.Combine(dir, "cs-brute-low.txt")), readme = File.ReadAllText(Path.Combine(dir, "README.md"));
             Program.Check(narrow.Contains("placetilearea WallDirtBlock -20 86 -15 97") && narrow.Contains("placetilearea WallDirtBlock -13 86 -8 97") && narrow.Contains("/ai gemini tp -14 93") && narrow.Contains("relocate … arrived") && narrow.Contains("give WoodSword slot=0") && trap.Contains("give WoodSword slot=0") && !narrow.Contains("give IronSword") && !trap.Contains("give IronSword") && narrow.Contains("rule=unavoidable` 0"),
@@ -514,9 +510,9 @@ public static class CombatCommitTests
                     && bruteScene.Contains("판당 평균 ≥ 2.5") && !bruteScene.Contains("chargesAfterTake), 합 ≥ 25"), "CMT 10 scenes (live 결함 5): weak takes the armour off; cs-brute's charge criterion per round");
             }
             Program.Check(trap.Contains("relocate … none") && trap.Contains("피할 수 없는 자리") && trap.Contains("cannotflee … answer=fightOn"), "CMT 10 scene cs-brute-trap (제안 7): no open spot — runs away; no way to run — fights on");
-            Program.Check(low.Contains("/ai gemini hp onehit MushroomBrute") && !low.Contains("removetilearea wall -15 84 -13 84") && low.Contains("`fleerest … let go` 0") && low.Contains("startDist ≤ 3.0") && !low.Contains("closeDist ≤ 3.0"), "CMT 10 scene cs-brute-low (제안 6; live 결함 5: the south gap shut): health at the one hit (live-3); fleerest is the charge body's rest, its punish within 3 tiles");
-            Program.Check(readme.Contains("`cs-brute.txt`") && readme.Contains("`cs-brute-narrow.txt`") && readme.Contains("`cs-brute-base.txt`") && readme.Contains(@"AIPlayers\combatcommit.off") && File.ReadAllText(Path.Combine(dir, "cs-brute-model.txt")).Contains("combatcommit.off를 둘 때만"),
-                "CMT 10 README: the 2d-1a scenes and the switch; cs-brute-model's expectation needs combatcommit.off now");
+            Program.Check(low.Contains("/ai gemini hp onehit MushroomBrute") && !low.Contains("removetilearea wall -15 84 -13 84") && low.Contains("startDist ≤ 3.0") && !low.Contains("closeDist ≤ 3.0"), "CMT 10 scene cs-brute-low: health at the one hit, south gap shut, punish within 3 tiles");
+            Program.Check(readme.Contains("`cs-brute.txt`") && readme.Contains("`cs-brute-narrow.txt`")
+                && readme.Contains("combat-script-tally.mjs"), "CMT 10 README: the charge scenes and tally are documented");
         }
         // ---- 11. review-2d1a fixes (사용자 결정 A1, 꼭-2, HEAD C1·C3)
         {
@@ -575,13 +571,6 @@ public static class CombatCommitTests
                 Program.Check(AICombatCommit.FleeAttackOn(0, false, true) && AICombatCommit.FleeAttackOn(1, false, false) && AICombatCommit.FleeAttackOn(0, true, false) && !AICombatCommit.FleeAttackOn(0, false, false)
                     && Src("AICombatScriptSkill.Flee.cs").Contains("bool attackOn = target != null && AICombatCommit.FleeAttackOn(target.Phase, o.NextSrc == \"hitPending\", chargeDodge != \"\");"),
                     "CMT 11 (좋음-1): running away, the charge dodge counts as its attack on (the brute's melee phase is always 0) — the dodge's end waits for it");
-            }
-            // 좋음-2 (HEAD): the anticipation of the brute the script holds asks nothing and cuts no request
-            {
-                string loop = Src("AIBrain.Loop.cs");
-                int skip = loop.IndexOf("if (AICombatCommit.TriggerSkips(CombatScriptInCharge, CombatScriptHeld == a.brute))"), pick = loop.IndexOf("if (!fire || a.at > bAt) { fire = true;"), abort = loop.IndexOf("if (AIRunGate.AbortForAnticipation(");
-                Program.Check(AICombatCommit.TriggerSkips(true, true) && !AICombatCommit.TriggerSkips(true, false) && !AICombatCommit.TriggerSkips(false, true) && skip > 0 && skip < pick && pick < abort,
-                    "CMT 11 (review 좋음-2, HEAD): while the script holds the fight against that brute its anticipation raises no call and cuts no request (skipped before the pick); another brute or the model's own fight as before");
             }
             // 좋음-3: a retake starts the moves over, the counts stay
             {
@@ -800,7 +789,7 @@ public static class CombatCommitTests
             string cmds = Src("AIBody.Commands.cs"), arena = Src("AICombat.cs");
             Program.Check(cmds.Contains("if (AITestRules.IsOneHit(parts[2]))") && cmds.Contains("(hpv = AITestRules.OneHitHp(ot, max)) <= 0") && cmds.Contains("ti.Me = AICombatRules.MyEffects(server, player, now); ti.MyMaxHp = maxHp;")
                 && cmds.Contains("t = AICombatFacts.Taken(ti, CombatScriptParams.Default);")   // TPC 실기 결함 4: the script's own sources (AICombatFacts.TakenInFromFacts — the brute's charge damage there)
-                && cmds.Contains("var ti = AICombatFacts.TakenInFromFacts(gm, kind.ToString());") && cmds.IndexOf("if (AITestRules.IsOneHit(parts[2]))") < cmds.IndexOf("if (AITestSwitches.CombatScript) AICombatSense.NoteTestHp(hpv);")
+                && cmds.Contains("var ti = AICombatFacts.TakenInFromFacts(gm, kind.ToString());") && cmds.IndexOf("if (AITestRules.IsOneHit(parts[2]))") < cmds.IndexOf("AICombatSense.NoteTestHp(hpv);")
                 && arena.Contains("else if (sub == \"foehp\") FoeHpCommand(server, parts);") && arena.Contains("h.maxHealth = Math.Max(h.maxHealth, hp); h.health = hp;"),
                 "CMT 15 wiring (live-3): hp onehit reckons with the rules' own Taken and my effects now (the set health is still not a hit); arena foehp sets only the test's own living enemies");
 
@@ -1124,15 +1113,15 @@ public static class CombatCommitTests
             && tally.Contains("else if (/ retry /.test(s)) c.relocateRetry++;"),
             "CMT 17 wiring (②, 사-1): the skill says the search again once (relocate … retry), its end is the start / none / dropped line; cs-tally counts retry apart");
 
-        // (e) review-2d1a-4 중-3 / 사-3: the test health setters move the decision model's health references too (no '체력 감소'
+        // (e) review-2d1a-4 중-3 / 사-3: the test health setters move the watch's HP baseline too (no '체력 감소'
         // after hold off), and wait onehit is refused without testcmds.on
-        string cmds = Src("AIBody.Commands.cs"), loop = Src("AIBrain.Loop.cs"), ts2 = Src("AITestScript.cs");
+        string cmds = Src("AIBody.Commands.cs"), loop = Src("AIBrain.Loop.Motion.cs"), ts2 = Src("AITestScript.cs");
         int setHp = cmds.IndexOf("internal static void TestSetHp("), setEnd = setHp >= 0 ? cmds.IndexOf("\n    }", setHp) : -1;
         int hpCmd = cmds.IndexOf("                    h.health = hpv;\n");
-        Program.Check(loop.Contains("internal static void TestHpBaseline(int hp) { if (_hpAtLastCall > 0) _hpAtLastCall = hp; if (_reqHp > 0) _reqHp = hp; }")
+        Program.Check(loop.Contains("internal static void TestHpBaseline(int hp) { if (_hpAtLastCall > 0) _hpAtLastCall = hp; }")
             && setHp > 0 && cmds.IndexOf("AIBrain.TestHpBaseline(hp);", setHp) is int b1 && b1 > setHp && b1 < setEnd
             && hpCmd > 0 && cmds.IndexOf("if (!down) AIBrain.TestHpBaseline(hpv);", hpCmd) is int b2 && b2 > hpCmd && b2 - hpCmd < 400,
-            "CMT 17 (중-3): hp N / hp onehit and wait onehit's lowering set the decision model's health of its last call and of the request in flight to the set health — the hold off finds no loss to call about");
+            "CMT 17 (중-3): hp N / hp onehit and wait onehit's lowering update the watch baseline so releasing hold does not create an HP drop");
         int oh = ts2.IndexOf("public TestWait OneHit("), ohOn = ts2.IndexOf("if (!AIBody.TestCommandsOn) { why = \"testcmds.on 없음(시험 명령 꺼짐)\"; return TestWait.Error; }", Math.Max(0, oh)), ohSet = ts2.IndexOf("AIBody.TestSetHp(Server, p, target);", Math.Max(0, oh));
         Program.Check(oh > 0 && ohOn > oh && ohSet > ohOn, "CMT 17 (사-3): wait onehit checks testcmds.on before it may set the health (refused at once, as a test command)");
         RunFleeFix();
@@ -1193,12 +1182,17 @@ public static class CombatCommitTests
             Program.Check(near == AICombatFlee.Arrival.CannotFlee && AICombatFlee.OnArrival(true, false, () => throw new Exception("no re-plan")) == AICombatFlee.Arrival.Escaped
                 && AICombatFlee.OnArrival(false, false, () => true) == AICombatFlee.Arrival.Replanned,
                 "CMT 19 (b): still near with no next leg → ① as before; an open tile away reached with nobody near ends without a re-plan; a Toward leg with a next leg goes on");
-            // the Escaped goes on to the rest (제안 6): the end line sets the health escape, the same brute within 30 s with no more health → Hold
-            string hk = Src("AIBrain.CombatScript.cs"), fc = Src("AICombatScriptSkill.Flee.cs");
-            Program.Check(AICombatFlee.FleeRest(7, 100f, 29, 7, 29, 110f, P) && AICombatHandoff.Answer(CombatHandBranch.FleeRest, CombatFightCategory.Charge) == CombatHandAnswer.Hold
-                && hk.Contains("if (end == CombatFlightEnd.Escaped && run.St != null && run.St.FleeHealth) { run.HealthEscFoe = ep.FoeId; run.HealthEscAt = now;")
+            // Re-entry after health escape uses RecoveryWait set only on accepted health-flee start or GuardHelpStop (never re-set on flee end).
+            string hk = Src("AIBrain.CombatScript.cs"), sk = Src("AICombatScriptSkill.cs"), fc = Src("AICombatScriptSkill.Flee.cs");
+            var rwFlee = AICombatDecide.EngageRule(new CombatEngageFacts { HasWeapon = true, HitsToKill = 4, HitsICanTake = 3, MaxHpHitsICanTake = 4, HpRatio = 0.8f, RecoveryWait = true }, P);
+            Program.Check(!rwFlee.Fight && rwFlee.Health && rwFlee.Rule == "recovery-wait-flee"
+                && AICombatDecide.RecoveryAllows(4, 4, 0.8f, P) && AICombatDecide.RecoveryAllows(3, 3, 0.95f, P)
+                && !hk.Contains("health-escaped")
+                && hk.Contains("SetCombatRecoveryWait(true, \"engage-health-flee\")")
+                && sk.Contains("AIBrain.SetCombatRecoveryWait(true, \"health-flee-start\")")
+                && sk.Contains("AIBrain.SetCombatRecoveryWait(true, \"guard-help-stop\")")
                 && fc.Contains("AIBrain.CombatScriptFlightEnd(CombatFlightEnd.Escaped, why, now, sense.Me.x, sense.Me.z, \"self\");"),
-                "CMT 19 (b) → 제안 6: the arrival's Escaped is FleeEnd's (flee end outcome=Escaped) — a health flight's escape sets the rest; the same brute again → fleerest answer=hold");
+                "CMT 19 (b): RecoveryWait is set only on accepted health-flee start and GuardHelpStop (never re-set on flee end) and re-entry is gated by 4-hit / strong-foe 95% recovery");
             int iArr = fc.IndexOf("var arr = AICombatFlee.OnArrival(_fAway, stillNear, () => FleeReplan(server, player, sense, chaser, now, _fAway, false, out why));", StringComparison.Ordinal);
             int iEsc = fc.IndexOf("if (arr == AICombatFlee.Arrival.Escaped) return FleeEnd(now,", StringComparison.Ordinal), iCan = fc.IndexOf("if (arr == AICombatFlee.Arrival.CannotFlee) return FleeCannot(server, player, now, \"① \" + why);", StringComparison.Ordinal);
             Program.Check(iArr > 0 && iEsc > iArr && iCan > iEsc && !fc.Contains("else if (_fAway && !stillNear) return FleeEnd("),

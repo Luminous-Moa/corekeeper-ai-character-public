@@ -2,7 +2,7 @@
 //   CSM  Core/AICombatScript: the T(e) case table ("the hit is over" by time), the zone, the safety valve (who targets me,
 //        the game facts' attack kinds), the release doors, why a skill ended, the measure plan; Core/AICombatGround: the walk
 //        map; Core/AICombatMeasure: the measure lines on made-up frames; the duel model's frame with k = 0 and k = 1.
-//   CSW  the brain hook's decision (AICombatScript.Hook): the switch off (combatscript.off; 기본 켬) changes nothing, the heavy observation only at an
+//   CSW  the brain hook's decision (AICombatScript.Hook): the heavy observation only at an
 //        event, "not yet", the light keep, the state outliving a restart, the tail; and the wiring in the Unity sources
 //        (read as text).
 // The duel model imitates the game; it is not the game. Its body assertions (bait: no standoff, kill, hits taken) are 1b-2,
@@ -60,7 +60,7 @@ public static class CombatScriptTests
         h = AICombatScript.TimeToHit(r, P);
         Program.Check(h.Case == CombatHitCase.CannotNow && float.IsPositiveInfinity(h.T) && Near(h.IfEntering, 1.35f), "T(e) 사거리 밖: cannot now (no danger); for a place inside its range max(cooldown, 0) + wind-up + hit delay");
         Program.Check(AICombatScript.TimeToHit(Foe(1.79f), P).Case == CombatHitCase.InRange && AICombatScript.TimeToHit(Foe(1.81f), P).Case == CombatHitCase.CannotNow,
-            "T(e): in range = centre distance - my radius under its range (the game's test, as AIAttackTell.InRange)");
+            "T(e): centre distance minus my radius must be under the enemy's range");
         r = Foe(1.2f); r.Blocked = true;
         Program.Check(AICombatScript.TimeToHit(r, P).Case == CombatHitCase.CannotNow, "T(e) 사이 막힘: cannot now, also inside its range");
         r = Foe(); r.CooldownLeft = -1f;
@@ -121,8 +121,8 @@ public static class CombatScriptTests
         Program.Check(Near(AICombatScript.LungeTiles(0.25f, 15f, P), 1.5f) && AICombatScript.ZoneRadius(0.30f, 0.60f, AICombatScript.LungeTiles(0.25f, 15f, P), 1.5f, 0.3f, P) >= 2.9f - 1e-3f
             && AICombatScript.ZoneRadius(0.30f, 0.60f, AICombatScript.LungeTiles(0f, 15f, P), 1.5f, 0.3f, P) >= 2.9f - 1e-3f && AICombatScript.ZoneRadius(0.30f, 0.60f, AICombatScript.LungeTiles(0.48f, 15f, P), 1.5f, 0.3f, P) >= 2.9f - 1e-3f,
             "zone (검수 1b-2 A1): a lunge seen as 0.25 tiles (the attack's first frame) or 0.00~0.48 (an attack at one standing near) does not shrink the Caveling's zone under 2.90 (it was 1.65 that way)");
-        Program.Check(Near(P.K, 0.6f) && CombatScriptParams.Default.StuckReleaseSeconds == 15f && P.ObserveSeconds == 0.2f && P.HeavyObserveSeconds == 1f && P.TailCutTiles == 6f && P.MaxRestarts == 3 && P.TargetHoldSeconds == 3f,
-            "numbers: K 0.60 (measured 1b-1), the stuck door 15 s, one enemy that targets me, light keep 0.2 s, heavy observation at most 1 / s without an event, tail cut 6 tiles, three restarts, the held enemy kept 3 s after it last targeted me");
+        Program.Check(Near(P.K, 0.6f) && CombatScriptParams.Default.StuckReleaseSeconds == 15f && P.ObserveSeconds == 0.2f && P.HeavyObserveSeconds == 1f && P.TailCutTiles == 6f && P.MaxEmergencyStops == 3 && P.EmergencyCooldownSeconds == 1f && P.EmergencyResetSeconds == 3f && P.TargetHoldSeconds == 3f,
+            "numbers: K 0.60, stuck door 15 s, light keep 0.2 s, heavy observation 1 s, tail cut 6 tiles, MaxEmergencyStops 3 (1s cooldown, 3s reset), target hold 3 s");
 
         // ---- the safety valve (design 2.7): mine = the threats that target me (read at the observation), others = the rest
         var melee = new CombatThreatInfo { Name = "Caveling", Known = true, Melee = true, Facts = GameFactsHit.Found, OtherAttacks = "" };
@@ -173,22 +173,28 @@ public static class CombatScriptTests
         Program.Check(!nt.NoThreatHurt(true, true, 2.5f, P) && !nt.NoThreatHurt(true, false, 5f, P), "door: a threat in between, or no hurt, starts it over");
         st = new CombatScriptState(7); st.BeginFight(1, 0f); st.TakeOver(0f);
         var fx = st.ApplyEnd(CombatEndCause.Exception, P, 1f);
-        Program.Check(fx.CountedException && !fx.HandBack && !st.Released && st.InCharge && st.Exceptions == 1, "door: the first exception of a fight — the hook starts the skill again");
-        fx = st.ApplyEnd(CombatEndCause.Exception, P, 2f);
-        Program.Check(fx.HandBack && st.Released && !st.InCharge && st.ReleaseWhy.Contains("2"), "door: the second exception of the same fight → release");
-        st.Release("다른 까닭", 3f);
-        Program.Check(st.ReleaseWhy.Contains("2") && st.ReleasedAt == 2f, "release: the first reason stays");
+        Program.Check(fx.CountedException && !fx.HandBack && !fx.EmergencyReport && !st.Released && !st.EmergencyStopped && st.InCharge && st.Exceptions == 1 && Near(st.EmergencyCooldownUntil, 2f),
+            "door (C3): 1st real exception sets 1s cooldown (no emergency stop, no release)");
+        fx = st.ApplyEnd(CombatEndCause.Exception, P, 2.5f);
+        Program.Check(fx.CountedException && !fx.HandBack && !fx.EmergencyReport && !st.Released && !st.EmergencyStopped && st.Exceptions == 2 && Near(st.EmergencyCooldownUntil, 3.5f),
+            "door (C3): 2nd real exception sets 1s cooldown (no emergency stop, no release)");
+        fx = st.ApplyEnd(CombatEndCause.Exception, P, 4f);
+        Program.Check(fx.CountedException && fx.HandBack && fx.EmergencyReport && st.EmergencyStopped && !st.Released && !st.InCharge && st.Exceptions == 3,
+            "door (C3): 3rd real exception triggers EmergencyStopped + EmergencyReport without releasing to decider");
 
         // ---- why the skill ended (Cleanup is called for all of these)
-        Program.Check(AICombatScript.EndCause(true, false, false, false, CombatSelfEnd.ModeEnded) == CombatEndCause.ModeEnded
-            && AICombatScript.EndCause(true, false, false, false, CombatSelfEnd.Released) == CombatEndCause.Released
-            && AICombatScript.EndCause(true, false, false, false, CombatSelfEnd.SwitchOff) == CombatEndCause.SwitchOff, "end: done by itself — the fight ended / released / the switch went off");
-        Program.Check(AICombatScript.EndCause(false, false, false, true, CombatSelfEnd.None) == CombatEndCause.HookRestart
-            && AICombatScript.EndCause(false, true, false, true, CombatSelfEnd.None) == CombatEndCause.HookRestart
-            && AICombatScript.EndCause(true, false, false, true, CombatSelfEnd.ModeEnded) == CombatEndCause.HookRestart, "end: the hook's own restart, whatever status a cut tail put back");
-        Program.Check(AICombatScript.EndCause(false, false, false, false, CombatSelfEnd.None) == CombatEndCause.OutsideStop, "end: cancelled from outside (a stop, another skill)");
-        Program.Check(AICombatScript.EndCause(false, true, true, false, CombatSelfEnd.None) == CombatEndCause.Down && AICombatScript.EndCause(false, true, false, false, CombatSelfEnd.None) == CombatEndCause.Exception,
-            "end: failed — down (health 0) or an exception");
+        Program.Check(AICombatScript.EndCause(true, false, false, false, false, CombatSelfEnd.ModeEnded) == CombatEndCause.ModeEnded
+            && AICombatScript.EndCause(true, false, false, false, false, CombatSelfEnd.Released) == CombatEndCause.Released
+            && AICombatScript.EndCause(true, false, false, false, false, CombatSelfEnd.SwitchOff) == CombatEndCause.SwitchOff, "end: done by itself — the fight ended / released / the switch went off");
+        Program.Check(AICombatScript.EndCause(false, false, false, false, true, CombatSelfEnd.None) == CombatEndCause.HookRestart
+            && AICombatScript.EndCause(false, true, true, false, true, CombatSelfEnd.None) == CombatEndCause.HookRestart
+            && AICombatScript.EndCause(true, false, false, false, true, CombatSelfEnd.ModeEnded) == CombatEndCause.HookRestart, "end: the hook's own restart, whatever status a cut tail put back");
+        Program.Check(AICombatScript.EndCause(false, false, false, false, false, CombatSelfEnd.None) == CombatEndCause.OutsideStop
+            && AICombatScript.EndCause(false, true, false, false, false, CombatSelfEnd.None) == CombatEndCause.OutsideStop, "end (C3): cancelled or non-throwing Failed -> OutsideStop (not Exception)");
+        Program.Check(AICombatScript.EndCause(false, true, true, true, false, CombatSelfEnd.None) == CombatEndCause.Down
+            && AICombatScript.EndCause(false, true, true, false, false, CombatSelfEnd.None) == CombatEndCause.Exception
+            && AICombatScript.EndCause(false, true, false, false, CombatSelfEnd.None) == CombatEndCause.Exception,
+            "end (C3): Down vs real throwing Exception (both 6-arg threw=true and 5-arg compat overload)");
         foreach (var cause in new[] { CombatEndCause.HookRestart, CombatEndCause.OutsideStop })
         {
             var s2 = new CombatScriptState(7); s2.BeginFight(1, 0f); s2.TakeOver(0f);
@@ -604,27 +610,17 @@ public static class CombatScriptTests
             }, () => { Keeps++; if (KeepEndsFight) FightOn = false; return FightOn; }, () => { TailAsks++; return TailDanger; });
         }
         public CombatHookIn In(float now, bool mine = false, bool tail = false, bool ev = false, bool light = true, bool cand = true)
-            => new CombatHookIn { SwitchOn = true, Supported = true, FightOn = FightOn, FightN = FightN, SkillMine = mine, TailRunning = tail, Event = ev, LightThreat = light, Candidate = cand, Now = now };
+            => new CombatHookIn { Supported = true, FightOn = FightOn, FightN = FightN, SkillMine = mine, TailRunning = tail, Event = ev, LightThreat = light, Candidate = cand, Now = now };
     }
     static string Snap(CombatScriptState s) => $"{s.FightN}|{s.FightSeenAt}|{s.InCharge}|{s.Waiting}|{s.Released}|{s.ReleaseWhy}|{s.TookAt}|{s.LastHeavyAt}|{s.LastLightAt}|{s.ObserveOwed}|{s.EventPending}|{s.Threats}|{s.Mine}|{s.Heavies}|{s.Lights}|{s.Starts}|{s.Restarts}|{s.TailCuts}|{s.Exceptions}|{s.TargetId}|{s.TargetHp}|{s.TargetHpAt}|{s.LastHurtAt}|{s.Decisions}|{s.Draws}";
 
     public static void RunWiring()
     {
-        // ---- the switch off (AIPlayers/combatscript.off; 기본 켬 since 2026-11-15): the hook reads nothing and changes nothing, whatever else is true
+        // ---- null state: the hook returns cleanly without observing
         {
-            var f = new Fake(); string before = Snap(f.St); int n = 0; bool any = false;
-            for (int bits = 0; bits < 2048; bits++)
-            {
-                var i = new CombatHookIn { SwitchOn = false, Supported = (bits & 1) != 0, FightOn = (bits & 2) != 0, FightN = 1 + (bits & 3), Held = (bits & 4) != 0, MinSet = (bits & 8) != 0, Locked = (bits & 16) != 0, Down = (bits & 32) != 0, SkillMine = (bits & 64) != 0, TailRunning = (bits & 128) != 0, Event = (bits & 256) != 0, Candidate = (bits & 512) != 0, LightThreat = (bits & 1024) != 0, Now = bits };
-                var o = f.Run(i); n++;
-                if (o.Handled || o.Start || o.Observed || o.Kept || o.Waiting || o.ReleasedNow || o.StartWhy != "" || o.Note != "") any = true;
-            }
-            Program.Check(n == 2048 && !any && f.Observes == 0 && f.Keeps == 0 && f.TailAsks == 0 && Snap(f.St) == before, "switch off (combatscript.off): over every combination of the other inputs the hook observes nothing, keeps nothing, starts nothing and the state is untouched");
-            // a state that was in charge when the switch went off is not touched either
-            f.Run(f.In(1f)); string charged = Snap(f.St); int obs = f.Observes;
-            var offIn = f.In(2f, true, true, true); offIn.SwitchOn = false;
-            var oo = f.Run(offIn);
-            Program.Check(!oo.Handled && !oo.Start && f.Observes == obs && f.Keeps == 0 && f.TailAsks == 0 && Snap(f.St) == charged, "switch off mid-fight: the hook does nothing (the combat skill ends itself on its next tick)");
+            var f = new Fake();
+            var o = AICombatScript.Hook(f.In(1f, false, false, true), null, f.Pm, _ => { f.Observes++; return default; }, () => { f.Keeps++; return true; }, () => { f.TailAsks++; return false; });
+            Program.Check(!o.Handled && !o.Start && !o.Observed && f.Observes == 0 && f.Keeps == 0 && f.TailAsks == 0, "null state: the hook observes nothing, keeps nothing and starts nothing");
         }
         // ---- no fight: nothing; the hook never observes while no fight is on (it must not be the one that turns it on)
         {
@@ -632,11 +628,11 @@ public static class CombatScriptTests
             var o = f.Run(f.In(1f, false, false, true));
             Program.Check(!o.Handled && !o.Observed && f.Observes == 0 && Snap(f.St) == before, "no fight: no observation, also at an event — nothing changes (the entry rule stays the brain's own watches')");
         }
-        // ---- stages 1a · 1b-1 without the measure mode: the fight is noted, nothing is observed or taken
+        // ---- An unsupported hook still records the fight number.
         {
             var f = new Fake(); var i = f.In(1f, false, false, true); i.Supported = false;
             var o = f.Run(i);
-            Program.Check(!o.Handled && !o.Start && f.Observes == 0 && f.St.FightN == 1 && !f.St.InCharge && !f.St.Released, "without the measure mode: no observation and no takeover (the model fights; the sense only reads)");
+            Program.Check(!o.Handled && !o.Start && f.Observes == 0 && f.St.FightN == 1 && !f.St.InCharge && !f.St.Released, "unsupported hook: no observation or takeover");
         }
         // ---- taking over: observe first; then the heavy observation only at an event or once a second, the light keep between
         {
@@ -746,65 +742,68 @@ public static class CombatScriptTests
             o = g.Run(g.In(9f, false, false, false, false, false));
             Program.Check(!o.Handled && !o.Start && g.LastTaking && g.Observes == 2, "after a down: the hook observes before it takes the fight again, with no event needed — a fight left on is ended there, no skill starts");
         }
-        // ---- the safety valve at the takeover: this fight is the model's, decided once (2b; 2c-p: SafetyRetakeOn = false —
-        // with it on, the fight is held and taken again: CombatHandoffTests, CHO)
+        // ---- C3: safety valve refusal never releases or freezes; takes via fallback / stays in charge
         {
-            var f = new Fake { Safety = CombatSafety.ManyThreats, Threats = 2, Mine = 2, Pm = new CombatScriptParams { SafetyRetakeOn = false } };
+            var f = new Fake { Safety = CombatSafety.ManyThreats, Threats = 2, Mine = 2 };
             var o = f.Run(f.In(1f));
-            Program.Check(!o.Handled && !o.Start && o.ReleasedNow && f.St.Released && f.St.ReleaseWhy.StartsWith("안 맡음") && !f.St.InCharge, "safety at the takeover: the fight is not taken");
-            f.Safety = CombatSafety.Ok; f.Threats = 1; f.Mine = 1;
-            o = f.Run(f.In(2f, false, false, true)); var o2 = f.Run(f.In(9f, false, false, true));
-            Program.Check(!o.Handled && !o2.Handled && f.Observes == 1, "not taken: no further observation by the hook in this fight, also at events (the model's own watches read it), and it is not taken later in the same fight");
-            f.FightN = 2;
+            Program.Check(o.Handled && o.Start && !o.ReleasedNow && !f.St.Released && f.St.InCharge, "safety at takeover (C3): takes via fallback without releasing");
+            f.FightN = 2; f.Safety = CombatSafety.Ok; f.Threats = 1; f.Mine = 1;
             o = f.Run(f.In(20f));
             Program.Check(o.Handled && o.Start && f.St.FightN == 2 && !f.St.Released && f.St.Starts == 1, "a new fight is a new decision");
-            // … and while in charge
             f.Safety = CombatSafety.Unsupported;
             o = f.Run(f.In(20.3f, true, false, true));
-            Program.Check(!o.Handled && o.ReleasedNow && f.St.Released && f.St.ReleaseWhy.StartsWith("안전판") && !f.St.InCharge, "safety while in charge (a second enemy turns to me — an event; an unsupported kind): released");
-            f.Safety = CombatSafety.Ok;
-            o = f.Run(f.In(21f, false, false, true));
-            Program.Check(!o.Handled && !o.Start, "released: not taken again in the same fight, also when no skill runs");
+            Program.Check(o.Handled && !o.ReleasedNow && !f.St.Released && f.St.InCharge, "safety while in charge (C3): stays in charge without releasing");
         }
-        // ---- what blocks the script: test hold, minset.on, the detonation lock, down
+        // ---- what blocks the script (C3): Held, Locked, Down block
         {
-            foreach (string what in new[] { "Held", "MinSet", "Locked", "Down" })
+            foreach (string what in new[] { "Held", "Locked", "Down" })
             {
                 var f = new Fake(); var i = f.In(1f, false, false, true);
-                if (what == "Held") i.Held = true; else if (what == "MinSet") i.MinSet = true; else if (what == "Locked") i.Locked = true; else i.Down = true;
+                if (what == "Held") i.Held = true; else if (what == "Locked") i.Locked = true; else i.Down = true;
                 var o = f.Run(i);
                 Program.Check(!o.Handled && !o.Start && f.Observes == 0 && !f.St.InCharge, $"{what}: the script does not take the fight and does not observe");
             }
+            var fm = new Fake(); var im = fm.In(1f, false, false, true);
+            var om = fm.Run(im);
+            Program.Check(om.Handled && om.Start && fm.St.InCharge, "C3 control: with all blockers cleared, the script takes the fight");
         }
-        // ---- 1b-2: no melee weapon, the restart limit, the host's stop
+        // ---- C3: NoMelee fallback, unlimited normal restarts, host /ai stop without Release, 3rd real exception emergency stop
         {
             var f = new Fake { NoMelee = true };
             var o = f.Run(f.In(1f));
-            Program.Check(!o.Handled && !o.Start && o.ReleasedNow && f.St.Released && f.St.ReleaseWhy.Contains("근접 무기"), "no usable melee weapon in the hotbar: the fight is not taken, and the line says why");
+            Program.Check(o.Handled && o.Start && !o.ReleasedNow && !f.St.Released && f.St.InCharge, "no melee weapon (C3): falls back to CannotFleeAnswer without releasing");
             var g = new Fake(); g.Run(g.In(0f));
             var r1 = g.Run(g.In(0.1f, false)); var r2 = g.Run(g.In(0.2f, false)); var r3 = g.Run(g.In(0.3f, false)); var r4 = g.Run(g.In(0.4f, false));
-            Program.Check(r1.Start && r2.Start && r3.Start && !r4.Start && !r4.Handled && r4.ReleasedNow && g.St.Released && g.St.Restarts == 3 && g.St.ReleaseWhy.Contains("한도"), "restart limit (design 2.1): stopped from outside for the fourth time in one fight — released, no fourth restart");
+            Program.Check(r1.Start && r2.Start && r3.Start && r4.Start && r4.Handled && !r4.ReleasedNow && !g.St.Released && g.St.Restarts == 4, "restarts (C3): Hook never releases at 4th restart (burst handled separately)");
             var h = new Fake(); h.Run(h.In(0f));
             var hx = h.St.ApplyEnd(CombatEndCause.OutsideStop, P, 1f, CombatScriptParams.HostStopReason);
-            Program.Check(hx.HandBack && h.St.Released && h.St.ReleaseWhy.Contains("호스트") && !h.Run(h.In(1.1f, false)).Start, "the host's /ai stop: released at once (no restart against the host's will)");
+            Program.Check(hx.HandBack && !h.St.InCharge && !h.St.EmergencyStopped && !h.St.Released, "the host's /ai stop (C3): clears InCharge & EmergencyStopped immediately with HandBack, without Release");
             var h2 = new Fake(); h2.Run(h2.In(0f));
-            Program.Check(h2.St.ApplyEnd(CombatEndCause.OutsideStop, P, 1f, "지난 문 닫기 끊김(" + CombatScriptParams.HostStopReason + ")").HandBack && h2.St.Released, "검수 1b-2 B10: the host's stop that came while the skill was closing its door (the reason inside a longer sentence) releases too");
+            Program.Check(h2.St.ApplyEnd(CombatEndCause.OutsideStop, P, 1f, "지난 문 닫기 끊김(" + CombatScriptParams.HostStopReason + ")").HandBack && !h2.St.InCharge && !h2.St.Released, "검수 1b-2 B10 (C3): host stop inside longer reason clears InCharge with HandBack (no Release)");
             var dn = new Fake(); dn.Run(dn.In(0f));
             bool wasDowned = dn.St.Downed; dn.St.ApplyEnd(CombatEndCause.Down, P, 1f);
             Program.Check(!wasDowned && dn.St.Downed && !dn.St.Released && !dn.St.InCharge, "1b-2: going down while the script holds the fight is recorded (the round line's downed) — it is no release");
             var s9 = new Fake(); s9.Run(s9.In(0f));
             Program.Check(!s9.St.ApplyEnd(CombatEndCause.OutsideStop, P, 1f, "목표 바뀜").HandBack && !s9.St.Released && s9.Run(s9.In(1.1f, false)).StartWhy == "restart", "another outside stop (a goal change): started again as before");
         }
-        // ---- the second exception releases through the hook's eyes
+        // ---- C3: 1st/2nd real exception -> 1s cooldown back-off -> auto-restart; 3rd -> EmergencyStopped back-off (never Released)
         {
             var f = new Fake();
             f.Run(f.In(1f));
             f.St.ApplyEnd(CombatEndCause.Exception, P, 1.1f);
-            var o = f.Run(f.In(1.15f, false));
-            Program.Check(o.Start && o.StartWhy == "restart", "exception: the skill is started once more");
-            f.St.ApplyEnd(CombatEndCause.Exception, P, 1.2f);
-            o = f.Run(f.In(1.25f, false));
-            Program.Check(!o.Handled && !o.Start && f.St.Released, "second exception: released, the model's flow");
+            var oCool1 = f.Run(f.In(1.5f, false));
+            var oRes1 = f.Run(f.In(2.2f, false));
+            Program.Check(oCool1.Handled && oCool1.EmergencyBack && !oCool1.Start && oRes1.Start && oRes1.StartWhy == "restart" && !f.St.EmergencyStopped,
+                "1st exception (C3): 1s EmergencyBack cooldown, then auto-restarts CombatScriptSkill");
+            f.St.ApplyEnd(CombatEndCause.Exception, P, 2.5f);
+            var oCool2 = f.Run(f.In(3.0f, false));
+            var oRes2 = f.Run(f.In(3.6f, false));
+            Program.Check(oCool2.Handled && oCool2.EmergencyBack && !oCool2.Start && oRes2.Start && oRes2.StartWhy == "restart" && !f.St.EmergencyStopped,
+                "2nd exception (C3): 1s EmergencyBack cooldown, then auto-restarts CombatScriptSkill");
+            var fx3 = f.St.ApplyEnd(CombatEndCause.Exception, P, 4.0f);
+            var oStop = f.Run(f.In(5.5f, false));
+            Program.Check(fx3.EmergencyReport && f.St.EmergencyStopped && !f.St.Released && oStop.Handled && oStop.EmergencyBack && !oStop.Start,
+                "3rd exception (C3): EmergencyStopped holds EmergencyBack without decider hand-off");
         }
         // ---- the bundle is a fight; a new one resets what belonged to the last
         {
@@ -816,42 +815,44 @@ public static class CombatScriptTests
 
         // ---- the wiring in the Unity sources
         string loop = Src("AIBrain.Loop.cs"), dec = Src("AIDecisions.cs"), sw = Src("AICombatSwitch.cs"), hook = Src("AIBrain.CombatScript.cs"), skill = Src("AICombatScriptSkill.cs"), sense = Src("AICombatSense.cs");
-        const string call = "if (AITestSwitches.CombatScript && CombatScriptTick(server, player, now)) return;";
+        const string call = "if (CombatScriptTick(server, player, now)) return;";
         int at = loop.IndexOf(call, StringComparison.Ordinal);
-        Program.Check(at > 0 && loop.IndexOf("CombatScriptTick", at + call.Length, StringComparison.Ordinal) < 0 && loop.IndexOf("CombatScriptTick", StringComparison.Ordinal) == at + "if (AITestSwitches.CombatScript && ".Length,
-            "wiring: AIBrain.Loop.cs calls the hook in one place and its first condition is the switch");
-        int stopAt = loop.IndexOf("if (AIPlanner.TickPendingStop(server, player, now)) return;", StringComparison.Ordinal), reqAt = loop.IndexOf("        if (_req != null)\n        {\n            if (_req.isDone)", StringComparison.Ordinal), nextHit = loop.IndexOf("if (S._nextHitNow)", StringComparison.Ordinal);
-        Program.Check(stopAt > 0 && reqAt > at && at > stopAt && at < nextHit, "wiring: the hook sits right after the goal-done / upper-stop checks and before the request handling");
-        // 기본 켬 (2026-11-15, 사용자 결정 "기본으로 켬"): on unless AIPlayers/combatscript.off exists;
-        // the field stays false until AICombatSwitch's first refresh (which runs before the hook in the same brain tick), so
-        // combatscript.off holds from the first frame; combatscript.on (the switch before) is not read any more
-        Program.Check(dec.Contains("public static bool CombatScript;") && !dec.Contains("CombatScript = true") && dec.Contains("AICombatSwitch.Refresh(Dir, test);")
+        Program.Check(at > 0 && loop.IndexOf("CombatScriptTick", at + call.Length, StringComparison.Ordinal) < 0 && loop.IndexOf("CombatScriptTick", StringComparison.Ordinal) == at + "if (".Length,
+            "wiring: AIBrain.Loop.cs calls the combat script hook unconditionally in one place");
+        int stopAt = loop.IndexOf("if (AIPlanner.TickPendingStop(server, player, now)) return;", StringComparison.Ordinal);
+        int dangerAt = loop.IndexOf("if (NonCombatHazardTick(server, player, now)) return;", StringComparison.Ordinal);
+        int heldAt = loop.IndexOf("TryApplyHeld(server, player, now);", StringComparison.Ordinal);
+        int autoAt = loop.IndexOf("AIBaseTidyRun.Owns(server, player, now)", StringComparison.Ordinal);
+        Program.Check(stopAt > 0 && at > stopAt && dangerAt > at && heldAt > dangerAt && autoAt > heldAt,
+            "wiring: goal and host stop checks precede combat, hazard and held actions, then normal ownership resumes");
+        Program.Check(!dec.Contains("public static bool CombatScript;") && dec.Contains("AICombatSwitch.Refresh(Dir, test);")
             && loop.IndexOf("AITestSwitches.Refresh(now);", StringComparison.Ordinal) is int refAt && refAt > 0 && refAt < at,
-            "wiring: the switch field is false until AICombatSwitch reads the files, which it does in AITestSwitches.Refresh — before the hook in the same tick");
-        Program.Check(sw.Contains("bool on = true;") && sw.Contains("try { on = !AIFileFlags.Exists(Path.Combine(dir, \"combatscript.off\")); } catch { }") && !sw.Contains("\"combatscript.on\""),
-            "switch (기본 켬): no file = on, AIPlayers/combatscript.off = off (an error reading it = on); combatscript.on is not read");
-        foreach (string other in new[] { "AIBrain.cs", "AIBrain.StepScript.cs", "AIBody.cs", "AIAgents.cs", "AIPlanner.cs", "AIFightSkill.cs", "AIBrain.GatherScript.cs", "AIBrain.CraftScript.cs", "AINavigator.cs", "AIEdge.Reach.cs", "AIEdge.Guard.cs" })
+            "wiring: AITestSwitches.CombatScript removed; AICombatSwitch.Refresh runs in AITestSwitches.Refresh before the hook");
+        Program.Check(!sw.Contains("\"combatscript.off\"") && !sw.Contains("\"combatscript.on\"") && sw.Contains("\"combatorbit.on\"") && sw.Contains("\"combatmeasure.on\""),
+            "switch: only combatorbit.on and combatmeasure.on remain in AICombatSwitch");
+        foreach (string other in new[] { "AIBrain.cs", "AIBrain.StepScript.cs", "AIBody.cs", "AIAgents.cs", "AIPlanner.cs", "AIBrain.GatherScript.cs", "AIBrain.CraftScript.cs", "AIWalkStep.cs", "AIEdge.Guard.cs" })
             Program.Check(!Src(other).Contains("CombatScript") && !Src(other).Contains("AICombatSense") && !Src(other).Contains("AICombatSwitch") && !Src(other).Contains("CombatGround"), $"wiring: {other} knows nothing of the combat script");
-        int onIf = sw.IndexOf("if (on != AITestSwitches.CombatScript || !_logged)", StringComparison.Ordinal), logAt = sw.IndexOf("SWITCH-FILE combat script", StringComparison.Ordinal), warmAt = sw.IndexOf("AIGameFacts.Warm()", StringComparison.Ordinal), rawIf = sw.IndexOf("if (raw != _raw)", StringComparison.Ordinal), measLog = sw.IndexOf("TEST-ONLY combat measure", StringComparison.Ordinal);
-        Program.Check(onIf > 0 && logAt > onIf && warmAt > logAt && sw.Contains("if (on && !_warmed)") && rawIf > warmAt && measLog > rawIf && sw.Contains("if (on && test)"),
-            "기본 켬: the SWITCH-FILE line for the first state and every change, AIGameFacts.Warm only when the switch is on; the measure file only with testcmds.on and the switch on, its line only on a change");
-        Program.Check(sw.Contains("AITestSwitches.CombatScript = on; _logged = true;") && sw.Contains("\"ON (default; AIPlayers/combatscript.off turns it off") && sw.Contains("\"OFF (combatscript.off: the decision model fights as before)\""),
-            "기본 켬: the SWITCH-FILE line says which state and why — ON (default; combatscript.off turns it off) or OFF (combatscript.off)");
-        Program.Check(sw.IndexOf("AIPlayerSpikeMod.Log", StringComparison.Ordinal) > onIf && Count(sw, "AIPlayerSpikeMod.Log(") == 11 && sw.IndexOf("SWITCH-FILE retreat loop", StringComparison.Ordinal) > sw.IndexOf("if (rloop != RetreatLoop || !_loopLogged)", StringComparison.Ordinal) && sw.IndexOf("SWITCH-FILE combat orbit", StringComparison.Ordinal) > sw.IndexOf("if (orbit != Orbit || !_orbitLogged)", StringComparison.Ordinal) && sw.IndexOf("SWITCH-FILE combat many ranged", StringComparison.Ordinal) > sw.IndexOf("if (many != ManyRanged || !_manyLogged)", StringComparison.Ordinal) && sw.IndexOf("SWITCH-FILE combat ranged", StringComparison.Ordinal) > sw.IndexOf("if (ranged != Ranged || !_rangedLogged)", StringComparison.Ordinal) && sw.IndexOf("SWITCH-FILE combat range", StringComparison.Ordinal) > sw.IndexOf("if (range != Range || !_rangeLogged)", StringComparison.Ordinal) && sw.IndexOf("SWITCH-FILE combat watch", StringComparison.Ordinal) > sw.IndexOf("if (watch != Watch)", StringComparison.Ordinal) && sw.Contains("if (on) { try { watch = AIFileFlags.Exists(")
-            && sw.IndexOf("SWITCH-FILE combat commit", StringComparison.Ordinal) > sw.IndexOf("if (commit != Commit || !_commitLogged)", StringComparison.Ordinal), "combatscript.off = one line only: AICombatSwitch has eleven log calls (늦은감지·낮은체력: + passby.off, prestrike.off; 물러나기 3회: + retreatloop.off; 결함 1 실기 비교: + combatorbit.on; ⑥r: + combatmanyranged.off; 2d-1a: + combatcommit.off; R 몸: + combatrange.off; 원거리 R1: + combatranged.off), each inside a change (combatwatch.on is read only while the switch is on)");
+        int warmAt = sw.IndexOf("AIGameFacts.Warm()", StringComparison.Ordinal), warmLog = sw.IndexOf("COMBAT-FACTS warmed", StringComparison.Ordinal), rawIf = sw.IndexOf("if (raw != _raw)", StringComparison.Ordinal), measLog = sw.IndexOf("TEST-ONLY combat measure", StringComparison.Ordinal);
+        Program.Check(warmAt > 0 && warmLog > warmAt && rawIf > warmLog && measLog > rawIf && sw.Contains("if (test)"),
+            "wiring: AIGameFacts.Warm runs once with COMBAT-FACTS warmed log; combatmeasure.on only honoured with testcmds.on");
+        Program.Check(Count(sw, "AIPlayerSpikeMod.Log(") == 3 && sw.IndexOf("SWITCH-FILE combat orbit", StringComparison.Ordinal) > sw.IndexOf("if (orbit != Orbit || !_orbitLogged)", StringComparison.Ordinal),
+            "wiring: AICombatSwitch has exactly three log calls (COMBAT-FACTS warmed, combat orbit, combat measure)");
         string senseCode = System.Text.RegularExpressions.Regex.Replace(sense, @"//[^\n]*", ""), skillCode = System.Text.RegularExpressions.Regex.Replace(skill, @"//[^\n]*", ""), hookCode = System.Text.RegularExpressions.Regex.Replace(hook, @"//[^\n]*", "");
-        Program.Check(!senseCode.Contains("AIEnemyTell"), "the sense does not call AIEnemyTell (its reads are its own; AIEnemyTell.Read is untouched)");
+        Program.Check(!senseCode.Contains("AIEnemyTell."), "the sense does not call AIEnemyTell");
         Program.Check(hook.Contains("_applying = true;") && hook.Contains("finally { _applying = false; run.Restarting = false; }") && hook.Contains("CancelPendingChoices(\"전투 스크립트가 맡음\")"),
-            "takeover: the waiting choices and the request are dropped, the skill starts under _applying (the cut skill's end asks nothing)");
-        Program.Check(hook.Contains("_inCombat = AICombatChoices.Observe(server, run.Threats.Count > 0, now, \"script\");") && hook.Contains("AIEdge.ObserveThreat(") && !hookCode.Contains("AIObservation.Take"),
-            "heavy observation: through the combat mode, _inCombat follows it; no AIObservation.Take");
+            "takeover: preparation and held choices are cancelled, the skill starts under _applying (the cut skill's end asks nothing)");
+        int obsStart = hookCode.IndexOf("private static CombatObserved CombatScriptObserve(", StringComparison.Ordinal);
+        int obsEnd = obsStart > 0 ? hookCode.IndexOf("private static CombatFightCategory CombatScriptCategoryOf(", obsStart, StringComparison.Ordinal) : -1;
+        string obsBody = obsStart > 0 && obsEnd > obsStart ? hookCode.Substring(obsStart, obsEnd - obsStart) : "";
+        Program.Check(hook.Contains("_inCombat = AICombatChoices.Observe(server, run.Threats.Count > 0, now, \"script\");") && hook.Contains("AIEdge.ObserveThreat(") && obsBody != "" && !obsBody.Contains("AIObservation.Take"),
+            "heavy observation: through the combat mode, _inCombat follows it; no AIObservation.Take in CombatScriptObserve");
         Program.Check(hook.Contains("() => { _inCombat = AICombatChoices.Observe(server, true, now, \"script\"); if (_sd) _sdLastThreat = now; return AICombatChoices.On; }"), "light keep: the combat mode is told the threat is there without the way-to-me reading (design 2.2); 1b-2: the no-goal self-defence episode is held with it (its own 3 s rule cancelled the skill — 11 of 14 ends in the measure)");
-        Program.Check(hookCode.Contains("if (holding && (name == \"targetsMe\" || name == \"targetsMeOff\")) continue;") && hookCode.Contains("if (f.E == run.Held && f.Dist <= f.Zone + P.TargetHoldPad && (now - f.TargetsMeAt <= P.TargetHoldSeconds || now - f.HitMeAt <= P.TargetHoldSeconds)) return true;") && hookCode.Contains("NoFoe = sense.Foes.Count == 0"),
-            "1b-2 target flicker: while the script holds the fight the enemy dropping / taking up its target is no event, and the held enemy is kept while it is near and targeted me within 3 s");
-        Program.Check(hookCode.Contains("Supported = !AICombatSwitch.Watch") && hookCode.Contains("run.St.MeleeSlot = AICombatArms.PickAtTake(server, player, run.Held, run.St, now, out run.WeaponName);") && hookCode.Contains("bool fightOver = cause == CombatEndCause.OutsideStop && !AICombatChoices.On;") && hook.Contains("COMBAT-SCRIPT round fight=#"),
-            "1b-2 wiring: the switch alone takes the fight (combatwatch.on = watch only); the melee weapon / tool is picked when the fight is taken (2b: AICombatDecide.PickWeapon, hotbar and bag); a stop after the fight's own end is its end; one round line per fight");
+        Program.Check(hookCode.Contains("if (holding && !st.GuardOnly && (name == \"targetsMe\" || name == \"targetsMeOff\")) continue;") && hookCode.Contains("if (f.E == run.Held && f.Dist <= f.Zone + P.TargetHoldPad && (now - f.TargetsMeAt <= P.TargetHoldSeconds || now - f.HitMeAt <= P.TargetHoldSeconds)) return true;") && hookCode.Contains("NoFoe = sense.Foes.Count == 0"),
+            "1b-2 target flicker: while the script holds a non-guard fight the enemy dropping / taking up its target is no event, and the held enemy is kept while it is near and targeted me within 3 s");
+        Program.Check(hookCode.Contains("Supported = true") && hookCode.Contains("run.St.MeleeSlot = AICombatArms.PickAtTake(server, player, run.Held, run.St, now, out run.WeaponName);") && hookCode.Contains("bool fightOver = cause == CombatEndCause.OutsideStop && !AICombatChoices.On;") && hook.Contains("COMBAT-SCRIPT round fight=#"),
+            "1b-2 wiring: combat script always supported; the melee weapon / tool is picked when the fight is taken; a stop after the fight's own end is its end; one round line per fight");
         Program.Check(skillCode.Contains("if (!AICombatSwitch.Measure) return Fight(server, player, now);") && skillCode.Contains("var o = AICombatBody.Step(bin, _body, P);") && skillCode.Contains("var call = AICombatRules.Escape(server, player, target, sense, _st, now);") && skillCode.Contains("if (AICombatDecide.Acts(call, P)) return Leave(") && !skillCode.Contains("WeaponSlotForAttack") && !skillCode.Contains("AIHandLease"),
-            "1b-2 wiring: the skill runs the Core body (the measure programs only in the measure mode), checks the interim rule, and holds the picked melee slot — not the weapon the model chose");
+            "1b-2 wiring: the skill runs the Core body (the measure programs only in the measure mode), checks the interim rule, and holds the picked melee slot");
         Program.Check(senseCode.Contains("objects.Remove(AIBody.TileOf(cr[c].Position));") && senseCode.Contains("ComponentType.ReadOnly<CritterCD>()"), "1b-2 walk map: a critter's tile (worms — the measure's refused=(x,y):object on bare ground) is not a closed cell");
         int mineAt = hookCode.IndexOf("targetsMe = AIEdge.TargetsMe(server, enemy.e, player);", StringComparison.Ordinal);
         Program.Check(mineAt > 0 && hookCode.IndexOf("if (targetsMe || pre) { run.Mine.Add(AICombatSense.ThreatOf(em, enemy.e, enemy.id)); run.MineEntity = enemy.e; run.MineFoes.Add(enemy.e); } else run.Others++;", StringComparison.Ordinal) > mineAt && hookCode.Contains("AICombatScript.Safety(run.Mine, run.Others, taking,"),
@@ -863,8 +864,8 @@ public static class CombatScriptTests
         Program.Check(hook.Contains("_cbRuns") && hook.Contains("Dictionary<string, CombatScriptRun>") && !Src("AIAgents.cs").Contains("Combat"), "the state is in a member id table (AISlot is not touched)");
         Program.Check(skill.Contains("AIBrain.CombatScriptSkillEnded(this, now);") && skill.Contains("public override void Cleanup(World server)") && hook.Contains("AICombatScript.EndCause(") && hook.Contains("if (fx.HandBack)"),
             "the end is handled from the skill's Cleanup, by its cause");
-        Program.Check(skill.Contains("if (!AITestSwitches.CombatScript) return EndSelf(CombatSelfEnd.SwitchOff") && skill.Contains("if (_st.Stuck(now, P, _plan.Door))") && skill.Contains("_st.NoThreatHurt("),
-            "the skill ends itself when the switch goes off, and checks the two release doors every frame");
+        Program.Check(!skill.Contains("AITestSwitches.CombatScript") && !skill.Contains("AICombatSwitch.Watch") && skill.Contains("if (_st.Stuck(now, P, _plan.Door))") && skill.Contains("_st.NoThreatHurt("),
+            "the skill no longer checks deleted combat switches and checks measure doors every frame");
         string scene = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "test-scripts", "cs-measure.txt"));
         bool sceneOk = AITestScriptRules.Parse(scene, out var sceneLines, out string sceneErr);
         Program.Check(sceneOk && sceneLines.Exists(l => l.Kind == TestLineKind.Mark && l.Begin && l.Name == "cs-measure") && sceneLines.Exists(l => l.Text.Contains("arena spawn 1 Caveling")),
@@ -931,7 +932,7 @@ public static class CombatScriptTests
         Program.Check(hook.Contains("AICombatSense.Cur.ObserveCost.Add(") && skill.Contains("cost.SenseCost.Sum + cost.GroundCost.Sum - other0") && sense.Contains("{st.Clock.Text()}"), "A5: the hook's observation has its own cost; the step's cost leaves the read and the walk map out; the cost line carries the clock");
         Program.Check(skill.Contains("_backHomingAtTell = _backHoming; _backHoming = false; _turn = 0; StopWalk(); ClearWalkFlags();") && skill.Contains("COMBAT-MEASURE backwalk e={_backE} n={_backN} clean=") && skill.Contains("_backN = sense.Measure.AttackNo(_backE);"),
             "A3: every attack's back walk starts straight again, and one backwalk line per attack (its n = the attackend line's) says whether it was clean");
-        Program.Check(!skillCode.Contains("DirectStepOk") && skillCode.Contains("g.StepOk(me.x, me.z, x, y, P.StepLook, out int bx, out int by, out byte why)") && skillCode.Contains("_wkRefused = AICombatSense.CellText(server, bx, by, why);") && senseCode.Contains("g.ReadDue(st.Me.x, st.Me.z, now, P.GroundSeconds)") && senseCode.Contains("AIObjects.BlockedInViewAt(server, player, st.Me)"),
+        Program.Check(!skillCode.Contains("DirectStepOk") && skillCode.Contains("g.StepOk(me.x, me.z, x, y, P.StepLook, out int bx, out int by, out byte why)") && skillCode.Contains("wk.Refused = AICombatSense.CellText(server, bx, by, why);") && senseCode.Contains("g.ReadDue(st.Me.x, st.Me.z, now, P.GroundSeconds)") && senseCode.Contains("AIObjects.BlockedInViewAt(server, player, st.Me)"),
             "walk map (1b-1): the walk checks its step on the map (no AIEdge.DirectStepOk per direction per frame), the map is read again only when stale, and a refused straight step names its cell and why");
         Program.Check(skill.Contains("bi.primary = swinging && !aimed;") && skill.Contains("if (AIMotion.SwingLeft > 0f) _segSwingT += dt;") && skill.Contains("bool bad = _wkTurned || _wkBlocked || _wkNoMove;") && skill.Contains("if (heldBack) { _segHeldBackT += frame; _segHas = false; }") && skill.Contains("heldBack={_segHeldBackT:F2}s") && skill.Contains("_lineDir = FreestDir(g, sense.Me, out _);"),
             "A4 · 1b-1 (검수 A1): the swing walk goes along the freest line of the walk map and does not swing at the enemy; the frames in which the primary was let go are left out of the measured window (the rest of the leg counts), their time is on the line; a blocked or turned leg is dropped");
@@ -943,9 +944,9 @@ public static class CombatScriptTests
             "1b-1: the zone is the hit range + the lunge + my radius; its text (with each source) is made only on the frame a tell line is written, the name once per enemy (검수 B3)");
         Program.Check(hookCode.Contains("Urgent = urgent,") && hookCode.Contains("foreach (var e in sense.Gone) if (run.Threats.Contains(e)) { urgent = true; break; }") && hook.Contains("heavyBy=[{CombatScriptHeavyBy(run)}]") && hook.Contains("groundReads={gc.Calls}"),
             "검수 B1 · B2 · B4: a threat gone from the sense is urgent; the end line names what brought the heavy observations and the walk map's reads (count, mean, max)");
-        Program.Check(senseCode.Contains("_kindFailed[id] = (k, nowK);") && senseCode.Contains("if (!f.Kind.Known) f.Kind = KindOf(em, e, f.Id);") && senseCode.Contains("g.Failed(now);") && senseCode.Contains("if (now - _groundErrAt >= 30f)"),
+        Program.Check(senseCode.Contains("_kindFailed[key] = (k, nowK);") && senseCode.Contains("if (!f.Kind.Known) f.Kind = KindOf(em, e, f.Id);") && senseCode.Contains("g.Failed(now);") && senseCode.Contains("if (now - _groundErrAt >= 30f)"),
             "검수 B5 · B7: a kind whose read threw is read again later (not unknown for good); a failed walk map read is logged at most every 30 s and tried again after the period");
-        Program.Check(Near(P.SwingReach, 1.3f) && Src("AIShortSkills.cs").Contains("public const float Reach = 1.3f;"), "numbers: the swing reach equals HitOnceSkill.Reach");
+        Program.Check(Near(P.SwingReach, 1.3f) && Near(P.SwingReach, CommitProfile.Brute.SwingReach), "numbers: the combat and charge bodies share the 1.3-tile reach");
     }
     static int Count(string s, string what) { int n = 0, i = 0; while ((i = s.IndexOf(what, i, StringComparison.Ordinal)) >= 0) { n++; i += what.Length; } return n; }
 }

@@ -1,27 +1,24 @@
 <Project Sdk="Microsoft.NET.Sdk">
-<!-- 2026-11-08 이동·전달 개선 4/4: links the actual AIInventoryMenu with the life-inventory adapter boundary. -->
-<PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>disable</Nullable><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup>
+<!-- The goal's direct inventory rows: links the actual AIInventoryMenu with the life-inventory adapter boundary. -->
+<PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>disable</Nullable><EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+<GameManaged Condition="'$(GameManaged)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Core Keeper\CoreKeeper_Data\Managed</GameManaged></PropertyGroup>
 <ItemGroup>
 <Compile Include="Program.cs"/>
 <Compile Include=".generated/Stubs.cs"/>
 <Compile Include="../life-inventory-tests/BaseSourceSlices.cs" Link="BaseSourceSlices.cs"/>
 <Compile Include="../life-inventory-tests/LifeBindingSource.cs" Link="LifeBindingSource.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventoryMenu.cs" Link="AIInventoryMenu.cs"/>
-<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIHandCapabilities.cs" Link="AIHandCapabilities.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventoryMenu.Approach.cs" Link="AIInventoryMenu.Approach.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.cs" Link="AIInventory.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.Unequip.cs" Link="AIInventory.Unequip.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.GiveSpot.cs" Link="AIInventory.GiveSpot.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventoryMove.cs" Link="AIInventoryMove.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIChestAreas.cs" Link="AIChestAreas.cs"/>
-<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIInventoryRules.cs" Link="AIInventoryRules.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIHandLease.cs" Link="AIHandLease.cs"/>
-<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIHeldChoice.cs" Link="AIHeldChoice.cs"/>
-<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AILifeTree.cs" Link="AILifeTree.cs"/>
-<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIListBrowse.cs" Link="AIListBrowse.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/**/*.cs" LinkBase="Core"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/AIExpCore.cs" Link="AIExpCore.cs"/>
 <Compile Include="MenuStubs.cs"/>
-<Compile Include="ChestTreeCases.cs"/>
-<Compile Include="Review2Tree.cs"/>
-<Compile Include="Review3Tree.cs"/><Compile Include="Bagfix2Tree.cs"/><Compile Include="Bagfix2After.cs"/><Compile Include="Bagfix3Menu.cs"/><Compile Include="Bagfix4Menu.cs"/><Compile Include="Bagfix4Review.cs"/><Compile Include="Bagfix5Menu.cs"/>
-<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AISmeltRules.cs" Link="AISmeltRules.cs" />
-<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIMaintenanceRules.cs" Link="AIMaintenanceRules.cs"/>
-<Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIPlanRules.cs" Link="AIPlanRules.cs"/><Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIGiveFacts.cs" Link="AIGiveFacts.cs"/><Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIStepShort.cs" Link="AIStepShort.cs"/>
+<Compile Include="DirectRowCases.cs"/><Compile Include="WalkStage5aMenuChecks.cs"/>
+<Reference Include="Unity.Mathematics"><HintPath>$(GameManaged)\Unity.Mathematics.dll</HintPath><Private>true</Private></Reference>
 </ItemGroup>
 </Project>

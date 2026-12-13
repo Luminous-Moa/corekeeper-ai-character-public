@@ -148,22 +148,24 @@ public static class FarmFixTests
         {
             string f = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs");
             string src = File.Exists(f) ? File.ReadAllText(f) : "";
+            string fs = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.Skills.cs");
+            string skills = File.Exists(fs) ? File.ReadAllText(fs) : "";
             // farmflow C1 (2026-11-15): the press order is Core/AIFarmFlow.cs (the hold-back before the press, FF22 runs it);
             // FarmSkill's HoldBack does HoeHold and the FARM HOLD block, its Pressed the NoteHit
             string fl = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "Core", "AIFarmFlow.cs");
             string flow = File.Exists(fl) ? File.ReadAllText(fl) : "";
             int hold = flow.IndexOf("if (g.HoldBack()) return Next(g, now);"), press = flow.IndexOf("Presses++;\n        PressAt = now;\n        g.Pressed();");
             if (press < 0) press = flow.IndexOf("Presses++;\r\n        PressAt = now;\r\n        g.Pressed();");
-            bool ok = hold > 0 && press > hold && src.Contains("string harm = HoeHold(out string harmAt);")
-                && src.Contains("void IFarmGame.Pressed() { World server = _w; Entity player = _p; int2 t = T; NoteHit(server, player, t); }")
-                && src.Contains("AIFarm.NoteFarmFail(_act, _rangeTarget, WayReason.FarmHarm, $\"범위 누름이 {r.BadKinds()} — 멈춘 칸\");")
+            bool ok = hold > 0 && press > hold && skills.Contains("string harm = HoeHold(out string harmAt);")
+                && skills.Contains("void IFarmGame.Pressed() { World server = _w; Entity player = _p; int2 t = T; NoteHit(server, player, t); }")
+                && skills.Contains("AIFarm.NoteFarmFail(_act, _rangeTarget, WayReason.FarmHarm, $\"범위 누름이 {r.BadKinds()} — 멈춘 칸\");")
                 && src.Contains("avoided = request.Mode == \"hoe\" ? new List<int2>() : FilterFarmTiles(tiles, request.Mode, designated);")
                 && flow.Contains("if (_approach.GiveUp(changed)) { g.GaveUp(); return Next(g, now); }")
-                && src.Contains("bool changed = SettleRange(server, player, now, false) | HitChanged(server, player, t);")
-                && src.Contains("if (cell.Length == 1 && AIFarmRange.ByHit(cell[0]))")
-                && src.Contains("out int2 stand, hit))") && src.Contains("hit ? AIFarmApproach.HitTolerance : 0.45f")
+                && skills.Contains("bool changed = SettleRange(server, player, now, false) | HitChanged(server, player, t);")
+                && skills.Contains("if (cell.Length == 1 && AIFarmRange.ByHit(cell[0]))")
+                && skills.Contains("out int2 stand, hit))") && skills.Contains("hit ? AIFarmApproach.HitTolerance : 0.45f")
                 && src.Contains("cell.RootPlant = crop.root;") && src.Contains("root = em.HasComponent<RootPlantCD>(e)")
-                && src.Contains("private bool Attacking => _selection != null && _selection.Attack || _tileHit;") && src.Contains("private bool _tileHit => _flow.TileHit;")
+                && skills.Contains("private bool Attacking => _selection != null && _selection.Attack || _tileHit;") && skills.Contains("private bool _tileHit => _flow.TileHit;")
                 && flow.Contains("if (mode == FarmTileMode.Hit) TileHit = true;");
             Program.Check(ok, "FK10. AIFarm.cs: hold back a harmful hoe press before it, leave stopped/skipped tiles out, give up after the cap, hit a RootPlant, hit walk to a side stand");
         }
@@ -196,11 +198,14 @@ public static class FarmFixTests
         {
             string f = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs");
             string src = File.Exists(f) ? File.ReadAllText(f) : "";
-            bool ok = src.Contains("if (snap.plots > 0 && FieldOutOfView(request, o.pos, out int2 field) && GoOption(w, p, o.pos, field, \"밭\"")
-                && !src.Contains("if (snap.plots > 0 && snap.inView == 0 && GoOption(w, p, o.pos, FieldCentre(), \"밭\"")
-                && src.Contains("return AIFarmPlotOrder.FieldToWalk(area, seen, out field);")
+            string sf = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.FarmScript.cs");
+            string script = File.Exists(sf) ? File.ReadAllText(sf) : "";
+            bool ok = script.Contains("if (mode != \"fill\" && snap.plots > 0 && AIFarm.FieldOutOfViewForScript(request, o.pos, out int2 fieldCentre, out var fieldOut))")
+                && script.Contains("var fieldTargets = new List<int2> { fieldCentre };")
+                && !src.Contains("snap.inView == 0 && GoOption(") && !src.Contains("FieldOutOfView(request")
+                && src.Contains("return AIFarmPlotOrder.FieldToWalk(area, seen, out centre);")
                 && src.Contains("|| !CropItem(w, request.Item, crop))") && src.Contains("|| !CropItem(w, request.Item, wetCrop)");
-            Program.Check(ok, "FK13. AIFarm.cs: the walk to the field by the request's area; the water / harvest item filter by the growth chain");
+            Program.Check(ok, "FK13. the farm script's walk to the field by the request's area (FieldOutOfViewForScript's centre first); the water / harvest item filter by the growth chain");
         }
         // FK14 (R1, farmfix-14e2-review.md): the game hits the one object nearest the point 0.6-0.95 ahead of the body, so a
         // body on the target tile or within 0.5 of it would hit the crop ahead. Too near -> walk; a side stand still hits.
@@ -299,21 +304,23 @@ public static class FarmFixTests
         {
             string f = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs");
             string src = File.Exists(f) ? File.ReadAllText(f) : "";
+            string fs = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIFarm.Skills.cs");
+            string skills = File.Exists(fs) ? File.ReadAllText(fs) : "";
             string b = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBody.cs");
             string body = File.Exists(b) ? File.ReadAllText(b) : "";
             int rm = src.IndexOf("avoided = FilterFarmTiles(cand, \"hoe\", designated);"), order = src.IndexOf("return AIFarmPlotOrder.Order(cand, FieldTiles(me), b, me.xz, n);");
-            bool ok = src.Contains("if (!AIFarmApproach.StandOk(x, y, hit)) continue;") && src.Contains("(칠 때는 상하좌우 옆 칸만)") && !src.Contains("작물 없는 상하좌우")   // stands: side ones for a hit, crops or not
-                && src.Contains("SettleHit(server, player, t);") && src.Contains("_hitAround = AIFarm.ReadRange(server, player, t - 1, 3, false);")   // R2
-                && src.Contains("out string beamFact, _boundSlot >= 0 && _boundSlot < 10 ? _boundSlot : -1);")   // R3
+            bool ok = src.Contains("if (!AIFarmApproach.StandOk(x, y, hit)) continue;") && skills.Contains("(칠 때는 상하좌우 옆 칸만)") && !src.Contains("작물 없는 상하좌우") && !skills.Contains("작물 없는 상하좌우")   // stands: side ones for a hit, crops or not
+                && skills.Contains("SettleHit(server, player, t);") && skills.Contains("_hitAround = AIFarm.ReadRange(server, player, t - 1, 3, false);")   // R2
+                && skills.Contains("out string beamFact, _boundSlot >= 0 && _boundSlot < 10 ? _boundSlot : -1);")   // R3
                 && body.Contains("s = WeaponSlotForAttack(server, player, out what, out swap, keep);") && body.Contains("FreeHand(em, player, buf, MainEnd(em, player, buf.Length), out what, out swap, keep)")
                 && body.Contains("AIHandCapabilities.SwapTargetOk(")
-                && src.Contains("WalkFail(t, $\"옆에 설 칸 없음") && src.Contains("WalkFail(t, \"가지 못함: 길 없음\", nw.ShortText(),") && src.Contains("WalkFail(t, \"가지 못함\", _nav.FailReason);") && src.Contains("WalkFail(t, $\"옆에 닿지 못함")   // R4
+                && skills.Contains("WalkFail(t, $\"옆에 설 칸 없음") && skills.Contains("WalkFail(t, \"가지 못함: 길 없음\", nw.ShortText(),") && skills.Contains("WalkFail(t, \"가지 못함\", _walk.FailReason);") && skills.Contains("WalkFail(t, $\"옆에 닿지 못함")   // R4
                 && rm > 0 && order > rm   // R5
                 // R6 (farmflow C2-1: the rule moved into Core AIFarmPlotOrder.SortPlot, FF29·FF30 run it)
                 && src.Contains("AIFarmPlotOrder.SortPlot(t, hasCrop, hasCrop && c.ripe, watered, held, s.empty, s.bare, s.ripe, s.growing, s.dry);")
                 && File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "Core", "AIFarmPlotOrder.cs")).Contains("if (ripe) { if (!held(\"harvest\", t)) ripeList.Add(t); return; }")
-                && !src.Contains("if (_presses >= 4)") && src.Contains("ObserveOnce(\"farm-no-change:\" + t,")   // R7
-                && src.Contains("check skipped (");   // R8
+                && !src.Contains("if (_presses >= 4)") && !skills.Contains("if (_presses >= 4)") && skills.Contains("ObserveOnce(\"farm-no-change:\" + t,")   // R7
+                && skills.Contains("check skipped (");   // R8
             Program.Check(ok, "FK19. AIFarm.cs / AIBody.cs: hit stands on side neighbours (crops or not), R2 the 3x3 around a hit, R3 the hoe kept, R4 walk failures avoided, R5 avoided before the pick, R6 snap counts, R7 one observation at the cap, R8 one line");
         }
     }

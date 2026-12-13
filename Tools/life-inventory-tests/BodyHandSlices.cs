@@ -12,7 +12,7 @@ internal static int ChooseSlot(World server, Entity player, bool forMining, out 
         var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
         // V6 3 (2026-11-10): what is in the hand already serves when it fits (a mining weapon mines and fights: no swap)
         int held = HeldHotbarSlot(em, player);
-        if (held >= 0 && held < 10 && held < buf.Length && buf[held].objectID != ObjectID.None && !PlayerController.ItemIsBroken(buf[held].objectData))
+        if (held >= 0 && held < 10 && held < buf.Length && buf[held].objectID != ObjectID.None && !PlayerController.ItemIsBroken(buf[held].objectData) && !AIShare.SortCarried(buf, buf[held].objectID))   // K7: not a sort carry
         {
             ObjectInfo hi = PugDatabase.GetObjectInfo(buf[held].objectID, buf[held].variation);
             if (hi != null && (forMining ? AIHandCapabilities.MinesTarget(hi.objectType.ToString(), buf[held].objectID.ToString(), wall) : AIHandCapabilities.IsWeapon(hi.objectType.ToString()))) { what = buf[held].objectID.ToString(); return held; }
@@ -28,6 +28,7 @@ internal static int ChooseSlot(World server, Entity player, bool forMining, out 
             }
             ObjectInfo info = PugDatabase.GetObjectInfo(id, buf[i].variation);
             if (info == null) continue;
+            if (AIShare.SortCarried(buf, id)) continue;   // 상자분류정리 K7 (검수 B10): a sort carry is not mine to use (off: never)
             // a broken pick (PlayerController.ItemIsBroken: durability item at 0; the hotbar shows it broken)
             bool mines = AIHandCapabilities.MinesTarget(info.objectType.ToString(), id.ToString(), wall);
             if (forMining && mines && PlayerController.ItemIsBroken(buf[i].objectData)) { if (brokenPick < 0) brokenPick = i; continue; }
@@ -36,7 +37,7 @@ internal static int ChooseSlot(World server, Entity player, bool forMining, out 
             if (!forMining && AIHandCapabilities.IsWeapon(info.objectType.ToString())) { what = id.ToString(); return i; }
         }
         if (brokenPick >= 0) { what = buf[brokenPick].objectID + "(부서짐, 내구도 0)"; return brokenPick; }
-        if (brokenWeapon >= 0) { what = buf[brokenWeapon].objectID.ToString(); return brokenWeapon; }   // name only: AttackSkill parses it
+        if (brokenWeapon >= 0) { what = buf[brokenWeapon].objectID.ToString(); return brokenWeapon; }
         return empty;
     }
 internal static int MainEnd(EntityManager em, Entity player, int bufLen)
@@ -55,8 +56,8 @@ internal static int MainEnd(EntityManager em, Entity player, int bufLen)
 private static bool IsTool(ContainedObjectsBuffer item) { var info = PugDatabase.GetObjectInfo(item.objectID, item.variation); return info != null && AIHandCapabilities.IsHandTool(info.objectType.ToString(), item.objectID.ToString()); }
 private static bool IsGear(ContainedObjectsBuffer item) { var info = PugDatabase.GetObjectInfo(item.objectID, item.variation); return info != null && AIHandCapabilities.IsGearKind(info.objectType.ToString()); }
 internal static int HeldHotbarSlot(EntityManager em, Entity player) => em.Exists(player) && em.HasComponent<EquippedObjectCD>(player) ? em.GetComponentData<EquippedObjectCD>(player).equippedSlotIndex : -1;
-private static bool SwapTarget(EntityManager em, Entity player, DynamicBuffer<ContainedObjectsBuffer> buf, int i)
-        => buf[i].objectID != ObjectID.None && i != HeldHotbarSlot(em, player) && !IsTool(buf[i]) && !IsGear(buf[i]);
+private static bool SwapTarget(EntityManager em, Entity player, DynamicBuffer<ContainedObjectsBuffer> buf, int i, int keep = -1)
+        => AIHandCapabilities.SwapTargetOk(buf[i].objectID != ObjectID.None, i == HeldHotbarSlot(em, player), buf[i].objectID != ObjectID.None && (IsTool(buf[i]) || IsGear(buf[i])), i == keep);
 private static int HotbarRoom(EntityManager em, Entity player, DynamicBuffer<ContainedObjectsBuffer> buf)
     {
         for (int i = 0; i < 10 && i < buf.Length; i++) if (buf[i].objectID == ObjectID.None) return i;
@@ -80,6 +81,7 @@ private static int BagTool(DynamicBuffer<ContainedObjectsBuffer> buf, int end, O
         for (int i = 10; i < end; i++)
         {
             if (buf[i].objectID == ObjectID.None) continue;
+            if (AIShare.SortCarried(buf, buf[i].objectID)) continue;   // 상자분류정리 K7 review-k7 F2: a sort carry is no tool / weapon to fetch (off: never)
             ObjectInfo info = PugDatabase.GetObjectInfo(buf[i].objectID, buf[i].variation);
             if (info != null && (type == ObjectType.MeleeWeapon ? AIHandCapabilities.IsWeapon(info.objectType.ToString()) : type == ObjectType.MiningPick ? AIHandCapabilities.MinesTarget(info.objectType.ToString(), buf[i].objectID.ToString(), wall) : info.objectType == type) && !PlayerController.ItemIsBroken(buf[i].objectData)) return i;
         }
@@ -135,6 +137,7 @@ private static int DefaultHandSlot(World server, Entity player, bool forMining, 
             {
                 var a = buf[hot]; var b = buf[bag];
                 buf[hot] = b; buf[bag] = a;
+                AIMaintenance.NoteSwap(hot, a, bag, b);
                 what = b.objectID.ToString();
                 swap = $"swapped {b.objectID} from bag slot {bag} into hotbar slot {hot} (moved {(a.objectID == ObjectID.None ? "nothing" : a.objectID.ToString())} to slot {bag})";
                 AIPlayerSpikeMod.Log($"BODY: pick for mining: {swap}");
@@ -172,12 +175,11 @@ private static int PickupHandSlot(World server, Entity player, out string what, 
         }
         return -1;
     }
-private static int FreeHand(EntityManager em, Entity player, DynamicBuffer<ContainedObjectsBuffer> buf, int end, out string what, out string swap)
+private static int FreeHand(EntityManager em, Entity player, DynamicBuffer<ContainedObjectsBuffer> buf, int end, out string what, out string swap, int keep = -1)
     {
         what = "맨손"; swap = "";
         int j = BagEmpty(buf, end);
-        int h = -1;
-        for (int i = math.min(9, buf.Length - 1); i >= 0 && j >= 0; i--) if (SwapTarget(em, player, buf, i)) { h = i; break; }   // V6 6: not the held item, not gear
+        int h = j < 0 ? -1 : AIHandCapabilities.LastSwapTarget(buf.Length, i => SwapTarget(em, player, buf, i, keep));   // V6 6: not the held item, not gear; farmfix R3: not the kept slot
         if (j < 0 || h < 0) return -1;
         var a = buf[h]; var b = buf[j];
         buf[h] = b; buf[j] = a;
@@ -201,7 +203,7 @@ internal static bool HasWorkingPick(World server, Entity player, out bool broken
         }
         return false;
     }
-internal static int WeaponSlotForAttack(World server, Entity player, out string what, out string swap)
+internal static int WeaponSlotForAttack(World server, Entity player, out string what, out string swap, int keep = -1)
     {
         swap = "";
         if (AIInventory.TryChosenHand(server, player, false, out int chosen, out what, out string chosenWhy)) { swap = chosenWhy; return chosen; }
@@ -218,23 +220,25 @@ internal static int WeaponSlotForAttack(World server, Entity player, out string 
             if (buf[i].objectID == ObjectID.None) continue;
             ObjectInfo info = PugDatabase.GetObjectInfo(buf[i].objectID, buf[i].variation);
             if (info == null || !AIHandCapabilities.IsWeapon(info.objectType.ToString())) continue;
+            if (AIShare.SortCarried(buf, buf[i].objectID)) continue;   // 상자분류정리 K7 (검수 B10): a sort carry is not mine to fight with (off: never)
             bool br = PlayerController.ItemIsBroken(buf[i].objectData);
             if (!br) { bag = i; break; }
             if (bag < 0 && !hotWeapon) bag = i;   // a broken one only when the hotbar has no weapon at all
         }
-        if (bag < 0) return s >= 0 ? s : FreeHand(em, player, buf, MainEnd(em, player, buf.Length), out what, out swap);   // no weapon, no empty hand slot: bare hands after moving a hotbar item into the bag
+        if (bag < 0) return s >= 0 ? s : FreeHand(em, player, buf, MainEnd(em, player, buf.Length), out what, out swap, keep);   // no weapon, no empty hand slot: bare hands after moving a hotbar item into the bag
         int hot = hotBroken ? s : -1;   // a working weapon from the bag takes the broken one's hotbar slot
         if (hot < 0) for (int i = 0; i < 10 && i < buf.Length; i++) if (buf[i].objectID == ObjectID.None) { hot = i; break; }
-        if (hot < 0) for (int i = math.min(9, buf.Length - 1); i >= 0; i--) if (SwapTarget(em, player, buf, i)) { hot = i; break; }   // V6 6: not the held item, not gear
+        if (hot < 0) hot = AIHandCapabilities.LastSwapTarget(buf.Length, i => SwapTarget(em, player, buf, i, keep));   // V6 6: not the held item, not gear; farmfix R3: not the kept slot
         if (hot < 0) { swap = GearOnlyHotbar(em, player, buf, buf[bag].objectID.ToString()) ?? ""; return s; }
         var a = buf[hot]; var b = buf[bag];
         buf[hot] = b; buf[bag] = a;
+        AIMaintenance.NoteSwap(hot, a, bag, b);
         what = b.objectID.ToString();
         swap = $"swapped {b.objectID} from bag slot {bag} into hotbar slot {hot} (moved {(a.objectID == ObjectID.None ? "nothing" : a.objectID.ToString())} to slot {bag})";
         AIPlayerSpikeMod.Log($"SKILL 공격: {swap}");
         return hot;
     }
-internal static int ObjectHitSlot(World server, Entity player, out string what, out string swap, out string beamFact)
+internal static int ObjectHitSlot(World server, Entity player, out string what, out string swap, out string beamFact, int keep = -1)
     {
         beamFact = "";
         int s; string beam;
@@ -242,7 +246,7 @@ internal static int ObjectHitSlot(World server, Entity player, out string what, 
         if (CanHold(server, player, false, out string would, out _) && Enum.TryParse(would, out ObjectID wouldId) && IsBeamWeapon(wouldId)) { beam = would; swap = ""; }
         else
         {
-            s = WeaponSlotForAttack(server, player, out what, out swap);
+            s = WeaponSlotForAttack(server, player, out what, out swap, keep);
             if (s < 0 || !IsBeamWeapon(SlotItem(server, player, s, out _))) return s;
             beam = what;
         }
@@ -268,11 +272,5 @@ internal static ObjectID SlotItem(World server, Entity player, int slot, out boo
         broken = buf[slot].objectID != ObjectID.None && PlayerController.ItemIsBroken(buf[slot].objectData);
         return buf[slot].objectID;
     }
-}
-// Verbatim from Core/AIBaseGuard.cs
-public static class AIBaseGuard {
-public enum PickupHold { WorkingPick, EmptyHand, FreeHand, BrokenPick, None }
-public static PickupHold PickupHoldChoice(bool workingPick, bool emptyHand, bool canFreeHand, bool brokenPick)
-        => workingPick ? PickupHold.WorkingPick : emptyHand ? PickupHold.EmptyHand : canFreeHand ? PickupHold.FreeHand : brokenPick ? PickupHold.BrokenPick : PickupHold.None;
 }
 

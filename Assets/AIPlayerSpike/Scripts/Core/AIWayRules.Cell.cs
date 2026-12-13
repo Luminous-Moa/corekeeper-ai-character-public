@@ -4,9 +4,9 @@ public static partial class AIWayRules
     public const byte MapWalk = 1;
     public const byte MapBlocked = 2;
 
-    // Callers pass seenTile with short-circuiting so AIMemory.SeenTile runs only when !seen && mapped == MapUnknown.
-    public static bool IsCellKnown(bool seen, byte mapped, bool seenTile)
-        => seen || mapped != MapUnknown || seenTile;
+    // Cell is known when currently in view or already present in AITravel's observed tile map.
+    public static bool IsCellKnown(bool seen, byte mapped)
+        => seen || mapped != MapUnknown;
 
     // Out-of-view walk precheck before reading live tile layers (caller already verified IsCellKnown).
     public static bool OutOfViewWalkAllowed(byte mapped, bool passDoor, bool ownDoor)

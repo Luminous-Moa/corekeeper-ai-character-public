@@ -356,8 +356,8 @@ function readSpatial(db, member, game, S) {
   const farm = marks('farm', 'change_utc'), water = marks('water', 'last_seen_utc');
   // (B13 fix-review 중요-1: each cell's first time beside the sets — G4's db_ahead window, cellTimes())
   const cellAt = new Map();
-  const cells = (state) => { const s = new Set(); for (const r of stmt(db, `SELECT cx, cy, first_utc FROM spatial_cells WHERE member_id = ? AND cell_size = 4 AND coord_sys = 'world' AND state = ? AND first_sequence <= ?`).all(member, state, S)) { s.add(`${r.cx},${r.cy}`); if (r.first_utc != null) cellAt.set(`${state}|${r.cx},${r.cy}`, Number(r.first_utc)); } return s; };
-  const seen = cells('seen'), visited = cells('visited');
+  const cells = (state) => { const s = new Set(); for (const r of stmt(db, `SELECT cx, cy, first_utc FROM spatial_cells WHERE member_id = ? AND cell_size = 1 AND coord_sys = 'world' AND state = ? AND first_sequence <= ?`).all(member, state, S)) { s.add(`${r.cx},${r.cy}`); if (r.first_utc != null) cellAt.set(`${state}|${r.cx},${r.cy}`, Number(r.first_utc)); } return s; };
+  const seen = cells('seen');
   // B11 review 사소-1: the member's last travel snapshot (up to S) and the takes / results after it only — never every snapshot
   const lastTravel = db.prepare(`SELECT MAX(event_id) AS id FROM events WHERE member_id = ? AND source = 'mem' AND kind = 'state_snapshot' AND json_extract(payload_json, '$.part') = 'travel' AND committed_sequence <= ?`).get(member, S)?.id ?? 0;
   const exits = foldExits(stmt(db, `SELECT kind, payload_json AS payload, occurred_utc AS t FROM events WHERE member_id = ? AND source = 'mem' AND committed_sequence <= ?
@@ -403,7 +403,7 @@ function readSpatial(db, member, game, S) {
     const n = { id: Number(r.id), x: Number(r.x), y: Number(r.y), t }; ndAt.set(k, n); noDamage.push(n);
   }
   const exitAt = exits.at;
-  const sp = sortSpatial({ stations, ores, chests, farm, water, seen, visited, exits, avoid, finds, findsKept: !!kept?.a || Number(kept?.b) === 1, noDamage });
+  const sp = sortSpatial({ stations, ores, chests, farm, water, seen, exits, avoid, finds, findsKept: !!kept?.a || Number(kept?.b) === 1, noDamage });
   sp.exits.at = exitAt;
   Object.defineProperty(sp, 'cellAt', { value: cellAt, enumerable: false });
   Object.defineProperty(sp, 'changeAt', { value: changeAt, enumerable: false });   // not part of the lists (never copied or serialised)

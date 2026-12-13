@@ -56,7 +56,7 @@ public class WalkTestSkill : AISkill
 public static class AIMoveTrace
 {
     public static bool On;
-    internal static string Nav = "";      // filled by AINavigator while On
+    internal static string Nav = "";      // filled by AIWalkStep while On
     private static float _lastCheck = -10f, _lastT;
     private static System.IO.StreamWriter _w;
     private static int _n;
@@ -108,7 +108,7 @@ public static class AIMoveTrace
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             _w.WriteLine(string.Format(inv, "{0:F4},{1:F4},{2},{3},{4},{5:F3},{6:F3},{7:F3},{8:F3},{9},{10:F4},{11:F4},{12:F4},{13:F4},{14},{15},{16}",
                 now, now - _lastT, stk, thinTick, skill, sent.movementDirection.x, sent.movementDirection.y, si.x, si.y, sitk,
-                p.x, p.z, cp.x, cp.y, sent.IsButtonStateSet(CommandInputButtonStateNames.Interact_HeldDown) ? 1 : 0, AIBrain.InFlight ? "req" : "-", Nav));
+                p.x, p.z, cp.x, cp.y, sent.IsButtonStateSet(CommandInputButtonStateNames.Interact_HeldDown) ? 1 : 0, "-", Nav));
             _lastT = now;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("movetrace: frame failed; turning off", e); Toggle(false); }

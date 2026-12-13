@@ -110,13 +110,13 @@ public static partial class CombatManyTests
             var esc = new CombatEscapeFacts { Threats = 1, TargetHitsToKill = 7, WorstHitsICanTake = 1, SumHitsToKill = 7 };
             var escP = esc; escP.Pursued = true;
             var cLeave = AICombatDecide.EscapeRule(esc, P); var cStay = AICombatDecide.EscapeRule(escP, P);
-            var healthy = escP; healthy.WorstHitsICanTake = 3; var cNone = AICombatDecide.EscapeRule(healthy, P);
+            var healthy = escP; healthy.WorstHitsICanTake = 3; var cHealthy = AICombatDecide.EscapeRule(healthy, P);
             var broken = healthy; broken.WeaponBroken = true; var cBroken = AICombatDecide.EscapeRule(broken, P);
             var near = escP; near.TargetHitsToKill = 2; near.SumHitsToKill = 2; var cNear = AICombatDecide.EscapeRule(near, P);
             var many = AICombatDecide.ManyEscape(escP, 1, 3, 1); var cMany = AICombatDecide.EscapeRule(many, P);
             Program.Check(cLeave.Decided && !cLeave.Fight && cLeave.Rule == "one-hit-down" && cStay.Decided && cStay.Fight && cStay.Rule == "ranged-pursuit"
-                && !cNone.Decided && cBroken.Decided && !cBroken.Fight && cBroken.Rule == "weapon-broken" && !(cNear.Decided && !cNear.Fight) && many.Pursued && cMany.Rule == "ranged-pursuit",
-                $"CMY 도주 불가 ④: the escape — the health leave stays (ranged-pursuit; without ④ one-hit-down leaves), no row when one hit cannot down me, the broken weapon still leaves, the many escape keeps it ({cStay.Rule}, {cBroken.Rule}, {cMany.Rule})");
+                && cHealthy.Decided && cHealthy.Fight && cHealthy.Rule == "ranged-pursuit" && cBroken.Decided && !cBroken.Fight && cBroken.Rule == "weapon-broken" && cNear.Fight && cNear.Rule == "ranged-pursuit" && many.Pursued && cMany.Rule == "ranged-pursuit",
+                $"CMY 도주 불가 ④: pursued blocks any health leave at any hits-to-down; weapon-broken still leaves first; many escape keeps it ({cStay.Rule}, {cBroken.Rule}, {cMany.Rule})");
             var eng = new CombatEngageFacts { HasWeapon = true, HitsToKill = 7, HitsICanTake = 1, Avoid = CombatAvoid.Avoidable, Pursued = true, HpRatio = 0.15f };
             var eStay = AICombatDecide.Engage(eng, P);
             var engBoss = eng; engBoss.Boss = true; var eBoss = AICombatDecide.Engage(engBoss, P);

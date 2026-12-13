@@ -76,20 +76,26 @@ public sealed class AIExtraGoalList
         return list;
     }
 
-    // The report's "extra": [{"item","count","have","filled","why"}] (have: the bag now), read only — the report's Gather fills
-    // the marks first (AIPlanner.ExtraFill).
-    public string ReportJson(Func<string, int> have, Func<string, string> esc)
+    // The report's "extra": [{"item","count","have","filled","why"}] drawn from copied ExtraGoalView values.
+    public static string RenderJson(IReadOnlyList<ExtraGoalView> views, Func<string, string> esc)
     {
+        if (views == null || views.Count == 0) return "[]";
         var sb = new StringBuilder("[");
-        bool first = true;
-        foreach (var v in Seen(have))
+        for (int i = 0; i < views.Count; i++)
         {
-            if (!first) sb.Append(',');
-            first = false;
-            sb.Append($"{{\"item\":\"{esc(v.Item)}\",\"count\":{v.Count},\"have\":{v.Have},\"filled\":{(v.Filled ? "true" : "false")},\"why\":\"{esc(v.Why)}\"}}");
+            var v = views[i];
+            if (i > 0) sb.Append(',');
+            string item = v.Item ?? "", why = v.Why ?? "";
+            string itemEsc = esc != null ? esc(item) : item;
+            string whyEsc = esc != null ? esc(why) : why;
+            sb.Append($"{{\"item\":\"{itemEsc}\",\"count\":{v.Count},\"have\":{v.Have},\"filled\":{(v.Filled ? "true" : "false")},\"why\":\"{whyEsc}\"}}");
         }
         return sb.Append(']').ToString();
     }
+
+    // The report's "extra": [{"item","count","have","filled","why"}] (have: the bag now), read only — the report's Gather fills
+    // the marks first (AIPlanner.ExtraFill).
+    public string ReportJson(Func<string, int> have, Func<string, string> esc) => RenderJson(Seen(have), esc);
 
     public string Text()
     {
@@ -99,25 +105,47 @@ public sealed class AIExtraGoalList
     }
 
     // Keep the entries whose item is known and count positive; the others are named in `dropped`.
-    public static List<ExtraGoal> Valid(List<ExtraGoal> next, Func<string, bool> known, out string dropped)
+    public static List<ExtraGoal> Valid(List<ExtraGoal> next, Func<string, bool> known, out List<ExtraDrop> dropped)
         => Valid(next, known == null ? (Func<string, string>)null : it => known(it) ? it : null, out dropped);
 
     // Review 작은 것 1 (2026-11-08): canonical(item) gives the ObjectID name of an alias ("copper", "구리", any case) or null
     // when unknown; the list stores the canonical name, so the field tags, the kept gathering and the remembered-ore
     // options (exact ObjectID-name comparisons) see an alias goal too. Duplicates are judged after the mapping.
-    public static List<ExtraGoal> Valid(List<ExtraGoal> next, Func<string, string> canonical, out string dropped)
+    // dropped: the entries left out, in the answer's order.
+    public static List<ExtraGoal> Valid(List<ExtraGoal> next, Func<string, string> canonical, out List<ExtraDrop> dropped)
     {
-        var ok = new List<ExtraGoal>(); var bad = new List<string>();
+        var ok = new List<ExtraGoal>(); dropped = new List<ExtraDrop>();
         foreach (var g in next ?? new List<ExtraGoal>())
         {
-            string name = g == null || string.IsNullOrEmpty(g.Item) ? null : canonical == null ? g.Item : canonical(g.Item);
-            if (g == null || name == null || g.Count < 1) { bad.Add(g?.Item ?? "?"); continue; }
-            if (ok.Exists(o => o.Item == name)) { bad.Add(g.Item + "(중복)"); continue; }
+            if (g == null || string.IsNullOrEmpty(g.Item)) { dropped.Add(new ExtraDrop(g?.Item, ExtraDropKind.NoItem, g?.Count ?? 0)); continue; }
+            string name = canonical == null ? g.Item : canonical(g.Item);
+            if (name == null) { dropped.Add(new ExtraDrop(g.Item, ExtraDropKind.UnknownItem, g.Count)); continue; }
+            if (g.Count < 1) { dropped.Add(new ExtraDrop(g.Item, ExtraDropKind.BadCount, g.Count)); continue; }
+            if (ok.Exists(o => o.Item == name)) { dropped.Add(new ExtraDrop(g.Item, ExtraDropKind.Duplicate, g.Count)); continue; }
             ok.Add(new ExtraGoal { Item = name, Count = g.Count, Why = g.Why ?? "", Filled = false });
         }
-        dropped = bad.Count == 0 ? "" : string.Join(", ", bad);
         return ok;
     }
+
+    // The entries left out, as the model reads them: the item as written ("?" when there was none), "(중복)" after a duplicate.
+    public static string DropText(IReadOnlyList<ExtraDrop> dropped)
+    {
+        if (dropped == null || dropped.Count == 0) return "";
+        var parts = new string[dropped.Count];
+        for (int i = 0; i < dropped.Count; i++) { var d = dropped[i]; parts[i] = d.Kind == ExtraDropKind.Duplicate ? d.Raw + "(중복)" : d.Raw ?? "?"; }
+        return string.Join(", ", parts);
+    }
+}
+
+public enum ExtraDropKind { NoItem, UnknownItem, BadCount, Duplicate }
+
+// One entry of an answer's "extra" left out: the item as written (null: none), why, and its count.
+public sealed class ExtraDrop
+{
+    public string Raw { get; }
+    public ExtraDropKind Kind { get; }
+    public int Count { get; }
+    public ExtraDrop(string raw, ExtraDropKind kind, int count) { Raw = raw; Kind = kind; Count = count; }
 }
 
 // The answer's "step" on the current step (keep / ask only).

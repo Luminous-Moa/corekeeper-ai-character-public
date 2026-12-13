@@ -21,16 +21,17 @@ using Unity.Mathematics;
 
 public static partial class CrossFillCheck
 {
+    // C8's corridor: y 0 open, every other tile a wall with no data (shut); (20,0) remembered blocked with a reason, ground now; seen from (0,0) radius 6
+    internal static void Corridor(byte why)
+    {
+        Band(K.Open, 0, 0);
+        Sim.ViewRadius = 6f; Sim.PlaceLines.Clear();
+        for (int x = -10; x <= 30; x++) for (int y = -45; y <= 45; y++) if (y != 0) { var c = Sim.Map[new int2(x, y)]; c.Kind = K.Wall; c.Tileset = 9; Sim.Map[new int2(x, y)] = c; }
+        var st = Sim.Map[new int2(20, 0)]; st.Map = AITravel.MapBlocked; st.Why = why; Sim.Map[new int2(20, 0)] = st;
+    }
+
     static partial void MapWhyStale()
     {
-        // C8's corridor: y 0 open, every other tile a wall with no data (shut); (20,0) remembered blocked with a reason, ground now; seen from (0,0) radius 6
-        void Corridor(byte why)
-        {
-            Band(K.Open, 0, 0);
-            Sim.ViewRadius = 6f; Sim.PlaceLines.Clear();
-            for (int x = -10; x <= 30; x++) for (int y = -45; y <= 45; y++) if (y != 0) { var c = Sim.Map[new int2(x, y)]; c.Kind = K.Wall; c.Tileset = 9; Sim.Map[new int2(x, y)] = c; }
-            var st = Sim.Map[new int2(20, 0)]; st.Map = AITravel.MapBlocked; st.Why = why; Sim.Map[new int2(20, 0)] = st;
-        }
         FillCaps On(Func<int, int, bool> inBase = null, FillItem? item = null) { var c = Caps(inBase, item ?? Dirt200); c.StaleWhy = true; return c; }
         var t = new int2(28, 0);
         var one = new List<Program.Ask> { new Program.Ask { T = t, Damage = -1 } };

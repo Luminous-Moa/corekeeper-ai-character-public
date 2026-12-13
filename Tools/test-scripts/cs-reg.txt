@@ -2,7 +2,7 @@
 # 구현 기록: 작업 세션 폴더의 work/2026-11/2026-11-13-전투스크립트-설계/impl-2b.md (실기에서 볼 것 절)
 # 기대: `weapon … pick=slot0:IronSword` → take … body=fight weapon=slot0:IronSword → 처치. round 줄 weaponSwaps=0 eats=0(음식이 없음), flee start 0.
 #   2a 장면 a(evidence-2a/scripts-used/cs-reg.txt)와 같고, 가방 정리 줄만 더했다.
-# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬; combatwatch.on · combatmeasure.on 없음).
+# 스위치: AIPlayers\testcmds.on 사용. combatmeasure.on 없이 실행한다.
 # 동굴인이 AI를 쫓거나 AI가 달아날 수 있으므로 적은 반경 100칸으로 치운다(그 안의 자연 적도 사라진다 — 끝나면 월드를 되돌린다).
 # 실행: /ai run cs-reg   멈추기: /ai run stop
 # 주의: equip·give … slot=N·take 줄은 입고 있던 장비와 그 칸의 물품, 가방의 무기·도구·음식을 없앤다(시험용 캐릭터로만).

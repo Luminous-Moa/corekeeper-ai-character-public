@@ -68,8 +68,8 @@ public static partial class AIPlanner
                 if (cur.Slot >= 0) UnusedStepDone(server, player, cur);
             }
             bool atBase = AtAnyBase(server, player);
-            string owed = AISmelt.OwedAfterStep(source, goalText);
-            if (owed != null) AddEvent($"share_deposit: 이번 단계에서 꺼낸 것 중 내 몫이 아닌 것 {owed} — {(atBase ? "기지 공용 상자에 맡김(코드 단계)" : "가방에 두었다가 기지에 돌아가면 공용 상자에 맡김")}", true);
+            var owed = AISmelt.OwedAfterStep(source, goalText);
+            if (owed != null && owed.Count > 0) AddEventRecord(EventRecord.StorageDepositOwedPending(owed, atBase, source), force: true);
             if (atBase && AIPlanShare.DepositAfter(true, kind))
             {
                 var dep = AIShare.DepositSteps(false);
@@ -174,17 +174,17 @@ public static partial class AIPlanner
         var stock = new Dictionary<string, int>(StringComparer.Ordinal); foreach (var r in rows) { stock.TryGetValue(r.item, out int k); stock[r.item] = k + r.may; }
         var near = new Dictionary<string, int>(StringComparer.Ordinal);
         if (leaving != null && AIBlockCarry.DestTile(leaving.Where, out int dx, out int dy)) try { near = AIFillCrossGame.NearWalls(server, dx, dy); } catch (Exception e) { AIPlayerSpikeMod.LogError("planner: the walls round the destination failed (the chests' most then)", e); }   // 검수 I2: AIPlaces.Parse, else the first x,y
-        var said = new List<string>(); int taken = 0;
+        var said = new List<string>(); var takeEntries = new List<BlockRefillTakeEntry>(); int taken = 0;
         while (want > 0)
         {
             string kind = AIBlockCarry.PickKind(near, stock);
             if (kind == "") break;
-            foreach (var t in AIBlockCarry.Takes(rows, kind, want)) { res.Add(new PlanStep("take", kind, t.n, $"chest:{t.x},{t.y}")); said.Add(AIBlockCarry.TakeWords(kind, have + taken, t.n, t.x, t.y)); want -= t.n; taken += t.n; }   // 검수 S8: the running count
+            foreach (var t in AIBlockCarry.Takes(rows, kind, want)) { res.Add(new PlanStep("take", kind, t.n, $"chest:{t.x},{t.y}")); takeEntries.Add(new BlockRefillTakeEntry(kind, have + taken, t.n, t.x, t.y)); said.Add(AIBlockCarry.TakeWords(kind, have + taken, t.n, t.x, t.y)); want -= t.n; taken += t.n; }
             stock.Remove(kind); near.Remove(kind);
         }
-        if (res.Count == 0) { if (S._blockNone != src) { S._blockNone = src; AIPlanner.AddEvent(AIBlockCarry.NoneWords(have)); } AIPlayerSpikeMod.Log($"BLOCKKEEP {AIAgent.Cur.Name}: {trigger} {AIBlockCarry.NoneWords(have)}"); return res; }
+        if (res.Count == 0) { if (S._blockNone != src) { S._blockNone = src; AIPlanner.AddEventRecord(EventRecord.StorageBlockRefillNone(have), force: false); } AIPlayerSpikeMod.Log($"BLOCKKEEP {AIAgent.Cur.Name}: {trigger} {AIBlockCarry.NoneWords(have)}"); return res; }
         AIPlayerSpikeMod.Log($"BLOCKKEEP {AIAgent.Cur.Name}: {trigger} {string.Join("; ", said)}{(near.Count > 0 || leaving != null ? $" (destination walls: {(leaving?.Where ?? "-")})" : "")}");
-        AIPlanner.AddEvent($"blockkeep: {string.Join("; ", said)}");
+        AIPlanner.AddEventRecord(EventRecord.StorageBlockRefillTaken(takeEntries), force: false);
         return res;
     }
 
@@ -326,7 +326,7 @@ public static partial class AIPlanner
     // impl-5-share-review S1 · K8 (공용 커밋 7 API): the shares are only in the shared base's board-known places — NearShared (the
     // chests beside a station), SharedPlace (a chest / a station); HeldByOthers is the 공용 side's (AIShare.HeldByOthers). 실기 s7: a
     // chest P2 / C5 take from must have a known way (AIChestWay.Check: a no-way record, else a search that records no way; asked once per world).
-    private static void ShareWorld(World server, Entity player, PlanWorld w, ICollection<string> items)
+    private static void ShareWorld(World server, Entity player, PlanWorld w, ICollection<string> items, HashSet<string> baseKeys, AITunnel.MaterialPlans materialPlans)
     {
         try
         {
@@ -339,6 +339,18 @@ public static partial class AIPlanner
             w.SharedPlace = SharedPlace;
         }
         catch (Exception e) { w.Share = null; w.ShareHeld = _ => false; w.Owed.Clear(); w.NearShared = null; w.SharedPlace = null; AIPlayerSpikeMod.LogError("planner: share budget failed (walked as before)", e); }
+        var member = materialPlans == null ? null : AIAgent.InScope;
+        int frame = 0, mapRev = 0;
+        object area = null, bases = null;
+        if (materialPlans != null)
+        {
+            if (member == null) materialPlans.Dispose();
+            else
+            {
+                try { frame = Time.frameCount; mapRev = AITravel.MapRev; area = AIBaseArea.ShareNow; bases = AIShare.SharedBases(); }
+                catch { materialPlans.Dispose(); }
+            }
+        }
         var routes = new Dictionary<string, bool>(StringComparer.Ordinal);
         w.ChestRoute = c =>
         {
@@ -348,9 +360,17 @@ public static partial class AIPlanner
             try
             {
                 var mem = AIBase.KnownChests().Find(m => m.tile.x == c.X && m.tile.y == c.Y);   // 기지 자원 동기화 #6
-                if (mem != null) ok = !AIChestWay.Check(server, player, mem).NoWay;
+                if (materialPlans != null && !materialPlans.Closed &&
+                    (!ReferenceEquals(member, AIAgent.InScope) || frame != Time.frameCount || mapRev != AITravel.MapRev ||
+                     !ReferenceEquals(area, AIBaseArea.ShareNow) || !ReferenceEquals(bases, AIShare.SharedBases())))
+                    materialPlans.Dispose();
+                if (mem != null)
+                {
+                    var plans = materialPlans != null && !materialPlans.Closed && baseKeys.Contains(c.Key) ? materialPlans : null;
+                    ok = !AIChestWay.Check(server, player, mem, plans).NoWay;
+                }
             }
-            catch (Exception e) { AIPlayerSpikeMod.LogError("planner: chest route check failed (taken as known)", e); }
+            catch (Exception e) { materialPlans?.Dispose(); AIPlayerSpikeMod.LogError("planner: chest route check failed (taken as known)", e); }
             routes[c.Key] = ok;
             return ok;
         };
@@ -375,7 +395,7 @@ public static partial class AIPlanner
     {
         try
         {
-            if (!AITestSwitches.CraftScript || !AIPlanShare.TeamOn(AIShare.Registry, AIAgent.Cur.Name)) return c;
+            if (!AIPlanShare.TeamOn(AIShare.Registry, AIAgent.Cur.Name)) return c;
             // 검수 G3: the nearest known one already holds or makes the result (out + still to come) — its take is counted there
             if (share > 0) return c;
             // impl-5-share-review R-a: the nearest known station is outside the shared bases (I work out there) — it stays (no round
@@ -423,12 +443,16 @@ public static partial class AIPlanner
     // to the 공용 side (AIShare.PublishWalk: its claims while the record fits the plan). w: a world already read (after Fill / C5).
     private static void PublishShareWalk(World server, Entity player, PlanWorld w = null)
     {
-        if (!AITestSwitches.CraftScript || !S.Plan.Active) return;
+        if (!S.Plan.Active) return;
         try
         {
             var steps = S.Plan.Steps(); int at = Math.Max(0, S.Plan.Index);
-            var rest = PlanFrom(server, player, at, ref w);
-            var r = AIPlanMaterials.Walk(rest, w, at);
+            PlanWalkResult r;
+            using (var materialPlans = w == null ? new AITunnel.MaterialPlans() : null)
+            {
+                var rest = PlanFrom(server, player, at, ref w, materialPlans);
+                r = AIPlanMaterials.Walk(rest, w, at);
+            }
             r.ShareWalk.Stamp(S.Plan.Source, steps, S.Plan.Index);
             AIShare.PublishWalk(r.ShareWalk); S._shareWalkFailed = false; S._shareWalkErr = null;
             string line = ShareWalkText(r.ShareWalk);
@@ -445,11 +469,11 @@ public static partial class AIPlanner
     // the plan from step i as every walk counts it (the one place: the plan check P1 · P2, C5, the share walk, K3, the empty take): a
     // code deposit as what it stores beyond the owed (WalkSteps), and the running step as its rest — what it has not moved / put / made
     // yet (AIPlanShare.Remaining: a copy standing for it, PlanStep.Of). w: a world already read, or null to read one for these steps
-    private static List<PlanStep> PlanFrom(World server, Entity player, int i, ref PlanWorld w)
+    private static List<PlanStep> PlanFrom(World server, Entity player, int i, ref PlanWorld w, AITunnel.MaterialPlans materialPlans = null)
     {
         var steps = S.Plan.Steps();
         var rest = WalkSteps(steps.GetRange(i, steps.Count - i));
-        if (w == null) w = PlanWorldNow(server, player, rest.FindAll(x => x != null));
+        if (w == null) w = PlanWorldNow(server, player, rest.FindAll(x => x != null), materialPlans);
         var cur = rest.Count > 0 ? rest[0] : null;
         if (cur != null)
         {
@@ -488,7 +512,6 @@ public static partial class AIPlanner
     // progress moves the bag and its remainder by the same, the walk's draws do not change)
     private static void ShareWalkTick(World server, Entity player, float now)
     {
-        if (!AITestSwitches.CraftScript) return;
         if (S.Plan.IsHeld) return;   // a held plan keeps its walk record (its claims stay; the walk is redone when the plan runs again)
         if (!S.Plan.Active) { S._shareWalkSig = ""; return; }
         // G5: alone (no other AI member in the registry) the walk is redone only when the plan changes, not on progress; a member
@@ -516,7 +539,7 @@ public static partial class AIPlanner
     internal static bool EmptyTakeRecheck(World server, Entity player, float now, out string emptyText)
     {
         emptyText = null;
-        if (!AITestSwitches.CraftScript || !AITestSwitches.ShareEmpty || !S.Plan.Active || !S.Plan.Owns(AIBrain.Goal.source)) return false;
+        if (!AITestSwitches.ShareEmpty || !S.Plan.Active || !S.Plan.Owns(AIBrain.Goal.source)) return false;
         string text;
         try { if (!AISmelt.TakeEmptyNow(out text)) return false; } catch (Exception e) { AIPlayerSpikeMod.LogError("planner: empty take read failed", e); return false; }
         emptyText = text ?? "";
@@ -533,6 +556,8 @@ public static partial class AIPlanner
             var d = AIPlanShare.EmptyTake(st.Item, walk);
             if (d == AIPlanShare.EmptyNext.NoUse) { AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: empty take '{st.Text}': no later step uses {st.Item} — blocked as it is"); return false; }
             string how;
+            bool hasInserted = false;
+            List<StepRefFact> insSteps = null; List<PlanInsertWhy> insWhys = null;
             if (d == AIPlanShare.EmptyNext.Enough) how = $"뒤 단계 재료는 가방·{AIStockScope.NearCraftLabel}로 충분해 넘어감";
             else
             {
@@ -540,15 +565,17 @@ public static partial class AIPlanner
                 var consumer = AIPlanShare.FirstShortStep(st.Item, walk, rest);
                 if (consumer != null && !S._emptyConsumer.Add(consumer)) { AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: empty take '{st.Text}': '{consumer.Text}' was filled once already — blocked"); return false; }
                 var f = AIPlanMaterials.Fill(rest, w, 0, i + 1, st.Item);   // G7: only the rows of this result
-                if (f.NoRoute.Count > 0) emptyText += " · 길을 모르는 상자: " + string.Join("; ", f.NoRoute);
+                if (f.NoRoute.Count > 0) emptyText += " · 길을 모르는 상자: " + PlanNoWayChest.Join(f.NoRoute);
                 if (!AIPlanShare.EmptyFilled(st.Item, f)) { AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: empty take '{st.Text}': the later steps stay short of {st.Item} — {AIPlanMaterials.LogLine(f)}"); return false; }
                 foreach (var ins in f.Inserts) S.Plan.InsertFill(f, ins.before, ins.steps, AIPlanShare.Prep);
                 S._lastShortRaw.Clear(); foreach (var r in f.ShortRaw) S._lastShortRaw.Add(r);
-                how = AIPlanMaterials.InsertText(f) + "(그 결과물을 쓰는 단계 앞)";
+                AIPlanMaterials.ExtractInserted(f.Inserts, out insSteps, out insWhys);
+                hasInserted = true;
+                how = AIPlanMaterials.FormatInserted(insSteps, insWhys) + "(그 결과물을 쓰는 단계 앞)";
             }
             AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: empty take '{st.Text}' passed over (not done): {how}");
             // the result (빈손 꺼내기, the empty words its reason) through the one place: the goal ends, the plan goes on (Settle)
-            AddEvent($"{AISmeltRules.TakeEmptyHead}: {st.Text} 빈손 꺼내기 — 완료 아님. {how}", true);
+            AddEventRecord(EventRecord.CraftSmeltTakeEmpty(StepRefFact.Of(st), hasInserted, insSteps, insWhys, S.Plan.Source), force: true);
             AIGoals.EndGoal(server, player, now, AIGoals.EndIn(StepPath.EmptyPass, emptyText, "빈손 꺼내기 — 완료 아님: " + emptyText), EndOrder.ClearStopReport, "빈손 꺼내기를 넘김");
             return true;
         }

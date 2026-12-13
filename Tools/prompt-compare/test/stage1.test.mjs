@@ -217,18 +217,21 @@ test('render-writes: synthetic negative checks for write kinds, alias bindings, 
   assert.ok(rInst.not_allowed.some((w) => w.at === 'Box.Touch: _items' && w.kind === 'call:Add'));
 });
 
-test('render-writes CLI guards: 0 checked roots fails; --root-if absent extra root still enforces unused_allow when all 7 default roots are present', () => {
+test('render-writes CLI guards: 0 checked roots fails; --root-if absent extra root still enforces unused_allow when all 9 default roots are present', () => {
   const cliPath = new URL('../cli.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
   const root = tree({
     [`${S}/Roots.cs`]: [
       'public static class AIPlanReport { public static void Render() {} }',
-      'public static class AIPlanner { public static void GoalFactsGather() {} public static void PlanShortGather() {} }',
+      'public static class AIPlanner { public static void GoalFactsGather() {} public static void PlanShortGather() {} public static void EventsFactsGather() {} }',
       'public static class AIMaintenance { public static void GearFactsGather() {} }',
       'public static class AIBase { public static void StockFactsGather() {} }',
       'public static class AIVitals { public static void VitalsFactsGather() {} }',
       'public static class AIReportWorldGather { public static void WorldFactsGather() {} }',
+      'public static class AIReportObsGather { public static void ObsFactsGather() {} }',
     ].join('\n'),
   });
+  const emptyAllowFile = path.join(root, 'allow-empty.json');
+  fs.writeFileSync(emptyAllowFile, JSON.stringify({}));
   const allowFile = path.join(root, 'allow.json');
   fs.writeFileSync(allowFile, JSON.stringify({ 'AIPlanReport.Render: _stale': 'unused entry' }));
 
@@ -236,7 +239,16 @@ test('render-writes CLI guards: 0 checked roots fails; --root-if absent extra ro
   const rZero = spawnSync(process.execPath, [cliPath, 'render-writes', '--dir', root, '--allow', allowFile, '--root-if', 'No.Such'], { encoding: 'utf8' });
   assert.equal(rZero.status, 1);
 
-  // All 7 default roots + absent --root-if No.Such must STILL fail on unused allow entry
+  // All 9 default roots + absent --root-if No.Such passes with an empty allow list, then fails when one stale key is added
+  assert.equal(DEFAULT_ROOTS.length, 9);
+  const cleanArgs = [cliPath, 'render-writes', '--dir', root, '--allow', emptyAllowFile];
+  for (const r of DEFAULT_ROOTS) cleanArgs.push('--root', r);
+  cleanArgs.push('--root-if', 'No.Such');
+  const rClean = spawnSync(process.execPath, cleanArgs, { encoding: 'utf8' });
+  assert.equal(rClean.status, 0, rClean.stdout + rClean.stderr);
+  assert.match(rClean.stdout, /RENDER WRITES OK/);
+  assert.match(rClean.stdout, /unused allow 0/);
+
   const args = [cliPath, 'render-writes', '--dir', root, '--allow', allowFile];
   for (const r of DEFAULT_ROOTS) args.push('--root', r);
   args.push('--root-if', 'No.Such');
@@ -255,13 +267,15 @@ test('Changing method set in cs-syntax/Program.cs matches CHANGING_NAMES in rere
   assert.deepEqual(csNames, jsNames);
 });
 
-test('render-writes-allow.json: no wildcards, valid metadata, and entry count capped at measured total', () => {
+test('render-writes-allow.json: no wildcards, valid metadata, zero stage9 defers, and entry count capped at measured total', () => {
   const allowPath = new URL('../render-writes-allow.json', import.meta.url);
   const raw = JSON.parse(fs.readFileSync(allowPath, 'utf8'));
   const parsed = parseAllowList(raw);
   assert.deepEqual(parsed.wildcard, []);
   assert.deepEqual(parsed.invalid, []);
-  assert.equal(parsed.entries.size, 272);
+  const stage9Defers = [...parsed.entries.entries()].filter(([, v]) => v.defer === 'stage9').map(([k]) => k);
+  assert.deepEqual(stage9Defers, []);
+  assert.equal(parsed.entries.size, 195);
 });
 
 test('dualcheck: a call on an effect→value line is not followed; an unmarked one to a changed function or a side effect fails', () => {

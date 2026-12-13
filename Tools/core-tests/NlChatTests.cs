@@ -73,7 +73,7 @@ public static class NlChatTests
             var cnd = new ExpCond { area = "Slime", cell = "0,0" };
             var tok = new object();
             rec.GoalStart(tok, null, "give:WoodHelm", "give", "WoodHelm", 1, "llm:claude#3", cnd, 0, "Luminous");
-            rec.GoalEnd(tok, "give done", "completed", null, 1, cnd);
+            rec.GoalEnd(tok, "give done", "completed", "", 1, cnd);
             rec.GoalStart(new object(), null, "gather:Wood", "gather", "Wood", 3, "llm:claude#4", cnd);
             var lines = System.IO.File.ReadAllLines(System.IO.Path.Combine(hdir, "events.jsonl"));
             Program.Check(lines.Count(l => l.Contains("\"kind\":\"goal_start\"") && l.Contains("\"player:Luminous\"") && l.Contains("\"to\":\"Luminous\"")) == 1, "a give's goal_start names the recipient (ents player:, d.to)");
@@ -165,7 +165,7 @@ public static class NlChatTests
         // K1 — the order of a cut-0 answer applies like the other fields; a follow is not taken (no goal carries it)
         var log = new List<string>();
         var changes = new List<string>();
-        OrderChanged cb = (o, was, why) => changes.Add($"#{o.Id} {was}->{o.State}");
+        OrderChanged cb = (o, was, why, _) => changes.Add($"#{o.Id} {was}->{o.State}");
         var b = new AIHostOrders();
         var g = new HostOrder { Id = 1, Text = "@그록 구리로 방어구 만들어 입어", State = "받음" }; b.Add(g, cb);
         var f = b.ApplyAnswer("follow", null, "host_said", 1, true, OrderNoteValue.Of("모루부터 만들게"), "cut 0", cb, log.Add);
@@ -194,7 +194,7 @@ public static class NlChatTests
         var s1 = new HostOrder { Id = 1, Text = "a", State = "막힘" }; b5.Add(s1, cb);
         var s2 = new HostOrder { Id = 2, Text = "b", State = "따름", Source = "llm:claude#4" }; b5.Add(s2, cb);
         string owed = null, ended = null; bool next = false, held = false;
-        AIPlanStop.Apply(new AIPlanQueue(), b5, "/ai stop", cb, ref owed, ref ended, ref next, ref held);
+        AIPlanStop.Apply(new AIPlanQueue(), b5, "/ai stop", cb, ref owed, ref ended, ref next, ref held, out _);
         Program.Check(s1.State == "멈춤" && s2.State == "멈춤" && b5.OpenAll().Count == 0, "K2: /ai stop closes 막힘 and 따름 alike as 멈춤");
         // a done goal is still 끝남
         var b6 = new AIHostOrders();
@@ -291,7 +291,7 @@ public static class NlChatTests
     {
         var log = new List<string>();
         var changes = new List<string>();
-        OrderChanged cb = (o, was, why) => changes.Add($"#{o.Id} {was}->{o.State}");
+        OrderChanged cb = (o, was, why, _) => changes.Add($"#{o.Id} {was}->{o.State}");
         var b = new AIHostOrders();
         HostOrder Said(int id, string text) { var o = new HostOrder { Id = id, Text = text, At = id * 10f, State = "받음" }; b.Add(o, cb); return o; }
 
@@ -351,7 +351,8 @@ public static class NlChatTests
         var s1 = new HostOrder { Id = 1, Text = "@Claude 방어구 맞춰", State = "따름", Source = "llm:claude#9" }; b6.Add(s1, cb);
         var s2 = new HostOrder { Id = 2, Text = "@Claude 그다음 구리", State = "미룸" }; b6.Add(s2, cb);
         string owed = "plan_done", ended = "llm:claude#9"; bool next = true, held = true;
-        string ev = AIPlanStop.Apply(plan, b6, "/ai stop", cb, ref owed, ref ended, ref next, ref held);
+        var stopRes = AIPlanStop.Apply(plan, b6, "/ai stop", cb, ref owed, ref ended, ref next, ref held, out bool stopAny);
+        string ev = stopAny ? AIPlanStop.EventText(stopRes.Why, stopRes.ClosedIds, stopRes.HadPlan) : null;
         Program.Check(owed == null && ended == null && !next && !held, "R1: the owed plan_done, the ended plan, the next step and the hold watch go");
         Program.Check(s1.State == "멈춤" && s2.State == "멈춤" && s1.Source == null && b6.OpenAll().Count == 0 && !plan.Active && plan.ReportJson(x => x) == "null", "R1: every open instruction closes as 멈춤 and the plan goes");
         Program.Check(ev != null && ev.Contains("/ai stop") && ev.Contains("2개"), "R1: the stop is an event for the next report");
@@ -359,7 +360,8 @@ public static class NlChatTests
         var f6 = b6.ApplyAnswer(null, new Dictionary<int, string> { { 1, "follow" } }, "host_said", 2, false, OrderNoteValue.Of(""), "", cb, log.Add);
         Program.Check(f6.Count == 0 && s1.State == "멈춤", "R1: a stopped instruction is closed for good");
         string owed2 = null, ended2 = null; bool n2 = false, h2 = false;
-        Program.Check(AIPlanStop.Apply(new AIPlanQueue(), new AIHostOrders(), "/ai stop", cb, ref owed2, ref ended2, ref n2, ref h2) == null, "nothing open or running: no stop event");
+        AIPlanStop.Apply(new AIPlanQueue(), new AIHostOrders(), "/ai stop", cb, ref owed2, ref ended2, ref n2, ref h2, out bool any2);
+        Program.Check(!any2, "nothing open or running: no stop event");
 
         // the answer reader takes "orders"
         var ro = AIPlanProtocol.Read("{\"answer\":{\"decision\":\"set\",\"orders\":{\"1\":\"follow\",\"x\":\"drop\",\"3\":5},\"say\":null}}");

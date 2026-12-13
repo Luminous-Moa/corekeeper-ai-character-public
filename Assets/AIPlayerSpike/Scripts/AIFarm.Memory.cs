@@ -15,9 +15,11 @@ public static partial class AIFarm
         public readonly HashSet<(string act, int2 tile)> TriedFailed = new HashSet<(string act, int2 tile)>();
         public readonly FarmGroundGate GroundGate = new FarmGroundGate();
         public readonly HashSet<int2> HoeWalked = new HashSet<int2>();
+        public readonly HashSet<int2> HoeNoRoute = new HashSet<int2>();
         public string HoeActiveKey = "", HoeFailWhy = "", LastGoWhy = "";
         public int2 HoeActiveTile;
         public bool HoeWalking;
+        public string ScriptPlantSeed = "";
         public void Sync(int rev)
         {
             if (TriedRev != rev)
@@ -27,11 +29,13 @@ public static partial class AIFarm
                 TriedFailed.Clear();
                 GroundGate.Clear();
                 HoeWalked.Clear();
+                HoeNoRoute.Clear();
                 HoeActiveKey = "";
                 HoeActiveTile = default;
                 HoeFailWhy = "";
                 LastGoWhy = "";
                 HoeWalking = false;
+                ScriptPlantSeed = "";
             }
         }
     }
@@ -55,10 +59,12 @@ public static partial class AIFarm
             box.TriedFailed.Clear();
             box.GroundGate.Clear();
             box.HoeWalked.Clear();
+            box.HoeNoRoute.Clear();
             box.HoeActiveKey = "";
             box.HoeActiveTile = default;
             box.HoeFailWhy = "";
             box.HoeWalking = false;
+            box.ScriptPlantSeed = "";
         }
     }
 
@@ -229,13 +235,6 @@ public static partial class AIFarm
         return mem.FarmHeldText(act, list, AIWayLayer.Memory.NowHere());
     }
 
-    static string FarmAvoidedText(string mode, List<int2> avoided)
-    {
-        var mem = AIWayLayer.Memory.Of();
-        if (mem == null || avoided == null || avoided.Count == 0) return null;
-        return mem.FarmAvoidedText(mode, AILifeWords.Mode("farm", mode), avoided.ConvertAll(t => (t.x, t.y)), AIWayLayer.Memory.NowHere());
-    }
-
     static List<int2> RangeRoots(World w, Entity p, float3 me, string mode, string item, string where, string upper, Snap snap, out string noHand)
     {
         var res = new List<int2>();
@@ -278,17 +277,6 @@ public static partial class AIFarm
         return res;
     }
 
-    static void RangeRootCandidates(World w, Entity p, AIObservation o, string curKey, LifeSelection request, ExactRead read, List<AICandidate> result)
-    {
-        if (request == null || (request.Mode != "plant" && request.Mode != "water" && request.Mode != "hoe")) return;
-        string upper = GoalWhere(request);
-        if (!IsDesignatedFarm(request, upper)) return;
-        var snap = read?.snap ?? (request.Mode == "hoe" ? null : Take(w, p, o.pos));
-        if (read != null && read.snap == null && snap != null) read.snap = snap;
-        var covered = RangeRoots(w, p, o.pos, request.Mode, request.Item, request.Where, upper, snap, out string noHand);
-        if (covered.Count > 0) AIFarmRoots.CandidatesFor(w, p, o, curKey, covered, noHand, result);
-    }
-
     static string RangeRootBlockedNote(World w, Entity p, float3 me, LifeSelection request, string upper, Snap snap)
     {
         var covered = RangeRoots(w, p, me, request.Mode, request.Item, request.Where, upper, snap, out string noHand);
@@ -304,53 +292,6 @@ public static partial class AIFarm
         if (box != null) box.LastGoWhy = why ?? "";
     }
 
-    static bool DesignatedHoeWalk(World w, Entity p, AIObservation o, string curKey, LifeSelection request, out AICandidate walk)
-    {
-        walk = null;
-        string upper = GoalWhere(request);
-        if (request == null || request.Mode != "hoe" || !IsDesignatedFarm(request, upper)) return false;
-        var box = MemBoxOf();
-        if (box != null) { box.Sync(AIGoals.GoalRevision); box.HoeFailWhy = ""; box.HoeWalking = false; }
-        if (box != null && !string.IsNullOrEmpty(curKey) && box.HoeActiveKey == curKey)
-        {
-            box.HoeWalked.Add(box.HoeActiveTile);
-            box.HoeWalking = true;
-            return true;
-        }
-        var area = AreaTiles(request.Where);
-        if (area.Count == 0 && !string.IsNullOrEmpty(upper)) area = AreaTiles(upper);
-        var unseen = new List<int2>();
-        foreach (var t in area)
-            if (InWhere(t, request.Where) && InWhere(t, upper) && !AIVision.CanSee(o.pos, t)) unseen.Add(t);
-        if (unseen.Count == 0) return true;
-        unseen.Sort((a, b) => math.distance(o.pos.xz, (float2)a).CompareTo(math.distance(o.pos.xz, (float2)b)));
-        var reasons = new List<string>();
-        foreach (var t in unseen)
-        {
-            if (box != null && box.HoeWalked.Contains(t)) continue;
-            if (GoOption(w, p, o.pos, t, "지정 일굴 칸", "지정한 범위의 화면 밖 칸으로 이동 후 재관측", curKey, out var go, out bool running, designated: true))
-            {
-                if (box != null) { box.HoeActiveKey = go.key ?? ""; box.HoeActiveTile = t; }
-                walk = go;
-                return true;
-            }
-            if (running)
-            {
-                if (box != null) { box.HoeWalked.Add(t); box.HoeActiveKey = curKey ?? ""; box.HoeActiveTile = t; box.HoeWalking = true; }
-                return true;
-            }
-            string goWhy = box != null ? box.LastGoWhy : "";
-            if (!string.IsNullOrEmpty(goWhy) && reasons.Count < 3) reasons.Add($"({t.x},{t.y}) {goWhy}");
-        }
-        if (reasons.Count == 0)
-        {
-            var first = unseen[0];
-            reasons.Add($"({first.x},{first.y}) 이미 한 번 이동했으나 여전히 화면 밖");
-        }
-        if (box != null) box.HoeFailWhy = string.Join("; ", reasons);
-        return true;
-    }
-
     static bool DesignatedHoeEmpty(LifeSelection request, out string failWhy)
     {
         failWhy = "";
@@ -362,5 +303,109 @@ public static partial class AIFarm
         if (box.HoeWalking || string.IsNullOrEmpty(box.HoeFailWhy)) return false;
         failWhy = box.HoeFailWhy;
         return true;
+    }
+
+    // Read-only unseen designated hoe tiles for the farm script (does not mutate HoeActiveKey/HoeWalked during Load).
+    internal static List<int2> DesignatedHoeUnseenForScript(float3 me, string curKey, LifeSelection request, out bool alreadyWalking)
+    {
+        alreadyWalking = false;
+        var res = new List<int2>();
+        string upper = GoalWhere(request);
+        if (request == null || request.Mode != "hoe" || !IsDesignatedFarm(request, upper)) return res;
+        var box = MemBoxOf();
+        if (box != null) box.Sync(AIGoals.GoalRevision);
+        if (box != null && !string.IsNullOrEmpty(curKey) && box.HoeActiveKey == curKey)
+        {
+            alreadyWalking = true;
+            return res;
+        }
+        var area = AreaTiles(request.Where);
+        if (area.Count == 0 && !string.IsNullOrEmpty(upper)) area = AreaTiles(upper);
+        foreach (var t in area)
+        {
+            if (!InWhere(t, request.Where) || !InWhere(t, upper) || AIVision.CanSee(me, t)) continue;
+            if (box != null && (box.HoeWalked.Contains(t) || box.HoeNoRoute.Contains(t))) continue;
+            res.Add(t);
+        }
+        res.Sort((a, b) => math.distance(me.xz, (float2)a).CompareTo(math.distance(me.xz, (float2)b)));
+        return res;
+    }
+
+    internal static void NoteHoeTileNoRoute(int2 tile, string why)
+    {
+        var box = MemBoxOf();
+        if (box == null) return;
+        box.Sync(AIGoals.GoalRevision);
+        box.HoeNoRoute.Add(tile);
+        if (!string.IsNullOrEmpty(why) && string.IsNullOrEmpty(box.HoeFailWhy))
+            box.HoeFailWhy = $"({tile.x},{tile.y}) {why}";
+    }
+
+    internal static void SetScriptPlantSeed(string seed)
+    {
+        var box = MemBoxOf();
+        if (box == null) return;
+        box.Sync(AIGoals.GoalRevision);
+        if (!string.IsNullOrEmpty(seed)) box.ScriptPlantSeed = seed;
+    }
+
+    internal static string ScriptPlantSeedFor(AIGoal g, Snap snap, IList<int2> area = null, string fallbackSeed = null)
+    {
+        if (!AIBrain.FarmScriptInCharge) return "";
+        var box = MemBoxOf();
+        if (box != null)
+        {
+            box.Sync(AIGoals.GoalRevision);
+            if (!string.IsNullOrEmpty(box.ScriptPlantSeed)) return box.ScriptPlantSeed;
+        }
+        if (snap?.plan != null && area != null)
+        {
+            for (int i = 0; i < area.Count; i++)
+            {
+                var t = area[i];
+                if (snap.plan.SeedOf.TryGetValue((t.x, t.y), out string tileSeed)
+                    && !string.IsNullOrEmpty(tileSeed)
+                    && tileSeed != FarmPlanView.NoPatch)
+                    return tileSeed;
+            }
+        }
+        return fallbackSeed ?? "";
+    }
+
+    // Records designated hoe walk attempt ONLY when the walk skill actually starts.
+    internal static void NoteHoeWalkStarted(string key, int2 tile)
+    {
+        var box = MemBoxOf();
+        if (box == null) return;
+        box.Sync(AIGoals.GoalRevision);
+        box.HoeActiveKey = key ?? "";
+        box.HoeActiveTile = tile;
+        box.HoeWalked.Add(tile);
+        box.HoeWalking = true;
+        box.HoeFailWhy = "";
+    }
+
+    internal static void NoteHoeWalkEnded(AISkill skill)
+    {
+        var box = MemBoxOf();
+        if (box == null || skill == null) return;
+        box.Sync(AIGoals.GoalRevision);
+        if (string.IsNullOrEmpty(box.HoeActiveKey) || box.HoeActiveKey != skill.Key) return;
+        box.HoeWalking = false;
+        if (skill.Status == SkillStatus.Failed) box.HoeFailWhy = skill.Reason ?? "이동 실패";
+    }
+
+    internal static void NoteHoeWalkNoRoute(string why)
+    {
+        var box = MemBoxOf();
+        if (box == null) return;
+        box.Sync(AIGoals.GoalRevision);
+        box.HoeFailWhy = why ?? "";
+    }
+
+    internal static string LastGoFailWhy()
+    {
+        var box = MemBoxOf();
+        return box != null ? box.LastGoWhy : "";
     }
 }

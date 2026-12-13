@@ -15,25 +15,35 @@ public sealed class GearAlertItemFact
     public bool HeldAtEvent;
     public long DetectedSeq;
     public long Episode;
+    public long FirstUnix;
+    public long LastUnix;
+    public long DetectedUnix;
 
     public GearAlertItemFact Clone() => new GearAlertItemFact
     {
         Slot = Slot, ItemId = ItemId ?? "", Variation = Variation, Role = Role,
         Broken = Broken, AmountAtEvent = AmountAtEvent, MaxAtEvent = MaxAtEvent, HeldAtEvent = HeldAtEvent,
         DetectedSeq = DetectedSeq, Episode = Episode,
+        FirstUnix = FirstUnix, LastUnix = LastUnix, DetectedUnix = DetectedUnix,
     };
 }
 
 public sealed class GearAlertEvent
 {
     public long Id;
+    public long FirstId;
+    public long LastId;
     public long Unix;
+    public int GoalRev;
     public string Trigger = "";
     public List<GearAlertItemFact> Items = new List<GearAlertItemFact>();
 
     public GearAlertEvent Clone()
     {
-        var copy = new GearAlertEvent { Id = Id, Unix = Unix, Trigger = Trigger ?? "" };
+        var copy = new GearAlertEvent
+        {
+            Id = Id, FirstId = FirstId, LastId = LastId, Unix = Unix, GoalRev = GoalRev, Trigger = Trigger ?? "",
+        };
         if (Items != null) foreach (var it in Items) if (it != null) copy.Items.Add(it.Clone());
         return copy;
     }
@@ -87,11 +97,16 @@ public sealed class GearAlertQueue
 
     private static void MergeInto(List<GearAlertEvent> list, GearAlertEvent incoming)
     {
+        long inFirstId = incoming.FirstId > 0 ? incoming.FirstId : incoming.Id;
+        long inLastId = incoming.LastId > 0 ? incoming.LastId : incoming.Id;
         var added = new List<GearAlertItemFact>();
         for (int ii = 0; ii < incoming.Items.Count; ii++)
         {
             var item = incoming.Items[ii];
             if (item == null) continue;
+            long baseUnix = item.DetectedUnix > 0 ? item.DetectedUnix : incoming.Unix;
+            long inFirst = item.FirstUnix > 0 ? item.FirstUnix : baseUnix;
+            long inLast = item.LastUnix > 0 ? item.LastUnix : (incoming.Unix > 0 ? incoming.Unix : baseUnix);
             bool updated = false;
             for (int li = 0; li < list.Count; li++)
             {
@@ -111,6 +126,9 @@ public sealed class GearAlertQueue
                             cur.Role = item.Role;
                             cur.DetectedSeq = item.DetectedSeq;
                             cur.Episode = item.Episode;
+                            cur.DetectedUnix = item.DetectedUnix;
+                            cur.FirstUnix = item.FirstUnix > 0 ? item.FirstUnix : baseUnix;
+                            cur.LastUnix = item.LastUnix > 0 ? item.LastUnix : baseUnix;
                             bool evBroken = false;
                             for (int k = 0; k < existing.Items.Count; k++)
                                 if (existing.Items[k] != null && existing.Items[k].Broken) { evBroken = true; break; }
@@ -124,16 +142,32 @@ public sealed class GearAlertQueue
                             cur.HeldAtEvent = item.HeldAtEvent;
                             cur.Role = item.Role;
                             if (item.DetectedSeq > cur.DetectedSeq) cur.DetectedSeq = item.DetectedSeq;
+                            cur.FirstUnix = cur.FirstUnix > 0 ? Math.Min(cur.FirstUnix, inFirst) : inFirst;
+                            cur.LastUnix = Math.Max(cur.LastUnix, inLast);
+                            if (cur.DetectedUnix <= 0) cur.DetectedUnix = item.DetectedUnix;
                             if (cur.Broken) existing.Trigger = "gear_broken";
                         }
+                        if (existing.FirstId <= 0) existing.FirstId = existing.Id;
+                        if (inFirstId > 0 && (existing.FirstId <= 0 || inFirstId < existing.FirstId)) existing.FirstId = inFirstId;
+                        long curLastId = existing.LastId > 0 ? existing.LastId : existing.Id;
+                        long nextLastId = Math.Max(curLastId, inLastId);
+                        existing.LastId = nextLastId;
+                        existing.Id = nextLastId;
                         if (incoming.Unix > existing.Unix) existing.Unix = incoming.Unix;
+                        if (incoming.GoalRev > 0) existing.GoalRev = incoming.GoalRev;
                         updated = true;
                         break;
                     }
                 }
                 if (updated) break;
             }
-            if (!updated) added.Add(item.Clone());
+            if (!updated)
+            {
+                var cloned = item.Clone();
+                if (cloned.FirstUnix <= 0) cloned.FirstUnix = baseUnix;
+                if (cloned.LastUnix <= 0) cloned.LastUnix = baseUnix;
+                added.Add(cloned);
+            }
         }
         if (added.Count > 0)
         {
@@ -142,8 +176,11 @@ public sealed class GearAlertQueue
                 if (added[i].Broken) { anyBroken = true; break; }
             list.Add(new GearAlertEvent
             {
-                Id = incoming.Id,
+                Id = inLastId,
+                FirstId = inFirstId,
+                LastId = inLastId,
                 Unix = incoming.Unix,
+                GoalRev = incoming.GoalRev,
                 Trigger = anyBroken ? "gear_broken" : (string.IsNullOrEmpty(incoming.Trigger) ? "gear_worn" : incoming.Trigger),
                 Items = added,
             });
@@ -241,14 +278,13 @@ public sealed class GearCaseFact
 
 public sealed class MaintainOptionsSnapshot
 {
-    public bool ShowFull, StateChanged;
+    public bool ShowFull;
     public List<GearCaseFact> Cases = new List<GearCaseFact>();
     public List<SalvageOption> SalvageCandidates = new List<SalvageOption>();
 }
 
 public sealed class MaintenanceSlotFact
 {
-    public long Run;
     public string Kind = "";
     public string Mode = "", Where = "";
     public int SourceSlot = -1, InputSlot = -1;
@@ -257,20 +293,20 @@ public sealed class MaintenanceSlotFact
     public GearRole ItemRole;
     public int ItemFillAmount, ItemFillMax;
     public bool PutConfirmed, Upgraded, TakeConfirmed, Posted;
-    public string PostedKind = "";
     public string Observation = "", Lost = "", AutoNote = "";
+    public int RetainRunId;
 }
 
 public sealed class MaintenanceStateSnapshot
 {
     public MaintenanceSlotFact Pending, Repair, Salvage;
-    public string LastResult = "";
+    public MaintenanceResultFact Result;
 }
 
 public sealed class FirstRepairSnapshot
 {
     public char Form;
-    public string Field = "", Why = "", ChestKey = "";
+    public string ChestKey = "";
     public int ChestN;
     public bool Carry => Form == 'F' || Form == 'b' || Form == 'c';
 }
@@ -297,17 +333,163 @@ public sealed class UnusedGearSnapshot
     public Dictionary<string, int> BrokenRepairCosts = new Dictionary<string, int>(StringComparer.Ordinal);
 }
 
+public enum BagTidyFallbackKind { None = 0, KeptOnly = 1, PutAndKept = 2 }
+
 public sealed class BagTidyDraft
 {
+    private static readonly IReadOnlyList<AIBagTidy.Row> EmptyRows = Array.AsReadOnly(new AIBagTidy.Row[0]);
+    private static readonly IReadOnlyList<AIBagTidy.KeptRow> EmptyKept = Array.AsReadOnly(new AIBagTidy.KeptRow[0]);
+
     public bool HasTidyAsk;
     public bool ShowBag, ShowSoon;
-    public string BagLine = "", SoonLine = "", PutPartJson = "", KeptJson = "", FallbackJson = "";
+    public IReadOnlyList<AIBagTidy.Row> BagRows = EmptyRows;
+    public IReadOnlyList<AIBagTidy.Row> SoonRows = EmptyRows;
+    public IReadOnlyList<AIBagTidy.Row> PutRows = EmptyRows;
+    public IReadOnlyList<AIBagTidy.KeptRow> KeptRows = EmptyKept;
+    public BagTidyFallbackKind Fallback;
     public UnusedGearDraft UnusedGear;
+
+    public static IReadOnlyList<AIBagTidy.Row> CopyRows(IList<AIBagTidy.Row> src)
+    {
+        if (src == null || src.Count == 0) return EmptyRows;
+        var copy = new List<AIBagTidy.Row>(src.Count);
+        for (int i = 0; i < src.Count; i++)
+        {
+            var r = src[i];
+            if (r == null) continue;
+            copy.Add(new AIBagTidy.Row { Item = r.Item ?? "", To = r.To ?? "", Word = r.Word ?? "", N = r.N, Rest = r.Rest });
+        }
+        return copy.Count == 0 ? EmptyRows : Array.AsReadOnly(copy.ToArray());
+    }
+
+    public static IReadOnlyList<AIBagTidy.KeptRow> CopyKept(IList<AIBagTidy.KeptRow> src)
+    {
+        if (src == null || src.Count == 0) return EmptyKept;
+        var copy = new List<AIBagTidy.KeptRow>(src.Count);
+        for (int i = 0; i < src.Count; i++)
+        {
+            var r = src[i];
+            if (r == null) continue;
+            copy.Add(new AIBagTidy.KeptRow { Item = r.Item ?? "", Keep = r.Keep, LeftMinutes = r.LeftMinutes });
+        }
+        return copy.Count == 0 ? EmptyKept : Array.AsReadOnly(copy.ToArray());
+    }
+}
+
+public sealed class MeBagSortEntry
+{
+    public string Item { get; }
+    public int Count { get; }
+
+    public MeBagSortEntry(string item, int count)
+    {
+        Item = item ?? "";
+        Count = count;
+    }
+}
+
+public sealed class MeBagDeferEntry
+{
+    public string Item { get; }
+    public int Count { get; }
+
+    public MeBagDeferEntry(string item, int count)
+    {
+        Item = item ?? "";
+        Count = count;
+    }
+}
+
+public sealed class StoredSpecialEntry
+{
+    public string Item { get; }
+    public int Count { get; }
+    public string Where { get; }
+
+    public StoredSpecialEntry(string item, int count, string where)
+    {
+        Item = item ?? "";
+        Count = count;
+        Where = where ?? "";
+    }
+}
+
+public sealed class MeBodyFacts
+{
+    private static readonly IReadOnlyList<(string Item, int Count)> EmptyBag = Array.AsReadOnly(new (string, int)[0]);
+    private static readonly IReadOnlyList<MeBagSortEntry> EmptySort = Array.AsReadOnly(new MeBagSortEntry[0]);
+    private static readonly IReadOnlyList<MeBagDeferEntry> EmptyDefer = Array.AsReadOnly(new MeBagDeferEntry[0]);
+    private static readonly IReadOnlyList<StoredSpecialEntry> EmptyStored = Array.AsReadOnly(new StoredSpecialEntry[0]);
+
+    public static readonly MeBodyFacts Empty = new MeBodyFacts(0, 0, 0, null, "", null, null, "", null);
+
+    public int Hunger { get; }
+    public int CoreDist { get; }
+    public int EnemiesInView { get; }
+    public IReadOnlyList<(string Item, int Count)> BagItems { get; }
+    public string BagOutside { get; }
+    public IReadOnlyList<MeBagSortEntry> BagSort { get; }
+    public IReadOnlyList<MeBagDeferEntry> BagDefer { get; }
+    public string BagTidyDoing { get; }
+    public IReadOnlyList<StoredSpecialEntry> StoredSpecial { get; }
+
+    public MeBodyFacts(
+        int hunger,
+        int coreDist,
+        int enemiesInView,
+        IReadOnlyList<(string Item, int Count)> bagItems,
+        string bagOutside,
+        IReadOnlyList<MeBagSortEntry> bagSort,
+        IReadOnlyList<MeBagDeferEntry> bagDefer,
+        string bagTidyDoing,
+        IReadOnlyList<StoredSpecialEntry> storedSpecial)
+    {
+        Hunger = hunger;
+        CoreDist = coreDist;
+        EnemiesInView = enemiesInView;
+        BagItems = CopyBag(bagItems);
+        BagOutside = bagOutside ?? "";
+        BagSort = CopySort(bagSort);
+        BagDefer = CopyDefer(bagDefer);
+        BagTidyDoing = bagTidyDoing ?? "";
+        StoredSpecial = CopyStored(storedSpecial);
+    }
+
+    private static IReadOnlyList<(string Item, int Count)> CopyBag(IReadOnlyList<(string Item, int Count)> src)
+    {
+        if (src == null || src.Count == 0) return EmptyBag;
+        var arr = new (string, int)[src.Count];
+        for (int i = 0; i < src.Count; i++) arr[i] = (src[i].Item ?? "", src[i].Count);
+        return Array.AsReadOnly(arr);
+    }
+
+    private static IReadOnlyList<MeBagSortEntry> CopySort(IReadOnlyList<MeBagSortEntry> src)
+    {
+        if (src == null || src.Count == 0) return EmptySort;
+        var arr = new MeBagSortEntry[src.Count];
+        for (int i = 0; i < src.Count; i++) arr[i] = src[i] != null ? new MeBagSortEntry(src[i].Item, src[i].Count) : new MeBagSortEntry("", 0);
+        return Array.AsReadOnly(arr);
+    }
+
+    private static IReadOnlyList<MeBagDeferEntry> CopyDefer(IReadOnlyList<MeBagDeferEntry> src)
+    {
+        if (src == null || src.Count == 0) return EmptyDefer;
+        var arr = new MeBagDeferEntry[src.Count];
+        for (int i = 0; i < src.Count; i++) arr[i] = src[i] != null ? new MeBagDeferEntry(src[i].Item, src[i].Count) : new MeBagDeferEntry("", 0);
+        return Array.AsReadOnly(arr);
+    }
+
+    private static IReadOnlyList<StoredSpecialEntry> CopyStored(IReadOnlyList<StoredSpecialEntry> src)
+    {
+        if (src == null || src.Count == 0) return EmptyStored;
+        var arr = new StoredSpecialEntry[src.Count];
+        for (int i = 0; i < src.Count; i++) arr[i] = src[i] != null ? new StoredSpecialEntry(src[i].Item, src[i].Count, src[i].Where) : new StoredSpecialEntry("", 0, "");
+        return Array.AsReadOnly(arr);
+    }
 }
 
 public sealed class ReportGearFacts
 {
-    public long Unix;
     public List<GearAlertEvent> AlertEvents = new List<GearAlertEvent>();
     public MaintenanceShortageFact Shortage;
     public HandSnapshot Hand = new HandSnapshot();
@@ -324,7 +506,7 @@ public static class AIReportGear
 {
     public const int SideV = 2;
 
-    public static bool MatchesHeldMaintenance(MaintenanceShortageFact shortage, IList<SideStep> planSteps)
+    public static bool MatchesHeldMaintenance(MaintenanceShortageFact shortage, IReadOnlyList<SideStep> planSteps)
     {
         if (shortage == null || planSteps == null) return false;
         if (!string.Equals(shortage.Mode, "repair", StringComparison.Ordinal)
@@ -346,7 +528,7 @@ public static class AIReportGear
         return false;
     }
 
-    public static bool ShouldCarryShortage(int use, MaintenanceShortageFact lastShortage, int lastResultRev, IList<SideStep> planSteps)
+    public static bool ShouldCarryShortage(int use, MaintenanceShortageFact lastShortage, int lastResultRev, IReadOnlyList<SideStep> planSteps)
         => lastShortage != null
            && lastShortage.GoalRev == lastResultRev
            && (use == AIMaintenanceRules.LastShow || MatchesHeldMaintenance(lastShortage, planSteps));
@@ -435,7 +617,7 @@ public static class AIReportGear
             {
                 var it = ev.Items[ii];
                 if (it == null) continue;
-                GearItemFact cur = FindCurrent(inv, it);
+                GearItemFact cur = FindCurrent(inv, it, f.SlotHistory);
                 if (cur != null)
                 {
                     var curLevel = AIGearWear.Level(cur.Amount, cur.Max);
@@ -454,9 +636,7 @@ public static class AIReportGear
                 {
                     var gi = new GearItem(it.Slot, it.ItemId, it.Variation, it.Role, it.AmountAtEvent, it.MaxAtEvent, it.HeldAtEvent);
                     if (it.Broken) gi.Repair = AIRepairFacts.Words(AIGearWords.Repair(it.ItemId), ctx);
-                    string line = AIGearWear.AlertText(gi, it.Broken, currentItems);
-                    int semi = line.IndexOf("; ", StringComparison.Ordinal);
-                    parts.Add(semi >= 0 ? line.Insert(semi, " (지금 가방에 없음)") : line + " (지금 가방에 없음)");
+                    parts.Add(AIGearWear.AlertText(gi, it.Broken, currentItems, missingFromBag: true));
                 }
             }
         }
@@ -531,17 +711,16 @@ public static class AIReportGear
         return null;
     }
 
-    private static GearItemFact FindCurrent(List<GearItemFact> inv, GearAlertItemFact ev)
+    private static GearItemFact FindCurrent(List<GearItemFact> inv, GearAlertItemFact ev, GearSlotHistorySnapshot history)
     {
         if (ev.Slot >= 0)
         {
-            for (int i = 0; i < inv.Count; i++)
-            {
-                var x = inv[i];
-                if (x != null && x.Slot == ev.Slot && string.Equals(x.ItemId, ev.ItemId, StringComparison.Ordinal) && x.Variation == ev.Variation)
-                    return x;
-            }
+            var atSlot = FindInSlot(inv, ev.Slot, ev.ItemId, ev.Variation);
+            if (atSlot != null) return atSlot;
         }
+        var departure = AIGearSlotHistory.ResolveSlotDeparture(ev, history);
+        if (departure.Kind == SlotDepartureKind.DepartedBag)
+            return null;
         GearItemFact fallback = null;
         for (int i = 0; i < inv.Count; i++)
         {
@@ -651,8 +830,8 @@ public static class AIReportGear
 
     public static string ShortageHint(string mode, bool scrapShort)
         => string.Equals(mode, "repair", StringComparison.Ordinal) && scrapShort
-            ? "상자 꺼내기·장비 분해(maintain salvage)로 폐품 조각 확보 또는 request_plan 필요"
-            : "상자 꺼내기/준비 또는 request_plan 필요";
+            ? "상자 꺼내기·장비 분해(maintain salvage)로 폐품 조각 확보 필요"
+            : "상자 꺼내기/준비 필요";
 
     public static string RenderPending(MaintenanceSlotFact p)
     {
@@ -675,18 +854,21 @@ public static class AIReportGear
     {
         var m = f?.Maintenance;
         if (m == null) return AIMaintenanceRules.ReportText(null, null, null, "");
+        string last = AIMaintenanceFacts.SuppressRetainDuplicate(m) ? "" : AIMaintenanceFacts.RenderResult(m.Result);
         return AIMaintenanceRules.ReportText(
             m.Pending == null ? null : RenderPending(m.Pending),
             m.Repair == null ? null : RenderPending(m.Repair),
             m.Salvage == null ? null : RenderSalvage(m.Salvage),
-            m.LastResult ?? "");
+            last);
     }
 
     public static string FirstRepairField(ReportGearFacts f, Func<string, string> esc)
     {
         if (f == null) return "";
         var fr = f.FirstRepair;
-        if (fr == null || fr.Form == '\0' || string.IsNullOrEmpty(fr.Field)) return "";
+        if (fr == null) return "";
+        string field = AIFirstRepairRules.FieldOf(fr.Form);
+        if (string.IsNullOrEmpty(field)) return "";
         var mats = new List<FirstRepairMat>();
         if (f.RepairStation?.BuildRecipe != null)
             foreach (var m in f.RepairStation.BuildRecipe)
@@ -701,7 +883,7 @@ public static class AIReportGear
             case 'N': text = AIFirstRepairRules.TextN(useMats); break;
             default: return "";
         }
-        return $"\"{fr.Field}\":\"{(esc == null ? text : esc(text))}\",";
+        return $"\"{field}\":\"{(esc == null ? text : esc(text))}\",";
     }
 
     // Selects unused-gear pieces per kind and applies the LineChars cap once, fixing the u1..uk order before rendering.
@@ -782,19 +964,99 @@ public static class AIReportGear
         return lines;
     }
 
+    public static string MeField(MeBodyFacts me, ReportVitalsFacts vitals, ReportGearFacts gear, Func<string, string> esc)
+    {
+        var m = me ?? MeBodyFacts.Empty;
+        string E(string s) => esc == null ? (s ?? "") : esc(s ?? "");
+        var sb = new StringBuilder();
+        sb.Append("\"me\":{\"hp\":\"").Append(AIReportVitals.MeHp(vitals))
+          .Append("\",\"hunger\":").Append(m.Hunger)
+          .Append(",\"hand\":\"").Append(E(HandText(gear?.Hand)))
+          .Append("\",\"core_dist\":").Append(m.CoreDist)
+          .Append(",\"tile\":\"").Append(AIReportVitals.MeTile(vitals))
+          .Append("\",\"bag\":{");
+        if (m.BagItems != null)
+        {
+            for (int i = 0; i < m.BagItems.Count; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append('"').Append(E(m.BagItems[i].Item)).Append("\":").Append(m.BagItems[i].Count);
+            }
+        }
+        sb.Append("},");
+        if (!string.IsNullOrEmpty(m.BagOutside))
+            sb.Append("\"bag_outside\":\"").Append(E(m.BagOutside)).Append("\",");
+        if (m.BagSort != null && m.BagSort.Count > 0)
+        {
+            var parts = new List<string>(m.BagSort.Count);
+            for (int i = 0; i < m.BagSort.Count; i++)
+            {
+                var s = m.BagSort[i];
+                if (s != null && s.Count > 0) parts.Add($"{s.Item} {s.Count}");
+            }
+            if (parts.Count > 0)
+            {
+                string text = $"{string.Join("·", parts)} — 정리 운반 중(용도 상자에 넣을 것, 쓰거나 착용하지 않음)";
+                sb.Append("\"bag_sort\":\"").Append(E(text)).Append("\",");
+            }
+        }
+        if (m.BagDefer != null && m.BagDefer.Count > 0)
+        {
+            var pairs = new List<(string item, int n)>(m.BagDefer.Count);
+            for (int i = 0; i < m.BagDefer.Count; i++)
+            {
+                var d = m.BagDefer[i];
+                if (d != null) pairs.Add((d.Item, d.Count));
+            }
+            string text = AIChestSortDefer.BagText(pairs);
+            if (text != "") sb.Append("\"bag_defer\":\"").Append(E(text)).Append("\",");
+        }
+        sb.Append("\"enemies_in_view\":").Append(m.EnemiesInView).Append(',');
+        if (!string.IsNullOrEmpty(m.BagTidyDoing))
+            sb.Append("\"bag_tidy\":\"").Append(E(m.BagTidyDoing)).Append("\",");
+        if (m.StoredSpecial != null && m.StoredSpecial.Count > 0)
+        {
+            var tuples = new List<(string item, int n, string where)>(m.StoredSpecial.Count);
+            for (int i = 0; i < m.StoredSpecial.Count; i++)
+            {
+                var st = m.StoredSpecial[i];
+                if (st != null) tuples.Add((st.Item, st.Count, st.Where));
+            }
+            string line = AIBagTidy.StoredLine(tuples);
+            if (line != "") sb.Append("\"stored_special\":\"").Append(E(line)).Append("\",");
+        }
+        sb.Append("\"gear\":\"").Append(E(GearSummary(gear))).Append("\"},");
+        return sb.ToString();
+    }
+
     public static string BagTidyJson(BagTidyDraft draft, ReportGearFacts gear, Func<string, string> esc)
     {
         if (draft == null) return "";
-        if (!draft.HasTidyAsk) return draft.FallbackJson ?? "";
-        var gearLines = UnusedGearLines(gear);
         string E(string s) => esc == null ? (s ?? "") : esc(s ?? "");
+        string keptJson = AIBagTidy.KeptJson(AIBagTidy.KeptLine(draft.KeptRows, AIBagTidy.KeptChars), E);
+        if (!draft.HasTidyAsk)
+        {
+            switch (draft.Fallback)
+            {
+                case BagTidyFallbackKind.KeptOnly: return keptJson;
+                case BagTidyFallbackKind.PutAndKept: return AIBagTidy.PutTopJson(draft.PutRows, E) + keptJson;
+                default: return "";
+            }
+        }
+        var gearLines = UnusedGearLines(gear);
         var parts = new List<string>();
-        if (draft.ShowBag) parts.Add($"\"bag\":\"{E(draft.BagLine)}\"");
-        if (draft.ShowSoon) parts.Add($"\"soon\":\"{E(draft.SoonLine)}\"");
-        if (gearLines.Count > 0) parts.Add($"\"gear\":[{string.Join(",", gearLines.ConvertAll(g => $"\"{E(g)}\""))}]");
-        if (!string.IsNullOrEmpty(draft.PutPartJson)) parts.Add(draft.PutPartJson);
-        if (parts.Count == 0) return draft.KeptJson ?? "";
-        return $"\"tidy_ask\":{{{string.Join(",", parts)}}},{draft.KeptJson}";
+        if (draft.ShowBag) parts.Add($"\"bag\":\"{E(AIBagTidy.Line(draft.BagRows, AIBagTidy.BagChars))}\"");
+        if (draft.ShowSoon) parts.Add($"\"soon\":\"{E(AIBagTidy.Line(draft.SoonRows, AIBagTidy.SoonChars))}\"");
+        if (gearLines.Count > 0)
+        {
+            var quoted = new List<string>(gearLines.Count);
+            for (int i = 0; i < gearLines.Count; i++) quoted.Add($"\"{E(gearLines[i])}\"");
+            parts.Add($"\"gear\":[{string.Join(",", quoted)}]");
+        }
+        string putPart = AIBagTidy.PutPart(draft.PutRows, E);
+        if (!string.IsNullOrEmpty(putPart)) parts.Add(putPart);
+        if (parts.Count == 0) return keptJson;
+        return $"\"tidy_ask\":{{{string.Join(",", parts)}}},{keptJson}";
     }
 
     private static int UnusedOrder(GearPiece a, GearPiece b)
@@ -838,20 +1100,9 @@ public static class AIReportGear
             lastV = Rank(p);
             int u = asked.Contains(p) ? ++k : 0;
             bool showLevel = items.TryGetValue(p.Item, out var lv) && lv.Count > 1;
-            if (repairOf != null && p.Max > 0 && p.Amount <= 0)
-            {
-                string prev = p.Repair;
-                try
-                {
-                    p.Repair = repairOf(p);
-                    sb.Append(AIUnusedGear.PieceText(p, u, f.Me, showLevel, best));
-                }
-                finally { p.Repair = prev; }
-            }
-            else
-            {
-                sb.Append(AIUnusedGear.PieceText(p, u, f.Me, showLevel, best));
-            }
+            bool hasOverride = repairOf != null && p.Max > 0 && p.Amount <= 0;
+            string repair = hasOverride ? repairOf(p) : null;
+            sb.Append(AIUnusedGear.PieceText(p, u, f.Me, showLevel, best, hasOverride, repair));
         }
         return sb.Append(tail).Append(cut > 0 ? AIUnusedGear.CutWords(cut) : "").ToString();
     }
@@ -934,7 +1185,8 @@ public static class AIReportGear
             sb.Append("]}");
         }
         var fr = f.FirstRepair ?? new FirstRepairSnapshot();
-        sb.Append($",\"first_repair\":{{\"shown\":{B(fr.Form != '\0')},\"field\":{S(fr.Field)}}}");
+        string frField = AIFirstRepairRules.FieldOf(fr.Form);
+        sb.Append($",\"first_repair\":{{\"shown\":{B(frField != "")},\"field\":{S(frField)}}}");
         sb.Append('}');
         return sb.ToString();
     }

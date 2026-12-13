@@ -23,6 +23,33 @@ public sealed class SmeltWait
     public string Line => $"smelt wait: {Station} {Output} take at step {TakeIndex + 1} ~{(W < 0 ? "?" : W.ToString("F0", CultureInfo.InvariantCulture))}s (now {NowLeft:F0}s + {Count}×{PerSecond:F0}s − out {OutNow})";
 }
 
+public sealed class SmeltWaitCanDoItem
+{
+    private static readonly IReadOnlyList<(string Item, int Need)> EmptyCosts = Array.AsReadOnly(new (string, int)[0]);
+
+    public string Do { get; }
+    public string Item { get; }
+    public int Count { get; }
+    public IReadOnlyList<(string Item, int Need)> Costs { get; }
+
+    public SmeltWaitCanDoItem(string doName, string item, int count, IReadOnlyList<(string Item, int Need)> costs)
+    {
+        Do = doName ?? "";
+        Item = item ?? "";
+        Count = Math.Max(1, count);
+        if (costs == null || costs.Count == 0)
+        {
+            Costs = EmptyCosts;
+        }
+        else
+        {
+            var arr = new (string, int)[costs.Count];
+            for (int i = 0; i < costs.Count; i++) arr[i] = (costs[i].Item ?? "", costs[i].Need);
+            Costs = Array.AsReadOnly(arr);
+        }
+    }
+}
+
 public static class AIPlanSmeltWait
 {
     public const float TellSeconds = 60f;          // 수치 한곳 (design 11장): a wait over this is told
@@ -74,28 +101,55 @@ public static class AIPlanSmeltWait
     public static string EventText(SmeltWait w, string canDo)
     {
         if (w == null || w.W <= TellSeconds) return null;
-        return $"받은 계획: {w.TakeIndex + 1}단계 'smelt take {w.Output}'에서 약 {w.W:F0}초 시설 곁에서 기다리게 됨({w.Output} {w.Count}개, 1개 {w.PerSecond:F0}초).{(string.IsNullOrEmpty(canDo) ? "" : " 지금 할 수 있는 일: " + canDo + ".")}";
+        return FormatEvent(w.TakeIndex, w.Output, w.W, w.Count, w.PerSecond, canDo);
     }
+
+    public static string FormatEvent(int takeIndex, string output, float waitSec, int count, float perSec, string canDo)
+        => $"받은 계획: {takeIndex + 1}단계 'smelt take {output}'에서 약 {waitSec:F0}초 시설 곁에서 기다리게 됨({output} {count}개, 1개 {perSec:F0}초).{(string.IsNullOrEmpty(canDo) ? "" : " 지금 할 수 있는 일: " + canDo + ".")}";
+
+    public static string FormatEvent(int takeIndex, string output, float waitSec, int count, float perSec, int bagOut, bool canDoReadOk, IReadOnlyList<SmeltWaitCanDoItem> canDo)
+        => FormatEvent(takeIndex, output, waitSec, count, perSec, FormatCanDo(output, bagOut, canDoReadOk, canDo));
 
     // the take's put batch (station + result + put): K1's take key (제작 Celeris; the upper LLM call TakeText that used it is gone)
     public static string TakeKey(string station, string output, long putUnix) => $"{station}|{output}|{putUnix}";
 
-    // 검수 반영 5 ('지금 할 수 있는 일'): the plan's later craft steps counted in order on one bag — each one takes its materials
-    // off before the next is looked at, so the words never say two crafts are possible when the bag holds enough for one
-    public static string CanDoText(string output, int bagOutput, IList<(string text, IList<(string item, int need)> costs)> crafts, IDictionary<string, int> bag)
+    // Later craft steps evaluated in order on a single bag snapshot; each doable step deducts its materials before the next.
+    public static List<SmeltWaitCanDoItem> ComputeCanDo(IList<(string doName, string item, int count, IList<(string item, int need)> costs)> crafts, IDictionary<string, int> bag)
     {
         var left = new Dictionary<string, int>(StringComparer.Ordinal);
         if (bag != null) foreach (var kv in bag) left[kv.Key] = kv.Value;
-        var can = new List<string>();
-        foreach (var c in crafts ?? new List<(string, IList<(string, int)>)>())
+        var res = new List<SmeltWaitCanDoItem>();
+        if (crafts == null) return res;
+        foreach (var c in crafts)
         {
             if (c.costs == null || c.costs.Count == 0) continue;
-            bool ok = true; var parts = new List<string>();
-            foreach (var x in c.costs) { if ((left.TryGetValue(x.item, out int n) ? n : 0) < x.need) ok = false; parts.Add($"{x.item} {x.need}"); }
+            bool ok = true;
+            var costs = new List<(string, int)>(c.costs.Count);
+            foreach (var x in c.costs)
+            {
+                if ((left.TryGetValue(x.item, out int n) ? n : 0) < x.need) ok = false;
+                costs.Add((x.item, x.need));
+            }
             if (!ok) continue;
             foreach (var x in c.costs) left[x.item] -= x.need;
-            can.Add($"{c.text} 가능({string.Join(", ", parts)})");
+            res.Add(new SmeltWaitCanDoItem(c.doName, c.item, Math.Max(1, c.count), costs));
         }
-        return $"가방 {output} {bagOutput} — " + (can.Count == 0 ? "뒤 단계 가운데 지금 할 수 있는 것 없음" : "앞 단계부터 차례로 한 가방에서 셈: " + string.Join(", ", can));
+        return res;
+    }
+
+    public static string FormatCanDo(string output, int bagOutput, bool readOk, IReadOnlyList<SmeltWaitCanDoItem> canDo)
+    {
+        if (!readOk) return "";
+        if (canDo == null || canDo.Count == 0)
+            return $"가방 {output} {bagOutput} — 뒤 단계 가운데 지금 할 수 있는 것 없음";
+        var can = new string[canDo.Count];
+        for (int i = 0; i < canDo.Count; i++)
+        {
+            var c = canDo[i];
+            var parts = new string[c.Costs.Count];
+            for (int j = 0; j < c.Costs.Count; j++) parts[j] = $"{c.Costs[j].Item} {c.Costs[j].Need}";
+            can[i] = $"{c.Do} {c.Item} {Math.Max(1, c.Count)} 가능({string.Join(", ", parts)})";
+        }
+        return $"가방 {output} {bagOutput} — 앞 단계부터 차례로 한 가방에서 셈: {string.Join(", ", can)}";
     }
 }

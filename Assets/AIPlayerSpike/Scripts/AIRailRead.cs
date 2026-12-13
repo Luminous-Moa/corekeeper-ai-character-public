@@ -53,8 +53,7 @@ public static class AIRailRead
         what = buf[slot].objectID.ToString() + (broken ? "(부서짐)" : "");
     }
 
-    private static bool InFight() => AIBody.Current is CombatScriptSkill || AIBody.Current is AttackSkill || AIBody.Current is FightSkill
-        || AIBody.Current is HitOnceSkill || AIBody.Current is ComboSkill || AIBrain.InCombatNow || AIBrain.CombatModeOn;
+    private static bool InFight() => AIBody.Current is CombatScriptSkill || AIBrain.InCombatNow || AIBrain.CombatModeOn;
 
     private static readonly Dictionary<Entity, (string line, float at)> _lastLog = new Dictionary<Entity, (string, float)>();
     private static readonly Dictionary<Entity, AIRail.Hold> _holds = new Dictionary<Entity, AIRail.Hold>();
@@ -83,7 +82,7 @@ public static class AIRailRead
     // false = do not send this primary press. Only read when a press goes out with a hand that is not safe (bare hands,
     // a block …): the slot sent now and the item the game holds now are both looked at (a slot change may not be shown yet).
     // A press at an aimed point (bi.hasPoint: the farm's water can / seeder (AIFarm), the place press (AIPlace), a
-    // distance / charged weapon (AIWeaponInput)) and an instrument (AIRail.SwingJudgedElsewhere) are not judged here.
+    // distance / charged weapon) and an instrument (AIRail.SwingJudgedElsewhere) are not judged here.
     // A held press is counted per skill run (AIRail.Hold); HoldEnd ends the run after AIRail.RailHoldSeconds (검수 M4).
     public static bool SwingOk(World server, Entity player, BodyInput bi, ClientInput ci, int slot, float2 face, float now)
     {
@@ -91,9 +90,9 @@ public static class AIRailRead
         {
             if (!bi.primary || bi.hasPoint) return true;
             int run = AIBody.Current != null ? AIBody.Current.Run : -1;
-            string held = HeldReason(server, player, bi, ci, slot, face, now);
+            string held = HeldReason(server, player, bi, ci, slot, face, now, out string heldShape, out string heldTarget);
             if (held == null) { HoldOf(player).Sent(run); return true; }
-            HoldOf(player).Held(run, now, held);
+            HoldOf(player).Held(run, now, held, heldShape, heldTarget);
             if (AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running) AIBody.Current.ObserveRail(held);
             return false;
         }
@@ -101,8 +100,9 @@ public static class AIRailRead
     }
 
     // the rail reason when the press is held back, else null (the press goes out)
-    private static string HeldReason(World server, Entity player, BodyInput bi, ClientInput ci, int slot, float2 face, float now)
+    private static string HeldReason(World server, Entity player, BodyInput bi, ClientInput ci, int slot, float2 face, float now, out string shape, out string target)
     {
+        shape = null; target = null;
         var em = server.EntityManager;
         if (!em.Exists(player) || !em.HasComponent<LocalTransform>(player)) return null;
         Hand(em, player, slot, out string type, out bool broken, out string what);
@@ -141,28 +141,41 @@ public static class AIRailRead
             : $"RAIL swing held: ({rail.Value.x},{rail.Value.y}) is rail, hand {what} (no weapon / pickaxe takes the rail away) skill {skill}{(fight ? " (fight)" : "")}";
         if (!_lastLog.TryGetValue(player, out var last) || last.line != line || now - last.at > 2f) { _lastLog[player] = (line, now); AIPlayerSpikeMod.Log(line); }
         if (v == AIRail.SwingVerdict.LogOnly) return null;
+        shape = AIRail.Refuse($"(#,#)가 레일 칸이라 {what}(으)로 치지 않음 — 무기·곡괭이가 아닌 손으로 치면 레일이 떨어짐; 다른 자리에서 치거나 무기·곡괭이를 들어야 함");
+        target = $"({rail.Value.x},{rail.Value.y})";
         return AIRail.Refuse($"({rail.Value.x},{rail.Value.y})가 레일 칸이라 {what}(으)로 치지 않음 — 무기·곡괭이가 아닌 손으로 치면 레일이 떨어짐; 다른 자리에서 치거나 무기·곡괭이를 들어야 함");
     }
 
-    // 검수 M4 (AIBody.Tick after the skill's tick): the rail reason when the running skill's presses have been held back for
-    // AIRail.RailHoldSeconds — the body ends the skill with it (the failure memory of the brain then counts it per target
-    // key like any failure). null = go on. 재검수 1: never for a fight skill (AIRail.EndsOnHold): it is held, not ended.
+    [ThreadStatic] internal static string LastHoldEndShape, LastHoldEndTarget;
+
     public static string HoldEnd(Entity player, AISkill s, float now)
     {
+        LastHoldEndShape = null; LastHoldEndTarget = null;
         if (s == null || !AIRail.EndsOnHold(InFight()) || !_holds.TryGetValue(player, out var h)) return null;
-        string r = h.TooLong(s.Run, now);
-        if (r == null) return null;
+        if (!h.TryTooLong(s.Run, now, out string r, out string rShape, out string rTarget)) return null;
         string end = r + $" ({AIFmt.F(AIRail.RailHoldSeconds, 0)}초 동안 막혀 그만둠)";
+        LastHoldEndShape = rShape + " (#초 동안 막혀 그만둠)";
+        LastHoldEndTarget = rTarget;
         AIPlayerSpikeMod.Log($"RAIL hold end: skill {s.Name} run {s.Run}: {end}");
         h.Sent(s.Run);
         return end;
     }
 
-    // the rail reason when the running skill's press was held back a moment ago (a skill's own no-progress sentence says
-    // the rail, not the hand: RootSkill), else null
     public static string HeldRecently(Entity player, float now)
     {
         var s = AIBody.Current;
         return s != null && _holds.TryGetValue(player, out var h) ? h.Recent(s.Run, now) : null;
+    }
+
+    public static string PeekHeldShape(Entity player, float now)
+    {
+        var s = AIBody.Current;
+        return s != null && _holds.TryGetValue(player, out var h) && h.TryRecent(s.Run, now, out _, out string rShape, out _) ? rShape : null;
+    }
+
+    public static string PeekHeldTarget(Entity player, float now)
+    {
+        var s = AIBody.Current;
+        return s != null && _holds.TryGetValue(player, out var h) && h.TryRecent(s.Run, now, out _, out _, out string rTarget) ? rTarget : null;
     }
 }

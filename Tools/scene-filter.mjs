@@ -2,8 +2,8 @@
 // A scene is marked by the TEST ONLY command /ai mark (or a "mark" line of a command script, AITestScript):
 //   [AIPlayerSpike] t=812.4 TEST-ONLY scene begin name=melee-1v1 wall=2026-11-10T21:05:09 tick=123456
 //   [AIPlayerSpike] t=839.7 TEST-ONLY scene end name=melee-1v1 wall=2026-11-10T21:05:36 tick=124010 dur=27.3
-// The same lines are in the decision log file ("t=812.40 TEST-ONLY scene begin …"). Used by
-// Tools/frame-hitch/hitch.mjs and Tools/combat-choice-tally.mjs (--scene <name>).
+// Used by
+// Tools/frame-hitch/hitch.mjs and Tools/combat-script-tally.mjs (--scene <name>).
 //
 //   sceneLines(text, name) -> { text, scenes, open, lines }
 //     text   the lines between each begin and its end mark of that name (the marks themselves left out)

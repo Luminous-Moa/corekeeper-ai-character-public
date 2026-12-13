@@ -161,15 +161,13 @@ public static class SmeltRulesTests
         {
             new FieldChoice { kind = "smeltwait", key = "smeltwait:1:1", desc = "시설 곁에서 기다리기" },
             new FieldChoice { kind = "wait", key = "wait", desc = "기다리기" },
-            new FieldChoice { kind = "life_nav", key = "life:open" },
-            new FieldChoice { kind = "inventory_menu", key = "inv:open" },
             new FieldChoice { kind = "mine", key = "mine:1,1", products = new List<string> { "Dirt" }, visible = true },
             new FieldChoice { kind = "attack", key = "attack:9" },
         };
         AIFieldChoices.Refine(list, new FieldGoal { kind = GoalKind.Smelt, item = "CopperBar" });
         bool Kept(string kind) => list.Exists(x => x.kind == kind && !x.removed);
-        Program.Check(Kept("smeltwait") && Kept("attack") && !Kept("wait") && !Kept("life_nav") && !Kept("inventory_menu") && !Kept("mine"),
-            "SM50. smelt step: waiting beside the station stays (it serves the step), the plain wait, menus and unrelated gathering go, combat stays");
+        Program.Check(Kept("smeltwait") && Kept("attack") && !Kept("wait") && !Kept("mine"),
+            "SM50. smelt step: waiting beside the station stays (it serves the step), the plain wait and unrelated gathering go, combat stays");
         var put = new List<FieldChoice> { new FieldChoice { kind = "mine", key = "mine:2,2", products = new List<string> { "CopperOre" }, visible = true } };
         var pg = new FieldGoal { kind = GoalKind.Smelt, item = "CopperBar" }; pg.wanted.Add("CopperOre");
         AIFieldChoices.Refine(put, pg);

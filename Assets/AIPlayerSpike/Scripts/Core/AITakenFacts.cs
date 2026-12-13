@@ -68,19 +68,6 @@ public static class AITakenFacts
         return $"이 종류에게 받은 피해(관찰 {n}번) 약 {AIFmt.F(per, 0)}/번.";
     }
 
-    // 전투-근접결함 review fix 6: the fight note after the kill estimate as whole sentences, one period each (the one-hit case
-    // gave "내 체력 지금 103.." when the caller added its own period). hasStats false: no observations (n, per unused).
-    public static string FightTail(bool hasStats, int n, float per, int lethal, int myHp, float gap, int downs, float killSec, LethalCtx ctx = default)
-    {
-        var sb = new System.Text.StringBuilder(Words(hasStats ? n : 0, hasStats ? per : 0f, lethal, myHp, out int hits, ctx));
-        float die = -1f;
-        if (hits > 0 && gap > 0f) { die = hits * gap; sb.Append($", 연달아 맞을 때 간격 약 {AIFmt.F(gap, 1)}초(관찰) → 붙어 있으면 약 {AIFmt.F(die, 1)}초"); }
-        if (sb.Length > 0 && sb[sb.Length - 1] != '.') sb.Append('.');
-        if (downs > 0) sb.Append($" 이 종류가 근처에 있을 때 쓰러진 기록 {downs}번(내 기록).");
-        if (killSec > 0f && die > 0f) sb.Append($" 비교(관찰 기준, 다른 적은 뺌): 처치까지 약 {killSec:F1}초 vs 내가 쓰러지기까지 약 {die:F1}초.");
-        return sb.ToString();
-    }
-
     // Whether a learned record of this code is kept on load (only the taken-damage code changed).
     public static bool KeepOnLoad(int code) => code != OldLearnedCode;
 }

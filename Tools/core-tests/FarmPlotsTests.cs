@@ -300,9 +300,11 @@ public static class FarmPlotsTests
     {
         string Src(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
         string farm = Src("AIFarm.cs"), book = Src("AIFarmPlotBook.cs"), plan = Src("AIBasePlan.Farm.cs"), planner = Src("AIPlanner.cs");
-        bool modeless = farm.Contains("request.Goal is AIGoal g && (g.mode == request.Mode || string.IsNullOrEmpty(g.mode) && AIFarmPlotOrder.FieldIdle(snap.ripe.Count, snap.dry.Count, snap.empty.Count, snap.SeedsAvail, 0))")
-            && farm.Contains("else { var c = ExactCandidate(w, p, o, curKey, q); if (c != null && !result.Exists(x => x.key == c.key)) result.Add(c); }")
-            && farm.Contains("if (s.plots == 0 || !FieldSeen(s)) return false;");
+        string script = Src("AIBrain.FarmScript.cs");
+        bool modeless = script.Contains("if (mode != \"fill\" && mode != \"hoe\")\n            {\n                AIFarm.UncheckedPlotsReadOnly(server, o.pos, request, snap, out var inViewToNote, out var farUnchecked);")
+            && script.Contains("curKey, FarmRole.UncheckedPlotWalk, designated, ref searchBudget, box,")
+            && farm.Contains("if (request == null || snap == null || request.Mode == \"hoe\" || request.Mode == \"fill\") return;")
+            && farm.Contains("if (s.plots == 0 || !FieldSeen(s)) { fact = FarmGoalDoneFact.NotDone(FarmNotDoneReason.FieldUnseen); return false; }");
         bool host = book.Contains("if (BaseAt(t) < 0) { AIPlayerSpikeMod.Log(") && !book.Contains("PruneOutside") && !book.Contains("_book.Forget(")
             && book.Contains("bool refused = AIFarmScope.NoneInRoom(tiles, baseAt, zones != null ? main : -1, t => zones != null && AIFarmScope.InRects(zones, t), isPlot);")
             && book.Contains("if (!refused) return null;")
@@ -316,10 +318,10 @@ public static class FarmPlotsTests
             && plan.Contains("var rects = ZonesOfMain(out var l);") && plan.Contains("public static List<(int x1, int y1, int x2, int y2)> FarmZonesOfMain() => ZonesOfMain(out _);")
             && farm.Contains("var spots = AIFarmPlotBook.Spots(server, player, b);") && farm.Contains("AIFarmPlotBook.Spots(w, p, AIBody.TileOf(AIBody.Pos(w, p)))");
         bool walk = book.Contains("if (s == null || s.plan != null || s.zoneOnly != null || !Away(s)) return false;")
-            && farm.Contains("AIFarmPlotBook.BaseToWalk(snap, out int2 home)");
+            && script.Contains("AIFarmPlotBook.BaseToWalk(snap, out int2 home)");
         bool room = farm.Contains("if (request.Mode == \"hoe\" && code != \"tool\") why += AIFarmPlotBook.RoomFact(snap);");
         Program.Check(modeless && host && zoneSeen && spots && walk && room,
-            $"FPL15. wired: a farm goal with no mode notes the field's tiles as checked and walks to the unchecked ones (UncheckedPlots) {modeless}; no field outside the bases (not noted, kept out of the field, the answer's where there refused) {host}; the plan's field seen by its zones' tiles {zoneSeen}; new plots and the hoe's side tiles come from the base's farm room (plan, zones, else the base; from outside a designed main base none: the walk in) {spots}; the walk to the base from outside, plots or none, not with the plan {walk}; a hoe step with nothing to till is told the farm room {room}");
+            $"FPL15. wired: a farm goal with no mode reads the field's unchecked plots and walks to them (the farm script's UncheckedPlotsReadOnly and UncheckedPlotWalk) {modeless}; no field outside the bases (not noted, kept out of the field, the answer's where there refused) {host}; the plan's field seen by its zones' tiles {zoneSeen}; new plots and the hoe's side tiles come from the base's farm room (plan, zones, else the base; from outside a designed main base none: the walk in) {spots}; the walk to the base from outside, plots or none, not with the plan {walk}; a hoe step with nothing to till is told the farm room {room}");
 
         // Single MakeBaseAt helper in AIFarmPlotBook.cs wired across all 4 entry points (BaseAt, Adopt, Pick, OutsideFarmRoom)
         // to AIBasePlan.MainFarmZonePred() and AIFarmScope.BaseAtWithFarm

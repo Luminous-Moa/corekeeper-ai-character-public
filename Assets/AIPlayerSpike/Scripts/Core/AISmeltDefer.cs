@@ -20,7 +20,6 @@ public sealed class SmeltBatch
     // 안전망 A
     public bool Deferred; public double DeferredAt; public long DeferPutUnix;
     public bool Listed;                      // the smelt_deferred line still goes in the reports (N4)
-    public string DeferredSteps = "";        // "smelt take CopperBar → store CopperBar"
     public float DeferLeft;                  // seconds left when it was deferred
     public int TakeNeed;                     // the deferred take's count left (0: none)
     public string LastWhy;                   // the last 'not deferred' reason logged (once per reason, the words before its brackets)
@@ -89,34 +88,56 @@ public sealed class SmeltBatchBook
         return said;
     }
 
-    public void Defer(SmeltBatch b, double now, long putUnix, float left, int takeNeed, string steps)
+    public void Defer(SmeltBatch b, double now, long putUnix, float left, int takeNeed)
     {
         if (b == null) return;
-        b.Deferred = true; b.DeferredAt = now; b.DeferPutUnix = putUnix; b.Listed = true; b.DeferLeft = left; b.TakeNeed = Math.Max(0, takeNeed); b.DeferredSteps = steps ?? "";
+        b.Deferred = true; b.DeferredAt = now; b.DeferPutUnix = putUnix; b.Listed = true; b.DeferLeft = left; b.TakeNeed = Math.Max(0, takeNeed);
     }
     public void Clear() { _open.Clear(); _last.Clear(); }
+}
+
+public enum SmeltDeferWhyKind
+{
+    NoUsers = 1,
+    OnlyStores = 2
 }
 
 public static class DeferRule
 {
     public const string QuestionId = "K1-defer";   // the yes/no record's q of the code's defer decision (NoteCode)
 
+    // The later steps (PlanRest) that use output: none, or stores of output only → true; userSteps: those steps' words; userAt: their
+    // indexes in rest
+    public static bool OnlyStoresList(string output, IList<(string Do, string Item, string Mode, string Text)> rest, Func<string, IList<string>> materials, out List<string> userSteps)
+        => OnlyStoresList(output, rest, materials, out userSteps, out _);
+    public static bool OnlyStoresList(string output, IList<(string Do, string Item, string Mode, string Text)> rest, Func<string, IList<string>> materials, out List<string> userSteps, out List<int> userAt)
+    {
+        userSteps = new List<string>(); userAt = new List<int>();
+        bool other = false;
+        if (rest != null)
+            for (int i = 0; i < rest.Count; i++)
+            {
+                var s = rest[i];
+                string u = AISmeltRules.UsedBy(output, new[] { s }, materials);
+                if (u == null) continue;
+                userSteps.Add(u); userAt.Add(i);
+                if (!(s.Do == "store" && AILifeGoalForm.Text(s.Item) == output)) other = true;
+            }
+        return !other;
+    }
+
     // The later steps (PlanRest) that use output: none, or stores of output only → true; users: those steps' words
     public static bool OnlyStores(string output, IList<(string Do, string Item, string Mode, string Text)> rest, Func<string, IList<string>> materials, out string users)
     {
-        users = "";
-        var used = new List<string>(); bool other = false;
-        if (rest != null)
-            foreach (var s in rest)
-            {
-                string u = AISmeltRules.UsedBy(output, new[] { s }, materials);
-                if (u == null) continue;
-                used.Add(u);
-                if (!(s.Do == "store" && AILifeGoalForm.Text(s.Item) == output)) other = true;
-            }
+        bool ok = OnlyStoresList(output, rest, materials, out List<string> used);
         users = string.Join(" → ", used);
-        return !other;
+        return ok;
     }
+
+    public static string OkWhyText(SmeltDeferWhyKind whyKind, IReadOnlyList<string> userSteps)
+        => whyKind == SmeltDeferWhyKind.OnlyStores && userSteps != null && userSteps.Count > 0
+            ? $"뒤 단계는 '{string.Join(" → ", userSteps)}'뿐이라 결과물을 쓰지 않음"
+            : "뒤 단계가 결과물을 쓰지 않음";
 
     // 4-3 조건: wait — K1's screen said wait; candidate — K1 had a step to put before; left — the seconds left (L5); deferredBefore —
     // this batch was deferred already (M7c). why: the reason either way
@@ -127,7 +148,9 @@ public static class DeferRule
         if (left < SmeltOverlapParams.DeferMinLeft) { why = $"남은 시간이 {SmeltOverlap.Sec(SmeltOverlapParams.DeferMinLeft)}초 아래(약 {SmeltOverlap.Sec(left)}초)"; return false; }
         if (!onlyStores) { why = $"뒤 단계가 결과물을 씀('{users}')"; return false; }
         if (deferredBefore) { why = "이 제련 묶음은 이미 한 번 미룸"; return false; }
-        why = users == "" ? "뒤 단계가 결과물을 쓰지 않음" : $"뒤 단계는 '{users}'뿐이라 결과물을 쓰지 않음";
+        why = string.IsNullOrEmpty(users)
+            ? OkWhyText(SmeltDeferWhyKind.NoUsers, null)
+            : OkWhyText(SmeltDeferWhyKind.OnlyStores, new[] { users });
         return true;
     }
 

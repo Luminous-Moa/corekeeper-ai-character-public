@@ -1,20 +1,15 @@
 // AITestControl — TEST ONLY controls of one AI character for setting up test sites (치트명령-이식 추가 범위, 2026-11-08;
 // session 코어키퍼-AI-캐릭터, work/2026-11/2026-11-08-cheat-commands). Behind AIPlayers/testcmds.on like the other test
 // commands.
-//   /ai <member> hold [on|off]   no argument = toggle. While held the character makes no model call (action model
-//                                AIBrain.Send, upper model AIPlanner.Report) and takes no automatic action: the brain
-//                                tick (decisions, self-defence, emergency, reflex, goal checks, expedition reports) does
-//                                not run, the running skill is stopped, and the body sends a stand-still input (no skill,
-//                                door close or cursor stow; memory and vitals keep reading). A request in flight is
-//                                dropped; an upper report trigger is kept and goes after the release. hold off = the
-//                                brain decides again from the current facts with the goal it had. Not kept over a game
-//                                restart (AIAgent field).
+//   /ai <member> hold [on|off]   no argument = toggle. Hold pauses upper reports and automatic actions, stops the
+//                                running skill and drops the report in flight. The body stands still while memory and
+//                                vitals keep reading. Release resumes the held goal from current facts and sends the
+//                                pending report trigger. Hold is local to this game session.
 //   /ai <member> tp <x> <z>      teleport the character the way /ai arena go does (the game's player Teleporting state,
 //   /ai <member> tp host         ~6 s) to the nearest walkable tile within 3 of x z (world tiles, "~N" from the AI, as the
 //                                other test commands) or of the host; no walkable tile there = no teleport (the game would
-//                                send a stuck body to the core spawn). The running skill, waiting choices and the request
-//                                in flight are dropped, and the brain makes no decision until the body has arrived (or
-//                                20 s passed); then it decides again from the new place.
+//                                send a stuck body to the core spawn). The running skill stops and the brain waits until
+//                                arrival or a 20 s timeout, then acts again from the new place.
 // 치트모드-전투보완 (2026-11-10, work/2026-11/2026-11-10-치트모드-전투보완/2-설계.md): states that stay on. Each works
 // only while AIPlayers/testcmds.on exists, and turns itself off (Frame, once per mod frame) when that file is gone or
 // the world is left.
@@ -35,9 +30,9 @@
 //                                is asked again every 0.5 s until the game takes it (20 s limit). From the health
 //                                coming back to the arrival (or the give-up) the brain makes no decision.
 //                                The mod's own down records (downs.log, the back_up report) stay as they are.
-//   /ai mark begin|end <name>    a scene mark in the Player.log and the decision log:
+//   /ai mark begin|end <name>    a scene mark in the Player.log:
 //                                "TEST-ONLY scene begin name=<name> wall=<clock> tick=<server tick>" / "... end ... dur=<s>"
-//                                (Tools/frame-hitch/hitch.mjs and Tools/combat-choice-tally.mjs --scene <name> cut by it).
+//                                (Tools/frame-hitch/hitch.mjs and Tools/combat-script-tally.mjs --scene <name> cut by it).
 //   /ai run <name> | stop        a command script (AITestScript.cs)
 //   /ai arena keep on [r]|off    (AIArena, AICombat.cs) strangers inside the arena radius are removed every 0.75 s
 //   /ai upper off|on             the upper LLM (AIPlanner.Report -> bridge /v1/plan) is not called for any member; also
@@ -151,7 +146,7 @@ public static class AITestControl
         {
             // 검수 반영 6: "not hosted" can come while the server world still lives (InHostedGame is also false without
             // the local player): the conditions and flags are taken back there, then the states are forgotten
-            if (_world != null) { World was = _world; _world = null; Reset(was.IsCreated ? was : null, "월드를 나감", true); AITestSwitches.Flush(); }
+            if (_world != null) { World was = _world; _world = null; Reset(was.IsCreated ? was : null, "월드를 나감", true); }
             return;
         }
         if (_world != server)
@@ -162,7 +157,6 @@ public static class AITestControl
         if (now - _lastSwitchCheck >= 1f)
         {
             _lastSwitchCheck = now;
-            AITestSwitches.Flush();   // 실기 1판 D6: the decision log, also while no brain ticks (every member held)
             bool on = AIBody.TestCommandsOn, fileOff = false;
             try { fileOff = on && AIFileFlags.Exists(System.IO.Path.Combine(Dir, "upper.off")); } catch { }   // logbg: the switch snapshot (Core/AIFileWatch.cs), no file look here
             if (!on) Reset(server, "testcmds.on 없음");   // every check while the switch is away (a state turned on just before the file went)
@@ -557,8 +551,8 @@ public static class AITestControl
             AIBody.Stop(server, player, now, "/ai hold", hard: true);
             AIBrain.CancelPendingChoices("/ai hold");
             AIPlanner.DropRequestForHold("/ai hold");
-            AIPlayerSpikeMod.Log($"TEST-ONLY hold ON: {a.Name}: no model calls, no automatic actions; running skill stopped, request in flight dropped (goal kept: '{AIBrain.Goal.Text}')");
-            AIPlayerSpikeMod.Reply($"[시험용] {a.Name} 정지(hold) 켬: 판단 모델·상위 계획 호출과 자동 행동을 멈춤. 풀기: /ai {a.Id} hold off");
+            AIPlayerSpikeMod.Log($"TEST-ONLY hold ON: {a.Name}: no upper reports, no automatic actions; running skill stopped, request in flight dropped (goal kept: '{AIBrain.Goal.Text}')");
+            AIPlayerSpikeMod.Reply($"[시험용] {a.Name} 정지(hold) 켬: 상위 계획 호출과 자동 행동을 멈춤. 풀기: /ai {a.Id} hold off");
         }
         else
         {
@@ -614,15 +608,14 @@ public static class AITestControl
     }
 
     // The teleport itself (/ai tp, and the way back of /ai arena return): to the nearest walkable tile within 3 of aim
-    // (skipCenter: not the tile itself). False = no such tile, nothing done. The running skill, the waiting choices and
-    // the request in flight are dropped, and the brain waits for the arrival (TpPending, BlocksBrain).
+    // (skipCenter: not the tile itself). False = no such tile, nothing done. The brain waits for arrival (TpPending, BlocksBrain).
     private static bool TeleportTo(World server, Entity player, int2 aim, bool skipCenter, float now, string why, out int2 to)
     {
         var a = AIAgent.Cur;
         var em = server.EntityManager;
         to = NearestWalkable(server, aim, skipCenter, out bool found);
         if (!found) return false;
-        // nothing planned at the old place goes on: the skill, the waiting choices and the request in flight
+        // Stop the skill and cancel the preparation and held choice from the old place.
         AIBody.Stop(server, player, now, why, hard: true);
         AIBrain.CancelPendingChoices(why);
         // the game's own player teleport, as /ai arena go (AIArena.Go)

@@ -1,81 +1,82 @@
-// front.mjs — the memory front (2026-11-12, 기억검색-첫호출, user decision "이 구조로 확정"): before the member's CLI
-// call, on a host_said report:
-//   1. Celeris gate (one Decisions call): kind past/now/chat + predicate "game knowledge needed". Need when
-//      past >= 0.7 or game >= 0.5 (the formula with 0 misses on the 11-12 gold), or the utterance has 또·다시·아까·
-//      마저·하던·전에·저번·지난번·처음에 (opt-celeris GATE_WORDS). Gate error or timeout: need.
-//   2. Opus first call (claude CLI, claude-opus-5-5, effort low, every tool off, subscription): the 11-12 sim's
-//      opus-k+names instruction and turn (memory index + the open game names + the host's words) + the last chat lines.
-//      memcache (2026-11-12): the names and the index's game section sit at the end of the system (the CLI caches it),
-//      the rest of the index, the chat lines and the host's words in the turn
-//      (not measured: its own switch). Answer: {"recall":[...]} → memory queries (first 3) and game queries (first 3).
-//      Error, timeout or no free slot (at most OPUS_MAX at once): no injection.
-//   3. memgraph runQueries on the call's ctx → one block for the turn ("관계없으면 쓰지 않는다"), at most INJECT_MAX
-//      chars (cut per query, marked). The member answers once; its own recall stays (the way out).
-// Off (default): plan.mjs does not call this at all — the turn is the same bytes as before.
-// Review 1 (2026-11-12): the cap is 15000 by default (env MEM_FRONT_MAX or config memFrontMax), when results keep their
-// newest lines, MEM_FRONT=0 wins over config memFront, a decision that cannot search gets no recall hint, the Celeris
-// key is taken out of process.env once read, Opus usage and skipped decisions are logged.
-// Switches: env MEM_FRONT=1 or config memFront:true turns it on; the file logs/mem-front.off turns it off without a
-// restart. The chat lines: env MEM_FRONT_CHAT=0, config memFrontChat:false or logs/mem-front-chat.off turn them off.
-// Log: logs/front.jsonl, one line per host_said decision (gate values, verdict, Opus queries, times, injected chars).
-// Keys: CELERIS_API_KEY from the process, else the Windows user environment; never printed or logged. The Opus child
-// gets no API key variables.
-// frontfix (2026-11-12, user-approved; measured in the 코어키퍼-AI-캐릭터 session folder,
-// work/2026-11/2026-11-12-첫호출-판정/impl.md):
-//   A. the gate is N calls at once (env MEM_FRONT_GATE_N / config memFrontGateN, default GATE.N = 10), averaged; the
-//      calls not back by GATE.TIMEOUT_MS are dropped, none back = gate error = need. The same request within
-//      GATE.SHARE_MS shares the batch in flight. The input keeps the member's name (the neutral 'AI 캐릭터' input lost
-//      accuracy on the gold: memFrontGateWho:'neutral' turns it on, and then the members share one batch per host line);
-//      the chat lines before can go in too (memFrontGateChat: n lines, default 0 — they lowered accuracy).
-//      Thresholds: config memFrontPastT / memFrontGameT (env MEM_FRONT_PAST_T / MEM_FRONT_GAME_T), default 0.5 / 0.45
-//      (user decision after review 1: the first recommendation; 0.7 / 0.5 before).
-//   C. the Opus text's first 600 chars go to the log; every JSON object in the text is read. Objects with recall: their
-//      recall and game lists only; with none of them: the game / memory lists and bare query objects (MEM_MAX / K_MAX
-//      unchanged).
+// front.mjs — on host_said reports the memory front runs three steps before the member's call.
+//   1. Asks the Celeris gate whether the host's words need memory or game knowledge.
+//      The default thresholds are past >= 0.5 or game >= 0.45. Gate errors and matches in GATE_RE
+//      also trigger a search.
+//   2. Calls role:front to generate queries when needed (default: claude-cli, claude-sonnet-5-5, effort low).
+//      The system prompt includes the game section of the memory index and the known game names.
+//      The turn includes the rest of the index, recent chat and the host's words.
+//      The front accepts up to MEM_MAX memory queries and K_MAX game queries.
+//      On failure it can use fallbackQueries when memFrontNew is on.
+//   3. Runs the queries against the member's context and adds one block of results to the turn.
+//      The member can still request its own recall when allowed.
+// The bridge enables memFront and memFrontNew by default. MEM_FRONT=0 or logs/mem-front.off disables the front.
+// With memFrontNew off, MEM_FRONT_MAX or memFrontMax sets the character cap (default 15000).
+// The front omits the recall hint when the member cannot search.
+// MEM_FRONT=1 or memFront:true enables the front. The file switch takes effect without a restart.
+// MEM_FRONT_CHAT=0, memFrontChat:false or logs/mem-front-chat.off removes recent chat from the query prompt.
+//
+// logs/front.jsonl records gate values, verdicts, generated queries, timings, injected character counts and skips.
+// Its query_gen_* fields describe the query generation call for the configured front model, including token usage.
+// The gate reads CELERIS_API_KEY from the process or the Windows user environment and removes it from process.env.
+//
+// Gate and query handling
+//   A. The gate averages concurrent calls (MEM_FRONT_GATE_N / memFrontGateN, default GATE.N = 10).
+//      Calls still pending at GATE.TIMEOUT_MS are dropped. If none succeed the gate reports an error.
+//      Identical requests within GATE.SHARE_MS share a batch. By default the input identifies the member by id.
+//      memFrontGateWho:'neutral' uses 'AI 캐릭터' so members can share the same batch for a host line.
+//      memFrontGateChat adds earlier chat lines to the gate input (default 0).
+//      memFrontPastT / memFrontGameT or MEM_FRONT_PAST_T / MEM_FRONT_GAME_T set the thresholds.
+//   B. The front builds the query prompt before acquiring a slot. Time spent waiting counts toward the timeout.
+//      If less than QUERY_GEN.MIN_LEFT_MS remains, the call fails as busy.
+//   C. The log keeps the first 600 characters of the query response. The parser reads every JSON object.
+//      If any object has recall, the parser uses the recall and game lists from those objects.
+//      Otherwise it accepts game and memory lists and bare query objects.
 //   D. the same member, world, host_order id and host line (normalized) within REUSE_MS (env MEM_FRONT_REUSE_SEC /
-//      config memFrontReuseSec): the earlier verdict and Opus queries are used again (the search runs anew), logged as
+//      config memFrontReuseSec): the earlier verdict and queries are used again (the search runs anew), logged as
 //      reuse. A new saying of the same words gets a new order id: judged anew.
 //   E. the host's words are the ones this member got (hostUtterance: host_order.text, else the newest line naming it or
 //      @모두/@all); only when there is none and the newest host line names other members (@name, not this member, not
-//      @모두/@all): no gate, no Opus, a skipped line in the log (the mention rule of Core/AIMention.cs Parse).
+//      @모두/@all): skip the gate and query generation and log the skip (Core/AIMention.cs Parse).
 //   F. the instruction says to check an earlier hand-over with the goal key g:give:<item>, not about p:<host>.
-// B2 (2026-11-15, 기억앞단-전호출 design §1, user decisions of 11-15: "기억 검색이 필요하면 해야지", no cost ceiling, D1):
+// memFrontAll extends the gate and query generation to non-speech reports. It is off by default.
 // the switch memFrontAll (env MEM_FRONT_ALL=1 / config memFrontAll:true; MEM_FRONT_ALL=0 wins; the file
 // logs/mem-front-all.off turns it off without a restart; needs the front itself on). Off (default): every byte as above.
-// memFrontNew (MEM_FRONT_NEW=1 / config memFrontNew:true / logs/mem-front-new.off; memFrontAll implies it; off by
-// default) turns on, for the host's words: the one system (the new links, heard lines), the fallback queries, the count
-// cap and safety net, the Opus limit and OPUS.MAX_ALL, so they can go live while the non-speech path waits for a decision.
-// memFrontCode (user decision 11-15 "(나)에 (다)를 더하는 걸로", after gate-sim; MEM_FRONT_CODE=1 / config memFrontCode:true
-// / logs/mem-front-code.off; off by default; implies memFrontNew): a report that is not the host's words gets no gate and
-// no Opus; the triggers of CODE_TRIGGERS (memFrontCodeTriggers) get codeQueries — local queries only — under the count
-// caps; the others nothing. The memFrontAll path below (Celeris + Opus on every call) is kept behind its switch, off.
+// memFrontNew (MEM_FRONT_NEW=1 / config memFrontNew:true / logs/mem-front-new.off) enables the shared system prompt,
+// fallback queries, count caps, safety net, configurable query timeout and QUERY_GEN.MAX_ALL for speech.
+// Both memFrontAll and memFrontCode imply memFrontNew.
+// memFrontCode (MEM_FRONT_CODE=1 / config memFrontCode:true / logs/mem-front-code.off) is off by default.
+// For non-speech reports it skips both the gate and the query model. Only CODE_TRIGGERS (memFrontCodeTriggers)
+// get local queries from codeQueries, subject to count caps.
+// memFrontAll takes precedence over memFrontCode.
 // memFrontAll on, every upper-LLM call gets the front:
 //   - a report that is not the host's words (the "situation": periodic, goal_stalled, plan_done, goal_done, back_up, …)
 //     is judged by its own gate input (situationText, ≤ 600 chars, no chat lines) and questions (kind past/now/routine
 //     + game; the choice order reversed in half of the N calls), thresholds memFrontSitPastT / memFrontSitGameT (env
-//     MEM_FRONT_SIT_PAST_T / _GAME_T), default 0.3 / 0.3 (leaning to "need" until the new gold sets them);
-//   - sequential (user decision 11-15 "celeris 판정이 검색 필요 없음이면 opus 첫 호출도 빼야지"): the gate first, the
-//     Opus first call only on "need" or a gate error. D1's parallel start is kept as a setting, off by default
-//     (memFrontParallel:true / MEM_FRONT_PARALLEL=1: both start together, a "no" drops the Opus answer, parallel_drop);
-//   - the Opus turn: the index without its game section, a [지금 상황] block (≤ 3000 chars), the last chat lines, and
-//     "계기: …" last; the system is ONE for both turns (opusSystemAll: the instruction with both paragraphs, the B1
+//     MEM_FRONT_SIT_PAST_T / MEM_FRONT_SIT_GAME_T), default 0.3 / 0.3.
+//   - by default the gate runs first. Only a need verdict or a gate error triggers query generation.
+//     With memFrontParallel:true or MEM_FRONT_PARALLEL=1 both calls start together. A negative verdict
+//     discards the generated queries (parallel_drop).
+//   - the query prompt: the index without its game section, a [지금 상황] block (≤ 3000 chars), the last chat lines, and
+//     "계기: …" last; the system is ONE for both turns (querySystemAll: the instruction with both paragraphs, the B1
 //     links — water, chest contents, blocked exits, avoid zones, placed stations, fields, plan decisions — and the B4
 //     heard lines as about p:<speaker> / find; the game section and the names stay last, so one cache serves both);
-//   - Opus fails (busy, timeout, parse, usage limit): code-chosen default queries per trigger (fallbackQueries, design
-//     1-5; memFrontFallback:false / MEM_FRONT_FALLBACK=0 turns it off), the block says so;
+//   - if query generation fails (busy, timeout, parse, usage limit), fallbackQueries picks queries by trigger.
+//     The block marks them as defaults. Set memFrontFallback:false or MEM_FRONT_FALLBACK=0 to disable them.
 //   - the same situation again within SIT.REUSE_MS (memFrontSitReuseSec; same member, world, goal, why_ended, plan step,
 //     host order id, and the same trigger or a retry) reuses the queries, the search runs anew;
-//   - smelt_overlap is skipped (its facts are in the report and its search is off); OPUS.MAX_ALL (3) Opus calls at once;
-//   - the block (user 11-15 "최근 정보는 일정 숫자까지만 상한을 둬서"): a count cap per query kind and section (COUNT_N,
-//     memFrontN) instead of the 15 000-char cut; a character cap only as the safety net (SAFE_MAX 40 000, memFrontSafeMax,
-//     logged as safe_cut). MEM_FRONT_MAX (the cut while memFrontAll is off) takes 0 / off for no cap;
-//   - the Opus limit memFrontOpusSec (default 8 s);
-//   - front.jsonl gets mode ('speech' | 'situation'), trigger, fallback, parallel_drop, count_cut, safe_cut.
+//   - smelt_overlap is skipped. Up to QUERY_GEN.MAX_ALL (3) query calls run concurrently.
+//   - COUNT_N (memFrontN) limits entries per query kind and section. SAFE_MAX (memFrontSafeMax, default 40000)
+//     caps the total character count. The log marks this cut as safe_cut.
+//   - memFrontQuerySec sets the query timeout (default 8 s).
+//   - front.jsonl records mode, trigger, fallback, parallel_drop, count_cut and safe_cut.
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { withMemoryStore, memoryIndex, runQueries, planGoalKeys, B1_HEAD, talkNames, sentenceNames, withTimeHelp, nowMs, tagUnix, clockRel } from './memory.mjs';
+import { withMemoryStore, memoryIndex, runQueries, B1_HEAD, talkNames, sentenceNames, withTimeHelp, nowMs, tagUnix, clockRel } from './memory.mjs';
+import { makeSideBundle, isSideBundle } from './sidefacts.mjs';
+import { readGoalFacts } from './goalfacts.mjs';
+import { readEventsFacts } from './eventsfacts.mjs';
 import { readGearFacts } from './gearfacts.mjs';
 import { readVitalsFacts, openGraves, lastFightEnemy, lastFellTile, lastDownKiller } from './vitalsfacts.mjs';
 import * as kg from '../knowledge/kg.mjs';
@@ -91,11 +92,11 @@ export const GATE = { PAST_T: 0.5, GAME_T: 0.45, TIMEOUT_MS: 2000, N: 10, N_MAX:
 // its longest (90 s) and the resend, and is short enough that words said again minutes later are judged anew.
 export const REUSE_MS = 180000;
 // MAX_ALL (B2): with every call on the front, one slot per member (three members calling at once never wait as busy)
-export const OPUS = { TIMEOUT_MS: 8000, MAX: 2, MAX_ALL: 3, MIN_LEFT_MS: 2500, HARD_EXTRA_MS: 2000 };
+export const QUERY_GEN = { TIMEOUT_MS: 8000, MAX: 2, MAX_ALL: 3, MIN_LEFT_MS: 2500, HARD_EXTRA_MS: 2000 };
 // B2: the situation path. PAST_T / GAME_T: the starting thresholds, leaning to "need" (design 1-2; the new gold sets
-// them). REUSE_MS: a resend of the same situation (design 1-4 ③). TEXT_MAX: the gate input; STATE_MAX: the Opus
-// [지금 상황] block; EV_GATE / EV_OPUS: the last event lines in each.
-export const SIT = { PAST_T: 0.3, GAME_T: 0.3, REUSE_MS: 60000, TEXT_MAX: 600, STATE_MAX: 3000, EV_GATE: 2, EV_OPUS: 5 };
+// them). REUSE_MS covers repeated situations. TEXT_MAX limits gate input and STATE_MAX limits the query prompt's
+// [지금 상황] block. EV_GATE and EV_QUERY limit the event lines in each.
+export const SIT = { PAST_T: 0.3, GAME_T: 0.3, REUSE_MS: 60000, TEXT_MAX: 600, STATE_MAX: 3000, EV_GATE: 2, EV_QUERY: 5 };
 // the triggers the situation path skips: smelt_overlap (smeltoverlap d7e6f77d: every fact in the report, search off)
 export const SIT_SKIP = new Set(['smelt_overlap']);
 // review 1 (2026-11-12, HEAD decision on results/front-cap/sweep: 6000 → 15000 lost no memory, block median 2.4k the
@@ -118,26 +119,49 @@ const CELERIS = { url: 'https://inference.celeris.ai/celeris-1-decision/v1/decis
 // rule of 4d1948e2). The chat holds every member's lines: a report built late (the member busy) can have newer lines
 // to others after its own (grok #27/#28 of 11-12: host_order '@모두 나 거대 버섯…', newest '@Claude 수리하면…').
 // Otherwise none: no front.
-export function hostUtterance(report, member = null, members = DEFAULT_MEMBERS) {
-  if (report?.trigger !== 'host_said' || !Array.isArray(report.chat)) return '';
-  const order = String(report.host_order?.text || '').trim();
-  if (order && !order.startsWith('/ai ')) return order;
-  const hosts = [...report.chat].reverse().filter((x) => x?.host === true && x.text);
-  if (member) {
-    // the game's own mark (AIChatLog: to_me) when the line has it, else the mention rule
-    const mine = hosts.find((x) => { if (typeof x.to_me === 'boolean') return x.to_me; const m = mentions(String(x.text), members); return m.all || m.ids.includes(member); });
-    if (mine) return String(mine.text).trim();
+const OPEN_ORDER_STATES = new Set(['받음', '따름', '미룸', '막힘']);
+const latestOrderOf = (gf) => (gf?.known && gf.latest_order_id > 0 ? gf.orders.get(gf.latest_order_id) || null : null);
+const openOrdersOf = (gf) => (gf?.known ? [...gf.orders.values()].filter((o) => o.id !== gf.latest_order_id && OPEN_ORDER_STATES.has(o.state)).reverse() : []);
+
+export function hostUtterance(report, member = null, members = DEFAULT_MEMBERS, { goalFacts = null, eventsFacts = null, side = null } = {}) {
+  const S0 = isSideBundle(side) ? side : null;
+  return hostSpeech(report, member, S0 ? S0.goal : readGoalFacts(goalFacts), S0 ? S0.events : null, eventsFacts)?.text ?? '';
+}
+
+function hostSpeech(report, member, gf, validatedEf = null, rawEventsFacts = null) {
+  if (report?.trigger !== 'host_said') return null;
+  const latest = latestOrderOf(gf);
+  if (latest && !latest.is_cmd) {
+    const order = String(latest.text || '').trim();
+    if (order) return { text: order, addressed: true };
   }
-  return hosts.length ? String(hosts[0].text).trim() : '';
+  const ef = validatedEf || readEventsFacts(rawEventsFacts, report);
+  if (!ef.known) return null;
+  const hosts = [...ef.chat].reverse().filter((x) => x.host === true && x.text);
+  if (member) {
+    // Core/AIMention.cs Parse and mentions() share the host-mention rule (@ boundary, longest-alias prefix
+    // with ASCII word-end guard, same extra/all aliases; char.IsLetterOrDigit vs \p{L}\p{N} token chars),
+    // and events_facts v1 always carries to_me as a boolean from Core/AIReportEvents.BridgeJson.
+    const mine = hosts.find((x) => x.to_me === true);
+    if (mine) return { text: String(mine.text).trim(), addressed: true };
+  }
+  return hosts.length ? { text: String(hosts[0].text).trim(), addressed: false } : null;
 }
 // the chat lines before the utterance (both sides; before its newest saying, all lines when it is not in the chat),
-// oldest first, at most n
-export function chatLines(report, utt, n = CHAT_LINES) {
-  if (!Array.isArray(report?.chat)) return [];
-  const chat = report.chat.filter((x) => x && x.text);
+// oldest first, at most n. Inside front.run, ef comes from readEventsFacts(eventsFacts, report) and fails closed
+// to [] on events/chat length mismatch; standalone chatLines validates eventsFacts schema without a report object.
+function chatLinesFromValidated(ef, utt, n = CHAT_LINES) {
+  if (!ef?.known) return [];
+  const chat = ef.chat.filter((x) => x && x.text);
   let end = chat.length;
   for (let i = chat.length - 1; i >= 0; i--) if (chat[i].host === true && String(chat[i].text).trim() === utt) { end = i; break; }
-  return chat.slice(0, end).map((x) => `${x.from || (x.host ? '호스트' : '?')}: ${String(x.text).replace(/\s+/g, ' ')}`).slice(-n);   // 채팅-글자수 (2026-11-23): a line whole (was cut at 300)
+  return chat.slice(0, end).map((x) => {
+    const who = x.from ? (x.is_me ? `${x.from}(나)` : x.from) : (x.host ? '호스트' : '?');
+    return `${who}: ${String(x.text).replace(/\s+/g, ' ')}`;
+  }).slice(-n);
+}
+export function chatLines(eventsFacts, utt, n = CHAT_LINES) {
+  return chatLinesFromValidated(readEventsFacts(eventsFacts), utt, n);
 }
 
 // ---------------------------------------------------------------- E. who the host line names
@@ -149,8 +173,9 @@ const MENTION_ALL = ['모두', '다들', 'all', 'everyone'];
 export const DEFAULT_MEMBERS = { claude: { name: 'Claude' }, gpt: { name: 'ChatGPT' }, gemini: { name: 'Gemini' }, grok: { name: 'Grok' } };
 const tokenChar = (c) => /[\p{L}\p{N}_-]/u.test(c);
 const asciiWord = (c) => /[A-Za-z0-9_-]/.test(c);
+const aliasesOf = (id, m) => [m?.name, id, ...(MENTION_EXTRA[id] || [])].filter(Boolean).map((a) => String(a).toLowerCase());
 export function mentions(text, members = DEFAULT_MEMBERS) {
-  const table = [...Object.entries(members).map(([id, m]) => ({ id, al: [m?.name, id, ...(MENTION_EXTRA[id] || [])].filter(Boolean).map((a) => String(a).toLowerCase()) })), { id: 'all', al: MENTION_ALL }];
+  const table = [...Object.entries(members).map(([id, m]) => ({ id, al: aliasesOf(id, m) })), { id: 'all', al: MENTION_ALL }];
   const ids = new Set(); let all = false;
   const t = String(text || '');
   for (let i = 0; i < t.length; i++) {
@@ -171,6 +196,41 @@ export function mentions(text, members = DEFAULT_MEMBERS) {
 export function namesOthers(text, member, members = DEFAULT_MEMBERS) {
   const m = mentions(text, members);
   return !m.all && m.ids.length > 0 && !m.ids.includes(member) ? m.ids : null;
+}
+
+// A quantity, even a number of tiles, doesn't ask for the positions of those tiles.
+function farmLocation(sentence) {
+  const s = sentence.replace(/\s+/g, '');
+  if (!s || /채굴|광석|광맥|(?:구리|주석|철|금|돌|진홍|옥타린|팔색석|갈락사이트|태양석|팬더리움|렐루사이트)(?:을|를)?캤던/.test(s)) return false;
+  // A request to avoid planting on past tiles still needs them. Declining the location itself does not.
+  if (/(?:위치|좌표|어딘지|곳|자리|(?:어디|어느)[^,;]*(?:는지|은지|인지|을지))(?:는|도|은|를|을)?(?:(?:(?:알려|말해|보여)줄)?필요(?:[가는]?없|하지않)|안(?:알려|말해|보여|표시해)|말고|빼|제외|묻지|됐(?:고|어))/.test(s)) return false;
+  if (/(?:알려주|알리|말하|말해주|표시하|보여주|찾아주)지(?:는)?(?:마|말|않)/.test(s)) return false;
+  const sow = /심(?:어|었|은|자|을|기|는|고|지(?:마|말))/.test(s);
+  const crop = /밭|작물|씨앗|열매|베리/.test(s);
+  const action = sow || /수확|거두|거둔|거뒀|거둬|물(?:을)?(?:주|준|줘|줬)|일구|일군/.test(s);
+  if ((crop || action || s.includes('농사')) && /어디(?!까지|에?(?:보관|넣))|어느(?:밭|칸)|위치|좌표/.test(s)) return true;
+  if (/어디까지|몇칸|얼마나|몇개|칸수|개수|수량|수확량|양만/.test(s)) return false;
+  if (/(?:거둔|거뒀던|수확한|수확했던|심은|심었던|물(?:을)?준|일군)(?:곳|자리|칸|밭)/.test(s)) return true;
+  if (/캤던(?:곳|자리|칸|밭)/.test(s)) return sow || crop;
+  return /그(?:자리|곳)/.test(s) && action;
+}
+
+// The front already checked its addressee. Direct recall also works with the front switched off.
+export function wantTilesFor(report, member, members = DEFAULT_MEMBERS, { goalFacts, eventsFacts, side = null, signal, addressedText } = {}) {
+  if (report?.trigger !== 'host_said' || signal?.aborted) return false;
+  const text = addressedText ?? hostUtterance(report, member, members, { goalFacts, eventsFacts, side });
+  if (!text || (addressedText == null && namesOthers(text, member, members))) return false;
+  return text.split(/[.!?。！？\r\n]+/).some(farmLocation);
+}
+
+// Only a single request to replant on harvested tiles may narrow a nearby goal history.
+const GROUND_NOTE = /^(?:크리스탈|[\p{L}\p{N}_-]+\s*(?:블록|바닥|땅))\s*(?:에서는|에선)\s*못\s*심어\.\s*/u;
+const REPLANT = /^(?:네가\s*)?(?:거둔|거뒀던|수확한|수확했던|캤던)\s*(?:곳|자리|칸|밭)에\s*(?:다시\s*)?심어(?:\s*(?:줘|봐))?[.!]?$/;
+function replantOnly(text, member, members) {
+  const at = /^@([\p{L}\p{N}_-]+)\s+/u.exec(text);
+  if (at && !aliasesOf(member, members[member]).includes(at[1].toLowerCase())) return false;
+  const body = at ? text.slice(at[0].length) : text;
+  return REPLANT.test(body.replace(GROUND_NOTE, ''));
 }
 
 // ---------------------------------------------------------------- 1. the gate
@@ -201,17 +261,22 @@ export const gateInputNeutral = (host, utt) => `Core Keeper 게임 속 AI 캐릭
 // memall (user decision 11-15, off by default — MEM_FRONT_GATE_DECISION=1 / config memFrontGateDecision:true): the
 // member's latest decision (its goal and why, short) after the host's words, so "@ChatGPT 이제 자율행동" is judged with
 // what it was doing ("주석 3개 더 캐면 주석 검"). Off: the input byte for byte as before. The gate (Celeris) has no cache;
-// the Opus system and turn do not change.
+// The system prompt and turn for query generation stay the same.
 export const GATE_DECISION_MAX = 160;
-// review-merge 하-3: "<plan> — <why>" (the plan chain is often over 159 chars: the why was cut off in 1 of 5) → the why
-// first, then as much of the plan as fits: "<why> ← <plan>"
-export function decisionLine(report) {
-  const w = String(report?.last_decision?.what ?? '').replace(/\s+/g, ' ').trim();
-  if (!w) return '';
-  const { head, why: w0 } = decisionParts({ what: w });   // split at the first " — " (the why may have one)
-  if (!w0 || w.length <= GATE_DECISION_MAX) return clip1(w, GATE_DECISION_MAX);
+// Formats "<head> — <why>" when it fits GATE_DECISION_MAX; otherwise keeps why first ("<why> ← <head>").
+function decisionLineFromValidated(gf) {
+  const ld = gf?.known ? gf.last_decision : null;
+  if (!ld) return '';
+  const head = clip1(ld.head, Infinity), w0 = clip1(ld.why, Infinity);
+  if (!head && !w0) return '';
+  if (!w0) return clip1(`${head} —`, GATE_DECISION_MAX);
+  const full = `${head} — ${w0}`;
+  if (full.length <= GATE_DECISION_MAX) return full;
   const why = clip1(w0, 100), room = GATE_DECISION_MAX - why.length - 3;
   return room >= 20 ? `${why} ← ${clip1(head, room)}` : why;
+}
+export function decisionLine(goalFacts) {
+  return decisionLineFromValidated(readGoalFacts(goalFacts));
 }
 export function gateRequest({ member, host, utt, neutral = false, chat = [], decision = '' }) {
   const said = neutral ? gateInputNeutral(host, utt) : gateInput(member, host, utt);
@@ -243,30 +308,37 @@ function planLine(p, n = 160) {
 }
 const orderLine = (o, n = 120) => o && o.text ? clip1(`${o.text} (상태 ${o.state || '?'}${Number.isFinite(o.ago_s) ? `, ${o.ago_s}초 전` : ''})`, n) : '';
 const evLines = (r, k) => (Array.isArray(r?.events) ? r.events : []).slice(-k).map((x) => String(x ?? ''));
-// The report points to an answer's why where last_decision carries it (why_ended, plan.stopped.why, an order event: "까닭은
-// last_decision(보고 #k 답)"; the mod points only to the answer the same report carries as last_decision). The front reads such a
-// pointer as that why (words: other words in its place); with no last_decision why, the pointer as it is. last_decision.what:
-// "{결정} {단계 → …}, 호스트 지시 {order} — {why}".
-const ANSWER_POINTER = /까닭은 last_decision\(보고 #\d+ 답\)/g;
-export function decisionParts(d) { const w = String(d?.what ?? ''), i = w.indexOf(' — '); return i < 0 ? { head: w, why: '' } : { head: w.slice(0, i), why: w.slice(i + 3) }; }
-export function withAnswerWhy(report, words) {
-  const r = report || {}, why = decisionParts(r.last_decision).why;
-  if (!why) return r;
-  const to = words ?? why;
-  const t = (x) => (typeof x === 'string' ? x.replace(ANSWER_POINTER, () => to) : x);
-  const x = { ...r, why_ended: t(r.why_ended) };
-  if (r.plan?.stopped) x.plan = { ...r.plan, stopped: { ...r.plan.stopped, why: t(r.plan.stopped.why) } };
-  if (Array.isArray(r.events)) x.events = r.events.map(t);
+// Resolves structured pointer spans (ptr_pre / ptr_post) from body.goal_facts and body.events_facts.
+export function resolvePtr(rawLine, meta, ld, to) {
+  if (typeof rawLine !== 'string') return '';
+  if (meta && meta.answer_report > 0 && ld && meta.answer_report === ld.report && ld.why && (meta.ptr_pre || meta.ptr_post)) {
+    return `${meta.ptr_pre}${to}${meta.ptr_post}`;
+  }
+  return rawLine;
+}
+function resolveReportPointers(report, gf, ef, to) {
+  const r = report || {}, ld = gf?.known ? gf.last_decision : null;
+  const x = { ...r, why_ended: resolvePtr(r.why_ended, gf?.known ? gf.last : null, ld, to) };
+  if (r.plan?.stopped) x.plan = { ...r.plan, stopped: { ...r.plan.stopped, why: resolvePtr(r.plan.stopped.why, gf?.known ? gf.stopped : null, ld, to) } };
+  if (Array.isArray(r.events)) {
+    const aligned = ef?.known && ef.events.length === r.events.length;
+    x.events = aligned
+      ? r.events.map((line, i) => resolvePtr(String(line ?? ''), ef.events[i], ld, to))
+      : r.events.map((line) => String(line ?? ''));
+  }
   return x;
 }
-// design 1-1: the gate's input for a situation, at most SIT.TEXT_MAX chars (no chat lines: they lowered the accuracy)
-export function situationText(report, member) {
-  const r = withAnswerWhy(report), L = [`Core Keeper 게임 속 AI 캐릭터 ${member}가 다음 할 일을 정하려 한다.`, `계기: ${triggerKo(r.trigger)}(${r.trigger || '?'}).`];
+// Gate input for a situation, at most SIT.TEXT_MAX chars (chat lines omitted).
+export function situationText(report, member, { goalFacts = null, eventsFacts = null, side = null } = {}) {
+  const S0 = isSideBundle(side) ? side : null;
+  const gf = S0 ? S0.goal : readGoalFacts(goalFacts), ef = S0 ? S0.events : readEventsFacts(eventsFacts, report);
+  const r = resolveReportPointers(report, gf, ef, gf.known ? (gf.last_decision?.why || '') : '');
+  const L = [`Core Keeper 게임 속 AI 캐릭터 ${member}가 다음 할 일을 정하려 한다.`, `계기: ${triggerKo(r.trigger)}(${r.trigger || '?'}).`];
   const now = goalTextOf(r), last = r.last_ended?.text || (!now && r.goal?.text) || '';
   const g = [now ? `지금 목표: ${clip1(now, 90)}` : '지금 목표: 없음', last ? `방금 끝난 목표: ${clip1(last, 70)}${r.why_ended ? ` — ${clip1(r.why_ended, 60)}` : ''}` : ''].filter(Boolean).join(' / ');
   L.push(g);
   const pl = planLine(r.plan, 130); if (pl) L.push(`계획: ${pl}`);
-  const ho = orderLine(r.host_order, 100); if (ho) L.push(`호스트의 가장 최근 지시: ${ho}`);
+  const ho = orderLine(latestOrderOf(gf), 100); if (ho) L.push(`호스트의 가장 최근 지시: ${ho}`);
   const ev = evLines(r, SIT.EV_GATE).map((x) => clip1(x, 90)); if (ev.length) L.push(`최근 일: ${ev.join(' / ')}`);
   const me = r.me || {}, body = [me.hp ? `체력 ${me.hp}` : '', me.hunger != null ? `배고픔 ${me.hunger}` : '', Number.isFinite(me.core_dist) ? `코어에서 ${me.core_dist}칸` : '', r.trigger === 'back_up' ? '쓰러졌다가 막 일어남' : ''].filter(Boolean).join(', ');
   if (body) L.push(`몸: ${body}`);
@@ -285,9 +357,9 @@ export function situationQuestions(member, flip = false) {
     { type: 'predicate', name: 'game', instructions: '다음 할 일을 정하려면 게임 지식(물건을 얻는 법·재료·제작대에서 만드는 것·장비 효과·몬스터 정보·게임 규칙)을 봐야 하는가?' },
   ];
 }
-// the N requests of one situation: the same input, the choices reversed in floor(n/2) of them (the last ones)
-export function situationRequests(member, report, n) {
-  const input = situationText(report, member), keep = n - Math.floor(n / 2);
+// Builds n situation gate requests from one input, reversing choices in the second half.
+export function situationRequests(member, report, n, { goalFacts = null, eventsFacts = null, side = null } = {}) {
+  const input = situationText(report, member, { goalFacts, eventsFacts, side }), keep = n - Math.floor(n / 2);
   return Array.from({ length: n }, (_, i) => ({ input, questions: situationQuestions(member, i >= keep) }));
 }
 // no word rule (the words are the host's); gate error → need
@@ -297,11 +369,12 @@ export function verdictSit({ ok, pPast, pGame }, T = { p: SIT.PAST_T, g: SIT.GAM
   if (pGame >= T.g) return { need: true, why: 'game' };
   return { need: false, why: 'no' };
 }
-// design 1-3: the turn's [지금 상황] block (≤ SIT.STATE_MAX): what the next decision is about, the open orders, the body. An
-// answer's why is in the 지난 판단 line alone; the report's pointers to it read '까닭은 지난 판단'
+// [지금 상황] turn block (<= SIT.STATE_MAX): current goal, open orders, body, and pointer-resolved reasons.
 export const SIT_POINTER = '까닭은 지난 판단';
-export function situationState(report, { vitalsFacts = null } = {}) {
-  const r = withAnswerWhy(report, SIT_POINTER), L = [`계기: ${triggerKo(r.trigger)}(${r.trigger || '?'})`];
+export function situationState(report, { vitalsFacts = null, goalFacts = null, eventsFacts = null, side = null } = {}) {
+  const S0 = isSideBundle(side) ? side : null;
+  const gf = S0 ? S0.goal : readGoalFacts(goalFacts), ef = S0 ? S0.events : readEventsFacts(eventsFacts, report);
+  const r = resolveReportPointers(report, gf, ef, SIT_POINTER), L = [`계기: ${triggerKo(r.trigger)}(${r.trigger || '?'})`];
   const gn = r.goal_now || {};
   L.push(`지금 목표: ${goalTextOf(r) ? clip1(`${gn.text}${gn.by ? ` (정한 쪽 ${gn.by}${Number.isFinite(gn.for_s) ? `, ${gn.for_s}초째` : ''})` : ''}`, 300) : '없음'}`);
   if (r.step && typeof r.step === 'object') L.push(`단계 진행: ${clip1(JSON.stringify(r.step), 160)}`);
@@ -312,10 +385,12 @@ export function situationState(report, { vitalsFacts = null } = {}) {
   if (last) L.push(`방금 끝난 목표: ${clip1(last, 200)}`);
   if (r.why_ended) L.push(`끝난 까닭: ${clip1(r.why_ended, 240)}`);
   if (Array.isArray(r.recent_ended) && r.recent_ended[0]) { const e = r.recent_ended[0]; L.push(`마지막으로 끝난 목표 결과: ${clip1(`${e.do} ${e.item || ''} ${e.count ?? ''} → ${e.end}${e.got != null ? `, 얻음 ${e.got}` : ''}${Number.isFinite(e.ago_s) ? `, ${e.ago_s}초 전` : ''}`, 160)}`); }
-  if (r.last_decision?.what) { const d = decisionParts(r.last_decision); L.push(`지난 판단: ${clip1(d.head, 300)}${d.why ? ` — ${d.why}` : ''}`); }   // the why whole
-  const ev = evLines(r, SIT.EV_OPUS).map((x) => `- ${clip1(x, 220)}`); if (ev.length) L.push('최근 일(오래된 것부터):', ...ev);
-  const ho = orderLine(r.host_order, 240); if (ho) L.push(`호스트의 가장 최근 지시: ${r.host_order.id != null ? `#${r.host_order.id} ` : ''}${ho}`);
-  const open = Array.isArray(r.host_orders_open) ? r.host_orders_open.filter((o) => o && o.text) : [];
+  const ld = gf.known ? gf.last_decision : null;
+  if (ld && (ld.head || ld.why)) L.push(`지난 판단: ${clip1(ld.head, 300)}${ld.why ? ` — ${ld.why}` : ''}`);
+  const ev = evLines(r, SIT.EV_QUERY).map((x) => `- ${clip1(x, 220)}`); if (ev.length) L.push('최근 일(오래된 것부터):', ...ev);
+  const latestOrder = latestOrderOf(gf);
+  const ho = orderLine(latestOrder, 240); if (ho) L.push(`호스트의 가장 최근 지시: ${latestOrder.id != null ? `#${latestOrder.id} ` : ''}${ho}`);
+  const open = openOrdersOf(gf).filter((o) => o && o.text);
   if (open.length) L.push(`열린 호스트 지시: ${clip1(open.map((o) => `#${o.id} ${o.text} (${o.state || '?'})`).join(' / '), 300)}`);
   const me = r.me || {};
   L.push(`몸: ${[me.hp ? `체력 ${me.hp}` : '', me.hunger != null ? `배고픔 ${me.hunger}` : '', me.hand ? `손 ${clip1(me.hand, 80)}` : '', Number.isFinite(me.core_dist) ? `코어에서 ${me.core_dist}칸` : '', me.tile ? `tile:${me.tile}` : ''].filter(Boolean).join(', ') || '모름'}`);
@@ -324,19 +399,44 @@ export function situationState(report, { vitalsFacts = null } = {}) {
   if (r.find_alert) L.push(`희귀 채집물 알림: ${clip1(r.find_alert, 600)}`);
   if (Array.isArray(r.recent_fights) && r.recent_fights.length) L.push(`마지막 싸움: ${clip1(r.recent_fights[r.recent_fights.length - 1], 200)}`);
   if (r.trigger === 'back_up' && Array.isArray(r.recent_downs) && r.recent_downs.length) L.push(`마지막 쓰러짐: ${clip1(r.recent_downs[r.recent_downs.length - 1], 240)}`);
-  const graves = openGraves(readVitalsFacts(vitalsFacts));
+  const graves = openGraves(S0 ? S0.vitals : readVitalsFacts(vitalsFacts));
   if (graves.length) L.push(`남은 무덤: ${clip1(graves.map((g) => `${g.at}(${g.itemsCount}종)`).join(', '), 160)}`);
   const t = L.join('\n');
   return t.length > SIT.STATE_MAX ? t.slice(0, SIT.STATE_MAX) : t;
 }
-// the goal key a situation is about (g:do:Item, as goal_end writes it): the stopped step, the step now, the last ended
-export function goalKeyOf(report) {
-  const p = report?.plan || {};
-  for (const st of [p.stopped?.at, p.now]) { const k = st ? planGoalKeys(st)[0] : ''; if (k) return `g:${k}`; }
-  const e = Array.isArray(report?.recent_ended) ? report.recent_ended[0] : null;
-  return e?.do ? `g:${e.do}${e.item ? `:${e.item}` : ''}` : '';
+// the goal key a situation is about (g:do:Item, as goal_end writes it): stopped step -> plan_now -> recent_first
+const GOAL_DO_RE = /^[a-z_]+$/;
+const GOAL_ITEM_RE = /^[A-Z][A-Za-z0-9_]*$/;
+const cleanGoalDo = (s) => { const t = String(s || '').trim(); return GOAL_DO_RE.test(t) ? t : ''; };
+const cleanGoalItem = (s) => { const t = String(s || '').trim(); return GOAL_ITEM_RE.test(t) ? t : ''; };
+function goalStepOfValidated(gf) {
+  if (!gf?.known) return { do: '', item: '', mode: '' };
+  if (gf.stopped) {
+    const d = cleanGoalDo(gf.stopped.at_do);
+    if (d) return { do: d, item: cleanGoalItem(gf.stopped.at_item), mode: d === 'explore' && gf.last?.do === 'explore' ? (gf.last.mode || '') : '' };
+  }
+  if (gf.plan_now) {
+    const d = cleanGoalDo(gf.plan_now.do);
+    if (d) return { do: d, item: cleanGoalItem(gf.plan_now.item), mode: d === 'explore' && gf.now?.do === 'explore' ? (gf.now.mode || '') : '' };
+  }
+  if (gf.now?.do === 'explore' && gf.now?.mode === 'dig') {
+    return { do: 'explore', item: '', mode: 'dig' };
+  }
+  if (gf.recent_first) {
+    const d = cleanGoalDo(gf.recent_first.do);
+    if (d) return { do: d, item: cleanGoalItem(gf.recent_first.item), mode: '' };
+  }
+  return { do: '', item: '', mode: '' };
 }
-// design 1-5: when the Opus call fails, the queries the code picks from the trigger (memory first, then game); host:
+function goalKeyOfValidated(gf) {
+  const s = goalStepOfValidated(gf);
+  if (s.do === 'explore' && s.mode === 'dig') return 'g:explore:dig';
+  return s.do ? `g:${s.do}${s.item ? `:${s.item}` : ''}` : '';
+}
+export function goalKeyOf(goalFacts) {
+  return goalKeyOfValidated(readGoalFacts(goalFacts));
+}
+// When query generation fails, pick queries from the trigger (memory first, then game). The host parameter supplies
 // the host's name for about p:<host> (an open order, or the host's words)
 // memall (review-B2 하-4): the host's words lead too — a find of the first game name they hold (its Korean name), else of
 // their first content word (not an @name, not a common word), after about p:<host> and the goal
@@ -351,82 +451,75 @@ export function speechFind(utt, game = null) {
   const w = t.split(/\s+/).map((x) => x.replace(/[?!.,~…]+$/g, '')).find((x) => x.length >= 2 && !FIND_STOP.has(x));
   return w || '';
 }
-// near-선택조회 (설계 4절, 검토 고칠 점 1·7, user decision 3): the code's own near names its sections (memgraph near show).
-// A stop: by its reason — moving (MOVE_RE) → the ways around; else (no chest to put into, no station, …: all 19 stops of
-// the 11-15 sample) → the chests and stations. A down: the downs, the fights and the avoided places where it fell. Gear:
-// the stations and the chests (the scrap kept in them).
+// A stop selects its near sections from structured goal_facts (move_blocked -> ways around; otherwise chests and stations).
+// A down queries the downs, fights, and avoided places where it fell. Gear queries stations and chests.
 const SHOW_MOVE = ['blocked', 'dead_end', 'avoid', 'down'], SHOW_STORE = ['chest', 'station'], SHOW_DOWN = ['down', 'fight', 'avoid'], SHOW_GEAR = ['station', 'chest'];
-const stopWhy = (r) => [r.why_ended, r.plan?.stopped?.why, evLines(r, 1)[0]].filter(Boolean).join(' ');
-const stopShow = (r) => [...(MOVE_RE.test(stopWhy(withAnswerWhy(r))) ? SHOW_MOVE : SHOW_STORE)];
-export function fallbackQueries(report, { host = '', speech = false, utt = '', game = null, gearFacts = null, vitalsFacts = null } = {}) {
-  const r = report || {}, t = r.trigger, key = goalKeyOf(r), mq = [], kq = [];
+const isMoveStop = (gf) => !!(gf.known && (gf.last?.move_blocked || gf.stopped?.move_blocked));
+function knownGraphNames(game) {
+  if (!game?.nodes) return null;
+  return game._frontNames ||= (() => {
+    const m = new Map();
+    for (const [k, n] of Object.entries(game.nodes))
+      if (k.startsWith('o:') && n?.name && !m.has(n.name)) m.set(n.name, k);
+    return m;
+  })();
+}
+function stopItems(gf, game) {
+  if (!gf.known) return [];
+  const en = knownGraphNames(game);
+  if (!en) return [];
+  const out = [];
+  for (const src of [gf.last?.items, gf.stopped?.items]) {
+    if (!Array.isArray(src)) continue;
+    for (const it of src)
+      if (typeof it === 'string' && en.has(it) && !out.includes(it)) out.push(it);
+  }
+  return out;
+}
+const stopShow = (gf) => [...(isMoveStop(gf) ? SHOW_MOVE : SHOW_STORE)];
+export function fallbackQueries(report, { host = '', speech = false, utt = '', game = null, gearFacts = null, vitalsFacts = null, goalFacts = null, side = null } = {}) {
+  const S0 = isSideBundle(side) ? side : null;
+  const r = report || {}, t = r.trigger, gf = S0 ? S0.goal : readGoalFacts(goalFacts), key = goalKeyOfValidated(gf), mq = [], kq = [];
   const add = (q) => { const k = JSON.stringify(q); if (![...mq, ...kq].some((x) => JSON.stringify(x) === k)) (q.q === 'game' ? kq : mq).push(q); };
-  const openOrder = (Array.isArray(r.host_orders_open) && r.host_orders_open.some((o) => o && o.text)) || ['받음', '따름'].includes(r.host_order?.state);
+  const latestOrder = latestOrderOf(gf);
+  const openOrder = openOrdersOf(gf).some((o) => o && o.text) || (latestOrder && ['받음', '따름'].includes(latestOrder.state));
   if (speech) { if (host) add({ q: 'about', target: `p:${host}` }); if (key) add({ q: 'goal', key }); const w = speechFind(utt, game); if (w) add({ q: 'find', text: w }); }
-  else if (['goal_stalled', 'plan_step_failed', 'plan_step_unused'].includes(t)) { if (key) add({ q: 'goal', key }); add({ q: 'near', place: 'here', radius: 24, show: stopShow(r) }); }
-  else if (t === 'back_up') { const vf = readVitalsFacts(vitalsFacts); add({ q: 'near', place: lastFellTile(vf) || 'here', radius: 32, show: [...SHOW_DOWN] }); add({ q: 'when', ago_min: [30, 0], kind: 'down' }); }
-  else if (t === 'fight_end') { const e = lastFightEnemy(readVitalsFacts(vitalsFacts)); if (e) add({ q: 'about', target: e }); if (key) add({ q: 'goal', key }); }
+  else if (['goal_stalled', 'plan_step_failed', 'plan_step_unused'].includes(t)) { if (key) add({ q: 'goal', key }); add({ q: 'near', place: 'here', radius: 24, show: stopShow(gf) }); }
+  else if (t === 'back_up') { const vf = S0 ? S0.vitals : readVitalsFacts(vitalsFacts); add({ q: 'near', place: lastFellTile(vf) || 'here', radius: 32, show: [...SHOW_DOWN] }); add({ q: 'when', ago_min: [30, 0], kind: 'down' }); }
+  else if (t === 'fight_end') { const e = lastFightEnemy(S0 ? S0.vitals : readVitalsFacts(vitalsFacts)); if (e) add({ q: 'about', target: e }); if (key) add({ q: 'goal', key }); }
   else if (t === 'rare_find') add({ q: 'near', place: 'here', radius: 24, show: ['find'] });
-  else if (t === 'gear_worn' || t === 'gear_broken') { const gf = readGearFacts(gearFacts); const g = gf.known ? (gf.alert.items[0] || gf.hand.item) : ''; if (g) { add({ q: 'goal', key: `g:craft:${g}` }); add({ q: 'game', op: 'how', target: g }); } add({ q: 'near', place: 'base', radius: 32, show: [...SHOW_GEAR] }); }
+  else if (t === 'gear_worn' || t === 'gear_broken') { const gfGear = S0 ? S0.gear : readGearFacts(gearFacts); const g = gfGear.known ? (gfGear.alert.items[0] || gfGear.hand.item) : ''; if (g) { add({ q: 'goal', key: `g:craft:${g}` }); add({ q: 'game', op: 'how', target: g }); } add({ q: 'near', place: 'base', radius: 32, show: [...SHOW_GEAR] }); }
   else if (key) add({ q: 'goal', key });
   if (!speech && openOrder && host) add({ q: 'about', target: `p:${host}` });
   return [...mq.slice(0, MEM_MAX), ...kq.slice(0, K_MAX)];
 }
 
-// B2 code path (user decision 11-15 "(나)에 (다)를 더하는 걸로", after gate-sim): a report that is not the host's words
-// gets no Celeris gate and no Opus call. Only the triggers where memory is likely to help (CODE_TRIGGERS: a stall, a
-// failed or unused plan step, a replan, the return after a down) get the code's own queries (local, no network), injected
-// under the same count caps; the others get nothing (the slimmed report, and the member's own recall).
-// Why these and these queries (measure\gate-sim.md, gold\needgray): of the 116 non-speech calls of the 150-call gold,
-// the ones a search would have served were all action_replan — s015 (the repair station's place, a worn pickaxe), s036
-// (where TinOre comes from), s059 (how repair takes ScrapPart). Stalls, failed steps and downs are the user's examples
-// and design 1-5. Queries, at most MEM_MAX memory + K_MAX game:
-//   every one: goal g:<the current / stopped / last goal key> (the attempts of that goal and why they ended)
-//   goal_stalled, plan_step_failed, plan_step_unused: the things named in the stop reason (about <item>), near here 16
-//     when the reason is about moving (blocked, path, exit)
-//   action_replan: game how <the goal's item> when the goal gathers or crafts something; about the repair station when the
-//     hand or the gear is worn or broken
-//   back_up: near <where it fell> 24, the enemy that downed it (about), when [30, 0] down (the goal only when room is left)
+// Local code-only query selection for non-speech triggers in CODE_TRIGGERS (no gate or query-gen call).
 export const CODE_TRIGGERS = ['goal_stalled', 'plan_step_failed', 'plan_step_unused', 'action_replan', 'back_up'];
-const MOVE_RE = /이동|경로|길이 막|길을|길이 없|출구|통로|막다른|도달|갈 수 없/;   // not the bare 막힘 ("실행기가 막힘으로 끝냄" is any stop)
-// the game objects named in a text (the internal names the report writes, CopperOre), known to the game graph, in order
-function namedItems(text, game) {
-  if (!game?.nodes) return [];
-  const en = game._frontNames ||= (() => { const m = new Map(); for (const [k, n] of Object.entries(game.nodes)) if (k.startsWith('o:') && n?.name && !m.has(n.name)) m.set(n.name, k); return m; })();
-  const out = [];
-  for (const m of String(text || '').matchAll(/\b([A-Z][A-Za-z0-9]+)\b/g)) if (en.has(m[1]) && !out.includes(m[1])) out.push(m[1]);
-  return out;
-}
-// the do and item of the goal the situation is about, from the same places as goalKeyOf
-function goalStepOf(report) {
-  const p = report?.plan || {};
-  for (const st of [p.stopped?.at, p.now]) { const w = String(st || '').trim().split(/\s+/); if (/^[a-z_]+$/.test(w[0] || '')) return { do: w[0], item: /^[A-Z][A-Za-z0-9_]*$/.test(w[1] || '') ? w[1] : '' }; }
-  const e = Array.isArray(report?.recent_ended) ? report.recent_ended[0] : null;
-  return e?.do ? { do: e.do, item: e.item || '' } : { do: '', item: '' };
-}
 // the queries of the code path for one report ([] when the trigger is not one of `triggers`); game: the game graph
 // (ctx.game) to keep only names it knows
-export function codeQueries(report, { game = null, triggers = CODE_TRIGGERS, gearFacts = null, vitalsFacts = null } = {}) {
+export function codeQueries(report, { game = null, triggers = CODE_TRIGGERS, gearFacts = null, vitalsFacts = null, goalFacts = null, side = null } = {}) {
   const r = report || {}, t = r.trigger;
   if (!triggers.includes(t)) return [];
+  const S0 = isSideBundle(side) ? side : null;
+  const gf = S0 ? S0.goal : readGoalFacts(goalFacts);
   const mq = [], kq = [];
   const add = (q) => { const k = JSON.stringify(q); if (![...mq, ...kq].some((x) => JSON.stringify(x) === k)) (q.q === 'game' ? kq : mq).push(q); };
-  const key = goalKeyOf(r);
+  const key = goalKeyOfValidated(gf);
   if (key && t !== 'back_up') add({ q: 'goal', key });   // back_up: the down first, the goal last
   if (['goal_stalled', 'plan_step_failed', 'plan_step_unused'].includes(t)) {
-    const why = stopWhy(withAnswerWhy(r));
-    const step = goalStepOf(r);
-    for (const it of namedItems(why, game)) if (it !== step.item) add({ q: 'about', target: it });
-    if (MOVE_RE.test(why)) add({ q: 'near', place: 'here', radius: 16, show: [...SHOW_MOVE] });   // near-선택조회 4절
+    const step = goalStepOfValidated(gf);
+    for (const it of stopItems(gf, game)) if (it !== step.item) add({ q: 'about', target: it });
+    if (isMoveStop(gf)) add({ q: 'near', place: 'here', radius: 16, show: [...SHOW_MOVE] });
   } else if (t === 'action_replan') {
-    const step = goalStepOf(r);
+    const step = goalStepOfValidated(gf);
     if (step.item && ['gather', 'craft', 'smelt', 'cook'].includes(step.do)) add({ q: 'game', op: 'how', target: step.item });
-    const gf = readGearFacts(gearFacts);
-    if (gf.known && (gf.hand.worn || gf.hand.broken || gf.alert.has)) add({ q: 'about', target: 'SalvageAndRepairStation' });
+    const gfGear = S0 ? S0.gear : readGearFacts(gearFacts);
+    if (gfGear.known && (gfGear.hand.worn || gfGear.hand.broken || gfGear.alert.has)) add({ q: 'about', target: 'SalvageAndRepairStation' });
   } else if (t === 'back_up') {
-    const vf = readVitalsFacts(vitalsFacts);
+    const vf = S0 ? S0.vitals : readVitalsFacts(vitalsFacts);
     const fell = lastFellTile(vf);
-    add({ q: 'near', place: fell || 'here', radius: 24, show: [...SHOW_DOWN] });   // near-선택조회 4절 (+fight: 검토 고칠 점 7)
+    add({ q: 'near', place: fell || 'here', radius: 24, show: [...SHOW_DOWN] });
     const enemy = lastDownKiller(vf);
     if (enemy) add({ q: 'about', target: enemy });
     add({ q: 'when', ago_min: [30, 0], kind: 'down' });
@@ -488,8 +581,8 @@ async function celerisGate({ input, questions }, { signal } = {}) {
   return { ok, err: scrub(err), ms: Date.now() - t0, pPast: ok ? gv.pPast : 1, pGame: ok ? gv.pGame : 1, ps: gv?.ps || {} };
 }
 
-// ---------------------------------------------------------------- 2. the Opus first call (11-12 sim opus-k+names)
-const OPUS_SYS_1111 = (name) => `너는 Core Keeper 게임 속 캐릭터 ${name}다. 호스트가 방금 너에게 한 말을 받았다.
+// ---------------------------------------------------------------- 2. generate memory and game queries
+const QUERY_SYS_1111 = (name) => `너는 Core Keeper 게임 속 캐릭터 ${name}다. 호스트가 방금 너에게 한 말을 받았다.
 이 말에 대답하거나 따르기 전에, 보고 밖에 저장된 ${name}의 기억에서 무엇을 찾아볼지 정한다. 지금은 찾을 것만 정한다. 대답이나 행동은 다음 차례에 검색 결과와 게임 보고를 함께 받아서 한다.
 차례에 memory_index(목차)가 붙는다. ${name}가 이 월드에서 겪은 적·장소·동료의 요약이다. 적·장소·동료 칸은 상한 없이 모두 점수순으로 실린다. 목표 시도·물건·광석처럼 목차에 칸이 없는 기록은 아래 질의로 찾는다. ${name}가 본 게임 지식(제작대·레시피)의 요약과 [게임 물건 이름] 목록은 이 지시의 맨 끝에 있다.
 
@@ -517,16 +610,13 @@ const PROMPT2 = 'game의 target은 [게임 물건 이름] 목록에 있는 이�
   // F (2026-11-12): '앞서 건넸나' went to about p:<host> (7~22k chars, cut at the cap); g:give:<item> is ~4k (live7 records)
   + ' 앞서 건넸는지 확인할 때는 {"q":"about","target":"p:호스트"} 대신 goal 질의 {"q":"goal","key":"g:give:CopperSword"}를 쓴다(물건은 [게임 물건 이름]의 괄호 안 영어 이름).';
 const GAME_LINE_END = 'target은 쉼표로 여럿\n';
-// memcache (2026-11-12, user "캐시히트 가능한 부분을 최대한 늘리자"): the claude CLI caches the system prompt as one
-// block; the turn changes every call and is written anew. So the system holds the instruction AND what changes only
-// when the character's view of the game changes — the game-knowledge section of the memory index and the open names
-// list (sorted by key: the same open set gives the same bytes whatever order known.json had). The turn holds what
-// changes every call: the rest of the memory index (relative times, counts), the chat lines, the host's words.
-// Measured in the 코어키퍼-AI-캐릭터 session folder, work/2026-11/2026-11-12-opus-cache/impl.md.
+// Keep the query instructions, game knowledge and sorted names together for prompt caching.
+// Relative times, counts, recent chat and the host's words go in the turn.
+// Query prompt cache measurements: work/2026-11/2026-11-12-opus-cache/impl.md.
 // B12 (D9, design-v3 3.5): time (memTime on: ctx.memTime) — the when line gets the t sentence (QUERY_HELP.t); off: as before
 export const WHEN_1111 = '- {"q": "when", "ago_min"', WHEN_ALL = WHEN_1111;
-export function opusSystem(name, { game = '', names = '', time = false } = {}) {
-  const s = time ? withTimeHelp(OPUS_SYS_1111(name), WHEN_1111) : OPUS_SYS_1111(name);
+export function querySystem(name, { game = '', names = '', time = false } = {}) {
+  const s = time ? withTimeHelp(QUERY_SYS_1111(name), WHEN_1111) : QUERY_SYS_1111(name);
   const i = s.indexOf(GAME_LINE_END);
   const base = s.slice(0, i + GAME_LINE_END.length) + `  ${GAME_ADD} ${PROMPT2}\n` + s.slice(i + GAME_LINE_END.length);
   return base + (game ? `\n\n[본 게임 지식 요약]\n${game}` : '') + (names ? `\n\n[게임 물건 이름] 이 캐릭터가 본 범위(이 밖의 것은 아직 모름)\n${names}` : '');
@@ -535,7 +625,7 @@ export function opusSystem(name, { game = '', names = '', time = false } = {}) {
 // query lines name what B1a/B1b linked into the graph (memgraph 'current memory' rows of near / about / find, the plan
 // decisions of goal, follow's names) and the B4 heard lines (about p:<speaker> / find; agreed with the B4 worker:
 // no new q kind). GAME_ADD and PROMPT2 are the 11-12 sim's, unchanged; the game section and the names stay last.
-const OPUS_SYS_ALL = (name) => `너는 Core Keeper 게임 속 캐릭터 ${name}다. 다음 행동을 정하기 전에, 보고 밖에 저장된 ${name}의 기억에서 무엇을 찾아볼지 정한다. 지금은 찾을 것만 정한다. 대답이나 행동은 다음 차례에 검색 결과와 게임 보고를 함께 받아서 한다.
+const QUERY_SYS_ALL = (name) => `너는 Core Keeper 게임 속 캐릭터 ${name}다. 다음 행동을 정하기 전에, 보고 밖에 저장된 ${name}의 기억에서 무엇을 찾아볼지 정한다. 지금은 찾을 것만 정한다. 대답이나 행동은 다음 차례에 검색 결과와 게임 보고를 함께 받아서 한다.
 차례는 두 가지다.
 - 차례 끝 줄이 "<이름>(호스트): 말"이면 호스트가 방금 너에게 한 말을 받은 것이다. 이 말에 대답하거나 따르기 전에 찾을 것을 정한다.
 - 차례에 [지금 상황]이 있고 끝 줄이 "계기: …"이면 호스트의 말 없이 다음 할 일을 정하는 차례다. 게임 보고에는 지금 상태와 짧은 최근분만 있고, 지난 기록(전에 해 본 목표와 막힌 까닭, 쓰러진 곳과 원인, 받은 부탁의 진행, 둔 곳·본 곳, 막혔던 길, 피할 곳)은 여기서 찾아야만 보인다. 지난 기록이 다음 할 일을 바꿀 수 있으면 찾는다.
@@ -566,14 +656,14 @@ const OPUS_SYS_ALL = (name) => `너는 Core Keeper 게임 속 캐릭터 ${name}�
 결과는 ${name} 자신의 기록, 들은 말, 본 게임 지식뿐이다.
 호스트의 말이 인사·잡담이거나, 지금 상태·지금 보이는 것·지금 바로 할 짧은 행동만으로 되는 말이라 기억을 찾을 필요가 없으면 recall을 빈 목록으로 둔다: {"decision": "recall", "recall": [], "why": "짧게"}
 [지금 상황] 차례에서는 하던 계획을 그대로 이어 가면 되고 필요한 사실이 [지금 상황]에 다 있을 때만 recall을 빈 목록으로 둔다.`;
-export function opusSystemAll(name, { game = '', names = '', time = false } = {}) {
-  return (time ? withTimeHelp(OPUS_SYS_ALL(name), WHEN_ALL) : OPUS_SYS_ALL(name)) + (game ? `\n\n[본 게임 지식 요약]\n${game}` : '') + (names ? `\n\n[게임 물건 이름] 이 캐릭터가 본 범위(이 밖의 것은 아직 모름)\n${names}` : '');
+export function querySystemAll(name, { game = '', names = '', time = false } = {}) {
+  return (time ? withTimeHelp(QUERY_SYS_ALL(name), WHEN_ALL) : QUERY_SYS_ALL(name)) + (game ? `\n\n[본 게임 지식 요약]\n${game}` : '') + (names ? `\n\n[게임 물건 이름] 이 캐릭터가 본 범위(이 밖의 것은 아직 모름)\n${names}` : '');
 }
-// B2: the situation turn (design 1-3): the index without its game section, [지금 상황], the last chat lines, the trigger last
-function situationParts(ctx, name, report, { chat = [], vitalsFacts = null } = {}) {
+// Builds the situation turn: memory index (without its game section), [지금 상황], recent chat, and trigger.
+function situationParts(ctx, name, report, { chat = [], side = null, vitalsFacts = null, goalFacts = null, eventsFacts = null } = {}) {
   const { mem, game } = splitIndex(memoryIndex(ctx));
-  const system = opusSystemAll(name, { game, names: nameList(ctx), ...(ctx.memTime === true ? { time: true } : {}) });
-  const turn = mem + `\n\n[지금 상황]\n${situationState(report, { vitalsFacts })}` + (chat.length ? `\n\n[바로 앞 대화] 오래된 것부터\n${chat.join('\n')}` : '') + `\n\n계기: ${triggerKo(report?.trigger)}. 다음 할 일을 정하기 전에 무엇을 찾아볼지 정한다.`;
+  const system = querySystemAll(name, { game, names: nameList(ctx), ...(ctx.memTime === true ? { time: true } : {}) });
+  const turn = mem + `\n\n[지금 상황]\n${situationState(report, { vitalsFacts, goalFacts, eventsFacts, side })}` + (chat.length ? `\n\n[바로 앞 대화] 오래된 것부터\n${chat.join('\n')}` : '') + `\n\n계기: ${triggerKo(report?.trigger)}. 다음 할 일을 정하기 전에 무엇을 찾아볼지 정한다.`;
   return { system, turn };
 }
 // the memory index split at its game-knowledge section (it depends only on the view): { mem, game }. Review 1 F4: this
@@ -586,31 +676,61 @@ export function splitIndex(text) {
 }
 // o:keys by number (then text)
 const byKey = (a, b) => (+a.slice(2) || 0) - (+b.slice(2) || 0) || (a < b ? -1 : a > b ? 1 : 0);
+function listedObject(game, id) {
+  if (typeof id !== 'string' || !id.startsWith('o:') || id === 'o:6000') return null;
+  const node = game.nodes[id];
+  return node?.type === 'PlayerType' ? null : node;
+}
 export function nameList(ctx) {
   const g = ctx.game, view = ctx.view, out = [];
   if (!g || !view) return '';
   for (const k of [...view.open].sort(byKey)) {
-    const n = g.nodes[k];
-    if (!k.startsWith('o:') || !n || k === 'o:6000' || n.type === 'PlayerType') continue;
+    const n = listedObject(g, k);
+    if (!n) continue;
     out.push(`${k} ${kg.nameOf(g, k)}${n.en ? ` / ${n.en}` : ''}${view.stations?.has(k) ? ' (제작대)' : ''}`);
   }
   return out.join('\n');
 }
+// Both stores yield ended attempts in record order. Keep only the newest distinct keys that can be queried together.
+function replantHint({ store, game, view }) {
+  const recent = [];
+  for (const u of store.runs()) {
+    if (!u.run || typeof u.key !== 'string') continue;
+    let key = 'g:farm';
+    if (u.key !== 'farm') {
+      if (!u.key.startsWith('farm:') || typeof u.item !== 'string') continue;
+      const id = game?.byName?.get(u.item);
+      const name = listedObject(game, id)?.name;
+      if (name !== u.item || !/^[A-Za-z][A-Za-z0-9_]*$/.test(name) || u.key !== 'farm:' + name
+        || (!view?.open?.has(id) && !store.has(id))) continue;
+      key += ':' + name;
+    }
+    const i = recent.indexOf(key);
+    if (i === 0) continue;
+    if (i > 0) recent.splice(i, 1);
+    recent.unshift(key);
+    if (recent.length > MEM_MAX) recent.pop();
+  }
+  if (!recent.length || (recent.length === 1 && recent[0] === 'g:farm'))
+    return '[농사 위치] 지난 수확지는 {"q":"goal","key":"g:farm"}으로 먼저 확인한다. 성공한 칸은 농사 실행 기록에 있다.';
+  return '[농사 위치] 수확과 그 뒤의 심기가 서로 다른 실행일 수 있다. 최근 농사 목표를 각각 {"q":"goal","key":"목표 키"}로 확인한다. ' + recent.join(', ');
+}
 // the call's two parts (memcache): system = instruction + the index's game section + names; turn = the memory index
-// without its game section + the chat lines before the utterance when on + "<host>(호스트): utt"
+// without its game section + earlier chat when on + a replant hint when needed + "<host>(호스트): utt"
 // all (B2, memFrontAll on): the one system of both turns; the turn stays the same bytes
-function opusParts(ctx, name, utt, { chat = [], all = false } = {}) {
+function queryParts(ctx, name, utt, { chat = [], all = false, replant = false } = {}) {
   const host = ctx.store.meta().hostName || '호스트';
   const { mem, game } = splitIndex(memoryIndex(ctx));
-  const system = (all ? opusSystemAll : opusSystem)(name, { game, names: nameList(ctx), ...(ctx.memTime === true ? { time: true } : {}) });
-  const turn = mem + (chat.length ? `\n\n[바로 앞 대화] 오래된 것부터\n${chat.join('\n')}` : '') + `\n\n${host}(호스트): ${utt}`;
+  const system = (all ? querySystemAll : querySystem)(name, { game, names: nameList(ctx), ...(ctx.memTime === true ? { time: true } : {}) });
+  const hint = replant ? '\n\n' + replantHint(ctx) : '';
+  const turn = mem + (chat.length ? `\n\n[바로 앞 대화] 오래된 것부터\n${chat.join('\n')}` : '') + hint + `\n\n${host}(호스트): ${utt}`;
   return { system, turn };
 }
 // Standalone callers also pass index-only replay contexts.
 const replaySituationParts = (ctx, ...args) => situationParts(withMemoryStore(ctx), ...args);
-const replayOpusParts = (ctx, ...args) => opusParts(withMemoryStore(ctx), ...args);
-export { replaySituationParts as situationParts, replayOpusParts as opusParts };
-export function opusTurn(ctx, utt, opt = {}) { return replayOpusParts(ctx, '', utt, opt).turn; }
+const replayQueryParts = (ctx, ...args) => queryParts(withMemoryStore(ctx), ...args);
+export { replaySituationParts as situationParts, replayQueryParts as queryParts };
+export function queryTurn(ctx, utt, opt = {}) { return replayQueryParts(ctx, '', utt, opt).turn; }
 export const sysHash = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 8);
 export { firstJson } from './recall-loop.mjs';
 // C: every top-level JSON object in the text, in order (```json fences dropped; text between them skipped)
@@ -667,7 +787,7 @@ export function splitQueries(answer) {
 }
 
 // a counting gate: at most `max` at once; acquire(ms) gives up after ms (resolves false). max: a number, or (B2) a
-// function read at every acquire and release (OPUS.MAX_ALL while memFrontAll is on)
+// function read at every acquire and release (QUERY_GEN.MAX_ALL while memFrontAll is on)
 export function slots(max) {
   let used = 0; const wait = [];
   const cap = typeof max === 'function' ? max : () => max;
@@ -742,6 +862,7 @@ const ENTRY_RE = /^(\[e:\d+\]|\[r:[^\]\s]+\] |- )/, OWN_OVER_RE = /^- (외 |\(�
 // middle cut with the ids it held (e:, r:, g:) named so it can be followed. Counted entries only (the B1 / B4 sections are
 // memgraph's, capped there). MEM_FRONT_ENTRY_MAX / memFrontEntryMax; 0 / off: none.
 export const ENTRY_MAX = 1500;
+const ENTRY_BOUNDARY = /[\s,;→·]/;
 const ENTRY_HEAD = 900, ENTRY_TAIL = 300, ID_RE = /\b(?:e:\d+|r:[\w.:-]+|g:[\w:.-]+)/g;
 export function capEntry(e, max = ENTRY_MAX, recallOk = true) {
   const t = e.join('\n');
@@ -749,7 +870,7 @@ export function capEntry(e, max = ENTRY_MAX, recallOk = true) {
   // review-merge 하-2: cut at a token boundary (a space, "," ";" "→" "·"), never inside an id (e:12345 → e:12 would
   // name another event): the head ends before its last boundary, the tail starts after its first one
   const h0 = Math.min(ENTRY_HEAD, Math.floor(max * 0.6)), t0 = t.length - Math.min(ENTRY_TAIL, Math.floor(max * 0.2));
-  const BND = /[\s,;→·]/;
+  const BND = ENTRY_BOUNDARY;
   let head = h0; while (head > h0 - 120 && head > 0 && !BND.test(t[head - 1])) head--; if (!BND.test(t[head - 1] || ' ')) head = h0;
   let tl = t0; while (tl < t0 + 120 && tl < t.length && !BND.test(t[tl - 1])) tl++; if (!BND.test(t[tl - 1] || ' ')) tl = t0;
   const tail = t.length - tl;
@@ -846,8 +967,49 @@ export function capParts(head, parts, max = INJECT_MAX, kinds = [], recallOk = t
   const text = [h, ...out.filter((x) => x !== '')].join('\n');
   return { text: text.length > max ? text.slice(0, max) : text, cut };
 }
+// If new progress displaced a failure, preserve the original entries. Only whole additions that
+// fit in the remaining room survive. The ordinary caps still decide which rows can be shown.
+function withProgressBudget(row, space) {
+  let text = '', from = 0;
+  const spans = [];
+  for (const [a, b] of row.spans) {
+    text += row.text.slice(from, a);
+    if (b - a <= space) {
+      spans.push([text.length, text.length + b - a]);
+      text += row.text.slice(a, b);
+      space -= b - a;
+    }
+    from = b;
+  }
+  text += row.text.slice(from);
+  return { text, spans };
+}
+function reserveFailureRows(row, fit, room, capped, store) {
+  const shown = new Set(capped.text.split('\n'));
+  const lostFailure = row.text.split('\n').some(line => {
+    const id = /^\[e:(\d+)\] /.exec(line);
+    if (!id || shown.has(line)) return false;
+    const event = store.row(+id[1]);
+    return event?.kind === 'act' && event.res === 'fail';
+  });
+  if (!lostFailure) return null;
+  let kept = withProgressBudget(row, 0), result = fit(kept.text);
+  const ids = text => new Set(text.match(/^\[e:\d+\] /gm));
+  const required = [...ids(result.capped.text)];
+  const keepsRows = text => { const present = ids(text); return required.every(id => present.has(id)); };
+  if (keepsRows(capped.text)) return null;
+  const extra = withProgressBudget(row, room - result.capped.text.length);
+  if (extra.spans.length) {
+    const candidate = fit(extra.text);
+    if (keepsRows(candidate.capped.text)) { kept = extra; result = candidate; }
+  }
+  result.capped.cut += row.text.length - kept.text.length;
+  Object.assign(row, kept);
+  return result;
+}
+
 // B2 opt: situation (the trigger in Korean: the block is about the next decision, not the host's words), fallback (the
-// code's default queries after an Opus failure). Without opt: the bytes of before.
+// code's default queries when query generation fails). Without opt: the bytes of before.
 export function blockOf(queries, text, recallOk = true, { situation = '', fallback = false, code = false } = {}) {
   let qs = queries.map((q) => JSON.stringify(q)).join(' ');
   if (qs.length > QUERY_HEAD_MAX) qs = qs.slice(0, QUERY_HEAD_MAX - 1) + '…';
@@ -866,19 +1028,18 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
   const mark = (f) => !!logsDir && fs.existsSync(path.join(logsDir, f));
   // B2: every upper-LLM call (MEM_FRONT_ALL=0 wins over config memFrontAll:true; the file turns it off without a restart)
   const allOn = () => env.MEM_FRONT_ALL !== '0' && (env.MEM_FRONT_ALL === '1' || cfg.memFrontAll === true) && !mark('mem-front-all.off');
-  // B2 on the host's words alone (user 11-15, gate-sim: the non-speech path waits for a decision; these are needed either
-  // way): the one system with the new links, the count cap and safety net, the fallback queries, the Opus limit and
-  // OPUS.MAX_ALL. MEM_FRONT_NEW=1 / config memFrontNew:true (MEM_FRONT_NEW=0 wins; logs/mem-front-new.off turns it off);
-  // memFrontAll turns it on too. Off (default): every byte as before.
-  // the code path (user 11-15 "(나)에 (다)"): MEM_FRONT_CODE=1 / config memFrontCode:true / logs/mem-front-code.off;
-  // memFrontAll (the Celeris + Opus situation path, kept off by default) wins when both are on
+  // For speech, memFrontNew enables the shared prompt, count caps, safety net, fallback queries,
+  // configurable query timeout and QUERY_GEN.MAX_ALL. MEM_FRONT_NEW=0 overrides the memFrontNew setting.
+  // logs/mem-front-new.off disables that setting. Both memFrontAll and memFrontCode imply memFrontNew.
+  // For non-speech reports, memFrontAll uses the gate and query model and takes precedence over
+  // memFrontCode, which selects queries locally.
   const codeOn = () => env.MEM_FRONT_CODE !== '0' && (env.MEM_FRONT_CODE === '1' || cfg.memFrontCode === true) && !mark('mem-front-code.off');
   const codeTriggers = (() => { const raw = env.MEM_FRONT_CODE_TRIGGERS !== undefined && env.MEM_FRONT_CODE_TRIGGERS !== '' ? env.MEM_FRONT_CODE_TRIGGERS : cfg.memFrontCodeTriggers; const l = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,\s]+/) : null; return l ? l.map(String).filter(Boolean) : [...CODE_TRIGGERS]; })();
   const newOn = () => allOn() || codeOn() || (env.MEM_FRONT_NEW !== '0' && (env.MEM_FRONT_NEW === '1' || cfg.memFrontNew === true) && !mark('mem-front-new.off'));
-  const opusSlots = slots(() => newOn() ? OPUS.MAX_ALL : OPUS.MAX);
+  const querySlots = slots(() => newOn() ? QUERY_GEN.MAX_ALL : QUERY_GEN.MAX);
   const hasKey = readKey ? !!celerisKeyOf() : null;
   const gateFn = gate || celerisGate;
-  const callOpus = call || (async () => ({ ok: false, text: '', ms: 0, err: '호출 없음' }));
+  const callQueryModel = call || (async () => ({ ok: false, text: '', ms: 0, err: '호출 없음' }));
   // MEM_FRONT=0 wins over config memFront:true; MEM_FRONT=1 or memFront:true turns it on
   const on = () => env.MEM_FRONT !== '0' && (env.MEM_FRONT === '1' || cfg.memFront === true) && !mark('mem-front.off');
   const chatOn = () => env.MEM_FRONT_CHAT !== '0' && cfg.memFrontChat !== false && !mark('mem-front-chat.off');
@@ -904,10 +1065,12 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
   const parallel = env.MEM_FRONT_PARALLEL !== undefined && env.MEM_FRONT_PARALLEL !== '' ? env.MEM_FRONT_PARALLEL === '1' : cfg.memFrontParallel === true;   // off by default (user 11-15)
   const fallbackOn = env.MEM_FRONT_FALLBACK !== undefined && env.MEM_FRONT_FALLBACK !== '' ? env.MEM_FRONT_FALLBACK !== '0' : cfg.memFrontFallback !== false;
   const sitReuseMs = num('MEM_FRONT_SIT_REUSE_SEC', 'memFrontSitReuseSec', SIT.REUSE_MS / 1000, (v) => v >= 0 && v <= 3600) * 1000;
-  // the Opus call's limit while memFrontAll is on (MEM_FRONT_OPUS_SEC / memFrontOpusSec, 3..30 s; default OPUS.TIMEOUT_MS):
-  // the real runs of 11-15 hit 8 s in 2 to 6 of 22 calls; the user weighs the wait against the fallback queries. Off: 8 s
-  const opusMsAll = num('MEM_FRONT_OPUS_SEC', 'memFrontOpusSec', OPUS.TIMEOUT_MS / 1000, (v) => v >= 3 && v <= 30) * 1000;
-  const opusMs = () => newOn() ? opusMsAll : OPUS.TIMEOUT_MS;
+  // MEM_FRONT_QUERY_SEC / memFrontQuerySec sets the query timeout when newOn() is true (3..30 s).
+  // Otherwise the timeout is QUERY_GEN.TIMEOUT_MS.
+  // Environment overrides config. Within each source prefer the current name over its legacy alias.
+  const querySec = Number(env.MEM_FRONT_QUERY_SEC ?? env.MEM_FRONT_OPUS_SEC ?? cfg.memFrontQuerySec ?? cfg.memFrontOpusSec);
+  const queryTimeoutMs = querySec >= 3 && querySec <= 30 ? querySec * 1000 : QUERY_GEN.TIMEOUT_MS;
+  const queryLimitMs = () => newOn() ? queryTimeoutMs : QUERY_GEN.TIMEOUT_MS;
   // B2 count cap (user 11-15): entries per section per query kind (MEM_FRONT_N "about:8,near:30" / config memFrontN
   // {about: 8, …}; a kind set to off / -1: not counted); the character cap only as the safety net, logged when it cuts
   // (MEM_FRONT_SAFE_MAX / memFrontSafeMax, default SAFE_MAX; 0 / off: none; under 1000: the default). Both act while
@@ -936,14 +1099,14 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
   // MEM_FRONT_GATE_DECISION=0 wins over the config; logs/mem-front-gate-decision.off turns it off without a restart
   const gateDecOn = () => env.MEM_FRONT_GATE_DECISION !== '0' && (env.MEM_FRONT_GATE_DECISION === '1' || cfg.memFrontGateDecision === true) && !mark('mem-front-gate-decision.off');
   const settings = { gate_n: gateN, past_t: T.p, game_t: T.g, gate_who: gateWho, gate_chat: gateChatN, reuse_s: reuseMs / 1000 };
-  const allSettings = { sit_past_t: TS.p, sit_game_t: TS.g, parallel, fallback: fallbackOn, sit_reuse_s: sitReuseMs / 1000, opus_max: OPUS.MAX_ALL, opus_s: opusMsAll / 1000, count_n: Object.fromEntries(Object.entries(countN).map(([k, v]) => [k, v === Infinity ? 'off' : v])), safe_max: safeMax === Infinity ? 'off' : safeMax, entry_max: entryMax === Infinity ? 'off' : entryMax };
+  const allSettings = { sit_past_t: TS.p, sit_game_t: TS.g, parallel, fallback: fallbackOn, sit_reuse_s: sitReuseMs / 1000, query_gen_max: QUERY_GEN.MAX_ALL, query_gen_s: queryTimeoutMs / 1000, count_n: Object.fromEntries(Object.entries(countN).map(([k, v]) => [k, v === Infinity ? 'off' : v])), safe_max: safeMax === Infinity ? 'off' : safeMax, entry_max: entryMax === Infinity ? 'off' : entryMax };
   const status = () => ({ key: hasKey, max: injectMax === Infinity ? 'off' : injectMax, ...settings, ...(gateDecOn() ? { gate_decision: true } : {}), ...(newOn() ? { new: true, ...(allOn() ? { all: true } : {}), ...(codeOn() ? { code: true, code_triggers: codeTriggers } : {}), ...allSettings } : {}) });
   const logFile = logsDir ? path.join(logsDir, 'front.jsonl') : null;
   const write = (o) => { if (!logFile) return; try { fs.appendFileSync(logFile, JSON.stringify({ t: new Date().toISOString(), ...o }) + '\n'); } catch { /* the log never stops a decision */ } };
   // a host_said decision the front did not run on (no memory context, the connection closed): one line. B2 (on): any
   // decision the situation path would have run on, too
-  const skip = ({ member, world, reportId, report, why }) => {
-    const utt = hostUtterance(report, member, members);
+  const skip = ({ member, world, reportId, report, goalFacts = null, eventsFacts = null, side = null, why }) => {
+    const utt = hostUtterance(report, member, members, { goalFacts, eventsFacts, side });
     if (utt) write({ member, world, report_id: reportId, utt: utt.slice(0, 300), skipped: why, ...(newOn() ? { mode: 'speech', trigger: report?.trigger } : {}) });
     else if ((allOn() ? !SIT_SKIP.has(report?.trigger) : codeOn() && codeTriggers.includes(report?.trigger)) && report?.trigger) write({ member, world, report_id: reportId, mode: allOn() ? 'situation' : 'code', trigger: report.trigger, skipped: why });
   };
@@ -971,84 +1134,79 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
     return { p, shared: false };
   }
   const gateLog = (g, b) => ({ past: +(g.pPast ?? 0).toFixed(3), game: +(g.pGame ?? 0).toFixed(3), ps: g.ps, gate_n: g.n, gate_got: g.got, past_sd: g.sdPast === undefined ? undefined : +g.sdPast.toFixed(3), game_sd: g.sdGame === undefined ? undefined : +g.sdGame.toFixed(3), gate_ms: g.ms, gate_err: g.err || undefined, gate_shared: b.shared || undefined });
-  // D: the decision (verdict + Opus queries) of a member's host line, kept REUSE_MS for the same words again
+  // Keep the gate verdict and generated queries for a repeated host line for REUSE_MS.
   const memo = new Map();   // world|member|words -> { t, reportId, p: Promise<decision | null> }
   const normUtt = (s) => String(s).normalize('NFC').toLowerCase().replace(/\s+/g, ' ').replace(/[\s.!?~…]+$/, '').trim();
 
-  // one Opus call on built parts → { ok, qs, why } with the log fields written into L (the order of before);
-  // ok false: busy, a failed call or no query list in the answer (L.opus_err says which)
-  async function askOpus(system, turn, L, signal = null) {
+  // Generate queries from the system prompt and turn. Return { ok, qs, why } and write the log fields into L.
+  // ok false: busy, a failed call or no query list in the answer (L.query_gen_err says which)
+  async function askQueries(system, turn, L, signal = null) {
     Object.assign(L, { sys_chars: system.length, sys_hash: sysHash(system), turn_chars: turn.length });
-    if (signal?.aborted) { L.opus_err = 'aborted'; return { ok: false }; }
-    const tw = now(), lim = opusMs();
-    const got = await opusSlots.acquire(lim - OPUS.MIN_LEFT_MS);
+    if (signal?.aborted) { L.query_gen_err = 'aborted'; return { ok: false }; }
+    const tw = now(), lim = queryLimitMs();
+    const got = await querySlots.acquire(lim - QUERY_GEN.MIN_LEFT_MS);
     L.wait_ms = now() - tw;
-    if (!got) { L.opus_err = 'busy'; return { ok: false }; }
-    if (signal?.aborted) { opusSlots.release(); L.opus_err = 'aborted'; return { ok: false }; }
+    if (!got) { L.query_gen_err = 'busy'; return { ok: false }; }
+    if (signal?.aborted) { querySlots.release(); L.query_gen_err = 'aborted'; return { ok: false }; }
     const left = lim - L.wait_ms;
-    if (left < OPUS.MIN_LEFT_MS) { opusSlots.release(); L.opus_err = 'busy'; return { ok: false }; }
+    if (left < QUERY_GEN.MIN_LEFT_MS) { querySlots.release(); L.query_gen_err = 'busy'; return { ok: false }; }
     let r;
-    try { r = await callOpus(system, turn, left, signal ? { signal } : undefined); } finally { opusSlots.release(); }
-    L.opus_ms = r.ms; if (r.usage) L.opus_usage = r.usage;
-    if (!r.ok) { L.opus_err = r.err; if (r.detail_raw) L.opus_err_raw = r.detail_raw; return { ok: false }; }
-    L.opus_raw = String(r.text).slice(0, 600);   // C
+    try { r = await callQueryModel(system, turn, left, signal ? { signal } : undefined); } finally { querySlots.release(); }
+    L.query_gen_ms = r.ms; if (r.usage) L.query_gen_usage = r.usage;
+    if (!r.ok) { L.query_gen_err = r.err; if (r.detail_raw) L.query_gen_err_raw = r.detail_raw; return { ok: false }; }
+    L.query_gen_raw = String(r.text).slice(0, 600);   // C
     const objs = allJson(r.text);
     const sq = splitQueries(objs);
-    if (!sq) { L.opus_err = 'parse'; return { ok: false }; }
-    if (objs.length > 1) L.opus_objects = objs.length;
-    if (sq.all > sq.mq.length + sq.kq.length) L.opus_over = sq.all - sq.mq.length - sq.kq.length;   // over MEM_MAX / K_MAX
+    if (!sq) { L.query_gen_err = 'parse'; return { ok: false }; }
+    if (objs.length > 1) L.query_gen_objects = objs.length;
+    if (sq.all > sq.mq.length + sq.kq.length) L.query_gen_over = sq.all - sq.mq.length - sq.kq.length;   // over MEM_MAX / K_MAX
     return { ok: true, qs: [...sq.mq, ...sq.kq], why: String(objs.find((o) => o.why)?.why || '').slice(0, 200) };
   }
 
-  // the verdict and the Opus queries for one host line → { v, qs: null (no Opus answer) | [...], why, keep } with the
-  // log fields written into L; keep: a decision worth using again (the gate answered; no Opus failure).
+  // Return the gate verdict and generated queries for one host line. A null qs means no query response.
+  // Keep the decision for reuse if the gate answered and any requested query generation succeeded.
   // all (B2): the one system of both turns
-  async function decide({ member, name, ctx, report, utt, host, L, all = false, signal = null }) {
-    const gateChat = gateChatN > 0 ? chatLines(report, utt, gateChatN) : [];
-    const decision = gateDecOn() ? decisionLine(report) : '';
+  async function decide({ member, name, ctx, report, side, utt, host, replant, L, all = false, signal = null }) {
+    const gateChat = gateChatN > 0 ? chatLinesFromValidated(side.events, utt, gateChatN) : [];
+    const decision = gateDecOn() ? decisionLineFromValidated(side.goal) : '';
     const req = gateRequest({ member: gateWho === 'name' ? (name || member) : member, host, utt, neutral: gateWho === 'neutral', chat: gateChat, decision });
     const b = gateBatch(req);
     const g = await b.p;
     const v = verdict(g, utt, T);
     Object.assign(L, { ...gateLog(g, b), gate_who: gateWho === 'id' ? undefined : gateWho, gate_chat: gateChat.length || undefined, gate_decision: decision ? true : undefined, need: v.need, why: v.why, word: v.wordPass || undefined });
     if (!v.need) return { v, qs: null, keep: g.ok };
-    const chat = chatOn() ? chatLines(report, utt) : [];
+    const chat = chatOn() ? chatLinesFromValidated(side.events, utt) : [];
     L.chat_lines = chat.length;
-    // review 1 F1: the two parts are built before a slot is taken — a throw here (memoryIndex, nameList) goes to the
-    // catch below holding no slot (built after acquire and outside its try, two throws left every later call busy)
-    const { system, turn } = opusParts(ctx, name, utt, { chat, all });
-    const o = await askOpus(system, turn, L, signal);
+    // Build prompt parts before acquiring a query slot so errors here never leak a slot.
+    const { system, turn } = queryParts(ctx, name, utt, { chat, all, replant });
+    const o = await askQueries(system, turn, L, signal);
     if (!o.ok) return { v, qs: null, keep: false, failed: true };
     return { v, qs: o.qs, why: o.why, keep: g.ok };
   }
-  // B2: the same for a situation. Default (sequential, user 11-15): the gate, then Opus only on "need" / gate error.
-  // memFrontParallel (D1, off by default): the gate and Opus start together; a "no" drops the Opus answer (its
-  // call runs to its end in the background and gives its slot back; its fields are not logged), else the front waits for
-  // it. Serial: the gate, then Opus when needed.
-  async function decideSit({ member, name, ctx, report, vitalsFacts = null, L, signal = null }) {
-    const reqs = situationRequests(gateWho === 'name' ? (name || member) : member, report, gateN);
-    // the parts before any slot is held (review 1 F1); sequential: only when the gate says need
-    const chat = chatOn() ? chatLines(report, '') : [];
-    const partsOf = () => situationParts(ctx, name, report, { chat, vitalsFacts });
+  // Situation gate + query-gen flow (sequential by default; parallel starts queries alongside the gate and drops on "no").
+  async function decideSit({ member, name, ctx, report, side, L, signal = null }) {
+    const reqs = situationRequests(gateWho === 'name' ? (name || member) : member, report, gateN, { side });
+    const chat = chatOn() ? chatLinesFromValidated(side.events, '') : [];
+    const partsOf = () => situationParts(ctx, name, report, { chat, side });
     const O = {};
-    const opusP = parallel ? (() => { const p = partsOf(); return askOpus(p.system, p.turn, O, signal); })() : null;
-    if (opusP) opusP.catch(() => {});   // a throw in the dropped call is not unhandled
+    const queryPromise = parallel ? (() => { const p = partsOf(); return askQueries(p.system, p.turn, O, signal); })() : null;
+    if (queryPromise) queryPromise.catch(() => {});   // a throw in the dropped call is not unhandled
     const b = gateBatch(reqs);
     const g = await b.p;
     const v = verdictSit(g, TS);
     Object.assign(L, { ...gateLog(g, b), gate_flip: Math.floor(gateN / 2) || undefined, need: v.need, why: v.why, parallel: parallel || undefined });
-    if (!v.need) { if (opusP) L.parallel_drop = true; return { v, qs: null, keep: g.ok }; }
+    if (!v.need) { if (queryPromise) L.parallel_drop = true; return { v, qs: null, keep: g.ok }; }
     L.chat_lines = chat.length;
     const tw = now();
-    const o = await (opusP || (() => { const p = partsOf(); return askOpus(p.system, p.turn, O, signal); })());
-    if (opusP) L.opus_wait_ms = now() - tw;   // how long the front waited for Opus after the gate
+    const o = await (queryPromise || (() => { const p = partsOf(); return askQueries(p.system, p.turn, O, signal); })());
+    if (queryPromise) L.query_gen_wait_ms = now() - tw;   // time spent waiting for queries after the gate
     Object.assign(L, O);
     if (!o.ok) return { v, qs: null, keep: false, failed: true };
     return { v, qs: o.qs, why: o.why, keep: g.ok };
   }
   // B2 ③: the decision of a situation, kept SIT.REUSE_MS for the same situation again (a resend, a retry)
   const sitMemo = new Map();   // world|member|goal|why|step|order -> { t, reportId, trigger, p }
-  const sitKey = (world, member, r) => [world, member, goalTextOf(r) || r.goal?.text || '', r.why_ended || '', planLine(r.plan, 400), r.host_order?.id ?? ''].map(String).join('|');
+  const sitKey = (world, member, r, gf) => [world, member, goalTextOf(r) || r.goal?.text || '', r.why_ended || '', planLine(r.plan, 400), gf?.known && gf.latest_order_id > 0 ? gf.latest_order_id : ''].map(String).join('|');
 
   // a decision (memo'd) → { d, reused } with L filled; the memo entry is settled with the decision when it is kept
   async function decided(map, key, ms, reportId, L, sameAs, fn) {
@@ -1069,24 +1227,35 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
   }
 
   // returns { block: '' | text, log }; never throws. recallOk false: this decision cannot search (the block says nothing of recall)
-  async function run({ member, name, world, reportId, ctx: inputCtx, report, gearFacts = null, vitalsFacts = null, recallOk = true, signal = null }) {
+  async function run({ member, name, world, reportId, ctx: inputCtx, report, goalFacts = null, eventsFacts = null, gearFacts = null, vitalsFacts = null, side = null, recallOk = true, signal = null, farmSummaries = null }) {
     const ctx = withMemoryStore(inputCtx);
     const t0 = now();
     const L = { member, world, report_id: reportId };
     try {
-      const all = allOn(), nw = newOn();   // nw: the B2 changes of the host's words (all and code imply it)
-      const utt = hostUtterance(report, member, members);   // the words this member got (host_order, else a line to it)
+      const all = allOn(), nw = newOn();
+      const S0 = isSideBundle(side) ? side : makeSideBundle({
+        stock: null,
+        goal: readGoalFacts(goalFacts),
+        events: readEventsFacts(eventsFacts, report),
+        gear: readGearFacts(gearFacts),
+        vitals: readVitalsFacts(vitalsFacts),
+        world: null,
+        obs: null,
+      });
+      const gf = S0.goal;
+      const speech = hostSpeech(report, member, gf, S0.events);
+      const utt = speech?.text ?? '';
       const trigger = report?.trigger;
-      // code (all off): a report that is not the host's words, on CODE_TRIGGERS only — the code's queries, no gate, no Opus
+      // In code mode, use local queries for selected non-speech triggers and skip both model calls.
       const code = !utt && !all && codeOn() && !!trigger && codeTriggers.includes(trigger) && !SIT_SKIP.has(trigger);
       // off: only the host's words. all: every report but the skipped triggers. code: the code triggers
       if (!ctx || (!utt && !code && (!all || !trigger || SIT_SKIP.has(trigger)))) return { block: '', log: null };
       const sit = !utt;
       if (nw) Object.assign(L, { mode: code ? 'code' : sit ? 'situation' : 'speech', trigger });
       const host = ctx.store.meta().hostName || '호스트';
-      let d, prev;
+      let d, prev, wantTiles = false, replant = false;
       if (code) {
-        const cq = codeQueries(report, { game: ctx.game, triggers: codeTriggers, gearFacts, vitalsFacts });
+        const cq = codeQueries(report, { game: ctx.game, triggers: codeTriggers, side: S0 });
         d = { v: { need: cq.length > 0, why: 'code' }, qs: cq, code: true };
         Object.assign(L, { need: d.v.need, why: 'code' });
       } else if (!sit) {
@@ -1094,40 +1263,75 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
         // E: a line for other members only — nothing to look up for this one
         const others = namesOthers(utt, member, members);
         if (others) { L.skipped = 'names-other'; L.to = others; L.total_ms = now() - t0; write(L); return { block: '', log: L }; }
+        wantTiles = wantTilesFor(report, member, members, { addressedText: utt, signal });
+        replant = wantTiles && speech.addressed && replantOnly(utt, member, members);
         // D: the same words again within the window → the earlier decision (waited for when still running)
-        // review 1 F2: with the host_order id when the words are that order's (a resend of the same order is reused; the
-        // host saying the same words anew gets a new id); without one, the words alone
-        const oid = report.host_order?.id != null && String(report.host_order.text || '').trim() === utt ? report.host_order.id : '';
+        const latestOrder = latestOrderOf(gf);
+        const oid = latestOrder && String(latestOrder.text || '').trim() === utt ? latestOrder.id : '';
         const mk = `${world}|${member}|${oid}|${normUtt(utt)}`;
-        ({ d, prev } = await decided(memo, mk, reuseMs, reportId, L, () => true, () => decide({ member, name, ctx, report, utt, host, L, all: nw, signal })));
-        if (prev) Object.assign(L, { past: d.L.past, game: d.L.game, need: d.v.need, why: d.v.why, word: d.v.wordPass || undefined, reuse: { report_id: prev.reportId, ago_ms: now() - prev.t, opus: !!d.qs } });
+        ({ d, prev } = await decided(memo, mk, reuseMs, reportId, L, () => true, () => decide({ member, name, ctx, report, side: S0, utt, host, replant, L, all: nw, signal })));
+        if (prev) Object.assign(L, { past: d.L.past, game: d.L.game, need: d.v.need, why: d.v.why, word: d.v.wordPass || undefined, reuse: { report_id: prev.reportId, ago_ms: now() - prev.t, queries: !!d.qs } });
       } else {
-        // B2 ③: the same situation again (the same trigger, or a retry of it)
-        ({ d, prev } = await decided(sitMemo, sitKey(world, member, report), sitReuseMs, reportId, L, (p) => p.trigger === trigger || trigger === 'retry', () => decideSit({ member, name, ctx, report, vitalsFacts, L, signal })));
-        if (prev) Object.assign(L, { past: d.L.past, game: d.L.game, need: d.v.need, why: d.v.why, reuse: { report_id: prev.reportId, ago_ms: now() - prev.t, opus: !!d.qs, trigger: prev.trigger } });
+        // Reuse recent situation decision for the same trigger or a retry of it.
+        ({ d, prev } = await decided(sitMemo, sitKey(world, member, report, gf), sitReuseMs, reportId, L, (p) => p.trigger === trigger || trigger === 'retry', () => decideSit({ member, name, ctx, report, side: S0, L, signal })));
+        if (prev) Object.assign(L, { past: d.L.past, game: d.L.game, need: d.v.need, why: d.v.why, reuse: { report_id: prev.reportId, ago_ms: now() - prev.t, queries: !!d.qs, trigger: prev.trigger } });
       }
       if (signal?.aborted) { L.total_ms = now() - t0; write(L); return { block: '', log: L }; }
       let qs = d.v.need ? d.qs : null, fallback = false;
-      // B2 (design 1-5): Opus failed → the code's default queries for the trigger (on only)
-      if (nw && fallbackOn && d.v.need && !qs && d.failed) { qs = fallbackQueries(report, { host, speech: !sit, utt: sit ? '' : utt, game: ctx?.game || null, gearFacts, vitalsFacts }); fallback = qs.length > 0; if (fallback) L.fallback = true; }
+      // If query generation failed, use default queries for this trigger when fallback is enabled.
+      if (nw && fallbackOn && d.v.need && !qs && d.failed) { qs = fallbackQueries(report, { host, speech: !sit, utt: sit ? '' : utt, game: ctx?.game || null, side: S0 }); fallback = qs.length > 0; if (fallback) L.fallback = true; }
       if (!d.v.need || !qs) { L.total_ms = now() - t0; write(L); return { block: '', log: L }; }
-      L.queries = qs; L.opus_why = (!fallback && d.why) || undefined;
+      L.queries = qs; L.query_gen_why = (!fallback && d.why) || undefined;
       if (!qs.length) { L.self_filtered = true; L.total_ms = now() - t0; write(L); return { block: '', log: L }; }
       const tq = now();
       // memall (review-B1 반영 확인 1): off, the old path (15k character cut) gets the old results only — without the B1 / B4
       // sections at their end, so the block is the one of before (the sections would take the old lines' share); on, the
       // sections come and capEntries keeps each one apart
-      const res = runQueries(ctx, qs, { maxQ: qs.length, ...(nw ? {} : { sections: false }) });
-      const { head, parts } = splitParts(res.text);
+      const summaries = farmSummaries && [];
+      const res = runQueries(ctx, qs, { maxQ: qs.length, sections: nw, autoSpeech: !sit, foldFarmGoals: replant, wantTiles, farmSummaries: summaries });
       const bo = sit || fallback ? { situation: sit ? triggerKo(trigger) : '', fallback, code: !!d.code } : undefined;
       const kinds = qs.map((q) => q.q);
       // B2 (on): the count cap per query kind first; the character cap is then only the safety net (safeMax, logged)
-      let ps = parts, counted = null;
       const tc = ctx.memTime === true ? { ...memTimeCut, now: nowMs(ctx) } : null;   // B12 U2-a (memTime on only)
-      if (nw) { counted = { dropped: 0, sections: 0, entry: 0 }; ps = parts.map((p, i) => { const c = capEntries(p, kinds[i], countN[kinds[i]] ?? Infinity, recallOk, entryMax, tc); counted.dropped += c.dropped; counted.sections += c.sections; counted.entry += c.entry_cut || 0; return c.text; }); }
       const max = nw ? safeMax : injectMax;
       const room = max - blockOf(qs, '', recallOk, bo).length;
-      const capped = capParts(head, ps, room, kinds, recallOk);
+      const fit = text => {
+        const { head, parts } = splitParts(text);
+        const counted = { dropped: 0, sections: 0, entry: 0 };
+        const ps = !nw ? parts : parts.map((p, i) => {
+          const c = capEntries(p, kinds[i], countN[kinds[i]] ?? Infinity, recallOk, entryMax, tc);
+          counted.dropped += c.dropped; counted.sections += c.sections; counted.entry += c.entry_cut || 0;
+          return c.text;
+        });
+        return { ps, counted, capped: capParts(head, ps, room, kinds, recallOk) };
+      };
+      let { ps, counted, capped } = fit(res.text);
+      if (summaries?.length) {
+        const row = summaries[0];
+        if (capped.cut) {
+          const restored = reserveFailureRows(row, fit, room, capped, ctx.store);
+          if (restored) ({ ps, counted, capped } = restored);
+        }
+        if (row.spans.length && capped.text !== row.text) {
+          // The cap can split a summary. Project the same cuts onto an equal-length copy with
+          // the entry boundaries intact. Keep only the surviving offsets for this decision.
+          let masked = '', from = 0;
+          for (const [a, b] of row.spans) {
+            masked += row.text.slice(from, a) + row.text.slice(a, b).replace(/./g, c => ENTRY_BOUNDARY.test(c) ? c : '■');
+            from = b;
+          }
+          const alternate = fit(masked + row.text.slice(from)).capped.text;
+          row.text = capped.text;
+          row.spans = [];
+          for (let i = 0; i < row.text.length; ) {
+            if (row.text[i] === alternate[i]) { i++; continue; }
+            const start = i++;
+            while (i < row.text.length && row.text[i] !== alternate[i]) i++;
+            row.spans.push([start, i]);
+          }
+        }
+        if (row.spans.length) farmSummaries.push(row);
+      }
       // memall (review-merge 중-3): the safety net cuts a part from its end, where the B1 / B4 sections are — say what it
       // cut: the old lines and the section lines (headers and entries) gone, so a lost 들은 말 section is seen in front.jsonl
       if (nw && capped.cut) {
@@ -1145,5 +1349,5 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
       return { block: '', log: L };
     }
   }
-  return { on, allOn, newOn, codeOn, chatOn, run, skip, status, slots: opusSlots };
+  return { on, allOn, newOn, codeOn, chatOn, run, skip, status, slots: querySlots };
 }

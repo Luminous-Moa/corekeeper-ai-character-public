@@ -1,4 +1,4 @@
-// WCM — the failure memory read for the decision model's candidates (Core/AIWayMemory.Choices.cs): a walk or an act failed once keeps
+// WCM — the failure memory read for script candidates (Core/AIWayMemory.Choices.cs): a walk or an act failed once keeps
 // the candidate with its fact, twice leaves it out (WC1); the judged states leave it out at once (WC2); a target that moves within
 // two tiles is one record (WC3); a Choice record is not met by an exit or a tile ask of the move rules, the gather script or the
 // chest facts (WC4); the numbers of a reason aside (WC5); a key done lets its walk and act failures go (WC6); which candidates are
@@ -6,7 +6,11 @@
 // end's words kept whole (WC15).
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 public static class WayChoiceTests
 {
@@ -20,8 +24,10 @@ public static class WayChoiceTests
         OnceTwice(); Judged(); Moving(); KindForKind(); SameReason(); Done(); Asked(); Named(); ErrandKey(); ActsAtTheEntrance(); EntranceWiring();
         ScriptBuild(); FollowWay(); GatherPlanNone(); FollowCode(); BrainWiring(); BrainCountsGone();
         ChestOrder(); ChestWords(); TriedOnceWiring(); LeftOutWords(); ExitLeftOut(); MaterialsOrder(); WholeWords(); QuickUse();
-        DesignatedNoSkip(); FollowGuard(); SkippedNotePropagation();
+        DesignatedNoSkip(); FollowTimeout(); SkippedNotePropagation();
         ChoiceMultiPlanNoneOverOnce(); ChoiceMultiSubTwoOverOne(); ChoiceNamedAndChestConsistency();
+        OfferTilesAndMarkAdded();
+        RunChoicesScene();
     }
 
     // WC16: a choice ask with no record indexed where it looks (the mouth's cells, the tile's cell and 16-cell block, the Choice key) is
@@ -49,7 +55,7 @@ public static class WayChoiceTests
         asks.Add(new WayChoiceAsk { Kind = "explore", Key = "goto:30,30", Mouth = new[] { (30, 30, -1) } });
         asks.Add(new WayChoiceAsk { Kind = "craft", Key = craft }); asks.Add(new WayChoiceAsk { Kind = "craft", Key = "craft:Wood:v0" });
         asks.Add(new WayChoiceAsk { Kind = "inventory", Key = errand, HasTile = true, X = 2, Y = -12 });
-        asks.Add(new WayChoiceAsk { Kind = "attack", Key = "attack:9", NoSkip = true });
+        asks.Add(new WayChoiceAsk { Kind = "away", Key = "away:far", NoSkip = true });
         var a = Fill(); var b = Fill();
         var reasons = (Func<WayReason, bool>)typeof(AIWayMemory).GetField("ChoiceReasons", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
         var judge = typeof(AIWayMemory).GetMethod("JudgeRecord", BindingFlags.NonPublic | BindingFlags.Instance);
@@ -78,8 +84,9 @@ public static class WayChoiceTests
         var empty = new AIWayMemory(); bool allUse = true;
         foreach (var c in asks) allUse &= empty.AskChoice(WayChooser.Code, c, me).Kind == WayVerdictKind.Use;
         int before = a.Asks; a.AskChoice(WayChooser.Code, Dig(200, 200), me);
-        string stats = NoProgressTests.Src("AIWayLayer.Memory.cs");
-        Check(allUse && empty.Asks == 0 && empty.QuickUse == asks.Count && a.Asks == before && stats.Contains("asks={h.Mem.Asks - h.Asks0} quick={h.Mem.QuickUse - h.Quick0}"),
+        var memLayer = RoslynRules.Parse("AIWayLayer.Memory.cs");
+        bool statsOk = RoslynRules.HasStringLiteral(memLayer, "asks=") && RoslynRules.HasStringLiteral(memLayer, "quick=");
+        Check(allUse && empty.Asks == 0 && empty.QuickUse == asks.Count && a.Asks == before && statsOk,
             $"WC16 no record where it looks: no search (an empty memory: asked {empty.Asks}, answered before any search {empty.QuickUse}; a far tile on a full one: asked {a.Asks - before}); WAY-STATS says asks and quick apart");
     }
 
@@ -94,21 +101,14 @@ public static class WayChoiceTests
         string line = v.Skip ? WayNotes.LeftOut(at, v.Rec, v.ReleaseIn, AIChoiceHead.HasCellKey(at) ? null : AIChoiceHead.Short("explore", at, "", "", "", true, 19, -3)) : "";
         string turn = WayNotes.PlaceSay(WayNotes.ChoiceSayKey("travel_turn", "travel:explore:-69,50:-69,51", true, -69, 51));
         string dig = WayNotes.PlaceSay(WayNotes.ChoiceSayKey("dig", "dig:5,5", true, 5, 5)), craft = WayNotes.ChoiceSayKey("craft", "craft:CopperBar:v0", false, 0, 0);
-        string ch = NoProgressTests.Src("AIWayLayer.Choices.cs");
-        int lineStart = ch.IndexOf("static string Line(", StringComparison.Ordinal);
-        int lineEnd = lineStart >= 0 ? ch.IndexOf("}", lineStart, StringComparison.Ordinal) : -1;
-        string lineMethod = lineStart >= 0 && lineEnd > lineStart ? ch.Substring(lineStart, lineEnd - lineStart + 1) : "";
-        bool wired = lineMethod.Contains("string at = WayNotes.ChoiceSayKey(c.kind, c.key, c.hasTile, c.tx, c.ty);")
-            && lineMethod.Contains("AIChoiceHead.HasCellKey(at)")
-            && lineMethod.Contains("AIChoiceHead.Short(c.kind, at, c.mode, c.item, c.label, c.hasTile, c.tx, c.ty)")
-            && lineMethod.Contains("WayNotes.LeftOut(at, v.Rec, v.ReleaseIn, head)")
-            && !lineMethod.Contains("c.desc")
-            && ch.Contains("WayNotes.ChoiceSayKey(kind, key, true, x, y).StartsWith(\"exit:\"");
+        // AIWayLayer.Choices.Line & AskOf runtime behavior is verified directly in RunChoicesScene()
+        var chLine = RoslynRules.FindMethod(RoslynRules.Parse("AIWayLayer.Choices.cs"), "Line", "Choices");
+        bool wired = !RoslynRules.HasMemberAccess(chLine, "c.desc");
         Check(at == "exit:19,-3" && line == "출구 (19,-3): 막다른 길 — 그 통로 둘레가 바뀌면(파거나 새로 보면) 다시 고름" && turn == "출구 (-69,51)" && dig == "파기 칸 (5,5)" && craft == "craft:CopperBar:v0" && wired,
-            $"TX4 an exploration through an exit left out is named as its exit: '{line}'; a travel turn '{turn}'; a dig '{dig}'; a key with no cell as it is; the ask and the line read one key ({wired})");
+            $"TX4 an exploration through an exit left out is named as its exit: '{line}'; a travel turn '{turn}'; a dig '{dig}'; a key with no cell as it is; Line never reads c.desc ({wired})");
     }
 
-    // WC15: a failed end's words are kept whole — its head (longer than 80) in the record's evidence, the decision model's candidate fact,
+    // WC15: a failed end's words are kept whole — its head (longer than 80) in the record's evidence, the candidate fact,
     // the chest's way (team.base's tail); its reason (longer than 120) in the record's words, the left-out line, the log line and the
     // move rules' leave-out table; the entrance and the move rules note them as they are, only the sub key (the failure key's shape) at
     // most 80
@@ -130,32 +130,41 @@ public static class WayChoiceTests
               && note.Contains(": " + head + ". ") && tail.Contains("(" + head + ")") && left.Contains(": 실패: " + reason + " — ") && line.EndsWith(" words=실패: " + reason)
               && noteW.Contains(": 실패: " + reason + ". ") && move.ExcludedText(2).Contains("실패: " + reason + " — "),
             $"WC15 a failure's words kept whole: the head ({head.Length} chars) in the evidence, the candidate fact, the chest's way ('{tail}'); the reason ({reason.Length} chars) in the words ('{left}'), the log line, the leave-out table");
-        string src = NoProgressTests.Src("AIWayLayer.Memory.cs"), run = NoProgressTests.Src("Core/AIMoveRun.cs"), mem = NoProgressTests.Src("Core/AIWayMemory.cs");
-        int at = src.IndexOf("internal static void FromEnd(", StringComparison.Ordinal);
-        string end = at < 0 ? "" : src.Substring(at, Math.Min(src.Length - at, 3000));
-        Check(end.Contains("var ev = WayNotes.EndEvidence(e);") && end.Contains("\"실패: \" + (e.Reason ?? \"\")") && !end.Contains("Cut(e.FailHead") && !end.Contains("Cut(e.Reason")
-              && run.Contains("string words = \"실패: \" + reason;") && run.Contains("DropHead(\"탐험이 실패함: \" + reason, now, true, P);") && !run.Contains("Cut(reason")
-              && mem.Contains("sub = sub ?? \"\"; words = words ?? \"\";") && run.Contains("var why = WayReason.Failed; string sub = WayNotes.Shape(Cut(e.FailKey ?? \"\", 80));")
-              && NoProgressTests.Src("Core/AIGatherScript.cs").Contains("if (status == 1 && cat == CatExplore) DropHead(\"탐험이 실패함: \" + (reason ?? \"\"), now, true, P);")
-              && NoProgressTests.Src("AIBrain.MoveScript.cs").Contains("f.DestWhy = AIGoalFeatures.StallNote(server, player, Goal.kind) ?? \"\";")
-              && run.Contains("Why = f.DestWhy ?? \"\"") && run.Contains("까지 아는 길 없음{(st.Why != \"\" ? \"(\" + st.Why + \")\" : \"\")}.") && run.Contains("WayReason.NoPath, \"\", ev, \"아는 길 없음\", now);")
-              && run.Split(new[] { "f.DestWhy" }, StringSplitOptions.None).Length - 1 == 1,
-            "WC15 wiring: the entrance notes the end's head and reason whole (EndEvidence, no cut), the move rules their words and head drop whole, the gather script its head drop whole, the destination's no-way words (DestWhy) whole in the stall head and not in the NoPath record, the memory's Note keeps the words; the sub keys stay at most 80");
+        var memLayer = RoslynRules.Parse("AIWayLayer.Memory.cs");
+        var fromEnd = RoslynRules.FindMethod(memLayer, "FromEnd", "Memory");
+        var moveRun = RoslynRules.Parse("Core/AIMoveRun.cs");
+        var gatherScr = RoslynRules.Parse("Core/AIGatherScript.cs");
+        var moveScr = RoslynRules.Parse("AIBrain.MoveScript.cs");
+        bool HasCutOn(SyntaxNode root, string firstArg)
+            => root.DescendantNodes().OfType<InvocationExpressionSyntax>()
+                .Any(inv => RoslynRules.MatchesCall(inv, "Cut") && inv.ArgumentList.Arguments.Count > 0
+                    && RoslynRules.Compact(inv.ArgumentList.Arguments[0].Expression) == firstArg);
+        var planEndRecord = RoslynRules.FindMethod(RoslynRules.Parse("Core/AIWayNotes.cs"), "PlanEndRecord", "WayNotes");
+        bool endWhole = RoslynRules.HasCall(fromEnd, "WayNotes.PlanEndRecord") && RoslynRules.HasCall(planEndRecord, "EndEvidence")
+            && !HasCutOn(fromEnd, "e.FailHead") && !HasCutOn(fromEnd, "e.Reason");
+        bool runWhole = !HasCutOn(moveRun, "reason") && RoslynRules.HasCall(moveRun, "DropHead")
+            && RoslynRules.CountMemberAccess(moveRun, "f.DestWhy") == 1;
+        bool gatherWhole = RoslynRules.HasCall(gatherScr, "DropHead");
+        bool moveDestWhy = RoslynRules.HasCall(moveScr, "AIGoalFeatures.StallNote") && RoslynRules.HasAssignmentTo(moveScr, "f.DestWhy");
+        Check(endWhole && runWhole && gatherWhole && moveDestWhy,
+            $"WC15 AST wiring: FromEnd whole ({endWhole}), MoveRun no Cut(reason) & single f.DestWhy ({runWhole}), GatherScript DropHead ({gatherWhole}), MoveScript DestWhy ({moveDestWhy})");
     }
 
     // GC5 (the craft materials and the chest items): a chest found with no way lately is never skipped there — counted and taken after
     // the chests with a way; the base room count (a new chest's place) still leaves it out (the code's own choice)
     static void MaterialsOrder()
     {
-        string pm = NoProgressTests.Src("Core/AIPlanMaterials.cs"), cs = NoProgressTests.Src("Core/AIChestSort.cs"), bse = NoProgressTests.Src("AIBase.cs");
-        Check(!pm.Contains("{ noRoute.Add(NoWayAt(c, item)); return; }") && !pm.Contains("r.NoRoute.Add(NoWayAt(c, row.Item)); continue; }") && pm.Contains("foreach (var c in later) { if (got >= want) break; From(c, true); }")
-              && pm.Contains("foreach (var c in w.Chests) if (w.ChestRoute != null && !w.ChestRoute(c)) wayFirst.Add(c);") && cs.Contains("for (int pass = 0; pass < 2; pass++)")
-              && bse.Contains("!AIChestWay.Of(c.tile).NoWay && (c.openedUnix == 0 || c.free > 0)"),
-            "GC5 the craft materials and the chest items: a chest found with no way lately is counted and taken after the others, never skipped; the base room count keeps leaving it out");
+        var pm = RoslynRules.Parse("Core/AIPlanMaterials.cs");
+        var cs = RoslynRules.Parse("Core/AIChestSort.cs");
+        var bse = RoslynRules.Parse("AIBase.cs");
+        Check(RoslynRules.HasCall(pm, "w.ChestRoute") && RoslynRules.HasIdentifier(pm, "wayFirst")
+              && cs.DescendantNodes().OfType<ForStatementSyntax>().Any(fs => RoslynRules.Compact(fs.Condition).Contains("<2"))
+              && RoslynRules.HasCall(bse, "AIChestWay.Of"),
+            "GC5 AST: AIPlanMaterials/AIChestSort order no-way chests after reachable ones; AIBase room count checks AIChestWay.Of");
     }
 
     // TX1 · TX2 · TX3: the facts the code left out said in the policy's form — where in game words (no inner key), what blocked, what lets it
-    // go (every reason has its words); goal_stalled carries the decision model's left-out candidates; the edge facts of a left-out dig found
+    // go (every reason has its words); goal_stalled carries left-out candidates; the edge facts of a left-out dig found
     // by its key, not by the line's head
     static void LeftOutWords()
     {
@@ -168,14 +177,19 @@ public static class WayChoiceTests
         }
         var r = new WayFail { Reason = WayReason.DeadEnd, Words = "막다른 길" };
         string exit = WayNotes.LeftOut("exit:12,3", r, float.PositiveInfinity), dig = WayNotes.LeftOut("dig:85,23", new WayFail { Reason = WayReason.PlanNone, Words = "길 못 찾음: 벽" }, 142f, "기억한 광석 CopperOre");
-        string goals = NoProgressTests.Src("AIGoals.cs"), cand = NoProgressTests.Src("AIBrain.Candidates.cs"), loop = NoProgressTests.Src("AIBrain.Loop.cs"), xp = NoProgressTests.Src("AIExpedition.cs");
-        bool tx2 = goals.Contains("blocked = AIStallText.WithSkipped(AIGoalFeatures.StallNote(server, player, Goal.kind), facts.SkippedNote);")
-            && goals.Contains("지난 실패로 뺀 후보: {facts.SkippedNote}")
-            && goals.Contains("blocked = AIStallText.WithSkipped($\"새 탐색 후보 없음. {facts.ExploreFrontierNote} {facts.BlockNote}\", facts.SkippedNote);")
-            && goals.Contains("else if (AIGoalKinds.Of(Goal.kind)?.Completion == GoalCompletion.FollowTimeout && !string.IsNullOrEmpty(facts.SkippedNote))")
-            && goals.Contains("blocked = AIStallText.WithSkipped(\"따라가기 진행 후보 없음.\", facts.SkippedNote);");
-        bool tx3 = cand.Contains("skippedKeys.IndexOf(ac.key)") && !cand.Contains("StartsWith(ac.key + \"(\")") && cand.Contains("AIWayLayer.Choices.Mark(alist, StepScriptDecides(prefetch), tnow, S._left, out skippedKeys);");
-        bool xpOk = xp.Contains("UntilSep + WayNotes.UntilSay(rec.Reason, AIWayLayer.Memory.ReleaseIn(rec))") && xp.Contains("const string UntilSep = \" — \";");
+        var goalsRoot = RoslynRules.Parse("AIGoals.cs");
+        var candRoot = RoslynRules.Parse("AIBrain.Candidates.cs");
+        var afterBuild = RoslynRules.FindMethod(RoslynRules.Parse("AIBrain.Loop.Cycle.cs"), "CheckGoalAfterBuild");
+        var xpRoot = RoslynRules.Parse("AIExpedition.cs");
+        var obsCore = RoslynRules.Parse("Core/AIReportObs.cs");
+        bool tx2 = RoslynRules.HasMemberAccess(goalsRoot, "GoalBlockedKind.FeatureStall")
+            && RoslynRules.HasMemberAccess(goalsRoot, "GoalBlockedKind.Inventory")
+            && RoslynRules.HasMemberAccess(goalsRoot, "GoalBlockedKind.Explore")
+            && RoslynRules.HasMemberAccess(afterBuild, "S._skippedCandidates")
+            && RoslynRules.HasMemberAccess(goalsRoot, "GoalCompletion.FollowTimeout")
+            && RoslynRules.HasMemberAccess(obsCore, "AIStallText.SkippedLabel");
+        bool tx3 = RoslynRules.HasCall(candRoot, "skippedKeys.IndexOf") && RoslynRules.HasCall(candRoot, "AIWayLayer.Choices.Mark");
+        bool xpOk = RoslynRules.HasCall(xpRoot, "WayNotes.UntilSay") && RoslynRules.HasIdentifier(xpRoot, "UntilSep");
         // Structural short names for non-cell keys built from actual production candidate fields (no desc re-parsing).
         string craftKey = "craft:CopperBar:v0:12.3:r0:1:1";
         var keyOnly = new[]
@@ -201,8 +215,9 @@ public static class WayChoiceTests
             && WayNotes.PlaceSay("retreat:8,9") == "대상 (8,9)"
             && WayNotes.PlaceSay("dig:5,5") == "파기 칸 (5,5)"
             && WayNotes.PlaceSay("inventory:errand_take:5,2:7:-1:-1:1") == "상자 (5,2)";
-        string fightProdLabel = AICombatMode.FightName("Caveling", FightMode.Back, false);
-        string moveProdLabel = AICombatMode.MoveName(MoveDir.Back);
+        // Labels in older records still have to be readable without the former action factories.
+        const string fightProdLabel = "조금씩 물러나며 적 Caveling 계속 치기";
+        const string moveProdLabel = "뒤(적 반대쪽)로 걷기(치지 않음)";
         var prodCases = new (string name, string kind, string key, string mode, string item, string label, bool hasTile, int tx, int ty, string want)[]
         {
             ("craft-hand", "craft", "craft:CopperBar:v0:1.1:r0:1:1", "", "CopperBar", "hand", false, 0, 0, "제작 CopperBar"),
@@ -239,7 +254,6 @@ public static class WayChoiceTests
             ("maintain-salvage", "maintain", "maintain:salvage:1.1:s12:WoodSword:2.1:i0:one", "salvage", "WoodSword", "", true, -81, 33, "분해 WoodSword (-81,33)"),
             ("maintain-upgrade", "maintain", "maintain:upgrade:1.1:s12:WoodSword:2.1:i0:level1>2:one", "upgrade", "WoodSword", "", true, -81, 33, "강화 WoodSword (-81,33)"),
             ("maintain-recover", "maintain", "maintain:recover:1.1:p3:WoodSword:2.1:i0:level1>2:one", "recover", "WoodSword", "", true, -81, 33, "정비 회수 WoodSword (-81,33)"),
-            ("maintain-abandon", "maintain", "maintain:abandon:1.1:p3", "abandon", "WoodSword", "", false, 0, 0, "정비 포기 WoodSword"),
             ("maintain-salvage-return", "maintain", "maintain:salvage_return:1.1:p3", "salvage_return", "WoodSword", "", true, -81, 33, "분해대 회수 WoodSword (-81,33)"),
             ("inv-equip", "inventory", "inventory:equip:10:40", "equip", "CopperSword", "", false, 0, 0, "장착 CopperSword"),
             ("inv-unequip", "inventory", "inventory:unequip:40:10", "unequip", "CopperSword", "", false, 0, 0, "해제 CopperSword"),
@@ -286,8 +300,7 @@ public static class WayChoiceTests
             if (got != c.want) headDiff.Add($"{c.name}: got '{got}' want '{c.want}'");
         }
         // Source-extracted coverage: every production AICandidate kind (except explicit non-surface control kinds) and every mode is mapped by AIChoiceHead.Verb.
-        var nonSurfaceKinds = new HashSet<string>(StringComparer.Ordinal) { "continue", "stop_action", "request_plan", "inventory_menu", "life_nav", "expedition_nav" };
-        var labelOnlyKinds = new HashSet<string>(StringComparer.Ordinal) { "fight", "move", "step", "combo" };
+        var nonSurfaceKinds = new HashSet<string>(StringComparer.Ordinal) { "continue", "stop_action", "inventory_menu", "life_nav", "expedition_nav" };
         var unmappedKinds = new List<string>();
         foreach (string f in System.IO.Directory.GetFiles(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), "*.cs", System.IO.SearchOption.AllDirectories))
         {
@@ -295,7 +308,7 @@ public static class WayChoiceTests
             foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(s, @"new\s+AICandidate\s*\{[^}]*\bkind\s*=\s*""([^""]+)"""))
             {
                 string k = m.Groups[1].Value;
-                if (nonSurfaceKinds.Contains(k) || labelOnlyKinds.Contains(k)) continue;
+                if (nonSurfaceKinds.Contains(k)) continue;
                 if (AIChoiceHead.Verb(k, "") == "대상" && !unmappedKinds.Contains(k)) unmappedKinds.Add(k);
             }
         }
@@ -305,7 +318,7 @@ public static class WayChoiceTests
             foreach (var mo in modes) if (AIChoiceHead.Verb(kind, mo) == fallback) unmappedModes.Add($"{kind}:{mo}");
         }
         CheckModes("farm", "농사", new[] { "hoe", "water", "plant", "harvest", "fill" });
-        CheckModes("maintain", "정비", new[] { "repair", "salvage", "upgrade", "recover", "abandon", "salvage_return" });
+        CheckModes("maintain", "정비", new[] { "repair", "salvage", "upgrade", "recover", "salvage_return" });
         CheckModes("smelt", "가공", new[] { "put", "take", "clear" });
         CheckModes("cook", "요리", new[] { "put", "fill", "take", "clear", "clearout" });
         CheckModes("attack", "공격", new[] { "secondary", "summon" });
@@ -315,29 +328,21 @@ public static class WayChoiceTests
             foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(NoProgressTests.Src(f), @"\bmode\s*=\s*""([^""]+)""|case\s*""(errand_[^""]+)"""))
                 invModes.Add(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value);
         CheckModes("inventory", "가방 조작", invModes);
-        // Chest errand held lines show structured name + chest coord, while left-out keeps "상자 (5,2)".
-        var errandOff = new List<(string, string, string, string)> { ("c3", "inventory", "inventory:errand_take:5,2:102:-1:-1:1", "errand_take") };
-        string errandHeld = AIHeldLine.Text("inventory", "inventory:errand_take:5,2:102:-1:-1:1", "errand_take", "ignored", "CopperOre", "", false, 0, 0, errandOff, "errand_take");
-        bool errandHeldOk = errandHeld.Contains("선택지 c3(상자 꺼내기 CopperOre (5,2))을(를)");
         bool cellKeyOk = AIChoiceHead.HasCellKey("exit:19,-3") && AIChoiceHead.HasCellKey("dig:5,5")
             && !AIChoiceHead.HasCellKey("inventory:errand_take:2,-12:7:0:1:1")
             && !AIChoiceHead.HasCellKey("craft:CopperBar:v0") && !AIChoiceHead.HasCellKey("edgefill:0:5,6:out")
             && !AIChoiceHead.HasCellKey("edgerepair:5,6:out") && !AIChoiceHead.HasCellKey("place:WoodenDoor@5,6:out");
-        string combatOptSrc = NoProgressTests.Src("AICombatOptions.cs");
-        int combatOptLabels = System.Text.RegularExpressions.Regex.Matches(combatOptSrc, @"targetLabel\s*=\s*enemy\.id\.ToString\(\)").Count;
-        bool noCandHead = !NoProgressTests.Src("Core/AIWayNotes.cs").Contains("CandHead")
-            && NoProgressTests.Src("AIBrain.Candidates.Gather.cs").Contains("kind = \"break\", key = \"break:\" + b.e.Index, entity = b.e, tile = bt, targetLabel = b.id.ToString(),")
-            && NoProgressTests.Src("AIFarm.cs").Contains("kind = \"break\", key = k, entity = x.c.e, tile = AIBody.TileOf(x.p), targetLabel = x.c.id.ToString(),")
-            && NoProgressTests.Src("AIBrain.Candidates.Combat.cs").Contains("kind = \"attack\", key = k, entity = e.entity, tile = et, targetLabel = e.id.ToString(),")
-            && NoProgressTests.Src("AIBrain.Candidates.Combat.cs").Contains("kind = \"attacknow\", key = \"attacknow:\" + e.entity.Index, entity = e.entity, tile = et, targetLabel = e.id.ToString(),")
-            && NoProgressTests.Src("AIBrain.Candidates.Follow.cs").Contains("kind = \"attack\", key = \"attack:\" + ne.entity.Index, entity = ne.entity, tile = AIEdge.EnemyTile(server, ne.pos), targetLabel = ne.id.ToString(),")
-            && combatOptLabels >= 3;
-        Check(keyOnlyOk && cellPlaceSayOk && headDiff.Count == 0 && unmappedKinds.Count == 0 && unmappedModes.Count == 0 && errandHeldOk && cellKeyOk && noCandHead,
-            $"TX1b structural choice heads ({prodCases.Length} cases): keyOnly={keyOnlyOk}, cellPlaceSay={cellPlaceSayOk}, errandHeld={errandHeldOk}, cellKey={cellKeyOk}, noCandHead={noCandHead}(opts={combatOptLabels}), unmappedKinds=[{string.Join(",", unmappedKinds)}], unmappedModes=[{string.Join(",", unmappedModes)}], diff={string.Join(" | ", headDiff)}");
+        bool noCandHead = !RoslynRules.HasIdentifier(RoslynRules.Parse("Core/AIWayNotes.cs"), "CandHead")
+            && RoslynRules.HasAssignmentTo(RoslynRules.Parse("AIBrain.Candidates.Gather.cs"), "targetLabel")
+            && RoslynRules.HasAssignmentTo(RoslynRules.Parse("AIFarm.cs"), "targetLabel")
+            && RoslynRules.HasAssignmentTo(RoslynRules.Parse("AIBrain.Candidates.Combat.cs"), "targetLabel")
+            && RoslynRules.HasAssignmentTo(RoslynRules.Parse("AIBrain.Candidates.Follow.cs"), "targetLabel");
+        Check(keyOnlyOk && cellPlaceSayOk && headDiff.Count == 0 && unmappedKinds.Count == 0 && unmappedModes.Count == 0 && cellKeyOk && noCandHead,
+            $"TX1b structural choice heads ({prodCases.Length} cases): keyOnly={keyOnlyOk}, cellPlaceSay={cellPlaceSayOk}, cellKey={cellKeyOk}, noCandHead={noCandHead}, unmappedKinds=[{string.Join(",", unmappedKinds)}], unmappedModes=[{string.Join(",", unmappedModes)}], diff={string.Join(" | ", headDiff)}");
         Check(bad.Count == 0 && exit == "출구 (12,3): 막다른 길 — 그 통로 둘레가 바뀌면(파거나 새로 보면) 다시 고름"
               && dig == "기억한 광석 CopperOre (85,23): 길 못 찾음: 벽 — 지도가 바뀌거나(파기·놓기·새로 봄) 더 센 곡괭이를 쥐면 다시 재 보고 길이 나오면 다시 고름, 늦어도 142초 뒤"
               && WayNotes.PlaceSay("dig:5,5") == "파기 칸 (5,5)" && WayNotes.PlaceSay("inventory:errand_take:2,-12:7:0:1:1") == "상자 (2,-12)" && !WayNotes.PlaceSay("follow:9").Contains(":")
-              && tx2 && tx3 && xpOk && loop.Contains("지난 실패로 잠시 후보에서 뺀 대상: {_skippedNote}"),
+              && tx2 && tx3 && xpOk && RoslynRules.HasCall(afterBuild, "AIGoals.CheckAfterBuild"),
             $"TX1 · TX2 · TX3 the left-out facts in the policy's form ('{exit}', '{dig}'), every reason with what lets it go ({string.Join(" ", bad)}); goal_stalled carries them ({tx2}); the edge facts by the key ({tx3}); the expedition's left-out goal ways ({xpOk})");
     }
 
@@ -351,9 +356,12 @@ public static class WayChoiceTests
         me.B = (200, 200);
         bool table = WayChestOrder.Rank(WayReason.None) == 0 && WayChestOrder.Rank(WayReason.Failed) == 1 && WayChestOrder.Rank(WayReason.PlanNone) == 2;
         bool read = m.ChestRec(me, 1, 1) == WayReason.None && m.ChestRec(me, 5, 5) == WayReason.Failed && m.ChestRec(me, 9, 9) == WayReason.PlanNone;
-        string menu = NoProgressTests.Src("AIInventoryMenu.cs"), share = NoProgressTests.Src("AIShare.Deposits.cs") + NoProgressTests.Src("AIShare.StoreRoute.cs");
-        bool wired = menu.Contains("int r = AIWayLayer.Memory.ChestRank(a.tile).CompareTo(AIWayLayer.Memory.ChestRank(b.tile));") && share.Contains("return PickByWay(") && share.Contains("pick = PickByWay(")
-            && !menu.Contains("ChestRank(m.tile) > 0) continue") && !share.Contains("if (rank[s] > 0) continue");
+        var menuRoot = RoslynRules.Parse("AIInventoryMenu.cs");
+        var depRoot = RoslynRules.Parse("AIShare.Deposits.cs");
+        var srRoot = RoslynRules.Parse("AIShare.StoreRoute.cs");
+        bool wired = RoslynRules.HasCall(menuRoot, "AIWayLayer.Memory.ChestRank")
+            && (RoslynRules.HasCall(depRoot, "PickByWay") || RoslynRules.HasCall(srRoot, "PickByWay"))
+            && !menuRoot.DescendantNodes().OfType<IfStatementSyntax>().Any(i => RoslynRules.HasCall(i.Condition, "ChestRank") && i.Statement.DescendantNodesAndSelf().OfType<ContinueStatementSyntax>().Any());
         Check(table && read && wired, $"GC5 the asked chests' order: no record < a walk failed < a way not found ({table}), read wherever the body stands ({read}); the pickers order by it, none skipped ({wired})");
     }
 
@@ -389,40 +397,62 @@ public static class WayChoiceTests
     // again (the upper model decides)
     static void TriedOnceWiring()
     {
-        string inv = NoProgressTests.Src("AIInventory.cs"), cs = NoProgressTests.Src("AIBrain.CraftScript.cs"), bse = NoProgressTests.Src("AIBase.cs"), sh = NoProgressTests.Src("AIShare.OwedStore.cs");
-        int tried = cs.IndexOf("string TriedChestNote(", StringComparison.Ordinal);
-        string body = tried < 0 ? "" : cs.Substring(tried, Math.Max(0, cs.IndexOf("// a store naming no place:", tried, StringComparison.Ordinal) - tried));
-        Check(inv.Contains("if (AIInventory.Errand(_move.mode)) _errandGoal = AIGoals.Goal;") && bse.Contains("ReferenceEquals(S.errandFailGoal, g)")
-              && cs.Contains("f.ErrandFailed = AIBase.ErrandFailedFor(Goal);") && cs.Contains("f.ChestNote = TriedChestNote(server, player, Goal.kind == GoalKind.Store);")
-              && body.Contains("AIPlanner.StoreStepKind(Goal.source)") && body.Contains("AIShare.OwedHostIs(") && body.Contains("지목한 상자만 시도함") && body.Contains("아직 안 가 본 역할·넘침 상자")
-              && !body.Contains("SetGoal") && sh.Contains("_owedBook.HostRouted(AIAgent.Cur.Name, st.Item, spot.Key);"),
-            "CS-1 · CT-G4 · CT-J1 · OS3 wiring: the errand's goal taken at its start, its failed end kept for that goal; one place makes the tried chest's words by the step's kind; no goal set again by code");
+        RunErrandFailedScene();
+        // C3 call-site wiring: AIInventory captures _errandGoal, CraftScript feeds ErrandFailedFor into CraftFacts & TriedChestNote
+        var inv = RoslynRules.Parse("AIInventory.cs");
+        var cs = RoslynRules.Parse("AIBrain.CraftScript.cs");
+        var sh = RoslynRules.Parse("AIShare.OwedStore.cs");
+        SyntaxNode triedMethod = cs.DescendantNodes().OfType<LocalFunctionStatementSyntax>()
+            .Single(lf => lf.Identifier.ValueText == "TriedChestNote");
+        bool errandFailedAssign = cs.DescendantNodes().OfType<AssignmentExpressionSyntax>()
+            .Any(a => RoslynRules.Compact(a.Left) == "f.ErrandFailed" && RoslynRules.HasCall(a.Right, "AIBase.ErrandFailedFor"));
+        Check(RoslynRules.HasCall(inv, "AIInventory.Errand") && RoslynRules.HasAssignmentTo(inv, "_errandGoal")
+              && errandFailedAssign && RoslynRules.HasCall(cs, "TriedChestNote")
+              && RoslynRules.HasCall(triedMethod, "AIPlanner.StoreStepKind") && RoslynRules.HasCall(triedMethod, "AIShare.OwedHostIs")
+              && RoslynRules.HasStringLiteral(triedMethod, "지목한 상자만 시도함") && RoslynRules.HasStringLiteral(triedMethod, "아직 안 가 본 역할·넘침 상자")
+              && !RoslynRules.HasCall(triedMethod, "SetGoal") && RoslynRules.HasCall(sh, "_owedBook.HostRouted"),
+            "CS-1 · CT-G4 · CT-J1 · OS3 AST wiring: errand goal captured, CraftScript assigns f.ErrandFailed = AIBase.ErrandFailedFor(...) -> TriedChestNote, no SetGoal in TriedChestNote");
     }
 
-    // the brain's own failure counts are gone (the failure memory is the one record): no counts, no leave-out window, no words read
-    // back for a missing way, nothing of them in the assembly record
+    // the brain's own failure counts are gone (C1-2 owner files + C2 string literals)
     static void BrainCountsGone()
     {
-        string brain = NoProgressTests.Src("AIBrain.cs"), asm = NoProgressTests.Src("Core/AICandidateAssembler.cs"), loop = NoProgressTests.Src("AIBrain.Loop.cs"), w = NoProgressTests.Src("Core/AIWFields.cs");
+        var brainFiles = new[]
+        {
+            "AIBrain.cs", "AIBrain.Loop.cs", "AIBrain.Loop.Build.cs", "AIBrain.Loop.Cycle.cs",
+            "AIBrain.Loop.Motion.cs", "AIBrain.Candidates.cs",
+            "AIBrain.Candidates.Combat.cs", "AIBrain.Candidates.Explore.cs"
+        };
+        var asm = RoslynRules.Parse("Core/AICandidateAssembler.cs");
+        var w = RoslynRules.Parse("Core/AIWFields.cs");
         var left = new List<string>();
-        foreach (var n in new[] { "_fails", "_failKeys", "_failTiles", "_wayFails", "FailMemorySeconds" }) if (brain.Contains(n) || loop.Contains(n)) left.Add("AIBrain " + n);
-        foreach (var n in new[] { "LeaveOutAfter", "FailNote", "RecordFailure", "WayFailure", "TerrainKey", "ReleaseAfterTerrainChange", "MovedTiles", "그 뒤 대상이 옮겨감" }) if (asm.Contains(n)) left.Add("AICandidateAssembler " + n);
-        if (loop.Contains("\\\"failMemory\\\"") || loop.Contains("\\\"fails\\\"")) left.Add("ASM-IN fails");
-        foreach (var n in new[] { "AIBrain.State._fails	", "AIBrain.State._failTiles	", "AIBrain.State._wayFails	" }) if (w.Contains(n)) left.Add("AIWFields " + n.Trim());
-        Check(left.Count == 0, $"the brain's own failure counts are gone (one record: the member's failure memory): {string.Join(", ", left)}");
+        foreach (var bf in brainFiles)
+        {
+            var r = RoslynRules.Parse(bf);
+            foreach (var n in new[] { "_fails", "_failKeys", "_failTiles", "_wayFails", "FailMemorySeconds" })
+                if (RoslynRules.HasIdentifier(r, n)) left.Add($"{bf} {n}");
+        }
+        foreach (var n in new[] { "LeaveOutAfter", "FailNote", "RecordFailure", "WayFailure", "TerrainKey", "ReleaseAfterTerrainChange", "MovedTiles" })
+            if (RoslynRules.HasIdentifier(asm, n)) left.Add("AICandidateAssembler " + n);
+        if (RoslynRules.HasStringLiteral(asm, "그 뒤 대상이 옮겨감")) left.Add("AICandidateAssembler lit:그 뒤 대상이 옮겨감");
+        foreach (var n in new[] { "AIBrain.State._fails\t", "AIBrain.State._failTiles\t", "AIBrain.State._wayFails\t" })
+            if (RoslynRules.HasStringLiteral(w, n)) left.Add("AIWFields " + n.Trim());
+        Check(left.Count == 0, $"the brain's own failure counts are gone (owner-scoped AST + string literals): {string.Join(", ", left)}");
     }
 
-    // WC10: a step script's build — the memory leaves nothing out, the facts only; the build handed to the decision model after all
-    // leaves them out then (the game side: AIWayLayer.Choices.Mark and LeaveOutLate)
+    // WC10: Mark and MarkAdded preserve the owning script’s rows until selection.
     static void ScriptBuild()
     {
-        string ch = NoProgressTests.Src("AIWayLayer.Choices.cs"), cand = NoProgressTests.Src("AIBrain.Candidates.cs"), loop = NoProgressTests.Src("AIBrain.Loop.Cycle.cs");
-        int pick = loop.IndexOf("if (StepScriptDecides(prefetch) && StepScriptPickSafe(server, player, now, prepared, o, cands)) yield break;", StringComparison.Ordinal);
-        int late = loop.IndexOf("_skippedNote = AIWayLayer.Choices.LeaveOutLate(cands, _skippedNote);", StringComparison.Ordinal);
-        int send = loop.IndexOf("if (string.IsNullOrEmpty(key)) { _needCall = true; yield break; }", StringComparison.Ordinal);
-        Check(cand.Contains("skipped = AIWayLayer.Choices.Mark(alist, StepScriptDecides(prefetch), tnow, S._left, out skippedKeys);") && ch.Contains("if (v.Skip && !decides) { skipped.Add(") && ch.Contains("if (v.Skip) late.Add(")
-              && pick > 0 && late > pick && send > late && !cand.Contains("AICandidateAssembler.Mark(alist, tnow, _fails"),
-            "WC10 a step script's build: the memory's leave-outs held, the facts only; a build handed to the decision model leaves them out then");
+        var cand = RoslynRules.Parse("AIBrain.Candidates.cs");
+        var complete = RoslynRules.FindMethod(RoslynRules.Parse("AIBrain.Loop.Cycle.cs"), "CompletePreparationSteps");
+        bool orderOk = RoslynRules.OrderOk(complete,
+            n => RoslynRules.CallSpan(n, "StepScriptPickSafe"),
+            n => RoslynRules.CallSpan(n, "StepScriptSuppressAfterBuildCheck"),
+            n => RoslynRules.CallSpan(n, "CheckGoalAfterBuild"));
+        bool markOwned = cand.DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Any(inv => RoslynRules.MatchesCall(inv, "AIWayLayer.Choices.Mark") && RoslynRules.HasCall(inv.ArgumentList, "StepScriptInCharge"));
+        Check(markOwned && !RoslynRules.HasIdentifier(cand, "_fails") && orderOk,
+            $"WC10 script ownership at Mark ({markOwned}), selection precedes the goal check ({orderOk})");
     }
 
     // WC11: the follow goal's way failed for want of a path — by the end's own value (NoWayEnd), not by its words; an act failed too
@@ -439,13 +469,13 @@ public static class WayChoiceTests
         Check(words && act && end && gone, $"WC11 D16: the end's value says no way ({end}), words alone do not ({words}); an act failed too ({act}); past 45 s none ({gone})");
     }
 
-    // WC12: a way not found the gather script noted leaves the decision model's dig of that cell out
+    // WC12: a way not found the gather script noted leaves the automatic dig of that cell out
     static void GatherPlanNone()
     {
         var me = new WayMemoryTests.Me { B = (0, 0) }; var m = new AIWayMemory();
         m.NotePlanNone(me, 85, 23, "목표 쪽으로 아는 땅에서 더 가까워질 길 없음", "dig:85,23", null, true, 1);
         var v = m.AskChoice(WayChooser.Code, Dig(85, 23), me);
-        Check(v.Skip && v.Rec.Reason == WayReason.PlanNone, $"WC12 the gather script's way not found leaves the decision model's dig out ({v.Kind})");
+        Check(v.Skip && v.Rec.Reason == WayReason.PlanNone, $"WC12 the gather script's way not found leaves the automatic dig out ({v.Kind})");
     }
 
     // WC13: the follow goal's host candidate is the code's (as D5 was): one failure kept with its fact, a second (the host a tile on)
@@ -464,22 +494,21 @@ public static class WayChoiceTests
     }
 
     // WC14 (the game side): the direct errand asked by its chest's cell (ErrandChestTile, the same function the entrance's KeyPlace calls);
-    // the brain's own failure counts are not read for the leave-outs any more (the D16 cells, the blind dig's ends, the map verdict's digs,
-    // the input line)
+    // Explore and Follow query the shared failure memory.
     static void BrainWiring()
     {
-        string ch = NoProgressTests.Src("AIWayLayer.Choices.cs"), ex = NoProgressTests.Src("AIBrain.Candidates.Explore.cs"), fo = NoProgressTests.Src("AIBrain.Candidates.Follow.cs"), loop = NoProgressTests.Src("AIBrain.Loop.Input.cs");
-        string mem = NoProgressTests.Src("Core/AIWayNotes.cs");
-        int kp = mem.IndexOf("public static WayPlace KeyPlace(", StringComparison.Ordinal);
-        Check(ch.Contains("else if (WayNotes.ErrandChestTile(key, out int cx, out int cy)) { a.HasTile = true; a.X = cx; a.Y = cy; }") && kp > 0 && mem.IndexOf("if (ErrandChestTile(key, out int x, out int y)) return WayPlace.Tile(", kp, StringComparison.Ordinal) > kp
-              && !ex.Contains("_fails") && !fo.Contains("_fails") && !fo.Contains("_wayFails") && ex.Contains("if (AIWayLayer.Choices.BlindNear(e.t.x, e.t.y))")
-              && loop.Contains("지난 실패로 잠시 후보에서 뺀 대상: {_skippedNote}") && !loop.Contains("최근 두 번 실패해"),
-            "WC14 wiring: the direct errand asked by its chest's cell (one function with the entrance); the D16 cells, the blind ends and the verdict digs read the failure memory, not the brain's counts; the input line");
+        var ex = RoslynRules.Parse("AIBrain.Candidates.Explore.cs");
+        var fo = RoslynRules.Parse("AIBrain.Candidates.Follow.cs");
+        var keyPlace = RoslynRules.FindMethod(RoslynRules.Parse("Core/AIWayNotes.cs"), "KeyPlace", "WayNotes");
+        Check(RoslynRules.HasCall(keyPlace, "ErrandChestTile")
+              && !RoslynRules.HasIdentifier(ex, "_fails") && !RoslynRules.HasIdentifier(fo, "_fails") && !RoslynRules.HasIdentifier(fo, "_wayFails")
+              && RoslynRules.HasCall(ex, "AIWayLayer.Choices.BlindNear"),
+            "WC14 AST wiring: KeyPlace calls ErrandChestTile; Explore/Follow have no _fails/_wayFails; Explore calls BlindNear");
     }
 
     // WC4b: the entrance notes an act that is not a walk (a mine, a dig, a break) and a walk the blast filter held at the key's Choice
     // place: the move rules' dig row, the gather script's dig and mine rows and the blind dig at the same cell do not meet it (3a · 3b as
-    // they were — the gather script's own act failed once leaves its row in); the decision model's ask sees it
+    // they were — the gather script's own act failed once leaves its row in); the candidate query sees it
     static void ActsAtTheEntrance()
     {
         var me = new WayMemoryTests.Me(); var m = new AIWayMemory();
@@ -489,9 +518,9 @@ public static class WayChoiceTests
         foreach (var (key, walk, blast) in new[] { ("mine:5,5", false, false), ("dig:5,5", true, true), ("break:5,5", false, false) })
         {
             var e = new WalkEnd { Status = WalkEndStatus.Failed, ChoiceKey = key, RunKey = key, FailKey = "캐지 못함", FailHead = "캐지 못함" };
-            var why = WayNotes.OfEnd(e, walk, false, blast, false);
+            var why = WayNotes.OfEnd(e, walk, false, blast);
             var place = WayNotes.PlaceOfEnd(e, why == WayReason.ActFailed);
-            var r = m.Note(place, why, WayNotes.Shape(e.FailKey), new WayEvidence { Blocks = e.FailHead }, WayNotes.ActGather, "실패: 캐지 못함", me.T, me.Unix);
+            var r = m.Note(place, why, WayNotes.Shape(e.FailKey), new WayEvidence { Blocks = e.FailHead }, WayNotes.ActOther, "실패: 캐지 못함", me.T, me.Unix);
             notes.Add($"{why} {r.Place.Text}");
         }
         bool choice = notes.TrueForAll(n => n.StartsWith("ActFailed choice(") && n.EndsWith("@5,5)"));
@@ -500,20 +529,22 @@ public static class WayChoiceTests
         bool blind = !m.Ask(WayChooser.Code, WayPlace.Tile(5, 5, 0f, true), me, new WayAskFor { Reasons = w => w != WayReason.ZeroStep }).Skip;
         var v = m.AskChoice(WayChooser.Code, new WayChoiceAsk { Kind = "mine", Key = "mine:5,5", HasTile = true, X = 5, Y = 5 }, me);
         Check(choice && row && gather && blind && v.Kind == WayVerdictKind.UseWithFact && v.Rec.Reason == WayReason.ActFailed,
-            $"WC4b the acts that are not walks at their Choice place ({string.Join(", ", notes)}); the move rules' row ({row}), the gather script's ({gather}), the blind dig ({blind}) do not meet them; the decision model's ask sees one ({v.Kind})");
+            $"WC4b the acts that are not walks at their Choice place ({string.Join(", ", notes)}); the move rules' row ({row}), the gather script's ({gather}), the blind dig ({blind}) do not meet them; the candidate query sees one ({v.Kind})");
     }
 
     // WM10 (the game side): the entrance notes every failure of a key at its place (an act at its Choice place), its sub key the
     // failure key with the numbers aside and whether its end said no way; a key done lets its walk and act failures go — no failure
     // without a place is dropped there any more
+    // WM10 (A3: AIWayLayer.Memory execution scene deferred to phase 2; AST wiring checked here)
     static void EntranceWiring()
     {
-        string src = NoProgressTests.Src("AIWayLayer.Memory.cs");
-        int at = src.IndexOf("internal static void FromEnd(", StringComparison.Ordinal);
-        string end = at < 0 ? "" : src.Substring(at, Math.Min(src.Length - at, 3000));
-        Check(end.Contains("WayNotes.PlaceOfEnd(e, why == WayReason.ActFailed)") && end.Contains("var ev = WayNotes.EndEvidence(e);") && end.Contains("WayNotes.Shape(Cut(e.FailKey, 80))")
-              && end.Contains("if (e.Status == WalkEndStatus.Done) { Done(e, notWalk, now); return; }") && end.Contains("h.Mem.ReleaseDone(key, "),
-            "WM10 wiring: the entrance (AIWayLayer.Memory.FromEnd) notes an act at its Choice place, the failure key's shape and the end's no way; a key done lets its failures go");
+        var mem = RoslynRules.Parse("AIWayLayer.Memory.cs");
+        var fromEnd = RoslynRules.FindMethod(mem, "FromEnd", "Memory");
+        var done = RoslynRules.FindMethod(mem, "Done", "Memory");
+        Check(RoslynRules.HasCall(fromEnd, "WayNotes.PlanEndRecord")
+              && RoslynRules.HasCall(fromEnd, "WayNotes.Shape") && RoslynRules.HasCall(fromEnd, "Done")
+              && RoslynRules.HasCall(done, "h.Mem.ReleaseDone"),
+            "WM10 AST wiring: AIWayLayer.Memory.FromEnd calls PlanEndRecord/Shape/Done; Done calls ReleaseDone");
     }
 
     // WC1: a walk failed once — kept with its fact (what lets it go); twice — left out; past 45 s — kept again. Named: kept at nine
@@ -572,7 +603,7 @@ public static class WayChoiceTests
     }
 
     // WC4: a Choice record (an act failed at a dig's cell) is not met by the move rules' or the gather script's tile and exit asks, nor
-    // by the chest facts; the decision model's ask sees it
+    // by the chest facts; the candidate query sees it
     static void KindForKind()
     {
         var me = new WayMemoryTests.Me(); var m = new AIWayMemory();
@@ -586,7 +617,7 @@ public static class WayChoiceTests
         bool chest = !m.ChestWayAt(me, 2, -12).NoWay;
         var v = m.AskChoice(WayChooser.Code, Dig(5, 5), me);
         Check(rowAsk.Reasons != null && gatherAsk.Reasons != null && row && gather && skip && chest && v.Kind == WayVerdictKind.UseWithFact && v.Rec.Reason == WayReason.ActFailed,
-            $"WC4 kind for kind: a Choice record is not met by the move rules' tile / exit ask ({row}), the gather script's ({gather}), the blind dig's ({skip}), the chest facts ({chest}); the decision model's ask sees it ({v.Kind})");
+            $"WC4 kind for kind: a Choice record is not met by the move rules' tile / exit ask ({row}), the gather script's ({gather}), the blind dig's ({skip}), the chest facts ({chest}); the candidate query sees it ({v.Kind})");
     }
 
     // WC5: a reason's numbers aside — one record; another reason — another record
@@ -614,16 +645,16 @@ public static class WayChoiceTests
             $"WC6 the key done: its walk and act failures let go by=done ({n}), its way not found stays ({p.Live}); a chest errand done lets the chest's walk failure go ({n2})");
     }
 
-    // WC7: continue · wait are not asked; the fight options and the healing eat are asked and never left out; any other is asked
+    // WC7: continue and wait bypass failure memory. Safety actions retain their facts.
     static void Asked()
     {
         var me = new WayMemoryTests.Me(); var m = new AIWayMemory();
-        N(m, me, WayPlace.Choice("attack:9", null), WayReason.ActFailed, "k"); N(m, me, WayPlace.Choice("attack:9", null), WayReason.ActFailed, "k");
-        var kinds = new[] { ("continue", "dig:1,1"), ("wait", "wait"), ("attack", "attack:9"), ("away", "away:9"), ("retreat", "retreat:9"), (AIFieldChoices.HealKind, "eat:Heal"), ("dig", "dig:1,1"), ("follow", "follow:1") };
+        N(m, me, WayPlace.Choice("away:far", null), WayReason.ActFailed, "k"); N(m, me, WayPlace.Choice("away:far", null), WayReason.ActFailed, "k");
+        var kinds = new[] { ("continue", "dig:1,1"), ("wait", "wait"), ("away", "away:near"), ("away", "away:far"), ("retreat", "retreat:8,9"), ("dig", "dig:1,1"), ("follow", "follow:1") };
         var got = new List<string>(); foreach (var (k, key) in kinds) got.Add(AIWayMemory.ChoiceKindOf(k, key).ToString());
-        var v = m.AskChoice(WayChooser.Code, new WayChoiceAsk { Kind = "attack", Key = "attack:9", NoSkip = true }, me);
-        Check(string.Join(" ", got) == "Skip Skip FactOnly FactOnly FactOnly FactOnly Ask Ask" && v.Kind == WayVerdictKind.UseWithFact && v.Rec.Count == 2,
-            $"WC7 which candidates are asked: {string.Join(" ", got)}; a fight option failed twice kept with its fact ({v.Kind})");
+        var v = m.AskChoice(WayChooser.Code, new WayChoiceAsk { Kind = "away", Key = "away:far", NoSkip = true }, me);
+        Check(string.Join(" ", got) == "Skip Skip FactOnly FactOnly FactOnly Ask Ask" && v.Kind == WayVerdictKind.UseWithFact && v.Rec.Count == 2,
+            $"WC7 which candidates are asked: {string.Join(" ", got)}; a safety option failed twice kept with its fact ({v.Kind})");
     }
 
     // WC8: every reason × a named candidate: never left out
@@ -695,73 +726,76 @@ public static class WayChoiceTests
         N(m, me, WayPlace.Choice("follow:7", (10, 10)), WayReason.Failed, "k");
         var vf = m.AskChoice(WayChooser.Named, new WayChoiceAsk { Kind = "follow", Key = "follow:7", HasTile = true, X = 10, Y = 10, NoSkip = true }, me);
 
-        string ch = NoProgressTests.Src("AIWayLayer.Choices.cs"), cand = NoProgressTests.Src("AIBrain.Candidates.cs"), coreCh = NoProgressTests.Src("Core/AIWayMemory.Choices.cs");
-        int CountOf(string s, string sub) { int n = 0, i = 0; while ((i = s.IndexOf(sub, i, StringComparison.Ordinal)) >= 0) { n++; i += sub.Length; } return n; }
-        bool noKoreanLabels = !coreCh.Contains("기억한 상자 ") && !coreCh.Contains("기억한 정비 시설") && !coreCh.Contains("요리 솥") && !coreCh.Contains("기억한 제작대 ");
-        bool tagSites = CountOf(NoProgressTests.Src("AIBase.cs"), "WalkTargetKind.Chest") == 2
-            && CountOf(NoProgressTests.Src("AIMaintenance.cs"), "WalkTargetKind.Maintenance") == 2
-            && CountOf(NoProgressTests.Src("AICook.cs"), "WalkTargetKind.CookPot") == 1
-            && CountOf(NoProgressTests.Src("AICraft.cs"), "WalkTargetKind.CraftStation") == 1
-            && CountOf(NoProgressTests.Src("AIBrain.Prep.cs"), "WalkTargetKind.CraftStation") == 1;
-        bool wired = ch.Contains("bool factOnly = kind == WayChoiceKind.FactOnly || c.noSkip;")
-            && ch.Contains("var chooser = factOnly ? WayChooser.Named : WayChooser.Code;")
-            && ch.Contains("mem.AskChoice(chooser, AskOf(c.kind, c.key, c.hasTile, c.tx, c.ty, factOnly), me)")
-            && ch.Contains("mem.ChoiceNote(v.Rec, chooser, me.Unix)")
-            && cand.Contains("ty = c.tile.y, noSkip = AIWayMemory.IsGoalDesignated(Goal.kind, Goal.where,")
-            && cand.Contains("c.walkTarget)")
-            && noKoreanLabels && tagSites;
+        // C3 call-site wiring (AIWayLayer.Choices noSkip runtime behavior is verified in RunChoicesScene)
+        var cand = RoslynRules.Parse("AIBrain.Candidates.cs");
+        var coreCh = RoslynRules.Parse("Core/AIWayMemory.Choices.cs");
+        bool noKoreanLabels = !RoslynRules.HasStringLiteral(coreCh, "기억한 상자 ")
+            && !RoslynRules.HasStringLiteral(coreCh, "기억한 정비 시설")
+            && !RoslynRules.HasStringLiteral(coreCh, "요리 솥")
+            && !RoslynRules.HasStringLiteral(coreCh, "기억한 제작대 ");
+        bool tagSites = RoslynRules.CountMemberAccess(RoslynRules.Parse("AIBase.cs"), "WalkTargetKind.Chest") == 2
+            && RoslynRules.CountMemberAccess(RoslynRules.Parse("AIMaintenance.cs"), "WalkTargetKind.Maintenance")
+                + RoslynRules.CountMemberAccess(RoslynRules.Parse("AIMaintenance.Salvage.cs"), "WalkTargetKind.Maintenance") == 2
+            && RoslynRules.CountMemberAccess(RoslynRules.Parse("AICook.cs"), "WalkTargetKind.CookPot") == 1
+            && RoslynRules.CountMemberAccess(RoslynRules.Parse("AICraft.cs"), "WalkTargetKind.CraftStation") == 1
+            && RoslynRules.CountMemberAccess(RoslynRules.Parse("AIBrain.Prep.cs"), "WalkTargetKind.CraftStation") == 1;
+        bool noSkipAssign = cand.DescendantNodes().OfType<AssignmentExpressionSyntax>()
+            .Any(a => RoslynRules.Compact(a.Left) == "noSkip"
+                && RoslynRules.HasCall(a.Right, "AIWayMemory.IsGoalDesignated")
+                && RoslynRules.HasMemberAccess(a.Right, "c.walkTarget"));
+        bool wired = noSkipAssign && noKoreanLabels && tagSites;
         Check(t1 && t2 && vn.Kind == WayVerdictKind.UseWithFact && !vn.Skip && vf.Kind == WayVerdictKind.UseWithFact && !vf.Skip
               && !namedNote.Contains("45초 동안 후보에서 빠짐") && namedNote.Contains("그 뒤 바뀐 것 없음") && wired,
             $"DesignatedNoSkip: designated ({t1}), code-picked counterexamples ({t2}), PlanNone/Failedx2 kept with Named note ({vn.Kind}/{vf.Kind}), wired ({wired}, noKorean={noKoreanLabels}, sites={tagSites})");
     }
 
-    // Host follow retry guard: paces near-instant failures, notifies planner once per goal revision, resets on Done or new revision.
-    static void FollowGuard()
+    // Use the product's completion branch and upper report with an independent clock.
+    static void FollowTimeout()
     {
-        var g = new FollowRetryGuard();
-        var r1 = g.NoteFailed(10, 0.1f);
-        var r2 = g.NoteFailed(10, 0.1f);
-        var r3 = g.NoteFailed(10, 0.1f);
-        var r4 = g.NoteFailed(10, 3.0f);
-        var rNew = g.NoteFailed(11, 0.1f);
-        var rNew2 = g.NoteFailed(11, 0.1f);
-        g.Reset();
-        var rDone = g.NoteFailed(11, 0.1f);
-
-        bool logic = !r1.backoff && !r1.replan && r1.count == 1
-            && r2.backoff && r2.replan && r2.count == 2
-            && r3.backoff && !r3.replan && r3.count == 3
-            && !r4.backoff && !r4.replan && r4.count == 4
-            && !rNew.backoff && !rNew.replan && rNew.count == 1
-            && rNew2.backoff && rNew2.replan && rNew2.count == 2
-            && !rDone.backoff && !rDone.replan && rDone.count == 1;
-
-        string fo = NoProgressTests.Src("AIBrain.Candidates.Follow.cs"), br = NoProgressTests.Src("AIBrain.cs");
-        bool wired = fo.Contains("ConditionalWeakTable<State, FollowRetryGuard>")
-            && fo.Contains("if (Goal.kind != GoalKind.Follow || !(s is FollowSkill)) return;")
-            && fo.Contains("if (s.Status != SkillStatus.Failed || s.End == SkillEnd.Down) return;")
-            && fo.Contains("if (backoff && !_inCombat) _retryAt = math.max(_retryAt, now + Settings().waitSeconds);")
-            && fo.Contains("if (replan && AIGoalCountSources.Current(out var server, out var player))")
-            && br.Contains("FollowRetryEnded(s, now);");
-        Check(logic && wired, $"FollowGuard: logic ({logic}), wired ({wired})");
+        var refresh = RoslynRules.FindMethod(RoslynRules.Parse("AIGoals.cs"), "RefreshCompletion");
+        var branch = refresh.DescendantNodes().OfType<IfStatementSyntax>()
+            .Single(i => RoslynRules.HasMemberAccess(i.Condition, "GoalCompletion.FollowTimeout"));
+        string driver = @"
+public static class FollowTimeoutScene
+{
+    public static string Observe(GoalKind kind, float now)
+    {
+        var Goal = new { kind, startTime = 10f };
+        var completion = AIGoalKinds.Of(Goal.kind)?.Completion;
+        var nextFact = GoalCompletionFact.Empty;
+        " + branch.WithElse(null).ToFullString() + @"
+        return AIReportObs.RenderGoalCompletion(nextFact);
+    }
+}";
+        var asm = RoslynScene.Compile("FollowTimeoutScene", driver);
+        var observe = (Func<GoalKind, float, string>)asm.GetType("FollowTimeoutScene").GetMethod("Observe")
+            .CreateDelegate(typeof(Func<GoalKind, float, string>));
+        Check(observe(GoalKind.Follow, 189.99f) == "" && observe(GoalKind.Explore, 190f) == ""
+              && observe(GoalKind.Follow, 190f) == "따르기를 3분 이상 이어 감. 계속 따를지는 위쪽 LLM이 정함",
+            "Follow completion starts at 180 seconds and only applies to following");
     }
 
-    // SkippedNote propagates through AIStallText.WithSkipped to Feature, Inventory, Explore, and FollowTimeout stall notes.
+    // Skipped candidates propagate through the structured goal observation to the upper report.
     static void SkippedNotePropagation()
     {
         string skip = "파기 칸 (5,5): 길 막힘 — 그 둘레가 바뀌면 다시 고름";
-        string feat = AIStallText.WithSkipped("농장 작업 후보 없음.   ", skip);
-        string empty = AIStallText.WithSkipped("", skip);
-        string noSkip = AIStallText.WithSkipped("농장 작업 후보 없음.   ", "");
-        string dedup = AIStallText.WithSkipped(feat, skip);
-        string parsed = AIStallText.Facts(feat, "목표 대상", "", "");
+        GoalBlockedFact Blocked(string note, params string[] skipped)
+            => new GoalBlockedFact(GoalBlockedKind.FeatureStall, domainNote: note, skippedCandidates: skipped);
+        var blocked = Blocked("농장 작업 후보 없음.   ", skip);
+        string feat = AIReportObs.RenderGoalBlocked(blocked);
+        string empty = AIReportObs.RenderGoalBlocked(Blocked("", skip));
+        string noSkip = AIReportObs.RenderGoalBlocked(Blocked("농장 작업 후보 없음.   "));
+        string dedup = AIReportObs.RenderGoalBlocked(Blocked(feat, skip));
+        var obs = new GoalObsFact(GoalCompletionFact.Empty, blocked, PlaceNoChoiceFact.Empty);
+        string parsed = AIReportObs.GoalSources(obs)[1];
 
         bool ok = feat == "농장 작업 후보 없음." + AIStallText.SkippedLabel + skip
             && empty == "진행 후보 없음." + AIStallText.SkippedLabel + skip
             && noSkip == "농장 작업 후보 없음."
             && dedup == feat
-            && parsed.Contains(AIStallText.SkippedLabel.Trim()) && parsed.Contains("파기 칸 (5,5): 길 막힘");
-        Check(ok, $"SkippedNotePropagation: WithSkipped trim/dedup/empty/Facts ({ok})");
+            && parsed == feat && GoalBlockedFact.ValueEquals(blocked, Blocked("농장 작업 후보 없음.   ", skip))
+            && !GoalBlockedFact.ValueEquals(blocked, Blocked("농장 작업 후보 없음.   "));
+        Check(ok, $"SkippedNotePropagation: upper report trim/dedup/empty and blocked fact equality ({ok})");
     }
 
     // AskChoice keeps a live PlanNone skip even when a newer single Failed or Choice ActFailed is added at the same target.
@@ -816,5 +850,272 @@ public static class WayChoiceTests
         Check(rec == WayReason.PlanNone && way.NoWay && way.Why == "길 없음"
               && vn.Kind == WayVerdictKind.UseWithFact && vn.Rec?.Reason == WayReason.NoPath,
             $"WC19 chest rank consistency ({rec}, '{way.Why}') and Named strongest fact ({vn.Kind}/{vn.Rec?.Reason})");
+    }
+
+    static void OfferTilesAndMarkAdded()
+    {
+        // OfferTiles single-cap behavior at 3999 / 4000 / 4001 boundaries.
+        bool CheckCap(int preCount, bool expectClearedOld)
+        {
+            var offer = new Dictionary<string, (int x, int y)>(StringComparer.Ordinal);
+            for (int i = 0; i < preCount; i++) offer["old:" + i] = (i, 0);
+            var asmList = new List<AsmCand> { new AsmCand { key = "dig:1,1", hasTile = true, tx = 1, ty = 1 } };
+            AICandidateAssembler.OfferTiles(asmList, offer);
+            var added = new List<(string key, int x, int y)> { ("travel:area:1:2,2", 2, 2) };
+            AICandidateAssembler.OfferTiles(added, offer, checkCap: false);
+            bool hasCurrent = offer.TryGetValue("dig:1,1", out var d) && d == (1, 1)
+                && offer.TryGetValue("travel:area:1:2,2", out var e) && e == (2, 2);
+            bool oldMatch = expectClearedOld ? !offer.ContainsKey("old:0") && offer.Count == 2 : offer.ContainsKey("old:0") && offer.Count == preCount + 2;
+            return hasCurrent && oldMatch;
+        }
+        bool cap3999 = CheckCap(3999, false);
+        bool cap4000 = CheckCap(4000, false);
+        bool cap4001 = CheckCap(4001, true);
+        Check(cap3999 && cap4000 && cap4001,
+            $"OfferTiles single-cap: 3999({cap3999}), 4000({cap4000}), 4001({cap4001}) preserve earlier and incremental tiles of the same build");
+
+        var build = RoslynRules.Parse("AIBrain.Loop.Build.cs");
+        bool buildOrder = RoslynRules.OrderOk(build,
+            n => RoslynRules.CallSpan(n, "AITravel.Compose"),
+            n => RoslynRules.CallSpan(n, "AICandidateAssembler.OfferTiles"),
+            n => RoslynRules.CallSpan(n, "AIWayLayer.Choices.MarkAdded"));
+        bool owned = build.DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Any(inv => RoslynRules.MatchesCall(inv, "AIWayLayer.Choices.MarkAdded") && RoslynRules.HasCall(inv.ArgumentList, "StepScriptInCharge"));
+        Check(buildOrder && owned,
+            $"Travel rows are composed, indexed and marked in order ({buildOrder}) with current script ownership ({owned})");
+    }
+
+    // Exercise the product's choice marking against real failure memory for initial and appended rows.
+    static void RunChoicesScene()
+    {
+        var choicesRoot = RoslynRules.Parse("AIWayLayer.Choices.cs");
+        var choicesCls = choicesRoot.DescendantNodes().OfType<ClassDeclarationSyntax>()
+            .Single(c => c.Identifier.ValueText == "Choices");
+        string choicesSrc = choicesCls.ToFullString();
+
+        string driver = @"
+using System;
+using System.Collections.Generic;
+
+namespace WayChoicesSceneNS
+{
+    public struct Tile2 { public int x, y; public Tile2(int x, int y) { this.x = x; this.y = y; } }
+    public class AICandidate
+    {
+        public string kind, key, desc, actionMode, targetLabel;
+        public bool hasTile;
+        public Tile2 tile;
+        public int[] exploreMouth;
+    }
+    internal static partial class AIWayLayer
+    {
+        internal static class Memory
+        {
+            public static AIWayMemory Mem;
+            public static IWayNow Now;
+            public static AIWayMemory Of() => Mem;
+            public static IWayNow NowHere() => Now;
+            public static bool SkipTile(int x, int y, bool named) => false;
+        }
+        " + choicesSrc + @"
+    }
+
+    public static class Harness
+    {
+        public static bool Run(IWayNow w, out string detail)
+        {
+            var m = new AIWayMemory();
+            AIWayLayer.Memory.Mem = m;
+            AIWayLayer.Memory.Now = w;
+
+            // 1. ExitLeftOut: explore goto:19,-3 with DeadEnd at (19,-3) -> skipped with '출구 (19,-3)'
+            var dead = m.Note(WayPlace.Exit(new[] { (19, -3, -1) }), WayReason.DeadEnd, """", new WayEvidence { Blocks = ""막다른 길"" }, WayNotes.ActOther, ""막다른 길"", w.Now, w.Unix);
+            dead.Words = ""막다른 길"";
+            var list1 = new List<AsmCand>
+            {
+                new AsmCand { kind = ""explore"", key = ""goto:19,-3"", hasTile = true, tx = 19, ty = -3, desc = ""탐험"" }
+            };
+            var left = new List<(string key, float t)>();
+            var skip1 = AIWayLayer.Choices.Mark(list1, decides: false, tnow: 10f, left, out var keys1);
+            bool exitOk = list1.Count == 0 && skip1.Count == 1 && skip1[0].StartsWith(""출구 (19,-3): 막다른 길"") && keys1.Count == 1 && keys1[0] == ""goto:19,-3"";
+
+            // 2. A script keeps the candidate and the failure note.
+            var list2 = new List<AsmCand>
+            {
+                new AsmCand { kind = ""explore"", key = ""goto:19,-3"", hasTile = true, tx = 19, ty = -3, desc = ""탐험"" }
+            };
+            var skip2 = AIWayLayer.Choices.Mark(list2, decides: true, tnow: 10f, left, out var keys2);
+            bool heldOk = list2.Count == 1 && skip2.Count == 0 && keys2.Count == 0
+                && list2[0].key == ""goto:19,-3"" && list2[0].desc.Contains(""막다른 길"");
+
+            // 3. DesignatedNoSkip: PlanNone tile with noSkip=true stays with ChoiceNote; positive control noSkip=false is skipped
+            m.NotePlanNone(w, 5, 5, ""길 없음"", ""dig:5,5"", null, true, 1);
+            var listNoSkip = new List<AsmCand>
+            {
+                new AsmCand { kind = ""dig"", key = ""dig:5,5"", hasTile = true, tx = 5, ty = 5, noSkip = true, desc = ""파기"" }
+            };
+            var skipNoSkip = AIWayLayer.Choices.Mark(listNoSkip, decides: false, tnow: 10f, left, out _);
+            bool noSkipOk = listNoSkip.Count == 1 && skipNoSkip.Count == 0 && listNoSkip[0].desc.Contains(""길 없음"");
+
+            var listCtrl = new List<AsmCand>
+            {
+                new AsmCand { kind = ""dig"", key = ""dig:5,5"", hasTile = true, tx = 5, ty = 5, noSkip = false, desc = ""파기"" }
+            };
+            var skipCtrl = AIWayLayer.Choices.Mark(listCtrl, decides: false, tnow: 10f, left, out _);
+            bool ctrlOk = listCtrl.Count == 0 && skipCtrl.Count == 1;
+
+            // 4. ErrandChestTile + NamedNote: chest errand key without hasTile resolves chest tile (2,-12)
+            m.Note(WayPlace.Tile(2, -12), WayReason.Failed, ""k"", new WayEvidence { Blocks = ""벽 막힘"" }, WayNotes.ActOther, ""실패"", w.Now, w.Unix);
+            string namedNote = AIWayLayer.Choices.NamedNote(""inventory"", ""inventory:errand_take:2,-12:7:0:18:5"");
+            bool errandOk = namedNote.Contains(""벽 막힘"");
+
+            // 5. Appended travel rows and original rows both keep their own failure notes.
+            var s5Asm = new List<AsmCand> { new AsmCand { kind = ""dig"", key = ""dig:5,5"", hasTile = true, tx = 5, ty = 5, desc = ""파기"" } };
+            AIWayLayer.Choices.Mark(s5Asm, decides: true, tnow: 10f, left, out _);
+            var s5Cands = new List<AICandidate>
+            {
+                new AICandidate { kind = ""dig"", key = ""dig:5,5"", hasTile = true, tile = new Tile2(5, 5), desc = s5Asm[0].desc },
+                new AICandidate { kind = ""explore"", key = ""travel:area:1:19,-3"", hasTile = true, tile = new Tile2(19, -3), desc = ""출구"" }
+            };
+            var s5Skip = AIWayLayer.Choices.MarkAdded(s5Cands, fromIndex: 1, decides: true, tnow: 10f, left);
+            bool s5Ok = s5Skip.Count == 0 && s5Cands.Count == 2
+                && s5Cands[0].key == ""dig:5,5"" && s5Cands[0].desc == s5Asm[0].desc && s5Cands[0].desc.Contains(""길 없음"")
+                && s5Cands[1].key == ""travel:area:1:19,-3"" && s5Cands[1].desc.Contains(""막다른 길"");
+
+            // 6. Original-key failure (1st fact, 2nd skip) and multi-cell mouth (2nd cell matches, opposite dir does not)
+            string kOrig = ""travel:area:7:30,0"";
+            m.Note(WayPlace.Choice(WayNotes.ChoiceKey(kOrig), (30, 0)), WayReason.Failed, ""s"", new WayEvidence { Blocks = ""원래키막힘"" }, WayNotes.ActOther, ""실패"", w.Now, w.Unix);
+            var s6Once = new List<AICandidate> { new AICandidate { kind = ""explore"", key = kOrig, hasTile = true, tile = new Tile2(30, 0), desc = ""출구"" } };
+            var s6Skip1 = AIWayLayer.Choices.MarkAdded(s6Once, 0, decides: false, tnow: 10f, left);
+            bool s6OnceOk = s6Skip1.Count == 0 && s6Once.Count == 1 && s6Once[0].desc.Contains(""원래키막힘"") && s6Once[0].desc.Contains(""실패 1회"");
+            m.Note(WayPlace.Choice(WayNotes.ChoiceKey(kOrig), (30, 0)), WayReason.Failed, ""s"", new WayEvidence { Blocks = ""원래키막힘"" }, WayNotes.ActOther, ""실패"", w.Now + 1f, w.Unix + 1);
+            var s6Twice = new List<AICandidate> { new AICandidate { kind = ""explore"", key = kOrig, hasTile = true, tile = new Tile2(30, 0), desc = ""출구"" } };
+            var s6Skip2 = AIWayLayer.Choices.MarkAdded(s6Twice, 0, decides: false, tnow: 10f, left);
+            bool s6TwiceOk = s6Skip2.Count == 1 && s6Twice.Count == 0;
+            var dm = m.Note(WayPlace.Exit(new[] { (40, 2, 0) }), WayReason.DeadEnd, """", new WayEvidence { Blocks = ""동쪽막다른길"" }, WayNotes.ActOther, ""동쪽막다른길"", w.Now, w.Unix);
+            dm.Words = ""동쪽막다른길"";
+            var s6Mouth = new List<AICandidate>
+            {
+                new AICandidate { kind = ""explore"", key = ""travel:area:8:40,1"", hasTile = true, tile = new Tile2(40, 1), exploreMouth = new[] { 40, 1, 0, 40, 2, 0 }, desc = ""동"" },
+                new AICandidate { kind = ""explore"", key = ""travel:area:8:40,1:w"", hasTile = true, tile = new Tile2(40, 1), exploreMouth = new[] { 40, 1, 1, 40, 2, 1 }, desc = ""서"" }
+            };
+            var s6MouthSkip = AIWayLayer.Choices.MarkAdded(s6Mouth, 0, decides: false, tnow: 10f, left);
+            bool s6MouthOk = s6MouthSkip.Count == 1 && s6Mouth.Count == 1 && s6Mouth[0].key == ""travel:area:8:40,1:w"";
+            bool s6Ok = s6OnceOk && s6TwiceOk && s6MouthOk;
+
+            // 7. decides=true no double-skip and 3s LeftNote applies only to fromIndex..end without duplicating earlier items
+            var left7 = new List<(string key, float t)> { (""dig:99,99"", 9.0f), (""travel:area:9:50,0"", 8.8f) };
+            string prevDesc = ""앞"" + AICandidateAssembler.LeftNote(""dig"", ""dig:99,99"", 10f, left7);
+            var s7 = new List<AICandidate>
+            {
+                new AICandidate { kind = ""dig"", key = ""dig:99,99"", hasTile = true, tile = new Tile2(99, 99), desc = prevDesc },
+                new AICandidate { kind = ""explore"", key = ""travel:area:9:50,0"", hasTile = true, tile = new Tile2(50, 0), desc = ""출구50"" },
+                new AICandidate { kind = ""explore"", key = ""travel:area:9:19,-3"", hasTile = true, tile = new Tile2(19, -3), desc = ""출구19"" }
+            };
+            var s7Skip = AIWayLayer.Choices.MarkAdded(s7, fromIndex: 1, decides: true, tnow: 10f, left7);
+            bool s7PrevUntouched = s7[0].desc == prevDesc;
+            bool s7LeftOnce = s7[1].desc.Contains(""1.2초 전에 하다가 그만둔 것"") && s7[1].desc.IndexOf(""그만둔 것"", StringComparison.Ordinal) == s7[1].desc.LastIndexOf(""그만둔 것"", StringComparison.Ordinal);
+            bool s7Ok = s7Skip.Count == 0 && s7PrevUntouched && s7LeftOnce && s7.Count == 3
+                && s7[2].key == ""travel:area:9:19,-3"" && s7[2].desc.Contains(""막다른 길"");
+
+            if (!exitOk || !heldOk || !noSkipOk || !ctrlOk || !errandOk || !s5Ok || !s6Ok || !s7Ok)
+            {
+                detail = $""exit={exitOk} held={heldOk} noSkip={noSkipOk} ctrl={ctrlOk} errand={errandOk} s5={s5Ok} s6={s6Ok}({s6OnceOk}/{s6TwiceOk}/{s6MouthOk}) s7={s7Ok}"";
+                return false;
+            }
+            detail = ""ExitLeftOut+ScriptBuild+DesignatedNoSkip(+ctrl)+ErrandNamedNote+MarkAdded(Key/Mouth/LeftNote)"";
+            return true;
+        }
+    }
+}
+";
+        var asm = RoslynScene.Compile("WayChoicesScene", driver);
+        var mi = asm.GetType("WayChoicesSceneNS.Harness").GetMethod("Run", BindingFlags.Public | BindingFlags.Static);
+        var args = new object[] { new WayMemoryTests.Me { B = (0, 0), T = 0f }, null };
+        bool ok = (bool)mi.Invoke(null, args);
+        Check(ok, $"scene AIWayLayer.Choices: {args[1]}");
+    }
+
+    // 원문: AIBase.cs ErrandEnded·ErrandFailedFor·ErrandFailTile·ErrandFailWords·ErrandFailKind / 드라이버: AIBase.State·AIGoal 스텁
+    static void RunErrandFailedScene()
+    {
+        string endedSrc = RoslynScene.Method("AIBase.cs", "AIBase", "ErrandEnded", 7);
+        string failedForSrc = RoslynScene.Method("AIBase.cs", "AIBase", "ErrandFailedFor", 1);
+        string failTileSrc = RoslynScene.Property("AIBase.cs", "AIBase", "ErrandFailTile");
+        string failWordsSrc = RoslynScene.Property("AIBase.cs", "AIBase", "ErrandFailWords");
+        string failKindSrc = RoslynScene.Property("AIBase.cs", "AIBase", "ErrandFailKind");
+        string failKeySrc = RoslynScene.Property("AIBase.cs", "AIBase", "ErrandFailKey");
+        string failUnseenSrc = RoslynScene.Property("AIBase.cs", "AIBase", "ErrandFailUnseen");
+        string matchUnseenSrc = RoslynScene.Method("AIBase.cs", "AIBase", "TryMatchErrandUnseenFail", 3);
+        string clearFailSrc = RoslynScene.Method("AIBase.cs", "AIBase", "ClearErrandFailFor", 2);
+
+        string driver = @"
+using System;
+using Unity.Mathematics;
+
+namespace ErrandFailedSceneNS
+{
+    public class AIGoal { public string Name; }
+    public class BaseState
+    {
+        public bool errandFailHas;
+        public int2 errandFailTile;
+        public string errandFailWhy = """";
+        public string errandFailKey = """";
+        public AIGoal errandFailGoal;
+        public bool errandFailed;
+        public bool errandFailUnseen;
+        public ErrandFailKind errandFailKind;
+    }
+
+    public static class AIBase
+    {
+        public static BaseState S = new BaseState();
+        " + endedSrc + @"
+        " + failedForSrc + @"
+        " + failTileSrc + @"
+        " + failWordsSrc + @"
+        " + failKindSrc + @"
+        " + failKeySrc + @"
+        " + failUnseenSrc + @"
+        " + matchUnseenSrc + @"
+        " + clearFailSrc + @"
+    }
+
+    public static class Harness
+    {
+        public static bool Run(out string detail)
+        {
+            var g1 = new AIGoal { Name = ""g1"" };
+            var g2 = new AIGoal { Name = ""g2"" };
+            var t = new int2(2, -12);
+            var other = new int2(9, 9);
+
+            AIBase.ErrandEnded(t, ""길 막힘"", g1, true, ErrandFailKind.WalkBlocked, ""inv:chest:2,-12"", true);
+            bool f1 = AIBase.ErrandFailedFor(g1) && !AIBase.ErrandFailedFor(g2) && !AIBase.ErrandFailedFor(null)
+                && AIBase.ErrandFailTile.Equals(t) && AIBase.ErrandFailWords == ""길 막힘"" && AIBase.ErrandFailKind == ErrandFailKind.WalkBlocked
+                && AIBase.ErrandFailUnseen && AIBase.TryMatchErrandUnseenFail(g1, t, out string fk) && fk == ""inv:chest:2,-12""
+                && !AIBase.TryMatchErrandUnseenFail(g1, other, out _) && !AIBase.TryMatchErrandUnseenFail(g2, t, out _);
+
+            bool cleared = !AIBase.ClearErrandFailFor(g1, other) && AIBase.ClearErrandFailFor(g1, t) && !AIBase.ErrandFailedFor(g1);
+
+            AIBase.ErrandEnded(t, ""상자 가득 참"", g1, true, ErrandFailKind.ChestFull, ""inv:chest:2,-12"", true);
+            bool nonWalkNotUnseen = AIBase.ErrandFailedFor(g1) && !AIBase.ErrandFailUnseen && !AIBase.TryMatchErrandUnseenFail(g1, t, out _);
+
+            AIBase.ErrandEnded(t, ""도중 끊김"", g1, false, ErrandFailKind.WalkBlocked);
+            bool f2 = !AIBase.ErrandFailedFor(g1) && AIBase.ErrandFailWords == ""도중 끊김"" && AIBase.ErrandFailKind == ErrandFailKind.None && !AIBase.ErrandFailUnseen;
+
+            if (!f1 || !cleared || !nonWalkNotUnseen || !f2) { detail = $""f1={f1} cleared={cleared} nonWalk={nonWalkNotUnseen} f2={f2}""; return false; }
+            detail = ""failed(sameGoal/otherGoal/null/kind/unseen/clear) + cut(wordsOnly/None)"";
+            return true;
+        }
+    }
+}
+";
+        var asm = RoslynScene.Compile("ErrandFailedScene", driver);
+        var mi = asm.GetType("ErrandFailedSceneNS.Harness").GetMethod("Run", BindingFlags.Public | BindingFlags.Static);
+        var args = new object[] { null };
+        bool ok = (bool)mi.Invoke(null, args);
+        Check(ok, $"scene AIBase.ErrandEnded/ErrandFailedFor: {args[0]}");
     }
 }

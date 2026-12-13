@@ -11,7 +11,7 @@
 #   3. 결함 1: 페스트가 점프할 때 many dodge … by=e<페스트>:guess 줄(점프 몸 경로로 피함). 페스트에게 맞으면 COMBAT-MEASURE hitrec e=<페스트>
 #      (src=none 아님), many end hitsTaken이 그 판 체력 감소 횟수와 맞음.
 #   4. 결함 2: 모두 처치 직후 COMBAT MODE enter 글에 이미 killed 줄이 난 적이 없음.
-#   5. 마지막 짐작 종(페스트·척후병)까지 스크립트가 맡음(many end why=skill end 또는 처치, 판단기 0).
+#   5. 마지막 짐작 종(페스트·척후병)까지 스크립트가 맡음(many end why=skill end 또는 처치).
 # 미확인 명령: arena spawn 1 CavelingSkirmisher 6 add(이름은 ObjectID 자료로 확인, 이 장면에서 실행한 적 없음).
 /ai upper off
 /ai gemini stop

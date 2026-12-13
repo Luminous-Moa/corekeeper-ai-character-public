@@ -417,6 +417,8 @@ public sealed class DoorOwe
     public DoorPassState st;                 // the tail's door step (Close)
     public float dirX, dirY;                 // from the door towards the side the AI closes from
     public string fact = "";
+    public string factShape = "";
+    public string factTarget = null;
     public (int x, int y)? from;             // 33-재검수 N3: the tile the AI came into the door from (null: not known)
     public bool host;                        // 이동탐험 커밋 5 재검수 4: the owed door is someone else's that the walk opened (it was shut) — owed a close like an own door
 }
@@ -466,7 +468,7 @@ public sealed class PickupState
     public bool goneSeen;                // the object was seen gone from its tile (review S3: forget it even on a failure)
     public float hitSince = -1f, goneAt = -1f;
     public int hp0 = -1, lastHp = -1, bag0 = -1;
-    public string fail = "", facts = "";
+    public string fail = "", facts = "", factsShape = "";
     public const float NoChangeSeconds = 5f, CollectSeconds = 3f, HitRange = 1.4f;
 }
 
@@ -755,6 +757,31 @@ public static class AIBaseGuard
     // How the AI reaches tile t (its tile or a 4-neighbour as the stand), and whether something there can come to the AI.
     public static EnemyReach ReachOf(ReachMap m, (int x, int y) t, bool flier = false) => ReachOf(m, t, flier ? EnemyMove.Fly : EnemyMove.Walk);
 
+    // Reads the shortest door-using path to tile t from an already-computed ReachMap (even when ReachOf returned Open).
+    public static bool ReachDoorAlt(ReachMap m, (int x, int y) t, out int steps, out (int x, int y) door)
+    {
+        steps = -1; door = default;
+        if (m == null || m.g == null) return false;
+        var g = m.g;
+        int bestDoor = int.MaxValue, doorVia = -1;
+        for (int k = -1; k < 4; k++)
+        {
+            int x = k < 0 ? t.x : t.x + Dx[k], y = k < 0 ? t.y : t.y + Dy[k];
+            if (!g.In(x, y)) continue;
+            int i = g.Idx(x, y);
+            int add = k < 0 ? 0 : 1;
+            if (m.door[i] >= 0 && m.via[i] >= 0 && m.door[i] + add < bestDoor)
+            {
+                bestDoor = m.door[i] + add;
+                doorVia = m.via[i];
+            }
+        }
+        if (bestDoor == int.MaxValue || doorVia < 0) return false;
+        steps = bestDoor;
+        door = (g.loX + doorVia / g.n, g.loY + doorVia % g.n);
+        return true;
+    }
+
     public static EnemyReach ReachOf(ReachMap m, (int x, int y) t, EnemyMove move)
     {
         var g = m.g;
@@ -836,27 +863,8 @@ public static class AIBaseGuard
     //    불가상태면 전투상태 돌입은 하지 않게");
     //  - or the AI was hurt within HurtSeconds and this enemy could be the one hitting (AIFirstStrike.MayHaveHurt: its tile
     //    joins the AI's and it hits from where it is — the hit itself is the reach).
-    // An enemy that has not noticed the AI is no combat whatever its way; it stays a fact in the input (its facts, its way,
-    // "나를 인식하지 않음" in the held line) and the conservative IsThreat above stays for the base facts that read it.
-    // The AI's own way to an enemy, for its attack option (2026-11-08): inView = steps over this build's in-view walk flood
-    // (-1 none); else the known-tile reach (r.kind Open / Door with r.steps); within hit reach with nothing between: a
-    // swing now; otherwise the only joining way is through never-seen tiles — choosing it ends in "길 없음".
-    // The running attack's progress after repeated path failures (2026-11-08): no hits-left estimate (no way is known).
-    public static string AttackStuckText(string id, int hp, int max, float dist, int fails, float secs, int hpStart)
-        => $"대상 {id} 체력 {hp}/{max}, {dist:F1}칸. 길 찾기 {fails}번 실패({secs:F0}초째), 대상 체력 변화 {(hp == hpStart ? "없음" : $"{hpStart}→{hp}")}";
-
     // the enemy fact when its only way to the AI goes through never-seen tiles (combat entry 2026-11-08)
     public const string UnseenOnlyNote = "이 적이 나에게 올 길은 본 적 없는 칸을 거쳐야만 이어짐(아는 길 없음).";
-
-    public const string NoKnownWay = "아는 길 없음 — 벽 너머, 본 적 없는 칸을 거쳐야만 이어짐. 고르면 다가가려다 막힘.";
-    public static string OwnReachText(int inView, EnemyReach r, float dist)
-    {
-        if (inView >= 0) return $"내가 갈 아는 길 {inView}칸.";
-        if (r.kind == ReachKind.Open && r.steps >= 0) return $"내가 갈 아는 길 {r.steps}칸.";
-        if (r.kind == ReachKind.Door && r.steps >= 0) return $"내가 갈 아는 길 {r.steps}칸({(r.doorOther ? "" : "내 ")}문 ({r.door.x},{r.door.y}) 지나서).";   // 검수 1 하2: someone else's door is not "내 문"
-        if (dist <= HitReach && r.touch) return "사이에 막힌 것 없이 바로 칠 거리.";
-        return NoKnownWay;
-    }
 
     // The enemy states (game StateID names) in which its chase / attack target is current (TargetsMe in AIEdge.Reach).
     // 검수 작은 것 4 (2026-11-08): TookDamage (the hit flinch keeps its chase target: hitting an enemy that chases this AI made
@@ -1366,6 +1374,15 @@ public static class AIBaseGuard
     // a running dig route replanned onto edge walls the option did not state: stop there with this sentence
     public static string DigEdgeStopText(List<((int x, int y) t, string note)> edge) =>
         $"멈춤: 길을 다시 찾으니 기지 둘레를 파는 길만 남음(고를 때 없던 둘레 벽).{DigEdgeText(edge)} 문으로 가는 길이 없음";
+    public static string DigEdgeShape(List<((int x, int y) t, string note)> edge, int max = 3)
+    {
+        if (edge == null || edge.Count == 0) return "";
+        var parts = new List<string>();
+        for (int i = 0; i < edge.Count && i < max; i++) parts.Add($"(#,#) {edge[i].note}");
+        return $" 그중 #개는 기지 둘레 벽(뚫으면 둘레가 열림): {string.Join("; ", parts)}{(edge.Count > max ? " 외 #개" : "")}.";
+    }
+    public static string DigEdgeStopShape(List<((int x, int y) t, string note)> edge) =>
+        $"멈춤: 길을 다시 찾으니 기지 둘레를 파는 길만 남음(고를 때 없던 둘레 벽).{DigEdgeShape(edge)} 문으로 가는 길이 없음";
 
     // Live-run fix 7: a big root (or a placed object) on an edge tile closes the edge like a wall; cutting it opens the
     // edge (the wood goal cut 7 edge roots and opened the base). "" when t is no edge tile.
@@ -1817,7 +1834,7 @@ public static class AIBaseGuard
             side = insideStand || !outsideStand ? insideSign : -insideSign;
         o.dirX = side >= 0f ? ax : -ax; o.dirY = side >= 0f ? ay : -ay;   // from the door towards the side it closes from
         o.st = new DoorPassState { phase = DoorPhase.Close };
-        o.tail = true; o.fact = "";
+        o.tail = true; o.fact = ""; o.factShape = ""; o.factTarget = null;
     }
 
     // one frame of the tail; done = finished (closed or failed); the fact goes on the skill's end
@@ -1829,6 +1846,8 @@ public static class AIBaseGuard
         if (done)
         {
             o.fact = o.st.phase == DoorPhase.Done ? $"지난 문 ({d.x},{d.y}) 닫음({o.st.facts})" : $"지난 문 ({d.x},{d.y}) 닫기 실패: {o.st.fail} — 열린 채(적도 지나감)";
+            o.factShape = o.st.phase == DoorPhase.Done ? $"지난 문 (#,#) 닫음({o.st.factsShape})" : $"지난 문 (#,#) 닫기 실패: {o.st.failShape} — 열린 채(적도 지나감)";
+            o.factTarget = $"({d.x},{d.y})";
             if (o.st.phase == DoorPhase.Done) o.door = null;
             o.tail = false;
         }
@@ -1857,13 +1876,13 @@ public static class AIBaseGuard
                 if (o.dist <= PickupState.HitRange) { s.phase = PickupPhase.Hit; s.hitSince = o.now; if (s.hp0 < 0) s.hp0 = o.objHp; s.lastHp = o.objHp; return PickupStep(s, o); }
                 r.walk = true; return r;
             case PickupPhase.Hit:
-                if (!o.objectThere) { s.facts += $"체력 {s.lastHp}→0 "; s.phase = PickupPhase.Collect; s.goneAt = o.now; return PickupStep(s, o); }
-                if (o.objHp < s.lastHp) { s.facts += $"체력 {s.lastHp}→{o.objHp} "; s.lastHp = o.objHp; s.hitSince = o.now; }
+                if (!o.objectThere) { s.facts += $"체력 {s.lastHp}→0 "; s.factsShape += "체력 #→# "; s.phase = PickupPhase.Collect; s.goneAt = o.now; return PickupStep(s, o); }
+                if (o.objHp < s.lastHp) { s.facts += $"체력 {s.lastHp}→{o.objHp} "; s.factsShape += "체력 #→# "; s.lastHp = o.objHp; s.hitSince = o.now; }
                 if (o.now - s.hitSince > PickupState.NoChangeSeconds) r.observation = $"{PickupState.NoChangeSeconds:F0}초 동안 쳐도 체력이 줄지 않음(체력 {s.hp0}→{o.objHp}; 같은 휘두름에 적이 맞으면 물체는 안 맞음)";
                 if (o.dist > PickupState.HitRange + 0.3f) { s.phase = PickupPhase.Approach; r.walk = true; return r; }
                 r.swing = true; return r;
             case PickupPhase.Collect:
-                if (o.bagCount > s.bag0) { s.facts += "가방 +1 "; s.phase = s.replace ? PickupPhase.Place : PickupPhase.Done; if (s.replace) r.place = true; return r; }
+                if (o.bagCount > s.bag0) { s.facts += "가방 +1 "; s.factsShape += "가방 +# "; s.phase = s.replace ? PickupPhase.Place : PickupPhase.Done; if (s.replace) r.place = true; return r; }
                 if (o.now - s.goneAt > PickupState.CollectSeconds) r.observation = $"물체는 없어졌는데 {PickupState.CollectSeconds:F0}초 안에 가방에 들어오지 않음(땅에 떨어졌을 수 있음)";
                 return r;
             case PickupPhase.Place:

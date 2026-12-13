@@ -7,7 +7,7 @@
 // - Actions: EdgeFillSkill (one batch of at most 7 blocks along a gap; the closing tile from inside), placing the door
 //   and torches (PlaceSkill on a tile with a stand), DoorPassSkill (open -> through -> close), DoorCloseSkill (an own
 //   door left open). Offered to the action model while a plan is set and a goal runs; the test commands start them.
-// - The AI's walk treats an own closed door as a tile it opens and passes (AINavigator), see DoorStep.
+// - The AI's walk treats an own closed door as a tile it opens and passes (AIWalkStep), see RunDoorStep.
 using System;
 using System.Collections.Generic;
 using System.Text;

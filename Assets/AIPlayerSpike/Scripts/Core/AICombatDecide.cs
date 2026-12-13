@@ -46,7 +46,9 @@ public struct CombatEngageFacts
     public bool CannotFlee;          // design 3.1 '달아날 수 없음' (2a-2: CannotFleeNow in S/AICombatRules.cs — held 15 s once true)
     public bool Pursued;             // '달아날 수 없음' ④: a ranged chaser's shots would down me in the flight (PursuedNow in S/AICombatRules.cs — held 15 s once true); the health row only
     public bool OnlyOthers;          // the threat only targets the host or a mate (stage 5 takes such fights; the row is here)
-    public float HpRatio;            // my health / max (the guard row)
+    public float HpRatio;            // my health / max (the recovery full-HP check)
+    public bool RecoveryWait;        // waiting to recover after a health-based escape
+    public int MaxHpHitsICanTake;    // full-HP hits-to-down against this foe (<= 0 or int.MaxValue means uncomputed)
 }
 
 public struct CombatEscapeFacts
@@ -58,6 +60,9 @@ public struct CombatEscapeFacts
     public bool WeaponBroken, OtherWeapon;   // 2b: OtherWeapon = another melee candidate (MeleeArm) in the hotbar or the bag
     public bool CannotFlee;          // 2a-2: design 3.1 '달아날 수 없음' — a leave is no way out then
     public bool Pursued;             // '달아날 수 없음' ④ (as CombatEngageFacts.Pursued): the health leave stays
+    public bool HasEngageClock;      // true while an active engage clock is running (false keeps HeldLeave compatibility)
+    public float EngageElapsed;      // seconds elapsed since engage clock started
+    public bool NewFoeOneHitDown;    // true if a newly joined foe put me in one-hit-down danger at its join transition
 }
 
 // P1a (전투 전종 설계 3.5.1-3): the leave check of a fight the script does not hold (made by S/AICombatRules.cs) — the worst threat,
@@ -129,37 +134,43 @@ public static class AICombatDecide
 {
     static string N(int v) => v == int.MaxValue ? "?" : v.ToString();
 
-    // ---- design 3.1 교전. In this order (the design's table has no order of its own — impl-2a1.md):
-    //   no weapon → leave · a boss → leave · it takes no damage → leave · one swing kills → fight (even if one hit can down me)
-    //   · (2a-2) cannot flee → fight · ④ a ranged chaser would down me in the flight AND the health row holds → fight
-    //   · one hit can down me AND more than InterimFinishHits swings → leave (health) · at most two swings AND I can take two
-    //   hits → fight (not against an enemy that cannot be dodged: design 2.4 fights those only on 'one swing' / 'cannot flee')
-    //   · only after the host or a mate → help when hitsToKill ≤ 4 AND health ≥ 60 % AND hitsICanTake ≥ 3,
-    //   else avoid (the conservative rule; leave = not taken) · else no rule
+    // Returns whether recovery wait is satisfied: >= 4 hits-to-down, or >= 95% HP against a foe whose full-HP hits-to-down is under 4.
+    public static bool RecoveryAllows(int curHitsICanTake, int maxHpHitsICanTake, float hpRatio, CombatScriptParams P)
+    {
+        if (curHitsICanTake != int.MaxValue && curHitsICanTake >= P.RecoveryMinHitsICanTake) return true;
+        if (curHitsICanTake == int.MaxValue || maxHpHitsICanTake == int.MaxValue || maxHpHitsICanTake <= 0 || hpRatio <= 0f) return false;
+        return maxHpHitsICanTake < P.RecoveryMinHitsICanTake && hpRatio >= P.RecoveryFullHpRatio;
+    }
+
+    // Decides whether to help against a foe targeting only the host or a teammate.
+    public static CombatCall GuardRule(in CombatEngageFacts f, CombatScriptParams P)
+    {
+        bool ok = !f.Boss && f.HasWeapon && !f.NoDamage && f.HitsICanTake != int.MaxValue
+            && (f.RecoveryWait ? RecoveryAllows(f.HitsICanTake, f.MaxHpHitsICanTake, f.HpRatio, P) : f.HitsICanTake >= P.GuardMinHitsICanTake);
+        return ok
+            ? Fight("guard-help", "호스트·동료를 노리는 적을 도움")
+            : Leave("guard-avoid", f.RecoveryWait ? "회복 대기 중 — 동료 돕기 보류" : "호스트·동료를 노리는 적 — 돕기 조건 미달", false);
+    }
+
+    // Returns whether a pure mate-guard helper should stop after the minimum engage time due to low hits-to-down.
+    public static bool GuardHelpStop(int worstHitsICanTake, float engageElapsed, CombatScriptParams P)
+        => engageElapsed >= P.MinEngageSeconds && worstHitsICanTake != int.MaxValue && worstHitsICanTake <= P.EscapeMaxHitsToLeave;
+
+    // Decides whether to engage a threat based on weapon, boss, damage, mate-guard, pursuit, one-hit-down, and recovery wait rules.
     public static CombatCall EngageRule(in CombatEngageFacts f, CombatScriptParams P)
     {
-        // 2a-2 검수 M1 (HEAD) / 2b (HEAD, after the live run): a usable damaging tool counts as a melee weapon (the script takes
-        // it); "no weapon" = no melee weapon nor usable tool in the hotbar or the bag AND no ranged weapon / tome — then it
-        // runs away. Only a ranged weapon: this rule leaves it; the combat script then fights with the ranged weapon when the
-        // ranged rules (R1) take it (AIBrain.CombatScript.cs CombatScriptRangedTake: noMelee false), else it runs away (P2,
-        // 3.7 G2: its noMelee words overwrite these) — so the words name no decision model.
         if (!f.HasWeapon) return f.OtherArms ? new CombatCall { Decided = true, Fight = false, NoFlee = true, Rule = "no-melee", Why = "근접 무기·쓸 도구 없음(원거리 무기만 있음)" } : Leave("no-weapon", "쓸 무기가 없음(근접 무기·쓸 도구·원거리 무기 모두 없음, 가방 포함)", false);
         if (f.Boss) return Leave("boss", "보스", false);
         if (f.NoDamage) return Leave("no-damage", "내 무기 피해가 들어가지 않음", false);
+        if (f.OnlyOthers) return GuardRule(f, P);
         if (f.HitsToKill == 1) return Fight("one-swing", "한 타면 잡음");
-        // 2a-2 [설계 읽기]: 'cannot flee' comes before the health leave — with no way to run, "leave" has nothing to do (the
-        // design's table lists the row without an order; impl-2a2.md). The leaves above it (no weapon, a boss, no damage) stay
-        // leaves: with no way to run they let the fight go to the decision model as before.
         if (f.CannotFlee) return Fight("cannot-flee", "달아날 수 없음");
-        if (f.Pursued && f.HitsICanTake <= P.OneHitDown && f.HitsToKill > P.InterimFinishHits) return Fight("ranged-pursuit", "달아나는 동안 원거리 추격자의 탄에 쓰러짐 — 남아 싸움");
+        if (f.Pursued) return Fight("ranged-pursuit", "달아나는 동안 원거리 추격자의 탄에 쓰러짐 — 남아 싸움");
         if (f.HitsICanTake <= P.OneHitDown && f.HitsToKill > P.InterimFinishHits)
             return Leave("one-hit-down", $"한 대에 쓰러질 수 있고(버팀 {N(f.HitsICanTake)}대) {N(f.HitsToKill)}타 남음", true);
+        if (f.RecoveryWait && !RecoveryAllows(f.HitsICanTake, f.MaxHpHitsICanTake, f.HpRatio, P))
+            return Leave("recovery-wait-flee", $"회복 대기 중({N(f.HitsICanTake)}대에 쓰러짐) — 도주", true);
         if (f.HitsToKill <= P.InterimFinishHits && f.HitsICanTake >= 2 && f.Avoid != CombatAvoid.Unavoidable) return Fight("two-swings", $"{f.HitsToKill}타 남고 {N(f.HitsICanTake)}대 버팀");
-        if (f.OnlyOthers)
-        {
-            bool help = f.HitsToKill <= P.GuardMaxHitsToKill && f.HpRatio >= P.GuardMinHpRatio && f.HitsICanTake >= P.GuardMinHitsICanTake && f.HitsICanTake != int.MaxValue;
-            return help ? Fight("guard-help", "호스트·동료를 노리는 적을 도움(보수 규칙)") : Leave("guard-avoid", "호스트·동료를 노리는 적 — 보수 규칙에 안 맞음", false);
-        }
         return CombatCall.None;
     }
 
@@ -181,18 +192,23 @@ public static class AICombatDecide
         return c.Decided ? c : InterimRule(f, P);
     }
 
-    // ---- design 3.1 이탈. No threat → stay · the target has one swing left → stay · (2a-2) cannot flee and the next row would
-    // leave → stay · ④ a ranged chaser would down me in the flight, the weapon not broken for good, and the next row would leave → stay · one hit can down me (the worst) AND
-    // Σ hitsToKill > InterimFinishHits → leave (health) · the weapon broke and there is no other → leave · else no rule.
+    // Decides whether to leave or stay during combat using weapon state, 1-swing-left finish, flee blocks, engage clock, and hits-to-down.
     public static CombatCall EscapeRule(in CombatEscapeFacts f, CombatScriptParams P)
     {
         if (f.Threats <= 0) return Fight("no-threat", "위협 적 0");
+        if (f.WeaponBroken && !f.OtherWeapon) return Leave("weapon-broken", "무기가 부서졌고 바꿀 근접 무기·도구가 없음(가방 포함)", false);
         if (f.TargetHitsToKill == 1) return Fight("one-swing-left", "대상이 한 타 남음");
-        if (f.CannotFlee && f.WorstHitsICanTake <= P.OneHitDown && f.SumHitsToKill > P.InterimFinishHits) return Fight("cannot-flee", "달아날 수 없음");   // 2a-2: the health leave has no way out
-        if (f.Pursued && !(f.WeaponBroken && !f.OtherWeapon) && f.WorstHitsICanTake <= P.OneHitDown && f.SumHitsToKill > P.InterimFinishHits) return Fight("ranged-pursuit", "달아나는 동안 원거리 추격자의 탄에 쓰러짐 — 남아 싸움");   // ④: the health leave stays (not with a broken weapon and no other: nothing to fight with)
-        if (f.WorstHitsICanTake <= P.OneHitDown && f.SumHitsToKill > P.InterimFinishHits)
+        if (f.CannotFlee) return Fight("cannot-flee", "달아날 수 없음");
+        if (f.Pursued) return Fight("ranged-pursuit", "달아나는 동안 원거리 추격자의 탄에 쓰러짐 — 남아 싸움");
+        if (f.HasEngageClock && f.EngageElapsed < P.MinEngageSeconds)
+        {
+            if (f.NewFoeOneHitDown) return Leave("new-foe-one-hit-down", "새 합류 적 1대에 쓰러짐 위험 — 즉시 도주", true);
+            return CombatCall.None;
+        }
+        if (f.WorstHitsICanTake <= P.OneHitDown && (f.HasEngageClock || f.SumHitsToKill > P.InterimFinishHits))
             return Leave("one-hit-down", $"한 대에 쓰러질 수 있고(버팀 {N(f.WorstHitsICanTake)}대) {N(f.SumHitsToKill)}타 남음", true);
-        if (f.WeaponBroken && !f.OtherWeapon) return Leave("weapon-broken", "무기가 부서졌고 바꿀 근접 무기·도구가 없음(가방 포함)", false);   // 2b: with one the body swaps first (S/AICombatScriptSkill.Kit.cs KeepWeapon)
+        if (f.HasEngageClock && f.WorstHitsICanTake <= P.EscapeMaxHitsToLeave && f.WorstHitsICanTake != int.MaxValue)
+            return Leave("low-hits-escape", $"교전 10초 경과 후 {f.WorstHitsICanTake}대에 쓰러짐(≤{P.EscapeMaxHitsToLeave}대) — 도주", true);
         return CombatCall.None;
     }
 
@@ -204,11 +220,10 @@ public static class AICombatDecide
         var c = EscapeRule(new CombatEscapeFacts { Threats = 1, TargetHitsToKill = targetHitsToKill, WorstHitsICanTake = worstHitsICanTake, SumHitsToKill = targetHitsToKill }, P);
         return c.Decided && !c.Fight && c.Rule == "one-hit-down" ? c : CombatCall.None;
     }
-    // ⑥r (여러 마리 원거리 design 3.1판 3.10; B2 · 재검수 R1 — HEAD 결정): the escape facts of a fight in charge with other threats that target
-    // me beside the target. WorstHitsICanTake: the least over all (the worst one hit — 사용자 결정 11-22 "여러 마리는 가장 센 한 대로 셈");
-    // SumHitsToKill: the target's + the others' (EscapeRule's Σ); the 'one swing left → stay' row only with one threat: with others the
-    // target row is given the sum. No others: the facts as they were (1:1 unchanged).
-    // A target that is done — one swing left, or gone from the sense (dead) — is left out of both: the others alone decide the leave.
+    // Combines the target's escape facts with other threats targeting this character:
+    // WorstHitsICanTake takes the minimum hits-to-down across threats, SumHitsToKill sums remaining hits,
+    // and TargetHitsToKill preserves the target's own remaining hits (using SumHitsToKill only when targetGone).
+    // A target with one swing left or already gone is excluded from the combined worst/sum so the remaining threats decide.
     public static CombatEscapeFacts ManyEscape(in CombatEscapeFacts one, int othersWorstHitsICanTake, int othersSumHitsToKill, int others, bool targetGone = false)
     {
         if (others <= 0) return one;
@@ -217,7 +232,7 @@ public static class AICombatDecide
         f.WorstHitsICanTake = done ? othersWorstHitsICanTake : Math.Min(one.WorstHitsICanTake, othersWorstHitsICanTake);
         long sum = (done ? 0L : one.SumHitsToKill) + (long)othersSumHitsToKill;
         f.SumHitsToKill = sum >= int.MaxValue ? int.MaxValue : (int)sum;
-        f.TargetHitsToKill = f.SumHitsToKill;
+        f.TargetHitsToKill = targetGone ? f.SumHitsToKill : one.TargetHitsToKill;
         f.Threats = Math.Max(one.Threats, others + 1);
         return f;
     }

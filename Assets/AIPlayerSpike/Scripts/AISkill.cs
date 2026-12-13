@@ -38,37 +38,61 @@ public struct BodyInput
 
 public enum SkillStatus { Running, Done, Failed, Cancelled }
 
+public readonly struct SkillObsMeta
+{
+    public readonly string Key;
+    public readonly string UpperText;
+    public readonly bool LowerOnly;
+
+    public SkillObsMeta(string key, string upperText, bool lowerOnly)
+    {
+        Key = key ?? "";
+        UpperText = upperText ?? "";
+        LowerOnly = lowerOnly;
+    }
+}
+
 public abstract class AISkill
 {
     public string Name;
-    public string Key = "";   // target key (e.g. "mine:3,-4", "attack:123", "goto:5,2"), used by the decision layer
-    public string Tag = "";   // candidate group set by the decision layer (e.g. "explore:동" for an explore walk)
+    public string Key = "";   // target key used by scripts, e.g. "mine:3,-4" or "goto:5,2"
+    public FailureWorkKeyFact WorkKey;
+    public string Tag = "";   // candidate group set at skill start (e.g. "explore:동" for an explore walk)
+    public virtual bool SuppressFailureReport => false;
     public SkillStatus Status = SkillStatus.Running;
     public string Reason = "";
+    public FailureReasonFact Failure;
+    private string _preparedShape;
+    private string _preparedTarget;
     public SkillEnd End;      // what the end means where the brain cares (AIOutcomes, refactor S2), next to the Reason sentence
     public int Run;           // run number (AIBody.StartSkill, per character): a "continue" answer applies to this run only (AIRunGate)
     public float StartTime;
     public float3 StartPos;
     public readonly List<string> Facts = new List<string>();
 
+    public virtual bool IsWalkSkill => false;
+    public virtual bool IsDigTunnel => false;
+    public virtual bool IsWalkOnly => false;
+    public virtual bool CanDigOrFill => false;
+    public virtual bool HoldsDoor => false;
+    // True when started directly by a host chat command.
+    public bool UserCommand;
     // Returns false (and sets Status/Reason) when the start conditions are not met.
     public abstract bool Start(World server, Entity player, float now);
     public abstract BodyInput Tick(World server, Entity player, float now);
     public virtual void Cleanup(World server) { }
     // Short progress note for the "continue" candidate (what is left of this action), "" if nothing to say.
     public virtual string Progress(World server, Entity player) => "";
-    // Estimated seconds until this selected action reaches its stated endpoint (done), from observed state; -1 = unknown. The decision layer
-    // asks for the next action shortly before (prefetch) so the AI does not stand while the answer travels.
-    public virtual float EtaSeconds(World server, Entity player) => -1f;
-    // Combat stage 2: seconds this short close-fight action still takes, -1 unknown. Only for the "continue" option's fact
-    // (an action that ends before the answer comes: the "continue" answer is then dropped and the body stands meanwhile).
-    public virtual float RemainingSeconds(World server, Entity player) => -1f;
 
     private readonly HashSet<string> _observations = new HashSet<string>();
     public readonly List<string> ExecutionObservations = new List<string>();
+    internal readonly List<SkillObsMeta> ExecutionObservationMeta = new List<SkillObsMeta>();
     public int ObservationGoalRevision { get; private set; } = -1;
-    public string ObservationGoalText { get; private set; } = "";
+    public GoalRefFact ObservationGoalRef { get; private set; }
+    public string ObservationGoalText => ObservationGoalRef != null ? ObservationGoalRef.Text : "";
     private string _currentObservation = "";
+    private string _lastObsKey = "";
+    private bool _lastObsLowerOnly;
     private float _observationReportedAt = -999f;
     private bool _observedThisTick;
 
@@ -76,20 +100,40 @@ public abstract class AISkill
     {
         if (ObservationGoalRevision >= 0) return;
         ObservationGoalRevision = AIGoals.GoalRevision;
-        ObservationGoalText = AIGoals.Goal.Text;
+        ObservationGoalRef = AIGoals.Goal.Ref;
     }
 
-    protected void ObserveOnce(string key, string reason)
+    internal bool RebindObservationGoal(int fromGoalRevision, int toGoalRevision, GoalRefFact toGoalRef)
+    {
+        if (fromGoalRevision < 0 || toGoalRevision < 0 || ObservationGoalRevision != fromGoalRevision) return false;
+        ObservationGoalRevision = toGoalRevision;
+        ObservationGoalRef = toGoalRef;
+        return true;
+    }
+
+    // Remove the observation and its paired reporting metadata together.
+    protected internal void RemoveExecutionObservationAt(int idx)
+    {
+        if (idx < 0) return;
+        if (idx < ExecutionObservations.Count) ExecutionObservations.RemoveAt(idx);
+        if (idx < ExecutionObservationMeta.Count) ExecutionObservationMeta.RemoveAt(idx);
+    }
+
+    protected void ObserveOnce(string key, string reason, bool lowerOnly = false)
     {
         BindObservationGoal();
         float now = Time.realtimeSinceStartup;
+        string obsKey = key ?? "";
         _currentObservation = reason;
+        _lastObsKey = obsKey;
+        _lastObsLowerOnly = lowerOnly;
         _observedThisTick = true;
-        if (!_observations.Add(key)) return;
+        if (!_observations.Add(obsKey)) return;
         Facts.Add(reason);
         ExecutionObservations.Add(reason);
+        ExecutionObservationMeta.Add(new SkillObsMeta(obsKey, reason, lowerOnly));
         _observationReportedAt = now;
-        AIBrain.ObserveExecution(Name + ": " + reason, this);
+        AIBrain.ObserveExecution(Name + ": " + reason, this, lowerOnly: lowerOnly, obsKey: obsKey);
     }
 
     internal void ObserveNavigation(string key, string reason) => ObserveOnce("navigation:" + key, reason);
@@ -104,13 +148,42 @@ public abstract class AISkill
         if (Status != SkillStatus.Running || !_observedThisTick ||
             now - _observationReportedAt < AIBrain.ExecutionReviewSeconds) return;
         _observationReportedAt = now;
-        AIBrain.ObserveExecution($"{Name}: {_currentObservation} (대기 조건 재관측, 현재 실행 {now - StartTime:F1}초 경과)", this);
+        string suffix = $" (대기 조건 재관측, 현재 실행 {now - StartTime:F1}초 경과)";
+        AIBrain.ObserveExecution($"{Name}: {_currentObservation}{suffix}", this, lowerOnly: _lastObsLowerOnly, obsKey: _lastObsKey);
+    }
+
+    public void SetWorkKey(string rawKey, FailureWorkKeyFact workKey) { Key = rawKey ?? ""; WorkKey = workKey; }
+    public void SetFailure(FailureReasonFact fact) { _preparedShape = null; _preparedTarget = null; Failure = fact; Reason = fact.Text; }
+    protected void PrepareFailure(string shape, string reasonTarget = null) { _preparedShape = shape; _preparedTarget = reasonTarget; }
+    public FailureReasonFact ResolveFailure()
+    {
+        string r = Reason ?? "";
+        if (Failure.HasValue && string.Equals(Failure.Text, r, StringComparison.Ordinal)) return Failure;
+        if (Walk != null && Walk.Owns(r)) return Walk.ToFailureFact(r);
+        return string.IsNullOrEmpty(r) ? FailureReasonFact.Empty : FailureReasonFact.Fixed(r);
+    }
+    public FailureWorkKeyFact ResolveWorkKey() => WorkKey.HasValue ? WorkKey : FailureWorkKeyFact.Plain(Key);
+    public IReadOnlyList<string> ResolveTargets()
+    {
+        if (this is IFailureFacts ff && ff.FailTargets != null && ff.FailTargets.Count > 0) return ff.FailTargets;
+        string target = ResolveWorkKey().ResolveTarget(ResolveFailure().ReasonTarget);
+        return string.IsNullOrEmpty(target) ? Array.Empty<string>() : new[] { target };
     }
 
     protected BodyInput Finish(SkillStatus s, string reason)
     {
         Status = s;
         Reason = reason;
+        if (s == SkillStatus.Failed)
+        {
+            string r = reason ?? "";
+            if (Walk != null && Walk.Owns(r)) Failure = Walk.ToFailureFact(r);
+            else if (!Failure.HasValue || !string.Equals(Failure.Text, r, StringComparison.Ordinal))
+                Failure = _preparedShape != null ? FailureReasonFact.Fixed(r, _preparedShape, _preparedTarget)
+                    : string.IsNullOrEmpty(r) ? FailureReasonFact.Empty : FailureReasonFact.Fixed(r);
+        }
+        _preparedShape = null;
+        _preparedTarget = null;
         return BodyInput.Idle;
     }
 
@@ -120,11 +193,32 @@ public abstract class AISkill
         return Finish(s, reason);
     }
 
+    protected BodyInput Finish(SkillStatus s, FailureReasonFact failure)
+    {
+        Status = s;
+        Failure = failure;
+        Reason = failure.Text;
+        return BodyInput.Idle;
+    }
+
+    protected BodyInput Finish(SkillStatus s, FailureReasonFact failure, SkillEnd end)
+    {
+        End = end;
+        return Finish(s, failure);
+    }
+
+    protected BodyInput Finish(SkillStatus s, FailureReasonFact failure, WalkStopFacts stop)
+    {
+        StopFacts = stop; Stop = stop?.Kind ?? WalkStop.None;
+        return Finish(s, failure);
+    }
+
     // the walk's own stop (a far walk's trip stop, the closed base walls: AIWayLayer.Mark) beside the reason; its facts
     public WalkStop Stop;
     public WalkStopFacts StopFacts;
     // how this skill ended as one value (AIWayLayer.Ended at the brain's skill end: what the end's readers read)
     public WalkEnd EndValue;
+    public virtual bool FailedUnseen => false;
     protected BodyInput Finish(SkillStatus s, string reason, WalkStopFacts stop)
     {
         StopFacts = stop; Stop = stop?.Kind ?? WalkStop.None;
@@ -133,14 +227,64 @@ public abstract class AISkill
     // a step's (child's) stop carried up with its reason (Carry)
     protected void CarryStop(AISkill child) { Stop = child?.Stop ?? WalkStop.None; StopFacts = child?.StopFacts; }
 
-    // A walk's no-way end kept as structure beside the reason it belongs to (AINavigator.FailWords; a step's carried up by Carry):
+    // A walk's no-way end kept as structure beside the reason it belongs to (AIWalkStep.Words; a step's carried up by Carry):
     // FailKey is the reason as the failure keys read it, FailHead as the short repeat words and the candidate failure memory show it
     // (WalkFailWords). A reason set since by anything else reads as itself.
     public WalkFailWords Walk;
     public string FailKey => Walk != null ? Walk.KeyFor(Reason) : Reason;
     public string FailHead => Walk != null ? Walk.HeadFor(Reason) : Reason;
-    // keeps w and returns its reason
-    public string NoteWalk(WalkFailWords w) { Walk = w; return w.Reason; }
-    // a step's (child's) end inside this skill's reason: lead, its reason, tail — its walk facts carried up with it
-    protected string Carry(AISkill child, string lead, string tail = "") { CarryStop(child); return NoteWalk(WalkFailWords.Carry(child?.Walk, child?.Reason ?? "", lead, tail)); }
+    // Keeps w and returns its reason.
+    public string NoteWalk(WalkFailWords w) { Walk = w; Failure = w.ToFailureFact(w.Reason); return w.Reason; }
+    // Ends the skill with a walk step's failure reason, walk facts, and failure code.
+    protected BodyInput FinishWalkFail(AIWalkStep walk, string lead, string tail = "", string leadShape = null, string tailShape = null, string leadTarget = null, string tailTarget = null)
+    {
+        var w = walk.Words(lead, tail, leadShape, tailShape, leadTarget, tailTarget);
+        NoteWalk(w);
+        return Finish(SkillStatus.Failed, w.Reason, walk.FailCode);
+    }
+    // Carries a child skill's stop, end code, and walk failure facts only when the failure is a walk failure.
+    protected string Carry(AISkill child, string lead, string tail = "")
+    {
+        string cr = child?.Reason ?? "";
+        bool childHasFact = child != null && child.Failure.HasValue && string.Equals(child.Failure.Text, cr, StringComparison.Ordinal);
+        string childShape = childHasFact ? child.Failure.Shape : (child?.Walk != null && child.Walk.Owns(cr) ? child.Walk.ToFailureFact(cr).Shape : cr);
+        string childTarget = childHasFact ? child.Failure.ReasonTarget : (child?.Walk != null && child.Walk.Owns(cr) ? child.Walk.ReasonTarget : null);
+        bool walkCode = child != null && (child.End == SkillEnd.NoPath || child.End == SkillEnd.Stuck || child.End == SkillEnd.Timeout);
+        bool hasWalk = child != null
+            && ((child.Walk != null && child.Walk.Owns(cr))
+                || (child.IsWalkSkill && child.Walk == null && (walkCode || child.Stop != WalkStop.None)));
+        if (!hasWalk)
+        {
+            Walk = null;
+            Stop = WalkStop.None;
+            StopFacts = null;
+            End = child != null && child.End == SkillEnd.Down ? SkillEnd.Down : SkillEnd.None;
+            Failure = new FailureReasonFact((lead ?? "") + cr + (tail ?? ""), (lead ?? "") + childShape + (tail ?? ""), (lead ?? "") + (childHasFact ? child.Failure.Head : cr) + (tail ?? ""), childTarget, false);
+            return Failure.Text;
+        }
+        CarryStop(child);
+        End = child.End;
+        return NoteWalk(WalkFailWords.Carry(child.Walk, cr, lead, tail, null, null, null, null, childShape, childTarget));
+    }
+    protected string Carry(AISkill child, string lead, string tail, string leadShape, string tailShape, string leadTarget = null, string tailTarget = null)
+    {
+        string cr = child?.Reason ?? "";
+        var cf = child != null ? child.ResolveFailure() : FailureReasonFact.Empty;
+        bool walkCode = child != null && (child.End == SkillEnd.NoPath || child.End == SkillEnd.Stuck || child.End == SkillEnd.Timeout);
+        bool hasWalk = child != null
+            && ((child.Walk != null && child.Walk.Owns(cr))
+                || (child.IsWalkSkill && child.Walk == null && (walkCode || child.Stop != WalkStop.None)));
+        if (!hasWalk)
+        {
+            Walk = null;
+            Stop = WalkStop.None;
+            StopFacts = null;
+            End = child != null && child.End == SkillEnd.Down ? SkillEnd.Down : SkillEnd.None;
+            Failure = cf.WithPrefix(lead, leadShape, leadTarget).WithSuffix(tail, tailShape, tailTarget);
+            return Failure.Text;
+        }
+        CarryStop(child);
+        End = child.End;
+        return NoteWalk(WalkFailWords.Carry(child.Walk, cr, lead, tail, leadShape, tailShape, leadTarget, tailTarget, cf.Shape, cf.ReasonTarget));
+    }
 }

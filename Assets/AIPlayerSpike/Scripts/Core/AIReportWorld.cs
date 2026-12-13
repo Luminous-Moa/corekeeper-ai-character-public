@@ -4,23 +4,324 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 
+public sealed class SmeltAlertEvent
+{
+    public long Id;
+    public long Unix;
+    public long AlertedAtUnix;
+    public int GoalRev;
+    public string StationKey = "";
+    public string Output = "";
+    public int Expected;
+    public long PutUnix;
+    public bool BackKnown;
+    public float BackWaitSec;
+    public int OrderLeft;
+    public int OrderMoved;
+
+    public string DedupKey => AIReportWorld.FormatSmeltAlertEvent(this);
+    public SmeltAlertEvent Clone() => (SmeltAlertEvent)MemberwiseClone();
+}
+
+public sealed class SmeltDeferredRowFact
+{
+    public string StationKey = "";
+    public string Output = "";
+    public int MineCount;
+    public bool WaitKnown;
+    public float WaitSec = -1f;
+    public string WaitModel = "";
+    public long SeenUnixMs;
+    public long NowUnixMs;
+    public bool IsOrderHold;
+    public int OrderLeft;
+    public int OrderMoved;
+    public int OrderReserved;
+
+    public SmeltDeferredRowFact Clone() => (SmeltDeferredRowFact)MemberwiseClone();
+}
+
+public enum FindAlertKind
+{
+    Seen = 1,
+    Got = 2,
+}
+
+public sealed class FindGainFact
+{
+    public string ItemId { get; }
+    public int Count { get; }
+    public string NameKo { get; }
+
+    public FindGainFact(string itemId, int count, string nameKo)
+    {
+        ItemId = itemId ?? "";
+        Count = count;
+        NameKo = nameKo ?? "";
+    }
+}
+
+public sealed class FindAlertEvent
+{
+    private static readonly IReadOnlyList<FindGainFact> EmptyGains = Array.AsReadOnly(new FindGainFact[0]);
+
+    public long Id { get; }
+    public long Unix { get; }
+    public int GoalRev { get; }
+    public FindAlertKind Kind { get; }
+    public int ObjectId { get; }
+    public string ObjectKey { get; }
+    public int X { get; }
+    public int Y { get; }
+    public int W { get; }
+    public int H { get; }
+    public bool BaseSet { get; }
+    public int BaseX { get; }
+    public int BaseY { get; }
+    public IReadOnlyList<FindGainFact> Gains { get; }
+    public bool DroppedNear { get; }
+    public bool HasToldKey { get; }
+    public int ToldId { get; }
+    public int ToldX { get; }
+    public int ToldY { get; }
+
+    private FindAlertEvent(
+        long id,
+        long unix,
+        int goalRev,
+        FindAlertKind kind,
+        int objectId,
+        string objectKey,
+        int x,
+        int y,
+        int w,
+        int h,
+        bool baseSet,
+        int baseX,
+        int baseY,
+        IReadOnlyList<FindGainFact> gains,
+        bool droppedNear,
+        bool hasToldKey,
+        int toldId,
+        int toldX,
+        int toldY)
+    {
+        if (string.IsNullOrEmpty(objectKey)) throw new ArgumentException("objectKey is required", nameof(objectKey));
+        Id = id;
+        Unix = unix;
+        GoalRev = goalRev;
+        Kind = kind;
+        ObjectId = objectId;
+        ObjectKey = objectKey;
+        X = x;
+        Y = y;
+        W = Math.Max(1, w);
+        H = Math.Max(1, h);
+        BaseSet = baseSet;
+        BaseX = baseX;
+        BaseY = baseY;
+        if (gains == null || gains.Count == 0)
+        {
+            Gains = EmptyGains;
+        }
+        else
+        {
+            var copy = new FindGainFact[gains.Count];
+            for (int i = 0; i < gains.Count; i++)
+                copy[i] = gains[i] ?? new FindGainFact("", 0, "");
+            Gains = Array.AsReadOnly(copy);
+        }
+        DroppedNear = droppedNear;
+        HasToldKey = hasToldKey;
+        ToldId = toldId;
+        ToldX = toldX;
+        ToldY = toldY;
+    }
+
+    public static FindAlertEvent CreateSeen(
+        int objectId,
+        string objectKey,
+        int x,
+        int y,
+        int w,
+        int h,
+        bool baseSet,
+        int baseX,
+        int baseY,
+        bool hasToldKey = true,
+        long id = 0,
+        long unix = 0,
+        int goalRev = 0)
+        => new FindAlertEvent(
+            id, unix, goalRev, FindAlertKind.Seen, objectId, objectKey, x, y, w, h,
+            baseSet, baseX, baseY, EmptyGains, false,
+            hasToldKey, hasToldKey ? objectId : 0, hasToldKey ? x : 0, hasToldKey ? y : 0);
+
+    public static FindAlertEvent CreateGot(
+        int objectId,
+        string objectKey,
+        int x,
+        int y,
+        IReadOnlyList<FindGainFact> gains,
+        bool droppedNear,
+        long id = 0,
+        long unix = 0,
+        int goalRev = 0)
+        => new FindAlertEvent(
+            id, unix, goalRev, FindAlertKind.Got, objectId, objectKey, x, y, 1, 1,
+            false, 0, 0, gains, droppedNear,
+            false, 0, 0, 0);
+
+    public FindAlertEvent Clone() => this;
+}
+
+public sealed class FindAlertBundle
+{
+    private static readonly IReadOnlyList<FindAlertEvent> EmptyItems = Array.AsReadOnly(new FindAlertEvent[0]);
+    private static readonly IReadOnlyList<FindAlertBundle> EmptyParts = Array.AsReadOnly(new FindAlertBundle[0]);
+
+    public IReadOnlyList<FindAlertEvent> Items { get; }
+    public IReadOnlyList<FindAlertBundle> Parts { get; }
+    public bool IsGroup => Parts.Count > 0;
+
+    public FindAlertBundle(IReadOnlyList<FindAlertEvent> items)
+    {
+        Parts = EmptyParts;
+        if (items == null || items.Count == 0)
+        {
+            Items = EmptyItems;
+        }
+        else
+        {
+            var copy = new List<FindAlertEvent>(items.Count);
+            for (int i = 0; i < items.Count; i++)
+                if (items[i] != null) copy.Add(items[i].Clone());
+            Items = Array.AsReadOnly(copy.ToArray());
+        }
+    }
+
+    private FindAlertBundle(IReadOnlyList<FindAlertBundle> parts, bool _)
+    {
+        Items = EmptyItems;
+        Parts = parts;
+    }
+
+    public static FindAlertBundle Combine(IReadOnlyList<FindAlertBundle> parts)
+    {
+        if (parts == null || parts.Count == 0) return new FindAlertBundle(EmptyItems);
+        var copy = new List<FindAlertBundle>(parts.Count);
+        for (int i = 0; i < parts.Count; i++)
+            if (parts[i] != null) copy.Add(parts[i].Clone());
+        if (copy.Count == 0) return new FindAlertBundle(EmptyItems);
+        if (copy.Count == 1) return copy[0];
+        return new FindAlertBundle(Array.AsReadOnly(copy.ToArray()), true);
+    }
+
+    public FindAlertBundle Clone() => this;
+}
+
+public sealed class FindEventFacts
+{
+    private static readonly IReadOnlyList<FindAlertBundle> EmptyBundles = Array.AsReadOnly(new FindAlertBundle[0]);
+
+    public IReadOnlyList<FindAlertBundle> Bundles { get; }
+    public bool HasAlerts => Bundles != null && Bundles.Count > 0;
+
+    public FindEventFacts(IReadOnlyList<FindAlertBundle> bundles = null)
+    {
+        if (bundles == null || bundles.Count == 0)
+        {
+            Bundles = EmptyBundles;
+        }
+        else
+        {
+            var copy = new List<FindAlertBundle>(bundles.Count);
+            for (int i = 0; i < bundles.Count; i++)
+                if (bundles[i] != null) copy.Add(bundles[i].Clone());
+            Bundles = Array.AsReadOnly(copy.ToArray());
+        }
+    }
+}
+
+public sealed class BaseBoundaryFacts
+{
+    private static readonly IReadOnlyList<(int X, int Y)> EmptyTiles = Array.AsReadOnly(new (int, int)[0]);
+    private static readonly IReadOnlyList<(int X, int Y, string Why)> EmptyOpen = Array.AsReadOnly(new (int, int, string)[0]);
+
+    public IReadOnlyList<(int X, int Y)> Targets { get; }
+    public IReadOnlyList<(int X, int Y)> SealTargets { get; }
+    public IReadOnlyList<(int X, int Y, string Why)> LeftOpen { get; }
+    public bool HasPlan { get; }
+    public bool Widening { get; }
+    public int Unseen { get; }
+    public int UncountedSeals { get; }
+    public int LastSealWalls { get; }
+    public string LastSealId { get; }
+
+    public BaseBoundaryFacts(
+        IReadOnlyList<(int X, int Y)> targets = null,
+        IReadOnlyList<(int X, int Y)> sealTargets = null,
+        IReadOnlyList<(int X, int Y, string Why)> leftOpen = null,
+        bool hasPlan = false,
+        bool widening = false,
+        int unseen = 0,
+        int uncountedSeals = 0,
+        int lastSealWalls = 0,
+        string lastSealId = null)
+    {
+        Targets = CopyTiles(targets);
+        SealTargets = CopyTiles(sealTargets);
+        LeftOpen = CopyOpen(leftOpen);
+        HasPlan = hasPlan;
+        Widening = widening;
+        Unseen = unseen;
+        UncountedSeals = uncountedSeals;
+        LastSealWalls = lastSealWalls;
+        LastSealId = lastSealId;
+    }
+
+    private static IReadOnlyList<(int X, int Y)> CopyTiles(IReadOnlyList<(int X, int Y)> src)
+    {
+        if (src == null || src.Count == 0) return EmptyTiles;
+        var copy = new (int, int)[src.Count];
+        for (int i = 0; i < src.Count; i++) copy[i] = src[i];
+        return Array.AsReadOnly(copy);
+    }
+
+    private static IReadOnlyList<(int X, int Y, string Why)> CopyOpen(IReadOnlyList<(int X, int Y, string Why)> src)
+    {
+        if (src == null || src.Count == 0) return EmptyOpen;
+        var copy = new (int, int, string)[src.Count];
+        for (int i = 0; i < src.Count; i++) copy[i] = (src[i].X, src[i].Y, src[i].Why ?? "");
+        return Array.AsReadOnly(copy);
+    }
+}
+
+public sealed class HostFacts
+{
+    public bool InWorld = true;
+    public int Distance;
+}
+
 public sealed class SmeltEventFacts
 {
-    public string AlertText = "";
-    public string OverlapText = "";
-    public string DeferredText = "";
-    public bool HasAlert => !string.IsNullOrEmpty(AlertText);
-    public bool HasOverlap => !string.IsNullOrEmpty(OverlapText);
-    public bool HasDeferred => !string.IsNullOrEmpty(DeferredText);
+    private static readonly IReadOnlyList<SmeltAlertEvent> EmptyAlerts = Array.AsReadOnly(new SmeltAlertEvent[0]);
+    private static readonly IReadOnlyList<OverlapAlertEvent> EmptyOverlaps = Array.AsReadOnly(new OverlapAlertEvent[0]);
+
+    public IReadOnlyList<SmeltAlertEvent> Alerts = EmptyAlerts;
+    public IReadOnlyList<OverlapAlertEvent> Overlaps = EmptyOverlaps;
+    public bool HasAlert => Alerts != null && Alerts.Count > 0;
+    public bool HasOverlap => Overlaps != null && Overlaps.Count > 0;
 }
 
 public sealed class SmeltCanDoRowFact
 {
     public string Output = "";
-    public string UnsupportedWhy;
+    public SmeltUnsupported Unsupported;    // null: smelted here
     public SmeltRecipe Recipe;
     public int Bag, Chests, InputRoom;
-    public string ChestWord = "", Unseen = "";
+    public AIStockScope.NearKind ChestScope = AIStockScope.NearKind.Smelt;   // the chests Chests counts
+    public List<StockChest> Unseen = new List<StockChest>();               // of those, the ones no one read inside
     public float LeftNow = -1f;
 }
 
@@ -33,7 +334,6 @@ public sealed class SmeltCanDoStationFact
 public sealed class SmeltStationFact
 {
     public string Key = "";
-    public string StationId = "";
     public int X, Y;
     public bool InTop6, HasView, FromLoadOnly;
     public SmeltView View;
@@ -51,8 +351,11 @@ public sealed class SmeltStationFact
 
 public sealed class SmeltStateFacts
 {
+    private static readonly IReadOnlyList<SmeltDeferredRowFact> EmptyDeferred = Array.AsReadOnly(new SmeltDeferredRowFact[0]);
+
     public List<SmeltCanDoStationFact> CanDo = new List<SmeltCanDoStationFact>();
     public List<SmeltStationFact> Stations = new List<SmeltStationFact>();
+    public IReadOnlyList<SmeltDeferredRowFact> Deferred = EmptyDeferred;
 }
 
 public sealed class BagFoodFact
@@ -62,9 +365,38 @@ public sealed class BagFoodFact
     public int Hunger;
 }
 
+public enum FoodSourceKind { None, Unripe, RipeNoFood, RipeFood, Ground }
+
+// What a food source on screen is: a wild plant not grown yet, grown with no food to drop, grown with its fruit showing, or a
+// food growing in the ground that drops itself; Id the source, Harvest what breaking a plant drops, N how many, Hunger each one's
+// hunger. Text is how it is told (null for a thing that is no food source).
+public sealed class FoodSourceLook
+{
+    public FoodSourceKind Kind;
+    public string Id = "", Harvest = "";
+    public int N, Hunger;
+
+    public string Text
+    {
+        get
+        {
+            switch (Kind)
+            {
+                case FoodSourceKind.Unripe: return $"덜 자란 {Id}(아직 열매 없음)";
+                case FoodSourceKind.RipeNoFood: return $"다 자란 {Id}(부수면 {Harvest})";
+                case FoodSourceKind.RipeFood: return $"다 자란 {Id}(열매가 보임) — 부수면 {Harvest} {N}개(하나에 배고픔 +{Hunger})";
+                case FoodSourceKind.Ground: return $"땅에 난 {Id} — 부수면 {Id}가 떨어짐(배고픔 +{Hunger})";
+                default: return null;
+            }
+        }
+    }
+
+    public FoodSourceLook Copy() => new FoodSourceLook { Kind = Kind, Id = Id, Harvest = Harvest, N = N, Hunger = Hunger };
+}
+
 public sealed class VisibleFoodSourceFact
 {
-    public string How = "";
+    public FoodSourceLook Source;
     public float X, Z, Dist;
 }
 
@@ -99,16 +431,16 @@ public sealed class CookInViewPotFact
     public bool Empty;
     public PotUseKind UseKind;
     public bool OutputMine;
-    public string Line = "";
+    public PotLook Look;       // the pot as seen now
+    public PotUse Avoid;       // why it is avoided (null when it may be used)
 }
 
 public sealed class CookMemPotFact
 {
     public int X, Y;
     public long SeenUnix;
-    public string AgoText = "";
-    public string Last = "";
-    public string Avoid = "";
+    public PotLook Last;       // the last look (null not looked at yet)
+    public PotUse Avoid;       // why the last look avoided it (null usable)
     public int OutN;
     public bool Busy;
 }
@@ -132,10 +464,26 @@ public sealed class CookFacts
     public bool HasOutput;
 }
 
+// One craftable item and its recipe's materials in recipe order: each material, what one needs and what the bag has.
+public sealed class CraftRecipeLine
+{
+    public string Item = "";
+    public List<(string Id, int Need, int Have)> Mats = new List<(string, int, int)>();
+
+    public static string MatsText(IReadOnlyList<(string Id, int Need, int Have)> mats)
+    {
+        var parts = new List<string>();
+        if (mats != null) foreach (var x in mats) parts.Add($"{x.Id} {x.Have}/{x.Need}");
+        return parts.Count == 0 ? "재료 정보 없음" : string.Join(", ", parts);
+    }
+
+    public string Text => $"{Item}: {MatsText(Mats)}";
+}
+
 public sealed class CanDoCraftGroupFact
 {
     public string Where = "";
-    public List<string> Items = new List<string>();
+    public List<CraftRecipeLine> Items = new List<CraftRecipeLine>();
 }
 
 public sealed class CanDoPlaceFact
@@ -155,6 +503,7 @@ public sealed class CanDoCoreFacts
     public bool CanStore;
     public bool CanHome;
     public bool CanCook;
+    public bool CanSleep;   // a visible bed that is mine or free
 }
 
 public sealed class PlaceOutpostFact
@@ -169,7 +518,7 @@ public sealed class PlacePotFact
     public string Id = "";
     public int X, Y;
     public bool InMain;
-    public string Avoid = "";
+    public PotUse Avoid;       // why the last look avoided it (null usable)
     public long SeenUnix;
 }
 
@@ -209,12 +558,71 @@ public sealed class PlacesFacts
     public List<PlaceStationFact> Stations = new List<PlaceStationFact>();
     public List<PlaceOreFact> Ores = new List<PlaceOreFact>();
     public List<PlaceWaterFact> Waters = new List<PlaceWaterFact>();
+
+    public static PlacesFacts WithChestLines(PlacesFacts src, List<PlaceLine> chestLines)
+    {
+        var s = src ?? new PlacesFacts();
+        return new PlacesFacts
+        {
+            MeX = s.MeX,
+            MeZ = s.MeZ,
+            BaseText = s.BaseText,
+            BaseX = s.BaseX,
+            BaseY = s.BaseY,
+            EdgePlanActive = s.EdgePlanActive,
+            StandMain = s.StandMain,
+            StandX = s.StandX,
+            StandY = s.StandY,
+            Outposts = s.Outposts,
+            FarmCount = s.FarmCount,
+            FarmMinDist = s.FarmMinDist,
+            Pots = s.Pots,
+            ChestLines = chestLines ?? new List<PlaceLine>(),
+            Stations = s.Stations,
+            Ores = s.Ores,
+            Waters = s.Waters,
+        };
+    }
 }
 
 public sealed class MemoryFacts
 {
-    public int Seen, Visited, Ores, Stations;
+    public int Seen, Ores, Stations;
     public int CopperOres, TinOres;
+}
+
+public enum Compass { East, West, North, South }
+
+public static class CompassWords
+{
+    // the side the larger of the two offsets points to (ties: east-west)
+    public static Compass Of(float dx, float dy) => Math.Abs(dx) >= Math.Abs(dy) ? (dx > 0 ? Compass.East : Compass.West) : (dy > 0 ? Compass.North : Compass.South);
+    public static string Word(Compass c) => c == Compass.East ? "동" : c == Compass.West ? "서" : c == Compass.North ? "북" : "남";
+}
+
+// What another player is seen doing: down, swinging, walking (and to which side), and the nearest enemy within 3 tiles of it
+// (Enemy "" none). Text is the words the report and the follow candidate use.
+public sealed class MateDoing
+{
+    public bool Down, Swing, Walking;
+    public Compass WalkTo;
+    public string Enemy = "";
+    public float EnemyDist;
+
+    public string Text
+    {
+        get
+        {
+            string walk = Walking ? $"{CompassWords.Word(WalkTo)}쪽으로 걷는 중" : "";
+            string doing = Down ? "쓰러져 있음"
+                : Swing ? (walk == "" ? "무기·도구를 휘두르는 중" : walk + ", 휘두르는 중") : walk == "" ? "서 있음" : walk;
+            if (Enemy != "") doing += $", 적 {Enemy}이(가) {EnemyDist:F1}칸 옆에 있음";
+            return doing;
+        }
+    }
+
+    public static MateDoing CopyOf(MateDoing d) => d == null ? null
+        : new MateDoing { Down = d.Down, Swing = d.Swing, Walking = d.Walking, WalkTo = d.WalkTo, Enemy = d.Enemy, EnemyDist = d.EnemyDist };
 }
 
 public sealed class VisiblePlayerFact
@@ -222,9 +630,9 @@ public sealed class VisiblePlayerFact
     public string Name = "";
     public bool IsAi;
     public int Distance;
-    public string Direction = "";
+    public Compass Direction;
     public int Health, MaxHealth;
-    public string Doing = "";
+    public MateDoing Doing;    // null: not read
 }
 
 public sealed class FarmTileFailFact
@@ -241,6 +649,8 @@ public sealed class FarmTileFailFact
 
 public sealed class FarmFacts
 {
+    private static readonly IReadOnlyList<string> EmptyFixNotes = Array.AsReadOnly(new string[0]);
+
     public int Plots;
     public int InView;
     public int Empty;
@@ -258,15 +668,45 @@ public sealed class FarmFacts
     public int WaterKnown;
     public bool CanFarm;
     public string PlanText = "";
+    public IReadOnlyList<string> FixNotes = EmptyFixNotes;
     public List<FarmTileFailFact> TileFails = new List<FarmTileFailFact>();
+
+    public static IReadOnlyList<string> CopyFixNotes(IList<string> src)
+    {
+        if (src == null || src.Count == 0) return EmptyFixNotes;
+        var copy = new List<string>(src.Count);
+        for (int i = 0; i < src.Count; i++)
+            if (!string.IsNullOrEmpty(src[i])) copy.Add(src[i]);
+        return copy.Count == 0 ? EmptyFixNotes : Array.AsReadOnly(copy.ToArray());
+    }
+
+    public static FarmFacts FromNullScan(
+        int seedsInChests,
+        int waterKnown,
+        bool canFarm,
+        string planText,
+        IList<string> fixNotes,
+        List<FarmTileFailFact> tileFails)
+    {
+        return new FarmFacts
+        {
+            SeedsInChests = seedsInChests,
+            WaterKnown = waterKnown,
+            CanFarm = canFarm,
+            PlanText = planText ?? "",
+            FixNotes = CopyFixNotes(fixNotes),
+            TileFails = tileFails ?? new List<FarmTileFailFact>(),
+        };
+    }
 }
 
 public sealed class ReportWorldFacts
 {
+    public List<(int id, int x, int y)> NoPathLive;
     public long Unix;
-    public string FindAlert = "";
-    public string BaseBoundary;
-    public int HostDistance;
+    public FindEventFacts Finds = new FindEventFacts();
+    public BaseBoundaryFacts BaseBoundary;
+    public HostFacts Host = new HostFacts();
     public IReadOnlyList<AvoidZone> AvoidZones = new List<AvoidZone>();
     public PlacesFacts Places = new PlacesFacts();
     public MemoryFacts Memory = new MemoryFacts();
@@ -290,12 +730,11 @@ public static class AIReportWorld
         h < 0 ? "알 수 없음" : h < 25 ? "불이익 구간(최대 체력·공격력 감소 중)" : h >= 75 ? "배부름" : "보통(효과 없음)";
 
     // Builds one station's structured smelting state matching AISmeltRules.StateText branches.
-    public static SmeltStationFact MakeStationFact(string key, string stationId, int x, int y, SmeltView v, SmeltRecipe r, SmeltLoad load, long nowUnix, bool inTop6)
+    public static SmeltStationFact MakeStationFact(string key, int x, int y, SmeltView v, SmeltRecipe r, SmeltLoad load, long nowUnix, bool inTop6)
     {
         var f = new SmeltStationFact
         {
             Key = key ?? "",
-            StationId = stationId ?? "",
             X = x,
             Y = y,
             InTop6 = inTop6,
@@ -451,39 +890,187 @@ public static class AIReportWorld
             foreach (var m in memPots)
             {
                 if (m == null) continue;
-                if (!canCook && string.IsNullOrEmpty(m.Avoid) && (m.OutN > 0 || m.Busy)) canCook = true;
+                if (!canCook && m.Avoid == null && (m.OutN > 0 || m.Busy)) canCook = true;
                 if (!hasOutput && !inViewTiles.Contains((m.X, m.Y)) && m.OutN > 0) hasOutput = true;
             }
         }
     }
 
+    private static string JoinAlertSegments(string acc, string seg)
+    {
+        if (string.IsNullOrEmpty(seg)) return acc;
+        if (string.IsNullOrEmpty(acc)) return seg;
+        if (acc.IndexOf(seg, StringComparison.Ordinal) >= 0) return acc;
+        if (seg.IndexOf(acc, StringComparison.Ordinal) >= 0) return seg;
+        return acc + " / " + seg;
+    }
+
+    public static string FormatSmeltAlertEvent(SmeltAlertEvent ev)
+    {
+        if (ev == null) return "";
+        string tail = ev.BackKnown ? $" — 지금 돌아가면 약 {SmeltOverlap.Sec(ev.BackWaitSec)}초 더 섬" : "";
+        return AISmeltRules.ReadyText(ev.StationKey, ev.Output, ev.Expected, ev.PutUnix, ev.AlertedAtUnix)
+            + tail
+            + AISmeltRules.OrderReadyText(ev.OrderLeft, ev.OrderMoved);
+    }
+
+    public static string RenderSmeltAlert(IReadOnlyList<SmeltAlertEvent> events)
+    {
+        if (events == null || events.Count == 0) return "";
+        string acc = null;
+        for (int i = 0; i < events.Count; i++)
+            acc = JoinAlertSegments(acc, FormatSmeltAlertEvent(events[i]));
+        return acc ?? "";
+    }
+
     public static string SmeltAlertField(ReportWorldFacts w, Func<string, string> esc)
     {
-        string text = w?.SmeltEvents?.AlertText;
+        string text = RenderSmeltAlert(w?.SmeltEvents?.Alerts);
         return string.IsNullOrEmpty(text) ? "" : $"\"smelt_alert\":\"{E(esc, text)}\",";
+    }
+
+    public static string FormatOverlapAlertEvent(OverlapAlertEvent ev)
+    {
+        if (ev?.Facts == null) return "";
+        return SmeltOverlap.Text(ev.Facts);
+    }
+
+    public static string RenderOverlapAlert(IReadOnlyList<OverlapAlertEvent> events)
+    {
+        if (events == null || events.Count == 0) return "";
+        string acc = null;
+        for (int i = 0; i < events.Count; i++)
+            acc = JoinAlertSegments(acc, FormatOverlapAlertEvent(events[i]));
+        return acc ?? "";
     }
 
     public static string SmeltOverlapField(ReportWorldFacts w, Func<string, string> esc)
     {
-        string text = w?.SmeltEvents?.OverlapText;
+        string text = RenderOverlapAlert(w?.SmeltEvents?.Overlaps);
         return string.IsNullOrEmpty(text) ? "" : $"\"smelt_overlap\":\"{E(esc, text)}\",";
+    }
+
+    public static string FormatSmeltDeferredRow(SmeltDeferredRowFact row)
+    {
+        if (row == null) return "";
+        var back = new SmeltWaitEst
+        {
+            W = row.WaitKnown ? row.WaitSec : -1f,
+            Model = row.WaitKnown ? (string.IsNullOrEmpty(row.WaitModel) ? SmeltOverlap.QueueEnd : row.WaitModel) : SmeltOverlap.Unknown,
+        };
+        double seenAgo = -1;
+        if (row.SeenUnixMs > 0 && row.NowUnixMs > 0)
+        {
+            double diff = (row.NowUnixMs - row.SeenUnixMs) / 1000.0;
+            if (diff >= 60.0) seenAgo = diff;
+        }
+        string line = DeferRule.Line(row.StationKey, row.Output, row.MineCount, back, seenAgo);
+        if (!row.IsOrderHold) return line;
+        int left = row.OrderLeft;
+        int moved = row.OrderMoved;
+        int there = row.OrderReserved;
+        return line
+            + $" (넣은 순서 장부: 시설에 {left}개{(moved > 0 ? there > 0 ? $", 남이 상자로 옮겨 둔 {Math.Min(moved, there)}개" : $", 옮겨진 {moved}개는 행방 모름(예약 없음)" : "")}{(left > 0 || there > 0 ? " — smelt take나 그 몫이 든 상자에서 take로 꺼내기로 답하면 그 단계가 끝날 때까지 내 예약, 꺼내지 않기로 하면 공용" : "")})";
+    }
+
+    public static string RenderSmeltDeferred(IReadOnlyList<SmeltDeferredRowFact> rows)
+    {
+        if (rows == null || rows.Count == 0) return "";
+        var parts = new List<string>(rows.Count);
+        for (int i = 0; i < rows.Count; i++)
+        {
+            string t = FormatSmeltDeferredRow(rows[i]);
+            if (!string.IsNullOrEmpty(t)) parts.Add(t);
+        }
+        return parts.Count == 0 ? "" : string.Join(" / ", parts);
     }
 
     public static string SmeltDeferredField(ReportWorldFacts w, Func<string, string> esc)
     {
-        string text = w?.SmeltEvents?.DeferredText;
+        string text = RenderSmeltDeferred(w?.Smelt?.Deferred);
         return string.IsNullOrEmpty(text) ? "" : $"\"smelt_deferred\":\"{E(esc, text)}\",";
+    }
+
+    public static string RenderFindBundle(FindAlertBundle bundle)
+    {
+        if (bundle == null) return "";
+        if (bundle.IsGroup)
+        {
+            string acc = null;
+            for (int i = 0; i < bundle.Parts.Count; i++)
+                acc = JoinAlertSegments(acc, RenderFindBundle(bundle.Parts[i]));
+            return acc ?? "";
+        }
+        if (bundle.Items == null || bundle.Items.Count == 0) return "";
+        var parts = new List<string>(bundle.Items.Count);
+        for (int i = 0; i < bundle.Items.Count; i++)
+        {
+            string t = AIRareFinds.FormatEventFact(bundle.Items[i]);
+            if (!string.IsNullOrEmpty(t)) parts.Add(t);
+        }
+        return AIRareFinds.Bundle(parts) ?? "";
+    }
+
+    public static string RenderFindAlert(FindEventFacts finds)
+    {
+        if (finds?.Bundles == null || finds.Bundles.Count == 0) return "";
+        string acc = null;
+        for (int i = 0; i < finds.Bundles.Count; i++)
+            acc = JoinAlertSegments(acc, RenderFindBundle(finds.Bundles[i]));
+        return acc ?? "";
     }
 
     public static string FindAlertField(ReportWorldFacts w, Func<string, string> esc)
     {
-        string text = w?.FindAlert;
+        string text = RenderFindAlert(w?.Finds);
         return string.IsNullOrEmpty(text) ? "" : $"\"find_alert\":\"{E(esc, text)}\",";
+    }
+
+    private static List<(int X, int Y)> SampleBoundaryTiles(IReadOnlyList<(int X, int Y)> tiles)
+    {
+        var ordered = new List<(int X, int Y)>(tiles.Count);
+        for (int i = 0; i < tiles.Count; i++) ordered.Add(tiles[i]);
+        ordered.Sort((a, b) => a.Y != b.Y ? a.Y.CompareTo(b.Y) : a.X.CompareTo(b.X));
+        return ordered.Count > 4 ? ordered.GetRange(0, 4) : ordered;
+    }
+
+    private static string FormatBoundaryCoords(IReadOnlyList<(int X, int Y)> tiles)
+    {
+        if (tiles == null || tiles.Count == 0) return "";
+        var sample = SampleBoundaryTiles(tiles);
+        var parts = new string[sample.Count];
+        for (int i = 0; i < sample.Count; i++) parts[i] = $"({sample[i].X},{sample[i].Y})";
+        return " (" + string.Join(" ", parts) + (tiles.Count > 4 ? " …)" : ")");
+    }
+
+    public static string FormatBaseBoundary(BaseBoundaryFacts b)
+    {
+        if (b == null) return null;
+        int targetCount = b.Targets == null ? 0 : b.Targets.Count;
+        string text = b.HasPlan
+            ? $"둘레 막을 틈 {targetCount}칸{FormatBoundaryCoords(b.Targets)}, 확인 전 {b.Unseen}칸"
+            : "본 기지 둘레 계획 없음";
+        if (b.Widening)
+        {
+            int sealCount = b.SealTargets == null ? 0 : b.SealTargets.Count;
+            text += $", 넓히기 봉쇄 대상 {sealCount}칸{FormatBoundaryCoords(b.SealTargets)}"
+                + (b.UncountedSeals > 0 ? $"(계산 전 일감 {b.UncountedSeals}개)" : "");
+        }
+        if (b.LastSealId != null)
+            text += $", 최근 넓히기 봉쇄 {b.LastSealId} 완료" + (b.LastSealWalls > 0 ? $"({b.LastSealWalls}칸 막음)" : "");
+        if (b.LeftOpen == null || b.LeftOpen.Count == 0) return text;
+        var ordered = new List<(int X, int Y, string Why)>(b.LeftOpen.Count);
+        for (int i = 0; i < b.LeftOpen.Count; i++) ordered.Add(b.LeftOpen[i]);
+        ordered.Sort((a, c) => a.Y != c.Y ? a.Y.CompareTo(c.Y) : a.X.CompareTo(c.X));
+        int take = Math.Min(4, ordered.Count);
+        var shown = new string[take];
+        for (int i = 0; i < take; i++) shown[i] = $"({ordered[i].X},{ordered[i].Y}) {ordered[i].Why}";
+        return text + $", 열린 채 둔 곳 {ordered.Count}칸 (" + string.Join(", ", shown) + (ordered.Count > take ? ", …)" : ")");
     }
 
     public static string BaseBoundaryField(ReportWorldFacts w, Func<string, string> esc)
     {
-        string text = w?.BaseBoundary;
+        string text = FormatBaseBoundary(w?.BaseBoundary);
         return text == null ? "" : $"\"base_boundary\":\"{E(esc, text)}\",";
     }
 
@@ -491,20 +1078,28 @@ public static class AIReportWorld
         => $"\"avoid\":{AIAvoidList.ReportJson(w?.AvoidZones, w?.Unix ?? 0, s => E(esc, s))},";
 
     // Single source of truth shared between AIMemory.Summary() and the report's memory field.
-    public static string MemorySummaryText(int seen, int visited, int ores, int stations)
-        => $"본 구역 {seen}칸(4x4), 서 본 구역 {visited}칸, 기억한 광석 {ores}곳, 기억한 제작대 {stations}곳";
+    public static string MemorySummaryText(int seen, int ores, int stations)
+        => $"본 땅 {seen}칸, 기억한 광석 {ores}곳, 기억한 제작대 {stations}곳";
 
     public static string MemoryText(MemoryFacts m)
     {
         var f = m ?? new MemoryFacts();
-        return $"{MemorySummaryText(f.Seen, f.Visited, f.Ores, f.Stations)}, 기억한 구리 {f.CopperOres}곳, 주석 {f.TinOres}곳";
+        return $"{MemorySummaryText(f.Seen, f.Ores, f.Stations)}, 기억한 구리 {f.CopperOres}곳, 주석 {f.TinOres}곳";
     }
 
     public static string MemoryField(ReportWorldFacts w, Func<string, string> esc)
         => $"\"memory\":\"{E(esc, MemoryText(w?.Memory))}\",";
 
     public static string HostField(ReportWorldFacts w)
-        => $"\"host\":{{\"in_world\":true,\"distance\":{(w?.HostDistance ?? 0)}}},";
+    {
+        bool inWorld = w?.Host == null ? true : w.Host.InWorld;
+        int dist = w?.Host?.Distance ?? 0;
+        return $"\"host\":{{\"in_world\":{(inWorld ? "true" : "false")},\"distance\":{dist}}},";
+    }
+
+    // Renders visible_players using Core's TeamRenderResult (failed/absent team restores doing).
+    public static string VisiblePlayersField(ReportWorldFacts w, TeamRenderResult team, Func<string, string> esc)
+        => VisiblePlayersField(w, team.Succeeded ? team.MemberNames : null, esc);
 
     // Renders visible_players using the caller's live teamNames set (null when TeamJson failed).
     public static string VisiblePlayersField(ReportWorldFacts w, ICollection<string> teamNames, Func<string, string> esc)
@@ -516,9 +1111,9 @@ public static class AIReportWorld
         {
             var p = mates[i];
             if (i > 0) sb.Append(',');
-            sb.Append($"{{\"name\":\"{E(esc, p.Name)}\",\"role\":\"{(p.IsAi ? "ai_teammate" : "host")}\",\"distance\":{p.Distance},\"direction\":\"{p.Direction}\",\"hp\":\"{p.Health}/{p.MaxHealth}\"");
+            sb.Append($"{{\"name\":\"{E(esc, p.Name)}\",\"role\":\"{(p.IsAi ? "ai_teammate" : "host")}\",\"distance\":{p.Distance},\"direction\":\"{CompassWords.Word(p.Direction)}\",\"hp\":\"{p.Health}/{p.MaxHealth}\"");
             if (teamNames == null || !teamNames.Contains(p.Name))
-                sb.Append($",\"doing\":\"{E(esc, p.Doing)}\"");
+                sb.Append($",\"doing\":\"{E(esc, p.Doing?.Text ?? "")}\"");
             sb.Append('}');
         }
         sb.Append("],");
@@ -581,7 +1176,7 @@ public static class AIReportWorld
                     Sub = "pot",
                     Key = pk,
                     Dist = d,
-                    Text = $"{pk} 요리 솥, {AIFmt.F(d, 0)}칸{(pot.InMain ? ", 기지 안" : "")}{(string.IsNullOrEmpty(pot.Avoid) ? "" : ", " + pot.Avoid)}{Ago(pot.SeenUnix)}",
+                    Text = $"{pk} 요리 솥, {AIFmt.F(d, 0)}칸{(pot.InMain ? ", 기지 안" : "")}{(pot.Avoid == null ? "" : ", " + pot.Avoid.Why)}{Ago(pot.SeenUnix)}",
                 });
             }
         }
@@ -636,6 +1231,10 @@ public static class AIReportWorld
         return lines;
     }
 
+    // Renders "places":[...],"places_more":{...} using Core's TeamRenderResult (failed/absent team restores outside-team entries).
+    public static string PlacesFields(ReportWorldFacts w, TeamRenderResult team, bool slim, Func<string, string> esc)
+        => PlacesFields(w, team.Succeeded ? team.ShownIds : null, slim, esc);
+
     // Renders "places":[...],"places_more":{...} using the caller's live teamShown set (null when TeamJson failed).
     public static string PlacesFields(ReportWorldFacts w, ICollection<string> teamShown, bool slim, Func<string, string> esc)
     {
@@ -665,15 +1264,19 @@ public static class AIReportWorld
             foreach (var r in st.Rows)
             {
                 if (r == null) continue;
-                string txt = r.UnsupportedWhy != null
-                    ? $"{r.Output}: smelt 지원 안 함 — {r.UnsupportedWhy}"
-                    : AISmeltRules.RecipeText(r.Recipe, r.Bag, r.Chests, r.ChestWord, r.InputRoom, r.LeftNow, r.Unseen);
+                string txt = r.Unsupported != null
+                    ? $"{r.Output}: smelt 지원 안 함 — {r.Unsupported.Text}"
+                    : AISmeltRules.RecipeText(r.Recipe, r.Bag, r.Chests, AIStockScope.NearLabel(r.ChestScope), r.InputRoom, r.LeftNow, AIStockScope.UnseenWords(r.Unseen));
                 rows.Add($"\"{E(esc, txt)}\"");
             }
             if (rows.Count > 0) parts.Add($"\"{E(esc, st.Key)}\":[{string.Join(",", rows)}]");
         }
         return "{" + string.Join(",", parts) + "}";
     }
+
+    // Renders smelt_stations using Core's TeamRenderResult (failed/absent team restores full station text).
+    public static string SmeltStationsJson(ReportWorldFacts w, TeamRenderResult team, Func<string, string> esc)
+        => SmeltStationsJson(w, team.Succeeded ? team.ShownIds : null, esc);
 
     // Renders smelt_stations using the caller's live teamShown set (null when TeamJson failed).
     public static string SmeltStationsJson(ReportWorldFacts w, ICollection<string> teamShown, Func<string, string> esc)
@@ -714,8 +1317,8 @@ public static class AIReportWorld
             foreach (var g in c.CraftGroups)
             {
                 if (g == null) continue;
-                var items = g.Items ?? new List<string>();
-                craftParts.Add($"\"{E(esc, g.Where)}\":[{string.Join(",", items.ConvertAll(x => $"\"{E(esc, x)}\""))}]");
+                var items = g.Items ?? new List<CraftRecipeLine>();
+                craftParts.Add($"\"{E(esc, g.Where)}\":[{string.Join(",", items.ConvertAll(x => $"\"{E(esc, x?.Text ?? "")}\""))}]");
             }
         }
         var placeParts = (c.Place ?? new List<CanDoPlaceFact>()).ConvertAll(p => $"\"{E(esc, $"{p.Item}:{p.Count}")}\"");
@@ -737,7 +1340,8 @@ public static class AIReportWorld
             + $"\"{AIGoalKinds.Of(GoalKind.Farm).WireName}\":{(w?.Farm?.CanFarm == true ? "true" : "false")},"
             + $"\"{AIGoalKinds.Of(GoalKind.Cook).WireName}\":{(c.CanCook ? "true" : "false")},"
             + $"\"{AIGoalKinds.Of(GoalKind.Smelt).WireName}\":{smeltJson},"
-            + $"\"{AIGoalKinds.Of(GoalKind.Grave).WireName}\":{(canRecoverGrave ? "true" : "false")}"
+            + $"\"{AIGoalKinds.Of(GoalKind.Grave).WireName}\":{(canRecoverGrave ? "true" : "false")},"
+            + $"\"{AIGoalKinds.Of(GoalKind.Sleep).WireName}\":{(c.CanSleep ? "true" : "false")}"
             + "},";
     }
 
@@ -756,7 +1360,7 @@ public static class AIReportWorld
         {
             nearTxt = food.Visible == null || food.Visible.Count == 0
                 ? "화면에 없음"
-                : string.Join(", ", food.Visible.ConvertAll(s => $"{s.How} ({AIFmt.F(s.X, 0)},{AIFmt.F(s.Z, 0)}) {AIFmt.F(s.Dist, 0)}칸"));
+                : string.Join(", ", food.Visible.ConvertAll(s => $"{s.Source?.Text ?? ""} ({AIFmt.F(s.X, 0)},{AIFmt.F(s.Z, 0)}) {AIFmt.F(s.Dist, 0)}칸"));
             if (food.Dropped != null)
             {
                 foreach (var it in food.Dropped)
@@ -843,12 +1447,28 @@ public static class AIReportWorld
         string waterCan = string.IsNullOrEmpty(f.WaterCanName) || f.WaterCanName == "None"
             ? "None"
             : $"{f.WaterCanName} {f.Water}/{f.WaterMax}";
-        string planPart = string.IsNullOrEmpty(f.PlanText) ? "" : $",\"plan\":\"{E(esc, f.PlanText)}\"";
+        string plan = f.PlanText ?? "";
+        if (f.FixNotes != null && f.FixNotes.Count > 0)
+        {
+            var notes = new List<string>(f.FixNotes.Count);
+            for (int i = 0; i < f.FixNotes.Count; i++)
+                if (!string.IsNullOrEmpty(f.FixNotes[i])) notes.Add(f.FixNotes[i]);
+            if (notes.Count > 0)
+            {
+                string joinedNotes = string.Join(" · ", notes);
+                plan = string.IsNullOrEmpty(plan) ? joinedNotes : plan + " · " + joinedNotes;
+            }
+        }
+        string planPart = string.IsNullOrEmpty(plan) ? "" : $",\"plan\":\"{E(esc, plan)}\"";
         string tileFails = FormatFarmTileFails(f.TileFails, w?.Unix ?? 0);
         string tileFailsPart = string.IsNullOrEmpty(tileFails) ? "" : $",\"tile_fails\":\"{E(esc, tileFails)}\"";
         return $"\"farm\":{{\"plots\":{f.Plots},\"in_view\":{f.InView},\"empty\":{f.Empty}{emptyAllPart},\"growing\":{f.Growing},\"dry\":{f.Dry},\"ripe\":{f.Ripe},\"next_ripe_s\":{f.NextRipeSeconds},"
             + $"\"seeds\":\"{E(esc, seeds)}\",\"seeds_in_chests\":{f.SeedsInChests},\"hoe\":\"{E(esc, hoe)}\",\"water_can\":\"{E(esc, waterCan)}\",\"water_known\":{f.WaterKnown}{planPart}{tileFailsPart}}}";
     }
+
+    // a pot in view: what it holds now, and why it is avoided
+    public static string InViewPotText(CookInViewPotFact v) =>
+        v == null || v.Look == null ? "" : v.Look.Text + (v.Avoid == null ? "" : " — 피함: " + v.Avoid.Why);
 
     public static string CookField(ReportWorldFacts w, Func<string, string> esc)
     {
@@ -856,7 +1476,7 @@ public static class AIReportWorld
         string pots;
         if (cook.InViewPots != null && cook.InViewPots.Count > 0)
         {
-            pots = string.Join("; ", cook.InViewPots.ConvertAll(v => v.Line ?? ""));
+            pots = string.Join("; ", cook.InViewPots.ConvertAll(InViewPotText));
         }
         else if (cook.MemPots == null || cook.MemPots.Count == 0)
         {
@@ -864,8 +1484,9 @@ public static class AIReportWorld
         }
         else
         {
+            long nowUnix = w?.Unix ?? 0;
             pots = string.Join("; ", cook.MemPots.ConvertAll(m =>
-                $"({m.X},{m.Y}) 화면 밖, {m.AgoText}에 봄: {(string.IsNullOrEmpty(m.Last) ? "상태 모름" : m.Last)}{(string.IsNullOrEmpty(m.Avoid) ? "" : " — " + m.Avoid)}"));
+                $"({m.X},{m.Y}) 화면 밖, {AIReportStock.Ago(m.SeenUnix, nowUnix)}에 봄: {(m.Last == null ? "상태 모름" : m.Last.Text)}{(m.Avoid == null ? "" : " — " + m.Avoid.Why)}"));
         }
         string ingredients = cook.Ingredients == null || cook.Ingredients.Count == 0
             ? "없음"
@@ -890,7 +1511,7 @@ public static class AIReportWorld
         sb.Append("{\"v\":").Append(N(SideV));
         sb.Append(",\"smelt\":{\"has_alert\":").Append(B(ev.HasAlert))
           .Append(",\"has_overlap\":").Append(B(ev.HasOverlap))
-          .Append(",\"has_deferred\":").Append(B(ev.HasDeferred))
+          .Append(",\"has_deferred\":").Append(B(sm.Deferred != null && sm.Deferred.Count > 0))
           .Append(",\"stations\":[");
         bool first = true;
         if (sm.Stations != null)
@@ -934,8 +1555,20 @@ public static class AIReportWorld
                   .Append('}');
             }
         }
-        sb.Append("]}}");
-        return sb.ToString();
+        sb.Append("]}");
+        if (w.NoPathLive != null)
+        {
+            sb.Append(",\"no_path_live\":[");
+            first = true;
+            foreach (var path in w.NoPathLive)
+            {
+                if (!first) sb.Append(',');
+                first = false;
+                sb.Append('[').Append(N(path.id)).Append(',').Append(N(path.x)).Append(',').Append(N(path.y)).Append(']');
+            }
+            sb.Append(']');
+        }
+        return sb.Append('}').ToString();
     }
 
     static string E(Func<string, string> esc, string s) => esc == null ? (s ?? "") : esc(s ?? "");

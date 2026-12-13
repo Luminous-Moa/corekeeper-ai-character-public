@@ -6,21 +6,43 @@ using System.Collections.Generic;
 
 public static partial class AIBagTidy
 {
-    // Movement fill-crossing hint constant kept for callers.
-    public const string MoveHint = "이동은 물·구덩이를 가방의 블록(다리가 있으면 다리)으로 메우고 지나갈 수 있다. 기지 안 물은 메우지 않는다. 블록이 모자라면 그 사실이 온다.";
     public const int BagChars = 400, SoonChars = 200, StoredChars = 150;
     public const int PutChars = 200;
     public const int KeptChars = 200;
-    public static string KeptJson(string line, Func<string, string> esc) => string.IsNullOrEmpty(line) ? "" : $"\"stash_kept\":\"{esc(line)}\",";
-    public static string PutPart(IList<Row> put, Func<string, string> esc) => put != null && put.Count > 0 ? $"\"put\":\"{esc(Line(put, PutChars))}\"" : "";
-    public static string PutTopJson(IList<Row> put, Func<string, string> esc) => put != null && put.Count > 0 ? $"\"tidy_put\":\"{esc(Line(put, PutChars))}\"," : "";
+    public sealed class KeptRow { public string Item = ""; public int Keep; public int LeftMinutes; }
+    public static string KeptRowText(KeptRow r) => $"{r.Item} {AIBagStash.ShortWords(r.Keep)}({Math.Max(1, r.LeftMinutes)}분)";
+    public static string KeptLine(IReadOnlyList<KeptRow> rows, int cap)
+    {
+        if (rows == null || rows.Count == 0) return "";
+        var parts = new List<string>(); int len = 0;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            string t = KeptRowText(rows[i]); int add = (parts.Count > 0 ? 3 : 0) + t.Length;
+            if (parts.Count > 0 && len + add + (i < rows.Count - 1 ? 8 : 0) > cap) return string.Join(" · ", parts) + $" 외 {rows.Count - i}가지";
+            parts.Add(t); len += add;
+        }
+        return string.Join(" · ", parts);
+    }
+    public static string KeptJson(string line, Func<string, string> esc) => string.IsNullOrEmpty(line) ? "" : $"\"stash_kept\":\"{(esc == null ? line : esc(line))}\",";
+    public static string PutPart(IReadOnlyList<Row> put, Func<string, string> esc)
+    {
+        if (put == null || put.Count == 0) return "";
+        string text = Line(put, PutChars);
+        return $"\"put\":\"{(esc == null ? text : esc(text))}\"";
+    }
+    public static string PutTopJson(IReadOnlyList<Row> put, Func<string, string> esc)
+    {
+        if (put == null || put.Count == 0) return "";
+        string text = Line(put, PutChars);
+        return $"\"tidy_put\":\"{(esc == null ? text : esc(text))}\",";
+    }
     public const float SigSeconds = 1800f;
 
     // one row of the bag / soon line: "<item> <n>→<chest> (<word>)" and " (남은 단계가 씀)" when the rest of the plan uses it
     public sealed class Row { public string Item = "", To = "", Word = ""; public int N; public bool Rest; }
     public static string RowText(Row r) => $"{r.Item} {r.N}→{(r.To == "" ? "상자 없음" : r.To)}{(r.Word == "" ? "" : $" ({r.Word})")}{(r.Rest ? " (남은 단계가 씀)" : "")}";
     // the rows joined by " · " within cap; the rest said as " 외 n가지"
-    public static string Line(IList<Row> rows, int cap)
+    public static string Line(IReadOnlyList<Row> rows, int cap)
     {
         if (rows == null || rows.Count == 0) return "";
         var parts = new List<string>(); int len = 0;
@@ -72,11 +94,43 @@ public static partial class AIBagTidy
         return head + string.Join(" · ", parts) + tail;
     }
     // the event of a stash answer (4-3): "stash: A 전부·B 1개 남김 받음 / C 거절(장비는 gear로)"
-    public static string StashEvent(IList<(string item, int keep)> taken, IList<(string item, string why)> refused)
+    public static string StashEvent(IList<(string item, int keep)> taken, IReadOnlyList<StashRefusal> refused)
     {
         var a = new List<string>(); if (taken != null) foreach (var t in taken) a.Add(t.keep == 0 ? $"{t.item} 전부" : t.keep < 0 ? $"{t.item} {AIBagStash.Words(t.keep)}" : $"{t.item} {t.keep}개 남김");
-        var r = new List<string>(); if (refused != null) foreach (var x in refused) r.Add($"{x.item} 거절({x.why})");
+        var r = new List<string>(); if (refused != null) foreach (var x in refused) if (x != null) r.Add($"{x.RawKey} 거절({x.Why})");
         if (a.Count == 0 && r.Count == 0) return null;
         return "stash: " + (a.Count > 0 ? string.Join("·", a) + " 받음" : "") + (a.Count > 0 && r.Count > 0 ? " / " : "") + string.Join(", ", r);
+    }
+}
+
+public enum StashRefuseKind { BadForm = 1, OverAnswerMax = 2, Gear = 3, OverLedgerMax = 4 }
+
+// One stash entry an answer had refused: the key as written, why, and the limit it went past (the two Over kinds).
+public sealed class StashRefusal
+{
+    public string RawKey { get; }
+    public StashRefuseKind Kind { get; }
+    public int Limit { get; }
+
+    public StashRefusal(string rawKey, StashRefuseKind kind, int limit = 0)
+    {
+        RawKey = rawKey ?? "";
+        Kind = kind;
+        Limit = limit;
+    }
+
+    public string Why
+    {
+        get
+        {
+            switch (Kind)
+            {
+                case StashRefuseKind.BadForm: return "이름·값 꼴이 아님";
+                case StashRefuseKind.Gear: return "장비는 gear로";
+                case StashRefuseKind.OverAnswerMax:
+                case StashRefuseKind.OverLedgerMax: return $"{Limit}개 넘음";
+                default: return "";
+            }
+        }
     }
 }

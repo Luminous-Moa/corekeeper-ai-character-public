@@ -5,11 +5,11 @@ public static partial class CombatHandoffTests
 {
     static void MeleeMany()
     {
-        // B1 · R-S2 · R-I3: the observation's judgment (AICombatScript.OneLeftMany) — one enemy of a refused kind left of a many fight
-        Program.Check(AICombatScript.OneLeftMany(CombatSafety.UnknownKind, 1, false, true, false) && AICombatScript.OneLeftMany(CombatSafety.Unsupported, 1, false, false, true)
-            && !AICombatScript.OneLeftMany(CombatSafety.Unsupported, 1, true, true, true) && !AICombatScript.OneLeftMany(CombatSafety.UnknownKind, 1, false, false, false)
-            && !AICombatScript.OneLeftMany(CombatSafety.Ok, 1, false, true, true) && !AICombatScript.OneLeftMany(CombatSafety.ManyThreats, 2, false, true, true),
-            "CHO B1 · R-S2 · R-I3: a refused kind left alone of this fight's many category or a remembered many-fight foe is the many body's; a boss, an unknown first meeting, an Ok or a many count are not");
+        // Single non-boss enemy refused by 1:1 bodies goes to the common Many/Guess body (bosses never).
+        Program.Check(AICombatScript.SingleGuessMany(1, false, CombatSafety.UnknownKind) && AICombatScript.SingleGuessMany(1, false, CombatSafety.Unsupported)
+            && !AICombatScript.SingleGuessMany(1, true, CombatSafety.Unsupported) && !AICombatScript.SingleGuessMany(1, true, CombatSafety.UnknownKind)
+            && !AICombatScript.SingleGuessMany(1, false, CombatSafety.Ok) && !AICombatScript.SingleGuessMany(2, false, CombatSafety.ManyThreats),
+            "CHO SingleGuessMany: a single non-boss Unsupported/UnknownKind threat uses the common Many/Guess body; bosses, Ok, and multi-threat counts do not");
         // R-I1: a boss that targets me joins the many body's fight in charge — the boss's flight in this fight: no take, no hold, no retake count
         {
             var f = new HFake { Safety = CombatSafety.Ok, Mine = 2, Threats = 2, Cat = CombatFightCategory.ManyRanged };
@@ -39,8 +39,8 @@ public static partial class CombatHandoffTests
             Program.Check(o.Handled && !f.St.FleeOrder && f.St.FleeRetry && f.St.FleeRetries == 1 && f.St.BossFlee && !f.St.SafetyHeld, "CHO I1: a boss in charge with no way to run — FleeRetry, not a fight on");
         }
         string brain = Src("AIBrain.CombatScript.cs");
-        Program.Check(brain.Contains("AICombatScript.OneLeftMany(safety, run.Mine.Count,") && brain.Contains("if (taking) { run.Held = held;"),
-            "CHO wiring: the observation calls OneLeftMany; in charge the leave keeps the held enemy and the weapon");
+        Program.Check(brain.Contains("AICombatScript.SingleGuessMany(run.Mine.Count, anyBoss, safety)") && brain.Contains("if (taking) { run.Held = held;"),
+            "CHO wiring: the observation calls SingleGuessMany; in charge the leave keeps the held enemy and the weapon");
         Program.Check(Src("AICombatScriptSkill.Many.cs").Contains("AIFightFoes.For(AIAgent.Cur.Id, AIPlayerSpikeMod.WorldId).NoteFoes(foes, now);"),
             "CHO R-I3: the many body's end writes its threats into the many fights' foe memory (AIFightFoes)");
     }

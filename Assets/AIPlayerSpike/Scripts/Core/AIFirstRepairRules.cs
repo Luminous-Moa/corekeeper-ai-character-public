@@ -80,6 +80,12 @@ public sealed class FirstRepairState
     }
     /// <summary>An answer to me came (applied or not).</summary>
     public void Answered(string me) { if (me != null) _waiting.Remove(me); }
+    /// <summary>A report of me was lost before acceptance: release its wait only when it matches report.</summary>
+    public void Lost(string me, int report)
+    {
+        if (string.IsNullOrEmpty(me) || report <= 0) return;
+        if (_waiting.TryGetValue(me, out var w) && w.report == report) _waiting.Remove(me);
+    }
     /// <summary>④ (a): another member in the world waits on an answer to a report that carried the field, younger than 180 s.</summary>
     public bool OtherWaiting(string me, float now, Func<string, bool> inWorld)
     {
@@ -121,6 +127,17 @@ public static class AIFirstRepairRules
     public const string Item = "SalvageAndRepairStation";
     public const string OffFile = "firstrepair.off";
     public const string Field = "first_repair_station", NoteField = "repair_station_note";
+    public static string FieldOf(char form)
+    {
+        switch (form)
+        {
+            case 'F':
+            case 'b':
+            case 'c': return Field;
+            case 'N': return NoteField;
+            default: return "";
+        }
+    }
     public const float WaitSeconds = 180f;      // ④ (a): the planner's answer age limit
     public const int FailsToRest = 2;           // 중-5
     public const float RestSeconds = 30 * 60f;  // 중-5
@@ -187,6 +204,7 @@ public static class AIFirstRepairRules
             if (f.StationInMyBag) return None("놓은 적 있음, 가방에 수리대 있음");
             return new FirstRepairPick { Form = 'N', Field = NoteField, Text = TextN(f.Mats), Why = "놓은 적 있음, 기지에 수리대 없음 — 권유 줄" };
         }
+        if (f.BoardStationInBase) return None("기지에 수리대 있음(게시판 동기화)");
         if (f.HostBusy) return None("호스트 지시(받음·따름) 또는 호스트 목표");
         if (!CarryTrigger(f.Trigger, f.GoalReal, f.PlanActive)) return None($"보고 종류 {f.Trigger}(계획·목표 도중)");
         if (!f.BaseSet) return None("월드 기지 없음");

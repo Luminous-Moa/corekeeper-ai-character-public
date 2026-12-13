@@ -32,7 +32,9 @@ internal static class AIBodyPlans
         public bool Done => Failed || Cancelled || Job == null || Job.IsCompleted;
         public TunnelPlan Result => Failed || Cancelled || Job == null ? null : Job.Result;
         public string Reason => Failed ? Error : Job?.Reason ?? "";
+        public string ReasonShape => Failed ? Error : Job?.ReasonShape ?? "";
         public bool Changed => !Failed && Job != null && Job.IsCompleted && Job.Changed;
+        public bool UnseenBlocked => !Failed && !Cancelled && Job != null && Job.UnseenBlocked;
         public int WaitFrames => Time.frameCount - BeganFrame;
     }
     internal sealed class State { public readonly List<Ticket> Jobs = new List<Ticket>(); public readonly Dictionary<string, Ticket> Named = new Dictionary<string, Ticket>(StringComparer.Ordinal); public float SweptAt = -999f; }

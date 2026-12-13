@@ -348,7 +348,7 @@ public static class ChestSortTests
         var b = Base18(); var t = AIChestSort.Assign(b, true, null, GroupOf, StackOf);
         foreach (var c in b) if (t.Rank(c.Key, ChestGroup.Mineral) > 0) Full(new List<SortChest> { c });   // review-k34 B1: a spare is given 광물 only while no 광물 chest has room
         var d = AIChestSort.PlaceAllowed(PF(b, t, W("CopperOre", 10)));
-        Check(!d.Allow && d.Count == 0 && d.Empty == 8 && d.Assign == K(-1, -3) && d.AssignGroup == ChestGroup.Mineral && d.Group == -1 && d.Why.StartsWith("share_place: place InventoryChest 건너뜀 — 기지에 빈 상자 8개("),
+        Check(!d.Allow && d.Count == 0 && d.Empty == 8 && d.Assign == K(-1, -3) && d.AssignGroup == ChestGroup.Mineral && d.Group == -1 && d.Why.StartsWith("place InventoryChest 건너뜀 — 기지에 빈 상자 8개("),
             $"11 empty chests 8 → skipped, the first empty spare gets 광물 ({d.Assign}); '{d.Why}'");
         var tAll = AIChestSort.Assign(b, true, null, GroupOf, StackOf); foreach (var c in b) if (c.Empty) AIChestSort.TakeSpare(tAll, c.Key, ChestGroup.Placeable);
         var d2 = AIChestSort.PlaceAllowed(PF(b, tAll, W("CopperOre", 10)));
@@ -366,7 +366,7 @@ public static class ChestSortTests
         // 13 no empty chest: g · spare · pair all full → one; any room → skipped; kept chest's room not counted; rank 5 room still allows
         var bf = Full(Base18()); var tf = AIChestSort.Assign(Base18(), true, null, GroupOf, StackOf);
         var df = AIChestSort.PlaceAllowed(PF(bf, tf, W("CopperOre", 10)));
-        Check(df.Allow && df.Count == 1 && df.Group == ChestGroup.Mineral && df.Why == "share_place: InventoryChest 1개 놓음 — 빈 상자 없고 [광물]·여분·[블록] 상자가 모두 가득. 새 상자는 [광물]",
+        Check(df.Allow && df.Count == 1 && df.Group == ChestGroup.Mineral && df.Why == "InventoryChest 1개 놓음 — 빈 상자 없고 [광물]·여분·[블록] 상자가 모두 가득. 새 상자는 [광물]",
             $"13 all full → allowed, count 2 → {df.Count}, group 광물: '{df.Why}'");
         At(bf, 5, 0).Free = 2;
         var dr = AIChestSort.PlaceAllowed(PF(bf, tf, W("CopperOre", 10)));
@@ -389,7 +389,7 @@ public static class ChestSortTests
         // 15 host and test command the same
         var fh = PF(Base18(), t, W("CopperOre", 10)); fh.Host = true; var dh = AIChestSort.PlaceAllowed(fh);
         var ft = PF(Base18(), t, W("CopperOre", 10)); ft.Test = true; var dt = AIChestSort.PlaceAllowed(ft);
-        Check(!dh.Allow && dh.Why.StartsWith("share_place: 호스트 요청 — place") && !dt.Allow && dt.Log.Contains("(test)"), $"15 host / test command: skipped the same; '{dh.Why}'");
+        Check(!dh.Allow && dh.Why.StartsWith("호스트 요청 — place") && !dt.Allow && dt.Log.Contains("(test)"), $"15 host / test command: skipped the same; '{dh.Why}'");
 
         // 16 a base with no roles
         var nr = new List<SortChest> { C("a", 0, 0, ("CopperOre", 3)), C("b", 1, 0, ("Wood", 3)) };
@@ -418,7 +418,7 @@ public static class ChestSortTests
         Check(dc.Allow == df.Allow && dc.Count == df.Count && dc.Group == df.Group && dc.Log.StartsWith("CHEST-CRAFT-GO"), "18 craft: the same facts give the same answer");
         var fc2 = PF(Base18(), t, W("CopperOre", 10)); fc2.Craft = true; var dc2 = AIChestSort.PlaceAllowed(fc2);
         var lp = AIChestSort.LaterPlaces(dc2, 2); var lp2 = AIChestSort.LaterPlaces(dc, 2);
-        Check(!dc2.Allow && dc2.Why.StartsWith("share_craft: craft InventoryChest 건너뜀") && dc2.Why.EndsWith("뒤의 place InventoryChest도 건너뜀") && lp[0] == 0 && lp[1] == 0,
+        Check(!dc2.Allow && dc2.Why.StartsWith("craft InventoryChest 건너뜀") && dc2.Why.EndsWith("뒤의 place InventoryChest도 건너뜀") && lp[0] == 0 && lp[1] == 0,
             $"18 craft skipped: share_craft, every later chest place passed over ({lp[0]},{lp[1]}); '{dc2.Why}'");
         Check(lp2[0] == 1 && lp2[1] == 0, "18 · 21 검수 B2: allowed → the first later place 1, the second passed over");
 
@@ -638,8 +638,8 @@ public static class ChestSortTests
             $"38 audit: slots by group {string.Join(",", a.ByRole)} (by hand 0,7,8,7,5,6,4)");
         string line = AIChestSort.AuditLine("main", a);
         Check(line == "SORT-AUDIT base=main chests=18 empty=8 unknown=0 misplaced=10 by_role=광물:7,블록:8,재료:7,음식:5,장비:6,설치:4", $"38 the line: {line}");
-        var vHead = new ChestTeamView { Counts = "빈 상자 8", HostEvent = false };
-        var vHost = new ChestTeamView { Counts = "빈 상자 8", HostEvent = true };
+        var vHead = new ChestTeamView { Counted = true, Empty = 8, HostEvent = false };
+        var vHost = new ChestTeamView { Counted = true, Empty = 8, HostEvent = true };
         Check(AIChestReport.Head(null) == "" && AIChestReport.Head(vHead) == "본 기지 상자: 빈 상자 8" && AIChestReport.Head(vHost) == "본 기지 상자: 빈 상자 8 · 호스트 요청 변경 있음",
             $"39 team.base head emits counts and host change signal only: '{AIChestReport.Head(vHost)}'");
     }

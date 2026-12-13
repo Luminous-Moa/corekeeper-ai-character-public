@@ -52,6 +52,7 @@ public class TunnelPlan
     public AIWindowLeg.Gate front;
     public AIWindowLeg.Facts frontFacts;
     public string frontWords = "";
+    public string frontWordsShape = "";
     public double startH, planDrift;
     public long gateScore;
     // farleg F1 (사용자 결정 D1~D5): gateFront — the leg's gate is the front gate (else the old edge gate);
@@ -134,6 +135,7 @@ public class TunnelPlan
         && (open == null || fill.EstimatedSeconds < open.EstimatedSeconds);
     // the blocks of a way that is not open, said: BlockCount and the fill tiles ("" none)
     public string BlockCountFill() => BlockCount() + (fills.Count > 0 ? $"·{AIFillCross.Label} {fills.Count}개" : "");
+    public string BlockCountFillShape() => BlockCountShape() + (fills.Count > 0 ? $"·{AIFillCross.Label} #개" : "");
     public int fillBag { get => _fx?.bag ?? 0; set { if (value != 0 || _fx != null) Fx.bag = value; } }   // crossfill X4: the bag's fill items when planned
     // crossfill X4 (3-4a, 5절): the option's fill part — " 물 2칸 메우고 지나감(블록 2개 씀, 가방 30개)." and the blocks-short fact; "" with no
     // fill tile and no fact (no fill caps: every sentence without them)
@@ -207,6 +209,22 @@ public class TunnelPlan
         }
         return parts.Count == 0 ? "벽 0개" : string.Join("·", parts);
     }
+    public string BlockCountShape()
+    {
+        var groups = new[] { (PathBreak.None, "벽"), (PathBreak.RootTile, "뿌리"), (PathBreak.Object, "물체") };
+        var parts = new List<string>();
+        foreach (var (kind, word) in groups)
+        {
+            bool any = false;
+            foreach (var w in walls)
+            {
+                var k = breaks.TryGetValue(w.p, out var b) ? b.kind : PathBreak.None;
+                if (k == kind) { any = true; break; }
+            }
+            if (any) parts.Add($"{word} #개");
+        }
+        return parts.Count == 0 ? "벽 #개" : string.Join("·", parts);
+    }
 }
 
 public static partial class AITunnel
@@ -216,6 +234,8 @@ public static partial class AITunnel
     {
         public readonly Dictionary<ObjectID, int> ToolBonus = new Dictionary<ObjectID, int>();
         public int LastToolShortRed;
+        public AITunnelSearch.PlanBlockKind LastBlockKind;
+        public bool LastUnseenBlocked;
     }
     private static State StateOf(AIAgent a) => a.Get<State>(AISlot.Tunnel);
     private static State S => StateOf(AIAgent.Cur);
@@ -224,6 +244,8 @@ public static partial class AITunnel
     // in the hotbar even while it is not held.
     public static Dictionary<ObjectID, int> ToolBonus => S.ToolBonus;
     public static int LastToolShortRed { get => S.LastToolShortRed; set => S.LastToolShortRed = value; }   // reduction of the easiest tool-short wall met by the last Plan (0 = none)
+    public static AITunnelSearch.PlanBlockKind LastBlockKind { get => S.LastBlockKind; set => S.LastBlockKind = value; }
+    public static bool LastUnseenBlocked { get => S.LastUnseenBlocked; set => S.LastUnseenBlocked = value; }
 
     public static void RecordHeld(World server, Entity player)
     {
@@ -312,7 +334,7 @@ public static partial class AITunnel
         return d;
     }
 
-    private class Heap
+    internal class Heap
     {
         private readonly List<(int f, int2 p)> _a = new List<(int, int2)>();
         public int Count => _a.Count;
@@ -342,102 +364,363 @@ public static partial class AITunnel
             }
             return top;
         }
+        public void Clear() => _a.Clear();
     }
 
-    // Remembered exploration frontier: when nothing within one screen would show a not-yet-seen cell (e.g. at the core,
-    // where the seen area reaches farther than a screen in every direction), the nearest places by known route (same
-    // costs as Plan: walk 1, diggable wall 1 + 2*hits, only tiles seen now or before) where standing would show
-    // unseen cells, one per direction (E/W/N/S of the AI). Uses only the AI's own memory of what it has seen.
-    // Remembered-frontier search as a job that can be advanced a few hundred tiles per frame (AIBrain runs it between combat
-    // calls, so a ~9000-tile search of 60-100 ms no longer lands in one frame). Main thread only (reads the tile map).
-    public sealed class FrontierJob
+    public readonly struct FrontierBlockedCounts
     {
+        public readonly int Explosive, BaseEdge, Placed, FillLimit, FillShort;
+        public FrontierBlockedCounts(int explosive, int baseEdge, int placed, int fillLimit, int fillShort)
+        {
+            Explosive = explosive;
+            BaseEdge = baseEdge;
+            Placed = placed;
+            FillLimit = fillLimit;
+            FillShort = fillShort;
+        }
+    }
+
+    // Resumable remembered-frontier search over observed tiles, stepped a few hundred tiles per frame on the main thread.
+    // Collects direct unobserved-boundary ends (tier 1) and forward outer-wall advance ends (tier 2) with walk-reachability flags.
+    public sealed class FrontierJob : IDisposable
+    {
+        internal struct FrontierNode
+        {
+            public int Cost;
+            public int EvalCost;
+            public int2 Parent;
+            public short Walls;
+            public byte FillW, FillP, FillL;
+            public FillKind EvalFillKind;
+            public byte Flags;
+        }
+        private const byte FlagHasEval = 1;
+        private const byte FlagEvalBreaks = 2;
+        private const byte FlagWalkReach = 4;
+        private const byte FlagHasCost = 8;
+        private const byte FlagEvalWall = 16;
+
+        internal sealed class FrontierScratch
+        {
+            internal readonly Dictionary<int2, (int2 t, string dir, int nov, int cost)> Best = new Dictionary<int2, (int2, string, int, int)>();
+            internal readonly Dictionary<int2, (int2 t, string dir, int nov, int cost)> DeepBest = new Dictionary<int2, (int2, string, int, int)>();
+            internal readonly Dictionary<int2, FrontierNode> Nodes = new Dictionary<int2, FrontierNode>();
+            internal readonly HashSet<int2> ExplosiveBlocked = new HashSet<int2>();
+            internal readonly HashSet<int2> EdgeBlocked = new HashSet<int2>();
+            internal readonly HashSet<int2> PlacedBlocked = new HashSet<int2>();
+            internal readonly HashSet<(int, int)> FillLimitClusters = new HashSet<(int, int)>();
+            internal readonly HashSet<(int, int)> FillShortClusters = new HashSet<(int, int)>();
+            internal readonly Heap Heap = new Heap();
+            internal readonly Queue<int2> WalkQueue = new Queue<int2>();
+
+            internal const int PoolMax = 4, KeepMaxNodes = 1 << 16;
+            static readonly Stack<FrontierScratch> _pool = new Stack<FrontierScratch>();
+            internal static int Pooled => _pool.Count;
+            internal static long Taken, Reused;
+
+            internal static FrontierScratch Take()
+            {
+                Taken++;
+                if (_pool.Count > 0) { Reused++; return _pool.Pop(); }
+                return new FrontierScratch();
+            }
+
+            internal static void Give(FrontierScratch s)
+            {
+                int n = s.Nodes.Count;
+                s.Best.Clear();
+                s.DeepBest.Clear();
+                s.Nodes.Clear();
+                s.ExplosiveBlocked.Clear();
+                s.EdgeBlocked.Clear();
+                s.PlacedBlocked.Clear();
+                s.FillLimitClusters.Clear();
+                s.FillShortClusters.Clear();
+                s.Heap.Clear();
+                s.WalkQueue.Clear();
+                if (n > KeepMaxNodes || _pool.Count >= PoolMax || _pool.Contains(s)) return;
+                _pool.Push(s);
+            }
+
+            internal static void ClearPool() => _pool.Clear();
+        }
+
         private readonly World _server;
-        private readonly AITileReader _tr;
-        private readonly float3 _pos;
+        private readonly PlanBatch _batch;
         public readonly int2 Start;
-        private readonly int _dmg;
-        private readonly Func<int2, bool> _skip;
-        private readonly HashSet<int2> _objBlocked;
-        private readonly Dictionary<int, (bool ok, int hp, int red)> _wallInfo = new Dictionary<int, (bool, int, int)>();
-        private readonly Dictionary<int2, (int2 t, string dir, int nov, int cost)> _best = new Dictionary<int2, (int2, string, int, int)>();
-        private readonly Dictionary<int2, int> _cost = new Dictionary<int2, int>();
-        private readonly Heap _heap = new Heap();
+        public readonly int FillSig;
+        private readonly int _maxFills;
+        private readonly Func<int2, ObjectID, bool> _closeWall;
+        private readonly bool _allowEdge;
+        private FrontierScratch _scratch;
+        private Dictionary<int2, (int2 t, string dir, int nov, int cost)> _best;
+        private Dictionary<int2, (int2 t, string dir, int nov, int cost)> _deepBest;
+        private Dictionary<int2, FrontierNode> _nodes;
+        private HashSet<int2> _explosiveBlocked;
+        private HashSet<int2> _edgeBlocked;
+        private HashSet<int2> _placedBlocked;
+        private HashSet<(int, int)> _fillLimitClusters;
+        private HashSet<(int, int)> _fillShortClusters;
+        private Heap _heap;
+        private Queue<int2> _walkQueue;
+        private bool _walkDone;
+        private bool _walkComplete;
+        private int _walkExpanded;
+        private bool _disposed;
+        private const int WalkReachSafetyCap = 200000;
+        private const int DeepForwardRaySteps = 16;
+        private const int DeepMaxManhattan = MoveBlindRules.UnlimitedWallsMaxManhattan;
+        private const int DeepMaxWalls = 16;
+        private const int DeepScanWorkWeight = 16;
         private static readonly int2[] Dirs = { new int2(1, 0), new int2(-1, 0), new int2(0, 1), new int2(0, -1) };
+        public readonly bool UnlimitedWalls;
         public int Expanded;
         public bool Done;
-        public List<(int2 t, string dir, int novelty, int cost)> Result;
+        public bool WalkComplete => _walkComplete;
+        public FrontierBlockedCounts Blocked { get; private set; }
+        public List<(int2 t, string dir, int novelty, int cost, bool deep, bool walkReachable)> Result;
         public readonly System.Diagnostics.Stopwatch Time = new System.Diagnostics.Stopwatch();
 
-        public FrontierJob(World server, Entity player, Func<int2, bool> skip)
+        private static (int, int) ClusterKey(int2 t) => (t.x >= 0 ? t.x / 6 : (t.x - 5) / 6, t.y >= 0 ? t.y / 6 : (t.y - 5) / 6);
+
+        public FrontierJob(World server, Entity player, Func<int2, ObjectID, bool> closeWall, bool allowEdge, int maxFills = MoveRunParams.DefaultDigBlindMaxFills, int fillSig = 0, FillCaps existingFillCaps = null, bool unlimitedWalls = false)
         {
-            _server = server; _skip = skip;
-            _tr = new AITileReader(server);
-            _pos = AIBody.Pos(server, player);
-            Start = AIEdge.StandTile(server, _pos);   // 재실측 결함 2: not a shut door tile it is pressed on
-            _dmg = PlannedDamage(server, player, out _, out _);
-            try { _objBlocked = AIObjects.BlockedInView(server, player, out _); } catch { _objBlocked = new HashSet<int2>(); }
-            _cost[Start] = 0;
+            _server = server; _closeWall = closeWall; _allowEdge = allowEdge;
+            _maxFills = Math.Max(0, maxFills);
+            FillSig = fillSig;
+            UnlimitedWalls = unlimitedWalls;
+            _batch = PlanBatch.ForFrontier(server, player, allowEdge, useFillCaps: _maxFills > 0, existingFillCaps: existingFillCaps);
+            _scratch = FrontierScratch.Take();
+            _best = _scratch.Best;
+            _deepBest = _scratch.DeepBest;
+            _nodes = _scratch.Nodes;
+            _explosiveBlocked = _scratch.ExplosiveBlocked;
+            _edgeBlocked = _scratch.EdgeBlocked;
+            _placedBlocked = _scratch.PlacedBlocked;
+            _fillLimitClusters = _scratch.FillLimitClusters;
+            _fillShortClusters = _scratch.FillShortClusters;
+            _heap = _scratch.Heap;
+            _walkQueue = _scratch.WalkQueue;
+            Start = _batch.Start;
+            _nodes[Start] = new FrontierNode { Cost = 0, Flags = FlagWalkReach | FlagHasCost };
+            _walkQueue.Enqueue(Start);
             _heap.Push(0, Start);
         }
 
-        private int Cost(int2 t)
+        public void Dispose()
         {
-            if (!(AIVision.CanSee(_pos, t) || AIMemory.SeenTile(t))) return -1;
-            _tr.Read(t, out var cell);   // 칸 읽기 빠른 길: one pass gives the wall and the walkable top (was HasWall, then Walkable)
-            if (cell.HasWall)
+            if (_disposed) return;
+            _disposed = true;
+            _batch.Release();
+            var s = _scratch;
+            if (s != null)
             {
-                if (!_wallInfo.TryGetValue(cell.Wall.tileset, out var wi))
-                {
-                    bool ok = AIWallData.TryGet(_server, cell.Wall.tileset, out int hp, out int red, out _);
-                    wi = (ok, hp, red); _wallInfo[cell.Wall.tileset] = wi;
-                }
-                return wi.ok && _dmg > wi.red ? 1 + 2 * (int)math.ceil(wi.hp / (float)(_dmg - wi.red)) : -1;
+                _scratch = null;
+                _best = null; _deepBest = null; _nodes = null;
+                _explosiveBlocked = null; _edgeBlocked = null; _placedBlocked = null;
+                _fillLimitClusters = null; _fillShortClusters = null;
+                _heap = null; _walkQueue = null;
+                FrontierScratch.Give(s);
             }
-            return cell.Walkable && !_objBlocked.Contains(t) ? 1 : -1;
+        }
+
+        private int EvalCost(int2 t, out bool breaks, out bool isWall, out FillKind fillKind)
+        {
+            if (_nodes.TryGetValue(t, out var node) && (node.Flags & FlagHasEval) != 0)
+            {
+                breaks = (node.Flags & FlagEvalBreaks) != 0;
+                isWall = (node.Flags & FlagEvalWall) != 0;
+                fillKind = node.EvalFillKind;
+                return node.EvalCost;
+            }
+            breaks = false;
+            isWall = false;
+            fillKind = FillKind.None;
+            var f = _batch.Fact(t);
+            int cost = _batch.CostOf(f, _batch.Damage);
+            if (cost < 0)
+            {
+                if (!f.Walkable && !f.Wall && f.Break == PathBreak.None && f.Fill != FillKind.None
+                    && _batch.FillCaps != null
+                    && !(_batch.FillCaps.InBase?.Invoke(t.x, t.y) == true)
+                    && !(_batch.FillCaps.KindOff?.Invoke(f.Fill) == true)
+                    && _batch.FillCaps.Count(f.Fill) <= 0)
+                {
+                    _fillShortClusters.Add(ClusterKey(t));
+                }
+                node.EvalCost = -1;
+                node.Flags |= FlagHasEval;
+                _nodes[t] = node;
+                return -1;
+            }
+            if (f.Wall && AIWallData.IsExplosive(_server, f.Object))
+            {
+                _explosiveBlocked.Add(t);
+                node.EvalCost = -1;
+                node.Flags |= FlagHasEval;
+                _nodes[t] = node;
+                return -1;
+            }
+            if (f.Wall && !_allowEdge && _batch.OpensEdge(t))
+            {
+                _edgeBlocked.Add(t);
+                node.EvalCost = -1;
+                node.Flags |= FlagHasEval;
+                _nodes[t] = node;
+                return -1;
+            }
+            if (f.Wall && _closeWall != null && _closeWall(t, f.Object))
+            {
+                _placedBlocked.Add(t);
+                node.EvalCost = -1;
+                node.Flags |= FlagHasEval;
+                _nodes[t] = node;
+                return -1;
+            }
+            breaks = f.Wall || f.Break != PathBreak.None;
+            isWall = f.Wall;
+            fillKind = f.Break == PathBreak.Fill ? f.Fill : FillKind.None;
+            node.EvalCost = cost;
+            node.EvalFillKind = fillKind;
+            node.Flags |= FlagHasEval;
+            if (breaks) node.Flags |= FlagEvalBreaks;
+            if (isWall) node.Flags |= FlagEvalWall;
+            _nodes[t] = node;
+            return cost;
+        }
+
+        private bool TryDeepNovelty(int2 c, in FrontierNode cNode, out int rectNov, out bool scanned)
+        {
+            rectNov = 0;
+            scanned = false;
+            int walkN = 0;
+            int2 walkNb = default;
+            foreach (var d in Dirs)
+            {
+                if ((d.x > 0 && c.x == int.MaxValue) || (d.x < 0 && c.x == int.MinValue) || (d.y > 0 && c.y == int.MaxValue) || (d.y < 0 && c.y == int.MinValue)) continue;
+                int2 nb = c + d;
+                if (_nodes.TryGetValue(nb, out var nbn) && (nbn.Flags & FlagWalkReach) != 0) { walkN++; walkNb = nb; }
+            }
+            if (walkN > 1) return false;
+            int2 stepDir;
+            if (walkN == 1) stepDir = c - walkNb;
+            else if (!c.Equals(Start) && (cNode.Flags & FlagHasCost) != 0) stepDir = c - cNode.Parent;
+            else return false;
+            if (stepDir.x == 0 && stepDir.y == 0) return false;
+            // Reject internal partitions or water-backed rays before unseen ground.
+            int2 ray = c;
+            for (int s = 1; s <= DeepForwardRaySteps; s++)
+            {
+                if ((stepDir.x > 0 && ray.x == int.MaxValue) || (stepDir.x < 0 && ray.x == int.MinValue) ||
+                    (stepDir.y > 0 && ray.y == int.MaxValue) || (stepDir.y < 0 && ray.y == int.MinValue)) break;
+                ray += stepDir;
+                if (!AITravel.Known(ray)) break;
+                if ((_nodes.TryGetValue(ray, out var rn) && (rn.Flags & FlagWalkReach) != 0)
+                    || (s == 1 && AITravel.MapState(ray) == AITravel.MapWalk)) return false;
+                if (EvalCost(ray, out _, out _, out FillKind rayFill) < 0 || rayFill != FillKind.None) return false;
+            }
+            scanned = true;
+            rectNov = AITravel.DeepForwardNovelty(c, stepDir);
+            return rectNov > 0;
         }
 
         // Expands up to n more tiles; true when the search is finished (Result filled).
         public bool Step(int n)
         {
-            if (Done) return true;
+            if (Done || _disposed) return true;
             Time.Start();
-            int until = Expanded + n;
-            while (_heap.Count > 0 && Expanded < until)
+            _batch.BeginReadStep();
+            int work = 0;
+            while (!_walkDone && work < n)
             {
-                var (f, c) = _heap.Pop();
-                if (_cost.TryGetValue(c, out int cc) && f > cc) continue;
-                Expanded++;
-                int2 v = c - Start;
-                if (!_skip(c))   // every other tile is enough to find a frontier
-                {
-                    string dir = math.abs(v.x) >= math.abs(v.y) ? (v.x > 0 ? "동" : "서") : (v.y > 0 ? "북" : "남");
-                    if (!_best.ContainsKey(c))
-                    {
-                        int nov = AIMemory.Novelty(c);
-                        if (nov > 0) _best[c] = (c, dir, nov, f);
-                    }
-                }
+                if (_walkQueue.Count == 0) { _walkDone = true; _walkComplete = true; break; }
+                if (_walkExpanded >= WalkReachSafetyCap) { _walkDone = true; _walkComplete = false; break; }
+                var c = _walkQueue.Dequeue();
+                _walkExpanded++;
+                work++;
                 foreach (var d in Dirs)
                 {
                     if ((d.x > 0 && c.x == int.MaxValue) || (d.x < 0 && c.x == int.MinValue) || (d.y > 0 && c.y == int.MaxValue) || (d.y < 0 && c.y == int.MinValue)) continue;
                     int2 nb = c + d;
-                    int k = Cost(nb);
+                    if (_nodes.TryGetValue(nb, out var nbn) && (nbn.Flags & FlagWalkReach) != 0) continue;
+                    int k = EvalCost(nb, out bool breaks, out _, out _);
+                    if (k < 0 || breaks) continue;
+                    nbn = _nodes[nb];
+                    nbn.Flags |= FlagWalkReach;
+                    _nodes[nb] = nbn;
+                    _walkQueue.Enqueue(nb);
+                }
+            }
+            while (_walkDone && _heap.Count > 0 && work < n)
+            {
+                var (f, c) = _heap.Pop();
+                if (!_nodes.TryGetValue(c, out var cNode) || (cNode.Flags & FlagHasCost) == 0 || f > cNode.Cost) continue;
+                Expanded++;
+                work++;
+                int2 v = c - Start;
+                string dir = math.abs(v.x) >= math.abs(v.y) ? (v.x > 0 ? "동" : "서") : (v.y > 0 ? "북" : "남");
+                if (!_best.ContainsKey(c) && cNode.EvalFillKind == FillKind.None)
+                {
+                    int directNov = AITravel.ConnectedUnknown(c);
+                    if (directNov > 0) _best[c] = (c, dir, directNov, f);
+                    else if (_walkComplete && (cNode.Flags & FlagWalkReach) == 0
+                        && (UnlimitedWalls || cNode.Walls <= DeepMaxWalls)
+                        && (Math.Abs((long)c.x - Start.x) + Math.Abs((long)c.y - Start.y)) <= DeepMaxManhattan
+                        && !_deepBest.ContainsKey(c))
+                    {
+                        if (TryDeepNovelty(c, in cNode, out int rectNov, out bool scanned))
+                            _deepBest[c] = (c, dir, rectNov, f);
+                        if (scanned) work += DeepScanWorkWeight;
+                    }
+                }
+                short curWalls = cNode.Walls;
+                foreach (var d in Dirs)
+                {
+                    if ((d.x > 0 && c.x == int.MaxValue) || (d.x < 0 && c.x == int.MinValue) || (d.y > 0 && c.y == int.MaxValue) || (d.y < 0 && c.y == int.MinValue)) continue;
+                    int2 nb = c + d;
+                    int k = EvalCost(nb, out _, out bool isWall, out FillKind fillKind);
                     if (k < 0) continue;
                     int ng = f + k;
-                    if (_cost.TryGetValue(nb, out int og) && og <= ng) continue;
-                    _cost[nb] = ng;
+                    var nbn = _nodes[nb];
+                    if ((nbn.Flags & FlagHasCost) != 0 && nbn.Cost <= ng) continue;
+                    byte nw = cNode.FillW, np = cNode.FillP, nl = cNode.FillL;
+                    if (fillKind != FillKind.None)
+                    {
+                        int inw = nw + (fillKind == FillKind.Water ? 1 : 0);
+                        int inp = np + (fillKind == FillKind.Pit ? 1 : 0);
+                        int inl = nl + (fillKind == FillKind.Lava ? 1 : 0);
+                        int nf = inw + inp + inl;
+                        if (nf > _maxFills) { _fillLimitClusters.Add(ClusterKey(nb)); continue; }
+                        if (_batch.FillCaps == null || !AIFillCross.Enough(_batch.FillCaps.Items, inw, inp, inl, out _)) { _fillShortClusters.Add(ClusterKey(nb)); continue; }
+                        nw = (byte)Math.Min(255, inw); np = (byte)Math.Min(255, inp); nl = (byte)Math.Min(255, inl);
+                    }
+                    nbn.Cost = ng;
+                    nbn.Parent = c;
+                    nbn.Walls = isWall && curWalls < short.MaxValue ? (short)(curWalls + 1) : curWalls;
+                    nbn.FillW = nw; nbn.FillP = np; nbn.FillL = nl;
+                    nbn.Flags |= FlagHasCost;
+                    _nodes[nb] = nbn;
                     _heap.Push(ng, nb);
                 }
             }
             Time.Stop();
-            // Continue next frame until the finite observed/remembered graph is exhausted.
-            // The per-frame n remains the CPU budget; a partial search is never reported as complete.
-            if (_heap.Count > 0) return false;
+            if (!_walkDone || _heap.Count > 0) return false;
             Done = true;
-            Result = new List<(int2, string, int, int)>();
-            foreach (var kv in _best) Result.Add((kv.Value.t, kv.Value.dir, kv.Value.nov, kv.Value.cost));
-            Result.Sort((a, b) => a.Item4.CompareTo(b.Item4));
+            Blocked = new FrontierBlockedCounts(_explosiveBlocked.Count, _edgeBlocked.Count, _placedBlocked.Count, _fillLimitClusters.Count, _fillShortClusters.Count);
+            var direct = new List<(int2 t, string dir, int novelty, int cost, bool deep, bool walkReachable)>(_best.Count);
+            foreach (var kv in _best)
+            {
+                bool walkReachable = _nodes.TryGetValue(kv.Key, out var rn) && (rn.Flags & FlagWalkReach) != 0;
+                direct.Add((kv.Value.t, kv.Value.dir, kv.Value.nov, kv.Value.cost, false, walkReachable));
+            }
+            direct.Sort((a, b) => a.cost.CompareTo(b.cost));
+            var deep = new List<(int2 t, string dir, int novelty, int cost, bool deep, bool walkReachable)>(_deepBest.Count);
+            foreach (var kv in _deepBest) if (!_best.ContainsKey(kv.Key)) deep.Add((kv.Value.t, kv.Value.dir, kv.Value.nov, kv.Value.cost, true, false));
+            deep.Sort((a, b) => a.cost.CompareTo(b.cost));
+            Result = new List<(int2 t, string dir, int novelty, int cost, bool deep, bool walkReachable)>(direct.Count + deep.Count);
+            Result.AddRange(direct);
+            Result.AddRange(deep);
+            Dispose();
             return true;
         }
     }
@@ -457,27 +740,46 @@ public static partial class AITunnel
     // closeWall (이동탐험 커밋 5 재검수 K3): a wall it returns true for is no way (cost -1), like noExplosive; null: none (as before)
     // 모드성능 S0 (PLAN-SYNC): each call is counted by its call site (the caller's file and line, or the site a wrapper passes on)
     // 모드성능 S4: in the decision window round the body's tile (PlanBatch.WindowRadius); a far target gets its first leg (partial)
+    public static string LastReasonShape = "";
     public static TunnelPlan Plan(World server, Entity player, int2 target, out string reason, int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null,
-        AILegHint legHint = null, Func<int2, bool> banFill = null,
+        AILegHint legHint = null, Func<int2, bool> banFill = null, bool strictEdge = false, int maxFills = -1,
         [System.Runtime.CompilerServices.CallerFilePath] string callerFile = "", [System.Runtime.CompilerServices.CallerLineNumber] int callerLine = 0)
+        => PlanImpl(server, player, target, out reason, callerFile, callerLine, null, damageOverride, allowEdge, walkOnly, noExplosive, closeWall, legHint, banFill, strictEdge, maxFills);
+
+    internal static TunnelPlan PlanMaterial(World server, Entity player, int2 target, out string reason, MaterialPlans materialPlans, string callerFile, int callerLine)
+        => PlanImpl(server, player, target, out reason, callerFile, callerLine, materialPlans);
+
+    private static TunnelPlan PlanImpl(World server, Entity player, int2 target, out string reason, string callerFile, int callerLine, MaterialPlans materialPlans,
+        int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null,
+        AILegHint legHint = null, Func<int2, bool> banFill = null, bool strictEdge = false, int maxFills = -1)
     {
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-        try { using (AIFrameProf.S("tunnel.plan")) return PlanImpl(server, player, target, out reason, damageOverride, allowEdge, walkOnly, noExplosive, closeWall, legHint, banFill); }
+        try
+        {
+            using (AIFrameProf.S("tunnel.plan"))
+            {
+                PlanJob job;
+                if (materialPlans != null) job = materialPlans.Run(server, player, target);
+                else
+                {
+                    job = BeginPlan(server, player, target, damageOverride, allowEdge, walkOnly, noExplosive, closeWall, legHint, banFill, strictEdge, maxFills);
+                    job.RunUntilDone();
+                }
+                reason = job.Reason;
+                LastReasonShape = job.ReasonShape;
+                LastBlockKind = job.BlockKind;
+                LastUnseenBlocked = job.Result == null && job.UnseenBlocked;
+                return job.Result;
+            }
+        }
         finally { AIFrameProf.PlanSyncAdd(callerFile, callerLine, (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency); }
     }
-    private static TunnelPlan PlanImpl(World server, Entity player, int2 target, out string reason, int damageOverride, bool allowEdge, bool walkOnly, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, AILegHint legHint = null, Func<int2, bool> banFill = null)
-    {
-        var job = BeginPlan(server, player, target, damageOverride, allowEdge, walkOnly, noExplosive, closeWall, legHint, banFill);
-        job.RunUntilDone();
-        reason = job.Reason;
-        return job.Result;
-    }
 
-    public static PlanJob BeginPlan(World server, Entity player, int2 target, int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, AILegHint legHint = null, Func<int2, bool> banFill = null) =>
-        new PlanJob(server, player, target, damageOverride, allowEdge, walkOnly, noExplosive, closeWall, legHint, banFill);
+    public static PlanJob BeginPlan(World server, Entity player, int2 target, int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, AILegHint legHint = null, Func<int2, bool> banFill = null, bool strictEdge = false, int maxFills = -1) =>
+        new PlanJob(server, player, target, damageOverride, allowEdge, walkOnly, noExplosive, closeWall, legHint, banFill, strictEdge, maxFills);
 
-    public static PlanJob BeginBodyPlan(World server, Entity player, float3 at, int2 target, int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, AILegHint legHint = null, Func<int2, bool> banFill = null) =>
-        new PlanJob(new PlanBatch(server, player, at, false), target, damageOverride, allowEdge, true, false, walkOnly, noExplosive, closeWall, legHint, false, banFill);
+    public static PlanJob BeginBodyPlan(World server, Entity player, float3 at, int2 target, int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, AILegHint legHint = null, Func<int2, bool> banFill = null, int maxFills = -1) =>
+        new PlanJob(new PlanBatch(server, player, at, false), target, damageOverride, allowEdge, true, false, walkOnly, noExplosive, closeWall, legHint, false, banFill, false, maxFills);
 
     // 할당줄이기 alloc1 (impl-5.md A1·A2): the decision preparation's batch takes its tile tables and its merged expansions'
     // parts from pools; the preparation gives them back (Release) when it is done with the batch. A body plan's batch does not.

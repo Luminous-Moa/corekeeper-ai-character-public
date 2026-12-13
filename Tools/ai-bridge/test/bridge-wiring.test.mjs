@@ -9,6 +9,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { makePlanBody } from './report-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const KG = process.env.KG_DATA || path.resolve(HERE, '..', '..', 'knowledge', 'data');
@@ -68,7 +69,7 @@ function post(body, { abortAfterMs } = {}) {
     req.end(data);
   });
 }
-const rep = (rid, extra = {}) => ({ member: 'claude', world: W, report_id: rid, goal_rev: 1, report: { trigger: 'goal_done', me: { hp: '100/100', tile: '-70,121' }, last_answer_rejected: null, ...extra } });
+const rep = (rid, extra = {}) => makePlanBody({ member: 'claude', world: W, report_id: rid, goal_rev: 1, report: { trigger: 'goal_done', me: { hp: '100/100', tile: '-70,121' }, last_answer_rejected: null, ...extra } });
 
 // 1. recall -> set, prefetch carried
 const r1 = await post(rep(1));
@@ -240,9 +241,9 @@ child2.kill();
   const rText = await rawReq('POST', '/v1/plan', { 'Content-Type': 'text/plain' }, JSON.stringify(rep(95)));
   const rHost = await rawReq('GET', '/v1/health', { Host: 'rebind.evil:8331' });
   const rProto = await rawReq('POST', '/v1/plan', { 'Content-Type': 'application/json' }, JSON.stringify({ ...rep(95), member: 'constructor' }));
-  const rSide = await rawReq('POST', '/v1/plan', { 'Content-Type': 'application/json' }, JSON.stringify({ ...rep(96), gear_facts: { v: 99 }, vitals_facts: { v: 99 }, world_facts: { v: 2, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [] }, cook: { has_output: false }, food: { hunger: 68 }, experience: { recent: [] } } }));
+  const rSide = await rawReq('POST', '/v1/plan', { 'Content-Type': 'application/json' }, JSON.stringify({ ...rep(96), gear_facts: { v: 99 }, vitals_facts: { v: 99 }, events_facts: { v: 99 }, world_facts: { v: 2, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [] }, cook: { has_output: false }, food: { hunger: 68 }, experience: { recent: [] } } }));
   const hSide = await rawReq('GET', '/v1/health');
-  const rSideClear = await rawReq('POST', '/v1/plan', { 'Content-Type': 'application/json' }, JSON.stringify({ ...rep(97), vitals_facts: { v: 1, unix: 1, hp: { now: 100, max: 100, tile: [0, 0] }, can_recover_grave: false, fights: [], last_fight_downs: 0, downs: [], losses: [], open_requests: [] }, world_facts: { v: 3, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [] }, cook: { has_output: false }, food: { hunger: 68 }, farm: { has_work: false }, experience: { recent: [] } } }));
+  const rSideClear = await rawReq('POST', '/v1/plan', { 'Content-Type': 'application/json' }, JSON.stringify({ ...rep(97), vitals_facts: { v: 1, unix: 1, hp: { now: 100, max: 100, tile: [0, 0] }, can_recover_grave: false, fights: [], last_fight_downs: 0, downs: [], losses: [], open_requests: [] }, events_facts: { v: 1, events: [], chat: [] }, world_facts: { v: 3, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [] }, cook: { has_output: false }, food: { hunger: 68 }, farm: { has_work: false }, experience: { recent: [] } } }));
   const hSideClear = await rawReq('GET', '/v1/health');
   const rDup = await runStop({ AI_BRIDGE_HOME: B4, AI_BRIDGE_PORT: String(p4), AI_BRIDGE_CONFIG: path.join(B4, 'config.json'), AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs'), MEM_FRONT: '0', AI_BRIDGE_MEMBERS: 'claude', AI_BRIDGE_LOGS: path.join(B4, 'logs-dup') });
   c4.kill();
@@ -251,13 +252,15 @@ child2.kill();
   ok(rSide.status === 200 && o4.includes('모드와 브리지 판이 어긋남')
     && (hSide.j.side_warnings || []).some((w) => w.includes('gear_facts v 99'))
     && (hSide.j.side_warnings || []).some((w) => w.includes('vitals_facts v 99'))
+    && (hSide.j.side_warnings || []).some((w) => w.includes('events_facts v 99'))
     && (hSide.j.side_warnings || []).some((w) => w.includes('world_facts v 2 (reads v 3)'))
     && rSideClear.status === 200 && !(hSideClear.j.side_warnings || []).some((w) => w.includes('vitals_facts'))
+    && !(hSideClear.j.side_warnings || []).some((w) => w.includes('events_facts'))
     && !(hSideClear.j.side_warnings || []).some((w) => w.includes('world_facts')),
-    'mismatched side facts: warns on console and exposes/clears gear_facts, vitals_facts and world_facts in /v1/health side_warnings', JSON.stringify({ hSide: hSide.j.side_warnings, hSideClear: hSideClear.j.side_warnings }));
+    'mismatched side facts: warns on console and exposes/clears gear_facts, vitals_facts, events_facts and world_facts in /v1/health side_warnings', JSON.stringify({ hSide: hSide.j.side_warnings, hSideClear: hSideClear.j.side_warnings }));
   ok(rDup.code !== 0 && /이미 사용 중/.test(rDup.out), 'duplicate port (EADDRINUSE): stops cleanly with one-line message', rDup.out.slice(0, 200));
 
-  // D7: signal abort propagates to front.run (askOpus) and roleCheck.run
+  // D7: signal abort propagates to front.run (askQueries) and roleCheck.run
   const { createFront } = await import('../front.mjs');
   const { createRoleCheck } = await import('../role-check.mjs');
   const { createMemoryOpener } = await import('../memory.mjs');
@@ -265,7 +268,13 @@ child2.kill();
   const fAb = createFront({ cfg: { memFront: true }, members: { claude: { name: 'Claude' } }, readKey: false, gate: async () => ({ ok: true, pPast: 0.9, pGame: 0.9 }), call: async (_s, _t, _ms, o) => { frontSig = o?.signal || null; return { ok: false, text: '', ms: 1, err: 'aborted' }; } });
   const acF = new AbortController();
   const realCtx = createMemoryOpener(() => null)({ root: path.join(T, 'AIPlayers'), world: W, member: 'claude', game: null, report: { trigger: 'host_said', me: { tile: '-70,121' } } });
-  await fAb.run({ member: 'claude', name: 'Claude', world: W, reportId: 1, ctx: realCtx, report: { trigger: 'host_said', chat: [], host_order: { id: 1, text: '어제 그 상자 어디야?' } }, signal: acF.signal });
+  await fAb.run({
+    member: 'claude', name: 'Claude', world: W, reportId: 1, ctx: realCtx,
+    report: { trigger: 'host_said', chat: [], host_order: { id: 1, text: '어제 그 상자 어디야?' } },
+    goalFacts: { v: 5, now: null, last: null, stopped: null, plan_now: null, recent_first: null, last_decision: null, plan: [], latest_order_id: 1, orders: [{ id: 1, state: '받음', text: '어제 그 상자 어디야?', is_cmd: false, ago_s: 0, unix: 0, goal: null }] },
+    eventsFacts: { v: 1, events: [], chat: [] },
+    signal: acF.signal,
+  });
   const rcAb = createRoleCheck({ lasting: { fresh: () => [{ kind: 'standing', text: '테스트 규칙' }] }, cfg: { on: true }, call: async (_s, _t, _ms, o) => { roleSig = o?.signal || null; return { ok: true, text: '[{"i":1,"verdict":"가능"}]', ms: 1, err: '' }; }, on: () => true });
   const acR = new AbortController();
   await rcAb.run({ loop: { answer: { standing: ['테스트 규칙'] }, calls: [] }, chat: async () => ({}), baseTurn: '', recvAt: Date.now(), deadlineMs: 120000, signal: acR.signal, member: 'claude', name: 'Claude', world: W, report: {} });

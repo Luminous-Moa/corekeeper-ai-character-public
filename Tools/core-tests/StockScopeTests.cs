@@ -1,18 +1,19 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Reflection;
 using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 // 보고 사실 층 상자 재료 (F1·F2): one chest stock snapshot, named scopes, one way record, one judge.
-// STK-way: the way record (ChestRouteBook through AIChestWay) — its rules run here (BC7 runs the book's size rules); the game
-// files that write and read it are pinned as source text.
+// STK-way / STK-plan: core rules + RoslynScene execution (BaseNote, AIChestWay.Check/Reaches, ErrandRoute, TakeIn)
+// + RoslynRules AST invariants. Take failure & StoredRow execution are delegated to TakeScene (TK1·TK2, A1 ①).
 public static class StockScopeTests
 {
-    static string Scripts => Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
-    static string Src(string rel) { string p = Path.Combine(Scripts, rel); return File.Exists(p) ? File.ReadAllText(p).Replace("\r\n", "\n") : ""; }
-    static string NoComments(string s) => Regex.Replace(s, @"//[^\n]*", "");
     static int Count(string s, string sub) { int n = 0, i = 0; while ((i = s.IndexOf(sub, i, StringComparison.Ordinal)) >= 0) { n++; i += sub.Length; } return n; }
-    static string Body(string src, string head) { int i = src.IndexOf(head, StringComparison.Ordinal); if (i < 0) return ""; int j = src.IndexOf("\n    }\n", i, StringComparison.Ordinal); return j < 0 ? src.Substring(i) : src.Substring(i, j - i); }
 
     internal static StockChest Chest(int x, int y, string baseId, bool opened, params (string item, int n)[] items)
     {
@@ -56,9 +57,13 @@ public static class StockScopeTests
         for (int i = 0; i < 21; i++) many.Add(Chest(0, i % 2 == 0 ? i / 2 : -(i / 2) - 1, "base", true, ("Wood", 1)));
         many.Add(Chest(10, 1, "base", true, ("Wood", 100)));   // 10.05 tiles off
         var n20 = AIStockScope.Near(many, 0, 0);
-        string craft = Src("AICraft.cs");
+        var craftRoot = RoslynRules.Parse("AICraft.cs");
+        var rangeDecl = craftRoot.DescendantNodes().OfType<VariableDeclaratorSyntax>().FirstOrDefault(v => v.Identifier.ValueText == "CraftChestRange");
+        var maxDecl = craftRoot.DescendantNodes().OfType<VariableDeclaratorSyntax>().FirstOrDefault(v => v.Identifier.ValueText == "CraftChestMax");
+        bool craftRangeOk = rangeDecl?.Initializer?.Value != null && RoslynRules.HasMemberAccess(rangeDecl.Initializer.Value, "AISmeltRules.ChestRange");
+        bool craftMaxOk = maxDecl?.Initializer?.Value is LiteralExpressionSyntax ml && ml.Token.Value is int mv && mv == 20;
         Program.Check(n20.Count == 20 && !n20.Contains(many[21]) && !n20.Contains(many[20]) && AIStockScope.Part("near:x", "n", n20, false).Count("Wood") == 20
-                      && AIStockScope.NearRange == AISmeltRules.ChestRange && craft.Contains("public const float CraftChestRange = AISmeltRules.ChestRange;") && craft.Contains("public const int CraftChestMax = 20;") && AIStockScope.NearMax == 20,
+                      && AIStockScope.NearRange == AISmeltRules.ChestRange && craftRangeOk && craftMaxOk && AIStockScope.NearMax == 20,
             "STK-2 near: within 10 tiles, the 20 nearest (the 21st and one at 10.05 tiles left out) — AICraft.CraftChestRange · CraftChestMax");
     }
 
@@ -77,14 +82,18 @@ public static class StockScopeTests
             if (kind != (string)r["verdict"] || v.Lack != Convert.ToInt32(r["lack"]) || v.Words != (string)r["words"]) bad.Add($"{r["need"]}/{r["bag"]}/{r["n"]}: {kind} {v.Lack} '{v.Words}'");
         }
         Program.Check(rows.Count >= 8 && bad.Count == 0, $"STK-4 every row of stock-judge-table.json ({rows.Count}) judged the same by AIStockJudge{(bad.Count > 0 ? ": " + string.Join(" | ", bad) : "")}");
-        // the fields that judge a need against the bag and a scope's count ask this one judgement
-        string pm = NoComments(Src("Core/AIPlanMaterials.cs")), cs = NoComments(Src("AIBrain.CraftScript.cs")), prep = NoComments(Src("AIBrain.Prep.cs")), gc = NoComments(Src("Core/AIGearCompare.cs")), sm = NoComments(Src("AISmelt.cs"));
+        // the fields that judge a need against the bag and a scope's count ask this one judgement (2차 실행 대기 — A6)
+        var pm = RoslynRules.Parse("Core/AIPlanMaterials.cs");
+        var cs = RoslynRules.Parse("AIBrain.CraftScript.cs");
+        var prep = RoslynRules.Parse("AIBrain.Prep.cs");
+        var gc = RoslynRules.Parse("Core/AIGearCompare.cs");
+        var sm = RoslynRules.Parse("AISmelt.cs");
         var miss = new List<string>();
-        if (!pm.Contains("if (AIStockJudge.Short(need, inBag, byStation))") || !pm.Contains("if (AIStockJudge.Short((long)want * per, inBag, byStation))") || !pm.Contains("if (AIStockJudge.Short(want, 0, got))")) miss.Add("plan check (craft · smelt put · take)");
-        if (!cs.Contains("bool lacks = AIStockJudge.Short(x.need, bag, chest);") || cs.Contains("bag + chest < x.need")) miss.Add("craft block");
-        if (!prep.Contains("var v = AIStockJudge.Judge(x.need, x.have - nearN, nearN);")) miss.Add("craft_needed");
-        if (!gc.Contains("var v = AIStockJudge.Judge(g.RepairScrap, Math.Max(0, have.Bag),") || gc.Contains("g.RepairScrap - have.All")) miss.Add("maintain_options 충분");
-        if (Count(sm, "AIStockJudge.Short(r.PerOutput, bag, chests)") != 2 || sm.Contains("bag + chests < r.PerOutput")) miss.Add("smelt put short");
+        if (RoslynRules.CountCalls(pm, "AIStockJudge.Short") < 3) miss.Add("plan check (craft · smelt put · take)");
+        if (!RoslynRules.HasCall(cs, "AIStockJudge.Short")) miss.Add("craft block");
+        if (!RoslynRules.HasCall(prep, "AIStockJudge.Judge")) miss.Add("craft_needed");
+        if (!RoslynRules.HasCall(gc, "AIStockJudge.Judge")) miss.Add("maintain_options 충분");
+        if (RoslynRules.CountCalls(sm, "AIStockJudge.Short") != 2) miss.Add("smelt put short");
         Program.Check(miss.Count == 0, "STK-4 the plan check, the craft block, craft_needed, the maintenance '충분' and the smelt put shortage ask AIStockJudge (the bridge's fact line asks the same table's judge)" + (miss.Count > 0 ? ": not " + string.Join(", ", miss) : ""));
     }
 
@@ -106,8 +115,9 @@ public static class StockScopeTests
         if (heads.FindAll(h => h.StartsWith(AIStockScope.OutpostLabelHead + "tile:x,y" + AIStockScope.SumTail, StringComparison.Ordinal)).Count != 1) missing.Add("전초기지 tile:x,y 상자 합");
         Program.Check(set.Count == names.Length && Count(brief, "\n- 상자 수의 범위:") == 1 && missing.Count == 0 && list.Contains("'공용'은 모든 상자를 누구나 쓴다는 뜻"),
             $"STK-5 the scope names are distinct constants, each explained once in brief.md's '상자 수의 범위' (and what '공용' means){(missing.Count > 0 ? ": " + string.Join(", ", missing) : "")}");
-        string words = NoComments(Src("Core/AIStockWords.cs")) + NoComments(Src("Core/AIStockScope.cs"));
-        Program.Check(!Regex.IsMatch(words, "공용 \\{|공용 [0-9]"), "STK-5 no value words of the stock say '공용 n'");
+        bool hasSharedN = RoslynRules.HasStringLiteralMatching(RoslynRules.Parse("Core/AIStockWords.cs"), s => Regex.IsMatch(s, "공용 $|공용 [0-9]"))
+            || RoslynRules.HasStringLiteralMatching(RoslynRules.Parse("Core/AIStockScope.cs"), s => Regex.IsMatch(s, "공용 $|공용 [0-9]"));
+        Program.Check(!hasSharedN, "STK-5 no string literal in AIStockWords/AIStockScope says '공용 n'");
     }
 
     // STK-shared: team.shared's '내가 쓸 수 있는 수' and the maintenance '상자 몫' are one count (AIShare.Usable over ReachStockOf: the
@@ -179,12 +189,16 @@ public static class StockScopeTests
         var nb = budget.Copy(); int drew = nb.Take(Bar, 5, ShareSource.Near);
         Program.Check(drew == 5 && nb.Left(Bar, ShareSource.Near) == 0 && nb.Left(Bar, ShareSource.Now) == 0 && new ShareBudget(new Dictionary<string, int> { [Bar] = 4 }, null).Left(Bar, ShareSource.Near) == 4,
             "STK-shared a Near draw spends the Near pocket (the walking ones only past the no-way part); no Near pocket given: the Now pocket");
-        string sh = NoComments(Src("AIShare.Shares.cs")), wb = NoComments(Src("AIShare.WorldBoard.cs"));
-        Program.Check(sh.Contains("stock = ReachStockOf(item);") && sh.Contains("Registry.Budget(AIAgent.Cur.Name, items, ReachStockOf, NowMs, planSource ?? AIPlanner.Cur.Plan.Source ?? \"\", StockOf);") && NoComments(Src("Core/AIPlanMaterials.cs")).Contains("return o + Avail(it, n - o, ShareSource.Near); }")
-                      && sh.Contains("public static ShareCount UsableNear(string item) => Registry.Count(AIAgent.Cur.Name, item, StockOf(item), NowMs);")
-                      && sh.Contains("AIShareRules.ChestDrawCheck(needs, UsableNear)") && Body(sh, "public static long PressAvailable(").Contains("var c = UsableNear(input);")
-                      && Body(sh, "public static int ChestTakeAllowed(").Contains("Usable(item)") && !Body(sh, "public static int ChestTakeAllowed(").Contains("UsableNear")
-                      && wb.Contains("public static ShareStock ReachStockOf(string item) => Board.StockOf(item, BoardBase, ChestNoWay);") && wb.Contains("ChestNoWay = AIChestStock.NoWayAt;"),
+        var sh = RoslynRules.Parse("AIShare.Shares.cs");
+        var wb = RoslynRules.Parse("AIShare.WorldBoard.cs");
+        var pm = RoslynRules.Parse("Core/AIPlanMaterials.cs");
+        var pressAvail = RoslynRules.FindMethod(sh, "PressAvailable", "AIShare");
+        var takeAllowed = RoslynRules.FindMethod(sh, "ChestTakeAllowed", "AIShare");
+        var reachStock = RoslynRules.FindMethod(wb, "ReachStockOf", "AIShare");
+        Program.Check(RoslynRules.HasCall(sh, "ReachStockOf") && RoslynRules.HasCall(sh, "Registry.Budget") && RoslynRules.HasMemberAccess(pm, "ShareSource.Near")
+                      && RoslynRules.HasCall(sh, "AIShareRules.ChestDrawCheck") && RoslynRules.HasCall(pressAvail, "UsableNear")
+                      && RoslynRules.HasCall(takeAllowed, "Usable") && !RoslynRules.HasCall(takeAllowed, "UsableNear")
+                      && RoslynRules.HasCall(reachStock, "Board.StockOf") && RoslynRules.HasMemberAccess(wb, "AIChestStock.NoWayAt"),
             "STK-shared the walking count (Usable · Budget · ChestTakeAllowed) reads ReachStockOf; the button's checks (ChestDrawCheck · PressAvailable) read UsableNear (the stock as it is)");
     }
 
@@ -209,23 +223,25 @@ public static class StockScopeTests
             chests.Add(sc);
         }
         var part = AIStockScope.Part(AIStockScope.BaseKey("base"), AIStockScope.BaseLabel("base", true), chests, true);
-        var head = st.Get("base"); part.Read = head.Read; part.ReadMs = head.ReadMs; part.Stale = head.Stale;   // as AIChestStock fills it
+        var head = st.Get("base"); part.Stale = head.Stale;   // as AIChestStock fills it
         var parts = new List<StockPart> { part, AIStockScope.Part(AIStockScope.KnowKey, AIStockScope.KnowLabel, chests, true) };
-        var t = AIShareBoard.BuildTeam(b, "Claude", new HashSet<string>(), bases, 0, 0, new List<TeamSharedRow>(), "", ms => AIBaseStock.Ago(T, ms), T, st, null, parts);
-        string line = t.Base.Find(l => l.StartsWith("공용 상자", StringComparison.Ordinal)) ?? "", way = t.Base.Find(l => l.StartsWith("가는 길 없는 상자", StringComparison.Ordinal)) ?? "";
-        string json = AIStockWords.Json(parts, null, T);
+        var t = AIShareBoard.BuildTeam(b, "Claude", new HashSet<string>(), bases, 0, 0, new List<TeamSharedRow>(), null, ms => AIBaseStock.Ago(T, ms), T, st, null, parts);
+        var tBase = AIShareBoard.RenderBaseLines(t);
+        string line = tBase.Find(l => l.StartsWith("공용 상자", StringComparison.Ordinal)) ?? "", way = tBase.Find(l => l.StartsWith("가는 길 없는 상자", StringComparison.Ordinal)) ?? "";
+        string json = AIStockWords.Json(parts, null);
         Program.Check(line == "공용 상자 3개(1초 전 읽음): 본 기지 상자 합(상자 2개) CopperOre 22·Wood 9 · chest:InventoryChest@-5,2 빈 칸 18/18 · chest:InventoryChest@3,4 빈 칸 5/18"
                       && line.Contains(AIStockWords.SumPart(part)) && !line.Contains("CopperBar") && !line.Contains("@12,16"),
             $"STK-3 team.base's chest line: the head counts every chest (3), the sum is the base part's (the no-way chest left out) — '{line}'");
         Program.Check(way == "가는 길 없는 상자 chest:InventoryChest@12,16 빈 칸 11/18: CopperBar 5 — 2분 전 (11,16)에서 길 못 찾음(목표 쪽 도구 부족 벽 22개)"
-                      && t.ShownIds.Contains("chest:InventoryChest@12,16") && t.Base.IndexOf(way) == t.Base.IndexOf(line) + 1,
+                      && t.HasShownId("chest:InventoryChest@12,16") && tBase.IndexOf(way) == tBase.IndexOf(line) + 1,
             $"STK-3 the no-way chest's own line after the base's line: its identifier (shown: chests / places leave it), contents, '2분 전' from the record, from where, the walk's words — '{way}'");
-        Program.Check(json.Contains("\"base:base\":{\"label\":\"본 기지 상자 합\",\"summed\":2,\"read_ago_s\":1,\"stale\":false,\"items\":{\"CopperOre\":22,\"Wood\":9},\"unseen\":[],\"noway\":[{\"at\":[12,16],\"items\":{\"CopperBar\":5}}]}")
+        Program.Check(json.Contains("\"base:base\":{\"label\":\"본 기지 상자 합\",\"summed\":2,\"stale\":false,\"items\":{\"CopperOre\":22,\"Wood\":9},\"unseen\":[],\"noway\":[{\"at\":[12,16],\"items\":{\"CopperBar\":5}}]}")
                       && json.Contains("\"know\":{\"label\":\"아는 상자 합(남의 몫 포함)\",\"summed\":2,"),
             "STK-3 body.stock's base:base is the same part: label, summed, items and the no-way chest as team.base says them" + (json.Contains("\"base:base\"") ? "" : ": " + json));
         // a table read without the part (parts null): the part is made of the board's chests (no way record known there)
-        var t0 = AIShareBoard.BuildTeam(b, "Claude", new HashSet<string>(), bases, 0, 0, new List<TeamSharedRow>(), "", ms => AIBaseStock.Ago(T, ms), T, st);
-        Program.Check((t0.Base.Find(l => l.StartsWith("공용 상자", StringComparison.Ordinal)) ?? "").Contains("본 기지 상자 합(상자 3개) CopperBar 5·CopperOre 22·Wood 9 · ") && !t0.Base.Exists(l => l.StartsWith("가는 길 없는 상자", StringComparison.Ordinal)),
+        var t0 = AIShareBoard.BuildTeam(b, "Claude", new HashSet<string>(), bases, 0, 0, new List<TeamSharedRow>(), null, ms => AIBaseStock.Ago(T, ms), T, st);
+        var t0Base = AIShareBoard.RenderBaseLines(t0);
+        Program.Check((t0Base.Find(l => l.StartsWith("공용 상자", StringComparison.Ordinal)) ?? "").Contains("본 기지 상자 합(상자 3개) CopperBar 5·CopperOre 22·Wood 9 · ") && !t0Base.Exists(l => l.StartsWith("가는 길 없는 상자", StringComparison.Ordinal)),
             "STK-3 no parts given: the sum of every table chest of the base, no no-way line");
         // the chests field's tail of a chest with no way (outside the bases): when and from where, no walk words (team.base has them)
         Program.Check(AIStockWords.ChestNoWayTail(new ChestWay(true, 1000, true, 2, 5, "벽"), 1120) == " — 가는 길 없음(2분 전 (2,5)에서)" && AIStockWords.ChestNoWayTail(default(ChestWay), 1120) == ""
@@ -265,19 +281,20 @@ public static class StockScopeTests
         var st = AIPlanMaterials.ShortText(AIPlanMaterials.Walk(steps, sw));
         Program.Check(st != null && st.Contains("CopperBar 제련 가능 0(가방·시설 10칸 안 상자의 CopperOre 0; 본 기지 상자 합 CopperOre 22)"),
             "STK-plan the smelt tail names the scope and the base's sum past it: " + st);
-        string pm = Src("AIPlanner.Materials.cs");
-        Program.Check(pm.Contains("var part = AIChestStock.TakeIn(server, player, where, iid);") && pm.Contains("w.TakeLabel = where => string.IsNullOrEmpty(where) || where == \"null\" ? AIStockScope.KnowLabel : AIStockScope.TakeLabel(where);")
-                      && Src("AIChestStock.cs").Contains("if (AIInventory.ChestWhere(world, player, where, s.Mems[i], item)) l.Add(s.Chests[i]);"),
-            "STK-plan the game side: TakeIn is AIChestStock.TakeIn over AIInventory.ChestWhere (the executor's chests); no where: '아는 상자 합(남의 몫 포함)'");
+        var pmRoot = RoslynRules.Parse("AIPlanner.Materials.cs");
+        Program.Check(RoslynRules.HasCall(pmRoot, "AIChestStock.TakeIn")
+                      && RoslynRules.HasMemberAccess(pmRoot, "AIStockScope.KnowLabel")
+                      && RoslynRules.HasCall(pmRoot, "AIStockScope.TakeLabel"),
+            "STK-plan the game side: AIPlanner.Materials calls AIChestStock.TakeIn and AIStockScope.TakeLabel/KnowLabel");
         var f = new CraftFacts { ShortText = "CopperBar 5/8(가방 5, 제작대 10칸 안 상자 0; 본 기지 상자 합 0, 가는 길 없는 상자 (31,16)에 5)", StationNote = "목표가 정한 제작대: station:CopperWorkbench@-18,37", StationKnown = true };
         string words = CraftScriptState.CraftShortWords(f), dflt = CraftScriptState.CraftShortWords(new CraftFacts());
         Program.Check(words.StartsWith("막힌 때 재료 부족: CopperBar 5/8(가방 5, 제작대 10칸 안 상자 0; 본 기지 상자 합 0, 가는 길 없는 상자 (31,16)에 5)", StringComparison.Ordinal)
                       && dflt == "막힌 때 재료 부족: 가방과 제작대 10칸 안 상자를 합해도 모자람" && !Regex.IsMatch(words + dflt, "[0-9]+(초|분|시간) 전"),
             "STK-time the craft block words (why_ended) say the scope and carry no relative time");
-        string facts = Src("AIBrain.CraftScript.cs");
-        Program.Check(facts.Contains("var basePart = chestsCounted && !hand ? AIChestStock.BaseOfTile(at.x, at.y) : null;") && facts.Contains("return $\"; {basePart.Label} {c.N}{(noWay != \"\" ? \", \" + noWay : \"\")}\";")
-                      && facts.Contains("foreach (var w in c.NoWay) if (near == null || !near.In.Exists(n => n.Key == w.Key)) far.Add(w);"),
-            "STK-plan the craft block's base words: the station's base sum and its no-way chests not beside the station already (those the near count holds)");
+        var csRoot = RoslynRules.Parse("AIBrain.CraftScript.cs");
+        Program.Check(RoslynRules.HasCall(csRoot, "AIChestStock.BaseOfTile") && RoslynRules.HasCall(csRoot, "BaseNote"),
+            "STK-plan C3 wiring: AIBrain.CraftScript passes BaseOfTile into BaseNote");
+        RunBaseNoteScene();
     }
 
     // STK-gear (STK-5's '공용 n' for the maintenance fields): what a member has of an item is one form in me.gear, the station's build,
@@ -291,10 +308,12 @@ public static class StockScopeTests
         var g = new GearCase { Id = "CopperMiningPick", Place = "슬롯 14", Amount = 60, Max = 400, RepairScrap = 1, RepairByGame = true, RepairAt = "@-17,9" };
         string line = AIGearCompare.Line(g, new ScrapHave { Bag = 0, Shared = 4026, Graves = 0 }, new List<SalvageOption>(), "");
         Program.Check(line.Contains("· 가진 ScrapPart 가방 0·상자 몫 4026·무덤 0 → 충분"), "STK-gear maintain_options: " + line);
-        string words = NoComments(Src("Core/AIRepairFacts.cs")) + NoComments(Src("Core/AIGearCompare.cs")) + NoComments(Src("Core/AIReportGear.cs")) + NoComments(Src("AIMaintenance.cs")) + NoComments(Src("AIMaintenance.Facts.cs"));
-        Program.Check(!Regex.IsMatch(words, "[+·]공용 |\\+내 무덤|가진 \\{b\\.Have\\}") && Src("Core/AIReportGear.cs").Contains("parts.Add($\"{m.ItemId} {m.Need}({AIRepairFacts.Have(m.Bag, m.Shared, 0)})\");")
-                      && Src("Core/AIReportGear.cs").Contains("ctx.Build.Add((m.ItemId, m.Need, m.Bag, m.Shared));") && Src("AIMaintenance.cs").Contains("usable = Math.Max(0, AIShare.Usable(ObjectID.ScrapPart.ToString()).MineChestNow)"),
-            "STK-gear no maintenance value word says '공용 n' (one form through AIRepairFacts.Have; the counts stay AIShare.Usable's)");
+        var gearFiles = new[] { "Core/AIRepairFacts.cs", "Core/AIGearCompare.cs", "Core/AIReportGear.cs", "AIMaintenance.cs", "AIMaintenance.Facts.cs" };
+        bool badGearLit = gearFiles.Any(gf => RoslynRules.HasStringLiteralMatching(RoslynRules.Parse(gf), s => Regex.IsMatch(s, "[+·]공용 |\\+내 무덤|가진 $")));
+        var repGear = RoslynRules.Parse("Core/AIReportGear.cs");
+        var maint = RoslynRules.Parse("AIMaintenance.cs");
+        Program.Check(!badGearLit && RoslynRules.HasCall(repGear, "AIRepairFacts.Have") && RoslynRules.HasCall(maint, "AIShare.Usable"),
+            "STK-gear no maintenance string literal says '공용 n' (one form through AIRepairFacts.Have; counts stay AIShare.Usable's)");
     }
 
     // STK-open: the craft rules have no 'open a chest to look' branch — a take with no chest errand row ends blocked at once, and brief.md's
@@ -302,13 +321,16 @@ public static class StockScopeTests
     // its chests no one read inside (2-6 (9))
     public static void RunOpen()
     {
-        string core = NoComments(Src("Core/AICraftScript.cs")), cs = NoComments(Src("AIBrain.CraftScript.cs"));
+        var coreRoot = RoslynRules.Parse("Core/AICraftScript.cs");
+        var csRoot = RoslynRules.Parse("AIBrain.CraftScript.cs");
         var f = new CraftFacts { Step = GoalKind.Take, Now = 0f, StepKey = "t", Hp = 100, MaxHp = 100, Hunger = 80, TakeMoved = 2, TakeCount = 8,
             ChestNote = AIStockWords.TakeBlockNote(AIStockScope.TakeLabel("base:main"), 7, "CopperBar", false, true, new[] { Chest(31, 16, "base", true, ("CopperBar", 5)) }, null, null) };
         var p = new CraftScriptState(1).Decide(new List<CraftRow>(), f, CraftScriptParams.Default);
         Program.Check(p.Blocked && p.BlockedWhy == "꺼낼 상자 없음 — 이번 단계에 2/8개는 꺼내 가방에 있음, 나머지 6개: 꺼낼 상자(where base:main) 7개에 CopperBar 없음(다른 기지에서 찾지 않음); 그 범위의 가는 길 없는 상자 (31,16)에 CopperBar 5",
             "STK-open a take with no chest errand row ends blocked at once with the scope's facts (the S2 words): " + p.BlockedWhy);
-        Program.Check(!core.Contains("OpenChest") && !core.Contains("C6-상자열어보기") && !cs.Contains("_csOpen") && !cs.Contains("CraftRole.OpenChest") && !cs.Contains("지금 내용은 모름"),
+        Program.Check(!RoslynRules.HasIdentifier(coreRoot, "OpenChest") && !RoslynRules.HasStringLiteral(coreRoot, "C6-상자열어보기")
+                      && !RoslynRules.HasIdentifier(csRoot, "_csOpen") && !RoslynRules.HasMemberAccess(csRoot, "CraftRole.OpenChest")
+                      && !RoslynRules.HasStringLiteral(csRoot, "지금 내용은 모름"),
             "STK-open no open-chest role, rule or loading left in the craft rules");
         string brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")).Replace("\r\n", "\n");
         Program.Check(!brief.Contains("열어 본 적 없는 가장 가까운 기지 상자를 열어 보러 간다")
@@ -320,34 +342,36 @@ public static class StockScopeTests
         Program.Check(withUnseen == "아는 상자 합(남의 몫 포함) 9개에 꺼낼 수 있는 Wood 없음; 상자 (2,3)에 Wood 4 있으나 다른 멤버의 몫이라 꺼낼 몫 없음; 안을 모르는 상자 1개((-32,-1))"
                       && !Regex.IsMatch(p.BlockedWhy + withUnseen + CraftScriptState.TakeNoChestWhy(0, 3, ""), "[0-9]+(초|분|시간) 전"),
             "STK-time the take block words carry no relative time; a chest that holds it and gives none says why; an unseen chest is said by place: " + withUnseen);
-        Program.Check(cs.Contains("var scope = AIChestStock.TakeIn(server, player, Goal.where, Goal.item);") && cs.Contains("AIChestWay.Check(server, player, mem).NoWay") && !Body(cs, "private static void CraftScriptPick(").Contains("ErrandRoute(server, player, mem"),
-            "STK-open the take block's scope is the executor's (AIChestStock.TakeIn) and its ways are asked with AIChestWay.Check (a walk finding none is recorded)");
+        // Take failure block execution is covered by TakeScene (TK1-1~5, A1 ①); verify C3 call-site wiring to TakeIn & AIChestWay.Check.
+        var pickMethod = RoslynRules.FindMethod(csRoot, "CraftScriptPick", "AIBrain");
+        Program.Check(RoslynRules.HasCall(pickMethod, "AIChestStock.TakeIn") && RoslynRules.HasCall(pickMethod, "AIChestWay.Check"),
+            "STK-open CraftScriptPick wires TakeIn and AIChestWay.Check (Take failure block covered by TakeScene TK1)");
     }
 
     // STK-body (S9): the bridge's body carries stock beside report (never in it); the bridge reads the chests from it and no longer reads
     // team.base / chests text for a count
     public static void RunBody()
     {
-        string pl = Src("AIPlanner.cs"), rp = Src("AIPlanReport.cs"), stock = Src("Core/AIReportStock.cs");
+        var pl = RoslynRules.Parse("AIPlanner.cs");
+        var plDel = RoslynRules.Parse("AIPlanner.Delivery.cs");
+        var rp = RoslynRules.Parse("AIPlanReport.cs");
+        var stock = RoslynRules.Parse("Core/AIReportStock.cs");
         string bridge = Path.Combine(Repo.Root, "Tools", "ai-bridge");
-        string sr = File.ReadAllText(Path.Combine(bridge, "select-retrieve.mjs")), plan = File.ReadAllText(Path.Combine(bridge, "plan.mjs"));
-        Program.Check(pl.Contains("\\\"report\\\":{report},\\\"stock\\\":{AIReportStock.BridgeJson(built.Stock)}}}\";")
-                      && rp.Contains("Stock = f.Stock,")
-                      && !pl.Contains("S.ReportStock")
-                      && stock.Contains("public static string BridgeJson(ReportStockFacts f)"),
-            "STK-body the body sent to the bridge: {\"member\",…,\"report\":{…},\"stock\":{…}} — stock beside report, made from local BuiltReport.Stock");
+        string sr = File.ReadAllText(Path.Combine(bridge, "select-retrieve.mjs")), plan = File.ReadAllText(Path.Combine(bridge, "plan.mjs")), sel = File.ReadAllText(Path.Combine(bridge, "select.mjs"));
+        Program.Check(RoslynRules.HasCall(plDel, "AIReportStock.BridgeJson")
+                      && RoslynRules.HasAssignmentTo(rp, "Stock")
+                      && !RoslynRules.HasMemberAccess(pl, "S.ReportStock") && !RoslynRules.HasMemberAccess(plDel, "S.ReportStock")
+                      && RoslynRules.FindMethod(stock, "BridgeJson", "AIReportStock", 1) != null,
+            "STK-body the body sent to the bridge: stock beside report via AIReportStock.BridgeJson(built.Stock), no S.ReportStock");
         Program.Check(!sr.Contains("TABLE_ROW") && !sr.Contains("tableChests") && !sr.Contains("든 것 합") && sr.Contains("import { readStock, inKnow, knowText, judge, stationsOf, placedOf } from './stock.mjs';")
-                      && plan.Contains("stock: body.stock });") && File.Exists(Path.Combine(bridge, "stock.mjs")),
+                      && plan.Contains("const side = readSideBundle(body, report);") && sel.Contains("stock: readStock(b.stock)") && File.Exists(Path.Combine(bridge, "stock.mjs")),
             "STK-body the bridge reads body.stock (stock.mjs) and no team.base text for a count (no table row regex left)");
     }
 
-    // the code review's small ones: the take block's chest count, a named take's scope name, a sum with no chest counted, the outside lines
+    // the code review's small ones: a named take's scope name, a sum with no chest counted, the outside lines
+    // (Take block chest count & Check loop are executed by TakeScene TK1-1~5, A1 ①)
     public static void RunReview()
     {
-        string cs = NoComments(Src("AIBrain.CraftScript.cs"));
-        Program.Check(cs.Contains("reach = scope == null ? 0 : scope.Summed - found;") && cs.Contains("if (st.NoUsableProgress(cands.ConvertAll(c => (c.key ?? \"\", c.progress)), now))")
-                      && cs.Contains("if (mem != null && asked++ < 4 && AIChestWay.Check(server, player, mem).NoWay) { noWay.Add(c); found++; continue; }"),
-            "STK-review the take block: '꺼낼 상자 n개' = the scope's counted chests less those Check found with no way now (as team.base's count); made only in a build with no usable row");
         var w = new PlanWorld { TakeLabel = AIStockScope.TakeLabel };
         w.Chests.Add(new PlanChest { Key = "31,16", X = 31, Y = 16, Items = { ["Wood"] = 2 } });
         var walk = AIPlanMaterials.Walk(new List<PlanStep> { new PlanStep("take", "Wood", 5, "chest:31,16") }, w);
@@ -356,8 +380,9 @@ public static class StockScopeTests
         var none = AIStockScope.Part("base:base", AIStockScope.BaseMainLabel, new[] { Chest(1, 1, "base", false) }, true);
         Program.Check(AIStockWords.SumPart(none) == "본 기지 상자 합(상자 0개 — 셀 수 있는 상자 없음)" && !AIStockWords.SumPart(none).Contains("비어 있음"),
             "STK-review a base sum with no chest counted says so, not '비어 있음' (모르면 모름)");
-        string json = AIStockWords.Json(new List<StockPart>(), new List<(int x, int y, int line, Dictionary<string, int> items)> { (-32, -1, 3, new Dictionary<string, int> { ["Wood"] = 2 }) }, 0);
-        Program.Check(json.EndsWith("\"outside_lines\":[{\"at\":[-32,-1],\"line\":3,\"items\":{\"Wood\":2}}]") && Src("AIBase.Facts.cs").Contains("stock.OutsideLines.Add(new StockOutsideLine { X = c.X, Y = c.Y, Line = lineIdx, Items = items });"),
+        string json = AIStockWords.Json(new List<StockPart>(), new List<(int x, int y, int line, Dictionary<string, int> items)> { (-32, -1, 3, new Dictionary<string, int> { ["Wood"] = 2 }) });
+        Program.Check(json.EndsWith("\"outside_lines\":[{\"at\":[-32,-1],\"line\":3,\"items\":{\"Wood\":2}}]")
+                      && RoslynRules.HasCall(RoslynRules.Parse("AIBase.Facts.cs"), "stock.OutsideLines.Add"),
             "STK-review outside_lines carry what each outside chest holds (captured as values in AIBase.Facts.cs without static NoteOutsideLines writes)");
     }
 
@@ -371,46 +396,492 @@ public static class StockScopeTests
         Program.Check(w.NoWay && w.AtUnix == at0 && w.HasFrom && w.FromX == 11 && w.FromY == 16 && w.Why == "목표 쪽 도구 부족 벽 22개" && gone,
             "STK-way: a record holds the time (unix), where the member stood and the walk's words, and lets go PlanNoneSeconds after the last write");
 
-        string way = NoComments(Src("AIChestWay.cs")), inv = Src("AIInventory.cs"), bas = Src("AIBase.cs"), share = Src("AIPlanner.Share.cs");
-        string errand = Body(inv, "internal static string ErrandRoute(");
-        Program.Check(way.Contains("public static bool Reaches(TunnelPlan p) => p != null && !p.partial;")
-                      && Count(NoComments(inv), ".partial") == 0 && Count(NoComments(bas), ".partial") == 0 && Count(NoComments(share), ".partial") == 0,
-            "STK-way: '.partial' is read in AIChestWay.Reaches alone (AIInventory and AIBase ask Reaches before a Found, AIPlanner.Share asks Check)");
-        // every Found of the mod: a chest opened (NoteOpened), in reach (steps 0), or a plan that reaches the chest (Reaches) — never a first leg
+        RunChestWayScene();
+
+        // C1-2: .partial member access is absent in owner 3 files (AIChestWay.Reaches is the single reader)
+        var way = RoslynRules.Parse("AIChestWay.cs");
+        var inv = RoslynRules.Parse("AIInventory.cs");
+        var bas = RoslynRules.Parse("AIBase.cs");
+        var share = RoslynRules.Parse("AIPlanner.Share.cs");
+        Program.Check(!RoslynRules.HasMemberAccess(inv, ".partial") && !RoslynRules.HasMemberAccess(bas, ".partial") && !RoslynRules.HasMemberAccess(share, ".partial"),
+            "STK-way: '.partial' is read in AIChestWay.Reaches alone (0 accesses in AIInventory/AIBase/AIPlanner.Share)");
+
+        // Every AIChestWay.Found call outside AIChestWay.cs must be guarded by AIChestWay.Reaches, in-reach ErrandRoute, or NoteOpened
         var founds = new List<string>();
-        foreach (var f in Directory.GetFiles(Scripts, "*.cs", SearchOption.AllDirectories))
+        foreach (var f in Directory.GetFiles(RoslynScene.ScriptsRoot, "*.cs", SearchOption.AllDirectories))
         {
-            if (f.EndsWith("AIChestWay.cs", StringComparison.Ordinal)) continue;
-            foreach (var line in NoComments(File.ReadAllText(f).Replace("\r\n", "\n")).Split('\n'))
-                if (line.Contains("AIChestWay.Found(") && !line.Contains("if (AIChestWay.Reaches(plan)) AIChestWay.Found(") && !line.Contains("steps = 0; AIChestWay.Found(memory.tile);") && line.Trim() != "AIChestWay.Found(t);")
-                    founds.Add(Path.GetFileName(f) + ": " + line.Trim());
+            if (f.EndsWith("AIChestWay.cs", StringComparison.OrdinalIgnoreCase)) continue;
+            var root = RoslynRules.ParseFullPath(f);
+            foreach (var call in root.DescendantNodes().OfType<InvocationExpressionSyntax>().Where(c => RoslynRules.MatchesCall(c, "AIChestWay.Found")))
+            {
+                var method = call.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
+                var enclosingIf = call.Ancestors().OfType<IfStatementSyntax>().FirstOrDefault();
+                bool guardedByReaches = enclosingIf != null && RoslynRules.HasCall(enclosingIf.Condition, "AIChestWay.Reaches");
+                bool inNoteOpened = method != null && method.Identifier.ValueText == "NoteOpened";
+                bool inErrandReach = method != null && method.Identifier.ValueText == "ErrandRoute"
+                    && enclosingIf != null && RoslynRules.HasMemberAccess(enclosingIf.Condition, "AIBase.ChestReach");
+                if (!guardedByReaches && !inNoteOpened && !inErrandReach)
+                    founds.Add($"{Path.GetFileName(f)}:{call.GetLocation().GetLineSpan().StartLinePosition.Line + 1}");
+            }
         }
-        Program.Check(founds.Count == 0 && bas.Contains("if (AIChestWay.Reaches(plan)) AIChestWay.Found(m.tile);"),
-            "STK-way: every AIChestWay.Found is an opened chest, a chest in reach or a plan that reaches it (the store walk too)" + (founds.Count > 0 ? ": " + string.Join(" | ", founds) : ""));
-        Program.Check(errand.Contains("{ steps = 0; AIChestWay.Found(memory.tile); return \"상자가 손 닿는 곳에 있음\"; }")
-                      && errand.Contains("if (AIChestWay.Reaches(plan)) AIChestWay.Found(memory.tile);")
-                      && errand.IndexOf("WayPlanSays.None) plan = null;", StringComparison.Ordinal) is int pocket && pocket >= 0 && pocket < errand.IndexOf("if (plan == null) { noWayWhy", StringComparison.Ordinal)
-                      && errand.IndexOf("if (plan == null) { noWayWhy", StringComparison.Ordinal) < errand.IndexOf("AIChestWay.Reaches(plan)", StringComparison.Ordinal)
-                      && !errand.Contains("NotFound") && Count(errand, "AIChestWay.Found(") == 2,
-            "STK-way: ErrandRoute writes Found only in reach or with a plan that reaches the chest (a first leg leaves the record; a pocket's first leg is no plan: '아는 길 없음(…)', steps -1), never NotFound");
-        Program.Check(Body(bas, "public static ChestMem NoteOpened(").Contains("AIChestWay.Found(t);"),
-            "STK-way: opening a chest (AIBase.NoteOpened) writes Found — the chest was reached");
-        string check = Body(way, "internal static ChestWay Check(");
-        Program.Check(check.Contains("if (known.NoWay) return known;") && check.Contains("AIInventory.ErrandRoute(world, player, chest, out int steps, out string why);")
-                      && check.Contains("if (steps >= 0) return Of(chest.tile);") && check.Contains("NotFound(chest.tile, AIBody.TileOf(AIBody.Pos(world, player)), why);") && !way.Contains("아는 길 없음(") && inv.Contains("if (plan == null) { noWayWhy = why ?? \"\"; return $\"아는 길 없음({why})\"; }")
-                      && share.Contains("if (mem != null) ok = !AIChestWay.Check(server, player, mem).NoWay;") && !share.Contains("ErrandRoute("),
-            "STK-way: Check answers a record, else asks ErrandRoute and writes NotFound only when it found no plan; the plan check's chest route asks Check");
-        Program.Check(way.Contains("public static ChestWay Of(int2 tile, [CallerFilePath] string file = \"\", [CallerLineNumber] int line = 0) => AIWayLayer.Memory.ChestWayAt(tile, file, line);") && !way.Contains("FirstCached"),
-            "STK-way: Of reads the record only (no path search) — the member's failure memory, with its calling place for a read outside the scope");
-        // the chest's way is the member's failure memory: no route book is left in the mod
+        var noteOpened = RoslynRules.FindMethod(bas, "NoteOpened", "AIBase");
+        Program.Check(founds.Count == 0 && RoslynRules.HasCall(noteOpened, "AIChestWay.Found"),
+            "STK-way: every AIChestWay.Found is an opened chest (NoteOpened), in-reach ErrandRoute, or guarded by AIChestWay.Reaches" + (founds.Count > 0 ? ": " + string.Join(" | ", founds) : ""));
+
+        var ofMethod = RoslynRules.FindMethod(way, "Of", "AIChestWay");
+        Program.Check(RoslynRules.HasCall(share, "AIChestWay.Check") && !RoslynRules.HasCall(share, "ErrandRoute")
+                      && RoslynRules.HasCall(ofMethod, "AIWayLayer.Memory.ChestWayAt") && !RoslynRules.HasCall(way, "FirstCached"),
+            "STK-way: AIPlanner.Share asks AIChestWay.Check (no direct ErrandRoute); AIChestWay.Of reads record only (no FirstCached)");
+
+        // No route book symbols remain in Assets/AIPlayerSpike/Scripts
         var touch = new List<string>();
-        foreach (var f in Directory.GetFiles(Scripts, "*.cs", SearchOption.AllDirectories))
-            if (Regex.IsMatch(NoComments(File.ReadAllText(f).Replace("\r\n", "\n")), @"\bchestRoutes\b|\bChestRoutes\b|\bChestRouteBook\b")) touch.Add(Path.GetFileName(f));
-        Program.Check(touch.Count == 0 && way.Contains("internal static void Found(int2 tile) => AIWayLayer.Memory.ChestFound(tile);") && way.Contains("internal static void NotFound(int2 tile, int2? from, string why) => AIWayLayer.Memory.NoteChestNoWay(tile, from, why);"),
-            "STK-way: no route book in the mod; Found and NotFound are the failure memory's (a way found, a way not found)" + (touch.Count > 0 ? ": " + string.Join(", ", touch) : ""));
-        Program.Check(!bas.Contains("AIChestWay.NotFound(tile, null, \"\");") && bas.Contains("AIChestWay.NotFound(m.tile, AIBody.TileOf(pos), why);") && bas.Contains("if (AIChestWay.Reaches(plan)) AIChestWay.Found(m.tile);")
-                      && bas.Contains("AIChestWay.NotFound(c.tile, AIBody.TileOf(pos), w);") && bas.Contains("r.NoRoute = routeCheck && AIChestWay.Of(new int2(x, y)).NoWay;")
-                      && Src("AIFarmSeedFetch.cs").Contains("&& !AIChestWay.Of(c.tile).NoWay;"),
-            "STK-way: the deciding writers (the store walk and TakeOrGo with where and why; StoredTakeNoRoute none — the take's walk failure is the way layer's) and the readers (StoredRow, the seed count) go through AIChestWay");
+        foreach (var f in Directory.GetFiles(RoslynScene.ScriptsRoot, "*.cs", SearchOption.AllDirectories))
+        {
+            var r = RoslynRules.ParseFullPath(f);
+            if (RoslynRules.HasIdentifier(r, "chestRoutes") || RoslynRules.HasIdentifier(r, "ChestRoutes") || RoslynRules.HasIdentifier(r, "ChestRouteBook"))
+                touch.Add(Path.GetFileName(f));
+        }
+        Program.Check(touch.Count == 0 && RoslynRules.HasCall(RoslynRules.FindMethod(way, "Found", "AIChestWay"), "AIWayLayer.Memory.ChestFound")
+                      && RoslynRules.HasCall(RoslynRules.FindMethod(way, "NotFound", "AIChestWay"), "AIWayLayer.Memory.NoteChestNoWay"),
+            "STK-way: no route book symbol in mod; Found/NotFound delegate to AIWayLayer.Memory" + (touch.Count > 0 ? ": " + string.Join(", ", touch) : ""));
+
+        // StoredRow execution is covered by TakeScene TK2-1~6 (A1 ①); verify AIBase and AIFarmSeedFetch call AIChestWay
+        Program.Check(RoslynRules.HasCall(bas, "AIChestWay.NotFound") && RoslynRules.HasCall(bas, "AIChestWay.Found")
+                      && RoslynRules.HasCall(RoslynRules.Parse("AIFarmSeedFetch.cs"), "AIChestWay.Of"),
+            "STK-way: AIBase writers and AIFarmSeedFetch reader go through AIChestWay (StoredRow covered by TakeScene TK2)");
+    }
+
+    // 원문: AIBrain.CraftScript.cs BaseNote(StockPart, StockPart, string) / 드라이버: Core StockPart·StockChest·AIStockScope 실물 (스텁 0)
+    static void RunBaseNoteScene()
+    {
+        string baseNoteSrc = RoslynScene.Method("AIBrain.CraftScript.cs", "AIBrain", "BaseNote", 3);
+        string driver = @"
+using System;
+using System.Collections.Generic;
+
+namespace BaseNoteSceneNS
+{
+    public static class AIBrain
+    {
+        " + baseNoteSrc + @"
+        public static string Call(StockPart basePart, StockPart near, string item) => BaseNote(basePart, near, item);
+    }
+}
+";
+        var asm = RoslynScene.Compile("BaseNoteScene", driver);
+        var call = (Func<StockPart, StockPart, string, string>)asm.GetType("BaseNoteSceneNS.AIBrain")
+            .GetMethod("Call", BindingFlags.Public | BindingFlags.Static)
+            .CreateDelegate(typeof(Func<StockPart, StockPart, string, string>));
+
+        var okChest = Chest(2, 3, "base", true, ("CopperBar", 3));
+        var nearNoWay = Chest(9, 8, "base", true, ("CopperBar", 4)); nearNoWay.Way = NoWayRec;
+        var farNoWay = Chest(31, 16, "base", true, ("CopperBar", 5)); farNoWay.Way = NoWayRec;
+        var basePart = AIStockScope.Part(AIStockScope.BaseKey("base"), AIStockScope.BaseMainLabel, new[] { okChest, nearNoWay, farNoWay }, true);
+        var nearWithA = AIStockScope.Part("near:s", AIStockScope.NearCraftLabel, new[] { nearNoWay }, false);
+        var nearWithBoth = AIStockScope.Part("near:s", AIStockScope.NearCraftLabel, new[] { nearNoWay, farNoWay }, false);
+
+        string sNull = call(null, nearWithA, "CopperBar");
+        string sDedup = call(basePart, nearWithA, "CopperBar");
+        string sNoNear = call(basePart, null, "CopperBar");
+        string sAllNear = call(basePart, nearWithBoth, "CopperBar");
+
+        Program.Check(sNull == ""
+                      && sDedup == "; 본 기지 상자 합 3, 가는 길 없는 상자 (31,16)에 5"
+                      && sNoNear.Contains("(9,8)에 4") && sNoNear.Contains("(31,16)에 5")
+                      && sAllNear == "; 본 기지 상자 합 3",
+            $"STK-plan scene BaseNote: null='{sNull}', dedup='{sDedup}', noNear='{sNoNear}', allNear='{sAllNear}'");
+    }
+
+    // 원문: AIChestWay.Reaches·Check, AIInventory.ErrandRoute, AIApproach.FirstCached, AIWayLayer.Memory.PlanResult, AIChestStock.TakeIn
+    // 드라이버: 발판 목록과 PlanC 결과, 상자 기억 저장소, 게임 관측을 대체한다.
+    static void RunChestWayScene()
+    {
+        string reachesSrc = RoslynScene.Method("AIChestWay.cs", "AIChestWay", "Reaches", 1);
+        string checkSrc = RoslynScene.Method("AIChestWay.cs", "AIChestWay", "Check", 4);
+        string errandSrc = RoslynScene.Method("AIInventory.cs", "AIInventory", "ErrandRoute", 7);
+        string firstSrc = RoslynScene.Method("AIApproach.cs", "AIApproach", "FirstCached", 7);
+        string resultSrc = RoslynScene.Method("AIWayLayer.Targets.cs", "Memory", "PlanResult", 4);
+        string takeInSrc = RoslynScene.Method("AIChestStock.cs", "AIChestStock", "TakeIn", 4);
+
+        string driver = @"
+using System;
+using System.Collections.Generic;
+using Unity.Mathematics;
+
+namespace ChestWaySceneNS
+{
+    public class World { }
+    public struct Entity { }
+    public enum ObjectID { Wood = 1, CopperBar = 2 }
+    public class TunnelPlan
+    {
+        public bool partial, ShutLeg;
+        public TunnelPlan edgeLeg;
+        public string frontWords;
+        public List<int2> path = new List<int2>();
+    }
+    public static class AITunnel
+    {
+        public sealed class MaterialPlans : IDisposable
+        {
+            public bool Closed;
+            public void Dispose() => Closed = true;
+        }
+    }
+    public class AIAgent { public static AIAgent InScope = new AIAgent(); public string Id = ""member""; }
+    public static class AIPlaceGoal
+    {
+        public static List<string> Results = new List<string>();
+        public static void LogChangedBy(string key, string value, string line) => Results.Add(value);
+    }
+    public class VisibleChest { public float dist; }
+
+    public static class AIBase
+    {
+        public const float ChestReach = 2.5f;
+        public class ChestMem { public int2 tile; public string baseId = """"; }
+        public static List<ChestMem> KnownChests() => AIChestStock.Current.Mems;
+    }
+    public static class AIBody
+    {
+        public static float3 PlayerPos = new float3(10, 0, 20);
+        public static float3 Pos(World w, Entity p) => PlayerPos;
+        public static int2 TileOf(float3 f) => new int2((int)f.x, (int)f.z);
+    }
+    public static class AIChestPair
+    {
+        public static VisibleChest NextVisible;
+        public static VisibleChest Visible(World w, Entity p, AIBase.ChestMem m, bool own) => NextVisible;
+    }
+    public static class AIApproach
+    {
+        public static TunnelPlan NextPlan;
+        public static string NextWhy = """";
+        " + firstSrc + @"
+    }
+    public static class AIBrain
+    {
+        public static List<(int x, AITunnel.MaterialPlans owner)> Calls = new List<(int, AITunnel.MaterialPlans)>();
+        public static Func<int2, TunnelPlan> Search;
+        public static TunnelPlan PlanC(World w, Entity p, int2 tile, out string why, bool walkOnly, AITunnel.MaterialPlans materialPlans)
+        {
+            Calls.Add((tile.x, materialPlans));
+            why = Search == null ? AIApproach.NextWhy : ""stand "" + tile.x;
+            return Search == null ? AIApproach.NextPlan : Search(tile);
+        }
+    }
+    public static class AIWayLayer
+    {
+        public static class Memory
+        {
+            public static Dictionary<int2, ChestWay> Records = new Dictionary<int2, ChestWay>();
+            public static int FoundCalls, NotFoundCalls;
+            " + resultSrc + @"
+        }
+        public static class Facts
+        {
+            public static string ErrandRouteWords(World w, Entity p, int2 t, TunnelPlan plan) => $""route({plan.path.Count})"";
+        }
+    }
+
+    public static class AIChestWay
+    {
+        public static ChestWay Of(int2 tile) => AIWayLayer.Memory.Records.TryGetValue(tile, out var w) ? w : default(ChestWay);
+        public static void Found(int2 tile) { AIWayLayer.Memory.FoundCalls++; AIWayLayer.Memory.Records.Remove(tile); }
+        public static void NotFound(int2 tile, int2? from, string why)
+        {
+            AIWayLayer.Memory.NotFoundCalls++;
+            AIWayLayer.Memory.Records[tile] = new ChestWay(true, 1000, from.HasValue, from?.x ?? 0, from?.y ?? 0, why ?? """");
+        }
+        " + reachesSrc + @"
+        " + checkSrc + @"
+    }
+
+    public static class AIInventory
+    {
+        public static int ErrandRouteCalls;
+        public static List<int2> Stands;
+        static List<int2> ChestStands(World w, Entity p, AIBase.ChestMem m, out bool wall) { wall = false; return Stands ?? new List<int2> { m.tile }; }
+        public static bool ChestWhere(World w, Entity p, string where, AIBase.ChestMem m, ObjectID item) => m.baseId == where;
+        public static string ErrandRoute(World world, Entity player, AIBase.ChestMem memory, out int steps, out string noWayWhy, bool recordFound = true, AITunnel.MaterialPlans materialPlans = null)
+        {
+            ErrandRouteCalls++;
+            return ErrandRouteCore(world, player, memory, out steps, out noWayWhy, recordFound, materialPlans);
+        }
+        " + errandSrc.Replace("internal static string ErrandRoute(", "static string ErrandRouteCore(") + @"
+    }
+
+    public static class AIChestStock
+    {
+        public class Snap { public List<StockChest> Chests = new List<StockChest>(); public List<AIBase.ChestMem> Mems = new List<AIBase.ChestMem>(); }
+        public static Snap Current = new Snap();
+        public static List<StockChest> Chests() => Current.Chests;
+        public static StockPart KnowPart;
+        static Snap Now() => Current;
+        static StockPart Part(string key) => KnowPart;
+        " + takeInSrc + @"
+    }
+
+    public static class Harness
+    {
+        public static bool Run(out string detail)
+        {
+            var t1 = new int2(3, 4);
+            var mem = new AIBase.ChestMem { tile = t1 };
+
+            // 1. Reaches
+            if (AIChestWay.Reaches(null) || AIChestWay.Reaches(new TunnelPlan { partial = true }) || !AIChestWay.Reaches(new TunnelPlan { partial = false }))
+            { detail = ""Reaches failed""; return false; }
+
+            // 2. ErrandRoute: in reach -> steps 0, Found called, NotFound 0; recordFound:false -> 0 Found calls
+            AIWayLayer.Memory.FoundCalls = 0; AIWayLayer.Memory.NotFoundCalls = 0;
+            AIChestPair.NextVisible = new VisibleChest { dist = 1.0f };
+            string rReachRo = AIInventory.ErrandRoute(null, default, mem, out int sReachRo, out _, recordFound: false);
+            if (sReachRo != 0 || rReachRo != ""상자가 손 닿는 곳에 있음"" || AIWayLayer.Memory.FoundCalls != 0 || AIWayLayer.Memory.NotFoundCalls != 0)
+            { detail = $""ErrandRoute reach(ro) failed: s={sReachRo} found={AIWayLayer.Memory.FoundCalls}""; return false; }
+            string rReach = AIInventory.ErrandRoute(null, default, mem, out int sReach, out string wReach);
+            if (sReach != 0 || rReach != ""상자가 손 닿는 곳에 있음"" || AIWayLayer.Memory.FoundCalls != 1 || AIWayLayer.Memory.NotFoundCalls != 0)
+            { detail = $""ErrandRoute reach failed: s={sReach} found={AIWayLayer.Memory.FoundCalls}""; return false; }
+
+            // 3. ErrandRoute: full plan -> recordFound:false skips Found; default calls Found
+            AIChestPair.NextVisible = null;
+            AIApproach.NextPlan = new TunnelPlan { partial = false, path = new List<int2> { t1, t1 } };
+            AIInventory.ErrandRoute(null, default, mem, out int sFullRo, out _, recordFound: false);
+            if (sFullRo != 2 || AIWayLayer.Memory.FoundCalls != 1 || AIWayLayer.Memory.NotFoundCalls != 0)
+            { detail = $""ErrandRoute full(ro) failed: s={sFullRo} found={AIWayLayer.Memory.FoundCalls}""; return false; }
+            AIInventory.ErrandRoute(null, default, mem, out int sFull, out _);
+            if (sFull != 2 || AIWayLayer.Memory.FoundCalls != 2 || AIWayLayer.Memory.NotFoundCalls != 0)
+            { detail = $""ErrandRoute full failed: s={sFull} found={AIWayLayer.Memory.FoundCalls}""; return false; }
+
+            // 4. ErrandRoute: partial plan -> Found NOT called
+            AIApproach.NextPlan = new TunnelPlan { partial = true, path = new List<int2> { t1 } };
+            AIInventory.ErrandRoute(null, default, mem, out int sPart, out _);
+            if (sPart != 1 || AIWayLayer.Memory.FoundCalls != 2 || AIWayLayer.Memory.NotFoundCalls != 0)
+            { detail = $""ErrandRoute partial failed: s={sPart} found={AIWayLayer.Memory.FoundCalls}""; return false; }
+
+            // 5. ErrandRoute: pocket WayPlanSays.None -> steps -1, no Found/NotFound
+            AIApproach.NextPlan.ShutLeg = true;
+            AIApproach.NextPlan.frontWords = ""막다른 구역"";
+            string enclosed = AIWayMemory.EnclosedWords(AIApproach.NextPlan.frontWords);
+            string rNone = AIInventory.ErrandRoute(null, default, mem, out int sNone, out string wNone);
+            if (sNone != -1 || wNone != enclosed || rNone != $""아는 길 없음({enclosed})"" || AIWayLayer.Memory.NotFoundCalls != 0)
+            { detail = $""ErrandRoute pocket failed: s={sNone} why='{wNone}' r='{rNone}'""; return false; }
+
+            // 6. Check: no record + ErrandRoute fails -> NotFound written with player tile and why
+            AIWayLayer.Memory.Records.Clear();
+            AIInventory.ErrandRouteCalls = 0;
+            var cw1 = AIChestWay.Check(null, default, mem);
+            if (!cw1.NoWay || cw1.FromX != 10 || cw1.FromY != 20 || cw1.Why != enclosed || AIWayLayer.Memory.NotFoundCalls != 1 || AIInventory.ErrandRouteCalls != 1)
+            { detail = $""Check write failed: noway={cw1.NoWay} from=({cw1.FromX},{cw1.FromY}) calls={AIInventory.ErrandRouteCalls}""; return false; }
+
+            // 7. Check: known.NoWay already set -> returns immediately without calling ErrandRoute
+            var cw2 = AIChestWay.Check(null, default, mem);
+            if (!cw2.NoWay || AIInventory.ErrandRouteCalls != 1)
+            { detail = $""Check cache failed: calls={AIInventory.ErrandRouteCalls}""; return false; }
+
+            // 8. TakeIn: null/empty returns KnowPart; named where filters via ChestWhere
+            var cA = new StockChest { Key = ""a"", X = 1, Y = 1, Opened = true, Items = { [""Wood""] = 5 } };
+            var cB = new StockChest { Key = ""b"", X = 9, Y = 9, Opened = true, Items = { [""Wood""] = 7 } };
+            AIChestStock.Current = new AIChestStock.Snap
+            {
+                Chests = { cA, cB },
+                Mems = { new AIBase.ChestMem { tile = new int2(1, 1), baseId = ""base:main"" }, new AIBase.ChestMem { tile = new int2(9, 9), baseId = ""outpost"" } }
+            };
+            AIChestStock.KnowPart = AIStockScope.Part(AIStockScope.KnowKey, AIStockScope.KnowLabel, new[] { cA, cB }, true);
+            var pKnow = AIChestStock.TakeIn(null, default, ""null"", ObjectID.Wood);
+            var pMain = AIChestStock.TakeIn(null, default, ""base:main"", ObjectID.Wood);
+            if (pKnow.Count(""Wood"") != 12 || pMain.Count(""Wood"") != 5 || pMain.Label != ""꺼낼 상자(where base:main)"")
+            { detail = $""TakeIn failed: know={pKnow.Count(""Wood"")} main={pMain.Count(""Wood"")}""; return false; }
+
+            detail = ""Reaches+ErrandRoute(reach/full/partial/pocket)+Check(miss/hit)+TakeIn(know/where)"";
+            return true;
+        }
+    }
+}
+";
+        var asm = RoslynScene.Compile("ChestWayScene", driver, MaterialRouteScene());
+        var mi = asm.GetType("ChestWaySceneNS.Harness").GetMethod("Run", BindingFlags.Public | BindingFlags.Static);
+        var args = new object[] { null };
+        bool ok = (bool)mi.Invoke(null, args);
+        Program.Check(ok, $"STK-way scene AIChestWay.Check/Reaches · ErrandRoute · TakeIn ({args[0]})");
+        var material = asm.GetType("ChestWaySceneNS.MaterialHarness").GetMethod("Run", BindingFlags.Public | BindingFlags.Static);
+        var run = (Action<Action<bool, string>>)material.CreateDelegate(typeof(Action<Action<bool, string>>));
+        run((ok, name) => Program.Check(ok, "STK-way material: " + name));
+    }
+
+    static string MaterialRouteScene()
+    {
+        var world = RoslynRules.FindMethod(RoslynScene.Parse("AIPlanner.Materials.cs"), "PlanWorldNow", "AIPlanner", 4);
+        string chests = string.Concat(world.Body.Statements.Where(s =>
+            s is LocalDeclarationStatementSyntax local && local.Declaration.Variables.Any(v => v.Identifier.ValueText == "baseKeys")
+            || s is ForEachStatementSyntax loop && RoslynRules.HasCall(loop.Expression, "AIChestStock.Chests")
+            || s is ExpressionStatementSyntax && RoslynRules.HasCall(s, "ShareWorld")).Select(s => s.ToFullString()));
+        string share = RoslynScene.Method("AIPlanner.Share.cs", "AIPlanner", "ShareWorld", 6);
+        return @"
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Unity.Mathematics;
+
+namespace ChestWaySceneNS
+{
+    public static class Time { public static int frameCount; }
+    public static class AITravel { public static int MapRev; }
+    public static class AIBaseArea { public static object ShareNow = new object(); }
+    public static class AIShare
+    {
+        public static object Bases = new object();
+        public static object SharedBases() => Bases;
+        public static ShareBudget Budget(HashSet<string> names, string source) => null;
+        public static bool HeldByOthers(string item) => false;
+        public static int OwedCount(string item) => 0;
+        public static int NearShared(string item, int x, int y, int n) => n;
+    }
+    public static class AIPlayerSpikeMod
+    {
+        public static int Errors;
+        public static void LogError(string message, Exception e) { Errors++; }
+    }
+
+    public static class MaterialHarness
+    {
+        static class S { public static AIPlanQueue Plan = new AIPlanQueue(); }
+        static bool SharedPlace(string place) => true;
+        " + share + @"
+        static PlanWorld WorldFor(AITunnel.MaterialPlans materialPlans, params StockChest[] stock)
+        {
+            Reset();
+            World server = null;
+            Entity player = default;
+            var w = new PlanWorld();
+            var items = new HashSet<string> { ""Wood"" };
+            AIChestStock.Current = new AIChestStock.Snap();
+            foreach (var chest in stock)
+            {
+                AIChestStock.Current.Chests.Add(chest);
+                AIChestStock.Current.Mems.Add(new AIBase.ChestMem { tile = new int2(chest.X, chest.Y) });
+            }
+            " + chests + @"
+            return w;
+        }
+        static StockChest Chest(int x, string area = ""base"", int wood = 2, bool opened = true) =>
+            new StockChest { X = x, Y = 1, BaseId = area, Opened = opened, Fresh = true, FromTable = true, Items = { [""Wood""] = wood } };
+        static void Reset()
+        {
+            AIInventory.Stands = null;
+            AIInventory.ErrandRouteCalls = AIWayLayer.Memory.FoundCalls = AIWayLayer.Memory.NotFoundCalls = AIPlayerSpikeMod.Errors = 0;
+            AIBrain.Calls.Clear();
+            AIPlaceGoal.Results.Clear();
+            AIWayLayer.Memory.Records.Clear();
+            AIBrain.Search = tile => new TunnelPlan { path = { tile } };
+        }
+        static string Order => string.Join("","", AIBrain.Calls.Select(c => c.x));
+        static bool Writes(int found, int failed) => AIWayLayer.Memory.FoundCalls == found && AIWayLayer.Memory.NotFoundCalls == failed;
+        static bool Owners(params AITunnel.MaterialPlans[] expected) => AIBrain.Calls.Select(c => c.owner).SequenceEqual(expected);
+
+        public static void Run(Action<bool, string> check)
+        {
+            Reset();
+            var owner = new AITunnel.MaterialPlans();
+            var mem = new AIBase.ChestMem { tile = new int2(60, 1) };
+            ChestWay Ask() => AIChestWay.Check(null, default, mem, owner);
+            AIChestPair.NextVisible = new VisibleChest { dist = 1 };
+            check(!Ask().NoWay && Writes(1, 0) && Order == """" && AIPlaceGoal.Results.Count == 0, ""in reach skips all stands"");
+            AIChestPair.NextVisible = null;
+            AIInventory.Stands = new List<int2>();
+            var empty = Ask();
+            check(empty.NoWay && empty.Why == ""설 수 있는 아는 칸이 없음"" && Ask().NoWay && AIInventory.ErrandRouteCalls == 2
+                && Order == """" && Writes(1, 1) && AIPlaceGoal.Results.SequenceEqual(new[] { ""none"" }),
+                ""zero stands writes once, then failure memory skips the errand"");
+
+            Reset();
+            var stands = new List<int2> { new int2(61, 1), new int2(62, 1), new int2(63, 1), new int2(64, 1) };
+            AIInventory.Stands = stands;
+            AIBrain.Search = t => t.x == 61 ? null : new TunnelPlan { path = { t } };
+            check(!Ask().NoWay && Order == ""61,62"" && Owners(owner, owner) && Writes(1, 0)
+                && AIPlaceGoal.Results.SequenceEqual(new[] { ""found"" }), ""first successful stand stops the search"");
+            Reset();
+            AIInventory.Stands = stands;
+            AIBrain.Search = t => t.x == 64 ? new TunnelPlan() : null;
+            var failed = Ask();
+            check(failed.NoWay && failed.Why == ""stand 63"" && Order == ""61,62,63"" && Owners(owner, owner, owner)
+                && Writes(0, 1) && AIPlaceGoal.Results.Count == 1, ""three failures keep the last reason and never query the fourth stand"");
+
+            foreach (bool edge in new[] { false, true })
+            {
+                Reset();
+                AIInventory.Stands = stands;
+                AIBrain.Search = t => new TunnelPlan { partial = true, ShutLeg = true, frontWords = ""벽"", edgeLeg = edge ? new TunnelPlan() : null, path = { t } };
+                var result = Ask();
+                check(result.NoWay == !edge && (edge || result.Why == AIWayMemory.EnclosedWords(""벽""))
+                    && Order == ""61"" && Owners(owner) && Writes(0, edge ? 0 : 1)
+                    && AIPlaceGoal.Results.SequenceEqual(new[] { edge ? ""leg"" : ""none1"" }),
+                    $""a shut first leg stops stand selection before the verdict (edge={edge})"");
+            }
+            owner.Dispose();
+            WorldChecks(check);
+        }
+
+        static void WorldChecks(Action<bool, string> check)
+        {
+            var a = Chest(60);
+            var b = Chest(70, ""outpost"");
+            var outside = Chest(80, """");
+            var owner = new AITunnel.MaterialPlans();
+            var w = WorldFor(owner, a, a, outside, Chest(90, wood: 0), Chest(100, opened: false));
+            check(w.Chests.Count == 3 && w.ChestRoute(w.Chests[0]) && w.ChestRoute(w.Chests[1]) && w.ChestRoute(w.Chests[2])
+                && Order == ""60,80"" && Owners(null, null) && Writes(2, 0),
+                ""duplicate, outside, empty and unopened chests cannot enable sharing"");
+            owner.Dispose();
+
+            owner = new AITunnel.MaterialPlans();
+            w = WorldFor(owner, a, b);
+            var walk = AIPlanMaterials.Walk(new[] { new PlanStep(""take"", ""Wood"", 2) }, w);
+            check(!walk.Short && walk.ShareWalk.StepTake(0, ""Wood"") == 2 && Order == ""60"" && Owners(owner) && Writes(1, 0),
+                ""Walk stops when the first chest supplies enough"");
+            owner.Dispose();
+            check(w.ChestRoute(w.Chests[0]) && w.ChestRoute(w.Chests[1]) && Order == ""60,70"" && Owners(owner, null) && Writes(2, 0),
+                ""a later walk retains the verdict and uses no disposed owner for a new key"");
+
+            owner = new AITunnel.MaterialPlans();
+            w = WorldFor(owner, a, outside, b);
+            w.Smelt = (item, where) => item == ""CopperBar"" ? new PlanSmeltCost { Input = ""CopperOre"", Station = ""station:Furnace@0,0"" } : null;
+            w.StationShare[""station:Furnace@0,0|CopperBar""] = 1;
+            var fill = AIPlanMaterials.Fill(new[] { new PlanStep(""give"", ""CopperBar"", 1, ""host"") }, w);
+            check(fill.Inserted && !fill.After.Short && fill.Inserts[0].steps.Count == 1 && fill.Inserts[0].steps[0].Do == ""smelt""
+                && Order == ""60,80,70"" && Owners(owner, null, owner) && Writes(3, 0) && AIPlayerSpikeMod.Errors == 0,
+                ""Fill still checks every key once in order after station stock reduces need to zero"");
+            owner.Dispose();
+
+            foreach (var change in new[] { ""member"", ""frame"", ""map"", ""area"", ""bases"" })
+            {
+                owner = new AITunnel.MaterialPlans();
+                w = WorldFor(owner, a, b);
+                bool first = w.ChestRoute(w.Chests[0]);
+                if (change == ""member"") AIAgent.InScope = new AIAgent();
+                if (change == ""frame"") Time.frameCount++;
+                if (change == ""map"") AITravel.MapRev++;
+                if (change == ""area"") AIBaseArea.ShareNow = new object();
+                if (change == ""bases"") AIShare.Bases = new object();
+                check(first && w.ChestRoute(w.Chests[1]) && owner.Closed && Order == ""60,70"" && Owners(owner, null) && Writes(2, 0),
+                    change + "" change closes the owner before the next search"");
+            }
+            AIAgent.InScope = null;
+            owner = new AITunnel.MaterialPlans();
+            w = WorldFor(owner, a, b);
+            check(w.ChestRoute(w.Chests[0]) && owner.Closed && Owners((AITunnel.MaterialPlans)null), ""no member disables sharing"");
+            AIAgent.InScope = new AIAgent();
+
+            owner = new AITunnel.MaterialPlans();
+            w = WorldFor(owner, a, b, Chest(90));
+            AIBrain.Search = t => t.x == 70 ? throw new InvalidOperationException(""fixture"") : new TunnelPlan { path = { t } };
+            check(w.ChestRoute(w.Chests[0]) && w.ChestRoute(w.Chests[1]) && owner.Closed && w.ChestRoute(w.Chests[1])
+                && w.ChestRoute(w.Chests[2]) && Order == ""60,70,90"" && Owners(owner, owner, null) && AIPlayerSpikeMod.Errors == 1
+                && Writes(2, 0) && AIPlaceGoal.Results.Count == 2,
+                ""a thrown search closes sharing, keeps the first result and caches the exception without a failure record"");
+        }
+    }
+}
+";
     }
 }

@@ -358,7 +358,11 @@ public class BaseDoorSkill : BaseStepSkill
     string _said = "";
 
     public BaseDoorSkill(string jobId) : base(jobId, "door", "넓힌 곳 문 달기") { }
-    public BaseDoorSkill(WidenDoorWait w, bool full, string source) : base(w.Dig, "doorwait", "열어 둔 출구 문 달기") { _wait = w; _full = full; _source = source ?? ""; Key = $"basedig:{w.Dig}:doorwait:{w.X},{w.Y}"; }
+    public BaseDoorSkill(WidenDoorWait w, bool full, string source) : base(w.Dig, "doorwait", "열어 둔 출구 문 달기")
+    {
+        _wait = w; _full = full; _source = source ?? "";
+        SetWorkKey($"basedig:{w.Dig}:doorwait:{w.X},{w.Y}", FailureWorkKeyFact.AtTile("basedig:d#:doorwait:#,#", w.X, w.Y));
+    }
 
     int SX => _wait != null ? _wait.X : _e?.SX ?? 0;
     int SY => _wait != null ? _wait.Y : _e?.SY ?? 0;
@@ -461,7 +465,7 @@ public class BaseDoorSkill : BaseStepSkill
             return BodyInput.Idle;
         }
         AIBody.InventoryCounts(server, player).TryGetValue(_pickItem, out _pickBefore);
-        Sub(server, player, new GotoSkill(found.Value, "아이템"), Ph.Pick, now);   // X0-8①: walking beside it picks it up
+        Sub(server, player, TunnelSkill.FastWalk(found.Value, "아이템"), Ph.Pick, now);   // X0-8①: walking beside it picks it up
         return BodyInput.Idle;
     }
 
@@ -567,7 +571,7 @@ public class BaseDoorSkill : BaseStepSkill
         {
             var near = StandNear(server, bt);
             if (!near.HasValue) return NoDoor(rec, "작업대 곁에 설 칸이 없어");
-            Sub(server, player, new GotoSkill(near.Value, "작업대"), Ph.ToBench, now);
+            Sub(server, player, TunnelSkill.FastWalk(near.Value, "작업대"), Ph.ToBench, now);
             return BodyInput.Idle;
         }
         if (!AICraft.ReadRecipe(server, player, _bench.entity, _craftItem, 1, out var sel, out string why)) return NoDoor(rec, "만들지 못함: " + why);
@@ -698,12 +702,12 @@ public class BaseDoorStoreSkill : BaseStepSkill
 {
     readonly BasePlanRecord _rec; readonly WidenDoorStore _s; readonly ObjectID _item; readonly int _n; StoreSkill _store; int _before; readonly Entity _chest; TakeSkill _back; int _put;
     public BaseDoorStoreSkill(BasePlanRecord rec, WidenDoorStore s, Entity chest, ObjectID item, int n) : base(s.Dig, "doorstore", "남는 문 넣기")
-    { _rec = rec; _s = s; _item = item; _n = n; _chest = chest; _store = new StoreSkill(chest, item); Key = $"basedig:{s.Dig}:doorstore:{item}"; }
+    { _rec = rec; _s = s; _item = item; _n = n; _chest = chest; _store = new StoreSkill(chest, item); string rawKey = $"basedig:{s.Dig}:doorstore:{item}"; SetWorkKey(rawKey, FailureWorkKeyFact.Named(rawKey, $"basedig:d#:doorstore:{item}")); }
     public override bool Start(World server, Entity player, float now)
     {
         AIBody.InventoryCounts(server, player).TryGetValue(_item, out _before);
         _store.StartTime = now; _store.StartPos = AIBody.Pos(server, player);
-        if (!_store.Start(server, player, now)) return Fail(_store.Reason);
+        if (!_store.Start(server, player, now)) return Fail(Carry(_store, ""));
         return true;
     }
     public override BodyInput Tick(World server, Entity player, float now)

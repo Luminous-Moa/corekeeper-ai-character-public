@@ -108,10 +108,10 @@ ON CONFLICT(member_id, coord_sys, mark, x, y) DO UPDATE SET state = 'gone', chan
 WHERE state <> 'gone'`, member, mark, x, y, what, ev, seq, t);
     },
     // AIMemApply.Cells
-    cell(member, state, cx, cy, ev, t) {
+    cell(member, state, cx, cy, ev, t, cellSize = 1) {
       run(`INSERT INTO spatial_cells(member_id, coord_sys, cell_size, cx, cy, state, first_event, last_event, first_sequence, last_sequence, first_utc, last_utc)
-VALUES(?,'world',4,?,?,?,?,?,?,?,?,?)
-ON CONFLICT(member_id, coord_sys, cell_size, cx, cy, state) DO UPDATE SET last_event = excluded.last_event, last_sequence = excluded.last_sequence, last_utc = excluded.last_utc`, member, cx, cy, state, ev, ev, seq, seq, t, t);
+VALUES(?,'world',?,?,?,?,?,?,?,?,?,?)
+ON CONFLICT(member_id, coord_sys, cell_size, cx, cy, state) DO UPDATE SET last_event = excluded.last_event, last_sequence = excluded.last_sequence, last_utc = excluded.last_utc`, member, cellSize, cx, cy, state, ev, ev, seq, seq, t, t);
     },
     // AIMemApply.GoalRun start / end and Nearby
     runStart(member, rid, key, ev) { run('INSERT OR IGNORE INTO goal_runs(member_id, run_id) VALUES(?, ?)', member, rid); run('UPDATE goal_runs SET goal_key=?, start_event=?, start_sequence=? WHERE member_id=? AND run_id=? AND start_sequence IS NULL', key, ev, seq, member, rid); },

@@ -21,7 +21,7 @@ public static partial class BagTidyTests
             "X2b-1 tidy_ask: the case is AIBagStash.TakeAsk's ((가) end mark, (나) standing periodic, retry once — value checks in BAGTIDY-FIX1); main base; no host stop; host_said checks put/kept only");
         int lost = rep.IndexOf("sb.Append($\"\\\"lost_on_down\\\":{AIReportVitals.LostOnDownJson(f.Vitals, Esc)},\");", StringComparison.Ordinal), call = rep.IndexOf("string bagTidy = AIReportGear.BagTidyJson(f.BagTidyDraft, f.Gear, Esc); if (bagTidy != \"\") sb.Append(bagTidy);", StringComparison.Ordinal);
         string gat = Src("AIReportGather.cs");
-        int gLost = gat.IndexOf("AIVitals.PruneLosses(F.NowT);", StringComparison.Ordinal), gCall = gat.IndexOf("F.BagTidyDraft = AIPlanner.BagTidyGather(server, player, trigger, F.ReportId, Esc);", StringComparison.Ordinal);
+        int gLost = gat.IndexOf("AIVitals.PruneLosses(F.NowT);", StringComparison.Ordinal), gCall = gat.IndexOf("F.BagTidyDraft = AIPlanner.BagTidyGather(server, player, trigger, F.ReportId);", StringComparison.Ordinal);
         Check(lost > 0 && call > lost && call - lost < 200 && gLost > 0 && gCall > gLost, "X2b-1 wiring: tidy_ask / stash_hint right after lost_on_down (top level: lost_on_down is a top-level field of the report)");
         // 2. the lines: bag — the kinds that stay unless named (food included), no gear, no material, no named item; soon — the deferred not foretold
         // 가방 남김 기본값 (사용자 결정 2026-11-24): seeds, chests, bombs and Other go in by default (0) — no longer asked, like materials
@@ -56,10 +56,10 @@ public static partial class BagTidyTests
             && p4.StashBad.Count == 3 && AIPlanProtocol.Read("{\"ok\":true,\"error\":null,\"answer\":{\"decision\":\"keep\"}}").Answer.Stash == null,
             "X2b-4 the mod reads stash as the bridge (true 0, false all stay, 1 kept; bad ones named apart); no stash: null");
         string st4 = Body(pl, "private static void BagTidyStash(");
-        Check(st4.Contains("AIShare.KindOn(server, id) == ShareKind.Tool) { refused.Add((k, \"장비는 gear로\")); continue; }") && st4.Contains("if (taken.Count >= AIPlanProtocol.StashMax) { refused.Add((k, $\"{AIPlanProtocol.StashMax}개 넘음\")); continue; }")
-            && st4.Contains("refused.Add((b, \"이름·값 꼴이 아님\"))") && !st4.Contains("InBag") && st4.Contains("if (decision == \"set\") led.PendingSet = taken;")
+        Check(st4.Contains("AIShare.KindOn(server, id) == ShareKind.Tool) { refused.Add(new StashRefusal(k, StashRefuseKind.Gear)); continue; }") && st4.Contains("if (taken.Count >= AIPlanProtocol.StashMax) { refused.Add(new StashRefusal(k, StashRefuseKind.OverAnswerMax, AIPlanProtocol.StashMax)); continue; }")
+            && st4.Contains("refused.Add(new StashRefusal(b, StashRefuseKind.BadForm))") && !st4.Contains("InBag") && st4.Contains("if (decision == \"set\") led.PendingSet = taken;")
             && st4.Contains("led.Add(decision == \"hold\" || !S.Plan.Keeps ? \"\" : S.Plan.KeepsSource ?? \"\", taken,")
-            && AIBagTidy.StashEvent(new List<(string, int)> { ("BombPepperSeed", 0), ("StoneskinPotion", 1) }, new List<(string, string)> { ("CopperSword", "장비는 gear로") }) == "stash: BombPepperSeed 전부·StoneskinPotion 1개 남김 받음 / CopperSword 거절(장비는 gear로)",
+            && AIBagTidy.StashEvent(new List<(string, int)> { ("BombPepperSeed", 0), ("StoneskinPotion", 1) }, new List<StashRefusal> { new StashRefusal("CopperSword", StashRefuseKind.Gear) }) == "stash: BombPepperSeed 전부·StoneskinPotion 1개 남김 받음 / CopperSword 거절(장비는 gear로)",
             "X2b-4 refused: gear, the 31st on, a bad entry; a name not in the bag kept (a grave's items); set → its plan, keep / ask → the running plan, hold / nothing running → unbound; the event");
         Check(pc.Contains("string valuableChanged = AIExpedition.SetValuable(an?.Valuable);\n        BagTidyStash(server, player, an, a.decision, act == StaleAction.TalkOnly, refusedAll);")
             && pc.Contains("TidyWaitClose(\"새 set 답\"); BagTidySetTaken(src);") && Body(pl, "private static void BagTidySetTaken(").Contains("led.Set(src, taken, $\"set #{_reqReport}\", now);"),
@@ -70,9 +70,10 @@ public static partial class BagTidyTests
         led5.Asked(7, "B:2", new List<string> { "Torch" }, 1, 10f); led5.AskDropped();
         bool back = led5.BagSig == "A:1" && led5.BagSigAnswered && led5.RetryOnce && led5.AskReport == -1 && !led5.Foretold("Torch", 11f);
         Check(back && led5.BagShows("B:2", 12f), "X2b-5 dropped: the signature and its answered mark are back, nothing foretold, the retry once set — the lines go again");
-        string end = Body(pl, "private static void BagTidyAnswerEnd(");
-        Check(end.Contains("if (led.AskReport == report) { AskLog(led, \"dropped\"); led.AskDropped(taken == false && _pendingTrigger != null && _pendingTrigger == led.AskTrigger); }") && pc.Contains("PauseSettle(answered, now); BagTidyAnswerEnd(answered); }")
-            && st4.Contains("if (talkOnly)") && st4.Contains("if (mine) { AskLog(led, \"dropped\"); led.AskDropped(); }") && st4.Contains("if (given) AddEvent(\"stash: 계획이 거절되어 지정도 받지 않음\", true);")
+        string end = Body(pl, "private static void BagTidyAnswerEnd(int report, bool taken)"), del = Src("AIPlanner.Delivery.cs");
+        Check(end.Contains("if (led.AskReport == report) { AskLog(led, \"dropped\"); led.AskDropped(taken == false && _pendingTrigger != null && _pendingTrigger == led.AskTrigger); }")
+            && del.Contains("PauseSettle(rid, now);") && del.Contains("BagTidyAnswerEnd(rid, alertsAccepted);")
+            && st4.Contains("if (talkOnly)") && st4.Contains("if (mine) { AskLog(led, \"dropped\"); led.AskDropped(); }") && st4.Contains("if (given) AddEventRecord(EventRecord.StorageStashPlanRefused(_reqReport), force: true);")
             && st4.Contains("if (mine) { AskLog(led, given ? \"yes\" : \"no\"); led.AskTaken(given, now); }"),
             "X2b-5 wiring: an answer not taken (any path) puts the lines back at the answer's end; TalkOnly as dropped; refusedAll: stash dropped with its event, soon foretold");
         // 6d: the retry once only for the retry trigger right after; another trigger first drops it (the report reads and clears it)
@@ -81,7 +82,8 @@ public static partial class BagTidyTests
         // 6. stash_hint and OpenGraves removed (rules live in brief.md); fallback emits tidy_put and/or stash_kept only
         Check(!Src("Core/AIBagTidy.cs").Contains("OpenGraves") && !Src("Core/AIBagTidy.cs").Contains("StashHint")
             && !Src("Core/AIBagStash.cs").Contains("HintedDowns") && !report.Contains("stash_hint")
-            && report.Contains("FallbackJson = AIBagTidy.PutTopJson(put, esc) + Kept()"),
+            && report.Contains("Fallback = BagTidyFallbackKind.PutAndKept, PutRows = BagTidyDraft.CopyRows(put), KeptRows = TakeKept()")
+            && Src("Core/AIReportGear.cs").Contains("case BagTidyFallbackKind.PutAndKept: return AIBagTidy.PutTopJson(draft.PutRows, E) + keptJson;"),
             "X2b-6 stash_hint and OpenGraves removed; fallback emits tidy_put and stash_kept only");
         // 6b. 예고: the soon items of a report are foretold when its answer is taken (set: at the set's taking, before ①), not when dropped; ① clears them
         var led7 = new AIBagStash(); led7.Asked(4, null, new List<string> { "Torch", "PetDog" }, 0, 0f);
@@ -99,9 +101,9 @@ public static partial class BagTidyTests
         Check(led8.Stored.Count == 1 && led8.Stored["CaveGuardianKey"] == "chest:3,4" && led8.Puts.Count == 2 && led8.PutNo["Wood"] == 2, "X2b-6c the puts noted (every item, its number), the Special ones for stored_special");
         // 7. off: the report as before — no tidy_ask, stash_hint, bag_tidy, stored_special; the stash not read
         Check(report.StartsWith("internal static BagTidyDraft BagTidyGather(") && report.Contains("if (!AITestSwitches.ChestSortActive) return null;")
-            && Body(bt, "internal static List<(string item, int n, string where)> StoredSpecialGather()").Contains("if (!AITestSwitches.ChestSortActive) return null;") && Body(bt, "internal static string StoredSpecialJson(").Contains("if (found == null) return \"\";") && Body(bt, "internal static string BagTidyJson(").Contains("if (!AITestSwitches.ChestSortActive) return \"\";")
+            && Body(bt, "internal static List<(string item, int n, string where)> StoredSpecialGather()").Contains("if (!AITestSwitches.ChestSortActive) return null;") && Body(bt, "internal static string CaptureBagTidyDoing(").Contains("if (!AITestSwitches.ChestSortActive) return \"\";")
             && st4.Contains("if (!AITestSwitches.ChestSortActive) return;") && end.Contains("if (!AITestSwitches.ChestSortActive) return;")
-            && rep.Contains("\\\"enemies_in_view\\\":{o.enemies.Count},{AIShare.BagTidyJson(Esc)}{AIShare.StoredSpecialJson(f.Stored, Esc)}\\\"gear\\\"")
+            && rep.Contains("AIReportGear.MeField(f.Me, f.Vitals, f.Gear, Esc)") && Src("Core/AIReportGear.cs").Contains("\\\"bag_tidy\\\"") && Src("Core/AIReportGear.cs").Contains("\\\"stored_special\\\"")
             && Src("../../../Tools/ai-bridge/brief.md").Contains("tidy_ask") && Src("../../../Tools/ai-bridge/brief.md").Contains("\"stash\":"),
             "X2b-7 off: every report part returns \"\" (the report's bytes as before), the stash is not read; brief.md carries tidy_ask/stash rules");
         // 8. stored_special: found by name in the main base's chests (a move only changes the place), none: the row goes with an event; 150 chars
@@ -110,7 +112,7 @@ public static partial class BagTidyTests
         string ss = Body(bt, "internal static List<(string item, int n, string where)> StoredSpecialGather()");
         Check(sl == "상자에 넣은 귀한 물건: CaveGuardianKey 1 → chest:Chest@-1,4 (꺼내려면 take)" && sl2.Length <= AIBagTidy.StoredChars && AIBagTidy.StoredLine(new List<(string, int, string)>()) == ""
             && ss.Contains("var chests = AIBase.KnownChests().FindAll(c => InMainBase(c.tile.x, c.tile.y));") && ss.Contains("foreach (var f in found) led.Stored[f.item] = f.where;")
-            && ss.Contains("led.Stored.Remove(g); AIPlanner.AddEvent($\"tidy: 상자에 넣었던 {g}이(가) 본 기지 상자에서 안 보임"),
+            && ss.Contains("led.Stored.Remove(g); AIPlanner.AddEventRecord(EventRecord.StorageTidySpecialMissing(g), force: true);"),
             $"X2b-8 stored_special: the line ({sl.Length} chars, ≤ {AIBagTidy.StoredChars}), searched in every main-base chest by name (moved: the place changes), gone: dropped with an event");
         // 9. take is not blocked for these (2-8): CheckGoal's take reads no object type; the plan's material fill puts a take of any item
         string inv = Src("AIInventory.cs"); int cg = inv.IndexOf("public static string CheckGoal(World world, Entity player, GoalKind kind, ObjectID item, int count, string where, int keep, int slot)", StringComparison.Ordinal);

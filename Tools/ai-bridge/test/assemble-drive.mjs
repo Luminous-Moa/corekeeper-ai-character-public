@@ -10,8 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { findGame, withTimeHelp } from '../memory.mjs';
 import { createPlan } from '../plan.mjs';
 import { createSelector } from '../select.mjs';
-import { vitalsFrom } from './vitals-fixture.mjs';
-import { worldFrom } from './world-fixture.mjs';
+import { makePlanBody, makeSideBundle } from './report-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const W = 'd'.repeat(32), NOW = 1794320000, PLAY = 9000;
@@ -54,7 +53,14 @@ export async function drive() {
       for (const [label, rid, trigger] of SCENES) {
         const n = seen.length;
         const rep = { ...structuredClone(LIVE[rid].report), trigger };
-        await plan({ member: 'claude', world: W, report_id: +rid.slice(1), goal_rev: 22, report: rep, vitals_facts: vitalsFrom(rep), world_facts: worldFrom(rep) }, NOW * 1000);
+        await plan(makePlanBody({
+          member: 'claude',
+          world: W,
+          report_id: +rid.slice(1),
+          goal_rev: 22,
+          report: rep,
+          sides: makeSideBundle(rep, {}, { include: ['goal_facts', 'events_facts', 'vitals_facts', 'world_facts'] }),
+        }), NOW * 1000);
         out.push({ label, blocks, brief: seen[n]?.brief, turn: seen[n]?.turn });
       }
     }

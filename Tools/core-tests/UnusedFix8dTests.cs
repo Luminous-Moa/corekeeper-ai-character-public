@@ -27,17 +27,10 @@ public static class UnusedFix8dTests
         Check(repaired && progress.Remaining(repair, 1) == 0, "R1 then the repair's own result: the goal done (remaining 0)");
         Check(fetchLife != null && !fetchLife.MatchesGoal && fetchLife.Goal == null && fetchLife.Branch == "inventory" && fetchLife.Mode == "take" && fetchLife.Item == "ScrapPart" && fetchLife.GoalRevision == 17 && !AILife_RequestSatisfied(fetchLife),
             "R1 · 8d 중-1 the take row carries a selection of its own (inventory / take ScrapPart, not the goal's): a life row, its work never the repair's");
-        // code-review-8d 중-1: life list open + maintain goal + bag short of scrap — the fetch row (a life row by its selection) survives the tree-only rule;
-        // a plain bag row (no selection) is left out as before
-        var rows = new List<(string kind, string key, string tree)> { ("inventory", "inventory:errand_take:-76,35:1648:-1:-1:1", fetchLife != null ? "life" : "bag"), ("inventory", "inventory:errand_store:x", "bag"), ("life_nav", "life:1:close", "life") };
-        AIFieldChoices.TreeOnly(rows, false, true, false, false, 80, out bool[] keepRows);
-        string loop = BagTidyTests.Src("AIBrain.Loop.Build.cs");
-        Check(BagTidyTests.Src("AILife.cs").Contains("=> selection?.MatchesGoal == true && selection.Goal is AIGoal g && g.count > 0 && Remaining(selection) == 0;") && BagTidyTests.Src("AILife.cs").Contains("if (s.Cursor.Open && r.ConfirmedWork == 0 && r.ConfirmedReceived == 0)"),
-            "8d 하-1 wiring: RequestSatisfied needs the goal's selection (never the fetch's); a failed bound run closes the open list and counts repeats for the upper LLM (the fetch now reaches it)");
-        Check(keepRows[0] && !keepRows[1] && keepRows[2] && loop.Contains("c.kind == \"life_nav\" || c.life != null ? \"life\""),
-            "8d 중-1 the life list open: the scrap fetch row stays (a life row: TreeOnly maps c.life != null to the life tree), a bag row without a selection is left out");
+        Check(BagTidyTests.Src("AILife.cs").Contains("=> selection?.MatchesGoal == true && selection.Goal is AIGoal g && g.count > 0 && Remaining(selection) == 0;") && BagTidyTests.Src("AILife.cs").Contains("s.FailRepeats = key == s.FailKey && why == s.FailWhy ? s.FailRepeats + 1 : 1;"),
+            "8d 하-1 wiring: RequestSatisfied needs the goal's selection (never the fetch's); a failed bound run counts repeats for the upper LLM (the fetch now reaches it)");
         string mt = BagTidyTests.Src("AIMaintenance.cs");
-        Check(mt.Contains("fetch.life = AIRepairFacts.FetchLife(chosen, fetch.itemCount);") && mt.Contains("bool done = AILife.RequestSatisfied(selected);"), "wiring: the fetch row's life from FetchLife; GoalDone still by the request's confirmed work");
+        Check(mt.Contains("fetch.life = AIRepairFacts.FetchLife(chosen, fetch.itemCount);") && mt.Contains("if (AILife.RequestSatisfied(selected))"), "wiring: the fetch row's life from FetchLife; GoalDone still by the request's confirmed work");
         // (a) 12-4 "chests give 51" while the table said 40: remembered counts capped by what maintain_options says it may use of the shared stock
         var two = new List<AIRepairFacts.ScrapChest> { new AIRepairFacts.ScrapChest { Key = "chest:-76,35", X = -76, Y = 35, Seen = 40, May = 40 }, new AIRepairFacts.ScrapChest { Key = "chest:-90,20", X = -90, Y = 20, Seen = 11, May = 11 } };
         var capped = AIRepairFacts.PlanScrap(two, 1, -81, 33, -80, 33, 40); var uncapped = AIRepairFacts.PlanScrap(two, 1, -81, 33, -80, 33);

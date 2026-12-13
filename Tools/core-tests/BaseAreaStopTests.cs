@@ -141,7 +141,7 @@ public static class BaseAreaStopTests
               && s.Contains("if (!AIBaseAreaStop.Judges(_set.Stopped, JudgeWhy.First, oldRev))") && s.Contains("if (AIBaseAreaStop.Judges(_set.Stopped, JudgeWhy.Moved)) JudgeMoved(_set.Find(Main), x, y);") && s.Contains("else MovedStopped(x, y);") && s.Contains("if (!AIBaseAreaStop.Asks(_set?.Stopped))")
               && s.Contains("if (sub == \"멈춤\" || sub == \"멈춰\" || sub == \"그만\" || sub == \"끄기\")") && s.Contains("_flow.Bump(Kind.Name, Main, \"area stopped\");") && s.Contains("AIBaseAreaStop.CloseAsks(r)"),
             "game: the watch and the wider look stopped, T1 only for an old rev, T2 not judged, no question, '/ai base 범위 멈춤 · 켜기', the stop ends a judgement on its way and closes the questions");
-        Check(pl.Contains("AIBaseAreaStopApply.Refused(acts, from, _baseOrdersApplied);") && pl.Contains("if (AIBaseAreaStopApply.Is(act)) { AIBaseAreaStopApply.Apply(b, from, e => AddEvent(e, true)); tried = true; continue; }")
+        Check(pl.Contains("AIBaseAreaStopApply.Refused(acts, from, _baseOrdersApplied);") && pl.Contains("if (AIBaseAreaStopApply.Is(act)) { AIBaseAreaStopApply.Apply(b, from, AddBaseAreaEvent); tried = true; continue; }")
               && ap.Contains("AIBaseArea.StopArea(") && ap.Contains("AIBaseArea.StartArea(") && ap.Contains("AIPlanner.SayFor(AIAgent.Cur, AIBaseAreaStop.RefusedLine(act, why));"),
             "planner: the answer's area_stop · area_start through the base field's gate — applied (the mod says the result) or refused (the mod says so at once)");
         string proto = System.IO.File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "protocol.mjs"));

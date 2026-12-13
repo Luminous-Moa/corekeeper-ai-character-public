@@ -2,7 +2,7 @@
 # work/2026-11/2026-11-13-전투스크립트-설계/measure-1b2.md 1-4 (1b-1 때의 것은 measure-1b1.md 판 H)
 # 뜻: 적이 호스트를 노리는 동안 AI의 전투 모드는 '호스트를 노리는 시야 안 적'으로 켜지지만 스크립트는 맡지 않고
 #     기다린다(COMBAT-SCRIPT wait … others=1). 호스트가 멀리 빠져 적이 AI로 돌아서면 맡는다(COMBAT-SCRIPT take … waited=1).
-# 준비(1b-2): AIPlayers\testcmds.on, combatscript.off 없음(기본 켬) — combatmeasure.on · combatwatch.on 없음(맡으면 싸우는 몸이 싸운다).
+# 준비(1b-2): AIPlayers\testcmds.on을 두고 combatmeasure.on 없이 실행한다. 전투 인수 시점을 확인한다.
 #       1b-1 방식(맡으면 서 있기만)으로 보려면 combatmeasure.on(첫 줄 stand)을 더한다.
 #       멤버 gemini가 월드에 들어와 있을 것. 사람이 호스트로 접속해 있어야 한다.
 #       이 장면은 통과 기준 장면이 아니다: 싸움 중에도 1초마다 체력을 채운다(피격 수·쓰러짐을 cs-fight와 견주지 않는다).

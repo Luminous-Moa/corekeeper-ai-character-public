@@ -1,6 +1,7 @@
 // AIReportVitals — pure DTOs, HP stillness tracking, report renderers and body.vitals_facts v1 serializer.
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Text;
 
@@ -26,6 +27,7 @@ public sealed class HpFact
 
 public sealed class FightFact
 {
+    public long Id;
     public long Unix;
     public float At, Secs;
     public int AgoSeconds;
@@ -33,17 +35,19 @@ public sealed class FightFact
     public Dictionary<string, int> Enemies = new Dictionary<string, int>();
     public Dictionary<string, int> Fell = new Dictionary<string, int>();
     public int Downs, Damage, EndHp, MaxHp;
-    public FightRecord Raw;
 }
 
 public sealed class DownFact
 {
+    public long Id;
     public long Unix;
     public string WallText = "";
-    public bool HasWall;
-    public DateTime WallTime;
+    public string DisplayWallToken = "";
     public bool HasSpot;
     public double X, Z;
+    public string SpotXText = "";
+    public string SpotZText = "";
+    public string CauseText = "";
     public string Killer = "";
     public List<string> Enemies = new List<string>();
     public string ReportLine = "";
@@ -51,14 +55,62 @@ public sealed class DownFact
 
 public sealed class DownLossFact
 {
+    private static readonly IReadOnlyDictionary<string, int> EmptyMap = new ReadOnlyDictionary<string, int>(new Dictionary<string, int>());
+    private static readonly IReadOnlyList<string> EmptyList = Array.AsReadOnly(new string[0]);
+
     public int Down, AgoSeconds, FellX, FellZ;
+    public float At;
     public int ItemsCount;
+    public IReadOnlyDictionary<string, int> Items = EmptyMap;
+    public bool HasRecovery;
+    public IReadOnlyDictionary<string, int> Recovered;
+    public IReadOnlyDictionary<string, int> Missing;
+    public bool HasMissingFullNear;
+    public string MissingFullNear = "";
+    public string MissingWhy;
     public bool GraveFound, GraveGone;
     public string GraveState = "";
     public int GraveX, GraveZ, RecoverDowns;
-    public bool HasGroundLeft;
-    public string GroundNearTile = "";
-    public DownLoss Raw;
+    public float GraveSeen = -1f;
+    public IReadOnlyList<string> RecoverBy = EmptyList;
+
+    public static List<DownLossFact> CaptureAll(IList<DownLoss> losses, float nowT)
+    {
+        var list = new List<DownLossFact>();
+        if (losses == null || losses.Count == 0) return list;
+        for (int i = 0; i < losses.Count; i++)
+        {
+            var l = losses[i];
+            if (l == null) continue;
+            var recoverBy = new List<string>();
+            int recoverDowns = l.GraveFound && !l.Gone ? AIDownLossRules.RecoverSum(losses, l.GraveX, l.GraveZ, recoverBy) : 0;
+            list.Add(new DownLossFact
+            {
+                Down = l.Down,
+                At = l.At,
+                AgoSeconds = (int)(nowT - l.At),
+                FellX = l.X,
+                FellZ = l.Z,
+                ItemsCount = l.Items?.Count ?? 0,
+                Items = AIReportVitals.CopyMap(l.Items),
+                HasRecovery = l.Recovered != null,
+                Recovered = l.Recovered != null ? AIReportVitals.CopyMap(l.Recovered) : null,
+                Missing = l.Recovered != null ? AIReportVitals.CopyMap(l.Missing) : null,
+                HasMissingFullNear = l.MissingFullNear != null,
+                MissingFullNear = l.MissingFullNear ?? "",
+                MissingWhy = l.MissingWhy,
+                GraveFound = l.GraveFound,
+                GraveGone = l.Gone,
+                GraveState = !l.GraveFound ? "" : (l.Gone ? "없어짐(그 자리에서 더는 보이지 않음)" : "남아 있음(마지막으로 본 때 기준)"),
+                GraveX = l.GraveX,
+                GraveZ = l.GraveZ,
+                GraveSeen = l.GraveSeen,
+                RecoverDowns = recoverDowns,
+                RecoverBy = Array.AsReadOnly(recoverBy.ToArray()),
+            });
+        }
+        return list;
+    }
 }
 
 public sealed class GraveAskFact
@@ -67,14 +119,12 @@ public sealed class GraveAskFact
     public long AskedUnix, SaidUnix, ReplyUnix;
     public int Times, Downs;
     public bool Heard;
-    public GraveAsk Raw;
 }
 
 public sealed class ReportVitalsFacts
 {
     public long Unix;
     public float NowT, FightsNowT;
-    public bool Slim;
     public HpFact Hp = new HpFact();
     public bool CanRecoverGrave;
     public List<FightFact> Fights = new List<FightFact>();
@@ -148,6 +198,26 @@ public static class AIReportVitals
         return $"체력은 {regen}. 가방의 회복 음식: {bagHeal}.{still}";
     }
 
+    public static IReadOnlyDictionary<string, int> CopyMap(IDictionary<string, int> src)
+    {
+        var copy = new Dictionary<string, int>();
+        if (src != null)
+            foreach (var kv in src) copy[kv.Key] = kv.Value;
+        return new ReadOnlyDictionary<string, int>(copy);
+    }
+
+    public static string FormatDownLine(DownFact d)
+    {
+        if (d == null) return "";
+        string wallDisplay = !string.IsNullOrEmpty(d.DisplayWallToken) ? d.DisplayWallToken : (d.WallText ?? "");
+        if (!string.IsNullOrEmpty(d.SpotXText) || !string.IsNullOrEmpty(d.SpotZText) || !string.IsNullOrEmpty(d.CauseText))
+            return AIDownLog.FormatReportLine(wallDisplay, d.HasSpot, d.SpotXText, d.SpotZText, d.X, d.Z, d.CauseText);
+        if (!string.IsNullOrEmpty(d.ReportLine)) return d.ReportLine;
+        if (d.HasSpot && !string.IsNullOrEmpty(wallDisplay))
+            return AIDownLog.FormatReportLine(wallDisplay, true, d.SpotXText, d.SpotZText, d.X, d.Z, d.CauseText);
+        return "";
+    }
+
     public static string RecentFightsField(ReportVitalsFacts f, Func<string, string> esc)
     {
         if (f == null) return "\"recent_fights\":[],";
@@ -160,19 +230,7 @@ public static class AIReportVitals
             {
                 if (i > 0) sb.Append(',');
                 var ff = f.Fights[i];
-                var rec = ff.Raw ?? new FightRecord
-                {
-                    Unix = ff.Unix,
-                    At = ff.At,
-                    Secs = ff.Secs,
-                    Downs = ff.Downs,
-                    Damage = ff.Damage,
-                    EndHp = ff.EndHp,
-                    MaxHp = ff.MaxHp,
-                    Enemies = ff.Enemies ?? new Dictionary<string, int>(),
-                    Fell = ff.Fell ?? new Dictionary<string, int>(),
-                };
-                string line = AIFightLog.Line(rec, f.FightsNowT, tallyLookup);
+                string line = AIFightLog.Line(ff, f.FightsNowT, tallyLookup);
                 sb.Append('"').Append(esc != null ? esc(line) : line).Append('"');
             }
         }
@@ -190,7 +248,7 @@ public static class AIReportVitals
             for (int i = 0; i < f.Downs.Count; i++)
             {
                 if (i > 0) sb.Append(',');
-                string line = f.Downs[i]?.ReportLine ?? "";
+                string line = FormatDownLine(f.Downs[i]);
                 sb.Append('"').Append(esc != null ? esc(line) : line).Append('"');
             }
         }
@@ -202,17 +260,13 @@ public static class AIReportVitals
     public static string LostOnDownJson(ReportVitalsFacts f, Func<string, string> esc)
     {
         if (f == null || f.Losses == null || f.Losses.Count == 0) return "[]";
-        var raw = new List<DownLoss>(f.Losses.Count);
-        foreach (var l in f.Losses) if (l?.Raw != null) raw.Add(l.Raw);
-        return AIDownLossRules.Json(raw, f.NowT, esc ?? (s => s ?? ""));
+        return AIDownLossRules.Json(f.Losses, f.NowT, esc ?? (s => s ?? ""));
     }
 
     public static string OpenRequestsField(ReportVitalsFacts f, Func<string, string> esc)
     {
         if (f == null || f.OpenRequests == null || f.OpenRequests.Count == 0) return "";
-        var raw = new List<GraveAsk>(f.OpenRequests.Count);
-        foreach (var r in f.OpenRequests) if (r?.Raw != null) raw.Add(r.Raw);
-        string j = AIGraveAsk.Json(raw, f.Unix, esc ?? (s => s ?? ""));
+        string j = AIGraveAsk.Json(f.OpenRequests, f.Unix, esc ?? (s => s ?? ""));
         return j == "" ? "" : $"\"open_requests\":{j},";
     }
 
@@ -225,7 +279,6 @@ public static class AIReportVitals
         string S(string s) => "\"" + (esc == null ? (s ?? "") : esc(s ?? "")) + "\"";
         string F(double v) => double.IsNaN(v) || double.IsInfinity(v) ? "0" : v.ToString(CultureInfo.InvariantCulture);
         string F1(float v) => float.IsNaN(v) || float.IsInfinity(v) ? "0" : Math.Round(v, 1).ToString(CultureInfo.InvariantCulture);
-        string F2(float v) => float.IsNaN(v) || float.IsInfinity(v) ? "0" : Math.Round(v, 2).ToString(CultureInfo.InvariantCulture);
 
         void AppendMap(StringBuilder dst, Dictionary<string, int> map)
         {
@@ -244,31 +297,12 @@ public static class AIReportVitals
         }
 
         var hp = f.Hp ?? new HpFact();
-        int stillS = hp.HasHpSample ? (int)Math.Max(0f, hp.StillSeconds) : 0;
         var sb = new StringBuilder();
         sb.Append("{\"v\":").Append(N(SideV));
         sb.Append(",\"unix\":").Append(L(f.Unix));
         sb.Append(",\"hp\":{\"now\":").Append(N(hp.Hp))
           .Append(",\"max\":").Append(N(hp.MaxHp))
-          .Append(",\"tile\":[").Append(N(hp.TileX)).Append(',').Append(N(hp.TileY)).Append(']')
-          .Append(",\"has_regen_cd\":").Append(B(hp.HasRegenCd))
-          .Append(",\"regen_delay_s\":").Append(F2(hp.RegenDelaySec))
-          .Append(",\"regen_pct_5s\":").Append(F2(hp.RegenPctPer5Sec))
-          .Append(",\"steady_regen\":").Append(F2(hp.SteadyRegenApplies ? hp.SteadyRegenPerSec : 0f))
-          .Append(",\"still_s\":").Append(N(stillS))
-          .Append(",\"heal_foods\":[");
-        if (hp.BagHeals != null)
-        {
-            for (int i = 0; i < hp.BagHeals.Count; i++)
-            {
-                if (i > 0) sb.Append(',');
-                var bh = hp.BagHeals[i];
-                sb.Append("{\"id\":").Append(S(bh.ItemId))
-                  .Append(",\"n\":").Append(N(bh.Count))
-                  .Append(",\"info\":").Append(S(bh.HealInfo)).Append('}');
-            }
-        }
-        sb.Append("]}");
+          .Append(",\"tile\":[").Append(N(hp.TileX)).Append(',').Append(N(hp.TileY)).Append("]}");
         sb.Append(",\"can_recover_grave\":").Append(B(f.CanRecoverGrave));
 
         sb.Append(",\"fights\":[");
@@ -292,8 +326,7 @@ public static class AIReportVitals
                   .Append(",\"max_hp\":").Append(N(ff.MaxHp)).Append('}');
             }
         }
-        sb.Append("],\"fights_more\":").Append(N(f.FightsMore))
-          .Append(",\"last_fight_downs\":").Append(N(f.LastFightMyDowns));
+        sb.Append("],\"last_fight_downs\":").Append(N(f.LastFightMyDowns));
 
         sb.Append(",\"downs\":[");
         if (f.Downs != null)
@@ -320,7 +353,7 @@ public static class AIReportVitals
                 sb.Append("]}");
             }
         }
-        sb.Append("],\"downs_more\":").Append(N(f.DownsMore));
+        sb.Append(']');
 
         sb.Append(",\"losses\":[");
         if (f.Losses != null)
@@ -339,9 +372,7 @@ public static class AIReportVitals
                   .Append(",\"at\":");
                 if (l.GraveFound) sb.Append('[').Append(N(l.GraveX)).Append(',').Append(N(l.GraveZ)).Append(']');
                 else sb.Append("null");
-                sb.Append(",\"recover_downs\":").Append(N(l.RecoverDowns)).Append('}')
-                  .Append(",\"ground_left\":").Append(B(l.HasGroundLeft))
-                  .Append(",\"ground_near\":").Append(S(l.GroundNearTile)).Append('}');
+                sb.Append("}}");
             }
         }
         sb.Append(']');
@@ -354,7 +385,6 @@ public static class AIReportVitals
                 if (i > 0) sb.Append(',');
                 var r = f.OpenRequests[i];
                 sb.Append("{\"grave\":").Append(S(r.GraveTile))
-                  .Append(",\"asked_unix\":").Append(L(r.AskedUnix))
                   .Append(",\"times\":").Append(N(r.Times))
                   .Append(",\"downs\":").Append(N(r.Downs))
                   .Append(",\"heard\":").Append(B(r.Heard)).Append('}');

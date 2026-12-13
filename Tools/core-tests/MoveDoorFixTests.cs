@@ -233,14 +233,15 @@ public static class MoveDoorFixTests
                 "MDF1 review-1 R2 cost of one failing walk — " + Bench);
         }
         // the wiring (the walk is a game class: source)
-        string nav = Src("AINavigator.cs");
+        string nav = Src("AIWalkStep.cs");
+        string navFlat = System.Text.RegularExpressions.Regex.Replace(nav, @"\s+", " ");
         Check(nav.Contains("var next = AIDoorPass.NoPathNext(doorNear, _doorsPassable, DoorsCapped, _shortHopTried, shortNear, _knownPathAtStart, _padHop, padExit, doorAhead);")
             && nav.Contains("if (AIDoorPass.WayDoorWanted(next, _doorsPassable, DoorsCapped, _wayDoorTried))")
-            && nav.Contains("_wayDoorTried = true;\n            if (WayDoorToward(server, pos, at, out var wd))\n            {\n                _doorsPassable = true; _segGoal = wd; _noPathRetry = true;")
-            && nav.Contains("switch (next)") && nav.Contains("_doorStep = null; _wayDoorTried = false;") && nav.Contains("_doorsPassed++; _wayDoorTried = false;"),
-            "MDF1 AINavigator.NoPathRetry: after NoPathNext, the way door once per walk leg (reset at a walk's start and, 호스트 문 모든 걸음 검수 1 중2, past each door up to AIDoorPass.MaxDoorsPerWalk) — then the door step as the near own door");
-        Check(nav.Contains("TakeDoorsNow(server, pos);\n        var used = new HashSet<(int x, int y)>(); foreach (var d in _doorsUsed) used.Add((d.x, d.y));")
-            && nav.Contains("if (!AIDoorPass.WaySearchWanted(now, blocked, used)) {")
+            && navFlat.Contains("_wayDoorTried = true; if (WayDoorToward(server, pos, at, out var wd)) { _doorsPassable = true; _segGoal = wd; _noPathRetry = true;")
+            && nav.Contains("switch (next)") && nav.Contains("_doorStep = null;") && nav.Contains("_wayDoorTried = false;") && nav.Contains("_doorsPassed++;"),
+            "MDF1 AIWalkStep.NoPathRetry: after NoPathNext, the way door once per walk leg (reset at a walk's start and past each door up to AIDoorPass.MaxDoorsPerWalk) — then the door step as the near own door");
+        Check(nav.Contains("TakeDoorsNow(server, pos);\n        var used = new HashSet<(int x, int y)>();")
+            && nav.Contains("if (!AIDoorPass.WaySearchWanted(now, blocked, used))")
             && nav.Contains("Func<int2, bool> allowedDoors = n => AIDoorPass.WalkTile(AITravel.KnownWalkable(n), _doorsNow.Contains(n), _ownDoorsNow.Contains(n), true, true, math.all(n == Target), _objBlockedNow.Contains(n));")
             && nav.Contains("var way = AITravel.KnownPathToward(at, Target, allowedDoors, Tolerance, DoorOpenToo, AIDoorPass.WayDoorMaxCells, out bool capped, out int cells);")
             && nav.Contains("if (!AIDoorPass.WayDoor(ts, t => _doorsNow.Contains(new int2(t.x, t.y)), blocked, used, out var wd)) return false;")
@@ -249,15 +250,15 @@ public static class MoveDoorFixTests
             && nav.Contains("foreach (var t in AIDoorPass.DoorsNow(present, p => AIEdge.PassDoorTile(new int2(p.x, p.y))))")
             && nav.Contains("if (_doorsPassable) TakeDoorsNow(server, pos);")
             && nav.Contains("_path = AITravel.KnownPath(from, _segGoal ?? Target, allowed, _segGoal.HasValue ? 0f : Tolerance, _doorsPassable ? (Func<int2, bool>)DoorOpenToo : null);")
-            && System.Text.RegularExpressions.Regex.Matches(Between(nav, "private bool WayDoorToward(", "// The next try after"), @"PassDoorTile\(").Count == 0,
-            "MDF1 AINavigator (review-1 R2 · R3): the way door search reads the doors present now within WayDoorRange (one set, no PassDoorTile per cell), runs only with a closed one there, is capped at WayDoorMaxCells; the A* with doors passable reads the same set");
+            && System.Text.RegularExpressions.Regex.Matches(Between(nav, "private bool WayDoorToward(", "private void InvalidatePath("), @"PassDoorTile\(").Count == 0,
+            "MDF1 AIWalkStep: the way door search reads the doors present now within WayDoorRange (one set, no PassDoorTile per cell), runs only with a closed one there, is capped at WayDoorMaxCells; the A* with doors passable reads the same set");
         Check(nav.Contains("if (_doorsPassable && _segGoal.HasValue && _doorStep == null && math.distance(pos.xz, (float2)_segGoal.Value) <= AIDoorPass.DoorBeside")
             && nav.Contains("AIDoorPass.StaleSegDoor(_doorsPassable, true, false, math.distance(pos.xz, (float2)_segGoal.Value), AIEdge.DoorAt(server, _segGoal.Value, pos) != null))")
-            && nav.Contains("_doorsUsed.Add(gone); _doorsPassable = false; _segGoal = null; _path = null;")
-            && nav.IndexOf("AIDoorPass.StaleSegDoor(", StringComparison.Ordinal) < nav.IndexOf("if (_doorsPassable && DoorStep(server, player, pos, now, out move, out NavStatus ds)) return ds;", StringComparison.Ordinal),
-            "MDF1 AINavigator (review-1 R3): by the door it walks to, with no door there now: that door marked used, the next try (before the door step)");
+            && navFlat.Contains("_doorsUsed.Add(gone); _doorsPassable = false; _segGoal = null; _path = null;")
+            && nav.IndexOf("AIDoorPass.StaleSegDoor(", StringComparison.Ordinal) < nav.IndexOf("if (_doorsPassable && TryStartDoorStep(server, pos))", StringComparison.Ordinal),
+            "MDF1 AIWalkStep: by the door it walks to, with no door there now: that door marked used, the next try (before the door step)");
         // the walk's own `allowed` is unchanged and is the formula of AIDoorPass.WalkTile (doors = _doorsPassable, knownOk = !_knownOnly || KnownAtStart)
-        Check(nav.Contains("Func<int2, bool> allowed = n => (AITravel.KnownWalkable(n) || _doorsPassable && AIEdge.PassDoorTile(n) && !AIEdge.IsWalkDoorTile(n)) && (!_knownOnly || KnownAtStart(n)) && (math.all(n == Target) || (_doorsPassable && AIEdge.PassDoorTile(n)) || !_objBlockedNow.Contains(n));")
+        Check(navFlat.Contains("Func<int2, bool> allowed = n => (AITravel.KnownWalkable(n) || _doorsPassable && AIEdge.PassDoorTile(n) && !AIEdge.IsWalkDoorTile(n)) && (!_knownOnly || KnownAtStart(n)) && (math.all(n == Target) || (_doorsPassable && AIEdge.PassDoorTile(n)) || !_objBlockedNow.Contains(n));")
             && Src("Core/AIDoorPass.cs").Contains("=> (knownWalkable || doors && passDoor && !ownDoor) && knownOk && (isTarget || doors && passDoor || !objBlocked);"),
             "MDF1 the walk's `allowed` line is as before and WalkTile is its formula");
         Check(Src("AIEdge.Place.cs").Contains("public static bool PassDoorTile(int2 t) => IsWalkDoorTile(t) || TeamDoorTile(t) || ExtraWalkDoor != null && ExtraWalkDoor(t);")
@@ -334,7 +335,7 @@ public static class MoveDoorFixTests
         Check(jd.Contains("if (AIEdge.AnyPlanActive && digs.Count == 0)")
             && jd.Contains("trappedVerdict = AIWayLayer.Trapped(server, player, look, protectOwnEdge: true, tr: tr, miningDamage: dmg);")
             && jd.Contains("if (trappedVerdict.IsTrapped)")
-            && jd.Contains("var withoutDigs = look.Digs(hits, MoveStepRules.JudgeKeyTrapped(digKey));")
+            && jd.Contains("var withoutDigs = look.Digs(stepOf, fillCaps, MoveStepRules.JudgeKeyTrapped(digKey));")
             && jd.Contains("AIBrain.MoveCommonJudgeTrapped(trapped, judged: true);")
             && ms.Contains("internal static void MoveCommonTrappedMark(AICandidate c)")
             && bw.Contains("internal static bool MoveTrappedOpen(TunnelSkill sk)")

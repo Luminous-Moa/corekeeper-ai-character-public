@@ -1,65 +1,80 @@
-// AIDownLog — one character's deaths.log held in memory (2026-11-15 goals.check 대기, work/2026-11/2026-11-15-플레이끊김/
-// goalscheck-wait.md 5.1). The K5 frame t=3006.8 (526.8 ms) waited in the plan-end report's rp.me on AIVitals.RecentDowns,
-// which read the file on the main thread (Directory.CreateDirectory, File.Exists, File.ReadAllLines) while the disk was
-// stuck; DownsNear read it again for the decision build after every change of its length.
-// - The file is read once when the character enters a world (AIVitals.LoadDowns from AIMemory.Ensure, where the memory
-//   load already waits for the record writer), into the same lines File.ReadAllLines gives (Feed: a line ends at "\n",
-//   "\r" or "\r\n"; a last line without an end is a line; a line end split over two writes is one end).
-// - A down adds its text here (the same lines the file will have) and posts the append to the record writer (Add): the
-//   bytes on disk are those of the old File.AppendAllText with UTF-8 without BOM. deaths.log has one writer, this mod
-//   (AIVitals.Down), so "the lines read + the lines added" = the file.
-// - Recent(n) is RecentDowns's list (AIDownCause.ReportLine of the last n lines); Counts the enemy names per down
-//   (AIDownCause.LineEnemies) for DownsNear, made again only after a change (Bytes: the file's length in bytes).
-// - Nothing here touches a file but Load's reader (injected) and the writer's append.
-// - Review M1 (downlog-review.md): a first read that fails (LoadOrEmpty) leaves an empty log that is not Loaded; the downs
-//   of this join still go in (and are kept apart). TryReload reads the file again outside the reports and decisions
-//   (AIVitals.Tick, every 30 s while not loaded, once the writer has done this log's appends): on success the lines become
-//   the file's, plus any down of this join the file does not have (an append that failed) — none lost, none twice.
+// AIDownLog — in-memory per-character deaths.log store with structured entries and legacy disk compatibility.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 
 public sealed class DownEntry
 {
+    public long Id;
+    public bool IsReportable;
     public string RawLine = "";
     public string ReportLine = "";
+    public bool HasExactUnix;
     public long Unix;
     public string WallText = "";
+    public string DisplayWallToken = "";
     public bool HasWall;
     public DateTime WallTime;
     public bool HasSpot;
     public double X, Z;
+    public string SpotXText = "";
+    public string SpotZText = "";
+    public string CauseText = "";
     public string Killer = "";
     public List<string> Enemies = new List<string>();
+}
+
+public sealed class BuiltDown
+{
+    public DownEntry Entry;
+    public DownCauseFact CauseFact;
+    public string VitalsLogLine = "";
+    public string ChatLine = "";
+    public string DiskLine = "";
+    public string InfoCause = "";
+    public List<string> Seen = new List<string>();
 }
 
 public sealed class AIDownLog
 {
     public const string FileName = "deaths.log";
+    public const long MinUnixSeconds = 0L;
+    public const long MaxUnixSeconds = 253402300799L;
+    private static readonly Regex ExactUnixRx = new Regex(@"; running skill: .*?; goal: .*?; last choices: \[[^\]\r\n]*\]; unix: (\d+)$", RegexOptions.CultureInvariant);
+    private static readonly Regex SeenEnemyRx = new Regex(@"([A-Za-z]\w*) [\d.]+ hp-?\d+", RegexOptions.CultureInvariant);
+    private static readonly Regex WordRx = new Regex(@"^\w+$", RegexOptions.CultureInvariant);
+
+    public static bool IsValidUnixSeconds(long unix) => unix >= MinUnixSeconds && unix <= MaxUnixSeconds;
+
+    private static bool HasSingleDownMarker(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return false;
+        int first = s.IndexOf(" DOWN #", StringComparison.Ordinal);
+        if (first < 0) return false;
+        return s.IndexOf(" DOWN #", first + 7, StringComparison.Ordinal) < 0;
+    }
+
     public readonly string Path;
     private readonly List<string> _lines = new List<string>();
     private readonly List<DownEntry> _entries = new List<DownEntry>();
-    private bool _open;   // the last line has no line end yet (the file did not end in one)
-    private bool _cr;     // what was fed so far ends in '\r' (a '\n' coming next belongs to that line end)
-    private Dictionary<string, int> _counts;   // the enemy names per down (null: made again at the next Counts)
+    private long _entrySeq;
+    private bool _open;
+    private bool _cr;
+    private Dictionary<string, int> _counts;
 
-    /// <summary>The file's length in bytes as read plus the bytes appended (UTF-8 without BOM): the old DownsNear's key.</summary>
     public long Bytes { get; private set; }
     public int Count => _lines.Count;
     public IReadOnlyList<string> Lines => _lines;
-    /// <summary>The file was read (Load succeeded). False after a failed first read until TryReload succeeds.</summary>
     public bool Loaded { get; private set; }
-    private readonly List<string> _sinceFail = new List<string>();   // the texts added while not Loaded (as the file reads them back)
-    private AIRecordWriter _writer; private long _lastSeq;          // the last append posted (TryReload waits for it, without blocking)
+    private readonly List<string> _sinceFail = new List<string>();
+    private AIRecordWriter _writer;
+    private long _lastSeq;
 
     public AIDownLog(string path) { Path = path; }
 
-    /// <summary>
-    /// The log of this file: read(path) gives its bytes, null when there is no file (the only file access here). The text is
-    /// decoded as File.ReadAllLines(path, Encoding.UTF8) decodes it (a BOM is taken as such).
-    /// </summary>
     public static AIDownLog Load(string path, Func<string, byte[]> read)
     {
         var log = new AIDownLog(path);
@@ -67,7 +82,6 @@ public sealed class AIDownLog
         return log;
     }
 
-    /// <summary>Load, or on an exception an empty log that is not Loaded (err: the exception, null on success).</summary>
     public static AIDownLog LoadOrEmpty(string path, Func<string, byte[]> read, out Exception err)
     {
         err = null;
@@ -75,11 +89,6 @@ public sealed class AIDownLog
         catch (Exception e) { err = e; return new AIDownLog(path); }
     }
 
-    /// <summary>
-    /// After a failed first read: the file read again (true when the log is Loaded now). False without reading while an
-    /// append of this log is still with the writer (the file would miss it or have half of it), or when the read throws
-    /// (err). On success the lines are the file's, then each down of this join the file does not contain (its append failed).
-    /// </summary>
     public bool TryReload(Func<string, byte[]> read, out Exception err)
     {
         err = null;
@@ -95,12 +104,13 @@ public sealed class AIDownLog
         foreach (string t in _sinceFail)
         {
             var one = new AIDownLog(null); one.Feed(t);
-            string body = string.Join("\n", one._lines);   // its lines as the file's lines are joined here
-            if (body.Length > 0 && fileText.Contains(body)) continue;   // written (a down's text is unique: date, time, number)
+            string body = string.Join("\n", one._lines);
+            if (body.Length > 0 && fileText.Contains(body)) continue;
             fresh.Feed(t); fresh.Bytes += AIRecordWriter.Utf8.GetByteCount(t);
         }
         _lines.Clear(); _lines.AddRange(fresh._lines);
         _entries.Clear(); _entries.AddRange(fresh._entries);
+        _entrySeq = Math.Max(_entrySeq, fresh._entrySeq);
         _open = fresh._open; _cr = fresh._cr; Bytes = fresh.Bytes; _counts = null;
         _sinceFail.Clear();
         Loaded = true;
@@ -117,25 +127,149 @@ public sealed class AIDownLog
         Bytes = b.Length;
     }
 
-    /// <summary>The bytes of the file of a world entry (File.ReadAllBytes; null when it does not exist).</summary>
     public static byte[] ReadFile(string path) => File.Exists(path) ? File.ReadAllBytes(path) : null;
 
-    /// <summary>
-    /// A down: text (with its "\n") joins the lines at once and is appended to the file by the writer (on its thread). A
-    /// failed append is posted once more and said (log); a second failure is said too: the down stays in memory
-    /// (recent_downs this join) while the file misses it. Returns the writer's sequence number.
-    /// </summary>
+    public static BuiltDown BuildDown(
+        int downs,
+        DateTimeOffset atUtc,
+        double x,
+        double z,
+        int hunger,
+        IList<string> hpHistory,
+        IList<DownBy> by,
+        string nearKind,
+        string cause,
+        string lastEnemies,
+        string runningSkill,
+        string goalText,
+        IList<string> lastChoices)
+    {
+        long unix = atUtc.ToUnixTimeSeconds();
+        DateTime local = atUtc.ToLocalTime().DateTime;
+        DateTime wallTime = new DateTime(local.Year, local.Month, local.Day, local.Hour, local.Minute, local.Second, DateTimeKind.Unspecified);
+        string when = wallTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        string sx = x.ToString("F1", CultureInfo.InvariantCulture);
+        string sz = z.ToString("F1", CultureInfo.InvariantCulture);
+        double px = double.TryParse(sx, NumberStyles.Float, CultureInfo.InvariantCulture, out double dx) ? dx : x;
+        double pz = double.TryParse(sz, NumberStyles.Float, CultureInfo.InvariantCulture, out double dz) ? dz : z;
+        string causeStr = cause ?? "";
+        string nearStr = nearKind ?? "";
+        string curStr = runningSkill ?? "없음";
+        string goalStr = goalText ?? "";
+        string hpStr = hpHistory != null ? string.Join(", ", hpHistory) : "";
+        string byLog = AIDownCause.ByLog(by, nearStr);
+        string choicesStr = lastChoices != null ? string.Join(" | ", lastChoices) : "";
+
+        string vitalsBody = $"DOWN #{downs} at ({sx},{sz}) hunger {hunger}; health [{hpStr}]; {byLog}; cause: {causeStr}; running skill: {curStr}; goal: {goalStr}; last choices: [{choicesStr}]";
+        string rawBase = $"{when} {vitalsBody}";
+        bool isMultiLine = rawBase.IndexOf('\n') >= 0 || rawBase.IndexOf('\r') >= 0;
+        bool canExactUnix = !isMultiLine
+            && HasSingleDownMarker(rawBase)
+            && choicesStr.IndexOf(']') < 0
+            && IsValidUnixSeconds(unix);
+        string rawLine = canExactUnix ? $"{rawBase}; unix: {unix}" : rawBase;
+        string reportLine = FormatReportLine(when, true, sx, sz, px, pz, causeStr);
+
+        var enemies = EnemiesFromBy(by, nearStr);
+        DownEntry entry = null;
+        if (canExactUnix)
+        {
+            entry = new DownEntry
+            {
+                IsReportable = true,
+                RawLine = rawLine,
+                ReportLine = reportLine,
+                HasExactUnix = true,
+                Unix = unix,
+                WallText = when,
+                DisplayWallToken = when,
+                HasWall = true,
+                WallTime = wallTime,
+                HasSpot = true,
+                X = px,
+                Z = pz,
+                SpotXText = sx,
+                SpotZText = sz,
+                CauseText = causeStr,
+                Killer = ExtractKiller(reportLine),
+                Enemies = enemies,
+            };
+        }
+
+        string primaryKind = by != null && by.Count > 0 && by[0] != null ? by[0].Kind : "";
+        string primaryName = by != null && by.Count > 0 && by[0] != null ? by[0].Name : "";
+        var seen = new List<string>();
+        foreach (Match m in SeenEnemyRx.Matches(lastEnemies ?? ""))
+        {
+            string name = m.Groups[1].Value;
+            if (!seen.Contains(name)) seen.Add(name);
+        }
+
+        return new BuiltDown
+        {
+            Entry = entry,
+            CauseFact = new DownCauseFact(primaryKind, primaryName, nearStr, causeStr),
+            VitalsLogLine = "VITALS: " + vitalsBody,
+            ChatLine = $"AI 쓰러짐 #{downs}: ({x.ToString("F0", CultureInfo.InvariantCulture)},{z.ToString("F0", CultureInfo.InvariantCulture)}), {causeStr}",
+            DiskLine = rawLine + "\n",
+            InfoCause = $"{when} ({sx},{sz}) {causeStr}",
+            Seen = seen,
+        };
+    }
+
+    public static string TruncateCause(string cause)
+    {
+        string c = cause ?? "";
+        return c.Length > AIDownCause.CauseMax ? c.Substring(0, AIDownCause.CauseMax) + "…" : c;
+    }
+
+    public static string FormatReportLine(string wallText, bool hasSpot, string spotXText, string spotZText, double x, double z, string causeText)
+    {
+        string c = TruncateCause(causeText);
+        if (!string.IsNullOrEmpty(spotXText) && !string.IsNullOrEmpty(spotZText))
+            return $"{wallText} ({spotXText},{spotZText}) {c}";
+        if (hasSpot)
+        {
+            string sx = !string.IsNullOrEmpty(spotXText) ? spotXText : x.ToString("F1", CultureInfo.InvariantCulture);
+            string sz = !string.IsNullOrEmpty(spotZText) ? spotZText : z.ToString("F1", CultureInfo.InvariantCulture);
+            return $"{wallText} ({sx},{sz}) {c}";
+        }
+        return string.IsNullOrEmpty(wallText) ? c : $"{wallText} {c}";
+    }
+
+    public static string FormatReportLine(DownEntry e)
+    {
+        if (e == null) return "";
+        if (!string.IsNullOrEmpty(e.SpotXText) || !string.IsNullOrEmpty(e.SpotZText) || !string.IsNullOrEmpty(e.CauseText))
+        {
+            string wallDisplay = !string.IsNullOrEmpty(e.DisplayWallToken) ? e.DisplayWallToken : (e.WallText ?? "");
+            return FormatReportLine(wallDisplay, e.HasSpot, e.SpotXText, e.SpotZText, e.X, e.Z, e.CauseText);
+        }
+        return e.ReportLine ?? "";
+    }
+
     public long Add(string text, AIRecordWriter writer, Action<string> log = null)
+        => Add(null, text, writer, log);
+
+    public long Add(DownEntry entry, string text, AIRecordWriter writer, Action<string> log = null)
     {
         text = text ?? "";
-        // what the file will read back: the UTF-8 bytes written decoded again (a lone surrogate becomes U+FFFD there too)
         byte[] bytes = AIRecordWriter.Utf8.GetBytes(text);
         string back = AIRecordWriter.Utf8.GetString(bytes);
-        Feed(back);
+        if (entry != null && !_open && !_cr && string.Equals(back, text, StringComparison.Ordinal) && TryStripSingleLine(back, out string stripped))
+        {
+            _lines.Add(stripped);
+            _entries.Add(CloneEntry(entry, ++_entrySeq, stripped));
+            _counts = null;
+        }
+        else
+        {
+            Feed(back);
+        }
         Bytes += bytes.Length;
         if (!Loaded) _sinceFail.Add(back);
         if (writer == null) return 0;
-        if (string.IsNullOrEmpty(Path)) return 0;   // review L4: no path, no post (a null path would throw inside Post after counting it)
+        if (string.IsNullOrEmpty(Path)) return 0;
         string path = Path;
         _writer = writer;
         return _lastSeq = writer.Append(path, text, AIRecordWriter.Utf8, 0, null, null, _ =>
@@ -146,43 +280,59 @@ public sealed class AIDownLog
         });
     }
 
-    /// <summary>RecentDowns: the report lines (AIDownCause.ReportLine) of the last n lines, oldest first.</summary>
     public List<string> Recent(int n)
     {
         var res = new List<string>();
-        for (int i = Math.Max(0, _lines.Count - n); i < _lines.Count; i++)
+        for (int i = Math.Max(0, _entries.Count - n); i < _entries.Count; i++)
         {
-            string l = AIDownCause.ReportLine(_lines[i]);
-            if (l != null) res.Add(l);
+            var e = _entries[i];
+            if (e != null && e.IsReportable) res.Add(FormatReportLine(e));
         }
         return res;
     }
 
-    /// <summary>Structured entries of the last n lines with non-null ReportLine, oldest first.</summary>
     public List<DownEntry> RecentEntries(int n)
     {
         var res = new List<DownEntry>();
         for (int i = Math.Max(0, _entries.Count - n); i < _entries.Count; i++)
         {
             var e = _entries[i];
-            if (e != null) res.Add(e);
+            if (e != null && e.IsReportable) res.Add(e);
         }
         return res;
     }
 
     public static DownEntry ParseRawLine(string rawLine)
     {
-        string reportLine = AIDownCause.ReportLine(rawLine);
-        if (reportLine == null) return null;
+        if (!AIDownCause.TryParseRawLine(rawLine, out string wall, out string sx, out string sz, out string fullCause))
+            return null;
+        string reportLine = FormatReportLine(wall, false, sx, sz, 0, 0, fullCause);
         var entry = ParseReportLine(reportLine);
+        entry.IsReportable = true;
         entry.RawLine = rawLine ?? "";
+        entry.DisplayWallToken = wall ?? "";
+        entry.SpotXText = sx;
+        entry.SpotZText = sz;
+        entry.CauseText = fullCause;
+        entry.ReportLine = reportLine;
         entry.Enemies = AIDownCause.LineEnemies(rawLine);
+        if (HasSingleDownMarker(rawLine))
+        {
+            var um = ExactUnixRx.Match(rawLine ?? "");
+            if (um.Success
+                && long.TryParse(um.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out long exactUnix)
+                && IsValidUnixSeconds(exactUnix))
+            {
+                entry.HasExactUnix = true;
+                entry.Unix = exactUnix;
+            }
+        }
         return entry;
     }
 
     public static DownEntry ParseReportLine(string reportLine)
     {
-        var e = new DownEntry { ReportLine = reportLine ?? "" };
+        var e = new DownEntry { IsReportable = true, ReportLine = reportLine ?? "" };
         if (string.IsNullOrEmpty(reportLine) || reportLine.Length < 19) return e;
         string wall = reportLine.Substring(0, 19);
         if (DateTime.TryParseExact(wall, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime dt))
@@ -212,6 +362,10 @@ public sealed class AIDownLog
                         e.HasSpot = true;
                         e.X = x;
                         e.Z = z;
+                        e.SpotXText = sx;
+                        e.SpotZText = sz;
+                        if (close + 2 <= reportLine.Length && reportLine[close + 1] == ' ')
+                            e.CauseText = reportLine.Substring(close + 2);
                     }
                 }
             }
@@ -248,20 +402,45 @@ public sealed class AIDownLog
         return "";
     }
 
-    /// <summary>DownsNear: how many downs each enemy name (AIDownCause.LineEnemies) is counted for, over every line.</summary>
     public Dictionary<string, int> Counts()
     {
         if (_counts != null) return _counts;
         var c = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var line in _lines)
-            foreach (string name in AIDownCause.LineEnemies(line)) { c.TryGetValue(name, out int k); c[name] = k + 1; }
+        for (int i = 0; i < _entries.Count; i++)
+        {
+            var e = _entries[i];
+            if (e == null || e.Enemies == null) continue;
+            for (int j = 0; j < e.Enemies.Count; j++)
+            {
+                string name = e.Enemies[j];
+                c.TryGetValue(name, out int k);
+                c[name] = k + 1;
+            }
+        }
         return _counts = c;
     }
 
-    /// <summary>How many downs this enemy name is counted for (0 for none).</summary>
     public int EnemiesCount(string name) => name != null && Counts().TryGetValue(name, out int n) ? n : 0;
 
-    // The text as more of the file: the lines File.ReadAllLines would give for everything fed so far.
+    private DownEntry ParseDiskLine(string rawLine)
+    {
+        var entry = ParseRawLine(rawLine);
+        if (entry != null)
+        {
+            entry.Id = ++_entrySeq;
+            return entry;
+        }
+        var enemies = AIDownCause.LineEnemies(rawLine);
+        if (enemies.Count == 0) return null;
+        return new DownEntry
+        {
+            Id = ++_entrySeq,
+            IsReportable = false,
+            RawLine = rawLine ?? "",
+            Enemies = enemies,
+        };
+    }
+
     private void Feed(string text)
     {
         if (string.IsNullOrEmpty(text)) return;
@@ -269,21 +448,94 @@ public sealed class AIDownLog
         var sb = new StringBuilder();
         if (_open) { sb.Append(_lines[_lines.Count - 1]); _lines.RemoveAt(_lines.Count - 1); _entries.RemoveAt(_entries.Count - 1); _open = false; }
         int i = 0;
-        if (_cr && text[0] == '\n') i = 1;   // "\r" then "\n" in two writes: one line end
+        if (_cr && text[0] == '\n') i = 1;
         _cr = false;
         for (; i < text.Length; i++)
         {
             char ch = text[i];
-            if (ch == '\n') { string s = sb.ToString(); _lines.Add(s); _entries.Add(ParseRawLine(s)); sb.Clear(); }
+            if (ch == '\n') { string s = sb.ToString(); _lines.Add(s); _entries.Add(ParseDiskLine(s)); sb.Clear(); }
             else if (ch == '\r')
             {
-                string s = sb.ToString(); _lines.Add(s); _entries.Add(ParseRawLine(s)); sb.Clear();
+                string s = sb.ToString(); _lines.Add(s); _entries.Add(ParseDiskLine(s)); sb.Clear();
                 if (i + 1 < text.Length) { if (text[i + 1] == '\n') i++; }
                 else _cr = true;
             }
             else sb.Append(ch);
         }
-        if (sb.Length > 0) { string s = sb.ToString(); _lines.Add(s); _entries.Add(ParseRawLine(s)); _open = true; }
+        if (sb.Length > 0) { string s = sb.ToString(); _lines.Add(s); _entries.Add(ParseDiskLine(s)); _open = true; }
+    }
+
+    private static bool TryStripSingleLine(string text, out string stripped)
+    {
+        stripped = "";
+        if (string.IsNullOrEmpty(text)) return false;
+        int end = text.Length;
+        if (text[end - 1] == '\n')
+        {
+            end--;
+            if (end > 0 && text[end - 1] == '\r') end--;
+        }
+        else if (text[end - 1] == '\r')
+        {
+            return false;
+        }
+        else
+        {
+            return false;
+        }
+        for (int i = 0; i < end; i++)
+            if (text[i] == '\n' || text[i] == '\r') return false;
+        stripped = text.Substring(0, end);
+        return true;
+    }
+
+    private static DownEntry CloneEntry(DownEntry src, long id, string rawLine)
+    {
+        var copy = new DownEntry
+        {
+            Id = id,
+            IsReportable = src.IsReportable,
+            RawLine = rawLine ?? "",
+            HasExactUnix = src.HasExactUnix,
+            Unix = src.Unix,
+            WallText = src.WallText ?? "",
+            DisplayWallToken = src.DisplayWallToken ?? "",
+            HasWall = src.HasWall,
+            WallTime = src.WallTime,
+            HasSpot = src.HasSpot,
+            X = src.X,
+            Z = src.Z,
+            SpotXText = src.SpotXText ?? "",
+            SpotZText = src.SpotZText ?? "",
+            CauseText = src.CauseText ?? "",
+            Killer = src.Killer ?? "",
+            Enemies = src.Enemies != null ? new List<string>(src.Enemies) : new List<string>(),
+        };
+        copy.ReportLine = copy.IsReportable ? FormatReportLine(copy) : "";
+        return copy;
+    }
+
+    private static List<string> EnemiesFromBy(IList<DownBy> by, string nearKind)
+    {
+        var res = new List<string>();
+        if (by != null)
+        {
+            for (int i = 0; i < by.Count; i++)
+            {
+                var b = by[i];
+                if (b != null && b.Kind == "enemy")
+                {
+                    string safe = (b.Name ?? "").Replace(' ', '_').Replace(',', '_').Replace(']', '_').Replace(';', '_');
+                    if (WordRx.IsMatch(safe) && !res.Contains(safe)) res.Add(safe);
+                }
+            }
+        }
+        if (res.Count == 0 && !string.IsNullOrEmpty(nearKind))
+        {
+            string safeNear = nearKind.Replace(' ', '_').Replace(';', '_');
+            if (WordRx.IsMatch(safeNear)) res.Add(safeNear);
+        }
+        return res;
     }
 
     private static string ShortPath(string path)

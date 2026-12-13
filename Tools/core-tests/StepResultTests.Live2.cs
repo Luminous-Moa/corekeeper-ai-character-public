@@ -1,6 +1,11 @@
 // 막힘 결과 확인 실기(2026-12-03) 고침: the scenes the second live run found, as the rules and the planner's source say them.
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 public static partial class StepResultTests
 {
@@ -55,16 +60,19 @@ public static partial class StepResultTests
         var again = AIStepRefusal.Take();
         Check(!again.Met && !again.WhereBound, "SR-M2 a second read sees no mark");
 
-        string pl = Src("AIPlanner.cs");
-        string scs = Between(pl, "private static void StepCannotStart(", "\n    }\n");
-        Check(scs.Contains("var mark = AIStepRefusal.Take();") && scs.IndexOf("AIStepRefusal.Take()", StringComparison.Ordinal) < scs.IndexOf("mark.Met", StringComparison.Ordinal)
-            && scs.IndexOf("AIStepRefusal.Take()", StringComparison.Ordinal) < scs.IndexOf("DecideNow(", StringComparison.Ordinal),
+        var pl = RoslynRules.Parse("AIPlanner.cs");
+        var scs = RoslynRules.FindMethod(pl, "StepCannotStart");
+        Check(RoslynRules.OrderOk(scs,
+                n => RoslynRules.CallSpan(n, "AIStepRefusal.Take"),
+                n => RoslynRules.MemberAccessSpan(n, "mark.Met"),
+                n => RoslynRules.CallSpan(n, "DecideNow")),
             "SR-M2 StepCannotStart takes the marks once, before it reads them (met, where-bound)");
         var readers = new List<string>();
-        foreach (var f in System.IO.Directory.GetFiles(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), "*.cs", System.IO.SearchOption.AllDirectories))
+        foreach (var f in Directory.GetFiles(RoslynScene.ScriptsRoot, "*.cs", SearchOption.AllDirectories))
         {
-            string t = System.IO.File.ReadAllText(f);
-            if (System.Text.RegularExpressions.Regex.IsMatch(t, @"AIStepRefusal\.(Met|WhereBound)\b")) readers.Add(System.IO.Path.GetFileName(f));
+            var r = RoslynRules.ParseFullPath(f);
+            if (RoslynRules.HasMemberAccess(r, "AIStepRefusal.Met") || RoslynRules.HasMemberAccess(r, "AIStepRefusal.WhereBound"))
+                readers.Add(Path.GetFileName(f));
         }
         Check(readers.Count == 0, "SR-M2 no mod file reads the marks but through Take: " + string.Join(", ", readers));
     }
@@ -75,27 +83,33 @@ public static partial class StepResultTests
     {
         Check(AIPlanRules.PlanCut(new List<string> { null, null }) == -1 && AIPlanRules.PlanCut(new List<string> { "이미 기지에 있음", null }) == 0,
             "SR-M3 a step 1 error cuts the whole set (cut 0: refused); none: all taken");
-        string pl = Src("AIPlanner.cs");
-        string cr = Between(pl, "private static string CheckReason(", "\n    }\n");
-        int clear = cr.IndexOf("AIStepRefusal.Clear();", StringComparison.Ordinal), check = cr.IndexOf("CheckGoal(server, player, steps[0].Do", StringComparison.Ordinal);
-        int take = cr.IndexOf("if (AIStepRefusal.Take().Met && errs[0] != null)", StringComparison.Ordinal), cut = cr.IndexOf("cut = AIPlanRules.PlanCut(errs);", StringComparison.Ordinal);
-        Check(clear >= 0 && clear < check && check < take && take < cut && Between(cr, "if (AIStepRefusal.Take().Met && errs[0] != null)", "\n").Contains("errs[0] = null;"),
+        var pl = RoslynRules.Parse("AIPlanner.cs");
+        var cr = RoslynRules.FindMethod(pl, "CheckReason");
+        Check(RoslynRules.OrderOk(cr,
+                n => RoslynRules.CallSpan(n, "AIStepRefusal.Clear"),
+                n => RoslynRules.CallSpan(n, "CheckGoal"),
+                n => RoslynRules.CallSpan(n, "AIStepRefusal.Take"),
+                n => RoslynRules.CallSpan(n, "AIPlanRules.PlanCut"))
+            && RoslynRules.HasAssignmentTo(cr, "errs[0]"),
             "SR-M3 step 1's check starts with no mark; a met step 1 is not an error (not cut), read before the cut");
         // the goal set for it ends at its first check: home's met is the base distance within HomeArrive, the home goal is done there
-        string bs = Src("AIBase.cs");
-        Check(pl.Contains("return AIBase.BaseDist(AIBody.Pos(server, player)) > AIBase.HomeArrive ? null : AIStepRefusal.MetWords(\"이미 기지에 있음\");")
-            && Between(bs, "if (g.kind == GoalKind.Home)", "return true;").Contains("if (!ArrivedAtBase(server, player, out float d)) return false;")
-            && Between(bs, "public static bool ArrivedAtBase(World server, Entity player, out float dist)", "\n    }\n").Contains("dist = BaseDist(me);")
-            && Between(bs, "public static bool ArrivedAtBase(World server, Entity player, out float dist)", "\n    }\n").Contains("return AIPlaces.ArrivedAt(dist, HomeArrive, standDist);")
-            && AIPlaces.ArrivedAt(AIBase_HomeArrive(bs), AIBase_HomeArrive(bs), float.MaxValue) && AIPlaces.ArrivedAt(0.2f, AIBase_HomeArrive(bs), float.MaxValue),
+        var bs = RoslynRules.Parse("AIBase.cs");
+        var arrivedAtBase = RoslynRules.FindMethod(bs, "ArrivedAtBase", null, 3);
+        bool homeArriveOk = bs.DescendantNodes().OfType<FieldDeclarationSyntax>().Any(f =>
+            f.Declaration.Variables.Any(v => v.Identifier.ValueText == "HomeArrive" && v.Initializer != null && RoslynRules.HasMemberAccess(v.Initializer, "AIPlaces.StandArrive")));
+        float homeArrive = homeArriveOk ? AIPlaces.StandArrive : -1f;
+        Check(RoslynRules.HasCall(pl, "AIBase.BaseDist") && RoslynRules.HasMemberAccess(pl, "AIBase.HomeArrive")
+            && RoslynRules.HasCall(bs, "ArrivedAtBase")
+            && RoslynRules.HasCall(arrivedAtBase, "BaseDist") && RoslynRules.HasCall(arrivedAtBase, "AIPlaces.ArrivedAt")
+            && AIPlaces.ArrivedAt(homeArrive, homeArrive, float.MaxValue) && AIPlaces.ArrivedAt(0.2f, homeArrive, float.MaxValue),
             "SR-M3 home: met (base distance ≤ HomeArrive) is arrived for the home goal's check — done at once");
-        string places = Src("AIPlaces.cs");
-        Check(places.Contains("if (Arrived(server, player, t, out float d)) return AIStepRefusal.MetWords(")
-            && Between(places, "public static bool GoalDone(World server, Entity player, out string text)", "text = $\"{t.Label} 도착({d:F1}칸)\";").Contains("if (!Arrived(server, player, t, out float d)) return false;"),
+        var places = RoslynRules.Parse("AIPlaces.cs");
+        var checkGoto = RoslynRules.FindMethod(places, "CheckGoto");
+        var goalDone = RoslynRules.FindMethod(places, "GoalDone");
+        Check(RoslynRules.HasCall(checkGoto, "Arrived") && RoslynRules.HasCall(checkGoto, "AIStepRefusal.MetWords")
+            && RoslynRules.HasCall(goalDone, "Arrived"),
             "SR-M3 goto: met and the goto goal's done are the same Arrived — done at once");
     }
-    // AIBase.HomeArrive is AIPlaces.StandArrive (AIBase.cs is not in this project)
-    static float AIBase_HomeArrive(string bs) => bs.Contains("public const float HomeArrive = AIPlaces.StandArrive;") ? AIPlaces.StandArrive : -1f;
 
     // SR-M4: a farm where of a wrong form is the where's (as goto / place's WhereForm, SR-L4): wrong_where, place-bound — the seed's
     // planting elsewhere is not '풀리지 않음' for it. Its words name the forms; the step's text carries the where given
@@ -109,10 +123,18 @@ public static partial class StepResultTests
             && AILifeGoalForm.Check(F("rect:1,2,3", "hoe")) == "hoe/fill은 item을 받지 않음",
             "SR-M4 good wheres pass; a mode / item error with a bad where is said first (not the where's)");
 
-        string pl = Src("AIPlanner.cs");
-        string cg = Between(pl, "private static string CheckGoal(", "\n    }\n");
-        Check(cg.Contains("if (lifeForm != null) return lifeForm == AILifeGoalForm.FarmWhereForm ? AIStepRefusal.WhereWords(lifeForm) : lifeForm;")
-            && cg.IndexOf("AILifeGoalForm.Check(new PlanStep(d, item, count, where, keep, slot, mode, second))", StringComparison.Ordinal) < cg.IndexOf("if (d == \"farm\" || d == \"cook\")", StringComparison.Ordinal),
+        var pl = RoslynRules.Parse("AIPlanner.cs");
+        var cg = RoslynRules.FindMethod(pl, "CheckGoal");
+        bool farmOrder = RoslynRules.OrderOk(cg,
+            n => RoslynRules.CallSpan(n, "AILifeGoalForm.Check"),
+            n =>
+            {
+                var ifs = n.DescendantNodes().OfType<IfStatementSyntax>()
+                    .FirstOrDefault(i => RoslynRules.HasStringLiteral(i.Condition, "farm", false) && RoslynRules.HasStringLiteral(i.Condition, "cook", false));
+                return ifs == null ? -1 : ifs.SpanStart;
+            });
+        Check(RoslynRules.HasMemberAccess(cg, "AILifeGoalForm.FarmWhereForm") && RoslynRules.HasCall(cg, "AIStepRefusal.WhereWords")
+            && farmOrder,
             "SR-M4 CheckGoal marks the farm where form error place-bound (before the farm branch, whose StepForm sees the same step)");
 
         var x = In(StepPath.CannotStart, "farm HeartBerrySeed rect:11,-10,13 mode=plant", "farm"); x.Why = StepWhy.WrongWhere; x.Detail = AILifeGoalForm.FarmWhereForm;

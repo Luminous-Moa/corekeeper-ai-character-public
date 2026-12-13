@@ -97,7 +97,7 @@ public static class ResumeWayTests
         bool readOnly = readLine.Contains("=> _resume.TryGetValue(") && !readLine.Contains("_resume[") && !readLine.Contains(".Add(") && !readLine.Contains(".Remove(") && !readLine.Contains(".Clear(");
         bool cacheOnly = !facts.Contains("AIBrain.PlanC(") && wayTo.Contains("AIBrain.TryCachedPlan(");
         bool prepSuspended = prepRoutes.Contains("AIExpedition.TrySuspendedTile(") && prepRoutes.Contains("PreparePlan(server, player, susTile)");
-        bool composeStores = exp.Contains("if (!combatTrim && !AIInventoryMenu.Active) AIWayLayer.Facts.StoreResume(server, player, target, way, now);");
+        bool composeStores = exp.Contains("            AIWayLayer.Facts.StoreResume(server, player, target, way, now);\n") && !exp.Contains("if (!AIInventoryMenu.Active) AIWayLayer.Facts.StoreResume(");
         bool refreshContract = refresh.Contains("AIBrain.TryCachedPlan(server, player, suspended.tile, out var cached)")
             && refresh.Contains("FromPlan(cached, now)")
             && refresh.Contains("prev.Target != null && prev.Target.Key == target.Key && prev.Way.HasValue")

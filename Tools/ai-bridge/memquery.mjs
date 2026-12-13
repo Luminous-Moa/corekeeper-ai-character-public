@@ -1,7 +1,7 @@
 import {
   BIOME_KO, EXTRA_KINDS, FIND_NAMES, TELL_ONLY_FIND_IDS, HEARD_FIND, HEARD_SHOW, JOSA, LINKS, RARE_FIND_IDS, TALK_KINDS, byDist, cellCenter, dist, distToCell,
   downFirst, downFoes, goalAt, heardArea, heardExtra, heardFrom, heardIn, heardOrder, heardRows,
-  heardTo, lc, orderChains, orderLinker, playAt, playerRelations, realOf, squash, talkNames
+  heardTo, lc, measuredGot, orderChains, orderLinker, queryOrders, planSteps, playAt, playerRelations, realOf, squash, talkNames
 } from './memderive.mjs';
 import {
   BASE_DEAD, HEARD_KIND, MINOR, OUT_KO, WIDE_CAP, WIDE_SHARE, ago, areaName, atPlay, atTime, realAtPlay, byText, indexText, playerSection,
@@ -12,6 +12,7 @@ import {
 } from './memrender.mjs';
 
 import * as kg from '../knowledge/kg.mjs';
+import { randomUUID } from 'node:crypto';
 
 // Character budgets remain available to replay callers.
 export const LIMITS = { index: Infinity, prefetch: Infinity, query: Infinity, search: Infinity };
@@ -157,8 +158,7 @@ function tEnd(v, isEnd, now) {
 }
 export function tRange(ctx, q) {
   if (!timeOn(ctx) || q.t == null || q.t === '' || (Array.isArray(q.t) && !q.t.length)) return null;
-  // one value, or a list of one (B13 다섯 번째 실기: Opus wrote "t": ["11/25"] five times — the help's "11/16"(그날 하루) read as a
-  // list of one; HEAD: the same as one value) — [it, it]
+  // A single time, either a scalar or a one-element list, supplies both ends of the range.
   const one = !Array.isArray(q.t) || q.t.length === 1, notes = [], raw = !Array.isArray(q.t) ? [q.t, q.t] : q.t.length === 1 ? [q.t[0], q.t[0]] : q.t;
   if (one) notes.push('t 하나를 [그것, 그것]으로 읽음');
   if (raw.length !== 2) return { err: `t는 둘([시작, 끝])이어야 함. ${T_HOW}` };
@@ -180,7 +180,7 @@ const tHead = (tr, unknown, ctx = null) => `구간 ${tr.text}(실제 시각${tr.
 
 const ranked = (ctx, list) => [...list].sort((a, b) => score(ctx, b) - score(ctx, a) || b.play - a.play);
 
-function qAbout(ctx, q) {
+function qAbout(ctx, q, opts) {
   // B12 (memTime on): t — the thing's events and attempts of that real-time range only (the [ ] sections at the end are the
   // memory as it is now, and the heard lines, as without t). 기억고침묶음 5 (사용자 결정 2026-11-25 "2번은 그렇게 하자"; B13 T3: about
   // p:Luminous t 11/13 gave today's 25 lines, the answer an unfounded "11/13에 쓰러짐"): a p: target is filtered by t too — every
@@ -191,29 +191,46 @@ function qAbout(ctx, q) {
   const t = resolveTarget(ctx, q.target);
   if (!t.keys.length) return { text: t.err, hits: 0, err: 'target' };
   if (tr) { const no = t.keys.find((k) => /^(tile|g|e|r):/.test(k)); if (no) return { text: ABOUT_NO_T(no, q.t), hits: 0, err: 'arg' }; }
+  if (tr) opts = { ...opts, visible: r => inT(tr, r.t) };
   const parts = [], b1 = [];   // B1: the sections of every key, after all the old parts
-  let hits = 0, tUnk = 0, tPlayer = 0;
+  let hits = 0, tUnk = 0, tPlayer = 0, farmKey;
   const tf = (l, tOf) => { if (!tr) return l; tUnk += l.filter((x) => !(tOf(x) > 0)).length; return l.filter((x) => inT(tr, tOf(x))); };
   for (const k of t.keys) {
     let linked;
-    if (k.startsWith('tile:')) linked = qNear(ctx, { place: k });
-    else if (k.startsWith('g:')) linked = qGoal(ctx, { key: k });
-    else if (k.startsWith('e:') || k.startsWith('r:')) linked = qFollow(ctx, { id: k });
+    if (k.startsWith('tile:')) linked = qNear(ctx, { place: k }, opts);
+    else if (k.startsWith('g:')) {
+      linked = qGoal(ctx, { key: k }, null, opts);
+      if (t.keys.length === 1 && typeof q.target === 'string' && q.target.trim() === k) farmKey = linked.farmKey;
+    }
+    else if (k.startsWith('e:') || k.startsWith('r:')) linked = qFollow(ctx, { id: k }, opts);
     else if (k.startsWith('p:')) {
       const name = k.slice(2);
-      let heard = heardRows(ctx, h => heardFrom(ctx, h, name) || heardTo(h, name)), R = playerRelations(ctx, name);
+      let heard = heardRows(ctx, h => heardFrom(ctx, h, name) || heardTo(h, name)), R = playerRelations(ctx, name, opts.links(), opts.visible);
       if (tr) {   // 기억고침묶음 5: the person's rows of the range (each by its own real time; not known: counted, left out)
         tPlayer++;
-        const tOf = (x) => x.r?.t > 0 ? x.r.t : x.u?.t1 > 0 ? x.u.t1 : x.direct?.t1 > 0 ? x.direct.t1 : realAtPlay(ctx, x.play);
+        const tOf = (x) => x.t > 0 ? x.t : x.r?.t > 0 ? x.r.t : x.u?.t1 > 0 ? x.u.t1 : x.direct?.t1 > 0 ? x.direct.t1 : realAtPlay(ctx, x.play);
         const keep = (l, f) => l.filter((x) => { const u = f(x); if (!(u > 0)) { tUnk++; return false; } return inT(tr, u); });
         const ep = R.episodes.map((e) => keep(e, (f) => f.t)).filter((e) => e.length);
-        R = { ...R, ask: keep(R.ask, tOf), give: keep(R.give, tOf), together: keep(R.together, tOf), talk: keep(R.talk, tOf), marked: keep(R.marked, tOf), episodes: ep, fights: ep.flat() };
-        const all = [...R.ask, ...R.give, ...R.together, ...R.talk, ...R.marked].map((x) => x.play).concat(R.fights.map((f) => f.play));
-        R.last = all.length ? Math.max(...all) : -1;
+        // The order's last state may be outside this window. Select actual
+        // transitions first so neither its first note nor a later close leaks.
+        const ask = R.ask.flatMap(a => {
+          if (a.direct) return keep([a], tOf);
+          const orders = keep(a.g.orders, o => o.t);
+          if (!orders.length) return [];
+          const row = orders.at(-1);
+          const g = { orders, text: row.text, cmd: /^\/ai goal\b/.test(row.text) };
+          const rs = keep(a.rs, u => u.t1);
+          return [{ g, t: row.t, play: row.play, rs, chained: rs.filter(u => opts.links().chained.has(u.run)).length,
+            candidates: keep(a.candidates || [], u => u.t1), plans: keep(a.plans, p => p.t) }];
+        }).sort((a, b) => b.play - a.play);
+        R = { ...R, ask, give: keep(R.give, tOf), together: keep(R.together, tOf), talk: keep(R.talk, tOf), marked: keep(R.marked, tOf), episodes: ep, fights: ep.flat() };
+        const all = [...R.ask, ...R.give, ...R.together, ...R.talk, ...R.marked, ...R.fights];
+        R.last = all.length ? Math.max(...all.map(x => x.play)) : -1;
+        if (all.length) R.lastT = Math.max(...all.map(tOf));
         heard = keep(heard, (x) => heardUnix(x.h));
         if (!all.length && !heard.length) { parts.push(`${k} ${name}${R.isHost ? '(호스트)' : ''}: 이 구간에 겪은 일 0개(부탁받은 일·주고받은 것·함께 한 일·나눈 말·함께 싸움·들은 말 모두 이 구간에 없음)`); continue; }
       }
-      linked = playerSection(ctx, k, R, heard);
+      linked = playerSection(ctx, k, R, heard, opts);
     }
     if (linked) {
       parts.push(linked.text);
@@ -266,12 +283,12 @@ function qAbout(ctx, q) {
     // without the item in its ents; the wide area list, which lists only some events, keeps them all as before).
     const endEv = new Map(evs.filter((r) => r.kind === 'goal_end').map((r) => [r.id, r]));
     const runOf = new Map(wide ? [] : runsAbout.filter((u) => endEv.has(u.ev) && ctx.store.run(endEv.get(u.ev).run) === u).map((u) => [u.ev, u]));
-    const evLines = wide ? compactLines(ctx, ranked(ctx, evs), '이 지역은 거의 모든 기록에 붙음 — 좁히려면 {"q":"near","place":"tile:x,y"} 또는 {"q":"when","ago_min":[분,분],"kind":"종류"}', WIDE_CAP, keepPlace) : ranked(ctx, evs).map((r) => (runOf.has(r.id) ? `${evLine(ctx, r)}${placedNote(ctx, runOf.get(r.id))}` : evLine(ctx, r)));
-    const lines = [...evLines, ...runsAbout.filter((u) => !runOf.has(u.ev)).sort((a, b) => b.play1 - a.play1).map((u) => `${runLine(ctx, u)}${placedNote(ctx, u)}`)];
+    const evLines = wide ? compactLines(ctx, ranked(ctx, evs), '이 지역은 거의 모든 기록에 붙음 — 좁히려면 {"q":"near","place":"tile:x,y"} 또는 {"q":"when","ago_min":[분,분],"kind":"종류"}', WIDE_CAP, keepPlace, { read: opts }) : ranked(ctx, evs).map((r) => (runOf.has(r.id) ? `${evLine(ctx, r, opts)}${placedNote(ctx, runOf.get(r.id))}` : evLine(ctx, r, opts)));
+    const lines = [...evLines, ...runsAbout.filter((u) => !runOf.has(u.ev)).sort((a, b) => b.play1 - a.play1).map((u) => `${runLine(ctx, u, false, opts)}${placedNote(ctx, u)}`)];
     parts.push(`${sum}\n${lines.join('\n')}`);
   }
   if (tr) parts.unshift(`(${tHead(tr, tUnk, ctx)} — ${tPlayer === t.keys.length ? 'p: 대상은 칸마다(들은 말 포함) 이 구간의 것만' : `사건·시도 줄만 이 구간, 끝의 [ ] 칸은 그대로${tPlayer ? '; p: 대상은 칸마다(들은 말 포함) 이 구간의 것만' : ''}`})`);
-  return { text: parts.join('\n'), hits, b1 };
+  return { text: parts.join('\n'), hits, b1, ...(farmKey ? { farmKey } : {}) };
 }
 
 // 기억고침묶음 5 (나): about's targets that t does not filter — said, with the query that answers it (t is never dropped silently).
@@ -293,13 +310,13 @@ export const GOAL_VERBS = Object.freeze({
   store: ['when', ['보관', 'store']], home: ['when', ['기지로', 'home']], farm: ['when', ['농사', '밭', 'farm']], cook: ['when', ['요리', 'cook']],
   goto: ['when', ['가기', 'goto']], place: ['when', ['놓기', 'place']], equip: ['always', ['장착', 'equip']], unequip: ['when', ['벗기', 'unequip']],
   hold: ['always', ['들기', 'hold']], take: ['always', ['꺼내기', 'take']], drop: ['always', ['내려놓기', 'drop']], give: ['always', ['건네기', 'give']],
-  maintain: ['when', []], smelt: ['when', []], recover_grave: ['none', ['무덤', 'recover_grave']],
+  maintain: ['when', []], smelt: ['when', []], recover_grave: ['none', ['무덤', 'recover_grave']], sleep: ['none', []], use: ['always', []],
 });
 export const GOAL_VERB_ALIAS = Object.freeze({ hoe: 'farm', stash: 'store', mine: 'gather' });
 // 2차 검수 반영 (review-2 중요-1, HEAD 2026-11-25): the verbs whose goal takes no item in the mod (AIGoalKinds GoalItemMode.None;
 // goalkey.test checks it) — only to these does a verb word's key drop its item as a last guess (hoe:CopperHoe → farm). store and
 // the other item-taking verbs never do (store without an item is '모두 넣기', another goal: stash:Furnace is not g:store)
-export const GOAL_ITEMLESS = Object.freeze(['explore', 'follow', 'home', 'farm', 'cook', 'goto', 'recover_grave']);
+export const GOAL_ITEMLESS = Object.freeze(['explore', 'follow', 'home', 'farm', 'cook', 'goto', 'recover_grave', 'sleep']);
 const verbOf = (w) => (GOAL_VERBS[w] ? w : GOAL_VERB_ALIAS[w] || Object.keys(GOAL_VERBS).find((v) => GOAL_VERBS[v][1].includes(w)) || null);
 // a goal key with no attempt, no attempt going on and no plan: the keys it may have meant, each kept only when it has a
 // record — (1) a verb that takes no item (or this value is not an item name): the verb alone (explore:160,31 → explore);
@@ -309,6 +326,7 @@ const verbOf = (w) => (GOAL_VERBS[w] ? w : GOAL_VERB_ALIAS[w] || Object.keys(GOA
 // meaning (give ↔ store) are never joined — the same item's other verb keys are only listed.
 function goalKeyFix(ctx, key) {
   const g = ctx.game, [v0, ...rest] = key.split(':'), item = rest.join(':'), v = verbOf(v0);
+  if (v === 'explore' && item.toLowerCase() === 'dig') return null;
   const byName = (n) => (g ? Object.keys(g.nodes).find((k) => /^o:\d+$/.test(k) && g.nodes[k].name === n) : null);
   const isItem = (n) => (g ? !!byName(n) : /^[A-Z][A-Za-z0-9_]*$/.test(n));
   const cands = [], bare = [];   // bare: the verb alone as a last guess (hoe:CopperHoe → farm when farm:CopperHoe has no record)
@@ -338,7 +356,7 @@ function goalKeyFix(ctx, key) {
   return { to: found.length === 1 ? found[0] : null, notes };
 }
 
-function qGoal(ctx, q, fixedFrom = null) {
+function qGoal(ctx, q, fixedFrom = null, opts = {}) {
   let key = String(q.key || '').replace(/^g:/, '');
   if (!ctx.store.runsByKey(key).length) { const k2 = key.replace(/^([a-z_]+):n:\s*/, '$1:'); if (ctx.store.runsByKey(k2).length || (LINKS.text && !ctx.store.plans(key).length && ctx.store.plans(k2).length)) key = k2; }   // g:gather:n:CopperOre: the goal keys carry the bare name
   if (!key) return { text: 'goal 질의에는 key가 필요(예: {"q":"goal","key":"g:gather:CopperOre"})', hits: 0, err: 'arg' };
@@ -352,13 +370,13 @@ function qGoal(ctx, q, fixedFrom = null) {
     // 기억고침묶음 6: nothing under the key at all (no attempt, none going on, no plan) — the key it plainly meant, read and said
     // ("(목표 키를 고쳐 읽음: g:A→g:B)" as fixFields' line), when exactly one such key has a record; else the notes after the result
     const fix = !runs.length && !fixedFrom && !(LINKS.text && ctx.store.plans(key).length) ? goalKeyFix(ctx, key) : null;
-    if (fix?.to) { const r = qGoal(ctx, { ...q, key: `g:${fix.to}` }, key); return { ...r, text: `(목표 키를 고쳐 읽음: g:${key}→g:${fix.to})\n${r.text}` }; }
+    if (fix?.to) { const r = qGoal(ctx, { ...q, key: `g:${fix.to}` }, key, opts); return { ...r, text: `(목표 키를 고쳐 읽음: g:${key}→g:${fix.to})\n${r.text}` }; }
     const near = [...ctx.store.runKeys()].filter((k) => k.split(':')[0] === key.split(':')[0]);
     // B1b: planned, never tried — the decisions, and (검수 하-6) the goal keys of the same kind that were only planned
     const pl = planLines(ctx, key, new Set(), q.before), doW = key.split(':')[0];
     const only = LINKS.text ? [...ctx.store.planKeys()].filter((k) => k !== key && k.split(':')[0] === doW && !ctx.store.runsByKey(k).length).sort() : [];
     const b1 = [...pl.lines, ...sec(`계획 · 계획에만 있고 시도는 없는 ${doW} 목표 키 ${only.length}`, only.map((k) => `g:${k}(판단 ${ctx.store.plans(k).length}번)`))];
-    return { text: `g:${key}: 기록 없음${noneSince(ctx)}${near.length ? `. 있는 목표 키: ${near.map((k) => `g:${k}`).join(', ')}` : ''}${fix?.notes.length ? `. ${fix.notes.join('. ')}` : ''}`, hits: pl.n, b1 };
+    return { text: `g:${key}: 기록 없음${noneSince(ctx)}${near.length ? `. 있는 목표 키: ${near.map((k) => `g:${k}`).join(', ')}` : ''}${fix?.notes.length ? `. ${fix.notes.join('. ')}` : ''}${relatedHarvest(ctx, fixedFrom || key, list, q.before, opts)}`, hits: pl.n, b1 };
   }
   const by = {}; for (const u of list) by[u.outcome] = (by[u.outcome] || 0) + 1;
   // I3: attempts of this goal one after another with only short other work between (a pickaxe made, a grave opened):
@@ -367,16 +385,24 @@ function qGoal(ctx, q, fixedFrom = null) {
   // 검색 결과 보강 (2026-11-12): the latest GOAL_DETAIL attempts and the first one also show what happened inside them
   // (runDetail); the others stay one line each, as before.
   const detail = new Set([...list.slice(0, GOAL_DETAIL), list.at(-1), ...groups.map((g) => g.runs[0])].filter(Boolean));
-  const link = detail.size || goingOn ? runLinks(ctx) : null;
+  const link = detail.size || goingOn ? opts.links() : null;
+  const multiFarm = list.length > 1 && /^farm(:|$)/.test(key);
+  const read = { ...opts, single: list.length === 1, multiFarm };
+  if (q.before != null) read.visible = r => beforeOk(ctx, r.t, r.play, +q.before);
+  const missing = multiFarm ? list.filter(u => !u.acts?.length).length : 0;
+  const unknown = multiFarm ? list.filter(u => u.acts?.some(a => a.okUnknown)).length : 0;
   const more = list.length > detail.size ? ` · 시작·지시·쓰러짐은 최근 ${GOAL_DETAIL}개와 처음 시도${groups.length ? '·묶음의 첫 시도' : ''}만` : '';
-  const sum = `g:${key}: 시도 ${list.length}${goingOn ? '+진행 중 1' : ''}(${Object.entries(by).map(([o, n]) => `${OUT_KO[o] || o} ${n}`).join(', ')}), 최신 먼저${more}`;
+  const sum = `g:${key}: 시도 ${list.length}${goingOn ? '+진행 중 1' : ''}(${Object.entries(by).map(([o, n]) => `${OUT_KO[o] || o} ${n}`).join(', ')}), 최신 먼저${more}${missing ? ` · 동작 기록 미상 ${missing}건` : ''}${unknown ? ` · 성공 수 미상 ${unknown}건` : ''}`;
   const gl = groups.map((g) => `묶음: 이어서 한 시도 ${g.runs.length}번(${atPlay(ctx, g.runs[0].play0 || g.runs[0].play1)}~${atPlay(ctx, g.runs.at(-1).play1)}${g.got > 0 ? `, 얻은 수 합 ${g.got}` : ''}${g.between.length ? `, 사이에 끼어든 일 ${g.between.join('·')}` : ''}) ${g.runs.map((u) => `r:${u.run}`).join(',')}`);
   const lines = [...gl, ...(goingOn ? [`- 진행 중 [r:${goingOn.run}] ${key}×${goingOn.count ?? '?'} · 시작 ${atTime(ctx, goingOn.t, goingOn.play)}`, ...runDetail(ctx, { run: goingOn.run, key }, link)] : []),
     // (기억고침묶음 1: memTime on — the head is the end's real time, not written twice)
-    ...list.flatMap((u) => [`- ${atTime(ctx, u.t1, u.play1)} ${runLine(ctx, u, true)}`, ...(detail.has(u) ? runDetail(ctx, u, link) : [])])];
+    ...list.flatMap((u) => [`- ${atTime(ctx, u.t1, u.play1)} ${runLine(ctx, u, true, read)}`, ...(detail.has(u) ? runDetail(ctx, u, link, q.before) : [])])];
   // B1b L11: the decisions whose plan held this goal (not the ones already shown as an attempt's '· 판단')
-  const pl = planLines(ctx, key, new Set([...detail, ...(goingOn ? [{ run: goingOn.run }] : [])].map((u) => link?.plan.get(u.run)).filter(Boolean)), q.before);
-  return { text: `${sum}\n${lines.join('\n')}`, hits: list.length + (goingOn ? 1 : 0) + pl.n, b1: [...pl.lines, ...nearbySection(ctx, list)] };
+  const pl = planLines(ctx, key, new Set([...detail, ...(goingOn ? [{ run: goingOn.run }] : [])].map((u) => link?.plan.get(u.run) || link?.candidatePlan.get(u.run)).filter(Boolean)), q.before);
+  const farmKey = opts.collectFarmKey && !fixedFrom && list.length && typeof q.key === 'string'
+    && q.key.replace(/^g:/, '') === key && /^farm(?::[A-Za-z0-9_]+)?$/.test(key);
+  return { text: `${sum}\n${lines.join('\n')}${relatedHarvest(ctx, fixedFrom || key, list, q.before, opts)}`, hits: list.length + (goingOn ? 1 : 0) + pl.n, b1: [...pl.lines, ...nearbySection(ctx, list)],
+    ...(farmKey ? { farmKey: key } : {}) };
 }
 
 // 기억 SQLite B11 (design 2.4, N5; design-v3 3.4-3): the people near at the end of each shown attempt, as the B1 family 곁 at
@@ -415,56 +441,228 @@ const SELF_SHOW = 5;   // B1b L10: the character's own lines naming a thing, sho
 const GOAL_DETAIL = 3;   // attempts (latest first) shown with their inside, besides the first attempt
 const DETAIL_DOWNS = 3;  // downs of one attempt written out; the rest counted, with the follow query that lists them
 
-// run -> {order: the order event of the instruction it came from (see below), plan: the answer that set it}
-// The instruction is the order event that became 따름 in the very report that set the attempt (검수 1 R1: not the first
-// event of the same words, which may be an earlier 미룸). When orders of two different instructions became 따름 in that
-// report, the attempt gets none: a missing line is better than the wrong instruction. A /ai goal attempt (no report) keeps
-// orderLinker's link, shown as its 따름 event (or its first one).
+// Only detailed recall qualifies the associations. The table of contents and
+// recipe selection continue to use their own existing orderLinker results.
 function runLinks(ctx) {
-  const store = ctx.store, L = orderLinker(store), order = new Map(), plan = new Map();
-  const groups = new Map(), byReport = new Map();   // "sess#report" -> Map(instruction -> its 따름 event there)
-  for (const r of store.rows()) if (r.kind === 'order') {
-    const k = `${r.sess}|${r.text}`;
-    if (!groups.has(k)) groups.set(k, { text: r.text, orders: [], cmd: /^\/ai goal\b/.test(r.text) });
-    groups.get(k).orders.push(r);
-    if (r.now === '따름' && r.report != null) {
-      const rk = `${r.sess}#${r.report}`;
-      if (!byReport.has(rk)) byReport.set(rk, new Map());
-      if (!byReport.get(rk).has(k)) byReport.get(rk).set(k, r);
+  const store = ctx.store, linker = orderLinker(store), { groups, section, owner, commands } = queryOrders(store, linker);
+  const rows = store.rows(), order = new Map(), plan = new Map(), step = new Map(), chained = new Set(), uncertain = new Set();
+  const starts = new Map(), continued = new Set(), candidatePlan = new Map(), candidateOrder = new Map();
+  const positions = new Map(), open = new Set(), concurrent = new Map();
+  const inherited = new Set(), mayBind = new Set();
+  let chains;
+  for (const [i, r] of rows.entries()) {
+    positions.set(r, i);
+    if (section.get(r) !== section.get(rows[i - 1])) { open.clear(); inherited.clear(); }
+    if (r.kind === 'order') {
+      if (r.now === '따름') open.add(owner.get(r));
+      else open.delete(owner.get(r));
+      // A repeated legacy instruction inherits "따름" without a new event
+      // (AIHostOrders.Add). It can be attached silently by a later keep.
+      if (r.was === '따름' || r.now === '따름') {
+        const words = lc(r.text).trim().replace(/\s+/g, ' ');
+        if (!r.oid && r.was === '따름' && r.now === '밀려남') inherited.add(words);
+        else inherited.delete(words);
+      }
     }
+    if (r.kind === 'goal_start') {
+      starts.set(r.run, starts.has(r.run) ? null : r);
+      if (open.size > 1) concurrent.set(r.run, [...open]);
+      if (inherited.size) mayBind.add(r.run);
+    }
+    if (r.kind === 'goal_continue') continued.add(r.run);
   }
-  for (const u of L.runs) {
-    const m = byReport.get(L.runReport(u));
-    if (m && m.size === 1) order.set(u.run, [...m.values()][0]);
+  for (const u of linker.runs) {
+    const start = starts.get(u.run), end = store.row(u.ev), part = section.get(end);
+    if (!end || end.run !== u.run || !part || end.sess !== u.sess || start === null) continue;
+    if (start && (section.get(start)?.join !== part.join || start.id >= end.id || start.key !== u.key || start.play > end.play)) continue;
+    const ids = u.ordersSet, last = u.ordersEnd, numbered = ids !== undefined || last !== undefined;
+    const sameId = ids?.length === 1 && last?.length === 1 && ids[0] === last[0];
+    const changed = !!u.resets || continued.has(u.run) || u.start === -1;
+    const others = concurrent.get(u.run);
+    const possibleBind = !!others || (!numbered && mayBind.has(u.run));
+    // Keep the execution as evidence under each visible candidate. An empty array
+    // identifies no instruction; missing or malformed arrays are not a text match.
+    const defer = (legacy = []) => {
+      uncertain.add(u.run);
+      const possible = numbered ? [...(ids || []), ...(last || [])].map(id => part.ids.get(id)) : legacy;
+      for (const g of new Set(possible)) {
+        if (!g || section.get(g.orders[0]) !== part) continue;
+        const first = g.orders[0];
+        if (first.id > end.id) {
+          // A replacement starts before the previous command's close is logged.
+          // The close belongs to the new run's envelope, not necessarily its command.
+          if (!g.cmd || u.source !== 'host' || u.outcome !== 'replaced' || first.was !== '따름'
+            || first.now !== '멈춤' || !legacy.includes(g) || first.play < end.play || first.play - end.play > 5) continue;
+          candidateOrder.set(u.run, first);
+        }
+        (g.candidates ??= []).push(u);
+      }
+    };
+    if (start && section.get(start) !== part) {
+      // A gap prevents confirmation. Only the end section's own numbers
+      // can identify candidates, and only inside the same visible join.
+      if (numbered && start.source === u.srcRaw && (u.srcRaw === 'host' || String(u.srcRaw).startsWith('llm:' + ctx.member + '#'))) defer();
+      continue;
+    }
+    let g, o;
+    if (u.source === 'host') {
+      const matches = (commands.get(u.run) || []).filter(x => section.get(x.orders[0]) === part);
+      g = numbered ? part.ids.get(ids?.[0]) : matches.length === 1 ? matches[0] : null;
+      if (!numbered && !g) continue;
+      // The command is sometimes first recorded at its close. Even with an ID
+      // it must fit the original item and time window, and not have closed earlier.
+      if (!g?.cmd || !matches.includes(g) || changed || g.conflict || (numbered && (!sameId || !start))
+        || (start && (start.source !== 'host' || start.count !== u.count
+          || g.orders.some(x => x.id < start.id && x.now !== '따름')
+          || hasOtherOrder(rows, positions.get(start), positions.get(end), g, part, owner, null, possibleBind)))) {
+        defer(matches);
+        continue;
+      }
+      o = g.orders.find(x => x.now === '따름') || g.orders[0];
+    } else {
+      if (!u.sess || !u.srcRaw.startsWith('llm:' + ctx.member + '#') || (start && start.source !== u.srcRaw)) continue;
+      const ps = (linker.planBy.get(linker.runReport(u)) || []).filter(p => section.get(p) === part);
+      if (ps.length !== 1 || ps[0].result !== 'accepted' || ps[0].decision !== 'set'
+        || u.srcRaw !== 'llm:' + ctx.member + '#' + ps[0].report) {
+        if (numbered) defer();
+        continue;
+      }
+      const p = ps[0], matching = start && !changed ? matchingSteps(p.goal, u, start) : [];
+      if (matching.length === 1) {
+        plan.set(u.run, p);
+        step.set(u.run, matching[0]);
+      } else candidatePlan.set(u.run, p);
+      const direct = part.follows.get(p.report) || [];
+      if (numbered) {
+        if (ids?.length === 0 && last?.length === 0) continue;
+        g = part.ids.get(ids?.[0]);
+      } else if (others || direct.length > 1) {
+        defer(others || direct.map(r => owner.get(r)));
+        continue;
+      } else if (direct.length === 1) g = owner.get(direct[0]);
+      else if (start) {
+        // Only legacy attempts without a direct report link need the full order history.
+        chains ??= orderChains(store, linker);
+        g = owner.get(chains.byRun.get(u.run)?.fol);
+      }
+      if (!g || g.cmd || !start) {
+        if (numbered || g) defer([g]);
+        continue;
+      }
+      o = g.orders.findLast(x => x.id <= start.id);
+      if (!o || section.get(o) !== part || o.now !== '따름' || o.play > start.play || g.conflict || g.orders[0].was !== '받음') {
+        defer([g]);
+        continue;
+      }
+      if (!plan.has(u.run) || (!numbered && (o.report !== p.report || !direct.includes(o)))) {
+        if (!numbered) candidateOrder.set(u.run, o);
+        defer([g]);
+        continue;
+      }
+      const release = numbered && ids?.length === 1 && last?.length === 0;
+      if ((numbered && o.report !== p.report && (o.id >= p.id || direct.length))
+        || hasOtherOrder(rows, positions.get(start), positions.get(end), g, part, owner, p, possibleBind || release)) {
+        defer([g]);
+        continue;
+      }
+      if (numbered && !sameId) {
+        // A single explicit close can explain the empty end set. This relates the
+        // instruction to the attempt but never assigns its whole result to it.
+        if (release && !others) {
+          const changes = g.orders.filter(r => r.id > start.id && r.id < end.id);
+          const close = changes[0];
+          if (changes.length === 1 && close.oid === ids[0] && close.was === '따름'
+            && ['끝남', '멈춤'].includes(close.now) && close.play >= start.play && close.play <= end.play) order.set(u.run, o);
+        }
+        defer();
+        continue;
+      }
+    }
+    order.set(u.run, o);
+    g.rs.push(u);
+    if (!g.cmd && o.report !== plan.get(u.run).report) { chained.add(u.run); g.chained++; }
   }
-  const cmdRuns = new Map();
-  for (const g of groups.values()) if (g.cmd) {
-    const o = g.orders.find((x) => x.now === '따름') || g.orders[0];
-    for (const u of L.of(g).rs) if (!L.runReport(u)) { if (!cmdRuns.has(u.run)) cmdRuns.set(u.run, []); cmdRuns.get(u.run).push(o); }
-  }
-  for (const [run, os] of cmdRuns) if (os.length === 1 && !order.has(run)) order.set(run, os[0]);
-  // I1 (2026-11-12): an attempt set later while the instruction was still being followed (no order event in its own
-  // report): the 따름 event that opened the span, marked as such. A report that followed two instructions gave none above
-  // and gets none here either.
-  const CH = orderChains(store), chained = new Set();
-  for (const u of L.runs) if (!order.has(u.run) && !byReport.get(L.runReport(u))) { const c = CH.byRun.get(u.run); if (c) { order.set(u.run, c.fol); chained.add(u.run); } }
-  for (const u of L.runs) {
-    const p = (L.planBy.get(L.runReport(u)) || []).find((x) => x.result === 'accepted' && x.goal);
-    if (p) plan.set(u.run, p);
-  }
-  return { order, plan, chained };
+  return { linker, groups, starts, order, plan, step, chained, uncertain, owner, candidateOrder, candidatePlan };
 }
 
-function runDetail(ctx, u, link) {
-  const evs = ctx.store.byRun(u.run);
+function matchingSteps(text, u, start) {
+  const raw = String(text || '').split(/\s*→\s*/);
+  const steps = planSteps(text);
+  if (raw.length !== steps.length || start.count !== u.count) return [];
+  return steps.filter((s, i) => {
+    if (s.do !== u.key.split(':')[0] || s.item !== (u.item || '')) return false;
+    if (s.item && u.key !== s.do + ':' + s.item) return false;
+    if (/#v\d+/.test(raw[i]) || (s.count && s.count !== u.count)) return false;
+    if ([start.mode, u.mode].some(m => m && s.mode && s.mode !== m)) return false;
+    if ([start.where, u.where].some(w => w && s.where && s.where !== w)) return false;
+    if (s.do === 'give' && (!s.where || (u.to && lc(s.where) !== lc(u.to)) || (start.to && lc(s.where) !== lc(start.to)))) return false;
+    if (s.do === 'farm' && u.count > 0 && (!s.mode || s.count !== u.count || /(?:^|\s)count=(?!\d+(?:\s|$))/.test(raw[i]))) return false;
+    return true;
+  });
+}
+
+function hasOtherOrder(rows, begin, end, group, part, owner, initial, possibleBind) {
+  for (let i = begin + 1; i < end; i++) {
+    const r = rows[i];
+    if (r.kind === 'order') {
+      if (owner.get(r) === group) {
+        if (r.now === '밀려남' || (r.now === '따름' && !(group.cmd && r === group.orders[0]))) return true;
+      } else if (r.now === '따름' || r.was === '따름') return true;
+    } else if (r.kind === 'plan_result' && r !== initial && r.result === 'accepted' && ['keep', 'ask', 'set'].includes(r.decision)) {
+      // BindKeepFollow may attach an already-followed order without a state event.
+      if (possibleBind || part.follows.get(r.report)?.some(x => owner.get(x) !== group)) return true;
+    }
+  }
+  return false;
+}
+
+// A crop named in the instruction is not a crop observation. Keep direct hits
+// and key correction intact, including the time limit on every extra source.
+function relatedHarvest(ctx, key, list, before, read) {
+  const m = /^farm:(?:n:)?([^:]+)$/.exec(key);
+  if (!m || list.some(u => u.acts?.some(a => a.act === 'farm.harvest'))) return '';
+  const names = [...allowed(ctx)].filter(k => k.startsWith('o:') && ctx.game?.nodes[k]?.name === m[1]);
+  if (names.length !== 1) return '';
+  const eligible = r => before == null || (Number.isFinite(+before) && beforeOk(ctx, r.t, r.play, +before));
+  const found = [];
+  for (const u of ctx.store.runsByKey('farm')) {
+    if (u.item || !u.acts?.some(a => a.act === 'farm.harvest' && !a.item)) continue;
+    const link = read.links();
+    const o = link.order.get(u.run), p = link.plan.get(u.run);
+    if (!o || !p || link.step.get(u.run)?.mode !== 'harvest') continue;
+    if (!o.named?.includes(names[0]) && !talkNames(ctx.game, o.text).includes(names[0])) continue;
+    const evs = ctx.store.byRun(u.run), start = evs.find(r => r.kind === 'goal_start'), end = ctx.store.row(u.ev);
+    if (![start, o, p, end].every(eligible)) continue;
+    const state = link.owner.get(o).orders.findLast(r => r.id >= o.id && r.id <= u.ev && eligible(r));
+    const hold = evs.find(r => r.kind === 'plan_result' && r.result === 'accepted' && r.decision === 'hold' && r.id < u.ev && eligible(r));
+    const tail = state && state !== o ? ` → ${state.now} e:${state.id}` : '';
+    const why = (hold ? ` · hold e:${hold.id}` : '') + (link.uncertain.has(u.run) ? ' · 실적 귀속 미확정' : '');
+    found.push(`- ${atTime(ctx, u.t1, u.play1)} 지시 e:${o.id} ${o.now}${tail} · 시작 e:${start.id} · 채택 e:${p.id}${why} · 끝 e:${u.ev} ${runLine(ctx, u, true, read)}`);
+  }
+  return found.length ? `\n[관련 실행 · 지시의 품목 ${memName(ctx, names[0])}, 실행 품목 미기록 · 직접 일치에 미포함]\n${found.reverse().join('\n')}` : '';
+}
+
+function recallOptions(ctx, opts) {
+  let link;
+  return { ...opts, wantTiles: opts.wantTiles === true, links: () => (link ??= runLinks(ctx)) };
+}
+
+function runDetail(ctx, u, link, before = null) {
+  const visible = r => before == null || beforeOk(ctx, r.t, r.play, +before);
+  const evs = ctx.store.byRun(u.run).filter(visible);
   const out = [];
   const start = evs.find((r) => r.kind === 'goal_start');
   if (start) out.push(`  · 시작 ${evLine(ctx, start)}`);
   const placed = placedNote(ctx, u);
   if (placed) out.push(`  ${placed.slice(1)}`);
-  const o = link?.order.get(u.run), p = link?.plan.get(u.run);
-  if (o) out.push(`  · 지시${link.chained?.has(u.run) ? '(따르던 중 이어 세운 목표)' : ''} ${evLine(ctx, o)}`);
-  if (p) out.push(`  · 판단 ${evLine(ctx, p)}`);
+  const o = link?.order.get(u.run) || link?.candidateOrder.get(u.run);
+  const p = link?.plan.get(u.run) || link?.candidatePlan.get(u.run);
+  if (o && visible(o) && (!p || visible(p))) {
+    const label = link.candidateOrder.has(u.run) ? (link.owner.get(o).cmd ? '교체 때 닫힌 명령(귀속 미확정)' : '당시 열린 부탁(귀속 미확정)')
+      : link.uncertain.has(u.run) ? '실행 중 종료된 지시(실적 귀속 미확정)' : link.chained.has(u.run) ? '지시(따르던 중 이어 세운 목표)' : '지시';
+    out.push(`  · ${label} ${evLine(ctx, o)}`);
+  } else if (link?.uncertain.has(u.run)) out.push('  · 부탁별 귀속 미확정');
+  if (p && visible(p)) out.push(`  · ${link.candidatePlan.has(u.run) ? '같은 보고(단계 미확정)' : '판단'} ${evLine(ctx, p)}`);
   const downs = evs.filter((r) => r.kind === 'down');
   for (const r of downs.slice(0, DETAIL_DOWNS)) out.push(`  · ${evLine(ctx, r)}`);
   if (downs.length > DETAIL_DOWNS) out.push(`  · 그 밖 쓰러짐 ${downs.length - DETAIL_DOWNS}번({"q":"follow","id":"r:${u.run}","rel":"down"})`);
@@ -481,7 +679,11 @@ function goalGroups(ctx, list) {
   const asc = [...list].sort((a, b) => a.play1 - b.play1), all = [...ctx.store.runs()];
   const s0 = (u) => u.play0 || u.play1 - u.secs;
   const out = []; let cur = [asc[0]], between = new Set(), other = 0;
-  const flush = () => { if (cur.length > 1) out.push({ runs: cur, between: [...between], got: cur.reduce((a, u) => a + (u.got > 0 ? u.got : 0), 0) }); };
+  const flush = () => {
+    if (cur.length < 2) return;
+    const values = cur.map(measuredGot);
+    out.push({ runs: cur, between: [...between], got: values.includes(null) ? null : values.reduce((a, n) => a + n, 0) });
+  };
   for (let i = 1; i < asc.length; i++) {
     const a = cur.at(-1), b = asc[i], gap = s0(b) - a.play1;
     const mid = all.filter((u) => u.key !== a.key && u.sess === a.sess && s0(u) >= a.play1 - 1 && u.play1 <= s0(b) + 1);
@@ -530,7 +732,7 @@ function placedNote(ctx, u) {
 // 2026-11-15: the heard lines follow the same rule (heardSection, heardWindow). The old result is then the result up to
 // the first such header, byte for byte; the front end's cap can count entries per section.
 
-const CHEST_SHOW = 8, EXIT_SHOW = 6, FIND_EXITS = 10, POINT_SHOW = 3, MEM_CELL = 4;
+const CHEST_SHOW = 8, EXIT_SHOW = 6, FIND_EXITS = 10, POINT_SHOW = 3;
 // The outcomes of a taken exit (AITravel Halt texts and exit outcomes) that are kept, in two kinds:
 // - 막힌 길 (the way chosen while exploring did not go through): the outcomes C# ExpBlocked.Outcomes (AIExpCore.cs) counts
 //   as blocked, but the dead end (the second kind below) — "고른 출구가 사라짐" (AITravel: the exit not seen in the analysis
@@ -575,7 +777,7 @@ export function spatial(ctx) {
   else if (own) homes.push([+own[0], +own[1]]);
   for (const e of dead) e.home = homes.some((h) => dist(h, e.x, e.y) <= BASE_DEAD);
   const any = stations.length || ores.length || chests.length || farm.length || water.length || exits.length || avoid.length || sp.seen.size || finds.length;
-  return (ctx._sp = any ? { stations, ores, chests, farm, water, pools, seen: sp.seen, visited: sp.visited, blocked, dead, avoid, finds } : null);
+  return (ctx._sp = any ? { stations, ores, chests, farm, water, pools, seen: sp.seen, blocked, dead, avoid, finds } : null);
 }
 // 희귀 자연 채집물 (design 3.3): a find kind's places remembered now — null when the memory cannot say (not a find kind, the
 // spatial links off, or a memory file that does not keep their places: an older mod's), else the count (0: none now)
@@ -640,14 +842,22 @@ function spatialNear(ctx, xy, rad, sel = null) {
     const zs = S.avoid.filter((z) => dist(xy, z.x, z.y) <= rad + z.r).sort(byDist(xy));
     out.push(...avoidSection(ctx, zs, xy));
   }
-  if (on('visited') && (S.seen.size || S.visited.size)) {
-    const c = cellOfMem(xy), here = S.visited.has(c) ? '서 본 적 있음' : S.seen.has(c) ? '본 적만 있음(서 보지는 않음)' : '본 적 없음';
-    const inCells = (set) => { let n = 0; for (const k of set) { const [cx, cy] = k.split(',').map(Number); if (dist(xy, cx * MEM_CELL + 1.5, cy * MEM_CELL + 1.5) <= rad) n++; } return n; };
-    out.push(...sec('지금 기억 · 가 본 적(4x4 묶음, 때는 남지 않음)', [`이 자리 ${here} · 둘레의 묶음 가운데 서 본 ${inCells(S.visited)}, 본 ${inCells(S.seen)}`]));
+  if (on('visited') && S.seen.size) {
+    const key = `${Math.floor(xy[0])},${Math.floor(xy[1])}`;
+    const here = S.seen.has(key) ? '본 적 있음' : '본 적 없음';
+    const inCells = (set) => {
+      let n = 0;
+      for (const k of set) {
+        const comma = k.indexOf(',');
+        const cx = Number(k.slice(0, comma)), cy = Number(k.slice(comma + 1));
+        if (dist(xy, cx, cy) <= rad) n++;
+      }
+      return n;
+    };
+    out.push(...sec('지금 기억 · 가 본 적(타일 기준, 때는 남지 않음)', [`이 자리 ${here} · 둘레 칸 가운데 본 ${inCells(S.seen)}`]));
   }
   return out;
 }
-const cellOfMem = (xy) => `${Math.floor(xy[0] / MEM_CELL)},${Math.floor(xy[1] / MEM_CELL)}`;
 
 // about o:<thing>: where it is remembered (stations, chests, ores) and the chests it was in when last looked into
 function spatialAbout(ctx, k) {
@@ -780,12 +990,43 @@ function placePoint(ctx, place) {
   return { err: `place는 here·base·core·tile:x,y(타일 좌표)·area:이름 가운데 하나` };
 }
 
-function qNear(ctx, q) {
+// Only the goal ends already inside this near result are candidates. Item or plan overlap keeps
+// a line in play, without asserting that the tasks belonged to the same order.
+function farmFold(ctx, evs, key) {
+  const priority = new Set(), counted = new Set(), items = new Set(), plans = new Set();
+  if (key.includes(':')) items.add(key.slice(5));
+  const candidates = [];
+  let harvest = false;
+  for (const r of evs) {
+    if (r.kind !== 'goal_end') continue;
+    const u = ctx.store.run(r.run);
+    if (!u || typeof u.key !== 'string' || u.key !== r.key || u.ev !== r.id) continue;
+    const [verb, item] = u.key.split(':');
+    if (!Object.hasOwn(GOAL_VERBS, verb)) continue;
+    const ids = [item, u.item, ...(u.acts || []).map((a) => a.item)].filter(Boolean);
+    const plan = u.sess && /^llm:[^#\s]+#\d+$/.test(u.srcRaw) ? u.sess + '|' + u.srcRaw : '';
+    if (verb === 'farm') {
+      priority.add(r);
+      if (u.acts?.some((a) => a.act === 'farm.harvest')) harvest = true;
+      for (const id of ids) items.add(id);
+      if (plan) plans.add(plan);
+    } else if (plan && ids.length) candidates.push({ r, ids, plan });
+  }
+  if (!harvest || !items.size || !plans.size) return null;
+  for (const { r, ids, plan } of candidates) {
+    if (!plans.has(plan) && !ids.some((id) => items.has(id))) counted.add(r);
+  }
+  return counted.size ? { priority, counted } : null;
+}
+
+function qNear(ctx, q, opts) {
+  const { nearFarmKey } = opts;
   const pt = placePoint(ctx, q.place);
   if (pt.err) return { text: pt.err, hits: 0, err: 'place' };
   const rad = q.radius != null && Number.isFinite(+q.radius) && +q.radius >= 0 ? +q.radius : 32;
   const inside = [];
   for (const r of ctx.store.rows()) {
+    if (opts.followKinds && !opts.followKinds.has(r.kind)) continue;
     // a line of talk or a host instruction (chat / order) counts only with the place recorded on it (2026-11-11 기억 연결:
     // the mod writes it from then on); older ones have none and stay out, as before (no place guessed from the other
     // events of their run). The upper LLM's own decisions (plan_result) are not listed by place.
@@ -842,7 +1083,9 @@ function qNear(ctx, q) {
   if (sh?.read.length) notes.push(`(show를 고쳐 읽음: ${sh.read.join(', ')})`);
   if (sh?.unknown.length) notes.push(`(show의 ${sh.unknown.map((x) => `'${x}'`).join(', ')}는 모르는 칸 — 뺌${sel ? '' : ', 남는 칸이 없어 모든 칸을 냄'}; 쓸 수 있는 것: ${NEAR_SHOW.join(', ')})`);
   // I7: many events in the circle (the base and its surroundings) — the main ones, the rest counted
-  const lines = [...notes, ...ext, ...compactLines(ctx, ranked(ctx, evs), '더 작은 radius 또는 {"q":"when","ago_min":[분,분],"kind":"종류"}', WIDE_CAP, keepKind, sel ? { named, dropEmpty: true } : {})];
+  const fold = nearFarmKey && sel?.has('goal') && !sel.has('events') && !sh.unknown.length && evs.length > WIDE_CAP
+    && (q.radius == null || (Number.isFinite(+q.radius) && +q.radius >= 0)) ? farmFold(ctx, evs, nearFarmKey) : null;
+  const lines = [...notes, ...ext, ...compactLines(ctx, ranked(ctx, evs), '더 작은 radius 또는 {"q":"when","ago_min":[분,분],"kind":"종류"}', WIDE_CAP, keepKind, sel ? { named, dropEmpty: true, fold, read: opts } : { read: opts })];
   // B4: the heard lines as B1 sections, after the B1a ones (hits: the B1a entries and every heard line)
   const nB1 = b1Count(b1), heardOn = !sel || sel.has('heard');
   if (heardOn) b1.push(...heardSection(ctx, pt.area ? `${pt.name} — 말한 자리가 이 지역(내 기록의 같은 16칸 묶음 지역으로 추정)` : `${pt.name} 둘레 ${rad}타일 — 말한 자리가 이 둘레`, heard));
@@ -883,7 +1126,7 @@ export function nearShow(v) {
   return { names: names.size ? names : null, unknown, read };
 }
 
-function qWhen(ctx, q) {
+function qWhen(ctx, q, opts) {
   // B12 (memTime on): t — the events and heard lines of that real-time range (with ago_min too: both); without ago_min the
   // whole play range. Off: tRange is null and nothing below reads t.
   const tr = tRange(ctx, q);
@@ -911,6 +1154,7 @@ function qWhen(ctx, q) {
   let tUnk = 0;
   const inTr = !tr ? () => true : (t) => { if (!(t > 0)) { tUnk++; return false; } return inT(tr, t); };
   const list = oneMeal(ctx, ctx.store.rows().filter((r) => inAgo(r) && r.kind !== 'session_start' && r.kind !== 'session_end' && (!kinds || kinds.includes(r.kind)) && inTr(r.t)));
+  opts = { ...opts, visible: r => inAgo(r) && (!tr || inT(tr, r.t)) };
   // B4: the heard lines of the window (not with a kind filter that does not name "heard"), in time order, apart
   // (kind "heard": the people's lines, "notice": the chat window's notices — then every kind, the game's and the command
   // answers too)
@@ -930,7 +1174,7 @@ function qWhen(ctx, q) {
   const g = kinds ? null : goalAt(ctx, gAt);
   const pre = g ? [`(이 구간 앞에 시작해 이어지던 목표) ${evLine(ctx, g)}`] : [];
   // I7: a window without a kind and many lines — the main ones in time order, the rest counted
-  const body = kinds ? list.map((r) => evLine(ctx, r)) : compactLines(ctx, list, '종류만 보려면 같은 구간에 "kind":"fight|plan_result|chat" 등, 또는 더 좁은 ago_min');
+  const body = kinds ? list.map((r) => evLine(ctx, r, opts)) : compactLines(ctx, list, '종류만 보려면 같은 구간에 "kind":"fight|plan_result|chat" 등, 또는 더 좁은 ago_min', WIDE_CAP, keepKind, { read: opts });
   // without a kind (a wide window: the main events are compacted too), the latest HEARD_SHOW of each section and the rest
   // counted with the query that lists them all; with "kind":"heard" / "notice", every one
   // (review-B4 L-4: a notice window that reaches back past the oldest game / command notice kept says how many are gone;
@@ -966,17 +1210,26 @@ function whenKindRead(v, notes) {
   return all ? null : out.join('|');
 }
 
-function qFollow(ctx, q) {
+function qFollow(ctx, q, opts) {
   const id = String(q.id || '');
   const rel = q.rel ? String(q.rel).split(/[|,]/) : null;
+  const kinds = rel && new Set(rel);
+  if (kinds?.has('goal')) kinds.add('goal_end');
+  if (kinds) opts = { ...opts, followKinds: kinds, visible: r => kinds.has(r.kind) };
+  const read = { ...opts, single: true };
+  const showEnd = !kinds || kinds.has('goal_end');
   let m;
   if ((m = id.match(/^e:(\d+)$/))) {
     const r = ctx.store.row(+m[1]);
     if (!r) return { text: `${id} 없음(이 캐릭터의 사건 번호 ${ctx.store.meta().firstId ?? '-'}~${ctx.store.meta().lastId ?? '-'})`, hits: 0, err: 'id' };
+    if (kinds && !kinds.has(r.kind)) {
+      const u = showEnd && r.run && ctx.store.run(r.run);
+      return u ? { text: runLine(ctx, u, false, read), hits: 1 } : { text: `${id} 지정한 관계 없음`, hits: 0 };
+    }
     const al = (r.named || []).length || (LINKS.text && (r.selfNamed || []).length) ? allowed(ctx) : null;
-    const lines = [evLine(ctx, r), ...r.keys.map((k) => `이어짐: ${k} ${keyName(ctx, k)}`), ...(r.about || []).map((k) => `다룬 것: ${k} ${keyName(ctx, k)}`),
+    const lines = [evLine(ctx, r, read), ...r.keys.map((k) => `이어짐: ${k} ${keyName(ctx, k)}`), ...(r.about || []).map((k) => `다룬 것: ${k} ${keyName(ctx, k)}`),
       ...(r.named || []).filter((k) => al.has(k)).map((k) => `말에 나온 것: ${k} ${keyName(ctx, k)}`)];
-    if (r.run) lines.push(`목표 시도: r:${r.run} ${ctx.store.run(r.run) ? runLine(ctx, ctx.store.run(r.run)) : '(진행 중이거나 끝 기록 없음)'}`);
+    if (r.run && showEnd) lines.push(`목표 시도: r:${r.run} ${ctx.store.run(r.run) ? runLine(ctx, ctx.store.run(r.run), false, read) : '(진행 중이거나 끝 기록 없음)'}`);
     // B1b: names in its own words (L10; what it may see only) and the goals of the plan (L11, {"q":"goal","key":"g:…"}
     // opens each), as sections after the old lines
     const sn = LINKS.text ? (r.selfNamed || []).filter((k) => al.has(k)) : [], pk = LINKS.text ? r.planKeys || [] : [];
@@ -986,21 +1239,27 @@ function qFollow(ctx, q) {
     if ((LINKS.spatial || LINKS.text || LINKS.heard) && typeof ctx.store.zoneOf === 'function') {
       const z = ctx.store.zoneOf(r);
       if (z) ij.push(`피할 곳: ${z}`);
-      const nb = r.run ? ctx.store.nearby(r.run) : null;
+      const nb = r.run && showEnd ? ctx.store.nearby(r.run) : null;
       if (nb) ij.push(`r:${r.run} ${nb.known ? `끝날 때 곁: ${nb.names.length ? nb.names.join('·') : '아무도 없음'}` : '곁 기록 없음'}`);
     }
     return { text: lines.join('\n'), hits: 1, b1: [...sec(`내 말 · 이 말에 나온 것 ${sn.length}`, sn.map((k) => `${k} ${keyName(ctx, k)}`)), ...sec(`계획 · 이 판단의 계획에 든 목표 ${pk.length}`, pk.map((k) => `g:${k}`)), ...sec(`이어짐 · 이 사건의 피할 곳·시도 끝 곁 ${ij.length}`, ij)] };
   }
   if ((m = id.match(/^r:(.+)$/))) {
-    const l = ctx.store.byRun(m[1]).filter((r) => !rel || rel.includes(r.kind));
+    const l = ctx.store.byRun(m[1]).filter((r) => !kinds || kinds.has(r.kind));
     if (!l.length) return { text: `${id} 없음`, hits: 0, err: 'id' };
     // I9 (2026-11-12): the talk bound to the attempt is talk said during it, not talk about it — shown apart
     // 검수 1 (고치면 좋을 것): the answer that set this attempt is shown first, marked, not among the talk during it
-    const u = ctx.store.run(m[1]), L = u && !rel ? orderLinker(ctx.store) : null;
-    const setBy = L ? (L.planBy.get(L.runReport(u)) || []).find((x) => x.result === 'accepted' && x.goal) : null;
-    const talk = rel ? [] : l.filter((r) => TALK_KINDS.includes(r.kind) && r !== setBy), acts = l.filter((r) => !talk.includes(r) && r !== setBy);
-    const lines = [...(setBy ? [`(이 시도를 세운 판단) ${evLine(ctx, setBy)}`] : []), ...acts.map((r) => evLine(ctx, r)), ...(talk.length ? [`[그 시도 중에 한 말·판단 ${talk.length} — 그 시도에 관한 말이라는 뜻은 아님]`, ...talk.map((r) => evLine(ctx, r))] : [])];
-    return { text: lines.join('\n'), hits: l.length, b1: nearbySection(ctx, u ? [u] : []) };
+    const u = ctx.store.run(m[1]), link = u && !rel ? opts.links() : null;
+    const setBy = link?.plan.get(u.run), instruction = link?.order.get(u.run);
+    const talk = rel ? [] : l.filter((r) => TALK_KINDS.includes(r.kind) && r !== setBy && r !== instruction);
+    const acts = l.filter((r) => !talk.includes(r) && r !== setBy && r !== instruction);
+    const lines = [];
+    if (setBy) lines.push(`(이 시도를 세운 판단) ${evLine(ctx, setBy)}`);
+    if (instruction) lines.push(`(${link.uncertain.has(u.run) ? '실행 중 종료된 지시, 실적 귀속 미확정' : '이 시도의 지시'}) ${evLine(ctx, instruction)}`);
+    else if (link?.uncertain.has(u.run)) lines.push('(부탁별 귀속 미확정)');
+    for (const r of acts) lines.push(evLine(ctx, r, read));
+    if (talk.length) lines.push(`[그 시도 중에 한 말·판단 ${talk.length} — 그 시도에 관한 말이라는 뜻은 아님]`, ...talk.map((r) => evLine(ctx, r, read)));
+    return { text: lines.join('\n'), hits: l.length, b1: nearbySection(ctx, u && showEnd ? [u] : []) };
   }
   // B4: one heard line ([h:<sess>.<seq>] of the 들은 말 sections): the line, who said it to whom, the names in it
   if (ctx.heard && (m = id.match(/^h:(.+)$/))) {
@@ -1017,20 +1276,21 @@ function qFollow(ctx, q) {
   }
   const t = resolveTarget(ctx, id);
   if (!t.keys.length) return { text: t.err, hits: 0, err: 'target' };
-  if (t.keys[0].startsWith('tile:')) return qNear(ctx, { place: t.keys[0] });
+  if (t.keys[0].startsWith('tile:')) return qNear(ctx, { place: t.keys[0] }, opts);
   // memory relations only: game relations of an o: node are shown by the game query
   const l = oneMeal(ctx, t.keys.flatMap((k) => ctx.store.byKey(k)).filter((r) => !rel || rel.includes(r.kind) || (rel.includes('goal') && r.kind === 'goal_end')));
-  return { text: `${t.keys.map((k) => `${k} ${keyName(ctx, k)}`).join(', ')}의 기억 관계 ${l.length}개(최신 먼저)\n${[...l].sort((a, b) => b.play - a.play).map((r) => evLine(ctx, r)).join('\n')}`, hits: l.length };
+  return { text: `${t.keys.map((k) => `${k} ${keyName(ctx, k)}`).join(', ')}의 기억 관계 ${l.length}개(최신 먼저)\n${[...l].sort((a, b) => b.play - a.play).map((r) => evLine(ctx, r, opts)).join('\n')}`, hits: l.length };
 }
 
-function qGame(ctx, q) {
+function qGame(ctx, q, { autoSpeech = false } = {}) {
   if (!ctx.game) return { text: '게임 자료 없음: game 질의를 할 수 없음', hits: 0, err: 'nodata' };
   const op = q.op;
   if (!['how', 'uses', 'station', 'find', 'rule'].includes(op)) return { text: 'game의 op는 how(얻는 법)·uses(쓰임·효과·세트·업그레이드)·station(제작대 목록)·find(이름·장착 칸·효과 낱말·세트로 찾기)·rule(게임 규칙: 스폰·기지 안전·적 길·벽 부수기, target은 낱말)', hits: 0, err: 'arg' };
   const view = ctx.view;   // never null here
   let target = String(q.target ?? '').trim();
   if (op === 'rule') {   // general game rules: open to every character, target optional (none: the list)
-    const lines = kg.rule(ctx.game, target, view);   // view: the extraction's unverified rules stay developer-only
+    const lines = kg.rule(ctx.game, target, view, { compactMiss: autoSpeech });
+    if (autoSpeech && !lines.length) return { text: '이 낱말에 맞는 공개 규칙 없음', hits: 0 };
     const hits = lines.filter((l) => l.startsWith('r:')).length;
     return { text: [`게임 규칙${target ? ` '${target}'` : ''} (rules.json, 수준: 게임 데이터·웹·사용자·추정)`, ...lines.map((l) => `  ${l}`)].join('\n'), hits };
   }
@@ -1097,12 +1357,13 @@ function gameOne(ctx, op, target, view, listMax = kg.LIST_MAX) {
   return { text: [`${k} ${objName(ctx, k)} (${op}, 이 캐릭터가 본 범위)`, ...lines.map((l) => `  ${l}`), ...(exact ? [] : ruleNote)].join('\n'), hits: lines.length };
 }
 
-function qFind(ctx, q) {
+function qFind(ctx, q, opts) {
   const t = lc(q.text);
   if (!t) return { text: 'find의 text는 비어 있을 수 없음', hits: 0, err: 'arg' };
   // B12 (memTime on): t — the matched events of that real-time range only (the [ ] sections at the end as without it)
   const tr = tRange(ctx, q);
   if (tr?.err) return { text: tr.err, hits: 0, err: 'arg' };
+  if (tr) opts = { ...opts, visible: r => inT(tr, r.t) };
   // spaces do not matter (2026-11-12: "구리검" finds "구리 검" and the other way round)
   const ts = squash(t), inc = (x) => { const s = lc(x); return s.includes(t) || (!!ts && squash(s).includes(ts)); };
   const m2off = (r) => !LINKS.heard && (r.kind === 'avoid_set' || r.kind === 'avoid_clear');   // (memall: off = f1e55448, which read no fields of them)
@@ -1117,7 +1378,7 @@ function qFind(ctx, q) {
   const hw = (h) => inc(h.text) || inc(h.from) || h.toNames.some(inc);
   const heard = [...heardRows(ctx, hw), ...heardExtra(ctx, (h) => inc(h.text), ['game'])].sort(heardOrder);
   b1.push(...heardSection(ctx, `'${String(q.text).replace(/\s+/g, ' ')}' 낱말이 든 것`, heard, HEARD_FIND, '더 좁은 낱말, 또는 {"q":"about","target":"p:말한 이"}·{"q":"when","ago_min":[분,분],"kind":"heard"}', heard.some((x) => x.notice && EXTRA_KINDS.includes(x.h.noticeKind)) ? ctx.heard.lost() : 0));
-  return { text: `${tr ? `(${tHead(tr, tUnk, ctx)} — 사건 줄만 이 구간, 끝의 [ ] 칸은 그대로)\n` : ''}'${q.text}': 관찰 ${obs.length}, 전에 한 말 ${said.length}\n${[...ranked(ctx, obs), ...ranked(ctx, said)].map((r) => evLine(ctx, r)).join('\n')}`, hits: l.length + nB1 + heard.length, b1 };
+  return { text: `${tr ? `(${tHead(tr, tUnk, ctx)} — 사건 줄만 이 구간, 끝의 [ ] 칸은 그대로)\n` : ''}'${q.text}': 관찰 ${obs.length}, 전에 한 말 ${said.length}\n${[...ranked(ctx, obs), ...ranked(ctx, said)].map((r) => evLine(ctx, r, opts)).join('\n')}`, hits: l.length + nB1 + heard.length, b1 };
 }
 
 const Q = { about: qAbout, goal: qGoal, near: qNear, when: qWhen, follow: qFollow, game: qGame, find: qFind };
@@ -1174,13 +1435,20 @@ export function runQuery(ctx, q, opts = {}) {
   try { const r = runQuery0(ctx, q, opts); return { ...r, lines: ctx._lines }; }
   finally { ctx._lines = before; }
 }
-function runQuery0(ctx, q, { sections = true } = {}) {
+function runQuery0(ctx, q, opts = {}) {
+  if (!opts.links) opts = recallOptions(ctx, opts);
+  // A goal may be prepared before an earlier near. Each result is capped
+  // independently, so a completion in one cannot consume another's note.
+  let storeNoted = false;
+  opts = { ...opts, firstStore() { if (storeNoted) return false; storeNoted = true; return true; } };
+  const { sections = true } = opts;
   try {
     if (!q || typeof q !== 'object' || Array.isArray(q)) return { text: '질의는 {"q": 이름, ...} 꼴의 객체', hits: 0, err: 'shape' };
     const f = Q[q.q];
     if (!f) return { text: `모르는 q '${q.q}'. 쓸 수 있는 것: ${QUERY_NAMES.join(', ')}`, hits: 0, err: 'q' };
     const fx = fixFields(q);
-    const r0 = f(ctx, fx.q), r = sections ? withB1(r0) : (({ b1, ...o }) => o)(r0 || {});
+    const r0 = f === qGoal ? qGoal(ctx, fx.q, null, opts) : f(ctx, fx.q, opts);
+    const r = sections ? withB1(r0) : (({ b1, ...o }) => o)(r0 || {});
     // (기억고침묶음 3 (다): a value read another way is said on its own line, after the field names')
     const head = `${fx.notes.length ? `(칸 이름을 고쳐 읽음: ${fx.notes.join(', ')})\n` : ''}${fx.vnotes.length ? `(값을 고쳐 읽음: ${fx.vnotes.join(', ')})\n` : ''}`;
     return head ? { ...r, text: `${head}${r.text}`, ...(fx.notes.length ? { fixed: fx.notes } : {}), ...(fx.vnotes.length ? { fixed_values: fx.vnotes } : {}) } : r;
@@ -1189,7 +1457,7 @@ function runQuery0(ctx, q, { sections = true } = {}) {
 
 // 기억 SQLite B11 (design 2.6; design-v3 3.4-5): the sentences for the new fields (곁, 이어짐), put nowhere yet (the first-call
 // instructions and brief.md are not changed). B12 (D9, design-v3 3.5): t — put into the when line of the first-call
-// instructions (front.mjs OPUS_SYS_1111 / OPUS_SYS_ALL) and of brief.md (bridge.mjs) while memTime is on only (withTimeHelp)
+// instructions (front.mjs QUERY_SYS_1111 / QUERY_SYS_ALL) and of brief.md (bridge.mjs) while memTime is on only (withTimeHelp)
 export const QUERY_HELP = Object.freeze({
   nearby: 'goal·about·follow r: 결과 끝의 [곁 · …] 섹션: 보인 시도마다 끝날 때 10타일 안에 있던 사람(호스트는 "(호스트)"), "아무도 없음", 기록이 없으면 "곁 기록 없음".',
   follow_links: 'follow e: 결과 끝의 [이어짐 · …] 섹션: 그 사건이 다룬 피할 곳과 그 사건이 속한 시도 끝의 곁.',
@@ -1207,20 +1475,68 @@ export function withTimeHelp(text, start) {
 // memsql 읽기 기본 켬 (design (d)): "(11/25 02:07부터)" after a "no record" when the database answers (ctx.dbSince), else nothing
 const noneSince = (ctx) => (ctx.dbSince ? `(${sinceNote(ctx)})` : '');
 
+// A typed goal result is the only source of the focus key. Keep the answers in their original
+// slots so a near before its goal gets the same evidence without running any query twice.
+function farmQueries(ctx, selected, opts) {
+  let near = -1;
+  const goals = [];
+  for (const [i, q] of selected.entries()) {
+    if (!q || q.t != null || q.before != null || q.ago_min != null) return null;
+    if (q.q === 'game') continue;
+    if (q.q === 'near' && near < 0) near = i;
+    else if (q.q === 'goal' || q.q === 'about') goals.push(i);
+    else return null;
+  }
+  if (near < 0 || !goals.length) return null;
+  const results = [];
+  for (const i of goals) results[i] = runQuery(ctx, selected[i], { ...opts, collectFarmKey: true });
+  const key = results[goals[0]].farmKey;
+  if (key && goals.every((i) => results[i].farmKey === key)) {
+    results[near] = runQuery(ctx, selected[near], { ...opts, nearFarmKey: key });
+  }
+  return results;
+}
+
 // Query count is a call-budget policy; result text is never cut to a character budget.
-export function runQueries(ctx, queries, { maxQ = 3, sections = true } = {}) {
+export function runQueries(ctx, queries, { maxQ = 3, sections = true, autoSpeech = false, foldFarmGoals = false, wantTiles = false, farmSummaries = null } = {}) {
   const list = Array.isArray(queries) ? queries : [];
   const log = [], parts = [];
   if (!list.length) return { text: 'recall은 질의 객체 1~3개의 배열(예: [{"q":"about","target":"o:3050"}])', log: [{ q: null, err: 'empty', hits: 0, chars: 0 }] };
   const head = header(ctx);
-  list.slice(0, maxQ).forEach((q, i) => {
-    const r = runQuery(ctx, q, { sections });
-    const t = r.text;
-    parts.push(`(${i + 1}) ${JSON.stringify(q)}\n${t}`);
-    log.push({ q: q?.q ?? null, target: q?.target ?? q?.key ?? q?.place ?? q?.id ?? q?.text ?? null, hits: r.hits, chars: r.text.length, err: r.err || null, ...(r.show ? { show: r.show } : {}) });   // show: the sections a near gave (near-선택조회 규칙 6)
+  const selected = list.slice(0, maxQ), opts = recallOptions(ctx, { sections, autoSpeech, wantTiles });
+  // Only the renderer's new farm progress is excluded from the failure evidence. Keep its offsets
+  // through the query's own joins, even when a host message has exactly the same words.
+  let marker, offset = head.length;
+  const spans = [];
+  if (farmSummaries) {
+    opts.markFarm = value => {
+      marker ??= randomUUID();
+      return marker + value + marker;
+    };
+    opts.unmarkFarm = line => marker ? line.replaceAll(marker, '') : line;
+  }
+  const prepared = autoSpeech && foldFarmGoals ? farmQueries(ctx, selected, opts) : null;
+  selected.forEach((q, i) => {
+    const r = prepared?.[i] ?? runQuery(ctx, q, opts);
+    const title = `(${i + 1}) ${JSON.stringify(q)}\n`;
+    let t = r.text;
+    if (marker && t.includes(marker)) {
+      const pieces = t.split(marker);
+      let pos = offset + 1 + title.length;
+      for (const [j, piece] of pieces.entries()) {
+        if (j % 2) spans.push([pos, pos + piece.length]);
+        pos += piece.length;
+      }
+      t = pieces.join('');
+    }
+    parts.push(title + t);
+    offset += 1 + title.length + t.length;
+    log.push({ q: q?.q ?? null, target: q?.target ?? q?.key ?? q?.place ?? q?.id ?? q?.text ?? null, hits: r.hits, chars: t.length, err: r.err || null, ...(r.show ? { show: r.show } : {}) });   // show: the sections a near gave (near-선택조회 규칙 6)
   });
   if (list.length > maxQ) parts.push(`(질의 ${list.length}개 가운데 앞의 ${maxQ}개만 함. 한 번에 ${maxQ}개까지)`);
-  return { text: `${head}\n${parts.join('\n')}`, log };
+  const text = `${head}\n${parts.join('\n')}`;
+  if (spans.length) farmSummaries.push({ text, spans });
+  return { text, log };
 }
 
 // ---------------------------------------------------------------- prefetch: freeze "here" and relative times at the

@@ -117,9 +117,14 @@ public static partial class BagTidyTests
         string capped = big.KeptLine(x => true, 60f, AIBagTidy.KeptChars, out _);
         Check(capped.Length <= AIBagTidy.KeptChars + 12 && capped.Contains(" 외 ") && big.KeptLine(x => false, 60f, AIBagTidy.KeptChars, out _) == "",
             $"재검수5 stash_kept capped at {AIBagTidy.KeptChars} ({capped.Length} chars, the rest '외 n가지'); nothing in the bag → none");
-        string rep5 = Src("AIPlanner.BagTidy.cs");
-        Check(rep5.Contains("keptLine = led.KeptLine(have.Contains, now, AIBagTidy.KeptChars, out ksig);") && rep5.Contains("FallbackJson = AIBagTidy.PutTopJson(put, esc) + Kept()")
-              && rep5.Contains("PutPartJson = AIBagTidy.PutPart(put, esc),") && rep5.Contains("if (keptLine == \"\" || !led.KeptAlone(ksig, trigger == \"host_said\")) return null;") && rep5.Contains("if (keptLine == \"\") led.KeptEmpty();")
+        string rep5 = Src("AIPlanner.BagTidy.cs"), rg5 = Src("Core/AIReportGear.cs");
+        Check(rep5.Contains("keptRows = led.KeptRows(have.Contains, now, out ksig);")
+              && rep5.Contains("Fallback = BagTidyFallbackKind.PutAndKept, PutRows = BagTidyDraft.CopyRows(put), KeptRows = TakeKept()")
+              && rep5.Contains("Fallback = BagTidyFallbackKind.KeptOnly, KeptRows = TakeKept()")
+              && rep5.Contains("PutRows = BagTidyDraft.CopyRows(put),") && rep5.Contains("KeptRows = TakeKept(),")
+              && rep5.Contains("if (keptRows == null || keptRows.Count == 0 || !led.KeptAlone(ksig, trigger == \"host_said\")) return null;") && rep5.Contains("if (keptRows.Count == 0) led.KeptEmpty();")
+              && rg5.Contains("AIBagTidy.KeptJson(AIBagTidy.KeptLine(draft.KeptRows, AIBagTidy.KeptChars), E)")
+              && rg5.Contains("AIBagTidy.PutTopJson(draft.PutRows, E) + keptJson")
               && rep5.Contains("else if (taken.Count > 0) { led.Carry(S.Plan.KeepsSource, now); var over = led.Add(")
               && rep5.Contains("if (led.KeptReport == report) { if (!taken) led.KeptDropped(); else led.KeptReport = -1; }")
               && Body(rep5, "internal static BagTidyDraft BagTidyGather(").Contains("if (!AITestSwitches.ChestSortActive) return null;"),

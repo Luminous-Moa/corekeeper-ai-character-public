@@ -342,7 +342,7 @@ public sealed partial class GatherScriptState
             {
                 OffAccount(now);
                 if (f.WatchStalled && now - LastStepAt >= P.StallSeconds && now - CommitAt >= P.MinHoldSeconds)
-                { Exclude(CommitKey, now + P.StallExcludeSeconds, "진척 없음(목표 밖 광석)"); ClearCommit(); OffStop(now); }
+                { Defer(CommitKey, now + P.StallExcludeSeconds, DeferKind.OffOreStall, "진척 없음(목표 밖 광석)"); ClearCommit(); OffStop(now); }
             }
         }
         if (!_has || !(_away || now - LastDecisionAt > P.AwaySeconds)) return;
@@ -542,9 +542,14 @@ public sealed partial class GatherScriptState
     {
         var h = _hand; float now = f.Now;
         bool due = h.AskAt >= 0f && !h.AskSent && now - h.AskAt >= P.HandAskSeconds;
-        if (askedNow) { if (h.AskAt >= 0f) h.AskSent = true; return; }
+        if (askedNow)
+        {
+            if (h.AskAt >= 0f && !h.AskSent) { h.AskSent = true; pick.HandAskChanged = true; pick.HandAskAt = h.AskAt; }
+            return;
+        }
         if (!due || !MayAskUpward(f, P)) return;
-        h.AskSent = true;
+        pick.HasPendingReplan = true; pick.PrevReplanAt = LastReplanAt; pick.PrevReplans = Replans;
+        h.AskSent = true; pick.HandAskChanged = true; pick.HandAskAt = h.AskAt;
         pick.Replan = true; LastReplanAt = now; Replans++;
         pick.ReplanReason = $"채집 스크립트 손 규칙: {h.AskText}. {now - h.AskAt:F0}초 동안 목표 물건을 얻지 못함 — {h.AskTail}. 스크립트는 그동안 '{pick.Rule}'(으)로 계속 움직임.";
     }

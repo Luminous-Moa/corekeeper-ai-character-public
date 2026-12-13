@@ -178,11 +178,11 @@ public sealed class AIMemMarks : AIMemRec
     }
 }
 
-// Cells newly seen / stood in (AIMemory: 4x4-tile cells; design 6: the cell size and the coordinate system are named).
+// Cells newly seen in view (1x1 tiles by default; cell size and coordinate system are explicit).
 public sealed class AIMemCells : AIMemRec
 {
-    public string Member, CoordSys = "world", State;   // State: seen | visited
-    public int CellSize = 4;
+    public string Member, CoordSys = "world", State;   // State: seen
+    public int CellSize = 1;
     public List<int> Cells = new List<int>();          // x0, y0, x1, y1, …
     public long ObservedUtc;
     public int EventIndex = -1;
@@ -241,7 +241,8 @@ public sealed class AIMemSnapshot : AIMemRec
     public readonly List<FindSnap> Finds = new List<FindSnap>();
     public bool FindsKept;
     public readonly List<NoDamageSnap> NoDamage = new List<NoDamageSnap>();
-    public readonly List<int> Seen = new List<int>(), Visited = new List<int>();   // cells x0, y0, x1, y1 … (AIMemory.CellSize)
+    public readonly List<int> Seen = new List<int>();   // observed tile coordinates x0, y0, x1, y1 … (Part travel)
+    public int CellSize = 1;
     public readonly List<ExitSnap> Exits = new List<ExitSnap>();
     public int ExitSeq;
     public override string Tag => "snap";
@@ -261,7 +262,7 @@ public sealed class AIMemSnapshot : AIMemRec
         F(sb, FindsKept);
         F(sb, NoDamage.Count); foreach (var n in NoDamage) { F(sb, n.KindName); F(sb, n.KindId); F(sb, n.X); F(sb, n.Y); F(sb, n.Seen); }
         F(sb, Seen.Count); foreach (var c in Seen) F(sb, c);
-        F(sb, Visited.Count); foreach (var c in Visited) F(sb, c);
+        F(sb, CellSize);
         F(sb, Exits.Count); foreach (var x in Exits) { F(sb, x.Key); F(sb, x.Outcome); F(sb, x.Steps); F(sb, x.Visits); F(sb, x.Seq); }
         F(sb, ExitSeq);
     }

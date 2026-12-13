@@ -14,6 +14,8 @@ import * as Q from '../memquery.mjs';
 import * as F from '../front.mjs';
 import { createPlan } from '../plan.mjs';
 import * as kg from '../../knowledge/kg.mjs';
+import { goalFrom } from './goal-fixture.mjs';
+import { eventsFrom } from './events-fixture.mjs';
 
 M.linksFollow(true);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -37,7 +39,7 @@ const ev = [
   E('fight', 300, T(11, 20, 10, 5), { ents: ['enemy:Caveling', 'cell:-5,7', 'area:Slime'], d: { secs: 9, enemies: { Caveling: 1 }, with: [], downs: 0, boss: '', c: C({ cell: '-5,7' }) } }),
   E('goal_start', 1000, T(11, 23, 23, 50), { run: 's1.1', ents: ['item:CopperOre'], src: 'llm', d: { key: 'gather:CopperOre', count: 5, source: 'llm' } }),
   E('down', 1900, T(11, 24, 0, 5), { run: 's1.1', ents: ['enemy:Caveling', 'area:Slime'], d: { cause: '2026-11-24 00:05:00 (-70.0,120.0) 적 근처(Caveling 1.4)', enemies: ['Caveling'], c: C() } }),
-  E('goal_end', 2200, T(11, 24, 0, 10), { run: 's1.1', ents: ['item:CopperOre', 'area:Slime'], d: { run: 's1.1', key: 'gather:CopperOre', item: 'CopperOre', count: 5, outcome: 'blocked', got: 1, secs: 1200, downs: 1, down_by: ['Caveling'], tile: [-71, 121], play0: 1000, play1: 2200, t0: T(11, 23, 23, 50), t1: T(11, 24, 0, 10) } }),
+  E('goal_end', 2200, T(11, 24, 0, 10), { run: 's1.1', ents: ['item:CopperOre', 'area:Slime'], d: { run: 's1.1', key: 'gather:CopperOre', item: 'CopperOre', count: 5, start: 0, outcome: 'blocked', got: 1, secs: 1200, downs: 1, down_by: ['Caveling'], tile: [-71, 121], play0: 1000, play1: 2200, t0: T(11, 23, 23, 50), t1: T(11, 24, 0, 10) } }),
   E('goal_start', 3000, T(11, 24, 10, 0), { run: 's1.2', ents: ['item:TinOre', 'cell:-2,3'], src: 'llm', d: { key: 'gather:TinOre', count: 3, source: 'llm' } }),
   E('goal_end', 4800, T(11, 24, 10, 30), { run: 's1.2', ents: ['item:TinOre'], d: { run: 's1.2', key: 'gather:TinOre', item: 'TinOre', count: 3, outcome: 'completed', got: 3, secs: 1800, play0: 3000, play1: 4800 } }),
   E('goal_start', 5000, T(11, 24, 11, 0), { run: 's1.3', ents: ['item:IronOre'], src: 'llm', d: { key: 'gather:IronOre', count: 2, source: 'llm' } }),
@@ -196,10 +198,10 @@ ok(!('lines' in L0) && Array.isArray(L1.lines) && L1.lines.length === 10 && ev5.
 // ---------------------------------------------------------------- 6. the t sentence (D9): first call, brief
 console.log('6. the t sentence');
 const help = Q.QUERY_HELP?.t || '';
-const s0 = F.opusSystem('Claude'), s1 = safe(() => F.opusSystem('Claude', { time: true })), a0s = F.opusSystemAll('Claude'), a1s = safe(() => F.opusSystemAll('Claude', { time: true }));
+const s0 = F.querySystem('Claude'), s1 = safe(() => F.querySystem('Claude', { time: true })), a0s = F.querySystemAll('Claude'), a1s = safe(() => F.querySystemAll('Claude', { time: true }));
 const whenLine = (s) => s.split('\n').find((l) => l.startsWith('- {"q": "when"')) || '';
 ok(help.length > 40 && help.includes('절대 시각만') && help.includes('목차 머리의 지금 시각') && !s0.includes(help) && !a0s.includes(help) && whenLine(s1).endsWith(`. ${help}`) && whenLine(a1s).endsWith(`. ${help}`)
-  && s1.replace(`. ${help}`, '') === s0 && a1s.replace(`. ${help}`, '') === a0s, 'OPUS_SYS_1111 / OPUS_SYS_ALL: the when line ends with QUERY_HELP.t only with time; without it the same bytes', whenLine(a1s));
+  && s1.replace(`. ${help}`, '') === s0 && a1s.replace(`. ${help}`, '') === a0s, 'QUERY_SYS_1111 / QUERY_SYS_ALL: the when line ends with QUERY_HELP.t only with time; without it the same bytes', whenLine(a1s));
 const brief = fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8'), b1 = safe(() => Q.withTimeHelp(brief, '- when ago_min:'));
 ok(typeof b1 === 'string' && b1 !== brief && (b1.split('\n').find((l) => l.startsWith('- when ago_min:')) || '').endsWith(`. ${help}`) && b1.replace(`. ${help}`, '') === brief && b1.split(help).length === 2, 'brief.md: the when line gets the sentence once (bridge.mjs briefMode with MEM_TIME), the rest the same');
 { // the prompt selection splits the brief with the sentence as it does without (bridge.mjs gives it briefMode's text)
@@ -209,9 +211,9 @@ ok(typeof b1 === 'string' && b1 !== brief && (b1.split('\n').find((l) => l.start
   const sel = (s) => safe(() => s.select({ report: { trigger: 'host_said', chat: [{ host: true, from: 'Luminous', text: '@Claude 어제 뭐 했어?' }] }, name: 'Claude', recall: true }).brief) || '';
   ok(s0.brief.ok && s1.brief.ok && !sel(s0).includes(help) && sel(s1).includes(help) && sel(s1).replace(`. ${help}`, '') === sel(s0), 'prompt selection: the brief with the t sentence splits as before; the selected brief = the old one plus the sentence');
 }
-const sysOn = F.opusParts(on, 'Claude', '구리 어디서 캤어?', { all: true }).system, sysOff = F.opusParts(off, 'Claude', '구리 어디서 캤어?', { all: true }).system;
-ok(sysOn.includes(help) && !sysOff.includes(help) && F.opusParts(on, 'Claude', 'x', {}).system.includes(help) && F.situationParts(on, 'Claude', { trigger: 'goal_done' }).system.includes(help), 'the front\'s parts follow ctx.memTime (speech old / new, situation)');
-ok(F.opusParts(on, 'Claude', 'x', { all: true }).turn.startsWith('지금 11/24(화) 14:02\nmemory_index ('), 'the first-call turn starts with the index\'s now line (on)');
+const sysOn = F.queryParts(on, 'Claude', '구리 어디서 캤어?', { all: true }).system, sysOff = F.queryParts(off, 'Claude', '구리 어디서 캤어?', { all: true }).system;
+ok(sysOn.includes(help) && !sysOff.includes(help) && F.queryParts(on, 'Claude', 'x', {}).system.includes(help) && F.situationParts(on, 'Claude', { trigger: 'goal_done' }).system.includes(help), 'the front\'s parts follow ctx.memTime (speech old / new, situation)');
+ok(F.queryParts(on, 'Claude', 'x', { all: true }).turn.startsWith('지금 11/24(화) 14:02\nmemory_index ('), 'the first-call turn starts with the index\'s now line (on)');
 
 // ---------------------------------------------------------------- 7. plan.mjs: ctx.memTime and plan.jsonl
 console.log('7. plan.mjs');
@@ -266,7 +268,7 @@ ok(ppOn.text === ppOff.text && ppOff.dropped === 15, 'on, about p: — the "- " 
 const fpart = ['(1) {"q":"find","text":"동굴"}', "'동굴': 관찰 12, 전에 한 말 8", ...run20.flat()].join('\n');
 const fOn = F.capEntries(fpart, 'find', 6, true, F.ENTRY_MAX, { top: 1, bins: 3, now: NOW }), fOff = F.capEntries(fpart, 'find', 6);
 ok(fOff.text !== fOn.text && (fOn.text.match(/\(그 밖 \d+개는 줄임 — 빠진 때/g) || []).length === 2 && fOn.dropped === fOff.dropped, 'find: 관찰 and 전에 한 말 each spread apart (two "(그 밖 …)" lines with their ranges), the same count kept as off');
-// the front end to end: memFrontNew on, about:5 — the block of an Opus about query (memTime off: the newest 5; on: spread)
+// the front end to end: memFrontNew on, about:5 — the block of a generated about query (memTime off: the newest 5; on: spread)
 const gdir = path.join(ROOT, W, 'gemini'); fs.mkdirSync(gdir, { recursive: true });
 let gid = 0; const GE = (play, t) => JSON.stringify({ id: ++gid, sess: 's', t, play, world: W, char: 'gemini', kind: 'fight', run: null, ents: ['enemy:Caveling', 'cell:-5,7', 'area:Slime'], src: 'game', d: { secs: 5, enemies: { Caveling: 1 }, with: [], downs: 0, boss: '' } });
 fs.writeFileSync(path.join(gdir, 'events.jsonl'), Array.from({ length: 30 }, (_, i) => GE(1000 + i * 600, NOWs - (29 - i) * day / 3)).join('\n') + '\n');
@@ -275,7 +277,8 @@ const LOGS2 = path.join(ROOT, 'logs'); fs.mkdirSync(LOGS2, { recursive: true });
 const frontBlock = async (time) => {
   const c = M.context({ root: ROOT, world: W, member: 'gemini', game, tile: null }); c.recvAt = NOW; if (time) c.memTime = true;
   const f = F.createFront({ logsDir: LOGS2, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_N: 'about:5' }, cfg: { memTimeCut: { top: 2, bins: 3 } }, gate: async () => ({ ok: true, pPast: 0.9, pGame: 0, ms: 1, ps: { past: 0.9 } }), call: async () => ({ ok: true, text: JSON.stringify({ recall: [{ q: 'about', target: 'o:3050' }] }), ms: 5, err: '' }) });
-  return (await f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 1, ctx: c, report: { trigger: 'host_said', chat: [{ from: 'Luminous', host: true, new: true, text: '@Gemini 동굴인이랑 언제 싸웠지?' }] } })).block;
+  const rep = { trigger: 'host_said', chat: [{ from: 'Luminous', host: true, new: true, text: '@Gemini 동굴인이랑 언제 싸웠지?' }] };
+  return (await f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 1, ctx: c, report: rep, goalFacts: goalFrom(rep), eventsFacts: eventsFrom(rep) })).block;
 };
 const bOff = await frontBlock(false), bOn = await frontBlock(true);
 const ids = (b) => [...b.matchAll(/^\[e:(\d+)\]/gm)].map((m) => +m[1]);

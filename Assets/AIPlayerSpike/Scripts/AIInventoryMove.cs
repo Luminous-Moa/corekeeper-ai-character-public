@@ -3,7 +3,7 @@ using Unity.Mathematics;
 
 public sealed class AIInventoryMove
 {
-    public string mode, key, label;
+    public string mode, key, normalizedKey, label;
     public Entity fromEntity, toEntity;
     public int from = -1, to = -1, count = 1;
     public ContainedObjectsBuffer beforeFrom, beforeTo;
@@ -29,6 +29,7 @@ public sealed class AIInventoryMove
     public int errandVariation = -1, errandRemembered = -1;
     public int errandSlot = -1, errandDur = -1;   // 안 쓰는 물건 정리 X7b (design 5-2): a take of one marked chest slot (relative to the chest's start) and its durability (-1: by name, as before)
     public bool unconfirmedNamed;                 // true when a direct-named take opened an unconfirmed chest and may clamp down to available count
+    public bool silentFailure;                    // background base-plan chest take: failures never overwrite active goal errands or upper recent_failures
 
     // Builds the Unity-free classification input from this confirmed inventory move.
     internal InventoryMoveSlotInfo ToSlotInfo(Entity player, bool beforeFromHasDurability, bool beforeToHasDurability)

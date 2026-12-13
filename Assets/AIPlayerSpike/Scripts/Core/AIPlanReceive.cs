@@ -5,7 +5,7 @@ using System.Collections.Generic;
 public static class AIPlanReceive
 {
     // 지킬 것 1: step 1 is checked against the world again after P1 · P2 when it was only short (not cut) or P2 put a step first
-    public static bool Recheck(bool craftOn, bool firstShort, bool inserted) => craftOn && (firstShort || inserted);
+    public static bool Recheck(bool firstShort, bool inserted) => firstShort || inserted;
 
     // 지킬 것 4: after that check — no error: start Plan.Current; any error (short or not): taken all the same, held at it
     public enum Branch { Start, Hold }

@@ -103,14 +103,21 @@ public sealed class GearJudged
     // their records are left as they are (looked at again next time), never taken as 'gone'
     public List<string> Look(IList<GearPiece> pieces, string bagOf, bool chestsRead, ICollection<string> unusedChests, long unix, ICollection<string> unread = null)
     {
-        var ev = new List<string>();
+        var notes = LookNotes(pieces, bagOf, chestsRead, unusedChests, unix, unread);
+        var ev = new List<string>(notes.Count);
+        for (int i = 0; i < notes.Count; i++) ev.Add(FormatCleared(notes[i]));
+        return ev;
+    }
+
+    public List<GearMarkClearedNote> LookNotes(IList<GearPiece> pieces, string bagOf, bool chestsRead, ICollection<string> unusedChests, long unix, ICollection<string> unread = null)
+    {
+        var ev = new List<GearMarkClearedNote>();
         pieces = pieces ?? new List<GearPiece>();
         var at = new Dictionary<string, GearPiece>(StringComparer.Ordinal);
         foreach (var p in pieces) if (p != null && p.At != GearAt.Worn) at[p.Key] = p;
         var keys = new List<string>(_m.Keys);
         var taken = new HashSet<string>(StringComparer.Ordinal); foreach (var k in keys) taken.Add(k);
         bool bagRead = bagOf != null && (unread == null || !unread.Contains(bagOf));
-        // the slot a record follows its piece to (L3-2; X7a HEAD H4 for marks; X7b a chest mark within its chest): null none
         GearPiece Follow(string k, JudgedEntry e, bool bag, bool mark, string notSlotKey)
         {
             var kp = Parts(k); if (kp.Length < 4) return null;
@@ -136,22 +143,23 @@ public sealed class GearJudged
             bool bag = bagRead && IsBagOf(k, bagOf), chest = chestsRead && k.StartsWith("chest:", StringComparison.Ordinal) && (unread == null || !unread.Contains(ChestOf(k)));
             if (!bag && !chest) continue;
             var e = _m[k];
-            if (chest && unusedChests != null && unusedChests.Contains(ChestOf(k))) { _m.Remove(k); continue; }   // in [안 씀]: done (4-4)
+            if (chest && unusedChests != null && unusedChests.Contains(ChestOf(k))) { _m.Remove(k); continue; }
             bool mark = e.Value == Judge.Unused || e.Value == Judge.Share;
             bool use = e.Value == Judge.Use || e.Value == Judge.UseShared || e.Value == Judge.UseTaken || e.Value == Judge.UseNoAnswer;
             bool follows = bag && (use || mark) || chest && e.Value == Judge.Unused;
             if (!at.TryGetValue(k, out var p))
             {
-                // L3-2: a 씀 record of a bag piece follows it to another slot (item · variation the same, durability ≤ Dur, not another record's);
-                // the nearest durability first. Not found: left (30 days)
-                // X7a (HEAD 결정, design 3.4 H4 — review-2 하-4): a 안씀 / 나눔 mark of a bag piece follows it the same way (the hand and the chosen
-                // hands left out: 5-1), then is checked below (durability down → taken back as 씀). Not found → the mark goes with an event, and
-                // the piece is asked again at the next report. X7b (5-2 · 5-3): a chest mark follows within its chest (the three the same), else goes
                 if (!follows) continue;
                 var to = Follow(k, e, bag, mark, null);
                 if (to == null)
                 {
-                    if (mark) { var kp = Parts(k); ev.Add($"gear: {(kp.Length >= 4 ? kp[kp.Length - 2] : "")} {Where(k)} 표시 지움 — 그 칸에도 다른 칸에도 없음(다음 보고에서 다시 물음)"); _m.Remove(k); taken.Remove(k); }
+                    if (mark)
+                    {
+                        var kp = Parts(k);
+                        TryKeySlot(k, out bool atBag, out int slot);
+                        ev.Add(new GearMarkClearedNote(GearClearReason.Gone, kp.Length >= 4 ? kp[kp.Length - 2] : "", atBag, slot));
+                        _m.Remove(k); taken.Remove(k);
+                    }
                     continue;
                 }
                 _m.Remove(k); taken.Remove(k); _m[to.Key] = e; taken.Add(to.Key); e.SeenUnix = unix;
@@ -161,12 +169,14 @@ public sealed class GearJudged
             e.SeenUnix = unix;
             if (p.Max > 0 && p.Amount > e.Dur)
             {
-                // another piece in that slot (or repaired). 고침 2 (code-review-3 하-5, HEAD H4): a mark first looks for its own piece elsewhere (the
-                // hotbar swapped the slots) — found: it follows (then checked below); else the record goes (a mark too — 5-3)
                 var to = mark && follows ? Follow(k, e, bag, true, k) : null;
                 if (to == null)
                 {
-                    if (mark) ev.Add($"gear: {p.Item} {Where(k)} 표시 지움 — 다른 조각");
+                    if (mark)
+                    {
+                        TryKeySlot(k, out bool atBag, out int slot);
+                        ev.Add(new GearMarkClearedNote(GearClearReason.OtherPiece, p.Item, atBag, slot));
+                    }
                     _m.Remove(k); continue;
                 }
                 _m.Remove(k); taken.Remove(k); _m[to.Key] = e; taken.Add(to.Key);
@@ -174,7 +184,8 @@ public sealed class GearJudged
             }
             if (p.Max > 0 && p.Amount < e.Dur && mark && bag)
             {
-                ev.Add($"gear: {p.Item} {Where(k)} 표시 뒤 씀 — 옮기지 않음");   // 4-4 '늘 하는 것': used since the mark
+                TryKeySlot(k, out bool atBag, out int slot);
+                ev.Add(new GearMarkClearedNote(GearClearReason.UsedSinceMark, p.Item, atBag, slot));
                 e.Value = Judge.Use; e.By = "표시 뒤 씀"; e.Unix = unix;
             }
         }
@@ -182,7 +193,34 @@ public sealed class GearJudged
         foreach (var k in new List<string>(_m.Keys)) if (unix - _m[k].SeenUnix > ForgetSeconds) _m.Remove(k);
         return ev;
     }
-    static string Where(string key) { var p = Parts(key); return p.Length >= 4 ? (key.StartsWith("bag:", StringComparison.Ordinal) ? $"가방 칸 {p[1]}" : $"상자 칸 {p[p.Length - 3]}") : ""; }
+
+    static void TryKeySlot(string key, out bool atBag, out int slot)
+    {
+        var p = Parts(key);
+        if (p.Length < 4) { atBag = false; slot = -1; return; }
+        atBag = key.StartsWith("bag:", StringComparison.Ordinal);
+        string raw = atBag ? p[1] : p[p.Length - 3];
+        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out slot)) slot = -1;
+    }
+
+    public static string FormatCleared(GearMarkClearedNote n)
+    {
+        if (n == null) return "";
+        string where = n.Slot < 0 ? "" : (n.AtBag ? $"가방 칸 {n.Slot}" : $"상자 칸 {n.Slot}");
+        switch (n.Reason)
+        {
+            case GearClearReason.Gone:
+                return $"gear: {n.Item} {where} 표시 지움 — 그 칸에도 다른 칸에도 없음(다음 보고에서 다시 물음)";
+            case GearClearReason.OtherPiece:
+                return $"gear: {n.Item} {where} 표시 지움 — 다른 조각";
+            case GearClearReason.UsedSinceMark:
+                return $"gear: {n.Item} {where} 표시 뒤 씀 — 옮기지 않음";
+            case GearClearReason.Guarded:
+                return $"gear: {n.Item} {where} 표시 지움 — 손·고른 손·하나뿐인 도구·정리 운반이라 옮기지 않음";
+            default:
+                return "";
+        }
+    }
 
     // ---- the file: {"v":1,"pieces":{"<key>":{"v":"씀","dur":12,"kind":"MiningPick","best":40,"asks":0,"asked":0,"unix":0,"seen":0,"by":""}}}
     public string Write()
@@ -220,6 +258,25 @@ public sealed class GearJudged
 // 고침 2 (code-review-2 중-3): the world's judged ledger as the game side keeps it — the ledger, its world, a file of another form (kept in memory
 // only, never saved over), a change not saved yet, the next read after a failure, and the asking member's lease. Reset: another world (or
 // the same one read again after a failure) starts every per-world value again — a memory-only or dirty mark of one world never reaches another
+public enum GearClearReason { Gone = 0, OtherPiece = 1, UsedSinceMark = 2, Guarded = 3 }
+
+// Immutable structured fact for a cleared gear mark event.
+public sealed class GearMarkClearedNote
+{
+    public GearClearReason Reason { get; }
+    public string Item { get; }
+    public bool AtBag { get; }
+    public int Slot { get; }
+
+    public GearMarkClearedNote(GearClearReason reason, string item, bool atBag, int slot)
+    {
+        Reason = reason;
+        Item = item ?? "";
+        AtBag = atBag;
+        Slot = slot;
+    }
+}
+
 public sealed class GearJudgedSlot
 {
     public GearJudged J; public string World; public bool MemoryOnly, Dirty; public long RetryMs;

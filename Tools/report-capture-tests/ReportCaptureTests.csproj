@@ -11,12 +11,14 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="Stubs.cs" />
+    <Compile Include="TestCaptureInputs.cs" />
     <Compile Include="CaptureTests.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AISmelt.Facts.cs" Link="Production/AISmelt.Facts.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AICook.Facts.cs" Link="Production/AICook.Facts.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIReportWorld.Facts.cs" Link="Production/AIReportWorld.Facts.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIGearState.cs" Link="Production/AIGearState.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIMaintenance.Facts.cs" Link="Production/AIMaintenance.Facts.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIReportObsGather.cs" Link="Production/AIReportObsGather.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/**/*.cs" LinkBase="Core" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIExpCore.cs" Link="Production/AIExpCore.cs" />
     <Reference Include="Unity.Mathematics"><HintPath>$(GameManaged)\Unity.Mathematics.dll</HintPath><Private>true</Private></Reference>

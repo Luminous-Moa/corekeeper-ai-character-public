@@ -1,0 +1,753 @@
+using System;
+using System.Collections.Generic;
+using System.Text.Json;
+using Unity.Entities;
+using Unity.Mathematics;
+using UnityEngine;
+
+internal static class ScriptExecutionTests
+{
+    static World W => Harness.World;
+    static Entity Player => Harness.Player;
+    static void Gather()
+    {
+        Harness.Reset();
+        AIPlanner.Auto = true;
+        AIGoals.SetGoal(W, Player, GoalKind.Gather, ObjectID.CopperOre, "구리", 20, "llm:gemini#1");
+    }
+    static bool Start(float now, bool running = false)
+    {
+        Time.frameCount++;
+        return AIBrain.RunGuardWatchAndPrepareForTest(W, Player, now, 100, running);
+    }
+    static void Finish(float now)
+    {
+        for (int i = 0; i < 30 && AIBrain.HasActivePreparationForTest; ++i)
+        {
+            Time.frameCount++;
+            Time.realtimeSinceStartup = now;
+            AIBrain.RunStepPreparationForTest(W, Player, now);
+        }
+        if (AIBrain.HasActivePreparationForTest) throw new InvalidOperationException("Preparation did not finish");
+    }
+    static AICandidate Ore() => new AICandidate { kind = "mine", key = "mine:2,0", tile = new int2(2, 0),
+        progress = true, itemId = ObjectID.CopperOre, desc = "구리 광맥" };
+    static void Select(float now, params AICandidate[] rows)
+    {
+        Time.realtimeSinceStartup = now;
+        var prep = new AIBrain.Preparation { Candidates = new List<AICandidate>(rows) };
+        AIBrain.RunCompletePrepForTest(W, Player, now, prep);
+    }
+
+    internal static void Run(Action<bool, string> check)
+    {
+        Gather();
+        Select(10, Ore());
+        bool scheduled = AIBrain.HasPendingChoices && AIBody.Current == null;
+        AIBrain.ApplyPicksForTest(10.1f);
+        check(scheduled && AIBody.Current?.Key == "mine:2,0" && !AIBrain.HasPendingChoices && AIPlanner.Replans == 0,
+            "gather picks the matching ore and starts it on the next tick");
+        Gather();
+        Select(10, Ore());
+        AIGathering.LimitBlock = "상한에 닿음";
+        AIBrain.ApplyPicksForTest(10.1f);
+        check(AIBody.Current == null && !AIBrain.HasPendingChoices && AIBrain._needCall && AIGoals.Goal.IsReal,
+            "a newly observed limit revokes a real gather pick at recheck");
+
+        Gather();
+        Select(12);
+        bool blocked = AIGoals.Observation.Contains("목표 진척 후보 없음") && AIPlanner.Replans == 0;
+        AIBrain.ApplyPicksForTest(12.1f);
+        AIPlanner.CompleteTransport();
+        Select(14.2f);
+        AIBrain.ApplyPicksForTest(14.3f);
+        check(blocked && AIPlanner.Replans == 1 && AIBrain.RetryAtForTest > 14.3f
+            && AIGoals.Goal.IsReal && AIBody.Current == null && !AIPlanner.Pending,
+            "empty gather observations leave one script stall report and a retry");
+
+        Harness.Reset();
+        AIGoals.SetGoal(W, Player, GoalKind.Craft, ObjectID.CopperBar, "구리 주괴", 2, "llm:gemini#1");
+        Select(9, new AICandidate { kind = "craft", key = "craft:CopperBar", itemId = ObjectID.CopperBar, progress = true, desc = "제작" });
+        bool craft = AIBrain.LastCraftDecisionForTest?.Index == 0 && AIBrain.HasPendingChoices;
+        AIBrain.ApplyPicksForTest(9.1f);
+        check(craft && AIBody.Current?.Key == "craft:CopperBar" && !AIBrain.HasPendingChoices,
+            "the craft owner selects the exact row with the production defaults");
+        MeaningsFromStructure(check);
+        RetreatAndReturn(check);
+        FailureRecovery(check);
+        BuildFallbackImmediateReportOrder(check);
+        BreachAfterGoal(check);
+        EventOwnership(check);
+        CombatIssueOrder(check);
+        IdleAndTidy(check);
+        Motion(check);
+        FarmHandover(check);
+    }
+
+    // The gather rules read the candidate's healing and explosive-wall fields; the same words with the opposite field change the pick.
+    static void MeaningsFromStructure(Action<bool, string> check)
+    {
+        foreach (bool overTime in new[] { true, false })
+        {
+            Gather();
+            var eat = new AICandidate { kind = "eat", key = "eat:HeartBerry", itemId = ObjectID.HeartBerry, healOverTime = overTime,
+                desc = overTime ? "" : "먹기 — HeartBerry 하나: 20초 동안 체력 회복(값 21), 배고픔 +10, 가방에 1개." };
+            var prep = new AIBrain.Preparation { Candidates = new List<AICandidate> { Ore(), eat } };
+            prep.Observation.health = 20; prep.Observation.maxHealth = 100; prep.Observation.hunger = 90;
+            AIBrain.RunCompletePrepForTest(W, Player, 10, prep);
+            string rule = AIBrain.GatherRuleForTest, key = AIBrain.GatherRowKeyForTest;
+            check(overTime ? rule == StepHealRule.LowRule && key == eat.key : rule != StepHealRule.LowRule && key == "mine:2,0",
+                (overTime ? "an eat row with healOverTime and empty words" : "an eat row with healing words but no healOverTime")
+                + " at 20/100 health: " + rule + " " + key);
+        }
+        foreach (bool marked in new[] { true, false })
+        {
+            Gather();
+            var near = new AICandidate { kind = "mine", key = "mine:2,0", tile = new int2(2, 0), progress = true, itemId = ObjectID.CopperOre,
+                explosiveWall = marked, desc = marked ? "구리 광맥" : "구리 광맥" + AIWallRisk.Text(true) };
+            var far = new AICandidate { kind = "mine", key = "mine:6,0", tile = new int2(6, 0), progress = true, itemId = ObjectID.CopperOre, desc = "구리 광맥" };
+            Select(10, near, far);
+            string key = AIBrain.GatherRowKeyForTest;
+            check(marked ? key == far.key : key == near.key,
+                (marked ? "a mine row with explosiveWall and plain words is passed over" : "a mine row with the hazard words but no explosiveWall is taken") + ": " + key);
+        }
+        Gather();
+        var group = new AICandidate { kind = "gather_group", key = "gather:mine:2,0|mine:3,0", tile = new int2(2, 0), progress = true, itemId = ObjectID.CopperOre,
+            resources = new[] { "CopperOre@2,0", "CopperOre@3,0" }, explosiveWall = true, desc = "보이는 같은 종류 2대상 묶음 채집" };
+        var plain = new AICandidate { kind = "mine", key = "mine:9,0", tile = new int2(9, 0), progress = true, itemId = ObjectID.CopperOre, desc = "구리 광맥" };
+        Select(10, group, plain);
+        check(AIBrain.GatherRowKeyForTest == plain.key, "a gather group whose member wall is explosive is passed over by its field: " + AIBrain.GatherRowKeyForTest);
+    }
+
+    static void RetreatAndReturn(Action<bool, string> check)
+    {
+        foreach (string kind in new[] { "retreat", "away" })
+        {
+            Gather();
+            var escape = new AICandidate { kind = kind, key = kind == "away" ? "away:near" : "retreat:4,0",
+                tile = new int2(4, 0), desc = "물러나기" };
+            var job = new AIBrain.Preparation { Candidates = new List<AICandidate> { Ore(), escape } };
+            job.Observation.health = 30;
+            job.Observation.enemies.Add(new SeenEnemy { entity = new Entity { Index = 21 }, dist = 5 });
+            AIBrain.RunCompletePrepForTest(W, Player, 10, job);
+            bool danger = AIBrain.GatherRuleForTest == "R1-위급물러남";
+            AIBrain.ApplyPicksForTest(10.1f);
+            var started = AIBody.Current;
+            job.Observation.enemies.Clear();
+            job.Observation.health = 80;
+            job.Candidates.Add(new AICandidate { kind = "continue", key = escape.key, run = started?.Run ?? 0 });
+            AIBrain.RunCompletePrepForTest(W, Player, 11, job);
+            bool kept = AIBrain.GatherRuleForTest == "R1-물러남유지";
+            AIBrain.ApplyPicksForTest(11.1f);
+            kept &= AIBody.Current == started;
+            AIBrain.RunCompletePrepForTest(W, Player, 15, job);
+            AIBrain.ApplyPicksForTest(15.1f);
+            check(danger && started?.Key == escape.key && kept && AIBody.Current?.Key == "mine:2,0"
+                && AIGoals.Goal.kind == GoalKind.Gather && AIPlanner.Replans == 0,
+                "R1 starts " + kind + ", keeps it through the minimum hold, then returns to ore after recovery");
+        }
+    }
+
+    static void FailureRecovery(Action<bool, string> check)
+    {
+        Gather();
+        var old = new ProbeSkill("mine:old");
+        AIBody.StartSkill(W, Player, old, 1);
+        var reason = new InvalidOperationException("injected gathering observation fault");
+        AIApproachRules.BeforeFacts = () => throw reason;
+        bool retries = true, deliveries = true;
+        for (int i = 1; i <= 4; ++i)
+        {
+            float now = 10 + 4 * i;
+            AIBrain.SeedPending();
+            retries &= Start(now, true);
+            Finish(now);
+            retries &= AIBrain.BuildFailedCount == i && AIBrain.LastBuildException == reason
+                && !AIBrain.HasPendingChoices && AIBrain.RetryAtForTest == now + AIBrain.Settings().waitSeconds
+                && AIBrain._needCall && !Start(AIBrain.RetryAtForTest - 0.01f, true)
+                && AIGoals.Goal.IsReal && AIBody.Current == old;
+            int expected = i < 3 ? 0 : 1;
+            deliveries &= AIPlanner.Replans == expected && AIPlayerSpikeMod.ErrorReplies == expected && !AIPlanner.Pending;
+            if (i == 3)
+            {
+                deliveries &= AIPlanner.InFlightEventRecordsForTest().FindAll(e =>
+                    e.Kind == EventKind.SessionFlow && e.SubKind == (int)SessionEventKind.BuildFallback).Count == 1
+                    && AIPlanner.LastRequestBody != null && AIPlanner.LastRequestBody.Contains("선택지 준비 3번 연속 실패");
+                AIPlanner.CompleteTransport();
+            }
+        }
+        check(retries && AIGoals.Observation.Contains("목표 진척 후보 없음"),
+            "complete gather failure preserves the exception, running work and retry deadline through four attempts");
+        check(deliveries, "only the third consecutive failure notifies the host and sends one upper request");
+        AIApproachRules.BeforeFacts = null;
+        bool resumed = Start(30, true);
+        Finish(30);
+        check(resumed && AIBrain.BuildFailedCount == 0 && AIBrain.HasPendingChoices && AIBody.Current == old,
+            "the next successful preparation clears the failure streak before applying the new choice");
+
+        foreach (var scenario in new[] { "progress", "combat", "revision", "catalog", "craft", "empty" })
+        {
+            Gather();
+            if (scenario == "craft")
+                AIGoals.SetGoal(W, Player, GoalKind.Craft, ObjectID.CopperBar, "구리 주괴", 2, "llm:gemini#2");
+            ExpeditionQuery catalog = null;
+            if (scenario == "catalog")
+            {
+                // an unevaluated deferred main-goal route in the catalog: the goal check after the error holds blockage observation
+                catalog = AIExpedition.BeginBuild();
+                catalog.Add("dig:3,3", "travel", "dig", 3, 3, "기억한 광석 CopperOre (3,3)");
+                catalog.MarkDeferred("dig:3,3");
+                catalog.SetGoal(new Dictionary<string, string> { [ObjectID.CopperOre.ToString()] = "목표 품목" });
+                AIExpedition.Compose(W, Player, new AIObservation(), new List<AICandidate>(), catalog);
+            }
+            AIBrain.SeedPending();
+            AIApproachRules.BeforeFacts = () =>
+            {
+                if (scenario == "combat") AIBrain.SetCombatForTest(true);
+                if (scenario == "revision") AIBrain.Revision++;
+                throw reason;
+            };
+            Exception observed = null;
+            try
+            {
+                var rows = scenario == "progress" ? new[] { Ore() } : Array.Empty<AICandidate>();
+                if (catalog == null) Select(10, rows);
+                else
+                {
+                    Time.realtimeSinceStartup = 10;
+                    AIBrain.RunCompletePrepWithCatalogForTest(10, new AIBrain.Preparation { Candidates = new List<AICandidate>(rows) }, catalog);
+                }
+            }
+            catch (InvalidOperationException ex) { observed = ex; }
+            if (scenario == "empty")
+                check(observed == reason && !AIBrain.HasPendingChoices && AIPlanner.Replans == 0 && AIGoals.Observation.Contains("목표 진척 후보 없음"),
+                    "pick error with no progress row and nothing observed still checks the goal (no list skips it): the real blockage is observed");
+            else
+                check(observed == reason && !AIBrain.HasPendingChoices && AIPlanner.Replans == 0
+                    && !AIGoals.Observation.Contains("목표 진척 후보 없음"),
+                    "pick error preserves the original cause without a false blockage for " + scenario);
+        }
+    }
+
+    sealed class FramedBuildException : InvalidOperationException
+    {
+        private readonly string _stack;
+        public FramedBuildException(string msg, string stack) : base(msg) { _stack = stack; }
+        public override string StackTrace => _stack;
+    }
+
+    static List<string> ParseEventsFromReportBody(string bodyJson)
+    {
+        var list = new List<string>();
+        if (string.IsNullOrEmpty(bodyJson)) return list;
+        using (var doc = JsonDocument.Parse(bodyJson))
+        {
+            JsonElement root = doc.RootElement;
+            if (root.TryGetProperty("report", out var reportEl))
+            {
+                if (reportEl.ValueKind == JsonValueKind.Object) root = reportEl;
+                else if (reportEl.ValueKind == JsonValueKind.String) root = JsonDocument.Parse(reportEl.GetString()).RootElement;
+            }
+            if (root.TryGetProperty("events", out var evArr))
+                foreach (var el in evArr.EnumerateArray()) list.Add(el.GetString());
+        }
+        return list;
+    }
+
+    static void BuildFallbackImmediateReportOrder(Action<bool, string> check)
+    {
+        // 1) N6': Watching=true, no in-flight request, PendingFree=true -> both with mod frame and without mod frame.
+        // Verifies state writes (retryAt, pending pick drop, fails, type, frame) complete BEFORE RequestReplan -> BuildReport
+        // inside the same BuildFailed call, and exact events JSON matches 08 baseline verbatim.
+        var cases = new[]
+        {
+            (
+                label: "with-frame",
+                stack: "  at AIBrain+CandBuild+<AssembleSteps>d__106.MoveNext () [0x00903] in C:\\mod\\AIBrain.Candidates.cs:1231 \n  at AIBrain.Loop () in C:\\mod\\AIBrain.Loop.cs:10 ",
+                expectedFrame: "AIBrain.Candidates.cs:1231",
+                expectedEvent: "선택지 준비 3번 연속 실패(FramedBuildException at AIBrain.Candidates.cs:1231). 잠시 뒤 다시 준비합니다."
+            ),
+            (
+                label: "no-frame",
+                stack: "  at ExternalLib.Worker.Run () ",
+                expectedFrame: "",
+                expectedEvent: "선택지 준비 3번 연속 실패(FramedBuildException). 잠시 뒤 다시 준비합니다."
+            ),
+        };
+        foreach (var tc in cases)
+        {
+            Gather();
+            AIBody.StartSkill(W, Player, new ProbeSkill("mine:old"), 1);
+            var ex = new FramedBuildException("injected N6 build failure", tc.stack);
+            AIApproachRules.BeforeFacts = () => throw ex;
+
+            // Failures 1 & 2: no BuildFallback event, no report, no chat reply; state records count/type/frame.
+            bool firstTwoOk = true;
+            for (int i = 1; i <= 2; i++)
+            {
+                float t = 10f + 4f * i;
+                firstTwoOk &= Start(t, true);
+                Finish(t);
+                var fbSoFar = AIPlanner.PendingEventRecordsForTest().FindAll(e => e.Kind == EventKind.SessionFlow && e.SubKind == (int)SessionEventKind.BuildFallback);
+                firstTwoOk &= AIBrain.BuildFailedCount == i
+                    && AIBrain.BuildFailTypeForTest == "FramedBuildException"
+                    && AIBrain.BuildFailFrameForTest == tc.expectedFrame
+                    && AIPlanner.Replans == 0
+                    && fbSoFar.Count == 0
+                    && AIPlayerSpikeMod.ErrorReplies == 0;
+            }
+
+            // Seed a real step-script pending pick so BuildFailed must drop it before RequestReplan -> BuildReport.
+            AIApproachRules.BeforeFacts = null;
+            Select(20f, Ore());
+            bool hadStepPick = AIBrain.StepScriptHasPendingPickForTest();
+            AIBrain.NeedCallForTest = true;
+            AIApproachRules.BeforeFacts = () => throw ex;
+
+            bool hookFired = false;
+            bool preStateOk = false;
+            bool preEventOk = false;
+            bool preChatOrderOk = false;
+            AIPlanner.BeforeBuildReportHook = _ =>
+            {
+                hookFired = true;
+                preStateOk = AIBrain.BuildRetryAtForTest == AIBrain.RetryAtForTest
+                    && AIBrain.BuildRetryAtForTest > 0f
+                    && !AIBrain.StepScriptHasPendingPickForTest()
+                    && AIBrain.BuildFailedCount == 3
+                    && AIBrain.BuildFailTypeForTest == "FramedBuildException"
+                    && AIBrain.BuildFailFrameForTest == tc.expectedFrame;
+                var fbPending = AIPlanner.PendingEventRecordsForTest().FindAll(e => e.Kind == EventKind.SessionFlow && e.SubKind == (int)SessionEventKind.BuildFallback);
+                var ev = fbPending.Count == 1 ? fbPending[0] : null;
+                var payload = ev?.Payload as BuildFallbackPayload;
+                preEventOk = ev != null
+                    && ev.ObsText == ""
+                    && ev.Subject.Count == 3
+                    && ev.Subject.Flag
+                    && ev.CauseId == "llm:gemini#1"
+                    && payload != null
+                    && payload.ErrorType == "FramedBuildException"
+                    && payload.ModFrame == tc.expectedFrame;
+                preChatOrderOk = AIPlayerSpikeMod.ErrorReplies == 0;
+            };
+
+            bool ran3 = Start(25f, true);
+            Finish(25f);
+            AIPlanner.BeforeBuildReportHook = null;
+
+            var sentEvents = ParseEventsFromReportBody(AIPlanner.LastRequestBody);
+            bool sentExact = sentEvents.FindAll(s => s == tc.expectedEvent).Count == 1;
+            var fbInFlight = AIPlanner.InFlightEventRecordsForTest().FindAll(e => e.Kind == EventKind.SessionFlow && e.SubKind == (int)SessionEventKind.BuildFallback);
+            var fbPendingAfter = AIPlanner.PendingEventRecordsForTest().FindAll(e => e.Kind == EventKind.SessionFlow && e.SubKind == (int)SessionEventKind.BuildFallback);
+            bool postOk = AIPlanner.Replans == 1
+                && fbInFlight.Count == 1
+                && fbPendingAfter.Count == 0
+                && AIPlayerSpikeMod.ErrorReplies == 1
+                && AIPlayerSpikeMod.LastErrorReply == "AI " + tc.expectedEvent;
+
+            // 4th consecutive failure: no second event, no second replan, no second error reply.
+            AIPlanner.CompleteTransport();
+            bool ran4 = Start(30f, true);
+            Finish(30f);
+            bool fourthQuiet = ran4 && AIBrain.BuildFailedCount == 4
+                && AIPlanner.Replans == 1
+                && AIPlanner.PendingEventRecordsForTest().FindAll(e => e.Kind == EventKind.SessionFlow && e.SubKind == (int)SessionEventKind.BuildFallback).Count == 0
+                && AIPlayerSpikeMod.ErrorReplies == 1;
+
+            // Success resets streak and type/frame; a new 3-failure streak reports again once.
+            AIApproachRules.BeforeFacts = null;
+            bool recovered = Start(35f, true);
+            Finish(35f);
+            bool resetOk = recovered && AIBrain.BuildFailedCount == 0
+                && AIBrain.BuildFailTypeForTest == ""
+                && AIBrain.BuildFailFrameForTest == ""
+                && AIBrain.BuildRetryAtForTest == 0f;
+
+            AIApproachRules.BeforeFacts = () => throw ex;
+            for (int i = 1; i <= 3; i++)
+            {
+                float t = 40f + 4f * i;
+                AIBrain.NeedCallForTest = true;
+                Start(t, true);
+                Finish(t);
+            }
+            bool secondStreakReported = AIBrain.BuildFailedCount == 3
+                && AIPlanner.Replans == 2
+                && AIPlayerSpikeMod.ErrorReplies == 2
+                && ParseEventsFromReportBody(AIPlanner.LastRequestBody).Contains(tc.expectedEvent);
+
+            check(firstTwoOk && hadStepPick && ran3 && hookFired && preStateOk && preEventOk && preChatOrderOk
+                && sentExact && postOk && fourthQuiet && resetOk && secondStreakReported,
+                $"9b-A05 N6' ({tc.label}): BuildFailed records retry/pick-drop/count/type/frame before RequestReplan -> immediate Report, emits exact events line, suppresses 4th, resets on success (f2={firstTwoOk} pick={hadStepPick} r3={ran3} hook={hookFired} pre={preStateOk} ev={preEventOk} chat={preChatOrderOk} sent={sentExact} post={postOk} f4={fourthQuiet} rst={resetOk} s2={secondStreakReported})");
+        }
+
+        // 2) Watching=false -> force AddEventRecord once only (never RequestReplan, no immediate HTTP send).
+        {
+            Gather();
+            AIBody.StartSkill(W, Player, new ProbeSkill("mine:old"), 1);
+            AIPlanner.IsWatching = false;
+            var ex = new FramedBuildException("not watching", "  at X.Run () in C:\\mod\\AIBrain.Candidates.cs:99 ");
+            AIApproachRules.BeforeFacts = () => throw ex;
+            for (int i = 1; i <= 3; i++) { Start(10f + 4f * i, true); Finish(10f + 4f * i); }
+            var fbPending = AIPlanner.PendingEventRecordsForTest().FindAll(e => e.Kind == EventKind.SessionFlow && e.SubKind == (int)SessionEventKind.BuildFallback);
+            var p = fbPending.Count == 1 ? fbPending[0].Payload as BuildFallbackPayload : null;
+            check(fbPending.Count == 1 && !fbPending[0].Subject.Flag && fbPending[0].Subject.Count == 3 && fbPending[0].ObsText == ""
+                && p != null && p.ErrorType == "FramedBuildException" && p.ModFrame == "AIBrain.Candidates.cs:99"
+                && AIPlanner.Replans == 0 && AIPlanner.LastRequestBody == null && AIPlayerSpikeMod.ErrorReplies == 1,
+                $"9b-A05 (not watching): BuildFailed queues exactly one force BuildFallback event without RequestReplan (cnt={fbPending.Count} fails={AIBrain.BuildFailedCount} replans={AIPlanner.Replans} err={AIPlayerSpikeMod.ErrorReplies})");
+        }
+
+        // 3) Watching=true with in-flight request -> queues event once and takes waiting replan slot over smelt_overlap.
+        {
+            Gather();
+            AIBody.StartSkill(W, Player, new ProbeSkill("mine:old"), 1);
+            AIPlanner.ReportForTest(W, Player, "periodic");
+            AIPlanner.SetPendingTriggerForTest("smelt_overlap");
+            int sendsBefore = UnityEngine.Networking.UnityWebRequest.SendCalls;
+            var ex = new FramedBuildException("in-flight", "");
+            AIApproachRules.BeforeFacts = () => throw ex;
+            for (int i = 1; i <= 3; i++) { Start(10f + 4f * i, true); Finish(10f + 4f * i); }
+            var fbPending = AIPlanner.PendingEventRecordsForTest().FindAll(e => e.Kind == EventKind.SessionFlow && e.SubKind == (int)SessionEventKind.BuildFallback);
+            check(fbPending.Count == 1
+                && fbPending[0].Subject.Flag
+                && AIPlanner.PendingTriggerForTest == ReplanWait.Trigger
+                && UnityEngine.Networking.UnityWebRequest.SendCalls == sendsBefore
+                && AIPlayerSpikeMod.ErrorReplies == 1,
+                $"9b-A05 (in-flight): BuildFailed queues event once and promotes waiting action_replan over smelt_overlap without a second send (cnt={fbPending.Count} trig={AIPlanner.PendingTriggerForTest} sends={UnityEngine.Networking.UnityWebRequest.SendCalls}/{sendsBefore})");
+        }
+
+        // 4) Watching=true with PendingFree=false (host_said waiting, no in-flight) -> queues event only, keeps host_said, no immediate send.
+        {
+            Gather();
+            AIBody.StartSkill(W, Player, new ProbeSkill("mine:old"), 1);
+            AIPlanner.SetPendingTriggerForTest("host_said");
+            int sendsBefore = UnityEngine.Networking.UnityWebRequest.SendCalls;
+            var ex = new FramedBuildException("pending-not-free", "");
+            AIApproachRules.BeforeFacts = () => throw ex;
+            for (int i = 1; i <= 3; i++) { Start(10f + 4f * i, true); Finish(10f + 4f * i); }
+            var fbPending = AIPlanner.PendingEventRecordsForTest().FindAll(e => e.Kind == EventKind.SessionFlow && e.SubKind == (int)SessionEventKind.BuildFallback);
+            check(fbPending.Count == 1
+                && AIPlanner.PendingTriggerForTest == "host_said"
+                && UnityEngine.Networking.UnityWebRequest.SendCalls == sendsBefore
+                && AIPlayerSpikeMod.ErrorReplies == 1,
+                $"9b-A05 (PendingFree=false): BuildFailed queues event once, preserves host_said trigger, and skips immediate report (cnt={fbPending.Count} trig={AIPlanner.PendingTriggerForTest} sends={UnityEngine.Networking.UnityWebRequest.SendCalls}/{sendsBefore})");
+        }
+    }
+
+    static void BreachAfterGoal(Action<bool, string> check)
+    {
+        bool DuringGather()
+        {
+            Gather();
+            AIEdge.SetEdgeScanForTest(1, (3, 1));
+            AIBrain.NoteBreachForTest(AIEdge.NewBreach(W, Player, 9));
+            Select(10, Ore());
+            AIBrain.ApplyPicksForTest(10.1f);
+            return AIBody.Current?.Key == "mine:2,0" && !AIGoals.CheckDone(W, Player, 11)
+                && AIEdge.BreachPending && !AIBrain._issuePending && AIBrain.IssueForTest == 0;
+        }
+        bool CompleteGather()
+        {
+            AIBody.Bag[ObjectID.CopperOre] = 20;
+            Time.realtimeSinceStartup = 12;
+            return AIGoals.CheckDone(W, Player, 12);
+        }
+
+        foreach (bool side in new[] { false, true })
+        {
+            bool kept = DuringGather();
+            if (side) AIPlanner.Cur.HeldK3Source = AIGoals.Goal.source;
+            bool ended = CompleteGather();
+            bool settled = side ? AIPlanner.K3SideEndedCount == 1 : AIPlanner.LastEndForTest?.Outcome == "completed";
+            bool woke = AIGoals.Goal.kind == GoalKind.None && AIEdge.BreachPending && AIBrain._issuePending
+                && AIBrain.IssueForTest == 1 && AIBrain.RetainedNeedBreach && AIBrain._needCall;
+            bool started = Start(13);
+            var prep = AIBrain.ActivePreparationForTest;
+            if (side && prep != null)
+                prep.Candidates.Add(new AICandidate { kind = "edgerepair", key = "edgerepair:3,1",
+                    tiles = new List<int2> { new int2(3, 1) }, desc = "기지 둘레 보수" });
+            Finish(13);
+            bool waiting = prep?.Breach == true && AIBrain.HasPendingChoices && AIBody.Current == null
+                && AIBrain._issuePending && AIEdge.BreachPending;
+            AIBrain.ApplyPicksForTest(13.1f);
+            bool applied = side ? AIBody.Current?.Key == "edgerepair:3,1" : AIBody.Current == null && !AIBrain._needCall;
+            AIBrain.NoteBreachForTest(AIEdge.NewBreach(W, Player, 16));
+            check(kept && ended && settled && woke && started && waiting && applied
+                && !AIEdge.BreachPending && !AIBrain._issuePending && !AIBrain.RetainedNeedBreach
+                && !Start(16, side) && AIBrain.IssueForTest == 1 && AIBrain.PreparationsForTest == 1,
+                side ? "a breach survives K3 gathering and wakes once on completion, settling only when repair starts"
+                     : "a breach survives gathering and wakes once after normal settlement, clearing on the no-action verdict");
+        }
+
+        // Install an immediate successor inside settlement, before EndGoal checks for pending breaches.
+        bool held = DuringGather();
+        AIPlanner.BeforeBuildReportHook = _ =>
+            AIGoals.SetGoal(W, Player, GoalKind.Gather, ObjectID.Wood, "나무", 5, "llm:gemini#2");
+        bool firstEnded = CompleteGather();
+        AIPlanner.BeforeBuildReportHook = null;
+        bool deferred = AIGoals.Goal.IsReal && AIGoals.Goal.item == ObjectID.Wood
+            && AIEdge.BreachPending && !AIBrain._issuePending && AIBrain.IssueForTest == 0;
+        AIPlanner.CompleteTransport();
+        AIBody.Bag[ObjectID.Wood] = 5;
+        Time.realtimeSinceStartup = 14;
+        bool nextEnded = AIGoals.CheckDone(W, Player, 14);
+        check(held && firstEnded && deferred && nextEnded && AIGoals.Goal.kind == GoalKind.None
+            && AIEdge.BreachPending && AIBrain._issuePending && AIBrain.IssueForTest == 1,
+            "an immediate successor keeps the breach pending until the last real goal ends");
+
+        foreach (string change in new[] { "host stop", "replaced plan", "repaired wall" })
+        {
+            bool pending = DuringGather();
+            bool done = true;
+            if (change == "host stop") AIGoals.HandleGoalCommand(W, Player, new[] { "/ai", "goal", "none" });
+            else
+            {
+                if (change == "replaced plan") AIEdge.SetEdgeScanForTest(2, (3, 1));
+                else AIEdge.SetEdgeScanForTest(1);
+                done = CompleteGather();
+            }
+            check(pending && done && AIGoals.Goal.kind == GoalKind.None && !AIEdge.BreachPending
+                && !AIBrain._issuePending && AIBrain.IssueForTest == 0 && !Start(15),
+                "no stale breach wakes idle work after " + change);
+        }
+    }
+
+    static void EventOwnership(Action<bool, string> check)
+    {
+        Harness.Reset();
+        bool quiet = true;
+        for (int i = 0; i <= 30; ++i)
+        {
+            AIBrain._needCall = true;
+            quiet &= !Start(i);
+        }
+        check(quiet && AIBrain.PreparationsForTest == 0 && !AIBrain._issuePending, "quiet idle does no periodic preparation");
+        AIEdge.SetEdgeScanForTest(1, (3, 1));
+        AIBrain.NoteBreachForTest(AIEdge.NewBreach(W, Player, 31));
+        bool started = Start(31);
+        int first = AIBrain.IssueForTest;
+        AIEdge.SetEdgeScanForTest(1, (3, 1), (4, 1));
+        AIBrain.NoteBreachForTest(AIEdge.NewBreach(W, Player, 32));
+        Finish(32);
+        AIBrain.ApplyPicksForTest(32.1f);
+        bool next = AIBrain._issuePending && AIBrain._needCall && AIBrain.IssueForTest == first + 1 && AIEdge.BreachPending;
+        var member = AIAgent.Cur;
+        AIAgent.Cur = new AIAgent { Id = "another" };
+        bool separate = AIBrain.IssueForTest == 0 && !AIBrain._issuePending && !AIEdge.BreachPending;
+        AIBrain.WakeNoneIssue();
+        AIAgent.Cur = member;
+        bool again = Start(34);
+        Finish(34);
+        AIBrain.ApplyPicksForTest(34.1f);
+        check(started && next && separate && again && !AIBrain._issuePending && !AIEdge.BreachPending && !Start(36),
+            "a newer breach survives the earlier observation, stays local and settles only on its own pass");
+
+        Harness.Reset();
+        AIBrain._hpAtLastCall = 100;
+        bool hurt = AIBrain.RunGuardWatchAndPrepareForTest(W, Player, 41, 50);
+        var combat = new CombatScriptState(1);
+        AIBrain.TakeCombatForTest(combat);
+        bool taken = !AIBrain.HasActivePreparationForTest && !AIBrain._issuePending;
+        AIBrain.WakeNoneIssue();
+        AIBrain.TakeCombatForTest(combat);
+        check(hurt && taken && AIBrain._issuePending && AIBrain._needCall,
+            "combat consumes its own trigger once and preserves later events");
+        Harness.Reset();
+        AIGrave.Visible.Add(new AIGrave.Lost { e = new Entity { Index = 8 }, tile = new int2(1, 1), dist = 1.4f });
+        AIBrain.SetCombatForTest(true);
+        bool skipped = !Start(50) && !AIBrain._issuePending;
+        AIBrain.SetCombatForTest(false);
+        bool woke = Start(51);
+        Finish(51);
+        AIBrain.ApplyPicksForTest(51.1f);
+        check(skipped && woke && AIBrain.IssueForTest == 1 && !Start(52),
+            "the first post-combat grave sighting wakes once");
+    }
+
+    static void CombatIssueOrder(Action<bool, string> check)
+    {
+        void Enemy(int id)
+        {
+            var foe = new Entity { Index = id };
+            W.EntityManager.Positions[foe] = new float3(5, 0, 0);
+            AIBrain.VisibleEnemiesForTest.Add((foe, ObjectID.YellowFirefly, 5f));
+        }
+
+        foreach (string first in new[] { "grave", "breach", "threat" })
+        {
+            Harness.Reset();
+            var tile = new int2(1, 1);
+            AICandidate work = null;
+            if (first == "grave")
+            {
+                AIGrave.Visible.Add(new AIGrave.Lost { e = new Entity { Index = 8 }, tile = tile, dist = 1.4f });
+                work = new AICandidate { kind = "grave", key = "grave:8", tile = tile, desc = "내 무덤" };
+            }
+            else if (first == "breach")
+            {
+                AIEdge.SetEdgeScanForTest(1, (1, 1));
+                AIBrain.NoteBreachForTest(AIEdge.NewBreach(W, Player, 60));
+                work = new AICandidate { kind = "edgerepair", key = "edgerepair:1,1", tiles = new List<int2> { tile }, desc = "기지 둘레 보수" };
+            }
+            else Enemy(9);
+
+            bool started = Start(60);
+            if (work != null) AIBrain.ActivePreparationForTest?.Candidates.Add(work);
+            Finish(60);
+            bool waiting = started && AIBrain.HasPendingChoices && AIBrain._issuePending && AIBrain.IssueForTest == 1;
+            Enemy(10);
+            AICombatChoices.On = true;
+            AIBrain.SetCombatForTest(true);
+            bool interrupted = !Start(61) && AIBrain.IssueForTest == 2 && AIBrain._issuePending;
+            var fight = new CombatScriptState(1u) { FightN = 1, InCharge = true };
+            AIBrain.TakeCombatForTest(fight);
+            bool owed = work != null;
+            bool taken = !AIBrain.HasPendingChoices && AIBrain._issuePending == owed && AIBrain._needCall == owed
+                && AIEdge.BreachPending == (first == "breach");
+
+            AIBrain.VisibleEnemiesForTest.Clear();
+            AICombatChoices.End("전투 모드 끝");
+            AIBrain.SyncCombatModeOff();
+            var skill = new CombatScriptSkill { Run = 11 };
+            skill.SetEndForTest(SkillStatus.Done, selfEnd: CombatSelfEnd.ModeEnded, reason: "전투 모드 끝");
+            AIBrain.CombatScriptSkillEndForTest(skill, fight, 63);
+            AIBrain.OnSkillEnded(skill, 63);
+            AIBrain.RunFrameForTest(64, false);
+            if (AIEdge.PlanActive) AIBrain.NoteBreachForTest(AIEdge.NewBreach(W, Player, 64));
+            bool resumed = Start(64);
+            if (work != null) AIBrain.ActivePreparationForTest?.Candidates.Add(work);
+            Finish(64);
+            bool observed = !fight.InCharge && !AIBrain._sd && resumed == owed && AIBrain.HasPendingChoices == owed
+                && AIBrain._issuePending == owed && AIEdge.BreachPending == (first == "breach");
+            AIBrain.ApplyPicksForTest(64.1f);
+            check(waiting && interrupted && taken && observed && AIBody.Current?.Key == work?.key
+                && !AIBrain._issuePending && !AIEdge.BreachPending && !Start(66, AIBody.Current != null)
+                && AIBrain.IssueForTest == 2 && AIBrain.PreparationsForTest == (owed ? 2 : 1),
+                owed ? "a pending " + first + " survives a later threat and is observed once after combat without self-defence"
+                     : "combat consumes consecutive threats together without an idle observation on return");
+        }
+    }
+
+    static void IdleAndTidy(Action<bool, string> check)
+    {
+        foreach (bool tidy in new[] { false, true })
+        {
+            Harness.Reset();
+            if (tidy)
+            {
+                AITestSwitches.ChestSortActive = true;
+                AIPlanner.Cur.TidyWait.Open("keep", "fixture", 0, 0);
+            }
+            else AIPlanner.Idle.Start("fixture", 0);
+            var grave = new AICandidate { kind = "grave", key = "grave:1", tile = new int2(1, 0), desc = "내 무덤" };
+            var old = new ProbeSkill("previous") { Run = 8 };
+            AIBody.StartSkill(W, Player, old, 1);
+            AIMotion.AtBoundary = false;
+            AIBrain.WakeNoneIssue();
+            Select(3, grave);
+            AIBrain.ApplyPicksForTest(3.1f);
+            bool held = AIBrain._issuePending && AIBrain.HeldKeyForTest == grave.key && AIBody.Current == old;
+            AIBrain.WakeNoneIssue();
+            AIMotion.AtBoundary = true;
+            AIBrain.ApplyHeldForTest(3.2f);
+            check(held && AIBody.Current?.Key == grave.key && AIBrain._issuePending && AIBrain._needCall,
+                (tidy ? "tidy wait" : "idle work") + " starts its held reflex without consuming a newer issue");
+        }
+
+        Harness.Reset();
+        AIBrain.WakeNoneIssue();
+        AIApproachRules.BeforeFacts = () => throw new InvalidOperationException("issue observation failed");
+        Select(5);
+        bool retry1 = AIBrain._issuePending && AIBrain.RetryAtForTest == 7;
+        Select(7);
+        bool retry2 = AIBrain._issuePending && AIBrain.RetryAtForTest == 9;
+        Select(9);
+        check(retry1 && retry2 && !AIBrain._issuePending && !AIBrain.HasPendingChoices && !AIBrain._needCall
+            && AIPlayerSpikeMod.ErrorCount == 3, "no-goal observation errors retry twice and then settle only that issue");
+
+        Harness.Reset();
+        AIBrain.NoteNoneReobserveAfterCombat();
+        AIBrain.RunFrameForTest(12, false);
+        int seen = AIBrain.IssueForTest;
+        AIBrain.RunFrameForTest(13, false);
+        check(seen == 1 && AIBrain.IssueForTest == seen && AIBrain._issuePending, "one observation follows a completed combat handback");
+        var debt = DigFillDebt.Of(AIAgent.Cur.Id);
+        debt.Add(3, 0, (int)ObjectID.WallDirtBlock, 1, "fixture", "보수");
+        try
+        {
+            Select(14, new AICandidate { kind = "place", key = "fill:3,0", tile = new int2(3, 0), placeDebtFill = true });
+            bool debtArmed = AIBrain.DebtPendingForTest;
+            AIBrain.NoteNoneReobserveAfterCombat();
+            AIGoals.HandleGoalCommand(W, Player, new[] { "/ai", "goal", "none" });
+            debt.Remove(3, 0);
+            AIBrain.RunFrameForTest(15, false);
+            bool cleared = !AIBrain.HasPendingChoices && !AIBrain._issuePending && !AIBrain._needCall;
+            AIBrain.WakeNoneIssue();
+            check(debtArmed && cleared && AIBrain._issuePending && AIBrain._needCall,
+                "host clear while already idle drops debt and return markers without disabling later safety events");
+        }
+        finally { debt.Remove(3, 0); }
+    }
+
+    static void FarmHandover(Action<bool, string> check)
+    {
+        foreach (bool stop in new[] { false, true })
+        {
+            Harness.Reset();
+            AIGoals.SetGoal(W, Player, GoalKind.Farm, ObjectID.None, "씨앗 심기", 0, "llm:f#1", null, -1, -1, "plant");
+            var old = new ProbeSkill("previous") { Run = 23 };
+            AIBody.StartSkill(W, Player, old, 1);
+            var plant = new AICandidate { kind = "farm", key = "farm:plant:1,1", desc = "심기" };
+            var box = new AIBrain.FarmBuildBox { Snap = new AIFarm.Snap(), SuppliedActionCount = 1 };
+            box.MetaByKey[plant.key] = new AIBrain.FarmRowMeta { Role = FarmRole.Plant, SeedId = "HeartBerrySeed" };
+            box.SuppliedFarmKeys.Add(plant.key);
+            var prep = new AIBrain.Preparation { FarmBox = box, Candidates = new List<AICandidate> { plant } };
+            AIMotion.AtBoundary = false;
+            AIBrain.RunCompletePrepForTest(W, Player, 2, prep);
+            AIBrain.ApplyPicksForTest(2.1f);
+            bool held = AIBrain.HeldKeyForTest == plant.key && AIBrain.FarmStartArmedForTest;
+            if (stop)
+            {
+                AIGoals.HandleGoalCommand(W, Player, new[] { "/ai", "goal", "none" });
+                check(held && !AIBrain.HasPendingChoices && !AIBrain.FarmStartArmedForTest && !AIGoals.Goal.IsReal
+                    && AIBody.Current == null, "host cancellation revokes a held farm switch and its start metadata");
+                continue;
+            }
+            var probe = new DestApproachProbe { X = 25, Y = 0, Eligible = true, Prefix = "농사 자리 접근",
+                TargetKey = "farm:tile@25,0", TargetLabel = "지정 일굴 칸 (25,0)" };
+            int rev = AIBrain.Revision;
+            bool moved = AIBrain.RequestDestApproach(W, Player, "farm", in probe, triggerRebuild: false);
+            AIMotion.AtBoundary = true;
+            AIBrain.ApplyHeldForTest(2.2f);
+            check(held && moved && AIBrain.Revision == rev && AIBrain.MoveScriptInCharge && AIBrain.FarmScriptGoal && !AIBrain.FarmScriptInCharge
+                && !AIBrain.HasPendingChoices && !AIBrain.FarmStartArmedForTest && AIBody.Current == old,
+                "a destination takeover at the same revision invalidates both a farm switch and its metadata");
+        }
+    }
+
+    static void Motion(Action<bool, string> check)
+    {
+        Gather();
+        var running = new ProbeSkill("previous") { Run = 1 };
+        AIBody.StartSkill(W, Player, running, 0);
+        AIMotion.AtBoundary = false;
+        Select(10, Ore());
+        AIBrain.ApplyPicksForTest(10.1f);
+        bool held = AIBrain.HeldKeyForTest == "mine:2,0" && AIBody.Current == running;
+        AIMotion.AtBoundary = true;
+        AIBrain.ApplyHeldForTest(10.2f);
+        check(held && AIBody.Current?.Key == "mine:2,0" && !AIBrain.HasPendingChoices,
+            "a real gather switch waits for a motion boundary and applies once");
+
+        Gather();
+        AIBody.StartSkill(W, Player, new ProbeSkill("previous"), 0);
+        AIMotion.AtBoundary = false;
+        Select(20, Ore());
+        AIBrain.ApplyPicksForTest(20.1f);
+        bool before = AIBrain.HeldKeyForTest == "mine:2,0";
+        AIMotion.AtBoundary = true;
+        AIBrain.TakeCombatForTest(new CombatScriptState(2));
+        check(before && !AIBrain.HasPendingChoices && AIBody.Current?.Key == "previous",
+            "combat takeover at the same boundary drops a held choice before it can start");
+    }
+}

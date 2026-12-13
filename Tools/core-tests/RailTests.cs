@@ -201,7 +201,7 @@ public static class RailTests
         Program.Check(rb > start.IndexOf("Key = $\"mine:{_target.x},{_target.y}\";", StringComparison.Ordinal) && rb < start.IndexOf("_slot = AIBody.HandSlot(", StringComparison.Ordinal)
                       && start.Contains("if (railBlast != null) { AIPlayerSpikeMod.Log($\"SKILL 캐기: {railBlast}\"); Status = SkillStatus.Failed; Reason = railBlast; return false; }"),
             "R wiring H1: MineSkill.Start refuses an explosive wall with a rail in reach (after its key, before the hand), reason 'rail: …'");
-        Program.Check(tun.Contains("_child = !brk ? new MineSkill(w.p, false)") && tun.Contains("string lead = $\"{where} 실행 실패: \", full = Summary(server, player, lead + c.Reason);") && tun.Contains("Finish(SkillStatus.Failed, Carry(c, lead, full.Substring(lead.Length + (c.Reason ?? \"\").Length)), c.End);")
+        Program.Check(tun.Contains("_child = !brk ? new MineSkill(w.p, false)") && tun.Contains("string lead = $\"{where} 실행 실패: \", leadShape = $\"{whereShape} 실행 실패: \";") && tun.Contains("Finish(SkillStatus.Failed, Carry(c, lead, tail, leadShape, tailShape, leadTarget), c.End);")
                       && Body(det, "internal static string MineRail(", 2500).Contains("AIDetonateRules.RailInReach(cl, radius, t => AIRailRead.At(tr, new int2(t.x, t.y)), out var at, out float d)"),
             "R wiring H1: a dig's wall is mined by a MineSkill child, whose 'rail: …' start failure ends the dig with that reason");
         string judge = Body(det, "f.BaseNearest = -1f; f.BaseWhat = \"\"; f.BaseOutOfView = false; f.RailNearest = -1f;", 3000);

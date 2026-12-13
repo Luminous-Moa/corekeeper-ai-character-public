@@ -15,13 +15,14 @@ AIBrain.Candidates.Explore.cs
 AIBrain.Candidates.Follow.cs
 AIBrain.Candidates.Food.cs
 AIBrain.Candidates.Gather.cs
-AIBrain.Candidates.Life.cs
 AIBrain.Candidates.cs
+AIBrain.FarmScript.cs
 AIBrain.Loop.Build.cs
 AIBrain.Loop.Cycle.cs
 AIBrain.Loop.Input.cs
 AIBrain.Loop.Motion.cs
 AIBrain.Loop.cs
+AIBrain.MaintenanceScript.cs
 AIBrain.Prep.cs
 AIBrain.Preparation.cs
 AIBrain.Window.cs
@@ -36,7 +37,6 @@ AIChestAreas.cs
 AIChestMode.cs
 AIChoiceFactory.cs
 AICombat.cs
-AICombatOptions.cs
 AICompactFont.cs
 AICompactFontData.cs
 AICook.cs
@@ -55,7 +55,9 @@ AIExpCore.cs
 AIExpedition.cs
 AIExperience.cs
 AIFarm.Memory.cs
+AIFarm.Skills.cs
 AIFarm.cs
+AIFarmFetch.cs
 AIFrameProf.cs
 AIGathering.cs
 AIGearState.cs
@@ -73,6 +75,9 @@ AIInventoryMenu.cs
 AIKnowledge.cs
 AILife.cs
 AILiveWorld.cs
+AIMaintenance.Results.cs
+AIMaintenance.Salvage.cs
+AIMaintenance.Skills.cs
 AIMaintenance.cs
 AIMemory.cs
 AIMineSkill.cs
@@ -89,6 +94,7 @@ AIPlanner.PlanShort.cs
 AIPlayerSpikeMod.Chat.cs
 AIPlayerSpikeMod.cs
 AIPlayerSpikePatches.cs
+AIReportObsGather.cs
 AIReportWorld.Facts.cs
 AISceneLog.cs
 AIShortSkills.cs

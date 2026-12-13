@@ -11,7 +11,9 @@
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIMoveEstimate.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIWayRules.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIListBrowse.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AILifeWords.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AISkill.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIFailureReport.cs" Link="Core/AIFailureReport.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/WalkFailWords.cs" Link="Core/WalkFailWords.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIRootFast.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/AIFmt.cs" />

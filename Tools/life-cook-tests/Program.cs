@@ -46,13 +46,9 @@ public static class Program
  {
   var s=new Scene();
   CookedFoodCD.PredictReads=0;
-  var firstPage=AICook.LifeEntries(s.W,s.Player,s.O,"",new LifeSelection{Branch="cook",Mode="put"});Check(firstPage.Count==3&&CookedFoodCD.PredictReads==0,"first ingredient axis does not predict pairs");
-  var secondPage=AICook.LifeEntries(s.W,s.Player,s.O,"",new LifeSelection{Branch="cook",Mode="put",Item="Root#v7"});Check(secondPage.Count==3&&CookedFoodCD.PredictReads==0,"second axis scan defers prediction until displayed page");
-  var observedSecond=secondPage[0].Observe();Check(CookedFoodCD.PredictReads==1&&observedSecond.Op=="second","one displayed ingredient evaluates only its selected-first prediction");
-  var pair=AICook.Predict(s.W,ObjectID.Root,ObjectID.Mushroom);Check(pair!=null&&!pair.better,"valid pair below raw hunger is valid");
   var c=s.Candidate(s.Select());Check(c!=null&&c.entity==s.Pot2,"non-BestPair ingredients and second known pot selectable");
-  var leaf=AICook.LifeEntries(s.W,s.Player,s.O,"",s.Select()).Single(e=>e.Candidate!=null).Candidate;
-  Check(leaf.key==c.key&&leaf.cook.SlotA==c.cook.SlotA&&leaf.cook.VarA==c.cook.VarA&&leaf.cook.Amount==c.cook.Amount,"direct and tree leaf share exact payload producer");
+  Check(CookedFoodCD.PredictReads==1,"the exact put evaluates only its own ingredient pair's prediction ("+CookedFoodCD.PredictReads+")");
+  var pair=AICook.Predict(s.W,ObjectID.Root,ObjectID.Mushroom);Check(pair!=null&&!pair.better,"valid pair below raw hunger is valid");
   var swapped=s.Candidate(s.Select(item:"Mushroom#v2",second:"Root#v7"));Check(swapped.key!=c.key,"ingredient order and variation included in identity");
   Check(s.Candidate(s.Select(n:12)).itemCount==5,"twelve requested offers a five-pair execution batch");
   var a=s.Candidate(s.Select(item:"Mushroom#v2",second:"Mushroom#v2",n:9));Check(a.itemCount==5,"same ingredient consumes twice per pair");
@@ -61,16 +57,18 @@ public static class Program
   s=new Scene();c=s.Candidate(s.Select());s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2)[0]=Item(ObjectID.Berry,1);Check(AICook.Stale(s.W,s.Player,c)!=null,"changed pot slot rejects stale execution");
   s=new Scene();c=s.Candidate(s.Select());s.W.EntityManager.Set(s.Pot2,new LocalTransform{Position=new float3(1,0,0)});Check(AICook.Stale(s.W,s.Player,c)!=null,"same pot entity moved to another owned tile is stale");
   s=new Scene();c=s.Candidate(s.Select());var skill=s.Skill(c);skill.Tick(s.W,s.Player,0);Check(AICraft.Requests.Count==1,"only first input queued initially");s.Consume(2);skill.Tick(s.W,s.Player,.1f);Check(AICraft.Requests.Peek().N==2,"partial first input constrains second request");s.Consume();skill.Tick(s.W,s.Player,.2f);Check(skill.ConfirmedWork==2&&skill.ConfirmedReceived==0&&skill.ResultStage=="inserted","partial put confirms two inserted pairs, zero food received");
+  Check(AIFacilityAct.CookConfirmed("put",skill)&&!AIFacilityAct.CookConfirmed("take",skill),"only inserted work is credited");
   Check(skill.Facts.Any(x=>x.Contains("이번 미확인 2")),"partial quantity shortfall recorded");
   s=new Scene();c=s.Candidate(s.Select());skill=s.Skill(c);skill.Tick(s.W,s.Player,0);s.Consume();skill.Tick(s.W,s.Player,.1f);s.Consume(2);skill.Tick(s.W,s.Player,.2f);Check(skill.ConfirmedWork==2,"partial second input does not claim full first input amount");
   s=new Scene();c=s.Candidate(s.Select());skill=s.Skill(c);skill.Tick(s.W,s.Player,0);s.Consume();skill.Tick(s.W,s.Player,.1f);s.Consume();var pot=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);pot[0]=Item(ObjectID.Root,2,7);pot[1]=Item(ObjectID.Mushroom,2,2);pot[2]=Item(c.cook.Output,2,c.cook.OutputVariation);skill.Tick(s.W,s.Player,.2f);Check(skill.ConfirmedWork==4&&skill.ConfirmedReceived==0,"consumed inputs and output growth corroborate automatic production without food receipt");
   s=new Scene();pot=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);pot[0]=Item(ObjectID.Root,4,7);s.Mine(s.Pot2);c=s.Candidate(s.Select("fill",4,"Mushroom#v2",""));skill=s.Skill(c);skill.Tick(s.W,s.Player,0);skill.Tick(s.W,s.Player,3);skill.Tick(s.W,s.Player,6);Check(AICraft.Requests.Count==1&&skill.ConfirmedWork==0,"unconfirmed fill is not retransmitted or declared successful");s.Consume(2);skill.Tick(s.W,s.Player,7);Check(skill.ConfirmedWork==2&&skill.ConfirmedReceived==0,"fill reports actual inserted pairs separately");
   s=new Scene();pot=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);pot[2]=Item(ObjectID.CookedSoup,5,302);c=s.Candidate(s.Select("take",2,"CookedSoup#v302",""));Check(c!=null&&c.itemCount==2,"take offers requested dishes only");skill=s.Skill(c);skill.Tick(s.W,s.Player,0);var moved=s.Consume();Check(moved.N==2&&pot[2].amount==3,"normal take UI boundary receives two and leaves three in pot");skill.Tick(s.W,s.Player,.1f);Check(skill.ConfirmedReceived==2&&skill.ResultStage=="received","take confirms exact variant main inventory gain");
+  Check(AIFacilityAct.CookConfirmed("take",skill)&&!AIFacilityAct.CookConfirmed("clear",skill),"received dish, never clear");
   s=new Scene();pot=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);pot[2]=Item(ObjectID.CookedSoup,5,302);c=s.Candidate(s.Select("take",2,"CookedSoup#v302",""));skill=s.Skill(c);skill.Tick(s.W,s.Player,0);s.Consume();pot[2]=Item(ObjectID.CookedSoup,5,302);skill.Tick(s.W,s.Player,.1f);Check(skill.ConfirmedReceived==2,"concurrent pot production does not hide actual main inventory receipt");
   s=new Scene();pot=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);pot[2]=Item(ObjectID.CookedSoup,5,302);c=s.Candidate(s.Select("take",2,"CookedSoup#v302",""));skill=s.Skill(c);skill.Tick(s.W,s.Player,0);s.Consume(cursor:true);skill.Tick(s.W,s.Player,.1f);Check(skill.ConfirmedReceived==0&&skill.Status==SkillStatus.Running,"cursor-only output is not main inventory receipt");
+  Check(!AIFacilityAct.CookConfirmed("take",skill),"cursor residue is not a successful take");
   s=new Scene();pot=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);pot[2]=Item(ObjectID.CookedSoup,5,302);c=s.Candidate(s.Select("take",2,"CookedSoup#v302",""));pot[2]=Item(ObjectID.CookedSoup,5,301);Check(AICook.Stale(s.W,s.Player,c)!=null,"changed output variation rejects old take");
   s=new Scene();bag=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Player);bag[0]=Item(ObjectID.Mushroom,1,2);bag[3]=Item(ObjectID.Mushroom,1,2);
-  var splitEntries=AICook.LifeEntries(s.W,s.Player,s.O,"",new LifeSelection{Branch="cook",Mode="put",Item="Mushroom#v2"});var splitSecond=splitEntries.Single(e=>e.Id=="Mushroom#v2").Observe();Check(splitSecond.Op=="second","same ingredient split one plus one is selectable on second axis");
   c=s.Candidate(s.Select(n:1,item:"Mushroom#v2",second:"Mushroom#v2"));Check(c!=null&&c.itemCount==1&&c.cook.SlotA!=c.cook.SlotB,"same ingredient one plus one binds distinct exact source slots");skill=s.Skill(c);skill.Tick(s.W,s.Player,0);s.Consume();skill.Tick(s.W,s.Player,.1f);s.Consume();skill.Tick(s.W,s.Player,.2f);Check(skill.ConfirmedWork==1&&skill.ConfirmedReceived==0&&AICook.MainCount(s.W,s.Player,ObjectID.Mushroom,2)==0,"same ingredient split sources execute and confirm exactly one pair");
   s=new Scene();bag=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Player);bag[0]=Item(ObjectID.Mushroom,2,2);bag[3]=Item(ObjectID.Mushroom,2,2);bag[4]=Item(ObjectID.Mushroom,2,2);bag[5]=Item(ObjectID.Mushroom,2,2);
   c=s.Candidate(s.Select(n:4,item:"Mushroom#v2",second:"Mushroom#v2"));Check(c!=null&&c.itemCount==2&&c.desc.Contains("전체 재고·시설 기준 가능 4")&&c.desc.Contains("이번 고정 출발 슬롯 묶음 가능 2")&&c.desc.Contains("부족 0"),"whole split-stock availability is separate from exact-source execution batch");
@@ -80,7 +78,6 @@ public static class Program
   s=new Scene();AIVision.Visible=false;c=s.Candidate(s.Select());Check(c!=null&&c.kind=="dig"&&c.cook==null,"screen-out memory offers approach only without current buffer execution");
   // 2026-11-08 gap M3: asymmetric pots (input0 empty, input1 holding an ingredient), clearing an input, topping up.
   AIVision.Visible=true;
-  var modes=AICook.LifeEntries(s.W,s.Player,s.O,"",new LifeSelection{Branch="cook"});Check(modes.Any(e=>e.Id=="clear")&&modes.Any(e=>e.Id=="fill"),"cook mode axis offers clear beside fill");
   s=new Scene();pot=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);pot[1]=Item(ObjectID.Root,3,7);
   Check(s.Candidate(s.Select("put",3))==null,"asymmetric pot nobody known put in (stalled): no put");
   s.Mine(s.Pot2,ObjectID.Mushroom,2,ObjectID.Root,7);
@@ -88,7 +85,6 @@ public static class Program
   c=s.Candidate(s.Select("fill",4,"Mushroom#v2",""));Check(c!=null&&c.cook.TargetSlot==0&&c.itemCount==3,"input1-only pot offers fill of empty input0 up to the input1 count");
   skill=s.Skill(c);skill.Tick(s.W,s.Player,0);moved=s.Consume();Check(moved.ToSlot==0&&pot[0].objectID==ObjectID.Mushroom&&pot[0].amount==3,"fill request moves the exact source into input0");skill.Tick(s.W,s.Player,.1f);Check(skill.ConfirmedWork==3&&skill.ConfirmedReceived==0&&skill.ResultStage=="inserted","input0 fill confirms the actual inserted amount, no food receipt");
   s=new Scene();pot=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);pot[1]=Item(ObjectID.Root,3,7);s.Mine(s.Pot2,ObjectID.Mushroom,2,ObjectID.Root,7);
-  var clearItems=AICook.LifeEntries(s.W,s.Player,s.O,"",new LifeSelection{Branch="cook",Mode="clear"});Check(clearItems.Any(e=>e.Id=="slot1"&&e.Text.Contains("Root"))&&clearItems.Any(e=>e.Id=="slot0"),"clear item axis names both input slots with the observed contents");
   Check(s.Candidate(s.Select("clear",0,"slot0",""))==null,"clearing an empty input is not offered");
   c=s.Candidate(s.Select("clear",0,"slot1",""));Check(c!=null&&c.cook.TargetSlot==1&&c.itemCount==3&&c.itemId==ObjectID.Root,"clear input1 offers the whole leftover back to the bag");
   int rootBefore=AICook.MainCount(s.W,s.Player,ObjectID.Root,7);skill=s.Skill(c);skill.Tick(s.W,s.Player,0);moved=s.Consume();Check(moved.From==s.Pot2&&moved.FromSlot==1&&moved.To==s.Player,"clear uses the normal pot-to-bag move from input1");
@@ -110,6 +106,7 @@ public static class Program
   SelectedPotChecks();
   SharedPots();
   ChoiceHeadProductionChecks();
+  WalkStage5aCookChecks();
   Console.WriteLine($"Life cooking production adapter: {passed} passed, 0 failed");
  }
  // 솥 공용 (2026-11-28, 설계 8절 L1~L5): two members and one pot — what is taken out, by whom, where it goes, and who avoids what.
@@ -337,7 +334,7 @@ public static class Program
   var order = scene.Select(n:1, item:"Mushroom#v2", second:"Mushroom#v2");
   order.Where = "pot:CookingPot@-80,35";
   skill = scene.Skill(scene.Candidate(order));
-  AINavigator.Result = NavStatus.Moving;
+  AIWalkStep.Result = WalkStatus.Moving;
   AIVision.Visible = false;
   skill.Tick(scene.W, scene.Player, .1f);
   Check(skill.Status == SkillStatus.Running && AICraft.Requests.Count == 0, "approach continues to a known target outside the current view");
@@ -346,7 +343,7 @@ public static class Program
   skill.Tick(scene.W, scene.Player, .6f);
   Check(skill.Status == SkillStatus.Failed && skill.Reason == "선택한 솥이 사라지거나 다른 멤버가 쓰기 시작함"
         && AICraft.Requests.Count == 0, "pot removed mid-approach: the loss stops movement before either ingredient is sent");
-  AINavigator.Result = NavStatus.Arrived;
+  AIWalkStep.Result = WalkStatus.Arrived;
   AIVision.Visible = true;
  }
  static void MissingPotObjectData()
@@ -415,7 +412,7 @@ public static class Program
         "selected pot removed before use: " + skill.Reason);
  }
  // 요리 스크립트 (2026-11-14, 2026-11-14-요리기다림판단.md 방안 2): the rows the ① rules load for a cook step (production AICook.ScriptRows /
- // ScriptFacts) and the decision model's path with craftscript.off (Candidates unchanged; the wait page of a finished pot).
+ // ScriptFacts) and the life entries of a waiting or finished pot.
  static LifeSelection Goal(string mode,int n=0,string where="",string item="",string second="")=>new LifeSelection{Branch="cook",Mode=mode,Item=item,Second=second,Where=where,RequestedCount=n,MatchesGoal=true};
  static void Cooking(Scene s,Entity pot,int outN=0){var b=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(pot);b[0]=Item(ObjectID.Root,2,7);b[1]=Item(ObjectID.Mushroom,2,2);if(outN>0)b[2]=Item(ObjectID.CookedSoup,outN,702);}
  static void Done(Scene s,Entity pot,int outN,int variation=702){var b=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(pot);b[0]=default;b[1]=default;b[2]=Item(ObjectID.CookedSoup,outN,variation);}
@@ -426,7 +423,7 @@ public static class Program
   var s=new Scene();Cooking(s,s.Pot2);s.Mine(s.Pot2);AILife.GoalSel=Goal("take",3);AILife.GoalMode="take";
   var rows=AICook.ScriptRows(s.W,s.Player,s.O,"");
   Check(rows.Count==1&&rows[0].kind=="cookwait"&&rows[0].entity==s.Pot2&&rows[0].life.Where=="pot:CookingPot@2,0"&&rows[0].life.Mode=="wait"&&rows[0].life.MatchesGoal,"script: take with no where + my dish cooking → its wait row, bound to the pot (the empty pot gives none)");
-  Check(AICook.Candidates(s.W,s.Player,s.O,"").Count==0,"off path: the ordinary build of a take with no where is unchanged (no row; the model's life list as before)");
+  Check(AICook.Candidates(s.W,s.Player,s.O,"").Count==0,"a take without a named pot adds no direct row while the script waits for the bound pot");
   // where 없는 take: an output → the take row of the requested count, bound to the pot and the goal
   s=new Scene();Done(s,s.Pot2,5);
   rows=AICook.ScriptRows(s.W,s.Player,s.O,"");
@@ -466,7 +463,7 @@ public static class Program
   s=new Scene();AIVision.Visible=false;AILife.GoalSel=Goal("take",3);AILife.GoalMode="take";
   rows=AICook.ScriptRows(s.W,s.Player,s.O,"");
   Check(rows.Count==2&&rows.All(r=>r.kind=="dig"&&r.desc.Contains("가서 확인"))&&rows[0].life.Where=="pot:CookingPot@1,0","script: known pots out of view, state unknown → their walks, nearest first");
-  var mems=AICook.KnownPots();var m2=mems.Single(m=>m.tile.x==2);var m1=mems.Single(m=>m.tile.x==1);m2.last="x";m2.outN=2;m1.last="x";m1.outN=0;m1.busy=false;
+  var mems=AICook.KnownPots();var m2=mems.Single(m=>m.tile.x==2);var m1=mems.Single(m=>m.tile.x==1);m2.lastLook=new PotLook();m2.outN=2;m1.lastLook=new PotLook();m1.outN=0;m1.busy=false;
   rows=AICook.ScriptRows(s.W,s.Player,s.O,"");
   Check(rows.Count==1&&rows[0].life.Where=="pot:CookingPot@2,0","script: remembered output first; a pot remembered empty is not walked to for a take");
   // 검수 L3: put walks only to pots remembered empty (or never seen); a pot remembered with something in takes no put
@@ -481,7 +478,7 @@ public static class Program
   rows=AICook.ScriptRows(s.W,s.Player,s.O,"");
   Check(rows.Count==1&&rows[0].life.Where=="pot:CookingPot@2,0","script: fill → the pot remembered with one input, not the empty one");
   // 검수 M2: no mode — an empty remembered pot is walked to when the bag has a better pair, not without one
-  m1.last="x";m1.outN=0;m1.busy=false;m2.busy=false;AILife.GoalSel=Goal("");AILife.GoalMode="";
+  m1.lastLook=new PotLook();m1.outN=0;m1.busy=false;m2.busy=false;AILife.GoalSel=Goal("");AILife.GoalMode="";
   rows=AICook.ScriptRows(s.W,s.Player,s.O,"");
   Check(rows.Count==2&&rows.All(r=>r.kind=="dig"),"script: no mode, pots remembered empty out of view, a better pair in the bag → their walks (검수 M2)");
   var bagM=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Player);for(int i=0;i<bagM.Count;i++)bagM[i]=default;bagM[0]=Item(ObjectID.Root,4,7);
@@ -504,16 +501,16 @@ public static class Program
   Check(outN==5&&left<0f&&note.Contains("솥 CookingPot (1,0)")&&!note.Contains("내 솥")&&note.Contains("가방 재료")&&lost=="","script facts: the output of the step's pots in view it may take from, the pots and the bag in the words: "+note);
   AILife.GoalSel=Goal("take",3,"pot:CookingPot@1,0");AICook.ScriptFacts(s.W,s.Player,out outN,out left,out note,out lost,out _);
   Check(outN==1&&!note.Contains("(2,0)"),"script facts: a where counts that pot only");
-  // 스위치 끈 길 (the decision model's life list): the wait page of a finished pot gives the take when the goal is that take
+  // The wait selection of a finished pot gives the take when the goal is that take
   s=new Scene();Done(s,s.Pot2,3);AILife.GoalSel=Goal("take",2);AILife.GoalMode="take";
-  var waitPage=new LifeSelection{Branch="cook",Mode="wait",Where="pot:CookingPot@2,0",MatchesGoal=false};
-  var leafEntry=AICook.LifeEntries(s.W,s.Player,s.O,"",waitPage).Single();
-  Check(leafEntry.Candidate!=null&&leafEntry.Candidate.kind=="cook"&&leafEntry.Candidate.actionMode=="take"&&leafEntry.Candidate.itemCount==2&&leafEntry.Candidate.life.Mode=="take"&&leafEntry.Candidate.life.MatchesGoal,"off path: cook take goal, the wait page of a finished pot → the take leaf (bound to the take goal, its count), not a dead end");
+  var waitSel=new LifeSelection{Branch="cook",Mode="wait",Where="pot:CookingPot@2,0",MatchesGoal=false};
+  var waitRow=AICook.ExactCandidate(s.W,s.Player,s.O,"",waitSel);
+  Check(waitRow!=null&&waitRow.kind=="cook"&&waitRow.actionMode=="take"&&waitRow.itemCount==2&&waitRow.life.Mode=="take"&&waitRow.life.MatchesGoal,"wait row: cook take goal, the wait selection of a finished pot → the take row (bound to the take goal, its count), not a dead end");
   AILife.GoalSel=Goal("wait");AILife.GoalMode="wait";
-  leafEntry=AICook.LifeEntries(s.W,s.Player,s.O,"",waitPage).Single();
-  Check(leafEntry.Candidate==null&&leafEntry.Text.Contains("충족하지 못함"),"off path: under a wait goal the finished pot's wait page stays a fact (the output is left to the take step)");
-  Cooking(s,s.Pot2);s.Mine(s.Pot2);leafEntry=AICook.LifeEntries(s.W,s.Player,s.O,"",waitPage).Single();
-  Check(leafEntry.Candidate!=null&&leafEntry.Candidate.kind=="cookwait","off path: the wait page of a cooking pot is the wait leaf as before");
+  waitRow=AICook.ExactCandidate(s.W,s.Player,s.O,"",waitSel);
+  Check(waitRow==null,"wait row: under a wait goal the finished pot gives no row (the output is left to the take step)");
+  Cooking(s,s.Pot2);s.Mine(s.Pot2);waitRow=AICook.ExactCandidate(s.W,s.Player,s.O,"",waitSel);
+  Check(waitRow!=null&&waitRow.kind=="cookwait"&&waitRow.entity==s.Pot2,"wait row: a cooking pot gives the wait beside it");
   AILife.GoalSel=null;AILife.GoalMode="";
  }
  static void ChoiceHeadProductionChecks()
@@ -524,27 +521,118 @@ public static class Program
    string item=c.itemId!=ObjectID.None?c.itemId.ToString():"";
    return AIChoiceHead.Short(c.kind,c.key,mode,item,c.targetLabel,c.hasTile,c.tile.x,c.tile.y);
   }
-  string Held(AICandidate c)
-  {
-   string mode=!string.IsNullOrEmpty(c.actionMode)?c.actionMode:c.life!=null?c.life.Mode:"";
-   string item=c.itemId!=ObjectID.None?c.itemId.ToString():"";
-   var off=new System.Collections.Generic.List<(string,string,string,string)>{("c2",c.kind,c.key,c.actionMode)};
-   return AIHeldLine.Text(c.kind,c.key,c.actionMode,c.desc,item,c.targetLabel,c.hasTile,c.tile.x,c.tile.y,off,mode);
-  }
   var s=new Scene();
   var put=s.Candidate(s.Select("put"));
-  Check(put!=null&&Head(put)=="요리 넣기 Root (2,0)"&&Held(put).Contains("선택지 c2(요리 넣기 Root (2,0))을(를)"),"production AICook put literal head: "+Head(put));
+  Check(put!=null&&Head(put)=="요리 넣기 Root (2,0)","production AICook put literal head: "+Head(put));
   s=new Scene();s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2)[0]=Item(ObjectID.Root,3,7);s.Mine(s.Pot2);
   var fill=s.Candidate(s.Select("fill",2,"Mushroom#v2",""));
-  Check(fill!=null&&Head(fill)=="요리 넣기 Mushroom (2,0)"&&Held(fill).Contains("선택지 c2(요리 넣기 Mushroom (2,0))을(를)"),"production AICook fill literal head: "+Head(fill));
+  Check(fill!=null&&Head(fill)=="요리 넣기 Mushroom (2,0)","production AICook fill literal head: "+Head(fill));
   s=new Scene();s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2)[2]=Item(ObjectID.CookedSoup,3,702);s.Mine(s.Pot2);
   var take=s.Candidate(s.Select("take",2,"CookedSoup#v702",""));
-  Check(take!=null&&Head(take)=="요리 꺼내기 CookedSoup (2,0)"&&Held(take).Contains("선택지 c2(요리 꺼내기 CookedSoup (2,0))을(를)"),"production AICook take literal head: "+Head(take));
+  Check(take!=null&&Head(take)=="요리 꺼내기 CookedSoup (2,0)","production AICook take literal head: "+Head(take));
   s=new Scene();s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2)[0]=Item(ObjectID.Root,3,7);s.Mine(s.Pot2);
   var clear=s.Candidate(s.Select("clear",0,"slot0",""));
-  Check(clear!=null&&Head(clear)=="요리 비우기 Root (2,0)"&&Held(clear).Contains("선택지 c2(요리 비우기 Root (2,0))을(를)"),"production AICook clear literal head: "+(clear==null?"null":Head(clear)));
+  Check(clear!=null&&Head(clear)=="요리 비우기 Root (2,0)","production AICook clear literal head: "+(clear==null?"null":Head(clear)));
   s=new Scene();s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2)[0]=Item(ObjectID.Root,2,7);s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2)[1]=Item(ObjectID.Mushroom,2,2);s.Mine(s.Pot2);
   var wait=s.Candidate(s.Select("wait",1,"",""));
-  Check(wait!=null&&Head(wait)=="요리 대기 (2,0)"&&Held(wait).Contains("선택지 c2(요리 대기 (2,0))을(를)"),"production AICook cookwait literal head: "+(wait==null?"null":Head(wait)));
+  Check(wait!=null&&Head(wait)=="요리 대기 (2,0)","production AICook cookwait literal head: "+(wait==null?"null":Head(wait)));
+ }
+ static void WalkStage5aCookChecks()
+ {
+  try
+  {
+   // 1) Offscreen empty pot WITH known route but 0 valid ingredient pairs -> ExactCandidate, ScriptRows, and EvaluateCookApproach emit 0 CookWalk + ingredient-shortage reason.
+   var s=new Scene();
+   var bag=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Player);
+   for(int i=0;i<bag.Count;i++)bag[i]=default;
+   AIVision.Visible=false;
+   AIVision.VisibleAt=null;
+   AIApproach.BlockedStands.Clear();
+   var exactZero=s.Candidate(s.Select("put",2));
+   AILife.GoalSel=Goal("put",2);AILife.GoalMode="put";
+   var rowsZero=AICook.ScriptRows(s.W,s.Player,s.O,"");
+   var gPut=new AIGoal{kind=GoalKind.Cook,mode="put",count=2};
+   var probeZero=AICook.EvaluateCookApproach(s.W,s.Player,s.O,gPut,"",false,null,null);
+   AIBrain.Goal=gPut;
+   string stallZero=AICook.StallNote(s.W,s.Player);
+   Check(exactZero==null&&rowsZero.Count==0&&!probeZero.Eligible&&stallZero.Contains("재료"),
+    $"W5a-cook-1: offscreen empty pot with known route and 0 ingredient pairs emits 0 CookWalk (exact={exactZero==null} rows={rowsZero.Count} probe={probeZero.Eligible} stall='{stallZero}')");
+
+   // 2) ScriptFacts includes offscreen blocked pot's coords & route failure reason even when another pot is visible.
+   s=new Scene();
+   Cooking(s,s.Pot1,1); // Pot1 (1,0) visible & busy
+   AICook.Observe(s.W,s.Player,s.O.pos,100);
+   AIVision.Visible=true;
+   AIVision.VisibleAt=t=>t.x==1; // Pot1 visible, Pot2 (2,0) offscreen
+   AIApproach.BlockedStands.Clear();
+   AIApproach.BlockedStands.Add(new int2(2,0)); // Pot2 stand blocked
+   AILife.GoalSel=Goal("put",2);AILife.GoalMode="put";
+   AICook.ScriptFacts(s.W,s.Player,out _,out _,out string noteBoth,out _,out _);
+   Check(noteBoth.Contains("(1,0)")&&noteBoth.Contains("(2,0)")&&noteBoth.Contains("길 막힘"),
+    "W5a-cook-2: ScriptFacts preserves offscreen blocked pot coords & route failure reason beside visible pot: "+noteBoth);
+
+   // 3) Delta-1 C6: Pot & route are valid, bag holds OTHER cook ingredients (Mushroom + Berry), but the REQUESTED pair (Root#v7 + Mushroom#v2) is missing ->
+   //    0 walk, ScriptMaterialShortWhy specifies requested pair, and real CraftScriptState.Decide why_ended specifies that exact shortage (NOT generic fallback)!
+   s=new Scene();
+   bag=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Player);
+   for(int i=0;i<bag.Count;i++)bag[i]=default;
+   bag[0]=Item(ObjectID.Mushroom,10,2);
+   bag[1]=Item(ObjectID.Berry,10,0); // other cook ingredients exist in bag!
+   AIVision.Visible=false;
+   AIVision.VisibleAt=null;
+   AIApproach.BlockedStands.Clear(); // route to both pots is valid!
+   AILife.GoalSel=new LifeSelection{Branch="cook",Mode="put",Item="Root#v7",Second="Mushroom#v2",RequestedCount=2,MatchesGoal=true};
+   AILife.GoalMode="put";
+   AIBrain.Goal=new AIGoal{kind=GoalKind.Cook,mode="put",count=2};
+   var rowsReqShort=AICook.ScriptRows(s.W,s.Player,s.O,"");
+   var probeReqShort=AICook.EvaluateCookApproach(s.W,s.Player,s.O,AIBrain.Goal,"",false,null,null);
+   string shortWhy=AICook.ScriptMaterialShortWhy(s.W,s.Player);
+   AICook.ScriptFacts(s.W,s.Player,out _,out _,out string noteReqShort,out _,out _);
+   var cs=new CraftScriptState(1);
+   var decShort=cs.Decide(Array.Empty<CraftRow>(),new CraftFacts
+   {
+    Now=20f,Step=GoalKind.Cook,Mode="put",StepKey="c6-cook",Hp=100,MaxHp=100,
+    CookNote=noteReqShort,CookShortWhy=shortWhy,CookNoWay=AICook.ScriptNoWay,
+   },CraftScriptParams.Default);
+   Check(rowsReqShort.Count==0&&!probeReqShort.Eligible
+    &&shortWhy.Contains("Root#v7")&&shortWhy.Contains("Mushroom#v2")
+    &&decShort.Blocked&&decShort.BlockedKind==StepWhy.MaterialShort&&!decShort.MoveBlocked
+    &&decShort.BlockedWhy.Contains("Root#v7")&&decShort.BlockedWhy.Contains("Mushroom#v2")
+    &&!decShort.BlockedWhy.Contains("빈 솥·맞는 재료 짝·출력 종류"),
+    $"W5a-C6 cook: requested pair missing with other ingredients in bag emits 0 walk and specific why_ended (rows={rowsReqShort.Count} why='{decShort.BlockedWhy}')");
+
+   // 4) Delta-1 C12 (cook): ScriptFacts scopes route failure to exhausted targetKey & eligible base/mode pots only —
+   //    NEVER attaches path failure from an out-of-base pot or a mode-incompatible busy pot!
+   s=new Scene();
+   var potOutBase=s.Pot(50); // outside base (x=50)
+   Cooking(s,s.Pot1,1); // Pot1 (1,0) is busy/cooking -> mode="put" ineligible (MemoryRank=-1)
+   AICook.Observe(s.W,s.Player,s.O.pos,100);
+   AIVision.Visible=false;
+   AIVision.VisibleAt=null;
+   AIShare.InSharedBaseHook=(x,y)=>x<20; // (1,0) & (2,0) in base; (50,0) outside base
+   AIApproach.BlockedStands.Clear();
+   AIApproach.BlockedStands.Add(new int2(1,0));  // busy Pot1 blocked
+   AIApproach.BlockedStands.Add(new int2(50,0)); // out-of-base Pot3 blocked
+   // Case A: exhausted targetKey is Pot2 (2,0) which is blocked -> only (2,0) failure appears, NOT (1,0) or (50,0)!
+   AIApproach.BlockedStands.Add(new int2(2,0));
+   AILife.GoalSel=Goal("put",2);AILife.GoalMode="put";
+   AIBrain.Goal=new AIGoal{kind=GoalKind.Cook,mode="put",count=2};
+   AICook.ScriptFacts(s.W,s.Player,out _,out _,out string noteTarget2,out _,out _,targetKey:"pot:CookingPot@2,0");
+   // Case B: Pot2 (2,0) has a valid route while only out-of-base (50,0) and mode-incompatible (1,0) are blocked -> NO path failure attached!
+   AIApproach.BlockedStands.Remove(new int2(2,0));
+   AICook.ScriptFacts(s.W,s.Player,out _,out _,out string noteNoOutOfScope,out _,out _,targetKey:"pot:CookingPot@2,0");
+   Check(noteTarget2.Contains("솥 (2,0)로 갈 길 없음")&&!noteTarget2.Contains("솥 (50,0)로 갈 길 없음")&&!noteTarget2.Contains("솥 (1,0)로 갈 길 없음")
+    &&!noteNoOutOfScope.Contains("로 갈 길 없음"),
+    $"W5a-C12 cook: ScriptFacts attaches only exhausted in-scope pot path failure (target2='{noteTarget2}' clean='{noteNoOutOfScope}')");
+  }
+  finally
+  {
+   AIVision.Visible=true;
+   AIVision.VisibleAt=null;
+   AIApproach.BlockedStands.Clear();
+   AIShare.InSharedBaseHook=null;
+   AILife.GoalSel=null;AILife.GoalMode="";
+   AIBrain.Goal=new AIGoal();
+  }
  }
 }

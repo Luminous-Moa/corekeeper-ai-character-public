@@ -47,6 +47,7 @@ public struct ContainedObjectsBuffer { public ObjectDataCD objectData; public Ob
 public struct EquippedObjectCD { public ContainedObjectsBuffer containedObject; }
 public enum TileType { none, ground, wall, bigRoot, water, pit }   // crossfill X2: pit
 public struct TileCD { public int tileset; public TileType tileType; }
+public sealed class StepResult { }
 
 // ---- the synthetic world
 // crossfill X2 (설계 6절 M7): Water's top is water (tileset 0), Lava water of tileset 3, Pit a pit — the old code reads no top of
@@ -68,12 +69,25 @@ public static class Sim
     public static Dictionary<int2, SimCell> Map = new Dictionary<int2, SimCell>();
     public static float3 Pos;
     public static float ViewRadius = 6f;
+    public static float2 HalfExtents = new float2(15f, 8.5f);
     public static bool EdgeActive;
+    public static int EdgeVersion;
+    public static Action<int2> BeforeRead;
     public static int Effect;    // the mining bonus (planned damage 20 + Effect)
     public static Dictionary<int, (bool ok, int hp, int red, ObjectID obj)> Walls = new Dictionary<int, (bool, int, int, ObjectID)>();
     public static Dictionary<int, (bool ok, int hp, int red, ObjectID obj)> Roots = new Dictionary<int, (bool, int, int, ObjectID)>();
     public static Dictionary<int2, (int hp, int red, ObjectID id, int span, int ent)> Breakables = new Dictionary<int2, (int, int, ObjectID, int, int)>();
     public static HashSet<ObjectID> Explosive = new HashSet<ObjectID>();
+    public static HashSet<int2> HostDoors = new HashSet<int2>();
+    public static ObservedGrid Grid;
+    public static void SyncGrid()
+    {
+        var g = new ObservedGrid();
+        foreach (var kv in Map)
+            if (kv.Value.Map != AITravel.MapUnknown)
+                g.Set(new AITravelRules.Cell(kv.Key.x, kv.Key.y), kv.Value.Map == AITravel.MapWalk);
+        Grid = g;
+    }
     public static int2? ThrowAt;  // the first read of this tile throws (an ECS read failing mid-search)
     public static bool ThrowAlways;   // 모드성능 검수1 L1: every read of ThrowAt throws (a read that keeps failing), not only the first
     public static readonly List<int2> Reads = new List<int2>();
@@ -92,9 +106,11 @@ public static class Sim
 
 public static class AIVision
 {
+    public static float2 HalfExtents() => Sim.HalfExtents;
     public static bool CanSee(float3 pos, int2 t)
     {
         Sim.Reads.Add(t);   // ReadFact asks this first: one entry per fact read (search and validation)
+        Sim.BeforeRead?.Invoke(t);
         if (Sim.ThrowAt.HasValue && math.all(Sim.ThrowAt.Value == t)) { if (!Sim.ThrowAlways) Sim.ThrowAt = null; throw new InvalidOperationException("stub read failure"); }
         if (!Sim.Cell(t, out _)) return false;
         float dx = t.x - pos.x, dz = t.y - pos.z;
@@ -104,8 +120,39 @@ public static class AIVision
 public static class AITravel
 {
     internal const byte MapUnknown = 0, MapWalk = 1, MapBlocked = 2;
+    internal static bool TestOnlyNothingNew;
+    internal static AITravelRules.Cell Cell(int2 p) => new AITravelRules.Cell(p.x, p.y);
     internal static byte MapState(int2 p) => Sim.Cell(p, out var c) ? c.Map : MapUnknown;
-    internal static byte MapWhy(int2 p) => Sim.Cell(p, out var c) && c.Map == MapBlocked ? c.Why : (byte)0;   // mapwhy
+    internal static bool Known(int2 p) => Sim.Cell(p, out var c) && c.Map != MapUnknown;
+    private static ObservedGrid GridNow()
+    {
+        if (Sim.Grid != null) return Sim.Grid;
+        var g = new ObservedGrid();
+        foreach (var kv in Sim.Map)
+            if (kv.Value.Map != MapUnknown)
+                g.Set(new AITravelRules.Cell(kv.Key.x, kv.Key.y), kv.Value.Map == MapWalk);
+        return g;
+    }
+    internal static int ConnectedUnknown(int2 t) => TestOnlyNothingNew ? 0 : GridNow().CountConnectedUnknown(t.x, t.y);
+    internal static bool HasForwardUnknown(int2 t, int2 dir)
+    {
+        if (TestOnlyNothingNew) return false;
+        var rect = AIViewRect.NoveltyRect(new float2(t.x, t.y), AIVision.HalfExtents());
+        return GridNow().HasForwardUnknown(t.x, t.y, dir.x, dir.y, rect.X0, rect.Y0, rect.X1, rect.Y1);
+    }
+    internal static int DeepForwardNovelty(int2 t, int2 dir)
+    {
+        if (TestOnlyNothingNew) return 0;
+        var rect = AIViewRect.NoveltyRect(new float2(t.x, t.y), AIVision.HalfExtents());
+        return GridNow().ForwardAndTotalNovelty(t.x, t.y, dir.x, dir.y, rect.X0, rect.Y0, rect.X1, rect.Y1);
+    }
+    internal static int Novelty(int2 t)
+    {
+        if (TestOnlyNothingNew) return 0;
+        var rect = AIViewRect.NoveltyRect(new float2(t.x, t.y), AIVision.HalfExtents());
+        return GridNow().CountUnknown(rect.X0, rect.Y0, rect.X1, rect.Y1);
+    }
+    internal static byte MapWhy(int2 p) => Sim.Cell(p, out var c) && c.Map == MapBlocked ? c.Why : (byte)0;
 }
 public static class AIMemory
 {
@@ -160,11 +207,11 @@ public static class AIEdge
 {
     public static bool PlanActive => Sim.EdgeActive;
     public static bool AnyPlanActive => Sim.EdgeActive;
-    public static int PlanMutationVer => 0;
+    public static int PlanMutationVer => Sim.EdgeVersion;
     public static int2 StandTile(World server, float3 pos) => new int2((int)math.round(pos.x), (int)math.round(pos.z));
     public static bool OpensEdge(int2 t) { Sim.EdgeAsks.Add(t); return Sim.Cell(t, out var c) && c.Edge; }
     public static bool IsWalkDoorTile(int2 t) => Sim.Cell(t, out var c) && c.Kind == K.Door;
-    public static bool PassDoorTile(int2 t) => IsWalkDoorTile(t);   // 이동탐험 커밋 5 호스트 문: no host door here (the hook is null)
+    public static bool PassDoorTile(int2 t) => IsWalkDoorTile(t) || Sim.HostDoors.Contains(t);
     public static DoorView DoorAt(World server, int2 tile, float3 me) => Sim.Cell(tile, out var c) && c.DoorThere ? new DoorView() : null;
 }
 public static class AIObjects
@@ -184,13 +231,16 @@ public static class AIObjects
         }
         return set;
     }
-    public static HashSet<int2> BlockedInView(World server, Entity player, out int n) { n = 0; return BlockedInViewAt(server, player, Sim.Pos, new Dictionary<int2, Breakable>()); }
-    public static Dictionary<int2, Breakable> BreakableInView(World server, Entity player) { var d = new Dictionary<int2, Breakable>(); BlockedInViewAt(server, player, Sim.Pos, d); return d; }
+    internal static HashSet<int2> FrameBlocked;
+    internal static Dictionary<int2, Breakable> FrameBreakables;
+    public static HashSet<int2> BlockedInView(World server, Entity player, out int n) { n = 0; return FrameBlocked ?? BlockedInViewAt(server, player, Sim.Pos, new Dictionary<int2, Breakable>()); }
+    public static Dictionary<int2, Breakable> BreakableInView(World server, Entity player) { if (FrameBreakables != null) return FrameBreakables; var d = new Dictionary<int2, Breakable>(); BlockedInViewAt(server, player, Sim.Pos, d); return d; }
 }
 public static class AIBody
 {
     public static float3 Pos(World server, Entity player) => Sim.Pos;
     public static bool CanHold(World server, Entity player, bool mining, out string tool, out string why, bool wall = true) { tool = "곡괭이"; why = ""; return true; }
+    public static bool CanHitObject(World server, Entity player, out string what, out string why) { what = "곡괭이"; why = ""; return true; }
     public static ObjectID FindWeapon(World server, Entity player, out bool broken) { broken = false; return ObjectID.None; }
     public static bool IsBeamWeapon(ObjectID w) => false;
     public static int WeaponSlotForAttack(World server, Entity player) => -1;
@@ -207,7 +257,8 @@ public static class AIFrameProf
 {
     public struct Scope : IDisposable { public void Dispose() { } }
     public static Scope S(string name) => default;
-    public static void PlanSyncAdd(string file, int line, double ms) { }   // 모드성능 S0: the PLAN-SYNC tally (the real one: AIFrameProf.cs)
+    internal static Action<string, int> OnPlanSync;
+    public static void PlanSyncAdd(string file, int line, double ms) { OnPlanSync?.Invoke(file, line); }   // 모드성능 S0: the PLAN-SYNC tally (the real one: AIFrameProf.cs)
 }
 internal static class AISlot { public const int Tunnel = 0, Count = 1; }
 public sealed class AIAgent
@@ -215,4 +266,19 @@ public sealed class AIAgent
     public static readonly AIAgent Cur = new AIAgent();
     internal readonly object[] Slots = new object[AISlot.Count];
     internal T Get<T>(int slot) where T : class, new() => (T)(Slots[slot] ?? (Slots[slot] = new T()));
+}
+public static class WayMemoryParams { public const float DefaultBlindNearSeconds = 90f; }
+public sealed class MoveRunParams
+{
+    public const int DefaultDigBlindMaxWalls = 16;
+    public const int DefaultDigBlindMaxFills = 16;
+    public const int DefaultDigBlindMaxWalkTiles = 80;
+    public int DigBlindMaxWalls = DefaultDigBlindMaxWalls;
+    public int DigBlindMaxFills = DefaultDigBlindMaxFills;
+    public int DigBlindMaxWalkTiles = DefaultDigBlindMaxWalkTiles;
+    public bool DigBlindUnlimitedWalls;
+    public float DigPendingWaitSeconds = 2f;
+    public MoveRunParams Clone() => (MoveRunParams)MemberwiseClone();
+    public float DriftTiles = 16f;
+    public static readonly MoveRunParams Default = new MoveRunParams();
 }

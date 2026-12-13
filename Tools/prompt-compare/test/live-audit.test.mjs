@@ -7,9 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { liveAudit, auditPlayerLog, PHRASE_CHECKS } from '../live-audit.mjs';
+import { liveAudit, auditPlayerLog, PHRASE_CHECKS, SIDE_WARNING_KEYS } from '../live-audit.mjs';
+import { LIST_HASH } from '../facts.mjs';
 import { extractMisread, summarizeMisread, UNMAPPED_CHUNKS, BRIEF_FILE } from '../misread.mjs';
 import { factLines } from '../../ai-bridge/select-retrieve.mjs';
+import { readEventsFacts } from '../../ai-bridge/eventsfacts.mjs';
+import { readGoalFacts } from '../../ai-bridge/goalfacts.mjs';
+import { makeDumpPrompt } from './test-inputs.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COMPARE_DIR = path.resolve(HERE, '..');
@@ -25,12 +29,18 @@ const makePromptDump = ({ member = 'claude', reportId = 1, trigger = 'periodic',
     places: ['water:1,1', 'water:1,2'],
     places_more: { water: 0 },
   };
-  const hdr = [
+  const header = [
     `# member ${member} world w1 report ${reportId} trigger ${trigger}`,
     ...(includeSelectHeader ? [`# select ${JSON.stringify(select)}`] : []),
     '# brief 100 chars (sys deadbeef), turn 100 chars',
   ].join('\n');
-  return `${hdr}\n===== BRIEF =====\n고정 안내\n===== TURN =====\n이번 구간 보고(JSON):\n${JSON.stringify(rep)}\n${facts ? `\n프로그램이 찾아 넣은 사실:\n${facts}\n` : ''}\n보고 번호 ${reportId}, 목표 수정 번호 1.\n`;
+  return makeDumpPrompt(rep, {
+    header,
+    brief: '고정 안내',
+    facts: facts ? `프로그램이 찾아 넣은 사실:\n${facts}` : '',
+    reportId,
+    goalRev: 1,
+  });
 };
 
 const makePlanRow = ({ member = 'claude', reportId = 1, trigger = 'periodic', cli = 'claude', model = 'claude-sonnet-5-5', error = null, shapeDropped = undefined, select = { on: true, sections: ['b.do.farm'], dropped: [] }, answer = { decision: 'keep', why: 'ok' }, rounds = 0 } = {}) => ({
@@ -214,7 +224,7 @@ test('liveAudit enforces failure table: missing prompts, banned model, select of
   assert.equal(rNoBase.metrics.rule.baseline_a, 'not measured');
 
   // With baseline + allowUnmeasured (for rereads) => passes
-  const rPass = await liveAudit({ promptsDir, plan, stage: '6c', playerLog: plog, baseline: { stage: '6c', scenes: 1, dup_stage: 99 }, allowUnmeasured: true });
+  const rPass = await liveAudit({ promptsDir, plan, stage: '6c', playerLog: plog, baseline: { list_hash: LIST_HASH, stage: '6c', scenes: 1, dup_stage: 99 }, allowUnmeasured: true });
   assert.equal(rPass.ok, true, JSON.stringify(rPass.failures));
 
   // Uncalled limit-skip row does not fail select health and is reported separately
@@ -223,7 +233,7 @@ test('liveAudit enforces failure table: missing prompts, banned model, select of
     JSON.stringify(makePlanRow({ member: 'claude', reportId: 1 })),
     JSON.stringify({ member: 'gpt', ok: false, error: 'limit', detail: 'quota', report_id: 1, trigger: 'periodic' }),
   ].join('\n') + '\n');
-  const rLimit = await liveAudit({ promptsDir, plan: planLimit, stage: '6c', baseline: { stage: '6c', scenes: 1, dup_stage: 99 }, allowUnmeasured: true });
+  const rLimit = await liveAudit({ promptsDir, plan: planLimit, stage: '6c', baseline: { list_hash: LIST_HASH, stage: '6c', scenes: 1, dup_stage: 99 }, allowUnmeasured: true });
   assert.equal(rLimit.ok, true, JSON.stringify(rLimit.failures));
   assert.equal(rLimit.select.skipped_select_rows, 1);
   assert.equal(rLimit.select.bad_plan_rows.length, 0);
@@ -545,4 +555,284 @@ test('cli.mjs exit codes: metrics, live-audit, misread --summarize return 0 on p
   fs.writeFileSync(judgedPath, JSON.stringify([{ id: 'claude-r1', category: '오독 아님' }]));
   const sOk = spawnSync(process.execPath, [CLI, 'misread', '--summarize', '--candidates', candPath, '--judged', judgedPath], { encoding: 'utf8' });
   assert.equal(sOk.status, 0, sOk.stderr || sOk.stdout);
+});
+
+// 7. SIDE_WARNING_KEYS events_facts_warning & obs_facts_warning: real readGoalFacts v5 / readEventsFacts v1 pass, warnings fail in plan.jsonl and dump header
+test('liveAudit: events_facts_warning and obs_facts_warning are 0 on valid v5/v1, fail when present in plan.jsonl or dump header, and pass after recovery', async () => {
+  assert.ok(SIDE_WARNING_KEYS.includes('events_facts_warning'));
+  assert.ok(SIDE_WARNING_KEYS.includes('obs_facts_warning'));
+
+  const validGoalV5 = {
+    v: 5, now: null, last: null, stopped: null, plan_now: null, recent_first: null,
+    last_decision: null, plan: [], latest_order_id: 0, orders: [],
+  };
+  const validEventsV1 = { v: 1, events: [], chat: [] };
+  const gfOk = readGoalFacts(validGoalV5);
+  const efOk = readEventsFacts(validEventsV1);
+  assert.equal(gfOk.known, true);
+  assert.equal(gfOk.warning, '');
+  assert.equal(efOk.known, true);
+  assert.equal(efOk.warning, '');
+
+  const rep8b = {
+    trigger: 'periodic',
+    goal_now: { text: '탐험' },
+    events: ['실행 관측(목표 조건 관측: 요청 수량 확보 (5/5))', '계획 2단계를 모두 끝냄'],
+  };
+  const runCase = async (label, { planSel, dumpSel }) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `pc-evwarn-${label}-`));
+    const pDir = path.join(dir, 'prompts');
+    fs.mkdirSync(pDir, { recursive: true });
+    fs.writeFileSync(path.join(pDir, '2026-12-09T00_00_00.000Z-claude-r1-periodic.txt'),
+      makePromptDump({ member: 'claude', reportId: 1, select: dumpSel, report: rep8b }));
+    const pFile = path.join(dir, 'plan.jsonl');
+    fs.writeFileSync(pFile, JSON.stringify(makePlanRow({ member: 'claude', reportId: 1, select: planSel })) + '\n');
+    return liveAudit({
+      promptsDir: pDir,
+      plan: pFile,
+      stage: '8b',
+      baseline: { list_hash: LIST_HASH, stage: '8b', scenes: 1, dup_stage: 5 },
+      allowUnmeasured: true,
+    });
+  };
+
+  // Valid v4/v1 -> 0 warnings, ok === true
+  const selOk = { on: true, sections: [], dropped: [], goal_facts_warning: gfOk.warning || undefined, events_facts_warning: efOk.warning || undefined };
+  const rOk = await runCase('ok', { planSel: selOk, dumpSel: selOk });
+  assert.equal(rOk.side_warnings.count, 0);
+  assert.equal(rOk.ok, true, JSON.stringify(rOk.failures));
+
+  // Missing, corrupted, v0, v2 -> real warning from readEventsFacts caught in plan.jsonl and dump header
+  const badInputs = [
+    ['missing', undefined],
+    ['corrupt', { v: 1, events: 'not-an-array', chat: [] }],
+    ['v0', { v: 0 }],
+    ['v2', { v: 2, events: [], chat: [] }],
+  ];
+  for (const [label, badEf] of badInputs) {
+    const parsed = readEventsFacts(badEf);
+    assert.equal(parsed.known, false, `${label} must be unknown`);
+    assert.ok(parsed.warning.length > 0, `${label} must emit a warning`);
+
+    const selBad = { on: true, sections: [], dropped: [], events_facts_warning: parsed.warning };
+    const rPlan = await runCase(`${label}-plan`, { planSel: selBad, dumpSel: selOk });
+    assert.equal(rPlan.ok, false, `${label} in plan.jsonl must fail liveAudit`);
+    assert.equal(rPlan.side_warnings.count, 1);
+    assert.equal(rPlan.side_warnings.items[0].key, 'events_facts_warning');
+    assert.equal(rPlan.side_warnings.items[0].source, 'plan.jsonl');
+
+    const rDump = await runCase(`${label}-dump`, { planSel: selOk, dumpSel: selBad });
+    assert.equal(rDump.ok, false, `${label} in dump header must fail liveAudit`);
+    assert.equal(rDump.side_warnings.count, 1);
+    assert.equal(rDump.side_warnings.items[0].key, 'events_facts_warning');
+    assert.match(rDump.side_warnings.items[0].source, /claude-r1-periodic\.txt$/);
+  }
+
+  // obs_facts_warning in plan.jsonl and dump header must also fail liveAudit
+  const selObsBad = { on: true, sections: [], dropped: [], obs_facts_warning: 'body.obs_facts missing: obs values not known' };
+  const rObsPlan = await runCase('obs-plan', { planSel: selObsBad, dumpSel: selOk });
+  assert.equal(rObsPlan.ok, false, 'obs_facts_warning in plan.jsonl must fail liveAudit');
+  assert.equal(rObsPlan.side_warnings.count, 1);
+  assert.equal(rObsPlan.side_warnings.items[0].key, 'obs_facts_warning');
+  assert.equal(rObsPlan.side_warnings.items[0].source, 'plan.jsonl');
+
+  const rObsDump = await runCase('obs-dump', { planSel: selOk, dumpSel: selObsBad });
+  assert.equal(rObsDump.ok, false, 'obs_facts_warning in dump header must fail liveAudit');
+  assert.equal(rObsDump.side_warnings.count, 1);
+  assert.equal(rObsDump.side_warnings.items[0].key, 'obs_facts_warning');
+  assert.match(rObsDump.side_warnings.items[0].source, /claude-r1-periodic\.txt$/);
+
+  // Normalized back to valid v5/v1 -> passes again
+  const rRecovered = await runCase('recovered', { planSel: selOk, dumpSel: selOk });
+  assert.equal(rRecovered.side_warnings.count, 0);
+  assert.equal(rRecovered.ok, true, JSON.stringify(rRecovered.failures));
+});
+
+// 8. Stage 7b PHRASE_CHECKS (e2_lower_leak, e3_replan_noise + 3 per-cause checks, life_menu_leak):
+//    non-vacuous eligibility paired with lower-layer evidence, per-cause E3 counting, and --require-phrase enforcement.
+test('liveAudit 7b phrase checks: e2_lower_leak, life_menu_leak, and E3 3-cause checks enforce lower evidence and non-vacuous eligibility', async () => {
+  const ids = PHRASE_CHECKS.map((p) => p.id);
+  for (const id of ['e2_lower_leak', 'e3_replan_noise', 'e3_replan_move_hp', 'e3_replan_rare_tail', 'e3_replan_goal_rev', 'life_menu_leak']) {
+    assert.ok(ids.includes(id), `PHRASE_CHECKS must include ${id}`);
+  }
+
+  const runAuditCase = async (label, report, { requirePhrase = [], playerLogText = null, lowerLines = [], lowerLogText = null } = {}) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `pc-7b-phrase-${label}-`));
+    const pDir = path.join(dir, 'prompts');
+    fs.mkdirSync(pDir, { recursive: true });
+    fs.writeFileSync(path.join(pDir, '2026-12-10T00_00_00.000Z-claude-r1-periodic.txt'),
+      makePromptDump({ member: 'claude', reportId: 1, trigger: report.trigger || 'periodic', report }));
+    const pFile = path.join(dir, 'plan.jsonl');
+    fs.writeFileSync(pFile, JSON.stringify(makePlanRow({ member: 'claude', reportId: 1, trigger: report.trigger || 'periodic' })) + '\n');
+    let playerLog = null;
+    if (playerLogText != null) {
+      playerLog = path.join(dir, 'Player.log');
+      fs.writeFileSync(playerLog, playerLogText);
+    }
+    const lowerLogs = [];
+    if (lowerLogText != null) {
+      const lf = path.join(dir, 'lower.log');
+      fs.writeFileSync(lf, lowerLogText);
+      lowerLogs.push(lf);
+    }
+    const res = await liveAudit({
+      promptsDir: pDir,
+      plan: pFile,
+      stage: '7b',
+      playerLog,
+      lowerLogs,
+      lowerLines,
+      baseline: { list_hash: LIST_HASH, stage: '7b', scenes: 1, dup_stage: 0 },
+      allowUnmeasured: true,
+      requirePhrase,
+    });
+    return { dir, pDir, pFile, playerLog, res };
+  };
+
+  // (A) e2_lower_leak: goalText '탐험'/'모으기' with execution_observation === '없음' and NO lower evidence MUST be not_observed!
+  for (const [label, goalText] of [['explore-none', '탐험'], ['gather-none', 'CopperOre 10개 모으기']]) {
+    const rep = {
+      trigger: 'periodic',
+      goal_now: { text: goalText },
+      execution_observation: '없음',
+      events: ['계획 1/2단계 진행 중'],
+    };
+    const { res } = await runAuditCase(`e2-${label}`, rep);
+    const p = res.phrases.find((x) => x.id === 'e2_lower_leak');
+    assert.equal(p.status, 'not_observed', `${label}: goalText alone with eo==='없음' and no lower evidence must be not_observed`);
+    assert.equal(p.eligible_turns, 0);
+
+    // Same report WITH lower-layer occurrence evidence in Player.log -> eligible=1, pass!
+    const { res: rWithLog } = await runAuditCase(`e2-${label}-log`, rep, {
+      playerLogText: 'DECISION #1 SEND trigger=\'통로 탐색: 새 공간 출구 선택 필요. 출구 후보에 있음.\'\n',
+      requirePhrase: ['e2_lower_leak'],
+    });
+    const pLog = rWithLog.phrases.find((x) => x.id === 'e2_lower_leak');
+    assert.equal(pLog.status, 'pass');
+    assert.equal(pLog.eligible_turns, 1);
+    assert.equal(pLog.matched_turns, 0);
+    assert.equal(rWithLog.lower_evidence.e2_lower, 1);
+    assert.equal(rWithLog.ok, true, JSON.stringify(rWithLog.failures));
+
+    // Same report WITH lowerLines evidence -> eligible=1, pass!
+    const { res: rWithLines } = await runAuditCase(`e2-${label}-lines`, rep, {
+      lowerLines: ['주변 광석 발견 — 현재 선택 묶음에는 추가하지 않음'],
+      requirePhrase: ['e2_lower_leak'],
+    });
+    const pLines = rWithLines.phrases.find((x) => x.id === 'e2_lower_leak');
+    assert.equal(pLines.status, 'pass');
+    assert.equal(pLines.eligible_turns, 1);
+  }
+
+  // e2_lower_leak: real non-'없음' execution_observation passes when clean and fails on 1 leak
+  const { res: rE2Clean } = await runAuditCase('e2-eo-clean', {
+    trigger: 'periodic',
+    goal_now: { text: 'CopperOre 10개 모으기' },
+    execution_observation: '명시 확보 조건으로 추가 몸 입력 보류: 원부탁#7 CopperOre 최대 10 도달',
+  }, { requirePhrase: ['e2_lower_leak'] });
+  assert.equal(rE2Clean.phrases.find((x) => x.id === 'e2_lower_leak').status, 'pass');
+  assert.equal(rE2Clean.ok, true, JSON.stringify(rE2Clean.failures));
+
+  const { res: rE2Leak } = await runAuditCase('e2-eo-leak', {
+    trigger: 'periodic',
+    goal_now: { text: '탐험' },
+    execution_observation: '새 공간 출구 선택 필요. 출구 후보에 있음.',
+  }, { requirePhrase: ['e2_lower_leak'] });
+  assert.equal(rE2Leak.phrases.find((x) => x.id === 'e2_lower_leak').status, 'fail');
+  assert.equal(rE2Leak.ok, false);
+
+  // (B) life_menu_leak: plain life result WITHOUT menu-open evidence MUST be not_observed; WITH lower evidence passes/fails!
+  const plainLifeReport = {
+    trigger: 'periodic',
+    goal_now: { text: '밭 가꾸기' },
+    life_observation: '농사 · 일구기 결과(칸 상태가 바뀐 것으로 셈): 목표 요청 4칸 / 이번 실행이 시도한 4칸 / 일이 된 것으로 확인한 4칸 / 가방에 받은 것 0개 / 목표에 남은 0칸',
+  };
+  const { dir: lifeDir, pDir: lifePDir, pFile: lifePFile, res: rLifeNoEv } = await runAuditCase('life-no-ev', plainLifeReport);
+  const pLifeNoEv = rLifeNoEv.phrases.find((x) => x.id === 'life_menu_leak');
+  assert.equal(pLifeNoEv.status, 'not_observed', 'plain life result without lower menu evidence must be not_observed');
+  assert.equal(pLifeNoEv.eligible_turns, 0);
+
+  // CLI --require-phrase life_menu_leak on not_observed exits 1
+  const baseFile = path.join(lifeDir, 'base.json');
+  fs.writeFileSync(baseFile, JSON.stringify({ list_hash: LIST_HASH, stage: '7b', scenes: 1, dup_stage: 0 }));
+  const cliLifeNotObs = spawnSync(process.execPath, [CLI, 'live-audit', '--prompts-dir', lifePDir, '--plan', lifePFile, '--stage', '7b', '--baseline', baseFile, '--allow-unmeasured', '--require-phrase', 'life_menu_leak'], { encoding: 'utf8' });
+  assert.equal(cliLifeNotObs.status, 1, 'CLI --require-phrase life_menu_leak on not_observed must exit 1');
+
+  // With lowerLines "생활 목록 열림:" -> eligible=1, pass!
+  const { res: rLifeEvPass } = await runAuditCase('life-ev-pass', plainLifeReport, {
+    lowerLines: ['생활 목록 열림: 농사 > 일구기, 1쪽(목록을 둘러보는 것만으로는 몸 행동과 목표가 바뀌지 않음).'],
+    requirePhrase: ['life_menu_leak'],
+  });
+  const pLifeEvPass = rLifeEvPass.phrases.find((x) => x.id === 'life_menu_leak');
+  assert.equal(pLifeEvPass.status, 'pass');
+  assert.equal(pLifeEvPass.eligible_turns, 1);
+  assert.equal(pLifeEvPass.matched_turns, 0);
+  assert.equal(rLifeEvPass.ok, true, JSON.stringify(rLifeEvPass.failures));
+
+  // With lowerLog file containing "프로그램이 생활 목록을 닫음" -> eligible=1, pass!
+  const { res: rLifeClosePass } = await runAuditCase('life-close-pass', { trigger: 'periodic', goal_now: { text: '밭 가꾸기' } }, {
+    lowerLogText: 'DECISION #3 FULL input=[생활 목록 닫힘. 고른 생활 실행이 진척 없이 실패해 프로그램이 생활 목록을 닫음. 목표 유지.]\n',
+    requirePhrase: ['life_menu_leak'],
+  });
+  assert.equal(rLifeClosePass.phrases.find((x) => x.id === 'life_menu_leak').status, 'pass');
+
+  // Leaked menu in life_observation -> fails even without lowerLines!
+  const { res: rLifeLeak } = await runAuditCase('life-leak', {
+    trigger: 'periodic',
+    goal_now: { text: '밭 가꾸기' },
+    life_observation: '생활 목록 열림: 농사 > 일구기, 1쪽(목록을 둘러보는 것만으로는 몸 행동과 목표가 바뀌지 않음).',
+  }, { requirePhrase: ['life_menu_leak'] });
+  const pLifeLeak = rLifeLeak.phrases.find((x) => x.id === 'life_menu_leak');
+  assert.equal(pLifeLeak.status, 'fail');
+  assert.equal(pLifeLeak.eligible_turns, 1);
+  assert.equal(pLifeLeak.matched_turns, 1);
+  assert.equal(rLifeLeak.ok, false);
+
+  // (C) E3 3-cause independent tracking: e3_replan_move_hp, e3_replan_rare_tail, e3_replan_goal_rev
+  const e3Cases = [
+    {
+      id: 'e3_replan_move_hp',
+      others: ['e3_replan_rare_tail', 'e3_replan_goal_rev'],
+      clean: { trigger: 'action_replan', goal_now: { text: '가기' }, events: ['가기: 지목 상자 (12,-8)로 갈 길 없음. 스크립트는 기다림.'] },
+      dirty: { trigger: 'action_replan', goal_now: { text: '가기' }, events: ['가기: 지목 상자 (12,-8)로 갈 길 없음. 체력 85/100, 배고픔 64/100.'] },
+    },
+    {
+      id: 'e3_replan_move_hp',
+      others: ['e3_replan_rare_tail', 'e3_replan_goal_rev'],
+      clean: { trigger: 'action_replan', goal_now: { text: '장비 정비' }, events: ['정비 시설 접근: 수리대로 갈 길 없음. 스크립트는 기다림.'] },
+      dirty: { trigger: 'action_replan', goal_now: { text: '장비 정비' }, events: ['정비 시설 접근: 수리대로 갈 길 없음. 체력 90/100, 배고픔 70/100.'] },
+    },
+    {
+      id: 'e3_replan_rare_tail',
+      others: ['e3_replan_move_hp', 'e3_replan_goal_rev'],
+      clean: { trigger: 'action_replan', goal_now: { text: '탐험' }, events: ['현장 이탈 선택 전에 미검토 자원 기회: TinOre@10,20; 관련 근거 TinOre=계획 품목; 위치 5,6. 재방문 이동이 필요해짐.'] },
+      dirty: { trigger: 'action_replan', goal_now: { text: '탐험' }, events: ['현장 이탈 선택 전에 미검토 자원 기회: TinOre@10,20; 위치 5,6. 재방문 이동이 필요해짐. 유효한 현장 행동은 계속 판단.'] },
+    },
+    {
+      id: 'e3_replan_goal_rev',
+      others: ['e3_replan_move_hp', 'e3_replan_rare_tail'],
+      clean: { trigger: 'action_replan', goal_now: { text: '구리' }, events: ['원래 부탁 #1 완료 선언을 보류함. 운반 계획 llm:a#1.'] },
+      dirty: { trigger: 'action_replan', goal_now: { text: '구리' }, events: ['원래 부탁 #1 완료 선언을 보류함, 목표 세대 4. 운반 계획 llm:a#1.'] },
+    },
+  ];
+  for (const tc of e3Cases) {
+    const { res: rClean } = await runAuditCase(`${tc.id}-clean`, tc.clean, { requirePhrase: [tc.id, 'e3_replan_noise'] });
+    const pSelf = rClean.phrases.find((x) => x.id === tc.id);
+    assert.equal(pSelf.status, 'pass', `${tc.id} clean must pass`);
+    assert.equal(pSelf.eligible_turns, 1);
+    assert.equal(pSelf.matched_turns, 0);
+    for (const oth of tc.others) {
+      const pOth = rClean.phrases.find((x) => x.id === oth);
+      assert.equal(pOth.status, 'not_observed', `${oth} must remain not_observed when only ${tc.id} occurred`);
+      assert.equal(pOth.eligible_turns, 0);
+    }
+    assert.equal(rClean.ok, true, JSON.stringify(rClean.failures));
+
+    const { res: rDirty } = await runAuditCase(`${tc.id}-dirty`, tc.dirty, { requirePhrase: [tc.id] });
+    const pDirty = rDirty.phrases.find((x) => x.id === tc.id);
+    assert.equal(pDirty.status, 'fail', `${tc.id} dirty must fail`);
+    assert.equal(pDirty.eligible_turns, 1);
+    assert.equal(pDirty.matched_turns, 1);
+    assert.equal(rDirty.ok, false);
+  }
 });

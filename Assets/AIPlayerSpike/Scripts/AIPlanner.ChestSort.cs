@@ -35,7 +35,7 @@ public static partial class AIPlanner
                 return k == ChestStepKind.Craft ? AIShare.ChestCraftCheck(server, player, st, places, rest, true) : AIShare.ChestPlaceStepCheck(server, player, st, rest, true);
             });
             if (d == null || !d.Checked) return null;
-            AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: report #{_reqReport} chest steps {(d.Allow ? "one chest" : "passed over")}: {d.Log}; marks [{string.Join(" ", steps.ConvertAll(s => s == null || s.ChestSkip == null ? "-" : s.ChestSkip == "" ? "skip" : "SKIP"))}]");
+            AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: report #{_reqReport} chest steps {(d.Allow ? "one chest" : "passed over")}: {d.Log}; marks [{string.Join(" ", steps.ConvertAll(s => s == null || s.ChestSkip == null ? "-" : s.ChestSkip.IsSilent ? "skip" : "SKIP"))}]");
             return d;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: chest marks failed (the steps as given)", e); return null; }
@@ -44,7 +44,7 @@ public static partial class AIPlanner
     private static void ChestMarkTaken(ChestPlaceDecision d)
     {
         if (!AITestSwitches.ChestSortActive || d == null || !d.Checked) return;
-        if (d.Allow) AddEvent(d.Why, true);
+        if (d.Allow) AddEventRecord(EventRecord.StorageChestPlace(d.Fact, S.Plan.Source), force: true);
         AIShare.ChestTaken(d);   // allowed → the mark; skipped → a spare may take the group, only now the plan is taken (review-k34 B1)
     }
 
@@ -77,12 +77,12 @@ public static partial class AIPlanner
     // the tidy-failed note — the next step on the next tick, or the plan ends as done (OnGoalEnded goal_done: T1, plan_done)
     private static void ChestSkipStep(World server, Entity player, PlanStep st)
     {
-        string why = st.ChestSkip ?? ""; string text = st.Text;
+        var note = st.ChestSkip; string why = AIChestSort.FormatPlace(note); string text = st.Text;
         AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: step {S.Plan.Index + 1}/{S.Plan.Count} '{text}' passed over (chest check): {(why == "" ? "said with the chest step before it" : why)}");
-        if (why != "") AddEvent(why, true);
+        if (note != null && !note.IsSilent) AddEventRecord(EventRecord.StorageChestPlace(note, S.Plan.Source), force: true);
         S._shareWalkDirty = true;
         if (AIChestSortPlan.After(S.Plan.HasNext) == AIPlanShare.SoftNext.NextStep) { S._planNext = true; return; }
-        OnGoalEnded(server, player, "goal_done", text + " (상자 건너뜀)", "상자 건너뜀" + (why != "" ? " — " + AIChestSortPlan.Bare(why) : ""), S.Plan.Source);
+        OnGoalEnded(server, player, "goal_done", text + " (상자 건너뜀)", "상자 건너뜀" + (why != "" ? " — " + why : ""), S.Plan.Source);
     }
 
     // 3-6 Apply (재검수 새5): step 1 of the plan just set is marked — true: handled (the caller records 'taken' and returns)

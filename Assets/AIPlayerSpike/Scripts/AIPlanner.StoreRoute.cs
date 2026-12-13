@@ -101,12 +101,12 @@ public static partial class AIPlanner
         return " [" + string.Join("; ", l) + "]";
     }
     // a store with nothing to put is done: the next step on the next tick, or the plan's done end (SoftSkip's two ends, no tidy-failed note)
-    private static void RoutePass(World server, Entity player, PlanStep st, string why)
+    private static void RoutePass(World server, Entity player, PlanStep st, string why, int goalRev = 0)
     {
         S._shareWalkDirty = true;
         if (S.Plan.OriginOf(st) != null) RouteDone(server, player, st);
         if (AIChestSortPlan.After(S.Plan.HasNext) == AIPlanShare.SoftNext.NextStep) { S._planNext = true; return; }
-        OnGoalEnded(server, player, "goal_done", st.Text + " (넣을 것 없음)", why, S.Plan.Source);
+        OnGoalEnded(server, player, "goal_done", st.Text + " (넣을 것 없음)", why, S.Plan.Source, goalRev);
     }
     // 4-3-2 3 (8-1 28): a route step about to start — its chest full for it now → its own amount expanded again into the chests with room now
     private static bool RouteRecheck(World server, Entity player, ref PlanStep st, float now)
@@ -152,7 +152,7 @@ public static partial class AIPlanner
 
     // 재검수 B'1 (OnGoalEnded, not done): a route step blocked — what it did not put expanded again (twice per original); true: handled (the plan
     // goes on with the new route steps on the next tick, no stop, no report)
-    private static bool RouteBlocked(World server, Entity player, string trigger, string why, out bool retriedOtherChest)
+    private static bool RouteBlocked(World server, Entity player, string trigger, string why, int origGoalRev, out bool retriedOtherChest)
     {
         retriedOtherChest = false;
         if (!AITestSwitches.ChestSortActive || !S.Plan.Active) return false;
@@ -162,12 +162,12 @@ public static partial class AIPlanner
         {
             ExpandResult r = null; bool tried = o.Retries < AIStoreRoute.RetryMax;
             if (tried) { o.Retries++; r = AIShare.StoreRouteExpand(server, player, st, AIInventory.MovedOfLastGoal(), out _, st.Where); }   // the chest it was blocked at left out this time
-            if (r != null && r.Next == ExpandNext.Done) { AIPlayerSpikeMod.Log($"STORE-ROUTE {AIAgent.Cur.Name}: route step '{st.Text}' ended {trigger} with nothing left to put — done"); RoutePass(server, player, st, r.Why); return true; }
+            if (r != null && r.Next == ExpandNext.Done) { AIPlayerSpikeMod.Log($"STORE-ROUTE {AIAgent.Cur.Name}: route step '{st.Text}' ended {trigger} with nothing left to put — done"); RoutePass(server, player, st, r.Why, origGoalRev); return true; }
             if (r == null || r.Next != ExpandNext.Run || !S.Plan.RouteReplace(S.Plan.Index, AIStoreRoute.StepsOf(r), o))
             {
                 AIPlayerSpikeMod.Log($"STORE-ROUTE {AIAgent.Cur.Name}: route step '{st.Text}' ended {trigger} ({Trim(why, 80)}); {(!tried ? $"expanded again {o.Retries} times already" : r == null ? "not the sorted base now" : r.Unchanged ? "the same chest again" : r.Why)} — the step stops as before");
                 S.Plan.RouteTell(o); RouteFlush();
-                if (AIShare.OwedStoreIsRouted(o.Step)) return OwedRouteStepHeld(server, player, st, o.Step);   // review-bs Q2: N3's step — held, not stopped
+                if (AIShare.OwedStoreIsRouted(o.Step)) return OwedRouteStepHeld(server, player, st, o.Step, origGoalRev);   // review-bs Q2: N3's step — held, not stopped
                 return false;
             }
             o.Results.Add(r);
@@ -218,9 +218,10 @@ public static partial class AIPlanner
     {
         var l = S.Plan.RouteFlush();
         if (l.Count == 0) return;
-        string line = AIChestSort.RouteText(l, false);
+        var snap = AIChestSort.StoreRouteSnap.From(l);
+        string line = AIChestSort.FormatStoreRoute(snap, false);
         AIPlayerSpikeMod.Log($"STORE-ROUTE {AIAgent.Cur.Name}: {l.Count} expansion(s) of this plan — {(line == "" ? "no event (every item where it was named or into its role chest)" : line)}");
-        if (line != "") AddEvent(line, true);
+        if (!snap.IsEmpty) AddEventRecord(EventRecord.StorageStoreRouted(false, snap, S.Plan.Source), force: true);
     }
 
     // 4-3-3 · 재검수 B'5 (OnGoalEnded, first): the host's store goal done with a share left → the next share's goal (a host goal, set quietly:
@@ -258,7 +259,7 @@ public static partial class AIPlanner
         string text = AIChestSortDefer.DoneText(items);
         AIPlayerSpikeMod.Log($"{head}: {text} — done (carried)");
         S._shareWalkDirty = true;
-        if (AIChestSortPlan.After(S.Plan.HasNext) == AIPlanShare.SoftNext.NextStep) { AddEvent("store: " + text, true); S._planNext = true; return true; }
+        if (AIChestSortPlan.After(S.Plan.HasNext) == AIPlanShare.SoftNext.NextStep) { AddEventRecord(EventRecord.StorageStoreDeferDone(items, S.Plan.Source), force: true); S._planNext = true; return true; }
         OnGoalEnded(server, player, "goal_done", st.Text + " (미룸)", text, S.Plan.Source);
         return true;
     }

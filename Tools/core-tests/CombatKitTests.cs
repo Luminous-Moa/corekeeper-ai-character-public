@@ -61,7 +61,7 @@ public static class CombatKitTests
         Program.Check(tool.Fight && tool.Rule == "interim", "engage: a pickaxe as the weapon goes through the rows like a sword (interim: fight)");
         var rangedOnly = AICombatDecide.EngageRule(new CombatEngageFacts { HasWeapon = false, OtherArms = true }, P);
         var nothing = AICombatDecide.EngageRule(new CombatEngageFacts { HasWeapon = false, OtherArms = false }, P);
-        Program.Check(rangedOnly.Rule == "no-melee" && rangedOnly.NoFlee && nothing.Rule == "no-weapon" && !nothing.NoFlee && nothing.Why.Contains("가방 포함"), "engage: ranged only → no-melee (the decision model); no melee / tool / ranged anywhere → no-weapon (taken, run)");
+        Program.Check(rangedOnly.Rule == "no-melee" && rangedOnly.NoFlee && nothing.Rule == "no-weapon" && !nothing.NoFlee && nothing.Why.Contains("가방 포함"), "engage: ranged only → no-melee with NoFlee; no melee / tool / ranged anywhere → no-weapon (taken, run)");
         var esc = AICombatDecide.EscapeRule(new CombatEscapeFacts { Threats = 1, TargetHitsToKill = 3, WorstHitsICanTake = 3, SumHitsToKill = 3, WeaponBroken = true, OtherWeapon = false }, P);
         var escSpare = AICombatDecide.EscapeRule(new CombatEscapeFacts { Threats = 1, TargetHitsToKill = 3, WorstHitsICanTake = 3, SumHitsToKill = 3, WeaponBroken = true, OtherWeapon = true }, P);
         Program.Check(esc.Rule == "weapon-broken" && esc.Why.Contains("가방 포함") && !escSpare.Decided, "escape: broken and no candidate anywhere → leave; with a spare no rule (the body swaps before the rows)");
@@ -177,13 +177,13 @@ public static class CombatKitTests
                 && skillW.Contains("AICombatDecide.CountsAsSwing(AIBody.HeldHotbarSlot(em, player), _slot, eat.Active || _ceStage == 1)") && armsW.Contains("int hot = AICombatDecide.HotbarRoom(bar, keep, keep2, held, prefer);"),
                 "검수 반영 wiring: the body uses the Core decisions (weapon look, eat step, my swing, the slot choice)");
         }
-        // ---- the hook: no candidate and no way to run → not taken, with the 2b reason
+        // ---- the hook: no melee weapon and no way to run → taken in Hold (never released to decider)
         {
             var st = new CombatScriptState(3);
-            var ob = new CombatObserved { FightOn = true, FightN = 1, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, NoMelee = true, Pass = true, Flee = false, PassWhy = "x" };
-            var i = new CombatHookIn { SwitchOn = true, Supported = true, FightOn = true, FightN = 1, Now = 0f, Candidate = true };
+            var ob = new CombatObserved { FightOn = true, FightN = 1, Threats = 1, Mine = 1, Safety = CombatSafety.Ok, Category = CombatFightCategory.Melee1, NoMelee = true, Pass = true, Flee = false, PassWhy = "x" };
+            var i = new CombatHookIn { Supported = true, FightOn = true, FightN = 1, Now = 0f, Candidate = true };
             var o = AICombatScript.Hook(i, st, P, _ => ob, () => true, () => false);
-            Program.Check(!o.Start && st.Released && st.ReleaseWhy == "안 맡음 — 쓸 수 있는 근접 무기·도구가 없음(가방 포함)", "hook: no melee weapon / tool (hotbar and bag) and not running — not taken, the 2b reason");
+            Program.Check(o.Start && !st.Released && st.HoldNoStrike && st.PassAnswer == CombatHandAnswer.Hold, "hook: no melee weapon / tool (hotbar and bag) and not running — taken in Hold without decider release");
             st.BeginFight(2, 1f);
             Program.Check(st.WeaponSwaps == 0 && st.Eats == 0, "state: a new fight clears the swaps and the eats");
         }
@@ -211,7 +211,7 @@ public static class CombatKitTests
         foreach (var f in System.IO.Directory.GetFiles(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), "*.cs", System.IO.SearchOption.AllDirectories))
             if (System.Text.RegularExpressions.Regex.IsMatch(Code(System.IO.File.ReadAllText(f).Replace("\r\n", "\n")), @"AICombatArms\.[A-Z]")) callers.Add(System.IO.Path.GetFileName(f));
         callers.Sort(StringComparer.Ordinal);
-        Program.Check(string.Join(",", callers) == "AIBrain.CombatScript.cs,AIBrain.StepScript.cs,AICombatRules.cs,AICombatScriptSkill.Kit.cs,AICombatScriptSkill.Many.cs,AICombatScriptSkill.Shoot.cs,AICombatScriptSkill.cs,AIPlanner.LowHp.cs", "wiring: only the combat script's own files call AICombatArms (switch off: never reached) — and the step scripts' R3 (체력 먹기 2026-11-25) and low_hp (AIPlanner.LowHp.cs, also with the switch off), which read only the food heal numbers: " + string.Join(",", callers));
+        Program.Check(string.Join(",", callers) == "AIBrain.CombatScript.cs,AIBrain.StepScript.cs,AICombatRules.cs,AICombatScriptSkill.GuardApproach.cs,AICombatScriptSkill.Kit.cs,AICombatScriptSkill.Many.cs,AICombatScriptSkill.Shoot.cs,AICombatScriptSkill.cs,AIPlanner.LowHp.cs", "wiring: only the combat script's own files call AICombatArms (switch off: never reached) — and the step scripts' R3 (체력 먹기 2026-11-25) and low_hp (AIPlanner.LowHp.cs, also with the switch off), which read only the food heal numbers: " + string.Join(",", callers));
         // 체력 먹기 2026-11-25: the step scripts read only the foods' heal numbers (Foods, HealEffectiveness) — no weapon pick, no hotbar move, no buff cache
         var stepUse = System.Text.RegularExpressions.Regex.Matches(Code(System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.StepScript.cs")).Replace("\r\n", "\n")), @"AICombatArms\.([A-Za-z]+)");
         var stepNames = new SortedSet<string>(StringComparer.Ordinal); foreach (System.Text.RegularExpressions.Match m in stepUse) stepNames.Add(m.Groups[1].Value);

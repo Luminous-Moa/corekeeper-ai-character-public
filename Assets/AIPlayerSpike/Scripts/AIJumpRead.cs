@@ -1,6 +1,4 @@
-// AIJumpRead — 전투 전종 P2 (2026-11-22; 전투 전종 설계 개정 2, 3.4 '점프'; design-2d.md 5.1): the jump of an enemy as the combat
-// script reads it every frame (AICombatSense.Read, for a kind with JumpAttackStateCD). One place for what the decision model's
-// tell read (AIFightSkill: internalState 2 = air) and the probe branch's AIJumpWatch (the landing, Resolve) knew:
+// AICombatSense.Read uses AIJumpRead each frame for enemies with JumpAttackStateCD.
 //   - the phase (JumpAttackStateCD.internalState while StateInfoCD.currentState is JumpAttack: 0 · 1 wind-up, 2 air, 3 landed —
 //     decompiled JumpAttackStateSystem:183-276), the wind-up timer's rest on the game's timer clock
 //   - the target, resolved: the game aims at the per-player PlayerGhostExtrapolated (decompiled SlimeBossJumpStateRequest:40-58,

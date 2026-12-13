@@ -14,6 +14,7 @@ import { findGame, withTimeHelp } from '../memory.mjs';
 import { createPlan } from '../plan.mjs';
 import { createSelector } from '../select.mjs';
 import { createSceneRecord, treeHashOf, viewFromJson } from '../scene-record.mjs';
+import { goalFrom, eventsFrom, makePlanBody } from './report-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 let fails = 0, checks = 0;
@@ -48,7 +49,7 @@ function mk({ on, here = path.join(HERE, '..'), gitCmd = 'git', memRead = null, 
     call: async (m, brief, turn) => { seen.push({ brief, turn }); return { ok: true, text: JSON.stringify({ decision: 'set', for: {}, goal: { do: 'craft', item: 'CopperMiningPick', count: 1 } }), ms: 5, detail: '', usage: { input: 1, output: 1 } }; },
     game, briefFor: () => 'BRIEF', busy: new Set(), preflight: { check: async () => ({ found: true, login: true, subscriptionOk: true, skip: false, maxPct: 1 }) }, log: () => {}, recallLog: () => {},
     lat: { claude: [] }, p90Sec: () => 10, DEADLINE_SEC: 1e9, selector: createSelector({ game, briefRaw, cfg: {}, logsDir: logs }), memRead, memTime, sceneRecord: rec });
-  const decide = async (rid, extra = {}, w = W) => plan({ member: 'claude', world: w, report_id: rid, goal_rev: 22, report: structuredClone(LIVE[`r${rid}`].report), ...extra }, NOW * 1000);
+  const decide = async (rid, extra = {}, w = W) => plan(makePlanBody({ member: 'claude', world: w, report_id: rid, goal_rev: 22, report: structuredClone(LIVE[`r${rid}`].report), ...extra }), NOW * 1000);
   const scenes = async () => { await new Promise((r) => setTimeout(r, 300)); const d = path.join(logs, 'scenes'); return fs.existsSync(d) ? fs.readdirSync(d).map((f) => JSON.parse(fs.readFileSync(path.join(d, f), 'utf8'))) : []; };
   return { decide, seen, said, logs, scenes, rec };
 }
@@ -80,26 +81,27 @@ ok(sc.select_in.reportUnix === null, 'reportUnix: null when the body has no repo
 // three decisions' fact lines as they were (r13·r14 carry the host order's memory-graph line): the prompt the same bytes; the scene
 // keeps reportUnix beside the arrival's nowSec, and asOfSec of its body and recvAt is the read time (what rebuild.mjs uses)
 { const { asOfSec } = await import('../select.mjs');
+  const GF_R = {
+    12: goalFrom(LIVE.r12.report),
+    13: goalFrom(LIVE.r13.report, { now: { do: 'give', item: 'CopperMiningPick', count: 1, count_is: '', mode: '', slot: -1 } }),
+    14: goalFrom(LIVE.r14.report),
+  };
+  const EF_R = { 12: eventsFrom(LIVE.r12.report), 13: eventsFrom(LIVE.r13.report), 14: eventsFrom(LIVE.r14.report) };
+  const refG = mk({ on: true });
+  for (const rid of [12, 13, 14]) await refG.decide(rid, { goal_facts: GF_R[rid], events_facts: EF_R[rid] });
   const ru = mk({ on: true });
-  await ru.decide(12, { report_unix: NOW - 3, goal_facts: { v: 3, now: null, last: null, plan: [], orders: [{ id: 4, state: '받음', goal: null }] } });
-  for (const rid of [13, 14]) await ru.decide(rid, { report_unix: NOW - 3 });
+  for (const rid of [12, 13, 14]) await ru.decide(rid, { report_unix: NOW - 3, goal_facts: GF_R[rid], events_facts: EF_R[rid] });
   const rs = (await ru.scenes()).sort((a, b) => a.report_id - b.report_id), r0 = rs[0];
   ok(rs.length === 3 && rs.every((s) => s.select_in.reportUnix === NOW - 3 && s.body.report_unix === NOW - 3 && s.select_in.nowSec === NOW && asOfSec(s.body, s.recvAt) === NOW - 3)
-      && ru.seen.every((x, i) => x.brief === on.seen[i].brief && x.turn === on.seen[i].turn) && on.seen[2].turn.includes('기억 기록'),
-    `report_unix (3 s before the arrival) in the body: reportUnix ${r0?.select_in.reportUnix} recorded, the prompt the same bytes (three decisions, the graph line among them)`); }
-// goal_facts saying what the report says (r12: no goal, the host's chat order #4; r13: the give goal running, order #4
-// followed; r14: no goal) — the fact lines from the values, the prompt the same bytes as without; the scene keeps goal_facts
-{ const GF = { 12: { v: 3, now: null, last: null, plan: [], orders: [{ id: 4, state: '받음', goal: null }] },
-    13: { v: 3, now: { do: 'give', item: 'CopperMiningPick', count: 1, count_is: '', mode: '', slot: -1 }, last: null, plan: [], orders: [{ id: 4, state: '따름', goal: null }] },
-    14: { v: 3, now: null, last: null, plan: [], orders: [{ id: 4, state: '따름', goal: null }] } };
-  const g = mk({ on: true });
-  for (const rid of [12, 13, 14]) await g.decide(rid, { goal_facts: GF[rid] });
-  const gs = await g.scenes();
-  ok(g.seen.length === 3 && g.seen.every((x, i) => x.brief === on.seen[i].brief && x.turn === on.seen[i].turn) && on.seen[0].turn.includes('프로그램이 찾아 넣은 사실'),
-    'goal_facts that say what the report says: the prompt the same bytes as without (three decisions, the host order\'s fact lines among them)');
-  ok(gs.length === 3 && gs.every((s) => JSON.stringify(s.body.goal_facts) === JSON.stringify(GF[s.report_id]) && s.out.select_log?.goal_facts_warning === undefined)
-      && S.every((s) => s.out.select_log?.goal_facts_warning?.startsWith('body.goal_facts missing')),
-    'the scene keeps body.goal_facts as it came; the selection log warns only without it'); }
+      && ru.seen.every((x, i) => x.brief === refG.seen[i].brief && x.turn === refG.seen[i].turn) && refG.seen[2].turn.includes('기억 기록'),
+    `report_unix (3 s before the arrival) in the body: reportUnix ${r0?.select_in.reportUnix} recorded, the prompt the same bytes (three decisions, the graph line among them)`);
+  // goal_facts v4 + events_facts v1 carried in the scene; missing side values log warnings without report-text fallback
+  const gs = await refG.scenes();
+  ok(refG.seen.length === 3 && refG.seen[0].turn.includes('프로그램이 찾아 넣은 사실'),
+    'goal_facts v4 + events_facts v1: fact lines built from structured side values');
+  ok(gs.length === 3 && gs.every((s) => JSON.stringify(s.body.goal_facts) === JSON.stringify(GF_R[s.report_id]) && JSON.stringify(s.body.events_facts) === JSON.stringify(EF_R[s.report_id]) && s.out.select_log?.goal_facts_warning === undefined && s.out.select_log?.events_facts_warning === undefined)
+      && S.every((s) => s.out.select_log?.goal_facts_warning?.startsWith('body.goal_facts missing') && s.out.select_log?.events_facts_warning?.startsWith('body.events_facts missing')),
+    'the scene keeps body.goal_facts and body.events_facts as they came; the selection log warns only without them'); }
 ok(off.seen.length === 3 && off.seen.every((x, i) => x.brief === on.seen[i].brief && x.turn === on.seen[i].turn), 'the prompt on and off: the same bytes (three decisions)');
 { const a = mk({ on: true }), b = mk({ on: false });
   await a.decide(14, { report_old: { trigger: 'x', gear_alert: 'old' }, stock_old: { scopes: {} } }); await b.decide(14);
@@ -144,7 +146,7 @@ ok(off.seen.length === 3 && off.seen.every((x, i) => x.brief === on.seen[i].brie
   const child = spawn(process.execPath, [path.join(HERE, '..', 'bridge.mjs')], { env: { ...process.env, AI_BRIDGE_HOME: B, AI_BRIDGE_PORT: String(PORT), AI_BRIDGE_CONFIG: path.join(B, 'config.json'), AI_BRIDGE_FAKE_CHAT: path.join(B, 'fake.mjs'), MEM_FRONT: '0', AI_BRIDGE_MEMBERS: 'claude', AI_BRIDGE_LOGS: logs }, stdio: ['ignore', 'pipe', 'pipe'] });
   let text = ''; child.stdout.on('data', (d) => (text += d)); child.stderr.on('data', (d) => (text += d));
   await new Promise((r) => { const t = setInterval(() => { if (text.includes('listening')) { clearInterval(t); r(); } }, 50); setTimeout(() => { clearInterval(t); r(); }, 20000); });
-  const body = JSON.stringify({ member: 'claude', world: W, report_id: 12, goal_rev: 22, report: LIVE.r12.report });
+  const body = JSON.stringify(makePlanBody({ member: 'claude', world: W, report_id: 12, goal_rev: 22, report: LIVE.r12.report }));
   await new Promise((r) => { const q = http.request({ host: '127.0.0.1', port: PORT, path: '/v1/plan', method: 'POST', headers: { 'Content-Type': 'application/json' } }, (res) => { res.resume(); res.on('end', r); }); q.on('error', r); q.end(body); });
   await new Promise((r) => setTimeout(r, 500));
   child.kill();

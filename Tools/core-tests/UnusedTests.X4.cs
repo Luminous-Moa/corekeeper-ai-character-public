@@ -68,7 +68,7 @@ public static partial class UnusedTests
         Check(hl.Contains("CopperHelm 방어 +4 내구 100% [구리 세트] [내 가방 칸 12]") && g2.Lines.Count == 3 && string.Join("", g2.Lines.Select(x => x.Substring(0, 4))) == "Helm" + "Mele" + "Ring",
             "X4-1 the set said; one line per kind (ordinal kinds)");
         // guarded (the hand, the only pick) and a plan's piece
-        var f3 = Scene3(); f3.Pieces[1].Guard = true; f3.Pieces[2].PlanUse = "남은 단계 give WoodMiningPick";
+        var f3 = Scene3(); f3.Pieces[1].Guard = true; f3.Pieces[2].PlanUse = GearPlanUse.Step("give", "WoodMiningPick");
         var g3 = RenderUnusedLines(f3, MineAsk(f3, new GearJudged(), t0));
         Check(g3.Asked.Count == 2 && !g3.Lines[0].Contains("[내 가방 칸 8]") && g3.Lines[0].Contains("WoodMiningPick 캐기 +20 내구 80% [내 가방 칸 9] (남은 단계가 씀)"),
             "X4-1 (2-7) a guarded piece of mine is not in the line; a piece a plan uses is asked with (남은 단계가 씀)");

@@ -125,7 +125,7 @@ public static class DetonateTests
         }
         Program.Check(body.Contains("if (AIDetonate.RefuseStart(s, now)) return;") && body.Contains("if (AIDetonate.DeferStop(server, player, now, reason, hard)) return;"),
             "2-3: a new skill is refused and a stop (hard too) waits while locked");
-        Program.Check(loop.Contains("if (AITestControl.BlocksBrain(server, player, now)) return;") && loop.Contains("if (AIDetonate.Locked) return;"), "2-3: no brain / prefetch while locked (beside BlocksBrain)");
+        Program.Check(loop.Contains("if (AITestControl.BlocksBrain(server, player, now)) return;") && loop.Contains("if (AIDetonate.Locked) return;"), "2-3: the loop returns on both test control and detonation lock");
         Program.Check(det.Contains("reason.StartsWith(\"AI leaving\"") && det.Contains("aborted(AI 나감)"), "2-3: the AI leaving is the exception (lock and zone close, the stop goes on)");
         Program.Check(det.Contains("ComponentType.ReadOnly<PlayerGhost>()") && !det.Contains("HostPosition("), "R4: every PlayerGhost is read on the server; HostPosition (zero when not found) is not used");
         Program.Check(det.Contains("AIDetonate.Lock(Run, now);") && det.IndexOf("AIDetonate.Lock(Run, now);") < det.IndexOf("primary = true };\n            }\n            case Phase.Swing"),
@@ -302,10 +302,10 @@ public static class DetonateTests
     static void Run2C4()
     {
         string tun = Src("AITunnel.Job.cs"), tunSkill = Src("AITunnelSkill.cs"), prep = Src("AIBrain.Preparation.cs"), cand = Src("AIBrain.Candidates.cs"), act = Src("AIActions.cs");
-        Program.Check(tun.Contains("if (noExplosive && f.Wall && cost >= 0 && ExplosiveObj(f.Object)) { visited.Add(t); return -1; }") && tun.Contains("if (noExplosive) useShared = false;"),
+        Program.Check(tun.Contains("if (noExplosive && f.Wall && cost >= 0 && ExplosiveObj(f.Object)) { sawExplosive = true; visited.Add(t); return -1; }") && tun.Contains("if (noExplosive) useShared = false;"),
             "C4: the plan option closes every explosive wall (cost -1) in its own local search, never the shared trees");
-        Program.Check(prep.Contains("if (noExplosive) { k = NoExplosiveKey(k); walkOnly = false; }") && prep.Contains("BeginSinglePlan(target, noExplosive: true)"),
-            "C4: the plan cache keeps the option apart (its own key), a single search inside a build");
+        Program.Check(prep.Contains("case PlanPolicy.NoExplosive: return NoExplosiveKey(k);") && prep.Contains("long k = PlanKey(target, policy);") && prep.Contains("BeginSinglePlan(target, noExplosive: true, maxFills: maxFills)"),
+            "C4: the plan cache keeps each policy apart (its own key), a single search inside a build");
         {
             int a = cand.IndexOf("string risk = AIWallRisk.RouteText(plan, p => p.RiskText(server));");
             int b = cand.IndexOf("var round = PlanC(server, player, c.tile, out _, noExplosive: true);");
@@ -313,7 +313,7 @@ public static class DetonateTests
             Program.Check(a >= 0 && b > a && d > b && cand.Contains("if (risk != \"\")") && cand.Contains("c.digAvoidExplosive = true; risk = \"\";") && cand.Contains("TUNNEL avoid-explosive"),
                 "C4: only a dig option whose way crosses an explosive wall is planned again with them closed; a way round is offered without the hazard fact");
         }
-        Program.Check(act.Contains("AvoidExplosive = c.digAvoidExplosive,") && tunSkill.Contains("AITunnel.Plan(server, player, _target, out string why, allowEdge: wasFenced && _fw.Escaped ? _initAllowEdge : _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, banFill: BanFillNow);"),
+        Program.Check(act.Contains("AvoidExplosive = c.digAvoidExplosive,") && tunSkill.Contains("AITunnel.Plan(server, player, _target, out string why, allowEdge: wasFenced && _fw.Escaped ? _initAllowEdge : _allowEdge, walkOnly: WalkOnly, noExplosive: AvoidExplosive, closeWall: CloseWall, banFill: BanFillNow, maxFills: RemainingMaxFills);"),
             "C4: the dig walk keeps the explosive walls closed in every plan of its own (it walks the way it offered)");
     }
 
@@ -435,10 +435,11 @@ public static class DetonateTests
             "2-2: the watch filter holds for every skill but the dodge's own walk; the line says own|watch");
         Program.Check(det.Contains("var res = Finish(st,") && det.IndexOf("AIDetonate.Unlock(server, player, now, why);") > det.IndexOf("var res = Finish(st,"), "F1: the dodge ends first, then the lock goes");
         Program.Check(det.Contains("AIDetonateRules.DodgeLimit(") && det.Contains("if (joined && lits.Count > 0) SetLimit(lits);"), "R3: a cluster that joins counts the guard again");
-        Program.Check(loop.Contains("bool blastWait = AIDetonate.BrainWait(_inCombat || CombatModeOn, _sd, hpNow <= 0);") && loop.Contains("if (_needCall && blastWait) return;")
+        Program.Check(loop.Contains("bool blastWait = AIDetonate.BrainWait(_inCombat || CombatModeOn, _sd, hpNow <= 0);") && loop.Contains("if (!_needCall || blastWait || now < _retryAt) return;")
             && ss.Contains("if (AIDetonate.Waiting) return;")
-            && loop.IndexOf("bool blastWait") < loop.IndexOf("StepScriptApply(server, player, now);") && loop.IndexOf("if (_needCall && blastWait) return;") < loop.IndexOf("if (!_needCall || (now < _retryAt"),
-            "2-5 F3: the wait sits at the brain's two doors only (the script pick, a new call); _needCall stays");
+            && loop.IndexOf("bool blastWait") < loop.IndexOf("StepScriptApply(server, player, now);")
+            && loop.IndexOf("if (!_needCall || blastWait || now < _retryAt) return;") < loop.IndexOf("BeginPreparation(server, player, now, _needReason,"),
+            "2-5 F3: blast wait holds both script application and new preparation while preserving the pending request");
         Program.Check(loop.IndexOf("SelfDefence(server, player, now);") < loop.IndexOf("bool blastWait"), "F3: self-defence runs before the wait (it is not held)");
         Program.Check(!gate.Contains("detonate.on, off by default"), "4-1: the plan lock gate's comment names the dodge too");
         Program.Check(cmd.Contains("FailAfterSwing = parts.Length >= 5 && parts[4].ToLowerInvariant() == \"failswing\"") && det.Contains("if (FailAfterSwing)"), "X12: the TEST ONLY 'detonate x z failswing'");

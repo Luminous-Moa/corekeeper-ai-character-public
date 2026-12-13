@@ -1,7 +1,7 @@
 # cs-brute-iron — 전투 스크립트 2d-1a 실기 장면(좌우 회피, MushroomBrute): 철검 처치 장면(창 하나에 처치). 5판.
 #   설계: 작업 세션 폴더의 work/2026-11/2026-11-15-원거리스크립트-설계/design-2d.md 개정 2, 4.11. 구현 기록: 같은 폴더 impl-2d1a.md
 # 통과: 처치 5/5, 맞음 0(chargeHits=0), 창 하나에 처치한 판 몫(참고: punish 줄 하나 뒤 killed).
-# 스위치: AIPlayers\testcmds.on, AIPlayers\combatscript.off 없음(전투 스크립트 기본 켬), AIPlayers\combatcommit.off 없음(2d-1a 기본 켬); combatwatch.on·combatmeasure.on 없음.
+# 스위치: AIPlayers\testcmds.on(전투 스크립트·돌진 몸 상시 켬; AIPlayers\combatmeasure.on 없음).
 # 11.3 셈은 모든 판에: node Tools/combat-script-tally.mjs <Player.log> --scene cs-brute-iron
 # 장면 공통(design 4.11): B7 꼴 — AI (-14,88), 흙벽 상자 (-21,84)~(-7,98)를 판마다 다시 놓는다(돌진이 부딪힌 둘레 벽은 부서진다).
 #   hold를 푼 뒤 1초 기다렸다 야수를 만든다(-14,93 — 5칸, 알아채는 거리 안): 첫 돌진부터 감시가 보고 스크립트가 맡는다. 맡기 전에

@@ -35,7 +35,7 @@ const got = (r) => { try { return JSON.parse(r.text); } catch { return {}; } };
 {
   const r = await R('role:front');
   ok(JSON.stringify(Object.keys(r)) === JSON.stringify(['ok', 'text', 'ms', 'model', 'effort', 'way', 'usage', 'error', 'detail', 'detail_raw']), 'result keys in the contract\'s order', Object.keys(r).join(','));
-  ok(r.ok && r.way === 'claude-cli' && r.model === 'claude-opus-5-5' && r.effort === 'low' && r.error === null && typeof r.ms === 'number' && r.usage?.cache_write === 25824, 'role:front: ok with the table\'s way / model / effort and usage', r.detail);
+  ok(r.ok && r.way === 'claude-cli' && r.model === 'claude-sonnet-5-5' && r.effort === 'low' && r.error === null && typeof r.ms === 'number' && r.usage?.cache_write === 25824, 'role:front: ok with the table\'s way / model / effort and usage', r.detail);
   const g = got(r);
   ok(path.dirname(g.cwd) === path.join(T, 'work', 'role-front') && safeTag('judge:claude') === 'judge-claude', 'the call ran in <home>\\work\\role-front\\<id> (no colon in a folder name)', g.cwd);
   ok(!fs.existsSync(g.cwd) && work().length === 0, 'its folder is gone after the call');

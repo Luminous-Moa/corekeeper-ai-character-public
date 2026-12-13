@@ -52,6 +52,25 @@ public sealed class UnusedRoom
     public int Count => _chests.Count;
 }
 
+public enum GearDeferKind { PlanUse = 0, ShareNoRoom = 1 }
+
+// Immutable structured fact for a deferred gear move event.
+public sealed class GearMoveDeferredNote
+{
+    public GearDeferKind DeferKind { get; }
+    public string Item { get; }
+    public int Slot { get; }
+    public GearPlanUse PlanUse { get; }
+
+    public GearMoveDeferredNote(GearDeferKind deferKind, string item, int slot, GearPlanUse planUse = null)
+    {
+        DeferKind = deferKind;
+        Item = item ?? "";
+        Slot = slot;
+        PlanUse = planUse ?? GearPlanUse.None;
+    }
+}
+
 public static class AIUnusedMove
 {
     // Q5 (a): the g a checked place leaves for its tile when the chest is for [안 씀] (AIChestRoles.Sync makes the new chest Unused)
@@ -65,8 +84,28 @@ public static class AIUnusedMove
     // it (M4) → it waits (deferred, the mark stays); a guarded piece (the hand, the chosen hands, the only tool, a carry: 2-7) → the mark goes
     // (it is asked again when it is no longer guarded); 안씀 → unusedTo() (null: none — waiting, Q5 (a)); 나눔 → shareTo(piece) (null: no gear
     // chest room — it stays in the bag, never [안 씀]). failed: items this plan / wait could not store (left out). ev: the events
+    public static string FormatDeferred(GearMoveDeferredNote n)
+    {
+        if (n == null) return "";
+        string at = $"{n.Item} 가방 칸 {n.Slot}";
+        return n.DeferKind == GearDeferKind.PlanUse
+            ? $"gear: {at} 옮김 미룸 — {n.PlanUse.Text}(그 계획이 끝난 뒤 옮김)"
+            : $"gear: {at} 나눔 — 장비 상자 자리 없음, 가방에 둠";
+    }
+
     public static List<GearMove> BagMoves(GearJudged j, IList<GearPiece> pieces, string member, Func<SortChest> unusedTo, Func<GearPiece, string> shareTo,
         ICollection<string> failed, List<string> ev, out int waiting, List<string> deferred = null)
+    {
+        var evNotes = ev != null ? new List<GearMarkClearedNote>() : null;
+        var defNotes = deferred != null ? new List<GearMoveDeferredNote>() : null;
+        var res = BagMovesStructured(j, pieces, member, unusedTo, shareTo, failed, evNotes, out waiting, defNotes);
+        if (ev != null && evNotes != null) for (int i = 0; i < evNotes.Count; i++) ev.Add(GearJudged.FormatCleared(evNotes[i]));
+        if (deferred != null && defNotes != null) for (int i = 0; i < defNotes.Count; i++) deferred.Add(FormatDeferred(defNotes[i]));
+        return res;
+    }
+
+    public static List<GearMove> BagMovesStructured(GearJudged j, IList<GearPiece> pieces, string member, Func<SortChest> unusedTo, Func<GearPiece, string> shareTo,
+        ICollection<string> failed, List<GearMarkClearedNote> ev, out int waiting, List<GearMoveDeferredNote> deferred = null)
     {
         waiting = 0; var res = new List<GearMove>();
         if (j == null || pieces == null) return res;
@@ -76,10 +115,9 @@ public static class AIUnusedMove
         {
             var e = j.Get(k); if (e == null) continue;
             var p = FindBag(pieces, k, member);
-            if (p == null || p.Max > 0 && p.Amount != e.Dur) continue;   // gone / used / another piece: GearJudged.Look's (the next look)
-            string at = $"{p.Item} 가방 칸 {p.Slot}";
-            if (p.Guard) { j.Forget(k); ev?.Add($"gear: {at} 표시 지움 — 손·고른 손·하나뿐인 도구·정리 운반이라 옮기지 않음"); continue; }
-            if (p.PlanUse != "") { deferred?.Add($"gear: {at} 옮김 미룸 — {p.PlanUse}(그 계획이 끝난 뒤 옮김)"); continue; }
+            if (p == null || p.Max > 0 && p.Amount != e.Dur) continue;
+            if (p.Guard) { j.Forget(k); ev?.Add(new GearMarkClearedNote(GearClearReason.Guarded, p.Item, true, p.Slot)); continue; }
+            if (p.PlanUse.Any) { deferred?.Add(new GearMoveDeferredNote(GearDeferKind.PlanUse, p.Item, p.Slot, p.PlanUse)); continue; }
             if (failed != null && failed.Contains(p.Item)) continue;
             var mv = new GearMove { Key = k, Item = p.Item, Kind = p.Kind, Variation = p.Variation, Slot = p.Slot, Dur = p.Amount, Max = p.Max, Value = e.Value };
             if (e.Value == Judge.Unused)
@@ -91,7 +129,7 @@ public static class AIUnusedMove
             else
             {
                 string to = shareTo?.Invoke(p);
-                if (string.IsNullOrEmpty(to)) { deferred?.Add($"gear: {at} 나눔 — 장비 상자 자리 없음, 가방에 둠"); continue; }
+                if (string.IsNullOrEmpty(to)) { deferred?.Add(new GearMoveDeferredNote(GearDeferKind.ShareNoRoom, p.Item, p.Slot)); continue; }
                 mv.To = to;
             }
             res.Add(mv);
@@ -125,7 +163,7 @@ public static class AIUnusedMove
         if (now == null || now.At != GearAt.Bag || now.Slot != mv.Slot || now.Item != mv.Item || now.Variation != mv.Variation) return StepWhy.Gone;
         if (now.Max > 0 && now.Amount != mv.Dur) return StepWhy.Changed;
         if (now.Guard) return StepWhy.Guarded;
-        if (now.PlanUse != "") return StepWhy.PlanUse;
+        if (now.PlanUse.Any) return StepWhy.PlanUse;
         if (mv.Value == Judge.Unused && !unusedRoom) return StepWhy.UnusedFull;
         return StepWhy.Go;
     }
@@ -134,6 +172,13 @@ public static class AIUnusedMove
     public static bool Repick(GearMove mv) => mv == null || mv.Value != Judge.Unused;
     public static string StepWord(StepWhy w) => w == StepWhy.Gone ? "그 칸에 그 조각이 없음" : w == StepWhy.Changed ? "내구도가 표시 때와 다름" : w == StepWhy.Guarded ? "손·고른 손·하나뿐인 도구·정리 운반"
         : w == StepWhy.PlanUse ? "계획이 씀" : w == StepWhy.UnusedFull ? "[안 씀] 상자에 자리 없음" : "";
+
+    public static string FormatStepSkipped(string item, int slot, StepWhy why, bool bagRead)
+    {
+        bool kept = why == StepWhy.UnusedFull || why == StepWhy.PlanUse || !bagRead;
+        string word = StepWord(why) + (kept ? "(표시 남김, 다음 정리 때 다시)" : "");
+        return $"gear: {item} 가방 칸 {slot} 넣지 않음 — {word}";
+    }
     // 중-2: the move's [안 씀] chest (its table key) still has room for one piece (a chest not seen: room unknown — counted as room)
     public static bool RoomAt(IList<SortChest> rows, string key)
     {

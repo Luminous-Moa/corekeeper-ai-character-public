@@ -65,12 +65,12 @@ public static class PugDatabase {public struct CraftingSettings {public ObjectCa
  public static Unity.Entities.Entity GetPrimaryPrefabEntity(ObjectID id,object blob,int variation)=>new(){Index=1000+(int)id};
 }
 public static class PlayerController {public static bool ItemIsBroken(ObjectDataCD d)=>d.amount==0;}
-public class AIGoal {public string Text=>kind.ToString();public GoalKind kind=GoalKind.None;public ObjectID item;public string source="host";public int slot=-1,keep=-1,count,startCount;public string where="",itemName="",mode="",second="",countIs="";}
+public class AIGoal {public string Text=>kind.ToString();public GoalKind kind=GoalKind.None;public bool IsReal=>kind!=GoalKind.None;public bool byCode;public ObjectID item;public string source="host";public int slot=-1,keep=-1,count,startCount;public int[] slots;public bool all;public string where="",itemName="",mode="",second="",countIs="";public GoalRefFact Ref=>new GoalRefFact(kind,item.ToString(),item!=ObjectID.None,itemName,count,-1,-1,keep,slot,slots,all,where,mode,second,false);}
 // 목표 수 규칙 (13969afd): StepProgress as the mod counts it, with the main inventory of AICraft.MainCount as the bag (the fixture has no gear, broken or cursor slots)
 public static class AIGoals {public static int GoalRevision;public static AIGoal Goal=new AIGoal();public static bool StepProgress(Unity.Entities.World w,Unity.Entities.Entity p,out AIGoalCount.HaveResult have,out long acquired,out int bag,out long progress){have=null;acquired=0;bag=0;progress=0;if(Goal==null||(Goal.kind!=GoalKind.Gather&&Goal.kind!=GoalKind.Craft))return false;bag=AICraft.MainCount(w,p,Goal.item);have=new AIGoalCount.HaveResult{Total=bag,Bag=bag};acquired=Math.Max(0,bag-Goal.startCount);progress=AIGoalCount.Progress(Goal.countIs,have.Total,acquired);return true;}}
 public class AIAgent {public string Id=Guid.NewGuid().ToString();public object[] Slots=new object[1];public T Get<T>(int slot) {if(Slots[slot]==null)Slots[slot]=Activator.CreateInstance(typeof(T),true);return(T)Slots[slot];}public string Name="fixture";public static AIAgent Cur=new();}
 public class AIObservation {public static AIObservation Take(Unity.Entities.World w,Unity.Entities.Entity p,bool d)=>new(){pos=AIBody.Pos(w,p)};public Unity.Mathematics.float3 pos;}
-public class AICandidate {public AICraftSelection craft;public Unity.Entities.Entity entity;public string targetLabel;public WalkTargetKind walkTarget;public string kind,actionMode,key,desc;public LifeSelection life;public AIInventoryMove inventory;public string value;public LifeNav lifeNav;public bool heldOpen,listFitsGoal;public ObjectID itemId;public int itemVariation,itemCount;public bool progress;}
+public class AICandidate {public string craftWalk="";public AICraftSelection craft;public Unity.Entities.Entity entity;public string targetLabel;public WalkTargetKind walkTarget;public string kind,actionMode,key,desc;public LifeSelection life;public AIInventoryMove inventory;public string value;public ObjectID itemId;public int itemVariation,itemCount;public bool progress;}
 public static class AIBody {public static string HostName()=>"";public static bool HasUsableWeapon(Unity.Entities.World w,Unity.Entities.Entity p)=>FindWeapon(w,p)!=ObjectID.None;public static bool HasWorkingPick(Unity.Entities.World w,Unity.Entities.Entity p,out bool broken){broken=false;return true;}public static ObjectID FindWeapon(Unity.Entities.World w,Unity.Entities.Entity p)=>ObjectID.CopperSword;public static ObjectID FindWeapon(Unity.Entities.World w,Unity.Entities.Entity p,out bool broken){broken=false;return FindWeapon(w,p);}public static Dictionary<ObjectID,int> InventoryCounts(Unity.Entities.World w,Unity.Entities.Entity p)=>new();public static int MainEnd(Unity.Entities.EntityManager em,Unity.Entities.Entity p,int len)=>Math.Min(40,len);public static Unity.Mathematics.float3 Pos(Unity.Entities.World w,Unity.Entities.Entity p)=>w.EntityManager.GetComponentData<Unity.Transforms.LocalTransform>(p).Position;public static Unity.Mathematics.int2 TileOf(Unity.Mathematics.float3 p)=>new((int)p.x,(int)p.z);}
 
 namespace Inventory {
@@ -82,13 +82,15 @@ namespace Inventory {
  public static InventoryChangeData MoveAmount(Unity.Entities.Entity a,int x,Unity.Entities.Entity b,int y,int end,int count,bool destroy)=>new(){mode="move",fromEntity=a,toEntity=b,from=x,to=y,count=count};
  public static InventoryChangeData DropItem(Unity.Entities.Entity a,int x,int count,Unity.Mathematics.float3 pos,Unity.Entities.Entity blocked)=>new(){mode="drop",fromEntity=a,from=x,count=count,pos=pos};
  }}
-public partial class AINavigator {public string FailReason="blocked";public void Start(Unity.Entities.World w,Unity.Entities.Entity p,Unity.Mathematics.int2 t,float r,float n,Unity.Entities.Entity e=default){}public NavStatus Tick(Unity.Entities.World w,Unity.Entities.Entity p,float n,out Unity.Mathematics.float2 move){move=default;return NavStatus.Arrived;}public void Dispose(Unity.Entities.World w){}}
-public enum NavStatus {Running,Failed,Arrived}
 public static class AIVision {public static bool CanSee(Unity.Mathematics.float3 p,Unity.Mathematics.int2 t)=>true;public static bool CanSee(Unity.Mathematics.float3 p,Unity.Mathematics.float2 t)=>true;public static AIViewRect ViewRect(Unity.Mathematics.float3 p)=>AIViewRect.Of(p.xz,new Unity.Mathematics.float2(15f,8.5f));}
 public static partial class AIMemory {public struct Station {public ObjectID id;public Unity.Mathematics.int2 tile;public long seenUnix;public bool placed;}public static string Ago(long x)=>"last seen";public static List<Station> Remembered=new();public static List<Station> RememberedStations(Unity.Mathematics.float3 p)=>Remembered;public static bool SeenTile(Unity.Mathematics.int2 p)=>true;}
 public class SeenPlayer {public Unity.Entities.Entity entity;public string name;public bool isAi;public int health=100,maxHealth=100;public Unity.Mathematics.float3 pos;}
 public static partial class AITeammates {public static List<SeenPlayer> Seen=new();public static List<SeenPlayer> Visible(Unity.Entities.World w,Unity.Entities.Entity p)=>Seen;}
-public static partial class AIApproach {public class Route {public List<Unity.Mathematics.int2> path=new(),walls=new();public Dictionary<Unity.Mathematics.int2,int> breaks=new();public float EstimatedSeconds;public string WallSummary()=>"fixture";public string BlockSummary()=>"fixture";public bool Open=>walls.Count==0;}public static Route FirstCached(Unity.Entities.World w,Unity.Entities.Entity p,List<Unity.Mathematics.int2> targets,out Unity.Mathematics.int2 stand,out string why){if(Blocked!=null&&Blocked(targets)){stand=default;why="fixture: no route";return null;}stand=targets[0];why=null;return new();}public static Func<List<Unity.Mathematics.int2>,bool> Blocked;public static AICandidate WalkCandidate(Unity.Mathematics.int2 t,string label,bool progress,string desc,WalkTargetKind walkTarget=WalkTargetKind.None)=>new(){kind="walk",key="walk:"+t.x+","+t.y,desc=desc,walkTarget=walkTarget,progress=progress};}
+public static partial class AIApproach {
+    internal static Route FirstCached(Unity.Entities.World w, Unity.Entities.Entity p, IList<Unity.Mathematics.int2> targets,
+        out Unity.Mathematics.int2 stand, out string why, AITunnel.MaterialPlans materialPlans, bool walkOnly = false)
+        => FirstCached(w, p, targets as List<Unity.Mathematics.int2> ?? new List<Unity.Mathematics.int2>(targets), out stand, out why);
+    public class Route {public List<Unity.Mathematics.int2> path=new(),walls=new();public Dictionary<Unity.Mathematics.int2,int> breaks=new();public float EstimatedSeconds;public string WallSummary()=>"fixture";public string BlockSummary()=>"fixture";public bool Open=>walls.Count==0;}public static Route FirstCached(Unity.Entities.World w,Unity.Entities.Entity p,List<Unity.Mathematics.int2> targets,out Unity.Mathematics.int2 stand,out string why){if(Blocked!=null&&Blocked(targets)){stand=default;why="fixture: no route";return null;}stand=targets[0];why=null;return new();}public static Route FirstCachedWithUnseen(Unity.Entities.World w,Unity.Entities.Entity p,IList<Unity.Mathematics.int2> targets,out Unity.Mathematics.int2 stand,out string why,out bool unseenBlocked){unseenBlocked=false;return FirstCached(w,p,targets as List<Unity.Mathematics.int2>??new List<Unity.Mathematics.int2>(targets),out stand,out why);}public static Func<List<Unity.Mathematics.int2>,bool> Blocked;public static AICandidate WalkCandidate(Unity.Mathematics.int2 t,string label,bool progress,string desc,WalkTargetKind walkTarget=WalkTargetKind.None)=>new(){kind="walk",key="walk:"+t.x+","+t.y,desc=desc,walkTarget=walkTarget,progress=progress};}
 public static partial class AIBase {public static bool TestBlockedBaseStand;public static bool ArrivedAtBase(Unity.Entities.World w,Unity.Entities.Entity p,out float dist){var pos=AIBody.Pos(w,p);dist=Unity.Mathematics.math.distance(pos.xz,TestBlockedBaseStand?new Unity.Mathematics.float2(3,0):new Unity.Mathematics.float2(0,0));return dist<=0.5f;}public static bool AtBase(Unity.Mathematics.float3 p)=>Unity.Mathematics.math.distance(p.xz,new Unity.Mathematics.float2(0,0))<=0.5f;public static List<AICandidate> Candidates(Unity.Entities.World w,Unity.Entities.Entity p,AIObservation o,string key,AIGoal goal=null)=>new List<AICandidate>{new AICandidate{kind="dig",key="fixture:base",desc="기지 기준점으로 이동"}};public static Dictionary<ObjectID,int> Missing=new();public static void ResetMissing()=>Missing.Clear();public static void NoteMissing(ObjectID item,int need,string forWhat=null)=>Missing[item]=need;public static ObjectID ChestTarget(Unity.Entities.World w,Unity.Entities.Entity p)=>ObjectID.None;public static Unity.Mathematics.int2 BaseTile=>default;public static void NoteButtonChests(Unity.Entities.World w,Unity.Entities.Entity p,Unity.Entities.Entity s){}
  public const float ChestReach=2,BaseRadius=10;public static readonly List<ChestMem> Memories=new();
  public class ChestMem {public ObjectID id;public Unity.Mathematics.int2 tile;public bool placed;public bool fromTable,tableLive,tableStale;public int slots,free;public long openedUnix;public Dictionary<ObjectID,int> items=new();}
@@ -97,6 +99,7 @@ public static partial class AIBase {public static bool TestBlockedBaseStand;publ
  public static float BaseDistTile(Unity.Mathematics.int2 t)=>Unity.Mathematics.math.distance(default,t);
  public static ChestMem Own(ChestView v)=>Memories.Find(m=>m.id==v.id&&Unity.Mathematics.math.all(m.tile==AIBody.TileOf(v.pos)));
  public static string ChestText(ChestMem m,Unity.Mathematics.float3 p)=>"known own chest";
+ public static string ChestShape(ChestMem m)=>"known own chest";
  public static string ContentsWhen(ChestMem c)=>"기억 시점";
  public static bool StorableKind(Unity.Entities.World w,ObjectID id,int variation)=>id==ObjectID.Wood;
  public static List<ChestView> ChestsInView(Unity.Entities.World w,Unity.Entities.Entity p) {var result=new List<ChestView>();using var q=w.EntityManager.CreateEntityQuery(Unity.Entities.ComponentType.ReadOnly<InventoryAutoTransferEnabledCD>(),Unity.Entities.ComponentType.ReadOnly<Unity.Transforms.LocalTransform>());using var es=q.ToEntityArray(Unity.Collections.Allocator.Temp);foreach(var e in es){var pos=w.EntityManager.GetComponentData<Unity.Transforms.LocalTransform>(e).Position;result.Add(new(){entity=e,pos=pos,id=w.EntityManager.GetComponentData<ObjectDataCD>(e).objectID,dist=Unity.Mathematics.math.distance(AIBody.Pos(w,p).xz,pos.xz)});}return result;}
@@ -111,7 +114,7 @@ namespace Pug.Properties {}
 namespace PugTilemap {}
 namespace Pug.UnityExtensions {}
 namespace Unity.Physics {}
-namespace UnityEngine {public static class Time {public static float realtimeSinceStartup;public static int frameCount;}}   // 가방상자 실기2 검수 1: the full AILife's look clock
+namespace UnityEngine {public static class Time {public static float realtimeSinceStartup;public static int frameCount;}}
 namespace Unity.NetCode {public struct NetworkTick {public uint Value;public static NetworkTick Invalid=>default;public bool IsValid=>Value!=0;public bool IsNewerThan(NetworkTick old)=>unchecked((int)(Value-old.Value))>0;public void Add(uint amount){Value+=amount;}public static bool operator ==(NetworkTick a,NetworkTick b)=>a.Value==b.Value;public static bool operator !=(NetworkTick a,NetworkTick b)=>!(a==b);public override bool Equals(object x)=>x is NetworkTick t&&t==this;public override int GetHashCode()=>Value.GetHashCode();}public struct NetworkTime {public NetworkTick ServerTick;}}
 public enum ObjectCategoryTag {None,Any}
 public enum ConditionID {ReducedAnvilEquipmentCosts}
@@ -136,15 +139,13 @@ public static partial class AIBrain {
  private static State S=new();private static string _blockNote="";private static int _toolShortRed;
  public static AIGoal Goal=>AIGoals.Goal;internal static bool CraftScriptGive(AIGoal g)=>false;/* 실행층 정비 ① 커밋 3 */
  private static bool ToolShortRule(string text,bool blocked,string context)=>false;
- public static void ObserveExecution(string result,AISkill skill){}   // the full AILife.Ended boundary (life receipt only)
+ public static void ObserveExecution(string result,AISkill skill=null,bool notifyUpper=false,bool lowerOnly=false,bool isLifeResult=false,string obsKey=null){}   // the full AILife.Ended boundary (life receipt only)
  public static List<AICandidate> TestPrep(Unity.Entities.World world,Unity.Entities.Entity player,out List<ObjectID> wanted){wanted=WantedItems(world,player,out var candidates);return candidates;}
  public static void TestWalksAfterTakes(List<AICandidate> l)=>WalksAfterTakes(l);
 }
-public static class AIFarm {internal static void EmptyActWrite(Unity.Entities.World w,Unity.Entities.Entity p,string key){}/* AILife.Compose: the interaction record's range failure */public static List<(ObjectID id,string why)> ToolTargets(Unity.Entities.World w,Unity.Entities.Entity p)=>new();public static List<AILife.Entry> LifeEntries(Unity.Entities.World w,Unity.Entities.Entity p,AIObservation o,string k,LifeSelection q)=>new();}
-public static class AICook {public static List<(ObjectID id,string why)> ToolTargets(Unity.Entities.World w,Unity.Entities.Entity p)=>new();public static List<AILife.Entry> LifeEntries(Unity.Entities.World w,Unity.Entities.Entity p,AIObservation o,string k,LifeSelection q)=>new();}
-// 가방상자 실기2 검수 1: the rest branch boundary of the full AILife (Compose → Entries)
-public static class AIBed {public static List<AILife.Entry> LifeEntries(Unity.Entities.World w,Unity.Entities.Entity p,AIObservation o,string k,LifeSelection q)=>new();}
-public static class AITunnel {public static Dictionary<ObjectID,int> ToolBonus=new();/* production: the remembered bonus, else a mining weapon's game data (none in the fake DB) */public static bool KnownBonus(Unity.Entities.World w,ObjectID id,int variation,out int bonus,out string note){note="";return ToolBonus.TryGetValue(id,out bonus);}}
+public static class AIFarm {public static List<(ObjectID id,string why)> ToolTargets(Unity.Entities.World w,Unity.Entities.Entity p)=>new();}
+public static class AICook {public static List<(ObjectID id,string why)> ToolTargets(Unity.Entities.World w,Unity.Entities.Entity p)=>new();}
+public static class AITunnel {public sealed class MaterialPlans { } public static Dictionary<ObjectID,int> ToolBonus=new();/* production: the remembered bonus, else a mining weapon's game data (none in the fake DB) */public static bool KnownBonus(Unity.Entities.World w,ObjectID id,int variation,out int bonus,out string note){note="";return ToolBonus.TryGetValue(id,out bonus);}}
 public static class AIPlaceSpot {public static void AddUnique(List<AICandidate> target,List<AICandidate> source)=>target.AddRange(source);public static List<AICandidate> Candidates(Unity.Entities.World w,Unity.Entities.Entity p,ObjectID item,string title,string reason,bool progress,out string why,bool flag=false){why="boundary fixture";return new();}}
 // Maintenance request/receipt policy is covered by core-tests MaintenanceRulesTests; these unrelated-feature boundaries keep craft regression focused.
 public sealed class MaintenanceRequest {}
@@ -153,7 +154,6 @@ public static class AIMaintenance {
  public static long Unix = 2000;
  public static readonly List<AIInventoryMove> NotedMoves = new();
  public static readonly List<(int slotA, ContainedObjectsBuffer beforeA, int slotB, ContainedObjectsBuffer beforeB)> NotedSwaps = new();
- public static List<AILife.Entry> LifeEntries(Unity.Entities.World w,Unity.Entities.Entity p,AIObservation o,string k,LifeSelection q)=>new();   // the full AILife (Compose → Entries) boundary
  public static void Reset(){ History.Clear(); Unix = 2000; NotedMoves.Clear(); NotedSwaps.Clear(); }
  public static string SlotBarrier(Unity.Entities.World w,Unity.Entities.Entity p,AIInventoryMove m)=>null;
  public static string StaleMove(Unity.Entities.World w,Unity.Entities.Entity p,AIInventoryMove m)=>null;
@@ -181,7 +181,7 @@ public static class AIMaintenance {
 namespace Unity.NetCode {public class PredictedSimulationSystemGroup:Unity.Entities.ComponentSystemGroup {}}
 // 2026-11-08 장비 상태: the wear words of a durability item (production AIGearState reads DurabilityCD from the game DB); the
 // fake DB has none, so every slot shows its count only, as before
-public static partial class AIGearState {public static string SlotState(ContainedObjectsBuffer x)=>null;public static string SlotFacts(ContainedObjectsBuffer x)=>null;}
+public static partial class AIGearState {public static string SlotState(ContainedObjectsBuffer x)=>null;public static string SlotStateShape(ContainedObjectsBuffer x)=>null;public static StockBagSlotFact BagSlot(int slot, ContainedObjectsBuffer x, int count)=>new StockBagSlotFact{Slot=slot,Item=x.objectID.ToString(),Variation=x.variation,Amount=x.amount,Count=count};public static StockWornSlotFact WornSlot(string name, int slot, ContainedObjectsBuffer x, int count)=>new StockWornSlotFact{Name=name,Slot=slot,Item=x.objectID.ToString(),Variation=x.variation,Amount=x.amount,Count=count};}
 // 2026-11-08 자동 가공 boundary for the real AIBrain.Prep (life-smelt-tests runs the real AISmelt): which results only a
 // furnace-like station makes, and a marker note
 public static class AISmelt
@@ -189,7 +189,8 @@ public static class AISmelt
     public static readonly HashSet<ObjectID> SmeltOnly = new HashSet<ObjectID>();
     public static bool IsSmeltOnly(Unity.Entities.World w, Unity.Entities.Entity p, ObjectID id) => SmeltOnly.Contains(id);
     public static bool PutShortage(Unity.Entities.World w, Unity.Entities.Entity p, out ObjectID m, out int n) { m = ObjectID.None; n = 0; return false; }
-    public static string PrepNote(Unity.Entities.World w, Unity.Entities.Entity p, ObjectID item, int n, string why) => $"SMELT-NOTE {item} {n} ({why})";
+    public static CraftPrepEntry PrepEntry(Unity.Entities.World w, Unity.Entities.Entity p, ObjectID item, int n, string why) => CraftPrepEntry.SmeltOnly(item.ToString(), n, why, new CraftPrepSmeltFact(false, "", false, new[] { "Furnace" }, false, "", 0, 0f, 0, 0, "", null));
+    public static string PrepNote(Unity.Entities.World w, Unity.Entities.Entity p, ObjectID item, int n, string why) => AIReportObs.RenderCraftPrepEntry(PrepEntry(w, p, item, n, why));
     public static List<ObjectID> StationKindsFor(Unity.Entities.World w, ObjectID item) => new List<ObjectID>();
     public static SmeltRecipe Recipe(Unity.Entities.World w, ObjectID station, ObjectID item) => null;
     // 검수 작은 것 10 boundary: what the real AISmelt.PrepMaterial counts (bag + chests near the known station; life-smelt-tests run it)
@@ -198,17 +199,51 @@ public static class AISmelt
     { mat = Material?.mat ?? ObjectID.None; per = Material?.per ?? 1; have = Material?.have ?? 0; return Material != null; }
 }
 
-// 검수 1 F2 adapters: the known-way plan and the walk that breaks walls on it (the production TunnelSkill)
-public sealed class TunnelPlan {public List<Unity.Mathematics.int2> path=new();public List<(Unity.Mathematics.int2 p,ObjectID obj,int hits)> walls=new();public float EstimatedSeconds=>path.Count*0.3f;public string BlockSummary()=>walls.Count+"개";}
-public sealed class TunnelSkill : AISkill {public static int Started;public bool FillPending;public TunnelSkill(Unity.Mathematics.int2 t,bool wall,bool open,string what){Name="굴 파며 가기";}public override bool Start(Unity.Entities.World w,Unity.Entities.Entity p,float n){Started++;return true;}public override BodyInput Tick(Unity.Entities.World w,Unity.Entities.Entity p,float n){Status=SkillStatus.Done;return BodyInput.Idle;}public override string Progress(Unity.Entities.World w,Unity.Entities.Entity p)=>"fixture";}
+// Known-way plan and TunnelSkill stub.
+public sealed class TunnelPlan {public List<Unity.Mathematics.int2> path=new();public List<(Unity.Mathematics.int2 p,ObjectID obj,int hits)> walls=new();public Dictionary<Unity.Mathematics.int2,int> breaks=new();public bool Open=>walls.Count==0;public float EstimatedSeconds=>path.Count*0.3f;public string BlockSummary()=>walls.Count+"개";}
+public sealed class TunnelSkill : AISkill
+{
+    public static int Started;
+    public static int FastStarted;
+    public static int PlanStarted;
+    public bool FillPending;
+    internal bool FailedUnseen;
+    public bool IsFastWalk { get; }
+    public override bool HoldsDoor => false;
+    public TunnelSkill(Unity.Mathematics.int2 t, bool wall, bool open, string what) { Name = "굴 파며 가기"; }
+    private TunnelSkill(Unity.Mathematics.int2 t, string what) { Name = "걷기"; IsFastWalk = true; }
+    public static TunnelSkill FastWalk(Unity.Mathematics.int2 target, string what, float tolerance = 0.45f, bool allowBlockedTarget = false, bool withNavTail = true) => new TunnelSkill(target, what);
+    public override bool Start(Unity.Entities.World w, Unity.Entities.Entity p, float n) { Started++; if (IsFastWalk) FastStarted++; else PlanStarted++; return true; }
+    internal BodyInput TickFast(Unity.Entities.World w, Unity.Entities.Entity p, float n, bool arriveNow) { Status = SkillStatus.Done; return BodyInput.Idle; }
+    public override BodyInput Tick(Unity.Entities.World w, Unity.Entities.Entity p, float n) { Status = SkillStatus.Done; return BodyInput.Idle; }
+    public override string Progress(Unity.Entities.World w, Unity.Entities.Entity p) => "fixture";
+}
 
-// 실행층 정비 ① (2026-11-11, 검수 1 2026-11-12): the give skill reads its switch and asks the planner whether the give runs first (production AIDecisions / AIPlanner); off here: the skill as before
-public static partial class AITestSwitches {public static bool CraftScript;}
 public static class AIPlanner {public static bool Salvaging;/* a give run first (AIPlanner.SalvagingGoal): only then the give limits hold */internal static bool SalvagingGoal(AIGoal g)=>Salvaging&&g!=null;}
 // AIWayLayer boundary (the failure memory's plan read): this fixture's route stub is a whole way, no plan is no way (AIWayMemory.PlanSays on its facts)
 public static class AIWayLayer {internal static class Memory {internal static WayPlanSays PlanResult(Unity.Mathematics.int2 t,AIApproach.Route p,string key,ref string why)=>AIWayMemory.PlanSays(p!=null,false,false,false);} internal static class Facts {internal static string ErrandRouteWords(Unity.Entities.World w,Unity.Entities.Entity p,Unity.Mathematics.int2 t,AIApproach.Route plan)=>$"아는 길 {plan.path.Count}칸";}}
 // AIChestWay boundary (the way record of a chest): ErrandRoute writes Found; this fixture's route stub is AIApproach.Route (a whole way)
 public static class AIChestWay {public static readonly List<Unity.Mathematics.int2> FoundAt=new();internal static void Found(Unity.Mathematics.int2 t)=>FoundAt.Add(t);public static bool Reaches(AIApproach.Route p)=>p!=null;public static ChestWay Of(Unity.Mathematics.int2 t)=>default;}
-// AIChestStock boundary (the report's chest stock): craft_needed counts the bag and the near scope; this fixture's chests are
-// the ECS chests the craft tests place (AICraft.CraftChests' rule), read as one near part
-public static class AIChestStock {public static StockPart Near(Unity.Mathematics.int2 at,string key,AIStockScope.NearKind kind)=>AIStockScope.Part(AIStockScope.NearKey(key),AIStockScope.NearLabel(kind),NearChests??new List<StockChest>(),false);public static List<StockChest> NearChests;}
+public sealed class AIWalkStep
+{
+    public bool Active { get; private set; }
+    public bool HoldsDoor;
+    public string FailReason = "blocked";
+    public SkillEnd FailCode;
+    public void Start(Unity.Entities.World w, Unity.Entities.Entity p, Unity.Mathematics.int2 t, float r, float n, StallPolicy stall = default) { Active = true; }
+    public WalkStatus Step(Unity.Entities.World w, Unity.Entities.Entity p, float n, out BodyInput input, bool? arriveNow = null, bool bypassDoorWait = false, int holdSlot = -1, Func<bool> directOk = null, Unity.Mathematics.float2 directDir = default) { input = new BodyInput { slot = holdSlot }; return WalkStatus.Arrived; }
+    public void Stop() { Active = false; }
+    public WalkFailWords Words(string lead, string tail = "", string leadShape = null, string tailShape = null, string leadTarget = null, string tailTarget = null)
+        => WalkFailWords.Of(lead, FailReason, null, null, tail, NavFail.None, null, leadShape, FailReason, null, tailShape, leadTarget ?? tailTarget);
+}
+public static class AIChestStock
+{
+    public static StockPart Near(Unity.Mathematics.int2 at, string key, AIStockScope.NearKind kind)
+    {
+        var stock = AIBase.KnownChests().ConvertAll(c => new StockChest {
+            Key = $"chest:{c.id}@{c.tile.x},{c.tile.y}", X = c.tile.x, Y = c.tile.y,
+            Opened = c.openedUnix != 0, Items = c.items.ToDictionary(x => x.Key.ToString(), x => x.Value)
+        });
+        return AIStockScope.Part(AIStockScope.NearKey(key), AIStockScope.NearLabel(kind), AIStockScope.Near(stock, at.x, at.y), false);
+    }
+}

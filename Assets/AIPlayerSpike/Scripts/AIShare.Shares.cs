@@ -99,9 +99,6 @@ public static partial class AIShare
         return set;
     }
 
-    public static ShareCount UsableReadOnly(string item, IList<StockChest> chests, IList<ShareBase> bases, Func<ShareBase, float, float, bool?> area) =>
-        AIShareBoard.ReadUsable(Registry, Board, AIAgent.Cur.Name, item, bases, NoWaySet(chests), NowMs, area);
-
     public static ShareBudget BudgetReadOnly(IEnumerable<string> items, IList<StockChest> chests, IList<ShareBase> bases, Func<ShareBase, float, float, bool?> area, string planSource = null) =>
         AIShareBoard.ReadBudget(Registry, Board, AIAgent.Cur.Name, items, bases, NoWaySet(chests), NowMs, planSource ?? AIPlanner.Cur.Plan.Source ?? "", area);
 

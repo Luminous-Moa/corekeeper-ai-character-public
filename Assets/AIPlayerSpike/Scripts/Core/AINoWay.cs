@@ -8,7 +8,7 @@
 // What the model reads and what the keys read are made apart from the same facts: the words name the kinds actually met
 // (VisibleHead, Text); the keys (the repeat check, the failure report's groups, the candidate failure memory) take KeyWords —
 // the lead and one broad kind (water, lava or a pit right beside the closest reached tile, or anything else) that a passing
-// critter, a wall seen or remembered, other tiles or a far water tile do not change (AINavigator.FailWords keeps them with the
+// critter, a wall seen or remembered, other tiles or a far water tile do not change (AIWalkStep.Words keeps them with the
 // skill's reason, AISkill.FailKey).
 using System;
 using System.Collections.Generic;
