@@ -109,7 +109,7 @@ Core Keeper 게임 세계 안에서 **AI 에이전트가 실제 플레이어 캐
 - `setup.cmd`: `init` · `set` · `login` · `key` · `status` · `verify` 명령으로 브리지 환경과 AI 백엔드를 설정·검증합니다.
 - `start-bridge.cmd`: 로컬 브리지 서버를 기동합니다.
 - `INSTALL.md`: AI 에이전트(Claude Code, Codex 등)가 순서대로 읽고 설치를 수행하되, 계정 로그인·API 키 입력과 게임 UI 조작만 사용자에게 넘기도록 설계된 설치 절차서를 제공합니다.
-- 배포 링크: `Steam Workshop (공개 예정)` · `[GitHub Releases](https://github.com/Luminous-Moa/corekeeper-ai-character-public/releases)`
+- 배포 링크: Steam Workshop (공개 예정) · [GitHub Releases](https://github.com/Luminous-Moa/corekeeper-ai-character-public/releases)
 
 ---
 
