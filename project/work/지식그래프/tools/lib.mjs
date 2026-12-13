@@ -9,6 +9,9 @@ export const ROOT = path.resolve(HERE, '..'); // work/지식그래프
 export const cfg = JSON.parse(readText(path.join(HERE, 'config.json')));
 export const SESSION = path.resolve(ROOT, cfg.sessionRoot);
 
+export const CODE_ROOT = path.resolve(ROOT, cfg.codeRoot);
+export const sessionPath = (p) => path.relative(SESSION, p).split(path.sep).join('/');
+
 export function readText(p) {
   let s = fs.readFileSync(p, 'utf8');
   if (s.charCodeAt(0) === 0xfeff) s = s.slice(1);

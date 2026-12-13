@@ -12,7 +12,7 @@
 // ID는 앞부분만 써도 된다(예: Step3, F.ai-char, SaveManager.GetCharacter).
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT, SESSION, cfg, sha256File, verifyQuote, cmp } from './lib.mjs';
+import { ROOT, SESSION, CODE_ROOT, cfg, sha256File, verifyQuote, cmp } from './lib.mjs';
 
 const G = JSON.parse(fs.readFileSync(path.join(ROOT, cfg.out), 'utf8'));
 const N = new Map(G.nodes.map((n) => [n.id, n]));
@@ -28,13 +28,14 @@ const label = (id) => {
 
 function staleness() {
   const changed = [];
+  if (G.meta.codeRevision !== cfg.codeRevision) changed.push('tools/config.json (코드 기준판 변경)');
   for (const s of G.meta.sources) {
     const p = /^[A-Za-z]:\//.test(s.path) ? s.path : path.join(SESSION, s.path);
     if (!fs.existsSync(p)) changed.push(`${s.path} (없음)`);
     else if (sha256File(p) !== s.sha256) changed.push(s.path);
   }
   // codeDirs 아래 .cs 중 그래프가 모르는 것(빌드 뒤 새로 생긴 파일)도 낡음으로 본다.
-  const known = new Set(G.meta.sources.map((s) => s.path.toLowerCase()));
+  const known = new Set(G.meta.sources.map((s) => path.resolve(SESSION, s.path).split(path.sep).join('/').toLowerCase()));
   const walk = (d, acc = []) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const q = path.join(d, e.name);
@@ -44,7 +45,7 @@ function staleness() {
     return acc;
   };
   for (const d of cfg.codeDirs || []) {
-    const abs = path.join(path.resolve(cfg.codeRoot), d);
+    const abs = path.join(CODE_ROOT, d);
     if (!fs.existsSync(abs)) { changed.push(`${d} (codeDirs 폴더 없음)`); continue; }
     for (const f of walk(abs).sort(cmp)) if (!known.has(f.toLowerCase())) changed.push(`${f} (새 파일, codeFiles에 넣는다)`);
   }
@@ -127,6 +128,7 @@ switch (cmd) {
       if (f.summary) out(`${ind}  ${f.summary}`);
       if (f.observe) out(`${ind}  관측 지점: ${f.observe}`);
       printSources(f, ind + '  ');
+      if (f.note) out(ind + '  메모: ' + f.note);
       const { pol, cand } = policiesOf(fid);
       if (!pol.length) out(`${ind}  정책: 없음 (이 동작을 정한 사용자 결정이 그래프에 없다)`);
       for (const p of pol) {

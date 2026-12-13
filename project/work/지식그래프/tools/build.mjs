@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { ROOT, cfg, readText, fileState, verifyQuote, cmp } from './lib.mjs';
+import { ROOT, CODE_ROOT, sessionPath, cfg, readText, fileState, verifyQuote, cmp } from './lib.mjs';
 
 const STRICT = process.argv.includes('--strict');
 const nodes = new Map();
@@ -138,6 +138,7 @@ for (const d of docNodes) {
       origin: '기록',
       _related: list(d.fields['관련']),
     });
+  if (d.fields['메모']) n.note = d.fields['메모'].join('\n');
   addNode(n);
   src.forEach((s, i) => {
     if (s.status !== 'ok')
@@ -249,13 +250,37 @@ function lineIndex(text) {
 const KW = new Set('if for foreach while switch catch using lock fixed return new nameof typeof sizeof default checked unchecked get set add remove base this throw await in is as out ref var when'.split(' '));
 const normHeader = (h) => h.replace(/\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
 
+// Constructors may delegate after their declaration. Only the declaration supplies parameters.
 function methodHeader(h, typeName) {
-  const m = h.match(/^(.*?)\b([A-Za-z_]\w*)\s*(<[^<>]*>)?\s*\((.*)\)\s*(?:where\s.*)?$/s);
+  h = h.replace(/\)\s*:\s*(?:base|this)\s*\(.*\)$/, ')');
+  h = h.replace(/\)\s+where\s+\w+\s*:.*$/, ')');
+  if (!h.endsWith(')')) return null;
+  // The last balanced parentheses enclose the parameters; earlier ones can be a tuple return type.
+  let depth = 1;
+  let open = h.length - 2;
+  while (open >= 0) {
+    if (h[open] === ')') depth++;
+    else if (h[open] === '(' && --depth === 0) break;
+    open--;
+  }
+  if (open < 0) return null;
+  const m = h.slice(0, open).trim().match(/^(.*?)\b([A-Za-z_]\w*)\s*(?:<[^<>]*>)?$/s);
   if (!m) return null;
   const pre = m[1].trim(), name = m[2];
-  if (KW.has(name) || /=/.test(pre)) return null;
-  if (!pre && name !== typeName) return null;
-  return { name, pre, params: m[4] };
+  if (KW.has(name) || /=/.test(pre) || (!pre && name !== typeName)) return null;
+  return { name, pre, params: h.slice(open + 1, -1) };
+}
+// Commas inside a generic argument or tuple are part of that parameter's type.
+function parameterCount(params) {
+  if (!params.trim()) return 0;
+  let count = 1;
+  let depth = 0;
+  for (const ch of params) {
+    if ('(<['.includes(ch)) depth++;
+    else if (')>]'.includes(ch) && depth > 0) depth--;
+    else if (ch === ',' && depth === 0) count++;
+  }
+  return count;
 }
 const splitBases = (s) => s.split(',').map((b) => b.replace(/<.*$/, '').trim()).filter(Boolean);
 
@@ -279,6 +304,26 @@ function structure(clean) {
           types.push(frame);
         } else if (/\bnamespace\b/.test(h)) frame = { kind: 'ns', start: i };
         else if (top && top.kind === 'type' && top.tkind !== 'enum') {
+          // An expression-bodied method can contain an object/collection initializer or a lambda block.
+          // Consume through its outer terminating semicolon without mistaking the brace for a method body.
+          const arrow = h.indexOf('=>');
+          const expression = arrow < 0 ? null : methodHeader(h.slice(0, arrow).trim(), top.name);
+          if (expression) {
+            let braces = 0;
+            let end = i;
+            for (; end < clean.length; end++) {
+              if (clean[end] === '{') braces++;
+              else if (clean[end] === '}') braces--;
+              else if (clean[end] === ';' && braces === 0) break;
+            }
+            if (end < clean.length) {
+              const nameAt = headerStart + raw.search(new RegExp('\\b' + expression.name + '\\b'));
+              methods.push({ kind: 'method', type: top.qname, ...expression, headerStart, nameAt, start: headerStart, end, expr: true });
+              i = end;
+              headerStart = i + 1;
+              continue;
+            }
+          }
           const mm = methodHeader(h, top.name);
           if (mm) frame = { kind: 'method', type: top.qname, ...mm, headerStart, nameAt: headerStart + raw.search(new RegExp(`\\b${mm.name}\\s*(<[^<>]*>)?\\s*\\(`)), start: i };
           else if (h) typeLevelBlocks.push({ type: top.qname, header: h, at: i });
@@ -391,15 +436,14 @@ function pickAny(name) {
 }
 
 // ───────────────────────────────────────── 4. 모드 코드
-const CODE_ROOT = path.resolve(cfg.codeRoot);
 const sourceStates = [];
 // codeDirs 아래 .cs가 codeFiles에 빠졌으면 알린다(하위 폴더 포함). 새 파일을 config에 넣는 것을 잊지 않게.
 const listedCode = new Set(cfg.codeFiles.map((f) => f.path));
 for (const d of cfg.codeDirs || []) {
-  const absDir = path.join(path.resolve(cfg.codeRoot), d);
+  const absDir = path.join(CODE_ROOT, d);
   if (!fs.existsSync(absDir)) { autoU("원본 없음", d, `codeDirs 폴더가 없다: ${d}`, "config.json의 codeDirs를 고친다"); continue; }
   for (const p of walk(absDir).sort(cmp)) {
-    const rel = path.relative(path.resolve(cfg.codeRoot), p).split(path.sep).join("/");
+    const rel = path.relative(CODE_ROOT, p).split(path.sep).join("/");
     if (!listedCode.has(rel)) autoU("원본 빠짐", rel, `코드 폴더의 파일이 codeFiles에 없다: ${rel}`, "config.json의 codeFiles에 넣는다");
   }
 }
@@ -415,7 +459,7 @@ for (const f of cfg.codeFiles) {
   }
   const src = readText(abs);
   const state = fileState(abs);
-  sourceStates.push({ role: '코드', path: abs.split(path.sep).join('/'), ...state });
+  sourceStates.push({ role: '코드', path: sessionPath(abs), ...state });
   const { clean, noCom, strings } = lex(src);
   const lineOf = lineIndex(src);
   const usings = [...src.matchAll(/^using\s+([\w.]+)\s*;/gm)].map((m) => m[1]);
@@ -470,7 +514,7 @@ for (const F of allFiles) {
   for (const m of F.methods) nameCount[`${m.type}.${m.name}`] = (nameCount[`${m.type}.${m.name}`] || 0) + 1;
   for (const m of F.methods) {
     const base = `${m.type}.${m.name}`;
-    const pc = m.params.trim() ? m.params.split(',').length : 0;
+    const pc = parameterCount(m.params);
     const key = nameCount[base] > 1 ? `${base}/${pc}` : base;
     const info = { ...m, key, id: `code:${key}`, file: F, lineStart: F.lineOf(m.nameAt), lineEnd: F.lineOf(m.end) };
     modMethods.set(key, info);
@@ -917,6 +961,7 @@ for (const n of outNodes) if (n.type === '미결') unresolvedByKind[n.kind] = (u
 const graph = {
   meta: {
     schema: 1,
+    codeRevision: cfg.codeRevision,
     note: '원본에서 tools/build.mjs가 만든 색인. 손으로 고치지 않는다. 결정의 원문은 세션 기록이다.',
     sources: sourceStates.sort((a, b) => cmp(a.path, b.path)),
     decomp: { root: DECOMP.split(path.sep).join('/'), files: decompFiles.length, types: gTypes.length },
@@ -937,6 +982,7 @@ const byType = (t) => outNodes.filter((n) => n.type === t);
 const S = [];
 S.push('# 그래프 요약 (자동 생성 — 손으로 고치지 않는다)', '');
 S.push('`node tools/build.mjs`가 만든다. 원본 상태:', '');
+S.push('코드 스냅샷 커밋: ' + cfg.codeRevision, '');
 S.push('| 원본 | sha256 앞 12자 | 줄 | 수정 시각(UTC) |', '|---|---|---|---|');
 for (const s of graph.meta.sources) S.push(`| ${s.path} | ${s.sha256.slice(0, 12)} | ${s.lines} | ${s.mtime} |`);
 S.push('', `디컴파일: ${graph.meta.decomp.files}개 파일, 형식 ${graph.meta.decomp.types}개 색인.`, '');
