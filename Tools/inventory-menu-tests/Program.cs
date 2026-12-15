@@ -23,6 +23,7 @@ static partial class Program
     {
         DirectFirstSupply(); DirectHold(); DirectWalledChest(); DirectErrandRuns();
         WalkStage5aMenuChecks();
+        ChestPointMenuChecks();
         Console.WriteLine($"INVENTORY DIRECT ROW CHECKS {count}, FAILED {failed}");
         return failed;
     }

@@ -26,7 +26,6 @@ public static partial class AIPlanner
     private static float _retryAt { get => S._retryAt; set => S._retryAt = value; }
     private static string _pendingTrigger { get => S.Inbox.HasPending ? S.Inbox.Pending.Kind : null; set { if (value == null) S.Inbox.Clear(); else PendingPut(value); } }
     private static float _lastGoalMinutes { get => S._lastGoalMinutes; set => S._lastGoalMinutes = value; }
-    private static string _rejected { get => S._rejected; set => S._rejected = value; }
     private static float _holdUntil { get => S._holdUntil; set => S._holdUntil = value; }
     public static int Calls { get => S.Calls; set => S.Calls = value; }
     public static int Applied { get => S.Applied; set => S.Applied = value; }
@@ -83,7 +82,11 @@ public static partial class AIPlanner
     public static bool Pending => _pendingTrigger != null;
     public static void SetReplanPendingForTest(bool pending) => _pendingTrigger = pending ? "action_replan" : null;
     public static void SetPendingTriggerForTest(string trigger) => _pendingTrigger = trigger;
-    public static string RejectedForTest => _rejected;
+    public static string RejectedForTest
+        => !string.IsNullOrEmpty(S._fullRejected?.Reason) ? S._fullRejected.Reason
+         : (S.LastDecision?.PartialRejects != null && S.LastDecision.PartialRejects.Count > 0
+            ? string.Join(" / ", S.LastDecision.PartialRejects)
+            : null);
     public static string PendingTriggerForTest => _pendingTrigger;
     public static float RetryAtForTest { get => _retryAt; set => _retryAt = value; }
     public static bool HasInFlightForTest => S.Delivery != null;
@@ -128,7 +131,12 @@ public static partial class AIPlanner
     public static List<string> EventsSnapshotForTest()
     {
         var pending = PendingEventRecordsForTest();
-        return AIReportEvents.RenderEvents(new ReportEventsFacts(pending, S.Events.LatestResultSeq, S.LastDecision?.Report ?? 0));
+        var lines = new List<string>(pending.Count);
+        long latestSeq = S.Events.LatestResultSeq;
+        int lastDec = S.LastDecision?.Report ?? 0;
+        for (int i = 0; i < pending.Count; i++)
+            lines.Add(AIReportEvents.RenderEvent(pending[i], latestSeq, lastDec));
+        return lines;
     }
 
     // Legacy tests (ExpeditionFlowTests, OrderCompletionTests, UpperPlanTests) complete transport without HTTP Answer.
@@ -220,20 +228,25 @@ public static partial class AIPlanner
         if (led.AskReport == _reqReport) led.AskTaken(false, Time.realtimeSinceStartup);
     }
     private static void BagTidyOverlapKeep() { }
-    internal static string CheckGoalForTest(World w, Entity p, string d, string item, int count, string where, int keep, int slot, string mode, string second, int maxCount = -1, int maxOrder = -1, int[] slots = null, bool all = false, bool slotsInvalid = false, bool allInvalid = false, bool allGiven = false, bool countGiven = false)
-        => CheckGoal(w, p, d, item, count, where, keep, slot, mode, second, maxCount, maxOrder, slots, all, slotsInvalid, allInvalid, allGiven, countGiven);
-    private static string CheckGoal(World w, Entity p, string d, string item, int count, string where, int keep, int slot, string mode, string second, int maxCount = -1, int maxOrder = -1, int[] slots = null, bool all = false, bool slotsInvalid = false, bool allInvalid = false, bool allGiven = false, bool countGiven = false)
+    internal static string CheckGoalForTest(World w, Entity p, PlanStep st, int count) => CheckGoal(w, p, st, count);
+    // the hook receives the count the caller passed (st.Count or st.GoalCount), not the step's own
+    private static string CheckGoal(World w, Entity p, PlanStep st, int count)
     {
+        string d = st.Do, item = st.Item;
         if (TestCheckGoalHook != null) return TestCheckGoalHook(d, item, count);
         // sleep / use: the production CheckGoal's branch — the real StepForm on the whole step (slots, all and the bad-input marks too)
         if (d == "sleep" || d == "use")
-            return StepForm(new PlanStep(d, item, count, where, keep, slot, mode, second, maxCount, maxOrder) { Slots = slots, All = all, SlotsInvalid = slotsInvalid, AllInvalid = allInvalid, AllGiven = allGiven, CountGiven = countGiven });
+            return StepForm(new PlanStep(d, item, count, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder) { Slots = st.Slots, All = st.All, SlotsInvalid = st.SlotsInvalid, AllInvalid = st.AllInvalid, AllGiven = st.AllGiven, CountGiven = st.CountGiven });
+        // look / sort_chest: the production CheckGoal's branch — the real StepForm, then whether the where names a known chest
+        if (AIChestPointRules.IsVerbWire(d))
+            return StepForm(new PlanStep(d, item, count, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder) { Slots = st.Slots, All = st.All, SlotsInvalid = st.SlotsInvalid, AllInvalid = st.AllInvalid, AllGiven = st.AllGiven, CountGiven = st.CountGiven, OtherField = st.OtherField })
+                ?? AIStepRefusal.WhereWords(AIInventory.ChestPointKnownWhy(w, p, st.Where));
         if (d != "drop") return null;
-        var step = new PlanStep(d, item, count, where, keep, slot);
+        var step = new PlanStep(d, item, count, st.Where, st.Keep, st.Slot);
         var form = StepForm(step);
         if (form != null) return form;
         AIBrain.TryItemPublic(item ?? "", out var id, out _);
-        return CheckDrop(w, p, id, AIInventoryGoalForm.CountFor(GoalKind.Drop, count), where, slot);
+        return CheckDrop(w, p, id, AIInventoryGoalForm.CountFor(GoalKind.Drop, count), st.Where, st.Slot);
     }
 
     private static bool HostStoreGoOn(World server, Entity player, string trigger, string goalText, string source) => false;

@@ -173,6 +173,9 @@ public class SrcCut : Task
                 const string loopHead = "using (var ents = q.ToEntityArray(Unity.Collections.Allocator.Temp))\n                {";
                 string loopNow = Between(gNow, loopHead, "\n                }\n                brk.Sort") ?? throw new InvalidOperationException("BreakablesSteps entity loop");
                 string loopOld = Between(oldText, "//== breakables-loop\n", "\n//== food-visible") ?? throw new InvalidOperationException("old breakables loop");
+                // the old scan's rows carry the two texts it built; the scan as it is builds none, so each fills its own list (BrkScene.Build)
+                if (!loopOld.Contains("brk.Add(")) throw new InvalidOperationException("old breakables loop: brk.Add");
+                loopOld = loopOld.Replace("brk.Add(", "brkOld.Add(");
                 const string visHead = "public static List<(Entity e, ObjectID id, float3 pos, float dist, Info info, string how)> Visible(";
                 string visNow = Member(bNow, visHead) ?? throw new InvalidOperationException("AIFoodSource.Visible");
                 string visOld = Between(oldText, "//== food-visible\n", "\n//== end") ?? throw new InvalidOperationException("old Visible");
@@ -182,6 +185,24 @@ public class SrcCut : Task
                     .Append("    public void ScanOld(NativeArray<Entity> ents) { var em0 = server.EntityManager;\n").Append(loopOld).Append("\n    }\n}\n")
                     .Append("public static partial class FoodNow {\n").Append(visNow).Append("\n}\n")
                     .Append("public static partial class FoodOld {\n").Append(visOld).Append("\n}\n}\n");
+            }
+            // look → the report's chest lines: AIBase.NoteLooked / JustLooked and the chest rows, outside lines and area lines of
+            // AIBase.StockFactsGather as they are (from the sorted pairs to the stations), with the whole AIChestAreas, on the look
+            // report scene's stand-ins (LookReportScene.cs)
+            {
+                string lookBase = Read("AIBase.cs"), lookFacts = Read("AIBase.Facts.cs"), lookAreas = Read("AIChestAreas.cs");
+                string lookNote = Member(lookBase, "internal static void NoteLooked(") ?? throw new InvalidOperationException("AIBase.NoteLooked");
+                string lookJust = Member(lookBase, "internal static bool JustLooked(") ?? throw new InvalidOperationException("AIBase.JustLooked");
+                string lookRows = Between(lookFacts, "        paired.Sort((a, b) => a.dist.CompareTo(b.dist));\n", "\n        // stations: 4-source union")
+                    ?? throw new InvalidOperationException("AIBase.StockFactsGather chest rows");
+                int lookOpen = lookAreas.IndexOf("public static class AIChestAreas", StringComparison.Ordinal);
+                int lookBrace = lookOpen >= 0 ? lookAreas.IndexOf('{', lookOpen) : -1, lookClose = lookAreas.LastIndexOf('}');
+                if (lookBrace < 0 || lookClose <= lookBrace) throw new InvalidOperationException("AIChestAreas body");
+                _out.Append("namespace LookReportScene\n{\nusing System;\nusing System.Collections.Generic;\nusing global::Unity.Mathematics;\n")
+                    .Append("public static partial class AIChestAreas\n{\n").Append(lookAreas.Substring(lookBrace + 1, lookClose - lookBrace - 1)).Append("\n}\n")
+                    .Append("public static partial class AIBase\n{\n    ").Append(lookNote).Append("\n    ").Append(lookJust).Append("\n")
+                    .Append("    internal static ReportStockFacts ChestRows(Facts f, List<(StockChest sc, ChestMem mem, float dist)> paired, float3 pos)\n    {\n        var stock = new ReportStockFacts { AsOfUnix = f.Unix };\n")
+                    .Append(lookRows).Append("\n        return stock;\n    }\n}\n}\n");
             }
             // 상자-후보-기지밖 F1 (2026-11-26): AIInventoryMenu.ScriptChestErrand as it is, with AIInventory.OwnsGoal · GoalChestWhere ·
             // IsBaseWhere and AIChestAreas.GoalChest · IsArea, on the errand scene's stand-ins (ErrandScene.cs) — a bare store gets a base
@@ -559,8 +580,6 @@ public class SrcCut : Task
                 const string nthDoneHead = "        AIPlayerSpikeMod.Log($\"COMBAT-SCRIPT hazard-step done";
                 string nthDoneTail = Between(sk, nthDoneHead, "\n        return EndSelf(CombatSelfEnd.ModeEnded, \"무위협 피격 정리 뒤 비전투 복귀\");") ?? throw new InvalidOperationException("CombatGuardScene NoThreatDone");
                 string healing = RequiredMember("AIBrain.Candidates.Food.cs", "public void Healing(");
-                string obsAware = RequiredMember("AIBrain.Candidates.Follow.cs", "void ObserveEnemyAwareness(");
-                string choiceTails = RequiredMember("AIBrain.Loop.Build.cs", "private static void ChoiceTails(");
                 string hzBody = Between(hz, "public sealed class HazardStepSkill : AISkill\n{", "\n}\n") ?? throw new InvalidOperationException("HazardSkillScene HazardStepSkill");
                 var sb = new StringBuilder();
                 sb.Append("namespace CombatGuardScene\n{\nusing System;\nusing System.Collections.Generic;\nusing System.Text;\nusing global::Unity.Mathematics;\npublic static partial class AIBrain\n{\n")
@@ -587,11 +606,8 @@ public class SrcCut : Task
                   .Append(closeNoThreat).Append("\n    }\n")
                   .Append("    public static void RunNoThreatDone(float now)\n    {\n        var _st = ActiveRun.St; var P = CombatScriptParams.Default; var _nth = new NoThreatStepState();\n")
                   .Append(nthDoneHead).Append(nthDoneTail).Append("\n    }\n")
-                  .Append(choiceTails).Append("\n")
-                  .Append("    public static void RunChoiceTails(AIObservation o, List<AICandidate> candidates, List<(string id, float dist)> aware, bool held) => ChoiceTails(o, candidates, aware, held);\n")
                   .Append("    public sealed partial class CandBuild\n    {\n")
-                  .Append(obsAware).Append("\n").Append(healing).Append("\n")
-                  .Append("        public void RunObserveEnemyAwareness(SeenEnemy e, bool hurtNow) => ObserveEnemyAwareness(e, hurtNow);\n")
+                  .Append(healing).Append("\n")
                   .Append("    }\n")
                   .Append("}\npublic static class CombatScriptSkill\n{\n")
                   .Append(ncShooter).Append("\n")
@@ -780,6 +796,7 @@ public class SrcCut : Task
                 string cr = Read("AICraft.cs");
                 string pl = Read("AIPlaces.cs");
                 string ck = Read("AICook.cs");
+                string mt = Read("AIMaintenance.cs");
                 var sb = new StringBuilder();
                 sb.Append("namespace ApproachScene\n{\nusing System;\nusing System.Collections.Generic;\nusing global::Unity.Mathematics;\n")
                   .Append("public static partial class AISmelt\n{\n");
@@ -808,10 +825,18 @@ public class SrcCut : Task
                     "internal static DestApproachProbe EvaluatePlaceApproach(",
                     "private static DestApproachProbe EvaluatePlaceApproachCore(",
                     "internal static string ApproachBlockFact(",
+                    "private static void Go(",
                 })
                     sb.Append(Member(pl, h) ?? throw new InvalidOperationException("ApproachScene AIPlaceGoal " + h)).Append("\n");
                 sb.Append("}\npublic static partial class AICook\n{\n");
                 sb.Append(Member(ck, "internal static DestApproachProbe EvaluateCookApproach(") ?? throw new InvalidOperationException("ApproachScene AICook EvaluateCookApproach")).Append("\n");
+                sb.Append("}\npublic static partial class AIMaintenance\n{\n");
+                foreach (var h in new[] {
+                    "internal static bool CanActAtVisibleStation(",
+                    "private static void BuildStationOptions(",
+                    "internal static DestApproachProbe ProbeDestApproach(",
+                })
+                    sb.Append(Member(mt, h) ?? throw new InvalidOperationException("ApproachScene AIMaintenance " + h)).Append("\n");
                 sb.Append("}\n}\n");
                 _out.Append(sb);
             }
@@ -875,6 +900,19 @@ public class SrcCut : Task
                 })
                     sb.Append(Member(chestSortSrc, h) ?? throw new InvalidOperationException("ChestSortProbeScene AIShare " + h)).Append("\n");
                 sb.Append("}\n}\n");
+                _out.Append(sb);
+            }
+            // Real AIReportGather.CapturePeerBaseLive (PeerBaseLiveScene.cs).
+            {
+                string gatherSrc = Read("AIReportGather.cs");
+                string cap = Member(gatherSrc, "private static PeerBaseLivePayload CapturePeerBaseLive(")
+                    ?? throw new InvalidOperationException("PeerBaseLiveScene CapturePeerBaseLive");
+                var sb = new StringBuilder();
+                sb.Append("namespace PeerBaseLiveScene\n{\nusing System;\nusing System.Collections.Generic;\nusing global::Unity.Mathematics;\n")
+                  .Append("public static partial class AIReportGather\n{\n")
+                  .Append(cap).Append("\n")
+                  .Append("internal static PeerBaseLivePayload Capture(ReportFacts f) => CapturePeerBaseLive(f);\n")
+                  .Append("}\n}\n");
                 _out.Append(sb);
             }
             string text = _out.ToString();

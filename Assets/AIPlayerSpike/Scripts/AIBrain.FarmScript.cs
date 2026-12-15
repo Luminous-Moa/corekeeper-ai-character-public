@@ -140,24 +140,7 @@ public static partial class AIBrain
     private static void ClearFarmRetry(string memberId = null)
     {
         string id = memberId ?? AIAgent.Cur?.Id ?? "";
-        if (!_fsRuns.TryGetValue(id, out var run) || run.RetryUntil <= 0f) return;
-        if (AIAgent.Cur != null && string.Equals(AIAgent.Cur.Id ?? "", id, StringComparison.Ordinal))
-        {
-            if (_retryAt <= run.RetryUntil + 0.05f) _retryAt = 0f;
-            run.RetryUntil = 0f;
-            return;
-        }
-        var agent = AIAgent.ById(id);
-        if (agent != null)
-        {
-            using (AIAgent.Enter(agent))
-            {
-                if (_retryAt <= run.RetryUntil + 0.05f) _retryAt = 0f;
-                run.RetryUntil = 0f;
-            }
-            return;
-        }
-        run.RetryUntil = 0f;
+        if (_fsRuns.TryGetValue(id, out var run)) ClearRetryUntil(id, ref run.RetryUntil);
     }
 
     private static void ClearPendingStart(FarmScriptRun run)
@@ -341,6 +324,9 @@ public static partial class AIBrain
         return ok;
     }
 
+    internal static bool IsFarmWorkSkill(AISkill cur)
+        => cur is FarmSkill || cur is GroundFixSkill || cur is TakeSkill;
+
     private static DestApproachProbe FarmDestApproachProbe(World server, Entity player, AIObservation o, string stickyTargetKey)
     {
         if (string.IsNullOrEmpty(stickyTargetKey) || Goal == null || !Goal.IsReal || Goal.byCode)
@@ -356,33 +342,36 @@ public static partial class AIBrain
 
         var cur = AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running ? AIBody.Current : null;
         bool canActNow;
+        bool searchRoute = false;
         int routeSteps = -1;
+        bool routePartial = false;
 
-        if (cur is FarmSkill || cur is GroundFixSkill || cur is TakeSkill)
+        if (IsFarmWorkSkill(cur))
         {
             canActNow = true;
         }
         else if (role == FarmRole.BaseHomeWalk)
         {
             canActNow = AIBasePlanPlace.InMain(AIBody.TileOf(obs.pos));
-            if (!canActNow)
-            {
-                var stands = AIFarm.CollectGoStandsForScript(server, player, obs.pos, target);
-                var plan = stands.Count > 0 ? AIApproach.FirstCached(server, player, stands, out _, out _) : null;
-                routeSteps = plan != null ? plan.path.Count : -1;
-            }
+            searchRoute = !canActNow;
         }
         else if (AIVision.CanSee(obs.pos, target))
         {
             canActNow = AIFarm.CanWalkReachStandForScript(server, player, obs.pos, target, role);
-            routeSteps = -1;
         }
         else
         {
             canActNow = false;
+            searchRoute = true;
+        }
+
+        if (searchRoute)
+        {
             var stands = AIFarm.CollectGoStandsForScript(server, player, obs.pos, target);
             var plan = stands.Count > 0 ? AIApproach.FirstCached(server, player, stands, out _, out _) : null;
-            routeSteps = plan != null ? plan.path.Count : -1;
+            bool usable = CanUseApproachPlan(plan);
+            routeSteps = usable ? plan.path.Count : -1;
+            routePartial = usable && plan.partial;
         }
 
         return new DestApproachProbe
@@ -392,6 +381,7 @@ public static partial class AIBrain
             HasAlternative = false,
             CanActNow = canActNow,
             RouteSteps = routeSteps,
+            RoutePartial = routePartial,
             X = st.X,
             Y = st.Y,
             Prefix = st.Prefix,
@@ -423,7 +413,7 @@ public static partial class AIBrain
             ResetFarmApproachState(run, rev);
         run.ApproachDeferredKeys.Clear();
         run.ApproachDeferredMapRev = AITravel.MapRev;
-        if (probe.RouteSteps >= 0)
+        if (probe.RouteSteps >= 0 && !probe.RoutePartial)
             AIWayLayer.Memory.Planned(new int2(probe.X, probe.Y), WayPlanSays.Found, "", $"farm:go:{probe.X},{probe.Y}");
     }
 
@@ -1206,6 +1196,7 @@ public static partial class AIBrain
             if (c.kind == "dig" && c.exploreDig == 0 && !c.digBlind)
                 foreach (var step in PreparePlan(server, player, c.tile)) yield return step;
 
+        // The cached plan is asked again here: PlanC sets AITunnel.LastToolShortRed / LastBlockKind / LastUnseenBlocked on a cache hit too.
         if (AIEdge.AnyPlanActive)
         {
             foreach (var c in lateDigs)
@@ -1213,7 +1204,7 @@ public static partial class AIBrain
                 try
                 {
                     if (c.kind == "dig" && c.digEdgeOk == null && c.exploreDig == 0)
-                        AppendEdgeFact(c, AIPlaceGoal.EdgeText(PlanC(server, player, c.tile, out _)).Trim());
+                        PlanC(server, player, c.tile, out _);
                 }
                 catch (Exception e) { AIPlayerSpikeMod.LogError("farm script: late dig edge fact failed", e); }
                 yield return 0;
@@ -1243,12 +1234,6 @@ public static partial class AIBrain
             catch (Exception e) { AIPlayerSpikeMod.LogError("farm script: late dig wall risk failed", e); }
             yield return 0;
         }
-    }
-
-    private static void AppendEdgeFact(AICandidate c, string edgeText)
-    {
-        if (c == null || string.IsNullOrEmpty(edgeText)) return;
-        c.factTail = (c.factTail ?? "") + " " + edgeText;
     }
 
     // Every frame: clear retry if combat takes over, track walk movement and standing stats.

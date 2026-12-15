@@ -271,6 +271,9 @@ public partial class AIPlayerSpikeMod : IMod
         Log("EarlyInit: mod loaded. In a world this process hosts, the AI joins only if it is turned on for that world " +
             "(chat: /ai on | /ai off | /ai). Default is off.");
         AIReportRelevance.Info = ReportItemFacts;
+        AIHandCapabilities.RegisterMiningWeaponCheck(AIMiningData.TryCheckMiningWeapon);
+        AITunnel.ExtraDataMiningBonus = AIMiningData.DataMiningBonus;
+        AIGoals.HostKoreanItemLookup = AIKoreanItems.Lookup;
         AIExpedition.ValuablePath = () => string.IsNullOrEmpty(WorldId) ? null : Path.Combine(AIMemory.CharDir(WorldId), ValuableStore.FileName);
         AIPlanner.AvoidPath = () => string.IsNullOrEmpty(WorldId) ? null : Path.Combine(AIMemory.CharDir(WorldId), AvoidStore.FileName);   // 실기 D7
         // 기록 쪽 엮기 M2 L9 (2026-11-15): the world talk also on disk, AIPlayers/<world>/chat.jsonl (Core/AIChatLog AIChatFile),
@@ -332,6 +335,9 @@ public partial class AIPlayerSpikeMod : IMod
 
     public void Shutdown()
     {
+        AIHandCapabilities.RegisterMiningWeaponCheck(null);
+        AITunnel.ExtraDataMiningBonus = null;
+        AIGoals.HostKoreanItemLookup = null;
         try { AIDecisionsApi.FlushUsage(); } catch (Exception e) { LogError("usage flush failed", e); }   // 7-실기2분석 A1: the last usage stays
         AIChatScreenLayer.Shutdown();
         AIInfoPanel.Shutdown();
@@ -459,6 +465,7 @@ public partial class AIPlayerSpikeMod : IMod
         finally { LeaveGroupEnd(reason); }
         AIShare.Clear();   // 공용생활 (design.md 1-4): leaving the world clears the shared claims and the board
         AIShare.ChestSortClear();   // 상자분류정리 K3: the placing marks, the skip repeats and the CHEST-PASS record go with the world (whatever the switch)
+        AIQuickStack.Clear();   // the quick stack rounds are memory only: they go with the world
         AIPlanner.StationBoard.Clear();   // 시설 계획 겹침: the rows of base stations taken go with the world (whatever the switch)
         // the world's talk goes with the world (검수 F5); the line numbers keep counting, so "new" stays right
         AIPlanner.Chat.Clear();
@@ -1222,6 +1229,7 @@ public partial class AIPlayerSpikeMod : IMod
         catch (Exception e) { LogError("brain tick failed", e); }
         ClientInput ci;
         using (AIFrameProf.S("body")) ci = AIBody.Tick(server, _serverPlayer, now);
+        AIBody.ApplySecondaryRelease(server, _serverPlayer, ref ci);
         uint traceTick = 0;
         uint sentTick = 0;
 

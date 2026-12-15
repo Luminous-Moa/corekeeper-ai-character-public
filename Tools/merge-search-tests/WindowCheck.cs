@@ -99,9 +99,10 @@ public static class WindowCheck
                 int d = Math.Abs(t.x - start.x) + Math.Abs(t.y - start.y);
                 if (c.Kind == K.Wall && (d == ringR || d == ringR + 1) && r.NextDouble() < 0.8) c.Edge = true;
                 if (ring && d == ringR) { bool gap = t.x > start.x && Math.Abs(t.y - start.y) <= 1; c.Kind = gap ? K.Open : K.Wall; c.Tileset = 1; c.Edge = !gap; c.Mem = true; c.Map = AITravel.MapWalk; }
+                if (c.Map != AITravel.MapUnknown) c = Sim.Observe(c);
                 Sim.Map[t] = c;
             }
-        var sc = Sim.Map[start]; sc.Kind = K.Open; sc.Map = AITravel.MapWalk; Sim.Map[start] = sc;
+        var sc = Sim.Map[start]; sc.Kind = K.Open; sc.Map = AITravel.MapWalk; sc = Sim.Observe(sc); Sim.Map[start] = sc;
         asks = new List<Program.Ask>(); var st0 = start;
         int2 Off(int lo, int hi)
         {
@@ -415,7 +416,7 @@ public static class WindowCheck
             if (t.x < 0 || t.y < 0 || t.x >= size || t.y >= size) return null;
             uint h = (uint)(t.x * 73856093) ^ (uint)(t.y * 19349663); h ^= h >> 13; h *= 0x5bd1e995; h ^= h >> 15;
             bool wall = h % 100 < (uint)wallPct && !(t.x == size / 2 && t.y == size / 2);
-            return new SimCell { Kind = wall ? K.Wall : K.Open, Tileset = h % 7 == 0 ? 4 : 1, Mem = true, Map = wall ? AITravel.MapBlocked : AITravel.MapWalk };
+            return Sim.Observe(new SimCell { Kind = wall ? K.Wall : K.Open, Tileset = h % 7 == 0 ? 4 : 1, Mem = true, Map = wall ? AITravel.MapBlocked : AITravel.MapWalk });
         };
         Sim.Pos = new float3(size / 2, 0, size / 2);
     }

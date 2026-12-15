@@ -121,11 +121,15 @@ public static partial class StepResultTests
         Check(AIStepResult.WhyEnded(b, 0).Contains(b.AgainWords), "SR-D9 first block of the line: the BlockRepeat words are in why_ended");
         b.Nth = 2;
         Check(!AIStepResult.WhyEnded(b, 0).Contains(b.AgainWords), "SR-D9 Nth ≥ 2: the BlockRepeat words left out");
-        Check(AIStepResult.StoppedWhy(b, true) == "붙잡힘 — 막힘, 까닭은 why_ended · 같은 단계 2번째 막힘", "SR-D9 StoppedWhy: '붙잡힘 — … 같은 단계 2번째 막힘'");
+        var qHeldB = new AIPlanQueue(); qHeldB.Set("llm:a#1", new List<PlanStep> { new PlanStep("craft", "WoodPlank", 2) }); qHeldB.Hold(b, 0f);
+        string heldBJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Unix = 0, Goal = new GoalFacts { Unix = 0, Plan = qHeldB }, Esc = s => s }).ReportJson;
+        Check(heldBJson.Contains("붙잡힘 — 막힘") && heldBJson.Contains("같은 단계 2번째 막힘"), "SR-D9 held plan stopped.why: '붙잡힘 — … 같은 단계 2번째 막힘'");
         var uRep = AIStepResult.Decide(In(StepPath.Unconfirmed, "use Guitar 1", "use"));
-        uRep.Nth = 2;   // defensive check: even if Nth >= 2 were ever set on Unconfirmed, StoppedWhy omits '번째 막힘'
-        Check(AIStepResult.StoppedWhy(uRep, true) == "붙잡힘 — 결과 모름, 까닭은 why_ended" && !AIStepResult.StoppedWhy(uRep, true).Contains("번째 막힘"),
-            "JD6-3 StoppedWhy: Unconfirmed never appends '같은 단계 N번째 막힘'");
+        uRep.Nth = 2;
+        var qHeldU = new AIPlanQueue(); qHeldU.Set("llm:a#2", new List<PlanStep> { new PlanStep("use", "Guitar", 1) }); qHeldU.Hold(uRep, 0f);
+        string heldUJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Unix = 0, Goal = new GoalFacts { Unix = 0, Plan = qHeldU }, Esc = s => s }).ReportJson;
+        Check(heldUJson.Contains("붙잡힘 — 결과 모름") && !heldUJson.Contains("번째 막힘"),
+            "JD6-3 held plan stopped.why: Unconfirmed never appends '같은 단계 N번째 막힘'");
         Check(AIStepResult.DroppedWhy("hold", a9) == "버림(hold) — 막힘(된 칸 0/9)", "SR-D9 DroppedWhy: '버림(hold) — …'");
         Check(AIStepResult.EventLine(a9, false) == "계획 2/7단계 막힘: farm HeartBerrySeed rect:3,3,5,5 mode=plant (된 칸 0/9)", "SR-D9 the event line: the result word and n/m, no reason");
         Check(AIStepResult.OrderNote(c) == "store CopperBar 6 base 막힘(계획 2/7단계)", "SR-D9 host_order note: the step, the word, k/n");
@@ -506,14 +510,18 @@ public static partial class StepResultTests
         string brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")).Replace("\r\n", "\n");
         var r = AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, Step = "craft X", InPlan = true, PlanAt = 2, PlanOf = 3, Detail = "재료 부족" });
         var ru = AIStepResult.Decide(new StepEndIn { Path = StepPath.Unconfirmed, Step = "use HealthPotion", InPlan = true, PlanAt = 2, PlanOf = 3, Detail = "사용 입력 뒤 미확인" });
-        Check(brief.Contains("plan.stopped의 why가 '붙잡힘 —'") && AIStepResult.StoppedWhy(r, true).StartsWith("붙잡힘 — 막힘") && AIStepResult.StoppedWhy(ru, true).StartsWith("붙잡힘 — 결과 모름")
-            && brief.Contains("why가 '버림(…) —'이면") && AIStepResult.DroppedWhy("hold", r).StartsWith("버림(hold) — 막힘") && AIStepResult.DroppedWhy("hold", ru).StartsWith("버림(hold) — 결과 모름"),
-            "SR-B the brief's '붙잡힘 —' / '버림(…) —' heads match StoppedWhy / DroppedWhy for both ExecBlocked and Unconfirmed");
+        var qBriefR = new AIPlanQueue(); qBriefR.Set("llm:a#1", new List<PlanStep> { new PlanStep("craft", "X", 1) }); qBriefR.Hold(r, 0f);
+        var qBriefRu = new AIPlanQueue(); qBriefRu.Set("llm:a#2", new List<PlanStep> { new PlanStep("use", "HealthPotion", 1) }); qBriefRu.Hold(ru, 0f);
+        string briefRJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Unix = 0, Goal = new GoalFacts { Unix = 0, Plan = qBriefR }, Esc = s => s }).ReportJson;
+        string briefRuJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Unix = 0, Goal = new GoalFacts { Unix = 0, Plan = qBriefRu }, Esc = s => s }).ReportJson;
+        Check(brief.Contains("state.work.plan.stopped의 why가 '붙잡힘' 또는 '붙잡힘 —'") && briefRJson.Contains("\"why\":\"붙잡힘 — 막힘") && briefRuJson.Contains("\"why\":\"붙잡힘 — 결과 모름")
+            && brief.Contains("'버림(…) —'인 계획은 keep으로 다시 시작되지 않는다.") && AIStepResult.DroppedWhy("hold", r).StartsWith("버림(hold) — 막힘") && AIStepResult.DroppedWhy("hold", ru).StartsWith("버림(hold) — 결과 모름"),
+            "SR-B the brief's '붙잡힘' / '버림(…) —' heads match 4-zone held why / DroppedWhy for both ExecBlocked and Unconfirmed");
         Check(brief.Contains("keep은 그 단계부터 다시 하고") && AIPlanHoldRules.OnAnswer("keep", false, false, true) == AIPlanHoldRules.HeldAct.Resume
             && brief.Contains("step.stop을 함께 쓰면 그 단계의 결과(막힘 또는 결과 모름)를 받아들이고 다음 단계부터 잇는다") && AIPlanHoldRules.OnAnswer("keep", true, true, true) == AIPlanHoldRules.HeldAct.Accept
             && brief.Contains("그때 step.count는 쓰지 않는다") && AIPlanHoldRules.OnAnswer("keep", true, false, true) == AIPlanHoldRules.HeldAct.RejectCount
             && brief.Contains("붙잡힌 계획은 붙잡힌 채 둔다") && AIPlanHoldRules.OnAnswer("ask", false, false, true) == AIPlanHoldRules.HeldAct.Stay
-            && brief.Contains("- goal_stalled는 목표가 막혔거나 실행 결과를 확인하지 못해 끝났다는 뜻이다. why_ended에서 결과와 까닭을 확인한다"),
+            && brief.Contains("- goal_stalled는 목표가 막혔거나 실행 결과를 확인하지 못해 끝났다는 뜻이다. timeline의 step_end에서 결과와 까닭을 확인한다"),
             "SR-B keep again / keep + step.stop accept / step.count refused / ask stays and goal_stalled brief wording");
         Check(brief.Contains("붙잡힌 마지막 단계를 받아들인 것이면 묻지 않는다") && acceptIf != null && !RoslynRules.HasCall(acceptIf.Statement, "Report")
             && brief.Contains("계획은 그 단계에 붙잡힌 채 곧바로 묻는다")

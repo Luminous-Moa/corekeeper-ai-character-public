@@ -107,10 +107,10 @@ public class AICandidate
     public string kind;      // action kind
     public string key;       // target key, compared with the running skill's key
     public string[] resources;   // 검수 F4: the resources a gather group covers, as "<item>@x,y" (one report fact each)
-    public string desc;
-    // FINAL2 (AIChoiceTails): the eat option's running-effect sentence, appended last by AIBrain.ChoiceTails after the
-    // health / enemy facts (the build ends with it; "" for every other option)
-    public string factTail = "";
+    // the mode and item a short name is drawn from (AIChoiceHead.Short / Summary)
+    internal string HeadMode => !string.IsNullOrEmpty(actionMode) ? actionMode : maintenance != null ? maintenance.Mode : life != null ? life.Mode : "";
+    internal string HeadItem => itemId != ObjectID.None ? itemId.ToString()
+        : inventory != null && inventory.errandItem != ObjectID.None ? inventory.errandItem.ToString() : "";
     // the option's place; hasTile: a place was given (an option with none — continue, wait, a bag errand — has no tile, not (0,0))
     int2 _tile;
     public int2 tile { get => _tile; set { _tile = value; hasTile = true; } }
@@ -174,7 +174,7 @@ public class AICandidate
     public MaintenanceRequest maintenance;
     public int edgeGap;       // edgefill / edgerepair: gap index
     public int waitSeconds;   // cookwait: duration
-    public EdgeCandidateRole edgeRole; // meaning independent of desc
+    public EdgeCandidateRole edgeRole;
     public List<int2> tiles;   // farm (FarmSkill): the tiles of one farm action, in visiting order
     public ObjectID secondItemId = ObjectID.None;   // cook (CookSkill): the second ingredient
     public int run;          // continue: the run number of the action it continues (AIRunGate)

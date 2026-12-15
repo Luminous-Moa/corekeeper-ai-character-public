@@ -54,10 +54,10 @@ public static class PathBreakTests
         string cand = Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Candidates.cs"));
         string combat = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AICombat.cs"));
         string prep = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Preparation.cs"));
-        Program.Check(tun.Contains("if (walkOnly) { if (visited.Add(t) && !f.Known) unknown++; return f.Solid || f.StaleOpen ? -1 : f.Cost; }")
+        Program.Check(tun.Contains("if (walkOnly) { if (visited.Add(t) && !f.Known) unknown++; return f.Solid ? -1 : f.Cost; }")
             && combat.Contains("AITunnel.BeginBodyPlan(server, player, opos, _point, walkOnly: true)") && combat.Contains("if (plan != null && !plan.Open && _oldOpen?.Result != null) plan = _oldOpen.Result;")   /* crossfill 검수 I1: Open = walls 0 and fills 0 */   // 모드성능 S5: the walk-only plan on the path worker
             && cand.Contains("var rp = OpenPlanC(server, player, spawn, out string rwhy);") && cand.Contains("var homeRoute = rp != null && rp.ShutLeg ? HomeWayPlan(me, spawn) : null;") && cand.Contains("bool hasOpenPlan = TunnelPlan.WalkOpen(rp, false) && rp.Open && rp.path.Count > 0;")   /* crossfill2 F1: far leg on, a pocket's leg is no open way (merge-search crossfill C10); 검수5 I1: after its old edge leg (RetreatWalk) */
-            && cand.Contains("var rp0 = TunnelPlan.RetreatWalk(OpenPlanC(server, player, rs.Point, out _), null);")
+            && cand.Contains("OpenPlanC(server, player, rsAhead.Point, out _);")
             && cand.Contains("plan.Open || BreaksBesideOpenWay(server, player, t, plan)) continue;")   /* crossfill2: Open = walls 0 and fills 0 (off: as before) */
             && cand.Contains("BreaksBesideOpenWay(server, player, s, pl)) continue;")
             && prep.Contains("return PlanC(server, player, target, out why, walkOnly: true, callerFile: callerFile, callerLine: callerLine);"),
@@ -83,7 +83,7 @@ public static class PathBreakTests
         string bas = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBase.cs"));
         string places = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlaces.cs"));
         Program.Check(tun.Contains("var groups = new[] { (PathBreak.None, \"벽\"), (PathBreak.RootTile, \"뿌리\"), (PathBreak.Object, \"물체\") };")
-            && bas.Contains(", 부술 {plan.BlockSummary()}") && places.Contains(", 부술 {plan.BlockSummary()}") && !bas.Contains("부술 벽 {plan.walls.Count}개") && !places.Contains("부술 벽 {plan.walls.Count}개"),
-            "PB13. wording: walk options say '부술 벽 n개(..)·뿌리 n개(..)·물체 n개(..)' by kind (TunnelPlan.BlockSummary)");
+            && !bas.Contains("부술 벽 {plan.walls.Count}개") && !places.Contains("부술 벽 {plan.walls.Count}개"),
+            "PB13. TunnelPlan.BlockSummary groups blocks by kind (wall/root/object) and base/places do not count them as walls only");
     }
 }

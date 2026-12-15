@@ -83,7 +83,64 @@ internal static class AIReportWorldGather
         foreach (var id in gatherIds) gather.Add(id.ToString());
     }
 
-    // Captures place facts once during Gather, reusing F.KnownPots / F.MemoryStations / F.WorldBases / F.StandingBase.
+    // Collects active boss markers and remembered bosses once and merges them into report boss places.
+    internal static List<PlaceBossFact> CaptureBossPlaces(World server)
+    {
+        var active = new List<BossMemRecord>();
+        if (server != null && server.IsCreated)
+        {
+            try
+            {
+                var activeMarkers = new List<AICombatBossRead.ActiveBossMarker>();
+                AICombatBossRead.CollectActiveBossMarkers(server, activeMarkers);
+                for (int i = 0; i < activeMarkers.Count; i++)
+                {
+                    var m = activeMarkers[i];
+                    if (m.BossId == ObjectID.None) continue;
+                    int2 mt = AIBody.TileOf(m.Pos);
+                    active.Add(new BossMemRecord { Id = (int)m.BossId, X = mt.x, Y = mt.y, SeenUnix = 0 });
+                }
+            }
+            catch (Exception e) { AIPlayerSpikeMod.LogError("place: active boss markers failed", e); }
+        }
+        var remembered = new List<BossMemRecord>();
+        foreach (var b in AIMemory.GetRememberedBosses())
+        {
+            if (b.id == ObjectID.None) continue;
+            remembered.Add(new BossMemRecord { Id = (int)b.id, X = b.tile.x, Y = b.tile.y, SeenUnix = b.seenUnix });
+        }
+        var merged = AIBossMemRules.MergeActiveAndRemembered(active, remembered);
+        var res = new List<PlaceBossFact>(merged.Count);
+        for (int i = 0; i < merged.Count; i++)
+        {
+            var b = merged[i];
+            res.Add(new PlaceBossFact
+            {
+                Id = ((ObjectID)b.Id).ToString(),
+                X = b.X,
+                Y = b.Y,
+                SeenUnix = b.SeenUnix,
+            });
+        }
+        return res;
+    }
+
+    // Derives supported can_do.hunt target keys from pre-merged boss places.
+    internal static List<string> HuntTargetsFromBossPlaces(IList<PlaceBossFact> bosses)
+    {
+        var res = new List<string>();
+        if (bosses == null) return res;
+        for (int i = 0; i < bosses.Count; i++)
+        {
+            var b = bosses[i];
+            if (b == null || string.IsNullOrEmpty(b.Id) || !AICombatBoss.IsSupportedName(b.Id)) continue;
+            string key = AIPlaces.ObjectId("boss", b.Id, b.X, b.Y);
+            if (!res.Contains(key)) res.Add(key);
+        }
+        return res;
+    }
+
+    // Captures place facts once during Gather, reusing F.KnownPots / F.MemoryStations / F.WorldBases / F.StandingBase / F.BossPlaces.
     internal static PlacesFacts CapturePlaces(World server, ReportFacts f)
     {
         var pos = f.O.pos;
@@ -154,6 +211,9 @@ internal static class AIReportWorldGather
                 snap.Ores.Add(new PlaceOreFact { Ore = ore.ore.ToString(), X = p.x, Y = p.y, SeenUnix = ore.seenUnix });
             foreach (var w in AIFarm.KnownWaterTiles)
                 snap.Waters.Add(new PlaceWaterFact { X = w.x, Y = w.y });
+            var bosses = f.BossPlaces ?? CaptureBossPlaces(server);
+            for (int i = 0; i < bosses.Count; i++)
+                snap.Bosses.Add(bosses[i]);
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("place: places report failed", e); }
         return snap;
@@ -201,7 +261,7 @@ internal static class AIReportWorldGather
         float dx = f.O.pos.x - f.BaseTile.x, dz = f.O.pos.z - f.BaseTile.y;
         bool canHome = (float)Math.Sqrt(dx * dx + dz * dz) > AIPlaces.StandArrive;
         bool canStore = f.Stock != null && f.Stock.BagStorable != null && f.Stock.BagStorable.Count > 0;
-        int hostDist = (int)math.round(math.distance(f.O.pos.xz, f.Host.xz));
+        int hostDist = f.HostInWorld ? (int)math.round(math.distance(f.O.pos.xz, f.Host.xz)) : 0;
 
         FarmFacts farm;
         if (f.Farm != null)
@@ -251,9 +311,10 @@ internal static class AIReportWorldGather
         {
             Unix = f.Unix,
             NoPathLive = f.NoPathLive,
+            PeerBaseLive = f.PeerBaseLive,
             Finds = f.FindAlertFacts ?? new FindEventFacts(),
             BaseBoundary = f.BoundaryFacts,
-            Host = new HostFacts { InWorld = true, Distance = hostDist },
+            Host = new HostFacts { InWorld = f.HostInWorld, Distance = hostDist, Name = f.HostName ?? "" },
             AvoidZones = f.AvoidZones ?? new List<AvoidZone>(),
             Places = places,
             Memory = f.MemoryCounts ?? new MemoryFacts(),
@@ -269,6 +330,7 @@ internal static class AIReportWorldGather
                 CanDo = f.SmeltCanDoFacts ?? new List<SmeltCanDoStationFact>(),
                 Stations = f.SmeltStationFacts ?? new List<SmeltStationFact>(),
                 Deferred = f.SmeltDeferredRows ?? EmptySmeltDeferred,
+                Usable = f.SmeltUsable,
             },
             Food = new FoodFacts
             {
@@ -293,6 +355,7 @@ internal static class AIReportWorldGather
                 CanStore = canStore,
                 CanHome = canHome,
                 CanCook = f.CookSnap != null && f.CookSnap.CanCook,
+                Hunt = f.HuntTargets ?? new List<string>(),
                 CanSleep = f.CanSleep,
             },
         };

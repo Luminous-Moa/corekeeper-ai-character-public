@@ -14,7 +14,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO = path.resolve(HERE, '..', '..');
 export const KG = process.env.KG_DATA || path.join(REPO, 'Tools', 'knowledge', 'data');
 export const W = 'd'.repeat(32), NOW = 1794320000, PLAY = 9000;
-export const G = ['me.gear', 'hp_note'];
+export const G = ['state.body.me.gear', 'state.body.hp_note'];
 const LIVE_DIR = path.join(REPO, 'Tools', 'ai-bridge', 'test', 'fixtures');
 // gpt's records: a join that ended with one host instruction open, then the join now (lastjoin.mjs gives its block)
 export const OPEN_ORDER = '@ChatGPT 구리 광석 10개 캐 와';
@@ -42,6 +42,13 @@ function makeWorld(root, game) {
 // the same report, one string's time word changed, and that field named as not of the same moment (body.same_moment_false)
 function timeOnly(r) {
   const o = structuredClone(r);
+  if (o.state?.body) {
+    const rec = o.recent?.experience?.recent;
+    const i = Array.isArray(rec) ? rec.findIndex((s) => /^(방금|\d+분 전)/.test(s)) : -1;
+    if (i < 0) { o.state.body.hp_note = `${o.state.body.hp_note || ''} (3분 전)`; return { report_old: o, same_moment_false: ['state.body.hp_note'] }; }
+    rec[i] = rec[i].replace(/^(방금|\d+분 전)/, (m) => (m === '방금' ? '2분 전' : '방금'));
+    return { report_old: o, same_moment_false: [`recent.experience.recent[${i}]`] };
+  }
   const i = (o.experience?.recent || []).findIndex((s) => /^(방금|\d+분 전)/.test(s));
   if (i < 0) { o.hp_note = `${o.hp_note || ''} (3분 전)`; return { report_old: o, same_moment_false: ['hp_note'] }; }
   o.experience.recent[i] = o.experience.recent[i].replace(/^(방금|\d+분 전)/, (m) => (m === '방금' ? '2분 전' : '방금'));
@@ -49,6 +56,11 @@ function timeOnly(r) {
 }
 function otherForm(r) {
   const o = structuredClone(r);
+  if (o.state?.body?.me) {
+    o.state.body.me.gear = String(o.state.body.me.gear).replace(/쓸 수 있는 것 (\d+)자루/, '성한 곡괭이 $1자루').replace(/부서짐\(내구도 (\d+)\/최대 (\d+)\)/g, '내구 $1/$2(부서짐)');
+    o.state.body.hp_note = `체력 ${o.state.body.me.hp}`;
+    return o;
+  }
   o.me.gear = String(o.me.gear).replace(/쓸 수 있는 것 (\d+)자루/, '성한 곡괭이 $1자루').replace(/부서짐\(내구도 (\d+)\/최대 (\d+)\)/g, '내구 $1/$2(부서짐)');
   o.hp_note = `체력 ${o.me.hp}`;
   return o;
@@ -80,12 +92,15 @@ async function recorder(out, { kg, fromDir, memRead = null }) {
   const origWrite = rec.write; rec.write = (o) => { const p = origWrite(o); writes.push(p); return p; };
   const go = (member, rid, extra = {}, world = W) => {
     const rep = structuredClone(LIVE[`r${rid}`].report);
-    const tile = String(rep.me?.tile || '').split(',').map(Number);
-    const hp = String(rep.me?.hp || '100/100').split('/').map(Number);
-    const vf = { v: 1, unix: NOW, hp: { now: hp[0] || 100, max: hp[1] || 100, tile: tile.length === 2 && Number.isFinite(tile[0]) && Number.isFinite(tile[1]) ? tile : null }, can_recover_grave: rep.can_do?.recover_grave === true, fights: [], last_fight_downs: 0, downs: [], losses: [], open_requests: [] };
-    const fm = rep.farm && typeof rep.farm === 'object' ? rep.farm : {};
+    const me = rep.state?.body?.me || rep.me || {};
+    const worldObj = rep.state?.world || rep;
+    const tl = Array.isArray(rep.timeline) ? rep.timeline : [];
+    const tile = String(me.tile || '').split(',').map(Number);
+    const hp = String(me.hp || '100/100').split('/').map(Number);
+    const vf = { v: 1, unix: NOW, hp: { now: hp[0] || 100, max: hp[1] || 100, tile: tile.length === 2 && Number.isFinite(tile[0]) && Number.isFinite(tile[1]) ? tile : null }, can_recover_grave: worldObj.can_do?.recover_grave === true, fights: [], last_fight_downs: 0, downs: [], losses: [], open_requests: [] };
+    const fm = worldObj.farm && typeof worldObj.farm === 'object' ? worldObj.farm : {};
     const hasFarmWork = fm.ripe > 0 || fm.dry > 0 || (fm.empty > 0 && typeof fm.seeds === 'string' && fm.seeds.trim() !== '' && fm.seeds !== '없음');
-    const wf = { v: 3, smelt: { has_alert: Boolean(rep.smelt_alert), has_overlap: Boolean(rep.smelt_overlap), has_deferred: Boolean(rep.smelt_deferred), stations: [] }, cook: { has_output: false }, food: { hunger: Number.isInteger(rep.me?.hunger) ? rep.me.hunger : -1 }, farm: { has_work: hasFarmWork }, experience: { recent: [] } };
+    const wf = { v: 5, smelt: { has_alert: Boolean(rep.smelt_alert || tl.some((x) => x?.kind === 'smelt_alert')), has_overlap: Boolean(rep.smelt_overlap || tl.some((x) => x?.kind === 'smelt_overlap')), has_deferred: Boolean(worldObj.smelt_deferred), stations: [], usable: {} }, cook: { has_output: false }, food: { hunger: Number.isInteger(me.hunger) ? me.hunger : -1 }, farm: { has_work: hasFarmWork }, experience: { recent: [] } };
     return plan({ member, world, report_id: rid, goal_rev: 22, report: rep, goal_facts: goalFrom(rep), events_facts: eventsFrom(rep), stock: { v: 2, scopes: { know: { label: '아는 상자 합(남의 몫 포함)', summed: 0, items: {}, unseen: [], noway: [] } }, outside_lines: [], stations: [], chests: [] }, vitals_facts: vf, world_facts: wf, ...extra }, NOW * 1000);
   };
   const done = async () => { await Promise.all(writes); return { tree, aiplayers, scenes: rec.dir, logs, count: fs.readdirSync(rec.dir).length, kg }; };

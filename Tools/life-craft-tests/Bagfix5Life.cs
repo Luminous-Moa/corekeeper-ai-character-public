@@ -11,12 +11,12 @@ partial class Program {
   AIGoals.Goal=new AIGoal{kind=GoalKind.Store,item=ObjectID.CopperSword,count=1,where="chest:3,0"};AIGoals.GoalRevision++;
   var leaves=ErrandsAt(world,player,MemoryAt(new int2(3,0)),out _).Where(c=>c.life!=null&&c.inventory!=null).ToList();
   var sword=leaves.FirstOrDefault(c=>c.inventory.mode=="errand_store"&&c.itemId==ObjectID.CopperSword);
-  Check(sword!=null&&sword.progress&&sword.inventory.count==1,"실기4 결함 2: a store goal naming a weapon gets its store errand at its chest (goal progress): "+string.Join(" | ",leaves.Select(c=>c.desc)));
-  Check(!leaves.Exists(c=>c.itemId!=ObjectID.CopperSword),"실기4 결함 2: the kinds the goal does not name are not listed beside it: "+string.Join(" | ",leaves.Select(c=>c.desc)));
+  Check(sword!=null&&sword.progress&&sword.inventory.count==1,"실기4 결함 2: a store goal naming a weapon gets its store errand at its chest (goal progress): "+string.Join(" | ",leaves.Select(c=>c.key)));
+  Check(!leaves.Exists(c=>c.itemId!=ObjectID.CopperSword),"실기4 결함 2: the kinds the goal does not name are not listed beside it: "+string.Join(" | ",leaves.Select(c=>c.key)));
   // an unnamed store goal keeps the storable-kinds rule
   AIGoals.Goal=new AIGoal{kind=GoalKind.Store,count=1,where="chest:3,0"};AIGoals.GoalRevision++;
   leaves=ErrandsAt(world,player,MemoryAt(new int2(3,0)),out _).Where(c=>c.life!=null&&c.inventory!=null).ToList();
-  Check(leaves.Count==1&&leaves[0].itemId==ObjectID.Wood,"실기4 결함 2: a store goal naming no item still lists the storable kinds only: "+string.Join(" | ",leaves.Select(c=>c.desc)));
+  Check(leaves.Count==1&&leaves[0].itemId==ObjectID.Wood,"실기4 결함 2: a store goal naming no item still lists the storable kinds only: "+string.Join(" | ",leaves.Select(c=>c.key)));
   AIBase.Memories.Clear();AIGoals.Goal=new AIGoal{kind=GoalKind.None};AIGoals.GoalRevision++;
  }
  // 결함 6 (3c: chest (-47,13), WallDirtBlock on all eight tiles round it): the production stand tiles of a remembered chest —

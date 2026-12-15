@@ -189,7 +189,7 @@ public static class Play3FixTests
             && facts.Contains("else m = AICraft.Materials(server, player, Goal.item, 1);") && facts.Contains("int bag = x.have, chest = near != null ? near.Count(x.id.ToString()) : 0;")
             && facts.Contains("if (where == \"\") f.ChestUnknown = true;"),
             "I wiring: the craft facts use the real recipe (the estimate only when nothing in view can be read); no where stays 'chests unknown' (no sure shortage), so only the words change");
-        Program.Check(cs.Contains("string why = d.BlockedWhy + (string.IsNullOrEmpty(floor) ? \"\" : \" · \" + floor);") && cs.Contains("AIGoals.EndBlocked(server, player, now, why, d.BlockedKind, againN, again, d.MoveBlocked, d.RelatedItems);") && cs.Contains("run.ShortItem = f.MaterialShort ? f.ShortItem : \"\";"),
+        Program.Check(cs.Contains("string why = d.BlockedWhy + (string.IsNullOrEmpty(floor) ? \"\" : \" · \" + floor);") && cs.Contains("AIGoals.EndBlocked(server, player, now, why, d.BlockedKind, againN, again, d.MoveBlocked, d.RelatedItems") && cs.Contains("run.ShortItem = f.MaterialShort ? f.ShortItem : \"\";"),
             "I: the blocked words go up as the step's end (why_ended) and the short item feeds the repeat words (5-4) — AIPlanReport.cs is not touched");
     }
 

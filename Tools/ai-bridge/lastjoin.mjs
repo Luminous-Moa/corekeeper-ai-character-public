@@ -21,7 +21,7 @@
 //   4. more than maxGapHours (real time) since E;
 //   5. no order closed at E: the items are the order events with trigger session_end of E's sess, after the last
 //      session_end / session_start before E (E.d.orders' ids repeat across processes: only a cross-check);
-//   6. every item is in the report's host_order / host_orders_open already (the same words, AIHostOrders.SameWords);
+//   6. every item is in the report's state.work.host_orders already (the same words, AIHostOrders.SameWords);
 //   7. every item left is in skipWords: the host words the turn's lasting block carries (lasting.mjs skipWordsOf — the
 //      member's open standing items and the world's direction). Those are told there; this block keeps the one-time ones.
 
@@ -64,10 +64,10 @@ function itemLine(o, hostName) {
 
 // ev: the memory index's events (memgraph MemIndex.ev: id, kind, t (unix s), sess, and for an order text / was / now /
 // host / atEnd / note; for a plan_result result). report: this call's report as the mod sent it (before selection).
-// trigger: report.trigger. nowSec: this call's time (unix s). hostName: the index's host name (an order without one).
+// trigger: report.wake.trigger. nowSec: this call's time (unix s). hostName: the index's host name (an order without one).
 // skipWords: a Set of folded host words (rule 7), or null. Returns { block: '' | the text, log: { e, items, given,
 // skipped_why } } (log is plan.mjs's last_join field).
-export function lastJoinHint({ ev, report = {}, nowSec, maxGapHours = DEFAULT_MAX_GAP_HOURS, hostName = '', skipWords = null } = {}) {
+export function lastJoinHint({ ev, report = {}, goalFacts = null, side = null, nowSec, maxGapHours = DEFAULT_MAX_GAP_HOURS, hostName = '', skipWords = null } = {}) {
   const none = (why, e = null, items = 0) => ({ block: '', log: { e, items, given: false, skipped_why: why } });
   const list = Array.isArray(ev) ? ev : [];
   // 1. E: the last session_end by id
@@ -94,9 +94,13 @@ export function lastJoinHint({ ev, report = {}, nowSec, maxGapHours = DEFAULT_MA
   for (const r of list) if (r && (r.kind === 'session_end' || r.kind === 'session_start') && r.id < E.id && r.id > prev) prev = r.id;
   const closed = list.filter((r) => r && r.kind === 'order' && r.atEnd && r.sess === E.sess && r.id > prev && r.id < E.id).sort((a, b) => a.id - b.id);
   if (!closed.length) return none('none_closed', E.id);
-  // 6. not the ones the host has given again (in the report's list now)
-  const now = new Set([report?.host_order, ...(Array.isArray(report?.host_orders_open) ? report.host_orders_open : [])]
-    .filter((o) => o && typeof o === 'object').map((o) => sameWords(o.text)).filter(Boolean));
+  // 6. not the ones the host has given again (in state.work.host_orders or goal_facts.orders)
+  const hostOrders = Array.isArray(report?.state?.work?.host_orders) ? report.state.work.host_orders : [];
+  const gf = side?.goal ?? goalFacts;
+  const gfOrders = gf && gf.known !== false
+    ? (gf.orders instanceof Map ? [...gf.orders.values()] : Array.isArray(gf.orders) ? gf.orders : [])
+    : [];
+  const now = new Set([...hostOrders, ...gfOrders].filter((o) => o && typeof o === 'object').map((o) => sameWords(o.text)).filter(Boolean));
   const again = closed.filter((o) => !now.has(sameWords(o.text)));
   if (!again.length) return none('all_given_again', E.id, 0);
   // 7. not the ones the lasting block carries
@@ -107,7 +111,7 @@ export function lastJoinHint({ ev, report = {}, nowSec, maxGapHours = DEFAULT_MA
     ...items.map((o) => itemLine(o, hostName)),
     '이어서 할지는 네가 정한다. 지금 상황에 맞으면 목표로 다시 걸고, 애매하면 호스트에게 이어서 할지 물어라. 이 지시들은 답의 order/orders 칸으로 바꿀 수 없다.',
   ];
-  if (report?.trigger === 'host_goal') lines.push('지금 호스트가 /ai goal로 준 목표가 먼저다.');
+  if (report?.wake?.trigger === 'host_goal') lines.push('지금 호스트가 /ai goal로 준 목표가 먼저다.');
   // HEAD 결정 2 (검수 M2·권고 6): which instructions went (the words normalized as SameWords, the state then), for the
   // observation side; the plan log's last_join.list
   return { block: lines.join('\n'), log: { e: E.id, items: items.length, given: true, skipped_why: undefined, list: items.map((o) => ({ text: sameWords(o.text), was: o.was || '' })) } };

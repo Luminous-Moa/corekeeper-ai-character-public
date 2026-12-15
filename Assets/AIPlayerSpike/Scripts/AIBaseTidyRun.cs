@@ -228,7 +228,7 @@ public static class AIBaseTidyRun
 
     static bool StartSkill(World server, Entity player, BasePlanMove m, float now, string why)
     {
-        var c = new AICandidate { kind = "basemove", key = "basemove:" + m.Id, tile = new int2(m.EntX, m.EntY), desc = $"기지 정리 — {m.Item} 옮기기" };
+        var c = new AICandidate { kind = "basemove", key = "basemove:" + m.Id, tile = new int2(m.EntX, m.EntY) };
         var s = AIActions.Make(c);
         if (s == null) return false;
         AIPlayerSpikeMod.Log($"BASEPLAN move {m.Id} skill start ({why}) {Me}");

@@ -22,9 +22,8 @@ public sealed class HostOrder
     public float At;        // when it was given (realtime seconds)
     public long Unix;       // when it was given (UTC Unix seconds)
     public string State;    // 받음 / 따름 / 미룸 / 막힘 (open) · 포기 / 끝남 / 답함 / 멈춤 / 밀려남 (closed)
-    // why it is in that state, as a value drawn when a report is built (AIHostOrders.NoteText): the fixed words (Note), the result
-    // that changed it (NoteResult: AIStepResult.OrderNote), or the answer that changed it (NoteReport: its report number, NoteWhy:
-    // its why in full)
+    // why it is in that state: fixed words (Note), the result that changed it (NoteResult: AIStepResult.OrderNote),
+    // or the answer that changed it (NoteReport: its report number, NoteWhy: its why in full)
     public string Note;
     public StepResult NoteResult;
     public int NoteReport; public string NoteWhy;
@@ -141,26 +140,6 @@ public sealed partial class AIHostOrders
     }
     static void SetNote(HostOrder o, OrderNoteValue n) { o.Note = n.Words; o.NoteResult = n.Result; o.NoteReport = n.Report; o.NoteWhy = n.Why; }
     static OrderNoteValue NoteOf(HostOrder o) => new OrderNoteValue { Words = o.Note, Result = o.NoteResult, Report = o.NoteReport, Why = o.NoteWhy };
-
-    // The note's words now: a result's note (AIStepResult.OrderNote), an answer's, or the fixed words. An answer's why is in full in one
-    // place of the report, and its notes point there: "보고 #k 답 — 까닭은 last_decision" when that answer is the one last_decision shows
-    // (lastDecisionReport, its report number; 0: none); "… 까닭은 why_ended" when the last end is that answer's (endAnswer: the last
-    // end's answer report, 0: none — why_ended carries its why); "… 까닭은 지시 #n 메모" when another order the report shows carries it
-    // (ownerId: that order's id, ReportFields' NoteOwner; 0: none); else its why in full.
-    public static string NoteText(HostOrder o, int lastDecisionReport, int endAnswer = 0, int ownerId = 0)
-    {
-        if (o == null) return null;
-        if (o.NoteResult != null) return AIStepResult.OrderNote(o.NoteResult);
-        if (o.NoteReport > 0)
-        {
-            if (lastDecisionReport > 0 && o.NoteReport == lastDecisionReport) return $"보고 #{o.NoteReport} 답 — 까닭은 last_decision";
-            if (string.IsNullOrEmpty(o.NoteWhy)) return o.NoteWhy;
-            if (endAnswer > 0 && o.NoteReport == endAnswer) return $"보고 #{o.NoteReport} 답 — 까닭은 why_ended";
-            if (ownerId > 0 && ownerId != o.Id) return $"보고 #{o.NoteReport} 답 — 까닭은 지시 #{ownerId} 메모";
-            return $"네 지난 답(보고 #{o.NoteReport})의 까닭: {o.NoteWhy}";
-        }
-        return o.Note;
-    }
 
     // A new instruction becomes the latest. Earlier open ones stay; past MaxOpen open the oldest open is pushed out.
     // 실기 D13 (2026-11-09): the host saying the same words again (a request repeated after it was refused or left waiting)
@@ -358,7 +337,7 @@ public sealed partial class AIHostOrders
     // The plan carrying followed instructions was put down without ending (a hold, a host /ai goal over it): they are put
     // off (미룸), so the next report shows them open to come back to. except: one the answer keeps followed.
     public void PutOff(string source, HostOrder except, string note, string why, OrderChanged cb) => PutOff(source, except, OrderNoteValue.Of(note), why, cb);
-    // note: an answer's (a hold: its report and why, drawn as NoteText draws it)
+    // note: an answer's report and why
     public void PutOff(string source, HostOrder except, OrderNoteValue note, string why, OrderChanged cb)
     {
         foreach (var o in Carried(source)) if (o != except) Change(o, "미룸", note, why, cb);
@@ -388,38 +367,6 @@ public sealed partial class AIHostOrders
         }
         return n;
     }
-
-    // The report's "host_order" (the latest, or null) and "host_orders_open" (earlier open ones, newest first). lastDecisionReport:
-    // the report number of the answer last_decision shows (0: none); endAnswer: the answer report of the last end why_ended shows (0:
-    // none). An answer's note points to the one place of the report carrying its why (NoteText).
-    public string ReportFields(float now, Func<string, string> esc, int lastDecisionReport = 0, int endAnswer = 0)
-    {
-        var shown = new List<HostOrder>();
-        if (Latest != null) shown.Add(Latest);
-        var e = EarlierOpen();
-        shown.AddRange(e);
-        var sb = new StringBuilder();
-        sb.Append("\"host_order\":").Append(Latest == null ? "null" : Json(Latest, now, esc, NoteText(Latest, lastDecisionReport, endAnswer, NoteOwner(shown, Latest)))).Append(',');
-        sb.Append("\"host_orders_open\":[");
-        for (int i = 0; i < e.Count; i++) { if (i > 0) sb.Append(','); sb.Append(Json(e[i], now, esc, NoteText(e[i], lastDecisionReport, endAnswer, NoteOwner(shown, e[i])))); }
-        sb.Append(']');
-        return sb.ToString();
-    }
-
-    // The order whose note carries in full the why of o's answer when neither last_decision nor why_ended does: of the orders the
-    // report shows, the open one with a note of that answer and the largest id (the latest given). 0: none (o's note is not an answer's,
-    // or none of them is open) — o's note then carries the why itself.
-    static int NoteOwner(List<HostOrder> shown, HostOrder o)
-    {
-        if (o == null || o.NoteResult != null || o.NoteReport <= 0) return 0;
-        int id = 0;
-        foreach (var s in shown)
-            if (s.Open && s.NoteResult == null && s.NoteReport == o.NoteReport && !string.IsNullOrEmpty(s.NoteWhy) && s.Id > id) id = s.Id;
-        return id;
-    }
-
-    private static string Json(HostOrder o, float now, Func<string, string> esc, string note)
-        => $"{{\"id\":{o.Id},\"text\":\"{esc(o.Text)}\",\"ago_s\":{(int)(now - o.At)},\"state\":\"{esc(o.State)}\"{(string.IsNullOrEmpty(note) ? "" : $",\"note\":\"{esc(note)}\"")}}}";
 }
 
 // Structured outcome of /ai stop: why, closed host order IDs (defensively copied), and whether a plan/owed trigger was cleared.

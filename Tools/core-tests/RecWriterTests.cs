@@ -513,15 +513,19 @@ public static class RecWriterTests
             string scripts = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
             string rep = File.ReadAllText(Path.Combine(scripts, "AIPlanReport.cs")), rec = File.ReadAllText(Path.Combine(scripts, "AIRecords.cs")), pl = File.ReadAllText(Path.Combine(scripts, "AIPlanner.cs")) + "\n" + File.ReadAllText(Path.Combine(scripts, "AIPlanner.Delivery.cs"));
             string gat = File.ReadAllText(Path.Combine(scripts, "AIReportGather.cs"));
-            var lapLines = rep.Split('\n').Where(l => l.Contains("Lap.") || l.Contains("lap?.")).ToList();
-            var names = Regex.Matches(rep, "lap\\?\\.Mark\\(\"(rp\\.[a-z]+)\"\\)").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
+            int renderStart = rep.IndexOf("internal static string Render(", StringComparison.Ordinal);
+            string renderBody = renderStart >= 0 ? rep.Substring(renderStart) : rep;
+            var startLines = rep.Split('\n').Where(l => l.Contains("Lap.Start(")).ToList();
+            var lapLines = renderBody.Split('\n').Where(l => l.Contains("lap?.")).ToList();
+            var names = Regex.Matches(renderBody, "lap\\?\\.Mark\\(\"(rp\\.[a-z]+)\"\\)").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
             var gLines = gat.Split('\n').Where(l => l.Contains("Lap.")).ToList();
             var gNames = Regex.Matches(gat, "Lap\\.Mark\\(\"(rg\\.[a-z]+)\"\\)").Cast<Match>().Select(m => m.Groups[1].Value).ToList();
-            Program.Check(lapLines.Count(l => Regex.IsMatch(l.TrimEnd('\r'), @"^\s*(lap\?\.Mark\(""rp\.[a-z]+""\)|Lap\.Start\(\));(\s*//.*)?$")) == names.Count + 1 && lapLines.Count == names.Count + 1
-                && names.SequenceEqual(new[] { "rp.obs", "rp.gather", "rp.goal", "rp.text", "rp.plan", "rp.fights", "rp.me", "rp.craft", "rp.cando", "rp.smelt", "rp.base", "rp.inv", "rp.food", "rp.places", "rp.exp", "rp.mates" })
+            Program.Check(startLines.Count == 1 && Regex.IsMatch(startLines[0].TrimEnd('\r'), @"^\s*Lap\.Start\(\);(\s*//.*)?$")
+                && lapLines.Count(l => Regex.IsMatch(l.TrimEnd('\r'), @"^\s*lap\?\.Mark\(""rp\.[a-z]+""\);(\s*//.*)?$")) == names.Count && lapLines.Count == names.Count
+                && names.SequenceEqual(new[] { "rp.obs", "rp.mates" })
                 && gLines.Count(l => Regex.IsMatch(l.TrimEnd('\r'), @"^\s*Lap\.Mark\(""rg\.[a-z]+""\);(\s*//.*)?$")) == gNames.Count
                 && gNames.SequenceEqual(new[] { "rg.obs", "rg.gather", "rg.goal", "rg.text", "rg.plan", "rg.fights", "rg.me", "rg.craft", "rg.cando", "rg.team", "rg.base", "rg.food", "rg.nopath", "rg.exp", "rg.mates" }),
-                "RW17a. ReportJson: Lap.Start, then Gather's 15 rg marks and Render's 16 rp marks, each a statement of its own between the report's statements (measuring only)");
+                "RW17a. ReportJson: Lap.Start, then Gather's 15 rg marks and 4-zone Render's 2 rp marks, each a statement of its own between the report's statements (measuring only)");
             Program.Check(rec.Contains("if (ok && path != null && !System.IO.File.Exists(path) && System.IO.File.Exists(path + \".old\"))"),
                 "RW17b. review R2: the .old put-back only after a wait that finished");
             Program.Check(pl.Contains("buildMs={reportMs:F1}{buildExtra}\"") && pl.Contains("AIPlanReport.Lap.Top(3)"), "RW17c. the sent line carries cpuMs, gc and (from 50 ms) the largest parts");

@@ -29,6 +29,7 @@ public static class AIMemory
     {
         public readonly Dictionary<int2, Station> _stations = new Dictionary<int2, Station>();
         public readonly Dictionary<(int id, int2 t), long> _noDamage = new Dictionary<(int, int2), long>();
+        public readonly List<BossMem> _bosses = new List<BossMem>();
         public string _world;
         public string _path;
         public readonly Dictionary<int2, Ore> _ores = new Dictionary<int2, Ore>();
@@ -121,6 +122,10 @@ public static class AIMemory
         public int edgeWidenMoved;   // 기지 넓히기 1차 X22 (review-impl3 꼭D): 1 once the X1 ~ X7 move (AIEdge.WidenMigrate) was done on this file — never again
         public int[] edgeMyDoors = new int[0];   // 제작대-놓기 §6: [x, y] doors the AI placed off the edge plan (AIEdge my doors)
         public int[] edgeSeen = new int[0];   // 재검수 R3: [x, y, open 0/1] the last look of each edge tile (EdgeLastSeen)
+        // remembered live bosses (ObjectID, tile [x, y], last seen unix)
+        public int[] bossId = new int[0];
+        public int[] bossXY = new int[0];
+        public long[] bossSeen = new long[0];
         // 희귀 자연 채집물 (Core/AIRareFinds.cs, 2026-11-23): where this character saw rare natural gatherables — ObjectID, base tile
         // [x, y], size [w, h] (from the game's object info), first and last seen (unix). The LAST fields: a file that never had a
         // find is written without them (AIRareFinds.StripEmptyTail), byte for byte as before. Add no field after them (core-tests RF10).
@@ -132,6 +137,8 @@ public static class AIMemory
     }
 
     public struct Ore { public ObjectID ore; public int tileset; public long seenUnix; }
+    public struct BossMem { public ObjectID id; public int2 tile; public long seenUnix; public int goneSeen; }
+    private static List<BossMem> _bosses => S._bosses;
 
     // A crafting station the AI saw (or placed). Key = the entity's tile. Out of view it is offered only as
     // "known station at X, last seen T"; it is forgotten when the AI sees that spot without it.
@@ -190,7 +197,7 @@ public static class AIMemory
         if (w == _world) return true;
         if (_world != null) Save(true);
         _world = w;
-        _ores.Clear(); _stations.Clear(); _noDamage.Clear(); S._findBook.Clear(); AIDrops.Clear(); AIObjects.ClearMemory(); AIBlastWatch.Clear(); AIBase.ClearMemory(); AIFarm.ClearMemory(); AICook.ClearMemory(); AISmelt.ClearMemory(); AIEdge.ClearWorld(); _dirty = false;   // 호스트문채집 검수 2 N3: another world — the edge memory and my doors (ClearWorld; the test command's ClearMemory keeps my doors)
+        _ores.Clear(); _stations.Clear(); _noDamage.Clear(); _bosses.Clear(); S._findBook.Clear(); AIDrops.Clear(); AIObjects.ClearMemory(); AIBlastWatch.Clear(); AIBase.ClearMemory(); AIFarm.ClearMemory(); AICook.ClearMemory(); AISmelt.ClearMemory(); AIEdge.ClearWorld(); _dirty = false;   // 호스트문채집 검수 2 N3: another world — the edge memory and my doors (ClearWorld; the test command's ClearMemory keeps my doors)
         _path = Path.Combine(CharDir(w, true), "memory.json");
         try
         {
@@ -215,6 +222,8 @@ public static class AIMemory
                     AIDrops.Import(d.drops);
                     for (int i = 0; d.noDmgId != null && d.noDmgXY != null && d.noDmgSeen != null && i < d.noDmgId.Length && 2 * i + 1 < d.noDmgXY.Length && i < d.noDmgSeen.Length; i++)
                         _noDamage[(d.noDmgId[i], new int2(d.noDmgXY[2 * i], d.noDmgXY[2 * i + 1]))] = d.noDmgSeen[i];
+                    foreach (var b in AIBossMemRules.SanitizeLoaded(d.bossId, d.bossXY, d.bossSeen, IsValidBossId))
+                        _bosses.Add(new BossMem { id = (ObjectID)b.Id, tile = new int2(b.X, b.Y), seenUnix = b.SeenUnix });
                     AIBase.Import(d);
                     AIFarm.Import(d);
                     AICook.Import(d);
@@ -260,6 +269,9 @@ public static class AIMemory
             AISmelt.Export(d);
             AIEdge.Export(d);
             d.oreXY = oxy.ToArray(); d.oreId = oid.ToArray(); d.oreTs = ots.ToArray(); d.oreSeen = osn.ToArray();
+            var bid = new List<int>(_bosses.Count); var bxy = new List<int>(_bosses.Count * 2); var bsn = new List<long>(_bosses.Count);
+            foreach (var b in _bosses) { bid.Add((int)b.id); bxy.Add(b.tile.x); bxy.Add(b.tile.y); bsn.Add(b.seenUnix); }
+            d.bossId = bid.ToArray(); d.bossXY = bxy.ToArray(); d.bossSeen = bsn.ToArray();
             var finds = S._findBook;
             finds.Export(out d.findId, out d.findXY, out d.findWH, out d.findFirst, out d.findSeen);
             string json = JsonUtility.ToJson(d);
@@ -320,6 +332,7 @@ public static class AIMemory
             }
         ObserveStations(server, player, pos, unix, changes);
         ObserveFinds(server, player, pos, unix, now, tr, changes);
+        try { ObserveBosses(server, pos, unix); } catch (Exception e) { AIPlayerSpikeMod.LogError("MEMORY: bosses in view failed", e); }
         try { AIBase.Observe(server, player, pos, unix); } catch (Exception e) { AIPlayerSpikeMod.LogError("MEMORY: chests in view failed", e); }
         AIKnowledge.Note(server, player, now);   // seen/held for the knowledge graph (own file, own timer)
         try { AIFarm.Observe(server, player, pos, unix, changes); } catch (Exception e) { AIPlayerSpikeMod.LogError("MEMORY: farm plots / water in view failed", e); }
@@ -385,6 +398,202 @@ public static class AIMemory
     public static bool StationAt(int2 t, out Station s) { Ensure(); return _stations.TryGetValue(t, out s); }
     public static bool OreAt(int2 t, out Ore o) { Ensure(); return _ores.TryGetValue(t, out o); }
     public static List<(int2 p, Ore o)> AllOres() { Ensure(); var l = new List<(int2, Ore)>(); foreach (var kv in _ores) l.Add((kv.Key, kv.Value)); return l; }
+
+    private static bool IsValidBossId(int rawId)
+    {
+        if (rawId == 0) return false;
+        if (AICombatBoss.IsSupported(rawId)) return true;
+        if (!Enum.IsDefined(typeof(ObjectID), rawId)) return false;
+        var id = (ObjectID)rawId;
+        try
+        {
+            bool worldReady = Manager.ecs != null
+                && ((Manager.ecs.ClientWorld != null && Manager.ecs.ClientWorld.IsCreated)
+                    || (Manager.ecs.ServerWorld != null && Manager.ecs.ServerWorld.IsCreated));
+            if (worldReady)
+                return PugDatabase.HasComponent<BossCD>(id);
+        }
+        catch { }
+        return AICombatHandoff.IsBossName(id.ToString());
+    }
+
+    private static float3 ResolveBossMemoryPos(EntityManager em, Entity e, ObjectID bossId, float3 livePos)
+    {
+        if (AICombatBoss.IsMobileSingle((int)bossId)) return livePos;
+        if (e != Entity.Null && em.Exists(e) && em.HasComponent<SpawnPointCD>(e))
+        {
+            float3 sp = em.GetComponentData<SpawnPointCD>(e).position;
+            if (math.lengthsq(sp.xz) > 1e-4f && math.distance(sp.xz, livePos.xz) <= 60f)
+                return sp;
+        }
+        return livePos;
+    }
+
+    private static void RememberBossInternal(ObjectID id, float3 pos, long unix)
+    {
+        if (!IsValidBossId((int)id)) return;
+        int2 tile = AIBody.TileOf(pos);
+        int bestIdx = -1;
+        float bestDist = float.MaxValue;
+        bool isMobileSingle = AICombatBoss.IsMobileSingle((int)id);
+        for (int i = 0; i < _bosses.Count; i++)
+        {
+            if (_bosses[i].id != id) continue;
+            float d = math.distance((float2)_bosses[i].tile, (float2)tile);
+            if ((isMobileSingle || d <= AIBossMemRules.SameRadius) && d < bestDist) { bestDist = d; bestIdx = i; }
+        }
+        if (bestIdx >= 0)
+        {
+            var old = _bosses[bestIdx];
+            if (unix < old.seenUnix) return;
+            if (!math.all(old.tile == tile) || unix - old.seenUnix >= 30) _dirty = true;
+            old.tile = tile; old.seenUnix = unix; old.goneSeen = 0;
+            _bosses[bestIdx] = old;
+        }
+        else
+        {
+            _bosses.Add(new BossMem { id = id, tile = tile, seenUnix = unix, goneSeen = 0 });
+            if (_bosses.Count > AIBossMemRules.MaxRemembered)
+            {
+                int oldestIdx = 0;
+                for (int i = 1; i < _bosses.Count; i++)
+                    if (_bosses[i].seenUnix < _bosses[oldestIdx].seenUnix) oldestIdx = i;
+                _bosses.RemoveAt(oldestIdx);
+            }
+            _dirty = true;
+            AIPlayerSpikeMod.Log($"MEMORY: boss {id} seen at ({tile.x},{tile.y}); remembered");
+        }
+    }
+
+    private static void ObserveBosses(World server, float3 pos, long unix)
+    {
+        var alive = new List<(ObjectID id, int2 memTile, int2 liveTile)>();
+        var em = server.EntityManager;
+        using (var q = em.CreateEntityQuery(
+            ComponentType.ReadOnly<BossCD>(),
+            ComponentType.ReadOnly<HealthCD>(),
+            ComponentType.ReadOnly<LocalTransform>(),
+            ComponentType.ReadOnly<ObjectDataCD>()))
+        using (var ents = q.ToEntityArray(Allocator.Temp))
+        using (var hps = q.ToComponentDataArray<HealthCD>(Allocator.Temp))
+        using (var trs = q.ToComponentDataArray<LocalTransform>(Allocator.Temp))
+        using (var ods = q.ToComponentDataArray<ObjectDataCD>(Allocator.Temp))
+        {
+            for (int i = 0; i < ents.Length; i++)
+            {
+                if (hps[i].health <= 0) continue;
+                var e = ents[i];
+                if (em.HasComponent<EntityDestroyedCD>(e) && em.IsComponentEnabled<EntityDestroyedCD>(e)) continue;
+                var id = ods[i].objectID;
+                if (id == ObjectID.None) continue;
+                float3 bp = trs[i].Position;
+                float3 memPos = ResolveBossMemoryPos(em, e, id, bp);
+                int2 memTile = AIBody.TileOf(memPos);
+                int2 liveTile = AIBody.TileOf(bp);
+                alive.Add((id, memTile, liveTile));
+                if (!AIVision.CanSee(pos, bp.xz)) continue;
+                RememberBossInternal(id, memPos, unix);
+            }
+        }
+        if (AIBrain.InCombatNow) return;
+        for (int i = _bosses.Count - 1; i >= 0; i--)
+        {
+            var b = _bosses[i];
+            if (AICombatBoss.IsMobileSingle((int)b.id)) continue;
+            bool stillAlive = false;
+            for (int j = 0; j < alive.Count; j++)
+            {
+                if (alive[j].id != b.id) continue;
+                if (math.distance((float2)alive[j].memTile, (float2)b.tile) <= AIBossMemRules.SameRadius
+                    || math.distance((float2)alive[j].liveTile, (float2)b.tile) <= AIBossMemRules.SameRadius)
+                { stillAlive = true; break; }
+            }
+            if (stillAlive) continue;
+            if (!AIVision.CanSee(pos, (float2)b.tile) || math.distance(pos.xz, (float2)b.tile) > 10f) continue;
+            b.goneSeen++;
+            if (b.goneSeen >= 3)
+            {
+                _bosses.RemoveAt(i);
+                _dirty = true;
+                AIPlayerSpikeMod.Log($"MEMORY: boss {b.id} at ({b.tile.x},{b.tile.y}) seen gone; forgotten");
+            }
+            else _bosses[i] = b;
+        }
+    }
+
+    public static void RememberBoss(ObjectID id, float3 pos)
+    {
+        if (id == ObjectID.None || !Ensure()) return;
+        RememberBossInternal(id, pos, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+    }
+
+    public static void ForgetBossById(ObjectID bossId)
+    {
+        if (bossId == ObjectID.None || !Ensure()) return;
+        bool removed = false;
+        for (int i = _bosses.Count - 1; i >= 0; i--)
+        {
+            var b = _bosses[i];
+            if (b.id != bossId) continue;
+            _bosses.RemoveAt(i);
+            removed = true;
+            AIPlayerSpikeMod.Log($"MEMORY: boss {b.id} at ({b.tile.x},{b.tile.y}) forgotten");
+        }
+        if (removed) _dirty = true;
+    }
+
+    public static void ForgetBossNear(ObjectID id, int2 tile, int radius)
+    {
+        if (!Ensure()) return;
+        bool removed = false;
+        for (int i = _bosses.Count - 1; i >= 0; i--)
+        {
+            var b = _bosses[i];
+            if (id == ObjectID.None && AICombatBoss.IsMobileSingle((int)b.id)) continue;
+            if (id != ObjectID.None && b.id != id) continue;
+            if (math.distance((float2)b.tile, (float2)tile) <= radius)
+            {
+                _bosses.RemoveAt(i);
+                removed = true;
+                AIPlayerSpikeMod.Log($"MEMORY: boss {b.id} at ({b.tile.x},{b.tile.y}) forgotten");
+            }
+        }
+        if (removed) _dirty = true;
+    }
+
+    public static bool TryFindRememberedBoss(ObjectID id, float3 fromPos, out int2 tile)
+    {
+        tile = default;
+        if (!Ensure()) return false;
+        float bestDist = float.MaxValue;
+        bool found = false;
+        for (int i = 0; i < _bosses.Count; i++)
+        {
+            var b = _bosses[i];
+            if (id != ObjectID.None ? b.id != id : !AICombatBoss.IsSupported((int)b.id)) continue;
+            float d = math.distance(fromPos.xz, (float2)b.tile);
+            if (d < bestDist) { bestDist = d; tile = b.tile; found = true; }
+        }
+        return found;
+    }
+
+    public static bool HasRememberedBossNear(ObjectID id, int2 tile, int radius)
+    {
+        if (!Ensure()) return false;
+        for (int i = 0; i < _bosses.Count; i++)
+        {
+            var b = _bosses[i];
+            if (id != ObjectID.None && b.id != id) continue;
+            if (math.distance((float2)b.tile, (float2)tile) <= radius) return true;
+        }
+        return false;
+    }
+
+    public static List<BossMem> GetRememberedBosses()
+    {
+        Ensure();
+        return new List<BossMem>(_bosses);
+    }
 
     // 희귀 자연 채집물 (Core/AIRareFinds.cs; design work/2026-11/2026-11-23-희귀채집물/design.md 3.1-3.2): every
     // AIRareFinds.ScanEverySecs (every second observation tick), the objects of the target kinds in view are remembered at

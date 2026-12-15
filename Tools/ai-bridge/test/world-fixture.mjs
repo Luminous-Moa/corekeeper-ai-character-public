@@ -1,4 +1,5 @@
-// world-fixture.mjs — builds a valid body.world_facts v3 side value from a fixture report (for tests only).
+// world-fixture.mjs — builds a valid body.world_facts v5 side value from a 4-zone fixture report (for tests only).
+import { WORLD_FACTS_V } from '../worldfacts.mjs';
 
 function agoSecOf(line) {
   const t = String(line || '');
@@ -11,8 +12,13 @@ function agoSecOf(line) {
 
 export function worldFrom(r = {}, overrides = {}) {
   const rep = r && typeof r === 'object' ? r : {};
+  const world = rep.state?.world && typeof rep.state.world === 'object' ? rep.state.world : {};
+  const body = rep.state?.body && typeof rep.state.body === 'object' ? rep.state.body : {};
+  const tl = Array.isArray(rep.timeline) ? rep.timeline : [];
+  const recentObj = rep.recent && typeof rep.recent === 'object' ? rep.recent : {};
+
   const stations = [];
-  for (const line of Array.isArray(rep.smelt_stations) ? rep.smelt_stations : []) {
+  for (const line of Array.isArray(world.smelt_stations) ? world.smelt_stations : []) {
     const t = String(line || '');
     const km = /^(station:[^:\s]+):/.exec(t);
     if (!km) continue;
@@ -34,7 +40,7 @@ export function worldFrom(r = {}, overrides = {}) {
     });
   }
   const recent = [];
-  const rawRecent = Array.isArray(rep.experience?.recent) ? rep.experience.recent : [];
+  const rawRecent = Array.isArray(recentObj.experience?.recent) ? recentObj.experience.recent : [];
   for (let i = 0; i < rawRecent.length; i++) {
     const line = String(rawRecent[i] || '');
     const m = line.match(/(\w+):([A-Za-z0-9]+)(?:×(\d+))?/);
@@ -48,20 +54,33 @@ export function worldFrom(r = {}, overrides = {}) {
       done: /→ 완료(?:$|[^가-힣])/.test(line),
     });
   }
-  const pots = String(rep.cook?.pots || '');
+  const pots = String(world.cook?.pots || '');
   const hasOutput = /출력 (?!빈 칸)[^ ,]/.test(pots);
-  const hunger = Number.isInteger(rep.me?.hunger) ? rep.me.hunger : 100;
-  const fm = rep.farm && typeof rep.farm === 'object' ? rep.farm : {};
-  const hasFarmWork = typeof rep.can_do?.farm === 'boolean'
-    ? rep.can_do.farm
+  const hunger = Number.isInteger(body.me?.hunger) ? body.me.hunger : 100;
+  const fm = world.farm && typeof world.farm === 'object' ? world.farm : {};
+  const hasFarmWork = typeof world.can_do?.farm === 'boolean'
+    ? world.can_do.farm
     : (fm.ripe > 0 || fm.dry > 0 || (fm.empty > 0 && typeof fm.seeds === 'string' && fm.seeds.trim() !== '' && fm.seeds !== '없음'));
+  const usable = {};
+  for (const s of stations) {
+    if (s.unknown) continue;
+    if (s.out_item && s.out_now > 0) {
+      usable[s.out_item] = usable[s.out_item] || [0, 0];
+      usable[s.out_item][0] += s.out_now;
+    }
+    if (s.pending_item && s.pending > 0) {
+      usable[s.pending_item] = usable[s.pending_item] || [0, 0];
+      usable[s.pending_item][1] += s.pending;
+    }
+  }
   const base = {
-    v: 3,
+    v: WORLD_FACTS_V,
     smelt: {
-      has_alert: !!(rep.smelt_alert && String(rep.smelt_alert).trim()),
-      has_overlap: !!(rep.smelt_overlap && String(rep.smelt_overlap).trim()),
-      has_deferred: !!(rep.smelt_deferred && String(rep.smelt_deferred).trim()),
+      has_alert: tl.some((ev) => ev?.kind === 'smelt_alert' && typeof ev.text === 'string' && ev.text.trim()),
+      has_overlap: tl.some((ev) => ev?.kind === 'smelt_overlap' && typeof ev.text === 'string' && ev.text.trim()),
+      has_deferred: !!(world.smelt_deferred && String(world.smelt_deferred).trim()),
       stations,
+      usable,
     },
     cook: { has_output: hasOutput },
     food: { hunger },
@@ -69,10 +88,26 @@ export function worldFrom(r = {}, overrides = {}) {
     experience: { recent },
   };
   if (!overrides || typeof overrides !== 'object') return base;
+  const smeltMerged = overrides.smelt ? { ...base.smelt, ...overrides.smelt } : base.smelt;
+  if (overrides.smelt && 'stations' in overrides.smelt && !('usable' in overrides.smelt) && Array.isArray(smeltMerged.stations)) {
+    const autoUsable = {};
+    for (const s of smeltMerged.stations) {
+      if (!s || typeof s !== 'object' || s.unknown) continue;
+      if (s.out_item && Number.isInteger(s.out_now) && s.out_now > 0) {
+        autoUsable[s.out_item] = autoUsable[s.out_item] || [0, 0];
+        autoUsable[s.out_item][0] += s.out_now;
+      }
+      if (s.pending_item && Number.isInteger(s.pending) && s.pending > 0) {
+        autoUsable[s.pending_item] = autoUsable[s.pending_item] || [0, 0];
+        autoUsable[s.pending_item][1] += s.pending;
+      }
+    }
+    smeltMerged.usable = autoUsable;
+  }
   return {
     ...base,
     ...overrides,
-    smelt: overrides.smelt ? { ...base.smelt, ...overrides.smelt } : base.smelt,
+    smelt: smeltMerged,
     cook: overrides.cook ? { ...base.cook, ...overrides.cook } : base.cook,
     food: overrides.food ? { ...base.food, ...overrides.food } : base.food,
     farm: overrides.farm ? { ...base.farm, ...overrides.farm } : base.farm,

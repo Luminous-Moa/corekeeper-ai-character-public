@@ -235,11 +235,11 @@ public static class Stage9aC4Tests
         q.Set("llm:a#1", new List<PlanStep> { new PlanStep("craft", "Torch", 2) });
         var gf = new GoalFacts { Plan = q, Orders = new AIHostOrders(), PlanShort = shortFacts };
         var gfSnap = GoalFacts.CloneSnapshot(gf);
-        string planPart = AIReportGoal.PlanPart(gfSnap, Esc);
+        string fourZoneJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Goal = gfSnap, Esc = Esc }).ReportJson;
         Program.Check(shortFacts != null && shortFacts.DirectByItem.Count == 1 && shortFacts.DirectByItem[0] == ("Wood", 10)
             && AIPlanMaterials.FormatShort(shortFacts) == expectedShort
-            && planPart.Contains($"\"short\":\"{Esc(expectedShort)}\""),
-            $"C4-14 GoalFacts.PlanShort stores immutable PlanShortFacts and renders exact plan.short: {planPart}");
+            && fourZoneJson.Contains($"\"short\":\"{Esc(expectedShort)}\""),
+            $"C4-14 GoalFacts.PlanShort stores immutable PlanShortFacts and renders exact plan.short: {fourZoneJson}");
 
         // 3. ExpeditionObsFact.LimitOwnerError (enum + orderId)
         var expNone = new ExpeditionObsFact("1,2", 100, null, null, LimitOwnerErrorKind.None, 0);

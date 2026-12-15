@@ -71,7 +71,7 @@ public static partial class AIFarm
     internal static bool IsDesignatedFarm(LifeSelection request, string upperWhere)
         => AIWayMemory.HasFarmCoordWhere(request?.Where) || AIWayMemory.HasFarmCoordWhere(upperWhere);
 
-    internal static int GroundAtNow((int x, int y) body, bool bodyKnown, int x, int y)
+    internal static int GroundAtNow((int x, int y) body, bool bodyKnown, int x, int y, float2? halfExtents = null)
     {
         if (!bodyKnown) return -1;
         try
@@ -82,7 +82,7 @@ public static partial class AIFarm
             if (server == null || !server.IsCreated || player == Entity.Null || !server.EntityManager.Exists(player)) return -1;
             float3 me = AIBody.Pos(server, player);
             var t = new int2(x, y);
-            if (!AIVision.CanSee(me, t)) return -1;
+            if (halfExtents.HasValue ? !AIVision.CanSee(me, t, halfExtents.Value) : !AIVision.CanSee(me, t)) return -1;
             var tr = new AITileReader(server);
             if (!tr.Ok || !tr.Loaded(new int2(x, y), out bool bare) || bare) return -1;
             var layers = new List<TileCD>(8);

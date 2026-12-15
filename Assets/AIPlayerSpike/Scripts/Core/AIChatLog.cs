@@ -14,6 +14,7 @@ public sealed class ChatLine
     public int Seq;
     public float At;            // seconds (the caller's clock, Time.realtimeSinceStartup in the mod)
     public long Unix;           // wall-clock UTC seconds captured once at Add
+    public long TimelineSeq;    // process-wide timeline sequence (0 when not assigned)
     public string FromId;       // "host" or a member id
     public string From;         // shown name: the host's character name ("호스트" while it is unknown) / Claude …
     public bool FromReal;       // true when From is a known character name rather than the unknown-host fallback
@@ -44,11 +45,11 @@ public sealed class AIChatLog
     public static bool Heard(ChatLine l, string meId) => l.Present == null || l.FromId == meId || l.Present.Contains(meId);
 
     // extra: what only the file keeps (the whole say, the speaker's tile, the members' play seconds); null: the line as it is.
-    public ChatLine Add(float at, string fromId, string from, List<string> to, bool toAll, string text, ChatFileExtra extra = null, long unix = 0, bool? fromReal = null)
+    public ChatLine Add(float at, string fromId, string from, List<string> to, bool toAll, string text, ChatFileExtra extra = null, long unix = 0, bool? fromReal = null, long timelineSeq = 0)
     {
         long u = unix > 0 ? unix : (File?.Clock?.Invoke() ?? System.DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         bool isReal = fromReal ?? (!string.IsNullOrEmpty(from) && (fromId != "host" || from != HostFallbackName));
-        var l = new ChatLine { Seq = ++_seq, At = at, Unix = u, FromId = fromId, From = from, FromReal = isReal, To = to ?? new List<string>(), ToAll = toAll, Text = text ?? "" };
+        var l = new ChatLine { Seq = ++_seq, At = at, Unix = u, TimelineSeq = timelineSeq, FromId = fromId, From = from, FromReal = isReal, To = to ?? new List<string>(), ToAll = toAll, Text = text ?? "" };
         try { l.Present = PresentNow?.Invoke(); } catch { l.Present = null; }
         _lines.Add(l);
         File?.Write(l, extra);   // never throws; a failed write never stops the line (nor any other record)
@@ -93,10 +94,11 @@ public sealed class AIChatLog
                 toMe: toMe,
                 isNew: l.Seq > seenSeq && !me,
                 text: l.Text,
-                fromReal: l.FromReal));
+                fromReal: l.FromReal,
+                timelineSeq: l.TimelineSeq));
         }
         int more = slim ? heard - list.Count : 0;
-        return new ReportChatFacts(list, more, _seq, nowT);
+        return new ReportChatFacts(list, more, _seq, nowT, seenSeq);
     }
 
     // The "chat" array of a report for member meId: all lines, oldest first. seenSeq: the last line this

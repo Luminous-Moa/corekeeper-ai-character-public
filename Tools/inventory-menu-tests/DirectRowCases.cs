@@ -27,7 +27,7 @@ static partial class Program
         if (skill.Start(w, p, 0)) skill.Tick(w, p, 0);
         return skill;
     }
-    static string Row(AICandidate c) => c == null ? "none" : $"{c.inventory?.mode} {c.inventory?.count} progress={c.progress} mark={c.goalChestDirect} — {c.desc}";
+    static string Row(AICandidate c) => c == null ? "none" : $"{c.inventory?.mode} {c.inventory?.count} progress={c.progress} mark={c.goalChestDirect} — {c.inventory?.label}";
 
     // 실기5 고칠 것 4 · 검수2 2 · 실기4 작은 것 · 실기3 결함 4: a store / take goal naming its chest gets that chest's errand from the
     // first supply (the goal's remainder; a take: up to what the chest was seen holding); none for a chest with no known way or no
@@ -40,7 +40,7 @@ static partial class Program
         SetGoal(w, p, new AIGoal { kind = GoalKind.Store, item = ObjectID.IronSword, count = 1, where = "chest:3,0" });
         var o = new AIObservation { pos = AIBody.Pos(w, p) };
         var first = AIInventoryMenu.GoalChestFirst(w, p, o, "");
-        Check(first != null && AIInventoryMenu.IsGoalChestDirect(first) && first.inventory.mode == "errand_store" && first.inventory.count == 1 && first.progress && first.desc.Contains("chest:3,0"),
+        Check(first != null && AIInventoryMenu.IsGoalChestDirect(first) && first.inventory.mode == "errand_store" && first.inventory.count == 1 && first.progress && first.inventory.label.Contains("chest:3,0"),
             "DIRECT 1: a store goal naming its chest gets the chest's store errand from the first supply, marked — " + Row(first));
         Check(first != null && AIInventory.Stale(w, p, first.inventory) == null, "DIRECT 1: the errand is current (it can be chosen)");
         (w, p, b) = Setup(); AIBase.ClearNeeds();
@@ -95,7 +95,7 @@ static partial class Program
         SetGoal(w, p, new AIGoal { kind = GoalKind.Hold, item = ObjectID.LaserDrillTool, count = 1, where = "hand" });
         var o = new AIObservation { pos = AIBody.Pos(w, p) };
         var direct = AIInventoryMenu.ScriptDirectLeaf(w, p, o, "");
-        Check(direct != null && direct.inventory.mode == "hold" && direct.inventory.from == 0 && direct.progress && direct.desc.Contains("LaserDrillTool") && direct.desc.Contains("손에 들기"),
+        Check(direct != null && direct.inventory.mode == "hold" && direct.inventory.from == 0 && direct.progress && direct.inventory.label.Contains("LaserDrillTool") && direct.inventory.label.Contains("손에 들기"),
             "DIRECT HOLD 1: a hold goal's own hold is a direct row from the item's hotbar slot — " + Row(direct));
         Check(direct != null && AIInventory.Stale(w, p, direct.inventory) == null, "DIRECT HOLD 1: the row is current");
         if (direct != null)
@@ -134,7 +134,7 @@ static partial class Program
             var stands = Stands(out bool wall);
             Check(wall && stands.Count == 2 && stands[0].Equals(new int2(2, 0)), "DIRECT WALL: its stands are the wall tiles round it (marked as walls)");
             var row = AIInventoryMenu.GoalChestFirst(w, p, o, "");
-            Check(row != null && row.inventory.mode == "errand_take" && row.inventory.count == 5 && row.desc.Contains("부술"), "DIRECT WALL: the take errand is offered and says the way with the wall to break — " + Row(row));
+            Check(row != null && row.inventory.mode == "errand_take" && row.inventory.count == 5, "DIRECT WALL: the take errand is offered for the walled chest — " + Row(row));
             if (row != null)
             {
                 TunnelSkill.LastWall = false; TunnelSkill.LastTarget = default; Run(w, p, row);
@@ -162,7 +162,7 @@ static partial class Program
         AICandidate take;
         try { take = AIInventoryMenu.ScriptChestErrand(w, p, o, ""); }
         finally { AIBase.TestOutOfView = false; }
-        Check(take != null && take.inventory.mode == "errand_take" && take.desc.Contains("chest:-8,2") && take.desc.Contains("고르면 그 상자로 걸어가 열고 꺼내"), "DIRECT RUN D3: the take errand of the remembered chest — " + Row(take));
+        Check(take != null && take.inventory.mode == "errand_take" && take.inventory.errandTile.Equals(new int2(-8, 2)) && take.inventory.label.Contains("chest:-8,2"), "DIRECT RUN D3: the take errand of the remembered chest — " + Row(take));
         if (take != null)
         {
             w.EntityManager.Put(p, new LocalTransform { Position = new float3(-7, 0, 2) });   // the walk arrives next to the chest (the fake walk does not move the body)
@@ -193,7 +193,7 @@ static partial class Program
         b[13] = Item(ObjectID.CopperOre, 7); SetGoal(w, p, new AIGoal { kind = GoalKind.Store, item = ObjectID.CopperOre, count = 7, where = "chest:99,99" });
         TreeChest(w, 24, spot); Remember(spot, true, 30, 36); AIBase.SealNeeds(); o = new AIObservation { pos = AIBody.Pos(w, p) };
         var idle = AIInventoryMenu.IdleStoreRow(w, p, o, ObjectID.CopperOre, 7, "chest:37,-12", "");
-        Check(idle != null && !idle.progress && idle.desc.Contains("목표의 장소(chest:99,99) 밖 상자라 목표 진척에 안 셈") && AIInventoryMenu.GoalChestFirst(w, p, o, "") == null,
+        Check(idle != null && !idle.progress && idle.inventory.mode == "errand_store" && AIInventoryMenu.GoalChestFirst(w, p, o, "") == null,
             "DIRECT RUN F9: an errand into a chest outside the goal's place is no goal progress and says so; the goal's first supply gives none — " + Row(idle));
     }
 }

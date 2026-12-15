@@ -13,17 +13,21 @@ $stack = (Extract-Method 'private static bool MayStackStored(').Replace('private
 $known = (Extract-Method 'private static bool MayStoreKnownChest(').Replace('private static bool MayStoreKnownChest(', 'public static bool MayStoreKnownChest(')
 $target = Extract-Method 'public static ObjectID ChestTarget('
 $prepAlt = (Extract-Method 'internal static bool HasStorePrepAlternative(').Replace('internal static bool HasStorePrepAlternative(', 'public static bool HasStorePrepAlternative(')
-$text = "// Verbatim method slices extracted from frozen AIBase.cs; supporting calls are stubs.`nusing Unity.Entities;`nusing ChestMem = AIBase.ChestMem;`nusing ChestView = AIBase.ChestView;`nusing Unity.Mathematics;`npublic static class ReviewBase {`n" + $storable + "`n" + $target + "`n" + $stack + "`n" + $known + "`n" + $prepAlt + @'
+$storeSkill = Extract-Method 'public class StoreSkill : AISkill'
+$takeSkill = Extract-Method 'public class TakeSkill : AISkill'
+$text = "// Verbatim method slices extracted from frozen AIBase.cs; supporting calls are stubs.`nusing System.Collections.Generic;`nusing Inventory;`nusing Unity.Entities;`nusing ChestMem = AIBase.ChestMem;`nusing ChestView = AIBase.ChestView;`nusing Unity.Mathematics;`nusing Unity.Transforms;`npublic static class ReviewBase {`n" + $storable + "`n" + $target + "`n" + $stack + "`n" + $known + "`n" + $prepAlt + @'
 
 public static bool TestStoredChestKnown;
+public static bool TestStoreAwayFromBase;
+public static System.Func<int2, TunnelPlan> TestPlanC;
 private static bool StorableKind(World w,ObjectID id,int variation)=>AIBase.StorableKind(w,id,variation);
 private static ObjectID ChestItem(World w,Entity p)=>ObjectID.Chest;
 private static List<AIBase.ChestMem> BaseChests()=>new();
 private static List<AIBase.ChestMem> StoreRoomChests(string where)=>BaseChests();
 private static bool BaseRoomForStore(World w,Entity p,List<(int slot, ObjectID id, int amount)> storable,string where,System.Func<bool> legacyRoom)=>legacyRoom();
 private static bool StoredChestKnown(ObjectID ci)=>TestStoredChestKnown;
-private static bool StoreAwayFromBase(AIGoal g,float3 pos)=>false;
-private static bool BaseStand(World w,Entity p,out int2 stand){stand=default;return false;}
+private static bool StoreAwayFromBase(AIGoal g,float3 pos)=>TestStoreAwayFromBase;
+private static bool BaseStand(World w,Entity p,out int2 stand){stand=default;return TestStoreAwayFromBase;}
 private static List<ChestView> ChestsInView(World w,Entity p)=>AIBase.ChestsInView(w,p);
 private static List<ChestMem> KnownChests()=>AIBase.KnownChests();
 private static bool StoredChestOk(ChestMem c,ObjectID ci)=>c.items.TryGetValue(ci,out int n)&&n>0;
@@ -34,8 +38,8 @@ private sealed class PlanSlotProbe { public bool Handled, CanActNow, Waiting; pu
 private static class AIBasePlanPlace { public static PlanSlotProbe ProbePlanSlot(World w,Entity p,ObjectID ci)=>new(); }
 private static class AIPlaceSpot { public const int SearchR=6; public static List<AICandidate> Candidates(World w,Entity p,ObjectID item,string head,string why,bool prog,out string w1,out string w2,bool b1,object area,bool areaOnly,object hold,bool plan,List<int2> boundary,string label){w1="";w2="";return new();} }
 }
-public static partial class AIBrain {public static AIGoal Goal=>AIGoals.Goal;internal static bool CraftScriptGive(AIGoal g)=>AIPlanner.SalvagingGoal(g);internal static TunnelPlan PlanC(World w,Entity p,int2 t,out string why){why="";return null;}}
-'@
+public static partial class AIBrain {public static AIGoal Goal=>AIGoals.Goal;internal static bool CraftScriptGive(AIGoal g)=>AIPlanner.SalvagingGoal(g);internal static TunnelPlan PlanC(World w,Entity p,int2 t,out string why){why="";return ReviewBase.TestPlanC!=null?ReviewBase.TestPlanC(t):null;}}
+'@ + "`n" + $storeSkill + "`n" + $takeSkill + "`n"
 [System.IO.File]::WriteAllText((Join-Path $PSScriptRoot 'BaseSourceSlices.cs'), ($text -replace "`r`n", "`n").TrimEnd() + "`n", [System.Text.UTF8Encoding]::new($false))
 
 # 가방상자 실기결함 검수 1 (2026-11-10): the production AIBody hand choices (ChooseSlot, HandSlot, CanHold, the weapon swap,
@@ -50,10 +54,10 @@ function Extract-Expr([string]$signature) {
   return $source.Substring($start, $end + 1 - $start)
 }
 $hands = @(
-  (Extract-Method 'internal static int ChooseSlot('), (Extract-Method 'internal static int MainEnd('), (Extract-Method 'private static bool IsTool('),
+  (Extract-Method 'private static bool TryReadMiningCandidate('), (Extract-Method 'internal static int ChooseSlot('), (Extract-Method 'internal static int MainEnd('), (Extract-Method 'private static bool IsTool('),
   (Extract-Method 'private static bool IsGear('), (Extract-Expr 'internal static int HeldHotbarSlot('), (Extract-Expr 'private static bool SwapTarget('),
   (Extract-Method 'private static int HotbarRoom('), (Extract-Method 'private static string GearOnlyHotbar('), (Extract-Method 'private static int BagEmpty('),
-  (Extract-Method 'private static int BagTool('), (Extract-Method 'internal static bool CanHold('), (Extract-Method 'internal static int HandSlot('),
+  (Extract-Method 'private static bool TryBestBagMining('), (Extract-Method 'private static int BagTool('), (Extract-Method 'internal static bool CanHold('), (Extract-Method 'internal static int HandSlot('),
   (Extract-Method 'private static int DefaultHandSlot('), (Extract-Method 'private static int PickupHandSlot('), (Extract-Method 'private static int FreeHand('),
   (Extract-Method 'internal static bool HasWorkingPick('), (Extract-Method 'internal static int WeaponSlotForAttack('), (Extract-Method 'internal static int ObjectHitSlot('),
   (Extract-Method 'internal static bool CanHitObject('), (Extract-Method 'internal static bool IsBeamWeapon('), (Extract-Method 'internal static ObjectID SlotItem(')

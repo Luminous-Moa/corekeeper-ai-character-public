@@ -734,7 +734,7 @@ public partial class FarmSkill : AISkill, ILifeResult, IFarmGame, IFailureFacts
             if (info == null || info.objectType != ObjectType.MiningPick && info.objectType != ObjectType.MeleeWeapon) { hot = i; break; }
         }
         if (hot < 0) return -1;
-        var held = buffer[hot]; buffer[hot] = buffer[_boundSlot]; buffer[_boundSlot] = held;
+        var held = buffer[hot]; AIQuickStack.SwapSlots(w.EntityManager, p, buffer, hot, _boundSlot);
         AIMaintenance.NoteSwap(hot, held, _boundSlot, buffer[hot]);
         for (int i = 0; i < _sourceSlots.Count; i++)
             if (i != _sourceIndex && _sourceSlots[i] == hot) _sourceSlots[i] = _boundSlot;

@@ -115,21 +115,20 @@ static class ExploreJudgeTests
             for (int pi = 0; pi < picked.Count; pi++)
             {
                 var d = picked[pi];
-                var ch = AIExploreJudge.ChoiceOf(d, s.At, stalled, true, pi == fewest);   // the values the brain copies into its candidate
-                r.List.Add(new Item { Kind = "dig", Key = ch.Key, Desc = ch.Desc, Tag = d.New ? "dig_new" : "dig_known", DigMark = ch.Mark, Dig = d });
+                var ch = AIExploreJudge.ChoiceOf(d, s.At, stalled, true);   // the values the brain copies into its candidate
+                r.List.Add(new Item { Kind = "dig", Key = ch.Key, Desc = AIExploreJudge.DigText(d, s.At, pi == fewest), Tag = d.New ? "dig_new" : "dig_known", DigMark = ch.Mark, Dig = d });   // Desc: the replay's own words of the way (the candidate carries none)
             }
         }
-        AIExploreJudge.Arrange(r.List, c => c.ExitMark, c => c.DigMark, (c, fact) => c.Desc += fact, r.Look.Walk,
-            c => c.Kind == "explore" && c.Key.StartsWith("travel:area:", StringComparison.Ordinal), (c, lead) => c.Desc = lead + c.Desc);
+        AIExploreJudge.Arrange(r.List, c => c.ExitMark, c => c.DigMark);
         // the no-progress watch's own step after it (AIBrain.NoProgressSurface): the exits chosen again and again go to the
-        // end with the fact, the way out comes to the front (after combat choices and eating)
+        // end, the way out comes to the front (after combat choices and eating)
         if (stalled)
         {
             var v = new NoProgressVerdict { Stalled = true, Seconds = 21f, Decisions = 14, MinX = s.At.X - 4, MaxX = s.At.X + 4, MinY = s.At.Y - 3, MaxY = s.At.Y + 3 };
             var shapes = new Dictionary<string, int>();
             foreach (var c in r.List) if (c.ExitMark != 0) shapes[AINoProgress.Shape(c.Kind, c.Key)] = 7;
             foreach (var kv in shapes) v.Shapes.Add(kv);
-            AINoProgress.Surface(r.List, v, true, c => c.Kind, c => c.Key, c => c.DigMark != 0, (c, fact) => c.Desc += fact, c => AIFieldChoices.IsCombat(c.Kind, c.Key) || c.Kind == "eat");
+            AINoProgress.Surface(r.List, v, true, c => c.Kind, c => c.Key, c => c.DigMark != 0, c => AIFieldChoices.IsCombat(c.Kind, c.Key) || c.Kind == "eat");
         }
         return r;
     }
@@ -183,7 +182,7 @@ static class ExploreJudgeTests
         Program.Check(Digs(r179) == "-7,2 w0 r1 s13 c13 seen | 0,-7 w3 r0 s13 c17 seen | -6,-6 w4 r0 s18 c23 new",
             "EXJ closed base #179 (sight): behind what the dig walk breaks lie two pockets seen to their end (known ground, though never stood on; one behind a single big root) and one ground that runs on into what was not seen: " + Digs(r179));
         Program.Check(Tags(r179) == "dig_new:-6,-6 walk_known:5,2 walk_known:2,1 walk_known:4,-1 walk_known:7,0", "EXJ closed base #179: with no new ground on foot the dig to new ground leads the exits; the seen pockets are not offered: " + Tags(r179));
-        Program.Check(r179.List[0].Desc == "벽을 파서 새 곳으로 나아가기 — 남서쪽 벽 4칸 뒤 안 본 영역으로 이어지는 땅 (-6,-6), 여기서 18칸. 걸어서 갈 수 있는 새 곳은 없음.", "EXJ closed base #179: the dig choice's words: " + r179.List[0].Desc);
+        Program.Check(r179.List[0].Desc == "벽을 파서 새 곳으로 나아가기 — 남서쪽 벽 4칸 뒤 안 본 영역으로 이어지는 땅 (-6,-6), 여기서 18칸.", "EXJ closed base #179: the dig way's words: " + r179.List[0].Desc);
         Program.Check(r179.List[1].Desc == "질문한 공간 8(약 10칸, 24번째 방문), 출구 4개. 출구 북 이웃 공간 쪽 (5,2) 1칸. 가 본 곳으로 돌아감 — 이 길로 걸어서 닿는 새 곳은 없음.", "EXJ closed base #179: the exit's words (the space line stays with the first exit): " + r179.List[1].Desc);
         // the walls only: counting every blocked cell as a wall (water, an object's cell) the way to that ground is shorter
         // 검수 2 고칠 것 1: the big root at (-6,2) is crossed like the dig walk crosses it; water and objects' cells are not
@@ -197,7 +196,7 @@ static class ExploreJudgeTests
         {
             var r = Run(scenes[n]); string tags = Tags(r);
             int firstDig = r.List.FindIndex(c => c.DigMark != 0), firstExit = r.List.FindIndex(c => c.ExitMark != 0);
-            Program.Check(!r.Look.Walk.New && r.Exits.TrueForAll(e => e.ExitMark == AIExploreJudge.ExitKnown) && firstDig >= 0 && firstDig < firstExit && r.List[firstDig].Key == "dig:-6,-6" && r.List[firstDig].DigMark == AIExploreJudge.DigNew && r.List[firstDig].Desc.EndsWith(AIExploreJudge.NoWalkNew),
+            Program.Check(!r.Look.Walk.New && r.Exits.TrueForAll(e => e.ExitMark == AIExploreJudge.ExitKnown) && firstDig >= 0 && firstDig < firstExit && r.List[firstDig].Key == "dig:-6,-6" && r.List[firstDig].DigMark == AIExploreJudge.DigNew,
                 $"EXJ closed base #{n}: every exit back to known ground, the dig to new ground in front of them: {tags}");
         }
         var r163 = Run(scenes[163]);
@@ -205,15 +204,15 @@ static class ExploreJudgeTests
         var r197 = Run(scenes[197]);
         Program.Check(r197.List.FindAll(c => c.ExitMark != 0).TrueForAll(c => c.Desc.StartsWith("탐험 출발 — ") && c.Desc.EndsWith("가 본 곳으로 돌아감 — 이 길로 걸어서 닿는 새 곳은 없음.")) && string.Join(" ", r197.List.ConvertAll(c => c.Kind)) == "follow eat request_plan dig explore explore explore expedition_nav",
             "EXJ #197: the start choices after a stop ('탐험 출발') carry the same verdict, the dig choice stands in front of them: " + string.Join(" ", r197.List.ConvertAll(c => c.Kind)));
-        Program.Check(r197.List[3].Desc == "탐험 출발 — 벽을 파서 새 곳으로 나아가기 — 남서쪽 벽 4칸 뒤 안 본 영역으로 이어지는 땅 (-6,-6), 여기서 21칸. 걸어서 갈 수 있는 새 곳은 없음." && r179.List.TrueForAll(c => c.DigMark == 0 || !c.Desc.StartsWith(AIExploreJudge.StartLead)),
-            "EXJ #197: among start choices the dig choice has their lead (not among a running travel's exit choices): " + r197.List[3].Desc);
+        Program.Check(r197.List[3].DigMark == AIExploreJudge.DigNew && r197.List[3].Key == "dig:-6,-6" && r197.List[3].Desc == "벽을 파서 새 곳으로 나아가기 — 남서쪽 벽 4칸 뒤 안 본 영역으로 이어지는 땅 (-6,-6), 여기서 21칸.",
+            "EXJ #197: among start choices the dig to new ground stands in front of the exits: " + r197.List[3].Desc);
         // the watch stalled (실기 1판 A: 'dig-out 0 in front' on all 50 ordered builds): the same dig choices are its way out,
         // and a seen pocket behind one wall is a way out too
         var s197 = Run(scenes[197], stalled: true);
-        Program.Check(s197.List[0].DigMark == AIExploreJudge.DigNew && s197.List[0].Key == "dig:-6,-6" && s197.List[0].Desc.Contains("걸어서 갈 수 있는 새 곳은 없음. [같은 곳을 맴도는 중: ") && s197.List[0].Desc.EndsWith("벽을 파서 나가는 길]")
-            && s197.List[1].DigMark == AIExploreJudge.DigOut && s197.List[1].Desc.StartsWith("탐험 출발 — 막힌 곳을 파서 이곳에서 나가기 — 서쪽으로 큰 뿌리 1칸만 베면 닿는, 이미 본 땅 (-7,2), 여기서 16칸. 부술 칸이 가장 적은 길. 걸어서는 못 감. [같은 곳을 맴도는 중: ") && !s197.List[0].Desc.Contains("부술 칸이 가장 적은 길")
-            && s197.List.FindAll(c => c.ExitMark != 0).TrueForAll(c => c.Desc.Contains(" [되풀이: ")) && s197.List.GetRange(s197.List.Count - 3, 3).TrueForAll(c => c.ExitMark != 0),
-            "EXJ watch stalled #197: the dig to new ground and then the way out to seen ground are in front, the exits chosen again and again go to the end with the fact: " + string.Join(" ", s197.List.ConvertAll(c => c.Kind)) + " / " + s197.List[1].Desc);
+        Program.Check(s197.List[0].DigMark == AIExploreJudge.DigNew && s197.List[0].Key == "dig:-6,-6"
+            && s197.List[1].DigMark == AIExploreJudge.DigOut && s197.List[1].Desc == "막힌 곳을 파서 이곳에서 나가기 — 서쪽으로 큰 뿌리 1칸만 베면 닿는, 이미 본 땅 (-7,2), 여기서 16칸. 부술 칸이 가장 적은 길. 걸어서는 못 감." && !s197.List[0].Desc.Contains("부술 칸이 가장 적은 길")
+            && s197.List.GetRange(s197.List.Count - 3, 3).TrueForAll(c => c.ExitMark != 0),
+            "EXJ watch stalled #197: the dig to new ground and then the way out to seen ground are in front, the exits chosen again and again go to the end: " + string.Join(" ", s197.List.ConvertAll(c => c.Kind)) + " / " + s197.List[1].Desc);
         Program.Check(Run(scenes[179], canMine: false).List.TrueForAll(c => c.DigMark == 0), "EXJ: without a pick there is no dig choice (the exits keep their verdicts)");
 
         // ---- 2. a walking exit to new ground leads; nothing reached on foot is a dig target; seen caves are known ground
@@ -228,9 +227,8 @@ static class ExploreJudgeTests
         {
             var r = Run(scenes[n]);
             int firstExit = r.List.FindIndex(c => c.ExitMark != 0), lastNew = r.List.FindLastIndex(c => c.ExitMark == AIExploreJudge.ExitNew), firstDig = r.List.FindIndex(c => c.DigMark != 0), firstKnown = r.List.FindIndex(c => c.ExitMark == AIExploreJudge.ExitKnown);
-            Program.Check(r.Look.Walk.New && firstExit >= 0 && r.List[firstExit].ExitMark == AIExploreJudge.ExitNew && firstDig == lastNew + 1 && (firstKnown < 0 || firstKnown > firstDig)
-                && r.List.FindAll(c => c.DigMark != 0).TrueForAll(c => c.Desc.EndsWith(AIExploreJudge.WalkNewElsewhere)),
-                $"EXJ walking exit to new ground #{n}: that exit first, the dig choices behind the new exits and before the exits back, with '걸어서 갈 수 있는 새 곳이 따로 있음': {Tags(r)}");
+            Program.Check(r.Look.Walk.New && firstExit >= 0 && r.List[firstExit].ExitMark == AIExploreJudge.ExitNew && firstDig == lastNew + 1 && (firstKnown < 0 || firstKnown > firstDig),
+                $"EXJ walking exit to new ground #{n}: that exit first, the dig choices behind the new exits and before the exits back: {Tags(r)}");
         }
         var r311 = Run(scenes[311]);
         Program.Check(Tags(r311) == "walk_new:27,8 walk_new:29,3 walk_new:29,1 dig_new:35,-7 walk_known:24,3" && r311.Exits[3].Entrance
@@ -251,8 +249,8 @@ static class ExploreJudgeTests
         var r307 = Run(scenes[307]);
         Program.Check(r307.Look.Walk.New && r307.Look.Walk.Steps == 16 && Tags(r307) == "walk_new:11,3 dig_new:24,5 dig_new:-6,-6 walk_known:7,4 walk_known:8,2"
             && r307.List[0].Desc == "질문한 공간 3(통로 갈림길, 18번째 방문), 출구 3개. 출구 남동 통로 (11,3) 3칸. 걸어서 갈 수 있는 새 곳 — 안 본 영역까지 경로 16칸."
-            && r307.List[1].Desc == "벽을 파서 새 곳으로 나아가기 — 동쪽 벽 2칸 뒤 안 본 영역으로 이어지는 땅 (24,5), 여기서 18칸. 부술 칸이 가장 적은 길. 걸어서는 못 가는 곳이고, 걸어서 갈 수 있는 새 곳이 따로 있음.",
-            "EXJ #307: 34 s later the corridor runs on past what was seen — the walking exit is first, the dig choices say new ground is reached on foot elsewhere: " + Tags(r307) + " / " + r307.List[0].Desc);
+            && r307.List[1].Desc == "벽을 파서 새 곳으로 나아가기 — 동쪽 벽 2칸 뒤 안 본 영역으로 이어지는 땅 (24,5), 여기서 18칸. 부술 칸이 가장 적은 길.",
+            "EXJ #307: 34 s later the corridor runs on past what was seen — the walking exit is first, the dig choices behind it: " + Tags(r307) + " / " + r307.List[0].Desc);
 
         // ---- 4. cost: the look and the dig search stay inside the window
         int worst = 0; foreach (var s in scenes.Values) worst = Math.Max(worst, Run(s).Look.Work);
@@ -352,9 +350,9 @@ static class ExploreJudgeTests
         var longWay = new Made(wall, "W@" + new string('.', 59), wall);
         var farNew = longWay.Look().Exit(C(2, 1), c => c.X == 1);
         Program.Check(farNew.Judged && farNew.New && farNew.Steps == 58 && !farNew.Capped && AIExploreJudge.ExitText(farNew, 1) == "걸어서 갈 수 있는 새 곳 — 안 본 영역까지 경로 59칸.", "EXJ exit (검수 2): new ground 59 steps along the exit is this exit's new ground: " + AIExploreJudge.ExitText(farNew, 1));
-        var farList = new List<string> { "known_back", "new_far", "dig1" }; var farFacts = new List<string>();
-        AIExploreJudge.Arrange(farList, c => c.StartsWith("new") && farNew.New ? AIExploreJudge.ExitNew : c.StartsWith("known") || c.StartsWith("new") ? AIExploreJudge.ExitKnown : 0, c => c.StartsWith("dig") ? AIExploreJudge.DigNew : 0, (c, f) => farFacts.Add(f), longWay.Look().Walk, null, null);
-        Program.Check(string.Join(" ", farList) == "known_back new_far dig1" && farFacts.Count == 1 && farFacts[0] == AIExploreJudge.WalkNewElsewhere, "EXJ exit (검수 2): the dig choice stands behind that exit and says new ground is reached on foot elsewhere: " + string.Join(" ", farList));
+        var farList = new List<string> { "known_back", "new_far", "dig1" };
+        AIExploreJudge.Arrange(farList, c => c.StartsWith("new") && farNew.New ? AIExploreJudge.ExitNew : c.StartsWith("known") || c.StartsWith("new") ? AIExploreJudge.ExitKnown : 0, c => c.StartsWith("dig") ? AIExploreJudge.DigNew : 0);
+        Program.Check(string.Join(" ", farList) == "known_back new_far dig1", "EXJ exit (검수 2): the dig choice stands behind that exit: " + string.Join(" ", farList));
         var outOfWindow = new Made(wall, "W@" + new string('.', 59), wall).Look(8);
         var cappedW = outOfWindow.Exit(C(2, 1), c => c.X == 1);
         Program.Check(cappedW.Judged && !cappedW.New && cappedW.Capped && AIExploreJudge.ExitText(cappedW, 1) == "가 본 곳으로 돌아감 — 이 길로 둘레 64칸 안에는 걸어서 닿는 새 곳 없음.", "EXJ exit: a walk that leaves the judged window without finding new ground says so: " + AIExploreJudge.ExitText(cappedW, 1));
@@ -404,11 +402,11 @@ static class ExploreJudgeTests
 
         // sim-5: the root way said as what it takes, and of two dig choices the one that breaks the fewest cells says so
         var r333 = Run(scenes[333]); var d333 = r333.List.FindAll(c => c.DigMark != 0);
-        Program.Check(d333.Count == 2 && d333[0].Desc == "막힌 곳을 파서 새 곳으로 나아가기 — 동쪽으로 큰 뿌리 1칸만 베면 닿는, 안 본 영역으로 이어지는 땅 (45,15), 여기서 9칸. 부술 칸이 가장 적은 길. 걸어서 갈 수 있는 새 곳은 없음."
-            && d333[1].Desc == "벽을 파서 새 곳으로 나아가기 — 북서쪽 벽 2칸 뒤 안 본 영역으로 이어지는 땅 (28,28), 여기서 23칸. 걸어서 갈 수 있는 새 곳은 없음.",
+        Program.Check(d333.Count == 2 && d333[0].Desc == "막힌 곳을 파서 새 곳으로 나아가기 — 동쪽으로 큰 뿌리 1칸만 베면 닿는, 안 본 영역으로 이어지는 땅 (45,15), 여기서 9칸. 부술 칸이 가장 적은 길."
+            && d333[1].Desc == "벽을 파서 새 곳으로 나아가기 — 북서쪽 벽 2칸 뒤 안 본 영역으로 이어지는 땅 (28,28), 여기서 23칸.",
             "EXJ sim-5 #333: the way through one big root, first, says what it takes and that it breaks the fewest cells; the wall way is as it was: " + (d333.Count > 0 ? d333[0].Desc : ""));
         var d179 = r179.List.FindAll(c => c.DigMark != 0); var d281 = Run(scenes[281]).List.FindAll(c => c.DigMark != 0);
-        Program.Check(d179.Count == 1 && !d179[0].Desc.Contains("부술 칸이 가장 적은 길") && d281.Count == 2 && d281[0].Desc.Contains("동쪽 벽 2칸 뒤") && d281[0].Desc.Contains("여기서 18칸. 부술 칸이 가장 적은 길. 걸어서 갈 수 있는 새 곳은 없음.") && !d281[1].Desc.Contains("부술 칸이 가장 적은 길"),
+        Program.Check(d179.Count == 1 && !d179[0].Desc.Contains("부술 칸이 가장 적은 길") && d281.Count == 2 && d281[0].Desc.Contains("동쪽 벽 2칸 뒤") && d281[0].Desc.EndsWith("여기서 18칸. 부술 칸이 가장 적은 길.") && !d281[1].Desc.Contains("부술 칸이 가장 적은 길"),
             "EXJ sim-5: a single dig choice does not say it (#179); of two wall ways the one with fewer walls does (#281)");
         AIExploreJudge.Dig DG(int walls, int roots, bool isNew = true) => new AIExploreJudge.Dig { Target = C(3, 0), Walls = walls, Roots = roots, Steps = 5, New = isNew };
         Program.Check(AIExploreJudge.FewestIndex(new List<AIExploreJudge.Dig> { DG(0, 1), DG(2, 0) }) == 0 && AIExploreJudge.FewestIndex(new List<AIExploreJudge.Dig> { DG(2, 0), DG(1, 1) }) == -1
@@ -425,48 +423,24 @@ static class ExploreJudgeTests
         List<string> L(params string[] a) => new List<string>(a);
         int Ex(string c) => c.StartsWith("new") ? AIExploreJudge.ExitNew : c.StartsWith("known") ? AIExploreJudge.ExitKnown : 0;
         int Dg(string c) => c.StartsWith("dig") ? AIExploreJudge.DigNew : c.StartsWith("out") ? AIExploreJudge.DigOut : 0;
-        var facts = new List<string>();
         var l1 = L("attack", "continue", "new1", "new2", "known1", "eat", "dig1", "dig2", "stop");
-        int n1 = AIExploreJudge.Arrange(l1, Ex, Dg, (c, f) => facts.Add(c + f), false);
-        Program.Check(n1 == 2 && string.Join(" ", l1) == "attack continue new1 new2 dig1 dig2 known1 eat stop" && facts.Count == 2 && facts[0] == "dig1" + AIExploreJudge.WalkNewElsewhere, "EXJ order: [combat, continue, exits to new ground, dig, exits back, the rest]: " + string.Join(" ", l1));
-        facts.Clear();
+        int n1 = AIExploreJudge.Arrange(l1, Ex, Dg);
+        Program.Check(n1 == 2 && string.Join(" ", l1) == "attack continue new1 new2 dig1 dig2 known1 eat stop", "EXJ order: [combat, continue, exits to new ground, dig, exits back, the rest]: " + string.Join(" ", l1));
         var l2 = L("continue", "known1", "known2", "eat", "out1", "dig1");
-        AIExploreJudge.Arrange(l2, Ex, Dg, (c, f) => facts.Add(c + f), false);
-        Program.Check(string.Join(" ", l2) == "continue dig1 out1 known1 known2 eat" && facts.Count == 1 && facts[0] == "dig1" + AIExploreJudge.NoWalkNew, "EXJ order: with no exit to new ground the dig choices lead the exits (new ground before a way out), only the new-ground dig gets the sentence: " + string.Join(" ", l2));
-        facts.Clear();
+        AIExploreJudge.Arrange(l2, Ex, Dg);
+        Program.Check(string.Join(" ", l2) == "continue dig1 out1 known1 known2 eat", "EXJ order: with no exit to new ground the dig choices lead the exits (new ground before a way out): " + string.Join(" ", l2));
         var l3 = L("continue", "eat", "dig1", "stop");
-        AIExploreJudge.Arrange(l3, Ex, Dg, (c, f) => facts.Add(c + f), true);
-        Program.Check(string.Join(" ", l3) == "continue eat dig1 stop" && facts.Count == 1 && facts[0] == "dig1" + AIExploreJudge.WalkNewElsewhere, "EXJ order: with no exit choice in the list the dig choices stay where the build put them; the sentence follows the whole-map verdict");
-        facts.Clear();
-        AIExploreJudge.Arrange(L("known1", "dig1"), Ex, Dg, (c, f) => facts.Add(c + f), false, walkCapped: true);
-        Program.Check(facts.Count == 1 && facts[0] == "dig1 걸어서 갈 수 있는 새 곳은 둘레 64칸 안에 없음.", "EXJ order: when the walk from here left the judged window the sentence says 'none within it': " + (facts.Count > 0 ? facts[0] : ""));
+        AIExploreJudge.Arrange(l3, Ex, Dg);
+        Program.Check(string.Join(" ", l3) == "continue eat dig1 stop", "EXJ order: with no exit choice in the list the dig choices stay where the build put them");
         var lwNo = new Made(new string('W', 41), new string('.', 20) + "@" + new string('.', 20), new string('W', 41)).Look(8);
         Program.Check(!lwNo.Walk.New && lwNo.Walk.Capped && !lr.Walk.Capped, "EXJ window: a walk that leaves the window without finding new ground is 'capped' (a closed room is not)");
-        // 검수 1 고칠 것 2: the sentence agrees with the exits the list shows
-        facts.Clear();
-        AIExploreJudge.Arrange(L("continue", "known1", "known2", "dig1"), Ex, Dg, (c, f) => facts.Add(c + f), true);
-        Program.Check(facts.Count == 1 && facts[0] == "dig1 출구로 걸어서 갈 수 있는 새 곳은 없음." && !facts[0].Contains("따로 있음"), "EXJ order (검수 1): new ground on foot only inside the asked space — every exit says '가 본 곳으로 돌아감', so the dig choice does not say '새 곳이 따로 있음': " + (facts.Count > 0 ? facts[0] : ""));
-        // 검수 1 q: the brain's call takes the look's whole-map verdict itself
-        string TailOf(List<string> l, AIExploreJudge.ExitVerdict w) { var f = new List<string>(); AIExploreJudge.Arrange(l, Ex, Dg, (c, x) => f.Add(x), w, null, null); return f.Count == 1 ? f[0] : "?"; }
-        Program.Check(TailOf(L("eat", "dig1"), new AIExploreJudge.ExitVerdict { Judged = true, New = true, Steps = 3 }) == AIExploreJudge.WalkNewElsewhere
-            && TailOf(L("eat", "dig1"), new AIExploreJudge.ExitVerdict { Judged = true }) == AIExploreJudge.NoWalkNew
-            && TailOf(L("eat", "dig1"), new AIExploreJudge.ExitVerdict { Judged = true, Capped = true }) == AIExploreJudge.NoWalkNewNear
-            && TailOf(L("known1", "dig1"), new AIExploreJudge.ExitVerdict { Judged = true, New = true }) == AIExploreJudge.NoExitNew
-            && TailOf(L("new1", "dig1"), new AIExploreJudge.ExitVerdict { Judged = true }) == AIExploreJudge.WalkNewElsewhere, "EXJ order (검수 1): the sentence from the look's verdict as the brain passes it — new / none / none within the window / none through the exits / an exit shows some");
-        // the scenes' looks through that call: walking on (no exit choice in the list) the sentence is the whole-map verdict
-        foreach (int n in new[] { 179, 307 })
-        {
-            var look = scenes[n].Look(); var only = L("continue", "dig1"); var got = new List<string>();
-            AIExploreJudge.Arrange(only, Ex, Dg, (c, x) => got.Add(x), look.Walk, null, null);
-            Program.Check(got.Count == 1 && got[0] == (n == 179 ? AIExploreJudge.NoWalkNew : AIExploreJudge.WalkNewElsewhere), $"EXJ order (검수 1) #{n}: with no exit choice the dig choice says what the map says ({(got.Count > 0 ? got[0].Trim() : "")})");
-        }
         // 검수 1 고칠 것 1 / r: the choice's values — the key's cell is the cell walked to, and the walk ends only on that ground
         int choices = 0, sameCell = 0;
         foreach (var s in scenes.Values)
             foreach (var d in s.Look().Digs(s.WallHits))
             {
                 var ch = AIExploreJudge.ChoiceOf(d, s.At, false, true); choices++;
-                if (ch.Key == $"dig:{ch.X},{ch.Y}" && ch.X == d.Target.X && ch.Y == d.Target.Y && ch.Arrive == AIExploreJudge.DigArrive && ch.Mark == (d.New ? AIExploreJudge.DigNew : AIExploreJudge.DigOut) && ch.Progress && !ch.Front && ch.Desc == AIExploreJudge.DigText(d, s.At)) sameCell++;
+                if (ch.Key == $"dig:{ch.X},{ch.Y}" && ch.X == d.Target.X && ch.Y == d.Target.Y && ch.Arrive == AIExploreJudge.DigArrive && ch.Mark == (d.New ? AIExploreJudge.DigNew : AIExploreJudge.DigOut) && ch.Progress && !ch.Front && ch.Label == AIExploreJudge.DigLabel(d, s.At)) sameCell++;
             }
         Program.Check(choices >= 20 && sameCell == choices, $"EXJ choice (검수 1): every dig choice's key names the cell its walk goes to ({sameCell} of {choices})");
         var corner = new Made(
@@ -487,23 +461,30 @@ static class ExploreJudgeTests
             && ne > 0 && ne < eg && eg < st && tunnel.Substring(ne, eg - ne).Contains("Finish(SkillStatus.Failed, Summary(server, player, stop));") && tunnel.Substring(ne, eg - ne).Contains("return false;"),
             "EXJ wiring (검수 1): a map-verdict dig whose planned route crosses an explosive wall fails before its first step (beside the base-edge stop), with the fact");
         var l4 = L("continue", "known1", "eat");
-        Program.Check(AIExploreJudge.Arrange(l4, Ex, Dg, (c, f) => { }, false) == 0 && string.Join(" ", l4) == "continue known1 eat", "EXJ order: without a dig choice nothing moves");
+        Program.Check(AIExploreJudge.Arrange(l4, Ex, Dg) == 0 && string.Join(" ", l4) == "continue known1 eat", "EXJ order: without a dig choice nothing moves");
 
         // ---- 7. wiring (the brain's steps are not built here: Tools/compile-check compiles them)
         string explore = NoProgressTests.Src("AIBrain.Candidates.Explore.cs"), loop = NoProgressTests.Src("AIBrain.Loop.cs"), travel = NoProgressTests.Src("AITravel.cs"), np = NoProgressTests.Src("AIBrain.NoProgress.cs");
         int j0 = explore.IndexOf("private void JudgeDigs(bool wayOut)", StringComparison.Ordinal), j1 = explore.IndexOf("public IEnumerable<int> ExploreSteps()", StringComparison.Ordinal);
         string judge = j0 > 0 && j1 > j0 ? explore.Substring(j0, j1 - j0) : "";
-        Program.Check(judge.Contains("var look = AITravel.Judge(at);") && judge.Contains("int digKey = unchecked((dmg * 4096 + rootDmg) * 397 ^ fillSig);") && judge.Contains("var digs = look.Digs(stepOf, fillCaps, digKey);") && judge.Contains("AIExploreJudge.Pick(digs, wayOut, look.Walk.New,") && judge.Contains("int fewest = AIExploreJudge.FewestIndex(picked);") && judge.Contains("var ch = AIExploreJudge.ChoiceOf(d, at, wayOut, Goal.kind == GoalKind.Explore, pi == fewest, fillBag);") && judge.Contains("JudgeWalk = look.Walk;") && judge.Contains("exploreDig = ch.Mark") && judge.Contains("digOut = ch.Front") && judge.Contains("desc = ch.Desc"),
-            "EXJ wiring: the build's dig choices are the judge's (text, marks, the watch's 'in front' flag, fill-aware stepOf)");
-        Program.Check(judge.Contains("h = AIPathBreak.Hits(AIWallData.TryGet(server, w.tileset, out int hp, out int red, out ObjectID wallObj), hp, red, dmg);")
-            && judge.Contains("int rootDmg = canRoot ? AITunnel.PlannedDamage(server, player, out _, out _, wall: false) : 0;") && judge.Contains("TileCD w = cell.Wall;") && judge.Contains("if (!cell.HasWall)") && judge.Contains("if (cell.HasRoot)") && judge.Contains("var layer = cell.Root;")
-            && judge.Contains("rh = AIPathBreak.Hits(AIWallData.TryGetTile(server, TileType.bigRoot, layer.tileset, out int rhp, out int rred, out _), rhp, rred, rootDmg);") && judge.Contains("return rh > 0 ? new AIExploreJudge.DigStep(AIExploreJudge.DigStepKind.Root, rh) : default;") && judge.Contains("if (rootDmg <= 0) return default;")
-            && judge.Contains("var fk = AIPlaceSpot.FillKindOf(cell);") && judge.Contains("AIFillCross.Fillable(fillCaps, fk, t.x, t.y)")
+        Program.Check(judge.Contains("var look = AITravel.Judge(at);") && judge.Contains("int digKey = unchecked((dmg * 4096 + rootDmg) * 397 ^ fillSig);") && judge.Contains("var digs = look.Digs(stepOf, fillCaps, digKey);") && judge.Contains("AIExploreJudge.Pick(digs, wayOut, look.Walk.New,") && judge.Contains("var ch = AIExploreJudge.ChoiceOf(d, at, wayOut, Goal.kind == GoalKind.Explore);") && judge.Contains("JudgeWalk = look.Walk;") && judge.Contains("exploreDig = ch.Mark") && judge.Contains("digOut = ch.Front") && judge.Contains("targetLabel = ch.Label"),
+            "EXJ wiring: the build's dig choices are the judge's (label, marks, the watch's 'in front' flag, fill-aware stepOf)");
+        Program.Check(judge.Contains("h = AIPathBreak.Hits(AIWallData.TryGet(server, ts, out int hp, out int red, out ObjectID wallObj), hp, red, dmg);")
+            && judge.Contains("int rootDmg = canRoot ? AITunnel.PlannedDamage(server, player, out _, out _, wall: false) : 0;")
+            && judge.Contains("if (AIVision.CanSee(o.pos, t))")
+            && judge.Contains("if (!AITravel.TryGetObservedTile(t, out var obs)) return default;")
+            && judge.Contains("if (cell.HasWall) return WallStep(t, cell.Wall.tileset);")
+            && judge.Contains("if (cell.HasRoot) return RootStep(cell.Root.tileset);")
+            && judge.Contains("rh = AIPathBreak.Hits(AIWallData.TryGetTile(server, TileType.bigRoot, ts, out int rhp, out int rred, out _), rhp, rred, rootDmg);")
+            && judge.Contains("return rh > 0 ? new AIExploreJudge.DigStep(AIExploreJudge.DigStepKind.Root, rh) : default;")
+            && judge.Contains("if (rootDmg <= 0 || ts == AIMapWhy.UnknownTileset) return default;")
+            && judge.Contains("AIPlaceSpot.FillKindOf(cell)") && judge.Contains("AIMapWhy.FillKindFromWhy(obs.Why)")
+            && judge.Contains("AIFillCross.Fillable(fillCaps, fk, t.x, t.y)")
             && NoProgressTests.Src("AITunnel.Batch.cs").Contains("int d = AIPathBreak.TileDamage(f.Break, damage, Damage, RootDamage, BreakDamage);"),
-            "EXJ wiring (검수 2 + 2b): a blocked cell is crossed only as a wall, big root, or fillable water/pit/lava tile reusing AIPlaceSpot.FillKindOf");
+            "EXJ wiring: a blocked cell is crossed only as a wall, big root, or fillable water/pit/lava tile (in-view live read, out-of-view AITravel memory)");
         Program.Check(!judge.Contains("PlanC(") && !judge.Contains("FrontierJob") && !judge.Contains("AITunnel.Plan("), "EXJ wiring: no route plan and no search job in the judge step");
         string cands = NoProgressTests.Src("AIBrain.Candidates.cs");
-        Program.Check(cands.Contains("if (candidate.kind == \"dig\" && candidate.exploreDig == 0 && !candidate.digBlind)") && cands.Contains("if (c.kind == \"dig\" && c.digEdgeOk == null && c.exploreDig == 0) c.desc = AIBaseGuard.WithEdgeFact(") && cands.Contains("if (c.kind == \"dig\" && c.exploreDig == 0 && !c.digBlind)")
+        Program.Check(cands.Contains("if (candidate.kind == \"dig\" && candidate.exploreDig == 0 && !candidate.digBlind)") && cands.Contains("if (c.kind == \"dig\" && c.digEdgeOk == null && c.exploreDig == 0) PlanC(server, player, c.tile, out _);") && cands.Contains("if (c.kind == \"dig\" && c.exploreDig == 0 && !c.digBlind)")
             && !cands.Contains("if (candidate.kind == \"dig\")\n") && !cands.Contains("if (candidate.kind == \"dig\")\r\n"), "EXJ wiring: the build makes no route plan for the map verdict's dig choices (every other dig choice keeps its plan, edge fact and hazard fact)");
         Program.Check(judge.Contains("if (edgeRule && AIEdge.AnyPlanActive && AIEdge.OpensEdge(t)) return default;") && judge.Contains("bool edgeRule = true;") && judge.Contains("edgeRule = false;") && judge.Contains("if (h > 0 && AIWallData.RiskText(server, wallObj) != \"\") h = 0;") && judge.Contains("digEdgeOk = new List<int2>()"), "EXJ wiring: with no plan in the build, the way never crosses a wall of the base's edge or an explosive wall, and the dig walk stops at an edge wall");
         Program.Check(judge.Contains("return AIWayLayer.Choices.SkipSource(k, d.Target.X, d.Target.Y, AIBrain.MoveScriptInCharge);") && judge.Contains("if (!wantExplore || (cur is TunnelSkill ts && !ts.IsFastWalk) || !canMine) return;"), "EXJ wiring: a dig the failure memory leaves out gives its place to the next; none without a pick or while a dig runs (검수 1 고칠 것 6)");
@@ -511,8 +492,8 @@ static class ExploreJudgeTests
             && !explore.Contains("if (lDigExplore.Exists(c => c.exploreDig != 0)) yield break;")
             && explore.Contains("foreach (var c in lDigExplore) if (c.exploreDig != 0) tried.Add((c.tile.x, c.tile.y, MoveBlindRules.ClusterTiles));"),
             "EXJ wiring: the judge runs before DigOutSteps, which coexists with judge digs while seeding tried clusters to avoid duplicates");
-        Program.Check(loop.IndexOf("ExploreArrange(candidates, b.JudgeWalk);", StringComparison.Ordinal) > loop.IndexOf("AIFieldChoices.ExitsFirst(candidates,", StringComparison.Ordinal) && loop.IndexOf("ExploreArrange(candidates, b.JudgeWalk);", StringComparison.Ordinal) < loop.IndexOf("NoProgressSurface(candidates);", StringComparison.Ordinal)
-            && np.Contains("AIExploreJudge.Arrange(candidates, c => c.exploreExit, c => c.exploreDig, (c, fact) => c.desc += fact, walk,") && np.Contains("c => c.kind == \"explore\" && (c.key ?? \"\").StartsWith(\"travel:area:\", StringComparison.Ordinal), (c, lead) => c.desc = lead + c.desc)"), "EXJ wiring: the order step runs after the exits were brought forward and before the watch's own ordering");
+        Program.Check(loop.IndexOf("ExploreArrange(candidates);", StringComparison.Ordinal) > loop.IndexOf("AIFieldChoices.ExitsFirst(candidates,", StringComparison.Ordinal) && loop.IndexOf("ExploreArrange(candidates);", StringComparison.Ordinal) < loop.IndexOf("NoProgressSurface(candidates);", StringComparison.Ordinal)
+            && np.Contains("AIExploreJudge.Arrange(candidates, c => c.exploreExit, c => c.exploreDig);"), "EXJ wiring: the order step runs after the exits were brought forward and before the watch's own ordering");
         Program.Check(travel.Contains("internal static bool JudgeExits => AIBrain.Goal.kind == GoalKind.Explore || AIBrain.MoveScriptInCharge;") && travel.Contains("if (v.Judged) facts = (current ? \"지금 가는 출구. \" : \"\") + AIExploreJudge.ExitText(v, gateSteps);")
             && travel.Contains("return look.Exit(e.Gate, c => area.Contains(c), area.Index + 1);") && travel.Contains("Judge(at).Exit(next, c => c.Equals(at))"), "EXJ wiring: the exit texts of an exploration goal carry the verdict (a space's exit: not back through that space; a corridor way: not back over the character's cell)");
         Program.Check(travel.Contains("if (j.Look != null && j.Rev == s.MapRev && j.EdgeVer == edgeVer && j.NoNewGen == nonewGen && j.At.Equals(at)) return j.Look;") && travel.Contains("slot.Look = AIExploreJudge.LookFrom(at, s.Grid, AIExploreJudge.Radius, TestOnlyNothingNew);") && !travel.Contains("StoodZone") && !travel.Contains("VisitedCount") && !NoProgressTests.Src("AIMemory.cs").Contains("StoodZone") && !File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "Core", "AIExploreJudge.cs")).Contains("stood(") && System.Text.RegularExpressions.Regex.Matches(travel, @"s\.MapRev\+\+").Count == 3, "EXJ wiring: the look is made again only when the map or the cell changed (the map's three write places count); it reads the observed map alone — no stood-on memory");

@@ -60,11 +60,11 @@ export function splitBrief(tpl, map = readJson(path.join(HERE, 'brief-sections.j
   return { ...base, ok: true, chunks, always, selIds: chunks.filter((c) => c.kind === 'sel').map((c) => c.id), fixedIds: chunks.filter((c) => c.fixed).map((c) => c.id) };
 }
 
-// A slim report ("report_slim": true) adds brief-slim.md to the memory section right before "set/keep/hold/ask 답에"
+// A slim report ("wake": {"slim": true}) adds brief-slim.md to the memory section right before "set/keep/hold/ask 답에"
 // (or at the end when that anchor is absent), keeping the system prompt stable across slim calls.
 export const SLIM_TEXT = fs.readFileSync(path.join(HERE, 'brief-slim.md'), 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim();
 export const SLIM_AT = 'set/keep/hold/ask 답에';
-export const isSlim = (report) => !!report && typeof report === 'object' && !Array.isArray(report) && report.report_slim === true;
+export const isSlim = (report) => !!report && typeof report === 'object' && !Array.isArray(report) && report.wake?.slim === true;
 export function slimBrief(brief, text = SLIM_TEXT) {
   const t = String(brief), eol = t.includes('\r\n') ? '\r\n' : '\n', para = text.split('\n').join(eol);
   const m = t.match(new RegExp(`(^|\\n)${SLIM_AT}`));
@@ -73,7 +73,14 @@ export function slimBrief(brief, text = SLIM_TEXT) {
   return `${t.slice(0, at)}${para}${eol}${t.slice(at)}`;
 }
 
-const at = (o, p) => p.split('.').reduce((v, k) => (v == null ? v : v[k]), o);
+const at = (o, p) => {
+  if (p.startsWith('timeline:')) {
+    const kind = p.slice(9);
+    const items = Array.isArray(o?.timeline) ? o.timeline.filter((x) => x?.kind === kind) : [];
+    return items.length > 0 ? items : undefined;
+  }
+  return p.split('.').reduce((v, k) => (v == null ? v : v[k]), o);
+};
 const filled = (v) => !(v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length) || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length));
 const J = (v) => (v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v));
 const STALL = ['goal_stalled', 'plan_step_failed', 'retry'];
@@ -83,14 +90,18 @@ const STALL = ['goal_stalled', 'plan_step_failed', 'retry'];
 const isMaintStep = (x) => !!x && (x.do === 'maintain' || x.item === 'SalvageAndRepairStation' || x.item === 'ScrapPart');
 function hostSpeechWords(r) {
   const parts = [];
-  if (r.host_order?.text) parts.push(String(r.host_order.text));
-  if (Array.isArray(r.host_orders_open)) for (const o of r.host_orders_open) if (o?.text) parts.push(String(o.text));
+  if (Array.isArray(r?.state?.work?.host_orders)) {
+    for (const o of r.state.work.host_orders) if (o?.text) parts.push(String(o.text));
+  }
   return parts.join(' ');
 }
 
+const RELEVANT_TL = new Set(['my_decision', 'answer_rejected', 'step_end', 'gear_alert', 'smelt_alert']);
 export function dropRules(r, { prefetched = false, recall = true, gearFacts = null, goalFacts = null, eventsFacts = null, vitalsFacts = null, worldFacts = null, side = null, hints = null } = {}) {
-  const t = J([r.host_order, r.host_orders_open, r.goal_now, r.goal, r.last_ended, r.plan, r.last_answer_rejected, r.gear_alert, r.smelt_alert, r.last_decision, r.experience?.running]);
-  const trig = String(r.trigger || '');
+  const work = r?.state?.work || {}, world = r?.state?.world || {};
+  const tl = Array.isArray(r?.timeline) ? r.timeline.filter((x) => x && RELEVANT_TL.has(x.kind)) : [];
+  const t = J([work.host_orders, work.goal_now, work.plan, tl]);
+  const trig = String(r?.wake?.trigger || '');
   const S0 = isSideBundle(side) ? side : null;
   const vf = S0 ? S0.vitals : readVitalsFacts(vitalsFacts);
   const wf = S0 ? S0.world : readWorldFacts(worldFacts);
@@ -120,20 +131,21 @@ export function dropRules(r, { prefetched = false, recall = true, gearFacts = nu
   const smeltApproach = trig === 'goal_stalled' && goals.known && first?.at === 'held'
     && first.do === 'smelt' && first.mode === 'put' && goals.stopped?.move_blocked;
   if (!smeltApproach) drop.add('b.r.smelt-approach');
-  if (!recall && !prefetched && !/recall|만들 방법 없음|제작법/.test(t + J(r.why_ended))) drop.add('b.recall');
+  if (!recall && !prefetched && !/recall|만들 방법 없음|제작법/.test(t)) drop.add('b.recall');
   if (!/값진|valuable|알려/i.test(t)) drop.add('b.valuable');
   const ef = S0 ? S0.events : readEventsFacts(eventsFacts);
   if (!ef.known || !ef.chat.some((c) => !c.host && !c.is_me)) drop.add('b.r.mates');
-  if (!filled(r.team?.members)) drop.add('b.r.share');   // shared base rule accompanies team.members
-  const canDropSafety = vf.known && !['back_up', 'fight_end'].includes(trig) && vf.losses.length === 0 && hp != null && hp >= 0.6 && !filled(r.avoid);
+  if (!filled(world.team?.members)) drop.add('b.r.share');   // shared base rule accompanies state.world.team.members
+  const canDropSafety = vf.known && !['back_up', 'fight_end'].includes(trig) && vf.losses.length === 0 && hp != null && hp >= 0.6 && !filled(work.avoid);
   if (canDropSafety) {
     drop.add('b.avoid');
     // the problem field and its rule are also about a goal that keeps stalling
     if (!STALL.includes(trig)) { drop.add('b.problem'); drop.add('b.r.problem'); }
   }
-  if (!r.host_order?.text && !trig.startsWith('host') && !filled(r.host_orders_open)) drop.add('b.r.host');
-  // Base actions apply to host base instructions or an active base.area_notice.
-  if (!/기지|전초|거점|본진|범위|인식|base|outpost/i.test(J([r.host_order, r.host_orders_open])) && !filled(r.base?.area_notice)) drop.add('b.base');
+  const hasHostOrders = Array.isArray(work.host_orders) && work.host_orders.some((o) => o?.text);
+  if (!hasHostOrders && !trig.startsWith('host')) drop.add('b.r.host');
+  // Base actions apply to host base instructions or an active state.world.base.area_notice.
+  if (!/기지|전초|거점|본진|범위|인식|base|outpost/i.test(J(work.host_orders)) && !filled(world.base?.area_notice)) drop.add('b.base');
   if (hints && typeof hints === 'object') {
     for (const id of Array.isArray(hints.keep) ? hints.keep : []) drop.delete(id);
     for (const id of Array.isArray(hints.drop) ? hints.drop : []) drop.add(id);

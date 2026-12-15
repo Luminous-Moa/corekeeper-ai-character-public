@@ -46,8 +46,22 @@ public static class AIExperience
         public AIFightLog Fights = new AIFightLog();
         public string fightsWorld;
         public AIReadAhead<FightTallyRead> fightsAhead;   // mainfile: the tally's first read, started at the recorder's load (FightsReadAhead)
-        // bosses on screen: last health and when
-        public readonly Dictionary<Entity, (string id, int hp, int max, float seen)> bosses = new Dictionary<Entity, (string, int, int, float)>();
+        public struct SeenBoss
+        {
+            public ObjectID Oid;
+            public string Id;
+            public int Hp;
+            public int Max;
+            public float SeenAt;
+            public float Dist;
+            public float3 Pos;
+            public bool NoLoot;
+            public bool InCombat;
+            public int DownsAtSeen;
+        }
+        // observed bosses: health, last seen time, distance, combat state, and non-loot despawn flag
+        public readonly Dictionary<Entity, SeenBoss> bosses = new Dictionary<Entity, SeenBoss>();
+        public readonly Dictionary<Entity, float> bossKillRecorded = new Dictionary<Entity, float>();
         // area (biome) with an 8 s settle time
         public string area = "", areaCand = "";
         public float areaCandSince;
@@ -59,6 +73,9 @@ public static class AIExperience
         public bool eatErrLogged;   // 먹은음식-기억 (검수 1 F5): a failed eat write is logged once per character
         public bool blockedErrLogged, avoidErrLogged, chatExtraErrLogged;   // 기록 쪽 엮기 M2: the same, for its records
         public bool actErrLogged;   // the interaction record: a failed act write logged once
+        public readonly FacilityNoPathBook facilityNoPaths = new FacilityNoPathBook();
+        public readonly FailRefBatchBook failRefs = new FailRefBatchBook();
+        public string trackWorld = "";
     }
     private static readonly Dictionary<AIAgent, State> _st = new Dictionary<AIAgent, State>();
     private static State S { get { var a = AIAgent.Cur; if (!_st.TryGetValue(a, out var s)) _st[a] = s = new State(); return s; } }
@@ -92,13 +109,16 @@ public static class AIExperience
             return null;
         }
         s.rec = r; s.world = w;
+        s.facilityNoPaths.CopyFrom(r.RestoredFacilityNoPaths);
+        s.failRefs.Clear();
+        s.trackWorld = w;
         r.MemSink = AIMemSql.Attach(w, AIAgent.Cur.Id, r.Sess, r.Play);   // 기억 통합 SQLite (on by default): null with AIPlayers/memsql.off — after Load, so its repairs of the old files stay out
         if (r.MemSink is AIMemFeed feed) { string me = AIAgent.Cur.Id; feed.NearbyNow = () => NearbyNow(me); }   // 기억 SQLite B3 W2: the people near at a run's end (nothing with memsql.off: no feed)
         r.ReplayLoadClose();   // …except the unknown end Load gave a run the database has open (nothing without a sink)
         r.ReplayLoadStart();   // 기억 SQLite B1: …and Load's session_start, d {"play"} only, after that end as in the file (nothing without a sink)
         if (AIMemSql.On) AIMemSql.AttachSnapshot();   // 기억 SQLite B6 W12: what the game holds of this member now (nothing with memsql.off: no writer)
         s.firstItemScan = r.Items.Count == 0;
-        s.lastDowns = -1; s.hpKnown = false; s.inFight = false; s.bosses.Clear(); s.area = ""; s.areaCand = ""; s.biomeCache.Clear(); s.lastTick = -1f;
+        s.lastDowns = -1; s.hpKnown = false; s.inFight = false; s.bosses.Clear(); s.bossKillRecorded.Clear(); s.area = ""; s.areaCand = ""; s.biomeCache.Clear(); s.lastTick = -1f;
         AIPlayerSpikeMod.Log($"EXP: loaded for world {w} ({AIAgent.Cur.Id}): goal runs {r.Book.Rows.Count}, next event id {r.NextId}, play {r.Play / 3600:F1}h, session {r.Sess}, {sw.ElapsedMilliseconds} ms ({r.Dir})");
         FightsReadAhead(r, s);   // mainfile: the fight tally's first read, off the main thread from here
         return r;
@@ -209,7 +229,7 @@ public static class AIExperience
     // ------------------------------------------------------------------ goal runs (AIDecisions hooks)
 
     // AIBrain.SetGoal, before the new goal replaces the old one.
-    public static void GoalStarting(World server, Entity player, AIGoal prev, AIGoal g)
+    public static void GoalStarting(World server, Entity player, AIGoal prev, AIGoal g, long endSeq = 0, long timelineSeq = 0)
     {
         try
         {
@@ -221,11 +241,16 @@ public static class AIExperience
             string to = g.kind == GoalKind.Give ? AIInventory.RecipientName(server, player, g.where) : g.kind == GoalKind.Follow ? AIBody.HostName() : null;
             var p = prev != null && prev.kind != GoalKind.None ? prev : null;
             bool acts = AITestSwitches.ActLog && g.kind == GoalKind.Farm;   // the interaction record: a farm goal's mode and where on its goal lines
+            // look / sort_chest: the where (the chest or the area) is on the goal lines, and another where is another run
+            bool chestPoint = AIChestPointRules.IsVerb(g.kind);
+            bool otherRun = p != null && (KeyOf(p) != KeyOf(g) || chestPoint && (p.where ?? "") != (g.where ?? ""));
             var run = r.GoalStart(g, p, KeyOf(g), g.kind.ToString().ToLowerInvariant(),
                 g.item == ObjectID.None ? "" : g.item.ToString(), g.count, g.source, Cond(server, player), g.startCount, to,
-                p != null && r.Open != null && KeyOf(p) != KeyOf(g) ? EndExtra(s, r, p, recordOrders: true) : null,
-                acts ? g.mode ?? "" : null, acts ? g.where ?? "" : null);
+                p != null && r.Open != null && otherRun ? EndExtra(s, r, p, recordOrders: true) : null,
+                acts ? g.mode ?? "" : null, acts || chestPoint ? g.where ?? "" : null, whereSplits: chestPoint,
+                prevEndSeq: endSeq, prevTimelineSeq: timelineSeq);
             if (s.runOf != run.run) { s.runOf = run.run; s.runAreas.Clear(); }
+            s.failRefs.StartRun(run.run);
             AIPlayerSpikeMod.Log($"EXP: goal run {run.run} {(run.resets > 0 ? "goes on (same goal set again)" : "started")}: {run.key} x{run.count} ({g.source})");
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("exp: goal start failed", e); }
@@ -244,6 +269,8 @@ public static class AIExperience
             var c = Cond(s.server, s.player);
             var x = started ? EndExtra(s, r, g, recordOrders: true, stopOrders: end.Orders) : new ExpEndExtra();
             x.by = end.By;
+            x.endSeq = end.Result != null && end.Result.EndSeq > 0 ? end.Result.EndSeq : end.EndSeq;
+            x.timelineSeq = end.Result != null && end.Result.TimelineSeq > 0 ? end.Result.TimelineSeq : (end.TimelineSeq > 0 ? end.TimelineSeq : x.endSeq);
             if (end.Result != null && end.Result.DoneM >= 0) { x.doneN = end.Result.DoneN; x.doneM = end.Result.DoneM; }   // a range farm step's n/m
             int got = x.got;
             if ((g.kind == GoalKind.Gather || g.kind == GoalKind.Craft) && Alive(s.server, s.player) && g.item.ToString().EndsWith("Ore"))
@@ -252,6 +279,7 @@ public static class AIExperience
             string run = r.Open.run;
             if (r.GoalEnd(g, why, end.Outcome, end.Cls, got, c, WorkArea(s), x))
             {
+                s.failRefs.EndRun(run);
                 s.lastEndedKey = KeyOf(g);
                 var row = r.Book.Rows[r.Book.Rows.Count - 1];
                 AIPlayerSpikeMod.Log($"EXP: goal run {run} ended: {row.key} -> {row.outcome}{(row.cls != "" ? "/" + row.cls : "")} got {row.got}/{row.count}, {row.secs:F0}s, downs {row.downs}");
@@ -366,6 +394,7 @@ public static class AIExperience
             }
             else if (joined && AIJoinEnd.ShouldRecord()) AIPlayerSpikeMod.Log($"EXP: session end ({why ?? "reset"}) not written: no record held (closed {closedIds?.Count ?? 0})");
             s.failedWorld = null;   // the next join tries to load again
+            s.failRefs.Clear();
             s.inFight = false; s.bosses.Clear(); s.lastDowns = -1; s.hpKnown = false; s.lastTick = -1f;
             s.server = null; s.player = Entity.Null;
         }
@@ -511,16 +540,110 @@ public static class AIExperience
 
     internal static ExpRun FacilityRun(AIGoal goal) => FacilityRecorder(goal)?.Open;
 
+    internal static string CurrentOpenRunId() => RecHeld()?.Open?.run ?? "";
+
+    internal static void ChestOk(string postedRun, string mode, string item, int2 tile)
+    {
+        try
+        {
+            if (mode == "store" || mode == "take")
+            {
+                var s = S;
+                EnsureTrackWorld(s);
+                s.facilityNoPaths.ClearWhere($"chest:{tile.x},{tile.y}");
+            }
+            if (!AIActLog.On || string.IsNullOrEmpty(postedRun)) return;
+            if (mode != "store" && mode != "take") return;
+            var r = RecHeld();
+            if (r?.Open == null || r.Open.run != postedRun) return;
+            r.ActOk(mode, item ?? "", $"chest:{tile.x},{tile.y}", tile.x, tile.y, "");
+        }
+        catch (Exception e) { ActFailed(S, e); }
+    }
+
+    private static void EnsureTrackWorld(State s)
+    {
+        string w = AIPlayerSpikeMod.WorldId ?? "";
+        if (w == "") return;
+        if (s.trackWorld != w)
+        {
+            s.facilityNoPaths.Clear();
+            s.failRefs.Clear();
+            s.trackWorld = w;
+        }
+    }
+
+    private static string FacilityWorkKeyOf(AIGoal goal)
+    {
+        if (goal == null || goal.byCode || !goal.whereExplicit) return "";
+        if (!AIFacilityAct.ValidWhere(goal.kind, goal.mode, goal.where, out string normWhere, out _, out _, out _, out _)) return "";
+        string item = goal.item == ObjectID.None ? "" : goal.item.ToString();
+        string second = goal.kind == GoalKind.Cook && goal.mode == "put" && !string.IsNullOrEmpty(goal.second)
+            && AIBrain.TryItemPublic(AIActFact.ItemName(goal.second), out var id, out _) && id != ObjectID.None ? id.ToString() : "";
+        return AIFacilityAct.WorkKey(goal.kind, goal.mode, item, second, normWhere);
+    }
+
+    internal static void NoteFacilityNoPath(AIGoal goal, (int id, int x, int y) way, long actId)
+    {
+        if (way.id <= 0 || goal == null || goal.byCode || !goal.whereExplicit || string.IsNullOrEmpty(AIPlayerSpikeMod.WorldId)) return;
+        if (!AIFacilityAct.ValidWhere(goal.kind, goal.mode, goal.where, out string normWhere, out _, out _, out int tx, out int ty)) return;
+        if (tx != way.x || ty != way.y) return;
+        string workKey = FacilityWorkKeyOf(goal);
+        if (workKey == "") return;
+        var s = S;
+        EnsureTrackWorld(s);
+        s.facilityNoPaths.Note(workKey, normWhere, way, actId);
+    }
+
+    internal static bool TryFindLiveFacilityNoPath(AIGoal goal, World server, Entity player, float now, out FacilityNoPathRef entry)
+    {
+        entry = default;
+        if (goal == null || goal.byCode || !goal.whereExplicit || string.IsNullOrEmpty(AIPlayerSpikeMod.WorldId)) return false;
+        string workKey = FacilityWorkKeyOf(goal);
+        if (workKey == "") return false;
+        var s = S;
+        EnsureTrackWorld(s);
+        if (!s.facilityNoPaths.TryGet(workKey, out _)) return false;
+        var live = AIReportGather.CaptureNoPathsNow(server, player, now);
+        return s.facilityNoPaths.TryGetLive(workKey, live, out entry);
+    }
+
+    internal static long CurrentFailToken()
+    {
+        if (string.IsNullOrEmpty(AIPlayerSpikeMod.WorldId)) return 0;
+        var s = S;
+        EnsureTrackWorld(s);
+        string run = s.rec?.Open?.run;
+        return string.IsNullOrEmpty(run) ? 0 : s.failRefs.CurrentToken(run);
+    }
+
+    internal static ReportFailRefSnapshot SnapshotFailRefs(IReadOnlyList<(int id, int x, int y)> liveNoPaths, HashSet<long> keepTokens = null)
+    {
+        if (string.IsNullOrEmpty(AIPlayerSpikeMod.WorldId)) return new ReportFailRefSnapshot(null, null, liveNoPaths);
+        var s = S;
+        EnsureTrackWorld(s);
+        if (keepTokens != null) s.failRefs.Prune(keepTokens);
+        return new ReportFailRefSnapshot(s.failRefs.SnapshotBatches(), s.facilityNoPaths.SnapshotEntries(), liveNoPaths);
+    }
+
     internal static void FacilityOk(AIGoal goal, string mode, string item, string where)
     {
         try
         {
-            if (!AIActLog.On || string.IsNullOrEmpty(item)) return;
+            if (goal != null && goal.IsReal && ReferenceEquals(goal, AIGoals.Goal) && !string.IsNullOrEmpty(where))
+            {
+                var s = S;
+                EnsureTrackWorld(s);
+                string clearWhere = AIFacilityAct.ValidWhere(goal.kind, mode, where, out string nw, out _, out _, out _, out _) ? nw : where;
+                s.facilityNoPaths.ClearWhere(clearWhere);
+            }
+            if (!AIActLog.On || goal == null) return;
+            if (goal.kind != GoalKind.Maintenance && string.IsNullOrEmpty(item)) return;
             var r = FacilityRecorder(goal);
-            if (r == null || !AILifeGoalForm.Facility(where, goal.kind == GoalKind.Cook ? "pot" : "station")
-                || !WayNotes.WhereTile(where, out int x, out int y)) return;
+            if (r == null) return;
             string act = AIFacilityAct.Act(goal.kind, mode);
-            if (act != "") r.ActOk(act, item, where, x, y, "");
+            if (act == "" || !AIFacilityAct.ValidWhere(goal.kind, mode, where, out string normWhere, out _, out _, out int x, out int y)) return;
+            r.ActOk(act, item ?? "", normWhere, x, y, "");
         }
         catch (Exception e) { ActFailed(S, e); }
     }
@@ -534,13 +657,13 @@ public static class AIExperience
 
     // an act event on run (the run open when it happened; null none): ents item, and the 16-tile cell and biome of its tile. Never throws
     // (a failure logged once per character).
-    internal static void Act(World server, Entity player, string run, AIActFact f)
+    internal static long Act(World server, Entity player, string run, AIActFact f)
     {
         var s = S;
         try
         {
             var r = Rec(server, player);
-            if (r == null || f == null) return;
+            if (r == null || f == null) return -1;
             var ents = new List<string>();
             if (!string.IsNullOrEmpty(f.Item)) ents.Add("item:" + f.Item);
             if (!string.IsNullOrEmpty(f.Second) && f.Second != f.Item) ents.Add("item:" + f.Second);
@@ -550,9 +673,16 @@ public static class AIExperience
                 string area = server != null && server.IsCreated ? BiomeAt(server, new int2(f.X, f.Y)) : "";
                 if (area != "") ents.Add("area:" + area);
             }
-            r.Act(run, ents, f);
+            long id = r.Act(run, ents, f);
+            if (FailRefEntry.IsSafeId(id) && f.Res == "fail" && !string.IsNullOrEmpty(run)
+                && !(AIFacilityNoPath.IsFacilityAct(f.Act) && f.WhyCode != "approach_no_path"))
+            {
+                EnsureTrackWorld(s);
+                s.failRefs.Record(run, id, f.TargetType == "tile", f.X, f.Y, f.Why, f.HasTile);
+            }
+            return id;
         }
-        catch (Exception e) { ActFailed(s, e); }
+        catch (Exception e) { ActFailed(s, e); return -1; }
     }
 
     // an ok tile of the open run (summed, written with its goal_end). Never throws.
@@ -857,57 +987,195 @@ public static class AIExperience
         AIPlayerSpikeMod.Log($"EXP: down recorded (run {r.Open?.run ?? "none"}, by [{(info != null ? string.Join(",", info.By.ConvertAll(b => $"{b.Kind}:{b.Name}")) : "")}]{(!string.IsNullOrEmpty(info?.Near) ? $", near {info.Near}" : "")}, enemies seen [{string.Join(",", enemies)}])");
     }
 
+    // Records a confirmed boss kill from the combat body so fast kills before the next 1s ScanFight are not missed.
+    public static void RecordConfirmedBossKill(World server, Entity player, ObjectID bossId, Entity bossEntity, float3 bossPos, int lastHp, int maxHp, float now)
+    {
+        try
+        {
+            if (server == null || !server.IsCreated || player == Entity.Null || bossId == ObjectID.None) return;
+            var s = S;
+            var r = Rec(server, player);
+            if (r == null) return;
+            if (bossEntity != Entity.Null && s.bossKillRecorded.TryGetValue(bossEntity, out float prevAt) && now - prevAt < 30f)
+                return;
+            string id = bossId.ToString();
+            RecordBossKillEvent(server, player, s, r, bossEntity, id, lastHp, maxHp, now);
+            if (s.inFight)
+            {
+                s.fightBoss = id;
+                if (bossEntity != Entity.Null && s.fightSeen.Remove(bossEntity))
+                {
+                    s.fightFell.TryGetValue(id, out int nf);
+                    s.fightFell[id] = nf + 1;
+                }
+            }
+            if (bossEntity != Entity.Null) s.bosses.Remove(bossEntity);
+        }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("exp: confirmed boss kill record failed", e); }
+    }
+
+    private static void RecordBossKillEvent(World server, Entity player, State s, ExpRecorder r, Entity bossEntity, string bossName, int lastHp, int maxHp, float now)
+    {
+        if (bossEntity != Entity.Null)
+        {
+            if (s.bossKillRecorded.Count > 64) s.bossKillRecorded.Clear();
+            s.bossKillRecorded[bossEntity] = now;
+        }
+        var with = AITeammates.Last.Select(p => p.name + (p.isAi ? "(AI)" : "(호스트)")).ToList();
+        var ents2 = new List<string> { "enemy:" + bossName };
+        ents2.AddRange(AITeammates.Last.Select(p => "player:" + p.name));
+        r.Event("boss_kill", r.Open?.run, ents2, "game", $"{{\"boss\":{ExpJson.S(bossName)},\"with\":{ExpJson.Arr(with)},\"last_hp\":{lastHp},\"max\":{maxHp},\"note\":\"화면에서 쓰러짐을 봄. 누가 몇 번 쳤는지는 모름\",\"c\":{Cond(server, player).ToJson()}}}");
+        AIPlayerSpikeMod.Log($"EXP: boss kill {bossName} seen (with {string.Join(",", with)})");
+    }
+
     private static void ScanFight(World server, Entity player, float now, State s, ExpRecorder r)
     {
         var em = server.EntityManager;
         var o = AIObservation.Take(server, player, false);
-        // bosses on screen (BossCD), including one at 0 health
+        bool bossFightActive = AIBrain.CombatScriptBossAllowed;
+        Entity heldBoss = bossFightActive ? AIBrain.CombatScriptHeld : Entity.Null;
+
+        // bosses on screen or within active boss fight range (22 tiles, even outside vision rectangle)
         using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<BossCD>(), ComponentType.ReadOnly<HealthCD>(), ComponentType.ReadOnly<LocalTransform>()))
         using (var ents = q.ToEntityArray(Allocator.Temp))
         {
             foreach (var e in ents)
             {
                 float3 p = em.GetComponentData<LocalTransform>(e).Position;
-                if (!AIVision.CanSee(o.pos, p.xz)) continue;
+                float dist = math.distance(o.pos.xz, p.xz);
+                bool inView = AIVision.CanSee(o.pos, p.xz);
+                bool bossInCombatCd = em.HasComponent<IsInCombatCD>(e) && em.GetComponentData<IsInCombatCD>(e).isInCombat;
+                bool inBossRange = dist <= AICombatBoss.BossSenseRange && (bossFightActive || s.inFight || bossInCombatCd);
+                if (!inView && !inBossRange) continue;
+
                 var h = em.GetComponentData<HealthCD>(e);
-                string id = em.HasComponent<ObjectDataCD>(e) ? em.GetComponentData<ObjectDataCD>(e).objectID.ToString() : "Boss";
+                ObjectID oid = em.HasComponent<ObjectDataCD>(e) ? em.GetComponentData<ObjectDataCD>(e).objectID : ObjectID.None;
+                string id = oid != ObjectID.None ? oid.ToString() : "Boss";
                 if (h.health > 0)
                 {
-                    if (!s.bosses.ContainsKey(e) && r.Bosses.Add(id))
+                    if (oid != ObjectID.None) { try { AIBossHunt.NoteBossSeenAlive(oid, p); } catch { } }
+                    if ((inView || bossFightActive) && !s.bosses.ContainsKey(e) && r.Bosses.Add(id))
                         r.Event("boss_seen", r.Open?.run, new List<string> { "enemy:" + id }, "game", $"{{\"boss\":{ExpJson.S(id)},\"first\":true,\"hp\":{h.health},\"max\":{h.maxHealth},\"c\":{Cond(server, player).ToJson()}}}");
-                    s.bosses[e] = (id, h.health, h.maxHealth, now);
-                    if (s.inFight) s.fightBoss = id;
+                    bool noLoot = AICombatBossRead.IsDespawnNoLoot(em, e);
+                    bool inCombat = bossInCombatCd || (bossFightActive && e == heldBoss);
+                    s.bosses[e] = new State.SeenBoss
+                    {
+                        Oid = oid,
+                        Id = id,
+                        Hp = h.health,
+                        Max = h.maxHealth,
+                        SeenAt = now,
+                        Dist = dist,
+                        Pos = p,
+                        NoLoot = noLoot,
+                        InCombat = inCombat,
+                        DownsAtSeen = AIVitals.Downs,
+                    };
+                    if (s.inFight || bossFightActive) s.fightBoss = id;
+                }
+                else if (s.wasDown && dist <= AICombatBoss.BossSenseRange && oid != ObjectID.None && !AICombatBossRead.IsDespawnNoLoot(em, e))
+                {
+                    try { AIBossHunt.CheckKillDuringDown(oid, p); } catch { }
                 }
             }
         }
-        // a boss that was low and is now gone or at 0 health: killed (with whoever was on screen; who hit it is not known)
+
+        // a boss observed in combat or damaged that is now gone or at 0 health (excluding despawns, unloads, respawns, and unrelated bosses)
+        var skipFell = new HashSet<Entity>();
+        bool huntActive = false;
+        try { huntActive = AIBossHunt.IsHuntActive(); } catch { }
         foreach (var kv in s.bosses.ToList())
         {
             var b = kv.Value;
-            bool gone = !em.Exists(kv.Key) || !em.HasComponent<HealthCD>(kv.Key) || em.GetComponentData<HealthCD>(kv.Key).health <= 0;
+            bool exists = em.Exists(kv.Key);
+            bool despawnNoLoot = b.NoLoot || (exists && AICombatBossRead.IsDespawnNoLoot(em, kv.Key));
+            bool gone = !exists || !em.HasComponent<HealthCD>(kv.Key) || em.GetComponentData<HealthCD>(kv.Key).health <= 0;
             if (gone)
             {
-                if (now - b.seen <= 10f && b.hp <= b.max / 2)
+                bool alreadyRecorded = s.bossKillRecorded.TryGetValue(kv.Key, out float recAt) && now - recAt < 30f;
+                bool seenInCombatOrDamaged = s.inFight || b.InCombat || (b.Max > 0 && b.Hp < b.Max);
+                bool downedSinceSeen = AIVitals.Downs > b.DownsAtSeen;
+                bool sameTarget = true;
+                if (huntActive && b.Oid != ObjectID.None)
                 {
-                    var with = AITeammates.Last.Select(p => p.name + (p.isAi ? "(AI)" : "(호스트)")).ToList();
-                    var ents2 = new List<string> { "enemy:" + b.id }; ents2.AddRange(AITeammates.Last.Select(p => "player:" + p.name));
-                    r.Event("boss_kill", r.Open?.run, ents2, "game", $"{{\"boss\":{ExpJson.S(b.id)},\"with\":{ExpJson.Arr(with)},\"last_hp\":{b.hp},\"max\":{b.max},\"note\":\"화면에서 쓰러짐을 봄. 누가 몇 번 쳤는지는 모름\",\"c\":{Cond(server, player).ToJson()}}}");
-                    AIPlayerSpikeMod.Log($"EXP: boss kill {b.id} seen (with {string.Join(",", with)})");
+                    bool isHuntTgt = false;
+                    try { isHuntTgt = AIBossHunt.IsHuntTarget(b.Oid, b.Pos); } catch { }
+                    if (!isHuntTgt && !s.fightSeen.ContainsKey(kv.Key) && kv.Key != heldBoss)
+                        sameTarget = false;
+                }
+                float elapsed = now - b.SeenAt;
+                bool wasLowOrRecentCombat = (b.Max > 0 && b.Hp <= Math.Max(1, b.Max / 4)) || (b.InCombat && elapsed <= 2.5f);
+                bool confirmed = AICombatBoss.IsConfirmedBossKill(
+                    sawAlive: true,
+                    entityDeadOrGone: true,
+                    despawnNoLoot: despawnNoLoot,
+                    seenInCombatOrDamaged: seenInCombatOrDamaged,
+                    distAtLastSeen: b.Dist,
+                    elapsedSinceSeen: elapsed,
+                    downedSinceSeen: downedSinceSeen,
+                    sameTarget: sameTarget,
+                    entityDestroyed: !exists,
+                    wasLowHpOrRecentCombat: wasLowOrRecentCombat);
+
+                if (confirmed)
+                {
+                    if (!alreadyRecorded) RecordBossKillEvent(server, player, s, r, kv.Key, b.Id, b.Hp, b.Max, now);
+                    if (b.Oid != ObjectID.None)
+                    {
+                        try { AIBossHunt.NotifyBossKilled(b.Oid, b.Pos); } catch { }
+                    }
+                }
+                else
+                {
+                    skipFell.Add(kv.Key);
+                    if (exists && !despawnNoLoot && downedSinceSeen && s.wasDown && b.Dist <= AICombatBoss.BossSenseRange && b.Oid != ObjectID.None)
+                    {
+                        try { AIBossHunt.CheckKillDuringDown(b.Oid, b.Pos); } catch { }
+                    }
                 }
                 s.bosses.Remove(kv.Key);
             }
-            else if (now - b.seen > 60f) s.bosses.Remove(kv.Key);
+            else if (now - b.SeenAt > 60f) s.bosses.Remove(kv.Key);
         }
-        // the fight: an enemy seen near in this fight that is gone or at 0 health fell (who hit it is not known)
+
+        // the fight: an enemy seen near in this fight that is gone or at 0 health fell (excluding non-loot despawns / unconfirmed boss exits)
         if (s.inFight)
             foreach (var kv in s.fightSeen.ToList())
             {
-                bool dead = !em.Exists(kv.Key) || (em.HasComponent<HealthCD>(kv.Key) && em.GetComponentData<HealthCD>(kv.Key).health <= 0);
+                bool exists = em.Exists(kv.Key);
+                bool dead = !exists || (em.HasComponent<HealthCD>(kv.Key) && em.GetComponentData<HealthCD>(kv.Key).health <= 0);
                 if (!dead) continue;
+                if (skipFell.Contains(kv.Key) || (exists && AICombatBossRead.IsDespawnNoLoot(em, kv.Key)))
+                {
+                    s.fightSeen.Remove(kv.Key);
+                    continue;
+                }
                 s.fightFell.TryGetValue(kv.Value, out int nf); s.fightFell[kv.Value] = nf + 1;
                 s.fightSeen.Remove(kv.Key);
             }
-        var near = o.enemies.Where(e => e.dist <= 7f && !AIApproachRules.ExcludeFromFight(e.entity)).ToList();   // an enemy walked past opens no fight
+
+        // Keep normal enemies at <= 7 tiles while allowing active boss-fight bosses up to 22 tiles even outside the vision box.
+        var near = new List<(Entity entity, string id, bool isBoss)>();
+        var nearSeen = new HashSet<Entity>();
+        foreach (var e in o.enemies)
+        {
+            if (!AIApproachRules.ExcludeFromFight(e.entity))
+            {
+                bool isBoss = s.bosses.ContainsKey(e.entity) || (em.Exists(e.entity) && em.HasComponent<BossCD>(e.entity));
+                if (!isBoss && e.dist <= 7f && nearSeen.Add(e.entity))
+                    near.Add((e.entity, e.id.ToString(), false));
+            }
+        }
+        foreach (var kv in s.bosses)
+        {
+            var b = kv.Value;
+            if (b.Dist <= AICombatBoss.BossSenseRange && (bossFightActive || b.InCombat || s.inFight))
+            {
+                if (!AIApproachRules.ExcludeFromFight(kv.Key) && nearSeen.Add(kv.Key))
+                    near.Add((kv.Key, b.Id, true));
+            }
+        }
+
         if (near.Count > 0)
         {
             if (!s.inFight)
@@ -917,8 +1185,12 @@ public static class AIExperience
                 s.fightDamage = 0; s.fightSeen.Clear(); s.fightFell.Clear();
             }
             s.fightLast = now;
-            foreach (var e in near) if (e.entity != Entity.Null) s.fightSeen[e.entity] = e.id.ToString();
-            foreach (var g in near.GroupBy(e => e.id.ToString()))
+            foreach (var e in near)
+            {
+                if (e.entity != Entity.Null) s.fightSeen[e.entity] = e.id;
+                if (e.isBoss) s.fightBoss = e.id;
+            }
+            foreach (var g in near.GroupBy(e => e.id))
             {
                 s.fightEnemies.TryGetValue(g.Key, out int n);
                 s.fightEnemies[g.Key] = Math.Max(n, g.Count());
@@ -943,7 +1215,7 @@ public static class AIExperience
                 string fell = string.Join(",", s.fightFell.Select(kv => $"{ExpJson.S(kv.Key)}:{kv.Value}"));
                 r.Event("fight", r.Open?.run, ents, "game",
                     $"{{\"secs\":{ExpJson.N(Math.Round(secs, 1))},\"enemies\":{{{en}}},\"with\":{ExpJson.Arr(s.fightWith)},\"together\":{(s.fightWith.Count > 0 ? "true" : "false")},\"downs\":{downs},\"boss\":{ExpJson.S(s.fightBoss)},\"end_hp\":{hc.health},\"max_hp\":{hcMax},\"damage\":{s.fightDamage},\"fell\":{{{fell}}},\"c\":{fc.ToJson()}}}");
-                var rec = new FightRecord { Unix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), At = now, Secs = secs, Downs = downs, Damage = s.fightDamage, EndHp = hc.health, MaxHp = hcMax,
+                var rec = new FightRecord { Unix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), TimelineSeq = AITimelineSeq.Next(), At = now, Secs = secs, Downs = downs, Damage = s.fightDamage, EndHp = hc.health, MaxHp = hcMax,
                     Enemies = new Dictionary<string, int>(s.fightEnemies), Fell = new Dictionary<string, int>(s.fightFell) };
                 log.Add(rec);
                 AIPlayerSpikeMod.Log($"EXP: fight ended: {log.Line(rec, now)}");

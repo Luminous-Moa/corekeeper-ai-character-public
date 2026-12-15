@@ -16,7 +16,7 @@ public static class ActLogTests
         EmptyFail(); RangeCut(); Fact(); Facility(); Sums(); Failures();
         string dir = Path.Combine(Path.GetTempPath(), "actlog-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
-        try { Recorder(dir); Held(dir); RecoverSums(dir); }
+        try { Recorder(dir); Held(dir); RecoverSums(dir); FacilityNoPathRestoreAndBooks(dir); }
         finally { try { Directory.Delete(dir, true); } catch { } }
         Rules();
         Pins();
@@ -68,6 +68,45 @@ public static class ActLogTests
         }
         Program.Check(AIFacilityAct.Failure(GoalKind.Craft, "", "Output", "", "hand", "", default) == null
             && AIFacilityAct.Failure(GoalKind.Cook, "wait", "", "", where, "", default) == null, "no facility failure for hand or wait");
+
+        var chestNamed = AIFacilityAct.Failure(GoalKind.Store, "", "", "", "chest:InventoryChest@42,10", "접근 막힘", (51, 42, 10));
+        var chestPlus = AIFacilityAct.Failure(GoalKind.Take, "", "CopperOre#v0", "", "chest:+042,010", "접근 막힘", default);
+        var chestNeg = AIFacilityAct.Failure(GoalKind.Store, "", "Wood", "", "chest:-12,-5", "접근 막힘", (52, -12, -5));
+        Program.Check(chestNamed != null && chestNamed.Act == "store" && chestNamed.Item == "" && chestNamed.Where == "chest:42,10"
+            && chestNamed.TargetType == "chest" && chestNamed.TargetName == "chest" && chestNamed.X == 42 && chestNamed.Y == 10
+            && chestNamed.WhyCode == "approach_no_path" && chestNamed.ToJson().Contains("\"way_id\":51,\"way_at\":[42,10]"),
+            "chest store named normalization with empty item and NoPath identity");
+        Program.Check(chestPlus != null && chestPlus.Act == "take" && chestPlus.Item == "CopperOre" && chestPlus.Where == "chest:42,10"
+            && chestPlus.WhyCode == "approach" && !chestPlus.ToJson().Contains("way_id"),
+            "chest take leading sign/zero normalization without way");
+        Program.Check(chestNeg != null && chestNeg.Where == "chest:-12,-5" && chestNeg.X == -12 && chestNeg.Y == -5,
+            "chest negative coordinates");
+        foreach (string badChest in new[] { "", "base", "base:main", "base:tile:1,2", "area:0,0,32", "base:area:0,0,32", "chest:@1,2", "chest: 1,2" })
+            Program.Check(AIFacilityAct.Failure(GoalKind.Store, "", "Wood", "", badChest, "x", default) == null
+                && AIFacilityAct.Failure(GoalKind.Take, "", "Wood", "", badChest, "x", default) == null,
+                "chest excluded where: " + badChest);
+
+        var mRep = AIFacilityAct.Failure(GoalKind.Maintenance, "repair", "", "", "station:SalvageAndRepairStation@-7,-3", "정비 막힘", (63, -7, -3));
+        var mSalv = AIFacilityAct.Failure(GoalKind.Maintenance, "salvage", "CopperMiningPick#v2", "", "station:SalvageAndRepairStation@-7,-3", "정비 막힘", default);
+        var mUpg = AIFacilityAct.Failure(GoalKind.Maintenance, "upgrade", "CopperSword", "", "station:UpgradeForge@3,4", "정비 막힘", (64, 3, 4));
+        Program.Check(mRep != null && mRep.Act == "maintain.repair" && mRep.Item == "" && mRep.TargetType == "station"
+            && mRep.TargetName == "SalvageAndRepairStation" && mRep.Where == "station:SalvageAndRepairStation@-7,-3"
+            && mRep.X == -7 && mRep.Y == -3 && mRep.WhyCode == "approach_no_path",
+            "maintenance repair empty item and NoPath identity");
+        Program.Check(mSalv != null && mSalv.Act == "maintain.salvage" && mSalv.Item == "CopperMiningPick" && mSalv.WhyCode == "approach",
+            "maintenance salvage ordinary access");
+        Program.Check(mUpg != null && mUpg.Act == "maintain.upgrade" && mUpg.TargetName == "UpgradeForge" && mUpg.X == 3 && mUpg.Y == 4
+            && mUpg.WhyCode == "approach_no_path",
+            "maintenance upgrade station and NoPath identity");
+        Program.Check(AIFacilityAct.Failure(GoalKind.Maintenance, "recover", "CopperSword", "", "station:UpgradeForge@3,4", "x", default) == null
+            && AIFacilityAct.Failure(GoalKind.Maintenance, "repair", "", "", "station:SalvageAndRepairStation", "x", default) == null
+            && AIFacilityAct.Failure(GoalKind.Maintenance, "upgrade", "CopperSword", "", "station:UpgradeForge", "x", default) == null
+            && AIFacilityAct.Failure(GoalKind.Maintenance, "repair", "", "", "station:UpgradeForge@3,4", "x", default) == null
+            && AIFacilityAct.Failure(GoalKind.Maintenance, "upgrade", "CopperSword", "", "station:SalvageAndRepairStation@-7,-3", "x", default) == null,
+            "maintenance excluded mode, bare station, and mismatched station kind");
+        var stage1Empty = AIFacilityAct.Failure(GoalKind.Craft, "", "", "", "station:Table@1,2", "walk", default);
+        Program.Check(stage1Empty != null && stage1Empty.Act == "craft" && stage1Empty.Item == "",
+            "stage-1 Failure retains existing empty item behavior");
     }
 
     static void Fact()
@@ -334,7 +373,9 @@ public static class ActLogTests
         int gsF = exp.IndexOf("AIActLog.FlushRunning(server, player);", gs, StringComparison.Ordinal), gsR = exp.IndexOf("var r = Rec(server, player);", gs, StringComparison.Ordinal);
         int geF = exp.IndexOf("AIActLog.FlushRunning(s.server, s.player);", ge, StringComparison.Ordinal), geE = exp.IndexOf("r.GoalEnd(g, why", ge, StringComparison.Ordinal);
         Program.Check(gs > 0 && gsF > gs && gsF < gsR && ge > 0 && geF > ge && geF < geE, "ACT-P1. GoalStarting and GoalEnding write the running skill's held failures first (FlushRunning), before the run ends");
-        Program.Check(exp.Contains("bool acts = AITestSwitches.ActLog && g.kind == GoalKind.Farm;") && exp.Contains("acts ? g.mode ?? \"\" : null, acts ? g.where ?? \"\" : null"), "ACT-P2. a farm goal's mode / where go to GoalStart only while the record is on");
+        Program.Check(exp.Contains("bool acts = AITestSwitches.ActLog && g.kind == GoalKind.Farm;") && exp.Contains("bool chestPoint = AIChestPointRules.IsVerb(g.kind);")
+            && exp.Contains("acts ? g.mode ?? \"\" : null, acts || chestPoint ? g.where ?? \"\" : null, whereSplits: chestPoint"),
+            "ACT-P2. a farm goal's mode / where go to GoalStart only while the record is on; a look / sort_chest goal's where always, and another where is another run");
         string acts = R("AIFarm.Acts.cs");
         int chk = acts.IndexOf("internal static void RecordEmptyActNow(", StringComparison.Ordinal), ea = chk < 0 ? -1 : acts.IndexOf("EmptyActWrite(w, p, actKey);", chk, StringComparison.Ordinal);
         Program.Check(chk > 0 && ea > chk && ea - chk < 900 && !farm.Contains("EmptyActWrite("), "ACT-P3. the range failure is written where the farm script records the empty step (RecordEmptyActNow), not in the candidate build");
@@ -346,5 +387,100 @@ public static class ActLogTests
         Program.Check(seed.Contains("var left = Cut(w, p, seed, empty, out var grounds, tr);") && fix.Contains("ActGround(server, player, read.Ground);"), "ACT-P6. the plant words count the same Cut the record reads; the ground fix's done tile is recorded");
         Program.Check(acts.Contains("InWhere(new int2(x, y), request.Where) && InWhere(new int2(x, y), upper)") && acts.Contains("string upper = GoalWhere(request);"),
             "ACT-P7. the range failure keeps the cut tiles of the step's own range (its where and the goal's bound, as Eligible)");
+    }
+
+    static void FacilityNoPathRestoreAndBooks(string root)
+    {
+        // Reconnect restoration from ExpRecorder.Load(): latest valid closed approach_no_path per work key;
+        // ignores open runs, ordinary approach acts, and facilities superseded by later closed ok > 0 at same where.
+        string dir = Path.Combine(root, "AIPlayers", "w-nopath", "claude");
+        var rec = new ExpRecorder(dir, "w-nopath", "claude") { Clock = () => 1_800_000_000, ClockText = () => "2027-01-15T17:20:00.000+09:00" };
+        rec.Load();
+        const string f1 = "station:Furnace@3,-7", f2 = "station:Furnace@4,-7", pot = "pot:CookingPot@5,-7";
+        var t1 = new object();
+        string r1 = rec.GoalStart(t1, null, "smelt:CopperBar", "smelt", "CopperBar", 1, "llm:claude#1", new ExpCond()).run;
+        long oldId = rec.Act(r1, null, new AIActFact { Act = "smelt.put", Key = "smelt:CopperBar", Item = "CopperBar", StepItem = "CopperBar", TargetType = "station", TargetName = "Furnace", Where = f1, HasTile = true, X = 3, Y = -7, Way = (41, 3, -7), Why = "길 없음1", WhyCode = "approach_no_path" });
+        rec.End("blocked", "", "막힘", -1, new ExpCond());
+        var t2 = new object();
+        string r2 = rec.GoalStart(t2, t1, "smelt:CopperBar", "smelt", "CopperBar", 1, "llm:claude#2", new ExpCond()).run;
+        long newId = rec.Act(r2, null, new AIActFact { Act = "smelt.put", Key = "smelt:CopperBar", Item = "CopperBar", TargetType = "station", TargetName = "Furnace", Where = f1, HasTile = true, X = 3, Y = -7, Way = (42, 3, -7), Why = "길 없음2", WhyCode = "approach_no_path" });
+        // Ordinary approach in same/next run must not overwrite approach_no_path
+        rec.Act(r2, null, new AIActFact { Act = "smelt.put", Key = "smelt:CopperBar", Item = "CopperBar", TargetType = "station", TargetName = "Furnace", Where = f1, HasTile = true, X = 3, Y = -7, Why = "일반 접근", WhyCode = "approach" });
+        rec.End("blocked", "", "막힘", -1, new ExpCond());
+        // cook.put ordered second: HeartBerry+BombPepper restored separately from BombPepper+HeartBerry
+        var t3 = new object();
+        string r3 = rec.GoalStart(t3, t2, "cook:HeartBerry", "cook", "HeartBerry", 1, "llm:claude#3", new ExpCond()).run;
+        long cookId = rec.Act(r3, null, new AIActFact { Act = "cook.put", Key = "cook:HeartBerry", Item = "HeartBerry", StepItem = "HeartBerry", Second = "BombPepper", TargetType = "pot", TargetName = "CookingPot", Where = pot, HasTile = true, X = 5, Y = -7, Way = (50, 5, -7), Why = "솥 길 없음", WhyCode = "approach_no_path" });
+        rec.End("blocked", "", "막힘", -1, new ExpCond());
+        // f2 fails then later closed run reaches f2 with ok > 0 -> must NOT be restored
+        var t4 = new object();
+        string r4 = rec.GoalStart(t4, t3, "smelt:IronBar", "smelt", "IronBar", 1, "llm:claude#4", new ExpCond()).run;
+        rec.Act(r4, null, new AIActFact { Act = "smelt.put", Key = "smelt:IronBar", Item = "IronBar", StepItem = "IronBar", TargetType = "station", TargetName = "Furnace", Where = f2, HasTile = true, X = 4, Y = -7, Way = (60, 4, -7), Why = "길 없음", WhyCode = "approach_no_path" });
+        rec.End("blocked", "", "막힘", -1, new ExpCond());
+        var t5 = new object();
+        rec.GoalStart(t5, t4, "smelt:IronBar", "smelt", "IronBar", 1, "llm:claude#5", new ExpCond());
+        rec.ActOk("smelt.take", "IronBar", f2, 4, -7, null);
+        rec.End("completed", "", "완료", -1, new ExpCond());
+        // Chest (store/take) and maintenance (repair/upgrade/salvage) place-level NoPath restore & normalization
+        const string chNamed = "chest:InventoryChest@42,10", chNorm = "chest:42,10", chCleared = "chest:10,20";
+        const string mRep = "station:SalvageAndRepairStation@-7,-3";
+        var tc1 = new object();
+        string rc1 = rec.GoalStart(tc1, t5, "take:CopperOre", "take", "CopperOre", 5, "llm:claude#7", new ExpCond()).run;
+        long chId = rec.Act(rc1, null, new AIActFact { Act = "take", Key = "take:CopperOre", Item = "CopperOre", StepItem = "CopperOre", TargetType = "chest", TargetName = "chest", Where = chNamed, HasTile = true, X = 42, Y = 10, Way = (81, 42, 10), Why = "상자 길 없음", WhyCode = "approach_no_path" });
+        rec.End("blocked", "", "막힘", -1, new ExpCond());
+        var tc2 = new object();
+        string rc2 = rec.GoalStart(tc2, tc1, "take:Wood", "take", "Wood", 1, "llm:claude#8", new ExpCond()).run;
+        rec.Act(rc2, null, new AIActFact { Act = "take", Key = "take:Wood", Item = "Wood", StepItem = "Wood", TargetType = "chest", TargetName = "chest", Where = chCleared, HasTile = true, X = 10, Y = 20, Way = (82, 10, 20), Why = "상자 길 없음", WhyCode = "approach_no_path" });
+        rec.End("blocked", "", "막힘", -1, new ExpCond());
+        var tc3 = new object();
+        rec.GoalStart(tc3, tc2, "store:Wood", "store", "Wood", 1, "llm:claude#9", new ExpCond());
+        rec.ActOk("store", "Wood", "chest:InventoryChest@10,20", 10, 20, null);
+        rec.End("completed", "", "완료", -1, new ExpCond());
+        var tm1 = new object();
+        string rm1 = rec.GoalStart(tm1, tc3, "maintain", "maintain", "", 0, "llm:claude#10", new ExpCond()).run;
+        long maintId = rec.Act(rm1, null, new AIActFact { Act = "maintain.repair", Key = "maintain", Item = "", StepItem = "", TargetType = "station", TargetName = "SalvageAndRepairStation", Where = mRep, HasTile = true, X = -7, Y = -3, Way = (83, -7, -3), Why = "수리대 길 없음", WhyCode = "approach_no_path" });
+        rec.End("blocked", "", "막힘", -1, new ExpCond());
+        // Open run with approach_no_path must NOT be restored on Load (closed only by Load as unknown)
+        const string f3 = "station:Furnace@7,-7";
+        var t6 = new object();
+        string r6 = rec.GoalStart(t6, tm1, "smelt:TinBar", "smelt", "TinBar", 1, "llm:claude#6", new ExpCond()).run;
+        rec.Act(r6, null, new AIActFact { Act = "smelt.put", Key = "smelt:TinBar", Item = "TinBar", StepItem = "TinBar", TargetType = "station", TargetName = "Furnace", Where = f3, HasTile = true, X = 7, Y = -7, Way = (70, 7, -7), Why = "열린 run 길 없음", WhyCode = "approach_no_path" });
+        rec.SaveState();
+        var reloaded = new ExpRecorder(dir, "w-nopath", "claude");
+        reloaded.Load();
+        string wk1 = AIFacilityNoPath.WorkKey("smelt.put", "CopperBar", "", f1);
+        string wkCook = AIFacilityNoPath.WorkKey("cook.put", "HeartBerry", "BombPepper", pot);
+        string wkCookFlip = AIFacilityNoPath.WorkKey("cook.put", "BombPepper", "HeartBerry", pot);
+        string wk2 = AIFacilityNoPath.WorkKey("smelt.put", "IronBar", "", f2);
+        string wk3 = AIFacilityNoPath.WorkKey("smelt.put", "TinBar", "", f3);
+        string wkChStore = AIFacilityNoPath.WorkKey("store", "", "", chNorm);
+        string wkChCleared = AIFacilityNoPath.WorkKey("store", "", "", chCleared);
+        string wkMaintSalvage = AIFacilityNoPath.WorkKey("maintain.salvage", "CopperMiningPick", "", mRep);
+        var restored = reloaded.RestoredFacilityNoPaths;
+        var allLive = new List<(int id, int x, int y)> { (42, 3, -7), (50, 5, -7), (60, 4, -7), (70, 7, -7), (81, 42, 10), (82, 10, 20), (83, -7, -3) };
+        Program.Check(restored != null
+            && restored.TryGetLive(wk1, allLive, out var ref1) && ref1.ActId == newId && ref1.ActId != oldId && ref1.Way == (42, 3, -7)
+            && restored.TryGetLive(wkCook, allLive, out var refCook) && refCook.ActId == cookId && refCook.Way == (50, 5, -7)
+            && restored.TryGetLive(wkChStore, allLive, out var refCh) && refCh.ActId == chId && refCh.Where == chNorm && refCh.Way == (81, 42, 10)
+            && !restored.TryGetLive(wkChCleared, allLive, out _)
+            && restored.TryGetLive(wkMaintSalvage, allLive, out var refMaint) && refMaint.ActId == maintId && refMaint.Way == (83, -7, -3)
+            && !restored.TryGetLive(wkCookFlip, allLive, out _) && !restored.TryGetLive(wk2, allLive, out _)
+            && reloaded.Book.Has(r6) && !restored.TryGetLive(wk3, allLive, out _),
+            "ACT-B1. ExpRecorder.Load restores latest closed approach_no_path per facility work key (ordered cook.put second) and excludes superseded facilities and open runs");
+
+        // FacilityNoPathBook N12': actId<=0 keeps live triple for reason display while yielding ActId=0 (no fail_refs)
+        var book = new FacilityNoPathBook();
+        book.Note(wk1, f1, (42, 3, -7), 0);
+        var live = new List<(int id, int x, int y)> { (42, 3, -7) };
+        var wrongId = new List<(int id, int x, int y)> { (43, 3, -7) };
+        var wrongTile = new List<(int id, int x, int y)> { (42, 4, -7) };
+        bool foundLive = book.TryGetLive(wk1, live, out var foundRef);
+        bool foundWrongId = book.TryGetLive(wk1, wrongId, out _);
+        bool foundWrongTile = book.TryGetLive(wk1, wrongTile, out _);
+        bool foundNull = book.TryGetLive(wk1, null, out _);
+        book.ClearWhere(f1);
+        bool foundAfterClear = book.TryGetLive(wk1, live, out _);
+        Program.Check(foundLive && foundRef.HasValue && foundRef.ActId == 0 && !foundWrongId && !foundWrongTile && !foundNull && !foundAfterClear,
+            "ACT-B2. FacilityNoPathBook matches exact live (way_id, way_x, way_y), keeps actId=0 when actlog off/-1, and clears on ClearWhere");
     }
 }

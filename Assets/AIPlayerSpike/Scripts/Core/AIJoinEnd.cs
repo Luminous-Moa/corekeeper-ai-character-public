@@ -73,7 +73,7 @@ public static class AIJoinEnd
         var r = new List<Closed>();
         if (orders == null) return r;
         var before = new Dictionary<HostOrder, string>();
-        foreach (var o in orders.OpenAll()) before[o] = AIHostOrders.NoteText(o, 0) ?? "";   // the note as it stood (an answer's: its why in full)
+        foreach (var o in orders.OpenAll()) before[o] = OrderNoteOf(o);
         string why = Why(reason);
         orders.CloseAll(State, Note, why, (o, was, w, _src) =>
         {
@@ -82,6 +82,14 @@ public static class AIJoinEnd
             each?.Invoke(o, c);
         });
         return r;
+    }
+
+    private static string OrderNoteOf(HostOrder o)
+    {
+        if (o == null) return "";
+        if (o.NoteResult != null) return AIStepResult.OrderNote(o.NoteResult);
+        if (o.NoteReport > 0) return string.IsNullOrEmpty(o.NoteWhy) ? "" : $"네 지난 답(보고 #{o.NoteReport})의 까닭: {o.NoteWhy}";
+        return o.Note ?? "";
     }
 
     // The order event's d (AIExperience.Order). With extra null / "" it is the shape written before this feature, byte for

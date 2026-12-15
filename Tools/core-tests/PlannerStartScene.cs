@@ -57,9 +57,9 @@ static partial class PlannerStartScene
     private static bool StoreRouteGate(World w, Entity e, ref PlanStep st, float now)
     { Mark("route-" + st.Item); if (scenario == "replace" || scenario == "owed") st = new PlanStep("store", "routed", 1); return scenario == "route"; }
     private static bool OwedStoreGate(World w, Entity e, PlanStep st) { Mark("owed-" + st.Item); return scenario == "owed"; }
-    private static string CheckGoal(World w, Entity e, string action, string item, params object[] args)
+    private static string CheckGoal(World w, Entity e, PlanStep st, int count)
     {
-        Mark("check-" + item + (action == "take" ? "-" + args[0] : "") + (S._shareWalkDirty ? "-dirty" : "-clean"));
+        Mark("check-" + st.Item + (st.Do == "take" ? "-" + count : "") + (S._shareWalkDirty ? "-dirty" : "-clean"));
         if (scenario != "reject" && scenario != "soft") return null;
         AIStepShort.Mark();
         return "unavailable";
@@ -68,7 +68,7 @@ static partial class PlannerStartScene
     private static void SoftSkip(World w, Entity e, PlanStep st, string kind, string reason) => Mark("skip-" + st.Item);
     private static bool K1PutBack(World w, Entity e, float now, string reason, K1PutBackKind kind, double elapsedSec = 0d, double leftAtStartSec = 0d, string trigger = "", string detail = "", bool orphaned = false) { Mark("back"); return true; }
     private static void StepCannotStart(World w, Entity e, float now, PlanStep st, string bad, bool queue) => Mark("fail-" + bad);
-    private static void SetGoalFrom(World w, Entity e, string action, string item, params object[] args) => Mark("goal-" + item + (action == "take" ? "-" + args[0] : ""));
+    private static void SetGoalFrom(World w, Entity e, PlanStep st, int count, string source) => Mark("goal-" + st.Item + (st.Do == "take" ? "-" + count : ""));
     private static void ApplyStepExtras(PlanStep st) { }
 
     // take CopperBar 6 base:main with covered of it brought by the preparation in front of it

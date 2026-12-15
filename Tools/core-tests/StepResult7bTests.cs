@@ -19,7 +19,7 @@ public static class StepResult7bTests
         CookAndCraftRelatedItems();
         RefusalLifecycleAndWiring();
         PlaceNoWalkCachePreservesNoWay();
-        BridgeJsonV5();
+        BridgeJsonV6();
         CraftShortageMultiCallParity();
         CraftShortageOneCallFeasibility();
         CraftShortageK2Boundaries();
@@ -309,9 +309,9 @@ namespace PlaceNoWalkCacheSceneNS
             $"SR7B-4e AIPlaceGoal NoWalk cache saves and restores LastWhyNoWay on hit and clears on miss ({args[0]})");
     }
 
-    static void BridgeJsonV5()
+    static void BridgeJsonV6()
     {
-        Check(AIReportGoal.SideV == 5, "SR7B-5a AIReportGoal.SideV is 5");
+        Check(AIReportGoal.SideV == 6, "SR7B-5a AIReportGoal.SideV is 6");
 
         // Held plan: both last and stopped carry move_blocked=true and items=["CopperOre","Furnace"]
         var heldRes = AIStepResult.Decide(new StepEndIn
@@ -324,13 +324,14 @@ namespace PlaceNoWalkCacheSceneNS
         var heldPlan = new AIPlanQueue();
         heldPlan.Set("llm:claude#1", new List<PlanStep> { new PlanStep("store", "Wood", 7, "chest:2,-12") });
         heldPlan.Hold(heldRes, 100f);
-        var heldDoc = JsonDocument.Parse(AIReportGoal.BridgeJson(new GoalFacts
+        var heldGoalFacts = new GoalFacts
         {
             Real = false, LastEnd = heldRes, Plan = heldPlan, NowT = 100f, Unix = 1733500100L,
-        }, Esc)).RootElement;
+        };
+        var heldDoc = JsonDocument.Parse(AIReportGoal.BridgeJson(heldGoalFacts, Esc, AIReportFourZone.Render(new FourZoneInput { Goal = heldGoalFacts, NowT = 100f, Unix = 1733500100L, Esc = Esc }).Exposure)).RootElement;
         var hLast = heldDoc.GetProperty("last");
         var hStop = heldDoc.GetProperty("stopped");
-        Check(heldDoc.GetProperty("v").GetInt32() == 5
+        Check(heldDoc.GetProperty("v").GetInt32() == 6
               && hLast.GetProperty("move_blocked").GetBoolean()
               && hLast.GetProperty("items").GetArrayLength() == 2
               && hLast.GetProperty("items")[0].GetString() == "CopperOre"
@@ -339,16 +340,17 @@ namespace PlaceNoWalkCacheSceneNS
               && hStop.GetProperty("items").GetArrayLength() == 2
               && hStop.GetProperty("items")[0].GetString() == "CopperOre"
               && hStop.GetProperty("items")[1].GetString() == "Furnace",
-            "SR7B-5b BridgeJson v5 serializes move_blocked and items on both last and held stopped");
+            "SR7B-5b BridgeJson v6 serializes move_blocked and items on both last and held stopped");
 
         // Non-held stopped plan: stopped always emits move_blocked=false, items=[]
         var stopPlan = new AIPlanQueue();
         stopPlan.Set("llm:claude#2", new List<PlanStep> { new PlanStep("gather", "Wood", 5) });
         stopPlan.Stop("hold: test", answerReport: 2, head: "hold");
-        var stopDoc = JsonDocument.Parse(AIReportGoal.BridgeJson(new GoalFacts
+        var stopGoalFacts = new GoalFacts
         {
             Real = false, LastEnd = heldRes, Plan = stopPlan, NowT = 100f, Unix = 1733500100L,
-        }, Esc)).RootElement;
+        };
+        var stopDoc = JsonDocument.Parse(AIReportGoal.BridgeJson(stopGoalFacts, Esc, AIReportFourZone.Render(new FourZoneInput { Goal = stopGoalFacts, NowT = 100f, Unix = 1733500100L, Esc = Esc }).Exposure)).RootElement;
         var nhStop = stopDoc.GetProperty("stopped");
         Check(!nhStop.GetProperty("move_blocked").GetBoolean() && nhStop.GetProperty("items").GetArrayLength() == 0,
             "SR7B-5c BridgeJson v5 emits move_blocked=false and items=[] for non-held stopped plan");

@@ -50,14 +50,26 @@ else {
   const id = (n) => +game.byName.get(n).slice(2);
   const known = { seenId: ['CopperWorkbench', 'Furnace', 'CopperOre', 'CopperBar', 'CopperAnvil', 'Wood'].map(id), heldId: ['WoodMiningPick'].map(id) };
   const mk = (patch = {}) => makeReport({
-    host_order: { id: 9, text: '@Gemini 구리 모루 1개 만들어 줘', ago_s: 3, state: '받음' },
-    chat: [{ from: 'Luminous', host: true, text: '@Gemini 구리 모루 1개 만들어 줘' }],
-    me: { hp: '100/100', bag: { CopperBar: 5 }, gear: '' },
-    can_do: { smelt: { 'station:Furnace@3,0': ['CopperBar: CopperOre 1개당 1개'] }, stations_in_view: [] },
-    smelt_stations: ['station:Furnace@3,0: 입력 빈 칸'], places: ['station:Furnace@3,0 본 제작대, 3칸', 'station:CopperWorkbench@4,0 본 제작대, 4칸'],
-    chests: ['InventoryChest (-32,-1) 4칸, 공용 상자: 안을 아직 못 봄'], places_more: {},
-    team: { base: ['공용 상자 8개(1초 전 읽음): 본 기지 상자 합(상자 7개) AncientCoin 48·CopperOre 22·Wood 9 · chest:InventoryChest@2,3 빈 칸 14/18',
-      '가는 길 없는 상자 [장비] chest:InventoryAncientChest@31,16 빈 칸 11/18: CopperBar 5 — 2분 전 (11,16)에서 길 못 찾음(벽)'] }, ...patch,
+    timeline: [{ kind: 'chat', id: 1, who: 'Luminous', host: true, ago_s: 3, text: '@Gemini 구리 모루 1개 만들어 줘' }],
+    state: {
+      work: {
+        host_orders: [{ id: 9, text: '@Gemini 구리 모루 1개 만들어 줘', active: true, ago_s: 3, state: '받음' }],
+        ...(patch.work || {}),
+      },
+      body: {
+        me: { hp: '100/100', bag: { CopperBar: 5 }, gear: '' },
+        ...(patch.body || {}),
+      },
+      world: {
+        can_do: { smelt: { 'station:Furnace@3,0': ['CopperBar: CopperOre 1개당 1개'] }, stations_in_view: [] },
+        smelt_stations: ['station:Furnace@3,0: 입력 빈 칸'],
+        places: ['station:Furnace@3,0 본 제작대, 3칸', 'station:CopperWorkbench@4,0 본 제작대, 4칸'],
+        chests: ['InventoryChest (-32,-1) 4칸, 공용 상자: 안을 아직 못 봄'],
+        team: { base: ['공용 상자 8개(1초 전 읽음): 본 기지 상자 합(상자 7개) AncientCoin 48·CopperOre 22·Wood 9 · chest:InventoryChest@2,3 빈 칸 14/18',
+          '가는 길 없는 상자 [장비] chest:InventoryAncientChest@31,16 빈 칸 11/18: CopperBar 5 — 2분 전 (11,16)에서 길 못 찾음(벽)'] },
+        ...(patch.world || {}),
+      },
+    },
   });
   const facts = (r, stock) => { const gf = goalFrom(r), ef = eventsFrom(r); return retrieve(r, { game, view: viewForCall(game, kg.openView(game, known), r, gf, ef), table, stock, goalFacts: gf, eventsFacts: ef }).facts.join('\n'); };
   const F = facts(mk(), S2);
@@ -66,12 +78,12 @@ else {
   ok(/구리 광석\(CopperOre\) ×\d+ \[가방 0\/\d+, 아는 상자 합\(남의 몫 포함\)에 22 → 꺼내면 충족 · 안을 모르는 상자 1개\(\(-32,-1\)\)\]/.test(F),
     'the ore: the know count (22) as the mod gave it → 꺼내면 충족, with the unseen chest said', F);
   // the report's text is not read: other team.base / chests words, the same lines
-  const r2 = mk({ team: { base: ['공용 상자 8개(1초 전 읽음): 든 것 합 CopperBar 99·CopperOre 1'] }, chests: ['InventoryChest (5,5) 3칸: 든 것 CopperBar 40'] });
+  const r2 = mk({ world: { team: { base: ['공용 상자 8개(1초 전 읽음): 든 것 합 CopperBar 99·CopperOre 1'] }, chests: ['InventoryChest (5,5) 3칸: 든 것 CopperBar 40'] } });
   ok(facts(r2, S2) === F, 'other team.base and chests text (a "든 것 합 CopperBar 99", a chest line with 40): the same fact lines — counts come from body.stock only', facts(r2, S2));
   const Fn = facts(mk(), null);
   ok(/구리 주괴\(CopperBar\) ×8 \[가방 5\/8, 상자 수 모름/.test(Fn) && !/아는 상자 합|꺼내면 충족|모자람/.test(Fn), 'no body.stock: "상자 수 모름", nothing counted from team.base and no shortage judged', Fn);
   // the kept chest lines when a list is cut: the outside chests' lines body.stock names
-  const rCut = mk({ me: { hp: '100/100', bag: {}, gear: '' } }), gfCut = goalFrom(rCut), efCut = eventsFrom(rCut);
+  const rCut = mk({ body: { me: { hp: '100/100', bag: {}, gear: '' } } }), gfCut = goalFrom(rCut), efCut = eventsFrom(rCut);
   const R = retrieve(rCut, { game, view: viewForCall(game, kg.openView(game, known), rCut, gfCut, efCut), table, goalFacts: gfCut, eventsFacts: efCut, stock: STOCK({ items: { CopperOre: 22 } }, null, [{ at: [-32, -1], line: 0, items: { CopperOre: 4 } }, { at: [-40, 2], line: 1, items: { Wood: 9 } }]) });
   ok((R.forced.get('chests') || new Set()).has(0) && !(R.forced.get('chests') || new Set()).has(1), 'an item in the chests: only the outside chest lines that hold it (body.stock says what each holds) are kept when the chests list is cut', JSON.stringify([...(R.forced.get('chests') || [])]));
 }

@@ -42,9 +42,8 @@ public static partial class AIBrain
             foreach (var x in o.enemies)
                 if (x.dist <= _stepP.DangerEndTiles && !AIEdge.LastAssessedNoWay(x.entity) && !AIApproachRules.IsPassing(x.entity) && (near == null || x.dist < near.dist)) near = x;
             if (near == null) return;
-            if (!KeepAwaySkill.PickTile(server, player, KeepAwaySkill.FarDist, out int2 to, out float gain, out _)) return;
-            lCombat.Add(new AICandidate { kind = "away", key = KeepAwaySkill.FarKey, tile = to,
-                desc = $"멀리 벗어나기(물러날 곳으로 가는 열린 길이 없을 때) — 보이는 적 모두에게서 {KeepAwaySkill.FarDist:F0}칸 넘게 떨어질 때까지 열린 칸 ({to.x},{to.y}) 쪽으로 감(가장 가까운 적 {near.id} {near.dist:F1}칸; 약 {gain:F1}칸 더 멀어짐). 그동안 공격 안 함. {KeepAwaySkill.FarSeconds:F0}초가 지나거나 더 멀어질 칸이 없으면 끝." });
+            if (!KeepAwaySkill.PickTile(server, player, KeepAwaySkill.FarDist, out int2 to, out _, out _)) return;
+            lCombat.Add(new AICandidate { kind = "away", key = KeepAwaySkill.FarKey, tile = to });
         }
 
         public void RetreatOptions()
@@ -54,15 +53,9 @@ public static partial class AIBrain
             // one keep-away option for the whole fight (away from every enemy in view), whichever enemy is nearest
             if (o.enemies.Count > 0 && o.enemies[0].dist < 4.5f)
             {
-                var e = o.enemies[0];
                 string k = KeepAwaySkill.NearKey;
-                int close = o.enemies.FindAll(x => x.dist < 5f).Count;
-                if (k != curKey && KeepAwaySkill.PickTile(server, player, 5f, out int2 to, out float gain, out var away))
-                {
-                    int2 awayHead = away != null && away.Count > 1 ? new int2(away[math.min(AIHeading.HeadAt + 1, away.Count - 1)].x, away[math.min(AIHeading.HeadAt + 1, away.Count - 1)].y) : to;
-                    lCombat.Add(new AICandidate { kind = "away", key = k, tile = to,
-                        desc = $"거리 벌리기(짧게, 싸움터에 남음) — 3초 동안 보이는 적 모두에게서 5칸 이상 떨어져 있기: 먼저 열린 칸 ({to.x},{to.y})로 감(지금 가장 가까운 적 {e.id} {e.dist:F1}칸{(close > 1 ? $", 5칸 안 적 {close}마리" : "")}; 가장 가까운 적이 약 {gain:F1}칸 더 멀어짐), 적이 다시 다가오면 다른 열린 칸으로. 그동안 공격 안 함. 3초가 지나거나 {Settings().combatRange:F0}칸 안에 적이 없어지거나 더 멀어질 칸이 없으면 끝(언제든 다른 행동으로 바꿀 수 있음). {AIVitals.AwayNote(e.id)} {TakenNote(e.id, AIVitals.Defense(server, player), o.maxHealth)}{Toward(o, awayHead)}" });
-                }
+                if (k != curKey && KeepAwaySkill.PickTile(server, player, 5f, out int2 to, out _, out _))
+                    lCombat.Add(new AICandidate { kind = "away", key = k, tile = to });
             }
             if (o.enemies.Count > 0)
             {
@@ -95,10 +88,8 @@ public static partial class AIBrain
                         || RetreatSkill.TryKnownWaypoint(server, tr, o.pos, objB, me, (me, rp.path), out _));
                     if (!openWay) rp = PlanC(server, player, spawn, out rwhy);
                     bool doorWay = !openWay && !needsWaypoint && baseIn && !meIn && rhow.kind == ReachKind.Door;
-                    string where = baseIn ? (meIn ? $"{rlabel} ({spawn.x},{spawn.y})" : $"기지 안으로 돌아가기 — 안쪽 칸 ({spawn.x},{spawn.y})") : $"{rlabel} ({spawn.x},{spawn.y})";
                     if (openWay || doorWay)
-                        lCombat.Add(new AICandidate { kind = "retreat", key = k, tile = spawn, targetLabel = rlabel, retreatInside = baseIn, retreatRoute = (me, openWay ? rp.path : null), progress = AIBaseGuard.CountsAsGoalProgress("retreat"),
-                            desc = $"물러나기(싸움을 떠남) — {where}까지 {(openWay ? $"{(rp.partial ? "열린 아는 첫 구간" : "열린 아는 길")} {rp.path.Count}칸, 예상 약 {rp.EstimatedSeconds:F0}초{(rp.partial ? "(어림한 나머지 포함)" : "")}" : $"{AIBaseGuard.ReachText(rhow, false)}, 예상 약 {math.max(1, rhow.steps) / AIBody.WalkSpeed:F0}초")}. 가는 동안 공격·목표 일 안 함. {(baseIn ? "기지 안쪽에 들어간 뒤 " : "")}10칸 안에 보이는 적이 2초 없으면(4칸 이상 움직인 뒤) 또는 도착하면 멈춤.{Toward(o, openWay && rp.path.Count > 0 ? rp.path[math.min(AIHeading.HeadAt, rp.path.Count - 1)] : spawn)}{(openWay ? rp.FarNote(false) : "")}{(homeWay && !ReferenceEquals(rp, walk) ? $" 목표 쪽 아는 땅 끝 ({walk.gate.x},{walk.gate.y})은 막다른 곳({walk.frontWords})이라 위 길은 집 거리 지도의 열린 길(물러나기가 실제로 걷는 길)." : "")}" });   // 모드성능 S4: a far retreat point — the first leg here (the walk itself reads the home map)
+                        lCombat.Add(new AICandidate { kind = "retreat", key = k, tile = spawn, targetLabel = rlabel, retreatInside = baseIn, retreatRoute = (me, openWay ? rp.path : null), progress = AIBaseGuard.CountsAsGoalProgress("retreat") });   // 모드성능 S4: a far retreat point — the first leg here (the walk itself reads the home map)
                     else blocks.Add($"{(baseIn ? "기지 안으로 물러나기" : "코어로 물러나기")} ({spawn.x},{spawn.y}): {(walk != null && walk.ShutLeg ? $"열린 길 없음(아는 땅 끝 ({walk.gate.x},{walk.gate.y})에서 막힘: {walk.frontWords})" : hasOpenPlan ? "지금 걸음을 시작할 아는 구간 없음" : rp == null ? rwhy : $"열린 길 없음({rp.BlockCount()})")}{(baseIn ? $"; {AIBaseGuard.ReachText(rhow, false)}" : "")}");
                     // crossfill2 (사용자 결정 2026-11-25 "물러나기 할때도 필요하면 메우면서 가는게 빠르면 그렇게"): the retreat that fills
                     // water / pits (no wall mined, nothing broken: digFillOnly) when that way's time (the fills counted: EstimatedSeconds) is shorter than
@@ -107,13 +98,10 @@ public static partial class AIBrain
                     {
                         // crossfill2 검수5 M3: the same rule — a pocket's leg goes back to its old edge leg when that mines and breaks nothing
                         // (the fill walk takes the same: TunnelSkill.NextStep); none: the pocket's leg stays (it fills on to the known ground's end and
-                        // looks again there — the facts said, FarNote). Far leg off: the plan as before
+                        // looks again there). Far leg off: the plan as before
                         var fp = (openWay ? PlanC(server, player, spawn, out _) : rp)?.RetreatLeg;
                         if (TunnelPlan.FillRetreat(fp, openWay ? rp : null))   // (crossfill2 F2: the same rule, run by merge-search crossfill C10)
-                        {
-                            lCombat.Add(new AICandidate { kind = "dig", key = $"dig:{spawn.x},{spawn.y}", tile = spawn, targetLabel = rlabel, digFillOnly = true, progress = AIBaseGuard.CountsAsGoalProgress("retreat"),
-                                desc = $"{AICombatMode.FillRetreatName} — {where}까지 길 {fp.path.Count}칸, 예상 약 {fp.EstimatedSeconds:F0}초(메우는 시간 포함){(openWay ? $" — 걸어서 돌아가는 열린 길 {rp.path.Count}칸·약 {rp.EstimatedSeconds:F0}초보다 빠름" : " — 걸어서 가는 열린 길 없음")}. 물러날 곳에 닿을 때까지 걷고 메움(다른 행동을 고르면 멈춤). 메울 칸마다 그 앞에서 멈춰 서서 놓음(한 칸 약 0.5초).{(fp.ShutLeg || fp.shutEdge ? fp.FarNote(false) : "")}" });
-                        }
+                            lCombat.Add(new AICandidate { kind = "dig", key = $"dig:{spawn.x},{spawn.y}", tile = spawn, targetLabel = rlabel, digFillOnly = true, progress = AIBaseGuard.CountsAsGoalProgress("retreat") });
                     }
                 }
             }

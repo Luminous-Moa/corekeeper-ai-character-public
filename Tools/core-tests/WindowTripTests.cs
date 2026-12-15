@@ -212,9 +212,9 @@ public static class WindowTripTests
             bool wired = !tun.Contains("AITripMemory") && !tsk.Contains("AITripMemory") && tsk.Contains("AIWayLayer.Memory.NoteTripStop(_target, _trip.At, _trip.BestAt, _trip.Best, stop, Key);")
                 && tsk.Contains("internal static string TripMemoryNote(World server, int2 target) => AIWayLayer.Memory.TripNote(target);")
                 && tsk.Contains("if (result == \"done\") AIWayLayer.Memory.Arrived(_target);")
-                && cand.Contains("c.desc += plan?.FarNote() ?? \"\";") && cand.Contains("c.desc += TunnelSkill.TripMemoryNote(server, c.tile);")
-                && tun.Contains("그 뒤 약 {estRestTiles}칸은 가로세로 칸 수로 어림") && !tun.Contains("직선 거리로 어림") && !tsk.Contains("직선 거리로 어림")
-                && comb.Contains("rp.partial ? \"열린 아는 첫 구간\" : \"열린 아는 길\"") && comb.Contains("{rp.path.Count}칸, 예상 약 {rp.EstimatedSeconds:F0}초") && !comb.Contains("rp.path.Count / AIBody.WalkSpeed")
+                && !cand.Contains("plan?.FarNote()") && cand.Contains("TunnelSkill.TripMemoryNote(server, c.tile);") && !cand.Contains("c.desc += TunnelSkill.TripMemoryNote(")
+                && !tun.Contains("직선 거리로 어림") && !tsk.Contains("직선 거리로 어림")
+                && !comb.Contains("rp.path.Count / AIBody.WalkSpeed")
                 && exp.Split("float secs = plan.EstimatedSeconds;").Length == 2 && !exp.Contains("plan.path.Count / WalkTilesPerSecond");
             bool whole = tun.Contains("public float EstimatedSeconds => AIMoveEstimate.Seconds(path.Count + (partial ? estRestTiles : 0) + fills.Count * (AIFillCross.FillCost - 1), totalHits);");   // (crossfill2 X8: + the fill tiles; none: as before)
             Program.Check(note.Contains("1분 전 (12,5)에서 멈춤 — 먼 목표 (200,0)까지") && note.Contains("(29,0)") && !note.Contains("멤버 공용") && other == "" && whole && wired,
@@ -226,7 +226,7 @@ public static class WindowTripTests
             string tun = S("AITunnel.cs") + "\n" + S("AITunnel.Batch.cs") + "\n" + S("AITunnel.Job.cs"), tsk = S("AITunnelSkill.cs"), cand = S("AIBrain.Candidates.cs"), home = S("AIHomePath.cs"), flee = S("AICombatScriptSkill.Flee.cs"), dec = S("AIDecisions.cs"), prep = S("AIBrain.Preparation.cs");
             bool window = tun.Contains("batch.WinLo, batch.WinHi, Cost,") && tun.Contains("(batch.Start.x, batch.Start.y), batch.WinLo, batch.WinHi,") && tun.Contains("new AITunnelSearch.FindAvoidingEdgeJob((batch.Start.x, batch.Start.y), (target.x, target.y),\n                batch.WinLo, batch.WinHi,")
                 && !tun.Contains("(int.MinValue, int.MinValue), (int.MaxValue, int.MaxValue), Cost") && !tsk.Contains("(int.MinValue, int.MinValue), (int.MaxValue, int.MaxValue), Cost") && tun.Contains("if (found == null && batch.WindowRadius > 0 && WindowLeg()) { phase = 11; break; }");   // farleg F0: the front scan stepped
-            bool texts = cand.Contains("c.desc += plan?.FarNote() ?? \"\";") && tsk.Contains("if (_openIsEnough && !plan.partial && plan.staleOpen == 0)") && prep.Contains("window={job.WindowR} far={job.FarPlans}") && !dec.Contains("\"window.off\"");
+            bool texts = !cand.Contains("plan?.FarNote()") && tsk.Contains("if (_openIsEnough && !plan.partial)") && prep.Contains("window={job.WindowR} far={job.FarPlans}") && !dec.Contains("\"window.off\"");
             bool worker = home.Contains("Run(AIPathLane.Combat, _combat, server, ref over);\n        Run(AIPathLane.Walk, _walk, server, ref over);\n        Run(AIPathLane.Background, _bg, server, ref over);")
                 && tsk.Contains("if (!TryPlan(server, player, out plan, out string why)) return true;")                && tsk.Contains("if (!walkedOn && !TripLeg(server, player, plan)) return TripStop(server, player);") && tsk.Contains("MaybeAhead(server, player);")
                 && flee.Contains("AIPrepBudget.Combat(AIBrain.PreparationBudgetMs)") && !flee.Contains("AITunnel.Plan(server, player, rp,");

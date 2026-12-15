@@ -141,7 +141,8 @@ public static class SmeltOverlapTests
             && !Between(Src(Path.Combine("Core", "AIPlanRules.cs")), "public void Set(string source, IList<PlanStep> steps)", "\n    }\n").Contains("Batches"),
             "SD-W5 (M7c) the batches (what was deferred) are cleared by the planner's Reset only — not by a new plan or K1's reset");
         Program.Check(Src("AIReportGather.cs").Contains("F.SmeltDeferredRows = AIPlanner.CaptureSmeltDeferred(server, player);")
-            && rp.Contains("AIReportWorld.SmeltDeferredField(f.World, Esc)")
+            && rp.Contains("AIReportFourZone.Render(input)")
+            && Src(Path.Combine("Core", "AIReportFourZone.cs")).Contains("AIReportWorld.SmeltDeferredField(input.World, esc)")
             && Src(Path.Combine("Core", "AIReportWorld.cs")).Contains("\\\"smelt_deferred\\\":")
             && Between(so, "internal static List<SmeltDeferredRowFact> CaptureSmeltDeferred(", "\n    }\n").Contains("if (!SmeltDeferOn) return rows;")
             && Between(so, "internal static List<SmeltDeferredRowFact> CaptureSmeltDeferred(", "\n    }\n").Contains("PlanTakesSmelt(b.Station, b.Output, b.TakeStep)"),

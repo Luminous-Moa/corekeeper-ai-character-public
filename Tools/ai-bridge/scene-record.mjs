@@ -96,6 +96,7 @@ function memOf(ctx, recvAt, travel) {
 
 // o (plan.mjs): {body, recvAt, member, name, ctx, joinEnd, memTime, memoryIndex, select: {on, error, switches, recall, hostName,
 // log}, blocks: {index, pf, front, lastjoin, lastjoinIn, failCarried, searchNote, lasting, resultChain}, out: {brief, turn, sys_hash}}
+// Preserves raw body fields intact.
 export function sceneOf(o, bridge, { travel = false } = {}) {
   const { body, recvAt, ctx, blocks: b, select: s } = o;
   const { mem_state, mem_cut } = memOf(ctx, recvAt, travel);
@@ -103,7 +104,7 @@ export function sceneOf(o, bridge, { travel = false } = {}) {
   const frozen = [b.front && 'front', widened && b.index && 'index', widened && b.pf && 'pf'].filter(Boolean);
   return {
     v: 2, at: new Date(recvAt).toISOString(), recvAt, member: o.member, name: o.name, world: body.world, report_id: body.report_id,
-    goal_rev: body.goal_rev, trigger: body.report?.trigger,
+    goal_rev: body.goal_rev, trigger: body.report?.wake?.trigger,
     bridge,
     body,
     select_in: { on: s.on, error: s.error, switches: s.switches, memoryIndex: o.memoryIndex, memTime: o.memTime, joinEnd: o.joinEnd, links: { ...LINKS },

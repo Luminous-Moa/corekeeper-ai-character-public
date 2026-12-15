@@ -136,7 +136,7 @@ public static partial class AIMemSql
         {
             var pkg = AIMemCatalogImport.FromFolder(Path.Combine(Root, AIMemCatalogImport.Folder), out string why);
             if (pkg == null) { AIPlayerSpikeMod.Log($"MEMSQL: no game-knowledge catalog package ({why}): the database's catalog stays not ready"); return; }
-            pkg.GameVersion = Application.version;   // a package of another game version is not imported or made active
+            pkg.GameVersion = Application.version;   // a version mismatch warns but still allows import and activation
             long n = AIMemFeed.PostCatalog(_writer, pkg);
             AIPlayerSpikeMod.Log($"MEMSQL: catalog {pkg.CatalogId} posted for import / activation (#{n}; checked and imported by the writer thread)");
         }

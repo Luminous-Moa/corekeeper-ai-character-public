@@ -5,15 +5,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { mkTemp } from '../../test-tmp.mjs';
 import { scriptsOf, renderWrites, READ_NAME, CREATES } from '../rereads.mjs';
 import { metrics, judge } from '../metrics.mjs';
 import { makePrompt as p } from './test-inputs.mjs';
 
 const S = 'Assets/AIPlayerSpike/Scripts';
 const tree = (files) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage2-'));
+  const root = mkTemp('pc-stage2-');
   for (const [f, t] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), t); }
   return root;
 };
@@ -55,7 +55,7 @@ test('stage rules: the rule words; metrics at stage 2 judges (a)(b) by the words
   assert.equal(judge('down', 3, 2), 'pass'); assert.equal(judge('down', 3, 3), 'fail'); assert.equal(judge('not_up', 3, 3), 'pass');
   assert.equal(judge('zero_kept', 0, 0), 'pass'); assert.equal(judge('zero_kept', 0, 1), 'fail'); assert.match(judge('zero_kept', 2, 0), /^person/);
   assert.equal(judge('zero_or_down', 2, 1), 'pass'); assert.equal(judge('record', 1, 9), 'record');
-  const run = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-metrics2-'));
+  const run = mkTemp('pc-metrics2-');
   const sc = (id, o, n, chunks) => { const d = path.join(run, 'prompts', id); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'old.txt'), p(o)); fs.writeFileSync(path.join(d, 'new.txt'), p(n)); if (chunks) fs.writeFileSync(path.join(d, 'meta.json'), JSON.stringify({ id, brief_chunks: chunks })); };
   // s1: the ended job differs from recent[0] in the old prompt, not in the new; s2: the goal text said twice in the old one only
   sc('s1', { last_ended: { text: '구리 광석(CopperOre) 5개 모으기', ago_s: 3 }, goal_now: { text: '탐험' }, experience: { recent: ['방금 home(LLM) → 완료, 3초'] } },
@@ -69,7 +69,7 @@ test('stage rules: the rule words; metrics at stage 2 judges (a)(b) by the words
   assert.deepEqual(m.facts_record, {}, 'stage 2 records no fact by its places alone');
   assert.deepEqual(m.lost.map((x) => x.scene + ' ' + x.lost), ['s1 ended.when/gather:CopperOre:5'], 'the ended job of s1 changed (a plan.short on the new side only is not lost)');
   // stage 2 allows no loss: a plan.short the old prompt had and the new one has not is lost
-  const run2 = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-metrics2-lost-')), d2 = path.join(run2, 'prompts', 's3');
+  const run2 = mkTemp('pc-metrics2-lost-'), d2 = path.join(run2, 'prompts', 's3');
   fs.mkdirSync(d2, { recursive: true });
   fs.writeFileSync(path.join(d2, 'old.txt'), p({ goal_now: { text: '탐험' }, plan: { now: 'x', short: '계획 재료 부족 예상: x' } }));
   fs.writeFileSync(path.join(d2, 'new.txt'), p({ goal_now: { text: '탐험' }, plan: { now: 'x' } }));

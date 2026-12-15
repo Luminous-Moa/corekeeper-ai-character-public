@@ -78,13 +78,26 @@ export async function driveF7(T, kg, bridge = new URL('../', import.meta.url)) {
       },
     });
     if (prefetch) {
-      await plan({ member: 'claude', world, report_id: rid - 1, goal_rev: 1, report: { trigger: 'periodic' } });
+      await plan({ member: 'claude', world, report_id: rid - 1, goal_rev: 1, report: { wake: { trigger: 'periodic' }, timeline: [], state: { work: { goal_now: { text: '없음', by: 'none' } }, body: { me: { hp: '100/100', tile: '0,0' } }, world: {} }, recent: {} } });
       warming = false;
     }
-    const report = { trigger: 'host_said', host_order: { id: 1, text: area?.text ?? '@Claude 네가 거둔 자리에 다시 심어 줘', ago_s: 2, state: '받음' },
-      host_orders_open: [], me: { tile: '6,-11', hp: '124/124' }, last_answer_rejected: null, ...(area ? { events: [area.evidence] } : {}) };
+    const report = {
+      wake: { trigger: 'host_said' },
+      timeline: area ? [{ kind: 'event', seq: 1, ago_s: 1, text: area.evidence }] : [],
+      state: {
+        work: {
+          goal_now: { text: '없음', by: 'none' },
+          host_orders: [{ id: 1, text: area?.text ?? '@Claude 네가 거둔 자리에 다시 심어 줘', active: true, ago_s: 2, state: '받음' }],
+        },
+        body: { me: { tile: '6,-11', hp: '124/124' } },
+        world: {},
+      },
+      recent: {},
+    };
+    const gf = goalFrom(report, area?.eventFailRefs ? { shown_fail_refs: area.eventFailRefs } : {});
+    const ef = eventsFrom(report);
     const body = { member: 'claude', world, report_id: rid, goal_rev: 1, report,
-      goal_facts: goalFrom(report), events_facts: eventsFrom(report), vitals_facts: vitalsFrom(report) };
+      goal_facts: gf, events_facts: ef, vitals_facts: vitalsFrom(report) };
     const { out } = await plan(body);
     const f = lines(path.join(root, 'fail-recheck.jsonl')).find(l => l.report_id === rid), auto = lines(path.join(root, 'front.jsonl')).at(-1);
     const turn = turns[direct ? 1 : 0] || '', first = turns[0] || '';
@@ -135,5 +148,8 @@ export async function driveF7(T, kg, bridge = new URL('../', import.meta.url)) {
   await check(75, { area: { ...seed, events: [...seed.events, chat], queries: [success, { q: 'follow', id: 'e:547' }, rule] } });
   await check(76, { area: { ...seed, queries: [success, { q: 'follow', id: 'e:546' }, rule] } });
   await check(77, { area: { ...seed, queries: [success, { q: 'follow', id: 'e:543' }, rule] }, safe: true });
+  await check(78, { area: { ...seed, text: '@Claude 심기 RootSeed 2칸이라고 했어?',
+    evidence: '목표 막힘: 농사 심기 RootSeed · where=rect:9,-6,10,-4 — 범위 안 심을 빈 칸 0(한 칸 제외, Crystal)',
+    eventFailRefs: [{ id: 545 }] } });
   return cases;
 }

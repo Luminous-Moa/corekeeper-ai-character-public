@@ -26,7 +26,7 @@ public static class CombatFleeTests
         string eventsSrc = Code(Src("AIPlanner.Events.cs"));
         Program.Check(loopSrc.Contains("public static void ObserveExecution(")
             && loopSrc.Contains("bool notifyUpper = false,")
-            && loopSrc.Contains("if (notifyUpper) AIPlanner.AddExecutionObservation(reason, S.ExecutionGoalRevision, S.ExecutionRun);")
+            && loopSrc.Contains("if (notifyUpper) AIPlanner.AddExecutionObservation(reason, S.ExecutionGoalRevision, S.ExecutionRun, isGoalCondition: false, obsSeq: seq);")
             && !eventsSrc.Contains("CancelPendingSkillObservations")
             && brainSrc.Contains("S._needSkillName = \"\";")
             && loopSrc.Contains("internal static void AppendNeedReason(string reason, bool useGuardJoin = false)")

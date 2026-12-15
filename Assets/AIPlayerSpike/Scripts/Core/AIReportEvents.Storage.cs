@@ -38,7 +38,8 @@ public enum StorageEventKind
     DepositOverflow = 31,
     StoreNoRoom = 32,
     TidyNoChest = 33,
-    UnusedChestAssigned = 34
+    UnusedChestAssigned = 34,
+    TidyQuickStack = 35
 }
 
 public sealed class BaseWidenStoreNoChestPayload : IEventPayload
@@ -213,7 +214,6 @@ public sealed class BlockRefillTakeEntry
 {
     public string Item { get; }
     public int Before { get; }
-    public int After { get; }
     public int Count { get; }
     public int X { get; }
     public int Y { get; }
@@ -222,7 +222,6 @@ public sealed class BlockRefillTakeEntry
     {
         Item = item ?? "";
         Before = before;
-        After = before + count;
         Count = count;
         X = x;
         Y = y;
@@ -546,8 +545,30 @@ public sealed class UnusedChestAssignedPayload : IEventPayload
     }
 }
 
+// one round of the base quick stack: what left the bag, the chests it was seen in, and what was not seen to land
+public sealed class TidyQuickStackPayload : IEventPayload
+{
+    public int Kinds { get; }
+    public int Count { get; }
+    public int Chests { get; }
+    public int UnknownKinds { get; }
+    public int UnknownCount { get; }
+
+    public TidyQuickStackPayload(int kinds, int count, int chests, int unknownKinds, int unknownCount)
+    {
+        Kinds = kinds;
+        Count = count;
+        Chests = chests;
+        UnknownKinds = unknownKinds;
+        UnknownCount = unknownCount;
+    }
+}
+
 public sealed partial class EventRecord
 {
+    public static EventRecord StorageTidyQuickStack(int kinds, int count, int chests, int unknownKinds, int unknownCount, long unix = 0, int goalRev = 0)
+        => new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, subKind: (int)StorageEventKind.TidyQuickStack, payload: new TidyQuickStackPayload(kinds, count, chests, unknownKinds, unknownCount));
+
     public static EventRecord StorageBaseWidenNoChest(string item, int count, long unix = 0, int goalRev = 0)
         => new EventRecord(EventKind.StorageEvent, unix: unix, goalRev: goalRev, subKind: (int)StorageEventKind.BaseWidenStoreNoChest, payload: new BaseWidenStoreNoChestPayload(item, count));
 
@@ -872,6 +893,11 @@ public static partial class AIReportEvents
             {
                 var p = ev.Payload as UnusedChestAssignedPayload;
                 return p == null ? "" : $"unused: 빈 상자 {p.X},{p.Y}을(를) {p.Role.Text} 상자로 정함(안 쓰는 장비 모음, 누구나 꺼내 씀)";
+            }
+            case StorageEventKind.TidyQuickStack:
+            {
+                var p = ev.Payload as TidyQuickStackPayload;
+                return p == null ? "" : AIQuickStackRules.EventText(p.Kinds, p.Count, p.Chests, p.UnknownKinds, p.UnknownCount);
             }
             default:
                 return "";

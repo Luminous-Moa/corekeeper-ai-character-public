@@ -198,21 +198,21 @@ ok(!('lines' in L0) && Array.isArray(L1.lines) && L1.lines.length === 10 && ev5.
 // ---------------------------------------------------------------- 6. the t sentence (D9): first call, brief
 console.log('6. the t sentence');
 const help = Q.QUERY_HELP?.t || '';
-const s0 = F.querySystem('Claude'), s1 = safe(() => F.querySystem('Claude', { time: true })), a0s = F.querySystemAll('Claude'), a1s = safe(() => F.querySystemAll('Claude', { time: true }));
+const a0s = F.querySystemAll('Claude'), a1s = safe(() => F.querySystemAll('Claude', { time: true }));
 const whenLine = (s) => s.split('\n').find((l) => l.startsWith('- {"q": "when"')) || '';
-ok(help.length > 40 && help.includes('절대 시각만') && help.includes('목차 머리의 지금 시각') && !s0.includes(help) && !a0s.includes(help) && whenLine(s1).endsWith(`. ${help}`) && whenLine(a1s).endsWith(`. ${help}`)
-  && s1.replace(`. ${help}`, '') === s0 && a1s.replace(`. ${help}`, '') === a0s, 'QUERY_SYS_1111 / QUERY_SYS_ALL: the when line ends with QUERY_HELP.t only with time; without it the same bytes', whenLine(a1s));
+ok(help.length > 40 && help.includes('절대 시각만') && help.includes('목차 머리의 지금 시각') && !a0s.includes(help) && whenLine(a1s).endsWith(`. ${help}`)
+  && a1s.replace(`. ${help}`, '') === a0s, 'QUERY_SYS_ALL: the when line ends with QUERY_HELP.t only with time; without it the same bytes', whenLine(a1s));
 const brief = fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8'), b1 = safe(() => Q.withTimeHelp(brief, '- when ago_min:'));
 ok(typeof b1 === 'string' && b1 !== brief && (b1.split('\n').find((l) => l.startsWith('- when ago_min:')) || '').endsWith(`. ${help}`) && b1.replace(`. ${help}`, '') === brief && b1.split(help).length === 2, 'brief.md: the when line gets the sentence once (bridge.mjs briefMode with MEM_TIME), the rest the same');
 { // the prompt selection splits the brief with the sentence as it does without (bridge.mjs gives it briefMode's text)
   const { createSelector } = await import('../select.mjs');
   const raw = brief.replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, '$1').replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, '');
   const s0 = createSelector({ game, briefRaw: raw }), s1 = createSelector({ game, briefRaw: safe(() => Q.withTimeHelp(raw, '- when ago_min:')) });
-  const sel = (s) => safe(() => s.select({ report: { trigger: 'host_said', chat: [{ host: true, from: 'Luminous', text: '@Claude 어제 뭐 했어?' }] }, name: 'Claude', recall: true }).brief) || '';
+  const sel = (s) => safe(() => s.select({ report: { wake: { trigger: 'host_said' }, timeline: [{ kind: 'chat', id: 1, host: true, from: 'Luminous', text: '@Claude 어제 뭐 했어?' }] }, name: 'Claude', recall: true }).brief) || '';
   ok(s0.brief.ok && s1.brief.ok && !sel(s0).includes(help) && sel(s1).includes(help) && sel(s1).replace(`. ${help}`, '') === sel(s0), 'prompt selection: the brief with the t sentence splits as before; the selected brief = the old one plus the sentence');
 }
-const sysOn = F.queryParts(on, 'Claude', '구리 어디서 캤어?', { all: true }).system, sysOff = F.queryParts(off, 'Claude', '구리 어디서 캤어?', { all: true }).system;
-ok(sysOn.includes(help) && !sysOff.includes(help) && F.queryParts(on, 'Claude', 'x', {}).system.includes(help) && F.situationParts(on, 'Claude', { trigger: 'goal_done' }).system.includes(help), 'the front\'s parts follow ctx.memTime (speech old / new, situation)');
+const sysOn = F.queryParts(on, 'Claude', '구리 어디서 캤어?').system, sysOff = F.queryParts(off, 'Claude', '구리 어디서 캤어?').system;
+ok(sysOn.includes(help) && !sysOff.includes(help) && F.situationParts(on, 'Claude', { wake: { trigger: 'goal_done' } }).system.includes(help), 'the front\'s parts follow ctx.memTime (speech, situation)');
 ok(F.queryParts(on, 'Claude', 'x', { all: true }).turn.startsWith('지금 11/24(화) 14:02\nmemory_index ('), 'the first-call turn starts with the index\'s now line (on)');
 
 // ---------------------------------------------------------------- 7. plan.mjs: ctx.memTime and plan.jsonl
@@ -226,7 +226,7 @@ const runPlan = async (memTime) => {
   // plan.mjs measures the deadline with the wall clock (Date.now() - recvAt): hold the clock at NOW for this call, or the
   // fixed NOW is minutes old by the time the test runs, the deadline is hit and the model is never asked
   const realNow = Date.now; Date.now = () => NOW;
-  let r; try { r = await plan({ member: 'claude', world: W, report_id: 1, goal_rev: 1, report: { trigger: 'goal_done' } }, NOW); } finally { Date.now = realNow; }
+  let r; try { r = await plan({ member: 'claude', world: W, report_id: 1, goal_rev: 1, report: { wake: { trigger: 'goal_done' } } }, NOW); } finally { Date.now = realNow; }
   return { r, log: logs.at(-1), turn: turns[0] || '' };
 };
 const pNone = await runPlan(undefined), pOff = await runPlan(false), pOn = await runPlan(true);
@@ -277,8 +277,8 @@ const LOGS2 = path.join(ROOT, 'logs'); fs.mkdirSync(LOGS2, { recursive: true });
 const frontBlock = async (time) => {
   const c = M.context({ root: ROOT, world: W, member: 'gemini', game, tile: null }); c.recvAt = NOW; if (time) c.memTime = true;
   const f = F.createFront({ logsDir: LOGS2, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_N: 'about:5' }, cfg: { memTimeCut: { top: 2, bins: 3 } }, gate: async () => ({ ok: true, pPast: 0.9, pGame: 0, ms: 1, ps: { past: 0.9 } }), call: async () => ({ ok: true, text: JSON.stringify({ recall: [{ q: 'about', target: 'o:3050' }] }), ms: 5, err: '' }) });
-  const rep = { trigger: 'host_said', chat: [{ from: 'Luminous', host: true, new: true, text: '@Gemini 동굴인이랑 언제 싸웠지?' }] };
-  return (await f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 1, ctx: c, report: rep, goalFacts: goalFrom(rep), eventsFacts: eventsFrom(rep) })).block;
+  const rep = { wake: { trigger: 'host_said' }, timeline: [{ kind: 'chat', id: 1, from: 'Luminous', host: true, new: true, text: '@Gemini 동굴인이랑 언제 싸웠지?' }] };
+  return (await f.run({ member: 'gemini', name: 'Gemini', world: W, reportId: 1, ctx: c, report: rep, goalFacts: goalFrom(rep), eventsFacts: eventsFrom(rep, {}, { member: 'gemini' }) })).block;
 };
 const bOff = await frontBlock(false), bOn = await frontBlock(true);
 const ids = (b) => [...b.matchAll(/^\[e:(\d+)\]/gm)].map((m) => +m[1]);
@@ -324,7 +324,7 @@ console.log('9. bridge.mjs');
     const child = spawn(process.execPath, [path.join(HERE, '..', 'bridge.mjs')], { env: { ...base, AI_BRIDGE_HOME: ROOT, AI_BRIDGE_PORT: '0', AI_BRIDGE_CONFIG: path.join(ROOT, `cfg-${name}.json`), AI_BRIDGE_FAKE_CHAT: path.join(ROOT, 'fake.mjs'), MEM_FRONT: '0', AI_BRIDGE_MEMBERS: 'claude', AI_BRIDGE_LOGS: BL, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     let text = ''; child.stdout.on('data', (d) => (text += d)); child.stderr.on('data', (d) => (text += d));
     const port = await new Promise((r) => { const t = setInterval(() => { const m = /listening on http:\/\/127\.0\.0\.1:(\d+)/.exec(text); if (m) { clearInterval(t); r(+m[1]); } }, 50); setTimeout(() => { clearInterval(t); r(0); }, 30000); });
-    const body = JSON.stringify({ member: 'claude', world: W, report_id: 3, goal_rev: 1, report: { trigger: 'goal_done' } });
+    const body = JSON.stringify({ member: 'claude', world: W, report_id: 3, goal_rev: 1, report: { wake: { trigger: 'goal_done' } } });
     const reply = port ? await new Promise((resolve) => { const req = http.request({ host: '127.0.0.1', port, path: '/v1/plan', method: 'POST', headers: { 'Content-Type': 'application/json' } }, (res) => { let t = ''; res.on('data', (d) => (t += d)); res.on('end', () => { try { resolve(JSON.parse(t)); } catch { resolve(null); } }); }); req.on('error', () => resolve(null)); req.end(body); }) : null;
     if (child.exitCode == null && child.signalCode == null) { const gone = new Promise((r) => child.once('exit', r)); child.kill(); await gone; }
 if (process.env.MEMTIME_DBG) console.log(name, port, text.slice(0, 1500));
@@ -333,13 +333,11 @@ if (process.env.MEMTIME_DBG) console.log(name, port, text.slice(0, 1500));
     return { port, ok: !!reply?.ok, text, seen, pl };
   };
   const helpN = (s) => (s || '').split(help).length - 1;
-  // memTime ON by default (2026-11-25, user "기본으로 켜자"): nothing set — on; MEM_TIME=0 or config memTime:false — off; MEM_TIME=1 wins over config false
-  const b0 = await boot('none', {}), b1 = await boot('env1', { MEM_TIME: '1' }, { memTime: false }), b2 = await boot('cfgoff', {}, { memTime: false }), b3 = await boot('env0', { MEM_TIME: '0' }, { memTime: true });
-  const isOn = (b) => b.ok && /memory time ON/.test(b.text) && helpN(b.seen?.brief) === 1 && /^지금 \d+\/\d+\([^)]\) \d\d:\d\d\nmemory_index \(/m.test(b.seen?.turn || '') && b.pl?.mem_time === true;
-  const isOff = (b) => b.ok && !/memory time/.test(b.text) && helpN(b.seen?.brief) === 0 && !/^지금 \d+\/\d+\(/m.test(b.seen?.turn || '') && b.pl && !('mem_time' in b.pl);
-  ok(b0.port > 0 && isOn(b0) && isOn(b1) && isOff(b2) && isOff(b3) && b2.seen.brief === b3.seen.brief && b0.seen.brief.replace(`. ${help}`, '') === b3.seen.brief,
-    'bridge.mjs (port 0): memTime on by default — nothing set: on (the start line, the sentence once in the brief, the index now line in the turn, mem_time); MEM_TIME=0 or config memTime:false: off (no start line, no sentence, no now line, no mem_time); MEM_TIME=1 wins over config memTime:false', `${[b0, b1, b2, b3].map((b) => `${b.port}/${b.ok}/${helpN(b.seen?.brief)}/${b.pl?.mem_time}`).join(' ')}
-${b1.text.slice(-400)}`);
+  const b0 = await boot('none', {}), b1 = await boot('cfgoff', {}, { memTime: false }), b2 = await boot('env0', { MEM_TIME: '0' }, {});
+  const isOn = (b) => b.ok && helpN(b.seen?.brief) === 1 && /^지금 \d+\/\d+\([^)]\) \d\d:\d\d\nmemory_index \(/m.test(b.seen?.turn || '') && b.pl?.mem_time === true;
+  ok(b0.port > 0 && isOn(b0) && isOn(b1) && isOn(b2) && b0.seen.brief === b1.seen.brief && b0.seen.brief === b2.seen.brief,
+    'bridge.mjs (port 0): memTime always on (the sentence once in the brief, the index now line in the turn, mem_time)', `${[b0, b1, b2].map((b) => `${b.port}/${b.ok}/${helpN(b.seen?.brief)}/${b.pl?.mem_time}`).join(' ')}
+${b0.text.slice(-400)}`);
 }
 
 fs.rmSync(ROOT, { recursive: true, force: true });

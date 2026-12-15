@@ -90,6 +90,14 @@ public static class FollowScriptTests
     static List<MoveRow> Rows(params MoveRow[] r) => new List<MoveRow>(r);
     static string KeyOf(List<MoveRow> rows, MovePick p) => p.Index < 0 ? "none" : rows[p.Index].Key;
 
+    // the follow step's progress from one look to a later one by the state's own judgement (MoveRunState.FollowProgress), the
+    // first look as the anchor and as the nearest line so far
+    static bool FollowProgressed(MoveRunFacts first, MoveRunFacts later)
+    {
+        float line = (float)Math.Sqrt((first.X - first.HostX) * (first.X - first.HostX) + (first.Y - first.HostY) * (first.Y - first.HostY));
+        return MoveRunState.FollowProgress(first.X, first.Y, line, line, later.X, later.Y, later.HostX, later.HostY, later.HostKnown, later.HostNear, P, out _, out _);
+    }
+
     public static void Run()
     {
         RegistryAndFollowDigs();
@@ -104,7 +112,7 @@ public static class FollowScriptTests
     static void RegistryAndFollowDigs()
     {
         bool regOk = MoveStepRules.It.Owns(GoalKind.Follow)
-            && AIStepScripts.For(GoalKind.Follow) == MoveStepRules.It
+            && StepAreaWiringTests.OwnerOf(GoalKind.Follow) == "move"
             && !MoveRunState.IsDest(GoalKind.Follow)
             && MoveRunState.StepWord(GoalKind.Follow) == "따라가기";
 
@@ -419,7 +427,7 @@ public static class FollowScriptTests
         {
             var ft = Facts(t, 0f, 0f, hostVisible: true, hostNear: true, hx: 1.5f, hy: 0f);
             var pk = stNear.Decide(Rows(HostWaitRow("wait:host:2")), ft, P);
-            if (stNear.StallSteps != 0 || pk.Replan || !MoveStepRules.It.Progress(stNear, fNear0, ft)) nearOk = false;
+            if (stNear.StallSteps != 0 || pk.Replan || stNear.NewProgressAt != t || !FollowProgressed(fNear0, ft)) nearOk = false;
         }
         nearOk = nearOk && Math.Abs(stNear.NewProgressAt - 220f) < 0.01f;
 
@@ -435,7 +443,7 @@ public static class FollowScriptTests
             var ft = Facts(t, step * 2f, 0f, hostVisible: true, hx: 20f + step * 2f, hy: 0f, runningKey: "follow:2");
             var pk = st22.Decide(Rows(Ctl("continue", "follow:2"), Ctl("wait")), ft, P);
             if (step == 3)
-                ok22 &= st22.NewProgressAt == t && MoveStepRules.It.Progress(null, f22_0, ft);
+                ok22 &= st22.NewProgressAt == t && FollowProgressed(f22_0, ft);
             if (pk.Replan) ok22 = false;
             prevNew22 = st22.NewProgressAt;
         }
@@ -450,7 +458,7 @@ public static class FollowScriptTests
         {
             float t = step * 5f;
             var ft = Facts(t, step * 2f, 0f, hostVisible: true, hx: 20f + step * 3f, hy: 0f, runningKey: "follow:2");
-            if (step >= 3 && MoveStepRules.It.Progress(null, f23_0, ft)) prog23Match = false;
+            if (step >= 3 && FollowProgressed(f23_0, ft)) prog23Match = false;
             var pk = st23.Decide(Rows(Ctl("continue", "follow:2"), Ctl("wait")), ft, P);
             if (pk.Replan && pk.ReplanReason.Contains("진척 없이")) replanned23 = true;
         }
@@ -466,7 +474,7 @@ public static class FollowScriptTests
         {
             float t = step * 10f;
             var ft = Facts(t, step * 7f, 0f, hostVisible: true, hx: 20f + step * 8f, hy: 0f, runningKey: "follow:2");
-            bool pub = MoveStepRules.It.Progress(null, f78_0, ft);
+            bool pub = FollowProgressed(f78_0, ft);
             if (step <= 2 && !pub) prog78Match = false;
             if (step >= 3 && pub) prog78Match = false;
             var pk = st78.Decide(Rows(Ctl("continue", "follow:2"), Ctl("wait")), ft, P);
@@ -480,7 +488,7 @@ public static class FollowScriptTests
         stApp.Decide(Rows(FollowRow(), Ctl("wait")), fApp0, P);
         var fApp1 = Facts(5f, 0f, 0f, hostVisible: true, hx: 17f, hy: 0f, runningKey: "follow:2");
         stApp.Decide(Rows(Ctl("continue", "follow:2"), Ctl("wait")), fApp1, P);
-        bool okApp = Math.Abs(stApp.NewProgressAt - 5f) < 0.01f && MoveStepRules.It.Progress(null, fApp0, fApp1);
+        bool okApp = Math.Abs(stApp.NewProgressAt - 5f) < 0.01f && FollowProgressed(fApp0, fApp1);
 
         // DeferCommit preserves CatFollow, CatFollowBlock, CatFollowGrave when a fled spot is deferred.
         bool PreservesOnFled(MoveRunRow startRow, string expectCat)

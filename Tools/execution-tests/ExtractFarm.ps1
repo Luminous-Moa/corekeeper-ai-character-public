@@ -59,6 +59,7 @@ foreach ($decl in @(
     'static partial void RegisterFarmDestApproachArea\(',
     'private static void RegisterFarmApproachCandidate\(',
     'private static bool TryFarmApproach\(',
+    'internal static bool IsFarmWorkSkill\(',
     'private static DestApproachProbe FarmDestApproachProbe\(',
     'private static void FarmDestApproachOnEnter\(',
     'private static void FarmDestApproachOnHandback\(',

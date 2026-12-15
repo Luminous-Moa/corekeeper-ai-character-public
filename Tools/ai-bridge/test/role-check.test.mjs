@@ -15,7 +15,7 @@ let fails = 0, checks = 0;
 const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${String(extra).slice(0, 900)}` : ''}`); } else console.log(`  [OK] ${what}`); };
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'role-check-'));
 const HOST = '@Gemini 기지 설계는 네가 맡아', FARM = '@Gemini 앞으로 농사는 네가 맡아';
-const report = (text = HOST, extra = {}) => ({ trigger: 'host_said', host_order: { id: 3, text, ago_s: 1, state: '받음' }, host_orders_open: [], ...extra });
+const report = (text = HOST, extra = {}) => ({ wake: { trigger: 'host_said' }, state: { work: { host_orders: [{ id: 3, text, ago_s: 1, state: '받음', active: true }] } }, ...extra });
 
 console.log('1. the checker\'s texts');
 {
@@ -25,18 +25,24 @@ console.log('1. the checker\'s texts');
   ok(sys.includes('{"verdict": "가능" | "일부" | "불가능", "can": ') && sys.includes('## 참고 자료: 캐릭터 LLM이 고를 수 있는 목표') && sys.includes('[가능]') && sys.includes('[일부]') && sys.includes('[불가능]') && sys.trimEnd().endsWith('비추어 판정한다.'), 'the answer shape, then the list file: the goal kinds and the three groups');
   ok(sys.includes('- 기지 설계(구역·자리·캘 곳) {다른 쪽이 함: 별도 LLM 호출이 정함}') && sys.includes('- 놓인 물건 옮기기(재배치)') && /- 농사\(자기 밭/.test(sys) && sys.includes('- 낚시 {아무도 안 함') && sys.includes('"others": "다른 쪽" | "아무도" | ""'), 'the list names base design as done elsewhere, fishing as done by nobody, farming as 가능; the answer has others');
   const posCan = sys.indexOf('[가능]'), posPart = sys.indexOf('[일부]'), posNo = sys.indexOf('[불가능]');
-  const canBlock = sys.slice(posCan, posPart), noBlock = sys.slice(posNo);
-  ok(sys.includes('sleep(침대에서 자기)') && sys.includes('use(가방 물건 한 번 직접 쓰기)')
+  const canBlock = sys.slice(posCan, posPart), partBlock = sys.slice(posPart, posNo), noBlock = sys.slice(posNo);
+  ok(sys.includes('sleep(침대에서 자기)') && sys.includes('use(가방 물건 한 번 직접 쓰기)') && sys.includes('hunt(보스 사냥)')
     && canBlock.includes('- 침대에서 자기·쉬기(sleep:') && canBlock.includes('- 지정한 소모품·음식·물약·악기 한 번 쓰기(use:')
+    && canBlock.includes('- 보스 잡기(초반 지원 보스 8종:') && canBlock.includes('고름') && !partBlock.includes('- 보스 잡기')
     && canBlock.includes('연주 성공 보장과 평소 자동 먹기 시점 결정은 별개')
     && !noBlock.includes('침대에서 자기'),
-    'sleep and use appear in the goal list and [가능] (not [불가능]), distinguishing auto-eat timing and play success');
+    'sleep, use, and hunt appear in the goal list and [가능] (boss hunting promoted out of [일부])');
+  ok(sys.includes('look(상자 열어 내용 보기)') && sys.includes('sort_chest(상자 안 정렬)')
+    && canBlock.includes('- 상자를 열어 내용만 확인하기·상자 안 정렬(look·sort_chest: 상자 하나나 상자 구역을 가리킴 — 정렬 요청 뒤 칸 변화가 안 보이면 결과 모름)')
+    && !noBlock.includes('상자를 열어 내용만 확인하기') && !noBlock.includes('상자 안 정렬'),
+    'look and sort_chest appear in the goal list and [가능] (not [불가능]), with the unknown result of a sort said');
   ok(noBlock.includes('- 가방 정렬(가득 찼을 때 한 번·무덤 회수 때, 핫바 되돌림 포함) {다른 쪽이 함: 스크립트 자동}')
-    && noBlock.includes('- 근처·지정 상자 빠른 쌓기 {아무도 안 함: 현재 빠른 쌓기 지시·자동 실행 없음}')
-    && noBlock.includes('- 상자를 열어 내용만 확인하기·상자 안 정렬 {아무도 안 함: 독립 작업 없음}')
+    && noBlock.includes('- 본 기지 대기 중 근처 기지 상자 빠른 쌓기 {다른 쪽이 함: 스크립트 자동, 지킬 칸은 잠가 둠}')
+    && noBlock.includes('- 지정해서 시키는 빠른 쌓기(근처·지정 상자) {아무도 안 함: 빠른 쌓기 지시 없음}')
+    && !noBlock.includes('현재 빠른 쌓기 지시·자동 실행 없음')
     && noBlock.includes('- 가방 안 원하는 칸으로 직접 옮기기 {아무도 안 함: 임의 배치 기능 없음}')
     && !sys.includes('행동 판단기') && !sys.includes('아래층') && !sys.includes('P-137') && !sys.includes('P-138'),
-    'the four [불가능] inventory/chest lines separate bag sort (다른 쪽) from the three nobody items, with no legacy judge or stage-7 refs');
+    'the four [불가능] inventory/chest lines: bag sort and the waiting quick stack at the main base are done by the script (다른 쪽), a quick stack on request and bag slot moves by nobody; no legacy judge or stage-7 refs');
   ok(systemText('﻿a\r\nb\n\n') === systemText('a\nb'), 'the list is taken without a BOM, CRLF or trailing blank lines');
   ok(turnText('Gemini', [{ text: '기지 설계를 맡는다', kind: 'role', host_text: HOST }]) === `캐릭터: Gemini\n호스트의 말: "${HOST}"\n캐릭터가 적은 역할: "기지 설계를 맡는다"`, 'one item: the three lines');
   const two = turnText('Gemini', [{ text: 'a', kind: 'role', host_text: 'h' }, { text: 'b', kind: 'promise', host_text: '' }]);
@@ -69,8 +75,8 @@ console.log('3. the words to the member and what the kept answer did');
     && verdictLine({ text: '가방 자동 정렬을 맡는다', kind: 'role', host_text: '@Gemini 가방 정렬은 네가 맡아', ...bagSortRaw[0] }, 'Luminous')
       .endsWith('→ 이 일은 모드의 다른 기능이 맡으니 역할에는 네가 할 수 있는 부분만 적는다.'),
     'standalone bag sort verdict maps others="다른 쪽" to done-elsewhere without telling the host');
-  const boss = { text: '같이 보스를 잡는다', kind: 'promise', host_text: '보스 잡으러 가자', verdict: '일부', can: '보스 있는 곳으로 가기', others: 'none', why: '보스와는 싸우지 않는다' };
-  ok(verdictLine(boss, 'Luminous').endsWith('→ 못 맡는 부분을 say로 Luminous에게 알린다.') && verdictLine({ ...part, others: 'others' }).endsWith('→ 못 하는 부분은 모드의 다른 기능이 맡으니 역할에는 네가 할 수 있는 부분만 적는다.') && verdictLine({ ...boss, host_text: '' }) === '"같이 보스를 잡는다"(스스로 적음): 일부. 할 수 있는 부분: 보스 있는 곳으로 가기. 까닭: 보스와는 싸우지 않는다', 'done by nobody: the host is told; 일부 done elsewhere; done by nobody but of its own: nobody told');
+  const tunnel = { text: '동쪽으로 통로를 뚫는다', kind: 'promise', host_text: '동쪽으로 길 좀 내 줘', verdict: '일부', can: '바닥·다리 깔기', others: 'none', why: '지정한 선을 따라 벽 파기는 지원하지 않는다' };
+  ok(verdictLine(tunnel, 'Luminous').endsWith('→ 못 맡는 부분을 say로 Luminous에게 알린다.') && verdictLine({ ...part, others: 'others' }).endsWith('→ 못 하는 부분은 모드의 다른 기능이 맡으니 역할에는 네가 할 수 있는 부분만 적는다.') && verdictLine({ ...tunnel, host_text: '' }) === '"동쪽으로 통로를 뚫는다"(스스로 적음): 일부. 할 수 있는 부분: 바닥·다리 깔기. 까닭: 지정한 선을 따라 벽 파기는 지원하지 않는다', 'done by nobody: the host is told; 일부 done elsewhere; done by nobody but of its own: nobody told');
   const first = { decision: 'keep', say: '맡을게요', standing: [{ order_id: 3, kind: 'role', text: '기지 설계를 맡는다' }] };
   const t = reaskText(first, [it], 'Luminous');
   ok(t.startsWith('\n너의 앞선 답: {"decision":"keep"') && t.includes('"standing":[{"order_id":3') && t.includes('역할 검수 결과') && t.includes('- "기지 설계를 맡는다"(Luminous의 말') && t.includes('앞선 답은 아직 게임에 전해지지 않았고') && t.trimEnd().endsWith('recall은 쓰지 않는다.'), 'the re-ask: the first answer with its standing, the verdict lines, the facts, write it again', t);
@@ -228,10 +234,10 @@ console.log('11. the re-ask fails or comes back as a recall: the first answer st
 
 console.log('12. several new items in one answer, an item of the member\'s own, a promise');
 {
-  const first = { decision: 'keep', say: 's', standing: [{ order_id: 3, kind: 'role', text: '농사를 맡는다' }, { kind: 'promise', text: '호스트가 오면 같이 보스를 잡는다' }, { id: 's77', state: 'done' }] };
-  const d = await decide({ root: world('p12'), first, rep: report('@Gemini 농사 맡고, 내가 오면 보스 같이 잡자'), verdict: { items: [{ verdict: '가능', can: '', why: 'a' }, { verdict: '일부', can: '보스 잡을 준비', why: '보스와 싸우기는 전투 규칙이 정한다' }] }, second: first });
-  ok(d.seen.checker.length === 1 && d.seen.checker[0].turn.includes('캐릭터가 적은 것이 2개다') && d.seen.checker[0].turn.includes('캐릭터가 적은 약속: "호스트가 오면 같이 보스를 잡는다"'), 'one call for both; the state change is not sent');
-  ok(d.seen.chat[0].turn.includes('- "농사를 맡는다"(Luminous의 말') && d.seen.chat[0].turn.includes(': 가능.\n- "호스트가 오면 같이 보스를 잡는다"(스스로 적음): 일부. 할 수 있는 부분: 보스 잡을 준비. 까닭: 보스와 싸우기는 전투 규칙이 정한다\n'),'the re-ask lists every verdict; an item of its own does not tell the host', d.seen.chat[0].turn);
+  const first = { decision: 'keep', say: 's', standing: [{ order_id: 3, kind: 'role', text: '농사를 맡는다' }, { kind: 'promise', text: '주변 일반 몬스터를 먼저 선공해 사냥한다' }, { id: 's77', state: 'done' }] };
+  const d = await decide({ root: world('p12'), first, rep: report('@Gemini 농사 맡고, 주변 몹도 먼저 가서 다 잡아 줘'), verdict: { items: [{ verdict: '가능', can: '', why: 'a' }, { verdict: '일부', can: '몬스터 있는 곳으로 가기', why: '전투 규칙이 알아채지 않은 일반 적은 먼저 치지 않는다' }] }, second: first });
+  ok(d.seen.checker.length === 1 && d.seen.checker[0].turn.includes('캐릭터가 적은 것이 2개다') && d.seen.checker[0].turn.includes('캐릭터가 적은 약속: "주변 일반 몬스터를 먼저 선공해 사냥한다"'), 'one call for both; the state change is not sent');
+  ok(d.seen.chat[0].turn.includes('- "농사를 맡는다"(Luminous의 말') && d.seen.chat[0].turn.includes(': 가능.\n- "주변 일반 몬스터를 먼저 선공해 사냥한다"(스스로 적음): 일부. 할 수 있는 부분: 몬스터 있는 곳으로 가기. 까닭: 전투 규칙이 알아채지 않은 일반 적은 먼저 치지 않는다\n'),'the re-ask lists every verdict; an item of its own does not tell the host', d.seen.chat[0].turn);
   const s = d.state.members.gemini.standing;
   ok(s.length === 2 && !('check' in s[0]) && s[1].check.verdict === '일부' && d.log.outcome.join() === 'ok,kept' && d.log.verdicts.join() === '가능,일부', 'both kept; only the 일부 one carries its check', JSON.stringify(d.log));
 }

@@ -60,6 +60,73 @@ public static partial class AIShare
         stock = ReachStockOf(item);
         return Registry.Count(AIAgent.Cur.Name, item, stock, NowMs);
     }
+    // Report-only item share evaluation over base chests and this report's frozen furnace reads without mutating execution state.
+    internal static ReportItemShare EvaluateReportItemForReport(
+        string me,
+        string item,
+        IList<ReportSmeltStation> stations,
+        long nowMs,
+        bool includeOutsideBase)
+    {
+        long ms = nowMs > 0 ? nowMs : NowMs;
+        bool orderOn = SmeltOrderOn;
+        var chestStock = Board.ChestStockOf(item, BoardBase, ChestNoWay);
+        var st = AIPlanner.Cur.Plan;
+        List<PlanStep> steps = !orderOn && st != null && st.Keeps ? st.KeepsSteps() : null;
+        return AIShareClaims.EvaluateReportItemShare(
+            Registry,
+            chestStock,
+            stations,
+            me,
+            item,
+            ms,
+            orderOn,
+            orderOn ? Order : null,
+            orderOn ? (Func<SmeltOrderEntry, SmeltLineState>)OrderStateOf : null,
+            (key, output, pending, outN) => AISmelt.PeekTransitForReport(key, output, pending, outN, ms),
+            !orderOn ? (Func<string, string, int, int, int, (bool mine, int left, int outNow)>)((key, output, outN, pending, inProc) =>
+                AISmelt.PutBackedOffForReport(key, output, outN, pending, inProc, steps != null && PlanTakes(st, steps, output, key))) : null,
+            includeOutsideBase: includeOutsideBase);
+    }
+
+    // Computes world_facts v4 smelt.usable and caches per-item share evaluations for team.shared using one fixed report clock.
+    internal static Dictionary<string, SmeltUsablePair> CaptureSmeltUsable(
+        IList<SmeltStationFact> stations,
+        long nowMs,
+        out Dictionary<string, ReportItemShare> evaluatedOut,
+        IReadOnlyDictionary<string, BaseFurnaceReportState> baseFurnaces = null)
+    {
+        long ms = nowMs > 0 ? nowMs : NowMs;
+        string me = AIAgent.Cur?.Name ?? "";
+        bool orderOn = SmeltOrderOn;
+        var reportStations = AIShareClaims.StationsFromFacts(stations);
+        var baseFallback = Board.ReportBaseFurnaceStations(BoardBase, baseFurnaces);
+        if (baseFallback.Count > 0)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < reportStations.Count; i++) seen.Add(reportStations[i].Key);
+            for (int i = 0; i < baseFallback.Count; i++)
+                if (seen.Add(baseFallback[i].Key)) reportStations.Add(baseFallback[i]);
+        }
+        var st = AIPlanner.Cur.Plan;
+        List<PlanStep> steps = !orderOn && st != null && st.Keeps ? st.KeepsSteps() : null;
+        evaluatedOut = new Dictionary<string, ReportItemShare>(StringComparer.Ordinal);
+        return AIShareClaims.ComputeReportSmeltUsable(
+            Registry,
+            it => Board.ChestStockOf(it, BoardBase, ChestNoWay),
+            reportStations,
+            me,
+            ms,
+            orderOn,
+            orderOn ? Order : null,
+            orderOn ? (Func<SmeltOrderEntry, SmeltLineState>)OrderStateOf : null,
+            (key, output, pending, outN) => AISmelt.PeekTransitForReport(key, output, pending, outN, ms),
+            !orderOn ? (Func<string, string, int, int, int, (bool mine, int left, int outNow)>)((key, output, outN, pending, inProc) =>
+                AISmelt.PutBackedOffForReport(key, output, outN, pending, inProc, steps != null && PlanTakes(st, steps, output, key))) : null,
+            (item, err) => AIPlayerSpikeMod.LogError($"planner: smelt usable share error for {item}: {err}", null),
+            evaluatedOut: evaluatedOut);
+    }
+
     // what a recipe button may draw from the chests beside it (no walk): the stock as it is less the others' shares
     public static ShareCount UsableNear(string item) => Registry.Count(AIAgent.Cur.Name, item, StockOf(item), NowMs);
     // R7 (dev-3a 알림 3, impl-5-share-review 7): another member (in the registry now) holds some of item — any claim of it (earlier

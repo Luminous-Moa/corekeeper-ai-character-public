@@ -60,16 +60,15 @@ public static class FarmScriptTests
     static void FS1_AutoPriorityAndNeedTool()
     {
         Program.Check(
-            FarmStepRules.It.Area == "farm"
-            && FarmStepRules.It.Owns(GoalKind.Farm)
+            FarmStepRules.It.Owns(GoalKind.Farm)
             && !FarmStepRules.It.Owns(GoalKind.Craft)
             && !FarmStepRules.It.Owns(GoalKind.Gather)
-            && AIStepScripts.Rules.Count == 5
-            && AIStepScripts.Rules[3] == FarmStepRules.It
-            && AIStepScripts.Rules[4] == MaintenanceStepRules.It
-            && AIStepScripts.For(GoalKind.Farm) == FarmStepRules.It
-            && AIStepScripts.For(GoalKind.Maintenance) == MaintenanceStepRules.It,
-            "FS1: FarmStepRules owns GoalKind.Farm and is registered 4th (Maintenance 5th) in AIStepScripts._rules");
+            && StepAreaWiringTests.AreaNames().Count == 6
+            && StepAreaWiringTests.AreaNames()[3] == "farm"
+            && StepAreaWiringTests.AreaNames()[4] == "maintenance"
+            && StepAreaWiringTests.OwnerOf(GoalKind.Farm) == "farm"
+            && StepAreaWiringTests.OwnerOf(GoalKind.Maintenance) == "maintenance",
+            "FS1: FarmStepRules owns GoalKind.Farm and 'farm' is the 4th area ('maintenance' the 5th) of _stepAreas");
 
         var chain = new List<(string key, FarmRow row)>
         {
@@ -1048,10 +1047,10 @@ public static class FarmScriptTests
             && farmBrain.Contains("ClearFarmRetry();");
         bool allRealOwned = Enum.GetValues(typeof(GoalKind)).Cast<GoalKind>()
             .Where(k => k != GoalKind.None && k != GoalKind.Free)
-            .All(k => AIStepScripts.For(k) != null);
-        bool controlGroup = AIStepScripts.For(GoalKind.Farm) == FarmStepRules.It
-            && AIStepScripts.For(GoalKind.Maintenance) == MaintenanceStepRules.It
-            && AIStepScripts.For(GoalKind.None) == null
+            .All(k => StepAreaWiringTests.OwnerOf(k) != "");
+        bool controlGroup = StepAreaWiringTests.OwnerOf(GoalKind.Farm) == "farm"
+            && StepAreaWiringTests.OwnerOf(GoalKind.Maintenance) == "maintenance"
+            && StepAreaWiringTests.OwnerOf(GoalKind.None) == ""
             && allRealOwned;
         Program.Check(pickSafe != null && returnFalseCount == 0 && standRetryWakes && combatClearsRetry && controlGroup,
             $"FS6-2: PickSafe has 0 return-false ({returnFalseCount}), StandRetry wakes ({standRetryWakes}), combat/goal-end clear retry via event ({combatClearsRetry}), all real GoalKinds owned ({controlGroup})");

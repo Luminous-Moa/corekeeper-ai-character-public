@@ -17,12 +17,6 @@ public static class ChoiceFactFixTests
         Program.Check(ExpeditionReportText.Resume(rt8, null, 95f) == "Wood @(-25,37) (1분 35초 전 보류, 지금 길 모름)"
             && ExpeditionReportText.Resume(null, null, 1f) == "현재 작업 맥락 유지", "FX8. the resume target shows its age and live way state");
         string work = ExpeditionReportText.Work("CopperOre 100개 모으기; 실제 누적 8", new List<(string, long, int)> { ("CopperOre 100개 모으기", 0, 100) });
-        // ⑨ melee #242: a Mushroom goal, the pick broken, the root said "(주요 목표 재료 Wood 나옴)" for the pick's Wood
-        var root = new FieldChoice { kind = "root", products = new List<string> { "Wood" } };
-        var fg = new FieldGoal { kind = GoalKind.Gather, item = "Mushroom" }; fg.wanted.Add("Mushroom"); fg.wanted.Add("Wood"); fg.prepFor["Wood"] = "WoodMiningPick";
-        var craftGoal = new FieldGoal { kind = GoalKind.Craft, item = "" }; craftGoal.wanted.Add("Wood");
-        Program.Check(AIFieldChoices.Tag(root, fg) == " (준비 재료 Wood 나옴 — WoodMiningPick 제작용)" && AIFieldChoices.Tag(root, craftGoal) == " (주요 목표 재료 Wood 나옴)",
-            "FX9. a preparation craft's material is said as such, a goal craft's material stays the goal material");
         // V6 (사용자 결정 2026-11-10): the mining weapons by item, gear kinds
         Program.Check(AIHandCapabilities.Mines("BeamWeapon", "LaserDrillTool") && AIHandCapabilities.Mines("BeamWeapon", "LightningGun") && !AIHandCapabilities.Mines("BeamWeapon", "Flamethrower")
             && AIHandCapabilities.IsHandTool("BeamWeapon", "LightningGun") && !AIHandCapabilities.IsHandTool("Helm", "IronHelm") && !AIHandCapabilities.IsHandTool("Offhand", "IronShield")

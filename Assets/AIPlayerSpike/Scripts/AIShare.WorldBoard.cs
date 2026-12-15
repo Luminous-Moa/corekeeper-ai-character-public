@@ -121,6 +121,26 @@ public static partial class AIShare
         return list;
     }
 
+    // Records a direct successful process-station slot read into the shared base station report state.
+    public static bool RecordBaseStationReportState(BoardStation state)
+        => AIBaseStationSync.RecordReportState(Board, AIBaseStockReader.StationState, state, AIBaseStockReader.BaseOf);
+
+    // Reads the latest successful report-only base process-station slot copy and whether it was read in this report pass.
+    public static bool TryGetBaseStationReportState(string key, out BoardStation state, out bool freshRead)
+        => AIBaseStationSync.TryGetReportState(Board, AIBaseStockReader.StationState, key, AIBaseStockReader.BaseOf, out state, out freshRead);
+
+    // Fallback snapshot of base process-station report states when KnownStations is unavailable.
+    internal static Dictionary<string, BaseFurnaceReportState> SnapshotBaseFurnaceReportStates()
+    {
+        var map = new Dictionary<string, BaseFurnaceReportState>(StringComparer.Ordinal);
+        foreach (var b in BaseBoardStations(s => s.Process))
+        {
+            bool ok = TryGetBaseStationReportState(b.Key, out var state, out bool fresh);
+            map[b.Key] = new BaseFurnaceReportState(ok ? state : null, ok && fresh);
+        }
+        return map;
+    }
+
     // 2-3 (I11) · §11 여러 기지 (2026-11-13): the main base — the world's (AIBase.WorldBase: the host's, else the core (0,0)); no
     // member's own base record is read. host: the host set it.
     public static (int x, int y, bool host) SharedBase() { var m = AIBase.WorldBase(); return m.set ? (m.x, m.y, true) : (0, 0, false); }
@@ -193,12 +213,19 @@ public static partial class AIShare
 
     // ------------------------------------------------------------------ the report's team field (4-3 · 4-4, 커밋 5)
     // Builds the report's team facts snapshot or returns null when nothing needs reporting.
-    public static TeamFacts TeamGather(int reportId, out HashSet<string> shown, out HashSet<string> members)
+    public static TeamFacts TeamGather(
+        int reportId,
+        out HashSet<string> shown,
+        out HashSet<string> members,
+        IReadOnlyDictionary<string, BaseFurnaceReportState> baseFurnaces = null,
+        long nowMs = 0,
+        IReadOnlyDictionary<string, ReportItemShare> reportShareEvals = null)
     {
         shown = new HashSet<string>(StringComparer.Ordinal); members = new HashSet<string>(StringComparer.Ordinal);
+        long ms = nowMs > 0 ? nowMs : NowMs;
         var a = AIAgent.Cur; var me0 = M; var (bx, by, _) = SharedBase();
         float fx = me0.Placed ? me0.X : bx, fy = me0.Placed ? me0.Y : by;
-        var t = AIShareBoard.BuildTeam(Board, a.Name, MyKeys(), SharedBases(), fx, fy, SharedRows(a.Name), MineOwedFacts(a.Name), ms => AIMemory.Ago(ms / 1000), out TeamBudgetMetrics metrics, NowMs, AIBaseStockReader.State, AIPlanner.StationBuildsFor, AIChestStock.Parts());
+        var t = AIShareBoard.BuildTeam(Board, a.Name, MyKeys(), SharedBases(), fx, fy, SharedRows(a.Name, baseFurnaces, ms, reportShareEvals), MineOwedFacts(a.Name), ms0 => AIMemory.Ago(ms0 / 1000), out TeamBudgetMetrics metrics, ms, AIBaseStockReader.State, AIPlanner.StationBuildsFor, AIChestStock.Parts(), baseFurnaces);
         if (!AIShareBoard.HasTeam(t)) return null;
         NoteShown(reportId, t.CopyShownByKind());
         shown = t.CopyShownIds(); foreach (var m in t.Members) if (!m.Omitted.Contains("now")) members.Add(m.Name);
@@ -207,20 +234,59 @@ public static partial class AIShare
         return t;
     }
     // team.shared: every item a claim, backed share, deposit or owed entry of any member is on
-    private static List<TeamSharedRow> SharedRows(string me)
+    private static List<TeamSharedRow> SharedRows(
+        string me,
+        IReadOnlyDictionary<string, BaseFurnaceReportState> baseFurnaces = null,
+        long nowMs = 0,
+        IReadOnlyDictionary<string, ReportItemShare> precomputedEvals = null)
     {
+        long ms = nowMs > 0 ? nowMs : NowMs;
+        var baseStations = Board.ReportBaseFurnaceStations(BoardBase, baseFurnaces);
         var items = new SortedSet<string>(StringComparer.Ordinal); var related = new HashSet<string>(StringComparer.Ordinal);
         void Note(string member, string item) { if (string.IsNullOrEmpty(item)) return; items.Add(item); if (member != me) related.Add(item); }
         foreach (var e in Registry.Members) { foreach (var c in e.Claims) Note(e.Member, c.Item); foreach (var b in e.Backed) Note(e.Member, b.Item); foreach (var o in Registry.Owed(e.Member)) Note(e.Member, o.Item); foreach (var d in Registry.DepositFor(e.Member)) Note(e.Member, d.Item); }
+        if (SmeltOrderOn && baseStations.Count > 0)
+        {
+            var baseKeys = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < baseStations.Count; i++) baseKeys.Add(baseStations[i].Key);
+            foreach (var k in Order.Keys)
+            {
+                int sep = k.IndexOf('|');
+                if (sep <= 0 || sep + 1 >= k.Length) continue;
+                string stKey = k.Substring(0, sep), output = k.Substring(sep + 1);
+                if (!baseKeys.Contains(stKey)) continue;
+                foreach (var oe in Order.Lines(stKey, output))
+                    if (oe.Left > 0 && OrderStateOf(oe) != SmeltLineState.Public) Note(oe.Member, oe.Output);
+            }
+        }
+        if (precomputedEvals != null)
+        {
+            foreach (var kv in precomputedEvals)
+            {
+                if (kv.Value == null) continue;
+                if (kv.Value.OtherStationBacked.Count > 0)
+                    foreach (var (who, cnt) in kv.Value.OtherStationBacked)
+                        if (cnt > 0) Note(who, kv.Key);
+                if (!kv.Value.Valid) items.Add(kv.Key);
+            }
+        }
         var rows = new List<TeamSharedRow>();
         foreach (var it in items)
         {
-            var c = Usable(it, out var st);
+            var eval = precomputedEvals != null && precomputedEvals.TryGetValue(it, out var cached) && cached != null
+                ? cached
+                : EvaluateReportItemForReport(me, it, baseStations, ms, includeOutsideBase: false);
+            var st = eval.Stock ?? new ShareStock();
+            var c = eval.Valid ? eval.Count : new ShareCount { StockNow = st.ChestNow + st.StationNow, Coming = st.StationComing, Detail = st.Detail ?? "" };
             var others = new List<string>(); int myClaim = 0;
             var mine = Registry.Get(me); var myC = mine?.Claims.Find(x => x.Item == it);
+            foreach (var (who, cnt) in eval.OtherStationBacked)
+                if (cnt > 0) others.Add($"{who}가 넣은 것 {cnt}");
             foreach (var e in Registry.Members)
             {
-                foreach (var b in e.Backed) if (b.Item == it && e.Member != me) others.Add($"{e.Member}가 넣은 것 {b.Count}");
+                foreach (var b in e.Backed)
+                    if (b.Item == it && e.Member != me && (b.Where ?? "").StartsWith("chest:", StringComparison.Ordinal))
+                        others.Add($"{e.Member}가 넣은 것 {b.Count}");
                 foreach (var cl in e.Claims)
                 {
                     if (cl.Item != it) continue;
@@ -231,7 +297,7 @@ public static partial class AIShare
                 foreach (var o in Registry.OwedSummed(e.Member)) if (o.Item == it && e.Member != me) others.Add($"{e.Member} 가방 {o.Count}(상자로 가는 중)");
                 foreach (var d in Registry.DepositFor(e.Member)) if (d.Item == it && e.Member != me) others.Add($"{e.Member}에게 맡겨진 것 {d.Count}");
             }
-            rows.Add(new TeamSharedRow { Item = it, Related = related.Contains(it), Text = AIShareBoard.SharedText(it, c, st.Detail, string.Join(", ", others), myClaim, st.NoWayN) });
+            rows.Add(new TeamSharedRow { Item = it, Related = related.Contains(it), Text = AIShareBoard.SharedText(it, c, st.Detail, string.Join(", ", others), myClaim, st.NoWayN, shareError: !eval.Valid) });
         }
         return rows;
     }

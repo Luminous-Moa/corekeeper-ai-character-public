@@ -9,13 +9,276 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { viewFromJson, codeHashOf } from '../ai-bridge/scene-record.mjs';
-import { bridgeDir, cutFolder, loadScene, sceneIds, manifestOf, saveManifest, writeJson, checkKg } from './scene.mjs';
+import { bridgeDir, cutFolder, frozenBlocksOf, loadScene, sceneIds, manifestOf, saveManifest, writeJson, checkKg } from './scene.mjs';
 import { diffReports, clockOnly, parseGList, compareWireDirs, wireBodies, decodeWire } from './firstreport.mjs';
-import { splitPromptParts } from './facts.mjs';
+import { splitPromptParts, parsePrompt as parsePromptReport } from './facts.mjs';
+import { detectShape, hasMixedFourZoneKeys, toCanonicalFlat } from './report-shape.mjs';
 
 export const PROMPT_MODULES = ['select.mjs', 'select-retrieve.mjs', 'select-brief.mjs', 'recall-loop.mjs', 'memquery.mjs', 'memstore.mjs', 'memory.mjs', 'memderive.mjs', 'lastjoin.mjs'];
 // the one assembly of the first input (assemble.mjs): a tree that has it builds the prompt with it; an older tree has none
 export const ASSEMBLE_MODULE = 'assemble.mjs';
+const DB_READ_ENTRY = 'memsql-read.mjs';
+
+const REGEX_PREV_PUNCT = new Set(['(', '[', '{', ',', ';', ':', '=', '!', '?', '&', '|', '^', '~', '+', '-', '*', '%', '<', '>', '/']);
+const REGEX_PREV_KW = new Set(['return', 'throw', 'case', 'in', 'of', 'typeof', 'void', 'delete', 'yield', 'await', 'else', 'do', 'new']);
+
+// Lightweight JS tokenizer that skips comments and keeps string, template, and regex literals opaque
+// so static import/export extraction never matches keywords inside literals or comments.
+function tokenizeJs(src) {
+  const tokens = [];
+  const n = src.length;
+  let i = 0;
+
+  const skipQuoted = (q) => {
+    let val = '';
+    i++;
+    while (i < n) {
+      const ch = src[i++];
+      if (ch === '\\') {
+        if (i < n) val += src[i++];
+        continue;
+      }
+      if (ch === q) break;
+      val += ch;
+    }
+    return val;
+  };
+
+  const skipTemplate = () => {
+    i++;
+    while (i < n) {
+      const ch = src[i];
+      if (ch === '\\') { i += 2; continue; }
+      if (ch === '`') { i++; break; }
+      if (ch === '$' && src[i + 1] === '{') {
+        i += 2;
+        let depth = 1;
+        while (i < n && depth > 0) {
+          const c = src[i];
+          const nx = src[i + 1];
+          if (c === '/' && nx === '/') { i += 2; while (i < n && src[i] !== '\n') i++; continue; }
+          if (c === '/' && nx === '*') { i += 2; while (i < n && !(src[i] === '*' && src[i + 1] === '/')) i++; i += 2; continue; }
+          if (c === '\'' || c === '"') { skipQuoted(c); continue; }
+          if (c === '`') { skipTemplate(); continue; }
+          if (c === '{') { depth++; i++; continue; }
+          if (c === '}') { depth--; i++; continue; }
+          i++;
+        }
+        continue;
+      }
+      i++;
+    }
+  };
+
+  while (i < n) {
+    const c = src[i];
+    const next = src[i + 1];
+    if (c === ' ' || c === '\t' || c === '\r' || c === '\n') { i++; continue; }
+    if (c === '/' && next === '/') {
+      i += 2;
+      while (i < n && src[i] !== '\n') i++;
+      continue;
+    }
+    if (c === '/' && next === '*') {
+      i += 2;
+      while (i < n && !(src[i] === '*' && src[i + 1] === '/')) i++;
+      i += 2;
+      continue;
+    }
+    if (c === '\'' || c === '"') {
+      tokens.push({ type: 'string', value: skipQuoted(c) });
+      continue;
+    }
+    if (c === '`') {
+      skipTemplate();
+      tokens.push({ type: 'template', value: '' });
+      continue;
+    }
+    if (c === '/') {
+      const prev = tokens.at(-1);
+      const canRegex = !prev
+        || (prev.type === 'punct' && REGEX_PREV_PUNCT.has(prev.value))
+        || (prev.type === 'ident' && REGEX_PREV_KW.has(prev.value));
+      if (canRegex) {
+        i++;
+        let inClass = false;
+        while (i < n) {
+          const ch = src[i++];
+          if (ch === '\\') { if (i < n) i++; continue; }
+          if (ch === '[') { inClass = true; continue; }
+          if (ch === ']') { inClass = false; continue; }
+          if (ch === '/' && !inClass) break;
+          if (ch === '\n') break;
+        }
+        while (i < n && /[a-zA-Z]/.test(src[i])) i++;
+        tokens.push({ type: 'regex', value: '' });
+        continue;
+      }
+    }
+    if (/[A-Za-z_$]/.test(c)) {
+      let j = i + 1;
+      while (j < n && /[\w$]/.test(src[j])) j++;
+      tokens.push({ type: 'ident', value: src.slice(i, j) });
+      i = j;
+      continue;
+    }
+    if (/[0-9]/.test(c)) {
+      let j = i + 1;
+      while (j < n && /[0-9A-Fa-fxX_.]/.test(src[j])) j++;
+      tokens.push({ type: 'number', value: src.slice(i, j) });
+      i = j;
+      continue;
+    }
+    tokens.push({ type: 'punct', value: c });
+    i++;
+  }
+  return tokens;
+}
+
+function isRelativeSpec(spec) {
+  return typeof spec === 'string' && (spec.startsWith('./') || spec.startsWith('../'));
+}
+
+export function staticRelativeSpecifiers(src) {
+  const tokens = tokenizeJs(src);
+  const specs = [];
+  const len = tokens.length;
+  for (let i = 0; i < len; i++) {
+    const tok = tokens[i];
+    if (tok.type !== 'ident' || (tok.value !== 'import' && tok.value !== 'export')) continue;
+    const prev = i > 0 ? tokens[i - 1] : null;
+    if (prev?.type === 'punct' && prev.value === '.') continue;
+    const nx = tokens[i + 1];
+    if (!nx) continue;
+
+    if (tok.value === 'import') {
+      if (nx.type === 'punct' && (nx.value === '(' || nx.value === '.')) continue;
+      if (nx.type === 'string') {
+        if (isRelativeSpec(nx.value)) specs.push(nx.value);
+        continue;
+      }
+      // Scan static import clause tokens until `from '<spec>'`
+      let j = i + 1;
+      let braceDepth = 0;
+      while (j < len) {
+        const t = tokens[j];
+        if (braceDepth === 0 && t.type === 'ident' && t.value === 'from') {
+          const sp = tokens[j + 1];
+          if (sp?.type === 'string' && isRelativeSpec(sp.value)) specs.push(sp.value);
+          break;
+        }
+        if (t.type === 'punct' && t.value === '{') { braceDepth++; j++; continue; }
+        if (t.type === 'punct' && t.value === '}') {
+          if (braceDepth === 0) break;
+          braceDepth--;
+          j++;
+          continue;
+        }
+        if (t.type === 'ident' || (t.type === 'punct' && (t.value === '*' || t.value === ',')) || (braceDepth > 0 && t.type === 'string')) {
+          j++;
+          continue;
+        }
+        break;
+      }
+    } else {
+      // export * [as ns] from '<spec>'  |  export { ... } from '<spec>'
+      if (nx.type === 'punct' && nx.value === '*') {
+        let j = i + 2;
+        if (tokens[j]?.type === 'ident' && tokens[j].value === 'as' && tokens[j + 1]?.type === 'ident') j += 2;
+        if (tokens[j]?.type === 'ident' && tokens[j].value === 'from' && tokens[j + 1]?.type === 'string' && isRelativeSpec(tokens[j + 1].value)) {
+          specs.push(tokens[j + 1].value);
+        }
+      } else if (nx.type === 'punct' && nx.value === '{') {
+        let j = i + 2;
+        let braceDepth = 1;
+        while (j < len && braceDepth > 0) {
+          if (tokens[j].type === 'punct' && tokens[j].value === '{') braceDepth++;
+          else if (tokens[j].type === 'punct' && tokens[j].value === '}') braceDepth--;
+          j++;
+        }
+        if (braceDepth === 0 && tokens[j]?.type === 'ident' && tokens[j].value === 'from' && tokens[j + 1]?.type === 'string' && isRelativeSpec(tokens[j + 1].value)) {
+          specs.push(tokens[j + 1].value);
+        }
+      }
+    }
+  }
+  return specs;
+}
+
+// Collect all local modules reachable from Tools/ai-bridge/memsql-read.mjs via static relative import/export statements.
+export function collectDbReadModules(treeDir) {
+  const root = path.resolve(treeDir);
+  const entry = path.join(bridgeDir(root), DB_READ_ENTRY);
+  if (!fs.existsSync(entry) || !fs.statSync(entry).isFile()) return [];
+  const visited = new Set();
+  const rels = new Set();
+  const queue = [entry];
+  const relPosix = (abs) => path.relative(root, abs).replace(/\\/g, '/');
+  while (queue.length) {
+    const cur = queue.shift();
+    const normCur = path.resolve(cur);
+    if (visited.has(normCur)) continue;
+    const rel = relPosix(normCur);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) continue;
+    if (!fs.existsSync(normCur) || !fs.statSync(normCur).isFile()) continue;
+    visited.add(normCur);
+    rels.add(rel);
+    if (!/\.(?:m?js|cjs)$/i.test(normCur)) continue;
+    const text = fs.readFileSync(normCur, 'utf8');
+    for (const spec of staticRelativeSpecifiers(text)) {
+      const target = path.resolve(path.dirname(normCur), spec);
+      if (!visited.has(target)) queue.push(target);
+    }
+  }
+  return [...rels].sort();
+}
+
+function lfSha256(file) {
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return null;
+  const text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+  return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+function readDbSchemaConst(treeDir) {
+  const file = path.join(bridgeDir(treeDir), 'memstore-db.mjs');
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return null;
+  const tokens = tokenizeJs(fs.readFileSync(file, 'utf8'));
+  for (let i = 0; i + 4 < tokens.length; i++) {
+    if (
+      tokens[i].type === 'ident' && tokens[i].value === 'export'
+      && tokens[i + 1].type === 'ident' && tokens[i + 1].value === 'const'
+      && tokens[i + 2].type === 'ident' && tokens[i + 2].value === 'DB_SCHEMA'
+      && tokens[i + 3].type === 'punct' && tokens[i + 3].value === '='
+      && tokens[i + 4].type === 'number' && /^\d+$/.test(tokens[i + 4].value)
+    ) {
+      return Number(tokens[i + 4].value);
+    }
+  }
+  return null;
+}
+
+// Compare all DB read-path modules reachable from memsql-read.mjs across two bridge trees.
+export function compareDbReadCode(oldTreeDir, newTreeDir) {
+  const oldRoot = path.resolve(oldTreeDir);
+  const newRoot = path.resolve(newTreeDir);
+  const oldMods = collectDbReadModules(oldRoot);
+  const newMods = collectDbReadModules(newRoot);
+  const union = [...new Set([...oldMods, ...newMods])].sort();
+  const changed_files = [];
+  for (const rel of union) {
+    const ho = lfSha256(path.join(oldRoot, rel));
+    const hn = lfSha256(path.join(newRoot, rel));
+    if (ho !== hn) changed_files.push(rel);
+  }
+  const schema = { old: readDbSchemaConst(oldRoot), new: readDbSchemaConst(newRoot) };
+  const reasons = [];
+  if (oldMods.length === 0) reasons.push(`missing DB read entry in old tree (Tools/ai-bridge/${DB_READ_ENTRY})`);
+  if (newMods.length === 0) reasons.push(`missing DB read entry in new tree (Tools/ai-bridge/${DB_READ_ENTRY})`);
+  if (changed_files.length > 0) reasons.push(`DB read-path modules changed: ${changed_files.join(', ')}`);
+  if (schema.old == null || schema.new == null) reasons.push(`missing DB_SCHEMA constant (old=${schema.old}, new=${schema.new})`);
+  else if (schema.old !== schema.new) reasons.push(`DB_SCHEMA changed (old=${schema.old}, new=${schema.new})`);
+  return { changed_files, schema, reasons, why: reasons.join('; '), same: reasons.length === 0 };
+}
 const trees = new Map();
 export async function loadTree(tree, kg) {
   const key = `${path.resolve(tree)}|${kg}`;
@@ -26,7 +289,8 @@ export async function loadTree(tree, kg) {
   const game = kg ? ms.loadGame(kg) : null;
   if (kg && !game) throw new Error(`no game graph in ${kg}`);
   const asm = fs.existsSync(path.join(B, ASSEMBLE_MODULE)) ? await imp(ASSEMBLE_MODULE) : null;
-  const t = { tree, B, sel, ret, sb, rl, mq, ms, mem, md, lj, asm, game, tpl: fs.readFileSync(path.join(B, 'brief.md'), 'utf8') };
+  const st = fs.existsSync(path.join(B, 'stock.mjs')) ? await imp('stock.mjs') : null;
+  const t = { tree, B, sel, ret, sb, rl, mq, ms, mem, md, lj, asm, st, defaultLinks: { ...md.LINKS }, game, tpl: fs.readFileSync(path.join(B, 'brief.md'), 'utf8') };
   trees.set(key, t);
   return t;
 }
@@ -39,7 +303,9 @@ function briefRaw(t, memoryIndex, memTime) {
 
 // the member's memory context at the scene: the cut folder opened as the bridge's files path, the scene's clock on it
 function openCut(t, run, id, sc) {
-  const { root } = cutFolder(run, id, sc);
+  const cut = cutFolder(run, id, sc);
+  if (!cut) return { _cut: { count: 0, lastId: null, ok: false, missing: true }, _missingCut: true };
+  const { root } = cut;
   const si = sc.select_in, ms = sc.mem_state;
   const index = new t.ms.MemIndex(path.join(root, sc.world, sc.member), t.game, { joinEnd: !!si.joinEnd });
   const ctx = t.mem.context({ root, world: sc.world, member: sc.member, game: t.game, index, tile: ms.tile });
@@ -50,6 +316,18 @@ function openCut(t, run, id, sc) {
   const want = sc.mem_cut.file || sc.mem_cut;   // the database path: the file index the decision had beside the database's
   ctx._cut = { count: meta.count, lastId: meta.lastId ?? null, ok: meta.count === want.count && (meta.lastId ?? null) === (want.lastId ?? null) };
   return ctx;
+}
+
+function baseChestsOf(t, stock, side = null) {
+  if (side && typeof t.st?.baseChestKeysOf === 'function') return t.st.baseChestKeysOf(side.stock);
+  if (typeof t.st?.baseChestKeys === 'function') return t.st.baseChestKeys(stock);
+  return null;
+}
+
+function applyLinks(t, links) {
+  const src = links && typeof links === 'object' ? links : {};
+  for (const k of Object.keys(t.md.LINKS)) t.md.LINKS[k] = Object.hasOwn(src, k) ? Boolean(src[k]) : Boolean(t.defaultLinks?.[k]);
+  Object.assign(t.md.LINKS, src);
 }
 
 // form 'new': body.report / body.stock; 'mid': body.report_mid / body.stock (falls back to body.report); 'old': body.report_old / body.stock_old (each falls back to the new one). The side values
@@ -72,50 +350,58 @@ function selectorFor(t, si, raw, pk) {
   if (si.lastKinds?.length) selector.note(pk, { plan: si.lastKinds.map((k) => ({ do: k })) });
   return selector;
 }
-const nowOf = (t, sc) => (typeof t.sel.asOfSec === 'function' ? t.sel.asOfSec(sc.body, sc.recvAt) : sc.select_in.nowSec);
-export async function rebuildScene(t, run, id, sc, form = 'new', { strip = [] } = {}) {
+const nowOf = (t, sc, body = sc.body) => (typeof t.sel.asOfSec === 'function' ? t.sel.asOfSec(body, sc.recvAt) : sc.select_in.nowSec);
+export async function rebuildScene(t, run, id, sc, form = 'new', { strip = [], rebuildIndex = false } = {}) {
   const si = sc.select_in, b = sc.blocks, body = sc.body;
   const report = stripPaths(form === 'old' && body.report_old ? body.report_old : form === 'mid' && body.report_mid ? body.report_mid : body.report || {}, strip);
-  const stock = form === 'old' && body.stock_old ? body.stock_old : body.stock;
+  const stock = form === 'old' && body.stock_old != null ? body.stock_old : body.stock;
   const goalFacts = form === 'old' && body.goal_facts_old != null ? body.goal_facts_old : body.goal_facts;
   const eventsFacts = form === 'old' && body.events_facts_old != null ? body.events_facts_old : body.events_facts;
+  const gearFacts = form === 'old' && body.gear_facts_old != null ? body.gear_facts_old : body.gear_facts;
   const vitalsFacts = form === 'old' && body.vitals_facts_old != null ? body.vitals_facts_old : body.vitals_facts;
+  const worldFacts = form === 'old' && body.world_facts_old != null ? body.world_facts_old : body.world_facts;
   const obsFacts = form === 'old' && body.obs_facts_old != null ? body.obs_facts_old : body.obs_facts;
-  Object.assign(t.md.LINKS, si.links || {});
+  applyLinks(t, si.links);
   const raw = briefRaw(t, si.memoryIndex, si.memTime);
   const whole = raw.split('{{name}}').join(sc.name);
   let brief = t.sb.isSlim(report) ? t.sb.slimBrief(whole) : whole;
-  const ctx = sc.mem_state ? openCut(t, run, id, sc) : null;
-  const side = typeof t.sel.readSideBundle === 'function' && ((ctx && si.widened_at_memory && t.game) || si.on)
+  const opened = sc.mem_state ? openCut(t, run, id, sc) : null;
+  const cut = opened?._cut || null;
+  const ctx = opened && !opened._missingCut ? opened : null;
+  const side = typeof t.sel.readSideBundle === 'function' && (ctx || si.on)
     ? t.sel.readSideBundle({
       stock,
       goal_facts: goalFacts,
       events_facts: eventsFacts,
-      gear_facts: body.gear_facts,
+      gear_facts: gearFacts,
       vitals_facts: vitalsFacts,
-      world_facts: body.world_facts,
+      world_facts: worldFacts,
       obs_facts: obsFacts,
     }, report)
     : null;
   if (ctx) {
+    ctx.baseChests = baseChestsOf(t, stock, side);
+    const view0 = viewFromJson(si.view0);
     ctx.view = si.widened_at_memory && t.game
       ? (side
-        ? t.ret.viewForCall(t.game, viewFromJson(si.view0), report, null, null, null, side)
-        : t.ret.viewForCall(t.game, viewFromJson(si.view0), report, goalFacts, eventsFacts, obsFacts))
-      : viewFromJson(si.view0);
+        ? t.ret.viewForCall(t.game, view0, report, null, null, null, side)
+        : t.ret.viewForCall(t.game, view0, report, goalFacts, eventsFacts, obsFacts))
+      : view0;
   }
+  const index = rebuildIndex ? (si.memoryIndex && ctx ? t.mem.memoryIndex(ctx) : '') : b.index;
   const pk = `${sc.world}/${sc.member}`;
-  const nowSec = nowOf(t, sc);
+  const nowBody = form === 'old' && body.report_unix_old != null ? { ...body, report_unix: body.report_unix_old } : body;
+  const nowSec = nowOf(t, sc, nowBody);
   const selectorOf = () => selectorFor(t, si, raw, pk);
   // lastjoin.mjs is pure: called again with this tree's report and the cut records (never kept from the scene)
   const lastjoinOf = () => (si.joinEnd && ctx && sc.lastjoin_in ? t.lj.lastJoinHint({ ev: ctx.store.rows(), report, nowSec, maxGapHours: sc.lastjoin_in.maxGapHours, hostName: si.hostName, skipWords: sc.lastjoin_in.skipWords }).block || '' : '');
   if (!t.asm) throw new Error(`tree ${t.tree} has no ${ASSEMBLE_MODULE}`);
   const lastjoin = lastjoinOf();
-  const a = t.asm.assemble({ selector: si.on ? selectorOf() : null, body: { report_id: sc.report_id, goal_rev: sc.goal_rev, report }, brief, index: b.index, searchNote: b.searchNote, lasting: b.lasting, resultChain: b.resultChain || '',
+  const a = t.asm.assemble({ selector: si.on ? selectorOf() : null, body: { report_id: sc.report_id, goal_rev: sc.goal_rev, report }, brief, index, searchNote: b.searchNote, lasting: b.lasting, resultChain: b.resultChain || '',
     blocks: { pf: b.pf, front: b.front, lastjoin, failCarried: b.failCarried } },
-    { pk, report, view: ctx?.view || null, name: sc.name, hostName: si.hostName || '', recall: !!si.recall, mem: ctx, nowSec, stock, goalFacts, eventsFacts, gearFacts: body.gear_facts, vitalsFacts, worldFacts: body.world_facts, obsFacts, ...(side ? { side } : {}) });
+    { pk, report, view: ctx?.view || null, name: sc.name, hostName: si.hostName || '', recall: !!si.recall, mem: ctx, nowSec, stock, goalFacts, eventsFacts, gearFacts, vitalsFacts, worldFacts, obsFacts, ...(side ? { side } : {}) });
   if (a.error) throw a.error;   // a selection that throws stops the rebuild (the scene's own selection did not throw: select_in.on)
-  return { brief: a.brief, turn: a.turn, sys_hash: sysHashOf(a.brief), report, cut: ctx?._cut || null, chunks: a.sel ? a.sel.log?.varying_ids || a.sel.log?.sections || null : null };
+  return { brief: a.brief, turn: a.turn, sys_hash: sysHashOf(a.brief), report, index, view: ctx?.view || null, cut, chunks: a.sel ? a.sel.log?.varying_ids || a.sel.log?.sections || null : null };
 }
 // plan.mjs's sys_hash of a brief: the first 8 hex of its SHA-256
 export const sysHashOf = (brief) => crypto.createHash('sha256').update(brief).digest('hex').slice(0, 8);
@@ -273,11 +559,21 @@ export async function build(run, { kg = null } = {}) {
   }
   fs.rmSync(builtOf(run), { force: true });
   const kept = JSON.parse(fs.readFileSync(recordOf(run, 'new'), 'utf8'));
-  const to = await loadTree(path.join(run, 'tree-old'), kgDir), tn = await loadTree(path.join(run, 'tree-new'), kgDir);
+  const oldDir = path.join(run, 'tree-old'), newDir = path.join(run, 'tree-new');
+  const dbDiff = compareDbReadCode(oldDir, newDir);
+  const to = await loadTree(oldDir, kgDir), tn = await loadTree(newDir, kgDir);
   fs.rmSync(path.join(run, 'prompts'), { recursive: true, force: true });
   const made = [];
+  const uncomparableScenes = [];
+  const dbAffected = [];
   for (const id of kept.ids) {
     const sc = loadScene(run, id);
+    if (sc.select_in?.memSrc === 'db' && !dbDiff.same) {
+      const why = dbDiff.why || `DB read-path modules changed: ${dbDiff.changed_files.join(', ')}`;
+      dbAffected.push(id);
+      uncomparableScenes.push({ id, reason: 'db_read_code_diff', reasons: ['db_read_code_diff'], why });
+      continue;
+    }
     const o = await rebuildScene(to, run, id, sc, 'old'), n = await rebuildScene(tn, run, id, sc, 'new');
     const dir = path.join(run, 'prompts', id);
     fs.mkdirSync(dir, { recursive: true });
@@ -289,7 +585,19 @@ export async function build(run, { kg = null } = {}) {
     writeJson(path.join(dir, 'meta.json'), meta);
     made.push(meta);
   }
-  writeJson(builtOf(run), { at: new Date().toISOString(), checks: checksHashOf(run), ids: made.map((m) => m.id) });
+  const builtRecord = {
+    at: new Date().toISOString(),
+    checks: checksHashOf(run),
+    ids: made.map((m) => m.id),
+    ...(dbAffected.length > 0 ? {
+      uncomparable: uncomparableScenes.length,
+      uncomparable_scenes: uncomparableScenes,
+    } : {}),
+    ...(!dbDiff.same ? {
+      db_read_diff: { changed_files: dbDiff.changed_files, schema: dbDiff.schema, reasons: dbDiff.reasons, why: dbDiff.why, affected_scenes: dbAffected },
+    } : {}),
+  };
+  writeJson(builtOf(run), builtRecord);
   return made;
 }
 
@@ -366,13 +674,28 @@ export async function build9b(run, { a, b, revA, revB, kg = null, drops } = {}) 
   if (oldKeysSorted.length !== newKeysSorted.length || oldKeysSorted.some((k, idx) => k !== newKeysSorted[idx])) {
     gateWhy.push(`checked-old (${oldKeysSorted.length}) and checked-new (${newKeysSorted.length}) scene report identities do not match 1:1`);
   }
-  const to = await loadTree(path.join(run, 'tree-old'), kgDir), tn = await loadTree(path.join(run, 'tree-new'), kgDir);
+  const oldDir9b = path.join(run, 'tree-old'), newDir9b = path.join(run, 'tree-new');
+  const dbDiff9b = compareDbReadCode(oldDir9b, newDir9b);
+  const to = await loadTree(oldDir9b, kgDir), tn = await loadTree(newDir9b, kgDir);
   const rows = [];
+  const dbAffected9b = [];
+  const uncomparableScenes9b = [];
   for (const id of allNewIds) {
     const sc = loadScene(run, id), key = `${sc.world}|${sc.member}|${sc.report_id}`;
     const row = { id, report: key, member: sc.member, report_id: sc.report_id };
     rows.push(row);
     if (leftOutNew.has(id)) { row.ok = false; row.why = `checked-new left out: ${leftOutNew.get(id)}`; continue; }
+    if (sc.select_in?.memSrc === 'db' && !dbDiff9b.same) {
+      const why = dbDiff9b.why || `DB read-path modules changed: ${dbDiff9b.changed_files.join(', ')}`;
+      row.ok = false;
+      row.comparable = false;
+      row.reason = 'db_read_code_diff';
+      row.reasons = ['db_read_code_diff'];
+      row.why = why;
+      dbAffected9b.push(id);
+      uncomparableScenes9b.push({ id, reason: 'db_read_code_diff', reasons: ['db_read_code_diff'], why });
+      continue;
+    }
     const recHash = sc.out?.sys_hash;
     const recBriefHash = typeof sc.out?.brief === 'string' ? sysHashOf(sc.out.brief) : null;
     if (!isSysHash(recHash)) { row.ok = false; row.why = 'missing or invalid recorded sys_hash'; continue; }
@@ -396,8 +719,441 @@ export async function build9b(run, { a, b, revA, revB, kg = null, drops } = {}) 
   }
   const compared = rows.filter((r) => 'brief_same' in r).length;
   const res = { ok: wire.ok && !revWhy.length && !gateWhy.length && compared > 0 && compared === allNewIds.length && rows.every((r) => r.ok), stage: '9b', at: new Date().toISOString(), revs, rev_why: revWhy, gate_why: gateWhy,
-    scenes: rows.length, compared, differ: rows.filter((r) => !r.ok).length, wire: { ok: wire.ok, pairs: wire.pairs, differ: wire.differ, bad: wire.bad, why: wire.why, rows: wire.rows.filter((r) => !r.ok) }, rows,
+    scenes: rows.length, compared, differ: rows.filter((r) => !r.ok).length,
+    ...(dbAffected9b.length > 0 ? {
+      uncomparable: uncomparableScenes9b.length,
+      uncomparable_scenes: uncomparableScenes9b,
+    } : {}),
+    ...(!dbDiff9b.same ? {
+      db_read_diff: { changed_files: dbDiff9b.changed_files, schema: dbDiff9b.schema, reasons: dbDiff9b.reasons, why: dbDiff9b.why, affected_scenes: dbAffected9b },
+    } : {}),
+    wire: { ok: wire.ok, pairs: wire.pairs, differ: wire.differ, bad: wire.bad, why: wire.why, rows: wire.rows.filter((r) => !r.ok) }, rows,
     ...(compared === 0 ? { why: 'no scene compared' } : {}) };
+  writeJson(resFile, res);
+  return res;
+}
+
+// ---------------------------------------------------------------- build --stage 9b2
+// Per-side rebuild and comparison for diffs across versions. Each tree receives its own report, stock and all side-fact
+// payloads as a pair (never borrowing from the other side), rebuilds its own memory index from openCut + view0 +
+// viewForCall + memoryIndex (empty when memoryIndex is off or ctx is null), and first verifies exact reproduction of
+// the recorded out.brief/out.turn on the scene's originating side. Scenes with missing pairs, cut mismatches, failed
+// origin reproduction, or report-dependent front/pf without per-side reproduction basis are separated out with reasons
+// and counts instead of entering full-turn comparison. Original scene files are never modified.
+const SIDE_FACT_KEYS = ['stock', 'goal_facts', 'events_facts', 'gear_facts', 'vitals_facts', 'world_facts', 'obs_facts'];
+const FOUR_ZONE_SIDE_VERSIONS = {
+  old: { stock: 2, goal_facts: 5, events_facts: 1, gear_facts: 2, vitals_facts: 1, world_facts: 4, obs_facts: 1 },
+  new: { stock: 2, goal_facts: 6, events_facts: 2, gear_facts: 2, vitals_facts: 1, world_facts: 5, obs_facts: 1 },
+};
+const sameSet = (a, b) => (!a && !b) || (!!a && !!b && a.size === b.size && [...a].every((x) => b.has(x)));
+const viewCountsOf = (v) => (v ? { open: v.open?.size ?? 0, recipes: v.recipes?.size ?? 0, stations: v.stations?.size ?? 0 } : null);
+
+function stripDualKeys(body) {
+  const out = {};
+  for (const [k, v] of Object.entries(body || {})) {
+    if (k === 'report_old' || k === 'report_mid' || k === 'report_unix_old' || k.endsWith('_old')) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+const unixOf = (body) => (Number.isFinite(body?.report_unix) && body.report_unix > 0 ? body.report_unix : null);
+
+function validatePair9b2(bodyA, bodyB, { stage = '9b2' } = {}) {
+  if (!bodyA?.report || typeof bodyA.report !== 'object' || Array.isArray(bodyA.report)) {
+    return { reason: 'missing_pair', why: 'missing or invalid report in A' };
+  }
+  if (!bodyB?.report || typeof bodyB.report !== 'object' || Array.isArray(bodyB.report)) {
+    return { reason: 'missing_pair', why: 'missing or invalid report in B' };
+  }
+  if (stage === '4zone') {
+    const shapeA = detectShape(bodyA.report), shapeB = detectShape(bodyB.report);
+    if (shapeA !== 'flat' || hasMixedFourZoneKeys(bodyA.report) || shapeB !== 'four_zone') {
+      return {
+        reason: 'invalid_4zone_shape',
+        why: `4zone requires old=flat (no four-zone keys) and new=four_zone (exact 4 keys); got old=${shapeA}${hasMixedFourZoneKeys(bodyA.report) ? '+mixed' : ''}, new=${shapeB}${hasMixedFourZoneKeys(bodyB.report) ? '+mixed' : ''}`,
+      };
+    }
+  }
+  const missingA = [], missingB = [];
+  for (const k of SIDE_FACT_KEYS) {
+    const hasA = bodyA[k] != null, hasB = bodyB[k] != null;
+    if (stage === '4zone') {
+      if (!hasA) missingA.push(k);
+      if (!hasB) missingB.push(k);
+    } else {
+      if (hasB && !hasA) missingA.push(k);
+      else if (hasA && !hasB) missingB.push(k);
+    }
+  }
+  if (missingA.length || missingB.length) {
+    const parts = [];
+    if (missingA.length) parts.push(`missing in A: ${missingA.join(', ')}`);
+    if (missingB.length) parts.push(`missing in B: ${missingB.join(', ')}`);
+    return { reason: 'missing_pair', why: `incomplete side-fact pair (${parts.join('; ')})` };
+  }
+  if (stage === '4zone') {
+    const badVer = [];
+    for (const k of SIDE_FACT_KEYS) {
+      const wantA = FOUR_ZONE_SIDE_VERSIONS.old[k], gotA = bodyA[k]?.v ?? null;
+      const wantB = FOUR_ZONE_SIDE_VERSIONS.new[k], gotB = bodyB[k]?.v ?? null;
+      if (gotA !== wantA) badVer.push(`A.${k}.v=${gotA} (want ${wantA})`);
+      if (gotB !== wantB) badVer.push(`B.${k}.v=${gotB} (want ${wantB})`);
+    }
+    if (badVer.length) {
+      return { reason: 'side_fact_version_mismatch', why: `4zone side-fact schema mismatch (${badVer.join('; ')})` };
+    }
+  }
+  const ua = unixOf(bodyA), ub = unixOf(bodyB);
+  if (stage === '4zone' && (ua == null || ub == null)) {
+    return { reason: 'clock_mismatch', why: `4zone requires positive report_unix in both A (${ua ?? 'none'}) and B (${ub ?? 'none'})` };
+  }
+  if (ua !== ub) {
+    return { reason: 'clock_mismatch', why: `report_unix mismatch between A (${ua ?? 'none'}) and B (${ub ?? 'none'})` };
+  }
+  return null;
+}
+
+function dualPairFor9b2(sc, { stage = '9b2' } = {}) {
+  const body = sc?.body;
+  if (!body?.report_old || typeof body.report_old !== 'object' || Array.isArray(body.report_old)) {
+    return { reason: 'missing_pair', why: 'no report_old in scene' };
+  }
+  const bodyB = stripDualKeys(body);
+  const bodyA = { ...bodyB, report: body.report_old };
+  if (body.report_unix_old != null) bodyA.report_unix = body.report_unix_old;
+  else if (stage === '4zone') delete bodyA.report_unix;
+  for (const k of SIDE_FACT_KEYS) {
+    if (body[`${k}_old`] != null) bodyA[k] = body[`${k}_old`];
+    else delete bodyA[k];
+  }
+  const err = validatePair9b2(bodyA, bodyB, { stage });
+  if (err) return err;
+  return { bodyA, bodyB, sceneSide: 'b' };
+}
+
+function bodiesPairFor9b2(sc, key, A, B, treeInfoOld, hashesOld, treeInfoNew, hashesNew, { stage = '9b2' } = {}) {
+  const ka = [...A.by.keys()].filter((k) => k.startsWith(`${key}#`));
+  const kb = [...B.by.keys()].filter((k) => k.startsWith(`${key}#`));
+  const badTag = `${sc.member}-r${sc.report_id}-`;
+  if (!ka.length || !kb.length) {
+    const badA = !ka.length ? A.bad.find((x) => x.file.startsWith(badTag)) : null;
+    const badB = !kb.length ? B.bad.find((x) => x.file.startsWith(badTag)) : null;
+    const why = badA ? `invalid JSON body in A (${badA.file}: ${badA.why})`
+      : badB ? `invalid JSON body in B (${badB.file}: ${badB.why})`
+        : !ka.length && !kb.length ? 'no body in A or B' : !ka.length ? 'no body in A' : 'no body in B';
+    return { reason: 'missing_pair', why };
+  }
+  if (ka.length !== 1 || kb.length !== 1) {
+    return { reason: 'duplicate_body', why: `the report was sent more than once (A ${ka.length}, B ${kb.length})` };
+  }
+  let bodyA, bodyB;
+  try { bodyA = JSON.parse(decodeWire(A.by.get(ka[0]).buf)); } catch (e) { return { reason: 'missing_pair', why: `invalid body in A: ${e.message}` }; }
+  try { bodyB = JSON.parse(decodeWire(B.by.get(kb[0]).buf)); } catch (e) { return { reason: 'missing_pair', why: `invalid body in B: ${e.message}` }; }
+  const own = JSON.stringify(sc.body), sa = JSON.stringify(bodyA), sb = JSON.stringify(bodyB);
+  const matchA = own === sa, matchB = own === sb;
+  if (!matchA && !matchB) return { reason: 'scene_body_not_in_pair', why: 'the scene body is neither body A nor body B' };
+  const err = validatePair9b2(bodyA, bodyB, { stage });
+  if (err) return err;
+  let sceneSide = matchB ? 'b' : 'a';
+  if (matchA && matchB) {
+    const errOld = sameBridge(sc.bridge || {}, treeInfoOld, hashesOld);
+    const errNew = sameBridge(sc.bridge || {}, treeInfoNew, hashesNew);
+    if (!errOld && errNew) sceneSide = 'a';
+    else sceneSide = 'b';
+  }
+  return { bodyA, bodyB, sceneSide };
+}
+
+export async function build9b2(run, { a = null, b = null, revA = null, revB = null, kg = null, identity = true, strict = false, stage = '9b2' } = {}) {
+  if (stage !== '9b2' && stage !== '4zone') throw new Error(`build --stage ${stage}: only 9b2, 4zone`);
+  if ((a && !b) || (!a && b)) throw new Error(`build --stage ${stage} needs both --a and --b (or neither for dual-scene *_old pairs)`);
+  if ((revA && !revB) || (!revA && revB)) throw new Error(`build --stage ${stage} needs both --a-rev and --b-rev when checking commits`);
+  const outDirName = stage === '4zone' ? 'prompts-4zone' : 'prompts-9b2';
+  const resFileName = stage === '4zone' ? 'build-4zone.json' : 'build-9b2.json';
+  const man = manifestOf(run), kgDir = kg || man.kg, out = path.join(run, outDirName), resFile = path.join(run, resFileName);
+  fs.rmSync(out, { recursive: true, force: true }); fs.rmSync(resFile, { force: true });
+  const oldDir = path.join(run, 'tree-old'), newDir = path.join(run, 'tree-new');
+  if (!fs.existsSync(bridgeDir(oldDir)) || !fs.existsSync(bridgeDir(newDir))) {
+    throw new Error(`build --stage ${stage} needs both tree-old and tree-new in the run folder`);
+  }
+  const trees = { old: man.trees?.old || {}, new: man.trees?.new || {} };
+  const hashesOld = new Set([codeHashOf(bridgeDir(oldDir))]);
+  const hashesNew = new Set([codeHashOf(bridgeDir(newDir))]);
+  const revs = {
+    old: { rev: revA, commit: trees.old.commit || null, code: [...hashesOld][0] },
+    new: { rev: revB, commit: trees.new.commit || null, code: [...hashesNew][0] },
+  };
+  const revWhy = [];
+  if (revA && revB) {
+    for (const [k, r] of [['old', revA], ['new', revB]]) {
+      if (!isHexSha(revs[k].commit)) revWhy.push(`tree-${k} has no confirmed commit SHA (commit: ${revs[k].commit ?? 'null'})`);
+      else if (!revMatches(revs[k].commit, r)) revWhy.push(`the bodies' rev ${r} is not tree-${k}'s commit ${revs[k].commit.slice(0, 9)}`);
+    }
+  }
+  const ids = sceneIds(run), scenes = ids.map((id) => loadScene(run, id));
+  const kgc = checkKg(kgDir, scenes);
+  if (!kgc.ok || revWhy.length) {
+    const res = {
+      ok: false, stage, prompts_dir: outDirName, mode: a && b ? 'bodies' : 'dual', at: new Date().toISOString(),
+      stop: !kgc.ok ? 'kg' : 'rev', kg: kgc, revs, rev_why: revWhy,
+      scenes: ids.length, compared: 0, same: 0, differ: 0, uncomparable: 0,
+      uncomparable_by_reason: {}, uncomparable_reason_hits: {}, uncomparable_scenes: [], bad_bodies: [], rows: [],
+    };
+    writeJson(resFile, res);
+    return res;
+  }
+  const dbDiff = compareDbReadCode(oldDir, newDir);
+  const to = await loadTree(oldDir, kgDir), tn = await loadTree(newDir, kgDir);
+  const A = a ? wireBodies(a) : null, B = b ? wireBodies(b) : null;
+  const badBodies = A && B ? [...A.bad.map((x) => ({ side: 'A', ...x })), ...B.bad.map((x) => ({ side: 'B', ...x }))] : [];
+  const rows = [];
+  const dbAffected = [];
+  const separate = (row, reason, why, extra = {}) => {
+    row.comparable = false;
+    row.reason = reason;
+    row.reasons = extra.reasons || [reason];
+    row.why = why;
+    Object.assign(row, extra);
+  };
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i], sc = scenes[i], key = `${sc.world}|${sc.member}|${sc.report_id}`;
+    const row = { id, report: key, member: sc.member, name: sc.name, report_id: sc.report_id, trigger: sc.trigger || 'x' };
+    rows.push(row);
+    if (sc.bridge?.dirty) { separate(row, 'dirty', 'scene bridge is dirty'); continue; }
+    if (sc.select_in?.memSrc === 'db' && !dbDiff.same) {
+      dbAffected.push(id);
+      separate(row, 'db_read_code_diff', dbDiff.why || `DB read-path modules changed: ${dbDiff.changed_files.join(', ')}`);
+      continue;
+    }
+    const pair = A && B
+      ? bodiesPairFor9b2(sc, key, A, B, trees.old, hashesOld, trees.new, hashesNew, { stage })
+      : dualPairFor9b2(sc, { stage });
+    if (pair.reason) { separate(row, pair.reason, pair.why); continue; }
+    const { bodyA, bodyB, sceneSide } = pair;
+    row.scene_side = sceneSide;
+    if (identity) {
+      const why = sameBridge(sc.bridge || {}, sceneSide === 'a' ? trees.old : trees.new, sceneSide === 'a' ? hashesOld : hashesNew);
+      if (why) { separate(row, 'bridge_mismatch', why); continue; }
+    }
+    if (typeof sc.out?.brief !== 'string' || typeof sc.out?.turn !== 'string') {
+      separate(row, 'origin_mismatch', 'missing recorded out.brief or out.turn');
+      continue;
+    }
+    const ownTree = sceneSide === 'a' ? to : tn, ownBody = sceneSide === 'a' ? bodyA : bodyB;
+    const ownBuilt = await rebuildScene(ownTree, run, id, { ...sc, body: ownBody }, 'new', { rebuildIndex: true });
+    if (sc.mem_state && (!ownBuilt.cut || !ownBuilt.cut.ok)) {
+      const want = sc.mem_cut?.file || sc.mem_cut;
+      const why = !want ? 'missing mem_cut for mem_state'
+        : `memory cut ${ownBuilt.cut?.count ?? 0} rows / last ${ownBuilt.cut?.lastId ?? null}, the scene had ${want.count} / ${want.lastId ?? null}`;
+      separate(row, 'cut_mismatch', why);
+      continue;
+    }
+    const kb = firstDiff(ownBuilt.brief, sc.out.brief), kt = firstDiff(ownBuilt.turn, sc.out.turn);
+    if (kb >= 0 || kt >= 0) {
+      const first_diff = kb >= 0
+        ? { part: 'brief', at: kb, rebuilt: around(ownBuilt.brief, kb), recorded: around(sc.out.brief, kb) }
+        : { part: 'turn', at: kt, rebuilt: around(ownBuilt.turn, kt), recorded: around(sc.out.turn, kt) };
+      separate(row, 'origin_mismatch', 'original side rebuild does not match recorded out.brief/out.turn', { first_diff });
+      continue;
+    }
+    if (sc.out.sys_hash != null && sc.out.sys_hash !== ownBuilt.sys_hash) {
+      separate(row, 'origin_mismatch', `recorded sys_hash ${sc.out.sys_hash} does not match rebuilt ${ownBuilt.sys_hash}`, {
+        first_diff: { part: 'sys_hash', rebuilt: ownBuilt.sys_hash, recorded: sc.out.sys_hash },
+      });
+      continue;
+    }
+    const frozen = frozenBlocksOf(sc);
+    const pfBaseDiff = frozen.hasPfBlock && !sameSet(baseChestsOf(to, bodyA.stock), baseChestsOf(tn, bodyB.stock));
+    const frontDep = frozen.front;
+    const pfDep = frozen.pf || pfBaseDiff;
+    const shapeA = detectShape(bodyA.report), shapeB = detectShape(bodyB.report);
+    const crossShape = shapeA !== shapeB;
+    const flatA = toCanonicalFlat(bodyA.report).flat, flatB = toCanonicalFlat(bodyB.report).flat;
+    const whyA = String(flatA.why_ended || ''), whyB = String(flatB.why_ended || '');
+    const blockedOf = (shape, flat, gf) => {
+      if (shape === 'four_zone' && gf?.v === 6 && gf.last != null && typeof gf.last.in_timeline === 'boolean') {
+        return gf.last.in_timeline === true && gf.last.outcome === 'blocked';
+      }
+      return String(flat.why_ended || '').includes('막힘');
+    };
+    const blockedA = blockedOf(shapeA, flatA, bodyA.goal_facts);
+    const blockedB = blockedOf(shapeB, flatB, bodyB.goal_facts);
+    const hasBlock = blockedA || blockedB || whyA.includes('막힘') || whyB.includes('막힘');
+    let rcDiff = false;
+    if (!crossShape) {
+      rcDiff = hasBlock
+        && (whyA !== whyB
+          || String(flatA.last_ended?.text || '') !== String(flatB.last_ended?.text || '')
+          || String(flatA.goal?.text || '') !== String(flatB.goal?.text || ''));
+    } else {
+      const flatSide = shapeA === 'flat' ? { body: bodyA, flat: flatA, why: whyA } : { body: bodyB, flat: flatB, why: whyB };
+      const fzSide = shapeA === 'four_zone' ? { body: bodyA, flat: flatA, why: whyA } : { body: bodyB, flat: flatB, why: whyB };
+      const endedTextOf = (fl) => String(fl.last_ended?.text || (!fl.goal?.now ? fl.goal?.text : '') || '');
+      const textA = endedTextOf(flatA), textB = endedTextOf(flatB);
+      const flatLastTxt = endedTextOf(flatSide.flat);
+      const fzLastTxt = endedTextOf(fzSide.flat);
+      const isFarmBlock = (
+        flatSide.body.goal_facts?.last?.do === 'farm'
+        || fzSide.body.goal_facts?.last?.do === 'farm'
+        || /farm|밭/.test(flatLastTxt)
+        || /farm|밭/.test(fzLastTxt)
+      );
+      const flatBlocked = flatSide.why.includes('막힘');
+      const fzBlocked = blockedOf('four_zone', fzSide.flat, fzSide.body.goal_facts);
+      const hasResultChain = Boolean(sc.blocks?.resultChain && String(sc.blocks.resultChain).trim());
+      if (isFarmBlock && (flatBlocked || fzBlocked || hasResultChain)) {
+        if (flatBlocked !== fzBlocked) {
+          rcDiff = true;
+        } else {
+          const normRefs = (r) => (r == null ? null : (Array.isArray(r) ? r : undefined));
+          const refsA = normRefs(bodyA.goal_facts?.last?.fail_refs);
+          const refsB = normRefs(bodyB.goal_facts?.last?.fail_refs);
+          const bothRefs = refsA !== undefined && refsB !== undefined && JSON.stringify(refsA) === JSON.stringify(refsB);
+          const shownIdsOf = (body) => {
+            const gf = body.goal_facts;
+            if (gf?.v === 6 && Array.isArray(gf.shown_fail_refs)) {
+              return [...new Set(gf.shown_fail_refs.map((x) => x?.id).filter((id) => Number.isInteger(id) && id > 0))].sort((a, b) => a - b);
+            }
+            const ids = [];
+            for (const r of gf?.last?.fail_refs || []) if (Number.isInteger(r?.id) && r.id > 0) ids.push(r.id);
+            for (const r of gf?.stopped?.fail_refs || []) if (Number.isInteger(r?.id) && r.id > 0) ids.push(r.id);
+            for (const ev of body.events_facts?.events || []) {
+              for (const r of ev?.fail_refs || []) if (Number.isInteger(r?.id) && r.id > 0) ids.push(r.id);
+            }
+            return [...new Set(ids)].sort((a, b) => a - b);
+          };
+          const sameShownRefs = JSON.stringify(shownIdsOf(bodyA)) === JSON.stringify(shownIdsOf(bodyB));
+          const sameLastText = textA === textB;
+          const whereA = bodyA.goal_facts?.v === 6 ? String(bodyA.goal_facts.last?.where || '') : '';
+          const whereB = bodyB.goal_facts?.v === 6 ? String(bodyB.goal_facts.last?.where || '') : '';
+          const sameWhere = (!whereA || !whereB || whereA === whereB)
+            && (!whereA || textB.includes(whereA) || whyB.includes(whereA))
+            && (!whereB || textA.includes(whereB) || whyA.includes(whereB));
+          const normWhyCore = (s) => String(s || '')
+            .replace(/ · (?:방금|\d+(?:\.\d+)?(?:초|분|시간) 전|어제 \d{1,2}:\d{2}|\d{1,2}\/\d{1,2} \d{1,2}:\d{2})(?= —| ·|$)/g, ' · <t>')
+            .replace(/\s*·\s*까닭은 last_decision\(보고 #\d+ 답\)/g, '')
+            .replace(/ — 까닭은 last_decision\(보고 #\d+ 답\)\s*·\s*/g, ' — ')
+            .replace(/ — 까닭은 last_decision\(보고 #\d+ 답\)$/g, '')
+            .replace(/네 지난 답\(보고 #\d+\)의 까닭:\s*/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          const sameWhyCore = normWhyCore(whyA) === normWhyCore(whyB);
+          rcDiff = !(bothRefs && sameShownRefs && sameLastText && sameWhere && sameWhyCore);
+        }
+      } else {
+        rcDiff = false;
+      }
+    }
+    const rcDep = frozen.resultChain || rcDiff;
+    if (frontDep || pfDep || rcDep) {
+      const reasons = [
+        ...(frontDep ? ['front_report_dependent'] : []),
+        ...(pfDep ? ['pf_report_dependent'] : []),
+        ...(rcDep ? ['resultChain_report_dependent'] : []),
+      ];
+      const reason = reasons.length === 1 ? reasons[0]
+        : (reasons.length === 2 && frontDep && pfDep ? 'front_pf_report_dependent' : reasons.join('+'));
+      const names = [
+        ...(frontDep ? ['front'] : []),
+        ...(pfDep ? ['pf'] : []),
+        ...(rcDep ? ['resultChain'] : []),
+      ].join(' and ');
+      separate(row, reason, `${names} depends on the report without per-side reproduction basis`, {
+        reasons,
+        origin_verified: true,
+        frozen_report_dependent: frozen.declared,
+      });
+      continue;
+    }
+    const otherTree = sceneSide === 'a' ? tn : to, otherBody = sceneSide === 'a' ? bodyB : bodyA;
+    const otherBuilt = await rebuildScene(otherTree, run, id, { ...sc, body: otherBody }, 'new', { rebuildIndex: true });
+    if (sc.mem_state && (!otherBuilt.cut || !otherBuilt.cut.ok)) {
+      const want = sc.mem_cut?.file || sc.mem_cut;
+      const why = !want ? 'missing mem_cut for mem_state'
+        : `memory cut ${otherBuilt.cut?.count ?? 0} rows / last ${otherBuilt.cut?.lastId ?? null}, the scene had ${want.count} / ${want.lastId ?? null}`;
+      separate(row, 'cut_mismatch', why, { origin_verified: true });
+      continue;
+    }
+    const o = sceneSide === 'a' ? ownBuilt : otherBuilt, n = sceneSide === 'b' ? ownBuilt : otherBuilt;
+    const oldPrompt = promptText(o.brief, o.turn);
+    const newPrompt = promptText(n.brief, n.turn);
+    if (stage === '4zone') {
+      const oldParsedRep = parsePromptReport(oldPrompt).report;
+      const newParsedRep = parsePromptReport(newPrompt).report;
+      const outShapeA = detectShape(oldParsedRep), outShapeB = detectShape(newParsedRep);
+      if (outShapeA !== 'flat' || hasMixedFourZoneKeys(oldParsedRep) || outShapeB !== 'four_zone') {
+        separate(row, 'invalid_4zone_shape', `rebuilt 4zone prompt reports must be old=flat, new=four_zone (got old=${outShapeA}, new=${outShapeB})`, { origin_verified: true });
+        continue;
+      }
+    }
+    const cmp = compareSides9b(o, n);
+    row.comparable = true;
+    row.origin_verified = true;
+    row.same = cmp.ok;
+    row.brief_same = cmp.brief_same;
+    row.turn_same = cmp.turn_same;
+    row.index_same = o.index === n.index;
+    row.sys_hash = cmp.sys_hash;
+    row.sys_hash_same = cmp.sys_hash_same;
+    row.sys_hash_ok = cmp.sys_hash_ok;
+    row.world_facts_v = { old: bodyA.world_facts?.v ?? null, new: bodyB.world_facts?.v ?? null };
+    row.shape = { old: shapeA, new: shapeB };
+    row.view_counts = { old: viewCountsOf(o.view), new: viewCountsOf(n.view) };
+    row.brief_chunks = { old: o.chunks, new: n.chunks };
+    row.flags = sc.flags || null;
+    if (cmp.first_diff) row.first_diff = cmp.first_diff;
+    const dir = path.join(out, id);
+    fs.mkdirSync(dir, { recursive: true });
+    const sha256Text = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
+    row.prompt_sha = { old: sha256Text(oldPrompt), new: sha256Text(newPrompt) };
+    fs.writeFileSync(path.join(dir, 'old.txt'), oldPrompt);
+    fs.writeFileSync(path.join(dir, 'new.txt'), newPrompt);
+    writeJson(path.join(dir, 'meta.json'), { ...row, rev: revs });
+  }
+  const comparableRows = rows.filter((r) => (
+    r.comparable
+    && r.origin_verified === true
+    && (stage !== '4zone' || (r.shape?.old === 'flat' && r.shape?.new === 'four_zone'))
+  ));
+  const uncomparableRows = rows.filter((r) => !r.comparable);
+  const byReason = {}, reasonHits = {};
+  for (const r of uncomparableRows) {
+    byReason[r.reason] = (byReason[r.reason] || 0) + 1;
+    for (const code of r.reasons || [r.reason]) reasonHits[code] = (reasonHits[code] || 0) + 1;
+  }
+  const compared = comparableRows.length, uncomparable = uncomparableRows.length;
+  const buildSig = crypto.createHash('sha256').update(JSON.stringify({
+    stage,
+    prompts_dir: outDirName,
+    revs,
+    ids: comparableRows.map((r) => [r.id, r.sys_hash?.old ?? null, r.sys_hash?.new ?? null, r.prompt_sha?.old ?? null, r.prompt_sha?.new ?? null]),
+  })).digest('hex').slice(0, 16);
+  const res = {
+    ok: kgc.ok && !revWhy.length && compared > 0 && (!strict || uncomparable === 0),
+    stage,
+    prompts_dir: outDirName,
+    build_sig: buildSig,
+    mode: a && b ? 'bodies' : 'dual',
+    at: new Date().toISOString(),
+    kg: kgc,
+    revs,
+    rev_why: revWhy,
+    scenes: rows.length,
+    compared,
+    same: comparableRows.filter((r) => r.same).length,
+    differ: comparableRows.filter((r) => !r.same).length,
+    uncomparable,
+    uncomparable_by_reason: byReason,
+    uncomparable_reason_hits: reasonHits,
+    uncomparable_scenes: uncomparableRows.map((r) => ({ id: r.id, reason: r.reason, reasons: r.reasons, why: r.why })),
+    ...(!dbDiff.same ? {
+      db_read_diff: { changed_files: dbDiff.changed_files, schema: dbDiff.schema, reasons: dbDiff.reasons, why: dbDiff.why, affected_scenes: dbAffected },
+    } : {}),
+    bad_bodies: badBodies,
+    rows,
+    ...(compared === 0 ? { why: 'no comparable scene' } : {}),
+  };
   writeJson(resFile, res);
   return res;
 }

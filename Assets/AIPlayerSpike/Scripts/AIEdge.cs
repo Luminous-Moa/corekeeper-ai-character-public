@@ -595,25 +595,16 @@ public static partial class AIEdge
         float3 me = o.pos;
         int2 meT = StandTile(server, me);   // live-run fix 2: pressed against a shut door is not "on the door tile"
         bool meInside = s.inside.Contains(meT);
-        var blocks = WallBlocks(server, player);
-        int have = 0; foreach (var b in blocks) have += b.n;
         var trB = new AITileReader(server);
-        List<(int x, int y)> openNow = null;   // review F3: the edge's open tiles now (for the outside options' facts), once
+        bool openRead = false;   // the edge's open tiles are read once for the outside options (the read keeps the edge's last looks)
         // batches
         foreach (var b in Batches(server, player))
         {
             if (AIBaseArea.DigTilesOut(b)) continue;   // 기지범위 S4 C5b (6.7): an open dig job's tiles and the dug tiles are not filled
             var first = b.tiles[0]; var last = b.tiles[b.tiles.Count - 1];
-            string closing = b.closesGap ? $" 마지막 칸 ({last.x},{last.y})은 안쪽 ({b.stands[b.stands.Count - 1].x},{b.stands[b.stands.Count - 1].y})에서 놓아 이 틈을 닫음."
-                : b.closesToDoor && s.door.HasValue ? $" 이 묶음 뒤에는 이 틈의 문 자리 ({s.door.Value.x},{s.door.Value.y})만 열려 있음(문을 달면 닫힘)." : " 이 묶음 뒤에도 틈이 남음.";
-            // review F5: side walls of the door spot off the plan (the door goes in only between two walls)
-            string sidesText = "";
-            if (b.doorSides.Count > 0 && s.door.HasValue)
-                sidesText = $" 그중 {string.Join(" ", b.doorSides.ConvertAll(t => $"({t.x},{t.y}){(s.inside.Contains(new int2(t.x, t.y)) ? "(기지 안쪽 칸)" : "")}"))}은 계획 밖 칸으로, 문 자리 ({s.door.Value.x},{s.door.Value.y}) 양옆 벽(문은 양옆이 벽일 때만 놓임, 규칙 door-between-walls).";
             res.Add(new AICandidate
             {
                 kind = "edgefill", key = $"edgefill:{b.gap}:{first.x},{first.y}", tiles = b.tiles.ConvertAll(t => new int2(t.x, t.y)), edgeGap = b.gap, progress = false,
-                desc = $"기지 둘레 틈 {b.gap + 1} 메우기 — 블록 {b.tiles.Count}개를 ({first.x},{first.y})부터 차례로 놓기. 가진 블록 {have}개{(have < b.tiles.Count ? $"(모자라면 놓은 데까지 하고 멈춤)" : "")}.{closing}{sidesText} 지금 AI는 {(meInside ? "안쪽" : "바깥쪽")}.",
             });
             // user decision A: the batch that closes the gap, closing it from outside (G2's "inside only" lifted)
             // review F3: also the last batch of a gap whose door spot is still open (closesToDoor: its last gap tile from
@@ -622,24 +613,18 @@ public static partial class AIEdge
             var os = b.closesGap || b.closesToDoor && b.closeTile.HasValue ? OutsideStandOf(trB, ct) : null;
             if (os.HasValue)
             {
-                if (openNow == null) openNow = OpenEdgeNow(server, player, null);
-                var shut = new List<(int x, int y)>();
-                if (b.gap >= 0 && b.gap < s.gaps.Count) foreach (var t in s.gaps[b.gap]) if (!(b.closesToDoor && s.door.HasValue && math.all(t == s.door.Value))) shut.Add((t.x, t.y));
-                string fact = AIBaseGuard.OutsideCloseText(EdgeDoorNow(server), AIBaseGuard.OpenAfter(openNow, null, shut), os.Value);
-                string what = b.closesGap ? "이 틈을 닫음" : $"이 틈의 벽을 다 채움(문 자리 ({s.door.Value.x},{s.door.Value.y})는 열린 채)";
-                string lastWord = b.closesGap ? "마지막 칸" : "이 틈의 마지막 칸";
+                if (!openRead) { OpenEdgeNow(server, player, null); openRead = true; }
                 res.Add(new AICandidate
                 {
                     kind = "edgefill", key = $"edgefill:{b.gap}:{first.x},{first.y}:out", tiles = b.tiles.ConvertAll(t => new int2(t.x, t.y)), edgeGap = b.gap, progress = false,
-                    desc = $"기지 둘레 틈 {b.gap + 1} 메우기(바깥에서 닫기) — 블록 {b.tiles.Count}개를 ({first.x},{first.y})부터 차례로 놓기. 가진 블록 {have}개{(have < b.tiles.Count ? $"(모자라면 놓은 데까지 하고 멈춤)" : "")}. {lastWord} ({ct.x},{ct.y})은 바깥 ({os.Value.x},{os.Value.y})에서 놓아 {what} — {fact}.{sidesText} 지금 AI는 {(meInside ? "안쪽" : "바깥쪽")}.",
                 });
             }
         }
         // the door
         if (s.door.HasValue && !s.doors.ContainsKey(s.door.Value))
         {
-            ObjectID doorItem = ObjectID.None; int haveDoor = 0;
-            foreach (var kv in AIBody.InventoryCounts(server, player)) if (kv.Value > 0 && IsDoorItem(server, kv.Key)) { doorItem = kv.Key; haveDoor = kv.Value; break; }
+            ObjectID doorItem = ObjectID.None;
+            foreach (var kv in AIBody.InventoryCounts(server, player)) if (kv.Value > 0 && IsDoorItem(server, kv.Key)) { doorItem = kv.Key; break; }
             int2 dt = s.door.Value;
             var g = BuildGrid(server, player, s.seed);
             var opt = new EdgeOption(); foreach (var t in s.inside) opt.inside.Add(EdgeGrid.Key(t.x, t.y));
@@ -663,16 +648,13 @@ public static partial class AIEdge
                     res.Add(new AICandidate
                     {
                         kind = "place", edgeRole = EdgeCandidateRole.DoorPlace, key = $"place:{doorItem}@{dt.x},{dt.y}", itemId = doorItem, tile = dt, placeAt = true, placeStand = new int2(st.Value.x, st.Value.y), placeStandOnly = true, progress = false,
-                        desc = $"기지 문 달기 — 가방의 {doorItem}를 문 자리 ({dt.x},{dt.y})에 안쪽 ({st.Value.x},{st.Value.y})에서 놓기(가진 문 {haveDoor}개). 놓으면 그 틈이 닫히고, 지나갈 때는 열고 닫아야 함.",
                     });
                 if (ost.HasValue)
                 {
-                    if (openNow == null) openNow = OpenEdgeNow(server, player, null);
-                    string fact = AIBaseGuard.OutsideCloseText((dt.x, dt.y), AIBaseGuard.OpenAfter(openNow, null, new[] { (dt.x, dt.y) }), ost.Value);   // review F3
+                    if (!openRead) { OpenEdgeNow(server, player, null); openRead = true; }
                     res.Add(new AICandidate
                     {
                         kind = "place", edgeRole = EdgeCandidateRole.DoorPlace, key = $"place:{doorItem}@{dt.x},{dt.y}:out", itemId = doorItem, tile = dt, placeAt = true, placeStand = new int2(ost.Value.x, ost.Value.y), placeStandOnly = true, progress = false,
-                        desc = $"기지 문 달기(바깥에서) — 가방의 {doorItem}를 문 자리 ({dt.x},{dt.y})에 바깥 ({ost.Value.x},{ost.Value.y})에서 놓기(가진 문 {haveDoor}개) — {fact}. 놓으면 그 틈이 닫히고, 지나갈 때는 열고 닫아야 함.",
                     });
                 }
             }
@@ -690,11 +672,10 @@ public static partial class AIEdge
             all.Sort((a, b) => Far(b).CompareTo(Far(a)));
             for (int i = 0; i < all.Count; i++)
             {
-                var x = all[i]; float far = Far(x);
+                var x = all[i];
                 res.Add(new AICandidate
                 {
                     kind = "place", edgeRole = EdgeCandidateRole.TorchPlace, key = $"place:{torch}@{x.ax},{x.ay}", itemId = torch, tile = new int2(x.ax, x.ay), placeAt = true, placeStand = new int2(x.standX, x.standY), progress = false,
-                    desc = $"기지 안 횃불 놓기 — 가방의 {torch}를 ({x.ax},{x.ay})에 놓기(설 칸 ({x.standX},{x.standY})). 기지 안쪽, {(lights.Count == 0 ? "아직 놓은 횃불 없음" : $"가장 가까운 놓은 횃불에서 {far:F0}칸")}. 그 자리: {x.Facts}.",
                 });
             }
         }

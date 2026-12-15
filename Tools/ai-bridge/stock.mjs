@@ -34,9 +34,28 @@ export function judge(need, bag, n, unseen) {
   return { verdict: 'short', lack: need - bag - n, words: `→ ${need - bag - n}개 모자람${tail}` };
 }
 
+const isInt32 = (v) => Number.isInteger(v) && v >= -0x80000000 && v <= 0x7fffffff;
+
+function parseNoWayShown(raw) {
+  const empty = { base: [], chests: [] };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return empty;
+  if (!Array.isArray(raw.base) || !Array.isArray(raw.chests)) return empty;
+  const base = [];
+  for (const row of raw.base) {
+    if (!Array.isArray(row) || row.length !== 2 || !isInt32(row[0]) || !isInt32(row[1])) return empty;
+    base.push([row[0], row[1]]);
+  }
+  const chests = [];
+  for (const row of raw.chests) {
+    if (!Array.isArray(row) || row.length !== 3 || !isInt32(row[0]) || !isInt32(row[1]) || !Number.isInteger(row[2]) || row[2] < 0) return empty;
+    chests.push([row[0], row[1], row[2]]);
+  }
+  return { base, chests };
+}
+
 // body.stock -> { has, know: {label, items, noway, unseen}, outsideLines: [{line, items}], stations: [{key, kind, id, x, y, inView}],
-// chests: [{key, id, x, y, base}], warning }. Read by the side-value rule (sidefacts.mjs readSide): missing, another version or no know
-// scope -> nothing counted, empty lists, and the warning says why. Report text is never read as a fallback.
+// chests: [{key, id, x, y, base}], nowayShown: {base, chests}, warning }. Read by the side-value rule (sidefacts.mjs readSide): missing,
+// another version or no know scope -> nothing counted, empty lists, and the warning says why. Report text is never read as a fallback.
 export function readStock(stock) {
   const scopesCount = stock && typeof stock === 'object' && stock.scopes && typeof stock.scopes === 'object' ? Object.keys(stock.scopes).length : 0;
   const r = readSide({ stock }, 'stock', { v: STOCK_V, unknown: 'chest counts not known', parse: (s) => {
@@ -54,7 +73,8 @@ export function readStock(stock) {
       .map((x) => ({ key: String(x.key || ''), kind: String(x.kind || ''), id: x.id, x: Number.isFinite(+x.x) ? +x.x : 0, y: Number.isFinite(+x.y) ? +x.y : 0, inView: Boolean(x.in_view) }));
     const chests = s.chests.filter((x) => x && typeof x === 'object' && Number.isFinite(+x.x) && Number.isFinite(+x.y))
       .map((x) => ({ key: String(x.key || ''), id: String(x.id || ''), x: +x.x, y: +x.y, base: String(x.base || '') }));
-    return { value: { know, outsideLines, stations, chests } };
+    const nowayShown = s.noway_shown === undefined ? { base: [], chests: [] } : parseNoWayShown(s.noway_shown);
+    return { value: { know, outsideLines, stations, chests, nowayShown } };
   } });
   return markSide('stock', {
     has: r.known,
@@ -62,6 +82,7 @@ export function readStock(stock) {
     outsideLines: r.known ? r.value.outsideLines : [],
     stations: r.known ? r.value.stations : [],
     chests: r.known ? r.value.chests : [],
+    nowayShown: r.known ? r.value.nowayShown : { base: [], chests: [] },
     warning: r.warning,
   }, { provided: stock != null, scopesCount });
 }

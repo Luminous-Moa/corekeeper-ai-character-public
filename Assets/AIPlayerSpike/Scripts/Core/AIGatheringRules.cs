@@ -4,26 +4,6 @@ using System.Collections.Generic;
 // Spatial grouping only: eligibility and value remain with the observation/action producers and the model.
 public static class AIGatheringRules
 {
-    // 토큰 절감 ② (2026-11-08): a group's targets share one description except their place. The shared sentence is
-    // written once with "(위치)", the targets as "(x,y) n칸", and only targets whose other facts differ in full.
-    private static readonly System.Text.RegularExpressions.Regex Place =
-        new System.Text.RegularExpressions.Regex(@"\((-?\d+),(-?\d+)\)( -?\d+(\.\d+)?칸)?");
-    // 재검수 R2: only the target's own place (the first "(x,y) n칸") becomes "(위치)"; other coordinates in the sentence
-    // (a base door, an edge wall) stay, so targets that differ there are written in full.
-    public static string Template(string desc) => Place.Replace(desc ?? "", "(위치)", 1);
-    private static string OwnPlace(string desc) { var m = Place.Match(desc ?? ""); return m.Success ? m.Value : null; }
-    public static string CompactGroup(IList<(string desc, int x, int y, float dist)> targets)
-    {
-        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var t in targets) { string k = Template(t.desc); counts.TryGetValue(k, out int n); counts[k] = n + 1; }
-        string common = null; int best = 0;
-        foreach (var kv in counts) if (kv.Value > best || kv.Value == best && string.CompareOrdinal(kv.Key, common) < 0) { best = kv.Value; common = kv.Key; }
-        var places = new List<string>(); var others = new List<string>();
-        foreach (var t in targets)
-            if (Template(t.desc) == common && OwnPlace(t.desc) != null) places.Add(OwnPlace(t.desc));
-            else others.Add(t.desc);
-        return "공통 설명: " + common + " 대상: " + string.Join(", ", places) + (others.Count > 0 ? ". 조건이 다른 대상: [" + string.Join("; ", others) + "]" : "");
-    }
     public static string LimitForm(string action, int target, int maximum, int order = -1)
     {
         if (order != -1 && order < 1) return "max_order는 생략하거나 원래 HostOrder의 양의 정수 ID여야 함";

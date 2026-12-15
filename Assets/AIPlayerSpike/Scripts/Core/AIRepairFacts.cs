@@ -67,7 +67,7 @@ public static class AIRepairFacts
         return plan;
     }
     public static string StillShortWords(int shortBy, int total) => $"공용 상자에서 꺼낼 수 있는 폐품 조각 {Math.Max(0, total)}개, 그 뒤에도 {Math.Max(0, shortBy - total)}개 모자람";
-    public static string FetchWords(int take, string chest, int shortBy) => $"수리에 쓸 폐품 조각 {take}개를 공용 상자 {chest}에서 꺼냄(가방에 {shortBy}개 더 필요) — ";
+    public static string FetchWords(int take, string chest, int shortBy) => $"수리에 쓸 폐품 조각 {take}개를 공용 상자 {chest}에서 꺼냄(가방에 {shortBy}개 더 필요)";
     // Computes first-item and combined-queue ScrapPart shortfalls against current bag stock.
     public static void BatchScrapNeed(IList<int> remainingCosts, int bagScrap, out int firstNeeded, out int totalNeeded, out int firstShortBy, out int totalShortBy)
     {

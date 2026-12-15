@@ -20,7 +20,10 @@
     "smelt",
     "recover_grave",
     "sleep",
-    "use"
+    "use",
+    "look",
+    "sort_chest",
+    "hunt"
   ],
   "hostWords": {
     "None": [],
@@ -92,7 +95,14 @@
       "recover_grave"
     ],
     "Sleep": [],
-    "Use": []
+    "Use": [],
+    "Look": [],
+    "SortChest": [],
+    "Hunt": [
+      "사냥",
+      "보스",
+      "hunt"
+    ]
   },
   "cases": [
     {
@@ -749,6 +759,183 @@
         "all": false
       },
       "bridgeError": "use does not accept where/keep/slots/all"
+    },
+    {
+      "name": "valid look at one chest",
+      "goal": {
+        "do": "look",
+        "where": "chest:118,-42"
+      },
+      "bridgeError": null,
+      "max": 0
+    },
+    {
+      "name": "valid look at a chest named with its id",
+      "goal": {
+        "do": "look",
+        "where": "chest:Chest@3,5"
+      },
+      "bridgeError": null
+    },
+    {
+      "name": "valid look in a chest area",
+      "goal": {
+        "do": "look",
+        "where": "area:96,-64,32"
+      },
+      "bridgeError": null
+    },
+    {
+      "name": "valid sort_chest of one chest",
+      "goal": {
+        "do": "sort_chest",
+        "where": "chest:3,5"
+      },
+      "bridgeError": null,
+      "max": 0
+    },
+    {
+      "name": "valid sort_chest in a base chest area",
+      "goal": {
+        "do": "sort_chest",
+        "where": "base:area:0,-32,32"
+      },
+      "bridgeError": null
+    },
+    {
+      "name": "look needs a where",
+      "goal": {
+        "do": "look"
+      },
+      "bridgeError": "look needs where: chest:x,y, chest:<ID>@x,y, area:x,y,size or base:area:x,y,size"
+    },
+    {
+      "name": "look rejects a where of another form",
+      "goal": {
+        "do": "look",
+        "where": "base"
+      },
+      "bridgeError": "look needs where: chest:x,y, chest:<ID>@x,y, area:x,y,size or base:area:x,y,size"
+    },
+    {
+      "name": "look rejects a number with a leading zero",
+      "goal": {
+        "do": "look",
+        "where": "chest:03,5"
+      },
+      "bridgeError": "look needs where: chest:x,y, chest:<ID>@x,y, area:x,y,size or base:area:x,y,size"
+    },
+    {
+      "name": "sort_chest rejects a non-string where",
+      "goal": {
+        "do": "sort_chest",
+        "where": 5
+      },
+      "bridgeError": "sort_chest needs where: chest:x,y, chest:<ID>@x,y, area:x,y,size or base:area:x,y,size"
+    },
+    {
+      "name": "sort_chest rejects an area of size 0",
+      "goal": {
+        "do": "sort_chest",
+        "where": "area:0,0,0"
+      },
+      "bridgeError": "sort_chest needs where: chest:x,y, chest:<ID>@x,y, area:x,y,size or base:area:x,y,size"
+    },
+    {
+      "name": "look rejects an item",
+      "goal": {
+        "do": "look",
+        "where": "chest:3,5",
+        "item": "Wood"
+      },
+      "bridgeError": "look takes where only"
+    },
+    {
+      "name": "look rejects a slot",
+      "goal": {
+        "do": "look",
+        "where": "chest:3,5",
+        "slot": 0
+      },
+      "bridgeError": "look takes where only"
+    },
+    {
+      "name": "sort_chest rejects a count",
+      "goal": {
+        "do": "sort_chest",
+        "where": "chest:3,5",
+        "count": 1
+      },
+      "bridgeError": "sort_chest takes where only"
+    },
+    {
+      "name": "sort_chest rejects all false",
+      "goal": {
+        "do": "sort_chest",
+        "where": "chest:3,5",
+        "all": false
+      },
+      "bridgeError": "sort_chest takes where only"
+    },
+    {
+      "name": "sort_chest rejects a mode",
+      "goal": {
+        "do": "sort_chest",
+        "where": "chest:3,5",
+        "mode": "fast"
+      },
+      "bridgeError": "sort_chest takes where only"
+    },
+    {
+      "name": "valid hunt with item and boss where",
+      "goal": {
+        "do": "hunt",
+        "item": "SlimeBoss",
+        "where": "boss:SlimeBoss@120,-45"
+      },
+      "bridgeError": null,
+      "max": 0
+    },
+    {
+      "name": "valid hunt with item only",
+      "goal": {
+        "do": "hunt",
+        "item": "LarvaHiveBoss"
+      },
+      "bridgeError": null
+    },
+    {
+      "name": "valid hunt with tile where only",
+      "goal": {
+        "do": "hunt",
+        "where": "tile:-40,80"
+      },
+      "bridgeError": null
+    },
+    {
+      "name": "hunt requires item or where",
+      "goal": {
+        "do": "hunt"
+      },
+      "bridgeError": "hunt needs item or where"
+    },
+    {
+      "name": "hunt rejects bad where kind",
+      "goal": {
+        "do": "hunt",
+        "item": "SlimeBoss",
+        "where": "base"
+      },
+      "bridgeError": "hunt where must be boss:<ObjectID>@x,y or tile:x,y"
+    },
+    {
+      "name": "hunt rejects count",
+      "goal": {
+        "do": "hunt",
+        "item": "SlimeBoss",
+        "count": 1
+      },
+      "bridgeError": "hunt does not accept count/keep/slot/slots/all"
     }
   ],
   "experience": [
@@ -835,6 +1022,30 @@
       "item": "HealingPotion",
       "hasItem": true,
       "key": "use:HealingPotion"
+    },
+    {
+      "kind": 23,
+      "item": "None",
+      "hasItem": false,
+      "key": "look"
+    },
+    {
+      "kind": 24,
+      "item": "None",
+      "hasItem": false,
+      "key": "sort_chest"
+    },
+    {
+      "kind": 25,
+      "item": "SlimeBoss",
+      "hasItem": true,
+      "key": "hunt:SlimeBoss"
+    },
+    {
+      "kind": 25,
+      "item": "None",
+      "hasItem": false,
+      "key": "hunt"
     }
   ]
 }

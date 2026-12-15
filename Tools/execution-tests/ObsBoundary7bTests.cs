@@ -163,7 +163,7 @@ public static class ObsBoundary7bTests
         AIPlanner.Auto = true;
         AIPlanner.Orders.Add(new HostOrder { Id = 1, Text = "구리 최대 10개", State = "따름", Source = "llm:a#5" }, null);
         AIGoals.SetGoal(w, p, GoalKind.Gather, ObjectID.CopperOre, "구리", 10, "llm:a#5", null, -1, -1, null, null, 10, 1);
-        var mine = new AICandidate { kind = "gather_group", key = "ore-patch", itemId = ObjectID.CopperOre, progress = true, desc = "보이는 구리 묶음", gather = new AIGatherSelection() };
+        var mine = new AICandidate { kind = "gather_group", key = "ore-patch", itemId = ObjectID.CopperOre, progress = true, gather = new AIGatherSelection() };
         AIExpedition.Compose(w, p, new AIObservation(), new List<AICandidate> { mine });
         AIBrain.ApplyCandidate(mine, 0f);
         AIGathering.LimitBlock = "원부탁#1 CopperOre 최대 10 도달";
@@ -243,7 +243,10 @@ public static class ObsBoundary7bTests
         HandOffLife();
         var records = AIPlanner.InFlightEventRecordsForTest();
         var report = SentReport();
-        var recent = report.GetProperty("recent_failures");
+        var recent = TestExecInputs.TimelineFailureGroups(report);
+        var evTexts = TestExecInputs.TimelineEventTexts(report);
+        var lifeTexts = TestExecInputs.TimelineTexts(report, "life_observation");
+        var execTexts = TestExecInputs.TimelineTexts(report, "execution_observation");
         var lp0 = records.Count == 1 ? records[0].Payload as LifeRepeatFailurePayload : null;
         check(records.Count == 1 && records[0].Kind == EventKind.ExecutionObserved
             && records[0].SubKind == (int)ExecEventKind.General && records[0].GoalRev == rev
@@ -251,12 +254,12 @@ public static class ObsBoundary7bTests
             && lp0.Failure.GoalRev == rev && lp0.Failure.Run == 2 && lp0.Failure.Repeats == 2
             && lp0.Failure.SameReason == reason && AILifeWords.RepeatFailureText(lp0.Failure) == repeat
             && AIPlanner.Replans == 1
-            && report.GetProperty("trigger").GetString() == "action_replan"
-            && report.GetProperty("events")[0].GetString() == "실행 관측(" + repeat + ")"
+            && TestExecInputs.TriggerOf(report) == "action_replan"
+            && evTexts.Count == 1 && evTexts[0] == "실행 관측(" + repeat + ")"
             && !report.GetRawText().Contains("생활 목록")
-            && report.GetProperty("life_observation").GetString().Contains("실패 이유: " + reason)
-            && report.GetProperty("execution_observation").GetString() == "없음"
-            && recent.GetArrayLength() == 1 && recent[0].GetProperty("count").GetInt32() == 2
+            && lifeTexts.Count == 1 && lifeTexts[0].Contains("실패 이유: " + reason)
+            && execTexts.Count == 0
+            && recent.Count == 1 && recent[0].GetProperty("count").GetInt32() == 2
             && recent[0].GetProperty("goal").GetString() == AIGoals.Goal.Text
             && AILife.PeekUpperObs().ResultRun == 2 && AILife.PeekUpperObs().ResultGoalRev == rev,
             "OB7B-6b: only the second consecutive execution failure requests a plan, with the result and failure ledger in the same report");
@@ -272,12 +275,14 @@ public static class ObsBoundary7bTests
             && AIPlanner.Cur.Failures.PendingGroupCount == 1 && UnityWebRequest.SendCalls == 1;
         AIPlanner.TickPending(Harness.World, Harness.Player, 9f);
         var retry = SentReport();
+        var retryFails = TestExecInputs.TimelineFailureGroups(retry);
+        var retryEvs = TestExecInputs.TimelineEventTexts(retry);
         var resent = AIPlanner.InFlightEventRecordsForTest();
         AIPlanner.FinishAnswerForTest(Harness.World, Harness.Player, 10f);
         HandOffLife();
         check(pending && resent.Count == 1 && resent[0].Seq == records[0].Seq && resent[0].GoalRev == rev
-            && retry.GetProperty("recent_failures")[0].GetProperty("count").GetInt32() == 3
-            && retry.GetProperty("events").GetArrayLength() == 1 && retry.GetProperty("events")[0].GetString() == "실행 관측(" + repeat + ")"
+            && retryFails.Count == 1 && retryFails[0].GetProperty("count").GetInt32() == 3
+            && retryEvs.Count == 1 && retryEvs[0] == "실행 관측(" + repeat + ")"
             && AIPlanner.Cur.LastAnsweredReportId == 2 && !AIPlanner.Pending && !AIPlanner.HasInFlightForTest
             && AIPlanner.Cur.Events.PendingCount == 0 && AIPlanner.Cur.Failures.PendingGroupCount == 0
             && AIPlanner.Cur.Failures.InFlightGroupCount == 0 && UnityWebRequest.SendCalls == 2,
@@ -300,17 +305,17 @@ public static class ObsBoundary7bTests
         HandOffLife();
         records = AIPlanner.InFlightEventRecordsForTest();
         report = SentReport();
-        var events = report.GetProperty("events");
+        var events = TestExecInputs.TimelineEventTexts(report);
         var lpA = records.Count == 2 ? records[0].Payload as LifeRepeatFailurePayload : null;
         var lpB = records.Count == 2 ? records[1].Payload as LifeRepeatFailurePayload : null;
         const string bagFullRepeat = "'제작'(제작 · Wood) 실행이 같은 이유(가방이 가득 참)로 2번 연달아 실패함";
-        check(AIPlanner.Replans == 1 && !AIPlanner.Pending && records.Count == 2 && events.GetArrayLength() == 2
+        check(AIPlanner.Replans == 1 && !AIPlanner.Pending && records.Count == 2 && events.Count == 2
             && lpA != null && lpB != null
             && lpA.Failure.SameReason == "가방이 가득 참" && lpA.Failure.Run == 8 && lpA.Failure.GoalRev == AIGoals.GoalRevision
             && lpB.Failure.SameReason == reason && lpB.Failure.Run == 10 && lpB.Failure.GoalRev == AIGoals.GoalRevision
             && records.TrueForAll(e => e.Kind == EventKind.ExecutionObserved && e.SubKind == (int)ExecEventKind.General && e.ObsText == "" && e.GoalRev == AIGoals.GoalRevision)
-            && events[0].GetString() == "실행 관측(" + bagFullRepeat + ")"
-            && events[1].GetString() == "실행 관측(" + repeat + ")"
+            && events[0] == "실행 관측(" + bagFullRepeat + ")"
+            && events[1] == "실행 관측(" + repeat + ")"
             && Harness.Trace.Exists(s => s.Contains($"life execution failure goalRev={AIGoals.GoalRevision} run=8 "))
             && Harness.Trace.Exists(s => s.Contains($"life execution failure goalRev={AIGoals.GoalRevision} run=10 ")),
             "OB7B-6e: prior failures and the final request carry their original runs in order and share one upper input");
@@ -345,13 +350,15 @@ public static class ObsBoundary7bTests
         AIPlanner.Cur.Failures.Lost();
         AIPlanner.ReportForTest(w, p, "periodic");
         var report = SentReport();
+        var execObsTexts = TestExecInputs.TimelineTexts(report, "execution_observation");
+        var failGroups = TestExecInputs.TimelineFailureGroups(report);
         check(obs.GoalRev == oldRevision && obs.GoalText == oldText && obs.Run == 21 && obs.IsLifeResult
             && obs.Reason.Contains("목표에 남은 3개") && !AILife.PeekUpperObs().HasResult
             && AILife.ConfirmedWork(AIGoals.Goal) == 0
             && ledger.Groups.Count == 1 && ledger.Groups[0].GoalRev == oldRevision && ledger.Groups[0].Goal == oldText
-            && !report.TryGetProperty("life_observation", out _)
-            && report.GetProperty("execution_observation").GetString() == $"앞 목표 '{oldText}' 실행 결과: {obs.Reason}"
-            && report.GetProperty("recent_failures")[0].GetProperty("goal").GetString() == oldText,
+            && TestExecInputs.TimelineItems(report, "life_observation").Count == 0
+            && execObsTexts.Count == 1 && execObsTexts[0] == $"앞 목표 '{oldText}' 실행 결과: {obs.Reason}"
+            && failGroups.Count == 1 && failGroups[0].GetProperty("goal").GetString() == oldText,
             "OB7B-6g: a late result keeps its original run, goal, remaining amount and ledger without changing the replacement goal");
         AIPlanner.CompleteTransport();
         EndLife(StartLife(22), "설비가 멀어짐");
@@ -388,15 +395,15 @@ public static class ObsBoundary7bTests
         HandOffLife();
         HandOffLife();
         var rows = AIPlanner.InFlightEventRecordsForTest();
-        var sentEvents = SentReport().GetProperty("events");
-        bool ordered = rows.Count == 4 && sentEvents.GetArrayLength() == 4;
+        var sentEvents = TestExecInputs.TimelineEventTexts(SentReport());
+        bool ordered = rows.Count == 4 && sentEvents.Count == 4;
         for (int i = 0; ordered && i < 4; i++)
         {
             var lp = rows[i].Payload as LifeRepeatFailurePayload;
             ordered = lp != null && rows[i].ObsText == ""
                 && lp.Failure.SameReason == reasons[i + 1] && lp.Failure.GoalRev == AIGoals.GoalRevision
                 && rows[i].GoalRev == AIGoals.GoalRevision
-                && sentEvents[i].GetString() == "실행 관측(" + AILifeWords.RepeatFailureText(lp.Failure) + ")";
+                && sentEvents[i] == "실행 관측(" + AILifeWords.RepeatFailureText(lp.Failure) + ")";
         }
         check(ordered && AIPlanner.Replans == 1 && !AIPlanner.Pending && AIPlanner.Cur.Events.PendingCount == 0,
             "OB7B-6k: the queue drops its oldest of five facts, dispatches four in order and drains only once");
@@ -470,17 +477,17 @@ public static class ObsBoundary7bTests
                 using (var doc = JsonDocument.Parse(AIPlanner.LastRequestBody))
                 {
                     var rep = doc.RootElement.GetProperty("report");
-                    var evs = rep.GetProperty("events");
-                    var ef = doc.RootElement.GetProperty("events_facts").GetProperty("events");
-                    bool linesOk = evs.GetArrayLength() == 3 && ef.GetArrayLength() == 3
-                        && rep.GetProperty("trigger").GetString() == ReplanWait.Trigger;
+                    var evs = TestExecInputs.TimelineEventTexts(rep);
+                    var ef = doc.RootElement.GetProperty("events_facts");
+                    bool linesOk = evs.Count == 3
+                        && ef.GetProperty("v").GetInt32() == 2
+                        && !ef.TryGetProperty("events", out _)
+                        && ef.GetProperty("chat").GetArrayLength() == 0
+                        && TestExecInputs.TriggerOf(rep) == ReplanWait.Trigger;
                     for (int i = 0; linesOk && i < 3; i++)
                     {
                         string expected = $"실행 관측('제작'(제작 · Wood) 실행이 같은 이유({reasons[i]})로 2번 연달아 실패함)";
-                        linesOk = evs[i].GetString() == expected
-                            && ef[i].GetProperty("answer_report").GetInt32() == 0
-                            && ef[i].GetProperty("ptr_pre").GetString() == ""
-                            && ef[i].GetProperty("ptr_post").GetString() == "";
+                        linesOk = evs[i] == expected;
                     }
                     bodyOk = linesOk;
                 }
@@ -678,8 +685,9 @@ public static class ObsBoundary7bTests
         AIGoals.CheckAfterBuild(w, p, 2f, new GoalBuildFacts());
         var feature = AIGoals.PeekObs().Blocked;
         AIPlanner.ReportForTest(w, p, "periodic");
+        var goalObsTexts1 = TestExecInputs.TimelineTexts(SentReport(), "goal_observation");
         check(feature.DomainNote == "no accessible facility" && AIPlanner.Cur.Events.InFlightCount == 1
-            && SentReport().GetProperty("goal_observation").GetString() == feature.DomainNote,
+            && goalObsTexts1.Count == 1 && goalObsTexts1[0] == feature.DomainNote,
             "OB7B-7c: repeated feature blockage carries the original domain note once");
 
         Harness.Reset();
@@ -698,10 +706,11 @@ public static class ObsBoundary7bTests
         AIGoals.CheckAfterBuild(w, p, 6f, same);
         AIPlanner.ReportForTest(w, p, "periodic");
         var sent = AIPlanner.InFlightEventRecordsForTest();
+        var goalObsTexts2 = TestExecInputs.TimelineTexts(SentReport(), "goal_observation");
         check(first.BlockedTargets.Count == 1 && first.BlockedTargets[0] == "문 (1,2)"
             && sent.Count == 4 && sent[0].ObsText.EndsWith("문 (1,2)") && sent[1].ObsText.EndsWith("문 (1,3)")
             && sent[2].ObsText.Contains("나무 부족 작업대 확인") && sent[3].ObsText.Contains("나무 소진 작업대 확인")
-            && SentReport().GetProperty("goal_observation").GetString() == "목표 진척 후보 없음. 나무 소진 작업대 확인 문 (1,3)",
+            && goalObsTexts2.Count == 1 && goalObsTexts2[0] == "목표 진척 후보 없음. 나무 소진 작업대 확인 문 (1,3)",
             "OB7B-7d: craft reports one change per target, preparation or gathering fact and does not mutate the first observation");
 
         AIPlanner.CompleteTransport();
@@ -714,7 +723,7 @@ public static class ObsBoundary7bTests
         AIGoals.CheckAfterBuild(w, p, 11f, same);
         AIPlanner.ReportForTest(w, p, "periodic");
         check(approaching && AIBrain.DestApproachOn && AIGoals.PeekObs().Blocked.IsEmpty
-            && !SentReport().TryGetProperty("goal_observation", out _) && AIPlanner.Cur.Events.LastSeq == 4
+            && TestExecInputs.TimelineItems(SentReport(), "goal_observation").Count == 0 && AIPlanner.Cur.Events.LastSeq == 4
             && AIPlanner.Replans == 0,
             "OB7B-7e: recovery clears the blockage and incomplete lists, combat and destination approach create no false event");
     }
@@ -759,12 +768,15 @@ public static class ObsBoundary7bTests
             AIPlanner.ReportForTest(w, p, "periodic");
             var report = SentReport();
             var events = AIPlanner.InFlightEventRecordsForTest();
+            var goalObsTexts = TestExecInputs.TimelineTexts(report, "goal_observation");
+            var execObsTexts = TestExecInputs.TimelineTexts(report, "execution_observation");
+            var evTexts = TestExecInputs.TimelineEventTexts(report);
             check(obs.Blocked.GatherFacts == tc.gather && obs.Blocked.PrepNote == tc.prep
                 && AIReportObs.RenderGoalBlocked(obs.Blocked) == tc.expectedBlocked
-                && report.GetProperty("goal_observation").GetString() == tc.expectedWork
+                && goalObsTexts.Count == 1 && goalObsTexts[0] == tc.expectedBlocked
                 && events.Count == 1 && events[0].Kind == EventKind.ExecutionObserved && events[0].ObsText == tc.expectedBlocked
-                && report.GetProperty("events").GetArrayLength() == 1 && AIPlanner.Replans == 0,
-                $"OB7B-7a: complete gather preparation preserves exact facts and reports a repeated blockage once ({tc.label})");
+                && execObsTexts.Count == 0 && evTexts.Count == 0 && AIPlanner.Replans == 0,
+                $"OB7B-7a: complete gather preparation preserves exact facts and reports a repeated blockage once without duplicating into event/execution_observation ({tc.label})");
         }
 
         // Production AIGoals.CheckAfterBuild for Explore blank-piece cases
@@ -783,8 +795,9 @@ public static class ObsBoundary7bTests
             AIBrain.ObservePreparedRowsForTest("", "", tc.blocks, tc.skips, tc.frontier);
             var obs = AIGoals.PeekObs();
             AIPlanner.ReportForTest(w, p, "periodic");
+            var expGoalObs = TestExecInputs.TimelineTexts(SentReport(), "goal_observation");
             check(obs.Blocked.ExploreFrontier == tc.frontier && AIReportObs.RenderGoalBlocked(obs.Blocked) == tc.expectedBlocked
-                && SentReport().GetProperty("goal_observation").GetString() == tc.expectedBlocked
+                && expGoalObs.Count == 1 && expGoalObs[0] == tc.expectedBlocked
                 && AIPlanner.Replans == 0,
                 $"OB7B-7b: exploration frontier and excluded rows render in the upper report ({tc.label})");
         }
@@ -835,7 +848,7 @@ public static class ObsBoundary7bTests
             var craftLeafQ1 = MakePendingMaterialCatalog();
             AIExpedition.RouteResult("dig:50,50", WayPlanSays.Found, "", 50, 50, "기억한 광석 TinOre (50,50)", 0);
             craftLeafQ1.MarkEvaluatedFound("dig:50,50");
-            var foundDig = new AICandidate { kind = "dig", key = "dig:50,50", tile = new int2(50, 50), itemId = ObjectID.TinOre, progress = true, targetLabel = "기억한 광석 TinOre", desc = "기억한 광석" };
+            var foundDig = new AICandidate { kind = "dig", key = "dig:50,50", tile = new int2(50, 50), itemId = ObjectID.TinOre, progress = true, targetLabel = "기억한 광석 TinOre" };
             var surface1 = AIExpedition.Compose(w, p, obsZero, new List<AICandidate> { foundDig }, craftLeafQ1);
             bool uncached1 = !AIExpedition.PlanCached("dig:50,50");
             AIBrain.ObservePreparedRowsForTest("재료 확인", "작업대 확인", null, null, "", craftLeafQ1, surface1, 100f);
@@ -939,7 +952,7 @@ public static class ObsBoundary7bTests
             // Cook normal progress (clearout pick, look-again wait, countless completion) suppresses false FeatureStall while real block keeps it.
             Harness.Reset();
             AIGoals.SetGoal(w, p, GoalKind.Cook, ObjectID.None, "", 2, "llm:a#25", null, -1, -1, mode: "put");
-            var clearoutRow = new AICandidate { kind = "cook", key = "cook:clearout:1", actionMode = "clearout", progress = false, desc = "솥 비우기" };
+            var clearoutRow = new AICandidate { kind = "cook", key = "cook:clearout:1", actionMode = "clearout", progress = false };
             AIBrain.ObservePreparedRowsForTest("", "", null, null, "", MakeUnrelatedCatalog(), new List<AICandidate> { clearoutRow }, 400f);
             check(AIBrain.LastCraftDecisionForTest != null && !AIBrain.LastCraftDecisionForTest.Blocked
                 && AIGoals.PeekObs().Blocked.IsEmpty,

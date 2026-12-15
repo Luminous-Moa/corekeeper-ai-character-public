@@ -123,13 +123,17 @@ public static class CombatKitTests
         int er = eatRule.IndexOf("public static CombatEatCall EatRule("), erEnd = eatRule.IndexOf("static CombatEatCall EatNo(");
         Program.Check(er > 0 && erEnd > er && !eatRule.Substring(er, erEnd - er).Contains("one-swing-left") && !eatRule.Substring(er, erEnd - er).Contains("HpRatio"), "eat: the target-one-swing-left row and the health-ratio rows are gone from EatRule (the user: 무조건)");
 
-        // ---- the safe gap: the body's own timing (wind-up, the hit on its way, outside the zone, the cooldown)
-        CombatFoeRead R(int phase, float dist, float cd = 1f, float since = -1f, float left = 0.3f) => new CombatFoeRead { Phase = phase, Dist = dist, CooldownLeft = cd, SinceTellEnd = since, PhaseLeft = left, Anticipation = 0.35f, CooldownMin = 0.5f, Range = 1.5f };
+        // ---- the safe gap: the body's own timing (wind-up, the hit on its way, outside the zone, post-hit immunity, the cooldown)
+        CombatFoeRead R(int phase, float dist, float cd = 1f, float since = -1f, float left = 0.3f, float hitAgo = -1f) => new CombatFoeRead { Phase = phase, Dist = dist, CooldownLeft = cd, SinceTellEnd = since, PhaseLeft = left, Anticipation = 0.35f, CooldownMin = 0.5f, Range = 1.5f, HitMeAgo = hitAgo };
         Program.Check(!AICombatDecide.EatGap(R(1, 4f), 2.9f, P, out why) && why == "전조 중", "gap: a wind-up running — no gap (even outside the zone: the dodge comes first)");
         Program.Check(!AICombatDecide.EatGap(R(2, 1.2f, since: 0.1f), 2.9f, P, out why) && why == "타격이 오는 중", "gap: its hit still on its way (0.1 s after the wind-up's end) — no gap");
         Program.Check(AICombatDecide.EatGap(R(0, 3.5f, cd: 0f), 2.9f, P, out why) && why == "구역 밖", "gap: outside its zone + pad — a gap (it cannot reach me before the eat is done)");
         Program.Check(AICombatDecide.EatGap(R(0, 1.2f, cd: 0.8f), 2.9f, P, out why) && !AICombatDecide.EatGap(R(0, 1.2f, cd: 0.2f), 2.9f, P, out _) && !AICombatDecide.EatGap(R(0, 1.2f, cd: -1f), 2.9f, P, out _),
             "gap: inside its zone — its cooldown 0.8 s ≥ 0.35 s is a gap; 0.2 s is not; a cooldown not read is not");
+        Program.Check(AICombatDecide.EatGap(R(0, 1.2f, cd: -1f, hitAgo: 0.2f), 2.9f, P, out why) && why.Contains("피격 무적")
+            && !AICombatDecide.EatGap(R(0, 1.2f, cd: -1f, hitAgo: 0.8f), 2.9f, P, out _)
+            && !AICombatDecide.EatGap(R(1, 1.2f, cd: -1f, hitAgo: 0.1f), 2.9f, P, out _),
+            "gap: post-hit immunity (1.0 - hitAgo >= 0.35) opens eat gap even with unknown cooldown; expired immunity or active wind-up does not");
         Program.Check(AICombatDecide.EatGap(R(2, 1.2f, since: 0.5f, left: 0.1f), 2.9f, P, out why), "gap: the attack over (its hit judged) — the rest + the lower cooldown (0.6 s) is a gap — " + why);
 
         // ---- 검수 반영: the gap through the body's TimeToHit (S2), the tool candidates (HEAD b), the slot choice (S4 / S5),
@@ -211,7 +215,7 @@ public static class CombatKitTests
         foreach (var f in System.IO.Directory.GetFiles(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), "*.cs", System.IO.SearchOption.AllDirectories))
             if (System.Text.RegularExpressions.Regex.IsMatch(Code(System.IO.File.ReadAllText(f).Replace("\r\n", "\n")), @"AICombatArms\.[A-Z]")) callers.Add(System.IO.Path.GetFileName(f));
         callers.Sort(StringComparer.Ordinal);
-        Program.Check(string.Join(",", callers) == "AIBrain.CombatScript.cs,AIBrain.StepScript.cs,AICombatRules.cs,AICombatScriptSkill.GuardApproach.cs,AICombatScriptSkill.Kit.cs,AICombatScriptSkill.Many.cs,AICombatScriptSkill.Shoot.cs,AICombatScriptSkill.cs,AIPlanner.LowHp.cs", "wiring: only the combat script's own files call AICombatArms (switch off: never reached) — and the step scripts' R3 (체력 먹기 2026-11-25) and low_hp (AIPlanner.LowHp.cs, also with the switch off), which read only the food heal numbers: " + string.Join(",", callers));
+        Program.Check(string.Join(",", callers) == "AIBrain.CombatScript.cs,AIBrain.StepScript.cs,AICombatBossRead.cs,AICombatRules.cs,AICombatScriptSkill.Boss.cs,AICombatScriptSkill.GuardApproach.cs,AICombatScriptSkill.Kit.cs,AICombatScriptSkill.Many.cs,AICombatScriptSkill.Shoot.cs,AICombatScriptSkill.cs,AIPlanner.LowHp.cs", "wiring: only the combat script's own files call AICombatArms (switch off: never reached) — and the step scripts' R3 (체력 먹기 2026-11-25) and low_hp (AIPlanner.LowHp.cs, also with the switch off), which read only the food heal numbers: " + string.Join(",", callers));
         // 체력 먹기 2026-11-25: the step scripts read only the foods' heal numbers (Foods, HealEffectiveness) — no weapon pick, no hotbar move, no buff cache
         var stepUse = System.Text.RegularExpressions.Regex.Matches(Code(System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.StepScript.cs")).Replace("\r\n", "\n")), @"AICombatArms\.([A-Za-z]+)");
         var stepNames = new SortedSet<string>(StringComparer.Ordinal); foreach (System.Text.RegularExpressions.Match m in stepUse) stepNames.Add(m.Groups[1].Value);

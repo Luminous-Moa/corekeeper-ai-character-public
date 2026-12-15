@@ -162,6 +162,42 @@ public static class DirectStepRules
         if (cancelled) return inputSent ? DirectEndKind.Unconfirmed : DirectEndKind.Blocked;
         return DirectEndKind.Blocked;
     }
+
+    // How a look / sort_chest errand's end is read. None: no end kind — the run is not over (the approach takes the unseen
+    // walk, or a cut walk is supplied again).
+    //   done                                    the chest was opened and read / the sort's slot change was seen
+    //   failed, unseenWalk && approachTakes     the walk found unseen ground the destination approach can go toward
+    //   failed                                  otherwise blocked
+    //   cancelled, upperStop                    the upper stop
+    //   cancelled, otherwise                    cut by a fight, a hazard step or a meal: again, until interrupts reaches the limit
+    public static DirectEndKind ClassifyLook(bool done, bool failed, bool cancelled, bool unseenWalk, bool approachTakes, bool upperStop, int interrupts)
+    {
+        if (done) return DirectEndKind.Succeeded;
+        if (failed) return unseenWalk && approachTakes ? DirectEndKind.None : DirectEndKind.Blocked;
+        if (!cancelled) return DirectEndKind.Blocked;
+        if (upperStop) return DirectEndKind.Blocked;
+        return interrupts >= AIChestPointRules.MaxInterrupts ? DirectEndKind.Blocked : DirectEndKind.None;
+    }
+
+    // sort_chest also: sortTimedOut — the request went and no slot change was seen in its time (result unknown);
+    // sortRequested — a cancel after the request went is result unknown too (the request is not sent again).
+    public static DirectEndKind ClassifySort(bool done, bool failed, bool cancelled, bool unseenWalk, bool approachTakes, bool upperStop, int interrupts,
+        bool sortRequested, bool sortTimedOut)
+    {
+        if (done) return DirectEndKind.Succeeded;
+        if (failed)
+        {
+            if (sortTimedOut) return DirectEndKind.Unconfirmed;
+            return unseenWalk && approachTakes ? DirectEndKind.None : DirectEndKind.Blocked;
+        }
+        if (!cancelled) return DirectEndKind.Blocked;
+        if (sortRequested) return DirectEndKind.Unconfirmed;
+        if (upperStop) return DirectEndKind.Blocked;
+        return interrupts >= AIChestPointRules.MaxInterrupts ? DirectEndKind.Blocked : DirectEndKind.None;
+    }
+
+    // sleep / use skip the non-combat meals while they run; look / sort_chest walk far, so they eat on the way
+    public static bool SkipsEat(GoalKind kind) => kind == GoalKind.Sleep || kind == GoalKind.Use;
 }
 
 public static class AICraftRules
@@ -174,7 +210,7 @@ public sealed class CraftPick : StepPick
     public bool Blocked;              // '막힘' 후보: the brain ends the step not-done (C5, then the plan's hold, follow)
     public string BlockedWhy = "";
     public StepWhy BlockedKind;       // the reason as a value (the step result's class, AIStepResult.ClsOf)
-    public bool MoveBlocked, FacilityAccess;
+    public bool MoveBlocked, FacilityAccess, NoPathJudged;
     public (int id, int x, int y) WorkWay;
     public List<string> RelatedItems = new List<string>();
     // 요리 스크립트 검수 M1: a cook step with no count found its end (nothing more to do, some of it done) — the brain completes
@@ -249,6 +285,10 @@ public sealed class CraftScriptState : StepScriptState
     }
     // 기지 설계 B9: the wait pick (a base item with no slot now) — no row, not blocked; the step's clock stops while it waits
     public const string PlanWaitRule = "C-기지자리기다림";
+    // a direct step's one row: its rule name, its words, and the words when no row is offered
+    static string DirectRule(GoalKind step) => step == GoalKind.Sleep ? "C8-잠자기" : step == GoalKind.Use ? "C8-사용" : step == GoalKind.Look ? "C8-상자보기" : "C8-상자정렬";
+    static string DirectRowWords(GoalKind step) => step == GoalKind.Sleep ? "침대에서 자기 바로 줄" : step == GoalKind.Use ? "물품 사용 바로 줄" : step == GoalKind.Look ? "상자 열어 보기 바로 줄" : "상자 정렬 바로 줄";
+    static string DirectNoRowWords(GoalKind step) => step == GoalKind.Sleep ? "잠자기 후보 없음" : step == GoalKind.Use ? "물품 사용 후보 없음" : step == GoalKind.Look ? "상자 열어 보기 후보 없음" : "상자 정렬 후보 없음";
     string _lastKey = "";            // 반영 확인 A: the last row picked (its end clears the commit; the clock still judges it)
     string _lastFailRole = "", _lastFailWhy = "";
     string _accessKey = "";
@@ -407,8 +447,7 @@ public sealed class CraftScriptState : StepScriptState
 
         float hpFrac = f.MaxHp > 0 ? f.Hp / (float)f.MaxHp : 1f;
         if (hpFrac <= P.FleeHpStart) Careful = true; else if (hpFrac >= P.FleeHpEnd) Careful = false;
-        bool directStep = f.Step == GoalKind.Sleep || f.Step == GoalKind.Use;
-        var interrupt = Interrupts(rows, f, P, hpFrac, own, cont, Usable, Take, out string noRetreat, out string noFood, skipEat: directStep);
+        var interrupt = Interrupts(rows, f, P, hpFrac, own, cont, Usable, Take, out string noRetreat, out string noFood, skipEat: DirectStepRules.SkipsEat(f.Step));
         if (interrupt != null) return interrupt;
         note = noRetreat + noFood;
 
@@ -538,7 +577,7 @@ public sealed class CraftScriptState : StepScriptState
             case GoalKind.Store: case GoalKind.Take:
             {
                 // a chest errand of this goal failed: tried once — the step ends blocked, not on to another chest (the upper model decides)
-                if (f.ErrandFailed) return Block(string.IsNullOrEmpty(f.ChestNote) ? (f.Step == GoalKind.Take ? TakeNoChestHead : "넣을 상자 없음") : f.ChestNote, f.Step == GoalKind.Take ? StepWhy.NotInChest : StepWhy.NoChestRoom, moveBlocked: f.ChestNoWay);
+                if (f.ErrandFailed) return Block(string.IsNullOrEmpty(f.ChestNote) ? (f.Step == GoalKind.Take ? TakeNoChestHead : "넣을 상자 없음") : f.ChestNote, f.Step == GoalKind.Take ? StepWhy.NotInChest : StepWhy.NoChestRoom, moveBlocked: f.ChestNoWay, access: f.ChestNoWay);
                 int i = Find(CraftRole.Chest);
                 if (i >= 0) return Step(i, "C6-상자심부름", rows[i].Loaded ? "상자를 지목하지 않아 코드가 고른 상자의 심부름 줄" : "지목한 상자의 바로 심부름 줄");
                 if (f.Step == GoalKind.Store)
@@ -548,7 +587,7 @@ public sealed class CraftScriptState : StepScriptState
                     i = Find(CraftRole.PlanSlotWalk); if (i >= 0) return Step(i, "C6-계획자리로", "넣을 상자가 없어 가방의 상자를 기지 설계의 상자 자리에 놓으러 감");
                     var ns = PlanNoSlot(); if (ns != null) return ns;
                 }
-                return Block(f.Step == GoalKind.Take ? TakeNoChestWhy(f.TakeMoved, f.TakeCount, f.ChestNote) : StoreNoChestWhy(f.ChestNote), f.Step == GoalKind.Take ? StepWhy.NotInChest : StepWhy.NoChestRoom, moveBlocked: f.ChestNoWay);
+                return Block(f.Step == GoalKind.Take ? TakeNoChestWhy(f.TakeMoved, f.TakeCount, f.ChestNote) : StoreNoChestWhy(f.ChestNote), f.Step == GoalKind.Take ? StepWhy.NotInChest : StepWhy.NoChestRoom, moveBlocked: f.ChestNoWay, access: f.ChestNoWay);
             }
             case GoalKind.Give: case GoalKind.Drop:
             {
@@ -579,7 +618,7 @@ public sealed class CraftScriptState : StepScriptState
                 string directWhy = LeftOutReason(rows, now, CraftRole.Direct);
                 return Block(string.IsNullOrEmpty(directWhy) ? "착용·들기 바로 줄 없음" : $"착용·들기 바로 줄 없음 — {directWhy}", StepWhy.RuleGap);
             }
-            case GoalKind.Sleep: case GoalKind.Use:
+            case GoalKind.Sleep: case GoalKind.Use: case GoalKind.Look: case GoalKind.SortChest:
             {
                 if (f.DirectRunning)
                 {
@@ -601,7 +640,7 @@ public sealed class CraftScriptState : StepScriptState
                     return pick;
                 }
                 int i = Find(CraftRole.Direct);
-                if (i >= 0) return Step(i, f.Step == GoalKind.Sleep ? "C8-잠자기" : "C8-사용", f.Step == GoalKind.Sleep ? "침대에서 자기 바로 줄" : "물품 사용 바로 줄");
+                if (i >= 0) return Step(i, DirectRule(f.Step), DirectRowWords(f.Step));
                 if (f.OtherSkillRunning)
                 {
                     pick.Index = -1; pick.Rule = "C-직접타기술대기"; pick.Why = "다른 기술이 실행 중이라 미시작 막힘 보류" + note;
@@ -611,7 +650,7 @@ public sealed class CraftScriptState : StepScriptState
                 string leftWhy = LeftOutReason(rows, now, CraftRole.Direct);
                 string directWhy = !string.IsNullOrEmpty(f.DirectSupplyWhy) ? f.DirectSupplyWhy
                     : !string.IsNullOrEmpty(leftWhy) ? leftWhy
-                    : f.Step == GoalKind.Sleep ? "잠자기 후보 없음" : "물품 사용 후보 없음";
+                    : DirectNoRowWords(f.Step);
                 return Block(directWhy, StepWhy.None);
             }
             // 요리 스크립트 (2026-11-14, 2026-11-14-요리기다림판단.md 방안 2 · 실기 L8 t=3854~3878: a cook take with no where left the
@@ -787,24 +826,14 @@ public sealed class CraftScriptState : StepScriptState
     }
 }
 
-// The ① rules as the frame's second area.
-public sealed class CraftStepRules : IStepRules
+// The goal kinds the ① rules run.
+public sealed class CraftStepRules
 {
     public static readonly CraftStepRules It = new CraftStepRules();
     CraftStepRules() { }
-    public string Area => "craft";
     public bool Owns(GoalKind kind) => kind == GoalKind.Craft || kind == GoalKind.Smelt || kind == GoalKind.Place || kind == GoalKind.Store || kind == GoalKind.Take
         || kind == GoalKind.Give || kind == GoalKind.Drop || kind == GoalKind.Equip || kind == GoalKind.Hold || kind == GoalKind.Unequip || kind == GoalKind.Cook
-        || kind == GoalKind.Sleep || kind == GoalKind.Use;
-    public StepScriptState NewState(uint seed) => new CraftScriptState(seed);
-    public StepPick Pick(IReadOnlyList<StepRow> rows, StepFacts facts, StepScriptState state)
-    {
-        var list = new List<CraftRow>(rows.Count);
-        foreach (var r in rows) list.Add((CraftRow)r);
-        return ((CraftScriptState)state).Decide(list, (CraftFacts)facts, CraftScriptParams.Default);
-    }
-    public bool Progress(StepScriptState state, StepFacts before, StepFacts now) => CraftScriptState.Progressed((CraftFacts)before, (CraftFacts)now);
-    public string BlockedWhy(StepScriptState state, StepPick pick) => pick is CraftPick c && c.Blocked ? c.BlockedWhy : null;
+        || kind == GoalKind.Sleep || kind == GoalKind.Use || kind == GoalKind.Look || kind == GoalKind.SortChest;
 }
 
 // 반영 확인 N9: what the ① rules started, kept for the step's distance (the build offers a running skill only as 'continue', whose

@@ -60,7 +60,7 @@ public static class GraveRecoveryTests
         var g = new FieldGoal { kind = GoalKind.Gather, item = "CopperOre" }; g.wanted.Add("CopperOre");
         var list = new List<FieldChoice>
         {
-            new FieldChoice { kind = "grave", key = "grave:12", desc = "내 무덤 열기(잃은 물건: CopperOre 16)" },
+            new FieldChoice { kind = "grave", key = "grave:12" },
             new FieldChoice { kind = "wait", key = "wait" },
         };
         AIFieldChoices.Refine(list, g);
@@ -78,11 +78,11 @@ public static class GraveRecoveryTests
     {
         AsmInput Input(GoalKind goal, bool combat, out AsmCand grave, out AsmCand heal)
         {
-            grave = new AsmCand { id = 1, kind = "grave", key = "grave:12", desc = "내 무덤 열기(잃은 물건: CopperOre 16)" };
-            heal = new AsmCand { id = 2, kind = "eat", key = "eat:potion", desc = "회복" };
+            grave = new AsmCand { id = 1, kind = "grave", key = "grave:12" };
+            heal = new AsmCand { id = 2, kind = "eat", key = "eat:potion" };
             return new AsmInput
             {
-                goal = goal, closeFight = combat && goal != GoalKind.None, near6 = combat ? 1 : 0, enemy0 = combat ? "Slime" : "", enemy0Dist = combat ? "2.0" : "",
+                goal = goal, closeFight = combat && goal != GoalKind.None,
                 lCont = new List<AsmCand>(), lFollow = new List<AsmCand>(), lCombat = combat ? new List<AsmCand> { heal } : new List<AsmCand>(),
                 lCraft = new List<AsmCand> { grave }, lLife = new List<AsmCand>(), lMine = new List<AsmCand>(), lDig = new List<AsmCand>(), lRemember = new List<AsmCand>(),
                 lItem = new List<AsmCand>(), lDigExplore = new List<AsmCand>(), lOther = new List<AsmCand>(), foodPicks = new HashSet<AsmCand>(),

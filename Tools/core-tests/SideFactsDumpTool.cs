@@ -9,7 +9,12 @@ public static class SideFactsDumpTool
     {
         Func<string, string> esc = AIReportStock.Esc;
 
-        string goalOk = AIReportGoal.BridgeJson(BuildGoalOk(), esc);
+        static string GoalBridge(GoalFacts g, Func<string, string> escFn)
+            => g == null
+                ? AIReportGoal.BridgeJson(null, escFn, null)
+                : AIReportGoal.BridgeJson(g, escFn, AIReportFourZone.Render(new FourZoneInput { Goal = g, NowT = g.NowT, Unix = g.Unix, Esc = escFn }).Exposure);
+
+        string goalOk = GoalBridge(BuildGoalOk(), esc);
         string eventsOk = AIReportEvents.BridgeJson(BuildEventsOk(), BuildChatOk(), esc);
         string gearOk = AIReportGear.BridgeJson(BuildGearOk(), esc);
         string stockOk = AIReportStock.BridgeJson(BuildStockOk());
@@ -19,19 +24,19 @@ public static class SideFactsDumpTool
 
         string gearBroken = AIReportGear.BridgeJson(BuildGearBroken(), esc);
         string gearNoInv = AIReportGear.BridgeJson(BuildGearReadFailed(), esc);
-        string goalIdle = AIReportGoal.BridgeJson(new GoalFacts { Real = false, LastEnd = null }, esc);
+        string goalIdle = GoalBridge(new GoalFacts { Real = false, LastEnd = null }, esc);
         string eventsEmpty = AIReportEvents.BridgeJson(new ReportEventsFacts(null, 0, 0), new ReportChatFacts(null, 0, 0, 0f), esc);
         string obsEmpty = AIReportObs.BridgeJson(ReportObsFacts.Empty, esc);
-        string f112Scene = BuildF112SceneJson(esc);
+        string fourZoneScene = BuildFourZoneSceneJson(esc);
         string r20Paths = BuildR20PathsJson(esc);
         string goalV5Stops = BuildGoalV5StopsJson(esc);
         var heldGoal = BuildHeldMaintGoal();
-        string goalHeldMaint = AIReportGoal.BridgeJson(heldGoal, esc);
+        string goalHeldMaint = GoalBridge(heldGoal, esc);
         string gearHeldMatch = AIReportGear.BridgeJson(BuildHeldMaintGear(heldGoal, "repair", "CopperMiningPick", 14), esc);
         string gearHeldWrongSlot = AIReportGear.BridgeJson(BuildHeldMaintGear(heldGoal, "repair", "CopperMiningPick", 5), esc);
         string gearHeldWrongMode = AIReportGear.BridgeJson(BuildHeldMaintGear(heldGoal, "upgrade", "CopperMiningPick", 14), esc);
 
-        string goalNull = AIReportGoal.BridgeJson(null, esc);
+        string goalNull = GoalBridge(null, esc);
         string eventsNull = AIReportEvents.BridgeJson(null, null, esc);
         string gearNull = AIReportGear.BridgeJson(null, esc);
         string stockNull = AIReportStock.BridgeJson(null);
@@ -52,7 +57,7 @@ public static class SideFactsDumpTool
             + ",\"goal_idle\":" + goalIdle
             + ",\"events_empty\":" + eventsEmpty
             + ",\"obs_empty\":" + obsEmpty
-            + ",\"f112_scene\":" + f112Scene
+            + ",\"four_zone_scene\":" + fourZoneScene
             + ",\"r20_paths\":" + r20Paths
             + ",\"goal_v5_stops\":" + goalV5Stops
             + ",\"held_maint_goal\":" + goalHeldMaint
@@ -79,10 +84,10 @@ public static class SideFactsDumpTool
             new PlanStep("home", null, 0),
         });
         stoppedPlan.Stop("hold: 원문 why", answerReport: 12, head: "hold");
-        var lastEnd = AIStepResult.Cleared("cancelled", EndBy.Hold, "", "smelt CopperBar", "llm:claude#12", 98f, 1733500040L, null);
+        var lastEnd = AIStepResult.Cleared("cancelled", EndBy.Hold, "", "smelt CopperBar", "llm:claude#12", 98f, 1733500040L, null, timelineSeq: 1L);
         lastEnd.Answer = 12;
         lastEnd.AnswerWhy = "원문 why";
-        lastEnd.Ended = new EndedGoal { Do = "smelt", Item = "CopperBar", Mode = "put", Slot = -1 };
+        lastEnd.Ended = new EndedGoal { Do = "smelt", Item = "CopperBar", Mode = "put", Where = "station:Furnace@3,0", Slot = -1 };
         return new GoalFacts
         {
             NowT = 100f,
@@ -189,90 +194,78 @@ public static class SideFactsDumpTool
         return chat.Capture(20f, "claude", seenSeq: 0, slim: false);
     }
 
-    static string BuildF112SceneJson(Func<string, string> esc)
+    static string BuildFourZoneSceneJson(Func<string, string> esc)
     {
-        long u = 1733500100L;
-        var ord = new HostOrder { Id = 5, Text = "@Claude 구리 캐 줘", At = 97f, Unix = u - 3, State = "미룸", NoteReport = 10, NoteWhy = "W10" };
-        var orders = new AIHostOrders();
-        orders.Add(ord, null);
-        var plan = new AIPlanQueue();
-        plan.Set("llm:claude#9", new List<PlanStep> { new PlanStep("gather", "Wood", 10), new PlanStep("home", null, 0) });
-        plan.Stop("hold: W10", answerReport: 10, head: "hold");
-        var lastEnd = AIStepResult.Cleared("cancelled", EndBy.Hold, "", "gather Wood 10", "llm:claude#9", 99f, u, null);
-        lastEnd.Answer = 10;
-        lastEnd.AnswerWhy = "W10";
-        lastEnd.Ended = new EndedGoal { Do = "gather", Item = "Wood" };
-        var evChanged = EventRecord.FromOrderChanged(ord, "hold: W10", "llm:claude#9", unix: u, goalRev: 1);
-        var evRefused = EventRecord.OrderHoldRefused(ord, answerReport: 10, why: "W10", HoldRunningKind.Goal, stepRef: TestStepRefs.Ref("gather Wood 10"), unix: u, goalRev: 1);
-
-        string OneScene(int ldReport, string ldDecision, string ldOrder, string ldWhy, IReadOnlyList<EventRecord> evs)
+        var gf = BuildGoalOk();
+        var ef = BuildEventsOk();
+        var cf = BuildChatOk();
+        var wf = BuildWorldOk();
+        wf.Experience.Recent.Add(new ExpRun { run = "r-prev", key = "gather:Wood", kind = "gather", item = "Wood", count = 10, outcome = "completed", play1 = 900, t1 = 1733500000L, TimelineSeq = 0 });
+        wf.Experience.PlayNow = 1000;
+        wf.Experience.UnixNow = 1733500042L;
+        var sf = BuildStockOk();
+        var rendered = AIReportFourZone.Render(new FourZoneInput
         {
-            var gf = GoalFacts.CloneSnapshot(new GoalFacts
-            {
-                NowT = 100f, Unix = u, Real = false, By = "none",
-                LastEnd = lastEnd, Plan = plan, Orders = orders,
-                LastDecision = new DecisionFacts { Report = ldReport, Decision = ldDecision, Order = ldOrder, Why = ldWhy, At = 99f, Unix = u },
-            });
-            var ef = new ReportEventsFacts(evs, 0, ldReport);
-            var cf = new ReportChatFacts(null, 0, 0, 100f);
-            string reportJson = "{" + AIReportGoal.Head(gf, esc) + AIReportGoal.PlanPart(gf, esc) + AIReportGoal.Tail(gf, esc) + AIReportEvents.EventsField(ef, esc) + "\"trigger\":\"periodic\"}";
-            string goalJson = AIReportGoal.BridgeJson(gf, esc);
-            string eventsJson = AIReportEvents.BridgeJson(ef, cf, esc);
-            return "{\"report\":" + reportJson + ",\"goal_facts\":" + goalJson + ",\"events_facts\":" + eventsJson + "}";
-        }
-
-        // Branch A (Accepted #11 -> #12a): real EventQueue Take -> Answered -> next Take
-        var qAcc = new EventQueue();
-        qAcc.Add(evChanged);
-        var taken11 = qAcc.Take();
-        string r11 = OneScene(10, "hold", "defer", "W10", taken11);
-        qAcc.Answered();
-        var taken12a = qAcc.Take();
-        string r12a = OneScene(11, "keep", "", "W11", taken12a);
-
-        // Branch B (Lost #11 -> #12b): real EventQueue Take -> new Pending event -> Lost -> next Take
-        var qLost = new EventQueue();
-        qLost.Add(evChanged);
-        qLost.Take();
-        qLost.Add(evRefused);
-        qLost.Lost();
-        var taken12b = qLost.Take();
-        string r12b = OneScene(11, "keep", "", "W11", taken12b);
-        return "{\"r11\":" + r11 + ",\"r12a\":" + r12a + ",\"r12b\":" + r12b + "}";
+            Trigger = "periodic",
+            Unix = 1733500042L,
+            NowT = 100f,
+            LastAnsweredTimelineSeq = 0,
+            Goal = gf,
+            Events = ef,
+            Chat = cf,
+            World = wf,
+            Stock = sf,
+            Esc = esc,
+        });
+        string goalV6 = AIReportGoal.BridgeJson(gf, esc, rendered.Exposure);
+        string eventsV2 = AIReportEvents.BridgeJson(ef, cf, esc);
+        string worldV5 = AIReportWorld.BridgeJson(wf, esc, rendered.Exposure.FilteredExpRecentFacts);
+        string stockV2 = AIReportStock.BridgeJson(sf, !rendered.Team.Succeeded);
+        return "{\"report\":" + rendered.ReportJson
+            + ",\"goal_facts\":" + goalV6
+            + ",\"events_facts\":" + eventsV2
+            + ",\"world_facts\":" + worldV5
+            + ",\"stock\":" + stockV2 + "}";
     }
 
     static string BuildR20PathsJson(Func<string, string> esc)
     {
+        static string GoalBridge(GoalFacts g, Func<string, string> escFn)
+            => AIReportGoal.BridgeJson(g, escFn, AIReportFourZone.Render(new FourZoneInput { Goal = g, NowT = g.NowT, Unix = g.Unix, Esc = escFn }).Exposure);
+
         // 1) Normal stopped plan with padded uppercase item " Wood "
         var pStopped = new AIPlanQueue();
         pStopped.Set("llm:claude#20", new List<PlanStep> { new PlanStep("gather", " Wood ", 3), new PlanStep("home", null, 0) });
         pStopped.Stop("hold: 멈춤", answerReport: 20, head: "hold");
-        string gStopped = AIReportGoal.BridgeJson(new GoalFacts { Real = false, Plan = pStopped, NowT = 100f, Unix = 1733500100L }, esc);
+        string gStopped = GoalBridge(new GoalFacts { Real = false, Plan = pStopped, NowT = 100f, Unix = 1733500100L }, esc);
 
         // 2) Held plan with lowercase item "wood" (must stay g:gather, never g:gather:wood)
         var pHeld = new AIPlanQueue();
         pHeld.Set("llm:claude#21", new List<PlanStep> { new PlanStep("gather", "wood", 3), new PlanStep("home", null, 0) });
         var heldRes = AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, Step = "gather wood 3", Source = "llm:claude#21", DoneN = -1, GroundCut = -1, HeldCut = -1 });
         pHeld.Hold(heldRes, 100f);
-        string gHeld = AIReportGoal.BridgeJson(new GoalFacts { Real = false, Plan = pHeld, NowT = 100f, Unix = 1733500100L }, esc);
+        string gHeld = GoalBridge(new GoalFacts { Real = false, Plan = pHeld, NowT = 100f, Unix = 1733500100L }, esc);
 
         // 3) Active plan with padded uppercase item " Wood "
         var pActive = new AIPlanQueue();
         pActive.Set("llm:claude#22", new List<PlanStep> { new PlanStep("gather", " Wood ", 5), new PlanStep("home", null, 0) });
-        string gActive = AIReportGoal.BridgeJson(new GoalFacts { Real = true, Do = "gather", Item = " Wood ", Count = 5, Plan = pActive, NowT = 100f, Unix = 1733500100L }, esc);
+        string gActive = GoalBridge(new GoalFacts { Real = true, Do = "gather", Item = " Wood ", Count = 5, Plan = pActive, NowT = 100f, Unix = 1733500100L }, esc);
 
         // 4) Recent ended (no active/stopped plan)
         var recentList = new List<AIGoalCount.EndedRow>
         {
             new AIGoalCount.EndedRow { Do = "craft", Item = "CopperHelm", Count = 1, CountIs = "have", End = "completed", At = 95f, Unix = 1733500095L },
         };
-        string gRecent = AIReportGoal.BridgeJson(new GoalFacts { Real = false, Ended = recentList, NowT = 100f, Unix = 1733500100L }, esc);
+        string gRecent = GoalBridge(new GoalFacts { Real = false, Ended = recentList, NowT = 100f, Unix = 1733500100L }, esc);
 
         return "{\"stopped_padded\":" + gStopped + ",\"held_lower\":" + gHeld + ",\"active_padded\":" + gActive + ",\"recent_only\":" + gRecent + "}";
     }
 
     static string BuildGoalV5StopsJson(Func<string, string> esc)
     {
+        static string GoalBridge(GoalFacts g, Func<string, string> escFn)
+            => AIReportGoal.BridgeJson(g, escFn, AIReportFourZone.Render(new FourZoneInput { Goal = g, NowT = g.NowT, Unix = g.Unix, Esc = escFn }).Exposure);
+
         // 1) Store chest full (NoChestRoom, move_blocked=false, items=[])
         var pFull = new AIPlanQueue();
         pFull.Set("llm:claude#30", new List<PlanStep> { new PlanStep("store", "Wood", 7, "base") });
@@ -280,10 +273,10 @@ public static class SideFactsDumpTool
         {
             Path = StepPath.ExecBlocked, Why = StepWhy.NoChestRoom, GoalDo = "store", Where = "chest:2,-12",
             BasisReason = "Failed", MoveBlocked = false, Step = "store Wood 7 base", Source = "llm:claude#30",
-            DoneN = -1, GroundCut = -1, HeldCut = -1, Ended = new EndedGoal { Do = "store", Item = "Wood" },
+            DoneN = -1, GroundCut = -1, HeldCut = -1, Ended = new EndedGoal { Do = "store", Item = "Wood" }, TimelineSeq = 1,
         });
         pFull.Hold(fullRes, 100f);
-        string chestFull = AIReportGoal.BridgeJson(new GoalFacts { Real = false, LastEnd = fullRes, Plan = pFull, NowT = 100f, Unix = 1733500100L }, esc);
+        string chestFull = GoalBridge(new GoalFacts { Real = false, LastEnd = fullRes, Plan = pFull, NowT = 100f, Unix = 1733500100L }, esc);
 
         // 2) Store chest approach blocked (move_blocked=true, items=[])
         var pApproach = new AIPlanQueue();
@@ -292,10 +285,10 @@ public static class SideFactsDumpTool
         {
             Path = StepPath.ExecBlocked, Why = StepWhy.NoChestRoom, GoalDo = "store", Where = "chest:2,-12",
             MoveBlocked = true, Step = "store Wood 7 chest:2,-12", Source = "llm:claude#31",
-            DoneN = -1, GroundCut = -1, HeldCut = -1, Ended = new EndedGoal { Do = "store", Item = "Wood" },
+            DoneN = -1, GroundCut = -1, HeldCut = -1, Ended = new EndedGoal { Do = "store", Item = "Wood" }, TimelineSeq = 1,
         });
         pApproach.Hold(approachRes, 100f);
-        string chestApproach = AIReportGoal.BridgeJson(new GoalFacts { Real = false, LastEnd = approachRes, Plan = pApproach, NowT = 100f, Unix = 1733500100L }, esc);
+        string chestApproach = GoalBridge(new GoalFacts { Real = false, LastEnd = approachRes, Plan = pApproach, NowT = 100f, Unix = 1733500100L }, esc);
 
         // 3) Cook blocked (move_blocked=false, items=["CookingPot"])
         var pCook = new AIPlanQueue();
@@ -310,10 +303,10 @@ public static class SideFactsDumpTool
             Path = StepPath.ExecBlocked, Why = cookPick.BlockedKind, GoalDo = "cook",
             MoveBlocked = cookPick.MoveBlocked, RelatedItems = cookPick.RelatedItems,
             Step = "cook Mushroom 1", Source = "llm:claude#32",
-            DoneN = -1, GroundCut = -1, HeldCut = -1, Ended = new EndedGoal { Do = "cook", Item = "Mushroom" },
+            DoneN = -1, GroundCut = -1, HeldCut = -1, Ended = new EndedGoal { Do = "cook", Item = "Mushroom" }, TimelineSeq = 1,
         });
         pCook.Hold(cookRes, 100f);
-        string cookStall = AIReportGoal.BridgeJson(new GoalFacts { Real = false, LastEnd = cookRes, Plan = pCook, NowT = 100f, Unix = 1733500100L }, esc);
+        string cookStall = GoalBridge(new GoalFacts { Real = false, LastEnd = cookRes, Plan = pCook, NowT = 100f, Unix = 1733500100L }, esc);
 
         // 4) Craft material shortage (move_blocked=false, items=["CopperBar", "CopperWorkbench"])
         var pCraft = new AIPlanQueue();
@@ -328,10 +321,10 @@ public static class SideFactsDumpTool
             Path = StepPath.ExecBlocked, Why = craftPick.BlockedKind, GoalDo = "craft",
             MoveBlocked = craftPick.MoveBlocked, RelatedItems = craftPick.RelatedItems,
             Step = "craft CopperSword 1", Source = "llm:claude#33",
-            DoneN = -1, GroundCut = -1, HeldCut = -1, Ended = new EndedGoal { Do = "craft", Item = "CopperSword" },
+            DoneN = -1, GroundCut = -1, HeldCut = -1, Ended = new EndedGoal { Do = "craft", Item = "CopperSword" }, TimelineSeq = 1,
         });
         pCraft.Hold(craftRes, 100f);
-        string craftShort = AIReportGoal.BridgeJson(new GoalFacts { Real = false, LastEnd = craftRes, Plan = pCraft, NowT = 100f, Unix = 1733500100L }, esc);
+        string craftShort = GoalBridge(new GoalFacts { Real = false, LastEnd = craftRes, Plan = pCraft, NowT = 100f, Unix = 1733500100L }, esc);
 
         return "{\"chest_full\":" + chestFull + ",\"chest_approach\":" + chestApproach + ",\"cook_stall\":" + cookStall + ",\"craft_short\":" + craftShort + "}";
     }
@@ -668,11 +661,12 @@ public static class SideFactsDumpTool
         var stTop = AIReportWorld.MakeStationFact(
             "station:Furnace@3,0", 3, 0,
             new SmeltView { Key = "station:Furnace@3,0", Station = "Furnace", InputItem = "CopperOre", InputN = 25, OutputItem = "CopperBar", OutputN = 1, TimerLeft = 3f, Visible = true, SeenUnix = 1000 },
-            bar, null, 1000, true);
+            bar, null, 1000, true, inBase: true);
         var st7th = AIReportWorld.MakeStationFact(
             "station:Furnace@70,0", 70, 0,
             new SmeltView { Key = "station:Furnace@70,0", Station = "Furnace", InputItem = "CopperOre", InputN = 5, OutputItem = "", OutputN = 0, TimerLeft = 0.3f, Visible = true, SeenUnix = 1000 },
-            bar, null, 1000, false);
+            bar, null, 1000, false, inBase: true);
+        var stUnkBase = AIReportWorld.MakeBaseStationFact("station:Furnace@5,-2", 5, -2, null, null, null, 1000, false);
         var stLoadOnly = new SmeltStationFact
         {
             Key = "station:Furnace@99,0",
@@ -680,6 +674,24 @@ public static class SideFactsDumpTool
             Load = new SmeltLoad { Key = "station:Furnace@99,0", Output = "TinBar", Expected = 3 },
             NowUnix = 1000,
         };
+        var stationsList = new List<SmeltStationFact> { stTop, st7th, stUnkBase, stLoadOnly };
+        var dumpReg = new ShareRegistry();
+        dumpReg.Publish(new SharePublish { Member = "Claude", Index = 0, Source = "llm:claude#1" }, 1_000_000L);
+        dumpReg.Publish(new SharePublish { Member = "Gemini", Index = 1, Source = "llm:gemini#1" }, 1_000_000L);
+        var dumpOrder = new SmeltOrderBook();
+        dumpOrder.NotePut("Gemini", "station:Furnace@3,0", "CopperBar", "CopperOre", 3, 990_000L, per: 5);
+        var gemSig = new SmeltOrderSignal { Member = "Gemini" };
+        gemSig.Holds.Add(SmeltOrderBook.KeyOf("station:Furnace@3,0", "CopperBar"));
+        dumpOrder.Signals["Gemini"] = gemSig;
+        var dumpUsable = AIShareClaims.ComputeReportSmeltUsable(
+            dumpReg,
+            null,
+            AIShareClaims.StationsFromFacts(stationsList),
+            "Claude",
+            1_000_000L,
+            smeltOrderOn: true,
+            dumpOrder,
+            e => dumpOrder.StateOf(e, m => dumpReg.Get(m) != null));
         return new ReportWorldFacts
         {
             Unix = 1000,
@@ -688,7 +700,7 @@ public static class SideFactsDumpTool
                 Alerts = new[] { new SmeltAlertEvent { StationKey = "station:Furnace@3,0", Output = "CopperBar", Expected = 2, PutUnix = 980, AlertedAtUnix = 1000 } },
                 Overlaps = new[] { new OverlapAlertEvent(1, 1000, 1, "m|station:Furnace@3,0|CopperBar#1", "", 995, "", -1f, 100f, new OverlapFacts { Station = "station:Furnace@3,0", Output = "CopperBar", W = 100f }) },
             },
-            Smelt = new SmeltStateFacts { Stations = new List<SmeltStationFact> { stTop, st7th, stLoadOnly } },
+            Smelt = new SmeltStateFacts { Stations = stationsList, Usable = dumpUsable },
             Cook = new CookFacts { HasOutput = true },
             Food = new FoodFacts { Hunger = 68 },
             Farm = new FarmFacts { Ripe = 2, CanFarm = true },

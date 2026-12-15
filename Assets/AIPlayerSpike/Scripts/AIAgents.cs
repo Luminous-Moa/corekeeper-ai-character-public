@@ -43,7 +43,8 @@ internal static class AISlot
     public const int HomePath = 24;        // AIHomePath (모드성능 S3: the home distance map)
     public const int BodyPlans = 25;       // AIBodyPlans (모드성능 S5: the body's route searches on the path worker)
     public const int BaseInside = 26;      // AIBaseInside (기지안-판정-기지범위: the last retreat point)
-    public const int Count = 27;
+    public const int BossHunt = 27;        // AIBossHunt (boss hunting goal state)
+    public const int Count = 28;
 }
 
 public sealed class AIAgent

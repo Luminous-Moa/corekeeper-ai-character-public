@@ -531,8 +531,8 @@ internal static class Stage9aC1Tests
 
         const string expectedHead = "set maintain CopperMiningPick station:SalvageAndRepairStation@-10,5 slot=3 mode=repair → gather Wood 10 max_count=20(명시 상한) max_order=2 count_is=total, 호스트 지시 follow";
         const string expectedText = expectedHead + " — 수리 후 채집";
-        string tailBefore = AIReportGoal.Tail(snapGoal, Esc);
-        string sideBefore = AIReportGoal.BridgeJson(snapGoal, Esc);
+        string reportBefore = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Goal = snapGoal, NowT = snapGoal.NowT, Unix = snapGoal.Unix, Esc = Esc }).ReportJson;
+        string sideBefore = AIReportGoal.BridgeJson(snapGoal, Esc, AIReportFourZone.Render(new FourZoneInput { Goal = snapGoal, NowT = snapGoal.NowT, Unix = snapGoal.Unix, Esc = Esc }).Exposure);
 
         // Mutate original list and step elements after capture.
         step1.Item = "MUTATED_ITEM";
@@ -552,16 +552,16 @@ internal static class Stage9aC1Tests
         decFromApply.Steps[1].CountIs = "more";
         if (decFromApply.Steps is List<PlanStep> firstList) firstList.Add(new PlanStep("home", null, 0));
 
-        string tailAfter = AIReportGoal.Tail(snapGoal, Esc);
-        string sideAfter = AIReportGoal.BridgeJson(snapGoal, Esc);
+        string reportAfter = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Goal = snapGoal, NowT = snapGoal.NowT, Unix = snapGoal.Unix, Esc = Esc }).ReportJson;
+        string sideAfter = AIReportGoal.BridgeJson(snapGoal, Esc, AIReportFourZone.Render(new FourZoneInput { Goal = snapGoal, NowT = snapGoal.NowT, Unix = snapGoal.Unix, Esc = Esc }).Exposure);
         using (var doc = JsonDocument.Parse(sideAfter))
         {
             string headInWire = doc.RootElement.GetProperty("last_decision").GetProperty("head").GetString();
             Check(firstCopyIntact
                   && decFromApply.Head != expectedHead
-                  && tailBefore == tailAfter
+                  && reportBefore == reportAfter
                   && sideBefore == sideAfter
-                  && tailAfter.Contains("\"what\":\"" + Esc(expectedText) + "\"")
+                  && snapGoal.LastDecision.Text == expectedText
                   && headInWire == expectedHead,
                 "S9A-C1 N1 DecisionFacts.Steps uses PlanStep.Text and isolates both source and first-copy mutations");
         }
@@ -576,8 +576,7 @@ internal static class Stage9aC1Tests
         var evZero = EventRecord.StorageStationPlaceReduced("Furnace", 2, 1, -1, idle, "llm:a#-1", unix: BaseUnix);
 
         const string expectedRendered = "place Furnace 2개 중 1개 줄임 — 정한 보고 #14 뒤 Furnace@-4,7이(가) 생겨 비어 있음; 1개만 놓음";
-        var facts = new ReportEventsFacts(new List<EventRecord> { evPos }, 0, 14);
-        var rendered = AIReportEvents.RenderEvents(facts);
+        string renderedLine = AIReportEvents.RenderEvent(evPos, 0, 14);
 
         // PlaceCheck with a non-null snapshot and positive reportId produces identical text and reportId >= 1.
         var nowOfKind = new List<BoardStation> { new BoardStation { Kind = "Furnace", X = -4, Y = 7, Key = "Furnace@-4,7", StateKnown = true } };
@@ -586,7 +585,7 @@ internal static class Stage9aC1Tests
         Check(noPayloadReportId
               && evPos.AnswerReport == 14
               && evZero.AnswerReport == 0
-              && rendered.Count == 1 && rendered[0] == expectedRendered
+              && renderedLine == expectedRendered
               && decision.Go && decision.Count == 1 && decision.ReportId == 14 && decision.Text == expectedRendered,
             "S9A-C1 P-040 StationPlaceReduced uses ev.AnswerReport exclusively with identical rendered text");
     }

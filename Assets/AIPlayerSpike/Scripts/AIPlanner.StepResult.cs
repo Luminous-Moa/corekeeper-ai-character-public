@@ -1,7 +1,6 @@
-// AIPlanner — the result of a step or a goal that ended, applied in one place (Settle). Core/AIStepResult decides it (Decide) from
-// the facts the end path gives and orders what is done with it (SettleSteps); this file does it: the last result (the report's goal,
-// last_ended and why_ended), the plan going on or ending, a blocked step's stop and its report, the host instruction it carried,
-// one short event line (the reason in full is in why_ended only).
+// AIPlanner — applies step and goal end results in one place (Settle). Core/AIStepResult decides the result (Decide) and
+// execution order (SettleSteps); this file records the last result and interval history, advances or holds the plan,
+// updates carried host orders, and queues structured result events.
 using System;
 using System.Collections.Generic;
 using Unity.Entities;
@@ -26,12 +25,23 @@ public static partial class AIPlanner
         x.Carried = CarriedIds(x.Source);   // the orders its source follows now (Settle's OrderNote closes them after this)
         var basis = Basis.Of(x);
         x.Basis = basis.Words;
+        x.BasisCore = basis.BaseWords;
         x.BasisReason = basis.Reason;
-        var r = AIStepResult.Decide(x);
-        // a plan step's goal cleared outside the plan: its end was the last end (Cleared) — the Orphaned result, made as before, takes
-        // what the report shows of it, so the end is shown once (not for an older end of the same plan)
+        if (x.FailToken == 0 && x.FromGoal) x.FailToken = AIExperience.CurrentFailToken();
         var lc = AIGoals.LastCleared;
-        if (x.Path == StepPath.Orphaned && lc.Result != null && lc.Source == x.Source && ReferenceEquals(LastEnd, lc.Result)) AIStepResult.TakeCleared(r, lc.Result);
+        bool takeCleared = x.Path == StepPath.Orphaned && lc.Result != null && lc.Source == x.Source && ReferenceEquals(LastEnd, lc.Result);
+        if (!takeCleared)
+        {
+            if (x.EndSeq <= 0) x.EndSeq = AITimelineSeq.Next();
+            if (x.TimelineSeq <= 0) x.TimelineSeq = x.EndSeq;
+        }
+        var r = AIStepResult.Decide(x);
+        if (takeCleared)
+        {
+            AIStepResult.TakeCleared(r, lc.Result);
+            if (r.EndSeq <= 0) r.EndSeq = AITimelineSeq.Next();
+            if (r.TimelineSeq <= 0) r.TimelineSeq = r.EndSeq;
+        }
         return r;
     }
 
@@ -74,14 +84,21 @@ public static partial class AIPlanner
             switch (step)
             {
                 case SettleStep.RecordLast: RecordLast(r); break;
-                case SettleStep.CodeHandled: return;
+                case SettleStep.CodeHandled: RecordEndedInInterval(r); return;
                 case SettleStep.K3Decide:
                     // 제작 K3 손 규칙: a craft step blocked for want of materials — mine the raw material while the answer is awaited, or wait for the way read
                     if (K3Blocked(server, player, r)) return;
                     break;
                 case SettleStep.Hold: HoldNow(server, player, r, now); break;
                 case SettleStep.TidyHeld: BagTidyHeld(); break;
-                case SettleStep.OrderNote: S.Orders.GoalEnded(r.Source, ended, r, OnOrderChanged); break;   // the note: this result's words when a report is built
+                case SettleStep.OrderNote:
+                {
+                    long prevCauseSeq = S._orderCauseSeq;
+                    S._orderCauseSeq = r.TimelineSeq;
+                    try { S.Orders.GoalEnded(r.Source, ended, r, OnOrderChanged); }
+                    finally { S._orderCauseSeq = prevCauseSeq; }
+                    break;
+                }
                 case SettleStep.EventLine: AddResultEvent(r); break;
                 case SettleStep.Report:
                     if (queue) { if (_pendingTrigger == null || PlanInbox.Priority(trigger) > PlanInbox.Priority(_pendingTrigger)) _pendingTrigger = trigger; _retryAt = now; break; }
@@ -104,7 +121,7 @@ public static partial class AIPlanner
                     // goal_done call is owed instead of sent — the answer decides (AIPlanRules.OwedCallGoes)
                     if (HasWaitingRequest && S.Delivery.PlanSource != null && S.Delivery.PlanSource == S.Plan.Source) { S._planEndedSource = S.Plan.Source; S._owedPlanTrigger = trigger; }
                     AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: plan of {S.Plan.Count} steps done{(S._owedPlanTrigger != null ? $" (report #{S.Delivery.ReportId} about it on the way: {trigger} owed, not sent)" : "")}");
-                    if (S.Plan.Count > 1) AddEventRecord(EventRecord.PlanAllDone(S.Plan.Count, S.Plan.Source, r.Unix, r.GoalRev), force: true, preserveGoalRev: true);   // the last step's own line (EventLine) names it
+                    if (S.Plan.Count > 1) AddEventRecord(EventRecord.PlanAllDone(S.Plan.Count, S.Plan.Source, r.Unix, r.GoalRev, causeSeq: r.TimelineSeq), force: true, preserveGoalRev: true);
                     BagTidyPlanDone(S.Plan.Source);   // 안 쓰는 물건 정리 X2: the end report's tidy_ask mark (가), the plan's stash names end
                     S.Plan.Clear();
                     break;
@@ -181,9 +198,13 @@ public static partial class AIPlanner
                 r.Change = ground.layers == S.HoldLine.ground.layers ? "땅이 지난 막힘 때와 같음" : "땅이 지난 막힘 때와 달라짐";
             S.HoldLine = (text, n, ground); r.Nth = n;
         }
+        r.PlanHeldApplied = true;
+        r.HeldTimelineSeq = AITimelineSeq.Next();
+        r.HeldUnix = UnixNow;
         AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: held at step {S.Plan.Index + 1}/{S.Plan.Count} '{text}' (nth {n}); the rest waits for the answer ({S.Plan.Rest().Count} steps)");
         if (!S.Plan.WalkFits(AIShare.MyWalk)) PublishShareWalk(server, player);
         S.Plan.Hold(r, now);
+        UpdateEndedInIntervalAfterHold(r);
         S._planNext = false;
     }
 
@@ -207,7 +228,12 @@ public static partial class AIPlanner
             return HeldAnswerOutcome.Resumed;
         }
         var res = S.Plan.Held.Result; string src = S.Plan.Held.Source;
-        if (res != null) res.AcceptedBy = _reqReport;
+        if (res != null)
+        {
+            res.AcceptedBy = _reqReport;
+            res.AcceptedByTimelineSeq = AITimelineSeq.Next();
+            RecordEndedInInterval(res);
+        }
         S.HoldLine = default;
         if (!S.Plan.AcceptHeld())
         {
@@ -226,32 +252,77 @@ public static partial class AIPlanner
     private static void RecordLast(StepResult r)
     {
         LastEnd = r;
+        RecordEndedInInterval(r);
         string handling = AIStepResult.HandlingWord(r.Handling);
         AIPlayerSpikeMod.Log($"STEP-RESULT {AIAgent.Cur.Name}: {(r.InPlan ? $"{r.PlanAt}/{r.PlanOf} " : "")}'{r.Step}' {r.Outcome}{(r.DoneM >= 0 ? $" (된 칸 {r.DoneN}/{r.DoneM})" : "")}{(r.Cls != "" ? " cls=" + r.Cls : "")} trigger={r.Trigger ?? "-"}{(handling != "" ? " handling=" + handling : "")}{(r.By != EndBy.None ? $" (the Cleared end by={r.By} → {r.Path})" : "")}");
     }
 
-    // A goal that ended outside Settle (a replace, a hold, /ai stop, /ai goal 없음, a code restart, a new plan whose first step cannot
-    // start; AIGoals.ClearGoal with no result and SetGoal over a running goal): its end is the last end — the report's goal,
-    // last_ended and why_ended show it as they show a Settled result. No report, no Settle step.
-    // The K3 side gather beside a held plan is not an end (the held step's block stays the last end). null: not recorded. why: the reason
-    // the report shows (after the result word); sameAgain: a replace by the same goal (last_ended hides it beside that goal in its frame).
-    // Its orders: the ones the goal was set with, the ones its source follows now, and ordersBefore (read before the ending place
-    // closed them: /ai stop). byAnswer: the answer being applied made this end — the end takes that answer (last_decision's report and
-    // why), and why_ended points to last_decision for its reason.
-    internal static StepResult NoteCleared(AIGoal g, string outcome, EndBy by, string why, float at, bool sameAgain = false, int[] ordersBefore = null, bool byAnswer = false, int goalRev = 0)
+    private const int SuppressedEndSeqMax = 32;
+
+    private static void RecordSuppressedEndSeq(long endSeq)
+    {
+        if (endSeq <= 0 || S.SuppressedEndSeqs.Contains(endSeq)) return;
+        S.SuppressedEndSeqs.Add(endSeq);
+        while (S.SuppressedEndSeqs.Count > SuppressedEndSeqMax) S.SuppressedEndSeqs.RemoveAt(0);
+    }
+
+    private static void UpdateEndedInIntervalAfterHold(StepResult r)
+    {
+        if (r == null) return;
+        var copy = r.Copy();
+        if (copy.EndSeq > 0)
+        {
+            for (int i = S.EndedInInterval.Count - 1; i >= 0; i--)
+            {
+                if (S.EndedInInterval[i] != null && S.EndedInInterval[i].EndSeq == copy.EndSeq)
+                {
+                    S.EndedInInterval[i] = copy;
+                    return;
+                }
+            }
+        }
+        if (copy.TimelineSeq <= 0 || copy.TimelineSeq > S.LastAnsweredTimelineSeq)
+            S.EndedInInterval.Add(copy);
+    }
+
+    private static void RecordEndedInInterval(StepResult r)
+    {
+        if (r == null) return;
+        var copy = r.Copy();
+        if (copy.EndSeq > 0)
+        {
+            for (int i = S.EndedInInterval.Count - 1; i >= 0; i--)
+            {
+                if (S.EndedInInterval[i] != null && S.EndedInInterval[i].EndSeq == copy.EndSeq)
+                {
+                    S.EndedInInterval[i] = copy;
+                    return;
+                }
+            }
+        }
+        S.EndedInInterval.Add(copy);
+    }
+
+    internal static StepResult NoteCleared(AIGoal g, string outcome, EndBy by, string why, float at, bool sameAgain = false, int[] ordersBefore = null, bool byAnswer = false, int goalRev = 0, long endSeq = 0, long timelineSeq = 0, long causeSeq = 0, bool countChanged = false)
     {
         if (g == null || !g.IsReal || K3SideOwns(g.source)) return null;
-        var r = AIStepResult.Cleared(outcome, by, why, string.IsNullOrEmpty(g.stepText) ? g.Text : g.stepText, g.source, at, UnixNow, AIStepResult.OrdersOf(g.hostOrders, CarriedIds(g.source), ordersBefore), goalRev);
+        long resolvedEndSeq = endSeq > 0 ? endSeq : AITimelineSeq.Next();
+        long resolvedTimelineSeq = timelineSeq > 0 ? timelineSeq : resolvedEndSeq;
+        var r = AIStepResult.Cleared(outcome, by, why, string.IsNullOrEmpty(g.stepText) ? g.Text : g.stepText, g.source, at, UnixNow, AIStepResult.OrdersOf(g.hostOrders, CarriedIds(g.source), ordersBefore), goalRev, resolvedEndSeq, resolvedTimelineSeq, causeSeq, countChanged);
         r.SameAgain = sameAgain; r.Ended = EndedOf(g);
+        if (r.Outcome == "blocked") r.FailToken = AIExperience.CurrentFailToken();
         if (byAnswer && LastAnswer != null) { r.Answer = LastAnswer.Report; r.AnswerWhy = LastAnswer.Why; }
         LastEnd = r;
+        RecordEndedInInterval(r);
+        if (r.SameAgain && r.By == EndBy.Replace && r.Answer > 0 && !r.CountChanged && r.EndSeq > 0)
+            RecordSuppressedEndSeq(r.EndSeq);
         AIPlayerSpikeMod.Log($"STEP-RESULT {AIAgent.Cur.Name}: '{r.Shown}' {r.Outcome} path=Cleared by={by}");
         return r;
     }
 
     // the values of a goal as it ends (StepResult.Ended: AIGoals.EndIn, NoteCleared); the bridge reads them as body goal_facts.last
     internal static EndedGoal EndedOf(AIGoal g)
-        => g == null || !g.IsReal ? null : new EndedGoal { Do = AIGoalKinds.Of(g.kind)?.WireName ?? "", Item = g.item == ObjectID.None ? "" : g.item.ToString(), Mode = g.mode ?? "", Slot = g.slot, Slots = g.slots != null ? (int[])g.slots.Clone() : null, All = g.all };
+        => g == null || !g.IsReal ? null : new EndedGoal { Do = AIGoalKinds.Of(g.kind)?.WireName ?? "", Item = g.item == ObjectID.None ? "" : g.item.ToString(), Mode = g.mode ?? "", Where = g.where ?? "", Slot = g.slot, Slots = g.slots != null ? (int[])g.slots.Clone() : null, All = g.all };
 
     // a goal source an answer's set gives (the set branch of the answer apply: "llm:<member>#<report>"), of the answer last_decision holds
     internal static bool IsAnswerSource(string source) => LastAnswer != null && source == $"llm:{AIAgent.Cur.Id}#{LastAnswer.Report}";
@@ -266,7 +337,7 @@ public static partial class AIPlanner
     internal static string StepTextOf(string source) => S.Plan.Owns(source) && S.Plan.Current != null ? StepShown(S.Plan.Current) : "";
 
     // Structured step result event: removes matching goal-condition observations from both Pending and InFlight,
-    // then appends an immutable EventKind.StepResult record; AIReportEvents.RenderEvents decides short vs detailed by LatestResultEventSeq.
+    // then appends an immutable EventKind.StepResult record.
     private static void AddResultEvent(StepResult r)
     {
         if (r == null) return;
@@ -275,10 +346,9 @@ public static partial class AIPlanner
         AddEventRecord(EventRecord.FromStepResult(r), force: true, preserveGoalRev: true);
     }
 
-    // Structured order state-change event: carries pointer eligibility, answer report, head code, and raw reason as values
-    // so AIReportEvents.RenderEvents renders pointer vs full purely from f.LastDecisionReport.
+    // Structured order state-change event carrying the order transition, answer report, and causal sequence.
     private static void AddOrderEvent(HostOrder o, string why, string wasSource)
     {
-        AddEventRecord(EventRecord.FromOrderChanged(o, why, wasSource, UnixNow, AIBrain.GoalRevision), force: true);
+        AddEventRecord(EventRecord.FromOrderChanged(o, why, wasSource, UnixNow, AIBrain.GoalRevision, causeSeq: S._orderCauseSeq), force: true);
     }
 }

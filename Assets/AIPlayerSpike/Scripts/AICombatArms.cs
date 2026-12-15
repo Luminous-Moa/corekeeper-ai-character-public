@@ -53,7 +53,7 @@ public static class AICombatArms
     // the target's damage reduction (R11) as the pick reckons through it
     internal static CombatDealtIn ReductionOf(World server, AICombatSense.Foe foe)
     {
-        var di = new CombatDealtIn { CapWindow = foe != null && AICombatCommit.Takes(foe.Id.ToString()) };   // 2d-1a (제안 14): the brute's swing at its window value
+        var di = new CombatDealtIn { CapWindow = foe != null && AICombatCommit.HasCapWindow(foe.Id.ToString()) };   // 2d-1a (제안 14): capped charger's swing at its window value
         try
         {
             var em = server.EntityManager;
@@ -315,6 +315,7 @@ public static class AICombatArms
         {
             var it = buf[k];
             if (it.objectID == ObjectID.None || PlayerController.ItemIsBroken(it.objectData)) continue;
+            if (AIShare.SortCarried(buf, it.objectID)) continue;
             var info = PugDatabase.GetObjectInfo(it.objectID, it.variation);
             if (info == null) continue;
             string type = info.objectType.ToString();
@@ -387,7 +388,7 @@ public static class AICombatArms
         int hot = AICombatDecide.HotbarRoom(bar, keep, keep2, held, prefer);
         if (hot < 0) return -1;
         var a = buf[hot]; var b = buf[from];
-        buf[hot] = b; buf[from] = a;
+        AIQuickStack.SwapSlots(em, player, buf, hot, from);
         AIMaintenance.NoteSwap(hot, a, from, b);
         swap = $"moved {b.objectID} from bag slot {from} into hotbar slot {hot} ({(a.objectID == ObjectID.None ? "it was empty" : a.objectID + " went to slot " + from)})";
         return hot;

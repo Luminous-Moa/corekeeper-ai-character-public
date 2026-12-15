@@ -1,6 +1,6 @@
 // Stage9aC3Tests — parity and edge-case tests for AIDownLog, AIReportSlim.Downs,
 // FightFact/DownLossFact/GraveAskFact rendering, CombatPlayerDown, ReportEventsFacts.Failures,
-// GoalFacts.LastAnswerRejected, and MeBodyFacts.
+// GoalFacts.FullRejected, and MeBodyFacts.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -21,7 +21,7 @@ public static class Stage9aC3Tests
         BuildDownAndCombatLineCountN4();
         VitalsRawRemovalAndN8();
         FailuresOwnerAndStructuredC7();
-        MeBodyAndLastAnswerRejectedB6N10();
+        MeBodyAndFullRejectedB6N10();
     }
 
     static void DownLogCompatibilityAndN3()
@@ -130,12 +130,12 @@ public static class Stage9aC3Tests
             Killer = parsedBadDate.Killer, Enemies = new List<string>(parsedBadDate.Enemies), ReportLine = parsedBadDate.ReportLine,
         };
         var badDateVf = new ReportVitalsFacts { Downs = new List<DownFact> { badDateFact } };
-        string badDateField = AIReportVitals.RecentDownsField(badDateVf, Esc);
+        string badDateLineRendered = AIReportVitals.FormatDownLine(badDateFact);
         string badDateWire = AIReportVitals.BridgeJson(badDateVf, Esc);
         Program.Check(parsedBadUnix != null && !parsedBadUnix.HasExactUnix && parsedBadUnix.HasWall && slimNoThrow
             && parsedBadDate != null && !parsedBadDate.HasWall && parsedBadDate.WallText == ""
             && parsedBadDate.DisplayWallToken == "bad date"
-            && badDateField == "\"recent_downs\":[\"bad date (1.0,2.0) x\"],"
+            && badDateLineRendered == "bad date (1.0,2.0) x"
             && badDateWire.Contains("\"wall\":\"\""),
             "C3-N3 out-of-range unix falls back without throwing and broken date keeps wire wall == '' while preserving report line");
 
@@ -268,9 +268,11 @@ public static class Stage9aC3Tests
                 new DownFact { Id = 2, WallText = "2026-12-10 01:02:04", HasSpot = true, X = 1.0, Z = 0.0, SpotXText = "01.00", SpotZText = "-0.0", CauseText = c241 },
             },
         };
-        string field = AIReportVitals.RecentDownsField(vf, Esc);
-        string expectField = $"\"recent_downs\":[\"2026-12-10 01:02:03 (01.00,-0.0) {c240}\",\"2026-12-10 01:02:04 (01.00,-0.0) {c240}…\"],";
-        Program.Check(field == expectField, "C3-N3 CauseMax 240/241 UTF-16 boundary and original SpotXText/SpotZText spelling in RecentDownsField");
+        string line0 = AIReportVitals.FormatDownLine(vf.Downs[0]);
+        string line1 = AIReportVitals.FormatDownLine(vf.Downs[1]);
+        Program.Check(line0 == $"2026-12-10 01:02:03 (01.00,-0.0) {c240}"
+            && line1 == $"2026-12-10 01:02:04 (01.00,-0.0) {c240}…",
+            "C3-N3 CauseMax 240/241 UTF-16 boundary and original SpotXText/SpotZText spelling in FormatDownLine");
     }
 
     static void DownsSlimN2AndD9()
@@ -373,20 +375,21 @@ public static class Stage9aC3Tests
         int lf = combatRaw.Count(c => c == '\n');
         string combat = combatRaw.Replace("\r\n", "\n");
         int dn = combat.IndexOf("private static void Down(World server", StringComparison.Ordinal);
-        string downBody = dn >= 0 ? combat.Substring(dn, Math.Min(3500, combat.Length - dn)) : "";
+        int dnEnd = dn >= 0 ? combat.IndexOf("\n    }\n", dn, StringComparison.Ordinal) : -1;
+        string downBody = dn >= 0 ? combat.Substring(dn, dnEnd > dn ? dnEnd - dn : Math.Min(4500, combat.Length - dn)) : "";
         int iBuild = downBody.IndexOf("AIDownLog.BuildDown(", StringComparison.Ordinal);
         int iLast = downBody.IndexOf("S._lastDown = info;", StringComparison.Ordinal);
         int iGrave = downBody.IndexOf("AIGrave.OnDown(", StringComparison.Ordinal);
         int iClear = downBody.IndexOf("S._hits.Clear();", StringComparison.Ordinal);
         int iLog = downBody.IndexOf("AIPlayerSpikeMod.Log(built.VitalsLogLine);", StringComparison.Ordinal);
         int iReply = downBody.IndexOf("AIPlayerSpikeMod.Reply(built.ChatLine, ChatKind.Status);", StringComparison.Ordinal);
-        int iEvt = downBody.IndexOf("AIPlanner.AddEventRecord(EventRecord.CombatPlayerDown(built.CauseFact), force: false);", StringComparison.Ordinal);
         int iDisk = downBody.IndexOf("DownLogFor(w)?.Add(built.Entry, built.DiskLine", StringComparison.Ordinal);
+        int iEvt = downBody.IndexOf("AIPlanner.AddEventRecord(EventRecord.CombatPlayerDown(built.CauseFact, unix: eventUnix, downId: downId, timelineSeq: downSeq, goalText: downGoal), force: false);", StringComparison.Ordinal);
         Program.Check(lf <= 2250
             && iBuild > 0 && iLast > iBuild && iGrave > iLast && iClear > iGrave
-            && iLog > iClear && iReply > iLog && iEvt > iReply && iDisk > iEvt
+            && iLog > iClear && iReply > iLog && iDisk > iReply && iEvt > iDisk
             && downBody.Contains("AIDownCause.Sentence(S._hits, now, lastEnemies, hunger, near, by)"),
-            $"C3-N4 AICombat.cs LF={lf} (<=2250), Down() reuses precomputed by once, and preserves capture-before-clear order");
+            $"C3-N4 AICombat.cs LF={lf} (<=2250), Down() reuses precomputed by once, preserves capture-before-clear order, and adds DownLog before CombatPlayerDown");
 
         // Precomputed-by overload matches legacy Sentence output byte-for-byte with multiple recent hits.
         var multiHits = new List<HurtHit>
@@ -422,10 +425,12 @@ public static class Stage9aC3Tests
                 new FightFact { Id = r2.Id, Unix = r2.Unix, At = r2.At, Secs = r2.Secs, AgoSeconds = (int)(100.0f - r2.At), TopEnemy = "Caveling", Enemies = new Dictionary<string, int>(r2.Enemies), Fell = new Dictionary<string, int>(), Downs = r2.Downs, Damage = r2.Damage, EndHp = r2.EndHp, MaxHp = r2.MaxHp },
             },
         };
-        string fightJson = AIReportVitals.RecentFightsField(vf, Esc);
-        const string expectFight = "\"recent_fights\":[\"4초 전 끝, 4초: Caveling 2. 쓰러진 적 Caveling 1(누가 쳤는지 모름). 나 쓰러짐 0번, 받은 피해 15, 끝 체력 85/100. 이 월드 전적: Caveling 싸움 2번 중 쓰러짐 1번\",\"0초 전 끝, 2초: Caveling. 쓰러진 적 없음. 나 쓰러짐 1번, 받은 피해 100, 끝 체력 50/100(다시 일어난 뒤). 이 월드 전적: Caveling 싸움 2번 중 쓰러짐 1번\"],";
-        Program.Check(r1.Id == 1 && r2.Id == 2 && fightJson == expectFight,
-            "C3-B4 FightRecord.Id monotonic and FightFact renders via game clock (FightsNowT - At) without Raw");
+        string fightJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", NowT = 100f, Unix = 1000L, Vitals = vf, Esc = Esc }).ReportJson;
+        const string expectFight0 = "4초 전 끝, 4초: Caveling 2. 쓰러진 적 Caveling 1(누가 쳤는지 모름). 나 쓰러짐 0번, 받은 피해 15, 끝 체력 85/100. 이 월드 전적: Caveling 싸움 2번 중 쓰러짐 1번";
+        const string expectFight1 = "0초 전 끝, 2초: Caveling. 쓰러진 적 없음. 나 쓰러짐 1번, 받은 피해 100, 끝 체력 50/100(다시 일어난 뒤). 이 월드 전적: Caveling 싸움 2번 중 쓰러짐 1번";
+        Program.Check(r1.Id == 1 && r2.Id == 2
+            && fightJson.Contains($"\"fights\":[{{\"id\":1,\"text\":\"{expectFight0}\"}},{{\"id\":2,\"text\":\"{expectFight1}\"}}]"),
+            "C3-B4 FightRecord.Id monotonic and FightFact renders via game clock (FightsNowT - At) in 4-zone recent.fights");
 
         // 2. N8 DownLossFact 16-field copy + adjacent two graves recover_downs=3 (A 2, B 1) + source mutation isolation + Gone omits recover_*
         var g1 = new DownLoss
@@ -482,49 +487,42 @@ public static class Stage9aC3Tests
         buf.Lost();
         var f2 = buf.TakeFacts(1020, 25f);
         var ef = new ReportEventsFacts(null, 0, 0, f2);
-        string field = AIReportEvents.RecentFailuresField(ef, Esc);
-        const string expectFail = "\"recent_failures\":[{\"skill\":\"기지 넓히기\",\"count\":2,\"reason\":\"(3,4) 길 없음\",\"targets\":[\"(1,2)\",\"(3,4)\"],\"goal\":\"확장\",\"last_ago_s\":13},{\"skill\":\"dig\",\"count\":1,\"reason\":\"막힘\",\"targets\":[\"(5,6)\"],\"last_ago_s\":10}],";
-        string emptyField = AIReportEvents.RecentFailuresField(new ReportEventsFacts(null, 0, 0), Esc);
+        string failReport = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", NowT = 25f, Unix = 0, Events = ef, Esc = Esc }).ReportJson;
+        string emptyReport = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", NowT = 25f, Unix = 0, Events = new ReportEventsFacts(null, 0, 0), Esc = Esc }).ReportJson;
+        const string expectFail0 = "{\"kind\":\"failure_group\",\"ago_s\":13,\"skill\":\"기지 넓히기\",\"count\":2,\"reason\":\"(3,4) 길 없음\",\"targets\":[\"(1,2)\",\"(3,4)\"],\"goal\":\"확장\"}";
+        const string expectFail1 = "{\"kind\":\"failure_group\",\"ago_s\":10,\"skill\":\"dig\",\"count\":1,\"reason\":\"막힘\",\"targets\":[\"(5,6)\"]}";
         var g0 = f2.Groups[0];
         var wk = FailureWorkKeyFact.AtTile("basedig:#,#", 1, 2);
         var rf = FailureReasonFact.Fixed("(1,2) 길 없음", "(#,#) 길 없음", "(1,2)");
         string reportSrc = Src("Core/AIFailureReport.cs");
-        Program.Check(field == expectFail && emptyField == ""
+        Program.Check(failReport.Contains("\"timeline\":[" + expectFail0 + "," + expectFail1 + "]")
+            && emptyReport.Contains("\"timeline\":[]")
             && f1.Groups.Count == 1 && g0.FirstUnix == 1000 && g0.LastUnix == 1002 && g0.GoalRev == 8
             && g0.GroupKey == $"기지 넓히기|{wk.NormalizedKey}|{rf.Shape}"
             && !reportSrc.Contains("class FailureEntry")
             && !reportSrc.Contains("TextFailureFacts")
             && !reportSrc.Contains("NormalizeReason")
             && !reportSrc.Contains("NumberShape"),
-            "C3-Failures ReportEventsFacts.Failures renders byte-identical recent_failures, preserves unix/goalRev, structured GroupKey matches, legacy FailureEntry/TextFailureFacts/C7 removed");
+            "C3-Failures ReportEventsFacts.Failures renders 4-zone timeline failure_group, preserves unix/goalRev, structured GroupKey matches, legacy FailureEntry/TextFailureFacts/C7 removed");
     }
 
-    static void MeBodyAndLastAnswerRejectedB6N10()
+    static void MeBodyAndFullRejectedB6N10()
     {
-        // 1. GoalFacts.LastAnswerRejected: null, "", escaped string + CloneSnapshot + final key in AIPlanReport.cs
-        var gNull = GoalFacts.CloneSnapshot(new GoalFacts { LastAnswerRejected = null });
-        var gEmpty = GoalFacts.CloneSnapshot(new GoalFacts { LastAnswerRejected = "" });
-        var gText = GoalFacts.CloneSnapshot(new GoalFacts { LastAnswerRejected = "잘못된 \"단계\"\n거절" });
+        // 1. GoalFacts.FullRejected: null vs escaped string + CloneSnapshot isolation + 4-zone timeline answer_rejected
+        var rawRej = new RejectedAnswerFact { ReportId = 7, Unix = 1000, TimelineSeq = 10, Reason = "잘못된 \"단계\"\n거절" };
+        var gNull = GoalFacts.CloneSnapshot(new GoalFacts { FullRejected = null });
+        var gText = GoalFacts.CloneSnapshot(new GoalFacts { FullRejected = rawRej });
+        rawRej.Reason = "mutated";
         string reportSrc = Src("AIPlanReport.cs");
-        int idxRej = reportSrc.IndexOf("sb.Append(\"\\\"last_answer_rejected\\\":\").Append(AIReportGoal.LastAnswerRejectedValue(f.Goal, Esc));", StringComparison.Ordinal);
-        int idxClose = idxRej >= 0 ? reportSrc.IndexOf("sb.Append('}');", idxRej, StringComparison.Ordinal) : -1;
-        string betweenRejAndClose = idxRej >= 0 && idxClose > idxRej
-            ? reportSrc.Substring(idxRej + "sb.Append(\"\\\"last_answer_rejected\\\":\").Append(AIReportGoal.LastAnswerRejectedValue(f.Goal, Esc));".Length,
-                idxClose - (idxRej + "sb.Append(\"\\\"last_answer_rejected\\\":\").Append(AIReportGoal.LastAnswerRejectedValue(f.Goal, Esc));".Length))
-            : "";
-        bool noExtraJsonAfterRej = idxRej > 0 && idxClose > idxRej && !betweenRejAndClose.Contains("sb.Append");
-        static bool EndsWithLastAnswerRejected(string json, string expectedVal)
-            => json != null && json.EndsWith(",\"last_answer_rejected\":" + expectedVal + "}", StringComparison.Ordinal);
-        string sampleFinalJson = "{\"hp\":\"100/100\",\"last_answer_rejected\":" + AIReportGoal.LastAnswerRejectedValue(gNull, Esc) + "}";
-        string mutatedExtraKeyJson = "{\"hp\":\"100/100\",\"last_answer_rejected\":" + AIReportGoal.LastAnswerRejectedValue(gNull, Esc) + ",\"extra\":1}";
-        Program.Check(AIReportGoal.LastAnswerRejectedValue(gNull, Esc) == "null"
-            && AIReportGoal.LastAnswerRejectedValue(gEmpty, Esc) == "\"\""
-            && AIReportGoal.LastAnswerRejectedValue(gText, Esc) == "\"잘못된 \\\"단계\\\" 거절\""
-            && noExtraJsonAfterRej
-            && EndsWithLastAnswerRejected(sampleFinalJson, "null")
-            && !EndsWithLastAnswerRejected(mutatedExtraKeyJson, "null")
+        string nullJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Unix = 1005, Goal = gNull, Esc = Esc }).ReportJson;
+        string textJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Unix = 1005, Goal = gText, Esc = Esc }).ReportJson;
+        Program.Check(gNull.FullRejected == null
+            && gText.FullRejected != null && gText.FullRejected.Reason == "잘못된 \"단계\"\n거절"
+            && !nullJson.Contains("answer_rejected")
+            && textJson.Contains("\"kind\":\"answer_rejected\"")
+            && textJson.Contains("\"reason\":\"잘못된 \\\"단계\\\" 거절\"")
             && !reportSrc.Contains("private static string _rejected"),
-            "C3-B6/N7 last_answer_rejected renders null/empty/escaped from GoalFacts as the exact final JSON key (extra trailing key fails)");
+            "C3-B6/N7 FullRejected clones cleanly and renders escaped answer_rejected in 4-zone timeline (omitted when null)");
 
         // 2. MeBodyFacts 13-key order, structured BagSort/BagDefer/StoredSpecial, mutation isolation, switch-off omission
         var vitals = new ReportVitalsFacts { Hp = new HpFact { Hp = 90, MaxHp = 120, TileX = 5, TileY = -3 } };

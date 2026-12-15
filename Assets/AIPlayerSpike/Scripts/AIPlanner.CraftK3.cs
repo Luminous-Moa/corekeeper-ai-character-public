@@ -138,7 +138,7 @@ public static partial class AIPlanner
     {
         var run = S.K3.Running; if (run == null || g == null) return;
         S.HeldK3Source = run.SideSource;
-        SetGoalFrom(server, player, g.Do, g.Item, g.Count, run.SideSource, g.Where, g.Keep, g.Slot, g.Mode, g.Second, g.MaxCount, g.MaxOrder, g.CountIs, g.Slots, g.All);
+        SetGoalFrom(server, player, g, g.Count, run.SideSource);
         ApplyStepExtras(g);   // max_s, by, 위에서정함
         var goal = AIGoals.Goal; if (goal != null && goal.IsReal && goal.source == run.SideSource) goal.note = K3SideNote;
         AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: K3 side gather '{g.Text}' starts (source {run.SideSource}); the held step waits for the answer");
@@ -266,7 +266,8 @@ public static partial class AIPlanner
             if (t.Smelted) { f.SharedRawAll = AIShare.Usable(t.Raw).UsableWithComing; f.SharedRaw = K3Share.Extra(w, t.Raw, f.SharedRawAll); }
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: K3 shared count failed (0)", e); }
-        f.StartBad = CheckGoal(server, player, "gather", t.Raw, t.RawNeed);
+        var rawGather = new PlanStep("gather", t.Raw, t.RawNeed);
+        f.StartBad = CheckGoal(server, player, rawGather, rawGather.Count);
         if (Enum.TryParse(t.Raw, out ObjectID id))
         {
             float3 me = AIBody.Pos(server, player); double best = double.MaxValue;

@@ -1,5 +1,5 @@
 // setup.mjs — the Core Keeper AI bridge's install and login commands (setup.cmd runs it). Node 24 is checked before
-// anything else is loaded. Commands: init, status, set, login, key, forget, verify, migrate (setup.cmd help).
+// anything else is loaded. Commands: init, status, set, login, key, forget, verify (setup.cmd help).
 import { pathToFileURL } from 'node:url';
 
 export const COMMANDS = {
@@ -10,7 +10,6 @@ export const COMMANDS = {
   key: 'anthropic | openai | celeris — 사용자가 자기 창에서',
   forget: 'claude | anthropic | openai | celeris — 비밀값 하나 지우기',
   verify: '--yes — claude·codex 순정 확인(실제 호출 2번)',
-  migrate: '[--from <옛 config.json>] [--force] — 옛 설정을 새 꼴로',
 };
 
 export function nodeProblem(version = process.versions.node) {
@@ -32,7 +31,7 @@ export async function main(argv, ctx = null) {
   }
   const mod = {
     init: () => import('./setup/init.mjs').then((m) => m.init), status: () => import('./setup/status.mjs').then((m) => m.status),
-    set: () => import('./setup/table-cmd.mjs').then((m) => m.set), migrate: () => import('./setup/table-cmd.mjs').then((m) => m.migrate),
+    set: () => import('./setup/table-cmd.mjs').then((m) => m.set),
     login: () => import('./setup/secrets-cmd.mjs').then((m) => m.login), key: () => import('./setup/secrets-cmd.mjs').then((m) => m.key),
     forget: () => import('./setup/secrets-cmd.mjs').then((m) => m.forget), verify: () => import('./verify.mjs').then((m) => m.verify),
   }[cmd];

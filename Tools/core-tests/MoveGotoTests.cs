@@ -195,11 +195,15 @@ public static class MoveGotoTests
         MoveRunPick l2 = null;
         for (float t = 5f; t <= 60f; t += 5f) l2 = st2.Decide(L(cont), G(t, t * 0.6f, 0f, running: "dig:58,0"), P);
         Program.Check(st2.StallSteps == 0 && l2.Rule == "M-가던길계속", $"MVG 2-0: getting nearer by more than ArriveGainTiles is progress — the walk goes on: {l2.Rule} steps {st2.StallSteps}");
-        // 검수 1 K1: the frame's progress of a destination step — nearer by more than 2 tiles, the running walk's plan shorter, a wall broken, a new cell; not 12 tiles moved sideways
+        // 검수 1 K1: the progress of a destination step as the state keeps it (NewProgressAt moves at a look that is progress) — nearer by
+        // more than 2 tiles, the running walk's plan shorter, a wall broken, a new cell; not 12 tiles moved sideways
         MoveRunFacts W(float t, float x, float y, int left, int mined = 0) { var g = G(t, x, y, running: "dig:58,0"); g.WalkLeft = left; g.WallsMined = mined; return g; }
-        Program.Check(MoveStepRules.It.Progress(st2, G(0f, 0f, 0f), G(1f, 3f, 0f)) && !MoveStepRules.It.Progress(st2, G(0f, 0f, 0f), G(1f, 0f, 14f)) && MoveStepRules.It.Progress(st2, G(0f, 0f, 0f, seen: 10), G(1f, 0f, 0f, seen: 11))
-            && MoveStepRules.It.Progress(st2, W(0f, 0f, 0f, 100), W(5f, 0f, 4f, 96)) && MoveStepRules.It.Progress(st2, W(0f, 0f, 0f, 100, 1), W(5f, 0f, 0f, 100, 2)) && !MoveStepRules.It.Progress(st2, W(0f, 0f, 0f, 100), W(5f, 0f, 4f, 99)),
-            "MVG 2-0 (검수 1 K1): the frame's progress of a destination step — nearer by more than 2 tiles, the running walk's plan shorter by more than 2 or a wall more broken, a new cell; not 12 tiles moved sideways");
+        MoveRunFacts R(float t, float x, float y, int seen = 100) => G(t, x, y, running: "dig:58,0", seen: seen);
+        bool Prog(MoveRunFacts first, MoveRunFacts later) { var s = new MoveRunState(73); s.Decide(L(cont), first, P); s.Decide(L(cont), later, P); return s.NewProgressAt == later.Now; }
+        bool nearer = Prog(R(0f, 0f, 0f), R(1f, 3f, 0f)), sideways = Prog(R(0f, 0f, 0f), R(1f, 0f, 14f)), newCell = Prog(R(0f, 0f, 0f, seen: 10), R(1f, 0f, 0f, seen: 11));
+        bool planShorter = Prog(W(0f, 0f, 0f, 100), W(5f, 0f, 4f, 96)), wallBroken = Prog(W(0f, 0f, 0f, 100, 1), W(5f, 0f, 0f, 100, 2)), planBarely = Prog(W(0f, 0f, 0f, 100), W(5f, 0f, 4f, 99));
+        Program.Check(nearer && !sideways && newCell && planShorter && wallBroken && !planBarely,
+            $"MVG 2-0 (검수 1 K1): the state's progress of a destination step — nearer by more than 2 tiles, the running walk's plan shorter by more than 2 or a wall more broken, a new cell; not 12 tiles moved sideways (nearer={nearer} sideways={sideways} cell={newCell} plan={planShorter} wall={wallBroken} barely={planBarely})");
     }
 
     static void Tidy()
@@ -703,7 +707,7 @@ public static class MoveGotoTests
         bool cdCallsDoorClose = cd.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
             RoslynRules.HasMemberAccess(i.Condition, "AIEdge.HostDoorOwed") && RoslynRules.HasCall(i.Statement, "AIEdge.DoorCloseCandidates"));
         Program.Check(RoslynRules.HasIdentifier(doorCloseCand, "HostDoorOwed")
-            && RoslynRules.HasCall(doorCloseCand, "all.Add") && RoslynRules.HasStringLiteral(doorCloseCand, "남의 문(내가 열고 지나감), ")
+            && RoslynRules.HasCall(doorCloseCand, "all.Add")
             && RoslynRules.HasMemberAccess(hostDoorOwedProp, ".host") && RoslynRules.HasMemberAccess(hostDoorOwedProp, ".HasValue")
             && cdCallsDoorClose,
             "MVG 호스트 문 모든 걸음 중1 (검수 1): an owed host door (opened by a walk cut before its close) is offered '문 닫기' at the next decisions (within 8 tiles, open), as an own door");
@@ -738,8 +742,11 @@ public static class MoveGotoTests
         var rc = RoslynRules.Parse("AIEdge.Reach.cs");
         // K6: the stored travel map is written as before 13474533 — only own doors walkable (the observe line, nothing else reads the hook there)
         bool tvWalkUsesOwnDoor = tv.DescendantNodes().OfType<VariableDeclaratorSyntax>().Any(v =>
-            v.Identifier.ValueText == "walk" && v.Initializer != null
-            && RoslynRules.HasCall(v.Initializer, "AIEdge.IsWalkDoorTile"));
+            v.Identifier.ValueText == "blockedObj" && v.Initializer != null
+            && RoslynRules.HasCall(v.Initializer, "AIEdge.IsWalkDoorTile"))
+            && tv.DescendantNodes().OfType<VariableDeclaratorSyntax>().Any(v =>
+                v.Identifier.ValueText == "walk" && v.Initializer != null
+                && RoslynRules.HasIdentifier(v.Initializer, "blockedObj"));
         Program.Check(tvWalkUsesOwnDoor && !RoslynRules.HasIdentifier(tv, "PassDoorTile") && !RoslynRules.HasIdentifier(tv, "ExtraWalkDoor")
             && RoslynRules.HasCall(tv, "s.Grid.Set"),
             "MVG 재검수 4 K6 (off = as before): the stored travel map writes a door walkable only when it is this character's own (the line of before 13474533) — a host door the move rules pass is never stored as walkable");
@@ -750,14 +757,27 @@ public static class MoveGotoTests
             && RoslynRules.HasIdentifier(v.Initializer, "_doorsPassable")
             && RoslynRules.HasCall(v.Initializer, "AIEdge.PassDoorTile")
             && RoslynRules.HasCall(v.Initializer, "AIEdge.IsWalkDoorTile"));
-        bool tnUnseenDoor = tns.Any(t => t.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
-            RoslynRules.HasMemberAccess(i.Condition, "f.Seen")
-            && RoslynRules.HasCall(i.Condition, "AIEdge.PassDoorTile")
-            && RoslynRules.HasCall(i.Condition, "AIEdge.IsWalkDoorTile")
-            && RoslynRules.HasAssignmentTo(i.Statement, "f.WalkDoor")
-            && RoslynRules.HasCall(i.Statement, "AIWayRules.DoorCost")));
-        bool tnUnseenMap = tns.Any(t => t.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
-            RoslynRules.HasMemberAccess(i.Condition, "f.Seen") && RoslynRules.HasMemberAccess(i.Condition, "AITravel.MapWalk")));
+        bool tnUnseenDoor = tns.Any(t =>
+        {
+            var rf = t.DescendantNodes().OfType<MethodDeclarationSyntax>().FirstOrDefault(m => m.Identifier.ValueText == "ReadFact");
+            if (rf == null) return false;
+            return RoslynRules.HasCall(rf, "AIEdge.PassDoorTile")
+                && RoslynRules.HasCall(rf, "AIEdge.IsWalkDoorTile")
+                && rf.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+                    RoslynRules.HasIdentifier(i.Condition, "passDoor")
+                    && RoslynRules.HasIdentifier(i.Condition, "ownDoor")
+                    && RoslynRules.HasAssignmentTo(i.Statement, "f.WalkDoor")
+                    && RoslynRules.HasCall(i.Statement, "AIWayRules.DoorCost"));
+        });
+        bool tnUnseenMap = tns.Any(t =>
+        {
+            var rf = t.DescendantNodes().OfType<MethodDeclarationSyntax>().FirstOrDefault(m => m.Identifier.ValueText == "ReadFact");
+            if (rf == null) return false;
+            return rf.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+                RoslynRules.HasMemberAccess(i.Condition, "f.Seen"))
+                && rf.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+                    RoslynRules.HasMemberAccess(i.Condition, "AITravel.MapWalk"));
+        });
         Program.Check(nvAllowed && tnUnseenDoor && tnUnseenMap,
             "MVG 재검수 4 K6: the host door is let through where it is read — the walk's allowed cells and the planner's out-of-view cell (both false with the hook off: as before)");
         // 커밋 5 실기 ⑤: the tunnel walk's step check takes a host door the move rules let through
@@ -1140,9 +1160,17 @@ public static class MoveGotoTests
         var passDoor = RoslynRules.FindMethod(pl, "PassDoorTile");
         bool tnPassDoor = tns.Any(t => t.DescendantNodes().OfType<AssignmentExpressionSyntax>().Any(a =>
             RoslynRules.Compact(a.Left) == "f.WalkDoor" && RoslynRules.HasCall(a.Right, "AIEdge.PassDoorTile")));
-        bool tnUnseenPass = tns.Any(t => t.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
-            RoslynRules.HasMemberAccess(i.Condition, "f.Seen") && RoslynRules.HasCall(i.Condition, "AIEdge.PassDoorTile")
-            && RoslynRules.HasCall(i.Condition, "AIEdge.IsWalkDoorTile") && RoslynRules.HasAssignmentTo(i.Statement, "f.WalkDoor")));
+        bool tnUnseenPass = tns.Any(t =>
+        {
+            var rf = t.DescendantNodes().OfType<MethodDeclarationSyntax>().FirstOrDefault(m => m.Identifier.ValueText == "ReadFact");
+            if (rf == null) return false;
+            return RoslynRules.HasCall(rf, "AIEdge.PassDoorTile")
+                && RoslynRules.HasCall(rf, "AIEdge.IsWalkDoorTile")
+                && rf.DescendantNodes().OfType<IfStatementSyntax>().Any(i =>
+                    RoslynRules.HasIdentifier(i.Condition, "passDoor")
+                    && RoslynRules.HasIdentifier(i.Condition, "ownDoor")
+                    && RoslynRules.HasAssignmentTo(i.Statement, "f.WalkDoor"));
+        });
         Program.Check(RoslynRules.HasCall(passDoor, "IsWalkDoorTile") && RoslynRules.HasCall(passDoor, "TeamDoorTile") && RoslynRules.HasCall(passDoor, "ExtraWalkDoor")
             && tnPassDoor && tnUnseenPass
             && RoslynRules.HasCall(nv, "AIEdge.TeamDoorTiles")

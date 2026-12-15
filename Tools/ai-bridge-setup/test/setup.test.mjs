@@ -75,6 +75,22 @@ for (const [what, o] of [['stdin/stdout not a terminal', { isTTY: false }], ['a 
   ok(await main(['login', 'claude'], a.ctx) === 1 && cleared(a) && a.lines.slice(-2).join('|') === `그만둠.|${CLOSE_LINE}`, 'Ctrl+C at the paste: cleared, "그만둠.", the closing line', a.lines.join(' | '));
   const a0 = ctxOf({ pre: null });
   ok(await main(['login', 'claude'], a0.ctx) === 1 && cleared(a0) && a0.lines.slice(-2).join('|') === `그만둠.|${CLOSE_LINE}`, 'Ctrl+C at the copy pause: cleared, "그만둠.", the closing line', a0.lines.join(' | '));
+  const alternate = 'ant-new-format-token-0123456789abcdef';
+  const authFile = path.join(T, 'fake-auth.json');
+  fs.writeFileSync(authFile, JSON.stringify({ loggedIn: false }));
+  try {
+    const failed = ctxOf({ answers: [alternate] });
+    ok(await main(['login', 'claude'], failed.ctx) === 1 && cleared(failed) && failed.lines.at(-1).includes('기존 토큰 유지') &&
+      (await readSecrets(T)).claude_token?.value === TOKEN, 'failed login with an unfamiliar token preserves the existing token');
+  } finally { fs.unlinkSync(authFile); }
+  const spaced = ctxOf({ answers: ['ant-new-format-token-\u00A00123456789abcdef', null] });
+  ok(await main(['login', 'claude'], spaced.ctx) === 1 && spaced.lines.some(l => l.includes('토큰 꼴이 아닙니다')) &&
+    (await readSecrets(T)).claude_token?.value === TOKEN, 'reject an unfamiliar token containing a non-breaking space');
+  const next = ctxOf({ answers: ['not a token even when long enough', `  ${alternate}\r\n`] });
+  ok(await main(['login', 'claude'], next.ctx) === 0 && cleared(next) && (await readSecrets(T)).claude_token?.value === alternate,
+    'new token format: reject embedded spaces, allow surrounding whitespace/line-wrap, then store the hidden token');
+  ok(next.lines.some(l => l.includes('예상 토큰 앞머리')) && next.lines.at(-1).includes('로그인 확인됨') &&
+    !next.lines.join('').includes(alternate) && !next.written.join('').includes(alternate), 'warn and verify login without printing the token');
   const direct = ctxOf({ pre: TOKEN, answers: [] });
   ok(await main(['login', 'claude'], direct.ctx) === 0 && cleared(direct) && (await readSecrets(T)).claude_token?.value === TOKEN, 'token pasted right at the copy pause: accepted, stored, and cleared', direct.lines.join(' | '));
   const w = ctxOf({ answers: ['x', 'y', 'z'] });

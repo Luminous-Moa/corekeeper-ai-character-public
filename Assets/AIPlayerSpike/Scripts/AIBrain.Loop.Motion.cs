@@ -75,7 +75,7 @@ public static partial class AIBrain
         if (_held == null) return;
         FarmScriptClearPendingStartIf(_held);
         HeldDropped++;
-        AIPlayerSpikeMod.Log($"DECISION #{_heldId} held switch dropped ({why}): {Trim(_held.desc, 60)}");
+        AIPlayerSpikeMod.Log($"DECISION #{_heldId} held switch dropped ({why}): {Trim(Summary(_held), 60)}");
         ClearHeld();
     }
 
@@ -135,7 +135,7 @@ public static partial class AIBrain
         bool reflexPreempt = S._heldReflexPreempt;
         bool idleWork = S._heldIdle || S._heldTidyWait;
         ClearHeld();
-        AIPlayerSpikeMod.Log($"DECISION #{_heldId} held switch APPLY ({how}) {now - _heldAt:F2}s after the pick: {Trim(c.desc, 80)}");
+        AIPlayerSpikeMod.Log($"DECISION #{_heldId} held switch APPLY ({how}) {now - _heldAt:F2}s after the pick: {Trim(Summary(c), 80)}");
         int prevRun = cur?.Run ?? 0;
         bool prevReflex = S._reflexStart;
         var nsRun = fromNone ? NsRun : null;

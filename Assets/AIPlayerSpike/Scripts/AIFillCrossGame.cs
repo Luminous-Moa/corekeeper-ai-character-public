@@ -102,7 +102,6 @@ public static class AIFillCrossGame
         if (bans.Cells.Count > 0) caps.Banned = (x, y) => bans.Cells.Contains((x, y));
         if (bans.Kinds.Count > 0) caps.KindOff = k => bans.Kinds.Contains(k);   // 재검수 R1
         caps.BanHash = AIFillCross.ComputeBanHash(bans.Cells, bans.Kinds);
-        caps.StaleWhy = true;   // mapwhy: an out-of-view tile remembered blocked, walkable now, opens at StaleCost
         return caps;
     }
 
@@ -150,25 +149,23 @@ public static class AIFillCrossGame
         var use = AIBaseTidyRun.HostUse();
         return AIBaseWiden.BlocksTakeable(mem, t => there.Contains(t), t => AIHostUse.Using(use, t.x, t.y, 1, 1), (item, x, y, n) => AIShare.ChestTakeAllowed(item, x, y, n, n, out _));
     }
-    /// <summary>Design 4-4: the walls seen round (x, y) within AroundR — the tiles this member saw (AIMemory; an unloaded tile reads as the
-    /// default wall, so only seen tiles count), each wall's block item when it is a fill block (item → tiles).</summary>
-    public static Dictionary<string, int> NearWalls(World server, int x, int y)
+    /// <summary>Counts remembered fill-block wall tiles within AroundR of (x, y) using observed travel memory.</summary>
+    public static Dictionary<string, int> NearWalls(int x, int y)
     {
         var d = new Dictionary<string, int>(StringComparer.Ordinal);
-        var tr = new AITileReader(server); var names = new Dictionary<int, string>();
+        var names = new Dictionary<int, string>();
         int r = AIBlockCarry.AroundR;
         for (int dx = -r; dx <= r; dx++)
             for (int dy = -r; dy <= r; dy++)
             {
                 var t = new int2(x + dx, y + dy);
-                if (!AITravel.Known(t)) continue;
-                tr.Read(t, out var c);
-                if (!c.HasWall) continue;
-                if (!names.TryGetValue(c.Wall.tileset, out string n))
+                if (!AITravel.TryGetObservedTile(t, out var obs)) continue;
+                if (obs.Why != AIMapWhy.Wall || obs.Tileset == AIMapWhy.UnknownTileset) continue;
+                if (!names.TryGetValue(obs.Tileset, out string n))
                 {
                     n = "";
-                    try { var info = PugDatabase.TryGetTileItemInfo(TileType.wall, c.Wall.tileset); if (info != null && IsFillBlock(info.objectID)) n = info.objectID.ToString(); } catch { }
-                    names[c.Wall.tileset] = n;
+                    try { var info = PugDatabase.TryGetTileItemInfo(TileType.wall, obs.Tileset); if (info != null && IsFillBlock(info.objectID)) n = info.objectID.ToString(); } catch { }
+                    names[obs.Tileset] = n;
                 }
                 if (n == "") continue;
                 d.TryGetValue(n, out int k); d[n] = k + 1;

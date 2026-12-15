@@ -161,10 +161,14 @@ public sealed class DownCauseFact
 public sealed class PlayerDownPayload : IEventPayload
 {
     public DownCauseFact Cause { get; }
+    public long DownId { get; }
+    public string GoalText { get; }
 
-    public PlayerDownPayload(DownCauseFact cause)
+    public PlayerDownPayload(DownCauseFact cause, long downId = 0, string goalText = "")
     {
         Cause = cause ?? new DownCauseFact("", "", "", "");
+        DownId = downId;
+        GoalText = goalText ?? "";
     }
 }
 
@@ -198,8 +202,8 @@ public sealed partial class EventRecord
     public static EventRecord CombatSelfDefence(SelfDefenceFact fact, long unix = 0, int goalRev = 0)
         => new EventRecord(EventKind.CombatEvent, unix: unix, goalRev: goalRev, subKind: (int)CombatEventKind.SelfDefence, payload: new SelfDefencePayload(fact));
 
-    public static EventRecord CombatPlayerDown(DownCauseFact cause, long unix = 0, int goalRev = 0)
-        => new EventRecord(EventKind.CombatEvent, unix: unix, goalRev: goalRev, subKind: (int)CombatEventKind.PlayerDown, payload: new PlayerDownPayload(cause));
+    public static EventRecord CombatPlayerDown(DownCauseFact cause, long unix = 0, int goalRev = 0, long downId = 0, long timelineSeq = 0, string goalText = "")
+        => new EventRecord(EventKind.CombatEvent, unix: unix, goalRev: goalRev, subKind: (int)CombatEventKind.PlayerDown, payload: new PlayerDownPayload(cause, downId, goalText), timelineSeq: timelineSeq);
 
     public static EventRecord ShareClaimsReleased(ShareClaimsReleasedNote note, long unix = 0, int goalRev = 0)
         => new EventRecord(EventKind.ShareClaimEvent, unix: unix, goalRev: goalRev, causeId: note?.Source ?? "", subKind: (int)ShareClaimEventKind.ClaimsReleased, payload: new ShareClaimsReleasedPayload(note));

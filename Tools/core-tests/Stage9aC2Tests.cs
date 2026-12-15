@@ -529,8 +529,8 @@ public static class Stage9aC2Tests
         var frozen = new SmeltStallFact("station:Furnace@3,0", "CopperOre", 25, "CopperBar", 5, 12, 4f, 3.5f);
         var evHidden = EventRecord.ReplanSmeltTakeStall(hidden);
         var evFrozen = EventRecord.ReplanSmeltTakeStall(frozen);
-        string rHidden = AIReportEvents.RenderEvents(new ReportEventsFacts(new[] { evHidden }, 0, 0))[0];
-        string rFrozen = AIReportEvents.RenderEvents(new ReportEventsFacts(new[] { evFrozen }, 0, 0))[0];
+        string rHidden = AIReportEvents.RenderEvent(evHidden, 0, 0);
+        string rFrozen = AIReportEvents.RenderEvent(evFrozen, 0, 0);
 
         Check(rHidden == "자동 가공 꺼내기 정체(기다리기는 진척으로 세지 않음): station:Furnace@3,0이(가) 멈췄을 수 있음 — 전기·자동화 조건 확인(입력 CopperOre 25개(CopperBar 5개분)가 10초째 그대로, 1개 약 4초; 가공 타이머가 보이지 않음). 곁에서 기다려도 나오지 않을 수 있음 — 다른 단계로 바꾸거나 시설 상태를 확인"
             && rFrozen == "자동 가공 꺼내기 정체(기다리기는 진척으로 세지 않음): station:Furnace@3,0이(가) 멈췄을 수 있음 — 전기·자동화 조건 확인(입력 CopperOre 25개(CopperBar 5개분)가 12초째 그대로, 1개 약 4초; 가공 타이머가 4초에서 멈춤). 곁에서 기다려도 나오지 않을 수 있음 — 다른 단계로 바꾸거나 시설 상태를 확인",

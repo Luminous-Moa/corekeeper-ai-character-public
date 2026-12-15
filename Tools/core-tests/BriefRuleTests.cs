@@ -37,7 +37,7 @@ public static class BriefRuleTests
               && AIRepairFacts.KeepFor(true, "upgrade", true, 4) == 0,
             "BR-1 Core AIRepairFacts.PlanScrap fetches from usable shared chest and KeepFor applies to repair only (upgrade 0)");
         Check(maint.Contains("if (why != null && chosen.Mode == \"repair\")")
-              && maint.Contains("var fetch = ScrapFetch(world, player, observation, currentKey, request, tile, out string still);"),
+              && maint.Contains("var fetch = ScrapFetch(world, player, observation, currentKey, request, tile, out string words);"),
             "BR-1 AIMaintenance.cs gates ScrapFetch strictly on chosen.Mode == \"repair\"");
 
         // BR-2: salvage requires both item and slot
@@ -56,7 +56,7 @@ public static class BriefRuleTests
         }
 
         // BR-3: team.base chest sorting rules (including [안 씀], empty-chest build judgement, host change say) & held member board
-        string teamLine = Line("- team:");
+        string teamLine = Line("- state.world.team:");
         Check(teamLine.Contains("chest 앞 [ ]는 용도")
               && teamLine.Contains("[안 씀]=안 쓰는 장비 모음, 누구나 꺼내 씀")
               && teamLine.Contains("본 기지 넣기·정리는 코드가 용도 상자로 보낸다(지목 무시)")
@@ -73,7 +73,7 @@ public static class BriefRuleTests
             "BR-3 report code emits no chest sorting rule prose (Head outputs counts and host change signal only)");
 
         // BR-4: bag_storable / tidy_ask / tidy_put / stash_kept / stash / gear rules in brief.md; no rule prose or OpenGraves in report code
-        string bagLine = Line("- bag_storable:");
+        string bagLine = Line("- state.world.bag_storable:");
         Check(bagLine.Contains("블록은 건너기용으로 200개까지 들고 다님")
               && bagLine.Contains("tidy_ask") && bagLine.Contains("tidy_put") && bagLine.Contains("stash_kept")
               && bagLine.Contains("\"stash\":{\"이름\":true(넣음)|false(넣지 않음)|남길 수}는 계획이 끝나도 60분 지킨다")
@@ -94,7 +94,7 @@ public static class BriefRuleTests
             "BR-4 bag tidy report code drops stash_hint/tidy_ask.how/OpenGraves/MoveHint");
 
         // BR-5: farm game rule moved from farm.note to brief.md; AIFarm.Rule and PromptLine kept intact
-        string farmLine = Line("- farm:");
+        string farmLine = Line("- state.world.farm:");
         string farmSrc = Read("Assets", "AIPlayerSpike", "Scripts", "AIFarm.cs");
         var mRule = System.Text.RegularExpressions.Regex.Match(farmSrc, @"public const string Rule = ""([^""]+)"";");
         Check(mRule.Success
@@ -107,13 +107,13 @@ public static class BriefRuleTests
             "BR-5 brief.md farm line carries AIFarm.Rule verbatim; farm.note removed while AIFarm.Rule and PromptLine stay intact");
 
         // BR-6: plan.short documented in brief.md
-        string planLine = Line("- plan:");
-        Check(planLine.Contains("short 현재 기준 계획 재료 부족 예상"),
+        string planLine = Line("  - plan(있을 때):");
+        Check(planLine.Contains("short는 현재 기준 계획 재료 부족 예상"),
             "BR-6 brief.md plan line documents plan.short");
 
         // BR-7: lost_on_down ground pickup rule moved from pick_up_with to brief.md (lost_on_down and recover_grave lines)
         string downLossSrc = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIDownLoss.cs");
-        string lostLine = Line("- lost_on_down:");
+        string lostLine = Line("- state.body.lost_on_down(있을 때):");
         string graveLine = Line("  - recover_grave(");
         Check(!downLossSrc.Contains("pick_up_with") && !downLossSrc.Contains("PickUpWithText")
               && !brief.Contains("pick_up_with")
@@ -124,24 +124,24 @@ public static class BriefRuleTests
         // BR-8: smelt_alert and smelt_overlap judgement rules live in brief.md rather than report code
         string smeltRulesSrc = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AISmeltRules.cs");
         string smeltOvSrc = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AISmeltOverlap.cs");
-        string smeltAlertLine = Line("- smelt_alert:");
-        string smeltOvLine = Line("- smelt_overlap:");
+        string smeltAlertLine = Line("- timeline(smelt_alert):");
+        string smeltOvLine = Line("- timeline(smelt_overlap):");
         Check(!smeltRulesSrc.Contains("꺼내러 갈지(smelt take), 하던 일을 마친 뒤 갈지 정함")
               && !smeltOvSrc.Contains("public const string Judge")
               && !smeltOvSrc.Contains("sb.Append(Judge)")
               && smeltAlertLine.Contains("판단: 지금 꺼내러 갈지(set·plan에 smelt take), 하던 단계를 마친 뒤 갈지(keep; 계획에 이미 take가 있으면 그대로) 정한다")
-              && smeltOvLine.Contains("판단: (가) 기다리는 동안 할 단계를 넣기와 꺼내기 사이에 넣은 계획(set), (나) 순서 바꾸기·다른 시설·새 시설·꺼내기 빼기처럼 고친 계획(set), (다) 그대로(keep) 가운데 고른다. set에는 이미 끝낸 단계를 다시 적지 않고 지금 단계부터 적는다(이 계획이 이미 넣은 수는 게임 쪽이 그 put에서 뺀다). 그대로 두면, 꺼내기 때 결과물을 쓰는 뒤 단계가 없을 경우 코드가 서서 기다리지 않고 꺼내기를 미룬다(미룬 것은 다음 보고에 알림)."),
+              && smeltOvLine.Contains("판단: (가) 기다리는 동안 할 단계를 넣기와 꺼내기 사이에 넣은 계획(set), (나) 순서 바꾸기·다른 시설·새 시설·꺼내기 빼기처럼 고친 계획(set), (다) 그대로(keep) 가운데 고른다. set에는 이미 끝낸 단계를 다시 적지 않고 지금 단계부터 적는다(이 계획이 이미 넣은 수는 게임 쪽이 그 put에서 뺀다). 그대로 두면, 꺼내기 때 결과물을 쓰는 뒤 단계가 없을 경우 코드가 서서 기다리지 않고 꺼내기를 미룬다(미룬 것은 다음 보고 state.world.smelt_deferred에 알림)."),
             "BR-8 smelt_ready tail and SmeltOverlap.Judge removed from report code; judgement rules carried in brief.md smelt_alert and smelt_overlap lines");
 
         // BR-9: hunger_note omits leading current-hunger text and brief.md hunger_note prefix reflects range meaning
-        string hungerLine = Line("- hunger_note:");
+        string hungerLine = Line("- state.body.hunger_note:");
         string foodSample = "{" + AIReportWorld.FoodFields(new ReportWorldFacts { Food = new FoodFacts { Hunger = 68 } }, s => s) + "}";
         Check(!foodSample.Contains("\"hunger_note\":\"지금 ")
-              && hungerLine.StartsWith("- hunger_note: 지금 배고픔(me.hunger)이 뜻하는 구간(배부름·보통·불이익 구간).", StringComparison.Ordinal),
+              && hungerLine.StartsWith("- state.body.hunger_note: 지금 배고픔(state.body.me.hunger)이 뜻하는 구간(배부름·보통·불이익 구간).", StringComparison.Ordinal),
             "BR-9 hunger_note carries range meaning without leading current-hunger duplication and matches brief.md prefix");
 
         // BR-10: find_alert SeenFact keeps first-seen event marker without keep-for-host rule tail; rule lives in brief.md
-        string findLine = Line("- find_alert:");
+        string findLine = Line("- timeline(find_alert):");
         string seenSample = AIRareFinds.SeenFact("AmberBoulder", 5606, new Unity.Mathematics.int2(-45, 23), new Unity.Mathematics.int2(1, 1), false, Unity.Mathematics.int2.zero);
         Check(seenSample.EndsWith(" — 처음 봄", StringComparison.Ordinal)
               && !seenSample.Contains("호스트가 직접 캐도록")
@@ -167,36 +167,40 @@ public static class BriefRuleTests
             "BR-11 ground-fix shovel rule moved from ReportLine to brief.md and matches MemberWhy; empty, empty_all, explicit-item planting, no plan_note, and plan documented accurately");
 
         // Rules/field explanations stay synchronized with report fields
-        string goalLine = Line("- goal:");
-        string hostOrderLine = Line("- host_order:");
-        string maintObsLine = Line("- maintenance_observation:");
-        string firstRepairLine = Line("- first_repair_station(있을 때) / repair_station_note(있을 때):");
-        string meBagLine = Line("- me.bag은");
-        string hostLine = Line("- host:");
+        string stepEndLine = Line("  - step_end:");
+        string downLine = Line("- timeline(down) · recent.downs:");
+        string hostOrderLine = Line("  - host_orders(있을 때):");
+        string maintObsLine = Line("  - goal_status / maintenance / execution");
+        string firstRepairLine = Line("- state.body.first_repair_station(있을 때) / repair_station_note(있을 때):");
+        string meLine = Line("  - me:");
+        string hostLine = Line("- state.world.host:");
         string decisionLine = Line("- decision:");
         string modeLine = Line("  - mode/second");
-        string gearAlertLine = Line("- gear_alert:");
-        Check(goalLine.Contains("쓰러짐 보고면 그때 하던 목표의 source/text만")
-              && goalLine.Contains("건너뜀·빈손 넘김·제자리로 되돌림·다른 상자로 다시")
-              && goalLine.Contains("'네 지난 답(보고 #N)의 까닭: <why>'")
-              && hostOrderLine.Contains("'네 지난 답(보고 #N)의 까닭: <why>'")
+        string gearAlertLine = Line("- timeline(gear_alert):");
+        Check(downLine.Contains("이번 구간 쓰러짐에는 그때 하던 목표 goal과 파생 effects가 함께 실릴 수 있음")
+              && stepEndLine.Contains("건너뜀·빈손 넘김·제자리로 되돌림·다른 상자로 다시")
+              && stepEndLine.Contains("사유 전문은 여기 한 번 실리고 state.work.plan.stopped.why는 '붙잡힘' 표지만 둔다")
+              && hostOrderLine.Contains("answer_report 마지막으로 상태를 바꾼 답의 보고 번호")
+              && hostOrderLine.Contains("note 이번 timeline에 그 상태 전이 전문이 없을 때만 한 번 싣는 사유")
               && !maintObsLine.Contains("run 번호") && maintObsLine.Contains("요청 대기 여부")
               && firstRepairLine.Contains("호스트 지시가 없으면 다른 일보다 먼저")
-              && meBagLine.Contains("me.bag_sort·me.bag_defer·me.bag_tidy·me.stored_special")
+              && meLine.Contains("me.bag_sort·me.bag_defer·me.bag_tidy·me.stored_special")
               && hostLine.Contains("in_world, 월드에 있으면 distance(칸)")
               && decisionLine.Contains("'버림(…) —'인 계획은 keep으로 다시 시작되지 않는다.")
-              && modeLine.Contains("'막힘(처리 낱말이 있으면 '막힘 · 처리 낱말') · 때 — 까닭'")
+              && modeLine.Contains("결과는 timeline step_end의 outcome·handling·what·where·basis에 실림")
               && gearAlertLine.Contains("감지 뒤 보고 전까지 그 칸 장비가 멀쩡해졌으면")
               && gearAlertLine.Contains("'수리됨'") && gearAlertLine.Contains("'교체됨'")
               && gearAlertLine.Contains("'지금은 이 칸 내구도가 … 상태로 바뀜'"),
-            "BR-12 brief.md reflects updated report fields, answer-why prefix, handling words, gear_alert cleared forms, and first_repair rule");
+            "BR-12 brief.md reflects updated 4-zone report fields, handling words, gear_alert cleared forms, and first_repair rule");
 
-        // BR-13: last_decision.report field in brief.md:22 matches Core/AIReportGoal.cs
-        string lastDecisionLine = Line("- last_decision:");
+        // BR-13: my_decision.report field in brief.md matches Core/AIReportFourZone.cs and Core/AIReportGoal.cs
+        string myDecisionLine = Line("  - my_decision:");
         string reportGoalSrc = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIReportGoal.cs");
-        Check(lastDecisionLine.Contains("report 그 답이 응답한 보고 번호")
-              && reportGoalSrc.Contains("\\\"last_decision\\\":{{\\\"report\\\":{g.LastDecision.Report},"),
-            "BR-13 brief.md last_decision line documents report number and Core/AIReportGoal.cs emits last_decision.report");
+        string fourZoneSrc = Read("Assets", "AIPlayerSpike", "Scripts", "Core", "AIReportFourZone.cs");
+        Check(myDecisionLine.Contains("report 보고 번호")
+              && fourZoneSrc.Contains("sb.Append(\"{\\\"kind\\\":\\\"my_decision\\\",\\\"report\\\":\").Append(ld.Report)")
+              && reportGoalSrc.Contains("sb.Append($\"{{\\\"report\\\":{N(ld.Report)},\\\"head\\\":{S(ld.Head)},\\\"why\\\":{S(ld.Why)}}}\");"),
+            "BR-13 brief.md my_decision line documents report number and 4-zone/goal_facts emit report");
 
         // BR-14: script ownership, sleep/use goals, batch repair (slots/all 60%), strict upgrade item+slot, and base facility sync
         string briefSelect = Read("Tools", "ai-bridge", "brief-select.md");

@@ -41,9 +41,9 @@ export async function drive() {
       const root = liveWorld(path.join(T, blocks ? 'all' : 'none'), game);
       const seen = [];
       const side = blocks ? {
-        front: { on: () => true, newOn: () => false, run: async ({ report }) => ({ block: `memory front block (${report.trigger})`, log: {} }), skip: () => {} },
+        front: { on: () => true, newOn: () => false, run: async ({ report }) => ({ block: `memory front block (${report.wake?.trigger})`, log: {} }), skip: () => {} },
         lastJoin: { on: () => true, maxGapHours: () => 6 },
-        failRecheck: { on: () => true, carried: (pk) => `carried failures of ${pk}`, run: async () => null },
+        failRecheck: { on: () => true, takeCarried: (pk) => ({ text: `carried failures of ${pk}`, refs: [] }), run: async () => null },
         lasting: { usable: () => true, read: ({ member }) => ({ block: `lasting block of ${member}`, skipWords: null, log: { shown: true } }), take: () => null, shown: () => {}, apply: () => ({}) },
       } : {};
       const plan = createPlan({ MEMBERS: { claude: { cli: 'claude', name: 'Claude' } }, cfg: { prefetchTtlMin: 30, aiPlayers: root, memoryIndex: true, recall: true, recallBudget: {} },
@@ -52,7 +52,8 @@ export async function drive() {
         lat: { claude: [] }, p90Sec: () => 10, DEADLINE_SEC: 1e9, selector: createSelector({ game, briefRaw, cfg: {}, logsDir: null }), memTime: true, ...side });
       for (const [label, rid, trigger] of SCENES) {
         const n = seen.length;
-        const rep = { ...structuredClone(LIVE[rid].report), trigger };
+        const rep = structuredClone(LIVE[rid].report);
+        rep.wake = { ...(rep.wake || {}), trigger };
         await plan(makePlanBody({
           member: 'claude',
           world: W,

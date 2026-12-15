@@ -24,7 +24,7 @@ partial class Program {
   var at=ErrandsAt(world,player,MemoryAt(goalTile),out _);
   var store=at.FirstOrDefault(c=>c.inventory!=null&&c.inventory.mode=="errand_store");
   Check(store!=null&&store.progress&&store.life.MatchesGoal&&store.life.Where=="chest:-39,4"&&store.inventory.count==10,
-   "실기3 결함 1: among 52 chests the goal's chest gives the store errand of the goal's 10 Wood, bound to the goal: "+string.Join(" | ",at.Select(c=>c.desc)));
+   "실기3 결함 1: among 52 chests the goal's chest gives the store errand of the goal's 10 Wood, bound to the goal: "+string.Join(" | ",at.Select(c=>c.key)));
   var other=ErrandsAt(world,player,MemoryAt(new int2(-64,0)),out _);
   Check(other.Count>0&&other.TrueForAll(c=>!c.progress&&!c.life.MatchesGoal),"실기3 결함 1: another chest's errand is a separate action (no goal progress)");
   AIBase.Memories.Clear();AIGoals.Goal=new AIGoal{kind=GoalKind.None};AIGoals.GoalRevision++;

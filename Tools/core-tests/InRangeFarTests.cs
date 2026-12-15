@@ -95,8 +95,7 @@ public static class InRangeFarTests
         int skipTake = bas.IndexOf("if (AIWayLayer.Memory.SkipPartialPlanNone(c.tile, plan)) { noRoute = false;", StringComparison.Ordinal);
         bool takeOrder = notFoundTake >= 0 && skipTake > notFoundTake;
 
-        bool designatedCheck = bas.Contains("bool designated = AIChestSort.StoreNamesPlace(g.where, baseWords);")
-            && bas.Contains("AIWayLayer.Memory.InRangePlanNoneNote(m.tile)");
+        bool designatedCheck = bas.Contains("bool designated = AIChestSort.StoreNamesPlace(g.where, baseWords);");
         bool invDelegate = inv.Contains("return AIWayLayer.Facts.ErrandRouteWords(world, player, memory.tile, plan);");
         bool targetGuards = tgt.Contains("InRangePlanNone(")
             && tgt.Contains("m != null && !me.InRange(t.x, t.y)")

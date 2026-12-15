@@ -30,6 +30,7 @@ public static class AIGoalText
     private static string Selectors(GoalRefFact g) => (string.IsNullOrEmpty(g.mode) ? "" : " · mode=" + g.mode) + ((g.kind == GoalKind.Farm || g.kind == GoalKind.Cook) && g.hasItem ? " · item=" + g.item : "") + (string.IsNullOrEmpty(g.second) ? "" : " · second=" + g.second) + (string.IsNullOrEmpty(g.where) ? "" : " · where=" + g.where) + ((g.kind == GoalKind.Farm || g.kind == GoalKind.Cook) && g.count > 0 ? " · count=" + g.count : "");
     private static string BaseFormat(GoalRefFact g) => g.kind == GoalKind.Smelt ? SmeltText(g) : g.kind == GoalKind.Maintenance ? MaintenanceText(g)
         : g.kind == GoalKind.Sleep ? "침대에서 자기" : g.kind == GoalKind.Use ? $"{g.item} 사용 1회" + (g.slot >= 0 ? $" · 슬롯 {g.slot}" : "")
+        : AIChestPointRules.IsVerb(g.kind) ? AIChestPointRules.GoalText(g.kind, g.where)
         : AIGoalKinds.IsInventory(g.kind) ? InventoryText(g) : g.kind == GoalKind.Goto ? $"{g.where}(으)로 가기"
         : g.kind == GoalKind.Grave && g.groundVisit ? $"바닥에 남은 내 물건 줍기{(string.IsNullOrEmpty(g.where) ? "" : $" — {g.where}")}(그 칸에 가서 서서 자동 줍기를 기다림; 다 주웠거나 더 들어오지 않으면 끝 — 남은 것은 lost_on_down의 missing)"   // 확인실기 9377b6a7
         : g.kind == GoalKind.Grave ? $"내 무덤 열기{(string.IsNullOrEmpty(g.where) ? "" : $" — {g.where}")}(가서 휘둘러 맞힘; 잃은 물건이 다 돌아오거나 더 들어오지 않으면 끝 — 못 들어온 것은 lost_on_down의 missing)"   // 실기 D9
@@ -38,7 +39,14 @@ public static class AIGoalText
         : g.kind == GoalKind.Explore ? (g.mode == "dig" ? "채굴 탐험" : "탐험") : g.kind == GoalKind.Follow ? "호스트 따라가기"
         : g.kind == GoalKind.Store ? (!g.hasItem ? "기지 상자에 보관" : $"기지 상자에 {g.item} 보관") + (g.count > 0 ? $" {g.count}개" : "") + (g.keep >= 0 ? $"(가방에 {g.keep}개 남김)" : "") + (string.IsNullOrEmpty(g.where) ? "" : " " + g.where) : g.kind == GoalKind.Home ? "기지로 돌아가기"
         : g.kind == GoalKind.Farm ? "밭 가꾸기(일구기·심기·물 주기·거두기)" : g.kind == GoalKind.Cook ? "요리하기(솥에 재료 넣기·다 된 요리 꺼내기)"
+        : g.kind == GoalKind.Hunt ? HuntText(g)
         : "없음";
+
+    private static string HuntText(GoalRefFact g)
+    {
+        string who = g.hasItem ? g.item : "보스";
+        return string.IsNullOrEmpty(g.where) ? $"보스 사냥 {who}" : $"보스 사냥 {who} ({g.where})";
+    }
 
     private static string MaintenanceText(GoalRefFact g)
     {

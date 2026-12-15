@@ -38,8 +38,7 @@ public static class BaseStockPrincipleTests
         {
             string cc = Body(inv, "private static List<AICandidate> ChestCandidates(");
             Program.Check(cc.Contains("var visible = AIBase.ChestsInView(world, player); var memories = AIBase.KnownChests();")
-                && cc.Contains("string seen = memory.fromTable ? $\"기지 상자 chest:{memory.tile.x},{memory.tile.y}로 가기 — 내용은 기지 상자 표\" : $\"기억한 상자 chest:{memory.tile.x},{memory.tile.y}로 가서 확인 — 지금 내용은 모름\";")
-                && cc.Contains("true, $\"{seen}. {AIBase.ChestText(memory, observation.pos)}.{areaNote}")
+                && cc.Contains("var walk = AIApproach.WalkCandidate(stand, $\"상자 {memory.id}\", true);")
                 && !Src("AIBrain.CraftScript.cs").Contains("지금 내용은 모름")   // the ① rules load no chest to open (a take with no errand row ends blocked)
                 && bas.Contains("AIChestAreas.Split(KnownChests(), c => c.tile, null)") && bas.Contains("foreach (var c in NearestFirst(KnownChests(), pos))")
                 && bas.Contains("foreach (var m in NearestFirst(KnownChests(), pos))   // every known (shared) chest, nearest first") && !bas.Contains("NearestFirst(OwnChests(), pos)"),

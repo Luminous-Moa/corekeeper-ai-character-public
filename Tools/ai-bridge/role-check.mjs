@@ -120,13 +120,13 @@ export function createRoleCheck({ on = () => true, call = null, lasting, logsDir
     settings: () => ({ ...set }),
     // loop: recallLoop's result (changed in place when the member's second answer is kept). chat(turn, sec): the member's
     // CLI as the loop called it. -> null (nothing to check) or { done(applied) }.
-    async run({ loop, chat, baseTurn, budget = 0, recvAt, deadlineMs, p90Sec = 10, aborted = () => false, signal = null, member, name = member, world, key = `${world}/${member}`, report = {}, reportId = null, hostName = '' }) {
+    async run({ loop, chat, baseTurn, budget = 0, recvAt, deadlineMs, p90Sec = 10, aborted = () => false, signal = null, member, name = member, world, key = `${world}/${member}`, report = {}, goalFacts = null, side = null, reportId = null, hostName = '' }) {
       const first = loop?.answer;
       if (!first || loop.error) return null;
       let items;
-      try { items = lasting.fresh({ world, member, answer: first, report }); } catch { items = []; }
+      try { items = lasting.fresh({ world, member, answer: first, report, goalFacts, side }); } catch { items = []; }
       if (!items.length) return null;
-      const L = { member, world, report_id: reportId, trigger: report?.trigger, model: set.model, items, reasked: false };
+      const L = { member, world, report_id: reportId, trigger: report?.wake?.trigger, model: set.model, items, reasked: false };
       const gone = () => { if (!aborted() && !signal?.aborted) return false; loop.error = 'aborted'; loop.detail = '모드가 연결을 끊음'; delete loop.answer; L.not_asked = 'aborted'; return true; };
       const handle = {
         log: L,

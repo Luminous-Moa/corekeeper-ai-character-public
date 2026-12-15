@@ -62,9 +62,9 @@ public static class NoneScriptTests
 
     static void RegistryAndWFields()
     {
-        var rules = AIStepScripts.Rules;
-        Program.Check(rules.Count == 5 && !rules.Any(r => r.Area == "none") && AIStepScripts.For(GoalKind.None) == null,
-            "NONE registry: Core AIStepScripts.Rules keeps 5 goal areas without 'none'");
+        var areaNames = StepAreaWiringTests.AreaNames();
+        Program.Check(areaNames.Count == 6 && areaNames.IndexOf("none") == 5 && StepAreaWiringTests.OwnerOf(GoalKind.None) == "",
+            "NONE registry: 'none' is the last of the 6 areas of _stepAreas and no area with rules owns GoalKind.None");
         Program.Check(NoneScriptParams.Default != null && NoneScriptParams.Default is StepScriptParams,
             "NONE params: NoneScriptParams.Default exists as a StepScriptParams");
 

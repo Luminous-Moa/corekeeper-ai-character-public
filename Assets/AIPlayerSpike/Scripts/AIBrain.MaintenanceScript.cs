@@ -88,24 +88,7 @@ public static partial class AIBrain
     private static void ClearMaintenanceRetry(string memberId = null)
     {
         string id = memberId ?? AIAgent.Cur?.Id ?? "";
-        if (!_mtsRuns.TryGetValue(id, out var run) || run.RetryUntil <= 0f) return;
-        if (AIAgent.Cur != null && string.Equals(AIAgent.Cur.Id ?? "", id, StringComparison.Ordinal))
-        {
-            if (_retryAt <= run.RetryUntil + 0.05f) _retryAt = 0f;
-            run.RetryUntil = 0f;
-            return;
-        }
-        var agent = AIAgent.ById(id);
-        if (agent != null)
-        {
-            using (AIAgent.Enter(agent))
-            {
-                if (_retryAt <= run.RetryUntil + 0.05f) _retryAt = 0f;
-                run.RetryUntil = 0f;
-            }
-            return;
-        }
-        run.RetryUntil = 0f;
+        if (_mtsRuns.TryGetValue(id, out var run)) ClearRetryUntil(id, ref run.RetryUntil);
     }
 
     internal static void MaintenanceScriptOnGoalEnded(float now)
@@ -148,20 +131,21 @@ public static partial class AIBrain
         AIPlayerSpikeMod.Log($"SCRIPT-STATS ({why}) goal rev {run.GoalRev}: {run.St.StatsText(run.Standing, 0)}; excluded now {run.St.ExcludedCount(now)} area=maintenance");
     }
 
-    private static bool IsRunningMaintScrapFetch()
+    private static bool IsMaintScrapFetchSkill(AISkill cur)
     {
-        var cur = AIBody.Current;
-        if (cur == null || cur.Status != SkillStatus.Running) return false;
+        if (cur == null) return false;
         string key = cur.Key ?? "";
         return key.StartsWith("inventory:errand_take:", StringComparison.Ordinal)
             && key.Contains(":" + (int)ObjectID.ScrapPart + ":");
     }
 
+    private static bool IsMaintWorkSkill(AISkill cur)
+        => cur != null && (cur is MaintenanceStationSkill || IsMaintScrapFetchSkill(cur));
+
     private static bool IsRunningMaintWorkSkill()
     {
         var cur = AIBody.Current;
-        if (cur == null || cur.Status != SkillStatus.Running) return false;
-        return cur is MaintenanceStationSkill || IsRunningMaintScrapFetch();
+        return cur != null && cur.Status == SkillStatus.Running && IsMaintWorkSkill(cur);
     }
 
     // Registers the maintenance area into AIDestApproach via the partial hook without modifying AIBrain.DestApproach.cs.
@@ -217,7 +201,27 @@ public static partial class AIBrain
         string again = BlockRepeat.Phrase(againN);
         AIPlayerSpikeMod.Log($"SCRIPT-BLOCKED step='{Goal.Text}' why='{fullWhy}{(again != null ? " · " + again : "")}' recheck=dest-approach area=maintenance");
         MaintenanceScriptStats(run, now, "end");
-        AIGoals.EndBlocked(server, player, now, fullWhy, StepWhy.Stalled, againN, again, moveBlocked: true, relatedItems: rel);
+        bool facilityAccess = AIFacilityAct.Act(Goal.kind, Goal.mode) != "" && Goal.whereExplicit && !Goal.byCode && Goal.where == block.TargetKey
+            && WayNotes.WhereTile(Goal.where, out int bx, out int by) && bx == block.X && by == block.Y
+            && (block.WorkWay.id == 0 || (block.WorkWay.x == bx && block.WorkWay.y == by));
+        long directActId = 0;
+        FacilityNoPathRef liveNoPath = default;
+        if (facilityAccess)
+        {
+            var effectiveWay = AIActLog.EffectiveFacilityWay(server, player, Goal, block.WorkWay);
+            long recordedId = AIActLog.FacilityBlockedId(server, player, Goal, fullWhy, effectiveWay);
+            if (effectiveWay.id > 0)
+            {
+                AIExperience.NoteFacilityNoPath(Goal, effectiveWay, recordedId);
+                if (recordedId > 0) directActId = recordedId;
+            }
+            else if (!block.NoPathJudged && block.WorkWay.id == 0)
+            {
+                AIExperience.TryFindLiveFacilityNoPath(Goal, server, player, now, out liveNoPath);
+            }
+        }
+        AIGoals.EndBlocked(server, player, now, fullWhy, StepWhy.Stalled, againN, again, moveBlocked: true, relatedItems: rel,
+            hasFacilityAccessBlock: facilityAccess, directFailActId: directActId, liveNoPath: liveNoPath);
     }
 
     // StepArea("maintenance").Load: runs after InventoryChoiceSurface; seals Load exceptions into MaintBuildBox.
@@ -265,7 +269,8 @@ public static partial class AIBrain
         if (!MaintenanceScriptGoal || string.IsNullOrEmpty(s.Key) || run.St == null || run.GoalRev != AIGoals.GoalRevision) return;
 
         int endStatus = s.Status == SkillStatus.Done ? 0 : s.Status == SkillStatus.Failed ? 1 : 2;
-        try { run.St.NoteEnd(s.Key, endStatus, s.Reason, now, MaintenanceScriptParams.For(AIAgent.Cur.Id)); }
+        bool walkFailure = s.Walk?.Owns(s.Reason) == true;
+        try { run.St.NoteEnd(s.Key, endStatus, s.Reason, now, MaintenanceScriptParams.For(AIAgent.Cur.Id), walkFailure); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("maintenance script: end note failed", e); }
 
         if (s is MaintenanceSkill && s.Status == SkillStatus.Done && s is ILifeResult lr && lr.ConfirmedWork > 0)
@@ -393,6 +398,7 @@ public static partial class AIBrain
             ReplanPending = AIPlanner.ReplanPending,
             StepKey = $"maintenance:{AIGoals.GoalRevision}:{Goal.mode}:{Goal.item}:{Goal.slot}:{slotsKey}:{(Goal.all ? "1" : "0")}:{Goal.where}",
             Mode = Goal.mode ?? "",
+            NamedStationWhere = Goal.whereExplicit && !Goal.byCode ? (Goal.where ?? "") : "",
             Running = cur != null,
             RunningMaintWork = IsRunningMaintWorkSkill(),
             MinimalBuild = minimal,
@@ -532,7 +538,14 @@ public static partial class AIBrain
             string again = BlockRepeat.Phrase(againN);
             AIPlayerSpikeMod.Log($"SCRIPT-BLOCKED step='{Goal.Text}' why='{blockedWhy}{(again != null ? " · " + again : "")}' recheck=none area=maintenance");
             MaintenanceScriptStats(run, now, "end");
-            AIGoals.EndBlocked(server, player, now, blockedWhy, d.BlockedKind, againN, again, d.MoveBlocked, d.RelatedItems);
+            FacilityNoPathRef liveNoPath = default;
+            if (d.FacilityAccess)
+            {
+                AIActLog.FacilityBlockedId(server, player, Goal, blockedWhy, default);
+                AIExperience.TryFindLiveFacilityNoPath(Goal, server, player, now, out liveNoPath);
+            }
+            AIGoals.EndBlocked(server, player, now, blockedWhy, d.BlockedKind, againN, again, d.MoveBlocked, d.RelatedItems,
+                hasFacilityAccessBlock: d.FacilityAccess, directFailActId: 0, liveNoPath: liveNoPath);
             return;
         }
 

@@ -18,13 +18,13 @@ static class AutoBagTidyTests
     private static List<AICandidate> GatherTargetCands(int x = 3, int y = 0)
         => new List<AICandidate>
         {
-            new AICandidate { kind = "mine", key = $"mine:{x},{y}", tile = new int2(x, y), progress = true, itemId = ObjectID.CopperOre, desc = "구리 캐기" },
+            new AICandidate { kind = "mine", key = $"mine:{x},{y}", tile = new int2(x, y), progress = true, itemId = ObjectID.CopperOre },
         };
 
     private static List<AICandidate> GatherWaitOnlyCands()
         => new List<AICandidate>
         {
-            new AICandidate { kind = "wait", key = "wait", desc = "기다리기" },
+            new AICandidate { kind = "wait", key = "wait" },
         };
 
     private static void PickGather(List<AICandidate> cands, float now, AIObservation obs = null)
@@ -147,8 +147,8 @@ static class AutoBagTidyTests
         full = true;
         var retreatCands = new List<AICandidate>
         {
-            new AICandidate { kind = "retreat", key = "retreat:0,0", tile = new int2(0, 0), desc = "물러나기" },
-            new AICandidate { kind = "mine", key = "mine:2,2", tile = new int2(2, 2), progress = true, desc = "캐기" },
+            new AICandidate { kind = "retreat", key = "retreat:0,0", tile = new int2(0, 0) },
+            new AICandidate { kind = "mine", key = "mine:2,2", tile = new int2(2, 2), progress = true },
         };
         var dangerObs = new AIObservation { health = 20, maxHealth = 100, hunger = 100 };
         dangerObs.enemies.Add(new SeenEnemy { entity = new Entity { Index = 99 }, id = ObjectID.CopperOre, dist = 3f });
@@ -416,8 +416,8 @@ static class AutoBagTidyTests
         AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Gather, ObjectID.CopperOre, "구리 광석", 10, "llm:a5#6");
         var remOre = new List<AICandidate>
         {
-            new AICandidate { kind = "dig", key = "dig:20,0", tile = new int2(20, 0), progress = true, targetLabel = AIFieldChoices.RememberedOreLabel + " 구리", desc = "기억한 구리" },
-            new AICandidate { kind = "explore", key = "exp:1,0", tile = new int2(1, 0), exploreExit = AIExploreJudge.ExitNew, desc = "새 곳" },
+            new AICandidate { kind = "dig", key = "dig:20,0", tile = new int2(20, 0), progress = true, targetLabel = AIFieldChoices.RememberedOreLabel + " 구리" },
+            new AICandidate { kind = "explore", key = "exp:1,0", tile = new int2(1, 0), exploreExit = AIExploreJudge.ExitNew },
         };
         AIBrain.GatherHandFillHook = (w, p, job, o, cands, rows, f) =>
         {
@@ -497,8 +497,8 @@ static class AutoBagTidyTests
         AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Gather, ObjectID.CopperOre, "구리 광석", 10, "llm:a5j63#2");
         var handCands = new List<AICandidate>
         {
-            new AICandidate { kind = "dig", key = "dig:20,0", tile = new int2(20, 0), progress = true, targetLabel = AIFieldChoices.RememberedOreLabel + " 구리", desc = "기억한 구리" },
-            new AICandidate { kind = "explore", key = "exp:1,0", tile = new int2(1, 0), exploreExit = AIExploreJudge.ExitNew, desc = "새 곳" },
+            new AICandidate { kind = "dig", key = "dig:20,0", tile = new int2(20, 0), progress = true, targetLabel = AIFieldChoices.RememberedOreLabel + " 구리" },
+            new AICandidate { kind = "explore", key = "exp:1,0", tile = new int2(1, 0), exploreExit = AIExploreJudge.ExitNew },
         };
         AIBrain.GatherHandFillHook = (w, p, job, o, cands, rows, f) =>
         {

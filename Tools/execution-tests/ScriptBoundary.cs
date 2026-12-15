@@ -29,7 +29,7 @@ public sealed class TravelSkill : StubWorkSkill
     public MoveHalt HaltWhy;
 }
 public sealed class PlaceTarget { public int2 Center; public string Label; }
-public class MaintenanceSkill : StubWorkSkill { }
+public class MaintenanceSkill : StubWorkSkill { public long PendingRun; }
 
 public static partial class AIBrain
 {
@@ -71,6 +71,10 @@ public static partial class AIBrain
         CraftScriptPickSafe(Harness.World, Harness.Player, now, prep, prep.Observation, cands);
     }
     internal static void ApplyCraftDirectForTest(float now) => CraftScriptApply(Harness.World, Harness.Player, now);
+    // look / sort_chest: the real probe of the picked chest, the chest kept for this goal revision and the count of cut walks
+    internal static DestApproachProbe DirectChestProbeForTest() => DirectChestApproachProbe(Harness.World, Harness.Player);
+    internal static int2? DirectChestPinForTest => _csRuns.TryGetValue(AIAgent.Cur?.Id ?? "", out var r) && r.ChestPinRev == AIGoals.GoalRevision ? r.ChestPinTile : (int2?)null;
+    internal static int DirectInterruptsForTest => _csRuns.TryGetValue(AIAgent.Cur?.Id ?? "", out var r) && r.DirectInterruptsRev == AIGoals.GoalRevision ? r.DirectInterrupts : 0;
     internal static bool IsDownForTest { get => S._wasDown; set => S._wasDown = value; }
     internal static void SetInCombatForTest(bool on) => S._inCombat = on;
     internal static bool GoalCheckDueForTest(float now)
@@ -199,7 +203,8 @@ public static partial class AIShare
 {
     internal static bool InMainBase(float x, float y) => true;
     internal static bool TidyIdleRunning => false;
-    internal static List<(string item, int count, string where)> TidyIdleRows(World w, Entity p, bool wait) => new List<(string, int, string)>();
+    internal static List<(string item, int count, string where)> TestTidyRows;
+    internal static List<(string item, int count, string where)> TidyIdleRows(World w, Entity p, bool wait) => TestTidyRows ?? new List<(string, int, string)>();
     internal static void SortIdleFacts(World server, Entity player, AIObservation o, IdleWorkState st, float now, IdleFacts f) { }
     internal static AICandidate SortRow(World server, Entity player, AIObservation o, IdleDecision d, string currentKey, float now) => null;
     internal static void SortApplied(IdleSortPick p, string key) { }
@@ -210,6 +215,15 @@ public static partial class AIShare
     internal static List<(int x, int y)> OwedStoreOrder(World server, Entity player, ObjectID item) => new List<(int, int)>();
     internal static bool StoreRoledChests(World server, Entity player, List<ObjectID> items, out List<(AIBase.ChestMem m, ObjectID it)> picks)
     { picks = null; return false; }
+}
+// the base quick stack's game side (AIQuickStack.cs): what a look reads and whether a round was started
+public static partial class AIQuickStack
+{
+    internal static bool BusyNow, HoldsReflex, TestReady;
+    internal static int Begins;
+    internal static void ResetForTest() { BusyNow = HoldsReflex = TestReady = false; Begins = 0; }
+    internal static bool Ready(World server, Entity player, AIObservation o, IList<(string item, int count, string where)> tidy, bool wait, float now) => TestReady;
+    internal static bool Begin(World server, Entity player, float now) { Begins++; BusyNow = true; return true; }
 }
 public static partial class AIInventory
 {

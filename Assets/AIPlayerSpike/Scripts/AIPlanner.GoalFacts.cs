@@ -18,11 +18,16 @@ public static partial class AIPlanner
         var cg = AIBrain.Goal;
         var endedSrc = AIGoals.Ended;
         var haveNowDict = new Dictionary<string, int>();
-        // recent_ended's have_now: the completion total now of each row shown
-        foreach (var e in AIGoalCount.Recent(endedSrc, f.NowT))
+        // Completion total now for every preserved ended gather/craft item (EndedMax = 8).
+        if (endedSrc != null)
         {
-            string k = GoalFacts.HaveKey(e.Do, e.Item);
-            if (!haveNowDict.ContainsKey(k)) haveNowDict[k] = AIGoals.TryItemPublic(e.Item, out ObjectID rid, out _) ? AIGoalCountSources.Total(server, player, rid) : 0;
+            for (int i = 0; i < endedSrc.Count; i++)
+            {
+                var e = endedSrc[i];
+                if (e == null || !AIGoalCount.Counted(e.Do)) continue;
+                string k = GoalFacts.HaveKey(e.Do, e.Item);
+                if (!haveNowDict.ContainsKey(k)) haveNowDict[k] = AIGoals.TryItemPublic(e.Item, out ObjectID rid, out _) ? AIGoalCountSources.Total(server, player, rid) : 0;
+            }
         }
         return GoalFacts.CloneSnapshot(new GoalFacts
         {
@@ -35,15 +40,17 @@ public static partial class AIPlanner
                 : null,
             By = !cg.IsReal ? "none" : GoalSource.IsHost(cg.source) ? "host" : GoalSource.IsLlm(cg.source) ? "me" : cg.source,
             LastEnd = S.LastEnd, DownGoal = S.DownGoal,
+            EndedInInterval = S.EndedInInterval,
+            SuppressedEndSeqs = S.SuppressedEndSeqs,
             StepOk = f.StepOk, StepHave = f.StepHave, StepGot = f.StepGot, StepBag = f.StepBag, GatherMoreWord = f.GatherMoreWord,
             Ended = endedSrc, HaveNow = haveNowDict,
             Extra = ExtraReportFacts(server, player),
             Plan = S.Plan, Dropped = S.PlanDrop, Orders = S.Orders,
             LastDecision = S.LastDecision,
-            LastAnswerRejected = S._rejected,
+            FullRejected = S._fullRejected,
             // body goal_facts: the goal's kind and item, the plan's steps still to do, the orders (values, Core/AIReportGoal)
             Do = cg.IsReal ? AIGoalKinds.Of(cg.kind)?.WireName ?? "" : "", Item = cg.item == ObjectID.None ? "" : cg.item.ToString(),
-        });
+        }, f?.FailRefs);
     }
 
     // the goal values a /ai goal order keeps (HostOrder.Goal, set where OnHostGoal makes the order)

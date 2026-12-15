@@ -315,7 +315,7 @@ public static class FirstRepairTests
         string goals = BagTidyTests.Src("AIGoals.cs"), fr = BagTidyTests.Src("AIFirstRepair.cs");
         int cg = goals.IndexOf("public static void ClearGoal(GoalEnd e)", StringComparison.Ordinal), re = goals.IndexOf("private static void RecordEnded(", StringComparison.Ordinal);
         string clear = cg < 0 ? "" : goals.Substring(cg, goals.IndexOf("\n    }\n", cg, StringComparison.Ordinal) - cg);
-        string rec = re < 0 ? "" : goals.Substring(re, 200);
+        string rec = re < 0 ? "" : goals.Substring(re, 300);
         int gEnd = fr.IndexOf("public static void GoalEnding(", StringComparison.Ordinal);
         string fEnd = gEnd < 0 ? "" : fr.Substring(gEnd, fr.IndexOf("\n    }\n", gEnd, StringComparison.Ordinal) - gEnd);
         // 중-A: the place goal's end reaches the fail count — ClearGoal (every kind) calls it beside AIExperience.GoalEnding, not inside RecordEnded
@@ -325,13 +325,14 @@ public static class FirstRepairTests
               && rec.Contains("g.kind != GoalKind.Gather && g.kind != GoalKind.Craft)) return;") && !goals.Substring(re).Split(new[] { "\n    }\n" }, StringSplitOptions.None)[0].Contains("AIFirstRepair")
               && fEnd.Contains("St.Ended(me?.Id, g.kind == GoalKind.Place && g.item == Station, e.Outcome, Time.realtimeSinceStartup)"),
             "중-A wiring: a place SalvageAndRepairStation goal's end reaches the fail count — AIGoals.ClearGoal (every kind) beside AIExperience.GoalEnding, before the goal is cleared, not through RecordEnded (gather / craft only)");
-        string rep = BagTidyTests.Src("AIPlanReport.cs");
-        int bf = rep.IndexOf("sb.Append(baseFields).Append(',');", StringComparison.Ordinal);
+        string rep = BagTidyTests.Src("AIPlanReport.cs"), fz = BagTidyTests.Src("Core/AIReportFourZone.cs");
         string gat = BagTidyTests.Src("AIReportGather.cs");
         int gChests = gat.IndexOf("F.StockSnap = AIChestStock.SnapForReport();", StringComparison.Ordinal);
-        Check(bf > 0 && rep.Substring(bf).Split('\n')[1].Trim().StartsWith("{ string firstRepair = AIReportGear.FirstRepairField(f.Gear, Esc); if (firstRepair != \"\") sb.Append(firstRepair); }", StringComparison.Ordinal)
+        Check(rep.Contains("AIReportFourZone.Render(input)")
+            && fz.Contains("string firstRepair = TrimTrailingComma(AIReportGear.FirstRepairField(input.Gear, esc));")
+            && fz.Contains("if (!string.IsNullOrEmpty(firstRepair)) parts.Add(firstRepair);")
             && gChests > 0 && gat.IndexOf("F.FirstRepair = AIFirstRepair.ReportGather(server, player, trigger, F.ReportId, AIBrain.Goal.IsReal, S.Plan.Active, S.Orders, F.RepairStation);", StringComparison.Ordinal) > gChests,
-            "wiring: the report's field right after the base fields, appended only when not \"\"");
+            "wiring: 4-zone state.body appends FirstRepairField only when non-empty after gather");
         string place = BagTidyTests.Src("AIPlace.cs"), share = BagTidyTests.Src("AIShare.WorldBoard.cs"), exp = BagTidyTests.Src("AIExpedition.cs"), bp = BagTidyTests.Src("AIBasePlan.Judge.cs"), bpp = BagTidyTests.Src("AIBasePlanPlace.cs");
         int pl = place.IndexOf("            if (st != null && _item == ObjectID.SalvageAndRepairStation) AIFirstRepair.Placed(st.pos);", StringComparison.Ordinal);
         Check(pl > 0 && place.Substring(pl).Split('\n')[1].StartsWith("            if (st != null) { bool mo = AIBasePlan.MovedOrigin(AIBody.TileOf(st.pos), _item);", StringComparison.Ordinal), "wiring: PlaceSkill's station confirm → Placed with mo (중-4), on its own line before the confirm's ledger note");

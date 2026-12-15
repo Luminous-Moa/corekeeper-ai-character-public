@@ -176,7 +176,7 @@ public static class ShareBoardTests
         blk.SeenBy = "Gemini"; string w2 = AIShareBoard.StationState(blk, 1000_500, ms => "0초 전", "Claude");
         string w3 = AIShareBoard.StationState(blk, 1200_000, ms => "3분 전", "Claude");
         var th = new BoardStation { Key = "k", Kind = "Furnace", Process = true, StateKnown = true, InputItem = "CopperOre", InputN = 10, Coming = 2, TimerHidden = true, Visible = true, SeenMs = 5 };
-        Program.Check(AISmeltRules.StateText(sv, sr, null, 1000).Contains("출력이 막혀 멈춤 — 출력을 꺼내면 이어짐(" + why + ")") && w1 == "출력이 막혀 멈춤 — 출력을 꺼내면 이어짐(출력 칸의 TinBar 때문에 CopperBar이(가) 나올 자리 없음)"
+        Program.Check(AISmeltRules.StateText(sv, sr, null, 1000).Contains("출력이 막혀 멈춤 — 출력을 꺼내면 이어짐(" + why + ")") && w1 == "출력이 막혀 멈춤 — 출력을 꺼내면 이어짐(출력 칸의 TinBar 때문에 CopperBar이(가) 나올 자리 없음)(입력 CopperOre 10, 출력 TinBar 2)"
             && w2.EndsWith(", Gemini가 지금 봄") && w3.EndsWith(", 화면 밖 — 3분 전 관측 기준 추정") && AIShareBoard.StationState(th, 6, null, "") == "재료는 있으나 가공 타이머가 보이지 않음(멈췄을 수 있음)(입력 CopperOre 10)",
             "BOARD16 (A2). team.base says what smelt_stations said: the output stops it (not processing), the timer not seen, seen now by whom / out of view since when: " + w1 + " | " + w3);
 
@@ -186,7 +186,10 @@ public static class ShareBoardTests
         // shared text and the team JSON
         var c = new ShareCount { StockNow = 8, Coming = 8, UsableNow = 0, UsableWithComing = 2, MyBacked = 0 };
         string sh = AIShareBoard.SharedText("CopperBar", c, "chest:-2,1 6·Furnace@2,1 2", "Claude가 넣은 것 4, Gemini 6(먼저)", 4);
-        Program.Check(sh == "CopperBar — 지금 8(chest:-2,1 6·Furnace@2,1 2), 나올 것 8 | 남의 몫: Claude가 넣은 것 4, Gemini 6(먼저) | 내가 쓸 수 있는 수 지금 0·다 나오면 2 | 내 몫 4", "BOARD11. a shared line: " + sh);
+        string shErr = AIShareBoard.SharedText("CopperBar", c, "chest:-2,1 6·Furnace@2,1 2", "Claude가 넣은 것 4", 4, 0, shareError: true);
+        Program.Check(sh == "CopperBar — 지금 8(chest:-2,1 6·Furnace@2,1 2), 나올 것 8 | 남의 몫: Claude가 넣은 것 4, Gemini 6(먼저) | 내가 쓸 수 있는 수 지금 0·다 나오면 2 | 내 몫 4"
+            && shErr.Contains("내가 쓸 수 있는 수 확정 못 함(몫 계산 오류)") && !shErr.Contains("지금 0·다 나오면"),
+            "BOARD11. a shared line (and shareError omits fake 0 usable): " + sh);
         string json = AIShareBoard.RenderTeamJson(new TeamFacts(
             members: new[] { new BoardMember { Name = "Gemini", Goal = "구리 투구", Now = "2/4", Where = "기지 3칸" } },
             headLines: new[] { new TeamChestHeadFact { Counted = true, Empty = 1, HostEvent = true } },

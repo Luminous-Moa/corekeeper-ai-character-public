@@ -287,9 +287,10 @@ public static class K3LiveFixTests
         string Src(string f) => System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
         string Between(string s, string a, string b) { int i = s.IndexOf(a, StringComparison.Ordinal); if (i < 0) return ""; int j = s.IndexOf(b, i + a.Length, StringComparison.Ordinal); return j < 0 ? s.Substring(i) : s.Substring(i, j - i); }
         string pl = Src("AIPlanner.cs"), k3 = Src("AIPlanner.CraftK3.cs");
-        string dis = Between(pl, "public static void Disable(string why, World server = null, Entity player = default)", "\n    }\n");
+        string dis = Between(pl, "public static void Disable(string why, World server = null, Entity player = default", "\n    }\n");
         Program.Check(dis.IndexOf("K3GoneNow(server, player,") > dis.IndexOf("AIPlanStop.Apply(") && dis.IndexOf("AIPlanStop.Apply(") > 0
-            && Src("AIGoals.cs").Contains("AIPlanner.Disable(\"/ai goal 없음\", server, player);") && Src("AIBody.Commands.cs").Contains("AIPlanner.Disable(\"/ai stop\", server, player);"),
+            && Src("AIGoals.cs").Contains("AIPlanner.Disable(\"/ai goal 없음\", server, player, stopCauseSeq")
+            && Src("AIBody.Commands.cs").Contains("AIPlanner.Disable(\"/ai stop\", server, player, stopCauseSeq"),
             "K3L-4 wiring: Disable notes the K3 gather right after the plan is stopped; /ai goal 없음 and /ai stop hand it the world (they run under the test hold too)");
         string hg = Between(pl, "public static void OnHostGoal(", "\n    }\n"), hold = Between(pl, "private static void ApplyHold(", "\n    }\n"), apply = Between(pl, "private static void Apply(World server", "\n    }\n");
         Program.Check(hg.IndexOf("K3GoneNow(") > hg.IndexOf("S.Plan.Stop(") && hold.IndexOf("K3GoneNow(") > hold.IndexOf("S.Plan.Stop(") && apply.IndexOf("K3GoneNow(") > apply.IndexOf("S.Plan.Set(src, steps);")

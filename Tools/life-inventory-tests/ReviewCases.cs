@@ -14,7 +14,8 @@ static partial class Program
         Goal(w, p, new() { kind = GoalKind.Take, item = ObjectID.Wood, count = 2, where = "chest:6,0" });
         var sel = new LifeSelection { Branch = "inventory", Mode = "take", Where = "chest:6,0", RequestedCount = 2, MatchesGoal = true, Goal = AIGoals.Goal };
         var take = AIInventory.LifeErrands(w, p, Observe(w, p), "", sel, ChestMemory(sel.Where), out _).Find(c => c.inventory.mode == "errand_take");
-        Check(take != null && take.desc.Contains("아는 길 3칸, 부술 벽 0개, 예상 약 1초") && !take.desc.Contains("여기서 6칸"), "검수 1 F2: the errand leaf says the known way (tiles, walls, time), as the move choices do");
+        string route = AIInventory.ErrandRoute(w, p, ChestMemory(sel.Where), out int steps);
+        Check(take != null && steps == 3 && route.Contains("아는 길 3칸, 부술 벽 0개, 예상 약 1초") && !route.Contains("여기서 6칸"), "검수 1 F2: the errand route says the known way (tiles, walls, time), as the move choices do");
         AIApproach.TestWalls = 1;
         int plans = TunnelSkill.PlanStarted, fasts = TunnelSkill.FastStarted;
         var skill = new InventorySkill(take.inventory); skill.Start(w, p, 0); skill.Tick(w, p, 0); AIApproach.TestWalls = 0;

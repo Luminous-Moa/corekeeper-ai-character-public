@@ -259,7 +259,7 @@ public static partial class AIPlanner
         if (outcome == StepStart.Handled) return;
         if (outcome == StepStart.Rejected) { StepCannotStart(server, player, now, st, bad, false); return; }
         AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: step {S.Plan.Index + 1}/{S.Plan.Count} '{st.Text}' starts (put in by code)");
-        SetGoalFrom(server, player, st.Do, st.Item, st.GoalCount, S.Plan.Source, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder, st.CountIs, st.Slots, st.All);
+        SetGoalFrom(server, player, st, st.GoalCount, S.Plan.Source);
         ApplyStepExtras(st);   // 채집 손 규칙 K1
     }
 

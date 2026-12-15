@@ -939,8 +939,7 @@ public static partial class AIFarm
         float next = HarvestNext(w, snap, request, out _, out int2 at, out ObjectID id);
         int sec = AIFarmPlotOrder.FarmWait(next);
         if (sec <= 0) return null;
-        return new AICandidate { kind = "farmwait", key = $"farmwait:{at.x},{at.y}", tile = at, waitSeconds = sec, progress = true, life = request.Copy(),
-            desc = $"밭 곁에서 {sec}초 기다리기 — 다음 다 자람 약 {next:F0}초 뒤 ({at.x},{at.y}) {id}(거두기 아님). 지금 거둘 다 자란 칸 0; 다 자라면 거두기 후보가 다시 뜸" };
+        return new AICandidate { kind = "farmwait", key = $"farmwait:{at.x},{at.y}", tile = at, waitSeconds = sec, progress = true, life = request.Copy() };
     }
     // the harvest request's growing crops (its where, the goal's bound, its item) and the soonest one ripe (-1: none known —
     // not watered); one rule for the wait, the area end and the empty facts (review L4)
@@ -1087,8 +1086,7 @@ public static partial class AIFarm
             ? FailureWorkKeyFact.AtTile(payload.NormalizedKey, payload.Tiles[payload.Tiles.Count - 1].x, payload.Tiles[payload.Tiles.Count - 1].y)
             : FailureWorkKeyFact.Named(payload.Key, payload.NormalizedKey);
         var binding = request.Copy(); binding.OfferedCount = offered;
-        return new AICandidate { kind = "farm", key = payload.Key, actionMode = "plant", tiles = new List<int2>(payload.Tiles), tile = payload.Tiles[0], itemId = seed.item.objectID, itemVariation = seed.item.variation, itemCount = offered, progress = binding.MatchesGoal, farm = payload, life = binding,
-            desc = $"plant — 씨앗 뿌리개 {tool.item.objectID}(슬롯 {tool.slot})로 [{string.Join(" ", payload.Tiles.ConvertAll(t => $"({t.x},{t.y})"))}]부터 범위 심기. 쓰이는 종자는 게임 규칙상 가방 앞쪽 첫 종자 {ItemKey(seed.item)}(슬롯 {seed.slot}, 전체 {seedCount}개). 요청 {requested}칸 / 이번 대상 {offered}칸 / 현재 가능 {available}칸. 한 번 누름의 실제 범위는 도구 크기를 따르며(추정) 실제로 심긴 대상 칸만 작업으로 셈." };
+        return new AICandidate { kind = "farm", key = payload.Key, actionMode = "plant", tiles = new List<int2>(payload.Tiles), tile = payload.Tiles[0], itemId = seed.item.objectID, itemVariation = seed.item.variation, itemCount = offered, progress = binding.MatchesGoal, farm = payload, life = binding };
     }
     private static AICandidate AttackHarvestCandidate(World w, Entity p, AIObservation o, LifeSelection request, Snap snap, List<int2> targets)
     {
@@ -1105,8 +1103,7 @@ public static partial class AIFarm
             ? FailureWorkKeyFact.AtTile(payload.NormalizedKey, payload.Tiles[payload.Tiles.Count - 1].x, payload.Tiles[payload.Tiles.Count - 1].y)
             : FailureWorkKeyFact.Named(payload.Key, payload.NormalizedKey);
         var binding = request.Copy(); binding.OfferedCount = offered;
-        return new AICandidate { kind = "farm", key = payload.Key, actionMode = "harvest", tiles = new List<int2>(payload.Tiles), tile = payload.Tiles[0], itemCount = offered, progress = binding.MatchesGoal, farm = payload, life = binding,
-            desc = $"harvest — 괭이 없음: 든 무기/손으로 다 자란 작물을 쳐서 거두기 [{string.Join(" ", payload.Tiles.ConvertAll(t => $"({t.x},{t.y})"))}](게임의 공격 경로도 수확 처리). 요청 {requested}칸 / 이번 시도 {offered}칸 / 현재 가능 {available}칸. 작물이 사라지거나 다 자란 상태가 아니게 된 칸만 작업, 실제 가방 확보는 따로 관측." };
+        return new AICandidate { kind = "farm", key = payload.Key, actionMode = "harvest", tiles = new List<int2>(payload.Tiles), tile = payload.Tiles[0], itemCount = offered, progress = binding.MatchesGoal, farm = payload, life = binding };
     }
     public static string Stale(World w, Entity p, AICandidate candidate) => SelectionStale(w, p, candidate?.farm);
     public static string SelectionStale(World w, Entity p, Selection selected) => SelectionStaleFact(w, p, selected)?.Text;
@@ -1379,7 +1376,9 @@ public static partial class AIFarm
         if (IsWalkingToGoTarget(curKey, at, stands)) { running = true; return false; }
         int2 st = default; string w = "";
         var plan = stands.Count > 0 ? AIApproach.FirstCached(server, player, stands, out st, out w) : null;
-        var outcome = FarmGoRules.Classify(alreadyRunning: false, outerBudgetExhausted: false, planFound: plan != null, innerCapped: false);
+        bool planUsable = AIBrain.CanUseApproachPlan(plan);
+        if (!planUsable) w = AIBrain.ApproachRouteRejectWhy(plan, w);
+        var outcome = FarmGoRules.Classify(alreadyRunning: false, outerBudgetExhausted: false, planFound: planUsable, innerCapped: false);
         if (outcome == FarmGoOutcome.BudgetExhausted)
         {
             _lastGoBudgetExhausted = true;
@@ -1392,12 +1391,10 @@ public static partial class AIFarm
             AIPlayerSpikeMod.Log($"FARM: no route to {what} ({at.x},{at.y}): {w}");
             return false;
         }
-        AIWayLayer.Memory.Planned(at, WayPlanSays.Found, "", $"farm:go:{at.x},{at.y}");
+        if (!plan.partial) AIWayLayer.Memory.Planned(at, WayPlanSays.Found, "", $"farm:go:{at.x},{at.y}");
         string k = $"dig:{st.x},{st.y}";
         if (k == curKey) { running = true; return false; }
-        float d = math.distance(me.xz, (float2)at);
-        c = AIApproach.WalkCandidate(st, what, true,
-            $"{what}로 가기 — ({at.x},{at.y}) 여기서 {d:F0}칸. 까닭: {why}. 아는 길 {plan.path.Count}칸{(plan.walls.Count > 0 ? $", 부술 {plan.BlockSummary()}" : ", 부술 벽 0개")}, 예상 약 {plan.EstimatedSeconds:F0}초. ({st.x},{st.y})에 서면 끝(밭 일은 따로).");
+        c = AIApproach.WalkCandidate(st, what, true);
         return true;
     }
     internal static List<int2> CollectGoStandsForScript(World server, Entity player, float3 me, int2 at) => CollectGoStands(server, player, me, at);
@@ -1412,7 +1409,7 @@ public static partial class AIFarm
             : StandFor(server, player, tr, me, target, out stand, hit: false);
         if (!hasStand) return false;
         if (stand.Equals(AIBody.TileOf(me))) return true;
-        return AIBrain.PlanC(server, player, stand, out _, walkOnly: true) != null;
+        return AIBrain.CanUseApproachPlan(AIBrain.PlanC(server, player, stand, out _, walkOnly: true));
     }
 
     private static List<int2> CollectGoStands(World server, Entity player, float3 me, int2 at)
@@ -1512,9 +1509,7 @@ public static partial class AIFarm
             var x = l[i];
             string k = "break:" + x.c.e.Index;
             if (k == curKey) continue;
-            string learned = AIDrops.Known((int)x.c.id) ? AIDrops.Text((int)x.c.id) : "아직 부숴 본 적 없음(씨앗이 나올 수도 있음)";
-            res.Add(new AICandidate { kind = "break", key = k, entity = x.c.e, tile = AIBody.TileOf(x.p), targetLabel = x.c.id.ToString(), progress = true,
-                desc = $"씨앗 얻으려 부수기 — 들에 난 다 자란 {x.c.id} ({x.p.x:F0},{x.p.z:F0}) {x.d:F1}칸. 부수면 {x.c.harvest} {x.c.n}개쯤; 나온 적 있는 것: {learned}. 까닭: 밭에 심을 씨앗이 가방·내 상자에 없음." });
+            res.Add(new AICandidate { kind = "break", key = k, entity = x.c.e, tile = AIBody.TileOf(x.p), targetLabel = x.c.id.ToString(), progress = true });
         }
     }
 
@@ -1821,11 +1816,7 @@ public static partial class AIFarm
             payload.WorkKey = FailureWorkKeyFact.Named(payload.Key, payload.NormalizedKey);
         }
         var binding = request.Copy(); binding.OfferedCount = offered;
-        // farmfix B: a RootPlant is no hoe target (game rule); the skill hits it instead
-        var roots = request.Mode == "harvest" ? payload.Tiles.FindAll(t => snap.crops.TryGetValue(t, out var rc) && rc.root) : new List<int2>();
-        string rootNote = roots.Count == 0 ? "" : $" 그중 [{string.Join(" ", roots.ConvertAll(t => $"({t.x},{t.y})"))}]은 RootPlant라 괭이로 못 거둠(게임 규칙): 괭이를 내려놓고 쳐서 거둠.";
-        return new AICandidate { kind = "farm", key = payload.Key, actionMode = request.Mode, tiles = new List<int2>(payload.Tiles), tile = payload.Tiles[0], itemId = selected.objectID, itemVariation = selected.variation, itemCount = offered, progress = binding.MatchesGoal, farm = payload, life = binding,
-            desc = $"{request.Mode} — {selected.objectID}(변형 {selected.variation}, 선택 슬롯 {source})로 [{string.Join(" ", payload.Tiles.ConvertAll(t => $"({t.x},{t.y})"))}]. 요청 {requested}칸 / 이번 시도 {offered}칸 / 현재 가능 {available}칸 / 잔량 {math.max(0, requested - offered)}칸 / 현재 부족 {math.max(0, requested - available)}칸. 작업 확인과 실제 가방 확보는 따로 관측.{rootNote}" };
+        return new AICandidate { kind = "farm", key = payload.Key, actionMode = request.Mode, tiles = new List<int2>(payload.Tiles), tile = payload.Tiles[0], itemId = selected.objectID, itemVariation = selected.variation, itemCount = offered, progress = binding.MatchesGoal, farm = payload, life = binding };
     }
 
     // Structured empty-facts evaluator for FarmEndRule (read-only: does not mutate act-log state during Pick).
@@ -1934,6 +1925,12 @@ public static partial class AIFarm
         float3 me = AIBody.Pos(server, player);
         if (a == "잊기" || a == "forget")
         {
+            if (!AIBody.TestCommandsOn)
+            {
+                AIPlayerSpikeMod.Log("chat command '/ai farm 잊기' refused: test-only commands are off");
+                AIPlayerSpikeMod.Reply("'/ai farm 잊기'은(는) 시험용 명령이라 꺼져 있습니다.");
+                return;
+            }
             int n = AIFarmPlotBook.Clear(AIAgent.Cur.Name); S.growthLogged.Clear();
             AIPlayerSpikeMod.Reply($"밭 기억(공용) {n}칸을 지웠습니다");
             return;

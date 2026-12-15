@@ -14,7 +14,6 @@
 // Each difference is kept with its first differing line; a known kind (design v2 4.4 C1-C5) is classified, never hidden.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { buildCoreTests } from './core-build.mjs';
 import { LINKS, heardNearHold } from '../memderive.mjs';
@@ -151,9 +150,34 @@ export function retrieveTexts(fileCtx, game) {
 }
 function retrieveOne(ctx, game, table, text) {
   const nowSec = Math.max(0, ...ctx.store.rows().map((r) => r.t || 0)) + 5;
-  const report = { trigger: 'host_said', host_order: { id: 1, text, ago_s: 30, state: '열림' }, me: { bag: {} } };
-  try { const x = R.retrieve(report, { game, view: ctx.view, table, mem: ctx, nowSec }); return ser({ facts: x.facts, orderGraph: x.orderGraph, orderNotes: x.orderNotes, orderRecords: x.orderRecords, trees: x.trees }); }
-  catch (err) { return `throw ${err.message}`; }
+  const report = {
+    wake: { trigger: 'host_said' },
+    timeline: [],
+    state: { work: { host_orders: [{ id: 1, text, ago_s: 30, state: '받음', active: true }] }, body: { me: { bag: {} } }, world: {} },
+    recent: {},
+  };
+  const goalFacts = {
+    v: 6,
+    now: null,
+    last: null,
+    stopped: null,
+    shown_fail_refs: [],
+    plan_now: null,
+    recent_first: null,
+    last_decision: null,
+    plan: [],
+    latest_order_id: 1,
+    orders: [{ id: 1, state: '받음', text, is_cmd: false, ago_s: 30, unix: Math.max(1, Math.round(nowSec - 30)), goal: null }],
+  };
+  try {
+    const x = R.retrieve(report, { game, view: ctx.view, table, mem: ctx, nowSec, goalFacts });
+    return {
+      text: ser({ facts: x.facts, orderGraph: x.orderGraph, orderNotes: x.orderNotes, orderRecords: x.orderRecords, trees: x.trees }),
+      nonEmpty: (x.facts?.length || 0) > 0 || (x.trees?.length || 0) > 0 || (x.orderGraph?.length || 0) > 0 || (x.orderNotes?.length || 0) > 0,
+    };
+  } catch (err) {
+    return { text: `throw ${err.message}`, nonEmpty: false };
+  }
 }
 
 // One world: the members' contexts on both stores, compared. -> {members, total, same, diffs: [{tag, kind, line, file, db}], relDiff, info}
@@ -255,7 +279,13 @@ export function compareWorld({ root, world, dbFile, game, logged = new Map(), lo
         cmp(`batch@${i} prefetch`, 'prefetch', pre(fileCtx), pre(dbCtx));
       }
       const rts = retrieveTexts(fileCtx, game);
-      for (const t of rts) cmp(`retrieve "${t}"`, 'retrieve', retrieveOne(fileCtx, game, table, t), retrieveOne(dbCtx, game, table, t));
+      let retrieveNonEmpty = 0;
+      for (const t of rts) {
+        const rf = retrieveOne(fileCtx, game, table, t), rd = retrieveOne(dbCtx, game, table, t);
+        if (rf.nonEmpty && rd.nonEmpty) retrieveNonEmpty++;
+        cmp(`retrieve "${t}"`, 'retrieve', rf.text, rd.text);
+      }
+      if (rts.length > 0 && retrieveNonEmpty === 0) cmp('retrieve non-empty', 'retrieve', 'non-empty', 'all-empty');
       // the join-end switch on (the bridge's default)
       let jeRows = 0;
       if (joinEnd) {
@@ -269,7 +299,7 @@ export function compareWorld({ root, world, dbFile, game, logged = new Map(), lo
           for (const k of Object.keys(a)) cmp(`joinEnd contract ${k}`, 'joinEnd', a[k], b[k]);
           knownC5('joinEnd contract known', fj.store.known(), a.known, b.known);
           cmp('joinEnd memory_index', 'joinEnd', memoryIndex(fj), memoryIndex(dj));
-          const lj = (c) => { const ev = c.store.rows(), t = Math.max(0, ...ev.map((x) => x.t || 0)); return ser(lastJoinHint({ ev, report: { trigger: 'goal_done' }, nowSec: t + 60, maxGapHours: 72, hostName: c.store.meta().hostName })); };
+          const lj = (c) => { const ev = c.store.rows(), t = Math.max(0, ...ev.map((x) => x.t || 0)); return ser(lastJoinHint({ ev, report: { wake: { trigger: 'goal_done' }, timeline: [], state: { work: {}, body: {}, world: {} }, recent: {} }, nowSec: t + 60, maxGapHours: 72, hostName: c.store.meta().hostName })); };
           cmp('joinEnd last-join hint', 'joinEnd', lj(fj), lj(dj));
           for (const q of qs) cmp(`joinEnd ${JSON.stringify(q)}`, 'joinEnd', run(fj, q), run(dj, q));
         }
@@ -313,7 +343,7 @@ export function compareWorld({ root, world, dbFile, game, logged = new Map(), lo
               const pre = (c) => runQueries(c, freezeQueries(chunk, { tile: c.tile, play: c.play })).text;
               cmpL(`batch@${i} prefetch`, pre(fl), pre(dl));
             }
-            for (const t of rts) cmpL(`retrieve "${t}"`, retrieveOne(fl, game, table, t), retrieveOne(dl, game, table, t));
+            for (const t of rts) cmpL(`retrieve "${t}"`, retrieveOne(fl, game, table, t).text, retrieveOne(dl, game, table, t).text);
             // the heard contract with the switches as the bridge has them (heardOf's list: the same rows, order, play)
             const hs = (c) => (c.heard ? ser(c.heard.list.map((x) => ({ id: x.h.id, play: x.play, toMe: x.toMe, n: x.n }))) + `\nnow ${c.heard.now} extra ${c.heard.extra().length} lost ${c.heard.lost()}` : 'null');
             cmpL('heardOf', hs(fl), hs(dl));
@@ -456,4 +486,4 @@ export function makeWorld(root, world, game, { clean = false } = {}) {
   ].join('\n') + '\n');
 }
 
-export const tmpDir = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+export { mkTemp as tmpDir } from '../../test-tmp.mjs';

@@ -1,34 +1,29 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 
-// mapwhy (work/2026-11/2026-11-25-막힘까닭-설계/design.md 6-1; 사용자 결정 Q1·Q2 (나), Q3~Q6 as recommended): Core/AIMapWhy.cs — why a tile of the
-// walk map was last seen blocked: the reasons (Classify), the file letters, the file's "why" read back (old and cut files: Unknown), the saved
-// string, the look's rule (Note), what opens out of view (OpensStale), the size; and the wiring (AITravel keeps and saves the reasons with or
-// without the switch, the planner reads them with mapwhy on only, the switch on by default since W5, 2026-11-26). The real plans: merge-search crossfill C11.
+// Tests for Core/AIMapWhy.cs (block reasons, tileset mat encoding, water-over-ground '~', v5 migration) and AITravel/AITunnel wiring.
 public static class MapWhyTests
 {
     static string S(string f) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f)).Replace("\r\n", "\n");
-    static readonly byte[] Blocked = { AIMapWhy.Object, AIMapWhy.Critter, AIMapWhy.Wall, AIMapWhy.Root, AIMapWhy.Lava, AIMapWhy.Water, AIMapWhy.Pit, AIMapWhy.Other };
 
     public static void Run()
     {
-        // MW1 the reasons, in the design's order (1-2): walk, an object before the layers, critters, wall, big root, lava, water, pit, another layer
-        Program.Check(AIMapWhy.Classify(true, true, false, true, true, true, 0, true) == AIMapWhy.Walk
-            && AIMapWhy.Classify(false, true, false, false, false, true, 0, false) == AIMapWhy.Object        // an object over water: Object (the shut side)
-            && AIMapWhy.Classify(false, true, true, false, false, false, 0, false) == AIMapWhy.Critter
-            && AIMapWhy.Classify(false, true, true, true, false, false, 0, false) == AIMapWhy.Critter        // critters first, as objects
-            && AIMapWhy.Classify(false, false, false, true, false, true, 0, false) == AIMapWhy.Wall          // a wall over water: Wall
-            && AIMapWhy.Classify(false, false, false, false, true, true, 0, false) == AIMapWhy.Root
-            && AIMapWhy.Classify(false, false, false, false, false, true, 3, false) == AIMapWhy.Lava
-            && AIMapWhy.Classify(false, false, false, false, false, true, 1, false) == AIMapWhy.Water
-            && AIMapWhy.Classify(false, false, false, false, false, false, 0, true) == AIMapWhy.Pit
-            && AIMapWhy.Classify(false, false, false, false, false, false, 0, false) == AIMapWhy.Other
+        // MW1: Classify order — object, wall, big root, lava, water, pit, other
+        Program.Check(AIMapWhy.Classify(true, false, false, true, 0, false) == AIMapWhy.Object
+            && AIMapWhy.Classify(true, true, false, false, 0, false) == AIMapWhy.Object
+            && AIMapWhy.Classify(false, true, false, true, 0, false) == AIMapWhy.Wall
+            && AIMapWhy.Classify(false, false, true, true, 0, false) == AIMapWhy.Root
+            && AIMapWhy.Classify(false, false, false, true, 3, false) == AIMapWhy.Lava
+            && AIMapWhy.Classify(false, false, false, true, 1, false) == AIMapWhy.Water
+            && AIMapWhy.Classify(false, false, false, false, 0, true) == AIMapWhy.Pit
+            && AIMapWhy.Classify(false, false, false, false, 0, false) == AIMapWhy.Other
             && AIMapWhy.LavaTileset == AIFillCross.LavaTileset,
-            "MW1. the reason of a blocked tile: an object first (critters only: Critter), then the planner's order — wall, big root, lava (water of tileset 3), water, pit, another layer; walkable: Walk");
+            "MW1. Classify order: object, wall, big root, lava, water, pit, other");
 
-        // MW2 the letters
+        // MW2: Reason letters and tileset 0..90 1:1 ASCII encoding (zero JSON escapes)
         bool round = true, plain = true;
         for (byte k = 0; k <= AIMapWhy.Walk; k++)
         {
@@ -36,109 +31,171 @@ public static class MapWhyTests
             if (AIMapWhy.Code(c) != k) round = false;
             if (c == '"' || c == '\\' || c < ' ' || c > '~') plain = false;
         }
-        Program.Check(round && plain && AIMapWhy.Code('Z') == AIMapWhy.Unknown && AIMapWhy.Code('w') == AIMapWhy.Unknown && AIMapWhy.Letter(200) == '?'
+        var tsChars = new HashSet<char>();
+        bool tsRound = true, tsPlain = true;
+        for (byte ts = 0; ts <= AIMapWhy.MaxEncodedTileset; ts++)
+        {
+            char c = AIMapWhy.EncodeTileset(ts);
+            if (!tsChars.Add(c) || AIMapWhy.DecodeTileset(c) != ts) tsRound = false;
+            if (c == '"' || c == '\\' || c == AIMapWhy.UnknownTilesetChar || c < 33 || c > 126) tsPlain = false;
+        }
+        bool tsBounds = AIMapWhy.EncodeTileset(AIMapWhy.UnknownTileset) == '.'
+            && AIMapWhy.EncodeTileset(91) == '.'
+            && AIMapWhy.DecodeTileset('.') == AIMapWhy.UnknownTileset
+            && AIMapWhy.DecodeTileset('"') == AIMapWhy.UnknownTileset
+            && AIMapWhy.DecodeTileset('\\') == AIMapWhy.UnknownTileset
+            && AIMapWhy.DecodeTileset(' ') == AIMapWhy.UnknownTileset
+            && AIMapWhy.ClampTileset(0) == 0 && AIMapWhy.ClampTileset(90) == 90
+            && AIMapWhy.ClampTileset(-1) == AIMapWhy.UnknownTileset && AIMapWhy.ClampTileset(91) == AIMapWhy.UnknownTileset;
+        Program.Check(round && plain && tsRound && tsPlain && tsChars.Count == 91 && tsBounds
+            && AIMapWhy.Code('Z') == AIMapWhy.Unknown && AIMapWhy.Code('w') == AIMapWhy.Unknown && AIMapWhy.Letter(200) == '?'
             && AIMapWhy.Letter(AIMapWhy.Water) == 'W' && AIMapWhy.Letter(AIMapWhy.Object) == 'O' && AIMapWhy.Letter(AIMapWhy.Unknown) == '?' && AIMapWhy.Letter(AIMapWhy.Walk) == '.',
-            "MW2. every code → letter → code the same; a letter not known (and a code past the table) is Unknown / '?'; no letter JSON escapes");
+            "MW2. reason letters and 91-char tileset encoding (0..90 + '.' unknown) roundtrip with 0 JSON escapes");
 
-        // MW3 the file's "why" read back
+        // MW3: Deserializing why, water-over-ground '~', and mat (including v5 legacy compatibility)
         var walk = new[] { true, false, false, false, true };
         Program.Check(AIMapWhy.WhyAt(null, walk, 1) == AIMapWhy.Unknown && AIMapWhy.WhyAt("", walk, 2) == AIMapWhy.Unknown,
-            "MW3a. an old file (no \"why\": null, or the default \"\"): every blocked tile Unknown — as before");
+            "MW3a. old file without why reads every blocked tile as Unknown");
         Program.Check(AIMapWhy.WhyAt(".XW", walk, 1) == AIMapWhy.Unknown && AIMapWhy.WhyAt(".XWOP.", walk, 1) == AIMapWhy.Unknown,
-            "MW3b. a \"why\" of another length (a cut file): every tile Unknown");
+            "MW3b. mismatched why length reads every tile as Unknown");
         Program.Check(AIMapWhy.WhyAt("WXW?W", walk, 0) == AIMapWhy.Unknown && AIMapWhy.WhyAt("WXW?W", walk, 4) == AIMapWhy.Unknown
             && AIMapWhy.WhyAt(".X.Z.", walk, 2) == AIMapWhy.Unknown && AIMapWhy.WhyAt(".X?Z.", walk, 2) == AIMapWhy.Unknown && AIMapWhy.WhyAt(".X?Z.", walk, 3) == AIMapWhy.Unknown,
-            "MW3c. a walkable tile has no reason whatever its letter; a blocked tile's '.', '?' or unknown letter is Unknown");
+            "MW3c. walkable tiles have no blocked reason; unknown letters read as Unknown");
         Program.Check(AIMapWhy.WhyAt(".XW?.", walk, 1) == AIMapWhy.Wall && AIMapWhy.WhyAt(".XW?.", walk, 2) == AIMapWhy.Water && AIMapWhy.WhyAt(".XWC.", walk, 3) == AIMapWhy.Critter
             && AIMapWhy.WhyAt(".XW?.", walk, 9) == AIMapWhy.Unknown && AIMapWhy.WhyAt(".XW?.", null, 1) == AIMapWhy.Unknown,
-            "MW3d. a \"why\" of the walk's length: each blocked tile its letter's reason (out of range / no walk: Unknown)");
+            "MW3d. valid why string decodes each blocked tile's reason");
+        string mat5 = "." + AIMapWhy.EncodeTileset(0) + AIMapWhy.EncodeTileset(42) + AIMapWhy.EncodeTileset(90) + ".";
+        Program.Check(AIMapWhy.IsWaterOverGroundAt("~XW?.", walk, 0) && !AIMapWhy.IsWaterOverGroundAt("~XW?.", walk, 4)
+            && !AIMapWhy.IsWaterOverGroundAt(".~W?.", walk, 1) && !AIMapWhy.IsWaterOverGroundAt("", walk, 0)
+            && AIMapWhy.TilesetAt(mat5, walk, AIMapWhy.Wall, 1) == 0
+            && AIMapWhy.TilesetAt(mat5, walk, AIMapWhy.Root, 2) == 42
+            && AIMapWhy.TilesetAt(mat5, walk, AIMapWhy.Water, 2) == AIMapWhy.UnknownTileset
+            && AIMapWhy.TilesetAt(mat5, walk, AIMapWhy.Wall, 0) == AIMapWhy.UnknownTileset
+            && AIMapWhy.TilesetAt("", walk, AIMapWhy.Wall, 1) == AIMapWhy.UnknownTileset
+            && AIMapWhy.TilesetAt("...", walk, AIMapWhy.Wall, 1) == AIMapWhy.UnknownTileset,
+            "MW3e. water-over-ground '~' restores only on walk=true; mat decodes Wall/Root tilesets and treats missing/v5/non-Wall/Root as UnknownTileset(255)");
 
-        // MW4 the saved string (SaveImpl's loop) and back (Fill's loop)
-        var map = new Dictionary<(int, int), bool> { [(0, 0)] = true, [(1, 0)] = false, [(2, 0)] = false, [(3, 0)] = false, [(4, 0)] = true, [(5, 0)] = false };
-        var why = new Dictionary<(int, int), byte> { [(1, 0)] = AIMapWhy.Water, [(2, 0)] = AIMapWhy.Object, [(5, 0)] = AIMapWhy.Root };
-        var order = new List<(int, int)>(); var wv = new List<bool>(); var sb = new StringBuilder();
-        foreach (var kv in map) { order.Add(kv.Key); wv.Add(kv.Value); sb.Append(AIMapWhy.WriteChar(kv.Value, kv.Value || !why.TryGetValue(kv.Key, out byte k) ? AIMapWhy.Unknown : k)); }
-        string text = sb.ToString();
-        var back = new Dictionary<(int, int), byte>(); var wa = wv.ToArray();
-        for (int i = 0; i < wa.Length; i++) AIMapWhy.Note(back, order[i], wa[i], AIMapWhy.WhyAt(text, wa, i));
-        bool same = back.Count == why.Count; foreach (var kv in why) if (!back.TryGetValue(kv.Key, out byte b) || b != kv.Value) same = false;
-        Program.Check(text == ".WO?.R" && same && AIMapWhy.WriteChar(false, AIMapWhy.Walk) == '?' && AIMapWhy.WriteChar(true, AIMapWhy.Water) == '.',
-            $"MW4. the saved \"why\" ('{text}'): '.' walkable, the reason's letter, '?' a blocked tile with none, in the map's order (= xy / walk); read back: the same reasons");
+        // MW4: v6 SaveImpl/Fill roundtrip (why + '~' + mat) and v5 legacy 'C' migration
+        var map = new Dictionary<(int, int), bool> { [(0, 0)] = true, [(1, 0)] = false, [(2, 0)] = false, [(3, 0)] = false, [(4, 0)] = true, [(5, 0)] = false, [(6, 0)] = false };
+        var why = new Dictionary<(int, int), byte> { [(1, 0)] = AIMapWhy.Water, [(2, 0)] = AIMapWhy.Object, [(5, 0)] = AIMapWhy.Root, [(6, 0)] = AIMapWhy.Wall };
+        var tsMap = new Dictionary<(int, int), byte> { [(5, 0)] = 7, [(6, 0)] = 0 };
+        var ogSet = new HashSet<(int, int)> { (4, 0) };
+        var order = new List<(int, int)>(); var wv = new List<bool>(); var sbWhy = new StringBuilder(); var sbMat = new StringBuilder();
+        foreach (var kv in map)
+        {
+            order.Add(kv.Key); wv.Add(kv.Value);
+            bool og = kv.Value && ogSet.Contains(kv.Key);
+            byte k = kv.Value || !why.TryGetValue(kv.Key, out byte wk) ? AIMapWhy.Unknown : wk;
+            sbWhy.Append(AIMapWhy.WriteChar(kv.Value, k, og));
+            byte tk = !kv.Value && AIMapWhy.HasTileset(k) && tsMap.TryGetValue(kv.Key, out byte tv) ? tv : AIMapWhy.UnknownTileset;
+            sbMat.Append(AIMapWhy.WriteTilesetChar(kv.Value, k, tk));
+        }
+        string whyText = sbWhy.ToString(), matText = sbMat.ToString();
+        var backWhy = new Dictionary<(int, int), byte>(); var backTs = new Dictionary<(int, int), byte>(); var backOg = new HashSet<(int, int)>();
+        var wa = wv.ToArray();
+        for (int i = 0; i < wa.Length; i++)
+        {
+            byte rk = AIMapWhy.WhyAt(whyText, wa, i);
+            bool rog = AIMapWhy.IsWaterOverGroundAt(whyText, wa, i);
+            if (rog) backOg.Add(order[i]);
+            AIMapWhy.Note(backWhy, order[i], wa[i], rk);
+            AIMapWhy.NoteTileset(backTs, order[i], wa[i], rk, AIMapWhy.TilesetAt(matText, wa, rk, i));
+        }
+        bool sameWhy = backWhy.Count == why.Count && why.All(kv => backWhy.TryGetValue(kv.Key, out byte b) && b == kv.Value);
+        bool sameTs = backTs.Count == tsMap.Count && tsMap.All(kv => backTs.TryGetValue(kv.Key, out byte b) && b == kv.Value);
+        bool sameOg = backOg.SetEquals(ogSet);
+        Program.Check(whyText == ".WO?~RX" && matText.Length == wa.Length && matText[0] == '.' && matText[4] == '.'
+            && sameWhy && sameTs && sameOg && AIMapWhy.WriteChar(false, AIMapWhy.Walk) == '?' && AIMapWhy.WriteChar(true, AIMapWhy.Water) == '.' && AIMapWhy.WriteChar(true, AIMapWhy.Unknown, true) == '~',
+            $"MW4. v6 roundtrip: why='{whyText}', mat='{matText}' preserves blocked reasons, tilesets (0 and 7), and water-over-ground '~'");
 
-        // MW5 the look's rule (3-1): the last look wins; the map's own change is the caller's (AITravel), the reason alone says Dirty
+        // MW5: Note and NoteTileset update semantics
         var d = new Dictionary<int, byte>();
-        bool r1 = AIMapWhy.Note(d, 1, false, AIMapWhy.Water) && d[1] == AIMapWhy.Water;                    // none → blocked (W)
-        bool r2 = !AIMapWhy.Note(d, 1, false, AIMapWhy.Water) && d[1] == AIMapWhy.Water;                   // blocked (W) → blocked (W): nothing
-        bool r3 = AIMapWhy.Note(d, 1, false, AIMapWhy.Object) && d[1] == AIMapWhy.Object;                  // blocked (W) → blocked (O): the reason alone
-        bool r4 = AIMapWhy.Note(d, 1, true, AIMapWhy.Walk) && !d.ContainsKey(1);                           // blocked → walkable: the reason goes
-        bool r5 = !AIMapWhy.Note(d, 1, true, AIMapWhy.Walk) && !AIMapWhy.Note(d, 2, false, AIMapWhy.Unknown) && d.Count == 0;   // walkable again / Unknown: nothing kept
-        bool r6 = AIMapWhy.Note(d, 3, false, AIMapWhy.Critter) && AIMapWhy.Note(d, 3, false, AIMapWhy.Unknown) && !d.ContainsKey(3);   // an old memory's tile: Unknown again drops it
-        Program.Check(r1 && r2 && r3 && r4 && r5 && r6,
-            $"MW5. the look's rule: a new blocked reason kept (changed: true), the same one nothing, another one replaces it (true: Dirty only — the walk value is the same), walkable drops it ({r1} {r2} {r3} {r4} {r5} {r6})");
+        bool r1 = AIMapWhy.Note(d, 1, false, AIMapWhy.Water) && d[1] == AIMapWhy.Water;
+        bool r2 = !AIMapWhy.Note(d, 1, false, AIMapWhy.Water) && d[1] == AIMapWhy.Water;
+        bool r3 = AIMapWhy.Note(d, 1, false, AIMapWhy.Object) && d[1] == AIMapWhy.Object;
+        bool r4 = AIMapWhy.Note(d, 1, true, AIMapWhy.Walk) && !d.ContainsKey(1);
+        bool r5 = !AIMapWhy.Note(d, 1, true, AIMapWhy.Walk) && !AIMapWhy.Note(d, 2, false, AIMapWhy.Unknown) && d.Count == 0;
+        bool r6 = AIMapWhy.Note(d, 3, false, AIMapWhy.Critter) && AIMapWhy.Note(d, 3, false, AIMapWhy.Unknown) && !d.ContainsKey(3);
+        var td = new Dictionary<int, byte>();
+        bool t1 = AIMapWhy.NoteTileset(td, 1, false, AIMapWhy.Wall, 3) && td[1] == 3;
+        bool t2 = !AIMapWhy.NoteTileset(td, 1, false, AIMapWhy.Wall, 3);
+        bool t3 = AIMapWhy.NoteTileset(td, 1, false, AIMapWhy.Root, 5) && td[1] == 5;
+        bool t4 = AIMapWhy.NoteTileset(td, 1, false, AIMapWhy.Water, 5) && !td.ContainsKey(1);
+        bool t5 = AIMapWhy.NoteTileset(td, 2, false, AIMapWhy.Wall, 0) && td[2] == 0 && AIMapWhy.NoteTileset(td, 2, true, AIMapWhy.Walk, 0) && !td.ContainsKey(2);
+        bool t6 = !AIMapWhy.NoteTileset(td, 3, false, AIMapWhy.Wall, AIMapWhy.UnknownTileset) && !td.ContainsKey(3);
+        Program.Check(r1 && r2 && r3 && r4 && r5 && r6 && t1 && t2 && t3 && t4 && t5 && t6,
+            $"MW5. Note and NoteTileset keep Wall/Root tilesets (including 0) and drop them on walkable, non-Wall/Root, or UnknownTileset");
 
-        // MW6 what opens out of view (사용자 결정 Q1·Q2 (나))
-        bool opens = AIMapWhy.OpensStale(AIMapWhy.Water) && AIMapWhy.OpensStale(AIMapWhy.Pit) && AIMapWhy.OpensStale(AIMapWhy.Lava)
-            && AIMapWhy.OpensStale(AIMapWhy.Wall) && AIMapWhy.OpensStale(AIMapWhy.Root) && AIMapWhy.OpensStale(AIMapWhy.Critter);
-        bool shut = !AIMapWhy.OpensStale(AIMapWhy.Object) && !AIMapWhy.OpensStale(AIMapWhy.Other) && !AIMapWhy.OpensStale(AIMapWhy.Unknown) && !AIMapWhy.OpensStale(AIMapWhy.Walk) && !AIMapWhy.OpensStale(77);
-        Program.Check(opens && shut && AIFillCross.StaleCost == AIFillCross.FillCost && AIFillCross.StaleCost == 4,
-            "MW6. out of view, remembered blocked, the layers walkable now: water · pit · lava · wall · big root (Q1 (나): 'it was no block, it can be dug') · critters (Q2 (나)) open at StaleCost = FillCost 4; an object, another layer, Unknown (an old memory) stay shut");
+        // MW6: FillKindFromWhy, HasTileset, and AIWFields RULE G registration
+        bool fkOk = AIMapWhy.FillKindFromWhy(AIMapWhy.Water) == FillKind.Water
+            && AIMapWhy.FillKindFromWhy(AIMapWhy.Pit) == FillKind.Pit
+            && AIMapWhy.FillKindFromWhy(AIMapWhy.Lava) == FillKind.Lava
+            && AIMapWhy.FillKindFromWhy(AIMapWhy.Wall) == FillKind.None
+            && AIMapWhy.FillKindFromWhy(AIMapWhy.Root) == FillKind.None
+            && AIMapWhy.FillKindFromWhy(AIMapWhy.Object) == FillKind.None
+            && AIMapWhy.FillKindFromWhy(AIMapWhy.Unknown) == FillKind.None
+            && AIMapWhy.HasTileset(AIMapWhy.Wall) && AIMapWhy.HasTileset(AIMapWhy.Root)
+            && !AIMapWhy.HasTileset(AIMapWhy.Water) && !AIMapWhy.HasTileset(AIMapWhy.Object);
+        bool wRegistered = AIWFields.Table.Any(line => line.StartsWith("AITravel.State.Tileset\tM\t", StringComparison.Ordinal))
+            && AIWFields.Table.Any(line => line.StartsWith("AITravel.State.OverGround\tM\t", StringComparison.Ordinal))
+            && AIWFields.Table.Any(line => line.StartsWith("AITravel.State.Why\tM\t", StringComparison.Ordinal));
+        Program.Check(fkOk && wRegistered,
+            "MW6. FillKindFromWhy/HasTileset pure rules and AIWFields.Table registers AITravel.State.Tileset/OverGround/Why as M");
 
-        // MW7 the size: one byte a tile
-        var big = new bool[46000]; var bs = new StringBuilder(big.Length);
-        for (int i = 0; i < big.Length; i++) { big[i] = i % 3 == 0; bs.Append(AIMapWhy.WriteChar(big[i], (byte)(i % 9))); }
-        string bigWhy = bs.ToString();
-        Program.Check(bigWhy.Length == big.Length && Encoding.UTF8.GetByteCount(bigWhy) == big.Length && AIMapWhy.Usable(bigWhy, big.Length) && !AIMapWhy.Usable(bigWhy, big.Length + 1),
-            "MW7. a 46,000-tile map's \"why\" is 46,000 bytes (one ASCII letter a tile, about +7.5% on the file)");
+        // MW7: Size bound — 1 ASCII byte per tile for both why and mat
+        var big = new bool[46000]; var bs = new StringBuilder(big.Length); var bm = new StringBuilder(big.Length);
+        for (int i = 0; i < big.Length; i++)
+        {
+            big[i] = i % 3 == 0;
+            byte k = big[i] ? AIMapWhy.Walk : (byte)(1 + i % 8);
+            bs.Append(AIMapWhy.WriteChar(big[i], k, big[i] && i % 9 == 0));
+            bm.Append(AIMapWhy.WriteTilesetChar(big[i], k, (byte)(i % 91)));
+        }
+        string bigWhy = bs.ToString(), bigMat = bm.ToString();
+        Program.Check(bigWhy.Length == big.Length && Encoding.UTF8.GetByteCount(bigWhy) == big.Length
+            && bigMat.Length == big.Length && Encoding.UTF8.GetByteCount(bigMat) == big.Length
+            && !bigWhy.Contains("\"") && !bigWhy.Contains("\\") && !bigMat.Contains("\"") && !bigMat.Contains("\\")
+            && AIMapWhy.Usable(bigWhy, big.Length) && AIMapWhy.Usable(bigMat, big.Length),
+            "MW7. 46,000-tile why and mat are 1 ASCII byte/tile each with 0 JSON escapes");
 
         Wiring();
     }
 
     static void Wiring()
     {
-        string tv = S("AITravel.cs"), tn = S("AITunnel.cs") + "\n" + S("AITunnel.Batch.cs") + "\n" + S("AITunnel.Job.cs"), ts = S("AITunnelSkill.cs"), dec = S("AIDecisions.cs"), g = S("AIFillCrossGame.cs"), fc = S("Core/AIFillCross.cs"), ga = S("AIBrain.Candidates.Gather.cs");
-        // 검수 중요 1·사소 1·2 (review.md): the pickup's dig plan over tiles only guessed open — the open way round (OpenOrStale with OpenPlanC, measured
-        // ahead), else the words of what the walk does (merge-search crossfill C11h runs both on the real plans); walk-only says such a tile shut; a
-        // leg's rest with one is planned again
-        int sa = ga.IndexOf("if (plan != null && plan.StaleOnly)", StringComparison.Ordinal);
-        Program.Check(sa > 0 && ga.Contains("foreach (var step in AheadOpen(t)) yield return step;   // (OpenPlanC's walk-only search, measured ahead)")
-            && ga.Contains("plan = TunnelPlan.OpenOrStale(plan, () => OpenPlanC(server, player, t, out _));")
-            && ga.Contains("desc = $\"걸어서 가 보기 — 떨어진 {it.id} x{it.amount} ({t.x},{t.y}) {it.dist:F1}칸. {plan.StaleWalkWords()}. 닿으면 주움")
-            && tn.Contains("public bool StaleOnly => staleOpen > 0 && walls.Count == 0 && fills.Count == 0;")
-            && tn.Contains("if (vf.StaleBlocked || walkOnly && vf.StaleOpen) hits.Add(vt);") && tn.Contains("if (f.StaleBlocked || walkOnly && f.StaleOpen) (frontStale")
-            && ts.Contains("foreach (var st in _plan.StaleTiles) if (left.Contains(st)) return false;"),
-            "MW9. 검수 중요 1: a pickup over tiles only guessed open is no '파 들어가기 … 열린 길 없음. 벽 0개' — the open way round (off's answer), else '걸어서 가 보기 … 아는 열린 길은 없음 …'; 사소 1·2: walk-only notes say such a tile shut, a leg's rest with one plans again (no 'blocked now')");
-        Program.Check(tv.Contains("public int version = 5;") && tv.Contains("public string why = \"\";")
-            && tv.Contains("public readonly Dictionary<AITravelRules.Cell, byte> Why = new Dictionary<AITravelRules.Cell, byte>();")
-            && tv.Contains("s.Map.Clear(); s.Why.Clear();")
-            && tv.Contains("AIMapWhy.Note(s.Why, c, d.walk[i], AIMapWhy.WhyAt(d.why, d.walk, i));")
-            && tv.Contains("why.Append(AIMapWhy.WriteChar(kv.Value, kv.Value || !s.Why.TryGetValue(kv.Key, out byte k) ? AIMapWhy.Unknown : k)); }") && tv.Contains("d.why = why.ToString();")
-            && tv.Contains("internal static byte MapWhy(int2 p)"),
-            "MW8a. AITravel: the reasons beside the map (cleared with it on another world), read from the file (Fill: an old / cut file none), saved as \"why\" (version 5), MapWhy for the planner");
+        string tv = S("AITravel.cs"), tn = S("AITunnel.cs") + "\n" + S("AITunnel.Batch.cs") + "\n" + S("AITunnel.Job.cs"), ts = S("AITunnelSkill.cs"), g = S("AIFillCrossGame.cs"), fc = S("Core/AIFillCross.cs"), mw = S("Core/AIMapWhy.cs"), wc = S("Core/AIWayRules.Cell.cs"), ga = S("AIBrain.Candidates.Gather.cs");
+
+        Program.Check(tv.Contains("public int version = 6;") && tv.Contains("public string why = \"\";") && tv.Contains("public string mat = \"\";")
+            && tv.Contains("public readonly Dictionary<AITravelRules.Cell, byte> Tileset = new Dictionary<AITravelRules.Cell, byte>();")
+            && tv.Contains("s.Map.Clear(); s.OverGround.Clear(); s.Why.Clear(); s.Tileset.Clear();")
+            && tv.Contains("if (!walk && why == AIMapWhy.Critter) { walk = true; why = AIMapWhy.Unknown; }")
+            && tv.Contains("s.Map[c] = walk; s.Grid.Set(c, walk && !og); s.MapRev++;")
+            && tv.Contains("AIMapWhy.NoteTileset(s.Tileset, c, walk, why, AIMapWhy.TilesetAt(d.mat, d.walk, why, i));")
+            && tv.Contains("d.mat = mat.ToString();")
+            && tv.Contains("internal static bool TryGetObservedTile(int2 p, out ObservedTile tile)")
+            && !tv.Contains("internal static byte MapTileset(")
+            && !tv.Contains("internal static bool IsWaterOverGround("),
+            "MW8a. AITravel v6 schema: Tileset dictionary, mat/water-over-ground persistence, Grid walk && !og, legacy 'C' migration, and unified TryGetObservedTile API");
+
         int obs = tv.IndexOf("internal static void ObserveView(", StringComparison.Ordinal), obsEnd = tv.IndexOf("private static void Save(State s)", StringComparison.Ordinal);
         string ov = obs >= 0 && obsEnd > obs ? tv.Substring(obs, obsEnd - obs) : "";
         Program.Check(ov.Contains("tr.Read(p, out var cell);") && !ov.Contains("tr.Walkable(p)") && !ov.Contains("OverGroundAt(")
-            && ov.Contains("bool objHere = !walk && objects.Contains(p) && !AIEdge.IsWalkDoorTile(p);")
-            && ov.Contains("AIMapWhy.Classify(false, objHere, objHere && AIObjects.CritterOnly(player, p), cell.HasWall, cell.HasRoot, cell.Top.tileType == PugTilemap.TileType.water, cell.Top.tileset, cell.Top.tileType == PugTilemap.TileType.pit)")
-            && ov.Contains("if (AIMapWhy.Note(s.Why, key, walk, why)) s.Dirty = true;") && !ov.Contains("AIFillCrossGame.WhyOn"),
-            "MW8b. ObserveView: one read of the tile gives the walk, water over ground and the reason; the reason is kept with or without the switch (Q4) — a reason alone changed marks the file dirty, nothing else");
-        Program.Check(tn.Contains("if (FillCaps.StaleWhy)") && tn.Contains("f.StaleWhy = mappedWhy ?? AITravel.MapWhy(t);")
-            && tn.Contains("if (AIWayRules.TryStaleOpen(f.StaleWhy, FillCaps, t.x, t.y, out int staleCost)) { f.StaleOpen = true; f.Cost = staleCost; }")
-            && tn.Contains("StaleWhy == other.StaleWhy && StaleOpen == other.StaleOpen")
-            && tn.Contains("var current = ReadFact(t, objBlocked, true, original.Mapped, original.StaleWhy);"),
-            "MW8c. ReadFact: with crossfill and mapwhy on, a tile remembered blocked out of view, its layers walkable now, opens at StaleCost when its reason opens and no base covers it; the validation reads it with the reason the plan read (as Mapped)");
-        Program.Check(tn.Contains("public bool Open => walls.Count == 0 && fills.Count == 0 && staleOpen == 0;")
-            && tn.Contains("if (walkOnly) { fact.Unknown = !f.Known; return f.Solid || f.StaleOpen ? -1 : f.Cost; }")
-            && tn.Contains("if (walkOnly) { if (visited.Add(t) && !f.Known) unknown++; return f.Solid || f.StaleOpen ? -1 : f.Cost; }")
-            && tn.Contains("if (known && f.StaleOpen) to.AddStale(t);")
-            && ts.Contains("if (_openIsEnough && !plan.partial && plan.staleOpen == 0) {"),
-            "MW8d. 검수 I2: a plan over a stale-open tile is no open way (Open false), walk-only searches never pass one, FillNext keeps them in route order, a way-opens walk does not end on one");
-        Program.Check(ts.Contains("{(plan.staleOpen > 0 ? $\", stale-open tiles {plan.staleOpen}\" : \"\")}") && tn.Contains("stale={n}{(why ? $\" open={opened}\" : \"\")} at=")
-            && tn.Contains("{(why ? $\" why={AIMapWhy.Letter(") && tn.Contains("bool why = batch.FillCaps.StaleWhy;")
-            && ts.Contains("StaleSeen(server, player, plan);") && ts.Contains("TUNNEL-STALE-SEEN to=(") && ts.Contains("if (last == null || last.staleOpen == 0 || ReferenceEquals(last, next)) return;"),
-            "MW8e. the lines: the plan line's stale-open tiles, TUNNEL-STALE's open= and why= with the switch on only (off: the line as before), TUNNEL-STALE-SEEN when a stale-open tile of the last plan was seen (none off)");
-        { int mwOb = ts.IndexOf("if (last == null || last.staleOpen == 0 || ReferenceEquals(last, next)) return;"); int mwOv = mwOb < 0 ? -1 : ts.IndexOf("AITravel.ObserveView(server, player, true);", mwOb); int mwMs = mwOb < 0 ? -1 : ts.IndexOf("byte m = AITravel.MapState(t);", mwOb);
-          Program.Check(mwOb >= 0 && mwOv > mwOb && mwMs > mwOv, "MW8g. 실기 조사 1″ (review-3 사소): StaleSeen records the view from where the body stands before it counts opened / missed (a tile walkable now is never counted missed)"); }
-        Program.Check(!dec.Contains("mapwhy.") && g.Contains("caps.StaleWhy = true;") && fc.Contains("public bool StaleWhy;"),
-            "MW8f. no mapwhy switch: every capture says StaleWhy; it reaches the planner only through the batch's caps");
+            && ov.Contains("bool blockedObj = objects.Contains(p) && !AIEdge.IsWalkDoorTile(p) && !AIObjects.CritterOnly(player, p);")
+            && ov.Contains("bool walk = cell.Walkable && !blockedObj;")
+            && ov.Contains("bool og = walk && cell.HasWater && !cell.HasBridge;")
+            && ov.Contains("bool ogChanged = og ? s.OverGround.Add(key) : s.OverGround.Remove(key);")
+            && ov.Contains("bool whyChanged = AIMapWhy.Note(s.Why, key, walk, why);")
+            && ov.Contains("bool tsChanged = AIMapWhy.NoteTileset(s.Tileset, key, walk, why, ts);")
+            && ov.Contains("if (mapChanged || ogChanged) { s.Grid.Set(key, walk && !og); s.AnalysisDirty = true;")
+            && ov.Contains("if (mapChanged || ogChanged || whyChanged || tsChanged) { s.Dirty = true; s.MapRev++; }"),
+            "MW8b. ObserveView records CritterOnly as walk=true, updates Grid with walk && !og, and invalidates MapRev on map/og/why/tileset changes");
+
+        string all = tn + "\n" + ts + "\n" + g + "\n" + fc + "\n" + mw + "\n" + wc + "\n" + ga;
+        Program.Check(!all.Contains("StaleOpen") && !all.Contains("StaleBlocked") && !all.Contains("TUNNEL-STALE")
+            && !all.Contains("StaleSeen") && !all.Contains("StaleWhy") && !all.Contains("TryStaleOpen")
+            && !all.Contains("IsStaleBlockedReason") && !all.Contains("OpensStale") && !all.Contains("StaleCost")
+            && !all.Contains("StaleOnly") && !all.Contains("OpenOrStale") && !all.Contains("StaleWalkWords")
+            && !all.Contains("WithoutStaleWhy") && !all.Contains("staleOpen"),
+            "MW8c. all StaleOpen / TUNNEL-STALE / OpensStale / TryStaleOpen / StaleCost paths removed");
     }
 }

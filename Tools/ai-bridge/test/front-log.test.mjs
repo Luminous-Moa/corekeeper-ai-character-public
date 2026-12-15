@@ -27,7 +27,7 @@ test('replay, frequency and cost distinguish generation from lookup in both form
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'front-log-'));
   t.after(() => fs.rmSync(out, { recursive: true, force: true }));
   const text = '@Claude hello';
-  const report = { trigger: 'host_said', chat: [{ from: 'Host', host: true, new: true, text }] };
+  const report = { wake: { trigger: 'host_said' }, timeline: [{ kind: 'chat', id: 1, ago_s: 0, who: 'Host', host: true, to_me: true, text }] };
   const original = { brief: '', turn: '' };
   const p = { original, frozen: '', name: 'Claude', body: { report },
     ctx: { store: { rows: () => [], meta: () => ({ hostName: 'Host' }) }, play: 100, game: null, view: null },

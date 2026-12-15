@@ -18,7 +18,7 @@ import { reportTurn } from './recall-loop.mjs';
 import { listItems } from './select-report.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const LIST_IDS = new Set(['chat', 'events', 'recent_fights', 'recent_downs', 'chests', 'places', 'exp.recent', 'exp.by_goal', 'exp_field']);
+const LIST_IDS = new Set(['chat', 'recent_fights', 'recent_downs', 'chests', 'places', 'exp.recent', 'exp.by_goal', 'exp_field']);
 
 // Matches select.mjs asOfSec priority: positive finite report_unix wins, then legacy c.now, c.recvAt (ms), then --now.
 export function replayNowSec(c, nowFallback = null) {
@@ -120,12 +120,16 @@ function main() {
     for (const k of ['stock_warning', 'goal_facts_warning', 'events_facts_warning', 'gear_facts_warning', 'vitals_facts_warning', 'world_facts_warning', 'obs_facts_warning']) {
       if (s.log[k]) sideWarnings[k] = s.log[k];
     }
-    const row = { id: c.id, trigger: report.trigger, full, sent: brief.length + turn.length, brief: brief.length, turn: turn.length, head: s.log.brief_head_chars, facts: s.log.facts, fact_chars: s.log.fact_chars, ms: s.log.ms, cuts: s.log.cuts, dropped: s.log.dropped, stops: s.log.stops, closed: s.log.closed,
+    const row = { id: c.id, trigger: report.wake?.trigger, full, sent: brief.length + turn.length, brief: brief.length, turn: turn.length, head: s.log.brief_head_chars, facts: s.log.facts, fact_chars: s.log.fact_chars, ms: s.log.ms, cuts: s.log.cuts, dropped: s.log.dropped, stops: s.log.stops, closed: s.log.closed,
       ...(Object.keys(sideWarnings).length ? { side_warnings: sideWarnings } : {}),
       brief_head: s.brief ? s.brief.slice(0, s.log.brief_head_chars) : null };
     if (g) { row.must = g.must.size; row.missed = [...g.must].filter((u) => !has(u)); row.help = g.help.size; row.helpKept = [...g.help].filter(has).length; }
     rows.push(row);
-    if (s.facts) factsOut.push(`--- ${c.id} ${row.trigger} | order: ${report.host_order?.text || ''} (${report.host_order?.state || ''}) | open: ${(report.host_orders_open || []).map((o) => o.text).join(' / ')} | goal: ${report.goal_now?.text || ''} | running: ${report.experience?.running || ''} | bag: ${JSON.stringify(report.me?.bag || {})}`, ...s.facts.split('\n').slice(1));
+    const work = report.state?.work || {}, bodyState = report.state?.body || {};
+    const orders = Array.isArray(work.host_orders) ? work.host_orders : [];
+    const activeOrder = orders.find((o) => o?.active) || orders[0] || null;
+    const otherOrders = orders.filter((o) => o && o !== activeOrder);
+    if (s.facts) factsOut.push(`--- ${c.id} ${row.trigger} | order: ${activeOrder?.text || ''} (${activeOrder?.state || ''}) | open: ${otherOrders.map((o) => o.text).join(' / ')} | goal: ${work.goal_now?.text || ''} | running: ${work.goal_now?.running || ''} | bag: ${JSON.stringify(bodyState.me?.bag || {})}`, ...s.facts.split('\n').slice(1));
     if (show.has(c.id)) { console.log(`\n===== ${c.id} (${row.trigger}) ${row.full} -> ${row.sent} chars`); console.log(JSON.stringify(s.log)); console.log(s.facts || '(no facts)'); }
   }
   const avg = (f) => Math.round(rows.reduce((a, r) => a + f(r), 0) / rows.length);

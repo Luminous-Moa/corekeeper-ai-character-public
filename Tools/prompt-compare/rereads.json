@@ -24,8 +24,8 @@
           "anchors": [
             "const idsIn = (game, txt) => (String(txt).match(/[A-Z][A-Za-z0-9]{2,}/g) || [])",
             "for (const m of t.matchAll(/[A-Z][A-Za-z0-9]{2,}/g))",
-            "const modTexts = (r) => [r.can_do, r.maintenance_observation, r.gear_alert",
-            "const seen = [...idsIn(game, J([r.me?.bag, r.me?.hand, r.inventory_actions]))"
+            "const modTexts = (r) => [",
+            "const seen = [...idsIn(game, J([body.me?.bag, body.me?.hand, body.inventory_actions]))"
           ]
         },
         {
@@ -347,8 +347,8 @@
         {
           "file": "Tools/ai-bridge/plan.mjs",
           "anchors": [
-            "const lastRejected = String(report.last_answer_rejected || '');",
-            "(report.trigger === 'retry' && lastRejected.includes(CAP_WORDS))"
+            "const lastRejected = tl",
+            "(trig === 'retry' && lastRejected.includes(CAP_WORDS))"
           ]
         }
       ],
@@ -596,6 +596,8 @@
     {
       "id": "R30",
       "group": "R",
+      "absent": true,
+      "why": "endedFarmStep reads goal_facts v6 last.{do,mode,item,where,outcome,in_timeline} directly without parsing report text or why_ended",
       "files": [
         {
           "file": "Tools/ai-bridge/fail-recheck.mjs",
@@ -748,7 +750,7 @@
         {
           "file": "Tools/ai-bridge/select-brief.mjs",
           "anchors": [
-            "const t = J([r.host_order, r.host_orders_open, r.goal_now, r.goal, r.last_ended",
+            "const t = J([work.host_orders, work.goal_now, work.plan, tl]);",
             "/maintain|수리|업그레이드|repair|upgrade|부서|닳|분해|salvage|폐품|ScrapPart/i.test(hostSpeech)",
             "/cook|요리|솥/i.test(t)"
           ]
@@ -774,7 +776,7 @@
         {
           "file": "Tools/ai-bridge/select-retrieve.mjs",
           "anchors": [
-            "const said = J([r.goal?.text, r.goal_now?.text, r.last_ended?.text, r.plan",
+            "const said = J([work.goal_now?.text, work.goal_now?.running, work.plan, ...tl]);",
             "for (const [re, g] of table.templateRe) if (re.test(said))"
           ]
         }
@@ -808,15 +810,16 @@
     {
       "id": "W4",
       "group": "W",
+      "absent": true,
+      "why": "9b-2 B1: fail-recheck 노출 판정을 구조적 fail_refs·wm:<id> 전달 집합 대조(K3/N14)로 전환하고 글 비교(present/presentOne/facilityPresent/shownStep)·stripFarmTileFails·withoutFarmSummaries 제거",
       "files": [
         {
           "file": "Tools/ai-bridge/fail-recheck.mjs",
           "anchors": [
-            "return group.facility ? facilityPresent(String(text || ''), group, latest.row) : presentOne(String(text || ''), latest);",
+            "return presentOne(stripPeerCarriedLines(raw), latest);",
             "const head = shapeNum(String(f.row.why || '').split('(')[0].trim());",
-            "const seen = new Set(groups.filter(g => present(turn0ForPresent, g)));",
-            "const fresh = groups.filter(g => !seen.has(g));",
-            "const left = groups.filter(g => selected.has(g));"
+            "const seen = new Set(groups.filter(g => isPresent(g)));",
+            "const seen = new Set(groups.filter(g => present(turn0ForPresent, g)));"
           ]
         }
       ],
@@ -1339,7 +1342,7 @@
       "fn": "AILife.OnGoalChanged",
       "file": "Assets/AIPlayerSpike/Scripts/AILife.cs",
       "anchors": [
-        "s.ResultFact = null; s.ResultRun = 0; s.ResultUnix = 0; s.ResultGoalRev = -1;",
+        "s.ResultFact = null; s.ResultRun = 0; s.ResultUnix = 0; s.ResultTimelineSeq = 0; s.ResultGoalRev = -1;",
         "public static void OnGoalChanged() { Sync(); }"
       ],
       "call": {
@@ -1699,15 +1702,15 @@
       "row": 18,
       "how": "G",
       "fn": "AISmelt.KnownStations",
-      "file": "Assets/AIPlayerSpike/Scripts/AISmelt.cs",
+      "file": "Assets/AIPlayerSpike/Scripts/AISmelt.Read.cs",
       "anchors": [
-        "S.seen[seen.view.Key] = seen.view;",
-        "AISmeltRules.Watch(WatchOf(seen.view.Key), seen.view, now);"
+        "S.seen[view.Key] = view;",
+        "AISmeltRules.Watch(WatchOf(view.Key), view, now);"
       ],
       "call": {
         "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
         "anchors": [
-          "F.Stations = AISmelt.KnownStations(server, player);"
+          "F.Stations = AISmelt.KnownStations(server, player, record: true, reuseBaseFresh: true);"
         ]
       },
       "what": "S.seen·멈춤 감시(Watch) 갱신 — can_do.smelt(CanDoJson → KnownStations)"
@@ -1717,10 +1720,10 @@
       "row": 18,
       "how": "gone",
       "fn": "AISmelt.InView",
-      "file": "Assets/AIPlayerSpike/Scripts/AISmelt.cs",
+      "file": "Assets/AIPlayerSpike/Scripts/AISmelt.Read.cs",
       "anchors": [
-        "S.seen[seen.view.Key] = seen.view;",
-        "AISmeltRules.Watch(WatchOf(seen.view.Key), seen.view, now);"
+        "S.seen[view.Key] = view;",
+        "AISmeltRules.Watch(WatchOf(view.Key), view, now);"
       ],
       "what": "같은 화로 다시 보기 — 없앰: smelt_stations도 F.Stations(첫 InView)를 그림",
       "removed": true
@@ -1836,7 +1839,7 @@
       "call": {
         "file": "Assets/AIPlayerSpike/Scripts/AIReportGather.cs",
         "anchors": [
-          "AIShare.TeamGather(F.ReportId, out F.TeamShown, out F.TeamNames)"
+          "AIShare.TeamGather(F.ReportId, out F.TeamShown, out F.TeamNames, F.BaseFurnaces, reportNowMs, F.ReportShareEvals)"
         ]
       },
       "what": "NoteShown(뒤 place 검사가 읽음)"
@@ -2406,7 +2409,7 @@
     },
     {
       "id": "E18a",
-      "at": "AISmelt.KnownStations(server, player);",
+      "at": "AISmelt.KnownStations(server, player, record: true, reuseBaseFresh: true);",
       "bunch": ":185"
     },
     {
@@ -2415,7 +2418,7 @@
     },
     {
       "id": "E21",
-      "at": "AIShare.TeamGather(F.ReportId, out F.TeamShown, out F.TeamNames);"
+      "at": "AIShare.TeamGather(F.ReportId, out F.TeamShown, out F.TeamNames, F.BaseFurnaces, reportNowMs, F.ReportShareEvals);"
     },
     {
       "id": "G3a",

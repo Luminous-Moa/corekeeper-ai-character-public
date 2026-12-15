@@ -251,10 +251,13 @@ public static class ReportVitalsTests
 
         Program.Check(combat.Contains("TrackHp(h.health, now);") && combat.Contains("public static List<string> RecentDowns(int n)"),
             "RV5-21 AICombat.cs tracks HP on Tick and preserves RecentDowns(int n)");
-        Program.Check(!planner.Contains("_hpSeen") && !planner.Contains("_hpSince") && planner.Contains("\\\"vitals_facts\\\":{AIReportVitals.BridgeJson(built.Vitals, AIPlanReport.EscOf)}"),
+        Program.Check(!planner.Contains("_hpSeen") && !planner.Contains("_hpSince")
+            && planner.Contains("AIReportVitals.BridgeJson(built.Vitals, AIPlanReport.EscOf)")
+            && planner.Contains("\\\"vitals_facts\\\":{vitalsFactsJson}"),
             "RV5-22 AIPlanner.cs removes _hpSeen/_hpSince and sends body.vitals_facts v1");
-        Program.Check(gather.Contains("F.CanRecoverGrave = AIGrave.CanDo(server);") && !report.Contains("AIGrave.CanDo(") && report.Contains("f.Vitals.CanRecoverGrave"),
-            "RV5-23 can_do.recover_grave uses single Gather snapshot F.CanRecoverGrave");
+        string fz = Src("Core/AIReportFourZone.cs");
+        Program.Check(gather.Contains("F.CanRecoverGrave = AIGrave.CanDo(server);") && !report.Contains("AIGrave.CanDo(") && fz.Contains("input.Vitals != null && input.Vitals.CanRecoverGrave"),
+            "RV5-23 can_do.recover_grave uses single Gather snapshot F.CanRecoverGrave in 4-zone render");
         Program.Check(vrep.Contains("AIGraveAsk.MarkCarried(S.Asks);") && !vfacts.Contains("AIExperience.") && vfacts.IndexOf("DownLogFor(", vfacts.IndexOf("VitalsFactsGather(", StringComparison.Ordinal), StringComparison.Ordinal) < 0,
             "RV5-24 MarkCarried runs in SettleAsks; VitalsFactsGather never calls AIExperience or DownLogFor");
     }

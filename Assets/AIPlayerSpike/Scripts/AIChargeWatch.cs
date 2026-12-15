@@ -23,13 +23,26 @@ using UnityEngine;
 
 public static class AIChargeWatch
 {
-    // Measured prediction profile for charging enemies.
-    public static bool IsCharger(ObjectID id) => id == ObjectID.MushroomBrute;
+    // Watches every non-boss entity with ChargeAttackStateCD within WatchTiles.
+    public static bool IsCharger(EntityManager em, Entity e, ObjectID id) => !AICombatSense.IsBossEntity(em, e, id);
     // (live-2d1a-2 결함 B: the end line's HIT is AICombatCommit.WatchHit on one frame's drop — MinHit 1 counted hunger)
+
+    private static CommitProfile ProfileOf(ObjectID id, int variation)
+    {
+        try
+        {
+            if (AIGameFacts.Monster((int)id, variation, out var gm) == GameFactsHit.Found && gm != null)
+                return CommitProfile.FromFacts(gm);
+        }
+        catch { }
+        return CommitProfile.Brute;
+    }
+
+    private static float VulnDuration(CommitProfile p) => p != null ? (p.Vulnerable > 0f ? p.Vulnerable : p.CollidePause) : AIChargeMath.Vulnerable;
 
     private sealed class Brute
     {
-        public Entity e; public int idx;
+        public Entity e; public int idx; public CommitProfile profile = CommitProfile.Brute;
         public ChargePhase phase = ChargePhase.Other; public uint phaseTick; public bool seenStart;
         public uint connectTick; public uint exitTick; public bool exited;
         public int chargeN; public float antStart = -1f; public Entity target = Entity.Null; public int targetHp0 = -1;
@@ -42,6 +55,7 @@ public static class AIChargeWatch
     }
 
     private static readonly Dictionary<Entity, Brute> _brutes = new Dictionary<Entity, Brute>();
+    private static readonly List<Entity> _gone = new List<Entity>();
     private static int _frame = -1;
     private static uint _tick; private static float _rate = 20f;
     private static World _world;
@@ -56,7 +70,7 @@ public static class AIChargeWatch
     public static void Reset(string why)
     {
         if (_brutes.Count > 0) using (AIAgent.Enter(null)) MLog($"CHARGE watch reset ({why}): forgot {_brutes.Count} charger(s)");
-        _brutes.Clear(); _frame = -1; _tick = 0; _world = null;
+        _brutes.Clear(); _gone.Clear(); _frame = -1; _tick = 0; _world = null;
     }
 
     // Once per frame, from the decision loop of a character whose AI is on (AIBrain.Tick).
@@ -90,27 +104,31 @@ public static class AIChargeWatch
         {
             foreach (var e in ents)
             {
-                if (!IsCharger(em.GetComponentData<ObjectDataCD>(e).objectID)) continue;
                 var pos = em.GetComponentData<LocalTransform>(e).Position;
-                if (!AIChargeMath.Watched(new V2(pos.x, pos.z), _ais)) continue;   // far from every AI: not read (forgotten below)
-                if (!_brutes.TryGetValue(e, out var b)) { b = new Brute { e = e, idx = e.Index }; _brutes[e] = b; }
+                if (!AIChargeMath.Watched(new V2(pos.x, pos.z), _ais)) continue;
+                var od = em.GetComponentData<ObjectDataCD>(e);
+                if (!_brutes.TryGetValue(e, out var b))
+                {
+                    if (!IsCharger(em, e, od.objectID)) continue;
+                    b = new Brute { e = e, idx = e.Index, profile = ProfileOf(od.objectID, od.variation) };
+                    _brutes[e] = b;
+                }
                 b.lastSeenFrame = (uint)_frame;
                 Sample(em, b, tick, now, simNow, clock, lag);
             }
         }
         if (_brutes.Count > 0)
         {
-            var gone = new List<Entity>();
-            // not read this frame: a brute far from every camera is disabled by the game now and then (it comes back with
-            // the same entity), so only a destroyed or dead one, or one that is no longer near any AI, is forgotten
+            _gone.Clear();
+            // Forget only destroyed, dead, or out-of-range chargers so temporarily disabled entities keep their state.
             foreach (var kv in _brutes)
             {
                 if (kv.Value.lastSeenFrame == (uint)_frame) continue;
                 bool dead = !em.Exists(kv.Key) || (em.HasComponent<HealthCD>(kv.Key) && em.GetComponentData<HealthCD>(kv.Key).health <= 0);
                 bool far = !dead && em.HasComponent<LocalTransform>(kv.Key) && !AIChargeMath.Watched(new V2(em.GetComponentData<LocalTransform>(kv.Key).Position.x, em.GetComponentData<LocalTransform>(kv.Key).Position.z), _ais);
-                if (dead || far) gone.Add(kv.Key);
+                if (dead || far) _gone.Add(kv.Key);
             }
-            foreach (var g in gone)
+            foreach (var g in _gone)
             {
                 using (AIAgent.Enter(null)) MLog($"CHARGE e={_brutes[g].idx} {(em.Exists(g) && !(em.HasComponent<HealthCD>(g) && em.GetComponentData<HealthCD>(g).health <= 0) ? $"left the watch (farther than {AIChargeMath.WatchTiles:F0} tiles from every AI)" : "gone (dead or removed)")}; charges {_brutes[g].chargeN}");
                 _brutes.Remove(g);
@@ -139,36 +157,44 @@ public static class AIChargeWatch
         {
             case ChargeAttackInternalState.ChargeAnticipation:
             case ChargeAttackInternalState.StartCharging: ph = ChargePhase.Anticipation; break;
-            case ChargeAttackInternalState.Charging: ph = ChargePhase.Charging; break;
+            case ChargeAttackInternalState.Charging:
+            case ChargeAttackInternalState.EndOfChargeAnticipation:
+            case ChargeAttackInternalState.EndOfChargeAttack: ph = ChargePhase.Charging; break;
             case ChargeAttackInternalState.PendingCollided:
             case ChargeAttackInternalState.End:
             case ChargeAttackInternalState.LeaveState: ph = c.chargeConnected ? ChargePhase.Vulnerable : ChargePhase.Recover; break;
             default: ph = ChargePhase.Other; break;
         }
-        if (c.cooldownTimer.isRunning)   // clockfix 검수 S2: read before the phase change so the CHARGE line shows it
+        if (c.cooldownTimer.isRunning)
         {
             try { b.cdLeft = c.cooldownTimer.GetRemainingTime(simNow); } catch { b.cdLeft = -1f; }
         }
         if (math.lengthsq(c.targetDirection.xz) > 1e-6f) b.dir = c.targetDirection;
         bool first = !b.seenStart;
-        if (first) { b.seenStart = true; b.phase = ph; b.phaseTick = tick; }
+        if (first)
+        {
+            b.seenStart = true; b.phase = ph; b.phaseTick = tick;
+            if (ph == ChargePhase.Anticipation || ph == ChargePhase.Charging) BeginCharge(em, b, c, now);
+        }
         if (ph != b.phase)
         {
             var old = b.phase;
             b.phase = ph; b.phaseTick = tick;
-            if (ph == ChargePhase.Anticipation)
-            {
-                b.chargeN++; b.antStart = now; b.antPos = b.pos; b.target = c.targetEntity; b.picks.Clear(); b.firstMove = -1f; b.connectRun = -1f;
-                b.targetHp0 = b.target != Entity.Null && em.Exists(b.target) && em.HasComponent<HealthCD>(b.target) ? em.GetComponentData<HealthCD>(b.target).health : -1;
-                b.targetHpLast = b.targetHp0; b.hitDrop = 0; b.hitSeen = false;
-            }
+            if (ph == ChargePhase.Anticipation) BeginCharge(em, b, c, now);
             if (ph == ChargePhase.Vulnerable && old != ChargePhase.Vulnerable) { b.connectTick = tick; b.connectRun = math.distance(b.pos.xz, b.antPos.xz); }
             if (ph == ChargePhase.Ready && old != ChargePhase.Ready) { b.exitTick = tick; b.exited = true; End(em, b, old, now); }
             Log(em, b, old, ph, c, hp, now, clock, lag);
         }
         if (b.hp >= 0 && hp != b.hp)
-            MLog($"BRUTE-HP e={b.idx} {b.hp}->{hp} vuln={(maxDmg == 0 ? 1 : 0)} phase={ph}{(ph == ChargePhase.Vulnerable ? $" vulnLeft={math.max(0f, AIChargeMath.Vulnerable - Seconds(tick - b.connectTick)):F2}" : "")} charge#{b.chargeN}");
+            MLog($"BRUTE-HP e={b.idx} {b.hp}->{hp} vuln={(maxDmg == 0 ? 1 : 0)} phase={ph}{(ph == ChargePhase.Vulnerable ? $" vulnLeft={math.max(0f, VulnDuration(b.profile) - Seconds(tick - b.connectTick)):F2}" : "")} charge#{b.chargeN}");
         b.hp = hp; b.maxDmg = maxDmg;
+    }
+
+    private static void BeginCharge(EntityManager em, Brute b, ChargeAttackStateCD c, float now)
+    {
+        b.chargeN++; b.antStart = now; b.antPos = b.pos; b.target = c.targetEntity; b.picks.Clear(); b.firstMove = -1f; b.connectRun = -1f;
+        b.targetHp0 = b.target != Entity.Null && em.Exists(b.target) && em.HasComponent<HealthCD>(b.target) ? em.GetComponentData<HealthCD>(b.target).health : -1;
+        b.targetHpLast = b.targetHp0; b.hitDrop = 0; b.hitSeen = false;
     }
 
     private static string Name(EntityManager em, Entity e)
@@ -214,9 +240,11 @@ public static class AIChargeWatch
         v.aimAtMe = b.target == player && (b.phase == ChargePhase.Anticipation || b.phase == ChargePhase.Charging);
         v.capKnown = b.maxDmg >= 0; v.capOff = b.maxDmg == 0;
         v.targetsOther = b.curTargetPlayer && b.curTarget != player;   // review-2d1a-3 확인 2: it aims at the host or a mate   // 2d-1a (design-2d.md H3): the strike gate is what the game itself reads
-        if (b.phase == ChargePhase.Vulnerable) v.vulnLeft = math.max(0f, AIChargeMath.Vulnerable - Seconds(_tick - b.connectTick));
+        var prof = b.profile ?? CommitProfile.Brute;
+        float vulnDur = VulnDuration(prof);
+        if (b.phase == ChargePhase.Vulnerable) v.vulnLeft = math.max(0f, vulnDur - Seconds(_tick - b.connectTick));
         if (b.phase == ChargePhase.Recover) v.recoverLeft = math.max(0f, 1.6f - el);
-        if (b.phase == ChargePhase.Ready) v.cooldownLeft = b.exited ? math.max(0f, AIChargeMath.CooldownAfter - Seconds(_tick - b.exitTick)) : (b.cdRunning ? math.max(0f, b.cdLeft) : -1f);
+        if (b.phase == ChargePhase.Ready) v.cooldownLeft = b.exited ? math.max(0f, prof.CooldownAfter - Seconds(_tick - b.exitTick)) : (b.cdRunning ? math.max(0f, b.cdLeft) : -1f);
         return v;
     }
 

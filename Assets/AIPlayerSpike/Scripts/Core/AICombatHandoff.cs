@@ -69,7 +69,7 @@ public static class AICombatHandoff
 {
     // the categories the script takes at this stage (2c-p)
     // P2 (전투 전종 설계 3.3 J): ⑦b too — the jump body (Core/AICombatJump.cs) takes a kind whose only attack is a jump
-    public static bool ScriptTakes(CombatFightCategory c, bool commitKnown = false) => c == CombatFightCategory.Melee1 || c == CombatFightCategory.NoWeapon || c == CombatFightCategory.RangedOnly || c == CombatFightCategory.MagicOnly || c == CombatFightCategory.Charge && commitKnown || c == CombatFightCategory.Jump || c == CombatFightCategory.Ranged || c == CombatFightCategory.ManyRanged;   // ⑥r: 여러 마리 원거리
+    public static bool ScriptTakes(CombatFightCategory c, bool commitKnown = false) => c == CombatFightCategory.Melee1 || c == CombatFightCategory.NoWeapon || c == CombatFightCategory.RangedOnly || c == CombatFightCategory.MagicOnly || c == CombatFightCategory.Charge && commitKnown || c == CombatFightCategory.Jump || c == CombatFightCategory.Ranged || c == CombatFightCategory.ManyRanged;
 
     // Name-based boss fallback for ambiguous/part ids lacking a Boss record flag.
     public static bool IsBossName(string name) => !string.IsNullOrEmpty(name) && name.IndexOf("Boss", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -111,7 +111,7 @@ public static class AICombatHandoff
         }
     }
 
-    // Categories with a fighting body (OtherKind / UnknownKind share the common Many/Guess body; bosses never fight on).
+    // Categories with a fighting body (OtherKind / UnknownKind share the common Many/Guess body).
     public static bool HasBody(CombatFightCategory c)
     {
         switch (c)

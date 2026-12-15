@@ -41,9 +41,8 @@ export function firstJson(text) {
 // None given: the turn is the same bytes as before.
 export function reportTurn(b, { index = '', prefetched = '', searchNote = '', facts = '', lead = '', numberLast = false, lasting = '' } = {}) {
   const num = `보고 번호 ${b.report_id}, 목표 수정 번호 ${b.goal_rev}.`;
-  // unusedfix-8 (sim-tidyask.md 변형 B, cause-8 1-4): a report with tidy_ask (bag / soon and / or gear) gets one line after the "for" line
-  // asking for the stash / gear answer fields; none without tidy_ask (the same bytes as before; brief.md unchanged)
-  const ta = b.report?.tidy_ask;
+  // A report with state.body.tidy_ask (bag/soon and/or gear) adds one line after the "for" line asking for stash/gear fields.
+  const ta = b.report?.state?.body?.tidy_ask;
   const tBag = !!(ta && (ta.bag || ta.soon)), tGear = !!(ta && ta.gear && (!Array.isArray(ta.gear) || ta.gear.length));
   const tidy = tBag || tGear ? `이번 보고에 tidy_ask가 있으니 답에 ${[tBag && '"stash"(tidy_ask.bag·soon의 물건마다)', tGear && '"gear"(tidy_ask.gear의 u번호마다 keep|share|unused)'].filter(Boolean).join('·')}도 넣는다.` : null;
   return [
@@ -114,6 +113,7 @@ export async function recallLoop({
     s = Math.floor(s);
     if (s < minCallSec) { deadlineHit = true; return out({ error: 'timeout', detail: `판단 마감(${Math.round(deadlineMs / 1000)}초)까지 남은 시간이 모자람` }); }
     const turn = composeTurn(baseTurn, rounds, { searchesLeft, budget, forceFinal, forceWhy });
+    for (const rd of rounds) rd.sent = true;
     const r = await chat(turn, s);
     calls.push({ ms: r.ms, ok: r.ok, timeoutSec: s, chars: turn.length, usage: r.usage || null });
     if (aborted()) return out({ error: 'aborted', detail: '모드가 연결을 끊음', last: r });
@@ -138,7 +138,7 @@ export async function recallLoop({
     if (why) { forceFinal = true; forceWhy = why; if (!noSearch && searchesLeft <= 0) capHit = true; continue; }
     const t0 = now();
     const res = runQueries(a.recall, { maxQ });
-    rounds.push({ request: a.recall, result: res.text, log: res.log, ms: now() - t0, why: typeof a.why === 'string' ? a.why : '' });
+    rounds.push({ request: a.recall, result: res.text, log: res.log, ms: now() - t0, why: typeof a.why === 'string' ? a.why : '', failRefs: Array.isArray(res.failRefs) ? res.failRefs : [], sent: false });
     searchesLeft--;
   }
 }

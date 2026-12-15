@@ -13,6 +13,7 @@ internal sealed class InFlightReport
     public UnityWebRequest Req;
     public int ReportId;
     public long BuiltUnix;                // 구간 경계 후보 시각 (UTC Unix, Gather F.Unix)
+    public long TimelineSeqAtGather;      // Gather 끝 시점 AITimelineSeq.Current() 스냅숏
     public int Rev, Downs, OrderSeq;
     public string Trigger = "", PlanSource;
     public AIGoal Goal;
@@ -217,7 +218,14 @@ public static partial class AIPlanner
             double cpu1 = AISysProbe.ThreadCpuMs();
             string buildExtra = AIBuildLap.SentExtra(reportMs, cpu0 < 0 || cpu1 < 0 ? -1 : cpu1 - cpu0, GC.CollectionCount(0) - g0, GC.CollectionCount(1) - g1, GC.CollectionCount(2) - g2, AIPlanReport.Lap.Top(3));
             int rev = AIBrain.GoalRevision;
-            string body = $"{{\"member\":\"{AIAgent.Cur.Id}\",\"world\":\"{AIPlayerSpikeMod.WorldId}\",\"report_id\":{rid},\"goal_rev\":{rev},\"goal_facts\":{AIReportGoal.BridgeJson(built.Goal, AIPlanReport.EscOf)},\"events_facts\":{AIReportEvents.BridgeJson(built.EventsFacts, built.ChatFacts, AIPlanReport.EscOf)},\"gear_facts\":{AIReportGear.BridgeJson(built.Gear, AIPlanReport.EscOf)},\"vitals_facts\":{AIReportVitals.BridgeJson(built.Vitals, AIPlanReport.EscOf)},\"world_facts\":{AIReportWorld.BridgeJson(built.World, AIPlanReport.EscOf)},\"obs_facts\":{AIReportObs.BridgeJson(built.Obs, AIPlanReport.EscOf)},\"report_unix\":{built.Unix},\"report\":{report},\"stock\":{AIReportStock.BridgeJson(built.Stock)}}}";
+            string goalFactsJson = AIReportGoal.BridgeJson(built.Goal, AIPlanReport.EscOf, built.Exposure);
+            string eventsFactsJson = AIReportEvents.BridgeJson(built.EventsFacts, built.ChatFacts, AIPlanReport.EscOf);
+            string gearFactsJson = AIReportGear.BridgeJson(built.Gear, AIPlanReport.EscOf);
+            string vitalsFactsJson = AIReportVitals.BridgeJson(built.Vitals, AIPlanReport.EscOf);
+            string worldFactsJson = AIReportWorld.BridgeJson(built.World, AIPlanReport.EscOf, built.Exposure?.FilteredExpRecentFacts);
+            string obsFactsJson = AIReportObs.BridgeJson(built.Obs, AIPlanReport.EscOf);
+            string stockJson = AIReportStock.BridgeJson(built.Stock, !built.TeamSucceeded);
+            string body = $"{{\"member\":\"{AIAgent.Cur.Id}\",\"world\":\"{AIPlayerSpikeMod.WorldId}\",\"report_id\":{rid},\"goal_rev\":{rev},\"goal_facts\":{goalFactsJson},\"events_facts\":{eventsFactsJson},\"gear_facts\":{gearFactsJson},\"vitals_facts\":{vitalsFactsJson},\"world_facts\":{worldFactsJson},\"obs_facts\":{obsFactsJson},\"report_unix\":{built.Unix},\"report\":{report},\"stock\":{stockJson}}}";
             req = new UnityWebRequest(BridgeUrl + "/v1/plan", "POST");
             req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(body));
             req.downloadHandler = new DownloadHandlerBuffer();
@@ -234,6 +242,7 @@ public static partial class AIPlanner
                 Req = req,
                 ReportId = rid,
                 BuiltUnix = built.Unix,
+                TimelineSeqAtGather = built.TimelineSeqAtGather,
                 Rev = rev,
                 Downs = AIVitals.Downs,
                 OrderSeq = S.HostOrderSeq,
@@ -460,6 +469,7 @@ public static partial class AIPlanner
             S._planEndedSource = null; S._owedPlanTrigger = null;
             S._ansTaken = false;
             S._ansPartial = false;
+            S._ansPartialRejects = null;
             try { using (AIFrameProf.S("planner.answer")) Answer(server, player, now, d); }
             finally
             {
@@ -471,7 +481,7 @@ public static partial class AIPlanner
                 }
                 finally
                 {
-                    S._ansEnded = null; S._ansOwed = null; S._ansOwedHandled = false;
+                    S._ansEnded = null; S._ansOwed = null; S._ansOwedHandled = false; S._ansPartialRejects = null;
                     var mode = S._ansPartial ? SettleMode.PartialLimitRejected : (S._ansTaken ? SettleMode.Accepted : SettleMode.Lost);
                     if (S.Delivery != null) SettleDelivery(mode, now, fromAnswer: true);
                 }
@@ -515,6 +525,8 @@ public static partial class AIPlanner
             if (maxEv > 0) S.LastAnsweredEventSeq = Math.Max(S.LastAnsweredEventSeq, maxEv);
             S.LastAnsweredReportId = rid;
             S.LastAnsweredReportUnix = d.BuiltUnix;
+            if (d.TimelineSeqAtGather > S.LastAnsweredTimelineSeq) S.LastAnsweredTimelineSeq = d.TimelineSeqAtGather;
+            S.EndedInInterval.RemoveAll(r => r == null || (r.TimelineSeq <= d.TimelineSeqAtGather && r.AcceptedByTimelineSeq <= d.TimelineSeqAtGather));
             if (d.ChatSeenTarget > S._chatSeen) S._chatSeen = d.ChatSeenTarget;
             if (S._chestHostGen == d.ChestHostGenSnapshot) S.ChestHostEvent = false;
             if (S.DownGoalGen == d.DownGoalGenSnapshot) S.DownGoal = null;

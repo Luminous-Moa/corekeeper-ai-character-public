@@ -741,6 +741,70 @@ public sealed partial class AIWayMemory
         return (live, errors);
     }
 
+    // Read-only extraction of a peer's live in-base NoPath, GroundMismatch, and NoStand records without mutating memory state.
+    public static (PeerBaseLive live, List<Exception> errors) CaptureBaseLive(
+        AIWayMemory mem,
+        IWayNow peerNow,
+        Func<int, int, int> baseIndexAt,
+        Func<string, string> normalizeSeed = null)
+    {
+        var res = new PeerBaseLive();
+        if (mem == null || baseIndexAt == null || mem.Live.Count == 0) return (res, null);
+        List<Exception> errors = null;
+        foreach (var r in mem.Live)
+        {
+            if (r == null || !r.Live || r.Id <= 0 || r.Place.Kind != WayPlaceKind.Tile) continue;
+            if (r.Reason == WayReason.NoPath)
+            {
+                if (r.Place.R != 0 || baseIndexAt(r.Place.X, r.Place.Y) < 0) continue;
+                var ev = r.Ev;
+                if (ev == null || !ev.MapRingKnown || ev.RingAt == null || ev.RingAt.Length != 1
+                    || ev.RingAt[0].x != r.Place.X || ev.RingAt[0].y != r.Place.Y || ev.RingTiles != mem.P.DestRing) continue;
+                if (peerNow == null) continue;
+                try
+                {
+                    var filter = new WayAskFor { Reasons = why => why == WayReason.NoPath, Ignore = other => other.Id != r.Id };
+                    if (mem.PeekAsk(WayChooser.Named, r.Place, peerNow, filter).Rec?.Id == r.Id)
+                        res.NoPath.Add((r.Id, r.Place.X, r.Place.Y));
+                }
+                catch (Exception e) { (errors ??= new List<Exception>()).Add(e); }
+            }
+            else if (r.Reason == WayReason.GroundMismatch)
+            {
+                string rawSeed = r.Sub ?? "";
+                string seed = normalizeSeed != null ? (normalizeSeed(rawSeed) ?? "") : rawSeed;
+                var ev = r.Ev;
+                if (ev?.Grounds != null && ev.Grounds.Length > 0)
+                {
+                    foreach (var g in ev.Grounds)
+                    {
+                        int b = baseIndexAt(g.x, g.y);
+                        if (b < 0) continue;
+                        res.FarmGm.Add((g.x, g.y, seed, b, g.ground));
+                    }
+                }
+                else
+                {
+                    int b = baseIndexAt(r.Place.X, r.Place.Y);
+                    if (b >= 0) res.FarmGm.Add((r.Place.X, r.Place.Y, seed, b, -1));
+                }
+            }
+            else if (r.Reason == WayReason.NoStand)
+            {
+                int b = baseIndexAt(r.Place.X, r.Place.Y);
+                if (b < 0 || peerNow == null) continue;
+                try
+                {
+                    var filter = new WayAskFor { Reasons = why => why == WayReason.NoStand, Ignore = other => other.Id != r.Id };
+                    if (mem.PeekAsk(WayChooser.Named, r.Place, peerNow, filter).Rec?.Id == r.Id)
+                        res.FarmNs.Add((r.Place.X, r.Place.Y, b));
+                }
+                catch (Exception e) { (errors ??= new List<Exception>()).Add(e); }
+            }
+        }
+        return (res, errors);
+    }
+
     // the latest live record that meets a place by its time at `now` alone (nothing let go, no evidence read) — MoveRunState.WayLeftOut, read by the tests
     public WayFail Peek(in WayPlace at, float now)
     {
@@ -780,4 +844,19 @@ public struct WayFact
 {
     public WayReason Reason; public WayPlace Place; public string Words; public long FirstUnix, LastUnix, ReleasedUnix; public int Count, Acts; public bool Live; public string Changed;
     public static WayFact Of(WayFail r) => new WayFact { Reason = r.Reason, Place = r.Place, Words = r.Words, FirstUnix = r.FirstUnix, LastUnix = r.LastUnix, ReleasedUnix = r.ReleasedUnix, Count = r.Count, Acts = r.Acts, Live = r.Live, Changed = r.Live ? "" : r.ReleasedBy };
+}
+
+public sealed class PeerBaseLive
+{
+    public readonly List<(int id, int x, int y)> NoPath = new List<(int, int, int)>();
+    // Transient groundId is used outside Enter(peer) to filter ground changes in the reporter's view and is not serialized.
+    public readonly List<(int x, int y, string seed, int baseIdx, int groundId)> FarmGm = new List<(int, int, string, int, int)>();
+    public readonly List<(int x, int y, int baseIdx)> FarmNs = new List<(int, int, int)>();
+    public bool Empty => NoPath.Count == 0 && FarmGm.Count == 0 && FarmNs.Count == 0;
+}
+
+public sealed class PeerBaseLivePayload
+{
+    public int ActiveBase;
+    public readonly Dictionary<string, PeerBaseLive> Peers = new Dictionary<string, PeerBaseLive>(StringComparer.Ordinal);
 }

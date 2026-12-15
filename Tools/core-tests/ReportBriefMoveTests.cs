@@ -49,7 +49,7 @@ public static class ReportBriefMoveTests
     static void Hunger(string brief)
     {
         string bas = Src("AIBase.cs"), rule = Const(bas, "Rule");
-        string line = Line(brief, "- hunger_note:");
+        string line = Line(brief, "- state.body.hunger_note:");
         Program.Check(rule != null && rule.StartsWith("배고픔은 0~100", StringComparison.Ordinal) && line.Contains("게임 규칙: " + rule + ". "),
             "RB1. the brief's hunger_note line carries AIFood.Rule as it is: " + rule);
         // The hunger guidance describes the script rules (including follow/unequip, excluding sleep/use) before no-goal standing behavior.
@@ -57,7 +57,7 @@ public static class ReportBriefMoveTests
         int idle = line.IndexOf(" 목표 없이 서 있는 평시에는 스스로 먹지 않으며, 무목표 사건이 생겼을 때만 같은 가방 음식 규칙을 검토한다", StringComparison.Ordinal);
         Program.Check(rules > 0 && idle > rules && !line.Contains("행동 판단기") && line.Split(new[] { "먹으면 체력이 깎이는" }, StringSplitOptions.None).Length == 2 && line.Split(new[] { "가방에 음식이 없으면 먹지 못한다" }, StringSplitOptions.None).Length == 2,
             "RB2. the brief retains food priority, harm and potion restrictions, sleep/use exclusion, and no-goal standing behavior");
-        Program.Check(line.StartsWith("- hunger_note: 지금 배고픔(me.hunger)이 뜻하는 구간(배부름·보통·불이익 구간). 게임 규칙: ", StringComparison.Ordinal) && rule != null && rule.Contains("25 미만이면 최대 체력·공격력이 줄고") && rule.Contains("75 이상이면 배부름"),
+        Program.Check(line.StartsWith("- state.body.hunger_note: 지금 배고픔(state.body.me.hunger)이 뜻하는 구간(배부름·보통·불이익 구간). 게임 규칙: ", StringComparison.Ordinal) && rule != null && rule.Contains("25 미만이면 최대 체력·공격력이 줄고") && rule.Contains("75 이상이면 배부름"),
             "RB2b. the meaning of 25 and 75 is said once, in the game rule");
         string cand = Body(bas, "public static List<AICandidate> Candidates(World server, Entity player, AIObservation o, string curKey, List<AICandidate> combat)");
         Program.Check(cand.Contains("var food = InBag(server, player);") && cand.Contains("res.Add(new AICandidate { kind = \"eat\"") && !cand.Contains("Hurts"),
@@ -69,7 +69,7 @@ public static class ReportBriefMoveTests
         string rep = Body(world, "public static string FoodFields(ReportWorldFacts w, Func<string, string> esc)");
         Program.Check(rep.Contains("\\\"hunger_note\\\":\\\"{E(esc, $\"{HungerMeaning(food.Hunger)}.\")}\\\",") && !rep.Contains("지금 {") && !rep.Contains("{Rule}") && !rep.Contains("배고프면 먹기"),
             "RB4. the report's hunger_note is the hunger meaning only without leading current-hunger duplication");
-        Program.Check(bas.Contains("지금 배고픔 {h}/100: {Meaning(h)}. {Rule}. 먹는 데 약 0.5~1초"), "RB5. the food row includes the current hunger and AIFood.Rule");
+        Program.Check(cand.Contains("itemId = f.id, itemVariation = f.variation, healOverTime = AIItems.HealOverTime(server, f.id, f.variation)") && bas.Contains("AIBase.FoodTakeCandidates(server, player, o, curKey, $\"현재 배고픔 {h}/100({Meaning(h)})"), "RB5. the food row carries item/variation/healOverTime structure and the food-take note carries current hunger");
     }
 
     // The upper report contains expedition facts. The brief gives the planning rules.
@@ -78,9 +78,9 @@ public static class ReportBriefMoveTests
         var observed = new ExpeditionObsFact("10,-4", 1000, null, null);
         Program.Check(AIReportObs.ExpeditionField(observed, false, s => s)
                 == "\"expedition_observation\":{\"at\":\"10,-4\",\"near\":[]},"
-            && Src("AIPlanReport.cs").Contains("sb.Append(AIReportObs.ExpeditionField(obs.Expedition, slim, Esc));"),
+            && Src("Core/AIReportFourZone.cs").Contains("AIReportObs.RenderExpeditionObject(input.Obs?.Expedition, input.Slim, esc, omitWhenEmpty: true)"),
             "RB7. the upper report carries the observed place and nearby opportunities without planning guidance");
-        string role = Line(brief, "너의 일은 "), trip = Line(brief, "외출은 "), field = Line(brief, "- expedition_observation:");
+        string role = Line(brief, "너의 일은 "), trip = Line(brief, "외출은 "), field = Line(brief, "- state.work.expedition(있을 때):");
         Program.Check(role.Contains("위험할 때 물러나기와 가방 음식 먹기도 규칙이 한다") && role.Contains("파밍을 더 할지(step.count)·멈출지(step.stop), 보조 목표(extra)를 고칠지 정한다")
             && trip.Contains("gather 단계는 count에 닿은 뒤에도 이어 캘 수 있다") && trip.Contains("max_count나 원래 부탁의 명시 상한이 걸린 단계는 이어 캐지 않고 count에서 완료한다")
             && trip.Contains("외출은 목적·급한 정도·") && trip.Contains("원래 부탁·지연·가방·위험·재방문 비용을 함께 판단") && trip.Contains("단계가 완료된 뒤의 귀환과 원래 부탁의 완료는 계획과 order로 네가 따로 정한다")
@@ -91,7 +91,7 @@ public static class ReportBriefMoveTests
     // The report gives slot state and numbers. The brief explains broken and worn equipment.
     static void BagSlots(string brief)
     {
-        string line = Line(brief, "- inventory_actions:"), head = AIGearWear.StateFacts(0, 100) + " — ";
+        string line = Line(brief, "- state.body.inventory_actions:"), head = AIGearWear.StateFacts(0, 100) + " — ";
         bool all = true; string missing = "";
         foreach (var r in new[] { GearRole.Pick, GearRole.Melee, GearRole.MiningWeapon, GearRole.None })
         {
@@ -127,7 +127,7 @@ public static class ReportBriefMoveTests
     {
         string cook = Src("AICook.cs"), rule = Const(cook, "Rule");
         string rep = Body(Src(Path.Combine("Core", "AIReportWorld.cs")), "public static string CookField(ReportWorldFacts w, Func<string, string> esc)");
-        Program.Check(rule != null && rule.StartsWith("요리 솥 입력 칸 둘에", StringComparison.Ordinal) && Line(brief, "- cook:").EndsWith("만들 수 있는 요리가 0개면 \"없음\". 게임 규칙: " + rule, StringComparison.Ordinal),
+        Program.Check(rule != null && rule.StartsWith("요리 솥 입력 칸 둘에", StringComparison.Ordinal) && Line(brief, "- state.world.cook:").EndsWith("만들 수 있는 요리가 0개면 \"없음\". 게임 규칙: " + rule, StringComparison.Ordinal),
             "RB13. the brief's cook line ends with AICook.Rule as it is: " + rule);
         Program.Check(rep.Contains("\\\"cook\\\":{{\\\"pots\\\":\\\"{E(esc, pots)}\\\",\\\"ingredients\\\":\\\"{E(esc, ingredients)}\\\",\\\"best\\\":\\\"{E(esc, best)}\\\"}}") && !rep.Contains("note") && !rep.Contains("Rule"),
             "RB14. the report's cook field has pots, ingredients and best, no note");
@@ -141,19 +141,21 @@ public static class ReportBriefMoveTests
         Program.Check(idle == "장비 정비: 자기 pending 없음" && last == "장비 정비: 자기 pending 없음. 분해 run5 … 수리 끝" && !idle.Contains("지원") && !last.Contains("지원"),
             "RB16. the report's maintenance line is the facts only: " + idle + " | " + last);
         string rep = Src("AIPlanReport.cs") + Src("AIReportGather.cs");
+        string fz = Src("Core/AIReportFourZone.cs");
         Program.Check(rep.Contains("F.MaintUse = AIMaintenance.ReportGather(server, player);")
-            && rep.Contains("sb.Append($\"\\\"maintenance_observation\\\":\\\"{Esc(AIReportGear.MaintenanceObservationField(f.Gear))}\\\",\");")
+            && fz.Contains("AIReportGear.MaintenanceResultText(input.Gear)")
+            && fz.Contains("AIReportGear.MaintenanceOngoingText(input.Gear)")
             && !rep.Contains("ReportTail"),
-            "RB18. the upper report renders the captured maintenance facts");
-        string line = Line(brief, "- maintenance_observation:");
-        Program.Check(line.Contains("정비는 일반 수리·단일 레벨 업그레이드·물건 하나 분해(salvage)만 지원하고, 임시 pending은 월드 재입장 뒤 복원되지 않는다.") && !line.Contains("지원 범위 문구"),
-            "RB19. the brief's maintenance_observation line says what maintenance supports");
+            "RB18. the 4-zone report renders the captured maintenance facts");
+        string line = Line(brief, "  - goal_status / maintenance / execution");
+        Program.Check(line.Contains("정비는 일반 수리·단일 레벨 업그레이드·물건 하나 분해(salvage)만 지원하고 임시 pending은 월드 재입장 뒤 복원되지 않는다") && !line.Contains("지원 범위 문구"),
+            "RB19. the brief's maintenance line says what maintenance supports");
     }
 
     // inventory_actions.chest_ids: a base's desc is the base, its tile and its distance; what a base where does is in the brief
     static void BaseDesc(string brief)
     {
-        string line = Line(brief, "- inventory_actions:");
+        string line = Line(brief, "- state.body.inventory_actions:");
         Program.Check(AIBasePick.Desc(true, -89, 59, 114) == "본 기지 (-89,59) 114칸" && AIBasePick.Desc(false, 3, -4, 7) == "전초기지 (3,-4) 7칸",
             "RB20. the chest_ids desc of a base is its name, tile and distance");
         Program.Check(line.Contains("기지의 desc는 기지 이름·좌표와 떨어진 칸 수다.") && line.Contains("기지 where면 그 기지의 상자만 쓴다(본 기지 보관은 상자 정리 중이면 용도 상자)")
@@ -167,8 +169,8 @@ public static class ReportBriefMoveTests
         string rep = Src("AIPlanReport.cs"), sections = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief-sections.json"));
         Program.Check(!rep.Contains("cannot_yet") && Line(brief, "- cannot_yet:") == "" && !sections.Contains("cannot_yet") && !sections.Contains("b.f.cannot"),
             "RB22. no cannot_yet field in the report, no field line or section for it in the brief");
-        Program.Check(Line(brief, "- goal.do:").EndsWith(" 목록 밖의 일: 건축(건축 계획 등. 물건 하나하나 놓기는 place로 한다)과 전투 자체를 목표로 삼는 것은 goal.do에 없어 목표로 고를 수 없다. 목표는 goal.do와 can_do에서 고른다.", StringComparison.Ordinal),
-            "RB23. the brief's goal.do line says what is outside the list (building, fighting itself as a goal) and where goals come from");
+        Program.Check(Line(brief, "- goal.do:").EndsWith(" 목록 밖의 일: 건축(건축 계획 등. 물건 하나하나 놓기는 place로 한다)과 일반 몬스터 선공 사냥은 goal.do에 없어 목표로 고를 수 없다. 목표는 goal.do와 state.world.can_do에서 고른다.", StringComparison.Ordinal),
+            "RB23. the brief's goal.do line says what is outside the list (building, normal monster pre-strike hunt) and where goals come from");
     }
 
     // Empty observation slots add no separators to upper JSON.
@@ -180,12 +182,15 @@ public static class ReportBriefMoveTests
             && AIReportObs.GoalField(observed, s => s)
                 == "\"goal_observation\":\"요청 수량 확보 (8/8) / 놓기 선택지 지금 없음 — 설치 위치 없음\",",
             "RB24. empty goal slots disappear and populated slots keep their order");
-        string rep = Src("AIPlanReport.cs");
-        Program.Check(rep.Contains("sb.Append(AIReportObs.GoalField(obs.Goal, Esc));")
+        string rep = Src("AIPlanReport.cs"), fz = Src("Core/AIReportFourZone.cs");
+        Program.Check(fz.Contains("AIReportObs.RenderGoalCompletion(goalObs.Completion)")
+            && fz.Contains("AIReportObs.RenderGoalBlocked(goalObs.Blocked)")
+            && fz.Contains("AIReportObs.GoalStatusText(input.Obs?.Goal)")
             && !rep.Contains("{Esc(AIGoals.Observation)}"),
-            "RB25. the report carries goal_observation via AIReportObs.GoalField");
-        Program.Check(Line(brief, "- goal_now:").Contains("goal_observation은 목표 조건을 프로그램이 관측한 글이고(관측한 것이 있을 때 실림), execution_observation은 마지막 실행 결과(앞 목표 실행 포함, 방금 life_observation에 실린 생활 결과 제외)와 실행 중 관측이다(매 보고, 둘 다 없으면 \"없음\")."),
-            "RB26. the brief says goal_observation comes when there is something, execution_observation in every report");
+            "RB25. the 4-zone report carries goal_observation and goal_status via AIReportObs");
+        Program.Check(Line(brief, "  - goal_observation / life_observation / maintenance_result / execution_observation:").Contains("이번 구간에 방금 끝난 목표 완료·막힘 관측, 생활 실행 결과(요청·확인된 양·남은 양·실패 이유), 정비 실행 결과, 실행 관측(ago_s, text). 글 속 (x,y)는 타일 좌표다")
+            && Line(brief, "  - goal_status / maintenance / execution").Contains("goal_status는 진행 중 place·goto의 후보 없음 상태 관측"),
+            "RB26. the brief documents timeline observation kinds and in-progress goal_status/execution state");
     }
 
     // The brief explains recovery thresholds from StepScriptParams and CombatScriptParams.Default.
@@ -193,14 +198,15 @@ public static class ReportBriefMoveTests
     {
         var sp = new StepScriptParams(); var cp = CombatScriptParams.Default; var ap = ApproachParams.Default;
         string rules = $"누가 언제 먹나: ① gather·craft·smelt·cook·place·store·take·give·drop·equip·unequip·hold(손에 들기)·explore·goto·home·follow·recover_grave·farm·maintain 단계는 채집·제작·이동·농사·정비 규칙이 올 수 있는 공격 적 가운데 {sp.DangerTiles:F0}칸 안에서 나를 노리는 적이나 {ap.PreStrikeTiles:F0}칸 안의 적이 없을 때({ap.PreStrikeTiles:F0}칸 초과 {sp.DangerTiles:F0}칸 이하에서 나를 노리지 않는 적은 먹는 것을 막지 않음) 잃은 체력이 가방 회복 음식 하나의 회복량의 {sp.EatFitShare * 100:F0}% 이상이면 그 음식을 먹고(맞는 것 가운데 덜 낭비되는 것, 회복 음식은 {sp.HealEatGapSeconds:F0}초에 하나, 지속 회복이 도는 동안 오는 회복은 빼고 세며 지속 회복 음식은 지속 회복이 끝날 때까지 먹지 않음 — 즉시 회복 음식은 먹을 수 있음), 체력이 {sp.EatHpStart * 100:F0}% 이하면 낭비와 상관없이 먹음(이때도 지속 회복이 도는 동안 지속 회복 음식은 먹지 않음). 규칙 단계는 음식만 먹고 물약(배고픔이 안 차는 회복 음료 포함)은 쓰지 않으며, 먹으면 체력이 깎이는 음식은 먹지 않음(sleep·use 중에는 위험 바닥 비킴 중에도 비전투 자동 식사를 하지 않으며, 지정한 한 회 use나 전투 식사와 구별한다). ② 싸우는 중에는 전투 규칙이 잃은 체력이 회복량 이상일 때(낭비 없음) 먹음. 물약은 아껴 두었다가 체력이 그 물약의 마실 선(마신 뒤 체력이 최대의 {cp.PotionAfterHpShare * 100:F0}% 이하가 되는 체력: 최대 체력 30% 물약은 체력 {(cp.PotionAfterHpShare - 0.30f) * 100:F0}% 이하, 40% 물약은 {(cp.PotionAfterHpShare - 0.40f) * 100:F0}% 이하) 아래로 내려가면 음식과 상관없이 바로 마시고, 그 위에서는 물약 없이 맞는 음식만 먹음(배고픔이 안 차는 회복 음료도 물약으로 셈) ③ 답 decision hold(손에 들기 goal.do hold와 다름)로 목표 없이 서 있는 평시에는 스스로 먹지 않으며, 맞아서 체력이 줄거나 새 적이 보이는 등 무목표 사건이 생기면 무목표 규칙이 가방 회복 음식 먹기를 검토한다";
-        string line = Line(brief, "- hp_note:");
-        Program.Check(line.StartsWith("- hp_note: 체력이 저절로 차는지", StringComparison.Ordinal)
+        string line = Line(brief, "  - hp_note:");
+        Program.Check(line.StartsWith("  - hp_note: 체력이 저절로 차는지", StringComparison.Ordinal)
             && line.Contains(" 저절로 차는 것 말고 체력을 채우는 길은 회복 효과가 있는 음식·물약을 먹는 것(가방의 것, 기지 상자에서 꺼낸 것, 요리; 지정한 음식·물약 한 회는 use)과 보이는 내 침대·빈 침대에서 자는 것(sleep)이다. " + rules + ".")
             && !line.Contains("행동 판단기")
             && line.Contains("8칸 안에서 나를 노리는 적이나 4칸 안의 적이 없을 때(4칸 초과 8칸 이하에서 나를 노리지 않는 적은 먹는 것을 막지 않음)")
             && line.Contains("85% 이상") && line.Contains("8초에 하나") && line.Contains("35% 이하면") && line.Contains("최대의 80% 이하") && line.Contains("30% 물약은 체력 50% 이하, 40% 물약은 40% 이하"),
             "RB27. the brief's hp_note line has how hp fills (including sleep/use) and who eats when, with the numbers of the rules' params (PreStrikeTiles 4, DangerTiles 8, 85 %, 8 s, 35 %, potions 80 % · 50 % · 40 %)");
-        Program.Check(Line(brief, "- me:").EndsWith("캐기는 맨손 수준이다).", StringComparison.Ordinal) && Line(brief, "- 체력이 낮고").EndsWith(" 체력을 채우는 길과 누가 언제 먹는지는 이 안내문의 hp_note 칸 설명에 있다.", StringComparison.Ordinal)
+        Program.Check(Line(brief, "  - me:").Contains("캐기는 맨손 수준이다).") && !Line(brief, "  - me:").Contains("저절로 차는")
+            && Line(brief, "- 체력이 낮고").EndsWith(" 체력을 채우는 길과 누가 언제 먹는지는 이 안내문의 state.body.hp_note 칸 설명에 있다.", StringComparison.Ordinal)
             && !Line(brief, "- 체력이 낮고").Contains("길은 회복"),
             "RB28. the hp_note field has its own line, not in the me line; the low-hp rule points to that brief line, the way hp is filled said once");
         string note = AIReportVitals.HpNote(new ReportVitalsFacts
@@ -224,10 +230,10 @@ public static class ReportBriefMoveTests
         string f = AIBaseAreaReport.Fields(rec, 1600, null, t => t);
         Program.Check(f.EndsWith(",\"area_ask\":[{\"no\":\"①\",\"place\":\"코어에서 북쪽\",\"more\":\"큰 밭 옆\",\"box\":\"x6~12 y21~25\"}]", StringComparison.Ordinal) && !f.Contains("area_ask_how") && !f.Contains("되물으면"),
             "RB30. the report's base.area_ask is the open questions only, no area_ask_how: " + f);
-        string line = Line(brief, "- base.area_ask:");
+        string line = Line(brief, "- state.world.base.area_ask(있을 때):");
         string sections = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief-sections.json"));
         Program.Check(line.Contains("(no 번호, place 좌표 없이 말로 한 곳, more 되물을 때 덧붙일 것(이어진 곳·작물·문 등), box 좌표 범위). 호스트가 어디냐고 되물으면 place·more로 설명하고, 좌표는 호스트가 물을 때만 box로 말한다.")
-            && sections.Contains("{ \"id\": \"b.f.area_ask\", \"kind\": \"field\", \"group\": \"fields\", \"follows\": [\"base.area_ask\"], \"start\": \"- base.area_ask:\", \"lines\": 1 }"),
+            && sections.Contains("{ \"id\": \"b.f.area_ask\", \"kind\": \"field\", \"group\": \"fields\", \"follows\": [\"state.world.base.area_ask\"], \"start\": \"- state.world.base.area_ask(있을 때):\", \"lines\": 1 }"),
             "RB31. the brief's base.area_ask line (a field line that follows base.area_ask) says the four parts and how to answer an ask-back");
     }
 }

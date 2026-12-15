@@ -205,7 +205,7 @@ public class RetreatBuild
     class SeenEnemy { public int id = 1, entity = 1; public float dist; }
     class AICandidate
     {
-        public string kind, key, desc, targetLabel;
+        public string kind, key, targetLabel;
         public int2 tile;
         public int run;
         public bool retreatInside, progress, digFillOnly;
@@ -218,9 +218,8 @@ public class RetreatBuild
         public bool partial, walkOnly, shutEdge, ShutLeg;
         public int2 gate;
         public string frontWords;
-        public int staleOpen, estRestTiles, totalHits;
+        public int estRestTiles, totalHits;
         public TunnelPlan edgeLeg;
-        public string FarNote(bool dig) => """";
         public int BlockCount() => walls.Count;
         " + RoslynScene.Property("AITunnel.cs", "TunnelPlan", "Open")
           + RoslynScene.Property("AITunnel.cs", "TunnelPlan", "EstimatedSeconds")
@@ -276,12 +275,8 @@ public class RetreatBuild
     static class AIApproachRules { public static bool IsPassing(int e) => false; }
     static class AICombatChoices { public const bool On = false; }
     static class AIFrameProf { public static IDisposable S(string key) => null; }
-    static class AIVitals { public static string AwayNote(int id) => """"; public static int Defense(object w, object p) => 0; }
-    static class AIBody { public const float WalkSpeed = AIMoveEstimate.WalkSpeed; }
     float combatRange = 8;
     RetreatBuild Settings() => this;
-    string TakenNote(int id, int defense, int max) => """";
-    string Toward(object obs, int2 tile) => """";
     (float3 pos, int health, int maxHealth, List<SeenEnemy> enemies) o;
     readonly List<string> blocks = new List<string>();
     readonly List<AICandidate> lCombat = new List<AICandidate>(), lCont = new List<AICandidate>();
@@ -296,7 +291,7 @@ public class RetreatBuild
       + RoslynScene.Field(cb, "CandBuild", "_stepP")
       + RoslynScene.Method(cb, "CandBuild", "CombatAwayFar")
       + RoslynScene.Method(cb, "CandBuild", "RetreatOptions") + @"
-    static AsmCand Row(AICandidate c) => new AsmCand { kind = c.kind, key = c.key, desc = c.desc, progress = c.progress };
+    static AsmCand Row(AICandidate c) => new AsmCand { kind = c.kind, key = c.key, progress = c.progress };
     public static List<GatherRow> Build(int left, float dist, int hp, string running)
     {
         var b = new RetreatBuild { left = left, curKey = running,

@@ -7,7 +7,7 @@
 // - The reply echoes kind, world, base, map_hash and prompt_rev. raw is the whole text up to RAW_LIMIT (over -> too_long);
 //   only the log line keeps a truncated copy (LOG_RAW_MAX) and any redacted detail_raw.
 // Log: logs/judge.jsonl (one line per request).
-import { cliErr, errUnknownMember, errBusy, errSpawn, errLogin, errAuth, errLimit } from './protocol.mjs';
+import { cliErr, errUnknownMember, errBusy, errSpawn, errLogin, errAuth } from './protocol.mjs';
 import { EFFORTS } from './llm/table.mjs';
 
 export const JUDGE_KINDS = ['base_area', 'base_plan', 'farm_plan'];
@@ -143,7 +143,6 @@ export function createJudge({ MEMBERS, cfg, table = null, call, busy, preflight,
       if (!m.found) return errSpawn(cli, m);
       if (!m.login) return errLogin(m);
       if (!m.subscriptionOk) return errAuth(cli, m);
-      if (m.skip) { log({ ...echo, member, ok: false, error: 'limit', detail: m.skipWhy }); return errLimit(m); }
       const turn = body.map_text;
       const req = call(member, JUDGE_SYS, turn, timeoutSec, { tag: `judge:${member}`, ...(effort ? { effort } : {}) });
       let timer;

@@ -152,9 +152,9 @@ public static class StockCoverTests
                       && ps.Contains("foreach (var ins in f.Inserts) S.Plan.InsertFill(f, ins.before, ins.steps, AIPlanShare.Prep);") && !(pm + ps).Contains("f.Cover(") && !(pm + ps).Contains("InsertBefore(at, ins.steps"),
             "STK-cover every place that puts P2's steps into the plan (ReceiveFill, C5Fill, the empty take) marks the take they fill");
         string prep = Body(pl, "private static (StepStart outcome, string reason) PreparePlannedStep(");
-        Program.Check(prep.Contains("if (CoveredTakeGate(server, player, st) || ChestStepGate(") && prep.Contains("CheckGoal(server, player, st.Do, st.Item, st.GoalCount,")
-                      && Body(pl, "private static void StartNextStep(").Contains("SetGoalFrom(server, player, st.Do, st.Item, st.GoalCount,")
-                      && Body(pm, "private static void StartCurrentStep(").Contains("SetGoalFrom(server, player, st.Do, st.Item, st.GoalCount,")
+        Program.Check(prep.Contains("if (CoveredTakeGate(server, player, st) || ChestStepGate(") && prep.Contains("CheckGoal(server, player, st, st.GoalCount);")
+                      && Body(pl, "private static void StartNextStep(").Contains("SetGoalFrom(server, player, st, st.GoalCount, S.Plan.Source);")
+                      && Body(pm, "private static void StartCurrentStep(").Contains("SetGoalFrom(server, player, st, st.GoalCount, S.Plan.Source);")
                       && Body(pm, "private static bool CoveredTakeGate(").Contains("if (S.Plan.HasNext) { AddEventRecord(EventRecord.CraftMaterialsCoveredPass("),
             "STK-cover the step start: a take with nothing left is passed over (CoveredTakeGate), any other step is checked and set with GoalCount");
     }

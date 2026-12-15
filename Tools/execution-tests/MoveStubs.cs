@@ -25,4 +25,12 @@ public static partial class AIBrain
     internal static int MoveConsecutiveErrorsForTest => MsRun.ConsecutiveErrors;
     internal static bool MoveErrorReportedForTest => MsRun.ErrorReported;
     internal static void ResetMoveScriptForTest() => _msRuns.Clear();
+    // the move rules' commit of this goal revision names the run they started (as a pick's apply leaves it)
+    internal static void CommitMoveRunForTest(string runKey)
+    {
+        var r = MsRun;
+        if (r.St == null) r.St = new MoveRunState(1);
+        r.GoalRev = AIGoals.GoalRevision;
+        r.St.CommitRunKey = runKey ?? "";
+    }
 }

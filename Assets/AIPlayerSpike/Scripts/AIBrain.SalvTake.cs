@@ -122,7 +122,7 @@ public static partial class AIBrain
             StepScriptDropPicks(why);
             var skill = AIActions.Make(c);
             if (skill == null) return false;
-            AIPlayerSpikeMod.Log($"SALVTAKE start run{prun}: {Trim(AIContinueText.ForShow(c.desc), 100)}");
+            AIPlayerSpikeMod.Log($"SALVTAKE start run{prun}: {Trim(Summary(c), 100)}");
             AIBody.StartSkill(server, player, skill, now);
             if (AIBody.Current != skill || skill.Status != SkillStatus.Running)
             {

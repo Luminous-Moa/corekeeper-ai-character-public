@@ -166,7 +166,7 @@ public static class GoalCompletionTests
         check(deliverySrc.Contains("Goal = AIGoals.Goal,") && plannerSrc.Contains("ApplyStep(server, player, now, an.StepCount, an.StepStop, S.Delivery?.Goal, true)"),
             "review 막음-1: Send records the reported step and the keep/ask answer path applies step bound to it");
         check(AIPlanner.AppendRejected("set의 step 적용 안 함", "계획을 1단계까지만 받음") == "set의 step 적용 안 함 / 계획을 1단계까지만 받음"
-            && plannerSrc.Contains("_rejected = AppendRejected(_rejected, cutNote)"), "review 작은 것 2: rejection notes are joined, not overwritten");
+            && plannerSrc.Contains("NotePartialReject(cutNote)"), "review 작은 것 2: rejection notes are joined, not overwritten");
 
         // re-review A: a count-less cook wait / farm water step is unmeasured — the program never completes it; the upper LLM's
         // step.stop ends it and the plan goes on
@@ -187,9 +187,9 @@ public static class GoalCompletionTests
         AIGoals.SetGoal(world, player, GoalKind.Gather, ObjectID.CopperOre, "구리", 8, "extra-direct");
         AIExpedition.ExtraGoalItems.Clear(); AIExpedition.ExtraGoalItems.Add("TinOre");
         var pool = new List<AICandidate>();
-        for (int i = 0; i < 5; i++) pool.Add(new AICandidate { kind = "mine", key = "mine:tin" + i, tile = new Unity.Mathematics.int2(i + 1, 0), itemId = ObjectID.TinOre, desc = "주석 벽" });
-        for (int i = 0; i < 4; i++) pool.Add(new AICandidate { kind = "mine", key = "mine:cu" + i, tile = new Unity.Mathematics.int2(0, i + 1), itemId = ObjectID.CopperOre, progress = true, desc = "구리 벽" });
-        pool.Add(new AICandidate { kind = "mine", key = "mine:wood", tile = new Unity.Mathematics.int2(1, 1), itemId = ObjectID.Wood, desc = "나무 벽" });
+        for (int i = 0; i < 5; i++) pool.Add(new AICandidate { kind = "mine", key = "mine:tin" + i, tile = new Unity.Mathematics.int2(i + 1, 0), itemId = ObjectID.TinOre });
+        for (int i = 0; i < 4; i++) pool.Add(new AICandidate { kind = "mine", key = "mine:cu" + i, tile = new Unity.Mathematics.int2(0, i + 1), itemId = ObjectID.CopperOre, progress = true });
+        pool.Add(new AICandidate { kind = "mine", key = "mine:wood", tile = new Unity.Mathematics.int2(1, 1), itemId = ObjectID.Wood });
         var shown = AIExpedition.Compose(world, player, new AIObservation(), pool);
         bool Has(string k) => shown.Exists(c => c.key == k);
         check(Has("mine:tin0") && Has("mine:tin1") && Has("mine:tin2") && !Has("mine:tin3") && !Has("mine:tin4")

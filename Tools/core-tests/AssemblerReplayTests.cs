@@ -36,7 +36,8 @@ public static class AssemblerReplayTests
             : d.StartsWith("기지 문 달기") ? EdgeCandidateRole.DoorPlace
             : d.StartsWith("기지 안 횃불") ? EdgeCandidateRole.TorchPlace : EdgeCandidateRole.None;
     }
-    // Project the retained rows before comparing recorded calls, order, assigned values and text.
+    // Project the retained rows before comparing recorded calls, order and assigned values. The records' "desc" texts are
+    // the old builds' words: read only to decode a legacy edge role, never compared (a candidate carries no text now).
     static string Replay(Dictionary<string, object> inp, Dictionary<string, object> outp) => Replay(inp, outp, out _);
     static string Replay(Dictionary<string, object> inp, Dictionary<string, object> outp, out int longer)
     {
@@ -46,7 +47,7 @@ public static class AssemblerReplayTests
         {
             int id = ExpJson.GetI(j, "id");
             if (!byId.TryGetValue(id, out var c))
-                byId[id] = c = new AsmCand { id = id, kind = ExpJson.GetS(j, "kind"), key = ExpJson.GetS(j, "key"), desc = ExpJson.GetS(j, "desc"), edgeRole = LegacyEdgeRole(ExpJson.GetS(j, "kind"), ExpJson.GetS(j, "desc")), progress = B(j, "progress"), comesByItself = B(j, "comesByItself") };
+                byId[id] = c = new AsmCand { id = id, kind = ExpJson.GetS(j, "kind"), key = ExpJson.GetS(j, "key"), edgeRole = LegacyEdgeRole(ExpJson.GetS(j, "kind"), ExpJson.GetS(j, "desc")), progress = B(j, "progress"), comesByItself = B(j, "comesByItself") };
             return c;
         }
         var lists = ExpJson.GetO(inp, "lists");
@@ -68,7 +69,6 @@ public static class AssemblerReplayTests
             goal = (GoalKind)Enum.Parse(typeof(GoalKind), ExpJson.GetS(inp, "goal")),
             free = B(inp, "free"), closeFight = B(inp, "closeFight"), closeFightOff = B(inp, "closeFightOff"),
             curKey = ExpJson.GetS(inp, "curKey"),
-            near6 = ExpJson.GetI(inp, "near6"), enemy0 = ExpJson.GetS(inp, "enemy0"), enemy0Dist = ExpJson.GetS(inp, "enemy0Dist"),
             lCont = L["cont"], lFollow = L["follow"], lCombat = L["combat"], lCraft = L["craft"], lLife = L["life"],
             lMine = L["mine"], lDig = L["dig"], lRemember = L["remember"], lItem = L["item"], lDigExplore = lDigExplore, lOther = L["other"],
             lDoor = L["door"], lEdge = L["edge"],
@@ -85,9 +85,6 @@ public static class AssemblerReplayTests
         {
             // A valid current execution is now retained even when the old close-fight set hid it.
             if (c.kind == "continue" && !rec.ContainsKey(c.id.ToString())) return true;
-            // Old one-goal close-fight records never evaluated the extra goal-side actions now retained. Their
-            // physical eligibility is covered by current-contract tests below; this projection compares old fields only.
-            if (c.progress && c.desc.StartsWith("싸움을 끊고") && !rec.ContainsKey(c.id.ToString())) return true;
             // Historical records did not evaluate bodies of actions hidden by the former policy.
             // Their actual eligibility is checked by current-contract tests, not invented old evidence.
             if (!rec.ContainsKey(c.id.ToString()) && (ReferenceEquals(rec, bodyRec) || !c.progress)) return true;
@@ -96,7 +93,11 @@ public static class AssemblerReplayTests
             missing = missing ?? $"asked for a value the old code did not evaluate: id {c.id}";
             return true;
         }
-        var list = AICandidateAssembler.Select(a, c => Rec(doRec, askedDo, c), c => Rec(bodyRec, askedBody, c), out int noBody);
+        // The close-fight goal side: Select asks Doable of exactly those rows, and keeps the doable ones behind the combat rows.
+        // Old one-goal close-fight records never evaluated the extra goal-side actions now retained; their physical
+        // eligibility is covered by current-contract tests below, and this projection compares old fields only.
+        var breakOff = new HashSet<int>();
+        var list = AICandidateAssembler.Select(a, c => { bool ok = Rec(doRec, askedDo, c); if (ok) breakOff.Add(c.id); return ok; }, c => Rec(bodyRec, askedBody, c), out int noBody);
         if (missing != null) return missing;
         string Ids(IEnumerable<int> s) => string.Join(",", s.OrderBy(x => x));
         if (Ids(askedDo) != Ids(doRec.Keys.Select(int.Parse)) || askedDo.Count != doRec.Count) return $"Doable asked for [{Ids(askedDo)}], the old code evaluated [{Ids(doRec.Keys.Select(int.Parse))}]";
@@ -106,32 +107,23 @@ public static class AssemblerReplayTests
         // Compare only the old output surface; newly eligible alternatives are covered separately below.
         list.RemoveAll(c => !expectedProjection.Exists(e => ExpJson.GetI(e,"id") == c.id && ExpJson.GetS(e,"key") == c.key)
             && !Arr(inp,"fails").Cast<Dictionary<string,object>>().Any(f => ExpJson.GetS(f,"key") == c.key)
-            && !(c.progress && c.desc.StartsWith("싸움을 끊고")) && c.kind != "continue");
+            && !(c.progress && breakOff.Contains(c.id)) && c.kind != "continue");
         var fails = new Dictionary<string, (int count, float last, string reason)>();
         foreach (Dictionary<string, object> f in Arr(inp, "fails")) fails[ExpJson.GetS(f, "key")] = (ExpJson.GetI(f, "count"), (float)ExpJson.GetD(f, "last"), ExpJson.GetS(f, "reason"));
-        var left = new List<(string key, float t)>();
-        foreach (Dictionary<string, object> x in Arr(inp, "left")) left.Add((ExpJson.GetS(x, "key"), (float)ExpJson.GetD(x, "t")));
-        // The failures (the recorded D5 counts) are the member's failure memory's now (the game side: AIWayLayer.Choices): the
-        // production Mark leaves nothing out and adds the 3 s reversal words only. The historical failure presentation below
-        // (the old D5 on the recorded counts) replays the unchanged assembly ordering and texts.
-        AsmCand Clone(AsmCand c) => new AsmCand { id = c.id, kind = c.kind, key = c.key, desc = c.desc, value = c.value, edgeRole = c.edgeRole, progress = c.progress, comesByItself = c.comesByItself, edge = c.edge, keep = c.keep };
-        var beforeFailureMark = list.ConvertAll(Clone);
-        AICandidateAssembler.Mark(list, (float)ExpJson.GetD(outp, "tnow"), left);
-        if (!list.Select(c => c.id).SequenceEqual(beforeFailureMark.Select(c => c.id)))
-            return $"the production Mark left a candidate out (kept {string.Join(",", list.Select(c => c.key))})";
-        list = beforeFailureMark;
-        var skipped = HistoricalFailurePresentation(list, (float)ExpJson.GetD(outp, "tnow"), fails, (float)ExpJson.GetD(inp, "failMemory"), left);
+        // The failures (the recorded D5 counts) are the member's failure memory's now (the game side: AIWayLayer.Choices). The
+        // historical failure presentation below (the old D5 on the recorded counts) replays which rows the old build left out.
+        var skipped = HistoricalFailurePresentation(list, (float)ExpJson.GetD(outp, "tnow"), fails, (float)ExpJson.GetD(inp, "failMemory"));
         string skippedNote = skipped.Count == 0 ? "" : string.Join(", ", skipped);
         if (skippedNote != ExpJson.GetS(outp, "skipped")) return $"skipped '{skippedNote}' vs '{ExpJson.GetS(outp, "skipped")}'";
 
         var exp = expectedProjection;
         var w = exp.Count > 0 ? exp[exp.Count - 1] : null;
         if (w == null || ExpJson.GetS(w, "kind") != "wait") return "the old list does not end with wait";
-        var wait = new AsmCand { id = ExpJson.GetI(w, "id"), kind = "wait", key = "wait", desc = ExpJson.GetS(w, "desc") };   // the wait text comes from the settings (not an assembly input)
+        var wait = new AsmCand { id = ExpJson.GetI(w, "id"), kind = "wait", key = "wait" };
         AICandidateAssembler.Finish(list, wait);
         // Preserve the old non-current ordering while explicitly checking the new continue contract below.
         list.RemoveAll(c => c.kind == "continue" && !exp.Exists(e => ExpJson.GetI(e, "id") == c.id));
-        list.RemoveAll(c => c.progress && c.desc.StartsWith("싸움을 끊고") && !exp.Exists(e => ExpJson.GetI(e, "id") == c.id));
+        list.RemoveAll(c => c.progress && breakOff.Contains(c.id) && !exp.Exists(e => ExpJson.GetI(e, "id") == c.id));
         if (list.Count > exp.Count && recorded.Count == HistoricalLimit + 1)
         {
             // Only the projected prefix and the final wait were observed before the old count cut.
@@ -144,19 +136,19 @@ public static class AssemblerReplayTests
         for (int i = 0; i < list.Count; i++)
         {
             var g = list[i]; var e = exp[i];
-            if (g.id != ExpJson.GetI(e, "id") || g.kind != ExpJson.GetS(e, "kind") || g.key != ExpJson.GetS(e, "key") || g.value != ExpJson.GetS(e, "value") || g.desc != ExpJson.GetS(e, "desc"))
-                return $"item {i}: got #{g.id} {g.kind} {g.key} {g.value} '{g.desc}' vs #{ExpJson.GetI(e, "id")} {ExpJson.GetS(e, "kind")} {ExpJson.GetS(e, "key")} {ExpJson.GetS(e, "value")} '{ExpJson.GetS(e, "desc")}'";
+            if (g.id != ExpJson.GetI(e, "id") || g.kind != ExpJson.GetS(e, "kind") || g.key != ExpJson.GetS(e, "key") || g.value != ExpJson.GetS(e, "value"))
+                return $"item {i}: got #{g.id} {g.kind} {g.key} {g.value} vs #{ExpJson.GetI(e, "id")} {ExpJson.GetS(e, "kind")} {ExpJson.GetS(e, "key")} {ExpJson.GetS(e, "value")}";
         }
         return null;
     }
 
     static void ContinuingNonGoalAction()
     {
-        var current = new AsmCand { id = 1, kind = "continue", key = "edgerepair:2", desc = "계속 보수", progress = false };
-        var heal = new AsmCand { id = 2, kind = "eat", key = "eat:berry", desc = "회복" };
+        var current = new AsmCand { id = 1, kind = "continue", key = "edgerepair:2", progress = false };
+        var heal = new AsmCand { id = 2, kind = "eat", key = "eat:berry" };
         AsmInput Input() => new AsmInput
         {
-            goal = GoalKind.Gather, closeFight = true, near6 = 1, enemy0 = "Slime", enemy0Dist = "2.0",
+            goal = GoalKind.Gather, closeFight = true,
             curKey = current.key, lCont = new List<AsmCand> { current },
             lFollow = new List<AsmCand>(), lCombat = new List<AsmCand> { heal }, lCraft = new List<AsmCand>(),
             lLife = new List<AsmCand>(), lMine = new List<AsmCand>(), lDig = new List<AsmCand>(),
@@ -164,15 +156,15 @@ public static class AssemblerReplayTests
             lDigExplore = new List<AsmCand>(), lOther = new List<AsmCand>(), foodPicks = new HashSet<AsmCand>()
         };
         var list = AICandidateAssembler.Select(Input(), c => true, c => true, out _);
-        Program.Check(list.Contains(current) && (current.desc.Contains("주변 적") || current.desc.Contains("적 1마리")), "non-goal repair keeps an explicit continue with danger facts in close combat");
-        AICandidateAssembler.Finish(list, new AsmCand { kind = "wait", key = "wait", desc = "기다림" }, 1);
+        Program.Check(list.Contains(current) && list.IndexOf(heal) < list.IndexOf(current), "non-goal repair keeps an explicit continue behind the combat rows in close combat");
+        AICandidateAssembler.Finish(list, new AsmCand { kind = "wait", key = "wait" }, 1);
         Program.Check(list.Contains(current) && !string.IsNullOrEmpty(current.value), "candidate cap preserves current continue and assigns a distinct action value");
         var unavailable = AICandidateAssembler.Select(Input(), c => true, c => c != current, out _);
         Program.Check(!unavailable.Contains(current), "an actually unavailable body action is not restored as a viable continue");
     }
 
-    // Fixture adapter for the old policy only (the recorded builds' D5). Production Mark above is checked independently.
-    static List<string> HistoricalFailurePresentation(List<AsmCand> list, float now, IDictionary<string, (int count, float last, string reason)> fails, float seconds, IList<(string key, float t)> left)
+    // Fixture adapter for the old policy only (the recorded builds' D5): a row that failed twice within the memory is left out.
+    static List<string> HistoricalFailurePresentation(List<AsmCand> list, float now, IDictionary<string, (int count, float last, string reason)> fails, float seconds)
     {
         var skipped = new List<string>();
         for (int i = list.Count - 1; i >= 0; i--)
@@ -180,17 +172,6 @@ public static class AssemblerReplayTests
             var c = list[i];
             if (c.kind == "continue" || !fails.TryGetValue(c.key, out var f) || now - f.last > seconds) continue;
             if (f.count >= 2) { skipped.Add($"{c.key}({f.reason})"); list.RemoveAt(i); }
-            else c.desc += $" 최근 이 대상에서 실패 1회: {f.reason}.";
-        }
-        foreach (var c in list)
-        {
-            if (c.kind == "continue") continue;
-            for (int i = left.Count - 1; i >= 0; i--)
-                if (left[i].key == c.key)
-                {
-                    if (now - left[i].t <= 3f) c.desc += $" 이 행동은 {now - left[i].t:F1}초 전에 하다가 그만둔 것(다시 고르면 처음부터).";
-                    break;
-                }
         }
         return skipped;
     }
@@ -199,14 +180,14 @@ public static class AssemblerReplayTests
 
     static void AllCloseFightGoalChoices()
     {
-        AsmCand C(string key, bool progress = true) => new AsmCand { key = key, kind = "mine", desc = key, progress = progress };
+        AsmCand C(string key, bool progress = true) => new AsmCand { key = key, kind = "mine", progress = progress };
         var current = C("mine:running"); current.kind = "continue";
         var first = C("mine:first"); var second = C("mine:second"); var blocked = C("mine:blocked");
         var automatic = C("pickup:auto"); automatic.kind = "pickup"; automatic.comesByItself = true;
         var filler = C("mine:filler", false); var heal = C("eat:berry", false); heal.kind = "eat";
         var a = new AsmInput
         {
-            goal = GoalKind.Gather, closeFight = true, curKey = current.key, near6 = 1,
+            goal = GoalKind.Gather, closeFight = true, curKey = current.key,
             lCont = new List<AsmCand> { current },
             lMine = new List<AsmCand> { first, second, blocked, filler }, lItem = new List<AsmCand> { automatic },
             lFollow = new List<AsmCand>(), lCombat = new List<AsmCand> { heal }, lCraft = new List<AsmCand>(),
@@ -267,8 +248,8 @@ public static class AssemblerReplayTests
         Program.Check(peaceDiff == 0 && peaceSame > 0, $"L1 corpus, projected rows: {peaceSame} out-of-combat historical projections retain the old recorded fields, {peaceDiff} different");
         Program.Check(combatBad == 0 && combatOk > 0, $"L1 corpus, projected rows: {combatOk} combat builds retain the surviving prefix ({combatLonger} longer than the old cut, up to +{maxLonger}), {combatBad} different");
         {
-            var l = new List<AsmCand>(); for (int i = 0; i < 25; i++) l.Add(new AsmCand { id = i + 1, kind = "mine", key = "mine:x:" + i, desc = "d" });
-            var w = new AsmCand { id = 99, kind = "wait", key = "wait", desc = "w" };
+            var l = new List<AsmCand>(); for (int i = 0; i < 25; i++) l.Add(new AsmCand { id = i + 1, kind = "mine", key = "mine:x:" + i });
+            var w = new AsmCand { id = 99, kind = "wait", key = "wait" };
             var l2 = new List<AsmCand>(l);
             AICandidateAssembler.Finish(l, w, 0); AICandidateAssembler.Finish(l2, w, 14);
             Program.Check(l.Count == 26 && l[25].kind == "wait" && l2.Count == 26 && l2[25].kind == "wait"

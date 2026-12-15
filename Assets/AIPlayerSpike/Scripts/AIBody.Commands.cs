@@ -79,6 +79,11 @@ public static partial class AIBody
                 else AIPlayerSpikeMod.Reply("[시험용] 사용법: /ai <멤버> detprobe x z [swing1|tap|side]");
                 break;
             }
+            case "qsprobe":
+            {
+                AIQuickStackProbe.Command(server, player, parts, now);
+                break;
+            }
             case "stop":
             case "멈춤":
             {
@@ -86,9 +91,10 @@ public static partial class AIBody
                 AIBaseTidyRun.HostStop();   // review-D 꼭3: this member's base move — not struck: let go; struck or carried: put back on its own tile
                 AIBaseWidenRun.HostStop();   // 기지 넓히기 W2 (2.8): this member lets go of the widen dig job (it stays open for another member)
                 AIFarmGroundFixRun.HostStop();   // the ground fix: this member lets go of its pit row (it stays open for any member)
-                int[] stopOrders = AIPlanner.CarriedIds(AIBrain.Goal.source);   // the orders the goal followed, read before Disable closes them (멈춤): its end carries them
-                AIPlanner.Disable("/ai stop", server, player);
-                AIBrain.ClearGoal(new GoalEnd("/ai stop", "cancelled") { By = EndBy.Host, Orders = stopOrders });
+                int[] stopOrders = AIPlanner.CarriedIds(AIBrain.Goal.source);
+                long stopCauseSeq = AITimelineSeq.Next();
+                AIPlanner.Disable("/ai stop", server, player, stopCauseSeq);
+                AIBrain.ClearGoal(new GoalEnd("/ai stop", "cancelled") { By = EndBy.Host, Orders = stopOrders, CauseSeq = stopCauseSeq });
                 AIBrain.SalvTakeHostStop();   // 분해대 되찾기 자동 검수 중-2: the code's take let go (no failure), none started until a new goal (after the clear: its goal revision)
                 AIBaseTidyRun.TakeHostStop();   // stops this member's chest-take skill and blocks new takes until the goal revision changes
                 AIBrain.CombatScriptHostStop(now);
@@ -677,7 +683,7 @@ public static partial class AIBody
             case "placetile": case "placetilearea": case "removetile": case "removetilearea": case "spawn":
             case "hold": case "tp":
             case "equip": case "fill": case "hand": case "nodeath": case "invincible": case "chestscan": case "maintcost": case "salvput": case "maintlost":
-            case "detonate": case "detprobe": case "rprobe":
+            case "detonate": case "detprobe": case "rprobe": case "qsprobe":
                 return true;
         }
         return false;
@@ -713,7 +719,12 @@ public static partial class AIBody
     // TEST ONLY /ai farm size <k> [nohold|press] (farmflow C3): starts ToolSizeSkill (below); with testcmds.on only
     public static void ToolSizeCommand(World server, Entity player, string[] parts)
     {
-        if (!TestCommandsOn) { AIPlayerSpikeMod.Reply("/ai farm size 는 시험용 명령입니다(testcmds.on이 있을 때만)."); return; }
+        if (!TestCommandsOn)
+        {
+            AIPlayerSpikeMod.Log("chat command '/ai farm size' refused: test-only commands are off");
+            AIPlayerSpikeMod.Reply("'/ai farm size'은(는) 시험용 명령이라 꺼져 있습니다.");
+            return;
+        }
         if (parts.Length < 4 || !int.TryParse(parts[3], out int k)) { AIPlayerSpikeMod.Reply("사용법: /ai farm size <k> [nohold|press] — 손의(없으면 손 칸 0~9의 첫) 괭이·물뿌리개·씨앗 뿌리개를 k×k로 회전"); return; }
         string mode = parts.Length >= 5 ? parts[4].ToLowerInvariant() : "";
         StartSkill(server, player, new ToolSizeSkill(k, mode), Time.realtimeSinceStartup);

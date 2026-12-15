@@ -18,11 +18,6 @@ public static class AIFoodEffectText
 {
     public static string Name(string conditionId, int value)
         => conditionId == "HealOverTime" ? $"체력 회복(값 {value})" : conditionId == "HealthAddition" ? $"체력 {(value >= 0 ? "+" : "")}{value}" : $"{conditionId}(값 {value})";
-    // the eat option's tail: the food's timed effect is running now (ateAgo < 0: this AI did not see itself eat it)
-    public static string OptionTail(string food, string effect, float leftSec, float ateAgo)
-        => ateAgo >= 0
-            ? $" 방금({ateAgo:F0}초 전) {food} 먹음 — 그 효과 {effect} 진행 중(남은 약 {leftSec:F0}초)."
-            : $" {food}가 주는 효과 {effect}가 지금 진행 중(남은 약 {leftSec:F0}초).";
     // 검수 고칠 것-2: "health went down after eating it" is kept only when no enemy was within HarmEnemyRange while
     // eating (else a hit taken while eating read as the food's effect) or the food's own data lowers health, and is said
     // for HarmMaxAgeSeconds after that eating

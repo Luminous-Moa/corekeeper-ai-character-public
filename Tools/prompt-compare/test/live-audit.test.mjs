@@ -3,8 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { mkTemp } from '../../test-tmp.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { liveAudit, auditPlayerLog, PHRASE_CHECKS, SIDE_WARNING_KEYS } from '../live-audit.mjs';
@@ -108,7 +108,7 @@ test('zero LLM guarantee (static): transitive static and dynamic import graph of
 
 // 2. Runtime stub check: fetch AND node:child_process (spawn/exec/execFile/sync) throw on any call
 test('zero LLM guarantee (runtime): liveAudit (no --repo) and misread make 0 fetch and 0 child_process calls', () => {
-  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-nollm-'));
+  const T = mkTemp('pc-nollm-');
   const promptsDir = path.join(T, 'prompts');
   fs.mkdirSync(promptsDir, { recursive: true });
   fs.writeFileSync(path.join(promptsDir, '2026-12-07T00_00_00.000Z-claude-r1-periodic.txt'), makePromptDump({ member: 'claude', reportId: 1 }));
@@ -169,7 +169,7 @@ test('phrase checks: select-retrieve.mjs source contains expected literals, real
   assert.ok(joined.includes('만드는 법은 아직 모름'), `real factLines output missing expected phrase: ${joined}`);
   assert.ok(joined.includes('만드는 법은 아직 모름 · 얻는 곳은 조회하지 않음'), `real factLines output missing UNKNOWN detail: ${joined}`);
 
-  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-phrase-'));
+  const T = mkTemp('pc-phrase-');
   const promptsDir = path.join(T, 'prompts');
   fs.mkdirSync(promptsDir, { recursive: true });
   const plan = path.join(T, 'plan.jsonl');
@@ -205,7 +205,7 @@ test('phrase checks: select-retrieve.mjs source contains expected literals, real
 
 // 4. liveAudit failure condition table
 test('liveAudit enforces failure table: missing prompts, banned model, select off/error, side warnings, Player.log errors, and baseline requirement', async () => {
-  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-audit-'));
+  const T = mkTemp('pc-audit-');
   const promptsDir = path.join(T, 'prompts');
   fs.mkdirSync(promptsDir, { recursive: true });
   fs.writeFileSync(path.join(promptsDir, '2026-12-07T00_00_00.000Z-claude-r1-periodic.txt'), makePromptDump({ member: 'claude', reportId: 1 }));
@@ -321,7 +321,7 @@ test('liveAudit enforces failure table: missing prompts, banned model, select of
 
 // 5. misread: branches 1-3, unmapped chunks, denominators, deterministic blind sample pack, exhaustive summarize
 test('misread: extracts branches 1-3, lists unmapped chunks, builds deterministic pure sample pack, and enforces exhaustive --summarize', () => {
-  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-misread-'));
+  const T = mkTemp('pc-misread-');
   const promptsDir = path.join(T, 'prompts');
   fs.mkdirSync(promptsDir, { recursive: true });
   const plan = path.join(T, 'plan.jsonl');
@@ -440,7 +440,7 @@ test('misread: extracts branches 1-3, lists unmapped chunks, builds deterministi
 
 // 5b. misread edge cases: missing prompts/0 turns fail, aborted adjacency, branch 3 share/stalled/host, timeout error excluded from sample pool
 test('misread edge cases: missing prompts and 0 turns fail; aborted breaks adjacency; branch 3 share/stalled/host; timeout excluded from sample pool', () => {
-  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-misread-edge-'));
+  const T = mkTemp('pc-misread-edge-');
   const promptsDir = path.join(T, 'prompts');
   fs.mkdirSync(promptsDir, { recursive: true });
   const plan = path.join(T, 'plan.jsonl');
@@ -509,7 +509,7 @@ test('misread edge cases: missing prompts and 0 turns fail; aborted breaks adjac
 
 // 6. CLI exit code checks for metrics, live-audit, misread --summarize
 test('cli.mjs exit codes: metrics, live-audit, misread --summarize return 0 on pass and 1 on failure', () => {
-  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-cli-'));
+  const T = mkTemp('pc-cli-');
   const promptsDir = path.join(T, 'prompts');
   fs.mkdirSync(promptsDir, { recursive: true });
   fs.writeFileSync(path.join(promptsDir, '2026-12-07T00_00_00.000Z-claude-r1-periodic.txt'), makePromptDump({ member: 'claude', reportId: 1 }));
@@ -562,13 +562,13 @@ test('liveAudit: events_facts_warning and obs_facts_warning are 0 on valid v5/v1
   assert.ok(SIDE_WARNING_KEYS.includes('events_facts_warning'));
   assert.ok(SIDE_WARNING_KEYS.includes('obs_facts_warning'));
 
-  const validGoalV5 = {
-    v: 5, now: null, last: null, stopped: null, plan_now: null, recent_first: null,
+  const validGoalV6 = {
+    v: 6, now: null, last: null, stopped: null, shown_fail_refs: [], plan_now: null, recent_first: null,
     last_decision: null, plan: [], latest_order_id: 0, orders: [],
   };
-  const validEventsV1 = { v: 1, events: [], chat: [] };
-  const gfOk = readGoalFacts(validGoalV5);
-  const efOk = readEventsFacts(validEventsV1);
+  const validEventsV2 = { v: 2, chat: [] };
+  const gfOk = readGoalFacts(validGoalV6);
+  const efOk = readEventsFacts(validEventsV2);
   assert.equal(gfOk.known, true);
   assert.equal(gfOk.warning, '');
   assert.equal(efOk.known, true);
@@ -580,7 +580,7 @@ test('liveAudit: events_facts_warning and obs_facts_warning are 0 on valid v5/v1
     events: ['실행 관측(목표 조건 관측: 요청 수량 확보 (5/5))', '계획 2단계를 모두 끝냄'],
   };
   const runCase = async (label, { planSel, dumpSel }) => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `pc-evwarn-${label}-`));
+    const dir = mkTemp(`pc-evwarn-${label}-`);
     const pDir = path.join(dir, 'prompts');
     fs.mkdirSync(pDir, { recursive: true });
     fs.writeFileSync(path.join(pDir, '2026-12-09T00_00_00.000Z-claude-r1-periodic.txt'),
@@ -602,12 +602,12 @@ test('liveAudit: events_facts_warning and obs_facts_warning are 0 on valid v5/v1
   assert.equal(rOk.side_warnings.count, 0);
   assert.equal(rOk.ok, true, JSON.stringify(rOk.failures));
 
-  // Missing, corrupted, v0, v2 -> real warning from readEventsFacts caught in plan.jsonl and dump header
+  // Missing, corrupted, v0, v1 -> real warning from readEventsFacts caught in plan.jsonl and dump header
   const badInputs = [
     ['missing', undefined],
-    ['corrupt', { v: 1, events: 'not-an-array', chat: [] }],
+    ['corrupt', { v: 2, chat: 'not-an-array' }],
     ['v0', { v: 0 }],
-    ['v2', { v: 2, events: [], chat: [] }],
+    ['v1', { v: 1, events: [], chat: [] }],
   ];
   for (const [label, badEf] of badInputs) {
     const parsed = readEventsFacts(badEf);
@@ -657,7 +657,7 @@ test('liveAudit 7b phrase checks: e2_lower_leak, life_menu_leak, and E3 3-cause 
   }
 
   const runAuditCase = async (label, report, { requirePhrase = [], playerLogText = null, lowerLines = [], lowerLogText = null } = {}) => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `pc-7b-phrase-${label}-`));
+    const dir = mkTemp(`pc-7b-phrase-${label}-`);
     const pDir = path.join(dir, 'prompts');
     fs.mkdirSync(pDir, { recursive: true });
     fs.writeFileSync(path.join(pDir, '2026-12-10T00_00_00.000Z-claude-r1-periodic.txt'),

@@ -50,7 +50,7 @@ public sealed class CommitProfile
     public float SwingReach = 1.3f, ApproachInside = 0.1f;
     public float CloseSwing = 0.4f, ClosePad = 0.2f;    // design 4.2: dist / Walk + one swing + a pad ≤ vulnLeft
     public float SwingMinLeft = 0.5f;                   // a new swing only with this much of the window left
-    public float SideStep = 1.5f, SideFreeNeed = 1.5f;  // the side walk the prediction is made for, and the free run it needs
+    public float SideStep = 1.5f, SideFreeNeed = 1.5f, SideMargin = 0.35f;  // side walk distance, minimum free run, and clearance margin
     public float LineNear = 0.6f;                       // a charge not aimed at me: dodged when its locked line passes within HitReach + this
     public float RestCloseMax = 3.0f;                   // 제안 6 (정함): in the rest, the window is gone for only this near
     public int ForcedLimit = 2;                         // 제안 7 (정함): forced picks of a fight → the place cannot be dodged in
@@ -73,7 +73,60 @@ public sealed class CommitProfile
     public float GapTie = 0.05f;                         // live-2d1a 결함 2: passGaps this close are equal (the longer walkable side is taken)
     public float WalkLookMargin = 0.45f;                 // live-2d1a 결함 2: free run − this = what the walk covers (look-ahead 0.7 − the run's 0.25 step)
     public float KeepHoldSeconds = 10f;                  // live-2d1a 결함 3: a held brute alive within LightTiles keeps the fight this long after it last targeted / hit me
+    // per-kind charge kinematics & timing (defaults match MushroomBrute 3180)
+    public float Anticipation = AIChargeMath.Anticipation;
+    public float LockAt = AIChargeMath.LockAt;
+    public float ChargeSpeed = AIChargeMath.Speed;
+    public float MaxRun = AIChargeMath.MaxRun;
+    public float HitReach = AIChargeMath.HitReach;
+    public float Vulnerable = AIChargeMath.Vulnerable;
+    public float CollidePause = 0.8f;
+    public float CooldownAfter = AIChargeMath.CooldownAfter;
+    public bool NeedsCapOff = true;
+    public string Source = "default:brute";
     public static readonly CommitProfile Brute = new CommitProfile();
+
+    // Per-kind charge profile from AIGameFacts (falls back to Brute defaults for missing fields).
+    public static CommitProfile FromFacts(GameFactsMonster gm)
+    {
+        var p = new CommitProfile();
+        if (gm == null) return p;
+        GameFactsAttack ca = null;
+        foreach (var a in gm.attacks) { if (a.kind == "charge") { ca = a; break; } }
+        if (ca == null) return p;
+        if (ca.tell.HasValue && ca.tell.Value > 0f)
+        {
+            p.Anticipation = ca.tell.Value;
+            p.LockAt = Math.Max(0f, ca.tell.Value - 0.05f);
+        }
+        if (gm.walkTilesPerSec.HasValue && gm.walkTilesPerSec.Value > 0f && ca.chargeSpeedMultiplier.HasValue && ca.chargeSpeedMultiplier.Value > 0f)
+            p.ChargeSpeed = gm.walkTilesPerSec.Value * ca.chargeSpeedMultiplier.Value;
+        if (ca.active.HasValue && ca.active.Value >= 0f)
+            p.MaxRun = ca.active.Value;
+        if (ca.hitRadius.HasValue && ca.hitRadius.Value > 0f)
+            p.HitReach = ca.hitRadius.Value + 0.3f;
+        float col = ca.chargeCollideSec.HasValue && ca.chargeCollideSec.Value >= 0f ? ca.chargeCollideSec.Value : 0f;
+        float vul = ca.chargeVulnerableSec.HasValue && ca.chargeVulnerableSec.Value >= 0f ? ca.chargeVulnerableSec.Value : 0f;
+        float end = ca.chargeEndAttackSec.HasValue && ca.chargeEndAttackSec.Value >= 0f ? ca.chargeEndAttackSec.Value : 0f;
+        if (ca.chargeCollideSec.HasValue || ca.chargeVulnerableSec.HasValue || ca.chargeEndAttackSec.HasValue)
+        {
+            p.CollidePause = col;
+            p.Vulnerable = vul > 0f ? col + vul + end : 0f;
+        }
+        if (gm.objectId == 3180)
+            p.CooldownAfter = AIChargeMath.CooldownAfter;
+        else if (ca.cooldownMin.HasValue && ca.cooldownMin.Value > 0f)
+            p.CooldownAfter = ca.cooldownMin.Value;
+        p.NeedsCapOff = gm.hasDamageCap == true && gm.maxDamagePerHit.HasValue && gm.maxDamagePerHit.Value > 0;
+        p.SideStep = gm.objectId == 3180 ? 1.5f : Math.Max(1.5f, p.HitReach + p.SideMargin + 0.5f);
+        float tClear = p.StartDelay + (p.HitReach + p.SideMargin) / AIChargeMath.Walk;
+        float needStart = AIChargeMath.Run(tClear, p.ChargeSpeed) + p.HitReach + 0.15f;
+        p.SafeStart = gm.objectId == 3180 ? 2.5f : Math.Max(2.5f, needStart);
+        p.Source = "facts:" + gm.objectId;
+        return p;
+    }
+
+    public string Text() => $"ant={Anticipation:0.00} spd={ChargeSpeed:0.0} run={MaxRun:0.0} reach={HitReach:0.00} vuln={Vulnerable:0.0} col={CollidePause:0.0} cd={CooldownAfter:0.0} cap={(NeedsCapOff ? 1 : 0)} src={Source}";
 }
 
 public struct CommitBodyIn
@@ -113,7 +166,7 @@ public struct CommitBodyOut
 public sealed class CommitBodyMemory
 {
     public CommitBodyState State = CommitBodyState.Idle; public float Since;
-    public int BackN = -1;                               // the charge the back-off is for
+    public int BackN = -1; public int BackFoe = -1;      // charge number and foe id the back-off belongs to
     public int SideN = -1; public V2 SideDir; public bool SideForced;
     // 달아남 중 맞음 고침 (2026-11-20, live-2d1a-6 rest1 #7) / 검수 6: where the side walk of this pick began, the stand (fleeing:
     // the walk shut with the line far enough), the picks again of this charge (SideRepicks; SidePick: the sides taken in it, "|+90|-60|") and
@@ -131,13 +184,13 @@ public sealed class CommitBodyMemory
     // review-2d1a 좋음-3: a retake keeps the counts (H15) and drops what was under way (an old path, an old close, an old window)
     public void ClearTransient()
     {
-        State = CommitBodyState.Idle; Since = 0f; BackN = -1; SideN = -1; SideForced = false; SideStand = false; TrackN = -1; TrackHurt = false; TrackEndAt = -1f; TrackConnected = false;
+        State = CommitBodyState.Idle; Since = 0f; BackN = -1; BackFoe = -1; SideN = -1; SideFoe = -1; SideForced = false; SideStand = false; TrackN = -1; TrackHurt = false; TrackEndAt = -1f; TrackConnected = false;
         Relocating = false; RelPath = null; RelIdx = 0; RelAt = -1f; RelMoveAt = -1f; RelPausedAt = -1f; Seeking = false; SeekPath = null; SeekAt = -99f;
         InWindow = false; ArriveVuln = -1f; StartDist = -1f; WindowOnRelocate = false; Retrying = false; RetryTries = 0;
     }
     public void Reset()
     {
-        State = CommitBodyState.Idle; Since = 0f; BackN = -1; SideN = -1; SideForced = false; SideStand = false; TrackN = -1; TrackHurt = false; TrackEndAt = -1f; TrackConnected = false;
+        State = CommitBodyState.Idle; Since = 0f; BackN = -1; BackFoe = -1; SideN = -1; SideFoe = -1; SideForced = false; SideStand = false; TrackN = -1; TrackHurt = false; TrackEndAt = -1f; TrackConnected = false;
         Forced = 0; ForcedTotal = 0; Relocations = 0; ChargeEnds = 0; ChargeHits = 0; Gos = 0;
         Relocating = false; RelPath = null; RelIdx = 0; RelAt = -1f; RelMoveAt = -1f; Seeking = false; SeekPath = null; SeekAt = -99f; InWindow = false; ArriveVuln = -1f;
         RelPausedAt = -1f; StartDist = -1f; WindowOnRelocate = false; Retrying = false; RetryTries = 0;
@@ -154,8 +207,12 @@ public struct CommitSpot
 
 public static class AICombatCommit
 {
-    // 제안 1 (정함 2026-11-19): 2d-1a takes MushroomBrute only (the safety valve's CommitKnown; AICombatSense.ThreatOf)
-    public static bool Takes(string kind) => kind == "MushroomBrute";
+    // Damage-cap window exists only on MushroomBrute (DamageReductionCD.maxDamagePerHit = 1 outside vulnerable).
+    public static bool HasCapWindow(string kind) => kind == "MushroomBrute";
+    // Named pure-charge kinds handled by the charge body (also extended dynamically via PureCharge).
+    public static bool Takes(string kind) => kind == "MushroomBrute" || kind == "MushroomEnemy" || kind == "Mimite";
+    public static bool PureCharge(bool charge, bool melee, bool jump, bool range, bool touch, bool boss, GameFactsHit facts, string otherAttacks)
+        => charge && !melee && !jump && !range && !touch && !boss && facts == GameFactsHit.Found && (otherAttacks ?? "") == "charge";
 
     // a point the charge stops at on the walk map: a tile that cannot be walked, an object, a shut door (beyond the map: not known — open)
     public static Func<V2, bool> Blocked(CombatGround g)
@@ -191,7 +248,7 @@ public static class AICombatCommit
             // walked ~0.8 and was hit in 7 of 9 while the prediction said miss1.5)
             float run = Walkable(Run(g, me, c, P.SideStep + 0.5f + P.WalkLookMargin), P);
             runs[k] = run;
-            var pr = v != null ? AIChargeMath.Predict(v, me, me + c * Math.Max(0.25f, Math.Min(P.SideStep, run)), P.StartDelay, blocked) : default;
+            var pr = v != null ? AIChargeMath.PredictWith(v, me, me + c * Math.Max(0.25f, Math.Min(P.SideStep, run)), P.StartDelay, blocked, P.Anticipation, P.LockAt, P.ChargeSpeed, P.MaxRun, P.HitReach) : default;
             preds[k] = pr;
             bool ok = SideOk(run, pr, P) && !(keepSide != 0 && V2.Dot(c, d.Left) * keepSide < -1e-3f);
             float gap = pr.hitsMe ? -1f : pr.passGap;
@@ -231,7 +288,7 @@ public static class AICombatCommit
     // StandGapNeed off its line stays out of it; nearer, the side is picked again, never back across the line unless forced).
     // StandGapNeed = HitReach + LineNear (1.05 + 0.6 = 1.65): the width within which a charge not aimed at me is already dodged
     // (lineOnMe) — a stand never rests where the body would start a dodge from. The duel (Fight / Rest) is not changed.
-    public static float StandGapNeed(CommitProfile P) => AIChargeMath.HitReach + P.LineNear;
+    public static float StandGapNeed(CommitProfile P) => P.HitReach + P.LineNear;
     public static bool SideStands(CommitMode mode, bool shut, float lineGap, CommitProfile P) => mode == CommitMode.DodgeOnly && shut && lineGap >= StandGapNeed(P);
     // the side of its line my body is on (+1 left of its way, -1 right, 0 on it within 0.1): the pick again keeps to it
     public static int LineSide(ChargeView v, V2 me) { if (v == null || v.dir.Len < 0.5f) return 0; float c = V2.Cross(v.dir, me - v.pos); return c > 0.1f ? 1 : c < -0.1f ? -1 : 0; }
@@ -347,7 +404,13 @@ public static class AICombatCommit
 
     static void Set(CommitBodyMemory m, CommitBodyState s, float now) { if (m.State != s) { m.State = s; m.Since = now; } }
 
-    public static bool Window(in CommitBodyIn i) => i.CapOff && i.View != null && i.View.phase == ChargePhase.Vulnerable && i.View.vulnLeft > 0f;
+    public static bool Window(in CommitBodyIn i, CommitProfile P = null)
+    {
+        if (i.View == null) return false;
+        if (P == null || P.NeedsCapOff) return i.CapOff && i.View.phase == ChargePhase.Vulnerable && i.View.vulnLeft > 0f;
+        var ph = i.View.phase;
+        return ph == ChargePhase.Vulnerable || ph == ChargePhase.Recover || ph == ChargePhase.Ready;
+    }
     // design 4.2: the window can be reached — dist / Walk + one swing + a pad ≤ what is left of it
     public static bool Reach(float dist, float vulnLeft, CommitProfile P) => dist / P.Walk + P.CloseSwing + P.ClosePad <= vulnLeft;
 
@@ -383,7 +446,7 @@ public static class AICombatCommit
             }
         }
         bool lineOnMe = false;
-        if (v != null && ph == ChargePhase.Charging && !aimMe) { float gap = AIChargeMath.LineGap(v, i.Me, out bool ahead); lineOnMe = ahead && gap < AIChargeMath.HitReach + P.LineNear; }
+        if (v != null && ph == ChargePhase.Charging && !aimMe) { float gap = AIChargeMath.LineGap(v, i.Me, out bool ahead); lineOnMe = ahead && gap < P.HitReach + P.LineNear; }
         if (running && (aimMe || lineOnMe) && m.TrackN != i.ChargeN && m.TrackN < 0) { m.TrackN = i.ChargeN; m.TrackHurt = i.HurtNow; m.TrackFrom = v.pos; m.TrackEndAt = -1f; }
 
         // 옮김 결함 고침 (2026-11-20): the charge gap of a search made again is over — its next charge began (the charge number
@@ -395,28 +458,26 @@ public static class AICombatCommit
         // the cooldown was not seen (its anticipation came first)
         if (m.Retrying && i.ChargeN != m.RetryN) { m.Retrying = false; o.NoPlace = true; o.RelWhy = RetryNone(m, i.Now, P, "다음 돌진 시작"); }
 
-        // ---- the dodges (every mode; design 4.2 Back / Hold / Side)
-        if (ph == ChargePhase.Charging && (aimMe || lineOnMe || m.SideN == i.ChargeN))
+        // Dodge phase: track charge number together with foe id so switching chargers never reuses another foe's side or back-off state.
+        bool sameSide = m.SideN == i.ChargeN && !(i.FoeId >= 0 && m.SideFoe >= 0 && m.SideFoe != i.FoeId);
+        bool sameBack = m.BackN == i.ChargeN && !(i.FoeId >= 0 && m.BackFoe >= 0 && m.BackFoe != i.FoeId);
+        if (ph == ChargePhase.Charging && (aimMe || lineOnMe || sameSide))
         {
-            bool repick = m.SideN != i.ChargeN;
+            bool repick = !sameSide;
             bool fleeing = i.Mode == CommitMode.DodgeOnly;
-            // 검수 6 사소-1·2: the stand is the running-away body's, for the brute it was made against — the duel taking over (the
-            // flight could not go on) or another brute's charge walks again (shut: picked again, as the duel always did)
             if (m.SideStand && (!fleeing || i.FoeId != m.SideFoe)) m.SideStand = false;
             bool shut = !repick && !m.SideStand && i.Ground != null && i.Ground.Built && !i.Ground.StepOk(i.Me.x, i.Me.y, m.SideDir.x, m.SideDir.y, 0.7f, out _, out _, out _);
             float lineGap = shut && v != null ? AIChargeMath.LineGap(v, i.Me, out _) : 0f;
             if (SideStands(i.Mode, shut, lineGap, P))
             {
-                // 달아남 중 맞음 고침 / 검수 6 중-1: running away — the way on is shut and its line is far enough: stand to the run's end
                 m.SideStand = true; shut = false;
                 o.SideStandStart = true; o.StandWalked = SideWalked(i.Me, m); o.StandGap = lineGap;
             }
-            if (shut) repick = true;   // design 4.3-4: blocked on the way — the same reckoning again
+            if (shut) repick = true;
             if (repick)
             {
-                bool first = m.SideN != i.ChargeN;
+                bool first = !sameSide;
                 float walked = first ? 0f : SideWalked(i.Me, m);
-                // 검수 6 의견 2: running away, a pick again keeps to the side of the line the body is on (back across it: forced only)
                 int keep = !first && fleeing ? LineSide(v, i.Me) : 0;
                 m.SideDir = PickSide(v, i.Me, i.Ground, P, out string pick, out float free, out string pred, out bool forced, keep);
                 m.SideFrom = i.Me; m.SideStand = false;
@@ -428,8 +489,6 @@ public static class AICombatCommit
                 }
                 else
                 {
-                    // 검수 6 중-2: every pick again is counted (the charge end's repicks=); said only for a side not yet taken in this
-                    // charge (a 1-tile corridor flips between two sides every frame: at most the six sides are said)
                     m.SideRepicks++;
                     if (!m.SidePick.Contains("|" + pick + "|")) { o.SideRepick = true; o.RepickPick = pick; o.RepickPred = pred; o.RepickForced = forced; o.RepickWalked = walked; o.RepickGap = v != null ? AIChargeMath.LineGap(v, i.Me, out _) : -1f; m.SidePick += pick + "|"; }
                 }
@@ -442,9 +501,9 @@ public static class AICombatCommit
         }
         if (ph == ChargePhase.Anticipation && aimMe)
         {
-            if (d < P.SafeStart || m.BackN == i.ChargeN)
+            if (d < P.SafeStart || sameBack)
             {
-                m.BackN = i.ChargeN;
+                m.BackN = i.ChargeN; m.BackFoe = i.FoeId;
                 Set(m, CommitBodyState.Back, i.Now);
                 Away(i, away, Math.Max(1f, P.SafeStart + 0.5f - d), ref o);
                 o.Dodge = true; o.DodgeKind = "back";
@@ -490,7 +549,7 @@ public static class AICombatCommit
         }
         // review-2d1a A1 (사용자 결정 2026-11-19): a window that opens while relocating is struck as any window (the Close reckoning,
         // no 3-tile cap of the rest); the relocation waits (its clock too) and goes on when the window is over
-        bool relocWindow = m.Relocating && Window(i) && (m.State == CommitBodyState.Close || m.State == CommitBodyState.Punish || Reach(d, v.vulnLeft, P));
+        bool relocWindow = m.Relocating && (P.NeedsCapOff ? Window(i, P) : (ph == ChargePhase.Vulnerable && v != null && v.vulnLeft > 0f)) && (m.State == CommitBodyState.Close || m.State == CommitBodyState.Punish || Reach(d, v.vulnLeft, P));
         if (relocWindow) { if (m.RelPausedAt < 0f) m.RelPausedAt = i.Now; }
         else if (m.Relocating && m.RelPausedAt >= 0f)
         {
@@ -530,31 +589,53 @@ public static class AICombatCommit
         if (o.NoPlace) { Set(m, CommitBodyState.Keep, i.Now); o.State = m.State; return o; }
 
         // ---- the window (제안 3: strike only in it; 제안 6: in the rest only within RestCloseMax)
-        if (Window(i))
+        if (Window(i, P))
         {
             bool inReach = d <= P.SwingReach;
-            bool going = m.State == CommitBodyState.Close || m.State == CommitBodyState.Punish;
-            bool start = Reach(d, v.vulnLeft, P) && (i.Mode != CommitMode.Rest || d <= P.RestCloseMax || m.Relocating);   // review A1: no rest cap while relocating
-            if (going || start)
+            if (P.NeedsCapOff)
             {
-                if (!m.InWindow) { m.InWindow = true; m.ArriveVuln = -1f; m.StartDist = d; m.WindowOnRelocate = m.Relocating; }   // review 꼭-2: where the walk to it started
-                if (inReach && v.vulnLeft >= P.SwingMinLeft)
+                bool going = m.State == CommitBodyState.Close || m.State == CommitBodyState.Punish;
+                bool start = Reach(d, v.vulnLeft, P) && (i.Mode != CommitMode.Rest || d <= P.RestCloseMax || m.Relocating);   // review A1: no rest cap while relocating
+                if (going || start)
                 {
-                    if (m.ArriveVuln < 0f) m.ArriveVuln = v.vulnLeft;
-                    Set(m, CommitBodyState.Punish, i.Now);
-                    o.Primary = i.HandReady;
-                    if (d > P.SwingReach - P.ApproachInside) { o.MoveX = toFoe.x; o.MoveY = toFoe.y; }
-                    o.State = m.State; return o;
+                    if (!m.InWindow) { m.InWindow = true; m.ArriveVuln = -1f; m.StartDist = d; m.WindowOnRelocate = m.Relocating; }   // review 꼭-2: where the walk to it started
+                    if (inReach && v.vulnLeft >= P.SwingMinLeft)
+                    {
+                        if (m.ArriveVuln < 0f) m.ArriveVuln = v.vulnLeft;
+                        Set(m, CommitBodyState.Punish, i.Now);
+                        o.Primary = i.HandReady;
+                        if (d > P.SwingReach - P.ApproachInside) { o.MoveX = toFoe.x; o.MoveY = toFoe.y; }
+                        o.State = m.State; return o;
+                    }
+                    if (!inReach && Reach(d, v.vulnLeft, P))
+                    {
+                        Set(m, CommitBodyState.Close, i.Now);
+                        o.MoveX = toFoe.x; o.MoveY = toFoe.y; o.State = m.State; return o;
+                    }
+                    EndWindow(m, ref o, inReach ? "time" : "walk");
                 }
-                if (!inReach && Reach(d, v.vulnLeft, P))
+            }
+            else
+            {
+                bool canClose = i.Mode != CommitMode.Rest || d <= P.RestCloseMax || m.Relocating;
+                if (canClose)
                 {
+                    if (!m.InWindow) { m.InWindow = true; m.ArriveVuln = -1f; m.StartDist = d; m.WindowOnRelocate = m.Relocating; }
+                    if (inReach)
+                    {
+                        if (m.ArriveVuln < 0f) m.ArriveVuln = ph == ChargePhase.Vulnerable ? v.vulnLeft : ph == ChargePhase.Recover ? v.recoverLeft : v.cooldownLeft;
+                        Set(m, CommitBodyState.Punish, i.Now);
+                        o.Primary = i.HandReady;
+                        if (d > P.SwingReach - P.ApproachInside) { o.MoveX = toFoe.x; o.MoveY = toFoe.y; }
+                        o.State = m.State; return o;
+                    }
                     Set(m, CommitBodyState.Close, i.Now);
                     o.MoveX = toFoe.x; o.MoveY = toFoe.y; o.State = m.State; return o;
                 }
-                EndWindow(m, ref o, inReach ? "time" : "walk");
+                EndWindow(m, ref o, "walk");
             }
         }
-        else EndWindow(m, ref o, "cap");
+        else EndWindow(m, ref o, running ? "charge" : "cap");
 
         // ---- out of the window: Leave (just after it) / Keep / Recover
         bool after = m.State == CommitBodyState.Punish || m.State == CommitBodyState.Close || m.State == CommitBodyState.Leave;

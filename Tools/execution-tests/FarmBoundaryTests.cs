@@ -17,8 +17,7 @@ public static class FarmBoundaryTests
         using (var doc = JsonDocument.Parse(body))
         {
             var root = doc.RootElement.TryGetProperty("report", out var rep) ? rep : doc.RootElement;
-            if (root.TryGetProperty("events", out var evs))
-                foreach (var el in evs.EnumerateArray()) list.Add(el.GetString() ?? "");
+            list.AddRange(TestExecInputs.TimelineEventTexts(root));
         }
         return list;
     }
@@ -39,7 +38,7 @@ public static class FarmBoundaryTests
         // 1. Only the selected plant row is armed, then consumed once by the real application path.
         Harness.Reset();
         AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Farm, ObjectID.None, "씨앗 심기", 0, "llm:g#0", null, -1, -1, "plant");
-        var ctrlPlant = new AICandidate { kind = "farm", key = "farm:plant:1,1", desc = "심기" };
+        var ctrlPlant = new AICandidate { kind = "farm", key = "farm:plant:1,1" };
         var ctrlBox = new AIBrain.FarmBuildBox { Snap = new AIFarm.Snap(), SuppliedActionCount = 1 };
         ctrlBox.MetaByKey[ctrlPlant.key] = new AIBrain.FarmRowMeta { Role = FarmRole.Plant, SeedId = "HeartBerrySeed" };
         ctrlBox.SuppliedFarmKeys.Add(ctrlPlant.key);
@@ -69,8 +68,8 @@ public static class FarmBoundaryTests
         AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Follow, ObjectID.None, "", 0, "host");
         var followPrep = MakePrep(new List<AICandidate>
         {
-            new AICandidate { value = "1", kind = "follow", key = "follow:2", desc = "follow host", progress = true },
-            new AICandidate { value = "2", kind = "wait", key = "wait", desc = "wait" },
+            new AICandidate { value = "1", kind = "follow", key = "follow:2", progress = true },
+            new AICandidate { value = "2", kind = "wait", key = "wait" },
         }, null, 10f);
         followPrep.FollowHost = new AIBrain.FollowHostState
         {
@@ -150,7 +149,7 @@ public static class FarmBoundaryTests
         AIPlanner.Cur.Delivery = null; AIPlanner.Cur.Inbox.Clear(); AIPlanner.LastRequestBody = null;
         AIBrain.Preparation MakeUnknownFollowPrep(float t)
         {
-            var p = MakePrep(new List<AICandidate> { new AICandidate { value = "1", kind = "wait", key = "wait", desc = "wait" } }, null, t);
+            var p = MakePrep(new List<AICandidate> { new AICandidate { value = "1", kind = "wait", key = "wait" } }, null, t);
             p.FollowHost = new AIBrain.FollowHostState { Alive = true };
             return p;
         }
@@ -183,9 +182,9 @@ public static class FarmBoundaryTests
         Harness.Reset();
         var hostA = new Entity { Index = 10 };
         var hostB = new Entity { Index = 20 };
-        var cWaitPlain = new AICandidate { kind = "wait", key = "wait", desc = "기다리기" };
-        var cWaitA = new AICandidate { kind = "wait", key = "wait:host:10", entity = hostA, desc = "호스트 A 곁 대기" };
-        var cWaitB = new AICandidate { kind = "wait", key = "wait:host:20", entity = hostB, desc = "호스트 B 곁 대기" };
+        var cWaitPlain = new AICandidate { kind = "wait", key = "wait" };
+        var cWaitA = new AICandidate { kind = "wait", key = "wait:host:10", entity = hostA };
+        var cWaitB = new AICandidate { kind = "wait", key = "wait:host:20", entity = hostB };
         AIBrain.ApplyCandidate(cWaitPlain, 10f);
         var s0 = AIBody.Current;
         bool startedPlain = s0 is WaitSkill && s0.Key == "wait";
@@ -253,7 +252,7 @@ public static class FarmBoundaryTests
             Snap = new AIFarm.Snap(),
             SelectedPlantSeed = "HeartBerrySeed",
         };
-        var craftOutOfMode = new AICandidate { kind = "craft", key = "craft:WoodHoe", itemId = ObjectID.WoodHoe, desc = "craft hoe" };
+        var craftOutOfMode = new AICandidate { kind = "craft", key = "craft:WoodHoe", itemId = ObjectID.WoodHoe };
         var preFilterCands = new List<AICandidate> { craftOutOfMode };
         AIBrain.RunFarmAnnotatePrepForTest(preFilterCands, wipeBox, "plant");
         wipeBox.MetaByKey["farm:plant:1,1"] = new AIBrain.FarmRowMeta { Role = FarmRole.Plant, SeedId = "HeartBerrySeed" };
@@ -263,7 +262,7 @@ public static class FarmBoundaryTests
         var postFilterCands = new List<AICandidate>
         {
             craftOutOfMode,
-            new AICandidate { kind = "wait", key = "wait", desc = "wait" },
+            new AICandidate { kind = "wait", key = "wait" },
         };
         AIBrain.RunCompletePrepForTest(Harness.World, Harness.Player, 50f, MakePrep(postFilterCands, wipeBox, 50f));
         AIBrain.RunFarmApplyForTest(Harness.World, Harness.Player, 50.1f);
@@ -302,7 +301,7 @@ public static class FarmBoundaryTests
         bool combatClearedRetry = !AIBrain.FarmScriptInCharge && AIBrain.RetryAtForTest == 0f;
         AIBrain.SetCombatForTest(false);
         var resumeBox = new AIBrain.FarmBuildBox { Snap = new AIFarm.Snap() };
-        var resumePlant = new AICandidate { kind = "farm", key = "farm:plant:2,2", desc = "plant" };
+        var resumePlant = new AICandidate { kind = "farm", key = "farm:plant:2,2" };
         resumeBox.MetaByKey[resumePlant.key] = new AIBrain.FarmRowMeta { Role = FarmRole.Plant, SeedId = "HeartBerrySeed" };
         resumeBox.SuppliedActionCount = 1;
         resumeBox.SuppliedFarmKeys.Add(resumePlant.key);
@@ -317,9 +316,9 @@ public static class FarmBoundaryTests
         AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Farm, ObjectID.None, "씨앗 심기", 0, "llm:g#7", null, -1, -1, "plant");
         var farmOrdinary = new List<AICandidate>
         {
-            new AICandidate { kind = "farm", key = "farm:plant:1,2", desc = "씨앗 심기" },
-            new AICandidate { kind = "dig", key = "dig:3,4", desc = "밭으로 이동" },
-            new AICandidate { kind = "root", key = "root:2,2", desc = "큰 뿌리 캐기" },
+            new AICandidate { kind = "farm", key = "farm:plant:1,2" },
+            new AICandidate { kind = "dig", key = "dig:3,4" },
+            new AICandidate { kind = "root", key = "root:2,2" },
         };
         var farmSurfaced = AIBrain.Surface(Harness.World, Harness.Player, new AIObservation(), farmOrdinary);
         check(farmSurfaced.Exists(c => c.key == "farm:plant:1,2") && farmSurfaced.Exists(c => c.key == "dig:3,4") && farmSurfaced.Exists(c => c.key == "root:2,2"),
@@ -338,7 +337,7 @@ public static class FarmBoundaryTests
         };
         AIPlanner.ApplyPlanForTest(Harness.World, Harness.Player, 80f, planSteps, new List<HostOrder> { order }, "llm:gemini#42");
         // Build 1: SeedB starts via real FarmScriptOnStarting.
-        var candB = new AICandidate { kind = "farm", key = "farm:plant:SeedB:1,1", desc = "plant SeedB" };
+        var candB = new AICandidate { kind = "farm", key = "farm:plant:SeedB:1,1" };
         var metaB = new AIBrain.FarmRowMeta { Role = FarmRole.Plant, SeedId = "SeedB" };
         var box1 = new AIBrain.FarmBuildBox { SelectedPlantSeed = "SeedA", Snap = new AIFarm.Snap() };
         AIBrain.ArmFarmPendingStartForTest(candB, metaB, box1);
@@ -435,7 +434,7 @@ public static class FarmBoundaryTests
         var takeMoving = new TakeSkill("take:SeedA:20,20");
         takeMoving.Status = SkillStatus.Running;
         var moveBox = new AIBrain.FarmBuildBox { Snap = new AIFarm.Snap(), SelectedPlantSeed = "SeedA" };
-        var takeCand = new AICandidate { kind = "take", key = takeMoving.Key, desc = "take seed" };
+        var takeCand = new AICandidate { kind = "take", key = takeMoving.Key };
         moveBox.MetaByKey[takeCand.key] = new AIBrain.FarmRowMeta { Role = FarmRole.SeedFetch, SeedId = "SeedA" };
         moveBox.SuppliedActionCount = 1;
         moveBox.SuppliedFarmKeys.Add(takeCand.key);
@@ -453,7 +452,7 @@ public static class FarmBoundaryTests
             AIBrain.RunFarmTrackWalkForTest(takeMoving, AIBody.PosValue.xz, sec);
             if (sec % 5 == 0 || sec == 1 || sec == 61 || sec == 65)
             {
-                AIBrain.RunCompletePrepForTest(Harness.World, Harness.Player, sec, MakePrep(new List<AICandidate> { new AICandidate { kind = "continue", key = takeMoving.Key, desc = "keep" } }, moveBox, sec));
+                AIBrain.RunCompletePrepForTest(Harness.World, Harness.Player, sec, MakePrep(new List<AICandidate> { new AICandidate { kind = "continue", key = takeMoving.Key } }, moveBox, sec));
                 if (!AIBrain.FarmIsWalkingForwardForTest(takeMoving, sec) || AIBrain.FarmLastDecisionForTest.Kind == FarmPickKind.Block)
                     movingExempt = false;
             }
@@ -464,7 +463,7 @@ public static class FarmBoundaryTests
         var takeStuck = new TakeSkill("take:SeedA:20,20");
         takeStuck.Status = SkillStatus.Running;
         var stuckBox = new AIBrain.FarmBuildBox { Snap = new AIFarm.Snap(), SelectedPlantSeed = "SeedA" };
-        var stuckCand = new AICandidate { kind = "take", key = takeStuck.Key, desc = "take seed" };
+        var stuckCand = new AICandidate { kind = "take", key = takeStuck.Key };
         stuckBox.MetaByKey[stuckCand.key] = new AIBrain.FarmRowMeta { Role = FarmRole.SeedFetch, SeedId = "SeedA" };
         stuckBox.SuppliedActionCount = 1;
         stuckBox.SuppliedFarmKeys.Add(stuckCand.key);
@@ -478,7 +477,7 @@ public static class FarmBoundaryTests
             AIBrain.RunFarmTrackWalkForTest(takeStuck, AIBody.PosValue.xz, sec);
             if (sec == 1 || sec % 5 == 0 || sec == 61 || sec == 62)
             {
-                AIBrain.RunCompletePrepForTest(Harness.World, Harness.Player, sec, MakePrep(new List<AICandidate> { new AICandidate { kind = "continue", key = takeStuck.Key, desc = "keep" } }, stuckBox, sec));
+                AIBrain.RunCompletePrepForTest(Harness.World, Harness.Player, sec, MakePrep(new List<AICandidate> { new AICandidate { kind = "continue", key = takeStuck.Key } }, stuckBox, sec));
                 if (AIBrain.FarmLastDecisionForTest.Kind == FarmPickKind.Block) break;
             }
         }
@@ -792,7 +791,7 @@ public static class FarmBoundaryTests
         AIBrain.RunMoveScriptApplyForTest(Harness.World, dp, 15f);
         bool hadBlockBeforeRecovery = AIBrain.FarmLastApproachBlockRevForTest == AIGoals.GoalRevision;
         AIFarm.GoOptionExHook = (tile, _) => tile.Equals(new int2(20, 0))
-            ? (true, new AICandidate { kind = "dig", key = "dig:20,0", tile = tile, desc = "walk" }, false, false)
+            ? (true, new AICandidate { kind = "dig", key = "dig:20,0", tile = tile }, false, false)
             : (false, null, false, false);
         var recBox2 = new AIBrain.FarmBuildBox { HasHoe = true, HasCan = true, Snap = new AIFarm.Snap() };
         int recBud2 = 8;
@@ -841,7 +840,7 @@ public static class FarmBoundaryTests
         var rooms7 = new List<(int x, int y)>();
         for (int i = 0; i < 7; i++) rooms7.Add((20 + i, 0));
         AIFarm.GoOptionExHook = (tile, _) => tile.Equals(new int2(26, 0))
-            ? (true, new AICandidate { kind = "dig", key = "dig:26,0", tile = tile, desc = "walk 7th" }, false, false)
+            ? (true, new AICandidate { kind = "dig", key = "dig:26,0", tile = tile }, false, false)
             : (false, null, false, false);
         var r7Box = new AIBrain.FarmBuildBox { HasHoe = true, HasCan = true, Snap = new AIFarm.Snap() };
         var r7Cands = new List<AICandidate>();
@@ -866,7 +865,7 @@ public static class FarmBoundaryTests
         var rooms10 = new List<(int x, int y)>();
         for (int i = 0; i < 10; i++) rooms10.Add((20 + i, 0));
         AIFarm.GoOptionExHook = (tile, _) => tile.Equals(new int2(29, 0))
-            ? (true, new AICandidate { kind = "dig", key = "dig:29,0", tile = tile, desc = "walk 10th" }, false, false)
+            ? (true, new AICandidate { kind = "dig", key = "dig:29,0", tile = tile }, false, false)
             : (false, null, false, false);
         var r10Box1 = new AIBrain.FarmBuildBox { HasHoe = true, HasCan = true, Snap = new AIFarm.Snap() };
         var r10Cands1 = new List<AICandidate>();
@@ -951,7 +950,7 @@ public static class FarmBoundaryTests
                 && AIPlanner.EndReports == n && r.Cls == "held_tiles" && r.Change == (n == 2 ? "" : same)
                 && why.Contains("된 칸 0/1") && why.Contains("안 된 칸 (-170,175)") && why.Contains(basis)
                 && !why.Contains(changed) && why.Contains(same) == (n > 2)
-                && AIStepResult.StoppedWhy(r, true).Contains($"같은 단계 {n}번째 막힘"),
+                && AIPlanner.Cur.Plan.ReportJson(s => s).Contains($"같은 단계 {n}번째 막힘"),
                 $"farm held ground: water block {n} after an approach, reports={AIPlanner.EndReports}, why={why}");
         }
 
@@ -1006,7 +1005,7 @@ public static class FarmBoundaryTests
         var box = new AIBrain.FarmBuildBox { Snap = new AIFarm.Snap(), Request = AILife.ForGoal(AIGoals.Goal) };
         box.InViewPlotsToNote = new List<int2> { q, dry };
         box.InViewIdlePlots = new List<int2> { q };
-        var waterRow = new AICandidate { kind = "farm", key = "farm:water:2,1", desc = "water" };
+        var waterRow = new AICandidate { kind = "farm", key = "farm:water:2,1" };
         AIBrain.ArmFarmPendingStartForTest(waterRow, new AIBrain.FarmRowMeta { Role = FarmRole.Water, TileX = 2, TileY = 1 }, box);
         AIBrain.FarmScriptOnStarting(Harness.World, Harness.Player, waterRow, new ProbeSkill(waterRow.key));
         bool rowIdle = AIFarm.CheckedNotes.Count == 1 && AIFarm.CheckedNotes[0].why == "start"
@@ -1014,7 +1013,7 @@ public static class FarmBoundaryTests
             && AIFarm.CheckedNotes[0].inView == 2 && AIFarm.CheckedNotes[0].work == 1;
         string rowNotes = Notes();
         AIFarm.CheckedNotes.Clear();
-        var walkRow = new AICandidate { kind = "dig", key = "dig:9,9", desc = "walk" };
+        var walkRow = new AICandidate { kind = "dig", key = "dig:9,9" };
         AIBrain.ArmFarmPendingStartForTest(walkRow, new AIBrain.FarmRowMeta { Role = FarmRole.UncheckedPlotWalk, TileX = 9, TileY = 9, IsUncheckedPlotWalk = true }, box);
         AIBrain.FarmScriptOnStarting(Harness.World, Harness.Player, walkRow, new ProbeSkill(walkRow.key));
         bool walkAll = AIFarm.CheckedNotes.Count == 1 && AIFarm.CheckedNotes[0].why == "start-walk" && AIFarm.CheckedNotes[0].plots.Count == 2;

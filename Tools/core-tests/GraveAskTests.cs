@@ -310,7 +310,7 @@ public static class GraveAskTests
         Program.Check(AIDownLossRules.LatestHelpGrave(hg) == hg[0], "help grave: 3 at its place");
 
         // wiring (text; the Unity side is not compiled here)
-        string vit = N(Src("AICombat.cs") + Src("AIVitals.Report.cs")), plan = N(Src("AIPlanner.cs")), rep = N(Src("AIPlanReport.cs")), gat = N(Src("AIReportGather.cs")), chat = N(Src("AIPlayerSpikeMod.Chat.cs"));
+        string vit = N(Src("AICombat.cs") + Src("AIVitals.Report.cs")), plan = N(Src("AIPlanner.cs")), fz = N(Src("Core/AIReportFourZone.cs")), gat = N(Src("AIReportGather.cs")), chat = N(Src("AIPlayerSpikeMod.Chat.cs"));
         Program.Check(plan.Contains("        if (!string.IsNullOrEmpty(a.say))\n        {\n            S._ansTaken = true;\n            Say(a.say);\n            try { AIVitals.GraveHelpSaid(a.decision, a.say, an != null && an.HelpGrave); }")
                 && plan.Contains("catch (Exception e) { AIPlayerSpikeMod.LogError(\"GRAVE: asking whether the say is a help request failed; the answer is applied as it is\", e); }")
                 && !plan.Contains("sayHeld") && !plan.Contains("GraveHelpSay("),
@@ -366,9 +366,9 @@ public static class GraveAskTests
         int settled = plan.IndexOf("private static void AlertsSettled(int reportId, bool taken)");
         Program.Check(settled > 0 && plan.IndexOf("AIVitals.GraveHelpAnswered(taken);", settled) > settled && plan.IndexOf("AIVitals.GraveHelpAnswered(taken);", settled) < plan.IndexOf("FindTold(S.FindAlert.Answered());", settled),
             "wiring (review fix): the answer taken or lost settles the carried reply (with the report's alerts)");
-        Program.Check(gat.Contains("AIVitals.SettleAsks(F.Unix);") && rep.Contains("string openReq = AIReportVitals.OpenRequestsField(f.Vitals, Esc);") && rep.Contains("if (openReq != \"\") sb.Append(openReq);")
+        Program.Check(gat.Contains("AIVitals.SettleAsks(F.Unix);") && fz.Contains("string openReq = TrimTrailingComma(AIReportVitals.OpenRequestsField(input.Vitals, esc));") && fz.Contains("if (!string.IsNullOrEmpty(openReq)) parts.Add(openReq);")
             && gat.IndexOf("AIVitals.SettleAsks(") > gat.IndexOf("AIVitals.PruneLosses(F.NowT);") && gat.IndexOf("AIVitals.PruneLosses(F.NowT);") > 0
-            && rep.IndexOf("OpenRequestsField") > rep.IndexOf("\"lost_on_down\""), "wiring: open_requests after lost_on_down (Settle sees the pruned graves: Gather's order), only when one is open");
+            && fz.IndexOf("OpenRequestsField") > fz.IndexOf("\\\"lost_on_down\\\""), "wiring: open_requests after lost_on_down in 4-zone state.body (Settle sees the pruned graves: Gather's order), only when one is open");
         Program.Check(vit.Contains("AIGraveAsk.Close(S.Asks, AIGraveAsk.StSessionEnd)") && vit.Contains("AIGraveAsk.Settle(S.Asks, S.Losses, u)")
             && vit.Contains("AIGraveAsk.Answered(S.Asks, taken, S.Losses)") && vit.Contains("GRAVE: help judgement failed for the say near grave"),
             "wiring: the connection's end closes, the report settles first, the taken answer closes, a failed judgement is logged");

@@ -21,7 +21,7 @@ public static class AIActions
         ["travel_turn"] = new AIAction { Stale = (w, p, c) => AITravel.Stale(w, p, c) },
         ["gather_group"] = new AIAction { Make = c => AIGathering.Make(c), Stale = (w, p, c) => AIGathering.Stale(w, p, c) },
         ["follow"] = new AIAction { Make = c => new FollowSkill(c.entity, string.IsNullOrEmpty(c.targetLabel) ? "호스트" : c.targetLabel, c.offScreen, c.lastKnown) },   // N2: off screen
-        ["wait"] = new AIAction { Make = c => c.entity != Unity.Entities.Entity.Null ? (AISkill)new HostWatchSkill(c.entity) : new WaitSkill(AIBrain.Settings().waitSeconds) },   // D11: by the host under a follow goal
+        ["wait"] = new AIAction { Make = c => c.entity != Unity.Entities.Entity.Null ? (AISkill)new HostWatchSkill(c.entity) : new WaitSkill(AIBrain.Settings().waitSeconds) { Key = string.IsNullOrEmpty(c.key) ? "wait" : c.key } },
         // Gathering and exploration avoid explosive walls at entry and on every replan.
         ["dig"] = new AIAction { Make = c => new TunnelSkill(c.tile, c.digWall, c.digOpenEnough, c.targetLabel) { CloseWall = c.digFillOnly ? TunnelSkill.WallsClosed : null, EdgeOk = c.digEdgeOk, Arrive = c.digArrive, AvoidExplosive = c.digAvoidExplosive, WalkOnly = c.digWalkOnly, NoExplosive = c.exploreDig != 0 || AIBrain.GatherScriptGoal, MaxFills = c.digMaxFills }, Stale = DigStale },
         // 폭발 벽 2차 C5: the gather script's R6x: one swing at the way's explosive wall

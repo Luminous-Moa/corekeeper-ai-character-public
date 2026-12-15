@@ -43,6 +43,24 @@ public sealed partial class AIWayMemory
             foreach (var s in _fled.ToArray()) if (s.Ev.Fled.GateWasOpen && s.Ev.Fled.Flights > 0 && Dist(s.Ev.Fled.X, s.Ev.Fled.Y, r.X, r.Y) <= F.Tiles) Let(s, "clear", r.At, unix);
     }
 
+    // Releases boss-caused fled spots within radius while keeping normal-mob and distant boss spots intact.
+    public int ClearBossFledNear(float x, float y, float radius, float now, long unix = 0)
+    {
+        if (_fled.Count == 0 || radius <= 0f) return 0;
+        int cleared = 0;
+        foreach (var s in _fled.ToArray())
+        {
+            var fl = s.Ev.Fled;
+            if (fl.Kind != CombatFleeCause.Boss) continue;
+            if (Dist(fl.X, fl.Y, x, y) <= radius)
+            {
+                Let(s, "boss-killed", now, unix);
+                cleared++;
+            }
+        }
+        return cleared;
+    }
+
     public WayFail NoteFlight(float x, float y, CombatFleeCause kind, float now, FightSpotParams F, long unix = 0)
     {
         ExpireFled(now, F, unix);

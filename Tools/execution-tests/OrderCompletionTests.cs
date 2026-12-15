@@ -44,9 +44,11 @@ public static class OrderCompletionTests
         using (var json = JsonDocument.Parse(AIPlanner.LastRequestBody))
         {
             var report = json.RootElement.GetProperty("report");
-            check(report.GetProperty("last_answer_rejected").GetString().Contains("완료 선언을 보류") &&
-                report.GetProperty("host_orders_open")[0].GetProperty("id").GetInt32() == 1,
-                "actual followup JSON retains rejection facts and the still-open original obligation");
+            var partials = TestExecInputs.TimelinePartialRejects(report);
+            var hostOrders = TestExecInputs.WorkOf(report).GetProperty("host_orders");
+            check(partials.Exists(p => p.Contains("완료 선언을 보류")) &&
+                hostOrders[0].GetProperty("id").GetInt32() == 1,
+                "actual followup 4-zone JSON retains partial rejection facts in timeline and the still-open original obligation in state.work.host_orders");
         }
         Apply(answer); AIPlanner.CompleteTransport(); Apply(answer);
         AIPlanner.ApplyOrderBoundaryForTest(Harness.World, Harness.Player, 3, answer, 0, "다른 잘못된 새 목표도 실행할 수 없음");

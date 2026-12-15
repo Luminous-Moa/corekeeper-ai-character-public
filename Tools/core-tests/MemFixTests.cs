@@ -53,8 +53,8 @@ public static class MemFixTests
         string mod = Src("AIPlayerSpikeMod.cs"), rep = Src("AIPlanReport.cs"), ev = Src("AIPlanner.Events.cs");
         Check(mod.Contains("if (!IsJoined(a)) continue;\n                bool held; using (AIAgent.Enter(a)) held = AITestControl.HoldsBody;\n                if (AIChatReplay.ClockRuns(true, held)) l.Add(a.Id);")
             && mod.IndexOf("AIPlanner.Chat.PresentNow", System.StringComparison.Ordinal) > mod.IndexOf("AIPlanner.Chat.File = chatFile;", System.StringComparison.Ordinal)
-            && ev.Contains("Chat.Capture(") && ev.Contains("AIAgent.Cur?.Id ?? \"\"") && rep.Contains("AIReportEvents.ChatField(f.ChatFacts, id => AIAgent.ById(id)?.Name ?? id, Esc)"),
-            "MF2-8 wiring: the mod's PresentNow = the members joined (IsJoined) and not held by /ai hold (ClockRuns, as the memory's audience — 검수 반영), set beside Chat.File; EventsFactsGather captures Chat for the member in scope and Render draws via AIReportEvents.ChatField");
+            && ev.Contains("Chat.Capture(") && ev.Contains("AIAgent.Cur?.Id ?? \"\"") && rep.Contains("ChatNameOf = id => AIAgent.ById(id)?.Name ?? id") && Src("Core/AIReportFourZone.cs").Contains("if (chat?.Lines != null)"),
+            "MF2-8 wiring: the mod's PresentNow = the members joined (IsJoined) and not held by /ai hold (ClockRuns, as the memory's audience), set beside Chat.File; EventsFactsGather captures Chat for the member in scope and 4-zone Render draws via AIReportFourZone");
         Check(AIChatReplay.ClockRuns(true, false) && !AIChatReplay.ClockRuns(true, true), "MF2-9 a held member's clock does not run: it is left out of a line's Present (the same rule as the memory database's audience)");
 
         // ---- 4. travel-memory.json where memory.json is saved

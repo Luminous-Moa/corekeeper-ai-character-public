@@ -1,8 +1,11 @@
 // Verbatim method slices extracted from frozen AIBase.cs; supporting calls are stubs.
+using System.Collections.Generic;
+using Inventory;
 using Unity.Entities;
 using ChestMem = AIBase.ChestMem;
 using ChestView = AIBase.ChestView;
 using Unity.Mathematics;
+using Unity.Transforms;
 public static class ReviewBase {
 public static List<(int slot, ObjectID id, int amount)> Storable(World server, Entity player, ObjectID filter)
     {
@@ -70,7 +73,7 @@ public static bool HasStorePrepAlternative(World server, Entity player, AIObserv
             bool baseWords = AIInventory.IsBaseWhere(g.where);
             if (StoreAwayFromBase(g, pos))
             {
-                if (BaseStand(server, player, out int2 stand) && AIBrain.PlanC(server, player, stand, out _) != null)
+                if (BaseStand(server, player, out int2 stand) && AIBrain.CanUseApproachPlan(AIBrain.PlanC(server, player, stand, out _)))
                     return true;
                 return false;
             }
@@ -95,8 +98,8 @@ public static bool HasStorePrepAlternative(World server, Entity player, AIObserv
                 {
                     if (!StoredChestOk(c, ci)) continue;
                     if (InViewChest(inView, c)) return true;
-                    AIInventory.ErrandRoute(server, player, c, out int steps, recordFound: false);
-                    if (steps >= 0) return true;
+                    var stands = AIInventory.ChestStands(server, player, c, out _);
+                    if (AIBrain.CanUseApproachPlan(AIApproach.FirstCached(server, player, stands, out _, out _))) return true;
                 }
             }
             return false;
@@ -104,14 +107,16 @@ public static bool HasStorePrepAlternative(World server, Entity player, AIObserv
         catch { return false; }
     }
 public static bool TestStoredChestKnown;
+public static bool TestStoreAwayFromBase;
+public static System.Func<int2, TunnelPlan> TestPlanC;
 private static bool StorableKind(World w,ObjectID id,int variation)=>AIBase.StorableKind(w,id,variation);
 private static ObjectID ChestItem(World w,Entity p)=>ObjectID.Chest;
 private static List<AIBase.ChestMem> BaseChests()=>new();
 private static List<AIBase.ChestMem> StoreRoomChests(string where)=>BaseChests();
 private static bool BaseRoomForStore(World w,Entity p,List<(int slot, ObjectID id, int amount)> storable,string where,System.Func<bool> legacyRoom)=>legacyRoom();
 private static bool StoredChestKnown(ObjectID ci)=>TestStoredChestKnown;
-private static bool StoreAwayFromBase(AIGoal g,float3 pos)=>false;
-private static bool BaseStand(World w,Entity p,out int2 stand){stand=default;return false;}
+private static bool StoreAwayFromBase(AIGoal g,float3 pos)=>TestStoreAwayFromBase;
+private static bool BaseStand(World w,Entity p,out int2 stand){stand=default;return TestStoreAwayFromBase;}
 private static List<ChestView> ChestsInView(World w,Entity p)=>AIBase.ChestsInView(w,p);
 private static List<ChestMem> KnownChests()=>AIBase.KnownChests();
 private static bool StoredChestOk(ChestMem c,ObjectID ci)=>c.items.TryGetValue(ci,out int n)&&n>0;
@@ -122,4 +127,200 @@ private sealed class PlanSlotProbe { public bool Handled, CanActNow, Waiting; pu
 private static class AIBasePlanPlace { public static PlanSlotProbe ProbePlanSlot(World w,Entity p,ObjectID ci)=>new(); }
 private static class AIPlaceSpot { public const int SearchR=6; public static List<AICandidate> Candidates(World w,Entity p,ObjectID item,string head,string why,bool prog,out string w1,out string w2,bool b1,object area,bool areaOnly,object hold,bool plan,List<int2> boundary,string label){w1="";w2="";return new();} }
 }
-public static partial class AIBrain {public static AIGoal Goal=>AIGoals.Goal;internal static bool CraftScriptGive(AIGoal g)=>AIPlanner.SalvagingGoal(g);internal static TunnelPlan PlanC(World w,Entity p,int2 t,out string why){why="";return null;}}
+public static partial class AIBrain {public static AIGoal Goal=>AIGoals.Goal;internal static bool CraftScriptGive(AIGoal g)=>AIPlanner.SalvagingGoal(g);internal static TunnelPlan PlanC(World w,Entity p,int2 t,out string why){why="";return ReviewBase.TestPlanC!=null?ReviewBase.TestPlanC(t):null;}}
+public class StoreSkill : AISkill
+{
+    private readonly Entity _chest;
+    private readonly ObjectID _filter;
+    private readonly AIWalkStep _walk = new AIWalkStep();
+    private bool _opened;
+    private float _lastSend = -1f, _doneSendingAt = -1f;
+    private int _sent;
+    private string _stopWhy = "", _stopWhyShape = "";
+    private Dictionary<ObjectID, int> _before;
+    private int2 _tile;
+    public StoreSkill(Entity chest, ObjectID filter) { Name = "상자에 넣기"; _chest = chest; _filter = filter; string rawKey = "store:" + chest.Index; SetWorkKey(rawKey, FailureWorkKeyFact.Named(rawKey, "store:#")); }
+
+    public override bool Start(World server, Entity player, float now)
+    {
+        var em = server.EntityManager;
+        if (!em.Exists(_chest) || !em.HasBuffer<ContainedObjectsBuffer>(_chest)) { Status = SkillStatus.Failed; Reason = "상자가 없음"; return false; }
+        if (AIBase.Storable(server, player, _filter).Count == 0) { Status = SkillStatus.Failed; Reason = "가방에 넣을 것이 없음"; return false; }
+        _before = AIBody.InventoryCounts(server, player);
+        float3 cp = em.GetComponentData<LocalTransform>(_chest).Position;
+        _tile = AIBody.TileOf(cp);
+        Facts.Add($"chest at ({cp.x:F1},{cp.z:F1}); storable {AIBase.StorableText(AIBase.Storable(server, player, _filter))}");
+        if (math.distance(AIBody.Pos(server, player).xz, cp.xz) > AIBase.ChestReach)
+            _walk.Start(server, player, AIBody.TileOf(cp), AIBase.ChestReach - 0.4f, now);
+        return true;
+    }
+
+    private static bool HasRoom(World server, Entity chest, ObjectID id, int variation)
+    {
+        var em = server.EntityManager;
+        var inv = em.GetBuffer<InventoryBuffer>(chest, true);
+        var buf = em.GetBuffer<ContainedObjectsBuffer>(chest, true);
+        if (inv.Length == 0) return false;
+        ObjectInfo info = PugDatabase.GetObjectInfo(id, variation);
+        for (int i = inv[0].startIndex; i < inv[0].startIndex + inv[0].size && i < buf.Length; i++)
+        {
+            if (buf[i].objectID == ObjectID.None) return true;
+            if (info != null && info.isStackable && buf[i].objectID == id && buf[i].variation == variation) return true;
+        }
+        return false;
+    }
+
+    public override BodyInput Tick(World server, Entity player, float now)
+    {
+        var em = server.EntityManager;
+        if (!em.Exists(_chest) || !em.HasBuffer<ContainedObjectsBuffer>(_chest)) { AIBase.Forget(_tile, "gone while storing"); return Finish(_sent > 0 ? SkillStatus.Done : SkillStatus.Failed, SummaryFact(server, player, "상자가 사라짐", "상자가 사라짐")); }
+        float3 cp = em.GetComponentData<LocalTransform>(_chest).Position;
+        if (_walk.Active)
+        {
+            var st = _walk.Step(server, player, now, out var walkIn, arriveNow: math.distance(AIBody.Pos(server, player).xz, cp.xz) <= AIBase.ChestReach, holdSlot: -1);
+            if (st == WalkStatus.Failed) return FinishWalkFail(_walk, "상자로 가지 못함: ");
+            if (st == WalkStatus.Arrived) _walk.Stop();
+            else return walkIn;
+        }
+        if (!_opened)
+        {
+            _opened = true;
+            var m = AIBase.NoteOpened(server, _chest);
+            if (m == null) return Finish(SkillStatus.Failed, "상자로 열어 볼 수 없음");
+            AIPlayerSpikeMod.Log($"SKILL 상자에 넣기: opened chest {AIBase.ChestText(m, AIBody.Pos(server, player))}");
+        }
+        if (_doneSendingAt < 0f)
+        {
+            if (now - _lastSend < 0.1f) return new BodyInput { face = AIBody.DirTo(AIBody.Pos(server, player), cp.xz), slot = -1 };
+            var bag = AIBase.Storable(server, player, _filter);
+            var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
+            int pick = -1;
+            foreach (var x in bag) if (HasRoom(server, _chest, x.id, buf[x.slot].variation)) { pick = x.slot; break; }
+            if (pick < 0)
+            {
+                _stopWhy = bag.Count == 0 ? "넣을 것을 모두 넣음" : $"상자에 자리가 없음(남은 것 {AIBase.StorableText(bag)})";
+                _stopWhyShape = bag.Count == 0 ? "넣을 것을 모두 넣음" : $"상자에 자리가 없음(남은 것 {AIBase.StorableShape(bag)})";
+                _doneSendingAt = now;
+            }
+            else
+            {
+                var inv = em.GetBuffer<InventoryBuffer>(_chest, true);
+                int end = inv[0].startIndex + inv[0].size;
+                float3 me = AIBody.Pos(server, player);
+                if (!AICraft.QueueInventoryChange(server, player, Create.MoveOrDropItem(player, pick, _chest, -1, end, me)))
+                    return Finish(SkillStatus.Failed, "옮기기 요청을 넣지 못함(UIActionBuffer 없음)");
+                AIPlayerSpikeMod.Log($"SKILL 상자에 넣기: move slot {pick} {buf[pick].objectID} x{buf[pick].amount} into the chest (client MoveOrDropItem, like a shift-click)");
+                _sent++; _lastSend = now;
+                if (_sent > 60) ObserveOnce("store-count", "60칸 넘게 옮김. 넣을 것을 다 넣거나 상자에 자리가 없을 때까지 이어 감");
+            }
+            return new BodyInput { face = AIBody.DirTo(AIBody.Pos(server, player), cp.xz), slot = -1 };
+        }
+        // the last move takes a tick or two to land
+        if (now - _doneSendingAt < 0.5f) return BodyInput.Idle;
+        AIBase.NoteOpened(server, _chest);
+        if (_sent == 0) return Finish(SkillStatus.Failed, SummaryFact(server, player, _stopWhy, _stopWhyShape));
+        return Finish(SkillStatus.Done, Summary(server, player, _stopWhy));
+    }
+
+    private string Summary(World server, Entity player, string why) => $"{why} · 가방 {AIBody.InventoryDiff(_before ?? new Dictionary<ObjectID, int>(), AIBody.InventoryCounts(server, player))}";
+    private FailureReasonFact SummaryFact(World server, Entity player, string why, string whyShape)
+    {
+        string text = Summary(server, player, why);
+        return new FailureReasonFact(text, string.IsNullOrEmpty(whyShape) ? (why ?? "") : whyShape, text, null, false);
+    }
+
+    public override string Progress(World server, Entity player) => _walk.Active ? "상자로 가는 중" : $"{_sent}칸 넣음";
+    public override void Cleanup(World server) { _walk.Stop(); }
+}
+public class TakeSkill : AISkill
+{
+    private readonly Entity _chest;
+    private readonly ObjectID _item;
+    private readonly int _amount;
+    private readonly AIWalkStep _walk = new AIWalkStep();
+    private bool _sent;
+    private float _sentAt;
+    private string _postedRun = "";
+    private int _before, _expect, _bagBeforeSend, _chestBeforeSend;
+    private Dictionary<ObjectID, int> _invBefore;
+    private int2 _tile;
+    internal int PreRecordedWayId = -1;
+    public TakeSkill(Entity chest, ObjectID item, int amount) { Name = "상자에서 꺼내기"; _chest = chest; _item = item; _amount = math.max(1, amount); string rawKey = $"take:{chest.Index}:{item}"; SetWorkKey(rawKey, FailureWorkKeyFact.Named(rawKey, $"take:#:{item}")); }
+
+    public override bool Start(World server, Entity player, float now)
+    {
+        var em = server.EntityManager;
+        if (!em.Exists(_chest) || !em.HasBuffer<ContainedObjectsBuffer>(_chest)) { Status = SkillStatus.Failed; Reason = "상자가 없음"; return false; }
+        _invBefore = AIBody.InventoryCounts(server, player);
+        _invBefore.TryGetValue(_item, out _before);
+        float3 cp = em.GetComponentData<LocalTransform>(_chest).Position;
+        _tile = AIBody.TileOf(cp);
+        Facts.Add($"take {_item} x{_amount} from chest at ({cp.x:F1},{cp.z:F1}); bag had {_before}");
+        if (math.distance(AIBody.Pos(server, player).xz, cp.xz) > AIBase.ChestReach)
+            _walk.Start(server, player, AIBody.TileOf(cp), AIBase.ChestReach - 0.4f, now);
+        return true;
+    }
+
+    public override BodyInput Tick(World server, Entity player, float now)
+    {
+        var em = server.EntityManager;
+        if (!em.Exists(_chest) || !em.HasBuffer<ContainedObjectsBuffer>(_chest)) { AIBase.Forget(_tile, "gone while taking"); return Finish(SkillStatus.Failed, "상자가 사라짐"); }
+        float3 cp = em.GetComponentData<LocalTransform>(_chest).Position;
+        if (_walk.Active)
+        {
+            var st = _walk.Step(server, player, now, out var walkIn, arriveNow: math.distance(AIBody.Pos(server, player).xz, cp.xz) <= AIBase.ChestReach, holdSlot: -1);
+            if (st == WalkStatus.Failed) { PreRecordedWayId = AIBase.StoredTakeNoRoute(server, _item, _tile, _walk.Words("상자로 가지 못함: "), _walk.FailCode, Key); return FinishWalkFail(_walk, "상자로 가지 못함: "); }
+            if (st == WalkStatus.Arrived) _walk.Stop();
+            else return walkIn;
+        }
+        if (!_sent)
+        {
+            var m = AIBase.NoteOpened(server, _chest);
+            if (m == null) return Finish(SkillStatus.Failed, "상자로 열어 볼 수 없음");
+            m.items.TryGetValue(_item, out int has);
+            if (has <= 0) return Finish(SkillStatus.Failed, FailureReasonFact.Fixed($"열어 보니 상자에 {_item}이(가) 없음({AIBase.ChestText(m, AIBody.Pos(server, player))})", $"열어 보니 상자에 {_item}이(가) 없음({AIBase.ChestShape(m)})", $"({m.tile.x},{m.tile.y})"));
+            int out_ = em.HasComponent<CraftingCD>(player) ? em.GetComponentData<CraftingCD>(player).outputSlotIndex : 50;
+            var inv = em.GetBuffer<InventoryBuffer>(_chest, true);
+            var buf = em.GetBuffer<ContainedObjectsBuffer>(_chest, true);
+            float3 me = AIBody.Pos(server, player);
+            int left = _amount;
+            for (int i = inv[0].startIndex; i < inv[0].startIndex + inv[0].size && i < buf.Length && left > 0; i++)
+            {
+                if (buf[i].objectID != _item) continue;
+                ObjectInfo info = PugDatabase.GetObjectInfo(_item, buf[i].variation);
+                int n = info != null && !info.isStackable ? 1 : math.min(left, buf[i].amount);
+                if (!AICraft.QueueInventoryChange(server, player, Create.MoveOrDropAmount(_chest, i, player, -1, out_, n, me)))
+                    return Finish(SkillStatus.Failed, "옮기기 요청을 넣지 못함(UIActionBuffer 없음)");
+                AIPlayerSpikeMod.Log($"SKILL 상자에서 꺼내기: take {_item} x{n} from chest slot {i} (client MoveOrDropAmount)");
+                left -= n;
+            }
+            _expect = _amount - left;
+            AIBody.InventoryCounts(server, player).TryGetValue(_item, out _bagBeforeSend);
+            _chestBeforeSend = has;
+            _sent = true; _sentAt = now;
+            _postedRun = AIExperience.CurrentOpenRunId();
+            return BodyInput.Idle;
+        }
+        var invNow = AIBody.InventoryCounts(server, player);
+        invNow.TryGetValue(_item, out int c);
+        if (c - _before >= _expect)
+        {
+            var opened = AIBase.NoteOpened(server, _chest);
+            int chestNow = 0;
+            if (opened != null && opened.items != null) opened.items.TryGetValue(_item, out chestNow);
+            if (_expect > 0 && opened != null && _chestBeforeSend - chestNow > 0 && c - _bagBeforeSend > 0)
+                AIExperience.ChestOk(_postedRun, "take", _item == ObjectID.None ? "" : _item.ToString(), opened?.tile ?? _tile);
+            AIBase.TakeDone(Key, _item, c - _before);
+            return Finish(SkillStatus.Done, $"상자에서 {_item} {c - _before}개 꺼냄 · 가방 {AIBody.InventoryDiff(_invBefore, invNow)}");
+        }
+        if (now - _sentAt > 2f)
+        {
+            AIBase.NoteOpened(server, _chest);
+            ObserveOnce("take-pending", $"상자 이동 요청 결과 확인 중: {_item} {c - _before}/{_expect}개. 중복 요청 없이 계속 관측");
+        }
+        return BodyInput.Idle;
+    }
+
+    public override string Progress(World server, Entity player) => _walk.Active ? "상자로 가는 중" : "꺼내는 중";
+    public override void Cleanup(World server) { _walk.Stop(); }
+}

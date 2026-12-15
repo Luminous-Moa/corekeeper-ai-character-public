@@ -13,11 +13,15 @@ internal sealed class ReportFacts
     public World Server; public Entity Player; public string Trigger;
     public int ReportId;
     public float NowT; public long Unix; public DateTime Now; public DateTimeOffset NowUtc;
+    public long TimelineSeqAtGather;
+    public long LastAnsweredTimelineSeq;
     public bool Slim;
     // the view, the bag and the host as the report starts
     public AIObservation OTiles, O;
     public Dictionary<ObjectID, int> InvAll;
+    public bool HostInWorld = true;
     public float3 Host;
+    public string HostName = "";
     public List<string> Gather;
     public List<GearAlertEvent> GearAlertEvents;
     public List<SmeltAlertEvent> SmeltAlertEvents;
@@ -46,6 +50,8 @@ internal sealed class ReportFacts
     public MeBodyFacts Me;
     public List<DownEntry> DownEntries;
     public bool CanRecoverGrave;
+    public List<PlaceBossFact> BossPlaces;
+    public List<string> HuntTargets;
     public bool CanSleep;   // can_do.sleep: a visible bed that is mine or free (AIBed.SleepBed)
     public BagTidyDraft BagTidyDraft;
     public IReadOnlyList<AvoidZone> AvoidZones;
@@ -58,6 +64,9 @@ internal sealed class ReportFacts
     public List<ObjectID> CraftIds;
     public AIFarm.Snap Farm; public string CanFarmWhy; public CookFacts CookSnap;
     public List<AISmelt.Known> Stations; public List<SmeltCanDoStationFact> SmeltCanDoFacts; public List<SmeltStationFact> SmeltStationFacts;
+    public Dictionary<string, BaseFurnaceReportState> BaseFurnaces;
+    public Dictionary<string, SmeltUsablePair> SmeltUsable;
+    public Dictionary<string, ReportItemShare> ReportShareEvals;
     public TeamFacts Team; public HashSet<string> TeamShown, TeamNames;
     public AIChestStock.ReportSnap StockSnap;
     public List<AICook.PotMem> KnownPots;
@@ -85,6 +94,8 @@ internal sealed class ReportFacts
     public string FarmPlanText;
     public int FarmWaterKnown;
     public List<(int id, int x, int y)> NoPathLive;
+    public PeerBaseLivePayload PeerBaseLive;
+    public ReportFailRefSnapshot FailRefs;
     public List<FarmTileFailFact> FarmTileFails;
     public PlacesFacts PlacesSnap;
     public ExpReportFacts ExperienceSnap;
@@ -163,7 +174,8 @@ internal static class AIReportGather
         Lap.Mark("rg.obs");
         F.Gather = AIKnowledge.KnownItems(server, player, F.OTiles, F.InvAll).ConvertAll(id => id.ToString());   // E26a
         AIReportWorldGather.CaptureFoodSources(server, player, F.O, F.Gather, out F.VisibleFoodSources, out F.DroppedFoods, out F.LearnedFoods, out F.VisibleFoodFailed, out F.LearnedFoodFailed);
-        F.Host = AIBody.HostPosition(server, player);
+        F.HostInWorld = AIBody.TryHostPosition(server, out F.Host);
+        F.HostName = AIBody.HostName();
         Lap.Mark("rg.gather");
         F.GearAlertEvents = AIPlanner.TakeGearAlertEvents();
         F.SmeltAlertEvents = AIPlanner.TakeSmeltAlertEvents();   // E3b
@@ -216,7 +228,7 @@ internal static class AIReportGather
         F.CanFarmWhy = AIFarm.CanFarm(F.Farm);   // E33 can_do.farm: CanFarm notes the farm worker waiting on the widening (AIBasePlan.FarmWidenLine)
         F.BagFood = AIFood.InBag(server, player);
         F.CookSnap = AICook.CaptureReport(server, player, F.InvAll, F.BagFood.Count, F.O.hunger, F.Unix);
-        try { F.Stations = AISmelt.KnownStations(server, player); }   // E18a: can_do.smelt and smelt_stations read it
+        try { F.Stations = AISmelt.KnownStations(server, player, record: true, reuseBaseFresh: true); }   // E18a: can_do.smelt and smelt_stations read it
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: smelt can_do failed", e); }
         if (F.Stations != null)
         {
@@ -224,14 +236,24 @@ internal static class AIReportGather
             catch (Exception e) { AIPlayerSpikeMod.LogError("planner: smelt can_do failed", e); }
             try { F.SmeltStationFacts = AISmelt.CaptureStations(server, F.Stations, F.Unix); }
             catch (Exception e) { AIPlayerSpikeMod.LogError("planner: smelt stations failed", e); }
+            F.BaseFurnaces = AISmelt.CaptureBaseFurnaceStates(F.Stations);
         }
+        else
+        {
+            F.BaseFurnaces = AIShare.SnapshotBaseFurnaceReportStates();
+        }
+        long reportNowMs = F.NowUtc.ToUnixTimeMilliseconds();
+        try { F.SmeltUsable = AIShare.CaptureSmeltUsable(F.SmeltStationFacts, reportNowMs, out F.ReportShareEvals, F.BaseFurnaces); }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("planner: smelt usable failed", e); F.SmeltUsable = new Dictionary<string, SmeltUsablePair>(StringComparer.Ordinal); F.ReportShareEvals = null; }
         F.CanRecoverGrave = AIGrave.CanDo(server);
+        F.BossPlaces = AIReportWorldGather.CaptureBossPlaces(server);
+        F.HuntTargets = AIReportWorldGather.HuntTargetsFromBossPlaces(F.BossPlaces);
         try { F.CanSleep = AIBed.SleepBed(server, player, out _) != null; }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: sleep can_do failed", e); }
         Lap.Mark("rg.cando");
         F.SentChestHostGen = S._chestHostGen;
         AIShare.ChestSortTeamPrep(server, S.ChestHostEvent);   // E20
-        try { F.Team = AIShare.TeamGather(F.ReportId, out F.TeamShown, out F.TeamNames); }   // E21 (E27b)
+        try { F.Team = AIShare.TeamGather(F.ReportId, out F.TeamShown, out F.TeamNames, F.BaseFurnaces, reportNowMs, F.ReportShareEvals); }   // E21 (E27b)
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: team failed", e); F.Team = null; F.TeamShown = null; F.TeamNames = null; }
         Lap.Mark("rg.team");
         F.StockSnap = AIChestStock.SnapForReport();
@@ -283,6 +305,8 @@ internal static class AIReportGather
         F.FarmTileFails = CaptureFarmTileFails(F);
         Lap.Mark("rg.food");
         F.NoPathLive = CaptureNoPaths(F);
+        F.PeerBaseLive = CapturePeerBaseLive(F);
+        F.FailRefs = CaptureFailRefs(F);
         Lap.Mark("rg.nopath");
         F.PlacesSnap = AIReportWorldGather.CapturePlaces(server, F);
         F.ExperienceSnap = Experience(F);
@@ -290,6 +314,7 @@ internal static class AIReportGather
         F.Mates = AITeammates.Visible(server, player, F.O.enemies);   // E25
         Lap.Mark("rg.mates");
         F.DownGoalGenSnapshot = S.DownGoalGen;
+        F.LastAnsweredTimelineSeq = S.LastAnsweredTimelineSeq;
         F.BuiltHeld = S.Plan.IsHeld;
         F.BuiltHeldSource = S.Plan.IsHeld ? S.Plan.Held.Source : null;
         F.BuiltHeldAt = S.Plan.IsHeld ? S.Plan.Held.At : 0f;
@@ -305,6 +330,8 @@ internal static class AIReportGather
         F.World = AIReportWorldGather.WorldFactsGather(F);
         (F.EventsFacts, F.ChatFacts) = AIPlanner.EventsFactsGather(F);   // reads only: taken events and chat snapshot for Render (Core/AIReportEvents)
         F.Obs = AIReportObsGather.ObsFactsGather(server, player, F);
+        // Gather tail above is read-only; capture the post-gather sequence ceiling last.
+        F.TimelineSeqAtGather = AITimelineSeq.Current();
         return F;
     }
 
@@ -352,20 +379,58 @@ internal static class AIReportGather
         expKeys.Add(AIGoalKinds.Of(GoalKind.Explore).WireName); expKeys.Add(AIGoalKinds.ExperienceKey(GoalKind.Explore, "", false, "dig")); expKeys.Add(AIGoalKinds.Of(GoalKind.Follow).WireName); expKeys.Add(AIGoalKinds.Of(GoalKind.Farm).WireName); expKeys.Add(AIGoalKinds.Of(GoalKind.Cook).WireName); expKeys.Add(AIGoalKinds.Of(GoalKind.Goto).WireName);
         foreach (var e in F.PlaceEntries) expKeys.Add(AIGoalKinds.Of(GoalKind.Place).WireName + ":" + e.id);
         if (F.CanRecoverGrave) expKeys.Add(AIGoalKinds.Of(GoalKind.Grave).WireName);
+        if (F.HuntTargets != null)
+        {
+            var seenBoss = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var h in F.HuntTargets)
+            {
+                if (AIPlaces.Parse(h, out var hr, out _) && hr.Kind == "boss" && !string.IsNullOrEmpty(hr.Item) && seenBoss.Add(hr.Item))
+                    expKeys.Add(AIGoalKinds.ExperienceKey(GoalKind.Hunt, hr.Item, true));
+            }
+        }
         if (F.CanSleep) expKeys.Add(AIGoalKinds.Of(GoalKind.Sleep).WireName);
         return F.Slim ? AIExperience.CaptureReport(server, player, expKeys, F.Unix, new ExpSlim { PinKeys = AIPlanReport.SlimPinKeys() }) : AIExperience.CaptureReport(server, player, expKeys, F.Unix);
     }
 
+    private static ReportFailRefSnapshot CaptureFailRefs(ReportFacts f)
+    {
+        var keep = new HashSet<long>();
+        if (S.LastEnd != null && S.LastEnd.FailToken > 0) keep.Add(S.LastEnd.FailToken);
+        if (S.EndedInInterval != null)
+            for (int i = 0; i < S.EndedInInterval.Count; i++)
+            {
+                long t = S.EndedInInterval[i]?.FailToken ?? 0;
+                if (t > 0) keep.Add(t);
+            }
+        if (S.Plan != null && S.Plan.IsHeld && S.Plan.Held?.Result != null && S.Plan.Held.Result.FailToken > 0) keep.Add(S.Plan.Held.Result.FailToken);
+        S.Events.CollectFailTokens(keep);
+        if (f?.TakenEvents != null)
+            for (int i = 0; i < f.TakenEvents.Count; i++)
+            {
+                long t = f.TakenEvents[i]?.StepResult?.FailToken ?? 0;
+                if (t > 0) keep.Add(t);
+            }
+        return AIExperience.SnapshotFailRefs(f?.NoPathLive, keep);
+    }
+
+    internal static List<(int id, int x, int y)> CaptureNoPathsNow(World server, Entity player, float nowT)
+    {
+        if (server == null || !server.IsCreated || !server.EntityManager.Exists(player)) return null;
+        return CaptureNoPathsAt(AIBody.Pos(server, player), nowT);
+    }
+
     private static List<(int id, int x, int y)> CaptureNoPaths(ReportFacts f)
+        => f?.O == null ? null : CaptureNoPathsAt(f.O.pos, f.NowT);
+
+    private static List<(int id, int x, int y)> CaptureNoPathsAt(float3 pos, float nowT)
     {
         try
         {
             string world = AIPlayerSpikeMod.WorldId;
             var mem = AIWayLayer.Memory.LoadedMem(AIAgent.Cur?.Id);
-            if (mem == null || f.O == null || string.IsNullOrEmpty(world) || !AITravel.LoadedFor(world)
-                || !math.all(math.isfinite(f.O.pos.xz))) return null;
-            var tile = AIBody.TileOf(f.O.pos);
-            var now = AIWayLayer.Memory.NowFor((tile.x, tile.y), AITravel.LoadedRoom(tile), f.NowT);
+            if (mem == null || string.IsNullOrEmpty(world) || !AITravel.LoadedFor(world) || !math.all(math.isfinite(pos.xz))) return null;
+            var tile = AIBody.TileOf(pos);
+            var now = AIWayLayer.Memory.NowFor((tile.x, tile.y), AITravel.LoadedRoom(tile), nowT);
             var (live, errors) = AIWayMemory.CaptureNoPaths(mem, now);
             if (errors != null)
                 foreach (var e in errors) AIPlayerSpikeMod.LogError("report: unreadable NoPath record", e);
@@ -399,5 +464,67 @@ internal static class AIReportGather
             g != null && g.IsReal ? (g.where ?? "") : "",
             planSteps,
             GroundName);
+    }
+
+    private static PeerBaseLivePayload CapturePeerBaseLive(ReportFacts f)
+    {
+        try
+        {
+            string world = AIPlayerSpikeMod.WorldId;
+            if (f == null || f.O == null || f.SharedBases == null || f.SharedBases.Count == 0
+                || string.IsNullOrEmpty(world) || !math.all(math.isfinite(f.O.pos.xz)))
+                return null;
+            var reporter = AIAgent.InScope;
+            if (reporter == null) return null;
+            int BaseIdx(int x, int y) => AIShareBases.IndexAt(f.SharedBases, x, y, AIShareBases.R, f.BaseAreaHook);
+            var meTile = AIBody.TileOf(f.O.pos);
+            var basePoints = new List<int2>(f.SharedBases.Count);
+            for (int i = 0; i < f.SharedBases.Count; i++)
+                basePoints.Add(new int2(f.SharedBases[i].X, f.SharedBases[i].Y));
+            int activeBase = AIFarmScope.Choose(meTile, basePoints, t => BaseIdx(t.x, t.y)).Index;
+            var peekHalf = AIVision.PeekHalfExtents();
+            PeerBaseLivePayload payload = null;
+            foreach (var agent in AIAgent.All)
+            {
+                if (agent == null || agent == reporter || !AIPlayerSpikeMod.IsJoined(agent)) continue;
+                var mem = AIWayLayer.Memory.LoadedMem(agent.Id);
+                if (mem == null || mem.Live.Count == 0) continue;
+                PeerBaseLive live = null;
+                List<Exception> errors = null;
+                Exception caught = null;
+                using (AIAgent.Enter(agent))
+                {
+                    try
+                    {
+                        if (AITravel.LoadedFor(world))
+                        {
+                            var peerNow = AIWayLayer.Memory.NowFor((0, 0), 0, f.NowT, bodyKnown: false);
+                            (live, errors) = AIWayMemory.CaptureBaseLive(mem, peerNow, BaseIdx, AIActFact.ItemName);
+                        }
+                    }
+                    catch (Exception e) { caught = e; }
+                }
+                if (caught != null) AIPlayerSpikeMod.LogError($"report: peer base live memory unavailable ({agent.Id})", caught);
+                if (errors != null)
+                    foreach (var e in errors) AIPlayerSpikeMod.LogError($"report: unreadable peer base live record ({agent.Id})", e);
+                if (live != null && live.FarmGm.Count > 0)
+                {
+                    for (int i = live.FarmGm.Count - 1; i >= 0; i--)
+                    {
+                        var gm = live.FarmGm[i];
+                        if (gm.groundId < 0) continue;
+                        int curG = AIFarm.GroundAtNow((meTile.x, meTile.y), true, gm.x, gm.y, peekHalf);
+                        if (curG >= 0 && curG != gm.groundId) live.FarmGm.RemoveAt(i);
+                    }
+                }
+                if (live != null && !live.Empty)
+                {
+                    if (payload == null) payload = new PeerBaseLivePayload { ActiveBase = activeBase };
+                    payload.Peers[agent.Id] = live;
+                }
+            }
+            return payload;
+        }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("report: peer base live memory unavailable", e); return null; }
     }
 }

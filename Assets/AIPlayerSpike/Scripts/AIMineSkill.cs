@@ -78,9 +78,9 @@ public class MineSkill : AISkill
         string railBlast = AIDetonate.MineRail(server, _target, now);
         if (railBlast != null) Failure = FailureReasonFact.Fixed(railBlast, AIDetonateRules.MineRailShape, $"({_target.x},{_target.y})");
         if (railBlast != null) { AIPlayerSpikeMod.Log($"SKILL 캐기: {railBlast}"); Status = SkillStatus.Failed; Reason = railBlast; return false; }
-        _slot = AIBody.HandSlot(server, player, true, out _tool, out string handSwap);
+        _slot = AIBody.HandSlot(server, player, true, out _tool, out string handSwap, wallReduction: _reduction);
         if (!string.IsNullOrEmpty(handSwap)) Facts.Add(handSwap);
-        if (_slot < 0) { Status = SkillStatus.Failed; Reason = AIBody.CanHold(server, player, true, out _, out string noHold) ? "손에 들 빈 칸이나 곡괭이가 없음" : noHold; return false; }
+        if (_slot < 0) { Status = SkillStatus.Failed; Reason = AIBody.CanHold(server, player, true, out _, out string noHold, wallReduction: _reduction) ? "손에 들 빈 칸이나 곡괭이가 없음" : noHold; return false; }
         _hand = new AIHandLease(server, player, _slot, true);
         _invBefore = AIBody.InventoryCounts(server, player);
         _slotSince = AIBody.HeldSlot == _slot ? now - 1f : now;

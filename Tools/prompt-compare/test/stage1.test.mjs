@@ -5,8 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { mkTemp } from '../../test-tmp.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { clockOnly, compareFirst } from '../firstreport.mjs';
 import { effectsCheck } from '../effects.mjs';
@@ -43,7 +43,7 @@ test('effects: the cover of each run of on reports — the steps that changed a 
 
 const S = 'Assets/AIPlayerSpike/Scripts';
 const tree = (files) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage1-'));
+  const root = mkTemp('pc-stage1-');
   for (const [f, t] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), t); }
   return root;
 };
@@ -275,11 +275,11 @@ test('render-writes-allow.json: no wildcards, valid metadata, zero stage9 defers
   assert.deepEqual(parsed.invalid, []);
   const stage9Defers = [...parsed.entries.entries()].filter(([, v]) => v.defer === 'stage9').map(([k]) => k);
   assert.deepEqual(stage9Defers, []);
-  assert.equal(parsed.entries.size, 195);
+  assert.equal(parsed.entries.size, 180);
 });
 
 test('dualcheck: a call on an effect→value line is not followed; an unmarked one to a changed function or a side effect fails', () => {
-  const G = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage1-git-'));
+  const G = mkTemp('pc-stage1-git-');
   const git = (...a) => execFileSync('git', ['-C', G, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const P = 'S/P.cs', O = 'S/P.Old.cs';
   const put = (f, t) => { fs.mkdirSync(path.dirname(path.join(G, f)), { recursive: true }); fs.writeFileSync(path.join(G, f), t); };
@@ -298,7 +298,7 @@ test('dualcheck: a call on an effect→value line is not followed; an unmarked o
 });
 
 test('first --nth: each member\'s k-th body', () => {
-  const dir = (bodies) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-nth-')); bodies.forEach(([f, b]) => fs.writeFileSync(path.join(d, f), JSON.stringify(b))); return d; };
+  const dir = (bodies) => { const d = mkTemp('pc-nth-'); bodies.forEach(([f, b]) => fs.writeFileSync(path.join(d, f), JSON.stringify(b))); return d; };
   const rep = (x) => ({ report: { me: { hp: x } }, report_old: { me: { hp: x } } });
   const A = dir([['claude-r1-1.json', { report: { me: { hp: '1' } } }], ['claude-r2-2.json', { report: { me: { hp: '2' } } }]]);
   const B = dir([['claude-r1-1.json', rep('1')], ['claude-r2-2.json', rep('2')]]);

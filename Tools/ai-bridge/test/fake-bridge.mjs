@@ -19,7 +19,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { mkTemp } from '../../test-tmp.mjs';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -48,6 +48,20 @@ export function keyedStep(steps, member, trigger, nth) {
   return steps.find((s) => (s.member != null || s.trigger != null) && (s.member == null || s.member === member) && (s.trigger == null || s.trigger === trigger) && (s.nth == null || s.nth === nth)) || null;
 }
 
+function lastRejectedOf(report) {
+  const tl = Array.isArray(report?.timeline) ? report.timeline : [];
+  for (let idx = tl.length - 1; idx >= 0; idx--) {
+    const ev = tl[idx];
+    if (!ev || typeof ev !== 'object') continue;
+    if (ev.kind === 'answer_rejected') return ev.reason || ev.detail || ev.text || 'rejected';
+    if (ev.kind === 'my_decision' && Array.isArray(ev.effects)) {
+      const part = ev.effects.find((e) => e && typeof e === 'object' && e.kind === 'answer_partial_rejected');
+      if (part) return part.detail || part.reason || 'partial_rejected';
+    }
+  }
+  return null;
+}
+
 export function startFake({ steps, port = 8331, logFile, quiet = false, bodiesDir = null }) {
   let i = 0;
   const keyed = keyedSeq(steps), seen = new Map();
@@ -63,13 +77,14 @@ export function startFake({ steps, port = 8331, logFile, quiet = false, bodiesDi
         const rawBuf = Buffer.concat(parts);
         let body = {};
         try { body = JSON.parse(rawBuf.toString('utf8') || '{}'); } catch { body = {}; }
+        const trigger = body.report?.wake?.trigger;
         let k = Math.min(i, steps.length - 1), step = steps[k]; i++;
         if (keyed) {
-          const sk = `${body.member}|${body.report?.trigger}`, nth = (seen.get(sk) || 0) + 1; seen.set(sk, nth);
-          step = keyedStep(steps, body.member, body.report?.trigger, nth) || KEEP_STEP; k = steps.indexOf(step);
+          const sk = `${body.member}|${trigger}`, nth = (seen.get(sk) || 0) + 1; seen.set(sk, nth);
+          step = keyedStep(steps, body.member, trigger, nth) || KEEP_STEP; k = steps.indexOf(step);
         }
         const entry = { t: new Date().toISOString(), n: i, step: k + 1, name: step.name, status: step.status, member: body.member, report_id: body.report_id, goal_rev: body.goal_rev,
-          trigger: body.report?.trigger, last_answer_rejected: body.report?.last_answer_rejected ?? null };
+          trigger, last_answer_rejected: lastRejectedOf(body.report) };
         fs.appendFileSync(logFile, JSON.stringify(entry) + '\n');
         if (bodiesDir) fs.writeFileSync(path.join(bodiesDir, `${body.member}-r${body.report_id}-${i}.json`.replace(/[^A-Za-z0-9.-]+/g, '_')), rawBuf);
         if (!quiet) console.log(`fake-bridge: #${i} step ${k + 1} (${step.status}) member=${body.member} report=${body.report_id} rev=${body.goal_rev} trigger=${entry.trigger}`);
@@ -99,11 +114,14 @@ async function selftest() {
   const seqFile = path.join(HERE, 'fake-seq', 'l0.json');
   const steps = loadSeq(seqFile);
   ok(steps.length === 6, `l0.json has 6 steps (${steps.length})`);
-  const logFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fake-bridge-')), 'requests.jsonl');
+  const logFile = path.join(mkTemp('fake-bridge-'), 'requests.jsonl');
   const server = await startFake({ steps, port: 0, logFile, quiet: true });
   const port = server.address().port;
   const got = [];
-  for (let n = 1; n <= 8; n++) got.push(await post(port, { member: 'claude', world: 'w', report_id: 40 + n, goal_rev: 7, report: { trigger: n === 1 ? 'auto_on' : 'retry' } }));
+  for (let n = 1; n <= 8; n++) {
+    const timeline = n === 2 ? [{ kind: 'answer_rejected', report: 41, ago_s: 2, reason: 'bad_json' }] : [];
+    got.push(await post(port, { member: 'claude', world: 'w', report_id: 40 + n, goal_rev: 7, report: { wake: { trigger: n === 1 ? 'auto_on' : 'retry' }, timeline, state: { work: {}, body: {}, world: {} }, recent: {} } }));
+  }
   ok(got.map((g) => g.status).join() === '429,200,200,409,200,200,200,200', `statuses in order, the last repeats (${got.map((g) => g.status).join()})`);
   const all = got.map((g) => JSON.parse(g.text));
   ok(all[0].error === 'limit' && all[0].retry_after_s === 120, 'step 1: limit with retry_after_s 120');
@@ -115,7 +133,7 @@ async function selftest() {
   const keys = Object.keys(all[2]);
   ok(keys.indexOf('answer') < keys.indexOf('error') && keys[keys.length - 1] === 'recall_summary', 'envelope key order as bridge.mjs (answer before error, recall_summary last)');
   const lines = fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  ok(lines.length === 8 && lines[0].trigger === 'auto_on' && lines[7].step === 6, 'requests logged with step and trigger');
+  ok(lines.length === 8 && lines[0].trigger === 'auto_on' && lines[1].last_answer_rejected === 'bad_json' && lines[7].step === 6, 'requests logged with step, trigger, and timeline answer_rejected');
   const h = await new Promise((resolve) => http.get({ host: '127.0.0.1', port, path: '/v1/health' }, (res) => { let t = ''; res.on('data', (c) => (t += c)); res.on('end', () => resolve(JSON.parse(t))); }));
   ok(h.ok === true && h.fake === true, 'health answers');
   server.close();
@@ -124,7 +142,7 @@ async function selftest() {
   ok(keyedSeq(kSteps) && kSteps.every((s) => s.member && s.trigger), `stage2-first.json is keyed (${kSteps.length} steps)`);
   const ks = await startFake({ steps: kSteps, port: 0, logFile: path.join(path.dirname(logFile), 'keyed.jsonl'), quiet: true });
   const kp = ks.address().port;
-  const ans = async (member, trigger) => JSON.parse((await post(kp, { member, world: 'w', report_id: 5, goal_rev: 1, report: { trigger } })).text).answer;
+  const ans = async (member, trigger) => JSON.parse((await post(kp, { member, world: 'w', report_id: 5, goal_rev: 1, report: { wake: { trigger }, timeline: [], state: { work: {}, body: {}, world: {} }, recent: {} } })).text).answer;
   const a0 = await ans('gpt', 'auto_on'), a1 = await ans('gpt', 'host_said'), a2 = await ans('claude', 'auto_on'), a3 = await ans('gpt', 'plan_step_failed'), a4 = await ans('gpt', 'plan_step_failed'), a5 = await ans('claude', 'host_said'), a6 = await ans('gemini', 'host_goal');
   ok(a0.decision === 'keep' && a2.decision === 'keep' && a6.decision === 'keep', 'keyed: no fitting step keeps (auto_on, another member)');
   ok(a1.decision === 'set' && a1.plan?.[0]?.item === 'CopperHelm' && a1.order === 'follow', 'keyed: (gpt, host_said) — the CopperHelm plan, order follow');

@@ -116,6 +116,15 @@ public static partial class AIBrain
         && !AIDetonate.Waiting
         && !IsHostUserCommandRunning();
 
+    // True when s is the walk the active destination approach steers: the approach owns the body and s is the destination walk
+    // (a dig: key) or the run the move rules committed to under this goal revision. A meal, a reflex or any other skill is not.
+    internal static bool DestApproachOwnsSkill(AISkill s)
+    {
+        if (s == null || string.IsNullOrEmpty(s.Key) || !DestApproachOwnsBody) return false;
+        if (MoveRunState.DestWalkKey(s.Key)) return true;
+        return _msRuns.TryGetValue(AIAgent.Cur?.Id ?? "", out var run) && run.St != null && run.GoalRev == AIGoals.GoalRevision && run.St.CommitRunKey == s.Key;
+    }
+
     // True only when a walk-only destination approach actively owns the body (excluding combat, detonate wait, and host commands).
     internal static bool DestApproachWalkOnlyForBody =>
         DestApproachOwnsBody && DestApproachWalkOnly;
@@ -371,7 +380,7 @@ public static partial class AIBrain
         else if (handedBack)
         {
             if (string.Equals(area.Id, "craft", StringComparison.Ordinal)
-                && Goal != null && (Goal.kind == GoalKind.Store || Goal.kind == GoalKind.Take)
+                && Goal != null && ChestErrandGoal(Goal.kind)
                 && (probe.RouteSteps >= 0 || probe.CanActNow))
             {
                 SetDestApproachChestPin(rev, new int2(probe.X, probe.Y));
@@ -388,7 +397,7 @@ public static partial class AIBrain
             if (probe.RouteSteps >= 0)
                 ConsumeReadyUnseenErrandFail(st, rev, probe, distNow);
             else if (!probe.DirectNamed && probe.HasAlternative)
-                ReleaseUnseenErrandFailForAlternative(probe);
+                ReleaseUnseenErrandFailForAlternative(st, rev, probe, distNow);
         }
         if (nowOn != was)
         {
@@ -461,6 +470,12 @@ public static partial class AIBrain
         AIPlayerSpikeMod.LogError($"dest approach: no OnBlocked handler registered for area '{block.AreaId}'");
     }
 
+    internal static bool CanUseApproachPlan(TunnelPlan plan)
+        => plan != null && AIDestApproachRules.CanUseApproachRoute(true, plan.partial, plan.ShutLeg, plan.noCloser, plan.FrontAtEdge, plan.nearFront);
+
+    internal static string ApproachRouteRejectWhy(TunnelPlan plan, string fallbackWhy)
+        => AIDestApproachRules.FormatRouteRejectWhy(plan != null, plan != null && plan.noCloser, plan != null && plan.ShutLeg, plan?.frontWords, fallbackWhy);
+
     private static void RegisterCraftDestApproachArea()
     {
         RegisterDestApproachArea(new DestApproachArea
@@ -469,14 +484,14 @@ public static partial class AIBrain
             OwnsGoal = () => CraftScriptGoal,
             Probe = CraftDestApproachProbe,
             OnEnter = CraftDestApproachOnEnter,
+            OnHandback = CraftDestApproachOnHandback,
             OnBlocked = CraftScriptBlockFromApproach,
         });
     }
 
-    private static bool IsRunningCraftWorkSkill()
+    private static bool IsCraftWorkSkill(AISkill cur)
     {
-        var cur = AIBody.Current;
-        if (cur == null || cur.Status != SkillStatus.Running) return false;
+        if (cur == null) return false;
         if (cur is InventorySkill || cur is CraftSkill || cur is SmeltSkill
             || cur is PlaceSkill || cur is PlaceTilesSkill || cur is CookSkill)
             return true;
@@ -488,6 +503,16 @@ public static partial class AIBrain
         }
         return false;
     }
+
+    private static bool IsRunningCraftWorkSkill()
+    {
+        var cur = AIBody.Current;
+        return cur != null && cur.Status == SkillStatus.Running && IsCraftWorkSkill(cur);
+    }
+
+    // Returns true for craft, maintenance, or farm work skills that suppress destination-approach probing while running.
+    internal static bool IsDestApproachWorkSkill(AISkill cur)
+        => IsCraftWorkSkill(cur) || IsMaintWorkSkill(cur) || IsFarmWorkSkill(cur);
 
     private static bool AllowChestForApproach(int2 tile)
     {
@@ -505,7 +530,7 @@ public static partial class AIBrain
         var s = AIPlanShare.TeamStationToSee(ofKind, AIShare.MyKeys(), sb.X, sb.Y, AIShareRules.BaseChestRadius, o.pos.x, o.pos.z);
         if (s == null) return false;
         var plan = AIApproach.FirstCached(server, player, AICraft.StandTilesFor(server, player, new AIMemory.Station { id = stationKind, tile = new int2(s.X, s.Y) }), out _, out _);
-        return plan != null;
+        return CanUseApproachPlan(plan);
     }
 
     private static bool HasBagPlaceSpotAlternative(World server, Entity player, ObjectID item)
@@ -516,9 +541,12 @@ public static partial class AIBrain
         return AIPlaceSpot.Candidates(server, player, item, "", "", true, out _, out _, false, null, false, null, false).Count > 0;
     }
 
+    // the goals whose chest errand's unseen walk failure the approach takes over: store / take and look / sort_chest
+    private static bool ChestErrandGoal(GoalKind kind) => kind == GoalKind.Store || kind == GoalKind.Take || kind == GoalKind.Look || kind == GoalKind.SortChest;
+
     private static void CraftDestApproachOnEnter(World server, Entity player, DestApproachProbe probe)
     {
-        if (Goal == null || (Goal.kind != GoalKind.Store && Goal.kind != GoalKind.Take)) return;
+        if (Goal == null || !ChestErrandGoal(Goal.kind)) return;
         var tile = new int2(probe.X, probe.Y);
         if (!AIBase.TryMatchErrandUnseenFail(Goal, tile, out string failKey)) return;
         AIBase.ClearErrandFailFor(Goal, tile);
@@ -526,9 +554,36 @@ public static partial class AIBrain
         AIPlayerSpikeMod.Log($"DEST-APPROACH unseen-handoff enter: goal='{Goal.Text}' target={probe.TargetKey} released='{failKey}'");
     }
 
+    private static void CraftDestApproachOnHandback(World server, Entity player, DestApproachProbe probe)
+    {
+        if (probe.CanActNow || probe.RouteSteps < 0) return;
+        int released = 0;
+        bool usedStands = false;
+        if (!string.IsNullOrEmpty(probe.StationId) && Enum.TryParse(probe.StationId, out ObjectID stationId) && stationId != ObjectID.None)
+        {
+            var stands = AICraft.StandTilesFor(server, player, new AIMemory.Station { id = stationId, tile = new int2(probe.X, probe.Y) });
+            if (stands != null && stands.Count > 0)
+            {
+                usedStands = true;
+                for (int i = 0; i < stands.Count; i++)
+                    if (CraftScriptReleaseDefer($"dig:{stands[i].x},{stands[i].y}"))
+                        released++;
+            }
+        }
+        if (!usedStands)
+        {
+            for (int dx = -2; dx <= 2; dx++)
+                for (int dy = -2; dy <= 2; dy++)
+                    if (CraftScriptReleaseDefer($"dig:{probe.X + dx},{probe.Y + dy}"))
+                        released++;
+        }
+        if (released > 0)
+            AIPlayerSpikeMod.Log($"DEST-APPROACH craft handback: goal='{Goal?.Text}' target={probe.TargetKey} released dig fail-rest={released} around=({probe.X},{probe.Y})");
+    }
+
     private static void ConsumeReadyUnseenErrandFail(DestApproachState st, int rev, in DestApproachProbe probe, float distNow)
     {
-        if (Goal == null || (Goal.kind != GoalKind.Store && Goal.kind != GoalKind.Take)) return;
+        if (Goal == null || !ChestErrandGoal(Goal.kind)) return;
         var tile = new int2(probe.X, probe.Y);
         if (!AIBase.TryMatchErrandUnseenFail(Goal, tile, out string failKey)) return;
         bool replanPending = IsDestApproachReplanPending();
@@ -549,14 +604,37 @@ public static partial class AIBrain
         }
     }
 
-    private static void ReleaseUnseenErrandFailForAlternative(in DestApproachProbe probe)
+    private static void ReleaseUnseenErrandFailForAlternative(DestApproachState st, int rev, in DestApproachProbe probe, float distNow)
     {
         if (Goal == null || Goal.kind != GoalKind.Store) return;
         var tile = new int2(probe.X, probe.Y);
         if (!AIBase.TryMatchErrandUnseenFail(Goal, tile, out string failKey)) return;
-        AIBase.ClearErrandFailFor(Goal, tile);
-        CraftScriptReleaseDefer(failKey);
-        AIPlayerSpikeMod.Log($"DEST-APPROACH unseen-handoff alt: goal='{Goal.Text}' target={probe.TargetKey} released='{failKey}'");
+        bool replanPending = IsDestApproachReplanPending();
+        if (AIDestApproachRules.RecordUnseenHandback(st, rev, probe.TargetKey, distNow, replanPending))
+        {
+            AIBase.ClearErrandFailFor(Goal, tile);
+            CraftScriptReleaseDefer(failKey);
+            AIPlayerSpikeMod.Log($"DEST-APPROACH unseen-handoff alt: goal='{Goal.Text}' target={probe.TargetKey} released='{failKey}'");
+        }
+        else if (replanPending)
+        {
+            AIPlayerSpikeMod.Log($"DEST-APPROACH unseen-handoff alt deferred (replan pending): goal='{Goal.Text}' target={probe.TargetKey} rev={rev}");
+        }
+        else
+        {
+            AIPlayerSpikeMod.Log($"DEST-APPROACH unseen-handoff alt exhausted: goal='{Goal.Text}' target={probe.TargetKey} rev={rev}");
+        }
+    }
+
+    // A look / sort_chest goal's approach probe: its picked chest (the one DirectChestPin keeps for the goal revision, as the
+    // errand row uses). No probe once the run has its end, while its errand runs, or when no chest is picked.
+    private static DestApproachProbe DirectChestApproachProbe(World server, Entity player)
+    {
+        int rev = AIGoals.GoalRevision;
+        if (_csRuns.TryGetValue(AIAgent.Cur?.Id ?? "", out var run) && run.GoalRev == rev && run.DirectEnd != DirectEndKind.None) return default;
+        if (IsDirectSkillRunningFor(Goal.kind, rev) || AIPlanner.HasPendingStopFor(Goal)) return default;
+        if (!DirectChestPin(server, player, rev, out int2 tile, out _)) return default;
+        return AIInventoryMenu.ProbeChestPointApproach(server, player, tile, AllowChestForApproach);
     }
 
     private static DestApproachProbe CraftDestApproachProbe(World server, Entity player, AIObservation o, string stickyTargetKey)
@@ -575,6 +653,8 @@ public static partial class AIBrain
                     hasPlanWait || AIBase.HasStorePrepAlternative(server, player, obs, Goal), IsDestApproachExhausted, AllowChestForApproach);
             case GoalKind.Take:
                 return AIInventoryMenu.ProbeTakeApproach(server, player, obs, Goal, stickyTargetKey, IsDestApproachExhausted, AllowChestForApproach);
+            case GoalKind.Look: case GoalKind.SortChest:
+                return DirectChestApproachProbe(server, player);
             case GoalKind.Craft:
                 return AICraft.EvaluateCraftApproach(server, player, obs, Goal, stickyTargetKey, hasPlanWait, IsDestApproachExhausted,
                     sk => HasTeamStationAlternative(server, player, obs, sk), sk => HasBagPlaceSpotAlternative(server, player, sk));

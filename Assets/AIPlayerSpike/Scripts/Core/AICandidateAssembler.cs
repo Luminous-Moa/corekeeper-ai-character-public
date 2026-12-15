@@ -12,7 +12,7 @@ public enum WalkTargetKind { None = 0, Chest = 1, Maintenance = 2, CookPot = 3, 
 public sealed class AsmCand
 {
     public int id;
-    public string kind, key, desc, value;
+    public string kind, key, value;
     public string mode, item, label;
     public EdgeCandidateRole edgeRole;
     public bool progress, comesByItself;
@@ -29,8 +29,6 @@ public sealed class AsmInput
     public bool free, closeFight, closeFightOff;
     public bool curCombat;   // A retreat that fills gaps keeps its running dig row, too.
     public string curKey = "";
-    public int near6;               // enemies within 6 tiles
-    public string enemy0 = "", enemy0Dist = "";   // the nearest enemy and its distance as the build wrote it ({dist:F1})
     public List<AsmCand> lCont, lFollow, lCombat, lCraft, lLife, lMine, lDig, lRemember, lItem, lDigExplore, lOther;
     // review F1 (2026-11-06): closing an own door that stands open (the last step of open -> through -> close): in every
     // set — no goal (self-defence), close fight, all — right after the combat options
@@ -56,7 +54,7 @@ public static class AICandidateAssembler
         var runningChoice = a.lCont.Find(c => c.kind == "continue");
         var lCont = a.lCont; var lFollow = a.lFollow; var lCombat = a.lCombat; var lCraft = a.lCraft; var lLife = a.lLife;
         var lMine = a.lMine; var lDig = a.lDig; var lRemember = a.lRemember; var lItem = a.lItem; var lDigExplore = a.lDigExplore; var lOther = a.lOther;
-        bool free = a.free; string curKey = a.curKey;
+        string curKey = a.curKey;
         var lDoor = a.lDoor ?? new List<AsmCand>(); var lEdge = a.lEdge ?? new List<AsmCand>();
         foreach (var c in lEdge) c.edge = !a.edgeGoal;
         // recheck N2: what the edge share never takes the place of
@@ -116,20 +114,7 @@ public static class AICandidateAssembler
             if (continuingGoal != null) { goalSide.Remove(continuingGoal); goalSide.Insert(0, continuingGoal); }
             list.AddRange(lCombat); list.AddRange(lDoor);
             if (a.goal != GoalKind.Follow && lFollow.Exists(c => c.kind == "continue")) list.AddRange(lFollow.FindAll(c => c.kind == "continue"));   // a running teammate follow stays as "continue"
-            foreach (var keep in goalSide)
-            {
-                if (list.Contains(keep)) continue;
-                // 사실 수정 2026-11-09 (재실기 #162 c35 "목표 계속하기 — 파 들어가기 — 적 SlimeBlob 쪽으로" under a follow goal):
-                // since c3a02efd every doable goal-side candidate stays, not only progress ones, so a candidate that is not
-                // goal progress (a dig toward an enemy, filler mining) is said as other work, never as "목표 계속하기"
-                bool notGoalWork = !free && !keep.progress && keep.kind != "continue";
-                keep.desc = notGoalWork
-                    ? $"싸움을 끊고 다른 일 하기(목표 진척 아님) — {keep.desc} 이것을 고르면 싸우지도 피하지도 않고 이 일을 함: 가는 동안 공격하지 않고, 6칸 안 적 {a.near6}마리(가장 가까운 {a.enemy0} {a.enemy0Dist}칸)는 따라오거나 칠 수 있음."
-                    : free
-                    ? $"싸움을 끊고 자유 시간 일 하기 — {keep.desc} 이것을 고르면 싸우지도 피하지도 않고 이 일을 함: 가는 동안 공격하지 않고, 6칸 안 적 {a.near6}마리(가장 가까운 {a.enemy0} {a.enemy0Dist}칸)는 따라오거나 칠 수 있음."
-                    : $"싸움을 끊고 목표 계속하기 — {keep.desc} 이것을 고르면 싸우지도 피하지도 않고 목표 일을 함: 가는 동안 공격하지 않고, 6칸 안 적 {a.near6}마리(가장 가까운 {a.enemy0} {a.enemy0Dist}칸)는 따라오거나 칠 수 있음.";
-                list.Add(keep);
-            }
+            foreach (var keep in goalSide) if (!list.Contains(keep)) list.Add(keep);
             closeSet = true;
         }
         else { list.AddRange(lCont); list.AddRange(lFollow); list.AddRange(lCombat); list.AddRange(lDoor); list.AddRange(lCraft); if (a.edgeGoal) list.AddRange(lEdge); list.AddRange(lLife); }
@@ -146,11 +131,7 @@ public static class AICandidateAssembler
             if (group != null) foreach (var c in group) if (!list.Contains(c)) list.Add(c);
         // what the body cannot do (no pick / weapon and no hand slot that can be made empty): not offered, said once
         noBody = list.RemoveAll(c => !BodyCan(c));
-        if (runningChoice != null && !list.Contains(runningChoice) && BodyCan(runningChoice))
-        {
-            runningChoice.desc += $" 주변 적 {a.near6}마리. 현재 동작을 계속할지 직접 선택.";
-            list.Add(runningChoice);
-        }
+        if (runningChoice != null && !list.Contains(runningChoice) && BodyCan(runningChoice)) list.Add(runningChoice);
         return list;
     }
 
@@ -176,34 +157,6 @@ public static class AICandidateAssembler
             var it = items[i];
             if (!string.IsNullOrEmpty(it.key)) offer[it.key] = (it.x, it.y);
         }
-    }
-
-    // Returns the 3-second recent-abandonment note for a candidate, or empty string.
-    public static string LeftNote(string kind, string key, float tnow, IList<(string key, float t)> left)
-    {
-        if (kind == "continue" || left == null) return "";
-        var lf = FindLast(left, key);
-        return lf.key != null && tnow - lf.t <= 3f
-            ? $" 이 행동은 {tnow - lf.t:F1}초 전에 하다가 그만둔 것(다시 고르면 처음부터)."
-            : "";
-    }
-
-    // an action this character left less than 3 s ago (a reversal would start it again from the beginning) — the failures are the
-    // member's failure memory's (AIWayLayer.Choices.Mark asks it first)
-    public static void Mark(List<AsmCand> list, float tnow, IList<(string key, float t)> left)
-    {
-        foreach (var c in list)
-        {
-            string note = LeftNote(c.kind, c.key, tnow, left);
-            if (note.Length > 0) c.desc += note;
-        }
-    }
-
-    // S._left.FindLast(x => x.key == key), default (null key) when none
-    private static (string key, float t) FindLast(IList<(string key, float t)> left, string key)
-    {
-        for (int i = left.Count - 1; i >= 0; i--) if (left[i].key == key) return left[i];
-        return default;
     }
 
     // Keep all viable candidates, add "wait" (the coordinator's object), give each a choice value from its target key (the same

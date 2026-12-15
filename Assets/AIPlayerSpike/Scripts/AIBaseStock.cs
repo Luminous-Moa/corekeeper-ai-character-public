@@ -1,12 +1,14 @@
 // AIBaseStock (game side) — 기지 자원 동기화 K2b (2026-11-14, work/2026-11/2026-11-14-기지자원동기화/design.md 개정 1 1-2 · 2-1 · 3 · 6,
 // impl-k1.md 7절; session 코어키퍼-AI-캐릭터). The rules are Unity-free in Core/AIBaseStock.cs (core-tests BSTK · BSTT).
 //
-// Base chests are always read from the server into the shared stock table.
+// Base chests and loaded base process furnaces are read from the server into shared tables.
 // - ReadDue (R1: before the report's team field, AIPlanReport; R2: PlanWorldNow's first line): every base whose last ask is 2 s
-//   old (or the base list changed, or never asked) is read — one query of the chest-kind entities, the buffer of a chest read
-//   only when its tile is of a base due (G5). Loaded (R5, share-review-k2 고칠 것 1): the players' KeepAreaLoadedCD circles
-//   (Core/AILoadArea) — the base when one start circle holds its whole disk, a row counted missed only when its tile is in a start
-//   circle; loaded but not one chest found: kept (Apply's safety). A base not loaded keeps its last values (Stale).
+//   old (or the base list changed, or never asked) is read for chests and station presence; during a report ("report"), loaded
+//   base ProcessResources furnace slots are also read once into StationState.ReportState without touching ShareBoard.Stations
+//   or Missed, so team.base, smelt_stations, can_do.smelt, team.shared, and world_facts share one read snapshot. Loaded (R5,
+//   share-review-k2 고칠 것 1): the players' KeepAreaLoadedCD circles (Core/AILoadArea) — the base when one start circle holds
+//   its whole disk, a row counted missed only when its tile is in a start circle; loaded but not one chest found: kept (Apply's
+//   safety). A base not loaded keeps its last values (Stale).
 //   K5 결함 2 (live-k5/cause.md, 2026-11-15): the query takes Disabled chests too (the game disables a chest 109 tiles from every
 //   PlayerGhost.cameraPosition; 2A), and a miss — and the none-found safety's count — needs the tile / the base in an enable circle
 //   (Core AILoadArea.EnableRadius round a cameraPosition, EnablePoints) held as the immediate one (2B).
@@ -48,6 +50,8 @@ public static class AIBaseStockReader
     // ---- R1 · R2
     public static void ReadDue(World server, string why)
     {
+        if (string.Equals(why, "report", StringComparison.Ordinal))
+            AIBaseStationSync.BeginReportRead(StationState);
         if (server == null) return;
         try { using (AIFrameProf.S("basestock.read")) Read(server, why, false); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("basestock: read failed (the table keeps its last values)", e); }
@@ -55,60 +59,82 @@ public static class AIBaseStockReader
     private static void Read(World server, string why, bool force)
     {
         var bases = AIShare.SharedBases(); long now = NowMs;
-        var due = new List<ShareBase>(); var ids = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var b in bases) if (force || AIBaseStock.Due(State, b.Id, now) || AIBaseStationSync.IsForced(StationState, b.Id)) { due.Add(b); ids.Add(b.Id); }
-        if (due.Count == 0) return;
+        bool isReport = string.Equals(why, "report", StringComparison.Ordinal);
+        bool anyDue = false;
+        foreach (var b in bases) if (force || AIBaseStock.Due(State, b.Id, now) || AIBaseStationSync.IsForced(StationState, b.Id)) { anyDue = true; break; }
+        if (!anyDue && (!isReport || bases.Count == 0)) return;
+        // Loaded check uses players' KeepAreaLoadedCD circles (Core/AILoadArea).
+        var circles = Circles(server);
+        bool IsBaseLoaded(ShareBase b)
+        {
+            bool loaded = AILoadArea.BaseIn(circles, AIBaseArea.ShareBox(b), b.X, b.Y, AIShareRules.BaseChestRadius);
+            return loaded;
+        }
+        AIBaseStationSync.SelectReadTargets(
+            bases, State, StationState, isReport, force, now,
+            IsBaseLoaded,
+            out var due, out var ids, out var loadedBases, out var slotIds);
+        if (due.Count == 0 && slotIds.Count == 0) return;
         var read = new Dictionary<string, List<BoardChest>>(StringComparer.Ordinal);
         var stations = new Dictionary<string, List<BoardStation>>(StringComparer.Ordinal);
         foreach (var id in ids) { read[id] = new List<BoardChest>(); stations[id] = new List<BoardStation>(); }
+        var slotReads = new Dictionary<string, List<BoardStation>>(StringComparer.Ordinal);
+        foreach (var id in slotIds) slotReads[id] = new List<BoardStation>();
         var disabled = new Dictionary<string, int>(StringComparer.Ordinal);
         var em = server.EntityManager;
-        foreach (var e in ChestEntities(server))
+        if (due.Count > 0)
         {
-            var t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
-            string id = BaseOf(t.x, t.y);
-            if (id == null || !ids.Contains(id)) continue;   // G5: the buffer only of a chest of a base being read
-            var v = AIBase.View(server, e, float3.zero);
-            if (v == null) continue;
-            read[id].Add(Row(v, t));
-            if (em.HasComponent<Disabled>(e)) { disabled.TryGetValue(id, out int dn); disabled[id] = dn + 1; }
+            foreach (var e in ChestEntities(server))
+            {
+                var t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
+                string id = BaseOf(t.x, t.y);
+                if (id == null || !ids.Contains(id)) continue;   // G5: the buffer only of a chest of a base being read
+                var v = AIBase.View(server, e, float3.zero);
+                if (v == null) continue;
+                read[id].Add(Row(v, t));
+                if (em.HasComponent<Disabled>(e)) { disabled.TryGetValue(id, out int dn); disabled[id] = dn + 1; }
+            }
         }
         var deferredBases = new HashSet<string>(StringComparer.Ordinal);
         foreach (var e in StationEntities(server))
         {
             var t = AIBody.TileOf(em.GetComponentData<LocalTransform>(e).Position);
             string id = BaseOf(t.x, t.y);
-            if (id == null || !ids.Contains(id)) continue;
+            if (id == null || (!ids.Contains(id) && !slotIds.Contains(id))) continue;
             var oid = em.GetComponentData<ObjectDataCD>(e).objectID;
             var cls = TryClassifyStation(server, oid, out bool process, out bool pot);
-            if (cls == StationClass.Defer) { deferredBases.Add(id); continue; }
+            if (cls == StationClass.Defer) { if (ids.Contains(id)) deferredBases.Add(id); continue; }
             if (cls != StationClass.Accept) continue;
-            string kind = oid.ToString();
-            stations[id].Add(new BoardStation { Key = AIPlaces.ObjectId("station", kind, t.x, t.y), Kind = kind, X = t.x, Y = t.y, SeenMs = now, Process = process, Pot = pot });
+            if (ids.Contains(id))
+            {
+                string kind = oid.ToString();
+                stations[id].Add(new BoardStation { Key = AIPlaces.ObjectId("station", kind, t.x, t.y), Kind = kind, X = t.x, Y = t.y, SeenMs = now, Process = process, Pot = pot });
+            }
+            if (process && !pot && slotIds.Contains(id) && AISmelt.TryReadBaseReportState(server, e, oid, t, now, out var slotState))
+                slotReads[id].Add(slotState);
         }
-        // share-review-k2 고칠 것 1: what the server keeps loaded is the union of the players' KeepAreaLoadedCD circles (Core/AILoadArea);
-        // the sub map (AITileReader.Loaded) stays on the server when the chunks' entities are gone, so it is no load test
-        var circles = Circles(server); var cams = EnablePoints(server);
-        NoteHold(circles, cams, now);
-        // share-review-k2 N1 · the loading delay: a row is counted missed only when its tile has been inside an immediate circle (no load
-        // cap) for LoadHold.HoldMs; the base is settled the same way (the none-found safety lets go after ZeroReadsToTrust reads then).
-        // K5 결함 2B: and inside an enable circle (AILoadArea.EnableRadius round a PlayerGhost.cameraPosition) for the same hold — out of
-        // every enable circle a chest is Disabled, so a miss there is not counted even if 2A failed to read it (nobody near: nobody took it)
-        Func<int, int, bool> tileMiss = (x, y) => AILoadArea.TileIn(circles, x, y, LoadRing.Immediate) && AILoadArea.EnableIn(cams, x, y) && Hold.Held($"tile:{x},{y}", now);
-        foreach (var b in due)
+        if (due.Count > 0)
         {
-            var was = State.Get(b.Id); bool wasStale = was != null && was.Stale, wasRead = was != null && was.Read;
-            bool loaded = AILoadArea.BaseIn(circles, AIBaseArea.ShareBox(b), b.X, b.Y, AIShareRules.BaseChestRadius);   // the whole base inside one start circle (C8: its range's box inside the circles)
-            bool settled = Hold.Held("base:" + b.Id, now);
-            var rows = read[b.Id];
-            disabled.TryGetValue(b.Id, out int off);
-            var res = AIBaseStock.Apply(AIShare.Board, State, b.Id, rows, loaded, tileMiss, BaseOf, now, settled, off);
-            AIBaseStationSync.Apply(AIShare.Board, StationState, b.Id, stations[b.Id], loaded, tileMiss, BaseOf, now, settled, deferredBases.Contains(b.Id));
-            if (!res.Unloaded) foreach (var r in rows) AIShare.Registry.ChestRead(r.Key);   // review R1
-            _disabledWas.TryGetValue(b.Id, out int offWas); _disabledWas[b.Id] = res.Unloaded ? offWas : off;
-            if (res.RevUp || res.Missed.Count > 0 || res.Unloaded != wasStale || !wasRead && !res.Unloaded || force || !res.Unloaded && off != offWas)
-                AIPlayerSpikeMod.Log($"{res.Log}{(res.NoneFound || res.Added.Count > 0 ? $" cams {CameraWords(server)}" : "")} [{why}{(Who != "" ? ", " + Who : "")}]");
+            var cams = EnablePoints(server);
+            NoteHold(circles, cams, now);
+            Func<int, int, bool> tileMiss = (x, y) => AILoadArea.TileIn(circles, x, y, LoadRing.Immediate) && AILoadArea.EnableIn(cams, x, y) && Hold.Held($"tile:{x},{y}", now);
+            foreach (var b in due)
+            {
+                var was = State.Get(b.Id); bool wasStale = was != null && was.Stale, wasRead = was != null && was.Read;
+                bool loaded = loadedBases.Contains(b.Id);
+                bool settled = Hold.Held("base:" + b.Id, now);
+                var rows = read[b.Id];
+                disabled.TryGetValue(b.Id, out int off);
+                var res = AIBaseStock.Apply(AIShare.Board, State, b.Id, rows, loaded, tileMiss, BaseOf, now, settled, off);
+                AIBaseStationSync.Apply(AIShare.Board, StationState, b.Id, stations[b.Id], loaded, tileMiss, BaseOf, now, settled, deferredBases.Contains(b.Id));
+                if (!res.Unloaded) foreach (var r in rows) AIShare.Registry.ChestRead(r.Key);   // review R1
+                _disabledWas.TryGetValue(b.Id, out int offWas); _disabledWas[b.Id] = res.Unloaded ? offWas : off;
+                if (res.RevUp || res.Missed.Count > 0 || res.Unloaded != wasStale || !wasRead && !res.Unloaded || force || !res.Unloaded && off != offWas)
+                    AIPlayerSpikeMod.Log($"{res.Log}{(res.NoneFound || res.Added.Count > 0 ? $" cams {CameraWords(server)}" : "")} [{why}{(Who != "" ? ", " + Who : "")}]");
+            }
         }
+        foreach (var id in slotIds)
+            AIBaseStationSync.ApplyReportStates(AIShare.Board, StationState, id, slotReads[id], BaseOf, markFresh: isReport, existingOnly: !ids.Contains(id));
     }
     // the disabled count of each base's last read, so a read line shows when it changes (live-k5: S4 '(1 disabled)')
     private static readonly Dictionary<string, int> _disabledWas = new Dictionary<string, int>(StringComparer.Ordinal);

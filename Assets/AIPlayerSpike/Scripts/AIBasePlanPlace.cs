@@ -149,12 +149,10 @@ public static partial class AIBasePlanPlace
    // review-B 확인1: a chest by its group, a station by its use (the near switch on)
             var tried = new List<string>();
             var accessBlocked = new HashSet<BasePlanSlot>();
-            bool hadPrevLeftOut = false; long prevLeftMs = 0; string prevWhy = "";
             if (slots != null)
                 foreach (var s in AIBasePlanSlots.Ordered(slots, item.ToString(), size.x, size.y, member, now, _holds, onlyId, use, dig: dig, near: AIFirstRepair.NearSlots(item, slots)))   // 수리대 챙기기 S1: a repair station nearest the workbench / anvil first (other items: null, as before)
                 {
                     if (tried.Count >= 4) break;   // the ones tried are left out 3 min: the next build looks at the slots after them (review-b9 확인 6)
-                    if (onlyId != null) hadPrevLeftOut = _holds.LeftOutInfo(s.Id, member, now, out prevLeftMs, out prevWhy);
                     var anchor = new int2(s.X, s.Y);
                     float d = math.distance(me.xz, (float2)anchor);
                     if (d <= AIPlaceSpot.SearchR + 1f)
@@ -208,20 +206,14 @@ public static partial class AIBasePlanPlace
                 {
                     var s = a.Slot;
                     _holds.Hold(s.Id, member, now); _holds.BusyReset(s.Id); _holds.ClearNoWay(s.Id, member); Clear(member);   // review-b9-fix 확인 B: it takes the item now — its busy count starts again
-                    string prevFact = onlyId != null && hadPrevLeftOut
-                        ? $" (지난 실패 기억: {(string.IsNullOrEmpty(prevWhy) ? "못 감·놓기 불가" : prevWhy)}, 남은 {prevLeftMs / 1000}초 — 지정 자리라 다시 시도)"
-                        : "";
                     LogOnce(member + "|" + item, "place " + s.Id, $"BASEPLAN place {member}: {item} → slot {s.Id} ({s.X},{s.Y}) in reach{triedText}");
                     return new List<AICandidate> { new AICandidate
                     {
                         kind = "place", key = $"place:{item}@{s.X},{s.Y}", itemId = item, tile = new int2(s.X, s.Y), placeAt = true, placePlanSlot = true, progress = progress, placeStand = spot.stand,
-                        desc = $"{head} — 가방의 {item}를 기지 설계의 {AIBasePlanSlots.Text(s)}에 놓기(설 칸 ({spot.stand.x},{spot.stand.y}), 약 {math.distance(me.xz, (float2)new int2(s.X, s.Y)):F0}칸). {why}{prevFact}",
                     } };
                 }
                 case PlanPlaceAct.Walk:
                     _holds.Hold(a.Slot.Id, member, now); _holds.ClearNoWay(a.Slot.Id, member); Clear(member);   // held on while the walk goes on (asked again each build)
-                    if (onlyId != null && hadPrevLeftOut)
-                        walk.desc += $" (지난 실패 기억: {(string.IsNullOrEmpty(prevWhy) ? "못 감·놓기 불가" : prevWhy)}, 남은 {prevLeftMs / 1000}초 — 지정 자리라 다시 시도)";
                     LogOnce(member + "|" + item, "walk " + a.Slot.Id, $"BASEPLAN place {member}: {item} → slot {a.Slot.Id} ({a.Slot.X},{a.Slot.Y}) far — walk{triedText}");
                     return new List<AICandidate> { walk };
                 default:   // Wait
@@ -410,11 +402,10 @@ public static partial class AIBasePlanPlace
     {
         noWay = "";
         var stands = AICraft.StandTilesFor(server, player, new AIMemory.Station { id = item, tile = new int2(s.X, s.Y) });
-        var plan = AIApproachSearch.FirstOfThree<int2, TunnelPlan>(stands, (int2 tile, out string note) => AIBrain.PlanC(server, player, tile, out note, walkOnly: true), out int2 stand, out string w);
+        var plan = AIApproachSearch.FirstOfThree<int2, TunnelPlan>(stands, (int2 tile, out string note) => AIBrain.PlanC(server, player, tile, out note, walkOnly: true), out int2 stand, out string w, AIBrain.CanUseApproachPlan, AIBrain.ApproachRouteRejectWhy);
         if (plan == null) { noWay = "갈 길 없음(" + w + ")"; return null; }
         if (plan.walls.Count > 0) { noWay = $"벽을 부숴야 갈 수 있음({plan.walls.Count}개) — 기지 안은 벽 뚫기 0"; return null; }
-        var c = AIApproach.WalkCandidate(stand, WalkLabel, progress,
-            $"{head} — 기지 설계의 {AIBasePlanSlots.Text(s)}로 가기(약 {d:F0}칸, 아는 길 {plan.path.Count}칸, 부술 벽 0개, 예상 약 {plan.EstimatedSeconds:F0}초). 곁 ({stand.x},{stand.y})에 서면 그 자리에 {item} 놓기를 다시 고름. {why}");
+        var c = AIApproach.WalkCandidate(stand, WalkLabel, progress);
         c.itemId = item;
         c.digWalkOnly = true;   // review-b9-fix 꼭 2: the walk itself plans and replans walk-only (TunnelSkill.WalkOnly) — no wall in the base is broken; blocked on the way: it fails, the next build leaves the slot out 3 min
         return c;

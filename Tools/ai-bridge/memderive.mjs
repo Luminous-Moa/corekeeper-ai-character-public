@@ -34,7 +34,7 @@ export const BIOME_KO = BIOME_KO_FILE;
 // result, never in the old lines; with it the memory_index 들은 말 row, follow h:, a member only heard as a p: key, and the
 // M2 avoid_set / avoid_clear lines (review-M2 M-1). No file (worlds before M2) or an empty one: as before (memgraph.test 12절).
 // memall (review-merge 중-2, the user rule "switches off = the output of now, byte for byte"): all three are OFF by default
-// and come on with the front's new path — plan.mjs calls linksFollow(MEM_FRONT on && MEM_FRONT_NEW on) for every decision,
+// and come on with the memory front — plan.mjs calls linksFollow(!!front?.on()) for every decision,
 // before the context (memory_index, prefetch, recall, the front block). AI_MEMGRAPH_LINKS set (not empty) fixes them
 // instead: "spatial,text,heard" all on whatever the front, "off" all off, a list the named ones. Off: every result and the
 // index are those of f1e55448 byte for byte, with or without chat.jsonl (memgraph-compat); every turn too but the one

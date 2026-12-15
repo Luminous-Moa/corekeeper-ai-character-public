@@ -388,6 +388,11 @@ const RULES = path.join(HERE, 'rules.json');
 let rules = null;
 if (fs.existsSync(RULES)) {
   rules = readJson(RULES);
+  const checkedBuild = /\(Steam build (\d+)\)/.exec(rules.checkedFor)?.[1];
+  if (checkedBuild && checkedBuild !== String(buildid)) {
+    unresolved.push(['rules.checkedFor', checkedBuild, buildid]);
+    console.warn('rules.checkedFor: build mismatch (' + checkedBuild + ' vs ' + buildid + ')');
+  }
   for (const r of rules.rules || []) {
     node(`r:${r.id}`, { id: r.id, topics: r.topics || [], text: r.text, level: r.level, src: r.src || [] });
     for (const n of r.objects || []) {

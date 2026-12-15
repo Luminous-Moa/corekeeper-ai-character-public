@@ -31,6 +31,7 @@ public static partial class AIMaintenance
             Text = value,
             GoalRev = rev,
             Unix = NowUnix(),
+            TimelineSeq = AITimelineSeq.Next(),
             RunId = runId,
             SlotKind = slot,
         };
@@ -50,6 +51,7 @@ public static partial class AIMaintenance
         copy.Kind = MaintenanceResultKind.Outcome;
         copy.GoalRev = rev;
         copy.Unix = NowUnix();
+        copy.TimelineSeq = AITimelineSeq.Next();
         copy.RunId = runId;
         copy.SlotKind = slot;
         WriteResult(s, copy, rev, null);

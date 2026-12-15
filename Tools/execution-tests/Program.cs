@@ -163,7 +163,7 @@ public static class Program
         var goalBefore = AIGoals.Goal;
         var observation = new AIObservation();
         var ordinary = new List<AICandidate>();
-        for (int i = 0; i < 30; i++) ordinary.Add(new AICandidate { kind = "mine", key = "world-" + i, desc = "관측된 목표 " + i });
+        for (int i = 0; i < 30; i++) ordinary.Add(new AICandidate { kind = "mine", key = "world-" + i });
         ordinary.Add(new AICandidate { kind = "store", key = "legacy-store" });
         ordinary.Add(new AICandidate { kind = "take", key = "legacy-take" });
         ordinary.Add(new AICandidate { kind = "inventory", key = "legacy-flat" });
@@ -176,10 +176,10 @@ public static class Program
         Check(surfaced.Count == 32 && allWorld && rootKeys.Contains("life-bound") && rootKeys.Contains("stored-take") && !surfaced.Exists(c => c.key.StartsWith("legacy"))
             && !surfaced.Exists(c => c.goalChestDirect),
             "the choice surface keeps every world row, a life-bound row and the stored chest's take, and leaves out the flat store, take and inventory rows");
-        AIInventoryMenu.ChestErrandHook = (_, __, ___, ____) => new AICandidate { kind = "inventory", key = "inventory:errand_store:3,0:5:0:9:1", desc = "상자 chest:3,0에 넣기", inventory = new AIInventoryMove { mode = "errand_store" } };
+        AIInventoryMenu.ChestErrandHook = (_, __, ___, ____) => new AICandidate { kind = "inventory", key = "inventory:errand_store:3,0:5:0:9:1", inventory = new AIInventoryMove { mode = "errand_store" } };
         ordinary = new List<AICandidate> {
-            new AICandidate { kind = "away", key = "away:5", desc = "물러나기" }, new AICandidate { kind = "continue", key = "current-run", desc = "현재 동작 계속" },
-            new AICandidate { kind = "mine", key = "unrelated-world", desc = "다른 작업" }, new AICandidate { kind = "store", key = "legacy-store" }
+            new AICandidate { kind = "away", key = "away:5" }, new AICandidate { kind = "continue", key = "current-run" },
+            new AICandidate { kind = "mine", key = "unrelated-world" }, new AICandidate { kind = "store", key = "legacy-store" }
         };
         surfaced = AIBrain.Surface(Harness.World, Harness.Player, observation, ordinary);
         var lead = surfaced.Count > 1 ? surfaced[1] : null;
@@ -195,6 +195,7 @@ public static class Program
             "the choice surface keeps the running task, goal and order");
         ScriptExecutionTests.Run(Check);
         SleepUseExecutionTests.Run(Check);
+        ChestPointExecutionTests.Run(Check);
         AutoBagTidyTests.Run(Check);
         AIBrain.K6Probe(Check);   // a combat takeover drops the held move choice and its commit
         JoinStartTests.Run(Check);

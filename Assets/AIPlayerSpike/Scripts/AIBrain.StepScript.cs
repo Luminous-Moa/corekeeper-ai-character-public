@@ -27,7 +27,7 @@ public static partial class AIBrain
         public Func<bool> HasSafetyPick;            // true while this area holds an unapplied retreat/keep-away pick
     }
 
-    // the table's order is the order the areas are asked in; their goal kinds do not overlap (Core AIStepScripts)
+    // the table's order is the order the areas are asked in; their goal kinds do not overlap (each area's *StepRules.Owns)
     private static readonly StepArea[] _stepAreas =
     {
         new StepArea
@@ -59,12 +59,11 @@ public static partial class AIBrain
             InCharge = () => CraftScriptInCharge || IdleInCharge || TidyWaitInCharge,   // 실기 6 K9: the idle work decides too   // 안 쓰는 물건 정리 X2 ⑥ (false off)
             SuppressAfterBuildCheck = () => (CraftScriptInCharge && Goal.kind == GoalKind.Cook
                 && _csRuns.TryGetValue(MbWho, out var c) && c.Pending && c.Decision != null && !c.Decision.Blocked)
-                || (CraftScriptInCharge && Goal.kind == GoalKind.Sleep),
+                || (CraftScriptInCharge && (Goal.kind == GoalKind.Sleep || Goal.kind == GoalKind.Look || Goal.kind == GoalKind.SortChest)),
             HasPendingPick = () => _csRuns.TryGetValue(MbWho, out var c) && (c.Pending || c.Pick != null),
             HasSafetyPick = () => _csRuns.TryGetValue(MbWho, out var c) && c.Pending && IsSafetyPick(c.Pick),
         },
-        // 이동탐험 커밋 4 (설계 4-1): the move rules (AIBrain.MoveScript.cs) — third, as in the Core registry (AIStepScripts); for the
-        // steps they own only (MoveStepRules.Owns)
+        // the move rules (AIBrain.MoveScript.cs) — third; for the steps they own only (MoveStepRules.Owns)
         new StepArea
         {
             Name = "move",
@@ -85,7 +84,7 @@ public static partial class AIBrain
             HasPendingPick = () => _msRuns.TryGetValue(MbWho, out var m) && (m.Pending || m.Pick != null),
             HasSafetyPick = () => _msRuns.TryGetValue(MbWho, out var m) && m.Pending && IsSafetyPick(m.Pick),
         },
-        // The farm rules (AIBrain.FarmScript.cs) — fourth, matching AIStepScripts._rules
+        // The farm rules (AIBrain.FarmScript.cs) — fourth
         new StepArea
         {
             Name = "farm",
@@ -139,6 +138,30 @@ public static partial class AIBrain
             HasSafetyPick = () => _nsRuns.TryGetValue(MbWho, out var n) && n.Pending && IsSafetyPick(n.Pick),
         },
     };
+
+    // An area's retry wait of member id (until, in that area's run) ends now. The member's brain wake-up (_retryAt) set for it
+    // is taken back too, unless something later moved it; a member who is not the current agent is entered for that.
+    private static void ClearRetryUntil(string id, ref float until)
+    {
+        if (until <= 0f) return;
+        if (AIAgent.Cur != null && string.Equals(AIAgent.Cur.Id ?? "", id, StringComparison.Ordinal))
+        {
+            if (_retryAt <= until + 0.05f) _retryAt = 0f;
+            until = 0f;
+            return;
+        }
+        var agent = AIAgent.ById(id);
+        if (agent != null)
+        {
+            using (AIAgent.Enter(agent))
+            {
+                if (_retryAt <= until + 0.05f) _retryAt = 0f;
+                until = 0f;
+            }
+            return;
+        }
+        until = 0f;
+    }
 
     private sealed class DebtPickState
     {

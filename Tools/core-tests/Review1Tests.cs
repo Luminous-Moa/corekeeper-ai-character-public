@@ -67,7 +67,7 @@ public static class Review1Tests
         string mt = Src("AIMaintenance.cs"), body = Src("AIBody.cs");
         Program.Check(mt.Contains("if (mode == \"recover\")") && mt.Contains("? st.Pending.Request.Where : where;"),
             "BF2R2 n1. wiring: a kind-only recover goal keeps the pending's forge as its where (never another forge known now)");
-        Program.Check(body.Contains("if (CanHold(server, player, false, out string would, out _) && Enum.TryParse(would, out ObjectID wouldId) && IsBeamWeapon(wouldId)) { beam = would; swap = \"\"; }"),
+        Program.Check(body.Contains("if (CanHold(server, player, false, out string would, out _, keep: keep) && Enum.TryParse(would, out ObjectID wouldId) && IsBeamWeapon(wouldId)) { beam = would; swap = \"\"; }"),
             "BF2R2 n2. wiring: ObjectHitSlot asks what the swap would take before moving it (run in life-inventory-tests)");
         string bs = Src("AIBreakSkills.cs");
         Program.Check(bs.Contains("if (_clock.NoProgress(inReach, now, inReach ? _rootHp : -1)) return Finish(SkillStatus.Failed, AIRailRead.HeldRecently(player, now) ?? AIHandCapabilities.RootNoProgressText(_tool, _t.x, _t.y));")

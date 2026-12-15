@@ -51,6 +51,15 @@ public static class GoalContractTests
                 == c.GetProperty("key").GetString(), "experience key compatibility: " + c.GetProperty("key").GetString());
         }
         SleepUse(planner: File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlanner.cs")));
+        // look / sort_chest / hunt: wire names (23, 24, 25), read strictly, look / sort_chest where-only form (ChestPointTests)
+        var lookGoal = Goal("{\"do\":\"look\",\"where\":\"chest:3,5\",\"slot\":\"abc\"}");
+        Program.Check((int)GoalKind.Look == 23 && (int)GoalKind.SortChest == 24 && (int)GoalKind.Hunt == 25
+            && wire.Length >= 3 && wire[wire.Length - 3] == "look" && wire[wire.Length - 2] == "sort_chest" && wire[wire.Length - 1] == "hunt"
+            && lookGoal.GoalWhere == "chest:3,5" && lookGoal.GoalSlot == -2 && lookGoal.GoalItem == null && lookGoal.GoalCount == -1
+            && AIChestPointRules.Form(Step("{\"do\":\"sort_chest\",\"where\":\"area:0,0,32\"}")) == null
+            && AIChestPointRules.Form(Step("{\"do\":\"sort_chest\",\"where\":\"area:0,0,32\",\"count\":2}")) == AIChestPointRules.SortFormError
+            && AIChestPointRules.Form(Step("{\"do\":\"look\",\"where\":\"chest:3,5\",\"slot\":\"abc\"}")) == AIChestPointRules.LookFormError,
+            "look / sort_chest / hunt: the last three wire names (23, 24, 25), fields read strictly (slot \"abc\" is not a slot left out), look/sort_chest where-only form");
         // Preserve distinct boundary semantics in the production callers, not a new test-only validator.
         string planner = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlanner.cs"));
         string form = planner.Substring(planner.IndexOf("private static string StepForm"));

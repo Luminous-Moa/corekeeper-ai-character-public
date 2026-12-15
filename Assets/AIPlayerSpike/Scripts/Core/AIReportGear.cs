@@ -34,6 +34,7 @@ public sealed class GearAlertEvent
     public long FirstId;
     public long LastId;
     public long Unix;
+    public long TimelineSeq;
     public int GoalRev;
     public string Trigger = "";
     public List<GearAlertItemFact> Items = new List<GearAlertItemFact>();
@@ -42,7 +43,7 @@ public sealed class GearAlertEvent
     {
         var copy = new GearAlertEvent
         {
-            Id = Id, FirstId = FirstId, LastId = LastId, Unix = Unix, GoalRev = GoalRev, Trigger = Trigger ?? "",
+            Id = Id, FirstId = FirstId, LastId = LastId, Unix = Unix, TimelineSeq = TimelineSeq, GoalRev = GoalRev, Trigger = Trigger ?? "",
         };
         if (Items != null) foreach (var it in Items) if (it != null) copy.Items.Add(it.Clone());
         return copy;
@@ -154,6 +155,7 @@ public sealed class GearAlertQueue
                         existing.LastId = nextLastId;
                         existing.Id = nextLastId;
                         if (incoming.Unix > existing.Unix) existing.Unix = incoming.Unix;
+                        if (incoming.TimelineSeq > existing.TimelineSeq) existing.TimelineSeq = incoming.TimelineSeq;
                         if (incoming.GoalRev > 0) existing.GoalRev = incoming.GoalRev;
                         updated = true;
                         break;
@@ -180,6 +182,7 @@ public sealed class GearAlertQueue
                 FirstId = inFirstId,
                 LastId = inLastId,
                 Unix = incoming.Unix,
+                TimelineSeq = incoming.TimelineSeq,
                 GoalRev = incoming.GoalRev,
                 Trigger = anyBroken ? "gear_broken" : (string.IsNullOrEmpty(incoming.Trigger) ? "gear_worn" : incoming.Trigger),
                 Items = added,
@@ -583,62 +586,63 @@ public static class AIReportGear
         return (st == null ? h.ItemId : $"{h.ItemId} — {st}") + notWeapon;
     }
 
-    public static string GearAlertField(ReportGearFacts f)
+    public static string FormatAlertEvent(ReportGearFacts f, GearAlertEvent ev)
     {
-        if (f == null) return "";
-        if (f.AlertEvents == null || f.AlertEvents.Count == 0) return "";
-        var parts = new List<string>();
+        if (f == null || ev == null || ev.Items == null || ev.Items.Count == 0) return "";
+        var parts = new List<string>(ev.Items.Count);
         if (f.Inventory == null)
         {
-            for (int ei = 0; ei < f.AlertEvents.Count; ei++)
+            for (int ii = 0; ii < ev.Items.Count; ii++)
             {
-                var ev = f.AlertEvents[ei];
-                if (ev == null || ev.Items == null) continue;
-                for (int ii = 0; ii < ev.Items.Count; ii++)
-                {
-                    var it = ev.Items[ii];
-                    if (it == null) continue;
-                    string role = AIGearWear.RoleName(it.Role);
-                    string held = it.HeldAtEvent ? ", 손" : "";
-                    string wasState = WasStateFacts(it);
-                    parts.Add($"{role} {it.ItemId}[슬롯 {it.Slot}{held}] {wasState} 감지 (현재 가방 상태를 읽지 못함)");
-                }
+                var it = ev.Items[ii];
+                if (it == null) continue;
+                string role = AIGearWear.RoleName(it.Role);
+                string held = it.HeldAtEvent ? ", 손" : "";
+                string wasState = WasStateFacts(it);
+                parts.Add($"{role} {it.ItemId}[슬롯 {it.Slot}{held}] {wasState} 감지 (현재 가방 상태를 읽지 못함)");
             }
             return string.Join(" / ", parts);
         }
         var ctx = ToRepairCtx(f.RepairStation);
         var inv = f.Inventory.Items ?? new List<GearItemFact>();
         var currentItems = ToGearItems(inv, ctx);
-        for (int ei = 0; ei < f.AlertEvents.Count; ei++)
+        for (int ii = 0; ii < ev.Items.Count; ii++)
         {
-            var ev = f.AlertEvents[ei];
-            if (ev == null || ev.Items == null) continue;
-            for (int ii = 0; ii < ev.Items.Count; ii++)
+            var it = ev.Items[ii];
+            if (it == null) continue;
+            GearItemFact cur = FindCurrent(inv, it, f.SlotHistory);
+            if (cur != null)
             {
-                var it = ev.Items[ii];
-                if (it == null) continue;
-                GearItemFact cur = FindCurrent(inv, it, f.SlotHistory);
-                if (cur != null)
+                var curLevel = AIGearWear.Level(cur.Amount, cur.Max);
+                if (curLevel != WearLevel.Broken && curLevel != WearLevel.Worn)
                 {
-                    var curLevel = AIGearWear.Level(cur.Amount, cur.Max);
-                    if (curLevel != WearLevel.Broken && curLevel != WearLevel.Worn)
-                    {
-                        parts.Add(RenderClearedAlert(it, cur, inv, f.SlotHistory));
-                    }
-                    else
-                    {
-                        bool broken = curLevel == WearLevel.Broken;
-                        var gi = ToGearItem(cur, broken ? ctx : null);
-                        parts.Add(AIGearWear.AlertText(gi, broken, currentItems));
-                    }
+                    parts.Add(RenderClearedAlert(it, cur, inv, f.SlotHistory));
                 }
                 else
                 {
-                    var gi = new GearItem(it.Slot, it.ItemId, it.Variation, it.Role, it.AmountAtEvent, it.MaxAtEvent, it.HeldAtEvent);
-                    if (it.Broken) gi.Repair = AIRepairFacts.Words(AIGearWords.Repair(it.ItemId), ctx);
-                    parts.Add(AIGearWear.AlertText(gi, it.Broken, currentItems, missingFromBag: true));
+                    bool broken = curLevel == WearLevel.Broken;
+                    var gi = ToGearItem(cur, broken ? ctx : null);
+                    parts.Add(AIGearWear.AlertText(gi, broken, currentItems));
                 }
             }
+            else
+            {
+                var gi = new GearItem(it.Slot, it.ItemId, it.Variation, it.Role, it.AmountAtEvent, it.MaxAtEvent, it.HeldAtEvent);
+                if (it.Broken) gi.Repair = AIRepairFacts.Words(AIGearWords.Repair(it.ItemId), ctx);
+                parts.Add(AIGearWear.AlertText(gi, it.Broken, currentItems, missingFromBag: true));
+            }
+        }
+        return string.Join(" / ", parts);
+    }
+
+    public static string GearAlertField(ReportGearFacts f)
+    {
+        if (f == null || f.AlertEvents == null || f.AlertEvents.Count == 0) return "";
+        var parts = new List<string>(f.AlertEvents.Count);
+        for (int ei = 0; ei < f.AlertEvents.Count; ei++)
+        {
+            string line = FormatAlertEvent(f, f.AlertEvents[ei]);
+            if (!string.IsNullOrEmpty(line)) parts.Add(line);
         }
         return string.Join(" / ", parts);
     }
@@ -848,6 +852,24 @@ public static class AIReportGear
         string put = p.PutConfirmed ? "양쪽 확인(물건은 분해대 칸에 있음)" : "미확인";
         string auto = string.IsNullOrEmpty(p.AutoNote) ? "" : " " + p.AutoNote;
         return $"진행 중 분해({p.Where}, 원래 슬롯 {p.SourceSlot}, {SlotItemText(p)}): 분해대 칸 {p.InputSlot} 투입 {put}, {posted}. {p.Observation}{auto}";
+    }
+
+    public static string MaintenanceOngoingText(ReportGearFacts f)
+    {
+        var m = f?.Maintenance;
+        if (m == null) return "";
+        var parts = new List<string>(3);
+        if (m.Pending != null) parts.Add(RenderPending(m.Pending));
+        if (m.Repair != null) parts.Add(RenderPending(m.Repair));
+        if (m.Salvage != null) parts.Add(RenderSalvage(m.Salvage));
+        return parts.Count == 0 ? "" : string.Join(" / ", parts);
+    }
+
+    public static string MaintenanceResultText(ReportGearFacts f)
+    {
+        var m = f?.Maintenance;
+        if (m == null || m.Result == null || m.Result.Kind == MaintenanceResultKind.None) return "";
+        return AIMaintenanceFacts.SuppressRetainDuplicate(m) ? "" : AIMaintenanceFacts.RenderResult(m.Result);
     }
 
     public static string MaintenanceObservationField(ReportGearFacts f)

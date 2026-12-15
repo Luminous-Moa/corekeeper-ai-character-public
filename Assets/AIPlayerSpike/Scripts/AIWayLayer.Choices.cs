@@ -1,7 +1,7 @@
 // AIWayLayer.Choices — failure memory for candidate rows.
-//   Mark          keep a script's rows with their failure facts and mark recently abandoned actions.
-//   NamedNote     the goal chest's direct errand (the chest the upper model or the host named): asked as named — never left out,
-//                 its fact said (its chest's walk failures read by the chest's cell)
+//   Mark          leave out the rows the failure memory skips; a script's rows are kept.
+//   AskNamed      the goal chest's direct errand (the chest the upper model or the host named): asked as named — never left out
+//                 (its chest's walk failures read by the chest's cell)
 //   SkipSource    query the move rules by tile, otherwise query the specific choice.
 //   BlindNear     a blind dig's end failed lately (a blind dig's first failure near it, a walk failed at it)
 //   WayLost       the follow goal's way to the host failed for want of a path (its end said no way)
@@ -58,28 +58,25 @@ internal static partial class AIWayLayer
             v = mem.AskChoice(chooser, AskOf(kind, key, hasTile, tx, ty, factOnly, mouth), me);
             return v.Kind != WayVerdictKind.Use;
         }
-        // Shared failure filtering and notes for Mark and MarkAdded.
+        // Shared failure filtering for Mark and MarkAdded.
         static bool ApplyChoice(
             AIWayMemory mem, IWayNow me, bool decides,
             string kind, string key, bool hasTile, int tx, int ty, bool noSkip, (int x, int y, int dir)[] mouth,
             Func<WayVerdict, string> makeLine,
-            List<string> skipped, List<string> keys,
-            out string note)
+            List<string> skipped, List<string> keys)
         {
-            note = null;
-            if (!EvalChoice(mem, me, kind, key, hasTile, tx, ty, noSkip, mouth, out var chooser, out var v)) return false;
+            if (!EvalChoice(mem, me, kind, key, hasTile, tx, ty, noSkip, mouth, out _, out var v)) return false;
             if (v.Skip && !decides)
             {
                 skipped.Add(makeLine(v));
                 keys?.Add(key);
                 return true;
             }
-            note = mem.ChoiceNote(v.Rec, chooser, me.Unix);
             return false;
         }
 
         // keys: the left-out lines' keys, in their order
-        internal static List<string> Mark(List<AsmCand> list, bool decides, float tnow, IList<(string key, float t)> left, out List<string> keys)
+        internal static List<string> Mark(List<AsmCand> list, bool decides, out List<string> keys)
         {
             var skipped = new List<string>(); keys = new List<string>();
             var mem = Memory.Of();
@@ -90,20 +87,15 @@ internal static partial class AIWayLayer
                 {
                     var c = list[i];
                     if (ApplyChoice(mem, me, decides, c.kind, c.key, c.hasTile, c.tx, c.ty, c.noSkip, null,
-                        v => Line(c, v), skipped, keys, out string note))
-                    {
+                        v => Line(c, v), skipped, keys))
                         list.RemoveAt(i);
-                        continue;
-                    }
-                    if (!string.IsNullOrEmpty(note)) c.desc += note;
                 }
             }
-            AICandidateAssembler.Mark(list, tnow, left);
             return skipped;
         }
 
         // Only candidates appended by travel need a second pass.
-        internal static List<string> MarkAdded(List<AICandidate> list, int fromIndex, bool decides, float tnow, IList<(string key, float t)> left)
+        internal static List<string> MarkAdded(List<AICandidate> list, int fromIndex, bool decides)
         {
             var skipped = new List<string>();
             if (list == null || fromIndex < 0 || fromIndex >= list.Count) return skipped;
@@ -115,29 +107,18 @@ internal static partial class AIWayLayer
                 {
                     var c = list[i];
                     if (ApplyChoice(mem, me, decides, c.kind, c.key, c.hasTile, c.tile.x, c.tile.y, false, MouthOf(c.exploreMouth),
-                        v => CandLine(c, v), skipped, null, out string note))
-                    {
+                        v => CandLine(c, v), skipped, null))
                         list.RemoveAt(i);
-                        continue;
-                    }
-                    if (!string.IsNullOrEmpty(note)) c.desc += note;
                 }
-            }
-            for (int i = fromIndex; i < list.Count; i++)
-            {
-                var c = list[i];
-                string leftNote = AICandidateAssembler.LeftNote(c.kind, c.key, tnow, left);
-                if (leftNote.Length > 0) c.desc += leftNote;
             }
             return skipped;
         }
 
-        internal static string NamedNote(string kind, string key)
+        // The ask lets go of the records whose release condition is met, as every ask of the memory does.
+        internal static WayVerdict AskNamed(string kind, string key)
         {
-            var mem = Memory.Of(); if (mem == null) return "";
-            var me = Memory.NowHere();
-            var v = mem.AskChoice(WayChooser.Named, AskOf(kind, key, false, 0, 0, false), me);
-            return v.Rec == null ? "" : mem.ChoiceNote(v.Rec, WayChooser.Named, me.Unix);
+            var mem = Memory.Of(); if (mem == null) return new WayVerdict { Kind = WayVerdictKind.Use };
+            return mem.AskChoice(WayChooser.Named, AskOf(kind, key, false, 0, 0, false), Memory.NowHere());
         }
 
         internal static bool SkipSource(string key, int x, int y, bool rulesPick)

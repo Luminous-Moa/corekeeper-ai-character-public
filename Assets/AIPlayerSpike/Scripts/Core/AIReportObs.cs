@@ -150,14 +150,16 @@ public sealed class LifeObsFact
     public readonly int ResultRun;
     public readonly long ResultUnix;
     public readonly int ResultGoalRev;
+    public readonly long TimelineSeq;
     public bool HasResult => Result != null;
 
-    public LifeObsFact(LifeResultFact result, int resultRun, long resultUnix, int resultGoalRev)
+    public LifeObsFact(LifeResultFact result, int resultRun, long resultUnix, int resultGoalRev, long timelineSeq = 0)
     {
         Result = result;
         ResultRun = resultRun;
         ResultUnix = resultUnix;
         ResultGoalRev = resultGoalRev;
+        TimelineSeq = timelineSeq;
     }
 }
 
@@ -654,17 +656,33 @@ public sealed class GoalObsFact
     public readonly GoalCompletionFact Completion;
     public readonly GoalBlockedFact Blocked;
     public readonly PlaceNoChoiceFact NoChoice;
+    public readonly long CompletionTimelineSeq;
+    public readonly long BlockedTimelineSeq;
+    public readonly long CompletionUnix;
+    public readonly long BlockedUnix;
+    public long TimelineSeq => CompletionTimelineSeq >= BlockedTimelineSeq ? CompletionTimelineSeq : BlockedTimelineSeq;
 
     public bool HasAny =>
         !Completion.IsEmpty
         || !Blocked.IsEmpty
         || !NoChoice.IsEmpty;
 
-    public GoalObsFact(GoalCompletionFact completion, GoalBlockedFact blocked, PlaceNoChoiceFact noChoice)
+    public GoalObsFact(
+        GoalCompletionFact completion,
+        GoalBlockedFact blocked,
+        PlaceNoChoiceFact noChoice,
+        long completionTimelineSeq = 0,
+        long blockedTimelineSeq = 0,
+        long completionUnix = 0,
+        long blockedUnix = 0)
     {
         Completion = completion ?? GoalCompletionFact.Empty;
         Blocked = blocked ?? GoalBlockedFact.Empty;
         NoChoice = noChoice ?? PlaceNoChoiceFact.Empty;
+        CompletionTimelineSeq = completionTimelineSeq;
+        BlockedTimelineSeq = blockedTimelineSeq;
+        CompletionUnix = completionUnix;
+        BlockedUnix = blockedUnix;
     }
 }
 
@@ -717,6 +735,8 @@ public sealed class ExecutionObsFact
     public readonly string ActiveSkillName;
     public readonly IReadOnlyList<ActiveObsEntry> ActiveObservations;
     public readonly DigExploreFact DigExplore;
+    public readonly long TimelineSeq;
+    public readonly long ObsSeq;
 
     public string GoalText => GoalRef != null && !GoalRef.IsNone ? GoalRef.Text : _rawGoalText;
     public string ActiveGoalText => ActiveGoalRef != null && !ActiveGoalRef.IsNone ? ActiveGoalRef.Text : _rawActiveGoalText;
@@ -737,7 +757,9 @@ public sealed class ExecutionObsFact
         int activeRun,
         string activeSkillName,
         IReadOnlyList<ActiveObsEntry> activeObservations,
-        DigExploreFact digExplore = null)
+        DigExploreFact digExplore = null,
+        long timelineSeq = 0,
+        long obsSeq = 0)
     {
         Reason = reason ?? "";
         SkillName = skillName ?? "";
@@ -756,6 +778,8 @@ public sealed class ExecutionObsFact
         ActiveSkillName = activeSkillName ?? "";
         ActiveObservations = CopyEntries(activeObservations);
         DigExplore = digExplore ?? DigExploreFact.Inactive;
+        TimelineSeq = timelineSeq;
+        ObsSeq = obsSeq;
     }
 
     public ExecutionObsFact(
@@ -773,7 +797,9 @@ public sealed class ExecutionObsFact
         int activeRun,
         string activeSkillName,
         IReadOnlyList<ActiveObsEntry> activeObservations,
-        DigExploreFact digExplore = null)
+        DigExploreFact digExplore = null,
+        long timelineSeq = 0,
+        long obsSeq = 0)
     {
         Reason = reason ?? "";
         SkillName = skillName ?? "";
@@ -792,6 +818,8 @@ public sealed class ExecutionObsFact
         ActiveSkillName = activeSkillName ?? "";
         ActiveObservations = CopyEntries(activeObservations);
         DigExplore = digExplore ?? DigExploreFact.Inactive;
+        TimelineSeq = timelineSeq;
+        ObsSeq = obsSeq;
     }
 
     private static ActiveObsEntry[] CopyEntries(IReadOnlyList<ActiveObsEntry> src)
@@ -849,7 +877,6 @@ public sealed class CraftPrepSmeltReadyItem
 
 public sealed class CraftPrepSmeltFact
 {
-    private static readonly string[] EmptyStrings = new string[0];
     private static readonly CraftPrepSmeltReadyItem[] EmptyReady = new CraftPrepSmeltReadyItem[0];
 
     public readonly bool HasStation;
@@ -882,7 +909,7 @@ public sealed class CraftPrepSmeltFact
         HasStation = hasStation;
         StationKey = stationKey ?? "";
         StationInView = stationInView;
-        StationKinds = CopyStrings(stationKinds);
+        StationKinds = EventLists.Strings(stationKinds);
         HasRecipe = hasRecipe;
         InputItem = inputItem ?? "";
         PerOutput = perOutput;
@@ -898,14 +925,6 @@ public sealed class CraftPrepSmeltFact
             src.HasStation, src.StationKey, src.StationInView, src.StationKinds,
             src.HasRecipe, src.InputItem, src.PerOutput, src.Seconds,
             src.BagCount, src.ChestCount, src.ChestWord, src.ReadyOutputs);
-
-    private static string[] CopyStrings(IReadOnlyList<string> src)
-    {
-        if (src == null || src.Count == 0) return EmptyStrings;
-        var copy = new string[src.Count];
-        for (int i = 0; i < src.Count; i++) copy[i] = src[i] ?? "";
-        return copy;
-    }
 
     private static CraftPrepSmeltReadyItem[] CopyReady(IReadOnlyList<CraftPrepSmeltReadyItem> src)
     {
@@ -1366,7 +1385,10 @@ public static class AIReportObs
         return $"\"life_observation\":\"{Escape(esc, rendered)}\",";
     }
 
-    public static string ExpeditionField(ExpeditionObsFact e, bool slim, Func<string, string> esc)
+    public static string GoalStatusText(GoalObsFact g)
+        => g == null || g.NoChoice == null || g.NoChoice.IsEmpty ? "" : TrimSpaces(RenderPlaceNoChoice(g.NoChoice));
+
+    public static string RenderExpeditionObject(ExpeditionObsFact e, bool slim, Func<string, string> esc, bool omitWhenEmpty = false)
     {
         var obs = e ?? ExpeditionObsFact.Empty;
         var byLabel = new Dictionary<string, NearGroup>(StringComparer.Ordinal);
@@ -1432,8 +1454,13 @@ public static class AIReportObs
         }
         if (slim && omitted > 0) nearTexts.Add(ExpSlim.More(omitted, "관측 대상"));
 
+        string limitError = AIReportEventsReplan.FormatLimitOwnerError(obs.LimitOwnerError);
+        bool hasLimits = obs.Limits != null && obs.Limits.Count > 0;
+        if (omitWhenEmpty && string.IsNullOrEmpty(obs.At) && nearTexts.Count == 0 && !hasLimits && string.IsNullOrEmpty(limitError))
+            return null;
+
         var sb = new StringBuilder();
-        sb.Append("\"expedition_observation\":{");
+        sb.Append('{');
         if (!string.IsNullOrEmpty(obs.At)) sb.Append($"\"at\":\"{Escape(esc, obs.At)}\",");
         sb.Append("\"near\":[");
         for (int i = 0; i < nearTexts.Count; i++)
@@ -1442,7 +1469,7 @@ public static class AIReportObs
             sb.Append('"').Append(Escape(esc, nearTexts[i])).Append('"');
         }
         sb.Append(']');
-        if (obs.Limits != null && obs.Limits.Count > 0)
+        if (hasLimits)
         {
             sb.Append(",\"limits\":[");
             for (int i = 0; i < obs.Limits.Count; i++)
@@ -1453,13 +1480,15 @@ public static class AIReportObs
             }
             sb.Append(']');
         }
-        string limitError = AIReportEventsReplan.FormatLimitOwnerError(obs.LimitOwnerError);
         if (!string.IsNullOrEmpty(limitError)) sb.Append($",\"limit_error\":\"{Escape(esc, limitError)}\"");
-        sb.Append("},");
+        sb.Append('}');
         return sb.ToString();
     }
 
-    public static string ExecutionField(ExecutionObsFact x, LifeObsFact life, Func<string, string> esc)
+    public static string ExpeditionField(ExpeditionObsFact e, bool slim, Func<string, string> esc)
+        => "\"expedition_observation\":" + RenderExpeditionObject(e, slim, esc, omitWhenEmpty: false) + ",";
+
+    public static void SplitExecution(ExecutionObsFact x, LifeObsFact life, out string finishedText, out string activeText)
     {
         bool dupLife = x != null
             && x.IsLifeResult
@@ -1499,10 +1528,10 @@ public static class AIReportObs
             && !string.IsNullOrEmpty(x.Key)
             && activeKeys.Contains(x.Key);
 
-        string part1 = "";
+        finishedText = "";
         if (x != null && !dupLife && !dupActive && !string.IsNullOrEmpty(x.Reason))
         {
-            part1 = x.GoalRev == x.CurrentGoalRev
+            finishedText = x.GoalRev == x.CurrentGoalRev
                 ? x.Reason
                 : $"앞 목표 '{x.GoalText}' 실행 결과: {x.Reason}";
         }
@@ -1516,14 +1545,20 @@ public static class AIReportObs
                 : $"앞 목표 '{x.ActiveGoalText}'에서 이어 실행 중: {joined}";
         }
 
+        string digSummary = x != null ? RenderDigExplore(x.DigExplore) : "";
+        if (part2.Length == 0) activeText = digSummary;
+        else if (string.IsNullOrEmpty(digSummary)) activeText = part2;
+        else activeText = part2 + " / " + digSummary;
+    }
+
+    public static string ExecutionField(ExecutionObsFact x, LifeObsFact life, Func<string, string> esc)
+    {
+        SplitExecution(x, life, out string part1, out string part2);
         string text;
         if (part1.Length == 0 && part2.Length == 0) text = "없음";
         else if (part1.Length == 0) text = part2;
         else if (part2.Length == 0) text = part1;
         else text = part1 + " / " + part2;
-        string digSummary = x != null ? RenderDigExplore(x.DigExplore) : "";
-        if (!string.IsNullOrEmpty(digSummary))
-            text = text == "없음" ? digSummary : text + " / " + digSummary;
         return $"\"execution_observation\":\"{Escape(esc, text)}\",";
     }
 
@@ -1629,10 +1664,10 @@ public static class AIReportObs
         }
     }
 
-    public static string CraftNeededField(CraftPrepFacts p, Func<string, string> esc)
+    public static string CraftNeededText(CraftPrepFacts p)
     {
         if (p == null || !p.HasRealGoal || p.GoalRev != p.CurrentGoalRev || p.Entries == null || p.Entries.Count == 0)
-            return "\"craft_needed\":\"\",";
+            return "";
 
         var kept = new List<string>(p.Entries.Count);
         for (int i = 0; i < p.Entries.Count; i++)
@@ -1644,9 +1679,11 @@ public static class AIReportObs
             if (ShouldSuppressCraftEntry(p, entry, rendered)) continue;
             kept.Add(rendered);
         }
-        string text = kept.Count == 0 ? "" : string.Join(" / ", kept);
-        return $"\"craft_needed\":\"{Escape(esc, text)}\",";
+        return kept.Count == 0 ? "" : string.Join(" / ", kept);
     }
+
+    public static string CraftNeededField(CraftPrepFacts p, Func<string, string> esc)
+        => $"\"craft_needed\":\"{Escape(esc, CraftNeededText(p))}\",";
 
     // Returns the distinct item IDs omitted from craft_needed because they match the current step's confirmed plan.short shortages.
     public static IReadOnlyList<string> SuppressedCraftItems(CraftPrepFacts p)

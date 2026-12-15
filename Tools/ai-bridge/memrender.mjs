@@ -232,7 +232,32 @@ function mealLine(ctx, r) {
     + `${many ? ` · ${Math.round(m.secs)}초 동안 ${m.n}개${m.evs.length > 1 ? `(이어 먹은 ${m.evs.length}번을 한 끼로)` : ''}` : ''}${m.hunger >= 0 ? ` · ${m.evs.length > 1 ? '마지막 입 때' : '먹을 때'} 배고픔 ${m.hunger}` : ''} ${tileText(pl)}${inRun}`;
 }
 
-function evLine(ctx, r, read) { const t = evLine0(ctx, r, read); if (ctx._lines) ctx._lines.push({ text: read?.unmarkFarm?.(t) ?? t, kind: 'event', id: r.id, t: r.t, play: r.play }); return t; }
+const FACILITY_FAIL_ACTS = new Set(['smelt.put', 'smelt.take', 'cook.fill', 'cook.take', 'craft']);
+const PLACE_FAIL_ACTS = new Set(['store', 'take', 'maintain.repair', 'maintain.upgrade', 'maintain.salvage']);
+
+function actFailComplete(r) {
+  if (!r || r.kind !== 'act' || r.res !== 'fail') return false;
+  if (!Number.isSafeInteger(r.id) || r.id <= 0) return false;
+  if (typeof r.act !== 'string' || !r.act || typeof r.why !== 'string' || !r.why.trim()) return false;
+  if (r.act === 'cook.put') return false;
+  if (PLACE_FAIL_ACTS.has(r.act)) {
+    return r.whyCode === 'approach_no_path' && !!r.target?.where;
+  }
+  if (FACILITY_FAIL_ACTS.has(r.act)) {
+    return r.whyCode === 'approach_no_path' && !!r.item && !!r.target?.where;
+  }
+  if (r.act.startsWith('farm.')) {
+    return r.target?.type === 'area' ? true : Array.isArray(r.tile) && r.tile.length >= 2;
+  }
+  return false;
+}
+
+function evLine(ctx, r, read) {
+  const t = evLine0(ctx, r, read);
+  const clean = read?.unmarkFarm?.(t) ?? t;
+  if (ctx._lines) ctx._lines.push({ text: clean, kind: 'event', id: r.id, t: r.t, play: r.play });
+  return read?.markFailRef && actFailComplete(r) ? read.markFailRef(r.id, t) : t;
+}
 function evLine0(ctx, r, read) {
   const now = ctx.play, pl = ctx.store.place(r);
   const head = `[e:${r.id}] ${atTime(ctx, r.t, r.play)}`;   // B12 C6 / 기억고침묶음 1: memTime on — the real time alone ("83분 전", "어제 23:10")

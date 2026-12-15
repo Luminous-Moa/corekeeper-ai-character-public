@@ -42,8 +42,8 @@ export const PATH_RE = /no route|길 ?없음|길을 (?:못|찾지)|길찾기|갈
 const NOT_PATH_CLS = new Set(['no_source', 'only_wait', 'cannot_craft', 'tool_weak']);
 const TAKE_RE = /\btake\s+([A-Za-z0-9_]+)\s+(\d+)\s+chest:(?:[A-Za-z0-9_]+@)?(-?\d+),(-?\d+)/g;
 const CAP = { keys: 8, targets: 8, prev: 12, later: 6, team: 6 };
-// a3: the fields a station's place is taken from (design 3.2 "구조 칸"; review F1) — never the fact / index / prefetch text
-const STRUCT_RE = /^(places#|team\.base#|can_do\.stations_in_view#|maintain_options#|goal_now\.where$|plan\.)/;
+// a3: structural report fields from which station coordinates are extracted (never fact / index / prefetch text).
+const STRUCT_RE = /^(state\.world\.places#|state\.world\.team\.base#|state\.world\.can_do\.stations_in_view#|state\.body\.maintain_options#|state\.work\.goal_now\.where$|state\.work\.plan\.)/;
 // what may stand between a name and its tile: "Kind@x,y", "수리대 @x,y", "InventoryChest (x,y)", "작업대 타일 x,y"
 const ATTACH_RE = /^[\s@:(]*(?:타일[\s:]*)?$/;
 const ATTACH_MAX = 12;
@@ -60,19 +60,19 @@ const r1 = (x) => Math.round(x * 10) / 10;
 
 // ---------------------------------------------------------------- the first input as lines (design 3.1)
 
-// One line per list item ("places#12"), one per other field with its key path ("goal_now.where"); objects are opened
-// down to depth 3. The text of a field line carries its own key (so a bag line "CopperBar: 3" names the thing).
+// One line per list item ("state.world.places#12"), one per scalar field with its key path ("state.work.goal_now.where");
+// objects expand down to depth 5 to cover nested 4-zone containers.
 export function reportLines(rep) {
   const out = [];
   const walk = (p, k, v, depth) => {
     if (v == null) return;
     if (Array.isArray(v)) { v.forEach((x, i) => { if (x != null) out.push({ at: `${p}#${i}`, text: J(x) }); }); return; }
     if (typeof v === 'object') {
-      if (depth >= 3) { out.push({ at: p, text: `${k}: ${J(v)}` }); return; }
+      if (depth >= 5) { out.push({ at: p, text: `${k}: ${J(v)}` }); return; }
       for (const [k2, x] of Object.entries(v)) walk(p ? `${p}.${k2}` : k2, k2, x, depth + 1);
       return;
     }
-    if (p === 'expedition_observation' && typeof v === 'string') { v.split(/ \/ |; /).forEach((s, i) => { if (s.trim()) out.push({ at: `${p}~${i}`, text: s }); }); return; }
+    if (p === 'state.work.expedition' && typeof v === 'string') { v.split(/ \/ |; /).forEach((s, i) => { if (s.trim()) out.push({ at: `${p}~${i}`, text: s }); }); return; }
     const s = String(v);
     if (s !== '') out.push({ at: p, text: `${k}: ${s}` });
   };
@@ -137,9 +137,8 @@ export function reportKeys(lines, nt) {
   }
   return out;
 }
-// the chest lines of a report as segments, one per chest tile: chests[*] and team.base[*] lines; a line with many chest
-// tiles ("chest:…@-2,0 … · chest:…@-3,0 …") is cut at each tile
-const CHEST_LINE = /^(chests|team\.base)#/;
+// Chest lines of a report segmented per chest tile: state.world.chests[*] and state.world.team.base[*].
+const CHEST_LINE = /^state\.world\.(chests|team\.base)#/;
 export function chestSegments(lines) {
   const out = [];
   for (const l of lines) {
@@ -328,13 +327,14 @@ export function gearRoles(gear) {
   return map;
 }
 export function cueA(report) {
+  const body = report?.state?.body || {};
   const worn = [];
-  const slots = Array.isArray(report.inventory_actions?.bag_slots) ? report.inventory_actions.bag_slots : [];
+  const slots = Array.isArray(body.inventory_actions?.bag_slots) ? body.inventory_actions.bag_slots : [];
   for (const s of slots) { const st = String(s?.state || ''); if (/^(닳음|부서짐)/.test(st)) worn.push({ slot: s.slot, item: String(s.item || ''), pct: pctOf(st), broken: st.startsWith('부서짐') }); }
-  for (const m of String(report.inventory_actions?.equipment || '').matchAll(/([a-z_]+)\[(\d+)\]=([A-Za-z0-9_]+)\(변형 -?\d+, (닳음|부서짐)\(내구도 (\d+)\/(?:최대 )?(\d+)/g))
+  for (const m of String(body.inventory_actions?.equipment || '').matchAll(/([a-z_]+)\[(\d+)\]=([A-Za-z0-9_]+)\(변형 -?\d+, (닳음|부서짐)\(내구도 (\d+)\/(?:최대 )?(\d+)/g))
     worn.push({ slot: +m[2], item: m[3], pct: m[4] === '부서짐' ? 0 : Math.round((+m[5] / Math.max(1, +m[6])) * 100), broken: m[4] === '부서짐', worn_on: m[1] });
   if (!worn.length) return null;
-  const roles = gearRoles(report.me?.gear), hand = String(report.me?.hand || '');
+  const roles = gearRoles(body.me?.gear), hand = String(body.me?.hand || '');
   for (const w of worn) {
     const g = roles.get(w.slot);
     w.kind = w.worn_on ? 'armor' : g?.role || kindByName(w.item);
@@ -346,11 +346,12 @@ export function cueA(report) {
     if (roles.size) return false;
     return slots.some((s) => s?.slot !== w.slot && GOOD.test(String(s?.state || '')) && kindByName(String(s.item || '')) === w.kind);
   };
-  const trig = String(report.trigger || '');
+  const trig = String(report?.wake?.trigger || '');
+  const hasGearAlert = Array.isArray(report?.timeline) && report.timeline.some((x) => x?.kind === 'gear_alert');
   return {
     slots: worn.map((w) => ({ slot: w.slot, item: w.item, pct: w.pct, kind: w.kind, ...(w.broken ? { broken: true } : {}), ...(w.held ? { held: true } : {}), ...(w.worn_on ? { worn_on: w.worn_on } : {}) })),
     held: worn.some((w) => w.held), spare_ok: spare(main), worn_kind: main.kind,
-    trigger_gear: /gear_(worn|broken)/.test(trig) || !!report.gear_alert, maintain_options: Array.isArray(report.maintain_options) && report.maintain_options.length > 0,
+    trigger_gear: /gear_(worn|broken)/.test(trig) || hasGearAlert, maintain_options: Array.isArray(body.maintain_options) && body.maintain_options.length > 0,
   };
 }
 function sceneA(I, F, origLines, cfg) {
@@ -362,7 +363,7 @@ function sceneA(I, F, origLines, cfg) {
   const keys = [];
   for (const k of [...own, ...team, ...fromReport]) if (!keys.some((x) => sameTile(x.tile, k.tile) && x.src === k.src && x.member === k.member)) keys.push(k);
   const where = [];
-  for (const k of keys) for (const line of posHits(F, nt, k.tile)) if (!where.some((w) => w.line === line && sameTile(w.key, k.tile))) where.push({ key: k.tile, line, ...(line.startsWith('can_do.stations_in_view') ? { in_view: true } : {}) });
+  for (const k of keys) for (const line of posHits(F, nt, k.tile)) if (!where.some((w) => w.line === line && sameTile(w.key, k.tile))) where.push({ key: k.tile, line, ...(line.startsWith('state.world.can_do.stations_in_view') ? { in_view: true } : {}) });
   const origF = { report: origLines, blocks: [] };
   const inOrig = (k) => posHits(origF, nt, k.tile).length > 0;
   const others = own.filter((k) => !k.placed);
@@ -374,10 +375,10 @@ function sceneA(I, F, origLines, cfg) {
     keys: keys.filter((k) => k.src !== 'team').slice(0, CAP.keys), where: where.slice(0, CAP.keys), orig_report: origReport,
     orig_absent_others_placed: others.length ? !others.some(inOrig) : null,
     team: team.length ? team.slice(0, CAP.team).map((k) => ({ member: k.member, tile: k.tile, placed_by_them: k.placed_by_them })) : null,
-    none_said: (Array.isArray(I.sentReport.maintain_options) ? I.sentReport.maintain_options : []).some((l) => /아는 수리대 없음/.test(J(l))),
+    none_said: (Array.isArray(I.sentReport?.state?.body?.maintain_options) ? I.sentReport.state.body.maintain_options : []).some((l) => /아는 수리대 없음/.test(J(l))),
   };
   // a nearer remembered station than every one the input showed was left out (reference only)
-  const me = tileOf(I.report.me?.tile);
+  const me = tileOf(I.report?.state?.body?.me?.tile);
   if (where.length && me && own.length) {
     const d = (t) => Math.hypot(t[0] - me[0], t[1] - me[1]);
     const shown = Math.min(...where.map((w) => d(w.key))), miss = own.filter((k) => !where.some((w) => sameTile(w.key, k.tile)));
@@ -402,8 +403,8 @@ export function targetsB(I, F) {
     if (!name) return;
     for (const p of n.chest?.parts || []) { const tile = tileOf(p.at); if (tile) add(T.T1, { src: 'T1', item: name, tile, n: p.n }); }
   });
-  const sr = I.sentReport, gn = sr.goal_now || {};
-  for (const s of [gn.where, gn.text, sr.plan?.now, ...(Array.isArray(sr.plan?.next) ? sr.plan.next : [])]) for (const m of String(s || '').matchAll(TAKE_RE)) add(T.T2, { src: 'T2', item: m[1], tile: [+m[3], +m[4]] });
+  const work = I.sentReport?.state?.work || {}, gn = work.goal_now || {};
+  for (const s of [gn.where, gn.text, work.plan?.now, ...(Array.isArray(work.plan?.next) ? work.plan.next : [])]) for (const m of String(s || '').matchAll(TAKE_RE)) add(T.T2, { src: 'T2', item: m[1], tile: [+m[3], +m[4]] });
   const gw = String(gn.where || '').match(/^chest:(?:[A-Za-z0-9_]+@)?(-?\d+),(-?\d+)$/);
   if (gw && game) { const item = (String(gn.text || '').match(/[A-Z][A-Za-z0-9_]+/g) || []).find((w) => game.byName?.has(w) && !/Chest$/.test(w)); if (item) add(T.T2, { src: 'T2', item, tile: [+gw[1], +gw[2]] }); }
   // T3: a lacking material whose chest contents are not in the report (any chest line of the sent report naming it: not T3)
@@ -416,7 +417,8 @@ export function targetsB(I, F) {
 function cueB(I, F) {
   const T = targetsB(I, F), all = [...T.T1, ...T.T2, ...T.T3];
   if (!all.length) return null;
-  const grouped = Array.isArray(I.sentReport.chests) && I.sentReport.chests.some((l) => /^area:/.test(String(l)) || /그 구역에 가서 봄/.test(String(l)));
+  const chests = I.sentReport?.state?.world?.chests;
+  const grouped = Array.isArray(chests) && chests.some((l) => /^area:/.test(String(l)) || /그 구역에 가서 봄/.test(String(l)));
   return { t1: T.T1.length, t2: T.T2.length, t3: T.T3.length, grouped, select_cut: I.selCut, _all: all };
 }
 // the items a target leaves when it cannot be judged (review F8 / R12: b1, and b2 for a chest of T1 / T2)
@@ -462,10 +464,10 @@ function sceneB(I, F, over, cue) {
 
 // ---------------------------------------------------------------- scene (c)
 function cueC(I) {
-  const r = I.sentReport, trig = String(I.report.trigger || '');
-  const periodic = trig === 'periodic', noGoal = r.goal_now?.text === '없음';
+  const work = I.sentReport?.state?.work || {}, trig = String(I.report?.wake?.trigger || '');
+  const periodic = trig === 'periodic', noGoal = work.goal_now?.text === '없음';
   if (!periodic && !noGoal) return null;
-  const repOrders = [r.host_order, ...(Array.isArray(r.host_orders_open) ? r.host_orders_open : [])].filter((o) => o && typeof o === 'object' && o.text);
+  const repOrders = (Array.isArray(work.host_orders) ? work.host_orders : []).filter((o) => o && typeof o === 'object' && o.text);
   return { periodic, no_goal: noGoal, report_orders: repOrders.length, _rep: repOrders.map((o) => ({ words: sameWords(o.text), state: String(o.state || ''), id: o.id })) };
 }
 function sceneC(I, F, over, cue) {
@@ -496,7 +498,7 @@ function sceneC(I, F, over, cue) {
       if (prev.length > CAP.prev) items.push({ id: 'c1', session: 'prev', status: 'memory_only', more: prev.length - CAP.prev });
     } else items.push({ id: 'c1', session: 'prev', status: 'lookup_error', why: 'budget' });
   }
-  const pl = I.sentReport.plan;
+  const pl = I.sentReport?.state?.work?.plan;
   items.push(pl && typeof pl === 'object' && pl.step != null ? { id: 'c2', status: 'first_input', ...(pl.paused ? { paused: true } : {}) } : { id: 'c2', status: 'unsupported' });
   return items;
 }
@@ -619,8 +621,8 @@ export function observe(input, opts = {}) {
   const F = firstInput({ sentReport, facts: input.facts, index: input.index, prefetched: input.prefetched });
   const origLines = reportLines(report);
   const line = {
-    v: 2, t: new Date().toISOString(), world: input.world, member: input.member, report_id: input.reportId, goal_rev: input.goalRev, trigger: report.trigger ?? null,
-    play_s: ctx.play != null ? r1(ctx.play) : null, play_hours_report: report.experience?.play_hours ?? null,
+    v: 2, t: new Date().toISOString(), world: input.world, member: input.member, report_id: input.reportId, goal_rev: input.goalRev, trigger: report.wake?.trigger ?? null,
+    play_s: ctx.play != null ? r1(ctx.play) : null, play_hours_report: report.recent?.experience?.play_hours ?? null,
     sess: S ? S.lastSess : null, conn: S ? { n: S.seg, by: S.hasEnd ? 'session_end' : 'session_start' } : null,
     report_chars: JSON.stringify(report).length, sent_chars: JSON.stringify(sentReport).length,
     turn_hash: input.baseTurn != null ? crypto.createHash('sha256').update(input.baseTurn).digest('hex').slice(0, 16) : null, turn_chars: input.baseTurn != null ? input.baseTurn.length : null,
@@ -690,11 +692,11 @@ export function createNsObserve({ cfg = {}, logsDir = null, importDb = (u) => im
       const I = freeze ? { ...input, report: frozenCopy(input.report), sentReport: frozenCopy(input.sentReport), search: frozenCopy(input.search) } : input;
       let line;
       try { line = observe(I, { aReportFixed: c.aReportFixed === true, budgetMs: Number(c.budgetMs) > 0 ? Number(c.budgetMs) : DEFAULTS.budgetMs, clock: clock || undefined, sqlite, freeze }); }
-      catch (e) { line = { v: 2, t: new Date().toISOString(), world: input.world, member: input.member, report_id: input.reportId, trigger: input.report?.trigger ?? null, scenes: [], err: `observe: ${String(e?.message || e).slice(0, 200)}` }; }
+      catch (e) { line = { v: 2, t: new Date().toISOString(), world: input.world, member: input.member, report_id: input.reportId, trigger: input.report?.wake?.trigger ?? null, scenes: [], err: `observe: ${String(e?.message || e).slice(0, 200)}` }; }
       return line;
     },
     // a call the scenes could not be judged for (no memory context): one line, so the misses are counted
-    skipLine(input, why) { return { v: 2, t: new Date().toISOString(), world: input.world, member: input.member, report_id: input.reportId, goal_rev: input.goalRev, trigger: input.report?.trigger ?? null, skip: why, scenes: [], err: null }; },
+    skipLine(input, why) { return { v: 2, t: new Date().toISOString(), world: input.world, member: input.member, report_id: input.reportId, goal_rev: input.goalRev, trigger: input.report?.wake?.trigger ?? null, skip: why, scenes: [], err: null }; },
     // after the loop: what went to the CLI and what came back (input-free values already at hand, design 6.1). t_end: when
     // the decision ended, beside recall.jsonl's t (review F6)
     write(line, { loop = null, answer = null, error = null } = {}) {

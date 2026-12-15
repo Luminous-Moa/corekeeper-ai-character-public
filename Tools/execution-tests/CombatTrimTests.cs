@@ -15,13 +15,13 @@ public static class CombatTrimTests
         {
             if (c.kind == "gather_group" || c.entity != Unity.Entities.Entity.Null) continue;
             bool gather = c.kind == "mine" || c.kind == "root" || c.kind == "break" || c.kind == "pickup" || c.kind == "edgepickup";
-            if (gather || c.kind == "dig") q.Add(c.key, gather ? "gather" : "travel", gather ? c.itemId.ToString() : c.kind, c.tile.x, c.tile.y, c.desc, c);
+            if (gather || c.kind == "dig") q.Add(c.key, gather ? "gather" : "travel", gather ? c.itemId.ToString() : c.kind, c.tile.x, c.tile.y, AIExpedition.TargetLabelOf(c), c);
         }
         return q;
     }
-    static AICandidate Pick(int x, ObjectID id, bool progress) => new AICandidate { kind = "pickup", key = $"goto:{x},0", tile = new int2(x, 0), itemId = id, progress = progress, desc = $"줍기 — {id} ({x},0)" };
-    static AICandidate Break(int x, int index) => new AICandidate { kind = "break", key = "break:" + index, entity = new Unity.Entities.Entity { Index = index }, tile = new int2(x, 0), progress = true, gives = new List<ObjectID> { ObjectID.Wood }, desc = $"부수기 — 뿌리 물체 ({x},0)" };
-    static AICandidate Mine(int x, ObjectID id, bool progress) => new AICandidate { kind = "mine", key = $"mine:{x},1", tile = new int2(x, 1), itemId = id, progress = progress, desc = $"캐기 — 벽 ({x},1)" };
+    static AICandidate Pick(int x, ObjectID id, bool progress) => new AICandidate { kind = "pickup", key = $"goto:{x},0", tile = new int2(x, 0), itemId = id, progress = progress };
+    static AICandidate Break(int x, int index) => new AICandidate { kind = "break", key = "break:" + index, entity = new Unity.Entities.Entity { Index = index }, tile = new int2(x, 0), progress = true, gives = new List<ObjectID> { ObjectID.Wood } };
+    static AICandidate Mine(int x, ObjectID id, bool progress) => new AICandidate { kind = "mine", key = $"mine:{x},1", tile = new int2(x, 1), itemId = id, progress = progress };
     static string Direct(List<AICandidate> composed) => string.Join(",", composed.Where(c => c.kind == "pickup").Select(c => c.key).OrderBy(k => k, StringComparer.Ordinal));
 
     public static void Run(Action<bool, string> check)

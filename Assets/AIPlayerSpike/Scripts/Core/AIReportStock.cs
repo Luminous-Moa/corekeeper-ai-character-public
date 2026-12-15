@@ -57,6 +57,7 @@ public sealed class StockChestRow
     public float Dist;
     public string RoleTag = "";
     public bool ShownInTeam;
+    public bool JustLooked;   // the chest this member's last look goal opened, within AIChestPointRules.JustLookedSeconds
     public ChestWay Way;
     public Dictionary<string, int> Items = new Dictionary<string, int>(StringComparer.Ordinal);
 }
@@ -232,6 +233,8 @@ public static class AIReportStock
                 string food = a.FoodChests > 0 ? $", 마지막으로 열었을 때 음식이 든 상자 {a.FoodChests}개({string.Join(", ", a.Foods)})" : "";
                 lines.Add($"\"{esc($"{AreaText(a.Area, false)} — 열어 본 것 {a.OpenedCount}개{food}; 상자별 내용은 그 구역에 가서 봄")}\"");
             }
+            string jlArea = JustLookedLine(f, esc, includeTeamShown, areaMode: true);
+            if (jlArea != null) lines.Add(jlArea);
             return lines;
         }
         foreach (var c in f.Chests)
@@ -240,7 +243,22 @@ public static class AIReportStock
             string line = ChestText(c, f.AsOfUnix) + AIStockWords.ChestNoWayTail(c.Way, f.AsOfUnix);
             lines.Add($"\"{esc(line)}\"");
         }
+        string jlChest = JustLookedLine(f, esc, includeTeamShown, areaMode: false);
+        if (jlChest != null) lines.Add(jlChest);
         return lines;
+    }
+
+    // The chest a look just opened, one line after the others when its own chest line is not among them (the area lines, or a
+    // chest the team table shows): at most one.
+    static string JustLookedLine(ReportStockFacts f, Func<string, string> esc, bool includeTeamShown, bool areaMode)
+    {
+        foreach (var c in f.Chests)
+        {
+            if (c == null || !c.JustLooked) continue;
+            if (!areaMode && (includeTeamShown || !c.ShownInTeam)) return null;
+            return $"\"{esc(AIChestPointRules.JustLookedHead + ChestText(c, f.AsOfUnix))}\"";
+        }
+        return null;
     }
 
     public static string ChestsJson(ReportStockFacts f, Func<string, string> esc, bool includeTeamShown = false) =>
@@ -328,7 +346,7 @@ public static class AIReportStock
             }
         }
         var chestRows = inv?.ChestIds ?? f?.ChestIds;
-        return "{\"bag_slots\":[" + string.Join(",", slots) + "],\"equipment\":\"" + esc(inv == null ? "" : EquipmentText(inv)) + "\",\"chest_ids\":" + ChestIdsJson(chestRows, esc) + ",\"operations\":[\"equip\",\"unequip\",\"hold\",\"store\",\"take\",\"drop\",\"give\",\"use\"]}";
+        return "{\"bag_slots\":[" + string.Join(",", slots) + "],\"equipment\":\"" + esc(inv == null ? "" : EquipmentText(inv)) + "\",\"chest_ids\":" + ChestIdsJson(chestRows, esc) + ",\"operations\":[\"equip\",\"unequip\",\"hold\",\"store\",\"take\",\"drop\",\"give\",\"use\",\"look\",\"sort_chest\"]}";
     }
 
     // "상자 묶음 area:… — 타일 (x,y)~(x,y)의 상자 n개, 가장 가까운 것 d칸" (choice: ". 고르면 그 안의 상자를 봄" after)
@@ -404,9 +422,74 @@ public static class AIReportStock
         return res;
     }
 
+    private static bool ShouldIncludeChestLine(StockChestRow c, bool includeTeamShown)
+        => c != null && (includeTeamShown || !c.ShownInTeam);
+
+    public static void RenderedChestSideIndices(
+        ReportStockFacts f,
+        bool includeTeamShown,
+        out List<StockOutsideLine> outsideLines,
+        out List<(int x, int y, int line)> chestNoWay)
+    {
+        outsideLines = new List<StockOutsideLine>();
+        chestNoWay = new List<(int x, int y, int line)>();
+        if (f == null) return;
+        var areaLines = includeTeamShown ? f.ChestAreaLinesAll : f.ChestAreaLines;
+        if (areaLines != null || f.Chests == null) return;
+        int lineIdx = 0;
+        for (int i = 0; i < f.Chests.Count; i++)
+        {
+            var c = f.Chests[i];
+            if (!ShouldIncludeChestLine(c, includeTeamShown)) continue;
+            if (string.IsNullOrEmpty(c.BaseId))
+            {
+                var items = new Dictionary<string, int>(StringComparer.Ordinal);
+                if (c.Opened && c.Items != null)
+                {
+                    foreach (var kv in c.Items)
+                        if (kv.Value > 0) items[kv.Key] = kv.Value;
+                }
+                outsideLines.Add(new StockOutsideLine { X = c.X, Y = c.Y, Line = lineIdx, Items = items });
+            }
+            if (c.Way.NoWay) chestNoWay.Add((c.X, c.Y, lineIdx));
+            lineIdx++;
+        }
+    }
+
     public static string BridgeJson(ReportStockFacts f)
+        => BridgeJsonCore(f, includeTeamShown: f?.Team == null, recomputeFromRendered: false);
+
+    public static string BridgeJson(ReportStockFacts f, bool includeTeamShown)
+        => BridgeJsonCore(f, includeTeamShown: includeTeamShown, recomputeFromRendered: true);
+
+    private static string BridgeJsonCore(ReportStockFacts f, bool includeTeamShown, bool recomputeFromRendered)
     {
         if (f == null) return "{\"v\":2,\"scopes\":{},\"outside_lines\":[],\"stations\":[],\"chests\":[]}";
+        IList<StockOutsideLine> outsideLines;
+        List<(int x, int y, int line)> chestNoWay;
+        if (recomputeFromRendered)
+        {
+            RenderedChestSideIndices(f, includeTeamShown, out var computedOutside, out chestNoWay);
+            outsideLines = computedOutside;
+        }
+        else
+        {
+            outsideLines = f.OutsideLines;
+            chestNoWay = new List<(int x, int y, int line)>();
+            var areaLines = includeTeamShown ? f.ChestAreaLinesAll : f.ChestAreaLines;
+            if (areaLines == null && f.Chests != null)
+            {
+                int lineIdx = 0;
+                for (int i = 0; i < f.Chests.Count; i++)
+                {
+                    var c = f.Chests[i];
+                    if (!ShouldIncludeChestLine(c, includeTeamShown)) continue;
+                    if (c.Way.NoWay) chestNoWay.Add((c.X, c.Y, lineIdx));
+                    lineIdx++;
+                }
+            }
+        }
+
         var sb = new StringBuilder();
         sb.Append("{\"v\":").Append(SideV.ToString(CultureInfo.InvariantCulture)).Append(",\"scopes\":{");
         bool first = true;
@@ -428,11 +511,11 @@ public static class AIReportStock
             }
         }
         sb.Append("},\"outside_lines\":[");
-        if (f.OutsideLines != null)
+        if (outsideLines != null)
         {
-            for (int i = 0; i < f.OutsideLines.Count; i++)
+            for (int i = 0; i < outsideLines.Count; i++)
             {
-                var o = f.OutsideLines[i];
+                var o = outsideLines[i];
                 if (i > 0) sb.Append(',');
                 sb.Append($"{{\"at\":[{o.X},{o.Y}],\"line\":{o.Line.ToString(CultureInfo.InvariantCulture)},\"items\":{ItemsJson(o.Items)}}}");
             }
@@ -457,7 +540,42 @@ public static class AIReportStock
                 sb.Append($"{{\"key\":{Str(c.Key)},\"id\":{Str(c.Id)},\"x\":{c.X.ToString(CultureInfo.InvariantCulture)},\"y\":{c.Y.ToString(CultureInfo.InvariantCulture)},\"base\":{Str(c.BaseId)}}}");
             }
         }
-        sb.Append("]}");
+        sb.Append(']');
+        var baseNoWay = new List<(int x, int y)>();
+        var baseNoWaySeen = new HashSet<(int, int)>();
+        if ((!recomputeFromRendered || !includeTeamShown) && f.Team?.KeptBaseRows != null)
+        {
+            for (int i = 0; i < f.Team.KeptBaseRows.Count; i++)
+            {
+                var row = f.Team.KeptBaseRows[i];
+                if (row == null || !row.NoWay) continue;
+                int x, y;
+                if (row.WayChest != null) { x = row.WayChest.X; y = row.WayChest.Y; }
+                else if (row.Items != null && row.Items.Count > 0) { x = row.Items[0].X; y = row.Items[0].Y; }
+                else continue;
+                if (baseNoWaySeen.Add((x, y))) baseNoWay.Add((x, y));
+            }
+        }
+        if (baseNoWay.Count > 0 || chestNoWay.Count > 0)
+        {
+            sb.Append(",\"noway_shown\":{\"base\":[");
+            for (int i = 0; i < baseNoWay.Count; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append('[').Append(baseNoWay[i].x.ToString(CultureInfo.InvariantCulture))
+                  .Append(',').Append(baseNoWay[i].y.ToString(CultureInfo.InvariantCulture)).Append(']');
+            }
+            sb.Append("],\"chests\":[");
+            for (int i = 0; i < chestNoWay.Count; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append('[').Append(chestNoWay[i].x.ToString(CultureInfo.InvariantCulture))
+                  .Append(',').Append(chestNoWay[i].y.ToString(CultureInfo.InvariantCulture))
+                  .Append(',').Append(chestNoWay[i].line.ToString(CultureInfo.InvariantCulture)).Append(']');
+            }
+            sb.Append("]}");
+        }
+        sb.Append('}');
         return sb.ToString();
     }
 

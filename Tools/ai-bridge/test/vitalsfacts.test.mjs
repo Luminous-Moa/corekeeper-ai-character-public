@@ -29,9 +29,10 @@ const ok = (c, what, extra = '') => {
 
 // ---- 1. readSide 5 branches (valid v1, missing, wrong v, bad hp, corrupted required fields)
 const validV1 = vitalsFrom({
-  trigger: 'periodic',
-  me: { hp: '120/120', tile: '12,-8' },
-  can_do: { recover_grave: false },
+  wake: { trigger: 'periodic' },
+  timeline: [],
+  state: { work: {}, body: { me: { hp: '120/120', tile: '12,-8' } }, world: { can_do: { recover_grave: false } } },
+  recent: {},
 });
 {
   const rOk = readVitalsFacts(validV1);
@@ -59,8 +60,8 @@ const validV1 = vitalsFrom({
 
 // ---- 2. Query helpers (hpRatio, tileOf, downsNearFromVitals 5/9 keys, openGraves, lastFightEnemy, lastFellTile, lastDownKiller)
 {
-  const low = readVitalsFacts(vitalsFrom({ me: { hp: '59/100', tile: '-4,6' } }));
-  const okHp = readVitalsFacts(vitalsFrom({ me: { hp: '60/100', tile: '0,0' } }));
+  const low = readVitalsFacts(vitalsFrom({ state: { body: { me: { hp: '59/100', tile: '-4,6' } } } }));
+  const okHp = readVitalsFacts(vitalsFrom({ state: { body: { me: { hp: '60/100', tile: '0,0' } } } }));
   const unk = readVitalsFacts(null);
   ok(hpRatio(low) < 0.6 && hpRatio(okHp) === 0.6 && hpRatio(unk) === null,
     'VF3 hpRatio respects 0.6 boundary and returns null when unknown');
@@ -68,7 +69,7 @@ const validV1 = vitalsFrom({
     'VF4 tileOf returns [x,y] or null');
 
   // downsNearFromVitals: 0 coordinate rows -> 5 keys, tied: false even on back_up
-  const noSpot = readVitalsFacts(vitalsFrom({ recent_downs: ['깨진 줄'] }));
+  const noSpot = readVitalsFacts(vitalsFrom({ recent: { downs: [{ id: 1, text: '깨진 줄' }] } }));
   const d0 = downsNearFromVitals(noSpot, { radius: DOWN_RADIUS, hours: DOWN_RECENT_H, trigger: 'back_up' });
   ok(JSON.stringify(Object.keys(d0)) === '["n","recent","total","idx","tied"]' && d0.n === 0 && d0.total === 1 && d0.tied === false,
     'VF5 downsNearFromVitals with 0 spot rows returns 5 keys and tied:false even on back_up', JSON.stringify(d0));
@@ -111,25 +112,35 @@ const validV1 = vitalsFrom({
 // ---- 3. No fallback to report text (even if report text says low hp / graves / fights / downs)
 {
   const lyingReport = {
-    trigger: 'periodic',
-    me: { hp: '10/100', tile: '1,2' },
-    can_do: { recover_grave: true },
-    lost_on_down: [{ down: 1, fell_at: 'tile:-61,20', items: { CopperOre: 3 }, grave: { at: 'tile:-62,11', state: '남아 있음' } }],
-    recent_fights: ['2초 전 끝, 1초: MushroomBrute. 쓰러진 적 없음. 나 쓰러짐 1번'],
-    recent_downs: ['2026-12-06 00:10:00 (-61.2,20.4) 적 SlimeBoss의 공격', '2026-12-06 00:11:40 (-61.2,20.4) 적 SlimeBoss의 공격'],
+    wake: { trigger: 'periodic' },
+    timeline: [
+      { kind: 'fight', id: 1, text: '2초 전 끝, 1초: MushroomBrute. 쓰러진 적 없음. 나 쓰러짐 1번' },
+      { kind: 'down', id: 2, text: '2026-12-06 00:11:40 (-61.2,20.4) 적 SlimeBoss의 공격' },
+    ],
+    state: {
+      work: {},
+      body: {
+        me: { hp: '10/100', tile: '1,2' },
+        lost_on_down: [{ down: 1, fell_at: 'tile:-61,20', items: { CopperOre: 3 }, grave: { at: 'tile:-62,11', state: '남아 있음' } }],
+      },
+      world: { can_do: { recover_grave: true } },
+    },
+    recent: {
+      downs: [{ id: 1, text: '2026-12-06 00:10:00 (-61.2,20.4) 적 SlimeBoss의 공격' }],
+    },
   };
-  const sitUnk = situationsOf({ ...lyingReport, trigger: 'back_up' }, table, [], null, null);
+  const sitUnk = situationsOf({ ...lyingReport, wake: { trigger: 'back_up' } }, table, [], null, null);
   ok(!sitUnk.situations.includes('low_hp') && !sitUnk.situations.includes('lost_items') && !sitUnk.situations.includes('downs_repeat'),
     'VF8 situationsOf never falls back to report text when vitals_facts is missing', sitUnk.situations.join(','));
   ok(!situationState(lyingReport, { vitalsFacts: null }).includes('남은 무덤')
-    && JSON.stringify(fallbackQueries({ ...lyingReport, trigger: 'fight_end' }, { vitalsFacts: null })) === '[]'
-    && JSON.stringify(codeQueries({ ...lyingReport, trigger: 'back_up' }, { vitalsFacts: null })) === '[{"q":"near","place":"here","radius":24,"show":["down","fight","avoid"]},{"q":"when","ago_min":[30,0],"kind":"down"}]',
+    && JSON.stringify(fallbackQueries({ ...lyingReport, wake: { trigger: 'fight_end' } }, { vitalsFacts: null })) === '[]'
+    && JSON.stringify(codeQueries({ ...lyingReport, wake: { trigger: 'back_up' } }, { vitalsFacts: null })) === '[{"q":"near","place":"here","radius":24,"show":["down","fight","avoid"]},{"q":"when","ago_min":[30,0],"kind":"down"}]',
     'VF9 front.mjs situationState / fallbackQueries / codeQueries never fall back to report text');
 }
 
 // ---- 4. Conservative safety-chunk retention on !vf.known and 3-tier priority (!vf.known < hints.drop < ask)
 {
-  const calmReport = { trigger: 'periodic', me: { hp: '120/120' }, avoid: [] };
+  const calmReport = { wake: { trigger: 'periodic' }, timeline: [], state: { work: {}, body: { me: { hp: '120/120' } }, world: {} }, recent: {} };
   const dropNormal = dropRules(calmReport, { vitalsFacts: validV1 });
   ok(dropNormal.has('b.do.grave') && dropNormal.has('b.avoid') && dropNormal.has('b.problem') && dropNormal.has('b.r.problem'),
     'VF10 known healthy vitals drops b.do.grave, b.avoid, b.problem, b.r.problem');
@@ -155,14 +166,14 @@ const validV1 = vitalsFrom({
 {
   const sel = createSelector({ game: null, briefRaw });
   // Scene 2: low_hp 35/120 + still_s 125
-  const s2Rep = { trigger: 'low_hp', me: { hp: '35/120', tile: '0,0' }, avoid: [] };
+  const s2Rep = { wake: { trigger: 'low_hp' }, timeline: [], state: { work: {}, body: { me: { hp: '35/120', tile: '0,0' } }, world: {} }, recent: {} };
   const s2Vf = vitalsFrom(s2Rep, { hp: { now: 35, max: 120, tile: [0, 0], still_s: 125 } });
   const s2 = sel.select({ report: s2Rep, name: 'Claude', vitalsFacts: s2Vf });
   ok(s2.log.situations.includes('low_hp') && s2.log.sections.includes('b.avoid') && s2.log.vitals_facts_warning === undefined,
     'VF13 scene 2 (low_hp): low_hp situation active, b.avoid kept, no warning');
 
-  // Scene 3: short fight_end (< 2s, endHp < 50%) -> R21 fallbackQueries about MushroomBrute
-  const s3Rep = { trigger: 'fight_end', plan: { step: 1, of: 1, now: 'home', next: [] } };
+  // Scene 3: short fight_end (< 2s, endHp < 50%) -> fallbackQueries about MushroomBrute
+  const s3Rep = { wake: { trigger: 'fight_end' }, timeline: [], state: { work: { plan: { step: 1, of: 1, now: 'home', next: [] } }, body: {}, world: {} }, recent: {} };
   const s3Vf = { ...validV1, fights: [{ unix: 1796484398, ago_s: 2, secs: 1.4, top_enemy: 'MushroomBrute', enemies: { MushroomBrute: 1 }, fell: {}, downs: 0, damage: 72, end_hp: 48, max_hp: 120 }] };
   const s3Fq = fallbackQueries(s3Rep, { vitalsFacts: s3Vf, goalFacts: goalFrom(s3Rep) });
   ok(JSON.stringify(s3Fq) === '[{"q":"about","target":"MushroomBrute"},{"q":"goal","key":"g:home"}]',
@@ -170,19 +181,29 @@ const validV1 = vitalsFrom({
 
   // Scene 4: back_up 3 downs + grave items_count 3 + ground leftover
   const s4Rep = {
-    trigger: 'back_up',
-    recent_downs: ['2026-12-06 00:01:00 (-61.2,20.4) 적 SlimeBoss의 공격', '2026-12-06 00:05:00 (-61.0,20.0) 적 SlimeBoss의 공격', '2026-12-06 00:11:40 (-61.2,20.4) 적 SlimeBoss의 공격'],
-    lost_on_down: [{ down: 1, fell_at: 'tile:-61,20', items: { a: 1, b: 2, c: 3 }, grave: { at: 'tile:-62,11', state: '남아 있음' } }],
+    wake: { trigger: 'back_up' },
+    timeline: [{ kind: 'down', id: 3, text: '2026-12-06 00:11:40 (-61.2,20.4) 적 SlimeBoss의 공격' }],
+    state: {
+      work: {},
+      body: { lost_on_down: [{ down: 1, fell_at: 'tile:-61,20', items: { a: 1, b: 2, c: 3 }, grave: { at: 'tile:-62,11', state: '남아 있음' } }] },
+      world: {},
+    },
+    recent: {
+      downs: [
+        { id: 1, text: '2026-12-06 00:01:00 (-61.2,20.4) 적 SlimeBoss의 공격' },
+        { id: 2, text: '2026-12-06 00:05:00 (-61.0,20.0) 적 SlimeBoss의 공격' },
+      ],
+    },
   };
   const s4Vf = vitalsFrom(s4Rep, { can_recover_grave: true });
   const s4 = retrieve(s4Rep, { game: null, view: null, table, vitalsFacts: s4Vf });
   ok(s4.situations.includes('downs_repeat') && s4.situations.includes('lost_items')
     && situationState(s4Rep, { vitalsFacts: s4Vf }).includes('남은 무덤: tile:-62,11(3종)')
     && JSON.stringify(codeQueries(s4Rep, { vitalsFacts: s4Vf })).includes('"target":"SlimeBoss"'),
-    'VF15 scene 4 (back_up): R6/R19/R25/R26 all served by vitals_facts');
+    'VF15 scene 4 (back_up): all served by vitals_facts');
 
   // Scene 6: corrupted vitals_facts logs vitals_facts_warning
-  const s6 = sel.select({ report: { trigger: 'periodic', me: { hp: '120/120' } }, name: 'Claude', vitalsFacts: { ...validV1, losses: {} } });
+  const s6 = sel.select({ report: { wake: { trigger: 'periodic' }, timeline: [], state: { work: {}, body: { me: { hp: '120/120' } }, world: {} }, recent: {} }, name: 'Claude', vitalsFacts: { ...validV1, losses: {} } });
   ok(typeof s6.log.vitals_facts_warning === 'string' && s6.log.vitals_facts_warning.includes('invalid losses') && s6.log.sections.includes('b.do.grave'),
     'VF16 scene 6 (corrupted v1): records vitals_facts_warning and keeps safety chunks');
 }

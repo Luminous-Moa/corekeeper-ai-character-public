@@ -24,6 +24,7 @@ public static class AIShare
     internal static bool PickupDoneShort(string item, string chest, int want, int moved, out string note) { note = null; return false; }
     public static bool PrepStoreOk(World server, int x, int y) => true;
     public static bool QuickStackOff(World world, IList<Entity> chests) => false;
+    internal static bool SortCarried(DynamicBuffer<ContainedObjectsBuffer> buf, ObjectID id) => false;
     public static bool SameBase(float x, float y, float x2, float y2) => AIShareBases.SameBase(SharedBases(), x, y, x2, y2);
     public static List<ShareBase> SharedBases() { var l = new List<ShareBase>(); foreach (var b in AIBase.WorldBases()) l.Add(new ShareBase(b.id, b.main, b.x, b.y)); return l; }
     public static bool TakeCutSince(string item, long sinceMs, out string where, out int othersHeld) { where = null; othersHeld = 0; return false; }
@@ -92,6 +93,9 @@ public static partial class AIGearState
 }
 public static class AIExperience {
     public static readonly System.Collections.Generic.List<string> Confirmations = new System.Collections.Generic.List<string>();
+    public static string OpenRunId = "";
+    public static string CurrentOpenRunId() => OpenRunId;
+    public static void ChestOk(string postedRun, string mode, string item, int2 tile) { }
     public static void FacilityOk(AIGoal goal, string mode, string item, string where) => Confirmations.Add(item + "|" + where);
     public static void Ate(World server, Entity player, ObjectID id, int variation, int n = 1) { } }
 public static class AIEdge { public static int2 StandTile(World server, float3 pos) => AIBody.TileOf(pos); }

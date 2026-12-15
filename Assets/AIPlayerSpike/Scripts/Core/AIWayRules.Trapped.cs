@@ -42,11 +42,10 @@ public readonly struct EscapeCellInput
     public readonly bool Door, WalkableNow, Root;
     public readonly int Hits;
     public readonly bool Seen, ObjectBlocked, CritterOnly, BreakableObject;
-    public readonly byte OutOfViewMapWhy;
 
     public EscapeCellInput(
         bool door, bool walkableNow, bool root, int hits,
-        bool seen, bool objectBlocked, bool critterOnly, bool breakableObject, byte outOfViewMapWhy)
+        bool seen, bool objectBlocked, bool critterOnly, bool breakableObject)
     {
         Door = door;
         WalkableNow = walkableNow;
@@ -56,7 +55,6 @@ public readonly struct EscapeCellInput
         ObjectBlocked = objectBlocked;
         CritterOnly = critterOnly;
         BreakableObject = breakableObject;
-        OutOfViewMapWhy = outOfViewMapWhy;
     }
 }
 
@@ -83,7 +81,7 @@ public static partial class AIWayRules
             if (!c.ObjectBlocked || c.CritterOnly) return true;
             return c.BreakableObject && c.Hits > 0;
         }
-        return c.OutOfViewMapWhy != AIMapWhy.Object;
+        return true;
     }
 
     // Evaluates whether the body at lk.At is enclosed within the decision window radius without crossing protected walls.

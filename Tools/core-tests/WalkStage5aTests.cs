@@ -37,6 +37,8 @@ public static class WalkStage5aTests
         W5a_11_Delta1PlaceShapeAndPlanSlotChecks();
         W5a_12_Delta1DigFillUnseenAndReplanPendingChecks();
         S6_1_ReentryBoundaryAndPlaceShapeChestSkipChecks();
+        ApproachRouteUnificationAndHandbackChecks();
+        MidBuildWorkSkillFailAndCraftSafetyNetWiringChecks();
     }
 
     static DestApproachProbe MakeProbe(string key, int x, int y, bool eligible = true, bool direct = false, bool hasAlt = false,
@@ -492,12 +494,12 @@ public static class WalkStage5aTests
         // Also test tail-strip ordering when a raw reason carries the waiting tail.
         string msgWithTail = AIDestApproachRules.FormatBlockReason("지목 상자 접근", pN.ReplanReason + " 스크립트는 답을 기다리는 동안 서 있음.", "지목 상자 (12,-8)", 12, -8, blockedList);
 
-        const string wantN = "제작대 접근: 제작대 CopperWorkbench (12,-8)까지 아는 길 없음(벽으로 막힘). 목적지 쪽 탐험 0번, 파기 0번 해 봄. 지금 목적지에서 14칸. 못 본 곳 파기 0번 해 봄. 스스로 바꿔 본 횟수 0(한도 3), 잠시 뺀 것 0개. 갈 수 없는 곳: 문 (5,-3)";
+        const string wantN = "제작대 접근: 제작대 CopperWorkbench (12,-8)까지 아는 길 없음(벽으로 막힘). 목적지 쪽 탐험 0번, 파기 0번 해 봄. 지금 목적지에서 14칸. 못 본 곳 파기 0번 해 봄. 이 목적지까지 길 없음으로 판정. 스스로 바꿔 본 횟수 0(한도 3), 잠시 뺀 것 0개. 갈 수 없는 곳: 문 (5,-3)";
         const string wantR = "가공 시설 접근: 가공 시설 Furnace (12,-8)로 가는 길이 실패해 잠시 쉬는 중(실패: 막힘, 40초 남음) — 다른 접근 후보가 없어 중단. 지금 목적지에서 14칸. 스스로 바꿔 본 횟수 0(한도 3), 잠시 뺀 것 1개: 파기 칸 (12,-8): 실패: 막힘 — 40초 뒤 다시 고름. 갈 수 없는 곳: 문 (5,-3)";
         const string wantS = "요리 솥 접근: 요리 솥 (12,-8) 쪽으로 진척 없이 0초. 목적지 쪽 탐험 1번, 파기 0번 해 봄. 지금 목적지에서 14칸. 못 본 곳 파기 0번 해 봄. 스스로 바꿔 본 횟수 4(한도 3), 잠시 뺀 것 0개. 갈 수 없는 곳: 문 (5,-3)";
         const string wantNoCloser = "놓기 자리 접근: 놓기 자리 (12,-8) 쪽으로 90초 동안 더 다가가지 못함(가장 가까웠던 18칸, 지금 20칸) 갈 수 없는 곳: 문 (5,-3)";
         const string wantReentry = "상자 접근: 상자 (12,-8) 쪽으로 진척 없이 재진입 4회(상한 3회, 가장 가까웠던 18칸, 지금 20칸) 갈 수 없는 곳: 문 (5,-3)";
-        const string wantWithTail = "지목 상자 접근: 제작대 CopperWorkbench (12,-8)까지 아는 길 없음(벽으로 막힘). 목적지 쪽 탐험 0번, 파기 0번 해 봄. 지금 목적지에서 14칸. 못 본 곳 파기 0번 해 봄. 스스로 바꿔 본 횟수 0(한도 3), 잠시 뺀 것 0개. 갈 수 없는 곳: 문 (5,-3)";
+        const string wantWithTail = "지목 상자 접근: 제작대 CopperWorkbench (12,-8)까지 아는 길 없음(벽으로 막힘). 목적지 쪽 탐험 0번, 파기 0번 해 봄. 지금 목적지에서 14칸. 못 본 곳 파기 0번 해 봄. 이 목적지까지 길 없음으로 판정. 스스로 바꿔 본 횟수 0(한도 3), 잠시 뺀 것 0개. 갈 수 없는 곳: 문 (5,-3)";
 
         bool exactAll5Ok = pN.WorkCause == DestApproachCause.Nothing && msgN == wantN
             && pR.WorkCause == DestApproachCause.Rest && msgR == wantR
@@ -525,6 +527,42 @@ public static class WalkStage5aTests
 
         Check(exactAll5Ok && parityOk,
             $"W5a-4. Real Decide->FormatBlockReason exact full-string 5 kinds + 5-input UTF-8 parity (exact5={exactAll5Ok} parity={parityOk})");
+
+        // Q1: first NoPath sets NoPathJudged=true, copies prior '지난 실패' before NoteWay (no duplicate self-cite),
+        // handles null NoteWay (sentence shown, WorkWay empty), and renders sentence on non-WorkApproach dest too.
+        var stPrior = new MoveRunState(13);
+        var wmPrior = new AIWayMemory();
+        var pFirst = stPrior.Decide(new List<MoveRow> { MoveWait() }, new MoveRunFacts
+        {
+            Step = GoalKind.Goto, WorkApproach = true, HasDest = true, DestX = 12f, DestY = -8f,
+            DestLabel = "제작대 CopperWorkbench (12,-8)",
+            DestJudged = true, DestWhy = "벽으로 막힘",
+            Now = 10f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 50,
+            Way = wmPrior,
+        }, P);
+        var stNullSave = new MoveRunState(14);
+        var wmZeroId = new AIWayMemory { NextId = 0 };
+        var pNullSave = stNullSave.Decide(new List<MoveRow> { MoveWait() }, new MoveRunFacts
+        {
+            Step = GoalKind.Goto, WorkApproach = true, HasDest = true, DestX = 12f, DestY = -8f,
+            DestLabel = "제작대 CopperWorkbench (12,-8)",
+            DestJudged = true, DestWhy = "벽으로 막힘",
+            Now = 10f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 50,
+            Way = wmZeroId,
+        }, P);
+        var stPlainDest = new MoveRunState(15);
+        var pPlainDest = stPlainDest.Decide(new List<MoveRow> { MoveWait() }, new MoveRunFacts
+        {
+            Step = GoalKind.Goto, WorkApproach = false, HasDest = true, DestX = 12f, DestY = -8f,
+            DestLabel = "목적지 (12,-8)",
+            DestJudged = true, DestWhy = "벽으로 막힘",
+            Now = 20f, X = 0f, Y = 0f, Hp = 100, MaxHp = 100, Hunger = 80, SeenCells = 50,
+            Way = new AIWayMemory(),
+        }, P);
+        Check(pFirst.NoPathJudged && pFirst.WorkWay.id > 0 && pFirst.ReplanReason.Contains(AIFacilityNoPath.JudgedLine) && !pFirst.ReplanReason.Contains("지난 실패")
+            && pNullSave.NoPathJudged && pNullSave.WorkWay.id == 0 && pNullSave.ReplanReason.Contains(AIFacilityNoPath.JudgedLine)
+            && pPlainDest.NoPathJudged && pPlainDest.ReplanReason.Contains(AIFacilityNoPath.JudgedLine),
+            "W5a-4 Q1. first NoPath copies past before NoteWay, renders JudgedLine without self-cite, handles zero-id save without identity, and covers non-WorkApproach dest");
     }
 
     // W5a-5: Structured unseen errand fail (6 cases) and target-key-scoped RecordUnseenHandback.
@@ -1532,5 +1570,412 @@ public static class WalkStage5aTests
             Check(roUnchanged && rwApplied,
                 $"S6_4-1. Real AIShare.ChestSort readOnly x2 leaves roles/_placedG/SaveRoles/logs unchanged ({roUnchanged}), then mutating x1 syncs & consumes ({rwApplied})");
         }
+    }
+
+    // Unified approach route rule (CanUseApproachRoute), real probe scenes (ApproachScene/PlacePlanScene), and 8-consumer wiring + craft/farm handback guards.
+    static void ApproachRouteUnificationAndHandbackChecks()
+    {
+        // 1) Pure truth table for AIDestApproachRules.CanUseApproachRoute
+        bool noPlan = !AIDestApproachRules.CanUseApproachRoute(false, false, false, false, false, false);
+        bool fullPlan = AIDestApproachRules.CanUseApproachRoute(true, false, false, false, false, false);
+        bool partialEdgeClean = AIDestApproachRules.CanUseApproachRoute(true, true, false, false, true, false);
+        bool partialShut = !AIDestApproachRules.CanUseApproachRoute(true, true, true, false, true, false);
+        bool partialNoCloser = !AIDestApproachRules.CanUseApproachRoute(true, true, false, true, true, false);
+        bool partialNotAtEdge = !AIDestApproachRules.CanUseApproachRoute(true, true, false, false, false, false);
+        bool partialNearFront = !AIDestApproachRules.CanUseApproachRoute(true, true, false, false, true, true);
+        bool pureOk = noPlan && fullPlan && partialEdgeClean && partialShut && partialNoCloser && partialNotAtEdge && partialNearFront;
+
+        // 2) Real ApproachScene probes (Craft / Smelt / Cook / Place) reject ShutLeg / noCloser / !FrontAtEdge / nearFront, accept full and clean edge partial.
+        ApproachScene.TunnelPlan MakePlan(bool partial, bool shutLeg, bool noCloser, bool frontAtEdge, bool nearFront)
+            => new ApproachScene.TunnelPlan(6)
+            {
+                partial = partial,
+                ShutLeg = shutLeg,
+                noCloser = noCloser,
+                FrontAtEdge = frontAtEdge,
+                nearFront = nearFront,
+                frontWords = "앞길 막힘",
+            };
+
+        var w = new ApproachScene.World();
+        var p = new ApproachScene.Entity { Index = 1 };
+        var obs = new ApproachScene.AIObservation { pos = float3.zero };
+
+        bool CheckFiveProbes(ApproachScene.TunnelPlan plan, bool expectRoutable, bool expectEnclosed)
+        {
+            // Craft
+            ApproachScene.SceneReset.All();
+            var ct = new int2(20, 0);
+            ApproachScene.AIMemory.Remembered.Add(new ApproachScene.AIMemory.Station { id = ApproachScene.ObjectID.CopperWorkbench, tile = ct });
+            ApproachScene.AICraft.ManualSet.Add(ApproachScene.ObjectID.CopperWorkbench);
+            ApproachScene.AICraft.PrefabRecipeMap[ApproachScene.ObjectID.CopperWorkbench] = new List<ApproachScene.ObjectID> { ApproachScene.ObjectID.Torch };
+            ApproachScene.AICraft.MaterialsMap[ApproachScene.ObjectID.Torch] = new List<(ApproachScene.ObjectID, int, int)> { (ApproachScene.ObjectID.Wood, 2, 2) };
+            ApproachScene.AIApproach.Routes[new int2(21, 0)] = plan;
+            var pc = ApproachScene.AICraft.EvaluateCraftApproach(w, p, obs, new ApproachScene.AIGoal { kind = GoalKind.Craft, item = ApproachScene.ObjectID.Torch, count = 1, where = "station:CopperWorkbench@20,0", whereExplicit = true }, "", false, null, null, null);
+            bool craftOk = pc.Eligible && (expectRoutable ? pc.RouteSteps == 6 : pc.RouteSteps == -1);
+
+            // Smelt
+            ApproachScene.SceneReset.All();
+            ApproachScene.AISmelt.Stations.Add(new ApproachScene.AISmelt.Known { id = ApproachScene.ObjectID.Furnace, tile = ct, key = "station:Furnace@20,0" });
+            ApproachScene.AISmelt.Recipes[(ApproachScene.ObjectID.Furnace, ApproachScene.ObjectID.CopperBar)] = new ApproachScene.AISmelt.RecipeInfo { Input = "CopperOre", PerOutput = 1 };
+            ApproachScene.AISmelt.BagInputCount = 2;
+            ApproachScene.AIApproach.Routes[new int2(21, 0)] = plan;
+            var ps = ApproachScene.AISmelt.EvaluateSmeltApproach(w, p, obs, new ApproachScene.AIGoal { kind = GoalKind.Smelt, mode = "put", item = ApproachScene.ObjectID.CopperBar, count = 1, where = "station:Furnace@20,0", whereExplicit = true }, "", null);
+            bool smeltOk = ps.Eligible && (expectRoutable ? ps.RouteSteps == 6 : ps.RouteSteps == -1);
+
+            // Cook
+            ApproachScene.SceneReset.All();
+            ApproachScene.AIVision.CanSeeFn = (_, __) => false;
+            ApproachScene.AICook.KnownPotList.Add(new ApproachScene.AICook.PotMem { id = ApproachScene.ObjectID.CookingPot, tile = ct });
+            ApproachScene.AIApproach.Routes[new int2(21, 0)] = plan;
+            var pk = ApproachScene.AICook.EvaluateCookApproach(w, p, obs, new ApproachScene.AIGoal { kind = GoalKind.Cook, mode = "put", where = "pot:CookingPot@20,0", whereExplicit = true }, "", false, null, null);
+            bool cookOk = pk.Eligible && (expectRoutable ? pk.RouteSteps == 6 : pk.RouteSteps == -1);
+
+            // Place (exact tile via ProbeGoRoute)
+            ApproachScene.SceneReset.All();
+            ApproachScene.AIBody.Bag[ApproachScene.ObjectID.Torch] = 1;
+            var target = new ApproachScene.AIPlaceGoal.PlaceTarget { Ref = new PlaceRef { Kind = "tile", X = 20, Y = 0 }, Label = "지정 칸", Center = ct, ExactTile = true };
+            target.Stands.Add(new int2(21, 0));
+            ApproachScene.AIPlaceGoal.CurrentTarget = target;
+            ApproachScene.AIBrain.Plans[new int2(21, 0)] = plan;
+            var pp = ApproachScene.AIPlaceGoal.EvaluatePlaceApproach(w, p, obs, new ApproachScene.AIGoal { kind = GoalKind.Place, item = ApproachScene.ObjectID.Torch, count = 1, where = "tile:20,0", whereExplicit = true }, "", 0, 3);
+            bool placeOk = pp.Eligible && (expectRoutable ? pp.RouteSteps == 6 : pp.RouteSteps == -1);
+
+            // Maintenance (real ProbeDestApproach, 0 mutations)
+            ApproachScene.SceneReset.All();
+            ApproachScene.AIVision.CanSeeFn = (_, __) => false;
+            ApproachScene.AIMaintenance.KnownList.Add(("station:SalvageAndRepairStation@20,0", ApproachScene.ObjectID.SalvageAndRepairStation, ct, ApproachScene.Entity.Null, false, 100L));
+            ApproachScene.AIApproach.Routes[new int2(21, 0)] = plan;
+            var pm = ApproachScene.AIMaintenance.ProbeDestApproach(w, p, obs, new ApproachScene.AIGoal { kind = GoalKind.Maintenance, mode = "repair", where = "station:SalvageAndRepairStation@20,0", whereExplicit = true }, "", null);
+            bool maintWhyOk = expectRoutable
+                ? pm.RouteWhy == ""
+                : (!string.IsNullOrEmpty(pm.RouteWhy) && (expectEnclosed ? pm.RouteWhy.Contains(AIWayMemory.EnclosedWords(plan.frontWords)) : pm.RouteWhy.Contains(plan.frontWords)));
+            bool maintOk = pm.Eligible && (expectRoutable ? pm.RouteSteps == 6 : pm.RouteSteps == -1) && maintWhyOk && ApproachScene.AIMaintenance.MutationCount == 0;
+
+            return craftOk && smeltOk && cookOk && placeOk && maintOk;
+        }
+
+        bool sceneFull = CheckFiveProbes(MakePlan(false, false, false, false, false), true, false);
+        bool sceneEdgeClean = CheckFiveProbes(MakePlan(true, false, false, true, false), true, false);
+        bool sceneShut = CheckFiveProbes(MakePlan(true, true, false, true, false), false, true);
+        bool sceneNoCloser = CheckFiveProbes(MakePlan(true, false, true, true, false), false, true);
+        bool sceneNotAtEdge = CheckFiveProbes(MakePlan(true, false, false, false, false), false, false);
+        bool sceneNearFront = CheckFiveProbes(MakePlan(true, false, false, true, true), false, false);
+        bool approachSceneOk = sceneFull && sceneEdgeClean && sceneShut && sceneNoCloser && sceneNotAtEdge && sceneNearFront;
+
+        // 2b) Consistency: rejected A (nearFront/!FrontAtEdge/noCloser/ShutLeg) + normal B -> B chosen from probe through actual candidate selection (Smelt / Maintenance / Place);
+        //     in-view maintenance walkOnly partial -> CanActAtVisibleStation=false / CanActNow=false;
+        //     multi-stand skipping: stand 1 rejected + stand 2 usable -> stand 2 picked.
+        bool abAndWalkOnlyOk = true;
+        var badKinds = new[]
+        {
+            MakePlan(true, false, false, true, true),  // nearFront
+            MakePlan(true, false, false, false, false), // !FrontAtEdge
+            MakePlan(true, false, true, true, false),  // noCloser
+            MakePlan(true, true, false, true, false),  // ShutLeg
+        };
+        foreach (var bad in badKinds)
+        {
+            var good = MakePlan(false, false, false, false, false);
+
+            // Smelt A(rejected) + B(usable)
+            ApproachScene.SceneReset.All();
+            var sA = new ApproachScene.AISmelt.Known { id = ApproachScene.ObjectID.Furnace, tile = new int2(10, 0), key = "station:Furnace@10,0" };
+            var sB = new ApproachScene.AISmelt.Known { id = ApproachScene.ObjectID.Furnace, tile = new int2(25, 0), key = "station:Furnace@25,0" };
+            ApproachScene.AISmelt.Stations.Add(sA);
+            ApproachScene.AISmelt.Stations.Add(sB);
+            ApproachScene.AISmelt.Recipes[(ApproachScene.ObjectID.Furnace, ApproachScene.ObjectID.CopperBar)] = new ApproachScene.AISmelt.RecipeInfo { Input = "CopperOre", PerOutput = 1 };
+            ApproachScene.AISmelt.BagInputCount = 2;
+            ApproachScene.AIApproach.Routes[new int2(11, 0)] = bad;
+            ApproachScene.AIApproach.Routes[new int2(26, 0)] = good;
+            var smeltGoal = new ApproachScene.AIGoal { kind = GoalKind.Smelt, mode = "put", item = ApproachScene.ObjectID.CopperBar, count = 1 };
+            var smeltProbe = ApproachScene.AISmelt.EvaluateSmeltApproach(w, p, obs, smeltGoal, "", null);
+            var smeltPicked = sA;
+            var smeltPlan = ApproachScene.AISmelt.TestResolveOffscreen(w, p, smeltGoal, ApproachScene.AISmelt.Stations, 0, ref smeltPicked, out int2 smeltStand, out _, out _, out _);
+            if (!smeltProbe.Eligible || !smeltProbe.HasAlternative || smeltPlan == null || smeltPicked.key != sB.key || smeltStand.x != 26)
+                abAndWalkOnlyOk = false;
+
+            // Maintenance A(rejected) + B(usable)
+            ApproachScene.SceneReset.All();
+            ApproachScene.AIVision.CanSeeFn = (_, __) => false;
+            var mKnown = new List<(string where, ApproachScene.ObjectID id, int2 tile, ApproachScene.Entity visibleEntity, bool inView, long seenUnix)>
+            {
+                ("station:SalvageAndRepairStation@10,0", ApproachScene.ObjectID.SalvageAndRepairStation, new int2(10, 0), ApproachScene.Entity.Null, false, 100L),
+                ("station:SalvageAndRepairStation@25,0", ApproachScene.ObjectID.SalvageAndRepairStation, new int2(25, 0), ApproachScene.Entity.Null, false, 100L),
+            };
+            ApproachScene.AIMaintenance.KnownList.AddRange(mKnown);
+            ApproachScene.AIApproach.Routes[new int2(11, 0)] = bad;
+            ApproachScene.AIApproach.Routes[new int2(26, 0)] = good;
+            var maintGoal = new ApproachScene.AIGoal { kind = GoalKind.Maintenance, mode = "repair" };
+            var maintProbe = ApproachScene.AIMaintenance.ProbeDestApproach(w, p, obs, maintGoal, "", null);
+            var mOpts = new List<MaintStationOption>();
+            var mRoutes = new List<(int2 stand, ApproachScene.TunnelPlan route, string routeWhy)>();
+            ApproachScene.AIMaintenance.TestBuildStationOptions(w, p, float3.zero, mKnown, null, mOpts, mRoutes);
+            int mIdx = AIMaintenanceScript.ChooseMaintenanceStation(mOpts, "", "", out _, out _);
+            if (!maintProbe.Eligible || maintProbe.RouteSteps != 6 || maintProbe.X != 25 || mIdx != 1 || mOpts[0].HasCachedRoute || mRoutes[0].route != null || !mOpts[1].HasCachedRoute || mRoutes[1].stand.x != 26)
+                abAndWalkOnlyOk = false;
+
+            // Maintenance in-view walkOnly partial -> CanActAtVisibleStation=false & CanActNow=false
+            ApproachScene.SceneReset.All();
+            ApproachScene.AIVision.CanSeeFn = (_, __) => true;
+            var visTile = new int2(6, 0);
+            ApproachScene.AIMaintenance.KnownList.Add(("station:SalvageAndRepairStation@6,0", ApproachScene.ObjectID.SalvageAndRepairStation, visTile, new ApproachScene.Entity { Index = 9 }, true, 100L));
+            ApproachScene.AIApproach.WalkOnlyRoutes[new int2(7, 0)] = bad;
+            bool visBad = ApproachScene.AIMaintenance.CanActAtVisibleStation(w, p, ApproachScene.ObjectID.SalvageAndRepairStation, visTile);
+            var visProbeBad = ApproachScene.AIMaintenance.ProbeDestApproach(w, p, obs, new ApproachScene.AIGoal { kind = GoalKind.Maintenance, mode = "repair" }, "", null);
+            ApproachScene.AIApproach.WalkOnlyRoutes[new int2(7, 0)] = good;
+            bool visGood = ApproachScene.AIMaintenance.CanActAtVisibleStation(w, p, ApproachScene.ObjectID.SalvageAndRepairStation, visTile);
+            if (visBad || visProbeBad.CanActNow || !visGood)
+                abAndWalkOnlyOk = false;
+
+            // Place Go: stand A(rejected) + stand B(usable) -> Go picks stand B
+            ApproachScene.SceneReset.All();
+            ApproachScene.AIBrain.Goal = new ApproachScene.AIGoal { kind = GoalKind.Place, item = ApproachScene.ObjectID.Torch, count = 1, where = "tile:20,0", whereExplicit = true };
+            var pt = new ApproachScene.AIPlaceGoal.PlaceTarget { Ref = new PlaceRef { Kind = "tile", X = 20, Y = 0 }, Label = "지정 칸", Center = new int2(20, 0), ExactTile = true };
+            pt.Stands.Add(new int2(19, 0));
+            pt.Stands.Add(new int2(21, 0));
+            ApproachScene.AIBrain.Plans[new int2(19, 0)] = bad;
+            ApproachScene.AIBrain.Plans[new int2(21, 0)] = good;
+            var placeCands = new List<ApproachScene.AICandidate>();
+            ApproachScene.AIPlaceGoal.TestGo(w, p, "", pt, "놓기", placeCands);
+            if (placeCands.Count != 1 || placeCands[0].tile.x != 21)
+                abAndWalkOnlyOk = false;
+
+            // Multi-stand skipping: stand 1 rejected + stand 2 usable -> Craft skips stand 1 and picks stand 2.
+            ApproachScene.SceneReset.All();
+            ApproachScene.AIVision.CanSeeFn = (_, __) => false;
+            ApproachScene.AICraft.StandTilesForFn = st => new List<int2> { st.tile + new int2(-1, 0), st.tile + new int2(1, 0) };
+            ApproachScene.AIMemory.Remembered.Add(new ApproachScene.AIMemory.Station { id = ApproachScene.ObjectID.CopperWorkbench, tile = new int2(20, 0) });
+            ApproachScene.AICraft.ManualSet.Add(ApproachScene.ObjectID.CopperWorkbench);
+            ApproachScene.AICraft.PrefabRecipeMap[ApproachScene.ObjectID.CopperWorkbench] = new List<ApproachScene.ObjectID> { ApproachScene.ObjectID.Torch };
+            ApproachScene.AICraft.MaterialsMap[ApproachScene.ObjectID.Torch] = new List<(ApproachScene.ObjectID, int, int)> { (ApproachScene.ObjectID.Wood, 2, 2) };
+            ApproachScene.AIApproach.Routes[new int2(19, 0)] = bad;
+            ApproachScene.AIApproach.Routes[new int2(21, 0)] = MakePlan(true, false, false, true, false); // edge-clean
+            var pcMulti = ApproachScene.AICraft.EvaluateCraftApproach(w, p, obs, new ApproachScene.AIGoal { kind = GoalKind.Craft, item = ApproachScene.ObjectID.Torch, count = 1, where = "station:CopperWorkbench@20,0", whereExplicit = true }, "", false, null, null, null);
+            if (!pcMulti.Eligible || pcMulti.RouteSteps != 6)
+                abAndWalkOnlyOk = false;
+        }
+
+        // 2c) Real AIFarm.CanWalkReachStandForScript & AIFarm.GoOption via RoslynScene:
+        //     walkOnly partial -> false; GoOption rejects bad partial, skips WayPlanSays.Found on valid edge partial, and writes Found on full plan.
+        bool farmSceneOk;
+        {
+            string goOptionSrc = RoslynScene.Method("AIFarm.cs", "AIFarm", "GoOption", 10);
+            string canWalkSrc = RoslynScene.Method("AIFarm.cs", "AIFarm", "CanWalkReachStandForScript", 5);
+            string farmDriver = @"
+using System;
+using System.Collections.Generic;
+using Unity.Mathematics;
+namespace FarmWalkSceneNS
+{
+    public sealed class World { }
+    public struct Entity { }
+    public sealed class AICandidate { public string key; public int2 tile; }
+    public sealed class TunnelPlan
+    {
+        public readonly List<int2> path = new List<int2>();
+        public readonly List<int2> walls = new List<int2>();
+        public bool partial, ShutLeg, noCloser, FrontAtEdge, nearFront;
+        public string frontWords = """";
+        public float EstimatedSeconds = 2f;
+        public string BlockSummary() => walls.Count + ""개"";
+        public TunnelPlan(int steps) { for (int i = 0; i < steps; i++) path.Add(new int2(i, 0)); }
+    }
+    public sealed class AITileReader { public AITileReader(World w) { } }
+    public static class AIPlayerSpikeMod { public static void Log(string s) { } }
+    public static class AIBody { public static int2 TileOf(float3 p) => new int2((int)math.round(p.x), (int)math.round(p.z)); }
+    public static class GroundFixSkill { public static bool TryNearestStand(World w, Entity p, AITileReader tr, float3 me, int2 target, out int2 stand) { stand = AIFarm.NextStand; return true; } }
+    public static class AIWayLayer
+    {
+        public static class Memory
+        {
+            public static readonly List<WayPlanSays> Recorded = new List<WayPlanSays>();
+            public static bool PlanNoneOut(int2 at, bool alsoTrip) => false;
+            public static void Planned(int2 at, WayPlanSays says, string why, string key) => Recorded.Add(says);
+        }
+    }
+    public static class AIApproach
+    {
+        public static TunnelPlan NextPlan;
+        public static TunnelPlan FirstCached(World w, Entity p, IList<int2> stands, out int2 stand, out string why)
+        {
+            stand = stands.Count > 0 ? stands[0] : default;
+            why = ""길 없음"";
+            return NextPlan;
+        }
+        public static AICandidate WalkCandidate(int2 st, string what, bool progress) => new AICandidate { key = $""dig:{st.x},{st.y}"", tile = st };
+    }
+    public static class AIBrain
+    {
+        public static TunnelPlan NextWalkOnly;
+        public static TunnelPlan PlanC(World w, Entity p, int2 tile, out string why, bool walkOnly = false) { why = ""길 없음""; return walkOnly ? NextWalkOnly : null; }
+        public static bool CanUseApproachPlan(TunnelPlan plan)
+            => plan != null && AIDestApproachRules.CanUseApproachRoute(true, plan.partial, plan.ShutLeg, plan.noCloser, plan.FrontAtEdge, plan.nearFront);
+        public static string ApproachRouteRejectWhy(TunnelPlan plan, string fallbackWhy)
+            => AIDestApproachRules.FormatRouteRejectWhy(plan != null, plan != null && plan.noCloser, plan != null && plan.ShutLeg, plan?.frontWords, fallbackWhy);
+    }
+    public static class AIFarm
+    {
+        static bool _lastGoBudgetExhausted;
+        public static int2 NextStand = new int2(5, 0);
+        static void NoteGoFail(string s) { }
+        static List<int2> CollectGoStands(World w, Entity p, float3 me, int2 at) => new List<int2> { at + new int2(-1, 0) };
+        static bool IsWalkingToGoTarget(string curKey, int2 at, List<int2> stands) => false;
+        static bool StandFor(World w, Entity p, AITileReader tr, float3 me, int2 target, out int2 stand, bool hit) { stand = NextStand; return true; }
+        " + goOptionSrc + @"
+        " + canWalkSrc + @"
+        public static bool RunChecks()
+        {
+            var w = new World(); var p = new Entity();
+            // 1) CanWalkReachStandForScript rejects bad walkOnly partial and accepts full/edge-clean
+            AIBrain.NextWalkOnly = new TunnelPlan(4) { partial = true, noCloser = true, FrontAtEdge = true, frontWords = ""물 막힘"" };
+            bool walkNoCloser = CanWalkReachStandForScript(w, p, float3.zero, new int2(6, 0), FarmRole.Hoe);
+            AIBrain.NextWalkOnly = new TunnelPlan(4) { partial = true, FrontAtEdge = false, frontWords = ""창 안"" };
+            bool walkNotEdge = CanWalkReachStandForScript(w, p, float3.zero, new int2(6, 0), FarmRole.GroundOutWalk);
+            AIBrain.NextWalkOnly = new TunnelPlan(4) { partial = false };
+            bool walkFull = CanWalkReachStandForScript(w, p, float3.zero, new int2(6, 0), FarmRole.Hoe);
+
+            // 2) GoOption: bad partial -> false + WayPlanSays.None; edge partial -> true + NO WayPlanSays.Found; full -> true + WayPlanSays.Found
+            AIWayLayer.Memory.Recorded.Clear();
+            AIApproach.NextPlan = new TunnelPlan(5) { partial = true, nearFront = true, FrontAtEdge = true, frontWords = ""미관측"" };
+            bool goBad = GoOption(w, p, float3.zero, new int2(20, 0), ""밭"", ""일구기"", """", out _, out _);
+            bool badRecordedNone = AIWayLayer.Memory.Recorded.Count == 1 && AIWayLayer.Memory.Recorded[0] == WayPlanSays.None;
+
+            AIWayLayer.Memory.Recorded.Clear();
+            AIApproach.NextPlan = new TunnelPlan(5) { partial = true, FrontAtEdge = true };
+            bool goEdge = GoOption(w, p, float3.zero, new int2(20, 0), ""밭"", ""일구기"", """", out var cEdge, out _);
+            bool edgeNoFound = AIWayLayer.Memory.Recorded.Count == 0 && cEdge != null;
+
+            AIWayLayer.Memory.Recorded.Clear();
+            AIApproach.NextPlan = new TunnelPlan(5) { partial = false };
+            bool goFull = GoOption(w, p, float3.zero, new int2(20, 0), ""밭"", ""일구기"", """", out var cFull, out _);
+            bool fullFound = AIWayLayer.Memory.Recorded.Count == 1 && AIWayLayer.Memory.Recorded[0] == WayPlanSays.Found && cFull != null;
+
+            return !walkNoCloser && !walkNotEdge && walkFull && !goBad && badRecordedNone && goEdge && edgeNoFound && goFull && fullFound;
+        }
+    }
+}
+";
+            var farmAsm = RoslynScene.Compile("FarmWalkScene", farmDriver);
+            var farmMi = farmAsm.GetType("FarmWalkSceneNS.AIFarm").GetMethod("RunChecks", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+            farmSceneOk = (bool)farmMi.Invoke(null, null);
+        }
+
+        // 3) PlacePlanScene ProbePlanSlot rejects unusable partial plan and accepts clean edge partial plan (with walls==0).
+        bool planSlotOk;
+        {
+            var pw = new PlacePlanScene.World();
+            var pp = new PlacePlanScene.Entity { Index = 1 };
+            PlacePlanScene.SceneReset.All();
+            PlacePlanScene.AIBody.Bag[PlacePlanScene.ObjectID.Chest] = 1;
+            PlacePlanScene.AIBasePlan.On = true;
+            PlacePlanScene.AIBasePlan.Slots = new List<BasePlanSlot> { new BasePlanSlot { Id = "s1", Item = "Chest", X = 16, Y = 0, W = 1, H = 1, State = BasePlanSlot.Free } };
+            var badPartial = new PlacePlanScene.TunnelPlan(7) { partial = true, noCloser = true, FrontAtEdge = true, frontWords = "물 막힘" };
+            PlacePlanScene.AIBrain.WalkOnlyPlans[new int2(17, 0)] = badPartial;
+            var rBad = PlacePlanScene.AIBasePlanPlace.ProbePlanSlot(pw, pp, PlacePlanScene.ObjectID.Chest);
+            var goodPartial = new PlacePlanScene.TunnelPlan(7) { partial = true, FrontAtEdge = true };
+            PlacePlanScene.AIBrain.WalkOnlyPlans[new int2(17, 0)] = goodPartial;
+            var rGood = PlacePlanScene.AIBasePlanPlace.ProbePlanSlot(pw, pp, PlacePlanScene.ObjectID.Chest);
+            planSlotOk = rBad.Handled && rBad.RouteSteps == -1 && rGood.Handled && rGood.RouteSteps == 7;
+        }
+
+        // 4) Roslyn AST wiring across all 8 consumers + candidate selectors + craft OnHandback + farm RoutePartial guard.
+        var invAppTree = RoslynRules.Parse("AIInventoryMenu.Approach.cs");
+        var invM = RoslynRules.FindMethod(invAppTree, "ChestApproachRoute", "AIInventoryMenu");
+        var craftM = RoslynRules.FindMethod(RoslynRules.Parse("AICraft.cs"), "EvaluateCraftApproach", "AICraft");
+        var smeltTree = RoslynRules.Parse("AISmelt.Approach.cs");
+        var smeltM = RoslynRules.FindMethod(smeltTree, "EvaluateSmeltApproach", "AISmelt");
+        var smeltResolveM = RoslynRules.FindMethod(smeltTree, "ResolveOffscreenStation", "AISmelt");
+        var cookM = RoslynRules.FindMethod(RoslynRules.Parse("AICook.cs"), "EvaluateCookApproach", "AICook");
+        var placeTree = RoslynRules.Parse("AIPlaces.cs");
+        var placeGoM = RoslynRules.FindMethod(placeTree, "ProbeGoRoute", "AIPlaceGoal");
+        var placeCoreM = RoslynRules.FindMethod(placeTree, "EvaluatePlaceApproachCore", "AIPlaceGoal");
+        var placeRealGoM = RoslynRules.FindMethod(placeTree, "Go", "AIPlaceGoal");
+        var planSlotM = RoslynRules.FindMethod(RoslynRules.Parse("AIBasePlanPlace.Probe.cs"), "ProbePlanSlot", "AIBasePlanPlace");
+        var farmScriptTree = RoslynRules.Parse("AIBrain.FarmScript.cs");
+        var farmProbeM = RoslynRules.FindMethod(farmScriptTree, "FarmDestApproachProbe", "AIBrain");
+        var farmHbM = RoslynRules.FindMethod(farmScriptTree, "FarmDestApproachOnHandback", "AIBrain");
+        var farmTree = RoslynRules.Parse("AIFarm.cs");
+        var farmGoM = RoslynRules.FindMethod(farmTree, "GoOption", "AIFarm", 10);
+        var farmCanWalkM = RoslynRules.FindMethod(farmTree, "CanWalkReachStandForScript", "AIFarm");
+        var maintTree = RoslynRules.Parse("AIMaintenance.cs");
+        var maintBuildM = RoslynRules.FindMethod(maintTree, "BuildStationOptions", "AIMaintenance");
+        var maintProbeM = RoslynRules.FindMethod(maintTree, "ProbeDestApproach", "AIMaintenance");
+        var maintLoadM = RoslynRules.FindMethod(maintTree, "ScriptLoadCandidates", "AIMaintenance");
+        var maintVisM = RoslynRules.FindMethod(maintTree, "CanActAtVisibleStation", "AIMaintenance");
+        var basePrepAltM = RoslynRules.FindMethod(RoslynRules.Parse("AIBase.cs"), "HasStorePrepAlternative", "AIBase");
+        var daTree = RoslynRules.Parse("AIBrain.DestApproach.cs");
+        var daRegM = RoslynRules.FindMethod(daTree, "RegisterCraftDestApproachArea", "AIBrain");
+        var daHbM = RoslynRules.FindMethod(daTree, "CraftDestApproachOnHandback", "AIBrain");
+        var daRelAltM = RoslynRules.FindMethod(daTree, "ReleaseUnseenErrandFailForAlternative", "AIBrain");
+
+        bool wiringOk = RoslynRules.HasCall(invM, "AIBrain.CanUseApproachPlan")
+            && RoslynRules.CountCalls(invAppTree, "ChestApproachRoute") == 4
+            && RoslynRules.HasCall(craftM, "AIBrain.CanUseApproachPlan")
+            && RoslynRules.HasCall(smeltM, "AIBrain.CanUseApproachPlan")
+            && RoslynRules.HasCall(smeltResolveM, "AIBrain.CanUseApproachPlan")
+            && RoslynRules.HasCall(cookM, "AIBrain.CanUseApproachPlan")
+            && RoslynRules.HasCall(placeGoM, "AIBrain.CanUseApproachPlan")
+            && RoslynRules.HasCall(placeCoreM, "AIBrain.CanUseApproachPlan")
+            && RoslynRules.HasCall(placeRealGoM, "AIBrain.CanUseApproachPlan")
+            && RoslynRules.HasCall(planSlotM, "AIBrain.CanUseApproachPlan")
+            && RoslynRules.HasCall(farmProbeM, "CanUseApproachPlan")
+            && farmHbM.ToFullString().Contains("!probe.RoutePartial")
+            && farmGoM.ToFullString().Contains("!plan.partial")
+            && RoslynRules.HasCall(farmCanWalkM, "AIBrain.CanUseApproachPlan")
+            && RoslynRules.HasCall(maintBuildM, "AIBrain.CanUseApproachPlan")
+            && RoslynRules.HasCall(maintProbeM, "BuildStationOptions")
+            && RoslynRules.HasCall(maintLoadM, "BuildStationOptions")
+            && RoslynRules.HasCall(maintVisM, "AIBrain.CanUseApproachPlan")
+            && RoslynRules.HasCall(basePrepAltM, "AIBrain.CanUseApproachPlan")
+            && daRegM.ToFullString().Contains("CraftDestApproachOnHandback")
+            && RoslynRules.HasCall(daHbM, "CraftScriptReleaseDefer")
+            && RoslynRules.HasCall(daHbM, "AICraft.StandTilesFor")
+            && RoslynRules.HasCall(daRelAltM, "AIDestApproachRules.RecordUnseenHandback");
+
+        Check(pureOk && approachSceneOk && abAndWalkOnlyOk && farmSceneOk && planSlotOk && wiringOk,
+            $"W5a-approach-route: pure={pureOk}, 5-probe scene={approachSceneOk}, A/B+walkOnly+multiStand={abAndWalkOnlyOk}, farmScene={farmSceneOk}, planSlot={planSlotOk}, AST={wiringOk}");
+    }
+
+    // Wiring checks for unified work-skill classification (craft/maint/farm) and mid-build failed work-skill cancellation in StepPreparation.
+    static void MidBuildWorkSkillFailAndCraftSafetyNetWiringChecks()
+    {
+        var daTree = RoslynRules.Parse("AIBrain.DestApproach.cs");
+        var daWorkM = RoslynRules.FindMethod(daTree, "IsDestApproachWorkSkill", "AIBrain");
+        var daCraftM = RoslynRules.FindMethod(daTree, "IsCraftWorkSkill", "AIBrain");
+        var daRunCraftM = RoslynRules.FindMethod(daTree, "IsRunningCraftWorkSkill", "AIBrain");
+
+        var maintTree = RoslynRules.Parse("AIBrain.MaintenanceScript.cs");
+        var maintWorkM = RoslynRules.FindMethod(maintTree, "IsMaintWorkSkill", "AIBrain");
+        var maintRunM = RoslynRules.FindMethod(maintTree, "IsRunningMaintWorkSkill", "AIBrain");
+
+        var farmTree = RoslynRules.Parse("AIBrain.FarmScript.cs");
+        var farmWorkM = RoslynRules.FindMethod(farmTree, "IsFarmWorkSkill", "AIBrain");
+        var farmProbeM = RoslynRules.FindMethod(farmTree, "FarmDestApproachProbe", "AIBrain");
+
+        var prepTree = RoslynRules.Parse("AIBrain.Preparation.cs");
+        var stepPrepM = RoslynRules.FindMethod(prepTree, "StepPreparation", "AIBrain");
+
+        var csTree = RoslynRules.Parse("AIBrain.CraftScript.cs");
+        var csPickM = RoslynRules.FindMethod(csTree, "CraftScriptPick", "AIBrain");
+
+        bool workSkillUnified = RoslynRules.HasCall(daWorkM, "IsCraftWorkSkill")
+            && RoslynRules.HasCall(daWorkM, "IsMaintWorkSkill")
+            && RoslynRules.HasCall(daWorkM, "IsFarmWorkSkill")
+            && RoslynRules.HasCall(daRunCraftM, "IsCraftWorkSkill")
+            && RoslynRules.HasCall(maintRunM, "IsMaintWorkSkill")
+            && RoslynRules.HasCall(farmProbeM, "IsFarmWorkSkill")
+            && daCraftM != null && maintWorkM != null && farmWorkM != null;
+
+        string prepBody = stepPrepM.ToFullString();
+        bool stepPrepCancelOk = RoslynRules.HasCall(stepPrepM, "IsDestApproachWorkSkill")
+            && prepBody.Contains("job.Running.Status == SkillStatus.Failed")
+            && prepBody.Contains("_retryAt = now");
+
+        string csBody = csPickM.ToFullString();
+        bool noCraftSafetyNet = !csBody.Contains("UnseenRetryRev");
+
+        Check(workSkillUnified && stepPrepCancelOk && noCraftSafetyNet,
+            $"W5a-prep-race-ast: unifiedWorkSkill(craft+maint+farm)={workSkillUnified}, stepPrepCancel={stepPrepCancelOk}, noCraftSafetyNet={noCraftSafetyNet}");
     }
 }

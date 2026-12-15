@@ -118,18 +118,34 @@ public static class HeadlessSdk
             if (settings == null) throw new Exception("Mod settings for " + ModName + " not found");
             var settingsType = settings.GetType();
 
-            // Script-only mod: no asset bundles needed.
-            settingsType.GetField("buildBundles").SetValue(settings, false);
-            settingsType.GetField("buildLinux").SetValue(settings, false);
+            bool changed = false;
+            foreach (string name in new[] { "buildBundles", "buildLinux" })
+            {
+                var field = settingsType.GetField(name);
+                if (!(bool)field.GetValue(settings)) continue;
+                field.SetValue(settings, false);
+                changed = true;
+            }
+
             var metaField = settingsType.GetField("metadata");
             var meta = metaField.GetValue(settings);
             var mt = meta.GetType();
-            mt.GetField("skipSafetyChecks").SetValue(meta, true);
-            mt.GetField("accessesExtraAssemblies").SetValue(meta, true);
-            mt.GetField("displayName").SetValue(meta, "AI Player Spike");
-            metaField.SetValue(settings, meta);
-            EditorUtility.SetDirty(settings);
-            AssetDatabase.SaveAssets();
+            if (!(bool)mt.GetField("skipSafetyChecks").GetValue(meta))
+                Debug.LogWarning("[HeadlessSdk] skipSafetyChecks is false in the mod settings.");
+            if (!(bool)mt.GetField("accessesExtraAssemblies").GetValue(meta))
+                Debug.LogWarning("[HeadlessSdk] accessesExtraAssemblies is false in the mod settings.");
+            var displayName = mt.GetField("displayName");
+            if (string.IsNullOrWhiteSpace((string)displayName.GetValue(meta)))
+            {
+                displayName.SetValue(meta, "AI Player Spike");
+                metaField.SetValue(settings, meta);
+                changed = true;
+            }
+            if (changed)
+            {
+                EditorUtility.SetDirty(settings);
+                AssetDatabase.SaveAssets();
+            }
 
             var modsPath = Path.Combine(GamePath, "CoreKeeper_Data", "StreamingAssets", "Mods");
             Directory.CreateDirectory(modsPath);

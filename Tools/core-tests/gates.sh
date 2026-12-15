@@ -10,6 +10,9 @@ TAG="gates"; RUN_UNITY=0
 while [ $# -gt 0 ]; do case "$1" in --unity) RUN_UNITY=1 ;; --tag) TAG="$2"; shift ;; esac; shift; done
 export KG_DATA="${KG_DATA:-$ROOT/Tools/knowledge/data}"
 FAIL=0
+# the tests' temporary folders (Tools/test-tmp.mjs, Tools/travel-tests): the ones under <TEMP>/ck-test-tmp older than 48 hours are removed
+TEST_TMP="$(cygpath -u "${TEMP:-/tmp}")/ck-test-tmp"
+if [ -d "$TEST_TMP" ]; then find "$TEST_TMP" -mindepth 1 -maxdepth 1 -mmin +2880 -exec rm -rf {} + 2>/dev/null; fi
 line() { printf '%-22s %s\n' "$1" "$2"; }
 gate() { # name, ok-regex, command...
   local name="$1" re="$2"; shift 2
@@ -129,6 +132,7 @@ gate gather-limit 'PASS [0-9]+ explicit ceiling owner protocol cases' node "$ROO
 if [ ! -f "$KG_DATA/current.txt" ]; then line prompt-select-facts "WARNING: SKIPPED — no KG data at $KG_DATA, so the three gates above passed WITHOUT their fact-line blocks (set KG_DATA to run them)"; fi
 gate game-open 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/game-open.test.mjs"   # what a report opens of the game knowledge, the lines of what the host named (WARNING inside when the graph has no repair rules)
 if [ -f "$KG_DATA/current.txt" ]; then gate kg-answers 'ANSWER CHECKS OK' node "$ROOT/Tools/knowledge/test/answers.test.mjs"; else line kg-answers "SKIPPED (no KG data at $KG_DATA)"; fi   # facilities without recipes, the description under 'nothing known', repair rules and aliases
+gate kg-names-extra '# pass [1-9][0-9]*' node --test --test-reporter=tap "$ROOT/Tools/knowledge/test/names-extra.test.mjs"
 if [ -f "$KG_DATA/current.txt" ]; then gate kg-words 'WORD CHECKS OK' node "$ROOT/Tools/knowledge/test/words.test.mjs"; else line kg-words "SKIPPED (no KG data at $KG_DATA)"; fi   # 2026-11-12: game names the dump left empty, full set of one material, healing, spacing, cooked dishes
 if [ -f "$KG_DATA/current.txt" ]; then gate kg-gear 'ALL [0-9]+ CHECKS OK' node "$ROOT/Tools/knowledge/test/gear.test.mjs"; else line kg-gear "SKIPPED (no KG data at $KG_DATA)"; fi   # gates-out (2026-11-30): equipment knowledge — effect texts, slots, sets, the comparison search, the visibility rule
 if [ -f "$KG_DATA/current.txt" ]; then gate kg-gear-followup 'ALL [0-9]+ FOLLOWUP CHECKS OK' node "$ROOT/Tools/knowledge/test/gear-followup.test.mjs"; else line kg-gear-followup "SKIPPED (no KG data at $KG_DATA)"; fi   # gates-out: pets, eggs, weapon secondaries on the real graph, closed things stay hidden
@@ -147,11 +151,11 @@ if [ -f "$KG_DATA/current.txt" ]; then
 else
   PC_NON_KG=()
   for f in "$ROOT"/Tools/prompt-compare/test/*.test.mjs; do
-    case "$(basename "$f")" in blind.test.mjs|rebuild.test.mjs) continue ;; esac
+    case "$(basename "$f")" in blind.test.mjs|rebuild.test.mjs|rebuild-9b2.test.mjs) continue ;; esac
     PC_NON_KG+=("$f")
   done
   gate prompt-compare 'PROMPT COMPARE TESTS pass=[1-9][0-9]* fail=0' run_prompt_compare_tests "${PC_NON_KG[@]}"
-  line prompt-compare "WARNING: SKIPPED (blind.test.mjs, rebuild.test.mjs need KG data)"
+  line prompt-compare "WARNING: SKIPPED (blind.test.mjs, rebuild.test.mjs, rebuild-9b2.test.mjs need KG data)"
 fi
 gate protocol 'CHECKS OK' node "$ROOT/Tools/ai-bridge/test/protocol.test.mjs"
 gate fake-bridge 'SELFTEST OK' node "$ROOT/Tools/ai-bridge/test/fake-bridge.mjs" selftest

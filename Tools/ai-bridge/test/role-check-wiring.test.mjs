@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -60,7 +61,7 @@ export default async function (system, turn, ms, o) {
   return j({ verdict: '가능', can: '', why: 'farm 목표로 한다' });
 }`);
 
-const PORT = 8396, LOGS = path.join(T, 'logs');
+const PORT = await new Promise((res, rej) => { const s = net.createServer(); s.unref(); s.on('error', rej); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); }), LOGS = path.join(T, 'logs');
 let child = null, outText = '';
 async function start(env = {}) {
   outText = '';
@@ -84,8 +85,20 @@ function post(body) {
 }
 const jlf = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const calls = () => jlf(path.join(T, 'calls.jsonl')), checksOf = () => jlf(path.join(T, 'checks.jsonl')), jl = (f) => jlf(path.join(LOGS, f));
-const host = (text) => ({ trigger: 'host_said', host_order: { id: 1, text, ago_s: 2, state: '받음' }, host_orders_open: [] });
-const rep = (member, rid, report = {}) => ({ member, world: W, report_id: rid, goal_rev: 1, report: { trigger: 'periodic', me: { hp: '100/100', tile: '0,0' }, last_answer_rejected: null, ...report } });
+const host = (text) => ({ wake: { trigger: 'host_said' }, state: { work: { host_orders: [{ id: 1, text, ago_s: 2, state: '받음', active: true }] } } });
+const rep = (member, rid, report = {}) => ({
+  member, world: W, report_id: rid, goal_rev: 1,
+  report: {
+    wake: { trigger: 'periodic', ...(report.wake || {}) },
+    timeline: report.timeline || [],
+    state: {
+      work: report.state?.work || {},
+      body: { me: { hp: '100/100', tile: '0,0' }, ...(report.state?.body || {}) },
+      world: report.state?.world || {},
+    },
+    recent: report.recent || {},
+  },
+});
 // one decision: the reply, the member CLI's calls of it, the checker's calls of it
 async function ask(member, rid, report) {
   const n = calls().length, k = checksOf().length, out = await post(rep(member, rid, report));

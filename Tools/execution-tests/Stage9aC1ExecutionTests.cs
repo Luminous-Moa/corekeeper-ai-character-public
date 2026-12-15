@@ -20,7 +20,7 @@ internal static class Stage9aC1ExecutionTests
         var droppedStep = new PlanStep("gather", "CopperOre", 5);
         AIPlanner.Cur.PlanDrop.Set("plan", 3, new List<PlanStep> { droppedStep }, null, null, "llm:a#3");
         AIPlanner.AddEventRecord(EventRecord.PlanDropped("plan", new List<StepRefFact> { StepRefFact.Of(droppedStep) }, -1, null, StepRefFact.None, "llm:a#3", 3, AIPlanner.UnixNowForTest, AIBrain.GoalRevision), force: true);
-        AIPlanner.Cur._rejected = "이전 계획 거절 사유";
+        AIPlanner.Cur._fullRejected = new RejectedAnswerFact { Reason = "이전 계획 거절 사유", Unix = AIPlanner.UnixNowForTest, ReportId = 3, TimelineSeq = AITimelineSeq.Next() };
         AIPlanner.AddEventRecord(EventRecord.PlanCut(1, 3, AIPlanner.UnixNowForTest, AIBrain.GoalRevision), force: true);
     }
 
@@ -56,22 +56,21 @@ internal static class Stage9aC1ExecutionTests
             using (var doc = JsonDocument.Parse(reportJson))
             {
                 var root = doc.RootElement;
-                var evArr = root.GetProperty("events");
-                var evLines = new List<string>();
-                for (int i = 0; i < evArr.GetArrayLength(); i++) evLines.Add(evArr[i].GetString());
+                var evLines = TestExecInputs.TimelineEventTexts(root);
+                var hostStops = TestExecInputs.TimelineItems(root, "host_stop");
                 bool hasP = evLines.Exists(s => s.Contains("base"));
                 bool hasDropEv = evLines.Exists(s => s.Contains("빠진 단계"));
                 bool hasCutEv = evLines.Exists(s => s.Contains("1단계까지만"));
-                bool hasStopR = evLines.Exists(s => s.Contains("/ai stop"));
+                bool hasStopR = hostStops.Count == 1 && hostStops[0].GetRawText().Contains("/ai stop");
                 bool hasR2 = evLines.Exists(s => s.Contains("forced-while-off"));
                 bool noQ = !evLines.Exists(s => s.Contains("outpost"));
-                bool rejectedIsNull = root.GetProperty("last_answer_rejected").ValueKind == JsonValueKind.Null
-                    && reportJson.EndsWith(",\"last_answer_rejected\":null}", StringComparison.Ordinal);
-                bool planDroppedOmitted = !root.TryGetProperty("plan_dropped", out _) && !reportJson.Contains("\"plan_dropped\"");
+                bool noRejected = TestExecInputs.TimelineAnswerRejected(root) == null;
+                var work = TestExecInputs.WorkOf(root);
+                bool planDroppedOmitted = !work.TryGetProperty("plan", out var planEl) || !planEl.TryGetProperty("dropped", out _);
                 check(clearedOnDisable && qSeq == 0 && r2Seq > 0
                       && hasP && hasDropEv && hasCutEv && hasStopR && hasR2 && noQ
-                      && rejectedIsNull && planDroppedOmitted && AIPlanner.Cur.ChestHostEvent,
-                    "S9A-C1 V1/V4/N6 Path 1 (/ai stop -> resume): preserves P/PlanDropped/PlanCut/stop/R2, blocks off-time Q, omits plan_dropped and emits last_answer_rejected:null in sent JSON");
+                      && noRejected && planDroppedOmitted && AIPlanner.Cur.ChestHostEvent,
+                    "S9A-C1 V1/V4/N6 Path 1 (/ai stop -> resume): preserves P/PlanDropped/PlanCut/host_stop/R2, blocks off-time Q, omits plan.dropped and answer_rejected in 4-zone JSON");
             }
         }
 
@@ -92,15 +91,15 @@ internal static class Stage9aC1ExecutionTests
             using (var doc = JsonDocument.Parse(reportJson))
             {
                 var root = doc.RootElement;
-                var evArr = root.GetProperty("events");
-                var evLines = new List<string>();
-                for (int i = 0; i < evArr.GetArrayLength(); i++) evLines.Add(evArr[i].GetString());
-                bool hasAll = evLines.Exists(s => s.Contains("빠진 단계")) && evLines.Exists(s => s.Contains("1단계까지만")) && evLines.Exists(s => s.Contains("/ai goal 없음"));
-                bool planDroppedOmitted = !root.TryGetProperty("plan_dropped", out _) && !reportJson.Contains("\"plan_dropped\"");
-                bool rejectedIsNull = root.GetProperty("last_answer_rejected").ValueKind == JsonValueKind.Null
-                    && reportJson.EndsWith(",\"last_answer_rejected\":null}", StringComparison.Ordinal);
-                check(cleared && hasAll && planDroppedOmitted && rejectedIsNull,
-                    "S9A-C1 N6 /ai goal 없음 (ClearGoal -> Disable): sent JSON preserves events, omits plan_dropped, and emits last_answer_rejected:null");
+                var evLines = TestExecInputs.TimelineEventTexts(root);
+                var hostStops = TestExecInputs.TimelineItems(root, "host_stop");
+                bool hasAll = evLines.Exists(s => s.Contains("빠진 단계")) && evLines.Exists(s => s.Contains("1단계까지만"))
+                    && hostStops.Count == 1;
+                var work = TestExecInputs.WorkOf(root);
+                bool planDroppedOmitted = !work.TryGetProperty("plan", out var planEl) || !planEl.TryGetProperty("dropped", out _);
+                bool noRejected = TestExecInputs.TimelineAnswerRejected(root) == null;
+                check(cleared && hasAll && planDroppedOmitted && noRejected,
+                    "S9A-C1 N6 /ai goal 없음 (ClearGoal -> Disable): 4-zone JSON preserves events/host_stop, omits plan.dropped and answer_rejected");
             }
         }
 
@@ -119,16 +118,14 @@ internal static class Stage9aC1ExecutionTests
             using (var doc = JsonDocument.Parse(reportJson))
             {
                 var root = doc.RootElement;
-                var evArr = root.GetProperty("events");
-                var evLines = new List<string>();
-                for (int i = 0; i < evArr.GetArrayLength(); i++) evLines.Add(evArr[i].GetString());
-                bool rejectedIsNull = root.GetProperty("last_answer_rejected").ValueKind == JsonValueKind.Null
-                    && reportJson.EndsWith(",\"last_answer_rejected\":null}", StringComparison.Ordinal);
-                bool planDroppedOmitted = !root.TryGetProperty("plan_dropped", out _) && !reportJson.Contains("\"plan_dropped\"");
+                var evLines = TestExecInputs.TimelineEventTexts(root);
+                bool noRejected = TestExecInputs.TimelineAnswerRejected(root) == null;
+                var work = TestExecInputs.WorkOf(root);
+                bool planDroppedOmitted = !work.TryGetProperty("plan", out var planEl) || !planEl.TryGetProperty("dropped", out _);
                 bool priorEventsKept = evLines.Exists(s => s.Contains("빠진 단계")) && evLines.Exists(s => s.Contains("1단계까지만"));
                 bool orderHasChatSeq = AIPlanner.Orders.Latest != null && AIPlanner.Orders.Latest.ChatSeq == 77 && AIPlanner.Orders.Latest.Line == "chat#77";
-                check(clearedEarly && rejectedIsNull && planDroppedOmitted && priorEventsKept && orderHasChatSeq,
-                    "S9A-C1 N6 Disable early-return (!Auto && Delivery==null) clears PlanDrop/_rejected before return and follow-up host_said sent JSON reflects it");
+                check(clearedEarly && noRejected && planDroppedOmitted && priorEventsKept && orderHasChatSeq,
+                    "S9A-C1 N6 Disable early-return (!Auto && Delivery==null) clears PlanDrop/_rejected before return and follow-up host_said 4-zone JSON reflects it");
             }
         }
 
@@ -137,6 +134,7 @@ internal static class Stage9aC1ExecutionTests
         {
             Harness.Reset();
             AIPlanner.Auto = true;
+            AIPlanner.Cur.Plan.Set("llm:a#3", new List<PlanStep> { new PlanStep("gather", "Wood", 5) });
             SeedPlanDropAndRejected(w, p);
             AIPlanner.NoteChestHostEvent();
             AIPlanner.Cur._down = "bridge 503";
@@ -150,13 +148,14 @@ internal static class Stage9aC1ExecutionTests
             using (var doc = JsonDocument.Parse(reportJson))
             {
                 var root = doc.RootElement;
+                var work = TestExecInputs.WorkOf(root);
                 bool preserved = AIPlanner.Auto
                     && AIPlanner.Cur.PlanDrop.Has
-                    && root.TryGetProperty("plan_dropped", out var pdEl) && pdEl.ValueKind == JsonValueKind.Object
-                    && root.GetProperty("last_answer_rejected").GetString() == "이전 계획 거절 사유"
+                    && work.TryGetProperty("plan", out var planEl) && planEl.TryGetProperty("dropped", out var pdEl) && pdEl.ValueKind == JsonValueKind.Object
+                    && TestExecInputs.TimelineAnswerRejected(root) == "이전 계획 거절 사유"
                     && AIPlanner.Cur.ChestHostEvent;
                 check(preserved && backoffReset,
-                    "S9A-C1 V4/N6 Path 2 (already Auto re-enable): preserves plan_dropped/_rejected/ChestHostEvent in sent JSON and resets backoff");
+                    "S9A-C1 V4/N6 Path 2 (already Auto re-enable): preserves plan.dropped/answer_rejected/ChestHostEvent in 4-zone JSON and resets backoff");
             }
         }
 
@@ -191,15 +190,13 @@ internal static class Stage9aC1ExecutionTests
             using (var doc = JsonDocument.Parse(reportJson))
             {
                 var root = doc.RootElement;
-                var evArr = root.GetProperty("events");
-                var evLines = new List<string>();
-                for (int i = 0; i < evArr.GetArrayLength(); i++) evLines.Add(evArr[i].GetString());
+                var evLines = TestExecInputs.TimelineEventTexts(root);
                 check(!AIPlanner.Cur.JoinStart.Owed && AIPlanner.Auto && AIPlanner.Calls == 1 && !AIPlanner.Pending
                       && !AIPlanner.Cur.PlanDrop.Has
-                      && root.GetProperty("last_answer_rejected").ValueKind == JsonValueKind.Null
+                      && TestExecInputs.TimelineAnswerRejected(root) == null
                       && evLines.Exists(s => s.Contains("pre-join-forced"))
                       && evLines.FindAll(s => s == AIJoinStart.Event).Count == 1,
-                    "S9A-C1 V4 Path 4 (Reset -> JoinStart Go.OnAndReport): preserves pre-join forced event and SessionJoinStarted with clean PlanDrop/_rejected");
+                    "S9A-C1 V4 Path 4 (Reset -> JoinStart Go.OnAndReport): preserves pre-join forced event and SessionJoinStarted with clean PlanDrop/answer_rejected");
             }
         }
 

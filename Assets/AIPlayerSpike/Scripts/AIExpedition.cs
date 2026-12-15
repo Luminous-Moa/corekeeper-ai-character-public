@@ -32,7 +32,6 @@ public static class AIExpedition
         public AIGoal Goal;
         public readonly ExpeditionLedger Ledger = new ExpeditionLedger();
         public readonly List<string> Opportunities = new List<string>();
-        public readonly List<string> OpportunityDescriptions = new List<string>();
         public readonly Dictionary<AIGoal, long> GoalStarts = new Dictionary<AIGoal, long>();
         public readonly Dictionary<AIGoal, StepLoss> GoalLoss = new Dictionary<AIGoal, StepLoss>();   // 잃은 광석: a down's loss of the step's gain, until it comes back
         public AICandidate Current, Suspended;
@@ -448,16 +447,21 @@ public static class AIExpedition
         }
         var browseable = list.FindAll(c => query.Contains(c.key) && c.kind != "gather_group" && c.kind != "continue"
             && c.entity == Entity.Null && c.life == null && !goalDirect.Contains(c) && !(KeepGoalDirect && c.progress) && !c.pathBlocker   // D16: a cell blocking the goal's way stays direct
-            && !(c.progress && (s.Goal.kind == GoalKind.Goto || s.Goal.kind == GoalKind.Home || s.Goal.kind == GoalKind.Grave)));   // 실기 D9: the walk to the own grave stays direct
+            && !(c.progress && (s.Goal.kind == GoalKind.Goto || s.Goal.kind == GoalKind.Home || s.Goal.kind == GoalKind.Grave || s.Goal.kind == GoalKind.Hunt)));   // destination walks stay direct
         list.RemoveAll(c => browseable.Contains(c));
         return browseable;
     }
+
+    // The label a choice is registered with: its own label, else its item (or its kind's word) and cell.
+    internal static string TargetLabelOf(AICandidate c) =>
+        !string.IsNullOrEmpty(c.targetLabel) ? c.targetLabel
+        : ExpeditionQuery.StructLabel(c.itemId != ObjectID.None ? c.itemId.ToString() : AIChoiceHead.Verb(c.kind, ""), c.tile.x, c.tile.y, c.toolShort);
 
     public static List<AICandidate> Compose(World server, Entity player, AIObservation o, List<AICandidate> list, ExpeditionQuery query = null, bool travelMoving = false)
     {
         Observe(server, player); var s = Sync();
         {
-            s.Opportunities.Clear(); s.OpportunityDescriptions.Clear(); s.HiddenVisible.Clear();
+            s.Opportunities.Clear(); s.HiddenVisible.Clear();
             s.ObservedItems.Clear();   // N13
             foreach (var c in list)
                 if (Gather(c) && c.itemId == ObjectID.None && (c.resources == null || c.resources.Length == 0) && c.key != null)
@@ -485,9 +489,9 @@ public static class AIExpedition
                 {
                     bool isGather = Gather(candidate);
                     query.Add(candidate.key, isGather ? "gather" : "travel", isGather ? candidate.itemId.ToString() : candidate.kind,
-                        candidate.tile.x, candidate.tile.y, candidate.desc, null,
+                        candidate.tile.x, candidate.tile.y, TargetLabelOf(candidate), null,
                         isGather ? SourceKindOf(candidate.kind) : "",
-                        isGather ? YieldNamesOf(candidate.gives) : null);
+                        isGather ? YieldNamesOf(candidate.gives) : null, candidate.toolShort);
                 }
         }
         if (query.Owner != AIAgent.Cur.Id || query.World != s.World || query.GoalRevision != AIGoals.GoalRevision)
@@ -527,9 +531,7 @@ public static class AIExpedition
             var opportunityFacts = new HashSet<string>(StringComparer.Ordinal);
             foreach (var c in list) if (Gather(c))
             {
-                bool any = false;
-                foreach (var fact in ResourceIds(c)) if (opportunityFacts.Add(fact)) { s.Opportunities.Add(fact); any = true; }
-                if (any) s.OpportunityDescriptions.Add(c.desc);
+                foreach (var fact in ResourceIds(c)) if (opportunityFacts.Add(fact)) s.Opportunities.Add(fact);
                 var yields = YieldNamesOf(c.gives);
                 if (c.kind == "gather_group" && c.gather != null)
                 {
@@ -555,18 +557,13 @@ public static class AIExpedition
                 if (target.Branch == "gather" && !concreteKeys.Contains(target.Key))
                 {
                     string fact = target.Item + "@" + target.X + "," + target.Y;
-                    if (opportunityFacts.Add(fact))
-                    {
-                        s.Opportunities.Add(fact);
-                        s.OpportunityDescriptions.Add(target.Description + " · 관측한 대상, 경로·실행 조건은 대상 선택 후 확인");
-                    }
+                    if (opportunityFacts.Add(fact)) s.Opportunities.Add(fact);
                     RecordObserved(target.Item, target.SourceKind, target.X, target.Y, target.Yields);
                 }
             s.Opportunities.Sort(StringComparer.Ordinal);
         }
         list.RemoveAll(c => AIGathering.LimitReason(server, player, c) != null);
-        // 사실 수정 2026-11-09: a walk whose stand tile is reached is over (the live options there say the state now); the
-        // resume text says how old the suspended description is
+        // 사실 수정 2026-11-09: a walk whose stand tile is reached is over (the live options there say the state now)
         if (s.Suspended != null && ExpeditionResumeText.WalkArrived(s.Suspended.kind, s.Suspended.digWall, s.Suspended.tile.x, s.Suspended.tile.y, o.pos.x, o.pos.z))
         { AIPlayerSpikeMod.Log($"EXPEDITION: suspended walk to ({s.Suspended.tile.x},{s.Suspended.tile.y}) already reached; no resume choice"); s.Suspended = null; AIWayLayer.Facts.ClearResume(); }
         if (s.Suspended != null && AIActions.Stale(server, player, s.Suspended) == null && !list.Exists(c => c.key == "expedition_resume"))
@@ -575,7 +572,7 @@ public static class AIExpedition
             var target = TargetOf(s.Suspended, s.SuspendedAt);
             var way = AIWayLayer.Facts.WayTo(server, player, s.Suspended, now);
             AIWayLayer.Facts.StoreResume(server, player, target, way, now);
-            list.Add(new AICandidate { kind = "expedition_resume", key = "expedition_resume", resume = s.Suspended, progress = true, desc = ExpeditionResumeText.Desc(target, way, now - s.SuspendedAt) });
+            list.Add(new AICandidate { kind = "expedition_resume", key = "expedition_resume", resume = s.Suspended, progress = true });
         }
         var browseable = LeaveDirect(server, o, list, query, s);
         // items of visible targets left off the direct surface (visible gather leaves and the deferred
@@ -902,7 +899,6 @@ public static class AIExpedition
             + "; 귀환 맥락 " + s.ReturnContext + "; 다음 작업 " + PlanText()
             + "; 상위 판단·재량 조건 " + ExpeditionReportText.Guidance(s.UpperGuidance, Time.realtimeSinceStartup - s.UpperGuidanceAt, s.UpperGuidanceRev == AIGoals.GoalRevision, s.UpperGuidanceStep)   // ②
             + "; 원정 채집 작업 기록 " + ExpeditionReportText.Work(currentWork, earlier)
-            + "; 명시 수량 조건 " + string.Join(" / ",limits) + "; 실행 경계 " + s.LimitFacts + "; 조건 소유 확인 " + s.LimitOwnerError
-            + "; 마지막 현장 관측(" + s.LastLocation + ", 이후 상태는 재확인) " + string.Join(" / ", s.OpportunityDescriptions);
+            + "; 명시 수량 조건 " + string.Join(" / ",limits) + "; 실행 경계 " + s.LimitFacts + "; 조건 소유 확인 " + s.LimitOwnerError;
     }
 }

@@ -66,17 +66,7 @@ public static partial class AIShare
         var m = M; string me = AIAgent.Cur.Name;
         if (!m.Placed || w == null || !InMainBase(m.X, m.Y)) return res;
         var r = Bag; var pl = AIPlanner.Cur;
-        string src = wait ? "" : r.T3Source;
-        var rest = wait ? new List<PlanStep>() : r.T3Rest;
-        var taken = AIShareRules.MergeTaken(wait ? null : r.T3Taken, r.GoalKept.Kept);   // 기지 선택 실기 결함 1·2: the ended goal's too, in T3 and ⑥
-        var walk = !wait && src != "" && m.Walk != null && m.Walk.PlanSource == src ? m.Walk : null;
-        HashSet<string> named = null;
-        if (walk == null && rest.Count > 0)
-        {
-            named = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var step in rest) if (step?.Item != null) named.Add(step.Item);
-        }
-        var needs = new TidyBagNeeds(rest, walk, taken, named);
+        var needs = TidyIdleNeeds(wait, out string src);
         var items = ReadTidyItems(w, p, needs, on: true, keepCarried: true);
         StashOn(items, src, AIShareRules.TidyAt.Idle, null);
         var main = AIShareBases.Main(SharedBases());
@@ -94,6 +84,24 @@ public static partial class AIShare
             else { r.RowsSig = sig; if (sig != "") AIPlayerSpikeMod.Log($"SHARE {me}: tidy T3: {sig}"); }
         }
         return res;
+    }
+
+    // what T3 / ⑥ keep in the bag: T3 the stopped plan's rest (its walk record, else the names of its steps) and its takes; both the
+    // ended goal's takes; ⑥ has no plan
+    private static TidyBagNeeds TidyIdleNeeds(bool wait, out string src)
+    {
+        var r = Bag; var m = M;
+        src = wait ? "" : r.T3Source;
+        var rest = wait ? new List<PlanStep>() : r.T3Rest;
+        var taken = AIShareRules.MergeTaken(wait ? null : r.T3Taken, r.GoalKept.Kept);   // 기지 선택 실기 결함 1·2: the ended goal's too, in T3 and ⑥
+        var walk = !wait && src != "" && m.Walk != null && m.Walk.PlanSource == src ? m.Walk : null;
+        HashSet<string> named = null;
+        if (walk == null && rest.Count > 0)
+        {
+            named = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var step in rest) if (step?.Item != null) named.Add(step.Item);
+        }
+        return new TidyBagNeeds(rest, walk, taken, named);
     }
 
     // an idle tidy errand (T3 or ⑥) was applied: its words for me.bag_tidy until it ends
@@ -134,6 +142,7 @@ public static partial class AIShare
     internal static string CaptureBagTidyDoing()
     {
         if (!AITestSwitches.ChestSortActive) return "";
+        if (AIQuickStack.BusyNow) return AIQuickStackRules.DoingText;
         return Bag.Doing ?? "";
     }
     static string Tile(string where) => AIPlanCode.TileOf(where, out int x, out int y) ? $"{x},{y}" : where ?? "";

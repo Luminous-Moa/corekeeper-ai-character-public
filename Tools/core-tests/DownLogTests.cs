@@ -235,7 +235,7 @@ public static class DownLogTests
             bool noIo(string s) => s != "" && !s.Contains("File.") && !s.Contains("AIFileFlags") && !s.Contains("Directory.") && !s.Contains("CharDir");
             Program.Check(noIo(recent.Substring(0, Math.Max(0, recent.IndexOf("public static void LoadDowns(")))) && recent.Contains("if (log != null) return log.Recent(n);")
                 && noIo(near) && near.Contains("foreach (var kv in log.Counts())") && near.Contains("S._downsNear[id] = c + kv.Value;")
-                && down.Contains("DownLogFor(w)?.Add(built.Entry, built.DiskLine, AIRecords.Writer, m => AIPlayerSpikeMod.Log(m));") && !down.Contains("File.AppendAllText"),
+                && down.Contains("DownLogFor(w)?.Add(built.Entry, built.DiskLine, AIRecords.Writer, out downId, m => AIPlayerSpikeMod.Log(m), timelineSeq: downSeq, goalText: downGoal);") && !down.Contains("File.AppendAllText"),
                 "DL6a. RecentDowns and DownsNear read the lines in memory (no File / Directory / AIFileFlags / CharDir); a down's line goes through AIDownLog.Add to the record writer");
             Program.Check(recent.Contains("AIRecords.WaitPath(p, \"deaths.log load\");") && recent.Contains("log = AIDownLog.LoadOrEmpty(p, AIDownLog.ReadFile, out err);")
                 && mem.Contains("AIVitals.LoadDowns(w);") && mem.IndexOf("AIVitals.LoadDowns(w);") > mem.IndexOf("MigrateLegacy(w);")

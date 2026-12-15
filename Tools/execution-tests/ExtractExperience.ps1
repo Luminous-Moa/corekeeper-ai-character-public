@@ -16,15 +16,19 @@ foreach ($decl in @(
     'private static ExpEndExtra EndExtra\(', 'private static string WorkArea\(',
     'public static void OnReset\(', 'private static ExpRecorder RecHeld\(',
     'private static ExpRecorder FacilityRecorder\(', 'internal static ExpRun FacilityRun\(',
+    'internal static string CurrentOpenRunId\(', 'internal static void ChestOk\(',
+    'private static void EnsureTrackWorld\(', 'private static string FacilityWorkKeyOf\(',
+    'internal static void NoteFacilityNoPath\(', 'internal static bool TryFindLiveFacilityNoPath\(',
+    'internal static long CurrentFailToken\(', 'internal static ReportFailRefSnapshot SnapshotFailRefs\(',
     'internal static void FacilityOk\(', 'internal static ExpRun OpenRun\(',
-    'internal static void Act\(', 'private static void ActFailed\(',
+    'internal static long Act\(', 'private static void ActFailed\(',
     'public static void Order\(', 'private static List<string> HostEnts\(', 'private static string Place\(',
     'private static string AboutJson\(', 'public static void PlanResult\(', 'private static void PlanResultRecord\('))
 {
     $experience += Get-Member $experienceLines $decl 'AIExperience member'
 }
 $experience += "}`npublic static partial class AIActLog {`n"
-$experience += Get-SourceMembers 'AIActLog' @('public static bool On\b', 'internal static void FacilityBlocked\(', 'public static bool WriteNow\(')
+$experience += Get-SourceMembers 'AIActLog' @('public static bool On\b', 'sealed class Held\b', 'public static void Hold\(', 'public static void FlushRunning\(', 'static void Write\(', 'internal static \(int id, int x, int y\) EffectiveFacilityWay\(', 'internal static void FacilityBlocked\(', 'internal static long FacilityBlockedId\(', 'public static bool WriteNow\(', 'internal static bool WriteNowId\(')
 $experience += "}`npublic static partial class AIBrain {`n"
 $experience += Get-SourceMembers 'AIBrain' @('public static void HandleGoalCommand\(')
 $experience += "}`npublic static partial class AIBody {`n    internal static void StopCommandForTest(World server, Entity player) {`n"
@@ -33,8 +37,8 @@ $ordersStart = $commands.IndexOf('int[] stopOrders = AIPlanner.CarriedIds(AIBrai
 $ordersEnd = $commands.IndexOf('AIBrain.SalvTakeHostStop();', $ordersStart)
 if ($ordersStart -lt 0 -or $ordersEnd -lt 0) { throw 'Actual /ai stop order capture or post-clear boundary changed' }
 $stopOrders = $commands.Substring($ordersStart, $ordersEnd - $ordersStart)
-if ($stopOrders -notmatch '(?s)AIPlanner\.Disable\("/ai stop".*AIBrain\.ClearGoal\(new GoalEnd\("/ai stop"') {
-    throw 'Actual /ai stop sequence changed. Capture the order ids before Disable, then clear the goal'
+if ($stopOrders -notmatch '(?s)long stopCauseSeq = AITimelineSeq\.Next\(\);.*AIPlanner\.Disable\("/ai stop".*AIBrain\.ClearGoal\(new GoalEnd\("/ai stop"') {
+    throw 'Actual /ai stop sequence changed. Capture the order ids and stopCauseSeq before Disable, then clear the goal'
 }
 $experience += $stopOrders + "`n    }`n}`n"
 Set-Content -LiteralPath (Join-Path $generated 'Experience.cs') -Value $experience -Encoding utf8

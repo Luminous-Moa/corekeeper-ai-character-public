@@ -17,11 +17,12 @@ public static class CraftScriptTests
     public static void Run()
     {
         AIBrain.CheckScriptPicks("craft");
-        Program.Check(AIStepScripts.Rules.Count == 5 && AIStepScripts.Rules[1] == CraftStepRules.It && AIStepScripts.Rules[2] == MoveStepRules.It && AIStepScripts.Rules[3] == FarmStepRules.It && AIStepScripts.Rules[4] == MaintenanceStepRules.It && CraftStepRules.It.Area == "craft"
-            && AIStepScripts.For(GoalKind.Craft) == CraftStepRules.It && AIStepScripts.For(GoalKind.Give) == CraftStepRules.It && AIStepScripts.For(GoalKind.Hold) == CraftStepRules.It
-            && AIStepScripts.For(GoalKind.Gather) == GatherStepRules.It && AIStepScripts.For(GoalKind.Explore) == MoveStepRules.It && AIStepScripts.For(GoalKind.Goto) == MoveStepRules.It && AIStepScripts.For(GoalKind.Grave) == MoveStepRules.It && AIStepScripts.For(GoalKind.Follow) == MoveStepRules.It && AIStepScripts.For(GoalKind.Maintenance) == MaintenanceStepRules.It
-            && AIStepScripts.For(GoalKind.Cook) == CraftStepRules.It && AIStepScripts.For(GoalKind.Farm) == FarmStepRules.It
-            && Enum.GetValues(typeof(GoalKind)).Cast<GoalKind>().Where(k => k != GoalKind.None && k != GoalKind.Free).All(k => AIStepScripts.For(k) != null),
+        Func<GoalKind, string> owner = StepAreaWiringTests.OwnerOf;
+        Program.Check(StepAreaWiringTests.AreaNames().Take(5).SequenceEqual(new[] { "gather", "craft", "move", "farm", "maintenance" })
+            && owner(GoalKind.Craft) == "craft" && owner(GoalKind.Give) == "craft" && owner(GoalKind.Hold) == "craft"
+            && owner(GoalKind.Gather) == "gather" && owner(GoalKind.Explore) == "move" && owner(GoalKind.Goto) == "move" && owner(GoalKind.Grave) == "move" && owner(GoalKind.Follow) == "move" && owner(GoalKind.Maintenance) == "maintenance"
+            && owner(GoalKind.Cook) == "craft" && owner(GoalKind.Farm) == "farm"
+            && Enum.GetValues(typeof(GoalKind)).Cast<GoalKind>().Where(k => k != GoalKind.None && k != GoalKind.Free).All(k => owner(k) != ""),
             "frame: 5 areas in order (gather, craft, move, farm, maintenance) own every real GoalKind");
         FacilityAccess(); Craft(); Smelt(); Place(); Chest(); Give(); Equip(); Clocks(); Interrupts(); Iface(); Wiring(); Cook();
     }
@@ -390,6 +391,29 @@ public static class CookWorkScene
         Program.Check(new CraftScriptState(1).Decide(new List<CraftRow>(), prep, P).FacilityAccess, "pinned recipe with no route");
         prep.MaterialShort = true;
         Program.Check(!new CraftScriptState(1).Decide(new List<CraftRow>(), prep, P).FacilityAccess, "shortage wins over route");
+
+        foreach (var chestStep in new[] { GoalKind.Store, GoalKind.Take })
+        {
+            var errNoWay = F(chestStep, 1); errNoWay.ErrandFailed = true; errNoWay.ChestNoWay = true; errNoWay.ChestNote = "가지 못함";
+            var pErrNoWay = new CraftScriptState(1).Decide(new List<CraftRow>(), errNoWay, P);
+            Program.Check(pErrNoWay.Blocked && pErrNoWay.FacilityAccess && pErrNoWay.MoveBlocked && pErrNoWay.WorkWay == default,
+                "chest errand WalkBlocked sets FacilityAccess: " + chestStep);
+
+            var errOther = F(chestStep, 1); errOther.ErrandFailed = true; errOther.ChestNoWay = false; errOther.ChestNote = "품목 부족 또는 가득 참";
+            var pErrOther = new CraftScriptState(1).Decide(new List<CraftRow>(), errOther, P);
+            Program.Check(pErrOther.Blocked && !pErrOther.FacilityAccess && !pErrOther.MoveBlocked,
+                "chest errand non-walk failure leaves FacilityAccess false: " + chestStep);
+
+            var noCandNoWay = F(chestStep, 1); noCandNoWay.ChestNoWay = true; noCandNoWay.ChestNote = "가는 길 없음";
+            var pNoCandNoWay = new CraftScriptState(1).Decide(new List<CraftRow>(), noCandNoWay, P);
+            Program.Check(pNoCandNoWay.Blocked && pNoCandNoWay.FacilityAccess && pNoCandNoWay.MoveBlocked && pNoCandNoWay.WorkWay == default,
+                "chest no-candidate route failure sets FacilityAccess: " + chestStep);
+
+            var noCandFull = F(chestStep, 1); noCandFull.ChestNoWay = false; noCandFull.ChestNote = "빈 칸 없음";
+            var pNoCandFull = new CraftScriptState(1).Decide(new List<CraftRow>(), noCandFull, P);
+            Program.Check(pNoCandFull.Blocked && !pNoCandFull.FacilityAccess,
+                "chest no-candidate full/missing leaves FacilityAccess false: " + chestStep);
+        }
     }
 
     static void Craft()
@@ -658,12 +682,12 @@ public static class CookWorkScene
 
     static void Iface()
     {
-        var st = (CraftScriptState)CraftStepRules.It.NewState(3);
+        var st = new CraftScriptState(3);
         var rows = new List<CraftRow> { R(CraftRole.Give, "give:x") };
         var f = F(GoalKind.Give, 0); f.RecipientVisible = false;
-        var p = CraftStepRules.It.Pick(rows, f, st);
-        Program.Check(p is CraftPick cp && cp.Blocked && CraftStepRules.It.BlockedWhy(st, p) == cp.BlockedWhy && CraftStepRules.It.BlockedWhy(st, new CraftPick()) == null,
-            "frame: IStepRules.Pick / BlockedWhy of the ① rules");
+        var p = st.Decide(rows, f, P);
+        Program.Check(p.Blocked && !new CraftPick().Blocked,
+            "state: the ① rules' Decide marks a give with no recipient in view blocked (its BlockedWhy is what goes upward); a new pick is not blocked");
     }
 
     static string Src(string f) => Repo.Read(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", f));
@@ -689,7 +713,7 @@ public static class CookWorkScene
         string allNonCraft = string.Join("\n", allCs.Where(f => !f.EndsWith("AIBrain.CraftScript.cs")).Select(File.ReadAllText));
         string allNonBlocked = string.Join("\n", allCs.Where(f => !f.EndsWith("AIBrain.CraftScript.cs") && !f.EndsWith("AIBrain.FarmScript.cs") && !f.EndsWith("AIBrain.MaintenanceScript.cs")).Select(File.ReadAllText));
         Program.Check(!allNonBlocked.Contains("AIGoals.EndBlocked(") && !allNonCraft.Contains("AIInventory.ScriptDropRows(") && !allNonCraft.Contains("AIInventoryMenu.ScriptDirectLeaf(") && !allNonCraft.Contains("AIInventoryMenu.ScriptChestErrand(")
-            && cs.Contains("AIGoals.EndBlocked(server, player, now, why, d.BlockedKind, againN, again, d.MoveBlocked, d.RelatedItems);") && cs.Contains("SCRIPT-BLOCKED step='") && cs.Contains("recheck=none area=craft"),
+            && cs.Contains("AIGoals.EndBlocked(server, player, now, why, d.BlockedKind, againN, again, d.MoveBlocked, d.RelatedItems") && cs.Contains("SCRIPT-BLOCKED step='") && cs.Contains("recheck=none area=craft"),
             "wiring: AIGoals.EndBlocked is called only from craft/farm script wiring and craft-loaded rows only from ① wiring; the blocked line says recheck=none");
         Program.Check(goals.Contains("var x = EndIn(StepPath.ExecBlocked, why, BlockedWhy + \": \" + why);") && goals.Contains("EndGoal(server, player, now, x, EndOrder.ClearStopReport,"),
             "blocked end: the step ends not done through EndGoal (the plan's give-first and its report follow in AIPlanner.OnGoalEnded), trigger goal_stalled");

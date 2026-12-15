@@ -45,6 +45,10 @@ public static partial class AIBrain
         public DirectEndKind DirectEnd;
         public string DirectEndReason = "";
         public string DirectSupplyWhy = "";
+        // a look / sort_chest goal's chest, picked once for its goal revision (DirectChestPin), and how many of its walks a fight,
+        // a hazard step or a meal cut in that revision
+        public int ChestPinRev = -1; public int2 ChestPinTile;
+        public int DirectInterruptsRev = -1, DirectInterrupts;
     }
     // the keys of the rows this build loaded (2-6, per build, CraftScriptLoad)
     private static readonly HashSet<string> _csLoaded = new HashSet<string>(StringComparer.Ordinal);
@@ -115,11 +119,59 @@ public static partial class AIBrain
         return run.St;
     }
 
-    internal static bool IsDirectGoal(GoalKind k) => k == GoalKind.Sleep || k == GoalKind.Use;
+    internal static bool IsDirectGoal(GoalKind k) => k == GoalKind.Sleep || k == GoalKind.Use || k == GoalKind.Look || k == GoalKind.SortChest;
 
+    // the skill of a direct goal's run: bound to that goal revision and of the goal's own kind (an errand by its mode and the
+    // kind of the goal its move is bound to — a goal set again is another object, so the goal itself is not compared)
     private static bool DirectSkillMatches(AISkill s, GoalKind kind, int goalRev)
         => s != null && goalRev >= 0 && s.ObservationGoalRevision == goalRev
-            && (kind == GoalKind.Sleep ? s is SleepSkill : kind == GoalKind.Use && s is InventorySkill u && u.DirectUse);
+            && (kind == GoalKind.Sleep ? s is SleepSkill
+                : kind == GoalKind.Use ? s is InventorySkill u && u.DirectUse
+                : kind == GoalKind.Look ? s is InventorySkill l && l.ErrandMode == "errand_look" && l.MoveGoalKind == GoalKind.Look
+                : kind == GoalKind.SortChest && s is InventorySkill e && e.ErrandMode == "errand_sort" && e.MoveGoalKind == GoalKind.SortChest);
+
+    // The chest a look / sort_chest goal goes to: picked at the first ask of a goal revision (AIInventory.PickChestPoint) and kept
+    // for it — the approach probe and the errand row of one build, and of every later build, name the same chest. An area goal's
+    // picked chest is said in the goal's note. false with why: no chest is picked (nothing is kept).
+    internal static bool DirectChestPin(World server, Entity player, int goalRev, out int2 tile, out string why)
+    {
+        var run = CsRun;
+        tile = default; why = "";
+        if (run.ChestPinRev == goalRev) { tile = run.ChestPinTile; return true; }
+        var pick = AIInventory.PickChestPoint(server, player, Goal.kind, Goal.where);
+        if (!pick.Found) { why = pick.Why ?? ""; return false; }
+        tile = new int2(pick.X, pick.Y);
+        SetDirectChestPin(run, goalRev, tile, Goal);
+        AIPlayerSpikeMod.Log($"SCRIPT direct chest picked: goal='{Goal.Text}' chest=({tile.x},{tile.y}) rev={goalRev} area=craft");
+        return true;
+    }
+
+    private static void SetDirectChestPin(CraftScriptRun run, int goalRev, int2 tile, AIGoal g)
+    {
+        run.ChestPinRev = goalRev; run.ChestPinTile = tile;
+        if (g != null && g.where != $"chest:{tile.x},{tile.y}") g.note = AIChestPointRules.PickedNote(tile.x, tile.y);
+    }
+
+    // The same look / sort_chest goal set again: its picked chest and its count of cut walks go on under the new revision.
+    internal static void CarryDirectChestRun(int prevGoalRev, int newGoalRev, AIGoal newGoal)
+    {
+        if (newGoal == null || !AIChestPointRules.IsVerb(newGoal.kind) || !_csRuns.TryGetValue(AIAgent.Cur?.Id ?? "", out var run)) return;
+        if (run.ChestPinRev == prevGoalRev) SetDirectChestPin(run, newGoalRev, run.ChestPinTile, newGoal);
+        if (run.DirectInterruptsRev == prevGoalRev) run.DirectInterruptsRev = newGoalRev;
+    }
+
+    // A look / sort_chest goal walking toward its chest by the destination approach: the approach is let go and its own walk
+    // stopped (not during a fight). Another running skill — a meal, a reflex — is left running. true when the approach was let go.
+    internal static bool ReleaseDirectChestApproach(World server, Entity player, float now)
+    {
+        if (!AIChestPointRules.IsVerb(Goal.kind) || !DestApproachOn || InCombatNow || AICombatChoices.On) return false;
+        var cur = AIBody.Current;
+        bool ownWalk = cur != null && cur.Status == SkillStatus.Running && DestApproachOwnsSkill(cur);   // read before the approach is cleared
+        DestApproachClear();
+        if (ownWalk) AIBody.Stop(server, player, now, "상위 중단(상자로 다가가는 중)", hard: false);
+        AIPlayerSpikeMod.Log($"DEST-APPROACH off: reason=upper-stop goal='{Goal.Text}' rev={AIGoals.GoalRevision}");
+        return true;
+    }
 
     internal static bool IsDirectSkillRunningFor(GoalKind kind, int goalRev)
         => AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running && DirectSkillMatches(AIBody.Current, kind, goalRev);
@@ -166,11 +218,16 @@ public static partial class AIBrain
         bool handoffRunning, DirectEndKind handoffEnd, string handoffEndReason, float now)
     {
         var run = CsRun;
+        CarryDirectChestRun(prevGoalRev, newGoalRev, newGoal);   // before the state is made anew for the new revision
         CsState(run, now);
         if (handoffRunning)
         {
             if (IsDirectSkillRunningFor(newGoal.kind, prevGoalRev))
+            {
                 AIBody.Current.RebindObservationGoal(prevGoalRev, newGoalRev, newGoal.Ref);
+                // a running chest errand goes on under the new goal: its move and the goal a later failure is recorded under
+                if (AIChestPointRules.IsVerb(newGoal.kind) && AIBody.Current is InventorySkill errand) errand.RebindErrandGoal(newGoal);
+            }
         }
         else if (handoffEnd != DirectEndKind.None)
         {
@@ -317,7 +374,8 @@ public static partial class AIBrain
         {
             var dr = CsRun;
             CsState(dr, now);
-            if (dr.DirectEnd == DirectEndKind.None)
+            if (dr.DirectEnd == DirectEndKind.None && AIChestPointRules.IsVerb(Goal.kind)) DirectChestEnded(dr, (InventorySkill)s);
+            else if (dr.DirectEnd == DirectEndKind.None)
             {
                 dr.DirectEnd = Goal.kind == GoalKind.Sleep
                     ? DirectStepRules.ClassifySleep(((SleepSkill)s).SawSleep, s.Status == SkillStatus.Failed)
@@ -334,7 +392,37 @@ public static partial class AIBrain
             && s is ILifeResult lr && !(s is CookSkill cs && cs.IsClearout)) run.CookWork += Math.Max(0, lr.ConfirmedWork);
     }
 
-    // Supplies the single direct row for a sleep/use goal before it starts; propagates loader exceptions to preparation failure.
+    // A look / sort_chest errand ended. Its end kind is set once (DirectStepRules.ClassifyLook / ClassifySort) — or none: a walk
+    // that found unseen ground is left to the destination approach, a walk cut by a fight, a hazard step or a meal is supplied
+    // again at the next build (counted; MaxInterrupts of them end the goal blocked).
+    private static void DirectChestEnded(CraftScriptRun run, InventorySkill s)
+    {
+        int rev = AIGoals.GoalRevision;
+        bool sort = Goal.kind == GoalKind.SortChest;
+        bool done = s.Status == SkillStatus.Done, failed = s.Status == SkillStatus.Failed, cancelled = s.Status == SkillStatus.Cancelled;
+        bool unseenWalk = failed && s.ErrandFail == ErrandFailKind.WalkBlocked && s.ErrandUnseen;
+        bool approachTakes = unseenWalk && !Goal.byCode && run.ChestPinRev == rev && !IsDestApproachExhausted($"chest:{run.ChestPinTile.x},{run.ChestPinTile.y}");
+        bool upperStop = cancelled && AIPlanner.HasSentPendingStopFor(Goal);
+        if (run.DirectInterruptsRev != rev) { run.DirectInterruptsRev = rev; run.DirectInterrupts = 0; }
+        bool cut = cancelled && !upperStop && !(sort && s.SortRequested);
+        if (cut) run.DirectInterrupts++;
+        var kind = sort
+            ? DirectStepRules.ClassifySort(done, failed, cancelled, unseenWalk, approachTakes, upperStop, run.DirectInterrupts, s.SortRequested, s.SortTimedOut)
+            : DirectStepRules.ClassifyLook(done, failed, cancelled, unseenWalk, approachTakes, upperStop, run.DirectInterrupts);
+        if (kind == DirectEndKind.None)
+        {
+            AIPlayerSpikeMod.Log(cut
+                ? $"SCRIPT direct chest run cut ({run.DirectInterrupts}/{AIChestPointRules.MaxInterrupts}): '{Trim(s.Reason, 80)}' — supplied again area=craft"
+                : $"SCRIPT direct chest walk found unseen ground: '{Trim(s.Reason, 80)}' — left to the destination approach area=craft");
+            return;
+        }
+        run.DirectEnd = kind;
+        run.DirectEndReason = cut ? $"{AIChestPointRules.InterruptedWhy} — {s.Reason}" : s.Reason ?? "";
+        if (kind == DirectEndKind.Succeeded && !sort && run.ChestPinRev == rev)
+            AIBase.NoteLooked(run.ChestPinTile, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+    }
+
+    // Supplies the single direct row for a direct goal before it starts; propagates loader exceptions to preparation failure.
     private static void CraftScriptLoadDirect(World server, Entity player, float now, List<AICandidate> add)
     {
         var run = CsRun;
@@ -343,6 +431,17 @@ public static partial class AIBrain
         if (!IsDirectGoal(Goal.kind)) return;
         if (DirectGoalStarted(run, Goal.kind, AIGoals.GoalRevision) || AIPlanner.HasPendingStopFor(Goal)) return;
         string why;
+        if (AIChestPointRules.IsVerb(Goal.kind))
+        {
+            // an errand of this goal that failed on its walk and that the approach did not take: no second errand — its words block the step
+            AICandidate errand = null;
+            if (AIBase.ErrandFailedFor(Goal)) why = AIBase.ErrandFailWords;
+            else if (DirectChestPin(server, player, AIGoals.GoalRevision, out int2 pin, out why))
+                errand = AIInventory.ScriptChestPointRow(server, player, Goal, pin, out why);
+            if (errand != null) add.Add(errand);
+            else run.DirectSupplyWhy = why ?? "";
+            return;
+        }
         AICandidate row = Goal.kind == GoalKind.Sleep
             ? AIBed.ScriptSleepRow(server, player, out why)
             : AIInventory.ScriptUseRow(server, player, out why);
@@ -405,7 +504,7 @@ public static partial class AIBrain
         var sid = server.EntityManager.GetComponentData<ObjectDataCD>(w.entity).objectID;
         var plan = AIApproach.FirstCached(server, player, AICraft.StandTilesFor(server, player, new AIMemory.Station { id = sid, tile = w.tile }), out int2 stand, out _);
         if (plan == null) return null;
-        return AIApproach.WalkCandidate(stand, SmeltNearLabel, true, $"가공 시설 곁으로 가기 — 시설에서 {dist:F0}칸, 기다리기 전에 시설 바로 곁({stand.x},{stand.y})으로. 아는 길 {plan.path.Count}칸, 예상 약 {plan.EstimatedSeconds:F0}초. 도착 뒤 기다리기·꺼내기를 다시 고름");
+        return AIApproach.WalkCandidate(stand, SmeltNearLabel, true);
     }
 
     // 공용생활 C4 (합의 4 '알고 놓기', design.md 3-4): the craft would place the station in the bag (a place row of a station item) while
@@ -428,7 +527,7 @@ public static partial class AIBrain
         run.TeamLoaded = s.Key;
         var plan = AIApproach.FirstCached(server, player, AICraft.StandTilesFor(server, player, new AIMemory.Station { id = place.itemId, tile = new int2(s.X, s.Y) }), out int2 stand, out _);
         if (plan == null) return null;
-        return AIApproach.WalkCandidate(stand, TeamStationLabel, true, $"공용 기지 제작대로 가기 — {s.Kind}@{s.X},{s.Y}({(string.IsNullOrEmpty(s.SeenBy) ? "다른 멤버" : s.SeenBy)}가 봄, 내 기억엔 없음). 가방의 {place.itemId}를 하나 더 놓지 않고 그 곁({stand.x},{stand.y})으로 가서 봄. 아는 길 {plan.path.Count}칸, 예상 약 {plan.EstimatedSeconds:F0}초. 도착 뒤 제작을 다시 고름");
+        return AIApproach.WalkCandidate(stand, TeamStationLabel, true);
     }
 
     private static string CraftRoleOf(AICandidate c)
@@ -468,6 +567,9 @@ public static partial class AIBrain
                 return k == "sleep" && c.progress ? CraftRole.Direct : "";
             case GoalKind.Use:
                 return k == "inventory" && c.inventory != null && c.inventory.mode == "use" && c.inventory.goal != null && c.inventory.goal.kind == GoalKind.Use && c.progress ? CraftRole.Direct : "";
+            case GoalKind.Look: case GoalKind.SortChest:   // the goal's own errand row (AIInventory.ScriptChestPointRow); the life list's errand rows are bound to no goal
+                return k == "inventory" && c.inventory != null && c.inventory.mode == (Goal.kind == GoalKind.Look ? "errand_look" : "errand_sort")
+                    && c.inventory.goal != null && c.inventory.goal.kind == Goal.kind && c.progress ? CraftRole.Direct : "";
             case GoalKind.Cook:   // 요리 스크립트 (2026-11-14): AICook's rows (ExactCandidate / Candidates / ScriptRows)
                 if (k == "cook") return c.actionMode == "take" ? CraftRole.CookTake : CraftRole.CookPut;
                 if (k == "cookwait") return CraftRole.CookWait;
@@ -938,7 +1040,10 @@ public static partial class AIBrain
             f.ErrandFailed = AIBase.ErrandFailedFor(Goal);
             if (f.ErrandFailed)
             {
-                f.ChestNoWay = AIBase.ErrandFailKind == ErrandFailKind.WalkBlocked;
+                int namedX = 0, namedY = 0;
+                bool namedChest = Goal.whereExplicit && !Goal.byCode && AIFacilityAct.TryChestTile(Goal.where, out namedX, out namedY);
+                f.ChestNoWay = AIBase.ErrandFailKind == ErrandFailKind.WalkBlocked
+                    && (!namedChest || (AIBase.ErrandFailTile.x == namedX && AIBase.ErrandFailTile.y == namedY));
                 try { f.ChestNote = TriedChestNote(server, player, Goal.kind == GoalKind.Store); AIPlayerSpikeMod.Log($"CRAFT-RULES {AIAgent.Cur?.Name}: {Goal.kind} errand failed once — step ends (chest {AIBase.ErrandFailTile.x},{AIBase.ErrandFailTile.y})"); }
                 catch (Exception e) { AIPlayerSpikeMod.LogError("① rules: tried chest note failed", e); }
             }
@@ -1117,8 +1222,24 @@ public static partial class AIBrain
             AIPlayerSpikeMod.Log($"SCRIPT-BLOCKED step='{Goal.Text}' why='{why}{(again != null ? " · " + again : "")}' recheck=none area=craft");
             CraftScriptStats(run, now, "end");
             if (d.Rule == CraftScriptState.CookChestRule || d.Rule == CraftScriptState.CookTakenRule) AICook.LostSaid();   // the words of what was taken out of a pot: said once
-            if (d.FacilityAccess) AIActLog.FacilityBlocked(server, player, Goal, why, d.WorkWay);
-            AIGoals.EndBlocked(server, player, now, why, d.BlockedKind, againN, again, d.MoveBlocked, d.RelatedItems);
+            long directActId = 0;
+            FacilityNoPathRef liveNoPath = default;
+            if (d.FacilityAccess)
+            {
+                var effectiveWay = AIActLog.EffectiveFacilityWay(server, player, Goal, d.WorkWay);
+                long recordedId = AIActLog.FacilityBlockedId(server, player, Goal, why, effectiveWay);
+                if (effectiveWay.id > 0)
+                {
+                    AIExperience.NoteFacilityNoPath(Goal, effectiveWay, recordedId);
+                    if (recordedId > 0) directActId = recordedId;
+                }
+                else if (!d.NoPathJudged && d.WorkWay.id == 0)
+                {
+                    AIExperience.TryFindLiveFacilityNoPath(Goal, server, player, now, out liveNoPath);
+                }
+            }
+            AIGoals.EndBlocked(server, player, now, why, d.BlockedKind, againN, again, d.MoveBlocked, d.RelatedItems,
+                hasFacilityAccessBlock: d.FacilityAccess, directFailActId: directActId, liveNoPath: liveNoPath);
             return;
         }
         if (c == null)
@@ -1167,7 +1288,9 @@ public static partial class AIBrain
 
     private static void SettleDirectEnd(World server, Entity player, float now, CraftScriptRun run, DirectEndKind kind, string reason, int answerReport)
     {
-        string why = string.IsNullOrEmpty(reason) ? (Goal.kind == GoalKind.Sleep ? "침대에서 자기 종료" : "물품 사용 종료") : reason;
+        string why = string.IsNullOrEmpty(reason)
+            ? (Goal.kind == GoalKind.Sleep ? "침대에서 자기 종료" : Goal.kind == GoalKind.Look ? "상자 열어 보기 종료" : Goal.kind == GoalKind.SortChest ? "상자 정렬 종료" : "물품 사용 종료")
+            : reason;
         if (run != null) { run.DirectEnd = DirectEndKind.None; run.DirectEndReason = ""; run.DirectSupplyWhy = ""; }
         if (run != null) CraftScriptStats(run, now, "end");
         switch (kind)
@@ -1209,6 +1332,15 @@ public static partial class AIBrain
     internal static void CraftScriptBlockFromApproach(World server, Entity player, float now, DestApproachBlock block)
     {
         var run = CsRun;
+        // a look / sort_chest goal: the approach's end is the run's end kind, settled where every direct end is (CraftScriptCheckDirectDone)
+        if (AIChestPointRules.IsVerb(Goal.kind))
+        {
+            CsState(run, now);
+            if (run.DirectEnd == DirectEndKind.None) { run.DirectEnd = DirectEndKind.Blocked; run.DirectEndReason = block.Why ?? ""; }
+            AIPlayerSpikeMod.Log($"SCRIPT direct chest approach ended blocked: goal='{Goal.Text}' why='{block.Why}' area=craft");
+            AIGoals.CheckSoon();
+            return;
+        }
         run.ShortItem = Goal != null && Goal.item != ObjectID.None ? Goal.item.ToString() : "";
         string fullWhy = block.Why ?? "";
         StepWhy kind = Goal.kind == GoalKind.Take ? StepWhy.NotInChest
@@ -1278,14 +1410,30 @@ public static partial class AIBrain
 
         run.IdleD = null; run.TidyD = null;
         run.Pick = null; run.Row = null;
+        bool facilityAccess = false;
+        if (AIFacilityAct.Act(Goal.kind, Goal.mode) != "" && Goal.whereExplicit && !Goal.byCode)
+        {
+            if (Goal.kind == GoalKind.Store || Goal.kind == GoalKind.Take)
+            {
+                facilityAccess = AIFacilityAct.TryChestTile(Goal.where, out int gx, out int gy)
+                    && AIFacilityAct.TryChestTile(block.TargetKey, out int tx, out int ty)
+                    && gx == tx && gy == ty && gx == block.X && gy == block.Y
+                    && (block.WorkWay.id == 0 || (block.WorkWay.x == gx && block.WorkWay.y == gy));
+            }
+            else
+            {
+                facilityAccess = Goal.where == block.TargetKey
+                    && WayNotes.WhereTile(Goal.where, out int bx, out int by) && bx == block.X && by == block.Y
+                    && (block.WorkWay.id == 0 || (block.WorkWay.x == bx && block.WorkWay.y == by));
+            }
+        }
         run.Decision = new CraftPick
         {
             Blocked = true,
             BlockedWhy = fullWhy,
-            FacilityAccess = AIFacilityAct.Act(Goal.kind, Goal.mode) != "" && Goal.whereExplicit && !Goal.byCode && Goal.where == block.TargetKey
-                && WayNotes.WhereTile(Goal.where, out int bx, out int by) && bx == block.X && by == block.Y
-                && (block.WorkWay.id == 0 || block.WorkWay.x == bx && block.WorkWay.y == by),
+            FacilityAccess = facilityAccess,
             WorkWay = block.WorkWay,
+            NoPathJudged = block.NoPathJudged,
             BlockedKind = kind,
             MoveBlocked = true,
             Rule = "C6-목적지접근막힘",
@@ -1310,6 +1458,8 @@ public static partial class AIBrain
         foreach (var dep in AIPlanner.IdleDeposits(server, player)) if (dep != null && dep.Do == "store") f.Deposits.Add((dep.Item, dep.Count, dep.Where));   // 공용생활 R3 2b (empty until the 공용 commit 6)
         AIShare.SortIdleFacts(server, player, o, st, now, f);   // 상자분류정리 K7: the sort's turn (deposit → sort → wait) and a carry's chest (off: nothing)
         if (AITestSwitches.ChestSortActive) { f.Tidy = AIShare.TidyIdleRows(server, player, false); f.TidyBusy = AIPlanner.ReportBusy || AIShare.TidyIdleRunning; }   // 안 쓰는 물건 정리 X2: T3 (deposit → tidy → sort → wait)
+        f.QuickStackBusy = AIQuickStack.BusyNow;   // the base quick stack: a round that runs stands first; a new one is asked in its turn (after the deposits)
+        if (AITestSwitches.ChestSortActive) f.QuickStackReady = () => AIQuickStack.Ready(server, player, o, f.Tidy, false, now);
         f.InBag = item => inv != null && Enum.TryParse(item, out ObjectID id) && inv.TryGetValue(id, out int n) ? n : 0;
         // 검수 R1: only the ore wall groups are ores (a dirt wall, root or mushroom group is not); 검수 G2: rows left out are not offered
         var rows = new List<IdleRow>(cands.Count);
@@ -1364,6 +1514,7 @@ public static partial class AIBrain
     {
         var d = run.IdleD; run.IdleD = null;
         if (run.Rev != Revision || !IdleInCharge) { if (d?.Action == "reflex") ClearUnappliedCommit(run.ReflexSt, c); if (!StepScriptBlockedByCombat && !S._inCombat) { _needCall = true; _needReason = "대기 작업 선택 버림(상태가 바뀜)"; } return; }
+        if (d?.Action == "quickstack") { ApplyQuickStack(server, player, now, run); return; }   // no row: it stands while the round runs
         if (c == null)
         {
             ConsumeNoneIssue(run.ObsIssueSeq, run.Rev);
@@ -1390,7 +1541,7 @@ public static partial class AIBrain
         if (d.Action == "sort") { run.IdleSortKey = c.key ?? ""; AIShare.SortApplied(d.Sort, c.key ?? ""); }   // 상자분류정리 K7
         if (d.Action == "tidy") { run.IdleTidyKey = c.key ?? ""; AIShare.TidyErrandApplied(false, d.Item, d.TidyCount, d.TidyWhere); }   // 안 쓰는 물건 정리 X2 T3
         run.IdleRunKey = AIIdleWork.RunKeyAfter(d.Action, c.kind, c.key, run.IdleRunKey);
-        ApplyIdleWork(server, player, now, run, c, $"DECISION #{run.Id} IDLE RESULT action={d.Action} ({Trim(AIContinueText.ForShow(c.desc), 80)}) area=craft");
+        ApplyIdleWork(server, player, now, run, c, $"DECISION #{run.Id} IDLE RESULT action={d.Action} ({Trim(Summary(c), 80)}) area=craft");
     }
 
     // ---- 안 쓰는 물건 정리 X2 (design 2-9 ⑥, 재검수 R4-2): the 정리 전용 대기's own pick — only Now, the base, the tidy rows, the bag and the wait
@@ -1406,6 +1557,7 @@ public static partial class AIBrain
         try { inv = AIBody.InventoryCounts(server, player); } catch { }
         f.InBag = item => inv != null && Enum.TryParse(item, out ObjectID id) && inv.TryGetValue(id, out int n) ? n : 0;
         f.Tidy = AIShare.TidyIdleRows(server, player, true); f.TidyBusy = AIPlanner.ReportBusy;
+        f.QuickStackBusy = AIQuickStack.BusyNow; f.QuickStackReady = () => AIQuickStack.Ready(server, player, o, f.Tidy, true, now);
         f.WaitRow = cands.FindIndex(c => c.kind == "wait");
         var d = AIIdleWork.DecideTidyOnly(tw, f, P);
         AICandidate pick = null;
@@ -1422,6 +1574,7 @@ public static partial class AIBrain
     {
         var d = run.TidyD; run.TidyD = null;
         if (run.Rev != Revision || !TidyWaitInCharge) { if (d?.Action == "reflex") ClearUnappliedCommit(run.ReflexSt, c); if (!StepScriptBlockedByCombat && !S._inCombat) { _needCall = true; _needReason = "정리 전용 대기 선택 버림(상태가 바뀜)"; } return; }
+        if (d?.Action == "quickstack") { ApplyQuickStack(server, player, now, run); return; }   // no row: it stands while the round runs
         if (d?.Action == "none") { ConsumeNoneIssue(run.ObsIssueSeq, run.Rev); return; }
         if (c == null || d == null) return;
         if (d.Action == "reflex")
@@ -1440,7 +1593,17 @@ public static partial class AIBrain
         AIPlanner.Cur.TidyWait.Running = true; run.TidyRunKey = c.key ?? "";
         AIShare.TidyErrandApplied(true, d.Item, d.TidyCount, d.TidyWhere);
         AIPlayerSpikeMod.Log($"TIDYWAIT row {AIAgent.Cur.Name}: {d.Item} {d.TidyCount} → {d.TidyWhere} (decision #{run.Id})");
-        ApplyIdleWork(server, player, now, run, c, $"DECISION #{run.Id} TIDYWAIT RESULT action=tidy ({Trim(AIContinueText.ForShow(c.desc), 80)}) area=craft");
+        ApplyIdleWork(server, player, now, run, c, $"DECISION #{run.Id} TIDYWAIT RESULT action=tidy ({Trim(Summary(c), 80)}) area=craft");
+    }
+
+    // the base quick stack's turn (the idle work's and ⑥'s): a round not yet running starts with what this look found; then nothing
+    // is asked of the body — AIQuickStack.Tick runs the round and wakes the next look when it ends
+    private static void ApplyQuickStack(World server, Entity player, float now, CraftScriptRun run)
+    {
+        ConsumeNoneIssue(run.ObsIssueSeq, run.Rev);
+        if (AIQuickStack.BusyNow) return;
+        if (AIQuickStack.Begin(server, player, now)) { AIPlayerSpikeMod.Log($"DECISION #{run.Id} IDLE RESULT action=quickstack area=craft"); return; }
+        _retryAt = now + Settings().waitSeconds; _needCall = true; _needReason = "대기 작업: 빠른 쌓기를 시작하지 못함";
     }
 
     private static void ApplyIdleWork(World server, Entity player, float now, CraftScriptRun run, AICandidate c, string head)
@@ -1471,7 +1634,7 @@ public static partial class AIBrain
         }
         var before = AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running ? AIBody.Current : null;
         int prevRun = before?.Run ?? 0;
-        string head = $"DECISION #{run.Id} {(tidyWait ? "TIDYWAIT" : "IDLE")} RESULT action=reflex rule={d.Item} ({Trim(AIContinueText.ForShow(c.desc), 80)}) area=craft";
+        string head = $"DECISION #{run.Id} {(tidyWait ? "TIDYWAIT" : "IDLE")} RESULT action=reflex rule={d.Item} ({Trim(Summary(c), 80)}) area=craft";
         AnswerOutcome outc;
         S._reflexStart = true;
         try { outc = ApplyOrHold(server, player, now, c, head); }

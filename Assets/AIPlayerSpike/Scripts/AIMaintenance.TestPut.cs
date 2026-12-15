@@ -67,6 +67,7 @@ public static partial class AIMaintenance
     // Corrupts or clears the player's upgrade slot for a live put-confirmed pending without modifying s.Pending.
     public static string TestOnlyCorruptPending(World world, Entity player, out string log, string mode = "empty")
     {
+        if (!AIBody.TestCommandsOn) { log = "result='test commands off'"; return "시험용 명령이 꺼져 있음"; }
         mode = string.IsNullOrEmpty(mode) ? "empty" : mode.Trim().ToLowerInvariant();
         if (mode != "empty" && mode != "dirty")
         {

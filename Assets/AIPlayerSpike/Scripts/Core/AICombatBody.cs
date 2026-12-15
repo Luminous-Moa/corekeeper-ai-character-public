@@ -44,6 +44,7 @@ public struct CombatBodyIn
     // band of a slow enemy (design-2c 5.3): inside it walk away (no shot while walking: KBow not > 0.5), cornered when no way runs CornerRun
     public float MinShotTiles, KeepMin;          // a kind that keeps its own range (a straight shooter, ⑦r): beyond ShootMax walk in to it (the skill turns it oblique)
     public float ShootMax, ShotLeft, FoeReach, FoeChase;
+    public bool BlindGuess;           // guessed melee target with no readable attack component (melee=0): open strike gate when next < 0
 }
 
 public struct CombatBodyOut
@@ -157,8 +158,9 @@ public static class AICombatBody
         if (next >= 0f && immuneLeft > 0f) next = Math.Max(next, immuneLeft - (Math.Max(0f, r.Anticipation) + P.VictimHitDelay));
         float gate = StrikeGate(d, i.Zone, i.SwingLen, r.Anticipation, P);
         float lead = next < 0f ? -1f : next - Math.Max(0f, i.SwingLeft);
-        bool open = !i.NoStrike && (foeNotOnMe || (next >= 0f && lead >= gate));
-        o.Gate = gate; o.NextTell = next; o.Lead = lead; o.NextSrc = foeNotOnMe ? "notTargetingMe" : src; o.GateOpen = open;
+        bool blindOpen = i.BlindGuess && next < 0f;
+        bool open = !i.NoStrike && (foeNotOnMe || blindOpen || (next >= 0f && lead >= gate));
+        o.Gate = gate; o.NextTell = next; o.Lead = lead; o.NextSrc = foeNotOnMe ? "notTargetingMe" : blindOpen ? "blindGuess" : src; o.GateOpen = open;
 
         if (open)
         {

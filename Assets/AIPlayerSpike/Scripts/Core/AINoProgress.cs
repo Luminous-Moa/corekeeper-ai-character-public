@@ -116,7 +116,7 @@ public static class AINoProgress
 
     // Exploration / movement goals: a stalled window brings the "dig out" choice to the front (사용자 결정 2026-11-11:
     // "같은 공간을 배회하면 벽을 부수는 선택지를 우선순위로 뜨게").
-    public static bool MoveGoal(GoalKind kind, bool destApproach = false) => destApproach || kind == GoalKind.Explore || kind == GoalKind.Goto || kind == GoalKind.Home || kind == GoalKind.Grave;
+    public static bool MoveGoal(GoalKind kind, bool destApproach = false) => destApproach || kind == GoalKind.Explore || kind == GoalKind.Goto || kind == GoalKind.Home || kind == GoalKind.Grave || kind == GoalKind.Hunt;
 
     // Goals that are done by moving things out of the bag: a gain is not their progress (the dirt-wall loop under
     // "기지 상자에 WallDirtBlock 보관": the bag went 41 -> 110+ and nothing was stored).
@@ -154,17 +154,17 @@ public static class AINoProgress
     // run — so it is only a fact said on the choice, never the reason to offer it.)
     public static bool DigOutWanted(NoProgressVerdict v, GoalKind goal, bool destApproach = false) => v != null && v.Stalled && (MoveGoal(goal, destApproach) || v.TravelLike);
 
-    // The end of a choice build as one rule (the brain passes its candidates): the fact on every repeated choice and on
-    // the dig-out choices brought forward, then the order. Returns (repeated marked, dig-out in front). Nothing is removed.
+    // The end of a choice build as one rule (the brain passes its candidates): the repeated choices and the dig-out choices
+    // brought forward are counted, then ordered. Returns (repeated, dig-out in front). Nothing is removed.
     public static (int marked, int dug) Surface<T>(List<T> list, NoProgressVerdict v, bool digOutFront, Func<T, string> kind, Func<T, string> key,
-        Func<T, bool> isDigOut, Action<T, string> addFact, Func<T, bool> staysAhead, Func<T, bool> keepsPlace = null)
+        Func<T, bool> isDigOut, Func<T, bool> staysAhead, Func<T, bool> keepsPlace = null)
     {
         if (v == null || !v.Stalled) return (0, 0);
         int marked = 0, dug = 0;
         foreach (var c in list)
         {
-            if (digOutFront && isDigOut(c)) { addFact(c, DigOutFact(v)); dug++; }
-            else if (v.Repeats(kind(c), key(c))) { addFact(c, ChoiceFact(v, kind(c), key(c))); marked++; }
+            if (digOutFront && isDigOut(c)) dug++;
+            else if (v.Repeats(kind(c), key(c))) marked++;
         }
         // keepsPlace (공식 284c1700 위로 올리며): a repeated choice another rule gave its place — the goal chest's direct errand,
         // put first after the combat choices (AIFieldChoices.LeadAfterCombat; its repeated failures are AICandidateAssembler's

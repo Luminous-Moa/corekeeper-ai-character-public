@@ -11,8 +11,24 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { readJson, writeJson } from './scene.mjs';
 import { readModel, readBoth, pEff, quantile, reproR } from './judge-math.mjs';
+import { BANNED } from './seat-policy.mjs';
 
-const judgedOf = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^judged-J\d+\.jsonl$/.test(f)).flatMap((f) => fs.readFileSync(path.join(dir, f), 'utf8').split('\n').filter(Boolean).map((l) => ({ ...JSON.parse(l), judge: f.match(/J\d+/)[0] }))) : []);
+const judgedOf = (dir) => {
+  if (!fs.existsSync(dir)) return [];
+  const out = [];
+  for (const f of fs.readdirSync(dir).filter((name) => /^judged-J\d+\.jsonl$/.test(name))) {
+    const judge = f.match(/J\d+/)[0];
+    for (const l of fs.readFileSync(path.join(dir, f), 'utf8').split('\n').filter(Boolean)) {
+      const row = JSON.parse(l);
+      const jm = row.judge_model ?? row.model;
+      if (jm != null && BANNED.test(String(jm))) {
+        throw new Error(`blind-read: banned judge_model in ${f} (${row.pair ?? '?'}): ${jm}`);
+      }
+      out.push({ ...row, judge });
+    }
+  }
+  return out;
+};
 export function badSides(j) {
   const bad = { X: false, Y: false }, better = { X: false, Y: false };
   for (const q of [j.q1, j.q2]) if (q === 'X' || q === 'Y') { better[q] = true; bad[q === 'X' ? 'Y' : 'X'] = true; }
@@ -21,6 +37,28 @@ export function badSides(j) {
 }
 const newSide = (p) => (p.X.form === 'new' ? 'X' : 'Y');
 
+function tallyQ4(entries, gab) {
+  let q4_total = 0;
+  let q4_correct = 0;
+  let q4_unknown = 0;
+  for (const { j, p } of entries) {
+    if (!j || j.q4 == null) continue;
+    const ans = String(j.q4).trim();
+    if (!ans) continue;
+    q4_total++;
+    if (ans === '모름') {
+      q4_unknown++;
+    } else if (ans === 'X' || ans === 'Y') {
+      if (ans === newSide(p)) q4_correct++;
+    } else if (ans === '갑' || ans === '을') {
+      const trueGab = gab?.[p.scene] === 'new' ? '갑' : '을';
+      if (ans === trueGab) q4_correct++;
+    }
+  }
+  const q4_rate = q4_total > 0 ? +(q4_correct / q4_total).toFixed(4) : null;
+  return { q4_total, q4_correct, q4_rate, q4_unknown };
+}
+
 export function readRun({ run, reasons = {}, members = ['claude', 'gpt'] }) {
   const key = readJson(path.join(run, 'pack', 'key.json'));
   const judged = judgedOf(path.join(run, 'pack'));
@@ -28,6 +66,7 @@ export function readRun({ run, reasons = {}, members = ['claude', 'gpt'] }) {
   const rjudged = rk ? judgedOf(path.join(run, 'pack-reask')) : [];
   const planFile = path.join(run, 'answers', 'plan.json'), plan = fs.existsSync(planFile) ? readJson(planFile) : null;
   const out = { models: {}, asked: [], reasons_to_read: [], improvement: {} };
+  const allQ4Entries = [];
   for (const m of members) {
     const pairs = Object.entries(key.pairs).filter(([, p]) => p.member === m);
     // the pairs judged against the pairs the plan asked for (blind-run answers/plan.json): scenes × runs, A/A half of the runs
@@ -49,10 +88,15 @@ export function readRun({ run, reasons = {}, members = ['claude', 'gpt'] }) {
     }
     const mains = pairs.filter(([, p]) => p.kind === 'main');
     const badScenes = new Set(), reasons0 = {}, ops = [], hardBy = {};
+    const modelQ4Entries = [];
     let newBad = 0, newBetter = 0, judgedN = 0;
     for (const [id, p] of mains) {
       const j = first(id); if (!j) continue;
       judgedN++;
+      if (p.X.form !== p.Y.form) {
+        modelQ4Entries.push({ j, p });
+        allQ4Entries.push({ j, p });
+      }
       const s = newSide(p), o = s === 'X' ? 'Y' : 'X', b = badSides(j);
       if (b.bad[s]) { newBad++; badScenes.add(p.scene); (reasons0[p.scene] ??= []).push(...(j.q3 || []).filter((x) => x.side === s).map((x) => `${id} ${j.judge}: ${x.why}`)); }
       if (b.better[s] && !b.bad[s] && b.bad[o]) newBetter++;
@@ -80,12 +124,13 @@ export function readRun({ run, reasons = {}, members = ['claude', 'gpt'] }) {
       }
     }
     const res = readModel({ aa, main: { N: judgedN, newBad, badScenes: [...badScenes].sort() }, reask, reasons: reasons[m] || {}, ops, incomplete });
-    res.aa = aa; res.new_better = newBetter;
+    res.aa = aa; res.new_better = newBetter; res.q4 = tallyQ4(modelQ4Entries, key.gab);
     out.models[m] = res;
     out.improvement[m] = { new_better: newBetter, T_like: quantile(judgedN, pEff(aa.oldBad, aa.D), 0.975) };
     for (const sc of [...badScenes].sort()) out.asked.push({ member: m, scene: sc });
     for (const sc of res.machine_repro) out.reasons_to_read.push({ member: m, scene: sc, r: res.r, decided: (reasons[m] || {})[sc] ?? null, reasons: reasons0[sc] || [] });
   }
+  out.q4 = tallyQ4(allQ4Entries, key.gab);
   out.result = readBoth(out.models);
   return out;
 }
@@ -94,6 +139,10 @@ export function readMd(r) {
   let md = `# 합격 읽기 (설계 7-4)\n\n결과: **${r.result}**\n\n| 모델 | 옛꼴 A/A 방향 나쁨 k / D | p_eff | 본 비교 N | 새 꼴 나쁨 | T | 조건 1 | Fisher p | 흔들림 | 다시 묻는 장면 S | r(S) | 기계 재현 | 결과 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n`;
   for (const [m, x] of Object.entries(r.models)) md += `| ${m} | ${x.aa.oldBad} / ${x.aa.D} | ${x.p_eff} | ${x.N} | ${x.new_bad} | ${x.T} | ${x.cond1 ? '지킴' : '깨짐'} | ${x.fisher_p} | ${x.shaky ? '있음' : '없음'} | ${x.S} | ${x.r ?? '-'} | ${x.machine_repro.join(', ') || '-'} | ${x.result} |\n`;
   md += `\n개선(새 꼴이 나은 짝): ${Object.entries(r.improvement).map(([m, x]) => `${m} ${x.new_better}`).join(', ')}\n`;
+  if (r.q4) {
+    const rateTxt = r.q4.q4_rate == null ? '-' : `${(r.q4.q4_rate * 100).toFixed(1)}%`;
+    md += `\n눈가림 누출 점검(q4): 적중 ${r.q4.q4_correct}/${r.q4.q4_total} (적중률 ${rateTxt}, 모름 ${r.q4.q4_unknown})\n`;
+  }
   md += `\n## 다시 물을 장면\n\n${r.asked.map((a) => `- ${a.member} ${a.scene}`).join('\n') || '- 없음'}\n`;
   md += `\n## HEAD 까닭 확인 (기계 재현 장면)\n\n`;
   md += r.reasons_to_read.length ? r.reasons_to_read.map((x) => `### ${x.member} ${x.scene} (r=${x.r}, ${x.decided === true ? '재현 확정' : x.decided === false ? '애매로 내림' : 'HEAD가 읽을 차례'})\n\n${x.reasons.map((y) => `- ${y}`).join('\n') || '- (까닭 글 없음)'}\n\n같은 오해가 r짝 이상에서 되풀이되면 reasons.json에 true, 흩어져 있으면 false로 적고 blind-read를 다시 돌린다.\n`).join('\n') : '- 없음\n';

@@ -30,7 +30,10 @@ public struct GoalEnd
     public EndBy By;
     public int[] Orders;
     public bool ByAnswer;
-    public GoalEnd(string why, string outcome, string cls = null) { Why = why; Outcome = outcome; Cls = cls; Result = null; By = EndBy.None; Said = null; Orders = null; ByAnswer = false; }
+    public long CauseSeq;
+    public long EndSeq;
+    public long TimelineSeq;
+    public GoalEnd(string why, string outcome, string cls = null) { Why = why; Outcome = outcome; Cls = cls; Result = null; By = EndBy.None; Said = null; Orders = null; ByAnswer = false; CauseSeq = 0; EndSeq = 0; TimelineSeq = 0; }
 }
 
 // Who ended a goal outside a step result: Host (/ai stop, /ai goal 없음), Hold (the upper LLM's hold), Code (the code set the

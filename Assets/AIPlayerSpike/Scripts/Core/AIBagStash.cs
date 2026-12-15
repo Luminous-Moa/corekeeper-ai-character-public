@@ -124,6 +124,13 @@ public sealed class AIBagStash
         return NoStash;
     }
     public bool Named(string item, string planSource, float now) => KeepFor(item, planSource, now) != NoStash;
+    // KeepFor as it reads right after Carry(running, now), with nothing written: a name bound to a plan other than running reads as carried
+    public int KeepForCarried(string item, string planSource, string running, float now)
+    {
+        if (string.IsNullOrEmpty(item) || !_names.TryGetValue(item, out var e)) return NoStash;
+        if (e.Plan != "" && e.Plan != (running ?? "")) return e.Keep;
+        return KeepFor(item, planSource, now);
+    }
     // the plan ended (after its T1): its names are carried — unbound from now for UnboundSeconds (D5; before: they went)
     public void PlanEnded(string planSource, float now)
     {

@@ -54,7 +54,7 @@ let t = performance.now();
 const idx = new MemIndex(dir, null).refresh();
 console.log(`  index build (memgraph) ${Math.round(performance.now() - t)} ms, ${idx.ev.length} events`);
 const ctx = { dir, store: new FileStore(idx, { mem }), game, play: N * 1.2 };
-const report = s015Report({ trigger: 'periodic', plan: { step: 1, of: 2, now: 'take CopperBar 3 chest:1,1', next: ['take Wood 3 chest:2,2'] }, host_order: { id: 1, text: '지시 50번 해 줘', ago_s: 9, state: '따름' } });
+const report = s015Report({ wake: { trigger: 'periodic' }, state: { work: { plan: { step: 1, of: 2, now: 'take CopperBar 3 chest:1,1', next: ['take Wood 3 chest:2,2'] }, host_orders: [{ id: 1, text: '지시 50번 해 줘', ago_s: 9, state: '따름', active: true }] } } });
 const input = () => ({ member: 'gemini', world: 'w', reportId: 9, goalRev: 1, report, sentReport: report, facts: '', index: '', prefetched: '', search: { trees: [], holds: [], lack: ['Fiber'] }, selLog: null, baseTurn: 'x', ctx, nowSec: NOW_UNIX });
 const budgetErrors = (L) => L.scenes.flatMap((s) => s.items || []).filter((x) => x.status === 'lookup_error' && x.why === 'budget').length;
 

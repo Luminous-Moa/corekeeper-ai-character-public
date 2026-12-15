@@ -262,7 +262,9 @@ public static class MoveDoorFixTests
             && Src("Core/AIDoorPass.cs").Contains("=> (knownWalkable || doors && passDoor && !ownDoor) && knownOk && (isTarget || doors && passDoor || !objBlocked);"),
             "MDF1 the walk's `allowed` line is as before and WalkTile is its formula");
         Check(Src("AIEdge.Place.cs").Contains("public static bool PassDoorTile(int2 t) => IsWalkDoorTile(t) || TeamDoorTile(t) || ExtraWalkDoor != null && ExtraWalkDoor(t);")
-            && Src("AITravel.cs").Contains("tr.Read(p, out var cell);") && Src("AITravel.cs").Contains("bool walk = cell.Walkable && (!objects.Contains(p) || AIEdge.IsWalkDoorTile(p));")   // (mapwhy: the same rule on one read of the tile)
+            && Src("AITravel.cs").Contains("tr.Read(p, out var cell);")
+            && Src("AITravel.cs").Contains("bool blockedObj = objects.Contains(p) && !AIEdge.IsWalkDoorTile(p) && !AIObjects.CritterOnly(player, p);")
+            && Src("AITravel.cs").Contains("bool walk = cell.Walkable && !blockedObj;")
             && nav.Contains("if (!AIEdge.PassDoorTile(t) || math.distance(pos.xz, (float2)t) > 1.6f) continue;"),
             "MDF1 the doors: PassDoorTile = own · team · host book (as the scenes), the stored map still writes own doors only (K6), the door step takes any PassDoorTile door");
     }

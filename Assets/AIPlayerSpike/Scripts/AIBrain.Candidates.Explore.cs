@@ -194,7 +194,9 @@ public static partial class AIBrain
                             tried.Add((f.t.x, f.t.y, MoveBlindRules.RefuseRadius(false)));
                             continue;
                         }
-                        bool isWall = tr.HasWall(f.t, out _, out _, out _);
+                        bool isWall = AIVision.CanSee(o.pos, f.t)
+                            ? tr.HasWall(f.t, out _, out _, out _)
+                            : AITravel.MapWhy(f.t) == AIMapWhy.Wall;
                         bool heap = false;
                         string no = AIBrain.MoveScriptBlindNo(plan, fromWatch, trappedNow, out heap, out var rejectKind, isWallEnd: isWall, digMode: digMode);
                         if (no != null)
@@ -208,13 +210,9 @@ public static partial class AIBrain
                         if (bonusOnly && (!isWall || plan.fills.Count > 0))
                             continue;
                         float secs = plan.EstimatedSeconds;
-                        float dist = math.distance(o.pos.xz, (float2)f.t);
-                        int fw = plan.FillsOf(FillKind.Water), fp = plan.FillsOf(FillKind.Pit), fl = plan.FillsOf(FillKind.Lava);
-                        string fillSummary = plan.fills.Count > 0 ? AIFillCross.KindsText(fw, fp, fl) : "";
-                        string tail = $"{plan.FarNote()}{plan.FillNote()}{TunnelSkill.TripMemoryNote(server, f.t)}{Toward(o, f.t)}";
+                        TunnelSkill.TripMemoryNote(server, f.t);   // reading the member's trip record lets it go when its release condition is met
                         lDigExplore.Add(new AICandidate { kind = "dig", key = k, tile = f.t, digWall = isWall, digOut = true, targetLabel = $"{f.dir}쪽 기억한 탐색 끝", progress = Goal.kind == GoalKind.Explore,
-                            exploreEstSeconds = secs, exploreHasFill = plan.fills.Count > 0, digMaxFills = maxFills,
-                            desc = MoveBlindRules.FormatDigOutDesc(why, f.dir, f.t.x, f.t.y, dist, plan.path.Count, plan.walls.Count, plan.walls.Count > 0 ? plan.WallSummary() : "", plan.fills.Count, fillSummary, fw > 0, fp > 0, fl > 0, secs, f.novelty, f.deep, tail) });
+                            exploreEstSeconds = secs, exploreHasFill = plan.fills.Count > 0, digMaxFills = maxFills });
                         AIBrain.MoveScriptBlindMark(lDigExplore[lDigExplore.Count - 1]);
                         AIBrain.MoveCommonTrappedMark(lDigExplore[lDigExplore.Count - 1]);
                         added++;
@@ -286,37 +284,46 @@ public static partial class AIBrain
             int dmg = est; var byTileset = new Dictionary<int, int>(); var byRoot = new Dictionary<int, int>();
             int rootDmg = canRoot ? AITunnel.PlannedDamage(server, player, out _, out _, wall: false) : 0;
             bool edgeRule = true;
+            AIExploreJudge.DigStep WallStep(int2 t, int ts)
+            {
+                if (ts == AIMapWhy.UnknownTileset) return default;
+                if (edgeRule && AIEdge.AnyPlanActive && AIEdge.OpensEdge(t)) return default;
+                if (!byTileset.TryGetValue(ts, out int h))
+                {
+                    h = AIPathBreak.Hits(AIWallData.TryGet(server, ts, out int hp, out int red, out ObjectID wallObj), hp, red, dmg);
+                    if (h > 0 && AIWallData.RiskText(server, wallObj) != "") h = 0;
+                    byTileset[ts] = h;
+                }
+                return h > 0 ? new AIExploreJudge.DigStep(AIExploreJudge.DigStepKind.Wall, h) : default;
+            }
+            AIExploreJudge.DigStep RootStep(int ts)
+            {
+                if (rootDmg <= 0 || ts == AIMapWhy.UnknownTileset) return default;
+                if (!byRoot.TryGetValue(ts, out int rh))
+                { rh = AIPathBreak.Hits(AIWallData.TryGetTile(server, TileType.bigRoot, ts, out int rhp, out int rred, out _), rhp, rred, rootDmg); byRoot[ts] = rh; }
+                return rh > 0 ? new AIExploreJudge.DigStep(AIExploreJudge.DigStepKind.Root, rh) : default;
+            }
+            AIExploreJudge.DigStep FillStep(int2 t, FillKind fk)
+            {
+                if (fillCaps == null || !AIFillCross.Fillable(fillCaps, fk, t.x, t.y)) return default;
+                return new AIExploreJudge.DigStep(fk == FillKind.Water ? AIExploreJudge.DigStepKind.FillWater : fk == FillKind.Pit ? AIExploreJudge.DigStepKind.FillPit : AIExploreJudge.DigStepKind.FillLava);
+            }
             Func<AITravelRules.Cell, AIExploreJudge.DigStep> stepOf = c =>
             {
                 var t = AITravel.Tile(c);
-                tr.Read(t, out var cell);
-                TileCD w = cell.Wall;
-                if (!cell.HasWall)
+                if (AIVision.CanSee(o.pos, t))
                 {
-                    if (cell.HasRoot)
-                    {
-                        if (rootDmg <= 0) return default;
-                        var layer = cell.Root;
-                        if (!byRoot.TryGetValue(layer.tileset, out int rh))
-                        { rh = AIPathBreak.Hits(AIWallData.TryGetTile(server, TileType.bigRoot, layer.tileset, out int rhp, out int rred, out _), rhp, rred, rootDmg); byRoot[layer.tileset] = rh; }
-                        return rh > 0 ? new AIExploreJudge.DigStep(AIExploreJudge.DigStepKind.Root, rh) : default;
-                    }
-                    if (!cell.Walkable && fillCaps != null)
-                    {
-                        var fk = AIPlaceSpot.FillKindOf(cell);
-                        if (AIFillCross.Fillable(fillCaps, fk, t.x, t.y))
-                            return new AIExploreJudge.DigStep(fk == FillKind.Water ? AIExploreJudge.DigStepKind.FillWater : fk == FillKind.Pit ? AIExploreJudge.DigStepKind.FillPit : AIExploreJudge.DigStepKind.FillLava);
-                    }
+                    tr.Read(t, out var cell);
+                    if (cell.HasWall) return WallStep(t, cell.Wall.tileset);
+                    if (cell.HasRoot) return RootStep(cell.Root.tileset);
+                    if (!cell.Walkable) return FillStep(t, AIPlaceSpot.FillKindOf(cell));
                     return default;
                 }
-                if (edgeRule && AIEdge.AnyPlanActive && AIEdge.OpensEdge(t)) return default;
-                if (!byTileset.TryGetValue(w.tileset, out int h))
-                {
-                    h = AIPathBreak.Hits(AIWallData.TryGet(server, w.tileset, out int hp, out int red, out ObjectID wallObj), hp, red, dmg);
-                    if (h > 0 && AIWallData.RiskText(server, wallObj) != "") h = 0;   // an explosive wall: not on a way offered without its hazard fact
-                    byTileset[w.tileset] = h;
-                }
-                return h > 0 ? new AIExploreJudge.DigStep(AIExploreJudge.DigStepKind.Wall, h) : default;
+                if (!AITravel.TryGetObservedTile(t, out var obs)) return default;
+                if (obs.Why == AIMapWhy.Wall) return WallStep(t, obs.Tileset);
+                if (obs.Why == AIMapWhy.Root) return RootStep(obs.Tileset);
+                if (!obs.WaterOverGround) return FillStep(t, AIMapWhy.FillKindFromWhy(obs.Why));
+                return default;
             };
             int fillSig = MoveBlindRules.FillSig(fillCaps, AIExploreJudge.DigMaxWalls, fillCaps?.BanHash ?? 0);
             int digKey = unchecked((dmg * 4096 + rootDmg) * 397 ^ fillSig);
@@ -348,15 +355,13 @@ public static partial class AIBrain
                 if (k == curKey || lDigExplore.Exists(c => c.key == k) || DirectRoute(k)) return true;
                 return AIWayLayer.Choices.SkipSource(k, d.Target.X, d.Target.Y, AIBrain.MoveScriptInCharge);
             }, toward);
-            int fewest = AIExploreJudge.FewestIndex(picked);
-            int fillBag = fillCaps?.Total ?? 0;
             for (int pi = 0; pi < picked.Count; pi++)
             {
                 var d = picked[pi];
-                var ch = AIExploreJudge.ChoiceOf(d, at, wayOut, Goal.kind == GoalKind.Explore, pi == fewest, fillBag);
+                var ch = AIExploreJudge.ChoiceOf(d, at, wayOut, Goal.kind == GoalKind.Explore);
                 lDigExplore.Add(new AICandidate { kind = "dig", key = ch.Key, tile = new int2(ch.X, ch.Y), digWall = false, digOut = ch.Front, digEdgeOk = new List<int2>(), digArrive = ch.Arrive,
                     exploreDig = ch.Mark, exploreEstSeconds = ch.EstSeconds, exploreHasFill = ch.HasFill, digMaxFills = AIExploreJudge.DigMaxWalls,
-                    targetLabel = ch.Label, progress = ch.Progress, desc = ch.Desc });
+                    targetLabel = ch.Label, progress = ch.Progress });
                 AIBrain.MoveCommonTrappedMark(lDigExplore[lDigExplore.Count - 1]);
             }
             string line = $"explore-judge at ({me.x},{me.y}): on foot {look.Reached} cells{(look.WalkComplete ? "" : "+")}, new ground on foot {(look.Walk.New ? look.Walk.Steps + " steps" : "none")}; dig choices {picked.Count}"

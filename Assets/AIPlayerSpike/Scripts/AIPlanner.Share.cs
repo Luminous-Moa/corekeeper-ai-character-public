@@ -173,7 +173,11 @@ public static partial class AIPlanner
         var rows = AIFillCrossGame.ChestRows(server, player, bx, by, me.x, me.z);
         var stock = new Dictionary<string, int>(StringComparer.Ordinal); foreach (var r in rows) { stock.TryGetValue(r.item, out int k); stock[r.item] = k + r.may; }
         var near = new Dictionary<string, int>(StringComparer.Ordinal);
-        if (leaving != null && AIBlockCarry.DestTile(leaving.Where, out int dx, out int dy)) try { near = AIFillCrossGame.NearWalls(server, dx, dy); } catch (Exception e) { AIPlayerSpikeMod.LogError("planner: the walls round the destination failed (the chests' most then)", e); }   // 검수 I2: AIPlaces.Parse, else the first x,y
+        if (leaving != null && AIBlockCarry.DestTile(leaving.Where, out int dx, out int dy))
+        {
+            try { AITravel.ObserveView(server, player, true); } catch (Exception e) { AIPlayerSpikeMod.LogError("planner: view observation before destination walls failed", e); }
+            try { near = AIFillCrossGame.NearWalls(dx, dy); } catch (Exception e) { AIPlayerSpikeMod.LogError("planner: the walls round the destination failed (the chests' most then)", e); }
+        }
         var said = new List<string>(); var takeEntries = new List<BlockRefillTakeEntry>(); int taken = 0;
         while (want > 0)
         {
@@ -254,7 +258,7 @@ public static partial class AIPlanner
             if (AIPlanRules.IsHostTrigger(S.PlanTrigger) || !AtAnyBase(server, player)) return;
             var dep = AIShare.DepositSteps(true);
             if (dep == null || dep.Count == 0) { ShareFrontTidy(server, player, 0); return; }
-            var ok = dep.FindAll(x => CheckGoal(server, player, x.Do, x.Item, x.Count, x.Where, x.Keep, x.Slot, x.Mode, x.Second, x.MaxCount, x.MaxOrder) == null);
+            var ok = dep.FindAll(x => CheckGoal(server, player, x, x.Count) == null);
             if (ok.Count == 0) { AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: owed deposit not put at the plan's front: none can start now"); ShareFrontTidy(server, player, 0); return; }
             S.Plan.InsertBefore(0, ok, AIPlanShare.Deposit); S._shareWalkDirty = true;
             AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: inserted by=code:deposit at the plan's front: {string.Join(" → ", ok.ConvertAll(x => x.Text))}");
@@ -272,7 +276,7 @@ public static partial class AIPlanner
         {
             if (!AtMainBase(server, player)) return;
             var tidy = AIShare.FrontTidySteps(server, player);
-            var ok = tidy.FindAll(x => CheckGoal(server, player, x.Do, x.Item, x.Count, x.Where, x.Keep, x.Slot, x.Mode, x.Second, x.MaxCount, x.MaxOrder) == null);
+            var ok = tidy.FindAll(x => CheckGoal(server, player, x, x.Count) == null);
             if (ok.Count > 0)
             {
                 S.Plan.InsertBefore(at, ok, AIPlanShare.Tidy); S._shareWalkDirty = true;
@@ -306,7 +310,7 @@ public static partial class AIPlanner
             var dep = AIShare.DepositSteps(true);
             if (dep == null || dep.Count == 0) return false;
             S._depFirstUsed.Add(st);
-            var ok = dep.FindAll(x => CheckGoal(server, player, x.Do, x.Item, x.Count, x.Where, x.Keep, x.Slot, x.Mode, x.Second, x.MaxCount, x.MaxOrder) == null);
+            var ok = dep.FindAll(x => CheckGoal(server, player, x, x.Count) == null);
             if (ok.Count == 0) { AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: deposit first ({item}) not put before '{st.Text}': none can start now"); return false; }
             S.Plan.InsertBefore(S.Plan.Index, ok, AIPlanShare.Deposit); S._shareWalkDirty = true;
             AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: inserted by=code:deposit before the running '{st.Text}' (deposit first: {item}, {from}): {string.Join(" → ", ok.ConvertAll(x => x.Text))}");

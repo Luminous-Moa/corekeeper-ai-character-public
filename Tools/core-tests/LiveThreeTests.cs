@@ -230,16 +230,16 @@ public static class LiveThreeTests
             && RoslynRules.HasCall(RoslynRules.FindMethod(RoslynRules.Parse("AIExpedition.cs"), "UpperAnswered", "AIExpedition"), "AIBaseWidenRun.UpperAnswered")
             && RoslynRules.HasCall(RoslynRules.FindMethod(RoslynRules.Parse("AIExpedition.cs"), "UpperAnswered", "AIExpedition"), "AIFirstRepair.Answered"),
             "upper answers still settle the base widening and the first repair station wait");
-        Program.Check(cand.Contains("string label = t.goal ? $\"보이는 채집 대상 {t.what}\" : $\"보이는 벽 {t.what}\";") && cand.Contains("progress = t.main,") && cand.Contains("digOre.Add((d, w.p, what, isMatch || extraMatch, isMatch, isOre));"),
+        Program.Check(cand.Contains("string label = t.goal ? $\"보이는 채집 대상 {t.what}\" : $\"보이는 벽 {t.what}\";") && cand.Contains("targetLabel = label, progress = t.main });") && cand.Contains("digOre.Add((d, w.p, what, isMatch || extraMatch, isMatch, isOre));"),
             "재실기 고칠 것 2: only a goal item's wall is labelled and counted as a goal dig target");
         Program.Check(cand.Contains("bool extraObj = extraWall.Contains(obj.ToString());")
             && cand.Contains("bool extraOre = ore != ObjectID.None && extraWall.Contains(ore.ToString());")
             && cand.Contains("ObjectID what = AIFieldChoices.PickWallTarget(obj, ore, ore != ObjectID.None, objMatch, oreMatch, extraObj, extraOre, out bool isOre);")
-            && cand.Contains("string goalWord = t.main ? $\"보이는 목표 {kindWord}\" : t.goal ? $\"보이는 보조 목표 {kindWord}\" : \"\";") && cand.Contains("progress = t.main,"),
+            && cand.Contains("string goalWord = t.main ? $\"보이는 목표 {kindWord}\" : t.goal ? $\"보이는 보조 목표 {kindWord}\" : \"\";") && cand.Contains("targetLabel = label, progress = t.main });"),
             "재실기 확인 G2: an unfilled secondary goal's wall is a goal dig target (its own words); progress stays the step's item; the header says ore or wall");
-        string report = File.ReadAllText(Path.Combine(scripts, "Core", "AIReportGoal.cs")).Replace("\r\n", "\n");   // 프롬프트 구조 2단계: goal / last_ended drawn by Core/AIReportGoal.Head
-        Program.Check(report.Contains("!(last.SameAgain && last.Source == g.Source && last.At >= g.StartTime)"), "재실기 확인 S2: last_ended also when the same goal was set again after it ended (프롬프트 구조 2단계 S2b: hidden only for the same goal received again by the same source in its frame — values, not the words)");
-        Program.Check(report.Contains("\\\"now\\\":true") && report.Contains("\\\"last_ended\\\":"), "재실기 작은 것: the report's goal carries the running goal, the last ended one is last_ended");
+        string fzReport = File.ReadAllText(Path.Combine(scripts, "Core", "AIReportFourZone.cs")).Replace("\r\n", "\n");
+        Program.Check(fzReport.Contains("r.SameAgain && r.By == EndBy.Replace && myDecisionReport > 0 && r.Answer == myDecisionReport && !r.CountChanged"), "재실기 확인 S2: SameAgain replacement is filtered only when replaced by the same decision without count change");
+        Program.Check(fzReport.Contains("\\\"goal_now\\\":") && fzReport.Contains("step_end"), "재실기 작은 것: the 4-zone report carries state.work.goal_now and timeline step_end");
         Program.Check(brain.Contains("_needCall = false; _needReason = \"\"; _treeStepNext = false;") && goals.Contains("AIBrain.DropOwedCall(\"/ai goal 없음\");") && cmds.Contains("AIBrain.DropOwedCall(\"/ai stop\");"),
             "고칠 것 (#417): goal none and /ai stop drop the owed call");
     }

@@ -79,7 +79,7 @@ public static class AICombatRules
             f.HasWeapon = wid != ObjectID.None;
             if (f.WeaponBroken) f.OtherWeapon = st.Ranged ? st.MeleeSlot >= 0 || AICombatArms.Spare(server, player, -1) || AICombatArms.PickRangedQuiet(server, player, ws) >= 0 : AICombatArms.Spare(server, player, st.MeleeSlot);   // 2b: another melee candidate, hotbar or bag (the body swaps to it first: S/AICombatScriptSkill.Kit.cs)
             // 2d-1a (제안 14): the charge body's kind is counted at its window value (st.MyHitSum holds its window hits only)
-            var di = new CombatDealtIn { SeenSum = st.MyHitSum, SeenN = st.MyHitN, Me = me, CapWindow = AICombatCommit.Takes(foe.Id.ToString()) };
+            var di = new CombatDealtIn { SeenSum = st.MyHitSum, SeenN = st.MyHitN, Me = me, CapWindow = AICombatCommit.HasCapWindow(foe.Id.ToString()) };
             if (wid != ObjectID.None)
             {
                 di.HasStats = AIVitals.HitStats(AIVitals.HitKey(wid, f.WeaponBroken), out di.StatsPerHit, out _);
@@ -119,7 +119,7 @@ public static class AICombatRules
         var k = foe.Kind;
         return new CombatTakenIn
         {
-            Field = k.MeleeDamage, Data = k.DataDamage, KindData = k.OneHitData, KindDataKind = k.OneHitKind, CapWindow = AICombatCommit.Takes(foe.Id.ToString()), RangedKind = k.Range || k.RangeMax > 0f, DotSeen = AICombatSense.Cur.DotSeen,   // e96808fd 실기 결함 1; ace247e3: the burn seen
+            Field = k.MeleeDamage, Data = k.DataDamage, KindData = k.OneHitData, KindDataKind = k.OneHitKind, CapWindow = AICombatCommit.HasCapWindow(foe.Id.ToString()), RangedKind = k.Range || k.RangeMax > 0f, DotSeen = AICombatSense.Cur.DotSeen,   // e96808fd 실기 결함 1; ace247e3: the burn seen
             Level = foe.Level, NearData = AICombatSense.NearData(now, CombatScriptParams.Default), MyGearLevel = AICombatArms.GearLevel(server, player, slot),
             Boss = k.Boss, Me = me, MyMaxHp = myMaxHp, SeenMax = seenMax, BurnShot = k.BurnShot,
         };
@@ -632,7 +632,7 @@ public static class AICombatRules
         var f = Of(server, player, foe, sense, st, now);
         st.FoeAvoid = f.Ok ? f.Avoid : CombatAvoid.Unknown;   // review-2cp 상-2: the hook gives no hold body to an enemy that cannot be dodged
         string arms = ""; bool otherArms = noMelee && AICombatArms.Ranged(server, player, out arms);
-        var ef = new CombatEngageFacts { HasWeapon = !noMelee, OtherArms = otherArms, Boss = f.Boss, NoDamage = f.Dealt.NoDamage, HitsToKill = f.HitsToKill, HitsICanTake = f.HitsICanTake, Avoid = f.Avoid, CannotFlee = CannotFleeNow(sense, st, now), Pursued = PursuedNow(server, player, sense, st, now), OnlyOthers = false /* the hook takes only a fight with an enemy that targets me (stage 5) */, HpRatio = f.MyMaxHp > 0 && f.MyHp > 0 ? f.MyHp / (float)f.MyMaxHp : 0f, RecoveryWait = AIBrain.CombatScriptRecoveryWait, MaxHpHitsICanTake = f.MyMaxHp > 0 ? AICombatFacts.HitsICanTake(f.MyMaxHp, f.Taken.OneHit) : int.MaxValue };
+        var ef = new CombatEngageFacts { HasWeapon = !noMelee, OtherArms = otherArms, Boss = f.Boss, BossAllowed = st.BossAllowed, NoDamage = f.Dealt.NoDamage, HitsToKill = f.HitsToKill, HitsICanTake = f.HitsICanTake, Avoid = f.Avoid, CannotFlee = CannotFleeNow(sense, st, now), Pursued = PursuedNow(server, player, sense, st, now), OnlyOthers = false /* the hook takes only a fight with an enemy that targets me (stage 5) */, HpRatio = f.MyMaxHp > 0 && f.MyHp > 0 ? f.MyHp / (float)f.MyMaxHp : 0f, RecoveryWait = AIBrain.CombatScriptRecoveryWait, MaxHpHitsICanTake = f.MyMaxHp > 0 ? AICombatFacts.HitsICanTake(f.MyMaxHp, f.Taken.OneHit) : int.MaxValue };
         var call = noMelee || f.Ok ? AICombatDecide.Engage(ef, P) : new CombatCall { Rule = "no-facts", Why = "" };
         bool acts = AICombatDecide.Acts(call, P);
         // 실기 뒤 고침 A: a leave that would run away plans the flight HERE with the body's own function (CombatScriptSkill.

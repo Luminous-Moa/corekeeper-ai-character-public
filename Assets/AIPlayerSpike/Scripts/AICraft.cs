@@ -252,7 +252,8 @@ public static class AICraft
                         return NoExact(itemText, whereText, $"기억한 {mid} 10칸 안 재료 부족");
                     var route = AIApproach.FirstCached(world, player, StandTilesFor(world, player, memory), out int2 stand, out _);
                     if (route == null) { noWay = true; return NoExact(itemText, whereText, $"기억한 {mid}로 가는 길 없음"); }
-                    var walk = AIApproach.WalkCandidate(stand, $"기억한 제작대 {memory.id}", false, $"{selection.Where}로 가서 확인 — {AIMemory.Ago(memory.seenUnix)}에 마지막 관측, 현재 레시피/출력 상태 모름{RememberedMaterialFacts(world, player, item, memory.tile, out bool takeFirst)}. 도착 뒤 다시 선택(제작 아님)", WalkTargetKind.CraftStation);
+                    RememberedMaterialFacts(world, player, item, memory.tile, out bool takeFirst);
+                    var walk = AIApproach.WalkCandidate(stand, $"기억한 제작대 {memory.id}", false, WalkTargetKind.CraftStation);
                     walk.craftWalk = CraftRole.CheckWalk;
                     if (takeFirst) TakeFirstWalks.Add(walk.key); else TakeFirstWalks.Remove(walk.key);
                     walk.life = selection.Copy(); return walk;
@@ -289,8 +290,7 @@ public static class AICraft
         LastExactWhy = "";
         string key = recipe.Key;
         var binding = selection.Copy(); binding.RequestedCount = requested; binding.OfferedCount = recipe.ExpectedOutput;
-        return new AICandidate { kind = "craft", key = key, itemId = item, itemCount = recipe.CraftAmount, entity = at, targetLabel = label, craft = recipe, life = binding, progress = selection.MatchesGoal,
-            desc = $"만들기 — {item}, {label}. 남은 요청 품목 {requested}개 / 이번 출력 묶음 {recipe.ExpectedOutput}개 / 1회 기본 출력 {recipe.BaseOutput}개 / 요청 {recipe.Calls}회(게임 amount={recipe.CraftAmount}), 초과 {math.max(0, recipe.ExpectedOutput - requested)}개. 실제 비용 {string.Join(", ", recipe.Costs.ConvertAll(x => x.id + " " + x.need))}{(recipe.ChestMaterials.Count > 0 ? $"(가방 다음으로 {(recipe.Station == Entity.Null ? AIStockScope.NearHandLabel : AIStockScope.NearCraftLabel)} {recipe.ChestCount}개의 재료도 게임이 씀: {string.Join(", ", recipe.ChestUse)})" : "")}. 이번 묶음 뒤 남은 목표는 유지. 생산과 main 가방 수령은 따로 확인" };
+        return new AICandidate { kind = "craft", key = key, itemId = item, itemCount = recipe.CraftAmount, entity = at, targetLabel = label, craft = recipe, life = binding, progress = selection.MatchesGoal };
     }
 
     private static bool SameRecipe(CanCraftObjectsBuffer a, CanCraftObjectsBuffer b) => a.objectID == b.objectID && a.amount == b.amount && a.entityAmountToConsume == b.entityAmountToConsume && a.allowCraftingNone == b.allowCraftingNone && a.craftingTimeOverride == b.craftingTimeOverride;
@@ -676,9 +676,8 @@ public static class AICraft
             {
                 if (q.CalculateEntityCount() == 1)
                 {
-                    var tick = q.GetSingleton<Unity.NetCode.NetworkTime>().ServerTick;
-                    tick.Add(1u);
-                    em.GetBuffer<UIActionBuffer>(player).Add(new UIActionBuffer { tick = tick, actionData = new UIInputActionData { action = UIInputAction.Craft, craftActionData = data } });
+                    var tick = FreeUIActionTick(em, player, q.GetSingleton<Unity.NetCode.NetworkTime>().ServerTick, out var buffer);
+                    buffer.Add(new UIActionBuffer { tick = tick, actionData = new UIInputActionData { action = UIInputAction.Craft, craftActionData = data } });
                     why = "UIActionBuffer";
                     return true;
                 }
@@ -691,7 +690,7 @@ public static class AICraft
         return true;
     }
 
-    // A client UI action (inventory change) queued like QueueCraft: UIActionBuffer entry at server tick + 1.
+    // A client UI action (inventory change) queued like QueueCraft: a UIActionBuffer entry at the next free tick.
     public static bool QueueInventoryChange(World server, Entity player, InventoryChangeData change)
     {
         var em = server.EntityManager;
@@ -699,11 +698,32 @@ public static class AICraft
         using (var q = em.CreateEntityQuery(ComponentType.ReadOnly<Unity.NetCode.NetworkTime>()))
         {
             if (q.CalculateEntityCount() != 1) return false;
-            var tick = q.GetSingleton<Unity.NetCode.NetworkTime>().ServerTick;
-            tick.Add(1u);
-            em.GetBuffer<UIActionBuffer>(player).Add(new UIActionBuffer { tick = tick, actionData = new UIInputActionData { action = UIInputAction.InventoryChange, inventoryChangeData = change } });
+            var tick = FreeUIActionTick(em, player, q.GetSingleton<Unity.NetCode.NetworkTime>().ServerTick, out var buffer);
+            buffer.Add(new UIActionBuffer { tick = tick, actionData = new UIInputActionData { action = UIInputAction.InventoryChange, inventoryChangeData = change } });
             return true;
         }
+    }
+    // The tick a new UI action is posted at, and the player's action buffer to add it to: the server's next tick, past the last
+    // applied one, and not a tick a not yet applied entry of the buffer holds — the server applies one action per tick, so a second
+    // entry at the same tick would never be applied. (UIActionBuffer can retain applied history: only a not yet applied entry
+    // occupies its tick.)
+    private static Unity.NetCode.NetworkTick FreeUIActionTick(EntityManager em, Entity player, Unity.NetCode.NetworkTick current, out DynamicBuffer<UIActionBuffer> buffer)
+    {
+        var tick = current; tick.Add(1u);
+        var last = em.HasComponent<UIActionsCD>(player) ? em.GetComponentData<UIActionsCD>(player).lastActionTick : Unity.NetCode.NetworkTick.Invalid;
+        if (last.IsValid && !tick.IsNewerThan(last)) { tick = last; tick.Add(1u); }
+        buffer = em.GetBuffer<UIActionBuffer>(player);
+        for (bool collision = true; collision;)
+        {
+            collision = false;
+            for (int i = 0; i < buffer.Length; i++)
+            {
+                var existing = buffer[i].tick;
+                if (existing.IsValid && (!last.IsValid || existing.IsNewerThan(last)) && existing == tick)
+                { tick.Add(1u); collision = true; break; }
+            }
+        }
+        return tick;
     }
 
     // Maintenance requires observable UI posting/consumption evidence. No CraftBuffer fallback is used here.
@@ -730,21 +750,7 @@ public static class AICraft
             if (query.CalculateEntityCount() != 1) return false;
             var current = query.GetSingleton<Unity.NetCode.NetworkTime>().ServerTick;
             if (!current.IsValid) return false;
-            var tick = current; tick.Add(1u);
-            var last = em.GetComponentData<UIActionsCD>(player).lastActionTick;
-            if (last.IsValid && !tick.IsNewerThan(last)) { tick = last; tick.Add(1u); }
-            var buffer = em.GetBuffer<UIActionBuffer>(player);
-            // UIActionBuffer can retain applied history. Only a not-yet-applied entry occupies its tick.
-            for (bool collision = true; collision;)
-            {
-                collision = false;
-                for (int i = 0; i < buffer.Length; i++)
-                {
-                    var existing = buffer[i].tick;
-                    if (existing.IsValid && (!last.IsValid || existing.IsNewerThan(last)) && existing == tick)
-                    { tick.Add(1u); collision = true; break; }
-                }
-            }
+            var tick = FreeUIActionTick(em, player, current, out var buffer);
             buffer.Add(new UIActionBuffer { tick = tick, actionData = action });
             postedTick = tick; why = "UIActionBuffer: 정상 요청 게시, 실제 처리 확인 대기"; return true;
         }
@@ -921,18 +927,19 @@ public static class AICraft
             if (!PrefabRecipes(world, target.id).Contains(g.item) || !PrefabManual(world, target.id)) return p;
             if (IsMaterialShortAt(world, player, g.item, target.tile, where)) return p;
             var plan = AIApproach.FirstCached(world, player, StandTilesFor(world, player, target), out _, out string routeWhy);
+            bool usable = AIBrain.CanUseApproachPlan(plan);
             p.Eligible = true;
             p.DirectNamed = true;
             p.HasAlternative = false;
             p.CanActNow = false;
-            p.RouteSteps = plan != null ? plan.path.Count : -1;
+            p.RouteSteps = usable ? plan.path.Count : -1;
             p.X = target.tile.x;
             p.Y = target.tile.y;
             p.Prefix = "제작대 접근";
             p.TargetLabel = $"제작대 {target.id} ({target.tile.x},{target.tile.y})";
             p.TargetKey = where;
             p.StationId = target.id.ToString();
-            p.RouteWhy = plan == null ? (routeWhy ?? "") : "";
+            p.RouteWhy = usable ? "" : AIBrain.ApproachRouteRejectWhy(plan, routeWhy);
             return p;
         }
 
@@ -957,20 +964,21 @@ public static class AICraft
             string mid = AIPlaces.ObjectId("station", mem.id.ToString(), mem.tile.x, mem.tile.y);
             if (IsMaterialShortAt(world, player, g.item, mem.tile, mid)) continue;
             var plan = AIApproach.FirstCached(world, player, StandTilesFor(world, player, mem), out _, out string routeWhy);
-            if (plan != null)
+            if (AIBrain.CanUseApproachPlan(plan))
             {
                 hasAlt = true;
                 if (!firstRoutable.HasValue) { firstRoutable = mem; firstRoutableKey = mid; firstRoutableSteps = plan.path.Count; }
                 continue;
             }
             if (isExhausted != null && isExhausted(mid)) continue;
+            string rejectWhy = AIBrain.ApproachRouteRejectWhy(plan, routeWhy);
             if (!string.IsNullOrEmpty(stickyTargetKey) && string.Equals(stickyTargetKey, mid, StringComparison.Ordinal))
             {
-                stickyNoRoute = mem; stickyKey = mid; stickyWhy = routeWhy ?? "";
+                stickyNoRoute = mem; stickyKey = mid; stickyWhy = rejectWhy;
             }
             if (!firstNoRoute.HasValue)
             {
-                firstNoRoute = mem; firstKey = mid; firstWhy = routeWhy ?? "";
+                firstNoRoute = mem; firstKey = mid; firstWhy = rejectWhy;
             }
         }
 
@@ -1175,7 +1183,7 @@ public static class AICraft
             }
         if (hot < 0) return -1;
         var a = buf[hot]; var b = buf[bag];
-        buf[hot] = b; buf[bag] = a;
+        AIQuickStack.SwapSlots(em, player, buf, hot, bag);
         AIMaintenance.NoteSwap(hot, a, bag, b);
         swap = $"swapped {b.objectID} from bag slot {bag} into hotbar slot {hot}";
         return hot;

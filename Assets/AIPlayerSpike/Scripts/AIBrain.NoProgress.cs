@@ -115,8 +115,7 @@ public static partial class AIBrain
     }
 
     // 탐험 지도 판정 2026-11-11 (Core/AIExploreJudge.Arrange): after the exits were brought forward — walking exits to new
-    // ground, then the dig choices of the map verdict, then the exits back to known ground; the whole-map sentence goes on
-    // the dig choices here, when the exits of this build are known. Order and that sentence only. A stalled window
+    // ground, then the dig choices of the map verdict, then the exits back to known ground. Order only. A stalled window
     // (NoProgressSurface, next) still brings the way out to the front.
     private static readonly Dictionary<string, string> _judgeLogged = new Dictionary<string, string>(StringComparer.Ordinal);
     private static bool JudgeLogChanged(string line)
@@ -125,13 +124,9 @@ public static partial class AIBrain
         if (_judgeLogged.TryGetValue(id, out var last) && last == line) return false;
         _judgeLogged[id] = line; return true;
     }
-    private static void ExploreArrange(List<AICandidate> candidates, AIExploreJudge.ExitVerdict walk)
+    private static void ExploreArrange(List<AICandidate> candidates)
     {
-        try
-        {
-            AIExploreJudge.Arrange(candidates, c => c.exploreExit, c => c.exploreDig, (c, fact) => c.desc += fact, walk,
-                c => c.kind == "explore" && (c.key ?? "").StartsWith("travel:area:", StringComparison.Ordinal), (c, lead) => c.desc = lead + c.desc);   // the start choices of a standing character: '탐험 출발 — '
-        }
+        try { AIExploreJudge.Arrange(candidates, c => c.exploreExit, c => c.exploreDig); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("brain: explore order failed", e); }
     }
 
@@ -143,7 +138,7 @@ public static partial class AIBrain
             var v = NoProgressNow;
             if (!v.Stalled) return;
             // 검수 1 작은 것: a leading eat (hunger) stays ahead of the dig-out way like the combat choices
-            var (marked, dug) = AINoProgress.Surface(candidates, v, DigOutWanted, c => c.kind, c => c.key, c => c.digOut, (c, fact) => c.desc += fact,
+            var (marked, dug) = AINoProgress.Surface(candidates, v, DigOutWanted, c => c.kind, c => c.key, c => c.digOut,
                 // 공식 284c1700의 순서 [전투…, 바로 실행 잎, 계속하기, 출구…, 나머지]: the dig-out way comes after the goal chest's direct errand too
                 c => AIFieldChoices.IsCombat(c.kind, c.key) || c.combatHeal || c.kind == "eat" || AIInventoryMenu.IsGoalChestDirect(c), AIInventoryMenu.IsGoalChestDirect);
             AIPlayerSpikeMod.Log($"NOPROGRESS: choices ordered — repeated {marked} sent to the end, dig-out {dug} in front ({v.ShapesKey}; {v.Decisions} decisions in {v.Seconds:F0}s)");

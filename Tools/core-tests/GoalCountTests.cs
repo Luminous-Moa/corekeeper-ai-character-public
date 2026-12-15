@@ -156,21 +156,28 @@ public static class GoalCountTests
         Program.Check(endGoal.Contains("ClearGoal(r.ToGoalEnd());") && !endGoal.Contains("RecordEnded"), "S5b: EndGoal records nothing itself (one row per completion)");
         // S13: an overwrite (the same key too) is recorded as replaced between the ledger flush and the goal change
         string setGoal = Between(goals, "public static void SetGoal(World server, Entity player, GoalKind kind, ObjectID item, string itemName, int count, string source, string where, int keep, int slot", "// The /ai goal confirmation line");
-        int flush = setGoal.IndexOf("AIExpedition.Observe(server, player);"), rep = setGoal.IndexOf("RecordEnded(server, player, Goal, \"replaced\", g.Text, now)"), set = setGoal.IndexOf("Goal = g;");
+        int flush = setGoal.IndexOf("AIExpedition.Observe(server, player);"), rep = setGoal.IndexOf("RecordEnded(server, player, Goal, \"replaced\", g.Text, now, replaceEndSeq, replaceEndSeq)"), set = setGoal.IndexOf("Goal = g;");
         Program.Check(flush >= 0 && rep > flush && set > rep, "S13: SetGoal records replaced after AIExpedition.Observe and before Goal = g");
         Program.Check(setGoal.Contains("g.countIs = AIGoalCount.Resolve(countIs, GoalSource.IsHost(source));") && setGoal.Contains("g.hostOrders = "),
             "SetGoal resolves count_is by who set it and takes the host orders then (R2)");
         // S12: the step's CountIs reaches SetGoal on both start paths and survives BindPlanLimits
-        Program.Check(planner.Contains("st.MaxOrder, st.CountIs, st.Slots, st.All);") && planner.Contains("steps[0].MaxOrder, steps[0].CountIs, steps[0].Slots, steps[0].All);")
-            && planner.Contains("maxCount, maxOrder, countIs, slots: slots, all: all);") && planner.Contains("{ CountIs = an?.GoalCountIs,"),
-            "S12: SetGoalFrom passes CountIs on both start paths; the one-goal answer carries its count_is");
+        var plannerRoot = RoslynRules.Parse("AIPlanner.cs");
+        var setGoalFrom = RoslynRules.FindMethod(plannerRoot, "SetGoalFrom", "AIPlanner");
+        Program.Check(RoslynRules.HasCallWithArg(RoslynRules.FindMethod(plannerRoot, "StartNextStep", "AIPlanner"), "SetGoalFrom", 2, "st")
+            && RoslynRules.HasCallWithArg(RoslynRules.FindMethod(plannerRoot, "Apply", "AIPlanner"), "SetGoalFrom", 2, "steps[0]")
+            && setGoalFrom.ParameterList.Parameters.Count == 5 && setGoalFrom.ParameterList.Parameters[2].Type.ToString() == "PlanStep"
+            && RoslynRules.HasCallWithArg(setGoalFrom, "AIGoals.SetGoal", 14, "st.CountIs") && planner.Contains("{ CountIs = an?.GoalCountIs,"),
+            "S12: both start paths hand SetGoalFrom the whole step and it passes the step's CountIs to SetGoal; the one-goal answer carries its count_is");
         Program.Check(!Regex.IsMatch(exped, @"steps\[i\]\s*=\s*new PlanStep") && exped.Contains("step.MaxOrder=owner.Id;"),
             "S12: BindPlanLimits changes MaxOrder in place (no new PlanStep that would lose CountIs)");
-        // S17: the host words
-        Program.Check(goals.Contains("countIs: HostCountIs(parts, 4)") && goals.Contains("countIs: HostCountIs(parts, 5)"), "S17: /ai goal <item> N 합계 (parts[4]) and 만들기 <ObjectID> N 합계 (parts[5])");
-        string goalPart = Src("Core/AIReportGoal.cs");   // 프롬프트 구조 2단계: the goal fields are drawn by Core/AIReportGoal (Render calls its Head)
-        Program.Check(report.Contains("sb.Append(AIReportGoal.Head(f.Goal, Esc));") && goalPart.Contains("AIGoalCount.StepJson(g.CountIs") && goalPart.Contains("\\\"recent_ended\\\":{AIGoalCount.RecentJson(g.Ended"),
-            "the report carries step.count_is (StepJson) and recent_ended right after step");
+        // S17: the host words (multi-word item spans followed by [N] [합계|total])
+        Program.Check(goals.Contains("AIHostItemNames.TryParseCountAndMode(parts, argStart, out n, out string gatherCountIs")
+            && goals.Contains("AIHostItemNames.TryParseCountAndMode(parts, argStart, out n, out string craftCountIs")
+            && goals.Contains("countIs: gatherCountIs") && goals.Contains("countIs: craftCountIs"),
+            "S17: /ai goal <item...> [N] [합계] and 만들기 <item...> [N] [합계] resolve count_is via TryParseCountAndMode");
+        string fz = Src("Core/AIReportFourZone.cs");
+        Program.Check(report.Contains("AIReportFourZone.Render(input)") && fz.Contains("AIGoalCount.StepJson(g.CountIs") && fz.Contains("AIGoalCount.Recent(prevEnded, nowT)") && fz.Contains("RenderRecentEndedRowJson("),
+            "the 4-zone report carries state.work.step (StepJson) and recent.ended");
         Program.Check(exped.Contains("AIGoalCount.WorkText(Goal.countIs"), "S14: the expedition work record uses the same count as the step");
         // 검수 1 S6: the completion compares the progress (total: the bag total, more: the gain), and the craft / prep needs use NeedToAdd
         string refresh = Between(goals, "private static string RefreshCompletion(", "public static bool CheckAfterBuild(");

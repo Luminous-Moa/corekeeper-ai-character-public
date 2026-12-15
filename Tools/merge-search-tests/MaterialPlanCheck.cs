@@ -29,7 +29,7 @@ public static class MaterialPlanCheck
 
     static void ResetObservation()
     {
-        Sim.Reads.Clear(); Sim.PlaceLines.Clear(); Sim.PlaceLog.Clear();
+        Sim.Reads.Clear(); Sim.PlaceLog.Clear();
         AITunnel.LastToolShortRed = 77;
         AITunnel.LastBlockKind = AITunnelSearch.PlanBlockKind.Other;
         AITunnel.LastUnseenBlocked = true;
@@ -40,9 +40,11 @@ public static class MaterialPlanCheck
     {
         var line = Describe(job, new Ask { T = target, Damage = -1 }, 0);
         return $"{line} cost {job.PathCost} capped {job.AllCapped} block {job.BlockKind} unseen {job.UnseenBlocked} " +
-            $"last {AITunnel.LastBlockKind}/{AITunnel.LastUnseenBlocked} log {string.Join("|", Sim.PlaceLog)} " +
-            string.Join("|", Sim.PlaceLines.Where(s => s.StartsWith("TUNNEL-STALE")));
+            $"last {AITunnel.LastBlockKind}/{AITunnel.LastUnseenBlocked} log {string.Join("|", Sim.PlaceLog)}";
     }
+
+    static string Leg(TunnelPlan p) =>
+        $"partial {p.partial} gateFront {p.gateFront} nearFront {p.nearFront} noCloser {p.noCloser} shutEdge {p.shutEdge} gate ({p.gate.x},{p.gate.y}) rest {p.estRestTiles} front '{p.frontWords}'";
 
     // Compare the window and fill metadata on failed plans too. An edge leg owns its own full path.
     static void SamePlan(string name, TunnelPlan one, TunnelPlan many)
@@ -58,9 +60,9 @@ public static class MaterialPlanCheck
             one.frontWords == many.frontWords && one.startH == many.startH && one.planDrift == many.planDrift &&
             one.gateScore == many.gateScore && one.gateFront == many.gateFront && one.nearFront == many.nearFront &&
             one.noCloser == many.noCloser && one.FrontAtEdge == many.FrontAtEdge && one.oldAway == many.oldAway &&
-            one.shutEdge == many.shutEdge, $"{name}: first leg differs\n{one.FarNote()}\n{many.FarNote()}");
+            one.shutEdge == many.shutEdge, $"{name}: first leg differs\n{Leg(one)}\n{Leg(many)}");
         Require(one.noFill == many.noFill && one.fillBag == many.fillBag && one.fillNote == many.fillNote &&
-            one.fills.SequenceEqual(many.fills) && one.StaleTiles.SequenceEqual(many.StaleTiles), $"{name}: fill or stale tiles differ");
+            one.fills.SequenceEqual(many.fills), $"{name}: fill tiles differ");
         if (one.edgeLeg != null || many.edgeLeg != null) SamePlan(name + " edge", one.edgeLeg, many.edgeLeg);
     }
 
@@ -125,7 +127,7 @@ public static class MaterialPlanCheck
         Batch.FillCapsFor = null;
         CrossFillCheck.Band(K.Open, 0, 0);
         Sim.Map.Clear();
-        Sim.Gen = t => new SimCell { Kind = t.y == 0 ? K.Open : K.Wall, Tileset = 9, Mem = true, Map = AITravel.MapWalk };
+        Sim.Gen = t => Sim.Observe(new SimCell { Kind = t.y == 0 ? K.Open : K.Wall, Tileset = 9, Mem = true, Map = AITravel.MapWalk });
     }
 
     static void Routes()
@@ -163,7 +165,7 @@ public static class MaterialPlanCheck
 
     static FillCaps Bag(int count)
     {
-        var caps = new FillCaps { StaleWhy = true };
+        var caps = new FillCaps();
         if (count > 0) caps.Items.Add(new FillItem(1, count, false, true, true, false));
         return caps;
     }
@@ -175,7 +177,7 @@ public static class MaterialPlanCheck
             CrossFillCheck.Band(kind, 3, round ? 12 : 60);
             for (int x = -10; x <= 30; x++)
                 foreach (int y in new[] { -22, 22 })
-                    Sim.Map[new int2(x, y)] = new SimCell { Kind = K.Wall, Tileset = 9 };
+                    Sim.Map[new int2(x, y)] = Sim.Observe(new SimCell { Kind = K.Wall, Tileset = 9, Mem = true, Map = AITravel.MapWalk });
             Batch.FillCapsFor = (s, p, pos) => Bag(count);
             return Series($"{kind} bag={count} round={round}", East(65), East(72))[1];
         }
@@ -192,13 +194,50 @@ public static class MaterialPlanCheck
         var ground = Band(K.WaterGround, 3, false);
         Require(ground.Result == null && ground.Reason.Contains("바닥 위 물"), "water over ground: missing blocked reason");
 
-        CrossFillCheck.Corridor(AIMapWhy.Water);
-        Require(Series("stale open", East(60), East(70))[1].Result.staleOpen == 1, "stale water did not open");
-        CrossFillCheck.Corridor(AIMapWhy.Object);
-        Sim.Pos = new float3(16, 0, 0); Sim.ViewRadius = 2;
-        var shut = Series("stale shut", East(73), East(75))[1];
-        Require(shut.Result == null && Sim.PlaceLines.Count(l => l.StartsWith("TUNNEL-STALE") && l.Contains("stale=1")) == 1,
-            "missing or duplicated TUNNEL-STALE");
+        void MemoryCorridor(byte why, bool unknownTs = false, K sideKind = K.Wall)
+        {
+            CrossFillCheck.Band(K.Open, 0, 0);
+            Sim.ViewRadius = 6f; Sim.TileReads = 0;
+            for (int x = -10; x <= 30; x++)
+                for (int y = -45; y <= 45; y++)
+                    if (y != 0)
+                    {
+                        var c = Sim.Map[new int2(x, y)];
+                        c.Kind = sideKind; c.Tileset = sideKind == K.Wall ? 9 : 0;
+                        Sim.Map[new int2(x, y)] = Sim.Observe(c);
+                    }
+            var st = Sim.Map[new int2(20, 0)];
+            st.Kind = K.Open;
+            st.Map = AITravel.MapBlocked;
+            st.Why = why;
+            st.HasMemTileset = false;
+            st.MemTilesetUnknown = unknownTs;
+            Sim.Map[new int2(20, 0)] = st;
+            Batch.FillCapsFor = (s, p, pos) => Bag(3);
+        }
+        int oovReads = 0;
+        Sim.OnTileRead = p => { if (!Sim.IsInView(Sim.Pos, p)) oovReads++; };
+        try
+        {
+            MemoryCorridor(AIMapWhy.Water);
+            oovReads = 0;
+            var oovWater = Series("oov water memory", East(60), East(70))[1];
+            Require(oovWater.Result != null && oovWater.Result.fills.Count == 1 && oovReads == 0,
+                "out-of-view remembered water did not fill or called tr.Read out of view");
+            MemoryCorridor(AIMapWhy.Object);
+            Sim.Pos = new float3(16, 0, 0); Sim.ViewRadius = 2;
+            oovReads = 0;
+            var objShut = Series("object shut", East(73), East(75))[1];
+            Require(objShut.Result == null && oovReads == 0,
+                "object tile should stay shut with 0 out-of-view tr.Read");
+            MemoryCorridor(AIMapWhy.Wall, unknownTs: true, sideKind: K.Obj);
+            Sim.Pos = new float3(16, 0, 0); Sim.ViewRadius = 2;
+            oovReads = 0;
+            var unkWallShut = Series("unknown wall shut", East(76), East(78))[1];
+            Require(unkWallShut.Result == null && !unkWallShut.Reason.Contains("도구 부족") && unkWallShut.UnseenBlocked && oovReads == 0,
+                "legacy wall with unknown tileset should stay shut as unseen (not tool-short) with 0 out-of-view tr.Read");
+        }
+        finally { Sim.OnTileRead = null; }
     }
 
     static void FailureFlags()
@@ -206,7 +245,7 @@ public static class MaterialPlanCheck
         foreach (bool unseen in new[] { false, true })
         {
             Lane();
-            Sim.Map[East(-1)] = new SimCell { Kind = K.Wall, Tileset = 9, Map = AITravel.MapWalk };
+            Sim.Map[East(-1)] = Sim.Observe(new SimCell { Kind = K.Wall, Tileset = 9, Mem = true, Map = AITravel.MapWalk });
             Sim.Walls[4] = (true, 80, 40, ObjectID.IronWall);
             if (unseen) { Sim.ViewRadius = 0; Sim.Map[East(1)] = default; }
             else Sim.Map[East(1)] = new SimCell { Kind = K.Wall, Tileset = 4 };
@@ -254,7 +293,6 @@ public static class MaterialPlanCheck
         Change("bag count", c => c.Items[0] = new FillItem(1, 2, false, true, true, false));
         Change("bag id", c => c.Items[0] = new FillItem(2, 3, false, true, true, false));
         Change("bag flags", c => c.Items[0] = new FillItem(1, 3, false, true, false, false));
-        Change("fill reason", c => c.StaleWhy = false);
         Change("banned tiles", c => c.BanHash++);
         Change("kind disabled", c => c.KindOff = k => k == FillKind.Water);
         Change("capture hook", c => Batch.FillCapsFor = (s, p, pos) => c);

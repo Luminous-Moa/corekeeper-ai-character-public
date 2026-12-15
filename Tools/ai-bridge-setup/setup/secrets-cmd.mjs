@@ -11,6 +11,7 @@ import { gatesOpen, clearWindow, makeHome, cleanSecret, storeLine } from './comm
 const claudeBinOf = (ctx) => ctx.bins.claude || C.claudeBin(ctx.setupDir);
 const codexBinOf = (ctx) => ctx.bins.codex || X.codexBin(ctx.setupDir);
 export const TOKEN_RE = /^sk-ant-oat[\w-]{20,}$/;
+const TOKEN_FALLBACK_RE = /^\S{20,}$/;
 const KEYS = { anthropic: 'anthropic_key', openai: 'openai_key', celeris: 'celeris_key' };
 export const FORGET = { claude: 'claude_token', ...KEYS };
 export const CLOSE_LINE = '토큰이 이 창 위쪽에 남아 있지 않은지 확인하고 창을 닫아 주세요.';
@@ -27,7 +28,7 @@ async function loginClaude(ctx) {
   const code = await ctx.spawnInherit(bin, ['setup-token'], { env: childEnv(ctx.env, C.claudeEnv({ home: ctx.home, withToken: false })), cwd: ctx.home });
   if (code !== 0) { ctx.out(`claude setup-token이 실패함(exit ${code}). 다시 실행해 주세요.`); return 1; }
   const said = [];
-  let token = null, stored = false;
+  let token = null, stored = false, fallback = false;
   const onInt = () => { /* Ctrl+C outside the hidden input: finish below, then clear */ };
   process.on('SIGINT', onInt);
   try {
@@ -45,19 +46,30 @@ async function loginClaude(ctx) {
         if (v === null) { said.push('그만둠.'); break; }
         const t = cleanSecret(v);
         if (TOKEN_RE.test(t)) token = t;
+        else if (TOKEN_FALLBACK_RE.test(t) && !/[^\S\r\n]/.test(String(v).trim())) {
+          said.push('경고: 예상 토큰 앞머리(sk-ant-oat…)와 다르지만 로그인 확인 후 저장합니다.');
+          fallback = true;
+          token = t;
+        }
         else if (i < 2) ctx.out('토큰 꼴이 아닙니다(sk-ant-oat…로 시작). 다시 붙여 넣으세요.');
         else said.push('토큰 꼴이 세 번 맞지 않아 그만둠.');
       }
     }
-    if (token) {
+    if (token && !fallback) {
       try { await putSecret(ctx.home, 'claude_token', token, { saved: ctx.today() }); stored = true; } catch (e) { said.push(storeLine(ctx, e)); }
     }
   } finally {
     process.off('SIGINT', onInt);
     await clearWindow(ctx);
   }
-  if (!stored) { for (const l of said) ctx.out(l); ctx.out(CLOSE_LINE); return 1; }
+  for (const l of said) ctx.out(l);
+  if (!stored && !fallback) { ctx.out(CLOSE_LINE); return 1; }
   const st = await C.authStatus({ bin, home: ctx.home, token });
+  if (fallback) {
+    if (!st.ok) { ctx.out(`로그인 확인이 안 돼 저장하지 않았습니다(기존 토큰 유지): ${st.detail}. ${CLOSE_LINE}`); return 1; }
+    try { await putSecret(ctx.home, 'claude_token', token, { saved: ctx.today() }); }
+    catch (e) { ctx.out(storeLine(ctx, e)); ctx.out(CLOSE_LINE); return 1; }
+  }
   ctx.out(st.ok ? `claude 로그인 확인됨. ${CLOSE_LINE}` : `토큰은 저장했지만 로그인 확인이 안 됨: ${st.detail}. ${CLOSE_LINE}`);
   return st.ok ? 0 : 1;
 }

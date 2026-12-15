@@ -58,9 +58,9 @@ public static class Bagfix5Tests
         Program.Check(typeof(AICandidateAssembler).GetMethod("FailNote") == null && once.Kind == WayVerdictKind.UseWithFact && onceNote.Contains("실패 1회")
                       && twice.Kind == WayVerdictKind.UseWithFact && twice.Rec.Count == 2 && later.Kind == WayVerdictKind.Use && other.Kind == WayVerdictKind.Use,
             "BF5 B4g. the direct errand on the failure memory: its chest's walk failures said after one and after two (named: never left out), none 45 s on or for another chest");
-        string named = "first.desc += AIWayLayer.Choices.NamedNote(first.kind, first.key);";
+        string named = "AIWayLayer.Choices.AskNamed(first.kind, first.key);";
         Program.Check(loop.Contains(named) && loop.IndexOf(named, StringComparison.Ordinal) < loop.IndexOf("ordinary.Add(first);", StringComparison.Ordinal) && !loop.Contains("goal chest direct errand left out"),
-            "BF5 B4h. wiring: the choice surface asks the failure memory for the direct errand as named (its facts said, never left out) before it is added");
+            "BF5 B4h. wiring: the choice surface asks the failure memory for the direct errand as named (never left out) before it is added");
         Program.Check(a4 == "leaf life explore explore wait", "BF5 B4f. corridor starts only (e5 #42): the leaf is the first choice — " + a4);
         string first = Between(menu, "internal static AICandidate GoalChestFirst(", "private static ObjectID GoalItem()"),
             direct = Between(menu, "private static AICandidate GoalChestDirect(", "public static bool IsGoalChestDirect(");

@@ -216,7 +216,7 @@ public static class FarmRootTests
                      && farmFetch.Contains("AIBase.ItemTakeCandidates(w, p, o, curKey,") && farmFetch.Contains("!AIBody.BagHasRoomFor(w, p, seedId)")
                      && brain.Contains("AIFarmRoots.Ended(s);   // a root cut the farm goal offered: counted, or the plot left out of the step\n        AIFarmSeedFetch.Ended(s);")
                      && fetch.Contains("if (skill == null || skill.Status != SkillStatus.Failed || AIAgent.Cur == null) return;");
-        bool cut = roots.Contains("result.Add(new AICandidate { kind = \"root\", key = key, tile = t, progress = true,") && roots.Contains("string key = $\"root:{t.x},{t.y}\";")
+        bool cut = roots.Contains("result.Add(new AICandidate { kind = \"root\", key = key, tile = t, progress = true });") && roots.Contains("string key = $\"root:{t.x},{t.y}\";")
                    && actions.Contains("[\"root\"] = new AIAction { Make = c => new RootSkill(c.tile) },")
                    && brain.Contains("AIExpedition.Ended(s);\n        AIFarmRoots.Ended(s);") && roots.Contains("if (!b.WasOffered(rev, t)) return;")
                    && roots.Contains("if (skill.Status == SkillStatus.Done)") && roots.Contains("b.Fail(rev, t, skill.Reason);")

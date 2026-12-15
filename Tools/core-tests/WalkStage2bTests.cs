@@ -95,11 +95,11 @@ public static class WalkStage2bTests
 
         // Lava / pit / mixed headings and fresh fillBag parameter (not cached on Dig)
         var digsLava = look.Digs(c => c.Y == 0 && c.X >= 1 && c.X <= 3 ? new AIExploreJudge.DigStep(AIExploreJudge.DigStepKind.FillLava) : default, caps, key: 13);
-        var chLava50 = AIExploreJudge.ChoiceOf(digsLava[0], at, false, true, false, fillBag: 50);
-        var chLava12 = AIExploreJudge.ChoiceOf(digsLava[0], at, false, true, false, fillBag: 12);
-        Program.Check(chLava50.HasFill && chLava50.EstSeconds > 0f
-            && chLava50.Desc.StartsWith("용암을 메워 새 곳으로 나아가기 — 동쪽 용암 3칸 뒤 안 본 영역으로 이어지는 땅 (4,0), 여기서 4칸.", StringComparison.Ordinal)
-            && chLava50.Desc.Contains("가방 50개") && chLava12.Desc.Contains("가방 12개"),
+        var chLava = AIExploreJudge.ChoiceOf(digsLava[0], at, false, true);
+        string lava50 = AIExploreJudge.DigText(digsLava[0], at, false, 50), lava12 = AIExploreJudge.DigText(digsLava[0], at, false, 12);
+        Program.Check(chLava.HasFill && chLava.EstSeconds > 0f
+            && lava50.StartsWith("용암을 메워 새 곳으로 나아가기 — 동쪽 용암 3칸 뒤 안 본 영역으로 이어지는 땅 (4,0), 여기서 4칸.", StringComparison.Ordinal)
+            && lava50.Contains("가방 50개") && lava12.Contains("가방 12개"),
             "W2B-6 JudgeDigs lava heading and current fillBag parameter");
 
         var digsMix = look.Digs(c =>
@@ -109,9 +109,9 @@ public static class WalkStage2bTests
             if (c.Y == 0 && c.X == 3) return new AIExploreJudge.DigStep(AIExploreJudge.DigStepKind.FillPit);
             return default;
         }, caps, key: 14);
-        var chMix = AIExploreJudge.ChoiceOf(digsMix[0], at, false, true, false, fillBag: 30);
+        string mixText = digsMix.Count == 1 ? AIExploreJudge.DigText(digsMix[0], at, false, 30) : "";
         Program.Check(digsMix.Count == 1 && digsMix[0].Walls == 1 && digsMix[0].WaterFills == 1 && digsMix[0].PitFills == 1 && digsMix[0].TotalHits == 2
-            && chMix.Desc.StartsWith("벽을 파고 물·구덩이를 메워 새 곳으로 나아가기 — 동쪽 벽 1칸·물 1칸·구덩이 1칸 뒤 안 본 영역으로 이어지는 땅 (4,0), 여기서 4칸.", StringComparison.Ordinal),
+            && mixText.StartsWith("벽을 파고 물·구덩이를 메워 새 곳으로 나아가기 — 동쪽 벽 1칸·물 1칸·구덩이 1칸 뒤 안 본 영역으로 이어지는 땅 (4,0), 여기서 4칸.", StringComparison.Ordinal),
             "W2B-7 JudgeDigs mixed wall+water+pit heading and obstacle summary");
 
         // Wall-only sorting preserves exact step order (does not reorder by hits/EstimatedSeconds when TotalFills == 0)
@@ -732,8 +732,9 @@ public static class WalkStage2bTests
             && tunnelSkill.Contains("MoveBlindRules.RemainingFillBudget(MaxFills, _crossFilled)")
             && tunnelSkill.Contains("MoveBlindRules.FillBudgetReached(MaxFills, _crossFilled)")
             && actions.Contains("MaxFills = c.digMaxFills")
-            && batch.Contains("existingFillCaps.WithoutStaleWhy()"),
-            $"W2B-34 B8/D2/H2 wiring: TunnelSkill maxFills sites={skillMaxFillsSites} (expected 3), budget helpers & WithoutStaleWhy wired");
+            && batch.Contains("if (existingFillCaps != null) b.FillCaps = existingFillCaps;")
+            && !batch.Contains("WithoutStaleWhy"),
+            $"W2B-34 B8/D2/H2 wiring: TunnelSkill maxFills sites={skillMaxFillsSites} (expected 3), budget helpers & direct existingFillCaps reuse wired");
 
         // Open-walk frontier cache freshness / usability boundaries
         bool freshOk = !MoveBlindRules.FrontierCacheFresh(false, 0f, 0, false)

@@ -99,7 +99,8 @@ public static class ReportPathTests
         var o3 = new HostOrder { Id = 3, Text = line, At = 489f, State = "받음" }; b.Add(o3, cb);
         Program.Check(b.OpenAll().Count == 1 && b.Latest == o3 && o3.State == "받음", "D13: the same words again: one open instruction, the new one is the latest");
         Program.Check(o2.State == "밀려남" && b.EarlierOpen().Count == 0 && changes.Count == 1 && changes[0].StartsWith("#2 받음->밀려남") && changes[0].Contains("#3"), "D13: the earlier one closes as 밀려남, named in the change (an event for the report)");
-        Program.Check(!b.ReportFields(500f, x => x).Contains("\"id\":2"), "D13: host_orders_open no longer carries the repeat");
+        string fourZoneOrders = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", NowT = 500f, Unix = 1000L, Goal = new GoalFacts { NowT = 500f, Unix = 1000L, Orders = b }, Esc = x => x }).ReportJson;
+        Program.Check(!fourZoneOrders.Contains("\"id\":2") && fourZoneOrders.Contains("\"id\":3"), "D13: host_orders no longer carries the repeat");
 
         // spaces and case do not make it a new request; other words do
         var c = new AIHostOrders();

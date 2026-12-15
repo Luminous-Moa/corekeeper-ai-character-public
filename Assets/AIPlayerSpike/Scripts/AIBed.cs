@@ -101,8 +101,7 @@ public static class AIBed
         if (AIGoals.Goal?.kind != GoalKind.Sleep) return null;
         var bed = SleepBed(w, player, out why);
         if (bed == null) return null;
-        return new AICandidate { kind = "sleep", key = $"sleep:{bed.entity.Index}:{bed.entity.Version}", entity = bed.entity, tile = bed.tile, progress = true,
-            desc = $"침대에서 자기 — {bed.id}@{bed.tile.x},{bed.tile.y} {bed.dist:F1}칸, {(bed.mine ? "내 침대" : "빈 침대(누우면 내 침대가 됨)")}. 지금 {HealthText(w, player)}. 잠자리에 서면 게임이 재움(자는 동안 체력 회복). 15칸 안에 적이 있으면 잠들지 못함(게임 규칙). 체력이 차고 잠든 지 {QualitySleepSeconds:F0}초가 넘거나 {MaxSleepSeconds:F0}초가 지나면 끝" };
+        return new AICandidate { kind = "sleep", key = $"sleep:{bed.entity.Index}:{bed.entity.Version}", entity = bed.entity, tile = bed.tile, progress = true };
     }
 
     public static string HealthText(World w, Entity player)

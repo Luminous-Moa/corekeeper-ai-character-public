@@ -418,7 +418,9 @@ public static class CombatP1aTests
             "CSF ace247e3 결함 1 wiring: the sense reads a burn on me (Burning's value × its ticks left); the script's one hit and 'hp onehit' use the same");
         // 결함 2: the cause — the Shaman (range 15) was past the sense's 12 tiles at the aggro end; a ranged kind is read to 18 tiles
         Program.Check(P.RangedSenseTiles >= 15f + P.RangedClearPad && P.RangedSenseTiles > P.SenseTiles
-            && se.Contains("if (d > P.SenseTiles && !(d <= P.RangedSenseTiles && RangedKindAt(em, ents[i])) && !AIBrain.CombatScriptIsGuarding(ents[i])) continue;") && se.Contains("return k.Known && (k.Range || k.RangeMax > 0f);"),
+            && se.Contains("if (d > P.SenseTiles && !(d <= P.RangedSenseTiles && RangedKindAt(em, ents[i])) && !bossInRange && !AIBrain.CombatScriptIsGuarding(ents[i])) continue;")
+            && se.Contains("bool bossInRange = em.HasComponent<BossCD>(ents[i])")
+            && se.Contains("return k.Known && (k.Range || k.RangeMax > 0f);"),
             $"CSE ace247e3 결함 2: a ranged kind stays in the sense to {P.RangedSenseTiles} tiles (≥ range 15 + 1.5) — held #5's end at 15.8 tiles from the take had no Shaman in a 12-tile sense");
         // 결함 4: the end line says why the ranged enemy no longer holds the flight
         Program.Check(AICombatFlee.RangedOutWhy(false, 0f, false, 0f, 15f, P) == "감각 밖" && AICombatFlee.RangedOutWhy(true, 11f, false, 10f, 15f, P) == "10초 기억 지남"

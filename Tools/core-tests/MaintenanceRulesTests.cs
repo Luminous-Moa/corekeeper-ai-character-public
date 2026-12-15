@@ -569,11 +569,11 @@ public static class MaintenanceRulesTests
             && s2b == AIMaintenanceRules.PendingLossHold && seq2NoAutoAbandonOnSlotChange,
             "C2-5b. StepPendingLoss preserves pending with 0 auto-abandons across other->readFail->intact and other->slotMismatch");
 
-        C(menu.Contains("string customHead = null)")
-            && menu.Contains("leaf.desc = (customHead ?? \"대기 중 정리(제자리 아닌 물건을 용도 상자로 옮기려고 꺼냄) — \") + leaf.desc;")
-            && maint.Contains("AIInventoryMenu.IdleTakeRow(world, player, observation, ObjectID.ScrapPart, take, c.Key, currentKey, customHead: AIRepairFacts.FetchWords(take, c.Key, shortBy))")
+        C(!menu.Contains("customHead")
+            && maint.Contains("AIInventoryMenu.IdleTakeRow(world, player, observation, ObjectID.ScrapPart, take, c.Key, currentKey);")
+            && maint.Contains("words = AIRepairFacts.FetchWords(row.itemCount, c.Key, shortBy);")
             && !maint.Contains("WithoutIdleHead"),
-            "C2-6. ScrapFetch supplies customHead directly to AIInventoryMenu.IdleTakeRow without WithoutIdleHead");
+            "C2-6. ScrapFetch makes its shortage words from the row IdleTakeRow returned (the row's own count), with no head passed in");
 
         int widenAt = loop.IndexOf("if (AIBaseWidenRun.Owns(server, player, now)) return;", StringComparison.Ordinal);
         int flushAt = loop.IndexOf("FlushMaintenanceAutoExits(server, player, now);", StringComparison.Ordinal);

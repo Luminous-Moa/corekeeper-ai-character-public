@@ -230,7 +230,7 @@ public static class PlaceGoalTests
         Program.Check(bothCapJob.FirstCapped && bothCapJob.AllCapped && bothCapJob.Passes == 2 && !outBoxJob.AllCapped, "23a. both passes capped is told apart from no way (a target outside the box: no way, not capped)");
 
         // 21. edge options kept with other options
-        AsmCand C(string k, bool prog = false) => new AsmCand { kind = k.StartsWith("dig") ? "dig" : "x", key = k, desc = k, progress = prog };
+        AsmCand C(string k, bool prog = false) => new AsmCand { kind = k.StartsWith("dig") ? "dig" : "x", key = k, progress = prog };
         AsmInput In(List<AsmCand> craft, List<AsmCand> dig, List<AsmCand> edgeL, List<AsmCand> other) => new AsmInput
         {
             goal = GoalKind.Home, curKey = "", lCont = new List<AsmCand>(), lFollow = new List<AsmCand>(), lCombat = new List<AsmCand>(), lCraft = craft, lLife = new List<AsmCand>(),

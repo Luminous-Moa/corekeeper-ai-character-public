@@ -20,14 +20,12 @@
 // 검수 K1: the lists kept oldest first (chat, recent_fights, recent_downs) carry no count line — the report says how many went
 // beside them (chat_more, recent_fights_more, recent_downs_more, only when some went), so their last element is the latest
 // record for every reader (select-retrieve downsNear, the memory front).
-// The report says it is slim by its first field after trigger, "report_slim":true (Field): the bridge then does not cut
-// its lists (select.mjs) and adds the brief's paragraph about it (brief-slim.md).
+// The 4-zone report signals slim trimming via wake.slim when ReportSlim is enabled.
 using System;
 using System.Collections.Generic;
 
 public static class AIReportSlim
 {
-    public const string Field = "\"report_slim\":true,";
     // the switch (AITestSwitches.Refresh): reportslim.off wins, then reportslim.on, else the default (ReportSlimDefaultOn, on)
     public static bool SwitchOn(bool defaultOn, bool onFile, bool offFile) => !offFile && (onFile || defaultOn);
     // the caps of the other parts live beside their code (tools compile those files without this one): AIPlaces.SlimOreNear /
@@ -52,9 +50,9 @@ public static class AIReportSlim
     }
 
     public static List<DownEntry> Downs(IReadOnlyList<DownEntry> entries, DateTime now, out int more)
-        => Downs(entries, now, ToLocalOffset(now), out more);
+        => Downs(entries, now, ToLocalOffset(now), out more, -1);
 
-    public static List<DownEntry> Downs(IReadOnlyList<DownEntry> entries, DateTime nowLocal, DateTimeOffset nowUtc, out int more)
+    public static List<DownEntry> Downs(IReadOnlyList<DownEntry> entries, DateTime nowLocal, DateTimeOffset nowUtc, out int more, long preserveAfterSeq = -1)
     {
         more = 0;
         if (entries == null) return new List<DownEntry>();
@@ -64,19 +62,40 @@ public static class AIReportSlim
             var e = entries[i];
             if (e != null && e.HasSpot && HasTime(e)) { li = i; lx = e.X; ly = e.Z; latest = e; }
         }
-        var keep = LastAnd(entries.Count, DownsLast, i =>
+        bool KeepPrev(DownEntry e)
         {
-            var e = entries[i];
             if (!HasTime(e)) return false;
             if (WithinRecentWindow(e, nowLocal, nowUtc)) return true;
             return li >= 0 && e.HasSpot
                 && Math.Sqrt((e.X - lx) * (e.X - lx) + (e.Z - ly) * (e.Z - ly)) <= DownsNearRadius
                 && WithinNearHours(e, latest);
-        });
-        var r = new List<DownEntry>(keep.Count);
-        foreach (int i in keep) r.Add(entries[i]);
-        more = entries.Count - keep.Count;
-        return r;
+        }
+        if (preserveAfterSeq < 0)
+        {
+            var keep = LastAnd(entries.Count, DownsLast, i => KeepPrev(entries[i]));
+            var r = new List<DownEntry>(keep.Count);
+            foreach (int i in keep) r.Add(entries[i]);
+            more = entries.Count - keep.Count;
+            return r;
+        }
+        var prevIndices = new List<int>();
+        for (int i = 0; i < entries.Count; i++)
+        {
+            var e = entries[i];
+            if (e == null || e.TimelineSeq <= preserveAfterSeq) prevIndices.Add(i);
+        }
+        var keptFlags = new bool[entries.Count];
+        var keptPrev = LastAnd(prevIndices.Count, DownsLast, pi => KeepPrev(entries[prevIndices[pi]]));
+        for (int ki = 0; ki < keptPrev.Count; ki++) keptFlags[prevIndices[keptPrev[ki]]] = true;
+        var res = new List<DownEntry>(entries.Count);
+        for (int i = 0; i < entries.Count; i++)
+        {
+            var e = entries[i];
+            if (e != null && e.TimelineSeq > preserveAfterSeq) res.Add(e);
+            else if (keptFlags[i]) res.Add(e);
+        }
+        more = entries.Count - res.Count;
+        return res;
     }
 
     private static bool HasExactTime(DownEntry e) => e != null && e.HasExactUnix && AIDownLog.IsValidUnixSeconds(e.Unix);

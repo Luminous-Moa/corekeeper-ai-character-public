@@ -163,7 +163,8 @@ public static class Field
         var basisOnly = new StepResult { What = "다른 막힘 사유", Basis = basis };
         int n = q.RemovePendingAndInFlight(ev => AIReportEvents.GoalConditionMatchesResult(ev, basisOnly));
         var left = q.Take();
-        var lines = AIReportEvents.RenderEvents(new ReportEventsFacts(left, 0, 0));
+        var lines = new List<string>(left.Count);
+        for (int i = 0; i < left.Count; i++) lines.Add(AIReportEvents.RenderEvent(left[i], 0, 0));
         Check(n == 1 && left.Count == 5
               && lines[0] == "실행 관측(" + basis + ")"
               && lines[1].Contains("mode harvest")

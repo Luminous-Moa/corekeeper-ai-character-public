@@ -37,8 +37,8 @@ static class B
             if (st._offerTiles.Count > 4000) st._offerTiles.Clear();
             for (int i = 0; i < 30; i++) st._offerTiles["gather:" + rnd.Next(1000000) + ":new" + obs + "_" + i] = (i, obs);
             st.OpportunityDescriptions.Clear(); for (int i = 0; i < 60; i++) st.OpportunityDescriptions.Add("광석 IronOre 12개, 거리 " + rnd.Next(100) + "칸, 위험 낮음, 기지에서 " + i + "칸 " + obs);
-            st.LastChoices = new List<AICandidate>(); for (int i = 0; i < 25; i++) st.LastChoices.Add(new AICandidate { key = "k" + i + ":" + obs, desc = "선택지 " + i + " 설명 문장이 꽤 길다 " + obs });
-            st._reqCands.Clear(); for (int i = 0; i < 20; i++) st._reqCands.Add(new AICandidate { key = "r" + i, desc = "요청 " + i });
+            st.LastChoices = new List<AICandidate>(); for (int i = 0; i < 25; i++) st.LastChoices.Add(new AICandidate { kind = "mine", key = "mine:" + i + "," + obs, hasTile = true, tile = new int2(i, obs), targetLabel = "선택지 " + i });
+            st._reqCands.Clear(); for (int i = 0; i < 20; i++) st._reqCands.Add(new AICandidate { kind = "dig", key = "dig:" + i + ",0", hasTile = true, tile = new int2(i, 0), targetLabel = "요청 " + i });
             st.trail.Add(((float)obs, new float3(obs, 0, 1))); if (st.trail.Count > 40) st.trail.RemoveAt(0);
             st._hist.Add(new Sample { t = obs, hp = 100, maxHp = 100, hunger = 50, pos = new float3(obs, 0, 0), enemies = "Slime×2" }); if (st._hist.Count > 60) st._hist.RemoveAt(0);
             if (obs % 7 == 0) st._switches.Add((obs, "a", "b", 1f, "how", "k1", "k2"));

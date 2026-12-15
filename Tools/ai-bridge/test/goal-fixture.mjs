@@ -1,19 +1,7 @@
-// goal-fixture.mjs — builds a valid body.goal_facts v5 side value from a fixture report (for tests only).
+// goal-fixture.mjs — builds a valid body.goal_facts v6 side value from a 4-zone fixture report (for tests only).
 import { GOAL_FACTS_V } from '../goalfacts.mjs';
 
-const PTR_RE = /까닭은 last_decision\(보고 #(\d+) 답\)/;
 const WHERE_WORDS = new Set(['base', 'home', 'farm', 'here', 'chest', 'pot']);
-
-function ptrMeta(line) {
-  const s = String(line ?? '');
-  const m = PTR_RE.exec(s);
-  if (!m) return { answer_report: 0, ptr_pre: '', ptr_post: '' };
-  return {
-    answer_report: +m[1],
-    ptr_pre: s.slice(0, m.index),
-    ptr_post: s.slice(m.index + m[0].length),
-  };
-}
 
 function parseStepText(st) {
   const w = String(st || '').trim().split(/\s+/);
@@ -26,7 +14,13 @@ function parseStepText(st) {
   const modeM = String(st || '').match(/\bmode=([a-z_]+)/);
   const slotM = String(st || '').match(/\bslot=(-?\d+)/);
   const ciM = String(st || '').match(/\bcount_is=([a-z_]+)/);
-  return { do: d, item, count: cnt, count_is: ciM ? ciM[1] : '', mode: modeM ? modeM[1] : '', slot: slotM ? +slotM[1] : -1 };
+  const whereM = String(st || '').match(/\bwhere=([^\s·]+)/);
+  let where = whereM ? whereM[1] : '';
+  if (!where) {
+    const loc = w.slice(1).find((tok) => /^(?:station|pot|chest|tile|rect|region):/.test(tok) || WHERE_WORDS.has(tok));
+    if (loc) where = loc;
+  }
+  return { do: d, item, count: cnt, count_is: ciM ? ciM[1] : '', mode: modeM ? modeM[1] : '', slot: slotM ? +slotM[1] : -1, where };
 }
 
 function parseOrder(o, nowUnix = 0) {
@@ -52,62 +46,85 @@ function parseOrder(o, nowUnix = 0) {
 
 export function goalFrom(r = {}, overrides = {}) {
   const rep = r && typeof r === 'object' ? r : {};
+  const work = rep.state?.work && typeof rep.state.work === 'object' ? rep.state.work : {};
+  const tl = Array.isArray(rep.timeline) ? rep.timeline : [];
+  const recent = rep.recent && typeof rep.recent === 'object' ? rep.recent : {};
+
   const plan = [];
   let stopped = null;
   let plan_now = null;
-  if (rep.plan && typeof rep.plan === 'object') {
-    if (rep.plan.now) {
-      const pn = parseStepText(rep.plan.now);
+  if (work.plan && typeof work.plan === 'object') {
+    if (work.plan.now) {
+      const pn = parseStepText(work.plan.now);
       plan_now = { do: pn.do, item: pn.item };
     }
-    if (Array.isArray(rep.plan.next)) {
-      for (const s of rep.plan.next) plan.push({ ...parseStepText(s), at: 'next' });
+    if (Array.isArray(work.plan.next)) {
+      for (const s of work.plan.next) {
+        const p = parseStepText(s);
+        plan.push({ do: p.do, item: p.item, count: p.count, count_is: p.count_is, mode: p.mode, slot: p.slot, at: 'next' });
+      }
     }
-    if (rep.plan.stopped) {
-      const at = parseStepText(rep.plan.stopped.at);
-      const pm = ptrMeta(rep.plan.stopped.why);
-      stopped = { at_do: at.do, at_item: at.item, ...pm, move_blocked: false, items: [] };
-      if (Array.isArray(rep.plan.stopped.left)) {
-        for (const s of rep.plan.stopped.left) plan.push({ ...parseStepText(s), at: 'left' });
+    if (work.plan.stopped) {
+      const at = parseStepText(work.plan.stopped.at);
+      stopped = { at_do: at.do, at_item: at.item, answer_report: 0, move_blocked: false, items: [] };
+      if (Array.isArray(work.plan.stopped.left)) {
+        for (const s of work.plan.stopped.left) {
+          const p = parseStepText(s);
+          plan.push({ do: p.do, item: p.item, count: p.count, count_is: p.count_is, mode: p.mode, slot: p.slot, at: 'left' });
+        }
       }
     }
   }
-  const re0 = Array.isArray(rep.recent_ended) && rep.recent_ended[0] ? rep.recent_ended[0] : null;
+
+  const re0 = Array.isArray(recent.ended) && recent.ended[0] ? recent.ended[0] : null;
   const recent_first = re0?.do ? { do: String(re0.do), item: String(re0.item || '') } : null;
 
   let last_decision = null;
-  if (rep.last_decision && typeof rep.last_decision === 'object') {
-    const what = String(rep.last_decision.what || '');
-    const sep = what.indexOf(' — ');
-    const head = sep < 0 ? what : what.slice(0, sep);
-    const why = sep < 0 ? '' : what.slice(sep + 3);
+  const decisions = tl.filter((ev) => ev && ev.kind === 'my_decision');
+  if (decisions.length) {
+    const ld = decisions[decisions.length - 1];
+    const what = String(ld.what || '');
+    const why = typeof ld.why === 'string' ? ld.why : '';
     last_decision = {
-      report: Number.isInteger(rep.last_decision.report) ? rep.last_decision.report : 0,
-      head,
+      report: Number.isInteger(ld.report) ? ld.report : 0,
+      head: what,
       why,
     };
   }
 
   let last = null;
-  if (rep.why_ended || rep.last_ended?.text) {
-    const pm = ptrMeta(rep.why_ended);
-    last = { do: '', item: '', mode: '', slot: -1, ...pm, move_blocked: false, items: [] };
+  const stepEnds = tl.filter((ev) => ev && ev.kind === 'step_end');
+  if (stepEnds.length) {
+    const se = stepEnds[stepEnds.length - 1];
+    const parsed = parseStepText(se.step || '');
+    last = {
+      do: parsed.do,
+      item: parsed.item,
+      mode: parsed.mode,
+      where: parsed.where || (typeof se.where === 'string' && /^(?:tile|rect|region|station|pot|chest):/.test(se.where) ? se.where : ''),
+      slot: parsed.slot,
+      outcome: typeof se.outcome === 'string' ? se.outcome : 'blocked',
+      in_timeline: true,
+      answer_report: 0,
+      move_blocked: false,
+      items: [],
+    };
   }
 
   const orders = [];
   const seen = new Set();
-  if (Array.isArray(rep.host_orders_open)) {
-    for (const o of [...rep.host_orders_open].reverse()) {
+  let latest_order_id = 0;
+  if (Array.isArray(work.host_orders)) {
+    for (const o of work.host_orders) {
       if (!o || !o.text) continue;
       const po = parseOrder(o);
+      if (o.active === true) latest_order_id = po.id;
       if (!seen.has(po.id)) { seen.add(po.id); orders.push(po); }
     }
-  }
-  let latest_order_id = 0;
-  if (rep.host_order && rep.host_order.text) {
-    const po = parseOrder(rep.host_order);
-    latest_order_id = po.id;
-    if (!seen.has(po.id)) { seen.add(po.id); orders.push(po); }
+    if (!latest_order_id && orders.length) {
+      const openOrder = work.host_orders.find((o) => o && o.text && o.closed !== true);
+      latest_order_id = openOrder && Number.isInteger(openOrder.id) ? openOrder.id : orders[0].id;
+    }
   }
 
   return {
@@ -115,6 +132,7 @@ export function goalFrom(r = {}, overrides = {}) {
     now: null,
     last,
     stopped,
+    shown_fail_refs: [],
     plan_now,
     recent_first,
     last_decision,

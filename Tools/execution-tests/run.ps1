@@ -116,7 +116,8 @@ $apply += Get-SourceMembers 'AIBrain' @(
     'internal static void ForgetPlace\(', 'public static void ClearGoal\(', 'internal static void DropOwedCall\(',
     'public static int Switches\b', 'public static int SwitchBoundary\b', 'public static int SwitchEmergency\b',
     'public static int SwitchShort\b', 'public static int SwitchMid\b', 'public static int SwitchIdle\b', 'public static int Held\b',
-    'public static int HeldDropped\b', 'public static int ContinueChosen\b')
+    'public static int HeldDropped\b', 'public static int ContinueChosen\b',
+    'internal static void HeadFields\(', 'internal static string Summary\(')
 $apply += Get-SourceMembers 'AIBrain.Loop' @(
     'private sealed partial class State\b', 'public const float ExecutionReviewSeconds\b',
     'public static string ExecutionObservation\b', 'private static void ClearUpperExecutionMirror\(',
@@ -150,7 +151,8 @@ $apply += Get-SourceMembers 'AIBrain.Loop.Motion' @(
     'private static AnswerOutcome ApplyOrHold\(', 'private static void TryApplyHeld\(', 'private static void Switch\(')
 $apply += Get-SourceMembers 'AIBrain.Loop.Build' @(
     'private sealed partial class State\b', 'private static string _blockNote\b',
-    'internal static void SetBlockNote\(string', 'internal static bool _inCombat\b',
+    'internal static void SetBlockNote\(string', 'internal static void SetBlockNote\(IReadOnlyList',
+    'private static bool ToolShortRule\(', 'internal static bool BlocksWantToolRebuild\(', 'internal static bool _inCombat\b',
     'internal static string Trim\(', 'private static void BuildFailed\(', 'private static void ResetBuildFailures\(', 'private static void BuildFinished\(',
     'private static long R2Sig\(')
 $apply += "}`npublic static partial class AIEdge {`n"
@@ -282,11 +284,7 @@ if ($pendingLine -match '^\s*else\s') {
     if ($plannerAll[$pendingAt[0] - 1] -notmatch '^\s*if \(_pendingTrigger != null && AITestControl\.ReturnHoldsReport\) \{ \}') { throw 'Actual pending report scheduler changed (the branch before it is not the arena-return hold)' }
     $pendingLine = $pendingLine -replace '^(\s*)else\s+', '$1'
 }
-$reportSource = Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIPlanReport.cs') -Raw -Encoding utf8
-$reportLines = @($reportSource -split "`r?`n" | Where-Object { $_.Contains('sb.Append(') -and ($_.Contains('AIReportGoal.PlanPart') -or $_.Contains('AIReportGoal.Tail') -or $_.Contains('AIReportObs.GoalField') -or $_.Contains('AIReportObs.LifeField') -or $_.Contains('AIReportObs.ExpeditionField') -or $_.Contains('AIReportGear.MaintenanceObservationField') -or $_.Contains('AIReportObs.ExecutionField') -or $_.Contains('AIReportObs.CraftNeededField') -or $_.Contains('AIReportEvents.ChatField') -or $_.Contains('AIReportEvents.EventsField') -or $_.Contains('AIReportEvents.RecentFailuresField') -or $_.Contains('last_answer_rejected')) })
-if ($reportLines.Count -ne 12) { throw "Actual plan/obs/maint/chat/event/rejection report fields changed (found $($reportLines.Count))" }
-# slim: the slim report (AITestSwitches.ReportSlim, Core/AIReportSlim) is off by default; tests may toggle AITestSwitches.ReportSlim
-$planner = $planner.Substring(0, $planner.LastIndexOf('}')) + "public static void TickPending(World server, Entity player, float now) { if (S.Delivery == null) {`n" + $pendingLine + "`n} }`ninternal static string ReportFields(ReportFacts f) { var sb = new StringBuilder(); float nowT = f.NowT; bool slim = f.Slim; var obs = f.Obs ?? ReportObsFacts.Empty;`n" + ($reportLines -join "`n") + "`nreturn sb.ToString().TrimEnd(','); }`n}"
+$planner = $planner.Substring(0, $planner.LastIndexOf('}')) + "public static void TickPending(World server, Entity player, float now) { if (S.Delivery == null) {`n" + $pendingLine + "`n} }`n}"
 $orderApplyLines = $plannerSource -split "`n" | Where-Object {
     $_.Contains('bool refusedAll = ') -or
     $_.Contains('completionConflict == null ? cutNote : cutNote') -or $_.Contains('ReportCompletionConflict(server, player, completionConflict, completionConflictKey);')
@@ -297,7 +295,7 @@ if ($orderApplyLines.Count -ne 3) { throw 'Actual rejected-plan order applicatio
 $orderCall = [regex]::Matches($plannerSource, 'followed\s*=\s*(OnOrder\([^;]*\));')
 if ($orderCall.Count -ne 1) { throw 'Actual rejected-plan order call changed' }
 $orderCallText = $orderCall[0].Groups[1].Value -replace 'out\s+var\s+', 'out '
-$planner = $planner.Substring(0, $planner.LastIndexOf('}')) + "public static List<HostOrder> ApplyOrderBoundaryForTest(World server, Entity player, float now, PlanAnswerJ a, int cut, string cutNote, StaleAction act = StaleAction.Apply) {`n" + $orderApplyLines[0] + "`nList<HostOrder> followed; AIHostOrders.KeepFollowTargets explicitFollow; OrderCompletionConflictReplanPayload completionConflict; string completionConflictKey;`nfollowed = " + $orderCallText + ";`nif (refusedAll) {`n" + ($orderApplyLines[1..2] -join "`n") + "`n}`nreturn followed; }`n}"
+$planner = $planner.Substring(0, $planner.LastIndexOf('}')) + "public static List<HostOrder> ApplyOrderBoundaryForTest(World server, Entity player, float now, PlanAnswerJ a, int cut, string cutNote, StaleAction act = StaleAction.Apply) {`n" + $orderApplyLines[0] + "`nlong decisionSeq = AITimelineSeq.Next(); if (S.LastDecision == null) S.LastDecision = new DecisionFacts { Decision = a?.decision ?? `"set`", Order = a?.order, Why = a?.why ?? `"`", Report = _reqReport, At = now, Unix = UnixNow, AppliedSeq = decisionSeq }; List<HostOrder> followed; AIHostOrders.KeepFollowTargets explicitFollow; OrderCompletionConflictReplanPayload completionConflict; string completionConflictKey;`nlong prevOrderSeq = S._orderCauseSeq; S._orderCauseSeq = S.LastDecision.AppliedSeq; try { followed = " + $orderCallText + "; } finally { S._orderCauseSeq = prevOrderSeq; }`nif (refusedAll) {`n" + ($orderApplyLines[1..2] -join "`n") + "`n}`nreturn followed; }`n}"
 # The accepted set answer, narrowed to what the tests check: the owner of each explicit maximum (carry, BindPlanLimits and
 # its rejection), the plan set, the carried orders' source and step 1's goal. The side work between them (K3 credit,
 # smelt overlap, bag tidy, store routes, share, chest checks, the step-1 recheck) is not taken: each is its own feature
@@ -319,23 +317,26 @@ $captureAt = Get-BindLine '^\s*var previousGoal = AIGoals\.Goal;' 'previous goal
 $sourceAt = Get-BindLine '^\s*foreach\s*\(var o in carry\)\s*o\.Source\s*=\s*src;' 'carried order source'
 $startGoal = Get-BindLine '^\s*using \(AIFrameProf\.S\("pa\.goal"\)\)' 'step 1 goal block'
 $goalFrom = Get-BindLine '^\s*if\s*\(ReferenceEquals\(S\.Plan\.Current,\s*steps\[0\]\)\)' 'step 1 goal'
-$goalTo = Get-BindLine 'var s0 = S\.Plan\.Current;\s*SetGoalFrom\(' 'step 1 goal (else)'
+# a received plan's step 1 is rechecked and set with its own Count: the whole step is handed over, the count named beside it
+$recheckAt = Get-BindLine 'recheck = CheckGoal\(server, player, c0, c0\.Count\);' 'step 1 recheck (its own count)'
+$goalOwn = Get-BindLine '^\s*\{ SetGoalFrom\(server, player, steps\[0\], steps\[0\]\.Count, src\);' 'step 1 goal (its own count)'
+$goalTo = Get-BindLine 'var s0 = S\.Plan\.Current;\s*SetGoalFrom\(server, player, s0, s0\.Count, src\);' 'step 1 goal (else)'
 $releaseAt = Get-BindLine '^\s*finally\b' 'end of order transfer'
-if ($captureAt -le $setAt -or $sourceAt -le $captureAt -or $startGoal -le $sourceAt -or $goalFrom -le $startGoal -or $goalTo -le $goalFrom -or $releaseAt -le $goalTo) {
-    throw 'Actual accepted-plan order changed. Keep the previous goal, carry, both SetGoalFrom paths and finally together before Applied++'
+if ($captureAt -le $setAt -or $sourceAt -le $captureAt -or $recheckAt -le $sourceAt -or $startGoal -le $recheckAt -or $goalFrom -le $startGoal -or $goalOwn -le $goalFrom -or $goalTo -le $goalOwn -or $releaseAt -le $goalTo) {
+    throw 'Actual accepted-plan order changed. Keep the previous goal, carry, the step 1 recheck, both SetGoalFrom paths and finally together before Applied++'
 }
 # the lines not taken (the side work) may end the answer early or refuse it: only the six known early returns, else stop
 $taken = @(0..$headEnd) + $setAt + @($captureAt..$sourceAt) + @($startGoal..($bindLines.Count - 1))
-$exits = @(for ($i = 0; $i -lt $bindLines.Count; $i++) { if ($taken -notcontains $i -and (($bindLines[$i] -replace '//.*$', '') -match '\breturn\b|AppendRejected\(|_pendingTrigger\s*=')) { $bindLines[$i].Trim() } })
+$exits = @(for ($i = 0; $i -lt $bindLines.Count; $i++) { if ($taken -notcontains $i -and (($bindLines[$i] -replace '//.*$', '') -match '\breturn\b|(AppendRejected|NotePartialReject)\(|_pendingTrigger\s*=')) { $bindLines[$i].Trim() } })
 if ($exits.Count -ne 6 -or @($exits | Where-Object { $_ -notmatch '^return;' }).Count -ne 0) { throw "Actual accepted-plan side branches changed ($($exits.Count) return/refusal lines not taken, 6 known): $($exits -join ' | ')" }
 $bind = $bindLines[$taken] -join "`n"
-$planner = $planner.Substring(0, $planner.LastIndexOf('}')) + "public static void ApplyPlanForTest(World server, Entity player, float now, List<PlanStep> steps, List<HostOrder> followed, string src) { var a = new {why = `"fixture accepted reasoning`", decision = `"set`"};`n" + $bind + "`n}`n}"
+$planner = $planner.Substring(0, $planner.LastIndexOf('}')) + "public static void ApplyPlanForTest(World server, Entity player, float now, List<PlanStep> steps, List<HostOrder> followed, string src) { var a = new {why = `"fixture accepted reasoning`", decision = `"set`"}; if (S.LastDecision == null) S.LastDecision = new DecisionFacts { Decision = `"set`", Why = a.why, Report = _reqReport, At = now, Unix = UnixNow, AppliedSeq = AITimelineSeq.Next() };`n" + $bind + "`n}`n}"
 # The keep / ask answer branch from AIPlanner.cs: order application (OnOrder), HeldAnswer, bindSrc selection, and BindKeepFollow.
 $keepStart = $plannerSource.IndexOf('        if (a.decision == "keep" || a.decision == "ask")')
 $keepEnd = $plannerSource.IndexOf('        if (a.decision == "hold")', $keepStart)
 if ($keepStart -lt 0 -or $keepEnd -lt 0) { throw 'Actual keep/ask answer branch markers changed' }
 $keepBlock = $plannerSource.Substring($keepStart, $keepEnd - $keepStart)
-$planner = $planner.Substring(0, $planner.LastIndexOf('}')) + "public static void ApplyKeepAskForTest(World server, Entity player, float now, PlanAnswerJ a, PlanAnswer an, int reqReport, string reqTrigger = `"goal_stalled`") { _reqReport = reqReport; _reqTrigger = reqTrigger; bool refusedAll = false; int cut = -1; string cutNote = null; StaleAction act = StaleAction.Apply; float secs = 1f; var reply = new { RecallSummaryRaw = (string)null }; List<HostOrder> followed; AIHostOrders.KeepFollowTargets explicitFollow; OrderCompletionConflictReplanPayload completionConflict; string completionConflictKey; followed = " + $orderCallText + ";`n" + $keepBlock + "`n}`n}"
+$planner = $planner.Substring(0, $planner.LastIndexOf('}')) + "public static void ApplyKeepAskForTest(World server, Entity player, float now, PlanAnswerJ a, PlanAnswer an, int reqReport, string reqTrigger = `"goal_stalled`") { _reqReport = reqReport; _reqTrigger = reqTrigger; long decisionSeq = AITimelineSeq.Next(); bool refusedAll = false; int cut = -1; string cutNote = null; StaleAction act = StaleAction.Apply; float secs = 1f; var reply = new { RecallSummaryRaw = (string)null }; List<HostOrder> followed; AIHostOrders.KeepFollowTargets explicitFollow; OrderCompletionConflictReplanPayload completionConflict; string completionConflictKey; long prevOrderSeq = S._orderCauseSeq; S._orderCauseSeq = decisionSeq; try { followed = " + $orderCallText + "; } finally { S._orderCauseSeq = prevOrderSeq; } S.LastDecision = new DecisionFacts { Decision = a?.decision ?? `"keep`", Order = a?.order, Why = a?.why ?? `"`", Report = reqReport, At = now, Unix = UnixNow, AppliedSeq = decisionSeq };`n" + $keepBlock + "`n}`n}"
 Set-Content -LiteralPath (Join-Path $generated 'Planner.cs') -Value $planner -Encoding utf8
 . (Join-Path $testRoot 'ExtractJoin.ps1')
 $life = Get-SourceMembers 'AILife' @(
@@ -350,6 +351,7 @@ Set-Content -LiteralPath (Join-Path $generated 'LifeBoundary.cs') -Value ($head 
 . (Join-Path $testRoot 'ExtractFarm.ps1')
 $stepScriptPart = Get-SourceMembers 'AIBrain.StepScript' @(
     'private sealed class StepArea\b', 'private static readonly StepArea\[\] _stepAreas\b',
+    'private static void ClearRetryUntil\(',
     'private sealed class DebtPickState\b', 'private static readonly Dictionary<string, DebtPickState> _debtPicks\b',
     'private static DebtPickState DebtStateOf\(', 'private const float DebtStaleBackoff\b',
     'internal static void ClearDebtPicks\(', 'internal static void InvalidateDebtReady\(',
@@ -372,6 +374,9 @@ $stepScriptPart += Get-SourceMembers 'AIBrain.BlindDig' @('internal static bool 
 $maintBoundary = "using System;`nusing System.Collections.Generic;`nusing Unity.Entities;`nusing Unity.Mathematics;`npublic static partial class AIMaintenance {`n" + $maintProdPart + "`n}"
 Set-Content -LiteralPath (Join-Path $generated 'MaintenanceBoundary.cs') -Value $maintBoundary -Encoding utf8
 $farmBoundary = "using System;`nusing System.Collections.Generic;`nusing System.Runtime.CompilerServices;`nusing System.Text;`nusing Unity.Entities;`nusing Unity.Mathematics;`nusing UnityEngine;`npublic static partial class AIFarm {`n" + $farmStepPart + $farmMemPart + $farmSrcPart + "`n}`npublic static partial class AIBrain {`n" + $stepScriptPart + $farmBrainPart + $moveBrainPart + $maintBrainPart + "`n}"
+# the farm and maintenance retry clears share one body: it is taken once, from the file that declares it (AIBrain.StepScript.cs)
+$retryClears = [regex]::Matches($farmBoundary, '(?m)^\s*private static void ClearRetryUntil\(').Count
+if ($retryClears -ne 1) { throw "Expected one ClearRetryUntil in the extracted AIBrain boundary, found $retryClears" }
 Set-Content -LiteralPath (Join-Path $generated 'FarmBoundary.cs') -Value $farmBoundary -Encoding utf8
 $baseLines = (Get-Content -LiteralPath (Join-Path $repoRoot 'Assets/AIPlayerSpike/Scripts/AIBase.cs') -Raw -Encoding utf8) -split "`r?`n"
 $baseErrandPart = ''
@@ -403,6 +408,11 @@ foreach ($decl in @(
     'private static CraftScriptState CsState\(',
     'internal static bool IsDirectGoal\(',
     'private static bool DirectSkillMatches\(',
+    'internal static bool DirectChestPin\(',
+    'private static void SetDirectChestPin\(',
+    'internal static void CarryDirectChestRun\(',
+    'internal static bool ReleaseDirectChestApproach\(',
+    'private static void DirectChestEnded\(',
     'internal static bool IsDirectSkillRunningFor\(',
     'private static bool DirectGoalStarted\(',
     'internal static bool CraftScriptDirectBusy\(',
@@ -423,6 +433,7 @@ foreach ($decl in @(
     'private static void IdleApply\(',
     'private static void TidyWaitPick\(',
     'private static void TidyWaitApply\(',
+    'private static void ApplyQuickStack\(',
     'private static void ApplyIdleWork\(',
     'private static void ApplyIdleReflex\(',
     'private static bool ConfirmIdleSkillStarted\(',

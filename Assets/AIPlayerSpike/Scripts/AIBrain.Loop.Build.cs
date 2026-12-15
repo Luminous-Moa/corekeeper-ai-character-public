@@ -62,48 +62,19 @@ public static partial class AIBrain
         return flag;
     }
 
+    // A build's blocked targets are set, with their tool-short mark: a left-out goal target that is such a wall (its own
+    // estimate), or a block's words saying so. true: the candidates are built once more so the better-pick preparation runs at
+    // once — a tool-short block of a gather goal that the build before did not have, and not inside the rebuild this asks for.
+    internal static bool BlocksWantToolRebuild(ExpeditionQuery query, List<string> blocks)
+    {
+        string prevBlock = _blockNote; bool prevToolShort = S._blockToolShort;
+        SetBlockNote(blocks, query.LeftOutToolShort || blocks.Exists(AIOutcomes.ToolShortText));
+        return Goal.kind == GoalKind.Gather && ToolShortRule(_blockNote, S._blockToolShort, "rebuild") && !ToolShortRule(prevBlock, prevToolShort, "rebuild-prev") && !S._rebuildingForTool;
+    }
+
     internal static bool _inCombat { get => S._inCombat; set => S._inCombat = value; }
 
-    private static string TakenNote(ObjectID enemy, int defNow = -1, int maxNow = 0)
-    {
-        int lethal = AIVitals.LethalHit(enemy), downs = AIVitals.DownsNear(enemy);
-        string extra = downs > 0 ? $" 이 종류 근처에서 쓰러진 기록 {downs}번." : "";
-        bool known = AIVitals.TakenStats(enemy, out float per, out int n);
-        return AITakenFacts.Short(known, n, per, lethal, LethalCtxOf(enemy, defNow, maxNow)) + extra;   // 전투-근접결함 F3: the one-hit down is one sentence inside Short
-    }
-    // 전투-근접결함 re-review 3: the one-hit record's defense / max health and the AI's now
-    private static LethalCtx LethalCtxOf(ObjectID enemy, int defNow, int maxNow)
-    {
-        AIVitals.LethalContext(enemy, out int def, out int max);
-        return new LethalCtx(def, max, defNow, maxNow);
-    }
-
     private static bool CloseFight(AIObservation o) => o.enemies.Exists(x => x.dist <= 4.5f && !AIEdge.LastAssessedCannotCome(x.entity)) || o.enemies.FindAll(x => x.dist <= 6f && !AIEdge.LastAssessedCannotCome(x.entity)).Count >= 2;
-    private static string DirName(float2 v) => math.abs(v.x) >= math.abs(v.y) ? (v.x >= 0 ? "동" : "서") : (v.y >= 0 ? "북" : "남");
-
-    private static string _curMoveName { get => BC._curMoveName; set => BC._curMoveName = value; }
-    private static int2? _curMoveTo { get => BC._curMoveTo; set => BC._curMoveTo = value; }
-    private static string SameWay(AIObservation o, int2 target)
-    {
-        if (!_curMoveTo.HasValue) return "";
-        float2 me = o.pos.xz, a = (float2)_curMoveTo.Value - me, b = (float2)target - me;
-        if (math.length(a) < 0.5f || math.length(b) < 0.5f) return "";
-        return math.dot(math.normalize(a), math.normalize(b)) > 0.7f ? $" 지금 하는 {_curMoveName}과(와) 처음 가는 쪽이 같음({DirName(b)}쪽): 바꿔도 당장 움직이는 쪽은 거의 같고, 지금 행동은 멈추고 이 행동이 처음부터 시작됨." : "";
-    }
-
-    private static string Toward(AIObservation o, int2 target)
-    {
-        string h = Heading(o, (float2)target);
-        return h == "" ? "" : h + SameWay(o, target);
-    }
-    // 전투-근접결함 review 고칠 것 3: the one heading phrase (AIHeading.Toward) for the options and the running walks' text
-    internal static string Heading(AIObservation o, float2 target)
-    {
-        var fight = new List<(float x, float y)>();
-        foreach (var e in o.enemies) if (e.dist <= Settings().combatRange) fight.Add((e.pos.x, e.pos.z));
-        return AIHeading.Toward(o.pos.x, o.pos.z, target.x, target.y, fight);
-    }
-
     internal static string Trim(string s, int n) => string.IsNullOrEmpty(s) || s.Length <= n ? s : s.Substring(0, n) + "…";
 
     // Ore overlay tile -> dropped object, via the same tile→object map the game uses (null when unknown).
@@ -192,7 +163,7 @@ public static partial class AIBrain
             AICandidateAssembler.OfferTiles(addedTiles, S._offerTiles, checkCap: false);
             List<string> travelSkipped;
             using (AIFrameProf.S("cand.compose.mark"))
-                travelSkipped = AIWayLayer.Choices.MarkAdded(candidates, travelFrom, StepScriptInCharge(), Time.realtimeSinceStartup, S._left);
+                travelSkipped = AIWayLayer.Choices.MarkAdded(candidates, travelFrom, StepScriptInCharge());
             if (travelSkipped.Count > 0)
             {
                 S._skippedCandidates.AddRange(travelSkipped);
@@ -311,12 +282,11 @@ public static partial class AIBrain
         // 가방상자 실기5 검수 B-1: the goal chest's direct errand first (the last word on its place), then the exits behind it
         AIFieldChoices.LeadAfterCombat(candidates, AIInventoryMenu.IsGoalChestDirect, c => AIFieldChoices.IsCombat(c.kind, c.key) || c.combatHeal);
         AIFieldChoices.ExitsFirst(candidates, c => AIFieldChoices.IsExitChoice(c.kind, c.key), c => AIFieldChoices.IsCombat(c.kind, c.key) || c.combatHeal || c.kind == "continue" || AIInventoryMenu.IsGoalChestDirect(c));
-        ExploreArrange(candidates, b.JudgeWalk);   // 탐험 지도 판정: new exits → dig choices of the map verdict → known exits, the whole-map sentence
-        // 반복오류 2026-11-11: a stalled window sends the repeated choices to the end with the fact and, for an exploration /
-        // movement goal, brings the dig-out way to the front (order and marks only)
+        ExploreArrange(candidates);   // 탐험 지도 판정: new exits → dig choices of the map verdict → known exits
+        // 반복오류 2026-11-11: a stalled window sends the repeated choices to the end and, for an exploration /
+        // movement goal, brings the dig-out way to the front (order only)
         NoProgressSurface(candidates);
         AIExpedition.ChoicesSent();   // D17: hand off repeated execution failures after the final choice surface
-        ChoiceTails(o, candidates, b.Aware, b.HeldAny);
         RefreshExploreFacts(candidates, b.GatherOre, b.WantExplore, b.CanMine, b.GatherFactsBase);
     }
 
@@ -353,32 +323,6 @@ public static partial class AIBrain
         return count;
     }
 
-    // Attach the observed facts once, after the tool-short rebuild and final menu filtering.
-    private static void ChoiceTails(AIObservation o, List<AICandidate> candidates, List<(string id, float dist)> aware, bool held)
-    {
-        try
-        {
-            string hp = AIChoiceTails.Health(o.health, o.maxHealth);
-            string near = o.enemies.Count > 0 ? AIChoiceTails.NearEnemy(o.enemies[0].id.ToString(), o.enemies[0].dist) : "";
-            string threat = AIChoiceTails.Threat(aware, held);
-            foreach (var c in candidates)
-            {
-                if (c.kind == "eat")
-                {
-                    if (c.healOverTime) c.desc += hp;   // F_eatHp
-                    c.desc += near;                                   // F_eatRisk
-                }
-                if (AIChoiceTails.ThreatKind(c.kind)) c.desc += threat;          // F_threat
-                if (!string.IsNullOrEmpty(c.factTail)) { c.desc += c.factTail; c.factTail = ""; }
-            }
-        }
-        catch (Exception e)
-        {
-            AIPlayerSpikeMod.LogError("brain: choice tails failed", e);
-            foreach (var c in candidates) if (!string.IsNullOrEmpty(c.factTail)) { c.desc += c.factTail; c.factTail = ""; }
-        }
-    }
-
     // 실기 D7 (2026-11-09 user decision; Core/AIAvoidZones): a move / goal option whose destination is inside a zone the
     // upper LLM set ("avoid") is left out while another way remains; else it stays and says the zone's why. Combat options
     // and the rest are not judged (AIAvoidRules.Judged).
@@ -397,7 +341,6 @@ public static partial class AIBrain
             for (int i = 0; i < candidates.Count; i++)
             {
                 if (rows[i].removed) continue;
-                if (rows[i].note != "") candidates[i].desc += rows[i].note;
                 kept.Add(candidates[i]);
             }
             AIPlayerSpikeMod.Log($"BRAIN: {log}");
@@ -413,7 +356,6 @@ public static partial class AIBrain
         var g = new FieldGoal { kind = Goal.kind, item = Goal.IsReal && Goal.item != ObjectID.None ? AIFieldChoices.GoalItemFor(Goal.kind, Goal.item.ToString()) : "",
             foodNeed = S._foodNeedNow };
         foreach (var w in S._wantedNow) g.wanted.Add(w.ToString());
-        foreach (var kv in S._prepForNow) g.prepFor[kv.Key.ToString()] = kv.Value.ToString();   // 선택지 사실 결함 ⑨
         foreach (var x in AIPlanner.ExtraGoalsNow(server, player)) if (!x.Filled) g.extra.Add((x.Item, x.Have, x.Count));
         foreach (var h in AIExpedition.HiddenVisibleItems) g.hiddenVisible.Add(h);   // review 고칠 것-1
         return g;
@@ -447,14 +389,14 @@ public static partial class AIBrain
                     if (id == ObjectID.None && c.kind != "dig") { try { id = AIGathering.ProductOf(server, c); } catch { } }
                     single = id == ObjectID.None ? "" : id.ToString();
                 }
-                fl.Add(AIFieldChoices.Describe(c.kind, c.key, c.desc, remembered, visibleGoalWalk, gives, res, single, c.progress, c.hungerFood,
+                fl.Add(AIFieldChoices.Describe(c.kind, c.key, remembered, visibleGoalWalk, gives, res, single, c.progress, c.hungerFood,
                     p => { try { return AIGoals.TryItemPublic(p, out ObjectID pid, out _) && AIFood.HungerAdd(server, pid, 0) > 0; } catch { return false; } }));
                 fl[fl.Count - 1].blocker = c.pathBlocker;   // D16
             }
             GatherHandOffMark(server, player, candidates, fl);   // 채집결함고침 2 (실기 15 Q2): the off-goal ore rows Compose kept direct for Q2 are not left out here
             string removed = AIFieldChoices.Refine(fl, g);
             var kept = new List<AICandidate>(candidates.Count);
-            for (int i = 0; i < candidates.Count; i++) if (!fl[i].removed) { candidates[i].desc = fl[i].desc; kept.Add(candidates[i]); }
+            for (int i = 0; i < candidates.Count; i++) if (!fl[i].removed) kept.Add(candidates[i]);
             if (removed != "") AIPlayerSpikeMod.Log($"BRAIN: goal choices ({Goal.kind} {g.item}) left out: {removed}");
             return kept;
         }
@@ -474,9 +416,8 @@ public static partial class AIBrain
         try { first = AIInventoryMenu.GoalChestFirst(server, player, observation, AIBody.Current?.Key ?? ""); }
         finally { if (chestPin.HasValue) AIInventoryMenu.SetNextPreferredChest(null); }
         if (first == null) return ordinary;
-        // the goal chest's direct errand (added behind the build's failure marks): its failures said, never left out
-        // (AIWayLayer.Choices.NamedNote)
-        first.desc += AIWayLayer.Choices.NamedNote(first.kind, first.key);
+        // the goal chest's direct errand (added behind the build's failure marks): asked as named, never left out
+        AIWayLayer.Choices.AskNamed(first.kind, first.key);
         ordinary.Add(first);
         // the goal chest's direct errand leads the choices, after the combat options
         AIFieldChoices.LeadAfterCombat(ordinary, AIInventoryMenu.IsGoalChestDirect, c => AIFieldChoices.IsCombat(c.kind, c.key) || c.combatHeal);

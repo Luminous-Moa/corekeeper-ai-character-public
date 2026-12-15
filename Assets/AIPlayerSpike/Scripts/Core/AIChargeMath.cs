@@ -78,33 +78,45 @@ public static class AIChargeMath
     // Seconds the move takes to its end (delay + walk).
     public static float MoveSeconds(V2 p0, V2 p1, float delay) => delay + (p1 - p0).Len / Walk;
 
-    // Distance a charge has run `t` seconds after it started (linear acceleration to Speed over Accel seconds).
-    public static float Run(float t)
+    // Distance a charge has run `t` seconds after it started (linear acceleration to speed over Accel seconds).
+    public static float Run(float t, float speed = Speed)
     {
         if (t <= 0f) return 0f;
-        if (t < Accel) return 0.5f * (Speed / Accel) * t * t;
-        return 0.5f * Speed * Accel + Speed * (t - Accel);
+        float sp = speed > 0f ? speed : Speed;
+        if (t < Accel) return 0.5f * (sp / Accel) * t * t;
+        return 0.5f * sp * Accel + sp * (t - Accel);
     }
 
     // Seconds from now until the charge starts moving (anticipation left), 0 when it already runs.
-    public static float GoIn(ChargeView v) => v.phase == ChargePhase.Anticipation ? Math.Max(0f, Anticipation - v.phaseElapsed) : 0f;
+    public static float GoIn(ChargeView v, float anticipation = Anticipation) => v.phase == ChargePhase.Anticipation ? Math.Max(0f, anticipation - v.phaseElapsed) : 0f;
     // Seconds from now until the aim locks (0 when locked or running).
-    public static float LockIn(ChargeView v) => v.phase == ChargePhase.Anticipation ? Math.Max(0f, LockAt - v.phaseElapsed) : 0f;
+    public static float LockIn(ChargeView v, float lockAt = LockAt) => v.phase == ChargePhase.Anticipation ? Math.Max(0f, lockAt - v.phaseElapsed) : 0f;
 
     // The charge under way (anticipation or charging) against my planned move p0 -> p1 starting after `delay`.
-    // blocked(point) marks a wall or object. When aimed at me the charge follows my position until LockAt,
+    // blocked(point) marks a wall or object. When aimed at me the charge follows my position until lockAt,
     // otherwise it keeps its current direction.
-    // It runs straight at Speed and stops at the first wall, object or collision with me.
+    // It runs straight at speed and stops at the first wall, object or collision with me.
     public static ChargePrediction Predict(ChargeView v, V2 p0, V2 p1, float delay, Func<V2, bool> blocked)
-        => ShortOfMe(Sim(v, p0, p1, delay, blocked), () => Sim(v, p0, p1, delay, null));
+        => PredictWith(v, p0, p1, delay, blocked, Anticipation, LockAt, Speed, MaxRun, HitReach);
+
+    // Predicts a charge using per-kind kinematics; maxRun >= 0 preserves an explicit 0-second run while negative falls back to MaxRun.
+    public static ChargePrediction PredictWith(ChargeView v, V2 p0, V2 p1, float delay, Func<V2, bool> blocked, float anticipation, float lockAt, float speed, float maxRun, float hitReach)
+    {
+        float ant = anticipation > 0f ? anticipation : Anticipation;
+        float lk = lockAt >= 0f ? lockAt : LockAt;
+        float sp = speed > 0f ? speed : Speed;
+        float mr = maxRun >= 0f ? maxRun : MaxRun;
+        float hr = hitReach > 0f ? hitReach : HitReach;
+        return ShortOfMe(Sim(v, p0, p1, delay, blocked, ant, lk, sp, mr, hr), () => Sim(v, p0, p1, delay, null, ant, lk, sp, mr, hr), hr);
+    }
 
     // F2: within the width but not reached means the run stopped (or ended) before me. Mark it, and say when it would reach
     // me if that stop does not happen: the stop point may be wrong (S2 ② R2 #1: predicted to stop after 0.0-0.1 tiles, it
     // ran 4.7 tiles and hit).
-    private static ChargePrediction ShortOfMe(ChargePrediction r, Func<ChargePrediction> unblocked)
+    private static ChargePrediction ShortOfMe(ChargePrediction r, Func<ChargePrediction> unblocked, float hitReach)
     {
         r.elseTHit = -1f;
-        if (r.valid && !r.hitsMe && r.passGap < HitReach && r.meAhead)
+        if (r.valid && !r.hitsMe && r.passGap < hitReach && r.meAhead)
         {
             r.shortOfMe = true;
             var e = unblocked();
@@ -113,33 +125,33 @@ public static class AIChargeMath
         return r;
     }
 
-    private static ChargePrediction Sim(ChargeView v, V2 p0, V2 p1, float delay, Func<V2, bool> blocked)
+    private static ChargePrediction Sim(ChargeView v, V2 p0, V2 p1, float delay, Func<V2, bool> blocked, float anticipation, float lockAt, float speed, float maxRun, float hitReach)
     {
         var r = new ChargePrediction();
         if (v.phase != ChargePhase.Anticipation && v.phase != ChargePhase.Charging) return r;
         r.valid = true;
-        float go = GoIn(v);
+        float go = GoIn(v, anticipation);
         V2 dir = v.dir;
         V2 start = v.pos;
         if (v.phase == ChargePhase.Anticipation && v.aimAtMe)
         {
-            V2 atLock = MoveAt(p0, p1, delay, LockIn(v));
+            V2 atLock = MoveAt(p0, p1, delay, LockIn(v, lockAt));
             V2 d = atLock - v.pos;
             if (d.Len > 1e-3f) dir = d.Norm;
         }
         if (dir.Len < 0.5f) { V2 d = p0 - v.pos; dir = d.Len > 1e-3f ? d.Norm : new V2(1f, 0f); }
         // when already charging, the run so far is unknown here: the position now is the start of the rest
-        float ranBefore = v.phase == ChargePhase.Charging ? Run(v.phaseElapsed) : 0f;
-        float maxT = go + MaxRun - (v.phase == ChargePhase.Charging ? v.phaseElapsed : 0f);
+        float ranBefore = v.phase == ChargePhase.Charging ? Run(v.phaseElapsed, speed) : 0f;
+        float maxT = go + maxRun - (v.phase == ChargePhase.Charging ? v.phaseElapsed : 0f);
         float minGap = float.MaxValue;
         const float dt = 0.02f;
         for (float t = 0f; t <= maxT + 1e-4f; t += dt)
         {
-            float run = t <= go ? 0f : Run(t - go + (v.phase == ChargePhase.Charging ? v.phaseElapsed : 0f)) - ranBefore;
+            float run = t <= go ? 0f : Run(t - go + (v.phase == ChargePhase.Charging ? v.phaseElapsed : 0f), speed) - ranBefore;
             V2 b = start + dir * run;
             V2 me = MoveAt(p0, p1, delay, t);
             float dme = (me - b).Len;
-            if (t > go - 1e-4f && dme <= HitReach)
+            if (t > go - 1e-4f && dme <= hitReach)
             {
                 r.hitsMe = true; r.tHit = t; r.stops = true; r.stopsAtMe = true; r.runTiles = run; r.tStop = t;
                 return r;

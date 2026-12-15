@@ -130,6 +130,20 @@ public sealed partial class PlanDroppedNote
     public void Mark(int reportId, bool ownerLive) { if (Has && !ownerLive) LastReport = reportId; }
     // the key's value of ForReport alone (null: none), read only
     public string Json(Func<string, string> esc) => Has ? AIPlanDropped.Json(From, ByReport, StepTexts(), esc) : null;
+    // Renders dropped steps JSON only when the owning plan is still alive (running or held).
+    public static string RenderLiveJson(PlanDroppedNote note, AIPlanQueue plan, Func<string, string> esc)
+    {
+        if (note == null || !note.Has || note.Owner == null || plan == null || !plan.Keeps || plan.KeepsSource != note.Owner) return null;
+        var refs = StepRefFact.List(note.Steps);
+        int runAt = -1;
+        if (note.Steps != null && note.Running != null)
+        {
+            for (int i = 0; i < note.Steps.Count; i++)
+                if (ReferenceEquals(note.Steps[i], note.Running)) { runAt = i; break; }
+        }
+        return AIPlanDropped.Json(note.From, note.ByReport, AIPlanDropped.StepTexts(refs, runAt, note.Progress), esc);
+    }
+
     // the answer to report reportId was taken: after the last report it ends; returns whether it ended
     public bool Settled(int reportId, bool taken)
     {

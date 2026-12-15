@@ -6,11 +6,10 @@
 //      The system prompt includes the game section of the memory index and the known game names.
 //      The turn includes the rest of the index, recent chat and the host's words.
 //      The front accepts up to MEM_MAX memory queries and K_MAX game queries.
-//      On failure it can use fallbackQueries when memFrontNew is on.
+//      On failure it can use fallbackQueries when memFrontFallback is on.
 //   3. Runs the queries against the member's context and adds one block of results to the turn.
 //      The member can still request its own recall when allowed.
-// The bridge enables memFront and memFrontNew by default. MEM_FRONT=0 or logs/mem-front.off disables the front.
-// With memFrontNew off, MEM_FRONT_MAX or memFrontMax sets the character cap (default 15000).
+// The bridge enables memFront by default. MEM_FRONT=0 or logs/mem-front.off disables the front.
 // The front omits the recall hint when the member cannot search.
 // MEM_FRONT=1 or memFront:true enables the front. The file switch takes effect without a restart.
 // MEM_FRONT_CHAT=0, memFrontChat:false or logs/mem-front-chat.off removes recent chat from the query prompt.
@@ -40,10 +39,9 @@
 //   F. the instruction says to check an earlier hand-over with the goal key g:give:<item>, not about p:<host>.
 // memFrontAll extends the gate and query generation to non-speech reports. It is off by default.
 // the switch memFrontAll (env MEM_FRONT_ALL=1 / config memFrontAll:true; MEM_FRONT_ALL=0 wins; the file
-// logs/mem-front-all.off turns it off without a restart; needs the front itself on). Off (default): every byte as above.
-// memFrontNew (MEM_FRONT_NEW=1 / config memFrontNew:true / logs/mem-front-new.off) enables the shared system prompt,
-// fallback queries, count caps, safety net, configurable query timeout and QUERY_GEN.MAX_ALL for speech.
-// Both memFrontAll and memFrontCode imply memFrontNew.
+// logs/mem-front-all.off turns it off without a restart; needs the front itself on). Off (default): speech only.
+// Speech and situation share the unified system prompt, fallback queries, count caps, safety net, configurable
+// query timeout and QUERY_GEN.MAX_ALL.
 // memFrontCode (MEM_FRONT_CODE=1 / config memFrontCode:true / logs/mem-front-code.off) is off by default.
 // For non-speech reports it skips both the gate and the query model. Only CODE_TRIGGERS (memFrontCodeTriggers)
 // get local queries from codeQueries, subject to count caps.
@@ -99,8 +97,7 @@ export const QUERY_GEN = { TIMEOUT_MS: 8000, MAX: 2, MAX_ALL: 3, MIN_LEFT_MS: 25
 export const SIT = { PAST_T: 0.3, GAME_T: 0.3, REUSE_MS: 60000, TEXT_MAX: 600, STATE_MAX: 3000, EV_GATE: 2, EV_QUERY: 5 };
 // the triggers the situation path skips: smelt_overlap (smeltoverlap d7e6f77d: every fact in the report, search off)
 export const SIT_SKIP = new Set(['smelt_overlap']);
-// review 1 (2026-11-12, HEAD decision on results/front-cap/sweep: 6000 → 15000 lost no memory, block median 2.4k the
-// same): the default cap; env MEM_FRONT_MAX or config memFrontMax set another
+// Default cap for capParts callers that do not pass an explicit limit.
 export const INJECT_MAX = 15000;
 // B2 (user 11-15): with memFrontAll on, the count cap (COUNT_N) bounds the block; this character cap is only the safety
 // net for an abnormal result (the 11-15 results under the count cap: max 24.1k), logged as safe_cut when it cuts
@@ -129,7 +126,7 @@ export function hostUtterance(report, member = null, members = DEFAULT_MEMBERS, 
 }
 
 function hostSpeech(report, member, gf, validatedEf = null, rawEventsFacts = null) {
-  if (report?.trigger !== 'host_said') return null;
+  if (report?.wake?.trigger !== 'host_said') return null;
   const latest = latestOrderOf(gf);
   if (latest && !latest.is_cmd) {
     const order = String(latest.text || '').trim();
@@ -217,7 +214,7 @@ function farmLocation(sentence) {
 
 // The front already checked its addressee. Direct recall also works with the front switched off.
 export function wantTilesFor(report, member, members = DEFAULT_MEMBERS, { goalFacts, eventsFacts, side = null, signal, addressedText } = {}) {
-  if (report?.trigger !== 'host_said' || signal?.aborted) return false;
+  if (report?.wake?.trigger !== 'host_said' || signal?.aborted) return false;
   const text = addressedText ?? hostUtterance(report, member, members, { goalFacts, eventsFacts, side });
   if (!text || (addressedText == null && namesOthers(text, member, members))) return false;
   return text.split(/[.!?。！？\r\n]+/).some(farmLocation);
@@ -298,7 +295,7 @@ export const TRIGGER_KO = {
 };
 export const triggerKo = (t) => TRIGGER_KO[t] || `계기 ${t || '없음'}`;
 const clip1 = (s, n) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
-const goalTextOf = (r) => { const g = r?.goal_now?.text; return g && g !== '없음' ? g : ''; };
+const goalTextOf = (r) => { const g = r?.state?.work?.goal_now?.text; return g && g !== '없음' ? g : ''; };
 // the plan as one line: the stopped step and why, or the step now (k/n) and the next ones
 function planLine(p, n = 160) {
   if (!p || typeof p !== 'object') return '';
@@ -307,40 +304,59 @@ function planLine(p, n = 160) {
   return '';
 }
 const orderLine = (o, n = 120) => o && o.text ? clip1(`${o.text} (상태 ${o.state || '?'}${Number.isFinite(o.ago_s) ? `, ${o.ago_s}초 전` : ''})`, n) : '';
-const evLines = (r, k) => (Array.isArray(r?.events) ? r.events : []).slice(-k).map((x) => String(x ?? ''));
-// Resolves structured pointer spans (ptr_pre / ptr_post) from body.goal_facts and body.events_facts.
-export function resolvePtr(rawLine, meta, ld, to) {
-  if (typeof rawLine !== 'string') return '';
-  if (meta && meta.answer_report > 0 && ld && meta.answer_report === ld.report && ld.why && (meta.ptr_pre || meta.ptr_post)) {
-    return `${meta.ptr_pre}${to}${meta.ptr_post}`;
+const tlOf = (r) => (Array.isArray(r?.timeline) ? r.timeline : []);
+const tlByKind = (r, kind) => tlOf(r).filter((x) => x && x.kind === kind);
+const lastStepEndOf = (r) => { const ends = tlByKind(r, 'step_end'); return ends.length ? ends[ends.length - 1] : null; };
+const stepEndDetail = (se) => (!se ? '' : [se.outcome, se.handling, se.what, se.where, se.basis].filter(Boolean).join(' · '));
+const entryTextOf = (x) => (typeof x === 'string' ? x : (x && typeof x.text === 'string' ? x.text : ''));
+function timelineLine(ev) {
+  if (!ev || typeof ev !== 'object') return '';
+  if (typeof ev.text === 'string' && ev.text) return ev.text;
+  if (ev.kind === 'answer_rejected') return `직전 답 거절: ${ev.reason || ''}`;
+  if (ev.kind === 'step_end') {
+    const detail = stepEndDetail(ev);
+    return `${ev.step || ev.goal || '단계 끝'}${detail ? ` — ${detail}` : ''}`;
   }
-  return rawLine;
+  if (ev.kind === 'host_stop') {
+    const effs = Array.isArray(ev.effects)
+      ? ev.effects.map((e) => [e?.kind, e?.target, e?.state, e?.detail].filter(Boolean).join(' ')).filter(Boolean).join(', ')
+      : '';
+    return `호스트 멈춤${effs ? `: ${effs}` : ''}`;
+  }
+  if (ev.kind === 'failure_group') {
+    if (ev.more_groups || ev.more_count) return `그 밖 실패 ${ev.more_groups || 0}종 ${ev.more_count || 0}건`;
+    return `${ev.skill || '실패'} ${ev.count || 1}회: ${ev.reason || ''}`;
+  }
+  return '';
 }
-function resolveReportPointers(report, gf, ef, to) {
-  const r = report || {}, ld = gf?.known ? gf.last_decision : null;
-  const x = { ...r, why_ended: resolvePtr(r.why_ended, gf?.known ? gf.last : null, ld, to) };
-  if (r.plan?.stopped) x.plan = { ...r.plan, stopped: { ...r.plan.stopped, why: resolvePtr(r.plan.stopped.why, gf?.known ? gf.stopped : null, ld, to) } };
-  if (Array.isArray(r.events)) {
-    const aligned = ef?.known && ef.events.length === r.events.length;
-    x.events = aligned
-      ? r.events.map((line, i) => resolvePtr(String(line ?? ''), ef.events[i], ld, to))
-      : r.events.map((line) => String(line ?? ''));
-  }
-  return x;
+const EV_SKIP_KINDS = new Set(['chat', 'my_decision', 'gear_alert', 'smelt_alert', 'find_alert', 'fight', 'down']);
+const evLines = (r, k) => tlOf(r).filter((x) => x && !EV_SKIP_KINDS.has(x.kind)).map(timelineLine).filter(Boolean).slice(-k);
+function lastFightText(r) {
+  const tlF = tlByKind(r, 'fight');
+  if (tlF.length) return entryTextOf(tlF[tlF.length - 1]);
+  const recF = Array.isArray(r?.recent?.fights) ? r.recent.fights : [];
+  return recF.length ? entryTextOf(recF[recF.length - 1]) : '';
+}
+function lastDownText(r) {
+  const tlD = tlByKind(r, 'down');
+  if (tlD.length) return entryTextOf(tlD[tlD.length - 1]);
+  const recD = Array.isArray(r?.recent?.downs) ? r.recent.downs : [];
+  return recD.length ? entryTextOf(recD[recD.length - 1]) : '';
 }
 // Gate input for a situation, at most SIT.TEXT_MAX chars (chat lines omitted).
-export function situationText(report, member, { goalFacts = null, eventsFacts = null, side = null } = {}) {
+export function situationText(report, member, { goalFacts = null, side = null } = {}) {
   const S0 = isSideBundle(side) ? side : null;
-  const gf = S0 ? S0.goal : readGoalFacts(goalFacts), ef = S0 ? S0.events : readEventsFacts(eventsFacts, report);
-  const r = resolveReportPointers(report, gf, ef, gf.known ? (gf.last_decision?.why || '') : '');
-  const L = [`Core Keeper 게임 속 AI 캐릭터 ${member}가 다음 할 일을 정하려 한다.`, `계기: ${triggerKo(r.trigger)}(${r.trigger || '?'}).`];
-  const now = goalTextOf(r), last = r.last_ended?.text || (!now && r.goal?.text) || '';
-  const g = [now ? `지금 목표: ${clip1(now, 90)}` : '지금 목표: 없음', last ? `방금 끝난 목표: ${clip1(last, 70)}${r.why_ended ? ` — ${clip1(r.why_ended, 60)}` : ''}` : ''].filter(Boolean).join(' / ');
+  const gf = S0 ? S0.goal : readGoalFacts(goalFacts);
+  const r = report || {}, trig = r.wake?.trigger || '', work = r.state?.work || {}, me = r.state?.body?.me || {};
+  const L = [`Core Keeper 게임 속 AI 캐릭터 ${member}가 다음 할 일을 정하려 한다.`, `계기: ${triggerKo(trig)}(${trig || '?'}).`];
+  const now = goalTextOf(r), lastSe = lastStepEndOf(r);
+  const last = lastSe ? (lastSe.step || lastSe.goal || '') : '', why = stepEndDetail(lastSe);
+  const g = [now ? `지금 목표: ${clip1(now, 90)}` : '지금 목표: 없음', last ? `방금 끝난 목표: ${clip1(last, 70)}${why ? ` — ${clip1(why, 60)}` : ''}` : ''].filter(Boolean).join(' / ');
   L.push(g);
-  const pl = planLine(r.plan, 130); if (pl) L.push(`계획: ${pl}`);
+  const pl = planLine(work.plan, 130); if (pl) L.push(`계획: ${pl}`);
   const ho = orderLine(latestOrderOf(gf), 100); if (ho) L.push(`호스트의 가장 최근 지시: ${ho}`);
   const ev = evLines(r, SIT.EV_GATE).map((x) => clip1(x, 90)); if (ev.length) L.push(`최근 일: ${ev.join(' / ')}`);
-  const me = r.me || {}, body = [me.hp ? `체력 ${me.hp}` : '', me.hunger != null ? `배고픔 ${me.hunger}` : '', Number.isFinite(me.core_dist) ? `코어에서 ${me.core_dist}칸` : '', r.trigger === 'back_up' ? '쓰러졌다가 막 일어남' : ''].filter(Boolean).join(', ');
+  const body = [me.hp ? `체력 ${me.hp}` : '', me.hunger != null ? `배고픔 ${me.hunger}` : '', Number.isFinite(me.core_dist) ? `코어에서 ${me.core_dist}칸` : '', trig === 'back_up' ? '쓰러졌다가 막 일어남' : ''].filter(Boolean).join(', ');
   if (body) L.push(`몸: ${body}`);
   const t = L.join('\n');
   return t.length > SIT.TEXT_MAX ? t.slice(0, SIT.TEXT_MAX) : t;
@@ -369,22 +385,26 @@ export function verdictSit({ ok, pPast, pGame }, T = { p: SIT.PAST_T, g: SIT.GAM
   if (pGame >= T.g) return { need: true, why: 'game' };
   return { need: false, why: 'no' };
 }
-// [지금 상황] turn block (<= SIT.STATE_MAX): current goal, open orders, body, and pointer-resolved reasons.
-export const SIT_POINTER = '까닭은 지난 판단';
-export function situationState(report, { vitalsFacts = null, goalFacts = null, eventsFacts = null, side = null } = {}) {
+// [지금 상황] turn block (<= SIT.STATE_MAX): current goal, open orders, body, and recent timeline facts.
+export function situationState(report, { vitalsFacts = null, goalFacts = null, side = null } = {}) {
   const S0 = isSideBundle(side) ? side : null;
-  const gf = S0 ? S0.goal : readGoalFacts(goalFacts), ef = S0 ? S0.events : readEventsFacts(eventsFacts, report);
-  const r = resolveReportPointers(report, gf, ef, SIT_POINTER), L = [`계기: ${triggerKo(r.trigger)}(${r.trigger || '?'})`];
-  const gn = r.goal_now || {};
+  const gf = S0 ? S0.goal : readGoalFacts(goalFacts);
+  const r = report || {}, trig = r.wake?.trigger || '', work = r.state?.work || {}, me = r.state?.body?.me || {}, rec = r.recent || {};
+  const L = [`계기: ${triggerKo(trig)}(${trig || '?'})`];
+  const gn = work.goal_now || {};
   L.push(`지금 목표: ${goalTextOf(r) ? clip1(`${gn.text}${gn.by ? ` (정한 쪽 ${gn.by}${Number.isFinite(gn.for_s) ? `, ${gn.for_s}초째` : ''})` : ''}`, 300) : '없음'}`);
-  if (r.step && typeof r.step === 'object') L.push(`단계 진행: ${clip1(JSON.stringify(r.step), 160)}`);
-  const pl = planLine(r.plan, 400); if (pl) L.push(`계획: ${pl}`);
-  if (r.plan_dropped?.steps?.length) L.push(`계획에서 빠진 단계: ${clip1(r.plan_dropped.steps.join(' → '), 200)}`);
-  if (Array.isArray(r.extra) && r.extra.length) L.push(`곁목표: ${clip1(r.extra.map((x) => `${x.item} ${x.have ?? 0}/${x.count ?? '?'}${x.filled ? '(채움)' : ''}`).join(', '), 240)}`);
-  const last = r.last_ended?.text || (!goalTextOf(r) && r.goal?.text) || '';
-  if (last) L.push(`방금 끝난 목표: ${clip1(last, 200)}`);
-  if (r.why_ended) L.push(`끝난 까닭: ${clip1(r.why_ended, 240)}`);
-  if (Array.isArray(r.recent_ended) && r.recent_ended[0]) { const e = r.recent_ended[0]; L.push(`마지막으로 끝난 목표 결과: ${clip1(`${e.do} ${e.item || ''} ${e.count ?? ''} → ${e.end}${e.got != null ? `, 얻음 ${e.got}` : ''}${Number.isFinite(e.ago_s) ? `, ${e.ago_s}초 전` : ''}`, 160)}`); }
+  if (work.step && typeof work.step === 'object') L.push(`단계 진행: ${clip1(JSON.stringify(work.step), 160)}`);
+  const pl = planLine(work.plan, 400); if (pl) L.push(`계획: ${pl}`);
+  if (work.plan?.dropped?.steps?.length) L.push(`계획에서 빠진 단계: ${clip1(work.plan.dropped.steps.join(' → '), 200)}`);
+  if (Array.isArray(work.extra) && work.extra.length) L.push(`곁목표: ${clip1(work.extra.map((x) => `${x.item} ${x.have ?? 0}/${x.count ?? '?'}${x.filled ? '(채움)' : ''}`).join(', '), 240)}`);
+  const lastSe = lastStepEndOf(r);
+  if (lastSe) {
+    const last = lastSe.step || lastSe.goal || '';
+    if (last) L.push(`방금 끝난 목표: ${clip1(last, 200)}`);
+    const why = stepEndDetail(lastSe);
+    if (why) L.push(`끝난 까닭: ${clip1(why, 240)}`);
+  }
+  if (Array.isArray(rec.ended) && rec.ended[0]) { const e = rec.ended[0]; L.push(`마지막으로 끝난 목표 결과: ${clip1(`${e.do} ${e.item || ''} ${e.count ?? ''} → ${e.end}${e.got != null ? `, 얻음 ${e.got}` : ''}${Number.isFinite(e.ago_s) ? `, ${e.ago_s}초 전` : ''}`, 160)}`); }
   const ld = gf.known ? gf.last_decision : null;
   if (ld && (ld.head || ld.why)) L.push(`지난 판단: ${clip1(ld.head, 300)}${ld.why ? ` — ${ld.why}` : ''}`);
   const ev = evLines(r, SIT.EV_QUERY).map((x) => `- ${clip1(x, 220)}`); if (ev.length) L.push('최근 일(오래된 것부터):', ...ev);
@@ -392,13 +412,17 @@ export function situationState(report, { vitalsFacts = null, goalFacts = null, e
   const ho = orderLine(latestOrder, 240); if (ho) L.push(`호스트의 가장 최근 지시: ${latestOrder.id != null ? `#${latestOrder.id} ` : ''}${ho}`);
   const open = openOrdersOf(gf).filter((o) => o && o.text);
   if (open.length) L.push(`열린 호스트 지시: ${clip1(open.map((o) => `#${o.id} ${o.text} (${o.state || '?'})`).join(' / '), 300)}`);
-  const me = r.me || {};
   L.push(`몸: ${[me.hp ? `체력 ${me.hp}` : '', me.hunger != null ? `배고픔 ${me.hunger}` : '', me.hand ? `손 ${clip1(me.hand, 80)}` : '', Number.isFinite(me.core_dist) ? `코어에서 ${me.core_dist}칸` : '', me.tile ? `tile:${me.tile}` : ''].filter(Boolean).join(', ') || '모름'}`);
-  if (r.gear_alert) L.push(`장비 알림: ${clip1(r.gear_alert, 200)}`);
-  if (r.smelt_alert) L.push(`가공 알림: ${clip1(r.smelt_alert, 200)}`);
-  if (r.find_alert) L.push(`희귀 채집물 알림: ${clip1(r.find_alert, 600)}`);
-  if (Array.isArray(r.recent_fights) && r.recent_fights.length) L.push(`마지막 싸움: ${clip1(r.recent_fights[r.recent_fights.length - 1], 200)}`);
-  if (r.trigger === 'back_up' && Array.isArray(r.recent_downs) && r.recent_downs.length) L.push(`마지막 쓰러짐: ${clip1(r.recent_downs[r.recent_downs.length - 1], 240)}`);
+  const gearAlert = tlByKind(r, 'gear_alert').map((x) => x.text).filter(Boolean).join(' / ');
+  if (gearAlert) L.push(`장비 알림: ${clip1(gearAlert, 200)}`);
+  const smeltAlert = tlByKind(r, 'smelt_alert').map((x) => x.text).filter(Boolean).join(' / ');
+  if (smeltAlert) L.push(`가공 알림: ${clip1(smeltAlert, 200)}`);
+  const findAlert = tlByKind(r, 'find_alert').map((x) => x.text).filter(Boolean).join(' / ');
+  if (findAlert) L.push(`희귀 채집물 알림: ${clip1(findAlert, 600)}`);
+  const lastFight = lastFightText(r);
+  if (lastFight) L.push(`마지막 싸움: ${clip1(lastFight, 200)}`);
+  const lastDown = trig === 'back_up' ? lastDownText(r) : '';
+  if (lastDown) L.push(`마지막 쓰러짐: ${clip1(lastDown, 240)}`);
   const graves = openGraves(S0 ? S0.vitals : readVitalsFacts(vitalsFacts));
   if (graves.length) L.push(`남은 무덤: ${clip1(graves.map((g) => `${g.at}(${g.itemsCount}종)`).join(', '), 160)}`);
   const t = L.join('\n');
@@ -479,7 +503,7 @@ function stopItems(gf, game) {
 const stopShow = (gf) => [...(isMoveStop(gf) ? SHOW_MOVE : SHOW_STORE)];
 export function fallbackQueries(report, { host = '', speech = false, utt = '', game = null, gearFacts = null, vitalsFacts = null, goalFacts = null, side = null } = {}) {
   const S0 = isSideBundle(side) ? side : null;
-  const r = report || {}, t = r.trigger, gf = S0 ? S0.goal : readGoalFacts(goalFacts), key = goalKeyOfValidated(gf), mq = [], kq = [];
+  const r = report || {}, t = r.wake?.trigger, gf = S0 ? S0.goal : readGoalFacts(goalFacts), key = goalKeyOfValidated(gf), mq = [], kq = [];
   const add = (q) => { const k = JSON.stringify(q); if (![...mq, ...kq].some((x) => JSON.stringify(x) === k)) (q.q === 'game' ? kq : mq).push(q); };
   const latestOrder = latestOrderOf(gf);
   const openOrder = openOrdersOf(gf).some((o) => o && o.text) || (latestOrder && ['받음', '따름'].includes(latestOrder.state));
@@ -499,7 +523,7 @@ export const CODE_TRIGGERS = ['goal_stalled', 'plan_step_failed', 'plan_step_unu
 // the queries of the code path for one report ([] when the trigger is not one of `triggers`); game: the game graph
 // (ctx.game) to keep only names it knows
 export function codeQueries(report, { game = null, triggers = CODE_TRIGGERS, gearFacts = null, vitalsFacts = null, goalFacts = null, side = null } = {}) {
-  const r = report || {}, t = r.trigger;
+  const r = report || {}, t = r.wake?.trigger;
   if (!triggers.includes(t)) return [];
   const S0 = isSideBundle(side) ? side : null;
   const gf = S0 ? S0.goal : readGoalFacts(goalFacts);
@@ -582,24 +606,6 @@ async function celerisGate({ input, questions }, { signal } = {}) {
 }
 
 // ---------------------------------------------------------------- 2. generate memory and game queries
-const QUERY_SYS_1111 = (name) => `너는 Core Keeper 게임 속 캐릭터 ${name}다. 호스트가 방금 너에게 한 말을 받았다.
-이 말에 대답하거나 따르기 전에, 보고 밖에 저장된 ${name}의 기억에서 무엇을 찾아볼지 정한다. 지금은 찾을 것만 정한다. 대답이나 행동은 다음 차례에 검색 결과와 게임 보고를 함께 받아서 한다.
-차례에 memory_index(목차)가 붙는다. ${name}가 이 월드에서 겪은 적·장소·동료의 요약이다. 적·장소·동료 칸은 상한 없이 모두 점수순으로 실린다. 목표 시도·물건·광석처럼 목차에 칸이 없는 기록은 아래 질의로 찾는다. ${name}가 본 게임 지식(제작대·레시피)의 요약과 [게임 물건 이름] 목록은 이 지시의 맨 끝에 있다.
-
-답은 JSON 하나만 쓴다:
-{"decision": "recall", "recall": [{"q": "about", "target": "o:3050"}], "why": "짧게"}
-한 번에 질의 3개까지. 필요한 것은 한 번에 함께 묻는다. 검색은 이번 한 번뿐이다.
-- {"q": "about", "target": "o:3050"} — about target: 목차의 키(o:3050, area:Larva, tile:-80,112, p:이름)나 이름 → 그 대상과 겪은 일
-- 플레이어(p:이름이나 캐릭터 이름)의 about은 그 사람과 겪은 일을 칸으로 나눠 보여 준다: 부탁받은 일(그 사람이 실제로 한 말 → 세운 목표 → 결과), 주고받은 것, 함께 한 일, 나눈 말, 함께 싸움(이어진 싸움은 묶음)
-- {"q": "goal", "key": "g:gather:CopperOre"} — goal key: g:gather:CopperOre 꼴 → 그 목표를 해 본 시도들(전 기간). before: n분 전보다 앞의 것만. 동사: gather·craft·smelt·store·take·give·drop·place·equip·unequip·hold·farm·cook·goto·home·maintain·explore·follow·recover_grave(뒤 셋은 물건 없음)
-- {"q": "near", "place": "base", "radius": 32} — near place: here·base·core·tile:x,y(타일 좌표)·area:이름, radius 양의 정수 → 둘레의 쓰러짐·싸움·목표 결과·기억한 광석·제작대
-- {"q": "when", "ago_min": [90, 30], "kind": "down"} — when ago_min: [90, 30] → 90분 전~30분 전 사건(kind로 거를 수 있음. kind는 near의 사건 칸 이름(down·fight·goal·talk·eat·area·heard)과 같다)
-- {"q": "follow", "id": "e:12"} — follow id: e:번호·r:시도·o:·area:·tile: (rel: down|fight|goal 등) → 그 기록에 이어진 것
-- {"q": "game", "op": "how", "target": "이름"} — game op: how(얻는 법)·uses(쓰임·효과·세트·업그레이드)·station(제작대 목록)·find(이름, 장착 칸·효과 낱말·세트: '반지', '근접 무기', '반지 치명', '세트'), target → ${name}가 본 범위의 게임 지식. target은 쉼표로 여럿
-- {"q": "find", "text": "낱말"} — find text: 낱말 → 그 말이 든 기록
-- 호스트가 함께 겪은 일을 물으면(예: "나랑 뭐 했지?", "우리 아까 뭐 했더라?") "나"·"우리"의 상대는 그 말을 한 사람이다. {"q": "about", "target": "<그 이름>"}으로 찾는다.
-결과는 ${name} 자신의 기록과 본 게임 지식뿐이다.
-인사·잡담이거나, 지금 상태·지금 보이는 것·지금 바로 할 짧은 행동만으로 되는 말이라 기억을 찾을 필요가 없으면 recall을 빈 목록으로 둔다: {"decision": "recall", "recall": [], "why": "짧게"}`;
 const GAME_ADD = '필요하면 그 캐릭터가 본 범위의 게임 지식도 함께 꺼낸다. '
   + 'game: how 얻는 법·재료·만드는 곳, uses 쓰임·효과·몬스터 정보, station 그 제작대에서 만들 수 있는 것(레시피 목록), find 이름·장착 칸·효과 낱말·세트로 찾기(\'반지\', \'근접 무기\'), rule 게임 규칙(target은 낱말). target은 쉼표로 여럿. '
   + '물건을 만들어 달라는 말이면 그 물건의 how를, 여러 조각을 함께 말하면 그 조각들이나 그것들을 만드는 제작대의 station을, 장비 종류로 물으면 find를, 게임의 원리로 물으면 rule을 쓴다. '
@@ -607,20 +613,8 @@ const GAME_ADD = '필요하면 그 캐릭터가 본 범위의 게임 지식도 �
   + `game 질의는 기억 질의와 따로 ${K_MAX}개까지 쓴다. 게임 지식이 필요 없으면 쓰지 않는다.`;
 const PROMPT2 = 'game의 target은 [게임 물건 이름] 목록에 있는 이름(한국어나 영어)이나 o:키를 그대로 쓴다. 사람이 쓴 말이 목록 이름과 다르면 가장 가까운 목록 이름으로 바꿔 쓴다. station은 질의 하나에 제작대 하나만 쓴다. '
   + "무엇을 가리키는지 기억을 봐야 아는 말('아까 그거', '하던 거')이면 첫 고르기에서 기억을 찾고, 두 번째 고르기에서 그 물건의 game 질의를 쓴다."
-  // F (2026-11-12): '앞서 건넸나' went to about p:<host> (7~22k chars, cut at the cap); g:give:<item> is ~4k (live7 records)
   + ' 앞서 건넸는지 확인할 때는 {"q":"about","target":"p:호스트"} 대신 goal 질의 {"q":"goal","key":"g:give:CopperSword"}를 쓴다(물건은 [게임 물건 이름]의 괄호 안 영어 이름).';
-const GAME_LINE_END = 'target은 쉼표로 여럿\n';
-// Keep the query instructions, game knowledge and sorted names together for prompt caching.
-// Relative times, counts, recent chat and the host's words go in the turn.
-// Query prompt cache measurements: work/2026-11/2026-11-12-opus-cache/impl.md.
-// B12 (D9, design-v3 3.5): time (memTime on: ctx.memTime) — the when line gets the t sentence (QUERY_HELP.t); off: as before
-export const WHEN_1111 = '- {"q": "when", "ago_min"', WHEN_ALL = WHEN_1111;
-export function querySystem(name, { game = '', names = '', time = false } = {}) {
-  const s = time ? withTimeHelp(QUERY_SYS_1111(name), WHEN_1111) : QUERY_SYS_1111(name);
-  const i = s.indexOf(GAME_LINE_END);
-  const base = s.slice(0, i + GAME_LINE_END.length) + `  ${GAME_ADD} ${PROMPT2}\n` + s.slice(i + GAME_LINE_END.length);
-  return base + (game ? `\n\n[본 게임 지식 요약]\n${game}` : '') + (names ? `\n\n[게임 물건 이름] 이 캐릭터가 본 범위(이 밖의 것은 아직 모름)\n${names}` : '');
-}
+export const WHEN_ALL = '- {"q": "when", "ago_min"';
 // B2 (design 1-3): ONE system for both turns — the host's words and the situation — so one cache serves both. The
 // query lines name what B1a/B1b linked into the graph (memgraph 'current memory' rows of near / about / find, the plan
 // decisions of goal, follow's names) and the B4 heard lines (about p:<speaker> / find; agreed with the B4 worker:
@@ -663,7 +657,7 @@ export function querySystemAll(name, { game = '', names = '', time = false } = {
 function situationParts(ctx, name, report, { chat = [], side = null, vitalsFacts = null, goalFacts = null, eventsFacts = null } = {}) {
   const { mem, game } = splitIndex(memoryIndex(ctx));
   const system = querySystemAll(name, { game, names: nameList(ctx), ...(ctx.memTime === true ? { time: true } : {}) });
-  const turn = mem + `\n\n[지금 상황]\n${situationState(report, { vitalsFacts, goalFacts, eventsFacts, side })}` + (chat.length ? `\n\n[바로 앞 대화] 오래된 것부터\n${chat.join('\n')}` : '') + `\n\n계기: ${triggerKo(report?.trigger)}. 다음 할 일을 정하기 전에 무엇을 찾아볼지 정한다.`;
+  const turn = mem + `\n\n[지금 상황]\n${situationState(report, { vitalsFacts, goalFacts, eventsFacts, side })}` + (chat.length ? `\n\n[바로 앞 대화] 오래된 것부터\n${chat.join('\n')}` : '') + `\n\n계기: ${triggerKo(report?.wake?.trigger)}. 다음 할 일을 정하기 전에 무엇을 찾아볼지 정한다.`;
   return { system, turn };
 }
 // the memory index split at its game-knowledge section (it depends only on the view): { mem, game }. Review 1 F4: this
@@ -718,10 +712,10 @@ function replantHint({ store, game, view }) {
 // the call's two parts (memcache): system = instruction + the index's game section + names; turn = the memory index
 // without its game section + earlier chat when on + a replant hint when needed + "<host>(호스트): utt"
 // all (B2, memFrontAll on): the one system of both turns; the turn stays the same bytes
-function queryParts(ctx, name, utt, { chat = [], all = false, replant = false } = {}) {
+function queryParts(ctx, name, utt, { chat = [], replant = false } = {}) {
   const host = ctx.store.meta().hostName || '호스트';
   const { mem, game } = splitIndex(memoryIndex(ctx));
-  const system = (all ? querySystemAll : querySystem)(name, { game, names: nameList(ctx), ...(ctx.memTime === true ? { time: true } : {}) });
+  const system = querySystemAll(name, { game, names: nameList(ctx), ...(ctx.memTime === true ? { time: true } : {}) });
   const hint = replant ? '\n\n' + replantHint(ctx) : '';
   const turn = mem + (chat.length ? `\n\n[바로 앞 대화] 오래된 것부터\n${chat.join('\n')}` : '') + hint + `\n\n${host}(호스트): ${utt}`;
   return { system, turn };
@@ -881,25 +875,48 @@ export function capEntry(e, max = ENTRY_MAX, recallOk = true) {
 // find (review-B2 하-1): its event lines are what it saw (관찰), then what it said (전에 한 말) — two parts of one run, each
 // ranked by score; counted apart so a wide word keeps both: its own words at least floor(n/3) when there are that many
 const FIND_HEAD_RE = /^'.*': 관찰 (\d+), 전에 한 말 (\d+)$/;
+function linesToRefSpans(lines, lineRefs, limitLen) {
+  if (!lineRefs || !lineRefs.size) return [];
+  const spans = [];
+  let offset = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const end = offset + lines[i].length;
+    const ids = lineRefs.get(i);
+    if (ids?.length && end <= limitLen) spans.push({ start: offset, end, ids });
+    offset = end + 1;
+  }
+  return spans;
+}
+
 // time (B12 U2-a): {top, bins, now} while memTime is on — about / find spread their kept entries over time (spreadKeep);
 // null (memTime off, every other caller): the first m, byte for byte as before
-export function capEntries(part, kind, n, recallOk = true, entryMax = ENTRY_MAX, time = null) {
-  if (!Number.isFinite(n) || n < 0 || kind === 'game') return { text: part, dropped: 0, sections: 0 };
+export function capEntries(part, kind, n, recallOk = true, entryMax = ENTRY_MAX, time = null, lineRefs = null) {
+  if (!Number.isFinite(n) || n < 0 || kind === 'game') return { text: part, dropped: 0, sections: 0, ...(lineRefs ? { lineRefs } : {}) };
   const lines = part.split('\n'), out = [];
+  const outRefs = lineRefs ? new Map() : null;
+  const entryRefs = lineRefs ? new Map() : null;
+  const pushLine = (l, ids) => {
+    if (outRefs && ids?.length) outRefs.set(out.length, ids);
+    out.push(l);
+  };
+  const pushEntry = (e) => {
+    const er = entryRefs?.get(e);
+    for (let k = 0; k < e.length; k++) pushLine(e[k], er?.[k]);
+  };
   let dropped = 0, sections = 0, exempt = false, i = 0, findObs = null, cutChars = 0;
   const more = recallOk ? ' — 더 보려면 recall로 이 질의를 다시' : '';
   const spread = !!time && (kind === 'about' || kind === 'find');
   const keep = (run, m, last = false) => {   // the first m entries (last: and the run's last one, goal's first attempt)
-    if (run.length <= m) { for (const e of run) out.push(...e); return; }
+    if (run.length <= m) { for (const e of run) pushEntry(e); return; }
     // (review-merge 하-1: last kept at m + 1 too — the first attempt is the run's last, one more than the cap)
-    if (last && run.length === m + 1) { for (const e of run) out.push(...e); return; }
+    if (last && run.length === m + 1) { for (const e of run) pushEntry(e); return; }
     // review-7 중3: the event / attempt lines only ([e: · [r:, as design-v3 3.5) — p: about's "- " rows keep the first m
-    if (spread && /^\[(e|r):/.test(run[0]?.[0] || '')) { const s = spreadKeep(run, m, time); sections++; dropped += s.k; for (const e of s.kept) out.push(...e); out.push(`(그 밖 ${s.k}개는 줄임${s.note}${more})`); return; }
+    if (spread && /^\[(e|r):/.test(run[0]?.[0] || '')) { const s = spreadKeep(run, m, time); sections++; dropped += s.k; for (const e of s.kept) pushEntry(e); out.push(`(그 밖 ${s.k}개는 줄임${s.note}${more})`); return; }
     const k = run.length - m - (last ? 1 : 0);
     sections++; dropped += k;
-    for (const e of run.slice(0, m)) out.push(...e);
+    for (const e of run.slice(0, m)) pushEntry(e);
     out.push(`(그 밖 ${k}개는 줄임${more})`);
-    if (last) out.push(...run[run.length - 1]);
+    if (last) pushEntry(run[run.length - 1]);
   };
   while (i < lines.length) {
     const l = lines[i];
@@ -909,63 +926,116 @@ export function capEntries(part, kind, n, recallOk = true, entryMax = ENTRY_MAX,
       // section and never counted here — memgraph caps each one already (its header says what it left out), and the plan
       // goals of one decision (follow e:, up to 14) are one list (review-B1 반영 확인 3)
       if (/^\[(?!e:)/.test(l)) exempt = B1_HEAD.test(l) || /^\[지금 기억/.test(l) || /최근 \d+개/.test(l);
-      out.push(l); i++; continue;
+      pushLine(l, lineRefs?.get(i)); i++; continue;
     }
     if (l.startsWith('[e:') || l.startsWith('[r:')) exempt = false;   // event (and attempt) lines after a '[지금 기억]' block (find) are counted again
     const run = [];   // one section: its entries, each with its continuation lines
     while (i < lines.length && ENTRY_RE.test(lines[i]) && !OWN_OVER_RE.test(lines[i])) {
-      const e = [lines[i++]];
-      while (i < lines.length && CONT_RE.test(lines[i]) && !ENTRY_RE.test(lines[i])) e.push(lines[i++]);
+      const e = [lines[i]], eRefs = entryRefs ? [lineRefs.get(i) || null] : null;
+      i++;
+      while (i < lines.length && CONT_RE.test(lines[i]) && !ENTRY_RE.test(lines[i])) {
+        e.push(lines[i]);
+        if (eRefs) eRefs.push(lineRefs.get(i) || null);
+        i++;
+      }
+      if (entryRefs) entryRefs.set(e, eRefs);
       run.push(e);
     }
-    if (exempt) { for (const e of run) out.push(...e); continue; }
-    for (let j = 0; j < run.length; j++) { const c = capEntry(run[j], entryMax, recallOk); run[j] = c.e; cutChars += c.cut; }
+    if (exempt) { for (const e of run) pushEntry(e); continue; }
+    for (let j = 0; j < run.length; j++) {
+      const orig = run[j];
+      const c = capEntry(orig, entryMax, recallOk);
+      run[j] = c.e;
+      cutChars += c.cut;
+      if (entryRefs && c.cut === 0 && entryRefs.has(orig)) entryRefs.set(c.e, entryRefs.get(orig));
+    }
     if (kind === 'find' && findObs != null && run[0]?.[0].startsWith('[e:')) {
       // the first event run of find: 관찰 (the first findObs entries), then 전에 한 말
       const obs = run.slice(0, findObs), said = run.slice(findObs), sKeep = Math.min(said.length, Math.max(Math.floor(n / 3), n - obs.length));
       keep(obs, n - sKeep); keep(said, sKeep); findObs = -1; continue;
     }
-    if (run.length <= n) { for (const e of run) out.push(...e); continue; }
-    if (kind === 'when') { const k = run.length - n; sections++; dropped += k; out.push(`(앞쪽 그 밖 ${k}개는 줄임${more})`); for (const e of run.slice(-n)) out.push(...e); }
+    if (run.length <= n) { for (const e of run) pushEntry(e); continue; }
+    if (kind === 'when') { const k = run.length - n; sections++; dropped += k; out.push(`(앞쪽 그 밖 ${k}개는 줄임${more})`); for (const e of run.slice(-n)) pushEntry(e); }
     else keep(run, n, kind === 'goal');   // goal (review-B2 하-3): the first attempt (the run's last, with its inside) stays
   }
-  return { text: out.join('\n'), dropped, sections, entry_cut: cutChars };
+  return { text: out.join('\n'), dropped, sections, entry_cut: cutChars, ...(outRefs ? { lineRefs: outRefs } : {}) };
 }
 // one part cut to at most `share` chars. when (oldest first): the query line and its summary line, then the newest
 // lines that fit; the others (about, find, …): the first lines that fit. The mark is always inside the share.
-export function cutPart(p, share, kind, recallOk = true) {
-  if (p.length <= share) return { text: p, dropped: 0 };
+export function cutPart(p, share, kind, recallOk = true, lineRefs = null) {
+  if (p.length <= share) {
+    return { text: p, dropped: 0, ...(lineRefs ? { refSpans: linesToRefSpans(p.split('\n'), lineRefs, p.length) } : {}) };
+  }
   const lines = p.split('\n');
   const tail = kind === 'when';
   const headN = tail ? Math.min(2, lines.length) : 0;
   const keepHead = lines.slice(0, headN), rest = lines.slice(headN);
+  const keepHeadIdx = Array.from({ length: headN }, (_, idx) => idx);
   const budget = share - MARK_RESERVE;
   let len = keepHead.reduce((a, l) => a + l.length + 1, 0);
-  const kept = [];
-  if (tail) { for (let i = rest.length - 1; i >= 0; i--) { if (len + rest[i].length + 1 > budget) break; kept.unshift(rest[i]); len += rest[i].length + 1; } }
-  else { for (const l of rest) { if (len + l.length + 1 > budget) break; kept.push(l); len += l.length + 1; } }
+  const kept = [], keptIdx = [];
+  if (tail) { for (let i = rest.length - 1; i >= 0; i--) { if (len + rest[i].length + 1 > budget) break; kept.unshift(rest[i]); keptIdx.unshift(headN + i); len += rest[i].length + 1; } }
+  else { for (let i = 0; i < rest.length; i++) { const l = rest[i]; if (len + l.length + 1 > budget) break; kept.push(l); keptIdx.push(headN + i); len += l.length + 1; } }
   const dropped = Math.max(0, p.length - len);
   const mark = markText(dropped, recallOk, tail);
-  let text = tail ? [...keepHead, mark, ...kept].join('\n') : [...keepHead, ...kept, mark].join('\n');
+  const outLines = tail ? [...keepHead, mark, ...kept] : [...keepHead, ...kept, mark];
+  const outIdx = tail ? [...keepHeadIdx, -1, ...keptIdx] : [...keepHeadIdx, ...keptIdx, -1];
+  let text = outLines.join('\n');
   if (text.length > share) text = text.slice(0, Math.max(0, share));   // only when even the kept head is over the share
-  return { text, dropped };
+  let refSpans;
+  if (lineRefs) {
+    const outRefs = new Map();
+    for (let k = 0; k < outIdx.length; k++) {
+      const orig = outIdx[k];
+      if (orig >= 0 && lineRefs.has(orig)) outRefs.set(k, lineRefs.get(orig));
+    }
+    refSpans = linesToRefSpans(outLines, outRefs, text.length);
+  }
+  return { text, dropped, ...(refSpans ? { refSpans } : {}) };
 }
 // every part gets an even share of what is left (small parts first, whole); the result is at most `max` chars
-export function capParts(head, parts, max = INJECT_MAX, kinds = [], recallOk = true) {
+export function capParts(head, parts, max = INJECT_MAX, kinds = [], recallOk = true, partRefs = null) {
   const total = head.length + parts.reduce((a, p) => a + p.length + 1, 0);
-  if (total <= max) return { text: [head, ...parts].join('\n'), cut: 0 };
+  if (total <= max) {
+    const text = [head, ...parts].join('\n');
+    if (!partRefs) return { text, cut: 0 };
+    const refSpans = [];
+    let offset = head.length + 1;
+    for (let i = 0; i < parts.length; i++) {
+      for (const sp of linesToRefSpans(parts[i].split('\n'), partRefs[i], parts[i].length)) {
+        refSpans.push({ start: offset + sp.start, end: offset + sp.end, ids: sp.ids });
+      }
+      offset += parts[i].length + 1;
+    }
+    return { text, cut: 0, refSpans };
+  }
   const h = head.length > max ? head.slice(0, max) : head;
   let room = Math.max(0, max - h.length), cut = 0;
   const sorted = parts.map((p, i) => ({ p, i })).sort((a, b) => a.p.length - b.p.length);
   const out = new Array(parts.length);
+  const outSpans = partRefs ? new Array(parts.length) : null;
   sorted.forEach(({ p, i }, k) => {
     const share = Math.floor(room / (sorted.length - k)) - 1;   // -1: the line break before it
-    if (share <= 0) { out[i] = ''; cut += p.length; return; }
-    const c = cutPart(p, share, kinds[i], recallOk);
-    out[i] = c.text; cut += c.dropped; room -= c.text.length + 1;
+    if (share <= 0) { out[i] = ''; if (outSpans) outSpans[i] = []; cut += p.length; return; }
+    const c = cutPart(p, share, kinds[i], recallOk, partRefs?.[i] || null);
+    out[i] = c.text; if (outSpans) outSpans[i] = c.refSpans || []; cut += c.dropped; room -= c.text.length + 1;
   });
-  const text = [h, ...out.filter((x) => x !== '')].join('\n');
-  return { text: text.length > max ? text.slice(0, max) : text, cut };
+  const keptParts = [];
+  const refSpans = partRefs ? [] : null;
+  let offset = h.length;
+  for (let i = 0; i < out.length; i++) {
+    if (out[i] === '') continue;
+    const partOffset = offset + 1;
+    keptParts.push(out[i]);
+    if (refSpans) {
+      for (const sp of outSpans[i] || []) {
+        if (partOffset + sp.end <= max) refSpans.push({ start: partOffset + sp.start, end: partOffset + sp.end, ids: sp.ids });
+      }
+    }
+    offset = partOffset + out[i].length;
+  }
+  const text = [h, ...keptParts].join('\n');
+  return { text: text.length > max ? text.slice(0, max) : text, cut, ...(refSpans ? { refSpans } : {}) };
 }
 // If new progress displaced a failure, preserve the original entries. Only whole additions that
 // fit in the remaining room survive. The ordinary caps still decide which rows can be shown.
@@ -1028,29 +1098,17 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
   const mark = (f) => !!logsDir && fs.existsSync(path.join(logsDir, f));
   // B2: every upper-LLM call (MEM_FRONT_ALL=0 wins over config memFrontAll:true; the file turns it off without a restart)
   const allOn = () => env.MEM_FRONT_ALL !== '0' && (env.MEM_FRONT_ALL === '1' || cfg.memFrontAll === true) && !mark('mem-front-all.off');
-  // For speech, memFrontNew enables the shared prompt, count caps, safety net, fallback queries,
-  // configurable query timeout and QUERY_GEN.MAX_ALL. MEM_FRONT_NEW=0 overrides the memFrontNew setting.
-  // logs/mem-front-new.off disables that setting. Both memFrontAll and memFrontCode imply memFrontNew.
   // For non-speech reports, memFrontAll uses the gate and query model and takes precedence over
   // memFrontCode, which selects queries locally.
   const codeOn = () => env.MEM_FRONT_CODE !== '0' && (env.MEM_FRONT_CODE === '1' || cfg.memFrontCode === true) && !mark('mem-front-code.off');
   const codeTriggers = (() => { const raw = env.MEM_FRONT_CODE_TRIGGERS !== undefined && env.MEM_FRONT_CODE_TRIGGERS !== '' ? env.MEM_FRONT_CODE_TRIGGERS : cfg.memFrontCodeTriggers; const l = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[,\s]+/) : null; return l ? l.map(String).filter(Boolean) : [...CODE_TRIGGERS]; })();
-  const newOn = () => allOn() || codeOn() || (env.MEM_FRONT_NEW !== '0' && (env.MEM_FRONT_NEW === '1' || cfg.memFrontNew === true) && !mark('mem-front-new.off'));
-  const querySlots = slots(() => newOn() ? QUERY_GEN.MAX_ALL : QUERY_GEN.MAX);
+  const querySlots = slots(QUERY_GEN.MAX_ALL);
   const hasKey = readKey ? !!celerisKeyOf() : null;
   const gateFn = gate || celerisGate;
   const callQueryModel = call || (async () => ({ ok: false, text: '', ms: 0, err: '호출 없음' }));
   // MEM_FRONT=0 wins over config memFront:true; MEM_FRONT=1 or memFront:true turns it on
   const on = () => env.MEM_FRONT !== '0' && (env.MEM_FRONT === '1' || cfg.memFront === true) && !mark('mem-front.off');
   const chatOn = () => env.MEM_FRONT_CHAT !== '0' && cfg.memFrontChat !== false && !mark('mem-front-chat.off');
-  // B2 (user 11-15: the cap may change): 0 / off / none / false → no cap (Infinity: nothing cut); 1..999 or not a
-  // number → the default, as before
-  const maxOf = () => {
-    const raw = env.MEM_FRONT_MAX !== undefined && env.MEM_FRONT_MAX !== '' ? env.MEM_FRONT_MAX : cfg.memFrontMax;
-    if (raw === 0 || raw === false || /^(0|off|none|false)$/i.test(String(raw ?? '').trim())) return Infinity;
-    const v = Number(raw); return Number.isFinite(v) && v >= 1000 ? Math.floor(v) : INJECT_MAX;
-  };
-  const injectMax = maxOf();
   // A·B·D settings, read once (env first, then config); a value out of range keeps the default
   const num = (e, c, def, okv) => { const raw = env[e] ?? cfg[c]; const v = Number(raw); return raw !== undefined && raw !== null && raw !== '' && Number.isFinite(v) && okv(v) ? v : def; };
   const gateN = Math.floor(num('MEM_FRONT_GATE_N', 'memFrontGateN', GATE.N, (v) => v >= 1 && v <= GATE.N_MAX));
@@ -1065,16 +1123,14 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
   const parallel = env.MEM_FRONT_PARALLEL !== undefined && env.MEM_FRONT_PARALLEL !== '' ? env.MEM_FRONT_PARALLEL === '1' : cfg.memFrontParallel === true;   // off by default (user 11-15)
   const fallbackOn = env.MEM_FRONT_FALLBACK !== undefined && env.MEM_FRONT_FALLBACK !== '' ? env.MEM_FRONT_FALLBACK !== '0' : cfg.memFrontFallback !== false;
   const sitReuseMs = num('MEM_FRONT_SIT_REUSE_SEC', 'memFrontSitReuseSec', SIT.REUSE_MS / 1000, (v) => v >= 0 && v <= 3600) * 1000;
-  // MEM_FRONT_QUERY_SEC / memFrontQuerySec sets the query timeout when newOn() is true (3..30 s).
-  // Otherwise the timeout is QUERY_GEN.TIMEOUT_MS.
+  // MEM_FRONT_QUERY_SEC / memFrontQuerySec sets the query timeout (3..30 s).
   // Environment overrides config. Within each source prefer the current name over its legacy alias.
   const querySec = Number(env.MEM_FRONT_QUERY_SEC ?? env.MEM_FRONT_OPUS_SEC ?? cfg.memFrontQuerySec ?? cfg.memFrontOpusSec);
   const queryTimeoutMs = querySec >= 3 && querySec <= 30 ? querySec * 1000 : QUERY_GEN.TIMEOUT_MS;
-  const queryLimitMs = () => newOn() ? queryTimeoutMs : QUERY_GEN.TIMEOUT_MS;
-  // B2 count cap (user 11-15): entries per section per query kind (MEM_FRONT_N "about:8,near:30" / config memFrontN
-  // {about: 8, …}; a kind set to off / -1: not counted); the character cap only as the safety net, logged when it cuts
-  // (MEM_FRONT_SAFE_MAX / memFrontSafeMax, default SAFE_MAX; 0 / off: none; under 1000: the default). Both act while
-  // memFrontAll is on; off, the 15 000-char cut (MEM_FRONT_MAX) as before.
+  const queryLimitMs = () => queryTimeoutMs;
+  // Count cap per query kind (MEM_FRONT_N "about:8,near:30" / config memFrontN {about: 8, …}; off / -1: not counted);
+  // character cap is only the safety net, logged when it cuts (MEM_FRONT_SAFE_MAX / memFrontSafeMax, default SAFE_MAX;
+  // 0 / off: none; under 1000: default).
   const countN = (() => {
     const o = { ...COUNT_N }, raw = env.MEM_FRONT_N !== undefined && env.MEM_FRONT_N !== '' ? env.MEM_FRONT_N : cfg.memFrontN;
     const pairs = typeof raw === 'string' ? raw.split(/[,\s]+/).filter(Boolean).map((x) => x.split(':')) : raw && typeof raw === 'object' ? Object.entries(raw) : [];
@@ -1100,15 +1156,16 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
   const gateDecOn = () => env.MEM_FRONT_GATE_DECISION !== '0' && (env.MEM_FRONT_GATE_DECISION === '1' || cfg.memFrontGateDecision === true) && !mark('mem-front-gate-decision.off');
   const settings = { gate_n: gateN, past_t: T.p, game_t: T.g, gate_who: gateWho, gate_chat: gateChatN, reuse_s: reuseMs / 1000 };
   const allSettings = { sit_past_t: TS.p, sit_game_t: TS.g, parallel, fallback: fallbackOn, sit_reuse_s: sitReuseMs / 1000, query_gen_max: QUERY_GEN.MAX_ALL, query_gen_s: queryTimeoutMs / 1000, count_n: Object.fromEntries(Object.entries(countN).map(([k, v]) => [k, v === Infinity ? 'off' : v])), safe_max: safeMax === Infinity ? 'off' : safeMax, entry_max: entryMax === Infinity ? 'off' : entryMax };
-  const status = () => ({ key: hasKey, max: injectMax === Infinity ? 'off' : injectMax, ...settings, ...(gateDecOn() ? { gate_decision: true } : {}), ...(newOn() ? { new: true, ...(allOn() ? { all: true } : {}), ...(codeOn() ? { code: true, code_triggers: codeTriggers } : {}), ...allSettings } : {}) });
+  const status = () => ({ key: hasKey, ...settings, ...(gateDecOn() ? { gate_decision: true } : {}), ...(allOn() ? { all: true } : {}), ...(codeOn() ? { code: true, code_triggers: codeTriggers } : {}), ...allSettings });
   const logFile = logsDir ? path.join(logsDir, 'front.jsonl') : null;
   const write = (o) => { if (!logFile) return; try { fs.appendFileSync(logFile, JSON.stringify({ t: new Date().toISOString(), ...o }) + '\n'); } catch { /* the log never stops a decision */ } };
   // a host_said decision the front did not run on (no memory context, the connection closed): one line. B2 (on): any
   // decision the situation path would have run on, too
   const skip = ({ member, world, reportId, report, goalFacts = null, eventsFacts = null, side = null, why }) => {
     const utt = hostUtterance(report, member, members, { goalFacts, eventsFacts, side });
-    if (utt) write({ member, world, report_id: reportId, utt: utt.slice(0, 300), skipped: why, ...(newOn() ? { mode: 'speech', trigger: report?.trigger } : {}) });
-    else if ((allOn() ? !SIT_SKIP.has(report?.trigger) : codeOn() && codeTriggers.includes(report?.trigger)) && report?.trigger) write({ member, world, report_id: reportId, mode: allOn() ? 'situation' : 'code', trigger: report.trigger, skipped: why });
+    const trig = report?.wake?.trigger;
+    if (utt) write({ member, world, report_id: reportId, utt: utt.slice(0, 300), skipped: why, mode: 'speech', trigger: trig });
+    else if ((allOn() ? !SIT_SKIP.has(trig) : codeOn() && codeTriggers.includes(trig)) && trig) write({ member, world, report_id: reportId, mode: allOn() ? 'situation' : 'code', trigger: trig, skipped: why });
   };
 
   // A: N gate calls at once under one time limit (a call that ignores the abort still ends the batch at the limit);
@@ -1166,7 +1223,7 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
   // Return the gate verdict and generated queries for one host line. A null qs means no query response.
   // Keep the decision for reuse if the gate answered and any requested query generation succeeded.
   // all (B2): the one system of both turns
-  async function decide({ member, name, ctx, report, side, utt, host, replant, L, all = false, signal = null }) {
+  async function decide({ member, name, ctx, report, side, utt, host, replant, L, signal = null }) {
     const gateChat = gateChatN > 0 ? chatLinesFromValidated(side.events, utt, gateChatN) : [];
     const decision = gateDecOn() ? decisionLineFromValidated(side.goal) : '';
     const req = gateRequest({ member: gateWho === 'name' ? (name || member) : member, host, utt, neutral: gateWho === 'neutral', chat: gateChat, decision });
@@ -1178,7 +1235,7 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
     const chat = chatOn() ? chatLinesFromValidated(side.events, utt) : [];
     L.chat_lines = chat.length;
     // Build prompt parts before acquiring a query slot so errors here never leak a slot.
-    const { system, turn } = queryParts(ctx, name, utt, { chat, all, replant });
+    const { system, turn } = queryParts(ctx, name, utt, { chat, replant });
     const o = await askQueries(system, turn, L, signal);
     if (!o.ok) return { v, qs: null, keep: false, failed: true };
     return { v, qs: o.qs, why: o.why, keep: g.ok };
@@ -1204,9 +1261,15 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
     if (!o.ok) return { v, qs: null, keep: false, failed: true };
     return { v, qs: o.qs, why: o.why, keep: g.ok };
   }
-  // B2 ③: the decision of a situation, kept SIT.REUSE_MS for the same situation again (a resend, a retry)
-  const sitMemo = new Map();   // world|member|goal|why|step|order -> { t, reportId, trigger, p }
-  const sitKey = (world, member, r, gf) => [world, member, goalTextOf(r) || r.goal?.text || '', r.why_ended || '', planLine(r.plan, 400), gf?.known && gf.latest_order_id > 0 ? gf.latest_order_id : ''].map(String).join('|');
+  // Situation decision reuse key across resends/retries within SIT.REUSE_MS.
+  const sitMemo = new Map();
+  const sitKey = (world, member, r, gf) => {
+    const work = r?.state?.work || {};
+    const lastSe = lastStepEndOf(r);
+    const endedName = lastSe ? (lastSe.step || lastSe.goal || '') : '';
+    const endedWhy = stepEndDetail(lastSe);
+    return [world, member, goalTextOf(r) || endedName, endedWhy, planLine(work.plan, 400), gf?.known && gf.latest_order_id > 0 ? gf.latest_order_id : ''].map(String).join('|');
+  };
 
   // a decision (memo'd) → { d, reused } with L filled; the memo entry is settled with the decision when it is kept
   async function decided(map, key, ms, reportId, L, sameAs, fn) {
@@ -1226,13 +1289,13 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
     return { d, prev: null };
   }
 
-  // returns { block: '' | text, log }; never throws. recallOk false: this decision cannot search (the block says nothing of recall)
-  async function run({ member, name, world, reportId, ctx: inputCtx, report, goalFacts = null, eventsFacts = null, gearFacts = null, vitalsFacts = null, side = null, recallOk = true, signal = null, farmSummaries = null }) {
+  // returns { block: '' | text, log, failRefs }; never throws. recallOk false: this decision cannot search (the block says nothing of recall)
+  async function run({ member, name, world, reportId, ctx: inputCtx, report, goalFacts = null, eventsFacts = null, gearFacts = null, vitalsFacts = null, side = null, recallOk = true, signal = null }) {
     const ctx = withMemoryStore(inputCtx);
     const t0 = now();
     const L = { member, world, report_id: reportId };
     try {
-      const all = allOn(), nw = newOn();
+      const all = allOn();
       const S0 = isSideBundle(side) ? side : makeSideBundle({
         stock: null,
         goal: readGoalFacts(goalFacts),
@@ -1245,13 +1308,13 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
       const gf = S0.goal;
       const speech = hostSpeech(report, member, gf, S0.events);
       const utt = speech?.text ?? '';
-      const trigger = report?.trigger;
+      const trigger = report?.wake?.trigger;
       // In code mode, use local queries for selected non-speech triggers and skip both model calls.
       const code = !utt && !all && codeOn() && !!trigger && codeTriggers.includes(trigger) && !SIT_SKIP.has(trigger);
       // off: only the host's words. all: every report but the skipped triggers. code: the code triggers
-      if (!ctx || (!utt && !code && (!all || !trigger || SIT_SKIP.has(trigger)))) return { block: '', log: null };
+      if (!ctx || (!utt && !code && (!all || !trigger || SIT_SKIP.has(trigger)))) return { block: '', log: null, failRefs: [] };
       const sit = !utt;
-      if (nw) Object.assign(L, { mode: code ? 'code' : sit ? 'situation' : 'speech', trigger });
+      Object.assign(L, { mode: code ? 'code' : sit ? 'situation' : 'speech', trigger });
       const host = ctx.store.meta().hostName || '호스트';
       let d, prev, wantTiles = false, replant = false;
       if (code) {
@@ -1262,92 +1325,76 @@ export function createFront({ cfg = {}, logsDir, env = process.env, gate = null,
         L.utt = utt.slice(0, 300);
         // E: a line for other members only — nothing to look up for this one
         const others = namesOthers(utt, member, members);
-        if (others) { L.skipped = 'names-other'; L.to = others; L.total_ms = now() - t0; write(L); return { block: '', log: L }; }
+        if (others) { L.skipped = 'names-other'; L.to = others; L.total_ms = now() - t0; write(L); return { block: '', log: L, failRefs: [] }; }
         wantTiles = wantTilesFor(report, member, members, { addressedText: utt, signal });
         replant = wantTiles && speech.addressed && replantOnly(utt, member, members);
         // D: the same words again within the window → the earlier decision (waited for when still running)
         const latestOrder = latestOrderOf(gf);
         const oid = latestOrder && String(latestOrder.text || '').trim() === utt ? latestOrder.id : '';
         const mk = `${world}|${member}|${oid}|${normUtt(utt)}`;
-        ({ d, prev } = await decided(memo, mk, reuseMs, reportId, L, () => true, () => decide({ member, name, ctx, report, side: S0, utt, host, replant, L, all: nw, signal })));
+        ({ d, prev } = await decided(memo, mk, reuseMs, reportId, L, () => true, () => decide({ member, name, ctx, report, side: S0, utt, host, replant, L, signal })));
         if (prev) Object.assign(L, { past: d.L.past, game: d.L.game, need: d.v.need, why: d.v.why, word: d.v.wordPass || undefined, reuse: { report_id: prev.reportId, ago_ms: now() - prev.t, queries: !!d.qs } });
       } else {
         // Reuse recent situation decision for the same trigger or a retry of it.
         ({ d, prev } = await decided(sitMemo, sitKey(world, member, report, gf), sitReuseMs, reportId, L, (p) => p.trigger === trigger || trigger === 'retry', () => decideSit({ member, name, ctx, report, side: S0, L, signal })));
         if (prev) Object.assign(L, { past: d.L.past, game: d.L.game, need: d.v.need, why: d.v.why, reuse: { report_id: prev.reportId, ago_ms: now() - prev.t, queries: !!d.qs, trigger: prev.trigger } });
       }
-      if (signal?.aborted) { L.total_ms = now() - t0; write(L); return { block: '', log: L }; }
+      if (signal?.aborted) { L.total_ms = now() - t0; write(L); return { block: '', log: L, failRefs: [] }; }
       let qs = d.v.need ? d.qs : null, fallback = false;
       // If query generation failed, use default queries for this trigger when fallback is enabled.
-      if (nw && fallbackOn && d.v.need && !qs && d.failed) { qs = fallbackQueries(report, { host, speech: !sit, utt: sit ? '' : utt, game: ctx?.game || null, side: S0 }); fallback = qs.length > 0; if (fallback) L.fallback = true; }
-      if (!d.v.need || !qs) { L.total_ms = now() - t0; write(L); return { block: '', log: L }; }
+      if (fallbackOn && d.v.need && !qs && d.failed) { qs = fallbackQueries(report, { host, speech: !sit, utt: sit ? '' : utt, game: ctx?.game || null, side: S0 }); fallback = qs.length > 0; if (fallback) L.fallback = true; }
+      if (!d.v.need || !qs) { L.total_ms = now() - t0; write(L); return { block: '', log: L, failRefs: [] }; }
       L.queries = qs; L.query_gen_why = (!fallback && d.why) || undefined;
-      if (!qs.length) { L.self_filtered = true; L.total_ms = now() - t0; write(L); return { block: '', log: L }; }
+      if (!qs.length) { L.self_filtered = true; L.total_ms = now() - t0; write(L); return { block: '', log: L, failRefs: [] }; }
       const tq = now();
-      // memall (review-B1 반영 확인 1): off, the old path (15k character cut) gets the old results only — without the B1 / B4
-      // sections at their end, so the block is the one of before (the sections would take the old lines' share); on, the
-      // sections come and capEntries keeps each one apart
-      const summaries = farmSummaries && [];
-      const res = runQueries(ctx, qs, { maxQ: qs.length, sections: nw, autoSpeech: !sit, foldFarmGoals: replant, wantTiles, farmSummaries: summaries });
+      const summaries = [];
+      const res = runQueries(ctx, qs, { maxQ: qs.length, sections: true, autoSpeech: !sit, foldFarmGoals: replant, wantTiles, farmSummaries: summaries });
       const bo = sit || fallback ? { situation: sit ? triggerKo(trigger) : '', fallback, code: !!d.code } : undefined;
       const kinds = qs.map((q) => q.q);
-      // B2 (on): the count cap per query kind first; the character cap is then only the safety net (safeMax, logged)
-      const tc = ctx.memTime === true ? { ...memTimeCut, now: nowMs(ctx) } : null;   // B12 U2-a (memTime on only)
-      const max = nw ? safeMax : injectMax;
-      const room = max - blockOf(qs, '', recallOk, bo).length;
+      const tc = ctx.memTime === true ? { ...memTimeCut, now: nowMs(ctx) } : null;
+      const max = safeMax;
+      const prefixLen = blockOf(qs, '', recallOk, bo).length;
+      const room = max - prefixLen;
       const fit = text => {
         const { head, parts } = splitParts(text);
         const counted = { dropped: 0, sections: 0, entry: 0 };
-        const ps = !nw ? parts : parts.map((p, i) => {
-          const c = capEntries(p, kinds[i], countN[kinds[i]] ?? Infinity, recallOk, entryMax, tc);
+        const pRefs = [];
+        const ps = parts.map((p, i) => {
+          const refsIn = res.partRefs?.[i] || null;
+          const c = capEntries(p, kinds[i], countN[kinds[i]] ?? Infinity, recallOk, entryMax, tc, refsIn);
           counted.dropped += c.dropped; counted.sections += c.sections; counted.entry += c.entry_cut || 0;
+          pRefs.push(c.lineRefs || null);
           return c.text;
         });
-        return { ps, counted, capped: capParts(head, ps, room, kinds, recallOk) };
+        return { ps, counted, capped: capParts(head, ps, room, kinds, recallOk, pRefs) };
       };
       let { ps, counted, capped } = fit(res.text);
-      if (summaries?.length) {
-        const row = summaries[0];
-        if (capped.cut) {
-          const restored = reserveFailureRows(row, fit, room, capped, ctx.store);
-          if (restored) ({ ps, counted, capped } = restored);
-        }
-        if (row.spans.length && capped.text !== row.text) {
-          // The cap can split a summary. Project the same cuts onto an equal-length copy with
-          // the entry boundaries intact. Keep only the surviving offsets for this decision.
-          let masked = '', from = 0;
-          for (const [a, b] of row.spans) {
-            masked += row.text.slice(from, a) + row.text.slice(a, b).replace(/./g, c => ENTRY_BOUNDARY.test(c) ? c : '■');
-            from = b;
-          }
-          const alternate = fit(masked + row.text.slice(from)).capped.text;
-          row.text = capped.text;
-          row.spans = [];
-          for (let i = 0; i < row.text.length; ) {
-            if (row.text[i] === alternate[i]) { i++; continue; }
-            const start = i++;
-            while (i < row.text.length && row.text[i] !== alternate[i]) i++;
-            row.spans.push([start, i]);
-          }
-        }
-        if (row.spans.length) farmSummaries.push(row);
+      if (summaries.length && capped.cut) {
+        const restored = reserveFailureRows(summaries[0], fit, room, capped, ctx.store);
+        if (restored) ({ ps, counted, capped } = restored);
       }
-      // memall (review-merge 중-3): the safety net cuts a part from its end, where the B1 / B4 sections are — say what it
-      // cut: the old lines and the section lines (headers and entries) gone, so a lost 들은 말 section is seen in front.jsonl
-      if (nw && capped.cut) {
+      if (capped.cut) {
         const kept = new Set(capped.text.split('\n')), lost = { old: 0, sections: 0 };
         for (const p of ps) { let sec = false; for (const l of p.split('\n')) { if (B1_HEAD.test(l)) sec = true; else if (!l.startsWith('- ')) sec = false; if (!kept.has(l)) lost[sec ? 'sections' : 'old']++; } }
         L.safe_cut_lost = lost;
       }
       let block = blockOf(qs, capped.text, recallOk, bo);
       if (block.length > max) block = block.slice(0, max);   // never: capParts keeps to room; the last guard
-      Object.assign(L, { query_ms: now() - tq, result_chars: res.text.length, inject_chars: block.length, inject_max: max === Infinity ? 0 : max, cut_chars: capped.cut || undefined, count_cut: counted?.dropped || undefined, count_sections: counted?.sections || undefined, entry_cut: counted?.entry || undefined, safe_cut: nw && capped.cut ? true : undefined, recall_ok: recallOk ? undefined : false, results: res.log, total_ms: now() - t0 });
+      const failRefs = [];
+      const seenRefIds = new Set();
+      for (const sp of capped.refSpans || []) {
+        if (prefixLen + sp.end > block.length) continue;
+        for (const id of sp.ids) {
+          if (!seenRefIds.has(id)) { seenRefIds.add(id); failRefs.push({ id }); }
+        }
+      }
+      Object.assign(L, { query_ms: now() - tq, result_chars: res.text.length, inject_chars: block.length, inject_max: max === Infinity ? 0 : max, cut_chars: capped.cut || undefined, count_cut: counted?.dropped || undefined, count_sections: counted?.sections || undefined, entry_cut: counted?.entry || undefined, safe_cut: capped.cut ? true : undefined, recall_ok: recallOk ? undefined : false, results: res.log, total_ms: now() - t0 });
       write(L);
-      return { block, log: L };
+      return { block, log: L, failRefs };
     } catch (e) {
       L.error = String(e?.message || e).slice(0, 200); L.total_ms = now() - t0; write(L);
-      return { block: '', log: L };
+      return { block: '', log: L, failRefs: [] };
     }
   }
-  return { on, allOn, newOn, codeOn, chatOn, run, skip, status, slots: querySlots };
+  return { on, allOn, codeOn, chatOn, run, skip, status, slots: querySlots };
 }

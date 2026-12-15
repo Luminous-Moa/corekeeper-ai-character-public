@@ -101,8 +101,7 @@ public static partial class AIBrain
         ObjectID better = ObjectID.None;
         if (Goal.kind == GoalKind.Gather && ToolShortRule(_blockNote, S._blockToolShort, "prep"))
         {
-            // the lowest pick tier above the best working pick whose remembered damage beats the blocking wall
-            // (game tiers: wood, copper, tin, iron, ...; a tier never held counts as "may be enough")
+            // Lowest known-craftable mining tool stronger than owned working tools whose estimated damage beats the blocking wall.
             better = NextPickTier(server, player, _toolShortRed, out string bestHave, out string tierNote);
             if (better != ObjectID.None) targets.Add((better, 1, $"도구 부족 벽(감소 {_toolShortRed})이 목표를 막음 — 지금 쓸 수 있는 곡괭이 {bestHave}; {tierNote}", true));
         }
@@ -254,7 +253,6 @@ public static partial class AIBrain
                     var ks = known.Value;
                     float kd = math.distance(AIBody.Pos(server, player).xz, (float2)ks.tile);
                     long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                    string kdesc = $"{ks.id} ({ks.tile.x},{ks.tile.y}) {kd:F0}칸, {AIReportStock.Ago(ks.seenUnix, nowUnix)}에 봄(지금은 화면 밖이라 지금 상태는 모름)";
                     var stands = AICraft.StandTilesFor(server, player, ks);
                     var kplan = AIApproach.FirstCached(server, player, stands, out int2 kstand, out string kwhy);
                     bool enough = AICraft.HasMaterials(m);
@@ -271,8 +269,7 @@ public static partial class AIBrain
                     {
                         if (enough && !walked && !goalHasPinnedWhere)
                         {
-                            var walk = AIApproach.WalkCandidate(kstand, $"기억한 제작대 {ks.id}", tg.forGoal,
-                                $"기억한 제작대로 가기 — {kdesc}. 거기서 {tg.id}({tg.why})를 만들 수 있음(재료 {AICraft.MaterialsText(m)}, 충분). 아는 길 {kplan.path.Count}칸{(kplan.walls.Count > 0 ? $", 부술 {kplan.BlockSummary()}" : ", 부술 벽 0개")}, 예상 약 {kplan.EstimatedSeconds:F0}초. 옆 칸 ({kstand.x},{kstand.y})에 서면 끝(만들기는 따로).", WalkTargetKind.CraftStation);
+                            var walk = AIApproach.WalkCandidate(kstand, $"기억한 제작대 {ks.id}", tg.forGoal, WalkTargetKind.CraftStation);
                             walk.craftWalk = CraftRole.StationWalk;
                             craft.Add(walk);
                         }
@@ -375,41 +372,42 @@ public static partial class AIBrain
         list.AddRange(late);
     }
 
-    private static readonly ObjectID[] PickTiers = { ObjectID.WoodMiningPick, ObjectID.CopperMiningPick, ObjectID.TinMiningPick, ObjectID.IronMiningPick, ObjectID.ScarletMiningPick, ObjectID.OctarineMiningPick, ObjectID.GalaxiteMiningPick, ObjectID.SolariteMiningPick };
-
     private static ObjectID NextPickTier(World server, Entity player, int needRed, out string bestHave, out string note)
     {
         bestHave = "없음";
         note = "";
-        int best = -1;
+        int bestBonus = -1;
+        bool hasOwned = false;
+        var ownedIds = new HashSet<string>(StringComparer.Ordinal);
         var em = server.EntityManager;
         if (em.HasBuffer<ContainedObjectsBuffer>(player))
         {
             var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
             for (int i = 0; i < buf.Length; i++)
             {
-                int ti = Array.IndexOf(PickTiers, buf[i].objectID);
-                if (ti > best && !PlayerController.ItemIsBroken(buf[i].objectData)) { best = ti; bestHave = buf[i].objectID.ToString(); }
+                var it = buf[i];
+                if (it.objectID == ObjectID.None || PlayerController.ItemIsBroken(it.objectData)) continue;
+                if (AIShare.SortCarried(buf, it.objectID)) continue;
+                ObjectInfo info = PugDatabase.GetObjectInfo(it.objectID, it.variation);
+                if (info == null || !AIHandCapabilities.Mines(info.objectType.ToString(), it.objectID.ToString())) continue;
+                string idName = it.objectID.ToString();
+                ownedIds.Add(idName);
+                int bonus = AITunnel.KnownBonus(server, it.objectID, it.variation, out int kb, out _) ? kb : 0;
+                if (!hasOwned || bonus > bestBonus)
+                {
+                    hasOwned = true;
+                    bestBonus = bonus;
+                    bestHave = idName;
+                }
             }
         }
-        // the block note is from the previous build: if the pick the AI now has already beats the wall (e.g. it was
-        // just made), there is no next step (a TinMiningPick note appeared right after the copper pick, ai2)
-        if (best >= 0 && AITunnel.ToolBonus.TryGetValue(PickTiers[best], out int have) && 20 + have > needRed) { note = $"{bestHave} 추정 피해 {20 + have} > 감소 {needRed}"; return ObjectID.None; }
-        // V6 3: a carried mining weapon (LaserDrillTool / LightningGun) whose remembered mining damage beats the wall is the
-        // tool for it — no pick tier step (its damage is remembered once it was held, AITunnel.RecordHeld)
-        if (em.HasBuffer<ContainedObjectsBuffer>(player))
+        if (hasOwned && 20 + bestBonus > needRed)
         {
-            var buf = em.GetBuffer<ContainedObjectsBuffer>(player, true);
-            for (int i = 0; i < buf.Length; i++)
-                if (AIHandCapabilities.IsMiningWeaponId(buf[i].objectID.ToString()) && !PlayerController.ItemIsBroken(buf[i].objectData) && AITunnel.KnownBonus(server, buf[i].objectID, buf[i].variation, out int beam, out _) && 20 + beam > needRed)   // 가방상자 검수 2 s5: never held → the game data
-                { bestHave = buf[i].objectID.ToString(); note = $"{bestHave}(채굴 무기) 추정 피해 {20 + beam} > 감소 {needRed}"; return ObjectID.None; }
+            note = $"{bestHave} 추정 피해 {20 + bestBonus} > 감소 {needRed}";
+            return ObjectID.None;
         }
-        for (int ti = best + 1; ti < PickTiers.Length; ti++)
-        {
-            if (!AITunnel.ToolBonus.TryGetValue(PickTiers[ti], out int bonus)) { note = $"{PickTiers[ti]}는 들어 본 적이 없어 피해 모름"; return PickTiers[ti]; }
-            if (20 + bonus > needRed) { note = $"{PickTiers[ti]} 기억한 추정 피해 {20 + bonus} > 감소 {needRed}"; return PickTiers[ti]; }
-            note += $"{PickTiers[ti]}(추정 {20 + bonus})는 모자람; ";
-        }
-        return ObjectID.None;
+        var tiers = AIMiningData.CraftableMiningTiers(server, player);
+        string nextId = AIHandCapabilities.SelectNextPickTier(bestBonus, hasOwned, needRed, tiers, out note, ownedIds);
+        return !string.IsNullOrEmpty(nextId) && Enum.TryParse(nextId, out ObjectID parsed) ? parsed : ObjectID.None;
     }
 }

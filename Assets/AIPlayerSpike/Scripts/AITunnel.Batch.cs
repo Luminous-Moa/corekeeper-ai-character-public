@@ -89,22 +89,16 @@ public static partial class AITunnel
         internal struct TileFact : IEquatable<TileFact>
         {
             public bool Known, Seen, Wall, Walkable, WalkDoor, Blocked, DoorThere, WallOk;
-            public byte Mapped;   // 실기 D4: AITravel.MapState of an out-of-view tile, read once (MapUnknown when in view)
+            public byte Mapped, MapWhy;
             public int Tileset, Hp, Red, Cost;
             public ObjectID Object;
             public string Risk;
-            // 2026-11-08 (AIPathBreak): a natural obstacle the route may break (a big root tile, a root / destructible object)
             public PathBreak Break; public int BreakIndex, BreakVersion, BreakSpan;
-            // crossfill X2 (3-1, S9): the kind of a water / pit / lava tile (read only with fill caps; None otherwise) — in Equals, so the
-            // validation sees a tile filled since (it reads walkable then)
             public FillKind Fill;
-            public bool WaterOverGround;   // crossfill2 C3: water over ground (with fill caps) — blocked, said in the reason
-            public bool StaleBlocked;   // crossfill2 C5 · 검수 I3: out of view, last seen blocked, its layers walkable now (with fill caps) — shut, noted (TUNNEL-STALE)
-            // mapwhy (설계 4-1): such a tile's remembered reason (AIMapWhy, read only with FillCaps.StaleWhy: 0 otherwise) and whether it opened at StaleCost
-            public byte StaleWhy; public bool StaleOpen;
+            public bool WaterOverGround;
             public bool Solid => Wall || Break != PathBreak.None;
-            public bool Equals(TileFact other) => Break == other.Break && BreakIndex == other.BreakIndex && BreakVersion == other.BreakVersion && BreakSpan == other.BreakSpan && Fill == other.Fill && WaterOverGround == other.WaterOverGround && StaleBlocked == other.StaleBlocked && StaleWhy == other.StaleWhy && StaleOpen == other.StaleOpen &&
-                Known == other.Known && Seen == other.Seen && Wall == other.Wall && Mapped == other.Mapped &&
+            public bool Equals(TileFact other) => Break == other.Break && BreakIndex == other.BreakIndex && BreakVersion == other.BreakVersion && BreakSpan == other.BreakSpan && Fill == other.Fill && WaterOverGround == other.WaterOverGround &&
+                Known == other.Known && Seen == other.Seen && Wall == other.Wall && Mapped == other.Mapped && MapWhy == other.MapWhy &&
                 Walkable == other.Walkable && WalkDoor == other.WalkDoor && Blocked == other.Blocked &&
                 DoorThere == other.DoorThere && WallOk == other.WallOk && Tileset == other.Tileset &&
                 Hp == other.Hp && Red == other.Red && Cost == other.Cost &&
@@ -179,12 +173,10 @@ public static partial class AITunnel
         public static Func<World, Entity, float3, FillCaps> FillCapsFor;
         private Func<World, Entity, float3, FillCaps> capturedCapsFor;
         public FillCaps FillCaps { get; private set; }
-        private readonly bool _blockWaterOverGround;
 
-        internal PlanBatch(World server, Entity player, float3? capturedPos, bool checkMovement, bool pooled = false, bool blockWaterOverGround = false)
+        internal PlanBatch(World server, Entity player, float3? capturedPos, bool checkMovement, bool pooled = false)
         {
             this.server = server; this.player = player; this.capturedPos = capturedPos; this.checkMovement = checkMovement;
-            _blockWaterOverGround = blockWaterOverGround;
             WindowRadius = WindowOff ? 0 : AIWindowLeg.Radius;
             Pooled = pooled;
             var s = pooled ? TileScratch.Take() : new TileScratch();
@@ -195,7 +187,7 @@ public static partial class AITunnel
         // Captures a single-step pooled snapshot for frontier search sharing ReadFact and CostOf, optionally reusing or capturing FillCaps.
         internal static PlanBatch ForFrontier(World server, Entity player, bool allowEdge, bool useFillCaps = true, FillCaps existingFillCaps = null)
         {
-            var b = new PlanBatch(server, player, null, false, pooled: true, blockWaterOverGround: true);
+            var b = new PlanBatch(server, player, null, false, pooled: true);
             try
             {
                 b.Position = AIBody.Pos(server, player);
@@ -211,10 +203,10 @@ public static partial class AITunnel
                 catch { b.objBlocked = new HashSet<int2>(); b.breakables = null; }
                 if (useFillCaps)
                 {
-                    if (existingFillCaps != null) b.FillCaps = existingFillCaps.WithoutStaleWhy();
+                    if (existingFillCaps != null) b.FillCaps = existingFillCaps;
                     else if (FillCapsFor != null)
                     {
-                        try { b.FillCaps = FillCapsFor(server, player, b.Position); if (b.FillCaps != null) b.FillCaps.StaleWhy = false; }
+                        try { b.FillCaps = FillCapsFor(server, player, b.Position); }
                         catch { b.FillCaps = null; }
                     }
                     else b.FillCaps = null;
@@ -303,7 +295,7 @@ public static partial class AITunnel
 
         // Small synchronous consumers can use the captured batch facts without warming the whole map.
         // The batch still owns final validation, just as it does for shared-tree plans.
-        public PlanJob BeginSinglePlan(int2 target, int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, Func<int2, bool> banFill = null, bool strictEdge = false, int maxFills = -1)
+        public PlanJob BeginSinglePlan(int2 target, int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, Func<int2, FillKind, bool> banFill = null, bool strictEdge = false, int maxFills = -1)
         {
             if (validationStarted) throw new InvalidOperationException("Batch validation has already started.");
             return new PlanJob(this, target, damageOverride, allowEdge, false, false, walkOnly, noExplosive, closeWall, null, false, banFill, strictEdge, maxFills);
@@ -334,7 +326,7 @@ public static partial class AITunnel
         private static bool SameFillCaps(FillCaps a, FillCaps b)
         {
             if (a == null || b == null) return a == b;
-            if (a.StaleWhy != b.StaleWhy || a.BanHash != b.BanHash || a.Items.Count != b.Items.Count) return false;
+            if (a.BanHash != b.BanHash || a.Items.Count != b.Items.Count) return false;
             for (int i = 0; i < a.Items.Count; i++)
             {
                 var x = a.Items[i]; var y = b.Items[i];
@@ -409,8 +401,7 @@ public static partial class AITunnel
         internal TileFact Fact(int2 t)
         {
             if (tileFacts.TryGetValue(t, out var f)) return f;
-            if (tr == null) tr = new AITileReader(server);
-            f = ReadFact(t, objBlocked, true);
+            f = ReadFact(t, objBlocked);
             tileFacts.Add(t, f); readTiles.Add(t);
             return f;
         }
@@ -423,112 +414,168 @@ public static partial class AITunnel
             return opens;
         }
 
-        // This record is immutable after its first cost read. Later path/hit/risk consumers never mix it with
-        // another frame's wall layers or prefab data. Validation uses fresh records without updating the snapshot.
-        // mapped (validation): the original record's map value — the observed map grows while the AI walks; that is new
-        // knowledge for the next plan, not a terrain change of this one (terrain is still compared from the tile itself).
-        // mappedWhy (validation, mapwhy): the original record's remembered reason, by the same rule
-        private TileFact ReadFact(int2 t, HashSet<int2> blocked, bool cached, byte? mapped = null, byte? mappedWhy = null)
+        private void PopulateWallFact(ref TileFact f, int tileset)
+        {
+            f.Wall = true;
+            f.Tileset = tileset;
+            if (tileset == AIMapWhy.UnknownTileset) return;
+            if (!wallInfo.TryGetValue(tileset, out var wi))
+            {
+                bool ok = AIWallData.TryGet(server, tileset, out int hp, out int red, out ObjectID obj);
+                wi = (ok, hp, red, obj);
+                wallInfo[tileset] = wi;
+            }
+            f.WallOk = wi.ok; f.Hp = wi.hp; f.Red = wi.red; f.Object = wi.obj;
+            if (wi.ok)
+            {
+                if (!risks.TryGetValue(wi.obj, out string risk))
+                {
+                    risk = AIWallData.RiskText(server, wi.obj);
+                    risks[wi.obj] = risk;
+                }
+                f.Risk = risk;
+            }
+        }
+
+        private void PopulateRootFact(ref TileFact f, int tileset)
+        {
+            f.Break = PathBreak.RootTile;
+            f.Tileset = tileset;
+            if (tileset == AIMapWhy.UnknownTileset) return;
+            if (!rootInfo.TryGetValue(tileset, out var ri))
+            {
+                bool ok = AIWallData.TryGetTile(server, TileType.bigRoot, tileset, out int hp, out int red, out ObjectID obj);
+                ri = (ok, hp, red, obj);
+                rootInfo[tileset] = ri;
+            }
+            f.WallOk = ri.ok; f.Hp = ri.hp; f.Red = ri.red; f.Object = ri.obj;
+        }
+
+        // Builds an immutable TileFact. In-view tiles read live tile layers; out-of-view tiles read only AITravel memory and static prefab data.
+        // During validation, out-of-view tiles reuse the original observed memory fields so concurrent map growth does not cause false invalidation.
+        private TileFact ReadFact(int2 t, HashSet<int2> blocked, TileFact? validated = null)
         {
             var f = new TileFact { Cost = -1, Risk = "" };
             f.Seen = AIVision.CanSee(Position, t);
-            f.Mapped = f.Seen ? AITravel.MapUnknown : mapped ?? AITravel.MapState(t);
-            f.Known = AIWayRules.IsCellKnown(f.Seen, f.Mapped);
+            if (f.Seen)
+            {
+                f.Mapped = AITravel.MapUnknown;
+                f.Known = true;
+                if (tr == null) tr = new AITileReader(server);
+                tr.Read(t, out var cell);
+                if (cell.HasWall)
+                {
+                    PopulateWallFact(ref f, cell.Wall.tileset);
+                    return f;
+                }
+                f.Walkable = cell.Walkable;
+                if (f.Walkable && cell.HasWater && !cell.HasBridge) { f.Walkable = false; f.WaterOverGround = true; return f; }
+                if (!f.Walkable)
+                {
+                    if (cell.HasRoot)
+                        PopulateRootFact(ref f, cell.Root.tileset);
+                    else if (FillCaps != null)
+                    {
+                        var top = cell.Top;
+                        f.Fill = AIFillCross.KindOf(top.tileType == TileType.water, top.tileset, top.tileType == TileType.pit);
+                        if (AIFillCross.Fillable(FillCaps, f.Fill, t.x, t.y)) { f.Break = PathBreak.Fill; f.Tileset = top.tileset; f.Cost = AIFillCross.FillCost; }
+                    }
+                    return f;
+                }
+                f.WalkDoor = AIEdge.PassDoorTile(t);
+                f.Blocked = blocked.Contains(t);
+                if (f.WalkDoor)
+                {
+                    f.DoorThere = f.Blocked && AIEdge.DoorAt(server, t, Position) != null;
+                    f.Cost = AIWayRules.DoorCost(true, f.Blocked, f.DoorThere);
+                }
+                else if (!f.Blocked) f.Cost = 1;
+                else if (breakables != null && breakables.TryGetValue(t, out var b))
+                {
+                    f.Break = PathBreak.Object; f.WallOk = true; f.Hp = b.hp; f.Red = b.red; f.Object = b.id; f.BreakIndex = b.e.Index; f.BreakVersion = b.e.Version; f.BreakSpan = b.span;
+                }
+                return f;
+            }
+            byte mapped, why, tileset;
+            bool waterOverGround;
+            if (validated.HasValue)
+            {
+                var orig = validated.Value;
+                mapped = orig.Mapped;
+                why = orig.MapWhy;
+                tileset = AIMapWhy.HasTileset(why) ? (byte)orig.Tileset : AIMapWhy.UnknownTileset;
+                waterOverGround = orig.WaterOverGround;
+            }
+            else if (AITravel.TryGetObservedTile(t, out var obs))
+            {
+                mapped = obs.State;
+                why = obs.Why;
+                tileset = obs.Tileset;
+                waterOverGround = obs.WaterOverGround;
+            }
+            else
+            {
+                mapped = AITravel.MapUnknown;
+                why = AIMapWhy.Unknown;
+                tileset = AIMapWhy.UnknownTileset;
+                waterOverGround = false;
+            }
+            f.Mapped = mapped;
+            f.MapWhy = why;
+            f.Known = AIWayRules.IsCellKnown(false, mapped);
             if (!f.Known) return f;
-            // 칸 읽기 빠른 길 (tileread-impl-1.md): one pass over the layers gives the wall, the walkable top and the first big
-            // root (was HasWall, Walkable and a Layers list: up to three sub map lookups and two lists per cell)
-            tr.Read(t, out var cell);
-            f.Wall = cell.HasWall;
-            if (f.Wall)
+            if (waterOverGround)
             {
-                var w = cell.Wall;
-                f.Tileset = w.tileset;
-                if (!cached || !wallInfo.TryGetValue(w.tileset, out var wi))
-                {
-                    bool ok = AIWallData.TryGet(server, w.tileset, out int hp, out int red, out ObjectID obj);
-                    wi = (ok, hp, red, obj);
-                    if (cached) wallInfo[w.tileset] = wi;
-                }
-                f.WallOk = wi.ok; f.Hp = wi.hp; f.Red = wi.red; f.Object = wi.obj;
-                if (wi.ok)
-                {
-                    if (!cached || !risks.TryGetValue(wi.obj, out string risk))
-                    {
-                        risk = AIWallData.RiskText(server, wi.obj);
-                        if (cached) risks[wi.obj] = risk;
-                    }
-                    f.Risk = risk;
-                }
+                f.Walkable = false;
+                f.WaterOverGround = true;
                 return f;
             }
-            f.Walkable = cell.Walkable;
-            // crossfill2 C3 (실기 P1:4955·5009, 1-5): water over ground (no bridge) reads walkable by its top, but the body stops at it (13.7 s) and
-            // a press there stands a wall — with fill caps it is no way at all (the plan and the walk read it alike: blocked)
-            if (f.Walkable && (FillCaps != null || _blockWaterOverGround) && cell.HasWater && !cell.HasBridge) { f.Walkable = false; f.WaterOverGround = true; return f; }
-            if (!f.Walkable)
+            if (mapped != AITravel.MapWalk)
             {
-                // 2026-11-08 (AIPathBreak): a big root on the tile is broken on the way, priced like a wall from its game data
-                if (cell.HasRoot)   // the first big-root layer, as the Layers walk took it
+                if (why == AIMapWhy.Wall)
                 {
-                    var layer = cell.Root;
-                    if (!cached || !rootInfo.TryGetValue(layer.tileset, out var ri))
+                    PopulateWallFact(ref f, tileset);
+                    return f;
+                }
+                if (why == AIMapWhy.Root)
+                {
+                    PopulateRootFact(ref f, tileset);
+                    return f;
+                }
+                if (why == AIMapWhy.Water || why == AIMapWhy.Pit || why == AIMapWhy.Lava)
+                {
+                    f.Walkable = false;
+                    if (FillCaps != null)
                     {
-                        bool ok = AIWallData.TryGetTile(server, TileType.bigRoot, layer.tileset, out int hp, out int red, out ObjectID obj);
-                        ri = (ok, hp, red, obj);
-                        if (cached) rootInfo[layer.tileset] = ri;
+                        f.Fill = AIMapWhy.FillKindFromWhy(why);
+                        if (AIFillCross.Fillable(FillCaps, f.Fill, t.x, t.y))
+                        {
+                            f.Break = PathBreak.Fill;
+                            f.Tileset = why == AIMapWhy.Lava ? AIMapWhy.LavaTileset : 0;
+                            f.Cost = AIFillCross.FillCost;
+                        }
                     }
-                    f.Break = PathBreak.RootTile; f.Tileset = layer.tileset; f.WallOk = ri.ok; f.Hp = ri.hp; f.Red = ri.red; f.Object = ri.obj;
+                    return f;
                 }
-                // crossfill X2 (3-1): a water / pit / lava tile with no wall or big root — a fill tile at FillCost when the batch's bag fills its
-                // kind and no base covers it; its kind kept either way (the reason's facts). No caps: no fill tile
-                else if (FillCaps != null)
-                {
-                    var top = cell.Top;
-                    f.Fill = AIFillCross.KindOf(top.tileType == TileType.water, top.tileset, top.tileType == TileType.pit);
-                    if (AIFillCross.Fillable(FillCaps, f.Fill, t.x, t.y)) { f.Break = PathBreak.Fill; f.Tileset = top.tileset; f.Cost = AIFillCross.FillCost; }
-                }
+            }
+            bool passDoor = AIEdge.PassDoorTile(t);
+            bool ownDoor = passDoor && AIEdge.IsWalkDoorTile(t);
+            if (passDoor && !ownDoor)
+            {
+                f.Walkable = true;
+                f.WalkDoor = true;
+                f.Cost = AIWayRules.DoorCost(false, false, false);
                 return f;
             }
-            // 실기 D4 (2026-11-09): out of view, an open tile is open for the route only when this character observed that
-            // tile itself walkable (AITravel, the map AIFastWalkRunner and AIWalkStep walk on). A 4x4 seen cell only says the cell
-            // centre was in view, and the live tile is not what the AI saw: without its own observation the tile is not
-            // known (the walk refused such a segment end at once, 6 times on one chest). Observed blocked stays blocked.
-            // 이동탐험 커밋 5 재검수 4 K6: a host door the move rules let through, out of view (its stored map value is blocked as before): the
-            // door tile of the memory (DoorTileCost unseen), as an own door out of view is — false with the hook off (PassDoorTile = IsWalkDoorTile)
-            if (!f.Seen && AIEdge.PassDoorTile(t) && !AIEdge.IsWalkDoorTile(t)) { f.WalkDoor = true; f.Blocked = blocked.Contains(t); f.Cost = AIWayRules.DoorCost(false, f.Blocked, false); return f; }
-            if (!f.Seen && f.Mapped != AITravel.MapWalk)
+            if (mapped == AITravel.MapWalk)
             {
-                if (f.Mapped == AITravel.MapUnknown) f.Known = false;
-                // crossfill2 C5 · 검수 I3 (HEAD 결정): with fill caps — a tile last seen blocked whose layers read walkable now stays shut (design S7: until seen
-                // again); the map does not keep why it was blocked (water or an object: AITravel MapBlocked), so it is only noted (TUNNEL-STALE)
-                else if (FillCaps != null && f.Mapped == AITravel.MapBlocked)
-                {
-                    // mapwhy (2026-11-25 막힘까닭 설계 4-1, 사용자 결정 Q1·Q2): with FillCaps.StaleWhy — the map keeps why it was blocked: water, a pit, lava, a wall,
-                    // a big root (the layers say now they are gone) or critters (they move) open at StaleCost outside the bases; an object (not in the
-                    // layers), another layer or no reason kept (an old memory) stays shut as before. Off: shut (S7)
-                    if (FillCaps.StaleWhy)
-                    {
-                        f.StaleWhy = mappedWhy ?? AITravel.MapWhy(t);
-                        if (AIWayRules.TryStaleOpen(f.StaleWhy, FillCaps, t.x, t.y, out int staleCost)) { f.StaleOpen = true; f.Cost = staleCost; }
-                        else f.StaleBlocked = true;
-                    }
-                    else f.StaleBlocked = true;
-                }
+                f.Walkable = true;
+                f.WalkDoor = passDoor;
+                f.Cost = AIWayRules.WalkSurfaceCost(false, passDoor, false, false);
                 return f;
             }
-            f.WalkDoor = AIEdge.PassDoorTile(t);   // 이동탐험 커밋 5 호스트 문: = IsWalkDoorTile unless the move rules let a host door through
-            f.Blocked = blocked.Contains(t);
-            if (f.WalkDoor)
-            {
-                f.DoorThere = f.Seen && f.Blocked && AIEdge.DoorAt(server, t, Position) != null;
-                f.Cost = AIWayRules.DoorCost(f.Seen, f.Blocked, f.DoorThere);
-            }
-            else if (!f.Blocked) f.Cost = 1;
-            else if (breakables != null && breakables.TryGetValue(t, out var b))
-            {
-                // 2026-11-08 (AIPathBreak): a natural object in the way (root / destructible; never a placed one) is broken
-                f.Break = PathBreak.Object; f.WallOk = true; f.Hp = b.hp; f.Red = b.red; f.Object = b.id; f.BreakIndex = b.e.Index; f.BreakVersion = b.e.Version; f.BreakSpan = b.span;
-            }
+            if (why == AIMapWhy.Other) { f.Walkable = false; return f; }
+            f.Walkable = true;
             return f;
         }
 
@@ -554,7 +601,7 @@ public static partial class AITunnel
             LastStepWork = 0;
             if (ValidationCompleted || workBudget <= 0) return ValidationCompleted;
             if (!Ready || pendingJobs != 0) return false;
-            tr = new AITileReader(server);
+            tr = null;
             int budget = Math.Min(32, workBudget);
             while (!ValidationCompleted && LastStepWork < budget)
             {
@@ -583,12 +630,8 @@ public static partial class AITunnel
                         if (validationIndex >= readTiles.Count) { validationPhase = 4; break; }
                         var t = readTiles[validationIndex++];
                         var original = tileFacts[t];
-                        // 6-끊김수정.md: the per-tileset game data (wall hp/reduction/object, its risk words, a root's data)
-                        // is static prefab data, read once per batch from the caches the capture filled (cached: true).
-                        // Uncached it ran two entity queries and built the risk words again for every wall tile — about
-                        // 47 ms per preparation (complete:validate, retest2 run). The tile itself (wall, tileset, walkable,
-                        // seen / mapped / known) is still read live, so a changed tile is still found.
-                        var current = ReadFact(t, objBlocked, true, original.Mapped, original.StaleWhy);   // (mapwhy: the reason as the map was read too)
+                        // Re-read in-view tiles live via tr.Read and revalidate out-of-view tiles from memory and edge/door state without tr.Read.
+                        var current = ReadFact(t, objBlocked, original);
                         if (!original.Equals(current))
                         { MarkChanged("타일 (" + t.x + "," + t.y + ")"); break; }
                         if (edgeFacts.TryGetValue(t, out bool edge) &&
@@ -660,7 +703,7 @@ public static partial class AITunnel
             value = batch.CostOf(f, damage);   // AIPathBreak: walls and breakable obstacles (검수 작은 것 6·7: objects by the weapon, shared by their tiles)
             costs.Add(t, value);
             if (!f.Known) Unknown++;
-            else if (f.Wall && !f.WallOk) UnknownWalls++;
+            else if ((f.Wall && !f.WallOk) || (f.Break == PathBreak.RootTile && f.Tileset == AIMapWhy.UnknownTileset)) UnknownWalls++;
             else if (f.Wall && value < 0)
             {
                 ToolShortCount++;
@@ -714,11 +757,11 @@ public static partial class AITunnel
             fact = default;
             var t = new int2(x, y);
             var f = batch.Fact(t);
-            if (walkOnly) { fact.Unknown = !f.Known; return f.Solid || f.StaleOpen ? -1 : f.Cost; }   // 검수 F1: open tiles only (mapwhy 검수 I2: a stale-open tile is no open tile)
+            if (walkOnly) { fact.Unknown = !f.Known; return f.Solid ? -1 : f.Cost; }
             int cost = batch.CostOf(f, damage);
             if (noExplosive && f.Wall && cost >= 0 && ExplosiveObj(f.Object)) return -1;   // 폭발 벽 2차 C4: visited, no fact
             if (noFill && f.Break == PathBreak.Fill) return -1;   // crossfill X2 (3-3): the fill tiles closed — visited, no fact
-            if (!f.Known) fact.Unknown = true;
+            if (!f.Known || ((f.Wall || f.Break == PathBreak.RootTile) && f.Tileset == AIMapWhy.UnknownTileset)) fact.Unknown = true;
             else if (f.Wall && cost < 0)
             {
                 fact.ToolShort = true; fact.Example = (int)f.Object; fact.ExampleIsNone = f.Object == ObjectID.None;

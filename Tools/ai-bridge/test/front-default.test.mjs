@@ -1,9 +1,10 @@
-// front-default.test.mjs — the bridge enables the memory front and MEM_FRONT_NEW by default.
+// front-default.test.mjs — the bridge enables the memory front by default.
 // Check the startup messages for each way to disable the front. With no reports, the bridge skips
 // the gate and query generation. Run: node test/front-default.test.mjs
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -12,7 +13,7 @@ let checks = 0, fails = 0;
 const ok = (c, msg, detail = '') => { checks++; if (!c) fails++; console.log(`  [${c ? 'OK' : 'FAIL'}] ${msg}${!c && detail ? ` — ${detail}` : ''}`); };
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'front-default-'));
 fs.writeFileSync(path.join(T, 'fake.mjs'), 'export default async () => ({ ok: true, text: "{}", ms: 1 });\n');
-const PORT = 8397;
+const PORT = await new Promise((res, rej) => { const s = net.createServer(); s.unref(); s.on('error', rej); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 
 async function startLine(name, { cfg = {}, env = {}, off = false } = {}) {
   const logs = path.join(T, `logs-${name}`); fs.mkdirSync(logs, { recursive: true });
@@ -31,12 +32,10 @@ async function startLine(name, { cfg = {}, env = {}, off = false } = {}) {
 }
 
 const d = await startLine('default');
-ok(/memory front ON/.test(d) && /MEM_FRONT_NEW on/.test(d) && /front LLM /.test(d) && !/claude CLI /.test(d), 'default: memory front ON with MEM_FRONT_NEW on and front LLM status (no claude CLI)', d.slice(0, 400));
+ok(/memory front ON/.test(d) && /per section by count/.test(d) && /front LLM /.test(d) && !/claude CLI /.test(d), 'default: memory front ON with count cap and front LLM status (no claude CLI)', d.slice(0, 400));
 ok(/memory front off/.test(await startLine('env0', { env: { MEM_FRONT: '0' } })), 'env MEM_FRONT=0: off');
 ok(/memory front off/.test(await startLine('cfgoff', { cfg: { memFront: false } })), 'config memFront:false: off');
 ok(/memory front off/.test(await startLine('file', { off: true })), 'logs/mem-front.off: off');
-const n = await startLine('newoff', { env: { MEM_FRONT_NEW: '0' } });
-ok(/memory front ON/.test(n) && !/MEM_FRONT_NEW on/.test(n), 'env MEM_FRONT_NEW=0: front on, the old cap path', n.slice(0, 200));
 fs.rmSync(T, { recursive: true, force: true });
 console.log(fails ? `${fails}/${checks} FAILED` : `ALL ${checks} CHECKS OK`);
 process.exit(fails ? 1 : 0);

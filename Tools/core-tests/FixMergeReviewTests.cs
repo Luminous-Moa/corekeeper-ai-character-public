@@ -6,7 +6,7 @@ using System.Collections.Generic;
 public static class FixMergeReviewTests
 {
     static int _id;
-    static AsmCand C(string kind, string key, bool progress = false) => new AsmCand { id = ++_id, kind = kind, key = key, desc = kind + " " + key, progress = progress };
+    static AsmCand C(string kind, string key, bool progress = false) => new AsmCand { id = ++_id, kind = kind, key = key, progress = progress };
 
     static AsmInput In(GoalKind goal)
     {
@@ -19,12 +19,11 @@ public static class FixMergeReviewTests
         };
     }
 
-    // the model's input: Select, Mark (no reversals), Finish with the build's cut
+    // the model's input: Select, Finish with the build's cut
     static List<AsmCand> Build(AsmInput a)
     {
         var l = AICandidateAssembler.Select(a, c => true, c => true, out _);
-        AICandidateAssembler.Mark(l, 100f, new List<(string, float)>());
-        AICandidateAssembler.Finish(l, new AsmCand { id = ++_id, kind = "wait", key = "wait", desc = "기다리기" });
+        AICandidateAssembler.Finish(l, new AsmCand { id = ++_id, kind = "wait", key = "wait" });
         return l;
     }
 
@@ -66,7 +65,7 @@ public static class FixMergeReviewTests
         old.lCraft.Add(C("doorclose", "doorclose:-4,-6"));
         Program.Check(Has(Build(old), "doorclose:-4,-6"), "F1b. no-goal state also preserves supported lCraft actions");
         // The door stays available alongside healing and goal progress.
-        var cf = In(GoalKind.Gather); cf.closeFight = true; cf.near6 = 1; cf.enemy0 = "Slime"; cf.enemy0Dist = "1.2";
+        var cf = In(GoalKind.Gather); cf.closeFight = true;
         cf.lCombat.Add(C("eat", "eat:berry")); cf.lMine.Add(C("mine", "mine:5,5", true));
         cf.lDoor.Add(C("doorclose", "doorclose:-4,-6"));
         var lc = Build(cf);
@@ -327,19 +326,19 @@ public static class FixMergeReviewTests
     }
 
     // N4: a breach call puts the repairs and door re-hangs first in the edge share; the left-out edge options are one line
-    static AsmCand E(string kind, string key, string desc, EdgeCandidateRole role = EdgeCandidateRole.None) { var c = C(kind, key); c.desc = desc; c.edgeRole = role; return c; }
+    static AsmCand E(string kind, string key, EdgeCandidateRole role = EdgeCandidateRole.None) { var c = C(kind, key); c.edgeRole = role; return c; }
     static AsmInput Crowd(bool breach)
     {
         var a = In(GoalKind.Gather); a.breachCall = breach;
         a.curKey = "mine:3,3"; a.lCont.Add(C("continue", "mine:3,3"));
         for (int i = 0; i < 8; i++) a.lMine.Add(C("mine", $"mine:filler{i}"));
         for (int i = 0; i < 6; i++) a.lMine.Add(C("mine", $"mine:root{i}", true));
-        a.lEdge.Add(E("edgefill", "edgefill:0:1,4", "기지 둘레 틈 1 메우기"));
-        a.lEdge.Add(E("edgefill", "edgefill:0:1,4:out", "기지 둘레 틈 1 메우기(바깥에서 닫기)"));
-        a.lEdge.Add(E("place", "place:Torch@1,1", "기지 안 횃불 놓기", EdgeCandidateRole.TorchPlace));
-        a.lEdge.Add(E("edgerepair", "edgerepair:5,5", "기지 둘레 보수"));
-        a.lEdge.Add(E("edgerepair", "edgerepair:5,5:out", "기지 둘레 보수(바깥에서 닫기)"));
-        a.lEdge.Add(E("place", "place:WoodDoor@8,4", "기지 문 다시 달기 — (8,4) 달았던 문이 없어짐", EdgeCandidateRole.DoorRepair));
+        a.lEdge.Add(E("edgefill", "edgefill:0:1,4"));
+        a.lEdge.Add(E("edgefill", "edgefill:0:1,4:out"));
+        a.lEdge.Add(E("place", "place:Torch@1,1", EdgeCandidateRole.TorchPlace));
+        a.lEdge.Add(E("edgerepair", "edgerepair:5,5"));
+        a.lEdge.Add(E("edgerepair", "edgerepair:5,5:out"));
+        a.lEdge.Add(E("place", "place:WoodDoor@8,4", EdgeCandidateRole.DoorRepair));
         return a;
     }
     static List<AsmCand> RunCut(AsmInput a, out List<AsmCand> cut)
@@ -356,15 +355,9 @@ public static class FixMergeReviewTests
         Program.Check(Has(br, "edgerepair:5,5") && Has(br, "edgerepair:5,5:out") && Has(br, "place:WoodDoor@8,4") && br.FindAll(c => c.edge).Count == 6 && cut.Count == 0
             && br.FindIndex(c => c.key == "edgerepair:5,5") < br.FindIndex(c => c.key == "edgefill:0:1,4"),
             $"N4b. breach still orders repairs first while retaining all six edge choices");
-        var renamed = Crowd(true);
-        foreach (var c in renamed.lEdge) c.desc = "a changed display sentence";
-        var renamedResult = RunCut(renamed, out var renamedCut);
-        Program.Check(string.Join("|", renamedResult.ConvertAll(c => c.key)) == string.Join("|", br.ConvertAll(c => c.key))
-            && AICandidateAssembler.EdgeCutNote(renamedCut) == AICandidateAssembler.EdgeCutNote(cut),
-            "R2a: changing every edge description leaves repair priority, quota, order and cut categories unchanged");
-        Program.Check(!AICandidateAssembler.IsRepair(new AsmCand { kind = "place", desc = "기지 문 다시 달기" })
+        Program.Check(!AICandidateAssembler.IsRepair(new AsmCand { kind = "place" })
             && AICandidateAssembler.IsRepair(new AsmCand { kind = "place", edgeRole = EdgeCandidateRole.DoorRepair }),
-            "R2a: repair meaning comes from the role, never from the description");
+            "R2a: repair meaning comes from the role");
         string note = AICandidateAssembler.EdgeCutNote(cut);
         Program.Check(note == "" && AICandidateAssembler.EdgeCutNote(new List<AsmCand>()) == "",
             "N4c. no count cut means no misleading omitted-edge note");

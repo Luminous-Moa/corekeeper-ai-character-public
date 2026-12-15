@@ -9,6 +9,7 @@ public sealed class SmeltAlertEvent
     public long Id;
     public long Unix;
     public long AlertedAtUnix;
+    public long TimelineSeq;
     public int GoalRev;
     public string StationKey = "";
     public string Output = "";
@@ -67,6 +68,7 @@ public sealed class FindAlertEvent
 
     public long Id { get; }
     public long Unix { get; }
+    public long TimelineSeq { get; }
     public int GoalRev { get; }
     public FindAlertKind Kind { get; }
     public int ObjectId { get; }
@@ -88,6 +90,7 @@ public sealed class FindAlertEvent
     private FindAlertEvent(
         long id,
         long unix,
+        long timelineSeq,
         int goalRev,
         FindAlertKind kind,
         int objectId,
@@ -109,6 +112,7 @@ public sealed class FindAlertEvent
         if (string.IsNullOrEmpty(objectKey)) throw new ArgumentException("objectKey is required", nameof(objectKey));
         Id = id;
         Unix = unix;
+        TimelineSeq = timelineSeq;
         GoalRev = goalRev;
         Kind = kind;
         ObjectId = objectId;
@@ -151,9 +155,10 @@ public sealed class FindAlertEvent
         bool hasToldKey = true,
         long id = 0,
         long unix = 0,
-        int goalRev = 0)
+        int goalRev = 0,
+        long timelineSeq = 0)
         => new FindAlertEvent(
-            id, unix, goalRev, FindAlertKind.Seen, objectId, objectKey, x, y, w, h,
+            id, unix, timelineSeq, goalRev, FindAlertKind.Seen, objectId, objectKey, x, y, w, h,
             baseSet, baseX, baseY, EmptyGains, false,
             hasToldKey, hasToldKey ? objectId : 0, hasToldKey ? x : 0, hasToldKey ? y : 0);
 
@@ -166,9 +171,10 @@ public sealed class FindAlertEvent
         bool droppedNear,
         long id = 0,
         long unix = 0,
-        int goalRev = 0)
+        int goalRev = 0,
+        long timelineSeq = 0)
         => new FindAlertEvent(
-            id, unix, goalRev, FindAlertKind.Got, objectId, objectKey, x, y, 1, 1,
+            id, unix, timelineSeq, goalRev, FindAlertKind.Got, objectId, objectKey, x, y, 1, 1,
             false, 0, 0, gains, droppedNear,
             false, 0, 0, 0);
 
@@ -301,6 +307,7 @@ public sealed class HostFacts
 {
     public bool InWorld = true;
     public int Distance;
+    public string Name = "";
 }
 
 public sealed class SmeltEventFacts
@@ -335,8 +342,9 @@ public sealed class SmeltStationFact
 {
     public string Key = "";
     public int X, Y;
-    public bool InTop6, HasView, FromLoadOnly;
+    public bool InTop6, HasView, FromLoadOnly, InBase, Unknown, FreshRead;
     public SmeltView View;
+    public BoardStation BaseState;
     public SmeltRecipe Recipe;
     public SmeltLoad Load;
     public long NowUnix;
@@ -349,6 +357,18 @@ public sealed class SmeltStationFact
     public bool Stalled;
 }
 
+public readonly struct SmeltUsablePair
+{
+    public int Out { get; }
+    public int Pending { get; }
+
+    public SmeltUsablePair(int outN, int pending)
+    {
+        Out = outN;
+        Pending = pending;
+    }
+}
+
 public sealed class SmeltStateFacts
 {
     private static readonly IReadOnlyList<SmeltDeferredRowFact> EmptyDeferred = Array.AsReadOnly(new SmeltDeferredRowFact[0]);
@@ -356,6 +376,7 @@ public sealed class SmeltStateFacts
     public List<SmeltCanDoStationFact> CanDo = new List<SmeltCanDoStationFact>();
     public List<SmeltStationFact> Stations = new List<SmeltStationFact>();
     public IReadOnlyList<SmeltDeferredRowFact> Deferred = EmptyDeferred;
+    public Dictionary<string, SmeltUsablePair> Usable;
 }
 
 public sealed class BagFoodFact
@@ -503,6 +524,7 @@ public sealed class CanDoCoreFacts
     public bool CanStore;
     public bool CanHome;
     public bool CanCook;
+    public List<string> Hunt = new List<string>();
     public bool CanSleep;   // a visible bed that is mine or free
 }
 
@@ -542,6 +564,13 @@ public sealed class PlaceWaterFact
     public int X, Y;
 }
 
+public sealed class PlaceBossFact
+{
+    public string Id = "";
+    public int X, Y;
+    public long SeenUnix;
+}
+
 public sealed class PlacesFacts
 {
     public float MeX, MeZ;
@@ -558,6 +587,7 @@ public sealed class PlacesFacts
     public List<PlaceStationFact> Stations = new List<PlaceStationFact>();
     public List<PlaceOreFact> Ores = new List<PlaceOreFact>();
     public List<PlaceWaterFact> Waters = new List<PlaceWaterFact>();
+    public List<PlaceBossFact> Bosses = new List<PlaceBossFact>();
 
     public static PlacesFacts WithChestLines(PlacesFacts src, List<PlaceLine> chestLines)
     {
@@ -581,6 +611,7 @@ public sealed class PlacesFacts
             Stations = s.Stations,
             Ores = s.Ores,
             Waters = s.Waters,
+            Bosses = s.Bosses,
         };
     }
 }
@@ -703,6 +734,7 @@ public sealed class FarmFacts
 public sealed class ReportWorldFacts
 {
     public List<(int id, int x, int y)> NoPathLive;
+    public PeerBaseLivePayload PeerBaseLive;
     public long Unix;
     public FindEventFacts Finds = new FindEventFacts();
     public BaseBoundaryFacts BaseBoundary;
@@ -722,7 +754,7 @@ public sealed class ReportWorldFacts
 
 public static class AIReportWorld
 {
-    public const int SideV = 3;
+    public const int SideV = 5;
 
     public static bool FarmHasWork(FarmFacts f) => f != null && f.CanFarm;
 
@@ -730,7 +762,7 @@ public static class AIReportWorld
         h < 0 ? "알 수 없음" : h < 25 ? "불이익 구간(최대 체력·공격력 감소 중)" : h >= 75 ? "배부름" : "보통(효과 없음)";
 
     // Builds one station's structured smelting state matching AISmeltRules.StateText branches.
-    public static SmeltStationFact MakeStationFact(string key, int x, int y, SmeltView v, SmeltRecipe r, SmeltLoad load, long nowUnix, bool inTop6)
+    public static SmeltStationFact MakeStationFact(string key, int x, int y, SmeltView v, SmeltRecipe r, SmeltLoad load, long nowUnix, bool inTop6, bool inBase = false)
     {
         var f = new SmeltStationFact
         {
@@ -739,6 +771,8 @@ public static class AIReportWorld
             Y = y,
             InTop6 = inTop6,
             HasView = v != null,
+            InBase = inBase,
+            Unknown = inBase && v == null,
             View = v,
             Recipe = r,
             Load = load,
@@ -802,6 +836,56 @@ public static class AIReportWorld
             f.Stalled = false;
             f.LeftSeconds = (int)Math.Round(left, MidpointRounding.AwayFromZero);
         }
+        return f;
+    }
+
+    // Builds a base station's structured smelting state from the shared read-time BoardStation copy without elapsed-time estimation.
+    public static SmeltStationFact MakeBaseStationFact(string key, int x, int y, BoardStation bs, SmeltRecipe r, SmeltLoad load, long nowUnix, bool inTop6, bool freshRead = false)
+    {
+        bool known = bs != null && bs.StateKnown && bs.StateMs > 0;
+        var f = new SmeltStationFact
+        {
+            Key = key ?? "",
+            X = x,
+            Y = y,
+            InTop6 = inTop6,
+            HasView = known,
+            InBase = true,
+            Unknown = !known,
+            FreshRead = known && freshRead,
+            BaseState = known ? bs : null,
+            Recipe = r,
+            Load = load,
+            NowUnix = nowUnix,
+        };
+        if (!known) return f;
+
+        int outN = Math.Max(0, bs.OutputN);
+        string outItem = outN > 0 ? (bs.OutputItem ?? "") : "";
+        int pending = r != null && bs.InputItem == r.Input ? AISmeltRules.Pending(bs.InputN, r.PerOutput) : Math.Max(0, bs.Coming);
+        string pendingItem = pending > 0 ? (r != null && bs.InputItem == r.Input ? (r.Output ?? "") : (bs.ComingItem ?? "")) : "";
+        f.OutNow = outN;
+        f.OutItem = outItem;
+        f.Pending = pending;
+        f.PendingItem = pendingItem;
+
+        if (pending == 0)
+        {
+            f.DoneEst = false;
+            f.Stalled = false;
+            f.LeftSeconds = -1;
+            return f;
+        }
+        if (bs.Blocked || AISmeltRules.OutputBlockedWhy(bs, r) != null || bs.TimerHidden || bs.Stalled || bs.Left < 0f)
+        {
+            f.DoneEst = false;
+            f.Stalled = true;
+            f.LeftSeconds = -1;
+            return f;
+        }
+        f.DoneEst = false;
+        f.Stalled = false;
+        f.LeftSeconds = (int)Math.Round(bs.Left, MidpointRounding.AwayFromZero);
         return f;
     }
 
@@ -1097,6 +1181,18 @@ public static class AIReportWorld
         return $"\"host\":{{\"in_world\":{(inWorld ? "true" : "false")},\"distance\":{dist}}},";
     }
 
+    public static string HostObject4Zone(ReportWorldFacts w, Func<string, string> esc)
+    {
+        var h = w?.Host;
+        bool inWorld = h == null ? true : h.InWorld;
+        var sb = new StringBuilder();
+        sb.Append("{\"in_world\":").Append(inWorld ? "true" : "false");
+        if (inWorld) sb.Append(",\"distance\":").Append(h?.Distance ?? 0);
+        if (!string.IsNullOrEmpty(h?.Name)) sb.Append(",\"name\":\"").Append(E(esc, h.Name)).Append('"');
+        sb.Append('}');
+        return sb.ToString();
+    }
+
     // Renders visible_players using Core's TeamRenderResult (failed/absent team restores doing).
     public static string VisiblePlayersField(ReportWorldFacts w, TeamRenderResult team, Func<string, string> esc)
         => VisiblePlayersField(w, team.Succeeded ? team.MemberNames : null, esc);
@@ -1199,6 +1295,23 @@ public static class AIReportWorld
                 });
             }
         }
+        if (p.Bosses != null)
+        {
+            foreach (var b in p.Bosses)
+            {
+                if (b == null) continue;
+                float d = D(b.X, b.Y);
+                string bk = AIPlaces.ObjectId("boss", b.Id, b.X, b.Y);
+                lines.Add(new PlaceLine
+                {
+                    Group = "other",
+                    Sub = "boss",
+                    Key = bk,
+                    Dist = d,
+                    Text = $"{bk} 보스, {AIFmt.F(d, 0)}칸{Ago(b.SeenUnix)}",
+                });
+            }
+        }
         if (p.Ores != null)
         {
             foreach (var ore in p.Ores)
@@ -1232,11 +1345,11 @@ public static class AIReportWorld
     }
 
     // Renders "places":[...],"places_more":{...} using Core's TeamRenderResult (failed/absent team restores outside-team entries).
-    public static string PlacesFields(ReportWorldFacts w, TeamRenderResult team, bool slim, Func<string, string> esc)
-        => PlacesFields(w, team.Succeeded ? team.ShownIds : null, slim, esc);
+    public static string PlacesFields(ReportWorldFacts w, TeamRenderResult team, bool slim, Func<string, string> esc, bool omitEmptyMore = false)
+        => PlacesFields(w, team.Succeeded ? team.ShownIds : null, slim, esc, omitEmptyMore);
 
     // Renders "places":[...],"places_more":{...} using the caller's live teamShown set (null when TeamJson failed).
-    public static string PlacesFields(ReportWorldFacts w, ICollection<string> teamShown, bool slim, Func<string, string> esc)
+    public static string PlacesFields(ReportWorldFacts w, ICollection<string> teamShown, bool slim, Func<string, string> esc, bool omitEmptyMore = false)
     {
         var lines = BuildPlaceLines(w?.Places, w?.Unix ?? 0);
         if (teamShown != null && teamShown.Count > 0)
@@ -1245,10 +1358,14 @@ public static class AIReportWorld
         var sb = new StringBuilder();
         sb.Append("\"places\":[");
         for (int i = 0; i < pick.Count; i++) { if (i > 0) sb.Append(','); sb.Append('"').Append(E(esc, pick[i])).Append('"'); }
-        sb.Append("],\"places_more\":{");
-        int j = 0;
-        foreach (var kv in more) { if (j++ > 0) sb.Append(','); sb.Append($"\"{E(esc, kv.Key)}\":{kv.Value}"); }
-        sb.Append('}');
+        sb.Append(']');
+        if (!omitEmptyMore || more.Count > 0)
+        {
+            sb.Append(",\"places_more\":{");
+            int j = 0;
+            foreach (var kv in more) { if (j++ > 0) sb.Append(','); sb.Append($"\"{E(esc, kv.Key)}\":{kv.Value}"); }
+            sb.Append('}');
+        }
         return sb.ToString();
     }
 
@@ -1300,11 +1417,164 @@ public static class AIReportWorld
                 continue;
             }
             string text = !st.HasView
-                ? $"{st.Key}: 기억한 시설, 칸 상태는 본 적 없음(가서 확인){(st.Load != null ? $", 내가 넣은 기록 {st.Load.Output} {st.Load.Expected}개분" : "")}"
-                : AISmeltRules.StateText(st.View, st.Recipe, st.Load, st.NowUnix);
+                ? (st.InBase
+                    ? $"{st.Key}: 칸 미확인{(st.Load != null ? $", 내가 넣은 기록 {st.Load.Output} {st.Load.Expected}개분" : "")}"
+                    : $"{st.Key}: 기억한 시설, 칸 상태는 본 적 없음(가서 확인){(st.Load != null ? $", 내가 넣은 기록 {st.Load.Output} {st.Load.Expected}개분" : "")}")
+                : st.BaseState != null
+                    ? AISmeltRules.BaseStateText(st.BaseState, st.Recipe, st.Load, st.NowUnix, st.FreshRead)
+                    : AISmeltRules.StateText(st.View, st.Recipe, st.Load, st.NowUnix);
             lines.Add($"\"{E(esc, text)}\"");
         }
         return "[" + string.Join(",", lines) + "]";
+    }
+
+    public static string CanDoObject4Zone(ReportWorldFacts w, bool canRecoverGrave, Func<string, string> esc)
+    {
+        var c = w?.CanDo ?? new CanDoCoreFacts();
+        var gatherParts = new List<string>();
+        if (c.Gather != null)
+        {
+            for (int i = 0; i < c.Gather.Count; i++)
+                gatherParts.Add($"\"{E(esc, c.Gather[i])}\"");
+        }
+        var craftParts = new List<string>();
+        if (c.CraftGroups != null)
+        {
+            for (int gi = 0; gi < c.CraftGroups.Count; gi++)
+            {
+                var g = c.CraftGroups[gi];
+                if (g == null) continue;
+                var itemParts = new List<string>();
+                if (g.Items != null)
+                {
+                    for (int ii = 0; ii < g.Items.Count; ii++)
+                        itemParts.Add($"\"{E(esc, g.Items[ii]?.Text ?? "")}\"");
+                }
+                craftParts.Add($"\"{E(esc, g.Where)}\":[{string.Join(",", itemParts)}]");
+            }
+        }
+        var placeParts = new List<string>();
+        if (c.Place != null)
+        {
+            for (int i = 0; i < c.Place.Count; i++)
+            {
+                var p = c.Place[i];
+                if (p != null) placeParts.Add($"\"{E(esc, $"{p.Item}:{p.Count}")}\"");
+            }
+        }
+        var nearParts = new List<string>();
+        if (c.StationsInView != null)
+        {
+            for (int i = 0; i < c.StationsInView.Count; i++)
+                nearParts.Add($"\"{E(esc, c.StationsInView[i])}\"");
+        }
+        var huntParts = new List<string>();
+        if (c.Hunt != null)
+        {
+            for (int hi = 0; hi < c.Hunt.Count; hi++)
+                huntParts.Add($"\"{E(esc, c.Hunt[hi])}\"");
+        }
+        string smeltJson = SmeltCanDoJson(w, esc);
+
+        var sb = new StringBuilder("{");
+        if (gatherParts.Count > 0) sb.Append($"\"{AIGoalKinds.Of(GoalKind.Gather).WireName}\":[{string.Join(",", gatherParts)}],");
+        sb.Append($"\"{AIGoalKinds.Of(GoalKind.Explore).WireName}\":true,");
+        sb.Append($"\"{AIGoalKinds.Of(GoalKind.Follow).WireName}\":true,");
+        sb.Append($"\"{AIGoalKinds.Of(GoalKind.Goto).WireName}\":true,");
+        sb.Append($"\"{AIGoalKinds.Of(GoalKind.Craft).WireName}\":{{{string.Join(",", craftParts)}}},");
+        if (c.CraftMore > 0) sb.Append($"\"craft_more\":{c.CraftMore},");
+        sb.Append($"\"{AIGoalKinds.Of(GoalKind.Place).WireName}\":[{string.Join(",", placeParts)}],");
+        if (c.PlaceMore > 0) sb.Append($"\"place_more\":{c.PlaceMore},");
+        sb.Append($"\"stations_in_view\":[{string.Join(",", nearParts)}],");
+        sb.Append($"\"{AIGoalKinds.Of(GoalKind.Store).WireName}\":{(c.CanStore ? "true" : "false")},");
+        sb.Append($"\"{AIGoalKinds.Of(GoalKind.Home).WireName}\":{(c.CanHome ? "true" : "false")},");
+        sb.Append($"\"{AIGoalKinds.Of(GoalKind.Farm).WireName}\":{(w?.Farm?.CanFarm == true ? "true" : "false")},");
+        sb.Append($"\"{AIGoalKinds.Of(GoalKind.Cook).WireName}\":{(c.CanCook ? "true" : "false")},");
+        sb.Append($"\"{AIGoalKinds.Of(GoalKind.Smelt).WireName}\":{smeltJson},");
+        if (huntParts.Count > 0) sb.Append($"\"{AIGoalKinds.Of(GoalKind.Hunt).WireName}\":[{string.Join(",", huntParts)}],");
+        sb.Append($"\"{AIGoalKinds.Of(GoalKind.Grave).WireName}\":{(canRecoverGrave ? "true" : "false")},");
+        sb.Append($"\"{AIGoalKinds.Of(GoalKind.Sleep).WireName}\":{(c.CanSleep ? "true" : "false")}");
+        sb.Append('}');
+        return sb.ToString();
+    }
+
+    public static string HungerNoteText(ReportWorldFacts w)
+    {
+        if (w?.Food == null) return "";
+        return $"{HungerMeaning(w.Food.Hunger)}.";
+    }
+
+    public static string FoodBagText(ReportWorldFacts w)
+    {
+        var bag = w?.Food?.Bag;
+        if (bag == null || bag.Count == 0) return "";
+        var parts = new List<string>(bag.Count);
+        for (int i = 0; i < bag.Count; i++)
+        {
+            var f = bag[i];
+            if (f != null) parts.Add($"{f.Id} {f.Count}(하나에 +{f.Hunger})");
+        }
+        return parts.Count == 0 ? "" : string.Join(", ", parts);
+    }
+
+    public static string FoodSourcesText(ReportWorldFacts w)
+    {
+        var food = w?.Food;
+        if (food == null) return "";
+        bool hasVisible = food.Visible != null && food.Visible.Count > 0;
+        bool hasDropped = food.Dropped != null && food.Dropped.Count > 0;
+        bool hasLearned = food.Learned != null && food.Learned.Count > 0;
+        if (!food.VisibleFailed && !food.LearnedFailed && !hasVisible && !hasDropped && !hasLearned) return "";
+        string nearTxt;
+        if (food.VisibleFailed)
+        {
+            nearTxt = "읽지 못함";
+        }
+        else
+        {
+            if (!hasVisible)
+            {
+                nearTxt = "화면에 없음";
+            }
+            else
+            {
+                var vis = new List<string>(food.Visible.Count);
+                for (int i = 0; i < food.Visible.Count; i++)
+                {
+                    var s = food.Visible[i];
+                    if (s != null) vis.Add($"{s.Source?.Text ?? ""} ({AIFmt.F(s.X, 0)},{AIFmt.F(s.Z, 0)}) {AIFmt.F(s.Dist, 0)}칸");
+                }
+                nearTxt = vis.Count == 0 ? "화면에 없음" : string.Join(", ", vis);
+            }
+            if (hasDropped)
+            {
+                for (int i = 0; i < food.Dropped.Count; i++)
+                {
+                    var it = food.Dropped[i];
+                    if (it != null) nearTxt += $", 떨어진 {it.Id} x{it.Amount} {AIFmt.F(it.Dist, 0)}칸(+{it.Hunger})";
+                }
+            }
+        }
+        string learned;
+        if (food.LearnedFailed)
+        {
+            learned = "읽지 못함";
+        }
+        else if (!hasLearned)
+        {
+            learned = "없음";
+        }
+        else
+        {
+            var lr = new List<string>(food.Learned.Count);
+            for (int i = 0; i < food.Learned.Count; i++)
+            {
+                var l = food.Learned[i];
+                if (l != null) lr.Add($"{l.Source} → {l.Item}");
+            }
+            learned = lr.Count == 0 ? "없음" : string.Join(", ", lr);
+        }
+        return $"지금 화면: {nearTxt}. 부숴 본 것 중 음식이 나온 것: {learned}";
     }
 
     public static string CanDoField(ReportWorldFacts w, bool canRecoverGrave, Func<string, string> esc)
@@ -1323,6 +1593,12 @@ public static class AIReportWorld
         }
         var placeParts = (c.Place ?? new List<CanDoPlaceFact>()).ConvertAll(p => $"\"{E(esc, $"{p.Item}:{p.Count}")}\"");
         var nearParts = (c.StationsInView ?? new List<string>()).ConvertAll(s => $"\"{E(esc, s)}\"");
+        var huntParts = new List<string>();
+        if (c.Hunt != null)
+        {
+            for (int hi = 0; hi < c.Hunt.Count; hi++)
+                huntParts.Add($"\"{E(esc, c.Hunt[hi])}\"");
+        }
         string smeltJson = SmeltCanDoJson(w, esc);
 
         return $"\"can_do\":{{"
@@ -1340,6 +1616,7 @@ public static class AIReportWorld
             + $"\"{AIGoalKinds.Of(GoalKind.Farm).WireName}\":{(w?.Farm?.CanFarm == true ? "true" : "false")},"
             + $"\"{AIGoalKinds.Of(GoalKind.Cook).WireName}\":{(c.CanCook ? "true" : "false")},"
             + $"\"{AIGoalKinds.Of(GoalKind.Smelt).WireName}\":{smeltJson},"
+            + $"\"{AIGoalKinds.Of(GoalKind.Hunt).WireName}\":[{string.Join(",", huntParts)}],"
             + $"\"{AIGoalKinds.Of(GoalKind.Grave).WireName}\":{(canRecoverGrave ? "true" : "false")},"
             + $"\"{AIGoalKinds.Of(GoalKind.Sleep).WireName}\":{(c.CanSleep ? "true" : "false")}"
             + "},";
@@ -1495,9 +1772,10 @@ public static class AIReportWorld
         return $"\"cook\":{{\"pots\":\"{E(esc, pots)}\",\"ingredients\":\"{E(esc, ingredients)}\",\"best\":\"{E(esc, best)}\"}}";
     }
 
-    public static string BridgeJson(ReportWorldFacts w, Func<string, string> esc)
+    public static string BridgeJson(ReportWorldFacts w, Func<string, string> esc, IReadOnlyList<ExpRecentFact> filteredExpRecent = null)
     {
         if (w == null) return "{\"v\":0}";
+        var recFacts = filteredExpRecent ?? w.Experience?.RecentFacts;
         string N(int n) => n.ToString(CultureInfo.InvariantCulture);
         string B(bool b) => b ? "true" : "false";
         string S(string s) => "\"" + E(esc, s) + "\"";
@@ -1516,9 +1794,21 @@ public static class AIReportWorld
         bool first = true;
         if (sm.Stations != null)
         {
+            var seenStationKeys = new HashSet<string>(StringComparer.Ordinal);
             foreach (var st in sm.Stations)
             {
-                if (st == null || !st.HasView || st.FromLoadOnly) continue;
+                if (st == null || st.FromLoadOnly || string.IsNullOrEmpty(st.Key)) continue;
+                if (!st.HasView)
+                {
+                    if (!st.Unknown && !st.InBase) continue;
+                    if (!seenStationKeys.Add(st.Key)) continue;
+                    if (!first) sb.Append(',');
+                    first = false;
+                    sb.Append("{\"key\":").Append(S(st.Key))
+                      .Append(",\"unknown\":true}");
+                    continue;
+                }
+                if (!seenStationKeys.Add(st.Key)) continue;
                 if (!first) sb.Append(',');
                 first = false;
                 sb.Append("{\"key\":").Append(S(st.Key))
@@ -1532,13 +1822,28 @@ public static class AIReportWorld
                   .Append('}');
             }
         }
-        sb.Append("]}");
+        sb.Append("],\"usable\":{");
+        if (sm.Usable != null && sm.Usable.Count > 0)
+        {
+            var keys = new List<string>(sm.Usable.Keys);
+            keys.Sort(StringComparer.Ordinal);
+            bool firstUsable = true;
+            for (int i = 0; i < keys.Count; i++)
+            {
+                string key = keys[i];
+                if (string.IsNullOrEmpty(key)) continue;
+                var pair = sm.Usable[key];
+                if (!firstUsable) sb.Append(',');
+                firstUsable = false;
+                sb.Append(S(key)).Append(':').Append('[').Append(N(pair.Out)).Append(',').Append(N(pair.Pending)).Append(']');
+            }
+        }
+        sb.Append("}}");
         sb.Append(",\"cook\":{\"has_output\":").Append(B(ck.HasOutput)).Append('}');
         sb.Append(",\"food\":{\"hunger\":").Append(N(fd.Hunger)).Append('}');
         sb.Append(",\"farm\":{\"has_work\":").Append(B(FarmHasWork(w.Farm))).Append('}');
         sb.Append(",\"experience\":{\"recent\":[");
         bool firstRec = true;
-        var recFacts = w.Experience?.RecentFacts;
         if (recFacts != null)
         {
             foreach (var r in recFacts)
@@ -1567,6 +1872,65 @@ public static class AIReportWorld
                 sb.Append('[').Append(N(path.id)).Append(',').Append(N(path.x)).Append(',').Append(N(path.y)).Append(']');
             }
             sb.Append(']');
+        }
+        if (w.PeerBaseLive != null && w.PeerBaseLive.Peers != null && w.PeerBaseLive.Peers.Count > 0)
+        {
+            var keys = new List<string>(w.PeerBaseLive.Peers.Count);
+            foreach (var kv in w.PeerBaseLive.Peers)
+                if (!string.IsNullOrEmpty(kv.Key) && kv.Value != null && !kv.Value.Empty) keys.Add(kv.Key);
+            if (keys.Count > 0)
+            {
+                keys.Sort(StringComparer.Ordinal);
+                sb.Append(",\"peer_base_live\":{\"active_base\":").Append(N(w.PeerBaseLive.ActiveBase)).Append(",\"peers\":{");
+                bool firstPeer = true;
+                foreach (var k in keys)
+                {
+                    var p = w.PeerBaseLive.Peers[k];
+                    if (!firstPeer) sb.Append(',');
+                    firstPeer = false;
+                    sb.Append(S(k)).Append(":{");
+                    bool firstArr = true;
+                    if (p.NoPath != null && p.NoPath.Count > 0)
+                    {
+                        firstArr = false;
+                        sb.Append("\"no_path\":[");
+                        for (int i = 0; i < p.NoPath.Count; i++)
+                        {
+                            if (i > 0) sb.Append(',');
+                            var np = p.NoPath[i];
+                            sb.Append('[').Append(N(np.id)).Append(',').Append(N(np.x)).Append(',').Append(N(np.y)).Append(']');
+                        }
+                        sb.Append(']');
+                    }
+                    if (p.FarmGm != null && p.FarmGm.Count > 0)
+                    {
+                        if (!firstArr) sb.Append(',');
+                        firstArr = false;
+                        sb.Append("\"farm_gm\":[");
+                        for (int i = 0; i < p.FarmGm.Count; i++)
+                        {
+                            if (i > 0) sb.Append(',');
+                            var gm = p.FarmGm[i];
+                            sb.Append('[').Append(N(gm.x)).Append(',').Append(N(gm.y)).Append(',').Append(S(gm.seed)).Append(',').Append(N(gm.baseIdx)).Append(']');
+                        }
+                        sb.Append(']');
+                    }
+                    if (p.FarmNs != null && p.FarmNs.Count > 0)
+                    {
+                        if (!firstArr) sb.Append(',');
+                        sb.Append("\"farm_ns\":[");
+                        for (int i = 0; i < p.FarmNs.Count; i++)
+                        {
+                            if (i > 0) sb.Append(',');
+                            var ns = p.FarmNs[i];
+                            sb.Append('[').Append(N(ns.x)).Append(',').Append(N(ns.y)).Append(',').Append(N(ns.baseIdx)).Append(']');
+                        }
+                        sb.Append(']');
+                    }
+                    sb.Append('}');
+                }
+                sb.Append("}}");
+            }
         }
         return sb.Append('}').ToString();
     }

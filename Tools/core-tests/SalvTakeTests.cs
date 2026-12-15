@@ -176,7 +176,7 @@ public static class SalvTakeTests
 
         // ---- 검수 중-1 · 중-2 · 하-4 · 하-5 wiring (the hook is not compiled here: its source)
         string cmds = File.ReadAllText(Path.Combine(scripts, "AIBody.Commands.cs"));
-        int clear = cmds.IndexOf("AIBrain.ClearGoal(new GoalEnd(\"/ai stop\", \"cancelled\") { By = EndBy.Host, Orders = stopOrders });", StringComparison.Ordinal), hs = cmds.IndexOf("AIBrain.SalvTakeHostStop();", StringComparison.Ordinal),
+        int clear = cmds.IndexOf("AIBrain.ClearGoal(new GoalEnd(\"/ai stop\", \"cancelled\") { By = EndBy.Host, Orders = stopOrders, CauseSeq = stopCauseSeq });", StringComparison.Ordinal), hs = cmds.IndexOf("AIBrain.SalvTakeHostStop();", StringComparison.Ordinal),
             hardStop = cmds.IndexOf("Stop(server, player, now, \"/ai stop\", hard: true);", StringComparison.Ordinal);
         Program.Check(hookSrc.Contains("AIMaintenanceRules.AutoTakeRunning(fight, !fight && AIBaseTidyRun.Danger(server, player, now), now - run.StartAt)")
             && hookSrc.Contains("() => AIBaseTidyRun.Danger(server, player, now), out string verdict") && hookSrc.Contains("AIMaintenance.AutoTakeLetGo(run.Run, now);")

@@ -159,8 +159,8 @@ public static class SmeltRulesTests
         // the choice refinement (Core/AIFieldChoices.Refine) with a smelt take step
         var list = new List<FieldChoice>
         {
-            new FieldChoice { kind = "smeltwait", key = "smeltwait:1:1", desc = "시설 곁에서 기다리기" },
-            new FieldChoice { kind = "wait", key = "wait", desc = "기다리기" },
+            new FieldChoice { kind = "smeltwait", key = "smeltwait:1:1" },
+            new FieldChoice { kind = "wait", key = "wait" },
             new FieldChoice { kind = "mine", key = "mine:1,1", products = new List<string> { "Dirt" }, visible = true },
             new FieldChoice { kind = "attack", key = "attack:9" },
         };
@@ -171,7 +171,7 @@ public static class SmeltRulesTests
         var put = new List<FieldChoice> { new FieldChoice { kind = "mine", key = "mine:2,2", products = new List<string> { "CopperOre" }, visible = true } };
         var pg = new FieldGoal { kind = GoalKind.Smelt, item = "CopperBar" }; pg.wanted.Add("CopperOre");
         AIFieldChoices.Refine(put, pg);
-        Program.Check(!put[0].removed && put[0].desc.Contains("주요 목표 재료 CopperOre 나옴"), "SM51. a put step short of ore keeps (and tags) ore mining: " + put[0].desc);
+        Program.Check(!put[0].removed, "SM51. a put step short of ore keeps ore mining");
         RunShareEmpty();
     }
 

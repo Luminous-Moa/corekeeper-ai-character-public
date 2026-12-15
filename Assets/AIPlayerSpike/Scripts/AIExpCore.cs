@@ -208,6 +208,7 @@ public sealed class ExpEndExtra
     public int doneN = -1, doneM = -1;   // a range farm step's done tiles of done + not done (the step result's n/m)
     public int[] tile;
     public EndBy by = EndBy.None;
+    public long timelineSeq, endSeq;
     public int[] ordersSet { get; private set; }
     public int[] ordersEnd { get; private set; }
 
@@ -317,6 +318,7 @@ public sealed class ExpRun
     public string mode = "", where = "";
     public List<ExpActSum> acts = new List<ExpActSum>();
     public int actsFailMore;
+    public long TimelineSeq, EndSeq;   // in-memory timeline sequence and logical end key (0 when loaded from disk)
 
     public bool Judged => outcome == "completed" || outcome == "blocked";
     // Conditions to judge a block by: the end of the run (gear made during the run counts), else the start.
@@ -425,6 +427,7 @@ public sealed class ExpRun
             tile = CopyInts(src.tile), ordersSet = CopyInts(src.ordersSet), ordersEnd = CopyInts(src.ordersEnd),
             blockedMore = src.blockedMore, mode = src.mode ?? "", where = src.where ?? "",
             actsFailMore = src.actsFailMore,
+            TimelineSeq = src.TimelineSeq, EndSeq = src.EndSeq,
         };
     }
 
@@ -952,6 +955,69 @@ public static class ExpReport
         return f;
     }
 
+    public static string RunningLineOf(ExpReportFacts f)
+        => f?.Open == null ? "" : RunningLine(f.Open, f.PlayNow);
+
+    private static bool ContainsLong(IReadOnlyList<long> list, long value)
+    {
+        if (list == null || value <= 0) return false;
+        for (int i = 0; i < list.Count; i++)
+            if (list[i] == value) return true;
+        return false;
+    }
+
+    // Renders recent.experience for 4-zone reports without now/running, filtering recent runs to the previous interval
+    // and emitting matching 0-based ExpRecentFact entries for world_facts v5.
+    public static string RenderFourZoneJson(
+        ExpReportFacts f,
+        long lastAnsweredTimelineSeq,
+        IReadOnlyList<long> excludedEndSeqs,
+        out List<ExpRecentFact> filteredRecentFacts)
+    {
+        filteredRecentFacts = new List<ExpRecentFact>();
+        if (f == null) return null;
+        var now = f.Now ?? new ExpCond();
+        double playHours = Math.Round(f.PlayNow / 360.0) / 10.0;
+        var recent = new List<string>();
+        if (f.Recent != null)
+        {
+            for (int i = 0; i < f.Recent.Count; i++)
+            {
+                var r = f.Recent[i];
+                if (r == null) continue;
+                if (r.TimelineSeq > lastAnsweredTimelineSeq) continue;
+                if (r.EndSeq > 0 && ContainsLong(excludedEndSeqs, r.EndSeq)) continue;
+                int idx = recent.Count;
+                recent.Add(ExpJson.S(Line(r, f.PlayNow, f.UnixNow)));
+                filteredRecentFacts.Add(new ExpRecentFact
+                {
+                    Index = idx,
+                    WireKind = WireKindOf(r),
+                    Item = r.item ?? "",
+                    Count = Math.Max(0, r.count),
+                    AgoSeconds = AgoSecondsOf(r, f.PlayNow, f.UnixNow),
+                    Done = r.outcome == "completed",
+                });
+            }
+        }
+        if (f.RecentMore > 0) recent.Add(ExpJson.S(ExpSlim.More(f.RecentMore, "끝난 목표")));
+        var byGoal = new List<string>();
+        if (f.ByGoal != null)
+        {
+            for (int i = 0; i < f.ByGoal.Count; i++)
+                if (f.ByGoal[i] != null && f.ByGoal[i].Runs != null && f.ByGoal[i].Runs.Count > 0)
+                    byGoal.Add(KeyPart(f.ByGoal[i], now, f.PlayNow, f.UnixNow));
+        }
+        if (f.ByGoalMore > 0) byGoal.Add(ExpJson.S(ExpSlim.More(f.ByGoalMore, "목표 키")));
+        bool hasPlay = f.PlayNow > 0 || f.GoalRuns > 0;
+        if (!hasPlay && recent.Count == 0 && byGoal.Count == 0) return null;
+        var parts = new List<string>(3);
+        if (hasPlay) parts.Add($"\"play_hours\":{ExpJson.N(playHours)}");
+        if (recent.Count > 0) parts.Add($"\"recent\":[{string.Join(",", recent)}]");
+        if (byGoal.Count > 0) parts.Add($"\"by_goal\":[{string.Join(",", byGoal)}]");
+        return "{" + string.Join(",", parts) + "}";
+    }
+
     public static string RenderJson(ExpReportFacts f)
     {
         if (f == null) return "null";
@@ -1020,6 +1086,7 @@ public sealed class ExpRecorder
     // the old files). Kept whether or not a sink comes (nothing else reads it; the files are written as before)
     public sealed class LoadStart { public long Id, T; public double Play; public string Sess, D; }
     public LoadStart LoadStarted { get; private set; }
+    public FacilityNoPathBook RestoredFacilityNoPaths { get; private set; } = new FacilityNoPathBook();
     private bool _captureStart;
     private long _next = 1;
     private int _appends;
@@ -1134,6 +1201,7 @@ public sealed class ExpRecorder
         foreach (var x in items) Items.Add(x); foreach (var x in bosses) Bosses.Add(x); foreach (var x in areas) Areas.Add(x);
         book.Sort();
         foreach (var r in book.Rows) Book.Add(r);
+        RestoredFacilityNoPaths = RestoreFacilityNoPaths(tailEv, Book);
         Sess = Guid.NewGuid().ToString("N").Substring(0, 8);
         Loaded = true;
         // 구현 2 (review 8): a line cut by a crash would swallow the next session's first line: the next one starts on its own
@@ -1199,6 +1267,56 @@ public sealed class ExpRecorder
         foreach (var e in events)
             if (ExpJson.GetS(e, "kind") == "goal_end" && book.Add(ExpRun.From(ExpJson.GetO(e, "d")))) n++;
         return n;
+    }
+
+    private static FacilityNoPathBook RestoreFacilityNoPaths(IReadOnlyList<Dictionary<string, object>> events, ExpBook book)
+    {
+        var restored = new FacilityNoPathBook();
+        if (events == null || events.Count == 0 || book == null || book.Rows.Count == 0) return restored;
+        var runInfo = new Dictionary<string, (int order, long ev1)>(StringComparer.Ordinal);
+        var reachedOrder = new Dictionary<string, int>(StringComparer.Ordinal);
+        var reachedEv1 = new Dictionary<string, long>(StringComparer.Ordinal);
+        for (int i = 0; i < book.Rows.Count; i++)
+        {
+            var r = book.Rows[i];
+            if (r == null || string.IsNullOrEmpty(r.run)) continue;
+            runInfo[r.run] = (i, r.ev1);
+            if (r.acts == null) continue;
+            for (int j = 0; j < r.acts.Count; j++)
+            {
+                var a = r.acts[j];
+                if (a == null || !AIFacilityNoPath.IsFacilityAct(a.act) || string.IsNullOrEmpty(a.where) || a.ok <= 0) continue;
+                string okWhere = AIFacilityNoPath.TryParseWhere(a.act, a.where, out string nw, out _, out _) ? nw : a.where;
+                if (!reachedOrder.TryGetValue(okWhere, out int prevOrd) || i > prevOrd) reachedOrder[okWhere] = i;
+                if (r.ev1 > 0 && (!reachedEv1.TryGetValue(okWhere, out long prevEv) || r.ev1 > prevEv)) reachedEv1[okWhere] = r.ev1;
+            }
+        }
+        for (int ei = 0; ei < events.Count; ei++)
+        {
+            var e = events[ei];
+            if (e == null || ExpJson.GetS(e, "kind") != "act") continue;
+            long id = ExpJson.GetL(e, "id");
+            string run = ExpJson.GetS(e, "run");
+            if (id <= 0 || string.IsNullOrEmpty(run) || !runInfo.TryGetValue(run, out var endInfo)) continue;
+            if (endInfo.ev1 > 0 && endInfo.ev1 <= id) continue;
+            var d = ExpJson.GetO(e, "d");
+            if (d == null || ExpJson.GetS(d, "res") != "fail" || ExpJson.GetS(d, "why_code") != "approach_no_path") continue;
+            if (string.IsNullOrWhiteSpace(ExpJson.GetS(d, "why"))) continue;
+            string act = ExpJson.GetS(d, "act");
+            string item = ExpJson.GetS(d, "item");
+            string second = ExpJson.GetS(d, "second");
+            string where = ExpJson.GetS(ExpJson.GetO(d, "target"), "where");
+            string workKey = AIFacilityNoPath.WorkKey(act, item, second, where);
+            if (workKey == "" || !AIFacilityNoPath.TryParseWhere(act, where, out string normWhere, out int tx, out int ty)) continue;
+            var state = ExpJson.GetO(d, "state");
+            if (state == null || !state.TryGetValue("way_id", out var widObj) || !ExpJson.TryInt32(widObj, out int wid) || wid <= 0) continue;
+            if (!state.TryGetValue("way_at", out var watObj) || !(watObj is List<object> wat) || wat.Count != 2) continue;
+            if (!ExpJson.TryInt32(wat[0], out int wx) || !ExpJson.TryInt32(wat[1], out int wy) || wx != tx || wy != ty) continue;
+            if (reachedOrder.TryGetValue(normWhere, out int rOrd) && rOrd > endInfo.order) continue;
+            if (endInfo.ev1 > 0 && reachedEv1.TryGetValue(normWhere, out long rEv) && rEv > endInfo.ev1) continue;
+            restored.Note(workKey, normWhere, (wid, wx, wy), id);
+        }
+        return restored;
     }
 
     private static bool EndsCut(string path)
@@ -1319,22 +1437,23 @@ public sealed class ExpRecorder
     // it ends as unknown.
     // prevEnd (기억 정비 R2·R4): the values the game side read for the run this one ends (replaced / unknown).
     // MemSink: the replaced run's end and the new run's start (their events and runs) are one database batch
-    public ExpRun GoalStart(object token, object prevToken, string key, string kind, string item, int count, string sourceRaw, ExpCond c, int startCount = -1, string to = null, ExpEndExtra prevEnd = null, string mode = null, string where = null)
+    // whereSplits: the where is part of what the run is — the same key set again with another where ends the open run and starts one
+    public ExpRun GoalStart(object token, object prevToken, string key, string kind, string item, int count, string sourceRaw, ExpCond c, int startCount = -1, string to = null, ExpEndExtra prevEnd = null, string mode = null, string where = null, bool whereSplits = false, long prevEndSeq = 0, long prevTimelineSeq = 0)
     {
         var sink = MemSink;
-        if (sink == null) return GoalStartRun(token, prevToken, key, kind, item, count, sourceRaw, c, startCount, to, prevEnd, mode, where);
+        if (sink == null) return GoalStartRun(token, prevToken, key, kind, item, count, sourceRaw, c, startCount, to, prevEnd, mode, where, whereSplits, prevEndSeq, prevTimelineSeq);
         sink.Begin("goal");
-        try { return GoalStartRun(token, prevToken, key, kind, item, count, sourceRaw, c, startCount, to, prevEnd, mode, where); }
+        try { return GoalStartRun(token, prevToken, key, kind, item, count, sourceRaw, c, startCount, to, prevEnd, mode, where, whereSplits, prevEndSeq, prevTimelineSeq); }
         finally { sink.End(); }
     }
 
-    private ExpRun GoalStartRun(object token, object prevToken, string key, string kind, string item, int count, string sourceRaw, ExpCond c, int startCount, string to, ExpEndExtra prevEnd, string mode, string where)
+    private ExpRun GoalStartRun(object token, object prevToken, string key, string kind, string item, int count, string sourceRaw, ExpCond c, int startCount, string to, ExpEndExtra prevEnd, string mode, string where, bool whereSplits, long prevEndSeq, long prevTimelineSeq)
     {
         string src = (sourceRaw ?? "").StartsWith("llm") ? "llm" : "host";
         if (Open != null)
         {
             bool fromOpen = prevToken != null && ReferenceEquals(prevToken, OpenToken);
-            if (fromOpen && Open.key == key)
+            if (fromOpen && Open.key == key && !(whereSplits && (where ?? "") != (Open.where ?? "")))
             {
                 Open.resets++; Open.count = count; OpenToken = token;
                 if (src != Open.source) { Open.source = src; Open.sourceRaw = sourceRaw ?? ""; }   // the latest setter (a host goal stays a host goal)
@@ -1345,7 +1464,15 @@ public sealed class ExpRecorder
                 SaveState();
                 return Open;
             }
-            if (fromOpen) End("replaced", "", $"새 목표({src}: {key})", -1, c, null, prevEnd);
+            if (fromOpen)
+            {
+                if (prevEnd != null && prevEnd.endSeq <= 0 && prevEndSeq > 0)
+                {
+                    prevEnd.endSeq = prevEndSeq;
+                    prevEnd.timelineSeq = prevTimelineSeq > 0 ? prevTimelineSeq : prevEndSeq;
+                }
+                End("replaced", "", $"새 목표({src}: {key})", -1, c, null, prevEnd);
+            }
             else End("unknown", "", "목표 추적이 끊김(초기화 뒤 새 목표)", -1, c);   // not the open run's goal: its values are not the open run's
         }
         var r = new ExpRun { sess = Sess, key = key, kind = kind, item = item ?? "", to = to ?? "", count = count, start = startCount, source = src, sourceRaw = sourceRaw ?? "", c0 = c ?? new ExpCond(), t0 = Clock(), play0 = Play, mode = mode ?? "", where = where ?? "" };
@@ -1386,7 +1513,7 @@ public sealed class ExpRecorder
         if (r == null) return;
         Open = null; OpenToken = null;
         if (got < 0 && extra != null) got = extra.got;
-        if (extra != null) { r.took = extra.took; r.moved = extra.moved; r.tile = extra.tile; r.doneN = extra.doneN; r.doneM = extra.doneM; r.by = extra.by; }
+        if (extra != null) { r.took = extra.took; r.moved = extra.moved; r.tile = extra.tile; r.doneN = extra.doneN; r.doneM = extra.doneM; r.by = extra.by; r.TimelineSeq = extra.timelineSeq; r.EndSeq = extra.endSeq; }
         r.ordersSet = extra?.ordersSet;
         r.ordersEnd = extra?.ordersEnd;
         if (outcome == "cancelled" && r.by == EndBy.None) r.by = EndBy.Code;

@@ -103,7 +103,7 @@ public sealed partial class AIPlanQueue
         Held = null;
     }
 
-    public static AIPlanQueue CloneOf(AIPlanQueue src)
+    public static AIPlanQueue CloneOf(AIPlanQueue src, ReportFailRefSnapshot failRefs = null)
     {
         if (src == null) return null;
         var map = new Dictionary<PlanStep, PlanStep>();
@@ -136,7 +136,7 @@ public sealed partial class AIPlanQueue
             held.Source = src.Held.Source;
             held.Steps = MapList(src.Held.Steps);
             held.Index = src.Held.Index;
-            held.Result = StepResult.CopyOf(src.Held.Result);
+            held.Result = failRefs != null ? StepResult.ResolveForReport(src.Held.Result, failRefs) : StepResult.CopyOf(src.Held.Result);
             held.At = src.Held.At;
             held.FirstReport = src.Held.FirstReport;
             held.Done = src.Held.Done;
@@ -173,7 +173,11 @@ public sealed partial class AIPlanQueue
     private string HeldReportJson(System.Func<string, string> esc, string why, string planShort = null)
     {
         var sb = new StringBuilder("{\"stopped\":{");
-        sb.Append($"\"at\":\"{esc(HeldStep?.Text ?? "")}\",\"why\":\"{esc(why ?? AIStepResult.StoppedWhy(Held.Result, true))}\",\"left\":[");
+        string heldWhyText = why ?? (Held?.Result == null
+            ? "붙잡힘"
+            : AIStepResult.HeldHead + AIStepResult.Head(Held.Result)
+              + (Held.Result.Path != StepPath.Unconfirmed && Held.Result.Nth >= 2 ? $" · 같은 단계 {Held.Result.Nth}번째 막힘" : ""));
+        sb.Append($"\"at\":\"{esc(HeldStep?.Text ?? "")}\",\"why\":\"{esc(heldWhyText)}\",\"left\":[");
         var rest = HeldRest();
         for (int i = 0; i < rest.Count; i++) { if (i > 0) sb.Append(','); sb.Append('"').Append(esc(rest[i].Text + AIPlanCode.ReportMark(KindOf(rest[i])))).Append('"'); }
         sb.Append("]}");

@@ -117,8 +117,8 @@ public static class AvoidZoneTests
         var g = new FieldGoal { kind = GoalKind.Gather, item = "CopperOre" }; g.wanted.Add("CopperOre");
         var fl = new List<FieldChoice>
         {
-            new FieldChoice { kind = "mine", key = "mine:55,6", desc = "mine CopperOre", visible = true, products = { "CopperOre" } },          // the goal ore, inside the zone
-            new FieldChoice { kind = "gather_group", key = "gather:mine:30,30", desc = "dirt walls", visible = true, products = { "WallDirtBlock" } },   // unrelated, outside
+            new FieldChoice { kind = "mine", key = "mine:55,6", visible = true, products = { "CopperOre" } },          // the goal ore, inside the zone
+            new FieldChoice { kind = "gather_group", key = "gather:mine:30,30", visible = true, products = { "WallDirtBlock" } },   // unrelated, outside
         };
         var avoid = new List<AvoidRow> { Row("mine", 55, 6), Row("gather_group", 30, 30) };
         AIFieldChoices.Refine(fl, g);

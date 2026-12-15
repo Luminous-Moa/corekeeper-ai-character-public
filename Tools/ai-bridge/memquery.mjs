@@ -311,12 +311,13 @@ export const GOAL_VERBS = Object.freeze({
   goto: ['when', ['가기', 'goto']], place: ['when', ['놓기', 'place']], equip: ['always', ['장착', 'equip']], unequip: ['when', ['벗기', 'unequip']],
   hold: ['always', ['들기', 'hold']], take: ['always', ['꺼내기', 'take']], drop: ['always', ['내려놓기', 'drop']], give: ['always', ['건네기', 'give']],
   maintain: ['when', []], smelt: ['when', []], recover_grave: ['none', ['무덤', 'recover_grave']], sleep: ['none', []], use: ['always', []],
+  look: ['none', []], sort_chest: ['none', []], hunt: ['when', ['사냥', '보스', 'hunt']],
 });
 export const GOAL_VERB_ALIAS = Object.freeze({ hoe: 'farm', stash: 'store', mine: 'gather' });
 // 2차 검수 반영 (review-2 중요-1, HEAD 2026-11-25): the verbs whose goal takes no item in the mod (AIGoalKinds GoalItemMode.None;
 // goalkey.test checks it) — only to these does a verb word's key drop its item as a last guess (hoe:CopperHoe → farm). store and
 // the other item-taking verbs never do (store without an item is '모두 넣기', another goal: stash:Furnace is not g:store)
-export const GOAL_ITEMLESS = Object.freeze(['explore', 'follow', 'home', 'farm', 'cook', 'goto', 'recover_grave', 'sleep']);
+export const GOAL_ITEMLESS = Object.freeze(['explore', 'follow', 'home', 'farm', 'cook', 'goto', 'recover_grave', 'sleep', 'look', 'sort_chest']);
 const verbOf = (w) => (GOAL_VERBS[w] ? w : GOAL_VERB_ALIAS[w] || Object.keys(GOAL_VERBS).find((v) => GOAL_VERBS[v][1].includes(w)) || null);
 // a goal key with no attempt, no attempt going on and no plan: the keys it may have meant, each kept only when it has a
 // record — (1) a verb that takes no item (or this value is not an item name): the verb alone (explore:160,31 → explore);
@@ -389,8 +390,9 @@ function qGoal(ctx, q, fixedFrom = null, opts = {}) {
   const multiFarm = list.length > 1 && /^farm(:|$)/.test(key);
   const read = { ...opts, single: list.length === 1, multiFarm };
   if (q.before != null) read.visible = r => beforeOk(ctx, r.t, r.play, +q.before);
-  const missing = multiFarm ? list.filter(u => !u.acts?.length).length : 0;
-  const unknown = multiFarm ? list.filter(u => u.acts?.some(a => a.okUnknown)).length : 0;
+  const farmActsOf = (u) => (u.acts || []).filter((a) => String(a.act || '').startsWith('farm.'));
+  const missing = multiFarm ? list.filter((u) => !farmActsOf(u).length).length : 0;
+  const unknown = multiFarm ? list.filter((u) => farmActsOf(u).some((a) => a.okUnknown)).length : 0;
   const more = list.length > detail.size ? ` · 시작·지시·쓰러짐은 최근 ${GOAL_DETAIL}개와 처음 시도${groups.length ? '·묶음의 첫 시도' : ''}만` : '';
   const sum = `g:${key}: 시도 ${list.length}${goingOn ? '+진행 중 1' : ''}(${Object.entries(by).map(([o, n]) => `${OUT_KO[o] || o} ${n}`).join(', ')}), 최신 먼저${more}${missing ? ` · 동작 기록 미상 ${missing}건` : ''}${unknown ? ` · 성공 수 미상 ${unknown}건` : ''}`;
   const gl = groups.map((g) => `묶음: 이어서 한 시도 ${g.runs.length}번(${atPlay(ctx, g.runs[0].play0 || g.runs[0].play1)}~${atPlay(ctx, g.runs.at(-1).play1)}${g.got > 0 ? `, 얻은 수 합 ${g.got}` : ''}${g.between.length ? `, 사이에 끼어든 일 ${g.between.join('·')}` : ''}) ${g.runs.map((u) => `r:${u.run}`).join(',')}`);
@@ -990,6 +992,8 @@ function placePoint(ctx, place) {
   return { err: `place는 here·base·core·tile:x,y(타일 좌표)·area:이름 가운데 하나` };
 }
 
+const FARM_FOLD_SKIP_ACTS = new Set(['store', 'take', 'maintain.repair', 'maintain.upgrade', 'maintain.salvage']);
+
 // Only the goal ends already inside this near result are candidates. Item or plan overlap keeps
 // a line in play, without asserting that the tasks belonged to the same order.
 function farmFold(ctx, evs, key) {
@@ -1003,7 +1007,7 @@ function farmFold(ctx, evs, key) {
     if (!u || typeof u.key !== 'string' || u.key !== r.key || u.ev !== r.id) continue;
     const [verb, item] = u.key.split(':');
     if (!Object.hasOwn(GOAL_VERBS, verb)) continue;
-    const ids = [item, u.item, ...(u.acts || []).map((a) => a.item)].filter(Boolean);
+    const ids = [item, u.item, ...(u.acts || []).filter((a) => !FARM_FOLD_SKIP_ACTS.has(a.act)).map((a) => a.item)].filter(Boolean);
     const plan = u.sess && /^llm:[^#\s]+#\d+$/.test(u.srcRaw) ? u.sess + '|' + u.srcRaw : '';
     if (verb === 'farm') {
       priority.add(r);
@@ -1497,17 +1501,51 @@ function farmQueries(ctx, selected, opts) {
   return results;
 }
 
+function stripFailRefMarks(text, refTag, refEnd) {
+  const lines = text.split('\n');
+  const lineRefs = new Map();
+  const ids = new Set();
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (!l.includes(refTag)) { out.push(l); continue; }
+    let clean = '', pos = 0;
+    const rowIds = [];
+    while (true) {
+      const a = l.indexOf(refTag, pos);
+      if (a < 0) { clean += l.slice(pos); break; }
+      clean += l.slice(pos, a);
+      const idStart = a + refTag.length;
+      const colon = l.indexOf(':', idStart);
+      const b = colon >= 0 ? l.indexOf(refEnd, colon + 1) : -1;
+      if (colon < 0 || b < 0) { clean += l.slice(a); break; }
+      const id = Number(l.slice(idStart, colon));
+      if (Number.isSafeInteger(id) && id > 0) { rowIds.push(id); ids.add(id); }
+      clean += l.slice(colon + 1, b);
+      pos = b + refEnd.length;
+    }
+    out.push(clean);
+    if (rowIds.length) lineRefs.set(i, [...new Set(rowIds)]);
+  }
+  return { text: out.join('\n'), lineRefs, ids };
+}
+
 // Query count is a call-budget policy; result text is never cut to a character budget.
 export function runQueries(ctx, queries, { maxQ = 3, sections = true, autoSpeech = false, foldFarmGoals = false, wantTiles = false, farmSummaries = null } = {}) {
   const list = Array.isArray(queries) ? queries : [];
   const log = [], parts = [];
-  if (!list.length) return { text: 'recall은 질의 객체 1~3개의 배열(예: [{"q":"about","target":"o:3050"}])', log: [{ q: null, err: 'empty', hits: 0, chars: 0 }] };
+  if (!list.length) return { text: 'recall은 질의 객체 1~3개의 배열(예: [{"q":"about","target":"o:3050"}])', log: [{ q: null, err: 'empty', hits: 0, chars: 0 }], failRefs: [], partRefs: [] };
   const head = header(ctx);
   const selected = list.slice(0, maxQ), opts = recallOptions(ctx, { sections, autoSpeech, wantTiles });
+  const refTag = `\u0000FR:${randomUUID()}:`;
+  const refEnd = '\u0000/FR';
+  opts.markFailRef = (id, line) => `${refTag}${id}:${line}${refEnd}`;
   // Only the renderer's new farm progress is excluded from the failure evidence. Keep its offsets
   // through the query's own joins, even when a host message has exactly the same words.
   let marker, offset = head.length;
   const spans = [];
+  const partRefs = [];
+  const failIdSet = new Set();
   if (farmSummaries) {
     opts.markFarm = value => {
       marker ??= randomUUID();
@@ -1519,7 +1557,12 @@ export function runQueries(ctx, queries, { maxQ = 3, sections = true, autoSpeech
   selected.forEach((q, i) => {
     const r = prepared?.[i] ?? runQuery(ctx, q, opts);
     const title = `(${i + 1}) ${JSON.stringify(q)}\n`;
-    let t = r.text;
+    const stripped = stripFailRefMarks(r.text, refTag, refEnd);
+    let t = stripped.text;
+    for (const id of stripped.ids) failIdSet.add(id);
+    const shifted = new Map();
+    for (const [li, rowIds] of stripped.lineRefs) shifted.set(li + 1, rowIds);
+    partRefs.push(shifted);
     if (marker && t.includes(marker)) {
       const pieces = t.split(marker);
       let pos = offset + 1 + title.length;
@@ -1536,7 +1579,8 @@ export function runQueries(ctx, queries, { maxQ = 3, sections = true, autoSpeech
   if (list.length > maxQ) parts.push(`(질의 ${list.length}개 가운데 앞의 ${maxQ}개만 함. 한 번에 ${maxQ}개까지)`);
   const text = `${head}\n${parts.join('\n')}`;
   if (spans.length) farmSummaries.push({ text, spans });
-  return { text, log };
+  const failRefs = [...failIdSet].map((id) => ({ id }));
+  return { text, log, failRefs, partRefs };
 }
 
 // ---------------------------------------------------------------- prefetch: freeze "here" and relative times at the

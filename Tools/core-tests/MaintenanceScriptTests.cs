@@ -27,23 +27,23 @@ public static class MaintenanceScriptTests
         TestDecisionOrderAndInFlightGuard();
         TestWiringAstPins();
         TestBatchContractAndScrapChecks();
+        TestFacilityAccess();
     }
 
     static void TestRegistryAndClsOf()
     {
-        var rules = AIStepScripts.Rules;
+        var areas = StepAreaWiringTests.AreaNames();
         bool allRealOwned = Enum.GetValues(typeof(GoalKind)).Cast<GoalKind>()
             .Where(k => k != GoalKind.None && k != GoalKind.Free)
-            .All(k => AIStepScripts.For(k) != null);
-        Program.Check(rules.Count == 5
-            && rules[4] == MaintenanceStepRules.It
-            && MaintenanceStepRules.It.Area == "maintenance"
+            .All(k => StepAreaWiringTests.OwnerOf(k) != "");
+        Program.Check(areas.Count == 6
+            && areas[4] == "maintenance"
             && MaintenanceStepRules.It.Owns(GoalKind.Maintenance)
             && !MaintenanceStepRules.It.Owns(GoalKind.Craft)
-            && AIStepScripts.For(GoalKind.Maintenance) == MaintenanceStepRules.It
-            && AIStepScripts.For(GoalKind.None) == null
+            && StepAreaWiringTests.OwnerOf(GoalKind.Maintenance) == "maintenance"
+            && StepAreaWiringTests.OwnerOf(GoalKind.None) == ""
             && allRealOwned,
-            "MS-1: MaintenanceStepRules is 5th in AIStepScripts._rules and all real GoalKinds are owned");
+            "MS-1: 'maintenance' is the 5th area of _stepAreas, MaintenanceStepRules owns its goal kind and all real GoalKinds are owned");
 
         // Six maintenance block outcomes pinned to existing StepWhy enum values and AIStepResult.ClsOf strings.
         Program.Check(
@@ -327,7 +327,7 @@ public static class MaintenanceScriptTests
             && goals.Contains("AIBrain.MaintenanceScriptOnGoalEnded(")
             && goals.Contains("if (g.kind == GoalKind.Maintenance) AIMaintenance.OnGoalSet(server, player, g);")
             && maintSrc.Contains("AIApproach.FirstCached(world, player, stands, out _, out _, walkOnly: true)")
-            && maintSrc.Contains("still = AIRepairFacts.StillShortWords(firstShortBy, 0);")
+            && maintSrc.Contains("words = AIRepairFacts.StillShortWords(firstShortBy, 0);")
             && maintSrc.Contains("FindAt(world, facility, tile, includeDisabled: true) == Entity.Null")
             && maintSrc.Contains("EntityDestroyedCD")
             && salvSrc.Contains("AIMaintenanceRules.WhereMatches(g.where, p.Request.Where)")
@@ -340,27 +340,41 @@ public static class MaintenanceScriptTests
 
     static void TestBatchContractAndScrapChecks()
     {
-        // MS-20: Roslyn AST pin ensuring every SetGoalFrom call across AIPlanner*.cs forwards Slots and All.
+        // MS-20: Roslyn AST pin — AIPlanner's SetGoalFrom and CheckGoal take the PlanStep itself (no field such as Slots or All can be
+        // left out at a call site), and every call names the count beside the step it hands over: what is left of the step
+        // (GoalCount) where a plan step starts, the step's own Count everywhere else.
         string scriptsDir = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
         var plannerFiles = Directory.GetFiles(scriptsDir, "AIPlanner*.cs");
-        int setGoalFromCalls = 0;
-        var missingForward = new List<string>();
+        var stepStarts = new HashSet<string> { "PreparePlannedStep", "StartNextStep", "StartMovedStep", "StartCurrentStep" };
+        int setGoalFromCalls = 0, checkGoalCalls = 0, restCalls = 0;
+        var badCalls = new List<string>();
         foreach (var file in plannerFiles)
         {
             var root = CSharpSyntaxTree.ParseText(File.ReadAllText(file)).GetRoot();
             foreach (var inv in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
             {
-                string callee = inv.Expression is IdentifierNameSyntax id ? id.Identifier.ValueText
-                    : inv.Expression is MemberAccessExpressionSyntax ma ? ma.Name.Identifier.ValueText : "";
-                if (callee != "SetGoalFrom") continue;
-                setGoalFromCalls++;
-                string argsText = inv.ArgumentList.ToString();
-                if (!argsText.Contains(".Slots") || !argsText.Contains(".All"))
-                    missingForward.Add(Path.GetFileName(file) + ":" + inv.GetLocation().GetLineSpan().StartLinePosition.Line);
+                // AIPlanner's own two only: unqualified calls (AIInventory.CheckGoal and the like are other functions)
+                string callee = inv.Expression is IdentifierNameSyntax id ? id.Identifier.ValueText : "";
+                if (callee != "SetGoalFrom" && callee != "CheckGoal") continue;
+                bool setGoal = callee == "SetGoalFrom";
+                if (setGoal) setGoalFromCalls++; else checkGoalCalls++;
+                string at = Path.GetFileName(file) + ":" + (inv.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+                var args = inv.ArgumentList.Arguments;
+                if (args.Count != (setGoal ? 5 : 4)) { badCalls.Add(at + "(args)"); continue; }
+                string step = RoslynRules.Compact(args[2].Expression), count = RoslynRules.Compact(args[3].Expression);
+                bool rest = count == step + ".GoalCount";
+                if (!rest && count != step + ".Count") { badCalls.Add(at + "(count " + count + ")"); continue; }
+                if (rest) restCalls++;
+                string method = inv.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault()?.Identifier.ValueText ?? "";
+                if (rest != stepStarts.Contains(method)) badCalls.Add(at + "(" + method + " passes " + count + ")");
             }
         }
-        Program.Check(setGoalFromCalls == 6 && missingForward.Count == 0,
-            $"MS-20: all 6 AIPlanner*.cs SetGoalFrom call sites forward Slots and All (calls={setGoalFromCalls}, missing=[{string.Join(",", missingForward)}])");
+        var plannerRoot = RoslynRules.Parse("AIPlanner.cs");
+        string ParamTypes(string name) => string.Join(",", RoslynRules.FindMethod(plannerRoot, name, "AIPlanner").ParameterList.Parameters.Select(p => p.Type.ToString()));
+        string setGoalFromSig = ParamTypes("SetGoalFrom"), checkGoalSig = ParamTypes("CheckGoal");
+        Program.Check(setGoalFromCalls == 6 && checkGoalCalls == 9 && restCalls == 4 && badCalls.Count == 0
+            && setGoalFromSig == "World,Entity,PlanStep,int,string" && checkGoalSig == "World,Entity,PlanStep,int",
+            $"MS-20: AIPlanner*.cs SetGoalFrom (6) and CheckGoal (9) call sites hand over the whole PlanStep with its Count, or its GoalCount at the 4 step starts (SetGoalFrom={setGoalFromCalls}, CheckGoal={checkGoalCalls}, rest={restCalls}, bad=[{string.Join(",", badCalls)}], sig={setGoalFromSig}|{checkGoalSig})");
 
         // MS-21: SameRepairSlots order sensitivity ([4,51] != [51,4]) and AIGoals.SameAim AST pin.
         Program.Check(
@@ -397,17 +411,21 @@ public static class MaintenanceScriptTests
             && !invStep.Text.Contains("Invalid"),
             "MS-22b: PlanStep.CopyOf deep-copies Slots and Text appends slots/all without invalid markers");
 
-        string singleJson = AIReportGoal.BridgeJson(new GoalFacts
+        var singleGoal = new GoalFacts
         {
             Real = true, Do = "maintain", Item = "IronPick", Count = 1, Mode = "repair", Slot = 4,
-        }, s => s);
-        string batchJson = AIReportGoal.BridgeJson(new GoalFacts
+        };
+        string singleJson = AIReportGoal.BridgeJson(singleGoal, s => s,
+            AIReportFourZone.Render(new FourZoneInput { Goal = singleGoal, Esc = s => s }).Exposure);
+        var batchGoal = new GoalFacts
         {
             Real = true, Do = "maintain", Item = "", Count = 1, Mode = "repair", Slot = -1,
             Slots = new[] { 4, 51 }, All = true, RepairSlots = new[] { 51 },
-            LastEnd = new StepResult { GoalDo = "maintain", Ended = new EndedGoal { Do = "maintain", Mode = "repair", Slot = -1, Slots = new[] { 4, 51 }, All = true } },
+            LastEnd = new StepResult { GoalDo = "maintain", TimelineSeq = 1, Ended = new EndedGoal { Do = "maintain", Mode = "repair", Slot = -1, Slots = new[] { 4, 51 }, All = true } },
             Steps = new List<SideStep> { new SideStep { Do = "maintain", Mode = "repair", Slot = -1, Slots = new[] { 9, 10 }, All = false, At = "next" } },
-        }, s => s);
+        };
+        string batchJson = AIReportGoal.BridgeJson(batchGoal, s => s,
+            AIReportFourZone.Render(new FourZoneInput { Goal = batchGoal, Esc = s => s }).Exposure);
         Program.Check(!singleJson.Contains("\"slots\"") && !singleJson.Contains("\"all\"") && !singleJson.Contains("\"repair_slots\"")
             && batchJson.Contains("\"slots\":[4,51]") && batchJson.Contains("\"all\":true") && batchJson.Contains("\"repair_slots\":[51]")
             && batchJson.Contains("\"slots\":[9,10]"),
@@ -528,5 +546,137 @@ public static class MaintenanceScriptTests
             && maintSrc.Contains("MaintenanceDoneKind.BatchRepairDone")
             && maintSrc.Contains("MaintenanceDoneKind.SingleRepairDone"),
             "MS-24: repair queue preserves PendingRead/FullAtStart slots, counts 1 failure per Load reread (0 on Probe), resolves mixed full to NothingToDo, and reports skipped full slots on GoalDone");
+    }
+
+    static void TestFacilityAccess()
+    {
+        const string repairStation = "station:SalvageAndRepairStation@-7,-3";
+        const string otherStation = "station:SalvageAndRepairStation@9,9";
+
+        var preMove = Facts(1f, "repair", "fa:pre1");
+        preMove.NamedStationWhere = repairStation; preMove.BlockedNow = true; preMove.MoveBlocked = true; preMove.BlockedWhy = "접근 소진";
+        var pPreMove = new MaintenanceScriptState(1).Decide(new List<MaintRow>(), preMove, P);
+        var preShort = Facts(1f, "repair", "fa:pre2");
+        preShort.NamedStationWhere = repairStation; preShort.BlockedNow = true; preShort.MoveBlocked = false; preShort.BlockedKind = StepWhy.MaterialShort; preShort.BlockedWhy = "재료 부족";
+        var pPreShort = new MaintenanceScriptState(1).Decide(new List<MaintRow>(), preShort, P);
+        var noCandMove = Facts(1f, "repair", "fa:nc1");
+        noCandMove.NamedStationWhere = repairStation; noCandMove.MoveBlocked = true; noCandMove.BlockedWhy = "길 없음";
+        var pNoCandMove = new MaintenanceScriptState(1).Decide(new List<MaintRow>(), noCandMove, P);
+        var noCandOther = Facts(1f, "repair", "fa:nc2");
+        noCandOther.NamedStationWhere = repairStation; noCandOther.MoveBlocked = false;
+        var pNoCandOther = new MaintenanceScriptState(1).Decide(new List<MaintRow>(), noCandOther, P);
+        Program.Check(pPreMove.Kind == MaintPickKind.Block && pPreMove.FacilityAccess
+            && pPreShort.Kind == MaintPickKind.Block && !pPreShort.FacilityAccess
+            && pNoCandMove.Kind == MaintPickKind.Block && pNoCandMove.FacilityAccess
+            && pNoCandOther.Kind == MaintPickKind.Block && !pNoCandOther.FacilityAccess,
+            "MS-FA1: MoveBlocked controls FacilityAccess for M-사전막힘 and M-후보없음");
+
+        MaintPick RepeatFail(MaintRole role, string rowWhere, string namedWhere, bool walkFailure)
+        {
+            var st = new MaintenanceScriptState(2);
+            var row = Row(role, "maint:k1", kind: role == MaintRole.StationWalk ? "dig" : "maintain");
+            row.StationWhere = rowWhere;
+            var rows = new List<MaintRow> { row };
+            float t = 1f;
+            for (int k = 0; k < P.MaxSameKeyRepeats; k++)
+            {
+                var f = Facts(t, "repair", "fa:rep"); f.NamedStationWhere = namedWhere;
+                var pick = st.Decide(rows, f, P);
+                Program.Check(pick.Kind == MaintPickKind.Action, "MS-FA2 setup action " + k);
+                st.NoteEnd(row.Key, 1, "fail", t + 0.5f, P, walkFailure: walkFailure);
+                t += P.FailExcludeSeconds + 1f;
+            }
+            var fin = Facts(t, "repair", "fa:rep"); fin.NamedStationWhere = namedWhere;
+            return st.Decide(rows, fin, P);
+        }
+        var repWalk = RepeatFail(MaintRole.Repair, repairStation, repairStation, walkFailure: true);
+        var repStationWalk = RepeatFail(MaintRole.StationWalk, repairStation, repairStation, walkFailure: false);
+        var repUseFail = RepeatFail(MaintRole.Repair, repairStation, repairStation, walkFailure: false);
+        var repWrongStation = RepeatFail(MaintRole.Repair, otherStation, repairStation, walkFailure: true);
+        var repScrapFetch = RepeatFail(MaintRole.ScrapFetch, repairStation, repairStation, walkFailure: true);
+        Program.Check(repWalk.Rule == "M-같은키반복막힘" && repWalk.FacilityAccess
+            && repStationWalk.Rule == "M-같은키반복막힘" && repStationWalk.FacilityAccess
+            && repUseFail.Rule == "M-같은키반복막힘" && !repUseFail.FacilityAccess
+            && repWrongStation.Rule == "M-같은키반복막힘" && !repWrongStation.FacilityAccess
+            && repScrapFetch.Rule == "M-같은키반복막힘" && !repScrapFetch.FacilityAccess,
+            "MS-FA2: M-같은키반복막힘 sets FacilityAccess only for named station walk failures");
+
+        var stRetryExcl = new MaintenanceScriptState(3);
+        var rWalk = Row(MaintRole.Repair, "maint:r1"); rWalk.StationWhere = repairStation;
+        var rowsExcl = new List<MaintRow> { rWalk };
+        var fStart = Facts(1f, "repair", "fa:excl"); fStart.NamedStationWhere = repairStation;
+        stRetryExcl.Decide(rowsExcl, fStart, P);
+        stRetryExcl.NoteEnd(rWalk.Key, 1, "walk fail", 1.2f, P, walkFailure: true);
+        MaintPick lastExcl = null;
+        for (int k = 0; k <= P.MaxStandRetries; k++)
+        {
+            var fw = Facts(1.3f + k * 0.1f, "repair", "fa:excl"); fw.NamedStationWhere = repairStation;
+            lastExcl = stRetryExcl.Decide(rowsExcl, fw, P);
+        }
+        Program.Check(lastExcl != null && lastExcl.Rule == "M-재시도초과" && lastExcl.FacilityAccess,
+            "MS-FA3: M-재시도초과 from M-제외만료대기 after named walk failure sets FacilityAccess = true");
+
+        var stEnemy = new MaintenanceScriptState(4);
+        var rEnemy = Row(MaintRole.Repair, "maint:e1", enemyDist: 1f, oneHit: true); rEnemy.StationWhere = repairStation;
+        var rNamed = Row(MaintRole.Repair, "maint:n1"); rNamed.StationWhere = repairStation;
+        var fn0 = Facts(1f, "repair", "fa:enemy"); fn0.NamedStationWhere = repairStation;
+        stEnemy.Decide(new List<MaintRow> { rNamed }, fn0, P);
+        stEnemy.NoteEnd(rNamed.Key, 1, "walk fail", 1.1f, P, walkFailure: true);
+        MaintPick lastEnemy = null;
+        for (int k = 0; k <= P.MaxStandRetries; k++)
+        {
+            var fe = Facts(1.2f + k * 0.1f, "repair", "fa:enemy"); fe.NamedStationWhere = repairStation;
+            lastEnemy = stEnemy.Decide(new List<MaintRow> { rEnemy }, fe, P);
+        }
+        var stFiltered = new MaintenanceScriptState(5);
+        var ff0 = Facts(1f, "repair", "fa:filt"); ff0.NamedStationWhere = repairStation;
+        stFiltered.Decide(new List<MaintRow> { rNamed }, ff0, P);
+        stFiltered.NoteEnd(rNamed.Key, 1, "walk fail", 1.1f, P, walkFailure: true);
+        MaintPick lastFiltered = null;
+        for (int k = 0; k <= P.MaxStandRetries; k++)
+        {
+            var ff = Facts(1.2f + k * 0.1f, "repair", "fa:filt"); ff.NamedStationWhere = repairStation; ff.FilteredAllRows = true;
+            lastFiltered = stFiltered.Decide(new List<MaintRow>(), ff, P);
+        }
+        Program.Check(lastEnemy != null && lastEnemy.Rule == "M-재시도초과" && !lastEnemy.FacilityAccess
+            && lastFiltered != null && lastFiltered.Rule == "M-재시도초과" && !lastFiltered.FacilityAccess,
+            "MS-FA4: M-적회피대기 and FilteredAllRows M-잠시대기 never set FacilityAccess on M-재시도초과");
+
+        var stDiscard = new MaintenanceScriptState(6);
+        var fd0 = Facts(1f, "repair", "fa:disc"); fd0.NamedStationWhere = repairStation;
+        stDiscard.Decide(rowsExcl, fd0, P);
+        stDiscard.NoteEnd(rWalk.Key, 1, "walk fail", 1.1f, P, walkFailure: true);
+        stDiscard.NoteDiscard(rWalk.Key, 1.2f, P);
+        stDiscard.ConsecutiveSameKeyFails = P.MaxSameKeyRepeats;
+        var pAfterDiscard = stDiscard.Decide(rowsExcl, Facts(1.3f, "repair", "fa:disc"), P);
+
+        var stProg = new MaintenanceScriptState(7);
+        var fp0 = Facts(1f, "repair", "fa:prog"); fp0.NamedStationWhere = repairStation;
+        stProg.Decide(rowsExcl, fp0, P);
+        stProg.NoteEnd(rWalk.Key, 1, "walk fail", 1.1f, P, walkFailure: true);
+        var fp1 = Facts(1.2f, "repair", "fa:prog"); fp1.NamedStationWhere = repairStation; fp1.ConfirmedCount = 1;
+        stProg.Decide(rowsExcl, fp1, P);
+        stProg.ConsecutiveSameKeyFails = P.MaxSameKeyRepeats;
+        var fp2 = Facts(1.3f, "repair", "fa:prog"); fp2.ConfirmedCount = 1;
+        var pAfterProg = stProg.Decide(rowsExcl, fp2, P);
+
+        var stStepChg = new MaintenanceScriptState(8);
+        var fs0 = Facts(1f, "repair", "fa:s1"); fs0.NamedStationWhere = repairStation;
+        stStepChg.Decide(rowsExcl, fs0, P);
+        stStepChg.NoteEnd(rWalk.Key, 1, "walk fail", 1.1f, P, walkFailure: true);
+        var pAfterStep = stStepChg.Decide(rowsExcl, Facts(1.2f, "repair", "fa:s2"), P);
+
+        var fFull = Facts(1f, "repair", "fa:full"); fFull.AllSkippedFull = true;
+        var fHold = Facts(1f, "upgrade", "fa:hold"); fHold.UpgradePendingHold = true;
+        var fPost = Facts(20f, "repair", "fa:post"); fPost.PostedWaiting = true; fPost.PostedWaitElapsed = P.MaxPostedWaitSeconds + 1f;
+        var fUnc = Facts(1f, "repair", "fa:unc"); fUnc.BlockedNow = true; fUnc.UnconfirmedLimitBlocked = true; fUnc.MoveBlocked = true; fUnc.BlockedWhy = "미확인 초과";
+        Program.Check(pAfterDiscard.Rule == "M-같은키반복막힘" && !pAfterDiscard.FacilityAccess
+            && pAfterProg.Rule == "M-같은키반복막힘" && !pAfterProg.FacilityAccess
+            && pAfterStep.Kind != MaintPickKind.Block
+            && !new MaintenanceScriptState(9).Decide(new List<MaintRow>(), fFull, P).FacilityAccess
+            && !new MaintenanceScriptState(10).Decide(new List<MaintRow>(), fHold, P).FacilityAccess
+            && !new MaintenanceScriptState(11).Decide(new List<MaintRow>(), fPost, P).FacilityAccess
+            && !new MaintenanceScriptState(12).Decide(new List<MaintRow>(), fUnc, P).FacilityAccess,
+            "MS-FA5: NoteDiscard, progress, step change, and non-access blocks keep FacilityAccess false");
     }
 }

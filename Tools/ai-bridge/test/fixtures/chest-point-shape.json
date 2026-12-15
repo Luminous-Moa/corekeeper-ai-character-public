@@ -1,0 +1,37 @@
+{
+  "about": "look / sort_chest take a where and nothing else. One table for the bridge (protocol.mjs goalShape) and the mod (Core/AIPlanProtocol.cs + AIChestPointRules.Form): every key outside allowedKeys whose value is not a JSON null is refused, as the single goal and as a plan step alike; count_is is dropped (never a refusal).",
+  "allowedKeys": ["do", "where", "count_is"],
+  "cases": [
+    { "name": "a chest", "goal": { "do": "look", "where": "chest:3,5" }, "taken": true },
+    { "name": "a base area", "goal": { "do": "sort_chest", "where": "base:area:0,0,16" }, "taken": true },
+    { "name": "every other known field a JSON null", "goal": { "do": "sort_chest", "where": "area:0,0,32", "item": null, "count": null, "slot": null, "keep": null, "slots": null, "all": null, "mode": null, "second": null, "max_count": null, "max_order": null }, "taken": true },
+    { "name": "an unknown key that is a JSON null", "goal": { "do": "look", "where": "chest:3,5", "note": null }, "taken": true },
+    { "name": "count_is total (dropped)", "goal": { "do": "look", "where": "chest:3,5", "count_is": "total" }, "taken": true },
+    { "name": "count_is of a wrong type (dropped)", "goal": { "do": "sort_chest", "where": "chest:3,5", "count_is": 7 }, "taken": true },
+    { "name": "count_is null", "goal": { "do": "look", "where": "chest:3,5", "count_is": null }, "taken": true },
+
+    { "name": "mode the text null", "goal": { "do": "look", "where": "chest:3,5", "mode": "null" }, "taken": false },
+    { "name": "mode empty", "goal": { "do": "look", "where": "chest:3,5", "mode": "" }, "taken": false },
+    { "name": "mode a word", "goal": { "do": "sort_chest", "where": "chest:3,5", "mode": "fast" }, "taken": false },
+    { "name": "second the text null", "goal": { "do": "sort_chest", "where": "chest:3,5", "second": "null" }, "taken": false },
+    { "name": "item the text null", "goal": { "do": "look", "where": "chest:3,5", "item": "null" }, "taken": false },
+    { "name": "item empty", "goal": { "do": "look", "where": "chest:3,5", "item": "" }, "taken": false },
+    { "name": "item a name", "goal": { "do": "look", "where": "chest:3,5", "item": "Wood" }, "taken": false },
+    { "name": "count 0", "goal": { "do": "look", "where": "chest:3,5", "count": 0 }, "taken": false },
+    { "name": "count a text", "goal": { "do": "sort_chest", "where": "chest:3,5", "count": "2" }, "taken": false },
+    { "name": "slot 0", "goal": { "do": "sort_chest", "where": "chest:3,5", "slot": 0 }, "taken": false },
+    { "name": "keep 0", "goal": { "do": "look", "where": "chest:3,5", "keep": 0 }, "taken": false },
+    { "name": "slots empty", "goal": { "do": "look", "where": "chest:3,5", "slots": [] }, "taken": false },
+    { "name": "all false", "goal": { "do": "sort_chest", "where": "chest:3,5", "all": false }, "taken": false },
+    { "name": "max_count", "goal": { "do": "look", "where": "chest:3,5", "max_count": 1 }, "taken": false },
+    { "name": "max_order", "goal": { "do": "look", "where": "chest:3,5", "max_order": 3 }, "taken": false },
+    { "name": "an unknown key with a text", "goal": { "do": "look", "where": "chest:3,5", "note": "x" }, "taken": false },
+    { "name": "an unknown key with a sentence", "goal": { "do": "sort_chest", "where": "chest:3,5", "why": "to see what is inside" }, "taken": false },
+    { "name": "an unknown key with 0", "goal": { "do": "look", "where": "chest:3,5", "priority": 0 }, "taken": false },
+    { "name": "an unknown key with false", "goal": { "do": "look", "where": "chest:3,5", "force": false }, "taken": false },
+    { "name": "an unknown key with an object", "goal": { "do": "sort_chest", "where": "chest:3,5", "extra": {} }, "taken": false },
+    { "name": "an unknown key with the text null", "goal": { "do": "look", "where": "chest:3,5", "note": "null" }, "taken": false },
+    { "name": "where the text null", "goal": { "do": "look", "where": "null" }, "taken": false },
+    { "name": "no where", "goal": { "do": "sort_chest" }, "taken": false }
+  ]
+}

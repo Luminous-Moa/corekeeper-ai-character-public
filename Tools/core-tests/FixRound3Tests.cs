@@ -60,13 +60,6 @@ public static class FixRound3Tests
     // offered and chosen; block test 2 #33: "keep away" chosen — both broke the attack off with the door open
     static void N2()
     {
-        string note = AIDoorPass.LeftOpenNote(-4, -6);
-        Program.Check(note.Contains("문 (-4,-6)") && note.Contains("열린 채 남음") && note.Length < 40, $"N2a. the short fact for the other options: '{note.Trim()}'");
-        string cur = "dig:2,1";
-        Program.Check(!AIDoorPass.GetsLeftOpenNote("continue", cur, cur) && !AIDoorPass.GetsLeftOpenNote("dig", cur, cur)
-            && AIDoorPass.GetsLeftOpenNote("away", "away:near", cur) && AIDoorPass.GetsLeftOpenNote("retreat", "retreat:-4,-5", cur) && AIDoorPass.GetsLeftOpenNote("eat", "eat:FoodRation", cur)
-            && AIDoorPass.GetsLeftOpenNote("wait", "wait", cur) && AIDoorPass.GetsLeftOpenNote("dig", "dig:4,5", cur),
-            "N2b. the door note appears on a different target or action and stays off a continuation of the current task");
         // the "continue" option keeps the door's state (F7) — the only place the door step is said
         var ps = new DoorPassState { phase = DoorPhase.Pass };
         string cont = AIDoorPass.StepNote(ps, -4, -6, true, true);

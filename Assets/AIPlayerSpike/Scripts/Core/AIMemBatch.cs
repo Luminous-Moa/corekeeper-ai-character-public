@@ -334,8 +334,7 @@ public sealed class AIMemCatalogImport : AIMemRec
     public const string Format = "ck-memcatalog/1";
     public const string Folder = "memsql-catalog";   // AIPlayers/memsql-catalog/{current.txt, <catalog id>.json}
     public string CatalogId, PackagePath, Sha256;
-    // the running game's version (Application.version; review 2026-11-15): a package whose game.appVersion is another one
-    // is rejected — not imported, not made active. null: not known (tests); a package without appVersion: not checkable
+    // The running game's Application.version. A mismatch warns only when both versions are known.
     public string GameVersion;
     public bool Activate = true;
     public override string Tag => "cat";

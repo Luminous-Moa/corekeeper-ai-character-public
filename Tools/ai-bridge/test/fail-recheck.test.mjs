@@ -12,7 +12,13 @@ import { fileURLToPath } from 'node:url';
 import { MemIndex, FileStore, readFarmPlots, actOf } from '../memstore.mjs';
 import { actText } from '../memrender.mjs';
 import { DbIndex } from '../memstore-db.mjs';
-import { answerSteps, planSteps, sameWork, inWhere, readRecords, records, staleOf, hostChain, failGroups, plotSet, present, stripFarmTileFails, factsText, reaskText, REASK_END, keptPlace, createFailRecheck, readWayMemory, isPersistentFail, resultHostChain, when, OFF_FILE, LOG_FILE } from '../fail-recheck.mjs';
+import { assemble } from '../assemble.mjs';
+import { createSelector, readSideBundle } from '../select.mjs';
+import { createFront } from '../front.mjs';
+import { runQueries, contextOf } from '../memory.mjs';
+import { goalFacts, eventsFacts } from './report-fixture.mjs';
+import { briefRawOf } from './assemble-drive.mjs';
+import { answerSteps, planSteps, sameWork, inWhere, readRecords, records, staleOf, hostChain, failGroups, plotSet, collectShown, isGroupShown, renderFacts, factsText, reaskText, REASK_END, keptPlace, createFailRecheck, readWayMemory, isPersistentFail, resultHostChain, when, OFF_FILE, LOG_FILE } from '../fail-recheck.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 let fails = 0, checks = 0;
@@ -73,7 +79,9 @@ console.log('1. (a) the recorded case: HeartBerrySeed on the Crystal plots, the 
   const answer = { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm', count: 20 }, say: '원기베리 심을게!' };
   const re = reaskText(answer, text);
   ok(re.startsWith(`\n너의 앞선 답: ${JSON.stringify(answer)}\n지난 실패 사실`) && re.endsWith(REASK_END) && REASK_END.includes('say·order·standing·direction·project'), 'the re-ask: the first answer, the facts, then "write the whole answer again" with the lasting fields');
-  ok(present(text, farm[0]), 'the facts block itself counts as present (a carried block makes the next decision not ask)');
+  const rendered = renderFacts(farm, { store, nowSec: 1795868209 + 3 * 86400, hostName: '1', world: 'w0a', member: 'claude' });
+  ok(rendered.text === text && isGroupShown(collectShown({ world: 'w0a', member: 'claude', carriedRefs: rendered.refs }), farm[0], { world: 'w0a', member: 'claude' }),
+    'renderFacts emits structured exposure refs for the carried block (next decision does not re-ask)');
 }
 
 console.log('2. steps and the same work (i)');
@@ -178,9 +186,11 @@ console.log('5. the chain\'s conditions (f)(g), the same words twice, unresolved
     const gg = failGroups(st, step('plant', 'SeedA', 'farm'), { plots: FIELD });
     const t = factsText(gg, { store: st, nowSec: 1_800_000_100, hostName: 'Lu' });
     const fixedLines = t.split('\n').filter((l) => l.includes('바로잡아 성공으로 이어진 말'));
+    const rendered = renderFacts(gg, { store: st, nowSec: 1_800_000_100, hostName: 'Lu', world: 'w0a', member: 'claude' });
+    const shownTwo = collectShown({ world: 'w0a', member: 'claude', carriedRefs: rendered.refs });
     ok(gg.length === 2 && gg.every((g) => g.chain.fixed) && t.includes('땅이 맞지 않아 뺀 칸: (0,0) (1,0) (2,0), 모두 Crystal.') && t.includes('땅이 맞지 않아 뺀 칸: 위 기록과 같은 칸 2칸, 모두 Crystal.')
-      && fixedLines.length === 2 && fixedLines[0].includes('→ 완료: rect:5,5,6,6에서 4칸 심음') && fixedLines[1] === '  · 바로잡아 성공으로 이어진 말: 위 기록에 적은 보고 3의 말과 같음.' && gg.every((g) => present(t, g)),
-      'the same tiles and words in two groups: written once, the later group names them as the earlier (still present for both)', t);
+      && fixedLines.length === 2 && fixedLines[0].includes('→ 완료: rect:5,5,6,6에서 4칸 심음') && fixedLines[1] === '  · 바로잡아 성공으로 이어진 말: 위 기록에 적은 보고 3의 말과 같음.' && gg.every((g) => isGroupShown(shownTwo, g, { world: 'w0a', member: 'claude' })),
+      'the same tiles and words in two groups: written once, the later group names them as the earlier (both backed by structured refs)', t);
   }
   // the earlier group told some tiles only as "외 n칸": the later counts as "같은" only the tiles it showed by coordinates; a changed
   // ground the earlier group told is named as that one, not left out
@@ -236,23 +246,41 @@ console.log('5. the chain\'s conditions (f)(g), the same words twice, unresolved
     'no words: the same work done elsewhere after the failure is told');
 }
 
-console.log('6. already in the prompt');
+console.log('6. structured prompt exposure (collectShown / isGroupShown)');
 {
   const crystal = [[0, 0, 'Crystal'], [1, 0, 'Crystal']];
-  const st = storeOf([gs('s1.1', 'farm:SeedA', { mode: 'plant', where: 'farm' }), rangeFail('s1.1', 'farm', crystal), ge('s1.1', 'farm:SeedA', 'replaced'), gs('s1.4', 'gather:Wood')]);
+  const st = storeOf([
+    gs('s1.1', 'farm:SeedA', { mode: 'plant', where: 'farm' }),
+    rangeFail('s1.1', 'farm', crystal),
+    ge('s1.1', 'farm:SeedA', 'replaced'),
+    gs('s1.2', 'farm:SeedA', { mode: 'plant', where: 'farm' }),
+    rangeFail('s1.2', 'farm', crystal),
+    ge('s1.2', 'farm:SeedA', 'replaced'),
+    gs('s1.4', 'gather:Wood'),
+  ]);
   const g = failGroups(st, step('plant', 'SeedA', 'farm'), { plots: FIELD })[0];
-  ok(present('… 씨앗 심기 SeedA · 공용 밭: 범위 안 심을 빈 칸 0(빈 칸 7, 씨앗 가방 3, 빈 칸 7칸은 Crystal — SeedA는 Dirt에서만 자람) …', g), 'a range failure: its words\' head (numbers aside), its item and its ground in the report');
-  ok(!present('범위 안 심을 빈 칸 0(빈 칸 7) SeedB Crystal', g), 'another seed\'s "심을 빈 칸 0" is not this failure');
-  ok(!present('범위 안 심을 빈 칸 0 SeedA CrystalWall', g) && !present('범위 안 심을 빈 칸 0 SeedA Crystals', g), 'the ground name as a whole word (검수-2 사소-6: CrystalWall, Crystals are not Crystal)');
-  ok(!present('범위 안 심을 빈 칸 0 SeedAB Crystal', g), 'the item name as a whole word');
-  const tg = { fails: [{ row: { target: { type: 'tile' }, why: '눌러도 칸 상태가 바뀌지 않음', state: { tileset: 'Crystal' } }, live: [[-6, -10, 'Crystal']] }] };
-  ok(present('(-6,-10) 눌러도 칸 상태가 바뀌지 않음 Crystal', tg) && present('tile:-6,-10 … 눌러도 칸 상태가 바뀌 … Crystal', tg) && present('칸 -6,-10: 눌러도 칸 상태가 바뀌지 않음(땅 Crystal)', tg), 'a tile failure: the tile in any of its three forms, the words\' first 12 letters, the ground');
-  ok(!present('(-6,-100) 눌러도 칸 상태가 바뀌지 않음 Crystal', tg) && !present('(-6,-10) 눌러도 칸 상태가 바뀌지 않음 Dirt', tg), 'another tile or another ground is not it');
-}
-
-{
-  const tg = { fails: [{ row: { target: { type: 'area', where: 'farm' }, act: 'farm.water', item: '', why: '물뿌리개 없음', state: {} }, live: [] }] };
-  ok(present('물 주기 · 공용 밭: 물뿌리개 없음. 밭: … farm.water', tg) && !present('물 주기 · 공용 밭(farm): 범위 안 물 안 준 칸 0 farm.water', tg), 'a range failure with no tile left out: its whole words, not only the where (farm is in every farm report)');
+  const oldId = g.fails[0].row.id, latestId = g.fails.at(-1).row.id;
+  ok(oldId !== latestId && oldId > 0 && latestId > oldId, 'group has older and latest act IDs');
+  for (const [label, shown] of [
+    ['report', collectShown({ world: 'w0a', member: 'claude', reportRefs: [{ id: latestId }] })],
+    ['pf', collectShown({ world: 'w0a', member: 'claude', pfRefs: [{ id: latestId }] })],
+    ['front', collectShown({ world: 'w0a', member: 'claude', frontRefs: [{ id: latestId }] })],
+    ['carried', collectShown({ world: 'w0a', member: 'claude', carriedRefs: [{ id: latestId, world: 'w0a', member: 'claude' }] })],
+    ['sent recall round', collectShown({ world: 'w0a', member: 'claude', rounds: [{ sent: true, failRefs: [{ id: latestId }] }] })],
+  ]) {
+    ok(isGroupShown(shown, g, { world: 'w0a', member: 'claude' }), `latest act id exposed via ${label} marks group seen`);
+  }
+  ok(!isGroupShown(null, g, { world: 'w0a', member: 'claude' }), 'missing shown object fails closed');
+  ok(!isGroupShown(collectShown({ world: 'w0a', member: 'claude', reportRefs: [{ id: oldId }] }), g, { world: 'w0a', member: 'claude' }),
+    'older act ID with identical cause does not hide newer failure');
+  ok(!isGroupShown(collectShown({ world: 'w0a', member: 'claude', rounds: [{ sent: false, failRefs: [{ id: latestId }] }] }), g, { world: 'w0a', member: 'claude' }),
+    'unsent recall round does not count as exposed');
+  ok(!isGroupShown(collectShown({ world: 'w0a', member: 'gpt', reportRefs: [{ id: latestId }] }), g, { world: 'w0a', member: 'claude' })
+    && !isGroupShown(collectShown({ world: 'other', member: 'claude', reportRefs: [{ id: latestId }] }), g, { world: 'w0a', member: 'claude' })
+    && !isGroupShown(collectShown({ world: 'w0a', member: 'claude', carriedRefs: [{ id: latestId, world: 'w0a', member: 'gpt' }] }), g, { world: 'w0a', member: 'claude' }),
+    'wrong world or member never suppresses re-ask');
+  ok(!isGroupShown(collectShown({ world: 'w0a', member: 'claude', reportRefs: [null, {}, { id: 0 }, { id: -1 }, { id: String(latestId) }, { id: 1.5 }] }), g, { world: 'w0a', member: 'claude' }),
+    'malformed or non-positive act IDs are rejected');
 }
 
 console.log('7. the act rows and the recall line (j)');
@@ -290,14 +318,14 @@ function caseCtx() {
 }
 const FIRST = { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm', count: 20 }, say: '원기베리 심을게!', standing: [{ text: '농사 맡기' }] };
 const SECOND = { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'rect:-18,-5,-12,1', count: 18 }, say: '흙 밭에 심을게!', standing: [{ text: '농사 맡기' }] };
-async function decide({ noPathLive, first = FIRST, reply = SECOND, chatOk = true, p90 = 10, deadlineMs = 120000, aborted = () => false, fr = null, logsDir = path.join(TMP, 'logs'), baseTurn = '보고 …', ctx = caseCtx(), member = 'claude', rounds = [] } = {}) {
+async function decide({ noPathLive, first = FIRST, reply = SECOND, chatOk = true, p90 = 10, deadlineMs = 120000, aborted = () => false, fr = null, logsDir = path.join(TMP, 'logs'), baseTurn = '보고 …', ctx = caseCtx(), member = 'claude', rounds = [], shown = null } = {}) {
   fs.mkdirSync(logsDir, { recursive: true });
   fr = fr || createFailRecheck({ logsDir });
   const loop = { answer: { ...first }, last: { ok: true, text: JSON.stringify(first) }, calls: [{ ok: true, ms: 5000 }], rounds, prefetch: null };
   const turns = [];
   const chat = async (turn, sec) => { turns.push({ turn, sec }); return chatOk ? { ok: true, text: typeof reply === 'string' ? reply : JSON.stringify(reply), ms: 6000 } : { ok: false, text: '', ms: 1, detail: 'cli down' }; };
   const t0 = Date.now();
-  const h = fr.on(member) ? await fr.run({ noPathLive, loop, chat, baseTurn, budget: 2, recvAt: t0, deadlineMs, p90Sec: p90, aborted, member, world: 'w0a', key: `w0a/${member}`, ctx, reportId: 20, trigger: 'action_replan', hostName: '1' }) : null;
+  const h = fr.on(member) ? await fr.run({ noPathLive, loop, chat, baseTurn, budget: 2, recvAt: t0, deadlineMs, p90Sec: p90, aborted, member, world: 'w0a', key: `w0a/${member}`, ctx, reportId: 20, trigger: 'action_replan', hostName: '1', shown }) : null;
   return { h, loop, turns, fr, logsDir };
 }
 {
@@ -308,7 +336,17 @@ async function decide({ noPathLive, first = FIRST, reply = SECOND, chatOk = true
   ok(h.facts && !h.facts.includes('너의 앞선 답') && !h.facts.includes(REASK_END) && h.facts.startsWith('지난 실패 사실'), '(k) the role check\'s turn gets the facts block only (no second "앞선 답")');
   const b = h.done(true);
   ok(b.groups === 1 && b.reasked && b.reask_ok && b.changed === true && b.kept_place === false && b.facts_chars > 100 && typeof b.find_ms === 'number', 'plan.jsonl\'s fail_recheck: groups, reasked, changed, kept_place, facts chars, find ms', JSON.stringify(b));
-  const line = JSON.parse(fs.readFileSync(path.join(logsDir, LOG_FILE), 'utf8').trim().split('\n').pop());
+  const lastLog = () => JSON.parse(fs.readFileSync(path.join(logsDir, LOG_FILE), 'utf8').trim().split('\n').pop());
+  const line = lastLog();
+  ok(!('reask_answer' in line), 'the raw second answer is absent by default');
+  const diagnostic = await decide({ fr: createFailRecheck({ logsDir, logAnswer: () => true }) });
+  diagnostic.h.done(true);
+  ok(lastLog().reask_answer === JSON.stringify(SECOND).slice(0, 2000), 'diagnostics record the second answer');
+  const throwing = await decide({ fr: createFailRecheck({ logsDir, logAnswer: () => { throw new Error('diag boom'); } }) });
+  throwing.h.done(true);
+  const logged = lastLog();
+  ok(throwing.loop.answer.goal.where === SECOND.goal.where && logged.reask_ok === true && !('error' in logged) && !('reask_answer' in logged),
+    'a diagnostic exception leaves the second answer in place without logging it or reporting an error');
   ok(line.groups[0].chain.fixed === 113 && line.groups[0].runs[0] === 'e189d933.102' && line.first.goal.where === 'farm' && line.final.goal.where === 'rect:-18,-5,-12,1' && line.asked_groups.length === 1 && line.went === true,
     'logs/fail-recheck.jsonl: the groups (runs, chain), the first and final goal / plan, asked groups (R4: counted per group from these lines)', JSON.stringify(line).slice(0, 400));
   const same = await decide({ reply: FIRST });
@@ -333,10 +371,19 @@ console.log('9. not asked');
   await none({ ctx: null }, 'no memory context: not asked');
   await none({ fr: createFailRecheck({ on: () => false }) }, 'switched off (config / fail-recheck.off): nothing');
   await none({ fr: createFailRecheck({ members: ['gpt'] }) }, 'a member left out of failRecheck.members: nothing');
-  const pre = await decide({ baseTurn: '보고: 씨앗 심기 HeartBerrySeed · 공용 밭: 범위 안 심을 빈 칸 0(빈 칸 6, 씨앗 가방 20, 빈 칸 6칸은 Crystal — HeartBerrySeed는 Dirt·Grass에서만 자람)' });
-  ok(pre.h && pre.turns.length === 0 && pre.h.done(true).not_asked === 'present', 'the fact already in this prompt (the report\'s stop words): not asked, logged as present');
-  const inRecall = await decide({ rounds: [{ request: [{ q: 'about', target: 'HeartBerrySeed' }], result: '[e:1021] … farm.plant HeartBerrySeed 막힘 (where farm) — 범위 안 심을 빈 칸 0 · 뺀 칸 6(Crystal)' }] });
-  ok(inRecall.h && inRecall.turns.length === 0, 'the recall result of this decision (the act line) counts as in the prompt');
+  const caseActId = failGroups(caseStore(), step('plant', 'HeartBerrySeed', 'farm'), { plots: CASE_PLOTS })[0].fails.at(-1).row.id;
+  const textOnly = await decide({ baseTurn: '보고: 씨앗 심기 HeartBerrySeed · 공용 밭: 범위 안 심을 빈 칸 0(빈 칸 6, 씨앗 가방 20, 빈 칸 6칸은 Crystal — HeartBerrySeed는 Dirt·Grass에서만 자람)' });
+  ok(textOnly.h && textOnly.turns.length === 1, 'text alone without structured exposure ref still re-asks');
+  const pre = await decide({ shown: collectShown({ world: 'w0a', member: 'claude', reportRefs: [{ id: caseActId }, { id: caseActId }] }) });
+  ok(pre.h && pre.turns.length === 0 && pre.h.done(true).not_asked === 'present' && pre.h.log.present === 1,
+    'structured report fail_refs marks failure present once (duplicate exposure counted once)');
+  const unsentRecall = await decide({ rounds: [{ request: [{ q: 'about', target: 'HeartBerrySeed' }], result: `[e:${caseActId}] …`, sent: false, failRefs: [{ id: caseActId }] }],
+    shown: collectShown({ world: 'w0a', member: 'claude', rounds: [{ sent: false, failRefs: [{ id: caseActId }] }] }) });
+  ok(unsentRecall.h && unsentRecall.turns.length === 1, 'unsent recall round does not suppress re-ask');
+  const sentRounds = [{ request: [{ q: 'about', target: 'HeartBerrySeed' }], result: `[e:${caseActId}] …`, sent: true, failRefs: [{ id: caseActId }] }];
+  const inRecall = await decide({ rounds: sentRounds, shown: collectShown({ world: 'w0a', member: 'claude', rounds: sentRounds }) });
+  ok(inRecall.h && inRecall.turns.length === 0 && inRecall.h.done(true).not_asked === 'present',
+    'sent recall round with structured failRefs counts as exposed');
 }
 
 console.log('10. no time, a bad second answer, the mod gone');
@@ -344,18 +391,20 @@ console.log('10. no time, a bad second answer, the mod gone');
   const fr = createFailRecheck({ logsDir: path.join(TMP, 'logs-carry') });
   const slow = await decide({ fr, p90: 70, deadlineMs: 60000 });
   ok(slow.turns.length === 0 && slow.loop.answer.goal.where === 'farm' && slow.h.done(true).not_asked === 'no_time', 'no time for one more call (lastCallSec < p90): the first answer stays');
-  const carried = fr.carried('w0a/claude');
-  ok(carried.startsWith('지난 판단에서 묻지 못한 지난 실패 사실') && carried.includes('바로잡아 성공으로 이어진 말') && fr.carried('w0a/claude') === '', 'the facts go to the member\'s next turn, once');
-  const next = await decide({ fr, baseTurn: `보고 …\n\n${carried}` });
-  ok(next.h && next.turns.length === 0 && next.h.done(true).not_asked === 'present', 'the next decision with the carried block: present, not asked again');
+  const carried = fr.takeCarried('w0a/claude');
+  ok(carried.text.startsWith('지난 판단에서 묻지 못한 지난 실패 사실') && carried.text.includes('바로잡아 성공으로 이어진 말') && carried.refs.length === 1 && fr.takeCarried('w0a/claude').text === '', 'the facts and refs go to the member\'s next turn, once');
+  const nextTextOnly = await decide({ fr, baseTurn: `보고 …\n\n${carried.text}` });
+  ok(nextTextOnly.h && nextTextOnly.turns.length === 1, 'carried text alone without structured carriedRefs still re-asks');
+  const next = await decide({ fr, baseTurn: `보고 …\n\n${carried.text}`, shown: collectShown({ world: 'w0a', member: 'claude', carriedRefs: carried.refs }) });
+  ok(next.h && next.turns.length === 0 && next.h.done(true).not_asked === 'present', 'the next decision with carried refs: present, not asked again');
   let t = 0; const old = createFailRecheck({ logsDir: path.join(TMP, 'logs-ttl'), now: () => Date.now() + t });
   await decide({ fr: old, p90: 70, deadlineMs: 60000 }); t = 31 * 60000;
-  ok(old.carried('w0a/claude') === '', 'a carried block older than 30 minutes is dropped');
+  ok(old.takeCarried('w0a/claude').text === '', 'a carried block older than 30 minutes is dropped');
   for (const [reply, what] of [['{"decision":"recall","recall":[{"q":"about","target":"x"}]}', 'a recall'], ['not json', 'no JSON'], ['{"decision":"set","goal":{"do":"farm","mode":"dig"}}', 'an answer the shape check refuses']]) {
     const fr2 = createFailRecheck({ logsDir: path.join(TMP, 'logs-bad') });
     const r = await decide({ fr: fr2, reply });
     const b = r.h.done(true);
-    ok(r.turns.length === 1 && r.loop.answer.goal.where === 'farm' && b.reask_ok === false && b.next_turn && fr2.carried('w0a/claude').includes('지난 실패'), `${what} as the second answer: the first stays, the facts go to the next turn`);
+    ok(r.turns.length === 1 && r.loop.answer.goal.where === 'farm' && b.reask_ok === false && b.next_turn && fr2.takeCarried('w0a/claude').text.includes('지난 실패'), `${what} as the second answer: the first stays, the facts go to the next turn`);
   }
   const cli = await decide({ chatOk: false });
   ok(cli.loop.answer.goal.where === 'farm' && cli.h.done(true).reask_ok === false, 'the second call failed: the first answer stays');
@@ -469,27 +518,191 @@ console.log('13. persistent-only reask, designated coord reask, way-memory.json 
     released: [false, false], releasedUnix: [0, 0], releasedBy: ['', ''],
   }));
   const gSup = failGroups(emptyEvStore, step('plant', 'SeedA', 'rect:0,0,9,9'), { plots: plotSet([{ x: 3, y: 4 }, { x: 7, y: 8 }]) });
-  const tSup = factsText(gSup, { store: emptyEvStore, nowSec: 1_800_000_050 });
+  const rSup = renderFacts(gSup, { store: emptyEvStore, nowSec: 1_800_000_050, world: 'w0a', member: 'claude', carried: true });
+  const shownSup = collectShown({ world: 'w0a', member: 'claude', carriedRefs: rSup.refs });
   ok(gSup.length === 2 && gSup.every((g) => g.first === -1 && g.chain.fixed === null && g.chain.open.length === 0)
-    && gSup[0].tiles[0][2] === 'Crystal' && gSup.every((g) => present(tSup, g)),
-    'way-memory.json standalone supplementation (0 act events): GroundMismatch + NoStand groups built cleanly, first=-1 safe, present() ok', tSup);
+    && gSup[0].tiles[0][2] === 'Crystal' && rSup.refs.length === 2
+    && gSup.every((g) => isGroupShown(shownSup, g, { world: 'w0a', member: 'claude' })),
+    'way-memory.json standalone supplementation (0 act events): GroundMismatch + NoStand carry refs match cleanly', rSup.text);
 
-  // 13e. resultHostChain: attaches on blocked farm report (PlanStep.Text, standalone Korean AIGoalText, and transient failure), empty when no chain
+  // 13d-2. N14 / T12: act-less way-memory carry (single & multi-row, same-second tie, cut behind 외 n칸, update, release)
+  const wmStepGoal = { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'SeedA', where: 'rect:0,0,9,9', count: 5 } };
+  const writeRawWM = (dir, obj) => fs.writeFileSync(path.join(dir, 'way-memory.json'), JSON.stringify(obj));
+  const wmCarryStore = storeOf([gs('s1.1', 'gather:Wood'), ge('s1.1', 'gather:Wood', 'completed')], [[1, 1], [2, 1], [3, 1], [4, 1], [5, 1]]);
+  // Multi-row same-second tie: id=10 (3 tiles) and id=12 (2 tiles, higher id wins latest, tiles 4th & 5th fall behind 외 2칸)
+  writeRawWM(wmCarryStore.dir, {
+    version: 1, nextId: 20,
+    id: [10, 12], kind: [2, 2], x: [1, 4], y: [1, 1], reason: [22, 22], sub: ['SeedA', 'SeedA'],
+    groundN: [3, 2], ground: [1, 1, 13, 2, 1, 13, 3, 1, 13, 4, 1, 13, 5, 1, 13],
+    blocks: ['Crystal 땅', 'Crystal 땅'], words: ['', ''],
+    firstUnix: [1_800_000_000, 1_800_000_000], lastUnix: [1_800_000_010, 1_800_000_010], count: [1, 1],
+    released: [false, false], releasedUnix: [0, 0], releasedBy: ['', ''],
+  });
+  const frWmCut = createFailRecheck({ logsDir: path.join(TMP, 'logs-wm-cut') });
+  const cutRes = await decide({ fr: frWmCut, ctx: { store: wmCarryStore, recvAt: 1_800_000_050_000 }, first: wmStepGoal, reply: wmStepGoal, deadlineMs: 1 });
+  const cutCarried = frWmCut.takeCarried('w0a/claude');
+  const cutNext = await decide({ fr: frWmCut, ctx: { store: wmCarryStore, recvAt: 1_800_000_060_000 }, first: wmStepGoal, reply: wmStepGoal,
+    shown: collectShown({ world: 'w0a', member: 'claude', carriedRefs: cutCarried.refs }) });
+  ok(cutRes.h?.log.not_asked === 'no_time' && cutCarried.text.includes('외 2칸') && cutCarried.refs.length === 0 && cutNext.turns.length === 1,
+    'N14: when latest contributing row tiles are all hidden behind 외 n칸, no wm ref is emitted and next decision re-asks');
+
+  // Latest row (id=12) has 2 tiles, first one (4,1) is within the 3 listed tiles -> ref carries only (4,1)
+  writeRawWM(wmCarryStore.dir, {
+    version: 1, nextId: 20,
+    id: [10, 12], kind: [2, 2], x: [1, 4], y: [1, 1], reason: [22, 22], sub: ['SeedA', 'SeedA'],
+    groundN: [2, 2], ground: [1, 1, 13, 2, 1, 13, 4, 1, 13, 5, 1, 13],
+    blocks: ['Crystal 땅', 'Crystal 땅'], words: ['', ''],
+    firstUnix: [1_800_000_000, 1_800_000_000], lastUnix: [1_800_000_010, 1_800_000_010], count: [1, 1],
+    released: [false, false], releasedUnix: [0, 0], releasedBy: ['', ''],
+  });
+  const frWmOk = createFailRecheck({ logsDir: path.join(TMP, 'logs-wm-ok') });
+  // Bad 2nd answer triggers carry
+  await decide({ fr: frWmOk, ctx: { store: wmCarryStore, recvAt: 1_800_000_050_000 }, first: wmStepGoal, reply: 'not json' });
+  const okCarried = frWmOk.takeCarried('w0a/claude');
+  const wmShown = collectShown({ world: 'w0a', member: 'claude', carriedRefs: okCarried.refs });
+  const wmSame = await decide({ fr: frWmOk, ctx: { store: wmCarryStore, recvAt: 1_800_000_060_000 }, first: wmStepGoal, reply: wmStepGoal, shown: wmShown });
+  ok(okCarried.refs.length === 1 && okCarried.refs[0].wm?.id === 'wm:12' && okCarried.refs[0].wm.tiles.length === 1 && okCarried.refs[0].wm.tiles[0][0] === 4
+    && wmSame.turns.length === 0 && wmSame.h?.log.not_asked === 'present',
+    'N14: carried wm:<id> ref with shown contributing tile suppresses duplicate re-ask on next decision');
+  // Same second count bump (count 1 -> 2) invalidates old carried ref
+  writeRawWM(wmCarryStore.dir, {
+    version: 1, nextId: 20,
+    id: [10, 12], kind: [2, 2], x: [1, 4], y: [1, 1], reason: [22, 22], sub: ['SeedA', 'SeedA'],
+    groundN: [2, 2], ground: [1, 1, 13, 2, 1, 13, 4, 1, 13, 5, 1, 13],
+    blocks: ['Crystal 땅', 'Crystal 땅'], words: ['', ''],
+    firstUnix: [1_800_000_000, 1_800_000_000], lastUnix: [1_800_000_010, 1_800_000_010], count: [1, 2],
+    released: [false, false], releasedUnix: [0, 0], releasedBy: ['', ''],
+  });
+  const wmBumped = await decide({ fr: frWmOk, ctx: { store: wmCarryStore, recvAt: 1_800_000_060_000 }, first: wmStepGoal, reply: wmStepGoal, shown: wmShown });
+  ok(wmBumped.turns.length === 1, 'N14: same-second count update on wm row prevents stale carried ref from suppressing');
+  // Only previously hidden tile (5,1) left on id=12 -> old ref (which only showed (4,1)) does not suppress
+  writeRawWM(wmCarryStore.dir, {
+    version: 1, nextId: 20,
+    id: [10, 12], kind: [2, 2], x: [1, 5], y: [1, 1], reason: [22, 22], sub: ['SeedA', 'SeedA'],
+    groundN: [2, 1], ground: [1, 1, 13, 2, 1, 13, 5, 1, 13],
+    blocks: ['Crystal 땅', 'Crystal 땅'], words: ['', ''],
+    firstUnix: [1_800_000_000, 1_800_000_000], lastUnix: [1_800_000_010, 1_800_000_010], count: [1, 1],
+    released: [false, false], releasedUnix: [0, 0], releasedBy: ['', ''],
+  });
+  const wmOnlyHidden = await decide({ fr: frWmOk, ctx: { store: wmCarryStore, recvAt: 1_800_000_060_000 }, first: wmStepGoal, reply: wmStepGoal, shown: wmShown });
+  ok(wmOnlyHidden.turns.length === 1, 'N14: when only previously hidden tile remains, old carried wm ref does not suppress');
+  // Released rows -> 0 groups, 0 re-asks
+  writeRawWM(wmCarryStore.dir, {
+    version: 1, nextId: 20,
+    id: [10, 12], kind: [2, 2], x: [1, 5], y: [1, 1], reason: [22, 22], sub: ['SeedA', 'SeedA'],
+    groundN: [2, 1], ground: [1, 1, 13, 2, 1, 13, 5, 1, 13],
+    blocks: ['Crystal 땅', 'Crystal 땅'], words: ['', ''],
+    firstUnix: [1_800_000_000, 1_800_000_000], lastUnix: [1_800_000_010, 1_800_000_010], count: [1, 1],
+    released: [true, true], releasedUnix: [1_800_000_055, 1_800_000_055], releasedBy: ['ground', 'ground'],
+  });
+  const wmReleased = await decide({ fr: frWmOk, ctx: { store: wmCarryStore, recvAt: 1_800_000_060_000 }, first: wmStepGoal, reply: wmStepGoal });
+  ok(wmReleased.h === null && wmReleased.turns.length === 0, 'N14: released way-memory rows produce no re-ask');
+
+  // 13d-3. Numeric Act 4th tile pushed behind 외 1칸 must NOT emit carried ref -> next decision re-asks once
+  const numCutEvents = [1, 2, 3, 4].flatMap((x) => [
+    gs(`nc.${x}`, 'farm:SeedA', { mode: 'plant', where: 'farm' }),
+    { kind: 'act', run: `nc.${x}`, d: { v: 1, act: 'farm.plant', key: 'farm:SeedA', item: 'SeedA', step_item: 'SeedA', res: 'fail',
+      target: { type: 'tile', name: '심을 칸', where: 'farm' }, tile: [x, 1], state: { tileset: 'Dirt', dug: true }, why: '옆에 설 칸 없음', why_code: 'no_reach' } },
+    ge(`nc.${x}`, 'farm:SeedA', 'blocked', { mode: 'plant', where: 'farm' }),
+  ]);
+  const numCutStore = storeOf(numCutEvents, [[1, 1], [2, 1], [3, 1], [4, 1]]);
+  writeRawWM(numCutStore.dir, {
+    version: 1, nextId: 10,
+    id: [1, 2, 3, 4], kind: [2, 2, 2, 2], x: [1, 2, 3, 4], y: [1, 1, 1, 1], reason: [23, 23, 23, 23], sub: ['', '', '', ''],
+    blocks: ['옆에 설 칸 없음', '옆에 설 칸 없음', '옆에 설 칸 없음', '옆에 설 칸 없음'], words: ['', '', '', ''],
+    firstUnix: [1_800_000_000, 1_800_000_000, 1_800_000_000, 1_800_000_000], lastUnix: [1_800_000_010, 1_800_000_011, 1_800_000_012, 1_800_000_013],
+    count: [1, 1, 1, 1], released: [false, false, false, false], releasedUnix: [0, 0, 0, 0], releasedBy: ['', '', '', ''],
+  });
+  const numCutGoal = { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'SeedA', where: 'farm', count: 4 } };
+  const frNumCut = createFailRecheck({ logsDir: path.join(TMP, 'logs-num-cut') });
+  const ncRes = await decide({ fr: frNumCut, ctx: { store: numCutStore, recvAt: 1_800_000_050_000 }, first: numCutGoal, reply: numCutGoal, deadlineMs: 1 });
+  const ncCarried = frNumCut.takeCarried('w0a/claude');
+  const ncNext = await decide({ fr: frNumCut, ctx: { store: numCutStore, recvAt: 1_800_000_060_000 }, first: numCutGoal, reply: numCutGoal,
+    shown: collectShown({ world: 'w0a', member: 'claude', carriedRefs: ncCarried.refs }) });
+  ok(ncRes.h?.log.not_asked === 'no_time' && ncCarried.text.includes('외 1칸') && !ncCarried.text.includes('(4,1)')
+    && ncCarried.refs.length === 0 && ncNext.turns.length === 1,
+    'numeric Act with latest 4th tile hidden behind 외 1칸 emits no carried ref and re-asks once next turn', JSON.stringify({ ncCarried, turns: ncNext.turns.length }));
+
+  // 13d-4. Ambiguous back-reference ("위 기록과 같은 칸 1칸" when earlier row printed 2 tiles) must NOT emit wm ref; unique 1-of-1 DOES emit
+  const ambigStore = storeOf([
+    gs('am.1', 'farm:SeedB', { mode: 'plant', where: 'rect:0,0,9,9' }),
+    rangeFail('am.1', 'rect:0,0,9,9', [[1, 1, 'Crystal'], [2, 1, 'Crystal']], { item: 'SeedB', step_item: 'SeedB' }),
+    ge('am.1', 'farm:SeedB', 'blocked', { mode: 'plant', where: 'rect:0,0,9,9' }),
+  ], [[1, 1], [2, 1]]);
+  writeRawWM(ambigStore.dir, {
+    version: 1, nextId: 10,
+    id: [5], kind: [2], x: [1], y: [1], reason: [22], sub: ['SeedA'],
+    groundN: [1], ground: [1, 1, 13], blocks: ['Crystal 땅'], words: [''],
+    firstUnix: [1_800_000_000], lastUnix: [1_800_000_010], count: [1],
+    released: [false], releasedUnix: [0], releasedBy: [''],
+  });
+  const ambigPlan = {
+    decision: 'set',
+    plan: [
+      { do: 'farm', mode: 'plant', item: 'SeedB', where: 'rect:0,0,9,9', count: 2 },
+      { do: 'farm', mode: 'plant', item: 'SeedA', where: 'rect:0,0,9,9', count: 2 },
+    ],
+  };
+  const frAmbig = createFailRecheck({ logsDir: path.join(TMP, 'logs-wm-ambig') });
+  await decide({ fr: frAmbig, ctx: { store: ambigStore, recvAt: 1_800_000_050_000 }, first: ambigPlan, reply: ambigPlan, deadlineMs: 1 });
+  const ambigCarried = frAmbig.takeCarried('w0a/claude');
+  const seedAGoal = { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'SeedA', where: 'rect:0,0,9,9', count: 2 } };
+  const ambigNext = await decide({ fr: frAmbig, ctx: { store: ambigStore, recvAt: 1_800_000_060_000 }, first: seedAGoal, reply: seedAGoal,
+    shown: collectShown({ world: 'w0a', member: 'claude', carriedRefs: ambigCarried.refs }) });
+  ok(ambigCarried.text.includes('(1,1) (2,1)') && ambigCarried.text.includes('위 기록과 같은 칸 1칸')
+    && !ambigCarried.refs.some((r) => r.wm) && ambigNext.turns.length === 1,
+    'ambiguous back-reference (1 of 2 earlier tiles) emits no wm ref and next decision re-asks once', JSON.stringify({ ambigCarried, turns: ambigNext.turns.length }));
+
+  const uniqStore = storeOf([
+    gs('uq.1', 'farm:SeedB', { mode: 'plant', where: 'rect:0,0,9,9' }),
+    rangeFail('uq.1', 'rect:0,0,9,9', [[1, 1, 'Crystal']], { item: 'SeedB', step_item: 'SeedB' }),
+    ge('uq.1', 'farm:SeedB', 'blocked', { mode: 'plant', where: 'rect:0,0,9,9' }),
+  ], [[1, 1]]);
+  writeRawWM(uniqStore.dir, {
+    version: 1, nextId: 10,
+    id: [5], kind: [2], x: [1], y: [1], reason: [22], sub: ['SeedA'],
+    groundN: [1], ground: [1, 1, 13], blocks: ['Crystal 땅'], words: [''],
+    firstUnix: [1_800_000_000], lastUnix: [1_800_000_010], count: [1],
+    released: [false], releasedUnix: [0], releasedBy: [''],
+  });
+  const frUniq = createFailRecheck({ logsDir: path.join(TMP, 'logs-wm-uniq') });
+  await decide({ fr: frUniq, ctx: { store: uniqStore, recvAt: 1_800_000_050_000 }, first: ambigPlan, reply: ambigPlan, deadlineMs: 1 });
+  const uniqCarried = frUniq.takeCarried('w0a/claude');
+  const uniqNext = await decide({ fr: frUniq, ctx: { store: uniqStore, recvAt: 1_800_000_060_000 }, first: seedAGoal, reply: seedAGoal,
+    shown: collectShown({ world: 'w0a', member: 'claude', carriedRefs: uniqCarried.refs }) });
+  ok(uniqCarried.text.includes('위 기록과 같은 칸 1칸')
+    && uniqCarried.refs.some((r) => r.wm?.id === 'wm:5') && uniqNext.turns.length === 0 && uniqNext.h?.log.not_asked === 'present',
+    'unambiguous back-reference (1 of 1 earlier tile) keeps wm ref and suppresses duplicate re-ask', JSON.stringify({ uniqCarried, turns: uniqNext.turns.length }));
+
+  // 13e. resultHostChain: attaches on blocked farm report via goal_facts v6 (in_timeline === true), ignores flat text without goal_facts and skips in_timeline === false
   const cStore = caseStore();
   const rPlan = resultHostChain({
     store: cStore,
-    report: { why_ended: '막힘(된 칸 0/6) · 방금 — 안 된 칸 (-6,-10)', last_ended: { text: 'farm HeartBerrySeed rect:-7,-10,-5,-10 mode=plant' } },
-    goalFacts: { v: 5, now: null, last: { do: 'farm', item: 'HeartBerrySeed', mode: 'plant', slot: -1, answer_report: 0, ptr_pre: '', ptr_post: '', move_blocked: false, items: [] }, stopped: null, plan_now: null, recent_first: null, last_decision: null, plan: [], latest_order_id: 0, orders: [] },
+    report: { wake: { trigger: 'goal_stalled' }, timeline: [{ kind: 'step_end', ago_s: 0, step: 'farm HeartBerrySeed rect:-7,-10,-5,-10 mode=plant', outcome: 'blocked', basis: '안 된 칸 (-6,-10)' }] },
+    goalFacts: goalFacts({ last: { do: 'farm', item: 'HeartBerrySeed', mode: 'plant', where: 'rect:-7,-10,-5,-10', outcome: 'blocked', in_timeline: true, slot: -1, answer_report: 0, move_blocked: false, items: [] } }),
     nowSec: 1795868209 + 3 * 86400, hostName: '1',
   });
   const rSolo = resultHostChain({
     store: cStore,
-    report: { why_ended: '막힘(된 칸 0/6) · 방금', goal: { text: '밭 가꾸기(일구기·심기·물 주기·거두기) · mode=plant · item=HeartBerrySeed · where=rect:-6,-10,-5,-10' } },
+    report: { wake: { trigger: 'goal_stalled' }, timeline: [{ kind: 'step_end', ago_s: 0, goal: '밭 가꾸기 · mode=plant · item=HeartBerrySeed · where=rect:-6,-10,-5,-10', outcome: 'blocked' }] },
+    goalFacts: goalFacts({ last: { do: 'farm', item: 'HeartBerrySeed', mode: 'plant', where: 'rect:-6,-10,-5,-10', outcome: 'blocked', in_timeline: true, slot: -1, answer_report: 0, move_blocked: false, items: [] } }),
     nowSec: 1795868209 + 3 * 86400, hostName: '1',
   });
   const rDone = resultHostChain({
     store: cStore,
-    report: { why_ended: '완료(된 칸 6/6) · 방금', last_ended: { text: 'farm HeartBerrySeed rect:-7,-10,-5,-10 mode=plant' } },
+    report: { wake: { trigger: 'goal_done' }, timeline: [{ kind: 'step_end', ago_s: 0, step: 'farm HeartBerrySeed rect:-7,-10,-5,-10 mode=plant', outcome: 'completed' }] },
+    goalFacts: goalFacts({ last: { do: 'farm', item: 'HeartBerrySeed', mode: 'plant', where: 'rect:-7,-10,-5,-10', outcome: 'completed', in_timeline: true, slot: -1, answer_report: 0, move_blocked: false, items: [] } }),
+    nowSec: 1795868209 + 3 * 86400, hostName: '1',
+  });
+  const rNotInTimeline = resultHostChain({
+    store: cStore,
+    report: { wake: { trigger: 'periodic' }, timeline: [] },
+    goalFacts: goalFacts({ last: { do: 'farm', item: 'HeartBerrySeed', mode: 'plant', where: 'rect:-7,-10,-5,-10', outcome: 'blocked', in_timeline: false, slot: -1, answer_report: 0, move_blocked: false, items: [] } }),
+    nowSec: 1795868209 + 3 * 86400, hostName: '1',
+  });
+  const rNoFactsFlat = resultHostChain({
+    store: cStore,
+    report: { why_ended: '막힘(된 칸 0/6) · 방금 — 안 된 칸 (-6,-10)', last_ended: { text: 'farm HeartBerrySeed rect:-7,-10,-5,-10 mode=plant' } },
     nowSec: 1795868209 + 3 * 86400, hostName: '1',
   });
   // Transient tool failure with a host chain still attaches via resultHostChain (persistentOnly=false)
@@ -505,12 +718,15 @@ console.log('13. persistent-only reask, designated coord reask, way-memory.json 
   ], fieldTiles);
   const rTrans = resultHostChain({
     store: trChainStore,
-    report: { why_ended: '막힘 · 방금', last_ended: { text: 'farm SeedA farm mode=plant' } },
+    report: { wake: { trigger: 'goal_stalled' }, timeline: [{ kind: 'step_end', ago_s: 0, step: 'farm SeedA farm mode=plant', outcome: 'blocked' }] },
+    goalFacts: goalFacts({ last: { do: 'farm', item: 'SeedA', mode: 'plant', where: 'farm', outcome: 'blocked', in_timeline: true, slot: -1, answer_report: 0, move_blocked: false, items: [] } }),
     nowSec: 1_800_000_100, hostName: 'Lu',
   });
   ok(rPlan.includes('끝난 농사 막힘 결과와 이어진 호스트 말 사슬') && rPlan.includes('바로잡아 성공으로 이어진 말') && !rPlan.includes('[r:')
     && rSolo.includes('바로잡아 성공으로 이어진 말') && rDone === '' && rTrans.includes('바로잡아 성공으로 이어진 말'),
-    'resultHostChain: attaches for PlanStep, standalone Korean AIGoalText, and transient failure; empty for completed', [rPlan, rSolo, rTrans].join('\n---\n'));
+    'resultHostChain: attaches for blocked farm goal_facts v6 (plan, standalone, transient); empty for completed', [rPlan, rSolo, rTrans].join('\n---\n'));
+  ok(rNotInTimeline === '' && rNoFactsFlat === '',
+    'resultHostChain: stays empty when goal_facts.last.in_timeline === false or when only flat report text is given without goal_facts', JSON.stringify({ rNotInTimeline, rNoFactsFlat }));
 
   // 13f. when() matches clockRel and actText keeps full 60+ char reason without ellipsis truncation
   const nowS = new Date(2026, 11, 2, 12, 0, 0).getTime() / 1000;
@@ -546,7 +762,7 @@ console.log('13. persistent-only reask, designated coord reask, way-memory.json 
     'readWayMemory parses UTF-8 BOM-prefixed way-memory.json', bomRows);
 }
 
-console.log('14. #12 cutMore overflow resolution, actText no-duplicate tail, and P2-5 stripFarmTileFails cross-pin');
+console.log('14. #12 cutMore overflow resolution, actText no-duplicate tail, and tile_fails vs structured fail_refs');
 {
   // 14a. 25-tile GroundMismatch (21 listed + cutMore=4): all resolved in way-memory.json -> stale=true, unknownMore=0, failGroups=[]
   const cutTiles21 = [];
@@ -611,29 +827,31 @@ console.log('14. #12 cutMore overflow resolution, actText no-duplicate tail, and
   ok(dupLine.includes('(빈 칸 0)') && !dupLine.includes('· 칸 (3,4)') && dupLine.split('Crystal').length === 2,
     '#12 actText preserves (...) detail and avoids duplicate coord/ground tail', dupLine);
 
-  // 14f. P2-5 cross-pin: exact C# AIReportWorld.FarmField JSON with tile_fails stripped before present()
+  // 14f. FarmField cross-pin: tile_fails alone carries no fail_refs (re-asks); goal_facts.shown_fail_refs suppresses matching group only
   const csharpFarmField = '"farm":{"plots":4,"in_view":4,"empty":2,"growing":0,"dry":0,"ripe":0,"next_ripe_s":-1,"seeds":"없음","seeds_in_chests":0,"hoe":"None","water_can":"None","water_known":0,"tile_fails":"(12,-8) 씨앗 심기 HeartBerrySeed — 땅이 씨앗과 안 맞음(Crystal 땅, 1회, 2분 전); (13,-8) 씨앗 심기 — 옆에 설 칸 없음(1회, 2분 전)"}';
-  const turn0 = `이번 구간 보고(JSON):\n{"trigger":"periodic",${csharpFarmField},"events":[]}\n\n답은 JSON 하나만.`;
-  const gmGroup = {
-    fails: [{
-      row: { act: 'farm.plant', item: 'HeartBerrySeed', target: { type: 'area', where: 'farm' }, why: '땅이 씨앗과 안 맞음(Crystal)' },
-      live: [[12, -8, 'Crystal']],
-    }],
+  const csharpReport = JSON.parse(`{"wake":{"trigger":"periodic"},"timeline":[],"state":{"world":{${csharpFarmField}}}}`);
+  const gmGroup = { fails: [{ row: { id: 501, act: 'farm.plant', item: 'HeartBerrySeed', target: { type: 'area', where: 'farm' }, why: '땅이 씨앗과 안 맞음(Crystal)' }, live: [[12, -8, 'Crystal']] }] };
+  const nsGroup = { fails: [{ row: { id: 502, act: 'farm.plant', item: '', target: { type: 'tile', where: 'tile:13,-8' }, why: '옆에 설 칸 없음', state: {} }, live: [[13, -8, '']] }] };
+  const tileFailsBody = {
+    report_id: 1, goal_rev: 1,
+    report: csharpReport,
+    goal_facts: goalFacts({ shown_fail_refs: [] }),
+    events_facts: eventsFacts(),
   };
-  const nsGroup = {
-    fails: [{
-      row: { act: 'farm.plant', item: '', target: { type: 'tile', where: 'tile:13,-8' }, why: '옆에 설 칸 없음', state: {} },
-      live: [[13, -8, '']],
-    }],
+  const aTileFails = assemble({ body: tileFailsBody, brief: '' }, { side: readSideBundle(tileFailsBody, tileFailsBody.report) });
+  const shownTileFails = collectShown({ world: 'w0a', member: 'claude', reportRefs: aTileFails.failRefs });
+  const detailedEventBody = {
+    report_id: 2, goal_rev: 1,
+    report: { ...tileFailsBody.report, timeline: [{ kind: 'step_end', ago_s: 0, basis: '(13,-8) 옆에 설 칸 없음' }] },
+    goal_facts: goalFacts({ shown_fail_refs: [{ id: 502 }] }),
+    events_facts: eventsFacts(),
   };
-  const strippedTurn0 = stripFarmTileFails(turn0);
-  const wouldSuppressWithoutStrip = present(turn0, gmGroup) && present(turn0, nsGroup);
-  const firesAfterStrip = !present(strippedTurn0, gmGroup) && !present(strippedTurn0, nsGroup);
-  const turnWithEvent = `이번 구간 보고(JSON):\n{"trigger":"periodic",${csharpFarmField},"events":["(13,-8) 옆에 설 칸 없음"]}\n\n답은 JSON 하나만.`;
-  const keepsEventPresent = present(stripFarmTileFails(turnWithEvent), nsGroup);
-  ok(wouldSuppressWithoutStrip && firesAfterStrip && keepsEventPresent && !strippedTurn0.includes('tile_fails'),
-    'P2-5 C# FarmField cross-pin: without strip present() suppresses both, after stripFarmTileFails both re-ask while real events stay present',
-    JSON.stringify({ wouldSuppressWithoutStrip, firesAfterStrip, keepsEventPresent }));
+  const aDetailed = assemble({ body: detailedEventBody, brief: '' }, { side: readSideBundle(detailedEventBody, detailedEventBody.report) });
+  const shownDetailed = collectShown({ world: 'w0a', member: 'claude', reportRefs: aDetailed.failRefs });
+  ok(aTileFails.failRefs.length === 0 && !isGroupShown(shownTileFails, gmGroup) && !isGroupShown(shownTileFails, nsGroup)
+    && isGroupShown(shownDetailed, nsGroup) && !isGroupShown(shownDetailed, gmGroup),
+    'tile_fails alone emits no fail_refs (negative), while goal_facts.shown_fail_refs suppresses matching group only',
+    JSON.stringify({ tileFails: aTileFails.failRefs, detailed: aDetailed.failRefs }));
 }
 
 {
@@ -684,53 +902,126 @@ console.log('14. #12 cutMore overflow resolution, actText no-duplicate tail, and
   const many = await pick(store, put, { first: { decision: 'set', plan: [put, put, cook, craft, take] } });
   ok(many.turns.length === 1 && many.h.log.asked_groups.length === 3 && many.h.log.asked_groups[0] === 'smelt.put|CopperBar||' + A &&
     many.h.facts.includes('요리 put HeartBerry + BombPepper(' + pot + ')') && many.h.facts.includes('제작 만들기 Torch'), 'one ordered block, deduplicated and capped');
+  const putId = store.rows().find(r => r.kind === 'act' && r.act === 'smelt.put')?.id;
+  const takeId = store.rows().find(r => r.kind === 'act' && r.act === 'smelt.take')?.id;
+  const cookId = store.rows().find(r => r.kind === 'act' && r.act === 'cook.put')?.id;
+  const craftId = store.rows().find(r => r.kind === 'act' && r.act === 'craft')?.id;
   for (const [first, next, count] of [[put, put, 0], [put, take, 1], [cook, cook, 0]]) {
     const a = await pick(store, first, { deadlineMs: 1 });
-    const text = a.fr.carried('w0a/claude');
-    const b = await pick(store, { ...next, count: 5 }, { baseTurn: text });
-    ok(!a.turns.length && a.h.log.not_asked === 'no_time' && a.h.log.asked_groups.length && text && !a.fr.carried('w0a/claude') &&
-      b.turns.length === count && (count || b.h.log.not_asked === 'present'), 'carry once, operation and pair visible ' + first.do + next.mode);
+    const c = a.fr.takeCarried('w0a/claude');
+    const bTextOnly = await pick(store, { ...next, count: 5 }, { baseTurn: c.text });
+    const b = await pick(store, { ...next, count: 5 }, { baseTurn: c.text, shown: collectShown({ world: 'w0a', member: 'claude', carriedRefs: c.refs }) });
+    ok(!a.turns.length && a.h.log.not_asked === 'no_time' && a.h.log.asked_groups.length && c.text && c.refs.length === 1 && !a.fr.takeCarried('w0a/claude').text &&
+      bTextOnly.turns.length === 1 && b.turns.length === count && (count || b.h.log.not_asked === 'present'),
+      'carry once with structured refs (text-only negative, ref-backed positive) ' + first.do + next.mode);
   }
   const splitWhy = '가공 시설 접근\r\n\t\x00\x1f아는 길 없음';
   const splitStore = storeOf(failed(put, 'r', { why: splitWhy }));
   const deferred = await pick(splitStore, put, { deadlineMs: 1 });
-  const carried = deferred.fr.carried('w0a/claude');
-  const again = await pick(splitStore, put, { baseTurn: carried });
-  ok(carried.includes('"가공 시설 접근 아는 길 없음"') && !again.turns.length && again.h?.log.not_asked === 'present',
-    'one-line facility reason survives carry without another call');
-  for (const [goal, title] of [[put, `자동 가공 넣기 — ${A}에 CopperBar 1개분 재료 넣기`],
-    [take, `자동 가공 꺼내기 — ${A}에서 CopperBar 2개 꺼내기`],
-    [cook, `요리하기(솥에 재료 넣기·다 된 요리 꺼내기) · mode=put · item=HeartBerry · second=BombPepper · where=${pot}`],
-    [craft, `횃불(Torch) 3개 만들기 · where=${craft.where}`]]) {
-    const a = await pick(store, goal, { baseTurn: JSON.stringify({ last_ended: { text: title }, why_ended: '막힘 — ' + why }) });
-    ok(a.h?.log.not_asked === 'present' && !a.turns.length, 'Korean goal ' + title);
-  }
-  const stopped = { at: `smelt CopperBar 2 ${A} mode=put`, why: '붙잡힘 — 막힘, 까닭은 why_ended' };
-  const retryWhy = '막힘 · 방금 — 선택한 시설로 가지 못함';
-  const retry = storeOf([...failed(), ...failed(put, 'retry', { why_code: 'approach', why: '선택한 시설로 가지 못함', state: {} })]);
-  for (const report of [
-    { last_ended: { text: stopped.at }, why_ended: retryWhy },
-    { goal: { text: stopped.at }, why_ended: retryWhy },
-    { plan: { stopped }, why_ended: retryWhy },
-    { plan: { stopped: { at: stopped.at, why: '붙잡힘 — ' + retryWhy } } },
+  const carried = deferred.fr.takeCarried('w0a/claude');
+  const again = await pick(splitStore, put, { baseTurn: carried.text, shown: collectShown({ world: 'w0a', member: 'claude', carriedRefs: carried.refs }) });
+  ok(carried.text.includes('"가공 시설 접근 아는 길 없음"') && !again.turns.length && again.h?.log.not_asked === 'present',
+    'one-line facility reason survives carry with structured ref without another call');
+  for (const [goal, title, actId] of [
+    [put, `자동 가공 넣기 — ${A}에 CopperBar 1개분 재료 넣기`, putId],
+    [take, `자동 가공 꺼내기 — ${A}에서 CopperBar 2개 꺼내기`, takeId],
+    [cook, `요리하기(솥에 재료 넣기·다 된 요리 꺼내기) · mode=put · item=HeartBerry · second=BombPepper · where=${pot}`, cookId],
+    [craft, `횃불(Torch) 3개 만들기 · where=${craft.where}`, craftId],
   ]) {
-    const result = await pick(retry, put, { baseTurn: JSON.stringify(report) });
-    ok(!result.turns.length && result.h?.log.not_asked === 'present', 'live NoPath then ordinary approach report ' + JSON.stringify(report));
+    const rep = { wake: { trigger: 'goal_stalled' }, timeline: [{ kind: 'step_end', ago_s: 0, goal: title, outcome: 'blocked', basis: why }] };
+    const textOnly = await pick(store, goal, { baseTurn: JSON.stringify(rep) });
+    const body = { report_id: 1, goal_rev: 1, report: rep,
+      goal_facts: goalFacts({ last: { do: goal.do, item: goal.item, mode: goal.mode || '', where: goal.where || '', outcome: 'blocked', in_timeline: true, slot: -1, answer_report: 0, move_blocked: false, items: [] }, shown_fail_refs: [{ id: actId }] }) };
+    const assembled = assemble({ body, brief: '' }, { side: readSideBundle(body, body.report) });
+    const withRef = await pick(store, goal, { shown: collectShown({ world: 'w0a', member: 'claude', reportRefs: assembled.failRefs }) });
+    ok(textOnly.turns.length === 1 && withRef.h?.log.not_asked === 'present' && !withRef.turns.length, 'Korean goal text-only negative, goal_facts.shown_fail_refs positive ' + title);
   }
-  for (const [text, reason] of [[stopped.at.replace(A, B), retryWhy], [stopped.at.replace('put', 'take'), retryWhy],
-    [stopped.at, '완료 — 막힘 없이 끝남']])
-    ok((await pick(retry, put, { baseTurn: JSON.stringify({ goal: { text }, why_ended: reason }) })).turns.length === 1,
-      'unrelated or completed report does not hide failure ' + text + reason);
-  const otherPair = `cook HeartBerry 1 ${pot} mode=put second=Carrock`;
-  ok((await pick(store, cook, { baseTurn: JSON.stringify({ last_ended: { text: otherPair }, why_ended: retryWhy }) })).turns.length === 1,
-    'a block with another second ingredient does not hide the selected pair');
-  const plainCause = JSON.stringify({ plan: { stopped }, why_ended: '가공 시설 접근 아는 길 없음' });
-  ok((await pick(splitStore, put, { baseTurn: plainCause })).h?.log.not_asked === 'present', 'normalized cause matches the stopped step');
-  const row = store.row(2), recall = '[e:2] 방금 ' + actText(row);
-  for (const [baseTurn, n] of [[JSON.stringify({ plan: { stopped }, why_ended: why }), 0], [recall, 0], [recall.slice(0, -15), 1],
-    [JSON.stringify({ plan: { stopped }, why_ended: '점유', facilities: [A], notes: why }), 1]])
-    ok((await pick(store, put, { baseTurn })).turns.length === n, 'paired evidence ' + baseTurn);
-  ok((await pick(store, cook, { baseTurn: '[e:8] 방금 ' + actText(store.row(8)) })).turns.length === 1, 'hidden second ingredient never counts');
+  // T12 / Q1: live NoPath (actId=2) followed by ordinary approach (actId=5) across 4-zone report forms
+  const stopped = { at: `smelt CopperBar 2 ${A} mode=put`, why: '붙잡힘' };
+  const retryWhy = '선택한 시설로 가지 못함 이 목적지까지 길 없음 판정이 아직 유효함.';
+  const retry = storeOf([...failed(), ...failed(put, 'retry', { why_code: 'approach', why: '선택한 시설로 가지 못함', state: {} })]);
+  const liveNoPathId = retry.rows().find(r => r.kind === 'act' && r.whyCode === 'approach_no_path').id;
+  const ordApproachId = retry.rows().find(r => r.kind === 'act' && r.whyCode === 'approach').id;
+  for (const [label, body] of [
+    ['step_end', { report: { wake: { trigger: 'goal_stalled' }, timeline: [{ kind: 'step_end', ago_s: 0, step: stopped.at, outcome: 'blocked', basis: retryWhy }] },
+      goal_facts: goalFacts({ last: { do: 'smelt', item: 'CopperBar', mode: 'put', where: A, outcome: 'blocked', in_timeline: true, slot: -1, answer_report: 0, move_blocked: true, items: [] }, shown_fail_refs: [{ id: liveNoPathId }] }) }],
+    ['stopped with step_end', { report: { wake: { trigger: 'goal_stalled' }, timeline: [{ kind: 'step_end', ago_s: 0, step: stopped.at, outcome: 'blocked', basis: retryWhy }], state: { work: { plan: { stopped } } } },
+      goal_facts: goalFacts({ last: { do: 'smelt', item: 'CopperBar', mode: 'put', where: A, outcome: 'blocked', in_timeline: true, slot: -1, answer_report: 0, move_blocked: true, items: [] },
+        stopped: { at_do: 'smelt', at_item: 'CopperBar', answer_report: 0, move_blocked: true, items: [] }, shown_fail_refs: [{ id: liveNoPathId }] }) }],
+    ['stopped inline carry', { report: { wake: { trigger: 'periodic' }, timeline: [], state: { work: { plan: { stopped: { at: stopped.at, why: '붙잡힘 — ' + retryWhy } } } } },
+      goal_facts: goalFacts({ stopped: { at_do: 'smelt', at_item: 'CopperBar', answer_report: 0, move_blocked: true, items: [] }, shown_fail_refs: [{ id: liveNoPathId }] }) }],
+  ]) {
+    const aWithLive = assemble({ body: { report_id: 1, goal_rev: 1, ...body }, brief: '' }, { side: readSideBundle(body, body.report) });
+    const pos = await pick(retry, put, { shown: collectShown({ world: 'w0a', member: 'claude', reportRefs: aWithLive.failRefs }) });
+    const negOnlyOrd = await pick(retry, put, { shown: collectShown({ world: 'w0a', member: 'claude', reportRefs: [{ id: ordApproachId }] }) });
+    const negNoRef = await pick(retry, put, { baseTurn: JSON.stringify(body.report) });
+    ok(!pos.turns.length && pos.h?.log.not_asked === 'present' && negOnlyOrd.turns.length === 1 && negNoRef.turns.length === 1,
+      `T12/Q1 ${label}: live NoPath ref suppresses, ordinary approach ref or no ref re-asks`);
+  }
+  // Empty/invalid goal_facts.shown_fail_refs re-asks across selection-ok, selection-off, and selection-error paths
+  const realSel = createSelector({ game: null, briefRaw: briefRawOf(), cfg: {}, logsDir: null });
+  const emptyRefCases = [
+    ['empty shown_fail_refs', { wake: { trigger: 'periodic' }, timeline: [{ kind: 'step_end', ago_s: 0, step: stopped.at, outcome: 'blocked', basis: retryWhy }], state: { work: { plan: { stopped } } } },
+      { goal_facts: goalFacts({ last: { do: 'smelt', item: 'CopperBar', mode: 'put', where: A, outcome: 'blocked', in_timeline: true, slot: -1, answer_report: 0, move_blocked: true, items: [] }, shown_fail_refs: [] }) }],
+    ['legacy v5 goal_facts ignored', { wake: { trigger: 'periodic' }, timeline: [{ kind: 'step_end', ago_s: 0, step: stopped.at, outcome: 'blocked', basis: retryWhy }] },
+      { goal_facts: { v: 5, now: null, last: { do: 'smelt', item: 'CopperBar', mode: 'put', slot: -1, answer_report: 0, ptr_pre: '', ptr_post: '', move_blocked: true, items: [], fail_refs: [{ id: liveNoPathId }] }, stopped: null, plan_now: null, recent_first: null, last_decision: null, plan: [], latest_order_id: 0, orders: [] } }],
+  ];
+  for (const [label, fullRep, sideRaw] of emptyRefCases) {
+    const validSide = readSideBundle(sideRaw, fullRep);
+    const throwSel = { on: () => true, select: () => { throw new Error('sel boom'); } };
+    const aSel = assemble({ selector: realSel, body: { report_id: 1, goal_rev: 1, report: fullRep }, brief: '' }, { report: fullRep, name: 'Claude', side: validSide });
+    const aOff = assemble({ selector: null, body: { report_id: 1, goal_rev: 1, report: fullRep }, brief: '' }, { report: fullRep, name: 'Claude', side: validSide });
+    const aErr = assemble({ selector: throwSel, body: { report_id: 1, goal_rev: 1, report: fullRep }, brief: '' }, { report: fullRep, name: 'Claude', side: validSide });
+    const pSel = await pick(retry, put, { shown: collectShown({ world: 'w0a', member: 'claude', reportRefs: aSel.failRefs }) });
+    const pOff = await pick(retry, put, { shown: collectShown({ world: 'w0a', member: 'claude', reportRefs: aOff.failRefs }) });
+    const pErr = await pick(retry, put, { shown: collectShown({ world: 'w0a', member: 'claude', reportRefs: aErr.failRefs }) });
+    ok(aSel.failRefs.length === 0 && aOff.failRefs.length === 0 && aErr.failRefs.length === 0
+      && pSel.turns.length === 1 && pOff.turns.length === 1 && pErr.turns.length === 1,
+      `missing/empty shown_fail_refs (${label}) re-asks once on selection-ok, selection-off, and selection-error paths`,
+      JSON.stringify({ sel: aSel.failRefs, off: aOff.failRefs, err: aErr.failRefs }));
+  }
+  // Old NoPath ID with identical cause does not hide newer NoPath ID
+  const twoNoPaths = storeOf([...failed(put, 'r1'), ...failed(put, 'r2')]);
+  const [oldFacId, newFacId] = twoNoPaths.rows().filter(r => r.kind === 'act').map(r => r.id);
+  const oldOnly = await pick(twoNoPaths, put, { shown: collectShown({ world: 'w0a', member: 'claude', reportRefs: [{ id: oldFacId }] }) });
+  const newShown = await pick(twoNoPaths, put, { shown: collectShown({ world: 'w0a', member: 'claude', reportRefs: [{ id: newFacId }] }) });
+  ok(oldOnly.turns.length === 1 && newShown.turns.length === 0 && newShown.h?.log.not_asked === 'present',
+    'older facility act ID with same reason does not hide newer facility act ID');
+  // Query rendering exposure: intact smelt.put line -> exposed, truncated line -> dropped, cook.put -> excluded (hidden second),
+  // and quoted-duplicate line after original failure is dropped -> NOT exposed (no text endsWith fallback)
+  const qCtx = contextOf(store, { world: 'w0a', member: 'claude', tile: [3, -7] });
+  const qPut = runQueries(qCtx, [{ q: 'follow', id: `e:${putId}` }]);
+  const qCook = runQueries(qCtx, [{ q: 'follow', id: `e:${cookId}` }]);
+  const putLine = qPut.text.split('\n').find(l => l.startsWith(`[e:${putId}]`));
+  const longStore = storeOf(failed(put, 'rlong', { why: why + ' · ' + '막힌 사유 상세 '.repeat(35) }));
+  const longPutId = longStore.rows().find(r => r.kind === 'act' && r.act === 'smelt.put')?.id;
+  const longCtx = contextOf(longStore, { world: 'w0a', member: 'claude', tile: [3, -7] });
+  const cutFront = createFront({ readKey: false, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_GATE_N: '1', MEM_FRONT_ENTRY_MAX: '300' },
+    gate: async () => ({ ok: true, pPast: 1, pGame: 0, ms: 1 }),
+    call: async () => ({ ok: true, ms: 1, text: JSON.stringify({ recall: [{ q: 'follow', id: `e:${longPutId}` }] }) }) });
+  const fCutRep = { wake: { trigger: 'host_said' }, timeline: [], state: { work: { host_orders: [{ id: 1, text: '@Claude 확인', ago_s: 1, state: '받음', active: true }] } } };
+  const fCut = await cutFront.run({ member: 'claude', world: 'w0a', name: 'Claude', reportId: 1, report: fCutRep, ctx: longCtx, goalFacts: goalFacts({ latest_order_id: 1, orders: [{ id: 1, state: '받음', text: '@Claude 확인', is_cmd: false, ago_s: 1, unix: 1, goal: null }] }) });
+  // Store where real failure row is older and dropped by capEntries (COUNT_N.when=1), while newer chat row ends with exact failure line text
+  const quoteEvents = [
+    ...failed(put, 'rq'),
+    { id: 900, world: 'w0a', char: 'claude', sess: 's1', run: '', t: 1_800_000_050, play: 500, src: 'host', kind: 'chat',
+      d: { from: 'Luminous', role: 'host', text: putLine, to: ['Claude'], tile: [3, -7] } },
+  ];
+  const quoteStore = storeOf(quoteEvents);
+  const quoteCtx = contextOf(quoteStore, { world: 'w0a', member: 'claude', tile: [3, -7] });
+  const quoteFront = createFront({ readKey: false, env: { MEM_FRONT: '1', MEM_FRONT_NEW: '1', MEM_FRONT_GATE_N: '1', MEM_FRONT_N: 'when:1' },
+    gate: async () => ({ ok: true, pPast: 1, pGame: 0, ms: 1 }),
+    call: async () => ({ ok: true, ms: 1, text: JSON.stringify({ recall: [{ q: 'when', play: [0, 1000], kind: 'act|chat' }] }) }) });
+  const fQuote = await quoteFront.run({ member: 'claude', world: 'w0a', name: 'Claude', reportId: 2, report: fCutRep, ctx: quoteCtx, goalFacts: goalFacts({ latest_order_id: 1, orders: [{ id: 1, state: '받음', text: '@Claude 확인', is_cmd: false, ago_s: 1, unix: 1, goal: null }] }) });
+  ok(qPut.failRefs.some(r => r.id === putId) && fCut.block.includes('이 항목') && fCut.failRefs.length === 0 && qCook.failRefs.length === 0
+    && fQuote.block.includes(putLine) && !fQuote.block.includes(`\n${putLine}`) && fQuote.failRefs.length === 0,
+    'memquery/front failRefs: intact smelt.put exposed, capEntry-truncated dropped, cook.put excluded, quoted-duplicate after drop NOT exposed',
+    JSON.stringify({ qPut: qPut.failRefs, fCut: fCut.failRefs, fQuote: fQuote.failRefs }));
+  ok((await pick(store, put, { shown: collectShown({ world: 'w0a', member: 'claude', frontRefs: qPut.failRefs }) })).turns.length === 0
+    && (await pick(longStore, put, { shown: collectShown({ world: 'w0a', member: 'claude', frontRefs: fCut.failRefs }) })).turns.length === 1
+    && (await pick(quoteStore, put, { shown: collectShown({ world: 'w0a', member: 'claude', frontRefs: fQuote.failRefs }) })).turns.length === 1
+    && (await pick(store, cook, { shown: collectShown({ world: 'w0a', member: 'claude', frontRefs: qCook.failRefs }) })).turns.length === 1,
+    'fail-recheck exposure obeys structural failRefs (smelt.put positive, truncated, quoted-duplicate, & cook.put negative)');
   const other = 'pot:CookingPot@6,-7', key = 'cook:HeartBerry';
   const correction = [chat('옆 솥'), order('옆 솥', '따름', 3), gs('fix', key, { source: 'llm:claude#3' }),
     planRes(3, `cook HeartBerry 1 ${other} mode=put second=BombPepper`),
@@ -767,9 +1058,1021 @@ console.log('14. #12 cutMore overflow resolution, actText no-duplicate tail, and
   const mixed = storeOf([...farm, ...failed()], [[0,0],[1,0],[2,0]]);
   const seed = { do: 'farm', mode: 'plant', item: 'SeedA', where: 'farm' };
   const first = { decision: 'set', plan: [put, seed, { ...seed, where: 'tile:0,0' }] };
-  const x = await pick(mixed, put, { first }), y = await pick(mixed, put, { first, baseTurn: x.h.facts });
+  const x = await pick(mixed, put, { first });
+  const farmIds = mixed.rows().filter(r => r.kind === 'act' && r.act === 'farm.plant').map(r => ({ id: r.id }));
+  const y = await pick(mixed, put, { first, shown: collectShown({ world: 'w0a', member: 'claude', reportRefs: farmIds }) });
   ok(x.h.log.asked_groups.length === 3 && x.h.log.asked_groups.every(k => k.startsWith('farm.')) &&
     y.h?.log.present === 3 && y.h.log.asked_groups.length === 1 && y.h.log.asked_groups[0].startsWith('smelt.'), 'farm priority and visible slots');
+  // Decision ① (M-1): farm per-step cap (2) applies AFTER seen: when top 2 of 3 farm groups are seen, 3rd unseen group fills slot
+  const farm3 = [0, 1, 2].flatMap(k => [gs('fs' + k, 'farm:SeedA'), rangeFail('fs' + k, 'tile:' + k + ',0', [[k, 0, 'Crystal']]), ge('fs' + k, 'farm:SeedA', 'blocked')]);
+  const st3 = storeOf(farm3, [[0, 0], [1, 0], [2, 0]]);
+  const top2Ids = st3.rows().filter(r => r.kind === 'act').slice(-2).map(r => ({ id: r.id }));
+  const seen2 = await pick(st3, seed, { first: { decision: 'set', goal: seed }, noPathLive: null,
+    shown: collectShown({ world: 'w0a', member: 'claude', reportRefs: top2Ids }) });
+  ok(seen2.h?.log.present === 2 && seen2.h.log.asked_groups.length === 1 && seen2.h.log.asked_groups[0] === 'farm.plant|SeedA|tile:0,0' && seen2.turns.length === 1,
+    'farm per-step cap (2) runs after seen: 3rd unseen farm group fills slot when top 2 are seen');
+}
+
+console.log('12. named chest (store/take) and maintenance (repair/upgrade/salvage) access failure expansion (2-A)');
+{
+  const C1 = 'chest:42,10', C1Named = 'chest:InventoryChest@42,10', C1Plus = 'chest:+042,010', C2 = 'chest:10,20';
+  const M1 = 'station:SalvageAndRepairStation@-7,-3', M2 = 'station:SalvageAndRepairStation@5,5', U1 = 'station:UpgradeForge@3,4';
+  const cWhy = '지목 상자 접근: 아는 길 없음 — 지목 상자 (42,10)까지 길 못 찾음';
+  const mWhy = '정비 시설 접근: 아는 길 없음 — station:SalvageAndRepairStation@-7,-3까지 길 못 찾음';
+  const live = new Set(['51,42,10', '63,-7,-3', '64,3,4']);
+
+  const chestFail = (run = 'c1', { act = 'take', item = 'CopperOre', where = C1, tile = [42, 10], way_id = 51, why_code = 'approach_no_path', why = cWhy, state, open = false } = {}) => [
+    gs(run, act + (item ? ':' + item : ''), { source: 'llm:claude#1' }),
+    { kind: 'act', run, d: { v: 1, act, key: act + (item ? ':' + item : ''), item, step_item: item, res: 'fail',
+      target: { type: 'chest', name: 'chest', where }, tile, why_code, why,
+      state: state ?? (way_id ? { way_id, way_at: tile } : {}) } },
+    ...(open ? [] : [ge(run, act + (item ? ':' + item : ''), 'blocked', { acts: [{ act, item, where, ok: 0, fail: 1 }] })]),
+  ];
+  const maintFail = (run = 'm1', { act = 'maintain.repair', item = '', where = M1, tile = [-7, -3], way_id = 63, why_code = 'approach_no_path', why = mWhy, state, open = false } = {}) => [
+    gs(run, 'maintain', { source: 'llm:claude#1' }),
+    { kind: 'act', run, d: { v: 1, act, key: 'maintain', item, step_item: item, res: 'fail',
+      target: { type: 'station', name: where.slice(8, where.indexOf('@')), where }, tile, why_code, why,
+      state: state ?? (way_id ? { way_id, way_at: tile } : {}) } },
+    ...(open ? [] : [ge(run, 'maintain', 'blocked', { acts: [{ act, item, where, ok: 0, fail: 1 }] })]),
+  ];
+
+  const runPick = (store, goal, { first = { decision: 'set', goal }, baseTurn = 'report', shown = null, deadlineMs = 60000, noPathLive = live, reply = first } = {}) =>
+    decide({ ctx: { store }, first, reply, baseTurn, shown, deadlineMs, noPathLive });
+
+  // (1) Chest 2-A place matching & normalization + non-named exclusions
+  const cStore = storeOf(chestFail());
+  for (const goal of [
+    { do: 'store', where: C1 },
+    { do: 'store', item: 'Wood', where: C1Named },
+    { do: 'store', item: 'Wood', where: C1Plus },
+    { do: 'take', item: 'TinOre', count: 5, where: C1 },
+  ]) {
+    const r = await runPick(cStore, goal);
+    ok(r.turns.length === 1 && r.h.log.asked_groups[0] === 'chest|' + C1, 'chest 2-A matches ' + JSON.stringify(goal));
+  }
+  for (const goal of [
+    { do: 'store' },
+    { do: 'store', item: 'Wood', where: 'base' },
+    { do: 'store', item: 'Wood', where: 'base:main' },
+    { do: 'store', item: 'Wood', where: 'base:tile:42,10' },
+    { do: 'take', item: 'CopperOre', count: 1, where: 'area:32,0,32' },
+    { do: 'store', item: 'Wood', where: C2 },
+  ]) {
+    const r = await runPick(cStore, goal);
+    ok(!r.h && !r.turns.length, 'chest non-named or other chest skipped ' + JSON.stringify(goal));
+  }
+
+  // (2) Maintenance 2-A place matching & protocol-invalid answer blocking + index preservation
+  const mStore = storeOf([...maintFail(), ...maintFail('u1', { act: 'maintain.upgrade', item: 'CopperSword', where: U1, tile: [3, 4], way_id: 64 })]);
+  for (const goal of [
+    { do: 'maintain', mode: 'repair', all: true, where: M1 },
+    { do: 'maintain', mode: 'repair', slots: [1, 3], where: M1 },
+    { do: 'maintain', mode: 'salvage', item: 'CopperMiningPick', slot: 2, where: M1 },
+    { do: 'maintain', mode: 'upgrade', item: 'CopperSword', slot: 0, where: U1 },
+  ]) {
+    const r = await runPick(mStore, goal);
+    ok(r.turns.length === 1 && r.h.log.asked_groups[0] === 'maintain|' + goal.where, 'maintain 2-A matches ' + JSON.stringify(goal));
+  }
+  for (const bad of [
+    { do: 'maintain', mode: 'recover', item: 'CopperSword', slot: 0, where: U1 },
+    { do: 'maintain', mode: 'repair', all: true, where: 'station:SalvageAndRepairStation' },
+    { do: 'maintain', mode: 'repair', all: true, where: M2 },
+    { do: 'maintain', mode: 'repair', all: true, where: U1 },
+    { do: 'maintain', mode: 'upgrade', item: 'CopperSword', slot: 0, where: M1 },
+    { do: 'take', where: C1 },
+    { do: 'take', item: '', where: C1 },
+    { do: 'take', item: 'null', where: C1 },
+    { do: 'take', item: 'CopperOre', count: 0, where: C1 },
+    { do: 'take', item: 'CopperOre', keep: 1, where: C1 },
+    { do: 'maintain', mode: 'upgrade', item: 'CopperSword', where: U1 },
+    { do: 'maintain', mode: 'salvage', slot: 2, where: M1 },
+    { do: 'maintain', mode: 'repair', slots: [], where: M1 },
+    { do: 'maintain', mode: 'repair', slots: [1], all: true, where: M1 },
+  ]) {
+    const r = await runPick(storeOf([...chestFail(), ...maintFail(), ...maintFail('u1', { act: 'maintain.upgrade', item: 'CopperSword', where: U1, tile: [3, 4], way_id: 64 })]), bad);
+    ok(!r.h && !r.turns.length, 'excluded or protocol-invalid step causes 0 calls: ' + JSON.stringify(bad));
+  }
+  // Preserves plan index i when an invalid step precedes a valid step
+  const withBadFirst = answerSteps({ decision: 'set', plan: [{ do: 'take', where: C1 }, { do: 'store', where: C1 }] });
+  ok(withBadFirst.length === 1 && withBadFirst[0].i === 1 && withBadFirst[0].do === 'store', 'protocol-invalid step omitted while preserving later step index i');
+
+  // (3) run entry filter: empty noPathLive skips pure chest/maintain
+  ok(!(await runPick(cStore, { do: 'store', where: C1 }, { noPathLive: new Set() })).h, 'empty noPathLive skips chest recheck');
+  ok(!(await runPick(mStore, { do: 'maintain', mode: 'repair', all: true, where: M1 }, { noPathLive: new Set() })).h, 'empty noPathLive skips maintain recheck');
+
+  // (4) Deduplication within one plan + perDecision cap (3) + seen slot fill
+  const bothStore = storeOf([...chestFail(), ...maintFail(), ...maintFail('u1', { act: 'maintain.upgrade', item: 'CopperSword', where: U1, tile: [3, 4], way_id: 64 })]);
+  const dedupChest = await runPick(bothStore, null, { first: { decision: 'set', plan: [
+    { do: 'take', item: 'CopperOre', count: 5, where: C1Named },
+    { do: 'store', item: 'Wood', where: C1 },
+    { do: 'maintain', mode: 'repair', all: true, where: M1 },
+    { do: 'maintain', mode: 'salvage', item: 'CopperMiningPick', slot: 2, where: M1 },
+  ] } });
+  ok(dedupChest.turns.length === 1 && dedupChest.h.log.asked_groups.length === 2
+    && dedupChest.h.log.asked_groups[0] === 'chest|' + C1 && dedupChest.h.log.asked_groups[1] === 'maintain|' + M1,
+    'same chest take+store and same station repair+salvage deduplicate to 1 group each');
+  const farmEvs = [0, 1].flatMap(x => [gs('f' + x, 'farm:SeedA'), rangeFail('f' + x, 'tile:' + x + ',0', [[x, 0, 'Dirt']]), ge('f' + x, 'farm:SeedA', 'blocked')]);
+  const mixStore = storeOf([...farmEvs, ...chestFail(), ...maintFail(), ...maintFail('u1', { act: 'maintain.upgrade', item: 'CopperSword', where: U1, tile: [3, 4], way_id: 64 })], [[0, 0], [1, 0]]);
+  const mixFirst = { decision: 'set', plan: [
+    { do: 'farm', mode: 'plant', item: 'SeedA', where: 'farm' },
+    { do: 'store', where: C1 },
+    { do: 'maintain', mode: 'repair', all: true, where: M1 },
+    { do: 'maintain', mode: 'upgrade', item: 'CopperSword', slot: 0, where: U1 },
+  ] };
+  const mix1 = await runPick(mixStore, null, { first: mixFirst });
+  const mix1Ids = mix1.h.log.groups.flatMap(g => g.ids).map(id => ({ id }));
+  const mix2 = await runPick(mixStore, null, { first: mixFirst, shown: collectShown({ world: 'w0a', member: 'claude', reportRefs: mix1Ids }) });
+  ok(mix1.h.log.asked_groups.length === 3 && mix1.h.log.asked_groups[0].startsWith('farm.') && mix1.h.log.asked_groups[2] === 'chest|' + C1
+    && mix2.h.log.present === 3 && mix2.h.log.asked_groups.length === 2 && mix2.h.log.asked_groups[0] === 'maintain|' + M1 && mix2.h.log.asked_groups[1] === 'maintain|' + U1,
+    'mixed cap=3 prioritizes farm then fills freed slots with unseen chest/maintain groups');
+
+  // (5) staleOf place-unit clearing
+  const chestStaleByStore = storeOf([...chestFail(), gs('ok1', 'store:Wood'), ge('ok1', 'store:Wood', 'completed', { acts: [{ act: 'store', item: 'Wood', where: C1, ok: 1 }] })]);
+  const chestStaleByTakeSkill = storeOf([...chestFail(), gs('ok2', 'farm:SeedA'), ge('ok2', 'farm:SeedA', 'completed', { acts: [{ act: 'take', item: 'SeedA', where: C1Named, ok: 1 }] })]);
+  const chestLiveOther = storeOf([...chestFail(), gs('ok3', 'store:Wood'), ge('ok3', 'store:Wood', 'completed', { acts: [{ act: 'store', item: 'Wood', where: C2, ok: 1 }] })]);
+  const chestLiveUnk = storeOf([...chestFail(), gs('ok4', 'store:Wood'), ge('ok4', 'store:Wood', 'completed', { acts: [{ act: 'store', item: 'Wood', where: C1 }] })]);
+  const chestLiveZero = storeOf([...chestFail(), gs('ok5', 'store:Wood'), ge('ok5', 'store:Wood', 'completed', { acts: [{ act: 'store', item: 'Wood', where: C1, ok: 0 }] })]);
+  const chestOpen = storeOf(chestFail('open1', { open: true }));
+  ok(!(await runPick(chestStaleByStore, { do: 'store', where: C1 })).h, 'later store at same chest clears take failure');
+  ok(!(await runPick(chestStaleByTakeSkill, { do: 'store', where: C1 })).h, 'later farm TakeSkill at same chest clears failure');
+  ok((await runPick(chestLiveOther, { do: 'store', where: C1 })).turns.length === 1, 'success at other chest does not clear failure');
+  ok((await runPick(chestLiveUnk, { do: 'store', where: C1 })).turns.length === 1, 'okUnknown does not clear failure');
+  ok((await runPick(chestLiveZero, { do: 'store', where: C1 })).turns.length === 1, 'ok=0 does not clear failure');
+  ok(!(await runPick(chestOpen, { do: 'store', where: C1 })).h, 'open run failure is skipped');
+
+  const maintStaleBySalvage = storeOf([...maintFail(), gs('mok1', 'maintain'), ge('mok1', 'maintain', 'completed', { acts: [{ act: 'maintain.salvage', item: 'CopperMiningPick', where: M1, ok: 1 }] })]);
+  const maintLiveOther = storeOf([...maintFail(), gs('mok2', 'maintain'), ge('mok2', 'maintain', 'completed', { acts: [{ act: 'maintain.repair', item: 'IronPick', where: M2, ok: 1 }] })]);
+  ok(!(await runPick(maintStaleBySalvage, { do: 'maintain', mode: 'repair', all: true, where: M1 })).h, 'later salvage at same station clears repair failure');
+  ok((await runPick(maintLiveOther, { do: 'maintain', mode: 'repair', all: true, where: M1 })).turns.length === 1, 'success at other station does not clear failure');
+
+  // (6) H1 (way_id, way_at) identity & ordinary approach exclusion
+  ok(!(await runPick(cStore, { do: 'store', where: C1 }, { noPathLive: new Set(['51,99,99']) })).h, 'matching way_id with different way_at does not re-ask');
+  ok(!(await runPick(storeOf(chestFail('ord', { why_code: 'approach', state: {} })), { do: 'store', where: C1 })).h, 'ordinary in-view approach failure does not re-ask');
+
+  // (7a) structured exposure via goal_facts fail_refs for chest & maintain (text-only negative, fail_refs positive)
+  const chestGoal = { do: 'store', where: C1 };
+  const maintGoal = { do: 'maintain', mode: 'repair', all: true, where: M1 };
+  const cActId = cStore.rows().find(r => r.kind === 'act' && r.act === 'take').id;
+  const mActId = mStore.rows().find(r => r.kind === 'act' && r.act === 'maintain.repair').id;
+  for (const [label, rep, gf] of [
+    ['chest step_end', { wake: { trigger: 'goal_stalled' }, timeline: [{ kind: 'step_end', ago_s: 0, goal: '상자에서 꺼내기 CopperOre 5개 · chest:42,10', outcome: 'blocked', basis: '지목 상자 접근: 아는 길 없음' }] },
+      goalFacts({ last: { do: 'take', item: 'CopperOre', mode: '', where: 'chest:42,10', outcome: 'blocked', in_timeline: true, slot: -1, answer_report: 0, move_blocked: true, items: [] }, shown_fail_refs: [{ id: cActId }] })],
+    ['chest store named', { wake: { trigger: 'goal_stalled' }, timeline: [{ kind: 'step_end', ago_s: 0, goal: '기지 상자에 Wood 보관 chest:InventoryChest@42,10', outcome: 'blocked', basis: '기억한 상자 chest:42,10로 가지 못함: 길 못 찾음' }] },
+      goalFacts({ last: { do: 'store', item: 'Wood', mode: '', where: 'chest:42,10', outcome: 'blocked', in_timeline: true, slot: -1, answer_report: 0, move_blocked: true, items: [] }, shown_fail_refs: [{ id: cActId }] })],
+    ['chest stopped', { wake: { trigger: 'goal_stalled' }, timeline: [{ kind: 'step_end', ago_s: 0, step: 'take CopperOre 5 chest:42,10', outcome: 'blocked', basis: '가는 길에서 막힘' }], state: { work: { plan: { stopped: { at: 'take CopperOre 5 chest:42,10', why: '붙잡힘' } } } } },
+      goalFacts({ stopped: { at_do: 'take', at_item: 'CopperOre', answer_report: 0, move_blocked: true, items: [] }, shown_fail_refs: [{ id: cActId }] })],
+  ]) {
+    const textOnly = await runPick(cStore, chestGoal, { baseTurn: JSON.stringify(rep) });
+    const body = { report_id: 1, goal_rev: 1, report: rep, goal_facts: gf };
+    const a = assemble({ body, brief: '' }, { side: readSideBundle(body, rep) });
+    const withRef = await runPick(cStore, chestGoal, { shown: collectShown({ world: 'w0a', member: 'claude', reportRefs: a.failRefs }) });
+    ok(textOnly.turns.length === 1 && !withRef.turns.length && withRef.h?.log.not_asked === 'present',
+      'chest access report (text-only negative, goal_facts.shown_fail_refs positive): ' + label);
+  }
+  for (const nonAccess of [
+    { timeline: [{ kind: 'step_end', ago_s: 0, goal: '상자에서 꺼내기 CopperOre 5개 · chest:42,10', outcome: 'blocked', basis: '열어 보니 기억과 다름: CopperOre 기억 5개 → 지금 0개' }] },
+    { timeline: [{ kind: 'step_end', ago_s: 0, goal: '기지 상자에 보관 chest:42,10', outcome: 'blocked', basis: '열어 보니 Wood 5개가 다 들어가지 않음(지금 넣을 수 있는 양 0개)' }] },
+    { timeline: [{ kind: 'step_end', ago_s: 0, goal: '기지 상자에 보관 chest:42,10', outcome: 'blocked', basis: '아는 상자 1곳 모두 빈 칸 없다고 봄' }] },
+  ]) {
+    const r = await runPick(cStore, chestGoal, { baseTurn: JSON.stringify(nonAccess) });
+    ok(r.turns.length === 1, 'chest non-access block does NOT hide previous access failure: ' + nonAccess.timeline[0].basis);
+  }
+  for (const [label, rep, gf] of [
+    ['maintain step_end', { wake: { trigger: 'goal_stalled' }, timeline: [{ kind: 'step_end', ago_s: 0, goal: `장비 정비 salvage 1회 · item=CopperMiningPick · slot=2 · where=${M1}`, outcome: 'blocked', basis: '정비 시설 접근: 아는 길 없음' }] },
+      goalFacts({ last: { do: 'maintain', item: 'CopperMiningPick', mode: 'salvage', where: M1, outcome: 'blocked', in_timeline: true, slot: 2, answer_report: 0, move_blocked: true, items: [] }, shown_fail_refs: [{ id: mActId }] })],
+    ['maintain stopped', { wake: { trigger: 'periodic' }, timeline: [], state: { work: { plan: { stopped: { at: `maintain ${M1} mode=repair all=true`, why: '붙잡힘 — 정비 시설로 가지 못함' } } } } },
+      goalFacts({ stopped: { at_do: 'maintain', at_item: '', answer_report: 0, move_blocked: true, items: [] }, shown_fail_refs: [{ id: mActId }] })],
+  ]) {
+    const textOnly = await runPick(mStore, maintGoal, { baseTurn: JSON.stringify(rep) });
+    const body = { report_id: 1, goal_rev: 1, report: rep, goal_facts: gf };
+    const a = assemble({ body, brief: '' }, { side: readSideBundle(body, rep) });
+    const withRef = await runPick(mStore, maintGoal, { shown: collectShown({ world: 'w0a', member: 'claude', reportRefs: a.failRefs }) });
+    ok(textOnly.turns.length === 1 && !withRef.turns.length && withRef.h?.log.not_asked === 'present',
+      'maintain access report (text-only negative, goal_facts.shown_fail_refs positive): ' + label);
+  }
+  for (const nonAccess of [
+    { timeline: [{ kind: 'step_end', ago_s: 0, goal: `장비 정비 repair 전체 · where=${M1}`, outcome: 'blocked', basis: '수리 대상 장비가 모두 이미 최대 내구도임' }] },
+    { timeline: [{ kind: 'step_end', ago_s: 0, goal: `장비 정비 repair 전체 · where=${M1}`, outcome: 'blocked', basis: '수리 재료 ScrapPart 부족' }] },
+    { timeline: [{ kind: 'step_end', ago_s: 0, goal: `장비 정비 upgrade 1회 · item=CopperSword · slot=0 · where=${U1}`, outcome: 'blocked', basis: '기존 미회수 강화 물품이 자기 업그레이드 칸에 남아 있음' }] },
+  ]) {
+    const g = nonAccess.timeline[0].goal.includes(U1) ? { do: 'maintain', mode: 'upgrade', item: 'CopperSword', slot: 0, where: U1 } : maintGoal;
+    const r = await runPick(mStore, g, { baseTurn: JSON.stringify(nonAccess) });
+    ok(r.turns.length === 1, 'maintain non-access block does NOT hide previous access failure: ' + nonAccess.timeline[0].basis);
+  }
+
+  // (7b) structured chest no-way exposure via body.stock.noway_shown & select FACTS_HEAD
+  const cDepStore = storeOf(chestFail('dep', { where: C2, tile: [10, 20], way_id: 55 }), null);
+  const liveDep = new Set(['51,42,10', '55,10,20', '56,31,16']);
+  const mkStock = (nowayShown) => ({
+    v: 2,
+    scopes: { know: { label: '아는 상자 합(남의 몫 포함)', summed: 1, items: {}, noway: [], unseen: [] } },
+    outside_lines: [], stations: [], chests: [],
+    ...(nowayShown ? { noway_shown: nowayShown } : {}),
+  });
+  const tbRep = { state: { world: { team: { base: ['[본 기지] 가는 길 없는 상자 [장비] chest:InventoryChest@42,10 빈 칸 11/18: CopperOre 5 — 2분 전 (10,20)에서 길 못 찾음'] } } } };
+  const tbAsm = assemble({ body: { report_id: 1, goal_rev: 1, report: tbRep }, brief: '' }, { side: readSideBundle({ stock: mkStock({ base: [[42, 10]], chests: [] }) }, tbRep) });
+  const tbMissingBaseRep = { state: { world: { team: { base: [] } } } };
+  const tbMissingBaseAsm = assemble({ body: { report_id: 1, goal_rev: 1, report: tbMissingBaseRep }, brief: '' }, { side: readSideBundle({ stock: mkStock({ base: [[42, 10]], chests: [] }) }, tbMissingBaseRep) });
+  ok((await runPick(cStore, chestGoal, { shown: collectShown({ world: 'w0a', member: 'claude', reportNoWayChests: tbAsm.noWayChests }), noPathLive: liveDep })).h?.log.not_asked === 'present'
+    && (await runPick(cStore, chestGoal, { baseTurn: JSON.stringify(tbRep), noPathLive: liveDep })).turns.length === 1
+    && tbMissingBaseAsm.noWayChests.length === 0
+    && (await runPick(cDepStore, { do: 'store', where: C2 }, { shown: collectShown({ world: 'w0a', member: 'claude', reportNoWayChests: tbAsm.noWayChests }), noPathLive: liveDep })).turns.length === 1,
+    'state.world.team.base structured stock.noway_shown.base hides (42,10), text-only or empty team.base re-asks, departure (10,20) not hidden');
+
+  const chestsRep = { state: { world: { chests: ['상자 (42,10) CopperOre 5 — 가는 길 없음(2분 전 (10,20)에서)', '상자 (99,99) Wood 1'] } } };
+  const chestsAsm = assemble({ body: { report_id: 1, goal_rev: 1, report: chestsRep }, brief: '' }, { side: readSideBundle({ stock: mkStock({ base: [], chests: [[42, 10, 0]] }) }, chestsRep) });
+  const cutDropSel = { on: () => true, select: (s) => ({ report: { state: { world: { chests: [chestsRep.state.world.chests[1]] } } }, brief: '', varying: '', split: false, facts: '', cuts: [{ id: 'chests', idx: [1] }], side: s.side, noWayChests: [] }) };
+  const chestsCutAsm = assemble({ selector: cutDropSel, body: { report_id: 1, goal_rev: 1, report: chestsRep }, brief: '' }, { side: readSideBundle({ stock: mkStock({ base: [], chests: [[42, 10, 0]] }) }, chestsRep) });
+  ok((await runPick(cStore, chestGoal, { shown: collectShown({ world: 'w0a', member: 'claude', reportNoWayChests: chestsAsm.noWayChests }), noPathLive: liveDep })).h?.log.not_asked === 'present'
+    && chestsCutAsm.noWayChests.length === 0
+    && (await runPick(cStore, chestGoal, { shown: collectShown({ world: 'w0a', member: 'claude', reportNoWayChests: chestsCutAsm.noWayChests }), noPathLive: liveDep })).turns.length === 1
+    && (await runPick(cDepStore, { do: 'store', where: C2 }, { shown: collectShown({ world: 'w0a', member: 'claude', reportNoWayChests: chestsAsm.noWayChests }), noPathLive: liveDep })).turns.length === 1,
+    'state.world.chests[] structured stock.noway_shown.chests hides surviving line (42,10), drops when select cut removes line, ignores departure (10,20)');
+
+  const c31Store = storeOf(chestFail('c31', { where: 'chest:31,16', tile: [31, 16], way_id: 56 }));
+  const c31ActId = c31Store.rows().find(r => r.kind === 'act' && r.act === 'take').id;
+  const evRep = { timeline: [{ kind: 'event', seq: 1, ago_s: 0, text: '재료를 찾지 못함 — 가는 길 없는 상자 (31,16)에 5·(42,10)에 2' }] };
+  const evAsm = assemble({ body: { report_id: 1, goal_rev: 1, report: evRep }, brief: '' }, {
+    side: readSideBundle({ goal_facts: goalFacts({ shown_fail_refs: [{ id: c31ActId }, { id: cActId }] }), events_facts: eventsFacts() }, evRep),
+  });
+  ok((await runPick(c31Store, { do: 'store', where: 'chest:31,16' }, { shown: collectShown({ world: 'w0a', member: 'claude', reportRefs: evAsm.failRefs }), noPathLive: liveDep })).h?.log.not_asked === 'present'
+    && (await runPick(cStore, chestGoal, { shown: collectShown({ world: 'w0a', member: 'claude', reportRefs: evAsm.failRefs }), noPathLive: liveDep })).h?.log.not_asked === 'present'
+    && (await runPick(cStore, chestGoal, { baseTurn: JSON.stringify(evRep), noPathLive: liveDep })).turns.length === 1,
+    'timeline event suppresses via structured goal_facts.shown_fail_refs only (text-only negative re-asks)');
+
+  const selFactsShow = { on: () => true, select: (s) => ({ report: s.report, brief: '', varying: '', split: false, facts: '- CopperOre: 가는 길 없는 상자 (31,16)에 5·(42,10)에 2', cuts: [], side: s.side, noWayChests: ['chest:31,16', 'chest:42,10'] }) };
+  const selFactsEmpty = { on: () => true, select: (s) => ({ report: s.report, brief: '', varying: '', split: false, facts: '', cuts: [], side: s.side, noWayChests: ['chest:31,16', 'chest:42,10'] }) };
+  const sfRep = { state: { body: { me: { tile: '0,0' } } } };
+  const sfShowAsm = assemble({ selector: selFactsShow, body: { report_id: 1, goal_rev: 1, report: sfRep }, brief: '' }, { report: sfRep, side: readSideBundle({}, sfRep) });
+  const sfEmptyAsm = assemble({ selector: selFactsEmpty, body: { report_id: 1, goal_rev: 1, report: sfRep }, brief: '' }, { report: sfRep, side: readSideBundle({}, sfRep) });
+  ok((await runPick(c31Store, { do: 'store', where: 'chest:31,16' }, { shown: collectShown({ world: 'w0a', member: 'claude', reportNoWayChests: sfShowAsm.noWayChests }), noPathLive: liveDep })).h?.log.not_asked === 'present'
+    && (await runPick(cStore, chestGoal, { shown: collectShown({ world: 'w0a', member: 'claude', reportNoWayChests: sfShowAsm.noWayChests }), noPathLive: liveDep })).h?.log.not_asked === 'present'
+    && sfEmptyAsm.noWayChests.length === 0,
+    'select FACTS_HEAD structured noWayChests hides (31,16) and (42,10) when facts are emitted, empty when facts are omitted');
+
+  const nonProducer = JSON.stringify({
+    chat: [{ text: '가는 길 없는 상자 chest:InventoryChest@42,10 (42,10)에 5' }],
+    last_decision: { what: '가는 길 없는 상자 (42,10)에 5' },
+    team: { shared: ['CopperOre: 지금 5 (가는 길 없는 상자 몫 5는 뺌)'] },
+    places: ['chest:InventoryChest@42,10 (42,10)'],
+    events: ['가는 길 없는 상자 (99,99)에 5'],
+  });
+  ok((await runPick(cStore, chestGoal, { baseTurn: nonProducer })).turns.length === 1, 'chat, last_decision, team.shared, places, and other chest do NOT cause false positive');
+
+  // (7c) structured carry cross-operation & earlier live row + memquery/memrender failRefs for empty-item store
+  const cMultiStore = storeOf([...chestFail('r1', { act: 'take', item: 'CopperOre' }), ...chestFail('r2', { act: 'store', item: '' })]);
+  const carried1 = await runPick(cStore, { do: 'take', item: 'CopperOre', count: 5, where: C1 }, { deadlineMs: 1 });
+  const carriedObj = carried1.fr.takeCarried('w0a/claude');
+  const carriedShown = collectShown({ world: 'w0a', member: 'claude', carriedRefs: carriedObj.refs });
+  ok(carriedObj.text.includes('같은 자리에서') && carriedObj.text.includes('상자 꺼내기 CopperOre(chest:42,10): 상자까지 가지 못함') && carriedObj.refs.length === 1,
+    'carry text uses place header, chest fact line, and emits structured ref');
+  ok((await runPick(cStore, { do: 'store', where: C1 }, { shown: carriedShown })).h?.log.not_asked === 'present', 'carried take hides next-turn store at same chest via structured ref');
+  ok((await runPick(cStore, { do: 'take', item: 'TinOre', count: 1, where: C1 }, { shown: carriedShown })).h?.log.not_asked === 'present', 'carried take CopperOre hides next-turn take TinOre at same chest via structured ref');
+  ok((await runPick(cMultiStore, { do: 'store', where: C1 }, { shown: carriedShown })).h?.log.not_asked === 'present', 'carried earlier live failure row still marks place present when a newer failure exists');
+  const emptyStoreFail = storeOf(chestFail('emp', { act: 'store', item: '', why: '지목 상자 접근: 길 없음' }));
+  const qEmptyStore = runQueries(contextOf(emptyStoreFail, { world: 'w0a', member: 'claude', tile: [42, 10] }), [{ q: 'follow', id: 'e:2' }]);
+  ok(qEmptyStore.text.includes('store 막힘 (where chest:42,10)') && qEmptyStore.failRefs.some(r => r.id === 2)
+    && (await runPick(emptyStoreFail, { do: 'take', item: 'CopperOre', count: 1, where: C1 }, { shown: collectShown({ world: 'w0a', member: 'claude', frontRefs: qEmptyStore.failRefs }) })).h?.log.not_asked === 'present',
+    'memquery/memrender emits failRefs for empty-item store act and hides cross-op take at same chest');
+
+  // (8) hostChain & automatic selection attribution blocking
+  const cCorr = [
+    chat('옆 상자 써'), order('옆 상자 써', '따름', 3),
+    gs('cfix', 'store:Wood', { source: 'llm:claude#3' }),
+    planRes(3, `store Wood ${C2}`),
+    ge('cfix', 'store:Wood', 'completed', { acts: [{ act: 'store', item: 'Wood', where: C2, ok: 1 }] }),
+  ];
+  const cGood = failGroups(storeOf([...chestFail(), ...cCorr]), answerSteps({ decision: 'set', goal: chestGoal }), { noPathLive: live })[0];
+  ok(cGood.chain.fixed && factsText([cGood], { store: storeOf(cCorr) }).includes('바로잡아 성공으로 이어진 말')
+    && factsText([cGood], { store: storeOf(cCorr) }).includes(`완료: ${C2}에서 작업 성공`), 'chest host correction chain attached');
+
+  const cUnres = [chat('옆 상자 써'), order('옆 상자 써', '따름', 3), planRes(3, `store Wood ${C2}`)];
+  const cOpen = failGroups(storeOf([...chestFail(), ...cUnres]), answerSteps({ decision: 'set', goal: chestGoal }), { noPathLive: live })[0];
+  ok(!cOpen.chain.fixed && cOpen.chain.open.length === 1 && factsText([cOpen], { store: storeOf(cUnres) }).includes('따랐으나 그때 해결 못 함'),
+    'chest unresolved host link');
+
+  const cDoneElse = failGroups(storeOf([...chestFail(), ...cCorr.slice(2)]), answerSteps({ decision: 'set', goal: chestGoal }), { noPathLive: live })[0];
+  ok(!cDoneElse.chain.fixed && cDoneElse.chain.doneElse?.where === C2, 'chest doneElse without host speech');
+
+  // ScrapFetch inside maintain run and TakeSkill inside farm run must NOT become chest doneElse
+  const foreignRuns = [
+    gs('fm', 'maintain', { source: 'llm:claude#4' }),
+    ge('fm', 'maintain', 'completed', { acts: [{ act: 'take', item: 'ScrapPart', where: C2, ok: 1 }] }),
+    gs('ff', 'farm:SeedA', { source: 'llm:claude#5' }),
+    ge('ff', 'farm:SeedA', 'completed', { acts: [{ act: 'take', item: 'SeedA', where: C2, ok: 1 }] }),
+  ];
+  const cNoForeign = failGroups(storeOf([...chestFail(), ...foreignRuns]), answerSteps({ decision: 'set', goal: chestGoal }), { noPathLive: live })[0];
+  ok(!cNoForeign.chain.doneElse, 'maintain ScrapFetch and farm TakeSkill do not pollute chest doneElse');
+
+  // Attribution blocking when auto-select or unrecoverable prior segment mixes in
+  const cAutoFinal = structuredClone(cCorr);
+  cAutoFinal[3].d.goal = `store Wood base:main → store Wood ${C2}`;
+  ok(!failGroups(storeOf([...chestFail(), ...cAutoFinal]), answerSteps({ decision: 'set', goal: chestGoal }), { noPathLive: live })[0].chain.fixed,
+    'chest final plan mixing base:main blocks attribution');
+
+  const cPriorAuto = structuredClone(cCorr);
+  cPriorAuto[2].kind = 'goal_continue';
+  cPriorAuto[4].d.resets = 1;
+  cPriorAuto.unshift(gs('cfix', 'store:Wood', { source: 'llm:claude#2' }), planRes(2, 'store Wood'));
+  ok(!failGroups(storeOf([...chestFail(), ...cPriorAuto]), answerSteps({ decision: 'set', goal: chestGoal }), { noPathLive: live })[0].chain.fixed,
+    'chest prior goal_continue segment with omitted where blocks attribution');
+
+  const cPriorHost = structuredClone(cCorr);
+  cPriorHost[2].kind = 'goal_continue';
+  cPriorHost[4].d.resets = 1;
+  cPriorHost.unshift(gs('cfix', 'store:Wood', { source: 'host' }));
+  ok(!failGroups(storeOf([...chestFail(), ...cPriorHost]), answerSteps({ decision: 'set', goal: chestGoal }), { noPathLive: live })[0].chain.fixed,
+    'chest unrecoverable prior host segment blocks attribution');
+
+  // Maintenance host correction + bare station attribution guard
+  const mCorr = [
+    chat('다른 수리대 써'), order('다른 수리대 써', '따름', 3),
+    gs('mfix', 'maintain', { source: 'llm:claude#3' }),
+    planRes(3, `maintain ${M2} mode=repair all=true`),
+    ge('mfix', 'maintain', 'completed', { acts: [{ act: 'maintain.repair', item: 'IronPick', where: M2, ok: 1 }] }),
+  ];
+  const mGood = failGroups(storeOf([...maintFail(), ...mCorr]), answerSteps({ decision: 'set', goal: maintGoal }), { noPathLive: live })[0];
+  ok(mGood.chain.fixed && factsText([mGood], { store: storeOf(mCorr) }).includes(`완료: ${M2}에서 작업 성공`), 'maintain host correction chain attached');
+  const mBareMix = structuredClone(mCorr);
+  mBareMix[3].d.goal = `maintain station:SalvageAndRepairStation mode=repair → maintain ${M2} mode=repair all=true`;
+  ok(!failGroups(storeOf([...maintFail(), ...mBareMix]), answerSteps({ decision: 'set', goal: maintGoal }), { noPathLive: live })[0].chain.fixed,
+    'maintain final plan mixing bare station kind blocks attribution');
+
+  // (9) keptPlace & empty-item formatting
+  const mEmptyFact = factsText([mGood], { store: storeOf(mCorr) });
+  ok(mEmptyFact.includes(`정비 수리(${M1}): 시설까지 가지 못함`) && !mEmptyFact.includes(`정비 수리 (${M1})`),
+    'maintain empty-item fact line has no extra space');
+  const keptSameChestOtherOp = await runPick(cStore, { do: 'take', item: 'CopperOre', count: 5, where: C1 }, {
+    reply: { decision: 'set', goal: { do: 'store', item: 'Wood', where: C1Named } },
+  });
+  const movedOtherChest = await runPick(cStore, { do: 'take', item: 'CopperOre', count: 5, where: C1 }, {
+    reply: { decision: 'set', goal: { do: 'store', item: 'Wood', where: C2 } },
+  });
+  const movedAutoChest = await runPick(cStore, { do: 'take', item: 'CopperOre', count: 5, where: C1 }, {
+    reply: { decision: 'set', goal: { do: 'store', item: 'Wood' } },
+  });
+  ok(keptSameChestOtherOp.h.log.kept_place === true && movedOtherChest.h.log.kept_place === false && movedAutoChest.h.log.kept_place === false,
+    'keptPlace tracks chest by place across operations and clears on other chest or auto-select');
+}
+
+console.log('15. in-base peer failure recheck');
+{
+  const W_PEER = 'w_peer';
+  const NAMES = { claude: 'Claude', gemini: 'Gemini', gpt: 'ChatGPT' };
+  const F1 = 'station:Furnace@16,-1', F2 = 'station:Furnace@25,-1';
+  const C1 = 'chest:12,-3', C2 = 'chest:30,-3';
+  const M1 = 'station:SalvageAndRepairStation@8,-2';
+
+  let mkSeq = 0;
+  const mkStore = (evs, member = 'claude', plots = null) => {
+    const wDir = path.join(TMP, `peerw-${++mkSeq}`);
+    const d = path.join(wDir, member);
+    fs.mkdirSync(d, { recursive: true });
+    if (plots) fs.writeFileSync(path.join(wDir, 'farm-plots.json'), JSON.stringify({ plots: plots.map(([x, y]) => [x, y, 0]) }));
+    const idx = new MemIndex(d, null);
+    evs.forEach((e, i) => idx.add({ id: e.id ?? (i + 1), t: e.t ?? (1_800_000_000 + i * 10), play: e.play ?? (10 + i), sess: e.sess || 's1', src: e.src || 'game', ents: [], ...e }));
+    return new FileStore(idx, { dir: d, member });
+  };
+  const gsT = (run, key, t, d = {}) => ({ kind: 'goal_start', run, t, d: { key, source: 'llm:claude#1', ...d } });
+  const geT = (run, key, t0, t1, outcome = 'blocked', d = {}) => ({ kind: 'goal_end', run, t: t1, d: { run, key, outcome, t0, t1, ...d } });
+  const actT = (run, t, d) => ({ kind: 'act', run, t, d: { v: 1, ...d } });
+
+  const peerFarmGmEvs = (tFail = 100, { open = false, tiles = [[15, -6, 'CrystalGround']], seed = 'HeartBerrySeed', run = 'pf.1', where = 'farm' } = {}) => [
+    gsT(run, `farm:${seed}`, tFail - 5, { mode: 'plant', where }),
+    actT(run, tFail, {
+      act: 'farm.plant', key: `farm:${seed}`, item: seed, step_item: seed, res: 'fail',
+      target: { type: 'area', name: '공용 밭', where }, tile: [tiles[0][0], tiles[0][1]],
+      state: { cut: { [tiles[0][2]]: tiles.length }, cut_tiles: tiles, seed_grounds: ['Dirt'] },
+      why: '범위 안 심을 빈 칸 0', why_code: 'area_done',
+    }),
+    ...(open ? [] : [geT(run, `farm:${seed}`, tFail - 5, tFail + 5, 'blocked', { mode: 'plant', where })]),
+  ];
+  const peerFarmNsEvs = (tFail = 100, { open = false, tile = [14, -5], mode = 'plant', item = 'HeartBerrySeed', run = 'pns.1' } = {}) => [
+    gsT(run, item ? `farm:${item}` : 'farm', tFail - 5, { mode, where: 'farm' }),
+    actT(run, tFail, {
+      act: `farm.${mode}`, key: item ? `farm:${item}` : 'farm', item, step_item: item, res: 'fail',
+      target: { type: 'tile', name: '밭 칸', where: 'farm' }, tile,
+      state: { tileset: 'Dirt' }, why: '옆에 설 칸 없음', why_code: 'no_stand',
+    }),
+    ...(open ? [] : [geT(run, item ? `farm:${item}` : 'farm', tFail - 5, tFail + 5, 'blocked', { mode, where: 'farm' })]),
+  ];
+  const peerAccessEvs = (run, tFail, { act, key, item = '', where, tile, wayId, why, open = false, tEnd = tFail + 5, targetType = 'station', targetName = 'Furnace' }) => [
+    gsT(run, key, tFail - 5),
+    actT(run, tFail, {
+      act, key, item, step_item: item, res: 'fail',
+      target: { type: targetType, name: targetName, where }, tile,
+      why, why_code: 'approach_no_path', state: { way_id: wayId, way_at: tile },
+    }),
+    ...(open ? [] : [geT(run, key, tFail - 5, tEnd, 'blocked', { acts: [{ act, item, where, ok: 0, fail: 1 }] })]),
+  ];
+
+  const pbl = (peersObj, activeBase = 0) => ({
+    activeBase,
+    peers: new Map(Object.entries(peersObj).map(([k, v]) => [k, {
+      noPath: new Set(v.noPath || []),
+      farmGm: v.farmGm || [],
+      farmNs: v.farmNs || [],
+    }])),
+  });
+
+  const runPeer = async ({ ownStore, peerStores, peerBaseLive, first, reply = first, baseTurn = 'report', shown = null, deadlineMs = 60000, noPathLive = null, nowMs = 500_000, fr = null, member = 'gemini' }) => {
+    const inst = fr || createFailRecheck({ logsDir: null, now: () => nowMs });
+    const turns = [];
+    const loop = { answer: structuredClone(first), calls: [], rounds: [] };
+    const h = await inst.run({
+      loop, baseTurn, shown, recvAt: nowMs, deadlineMs, p90Sec: 10,
+      member, world: W_PEER, key: `${W_PEER}/${member}`,
+      ctx: { store: ownStore, recvAt: nowMs },
+      noPathLive, peerBaseLive, memberNames: NAMES,
+      getPeerStores: () => new Map(Object.entries(peerStores)),
+      chat: async (turn) => { turns.push(turn); return { ok: true, ms: 5, text: JSON.stringify(reply) }; },
+    });
+    return { h, turns, loop, fr: inst };
+  };
+
+  // (1) Peer 4 kinds in-base re-ask (farm gm/ns, stage-1 facility, chest cross-op, maintain cross-op) + empty own store
+  const emptyGem = mkStore([], 'gemini', [[15, -6], [16, -6], [17, -6], [14, -5], [102, 1]]);
+  const claude4 = mkStore([
+    ...peerFarmGmEvs(100),
+    ...peerFarmNsEvs(110),
+    ...peerAccessEvs('pfac.1', 120, { act: 'smelt.put', key: 'smelt:CopperOre', item: 'CopperOre', where: F1, tile: [16, -1], wayId: 42, why: '가공 시설 접근: 아는 길 없음' }),
+    ...peerAccessEvs('pch.1', 130, { act: 'take', key: 'take:CopperOre', item: 'CopperOre', where: C1, tile: [12, -3], wayId: 51, why: '지목 상자 접근: 아는 길 없음', targetType: 'chest', targetName: 'chest' }),
+    ...peerAccessEvs('pmt.1', 140, { act: 'maintain.repair', key: 'maintain', item: '', where: M1, tile: [8, -2], wayId: 63, why: '정비 시설 접근: 아는 길 없음', targetName: 'SalvageAndRepairStation' }),
+  ], 'claude');
+  const liveAll = pbl({ claude: { noPath: ['42,16,-1', '51,12,-3', '63,8,-2'], farmGm: [[15, -6, 'HeartBerrySeed', 0]], farmNs: [[14, -5, 0]] } });
+
+  const rFarmGm = await runPeer({ ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveAll, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } });
+  ok(rFarmGm.turns.length === 1 && rFarmGm.h.log.groups.length === 2
+    && rFarmGm.h.log.groups.every((g) => g.source === 'peer' && g.peer_member === 'claude')
+    && rFarmGm.h.facts.includes('지난 동료 실패 사실(기지 안 참고 — 네 경험이 아니며 위치·도구에 따라 다를 수 있음)')
+    && rFarmGm.h.facts.includes('같은 일에서 동료가 전에 안 된 기록이 있다')
+    && rFarmGm.h.facts.includes('[Claude, ') && rFarmGm.h.facts.includes('CrystalGround 땅이라 심지 못함.')
+    && rFarmGm.h.facts.includes('옆에 설 칸 없음.'),
+    'peer farm GroundMismatch & NoStand trigger 1 re-ask even when reporter has 0 own failures/way-memory', rFarmGm.h?.facts);
+
+  const rFac = await runPeer({ ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveAll, first: { decision: 'set', goal: { do: 'smelt', mode: 'put', item: 'CopperOre', count: 5, where: F1 } } });
+  ok(rFac.turns.length === 1 && rFac.h.facts.includes('[Claude, ') && rFac.h.facts.includes('같은 일에서') && rFac.h.facts.includes(F1),
+    'peer stage-1 facility triggers 1 re-ask with peer header');
+
+  const rChest = await runPeer({ ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveAll, first: { decision: 'set', goal: { do: 'store', item: 'Wood', where: C1 } } });
+  ok(rChest.turns.length === 1 && rChest.h.facts.includes('[Claude, ') && rChest.h.facts.includes('같은 자리에서') && rChest.h.facts.includes('상자 꺼내기 CopperOre(chest:12,-3)'),
+    'peer chest take failure triggers 1 re-ask on reporter store with place header');
+
+  const rMaint = await runPeer({ ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveAll, first: { decision: 'set', goal: { do: 'maintain', mode: 'salvage', item: 'CopperPick', slot: 1, where: M1 } } });
+  ok(rMaint.turns.length === 1 && rMaint.h.facts.includes('[Claude, ') && rMaint.h.facts.includes('같은 자리에서') && rMaint.h.facts.includes(`정비 수리(${M1})`),
+    'peer maintain repair failure triggers 1 re-ask on reporter salvage with place header');
+
+  // (2) Boundaries: not in peer_base_live (out-of-base / disconnected), open run, omitted where, multi-base activeBase
+  const rNoLive = await runPeer({ ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: pbl({}), first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+  ok(!rNoLive.h && !rNoLive.turns.length, 'out-of-base / disconnected peer failure not in peer_base_live -> 0 re-ask');
+
+  const claudeOpen = mkStore([
+    ...peerFarmGmEvs(100, { open: true }),
+    ...peerAccessEvs('pch.open', 130, { act: 'take', key: 'take:CopperOre', item: 'CopperOre', where: C1, tile: [12, -3], wayId: 51, why: '지목 상자 접근: 아는 길 없음', targetType: 'chest', targetName: 'chest', open: true }),
+  ], 'claude');
+  ok(!(await runPeer({ ownStore: emptyGem, peerStores: { claude: claudeOpen }, peerBaseLive: liveAll, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } })).h,
+    'peer open farm run does not trigger re-ask');
+  ok(!(await runPeer({ ownStore: emptyGem, peerStores: { claude: claudeOpen }, peerBaseLive: liveAll, first: { decision: 'set', goal: { do: 'store', where: C1 } } })).h,
+    'peer open access run does not trigger re-ask');
+
+  ok(!(await runPeer({ ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveAll, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed' } } })).h,
+    'omitted farm where skips peer re-ask');
+
+  const claudeOutpost = mkStore(peerFarmGmEvs(100, { tiles: [[102, 1, 'StoneGround']] }), 'claude');
+  const pblBase0 = pbl({ claude: { farmGm: [[102, 1, 'HeartBerrySeed', 1]] } }, 0);
+  const pblBase1 = pbl({ claude: { farmGm: [[102, 1, 'HeartBerrySeed', 1]] } }, 1);
+  ok(!(await runPeer({ ownStore: emptyGem, peerStores: { claude: claudeOutpost }, peerBaseLive: pblBase0, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } })).h
+    && (await runPeer({ ownStore: emptyGem, peerStores: { claude: claudeOutpost }, peerBaseLive: pblBase1, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } })).turns.length === 1,
+    'multi-base farm matches only when peer tile baseIdx equals activeBase');
+
+  // (3) Team-wide universal clearing (u.t0 > row.t, overlapping runs bidirectional, ok/invalid guards, delayed cutTiles, NoStand cross-mode, no ix.clean)
+  const claudeSlow = mkStore(peerAccessEvs('slow.1', 100, { act: 'take', key: 'take:CopperOre', item: 'CopperOre', where: C1, tile: [12, -3], wayId: 51, why: '지목 상자 접근: 아는 길 없음', targetType: 'chest', targetName: 'chest', tEnd: 500 }), 'claude');
+  const gptAfterStart = mkStore([gsT('g1', 'store:Wood', 150), geT('g1', 'store:Wood', 150, 200, 'completed', { acts: [{ act: 'store', item: 'Wood', where: C1, ok: 1 }] })], 'gpt');
+  const gptBeforeStart = mkStore([gsT('g2', 'store:Wood', 50), geT('g2', 'store:Wood', 50, 500, 'completed', { acts: [{ act: 'store', item: 'Wood', where: C1, ok: 1 }] })], 'gpt');
+  const gptOtherChest = mkStore([gsT('g3', 'store:Wood', 150), geT('g3', 'store:Wood', 150, 200, 'completed', { acts: [{ act: 'store', item: 'Wood', where: C2, ok: 1 }] })], 'gpt');
+  const liveC1 = pbl({ claude: { noPath: ['51,12,-3'] } });
+  ok(!(await runPeer({ ownStore: emptyGem, peerStores: { claude: claudeSlow, gpt: gptAfterStart }, peerBaseLive: liveC1, first: { decision: 'set', goal: { do: 'store', where: C1 } } })).h,
+    'overlapping run clearing: peer B started after A fail (t0=150 > 100) clears even though A ended at t=500 (also tests disconnected 3rd peer clearing)');
+  ok((await runPeer({ ownStore: emptyGem, peerStores: { claude: claudeSlow, gpt: gptBeforeStart }, peerBaseLive: liveC1, first: { decision: 'set', goal: { do: 'store', where: C1 } } })).turns.length === 1,
+    'overlapping run guard: peer B started before A fail (t0=50 < 100) does NOT clear even though B ended at t1=500');
+  ok((await runPeer({ ownStore: emptyGem, peerStores: { claude: claudeSlow, gpt: gptOtherChest }, peerBaseLive: liveC1, first: { decision: 'set', goal: { do: 'store', where: C1 } } })).turns.length === 1,
+    'success at another chest does NOT clear peer chest failure');
+
+  // doneT / groundfix ok=0 / okUnknown / non-int coord guards
+  const claudeGm = mkStore(peerFarmGmEvs(100), 'claude');
+  const liveGm = pbl({ claude: { farmGm: [[15, -6, 'HeartBerrySeed', 0]] } });
+  const badSuccesses = [
+    mkStore([geT('b1', 'farm:HeartBerrySeed', 150, 160, 'completed', { acts: [{ act: 'farm.plant', item: 'HeartBerrySeed', ok: 0, tiles: [[15, -6]] }] })], 'gpt'),
+    mkStore([geT('b2', 'farm:HeartBerrySeed', 150, 160, 'completed', { acts: [{ act: 'farm.plant', item: 'HeartBerrySeed', tiles: [[15, -6]] }] })], 'gpt'),
+    mkStore([geT('b3', 'farm:HeartBerrySeed', 150, 160, 'completed', { acts: [{ act: 'farm.plant', item: 'HeartBerrySeed', ok: 1, tiles: [[15.5, -6]] }] })], 'gpt'),
+    mkStore([geT('b4', 'farm', 150, 160, 'completed', { acts: [{ act: 'farm.groundfix', ok: 0, tiles: [[15, -6, 'Dirt']] }] })], 'gpt'),
+  ];
+  for (const bs of badSuccesses) {
+    ok((await runPeer({ ownStore: emptyGem, peerStores: { claude: claudeGm, gpt: bs }, peerBaseLive: liveGm, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } })).turns.length === 1,
+      'invalid ok=0 / okUnknown / non-int farm success does NOT clear peer farm failure');
+  }
+
+  // Delayed cutTiles (old ground CrystalGround at t=300) must NOT overwrite earlier groundfix (Dirt at t=200)
+  const gptGroundFix = mkStore([
+    actT('gf1', 200, { act: 'farm.groundfix', key: 'farm', res: 'ok', tile: [15, -6], state: { tileset: 'Dirt' }, target: { type: 'tile', where: 'farm' } }),
+    ...peerFarmGmEvs(300, { run: 'late.1', tiles: [[15, -6, 'CrystalGround']] }),
+  ], 'gpt');
+  ok(!(await runPeer({ ownStore: emptyGem, peerStores: { claude: claudeGm, gpt: gptGroundFix }, peerBaseLive: liveGm, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } })).h,
+    'delayed cutTiles with old ground does NOT overwrite earlier groundfix clearing');
+
+  // NoStand cross-mode clearing (farm.water success clears farm.plant NoStand)
+  const claudeNs = mkStore(peerFarmNsEvs(100, { mode: 'plant', tile: [14, -5] }), 'claude');
+  const gptWaterOk = mkStore([geT('gw1', 'farm', 150, 160, 'completed', { acts: [{ act: 'farm.water', item: '', ok: 1, tiles: [[14, -5]] }] })], 'gpt');
+  ok(!(await runPeer({ ownStore: emptyGem, peerStores: { claude: claudeNs, gpt: gptWaterOk }, peerBaseLive: pbl({ claude: { farmNs: [[14, -5, 0]] } }), first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } })).h,
+    'NoStand is cleared across modes by any peer farm.* success on that tile');
+
+  // Peer ix.clean (completed partial run at same where) must NOT clear CrystalGround tile
+  const claudeCleanPartial = mkStore([
+    ...peerFarmGmEvs(100),
+    gsT('pf.2', 'farm:HeartBerrySeed', 200, { mode: 'plant', where: 'farm' }),
+    geT('pf.2', 'farm:HeartBerrySeed', 200, 210, 'completed', { mode: 'plant', where: 'farm', acts: [{ act: 'farm.plant', item: 'HeartBerrySeed', ok: 3, tiles: [[16, -6]] }] }),
+  ], 'claude');
+  ok((await runPeer({ ownStore: emptyGem, peerStores: { claude: claudeCleanPartial }, peerBaseLive: liveGm, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } })).turns.length === 1,
+    'peer partial completion (ix.clean) does NOT clear unfixed CrystalGround tile');
+
+  // (4) Own priority (including decision-wide ownFarmTiles across 2 identical steps), peer merge (latest), post-present budget
+  const gemOwnChestAndFarm = mkStore([
+    ...peerFarmGmEvs(90),
+    ...peerAccessEvs('own.ch', 95, { act: 'take', key: 'take:CopperOre', item: 'CopperOre', where: C1, tile: [12, -3], wayId: 91, why: '지목 상자 접근: 아는 길 없음', targetType: 'chest', targetName: 'chest' }),
+    { kind: 'chat', sess: 's1', src: 'host', t: 100, d: { from: 'Lu', role: 'host', to: ['Gemini'], text: '옆 상자 쓰렴' } },
+    { kind: 'order', sess: 's1', src: 'game', t: 101, d: { text: '옆 상자 쓰렴', now: '따름', report: 3 } },
+    gsT('own.fix', 'store:Wood', 102, { source: 'llm:gemini#3' }),
+    { kind: 'plan_result', sess: 's1', src: 'game', t: 103, d: { report: 3, result: 'accepted', decision: 'set', goal: `store Wood ${C2}` } },
+    geT('own.fix', 'store:Wood', 102, 105, 'completed', { acts: [{ act: 'store', item: 'Wood', where: C2, ok: 1 }] }),
+  ], 'gemini', [[15, -6], [16, -6], [14, -5]]);
+  const rOwnWins = await runPeer({
+    ownStore: gemOwnChestAndFarm, peerStores: { claude: claude4 },
+    noPathLive: new Set(['91,12,-3']), peerBaseLive: liveAll,
+    first: { decision: 'set', plan: [
+      { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' },
+      { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' },
+      { do: 'store', where: C1 },
+    ] },
+  });
+  ok(rOwnWins.h.log.groups.some((g) => g.source === 'own' && g.key === `chest|${C1}`)
+    && !rOwnWins.h.log.groups.some((g) => g.source === 'peer' && g.key.includes(C1))
+    && !rOwnWins.h.log.groups.some((g) => g.source === 'peer' && g.key.endsWith('|gm'))
+    && rOwnWins.h.facts.includes('옆 상자 쓰렴'),
+    'own priority suppresses duplicate peer chest and decision-wide ownFarmTiles across repeated steps, preserving own hostChain');
+
+  const gptNewerChest = mkStore([
+    ...peerAccessEvs('gpt.ch', 200, { act: 'take', key: 'take:IronOre', item: 'IronOre', where: C1, tile: [12, -3], wayId: 71, why: '지목 상자 접근: 아는 길 없음', targetType: 'chest', targetName: 'chest' }),
+    ...peerFarmGmEvs(200, { run: 'gpt.fgm' }),
+  ], 'gpt');
+  const liveBothPeers = pbl({
+    claude: { noPath: ['51,12,-3'], farmGm: [[15, -6, 'HeartBerrySeed', 0]] },
+    gpt: { noPath: ['71,12,-3'], farmGm: [[15, -6, 'HeartBerrySeed', 0]] },
+  });
+  const rMerge = await runPeer({
+    ownStore: emptyGem, peerStores: { claude: claude4, gpt: gptNewerChest }, peerBaseLive: liveBothPeers,
+    first: { decision: 'set', plan: [{ do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' }, { do: 'store', where: C1 }] },
+  });
+  ok(rMerge.h.log.asked_groups.length === 2 && rMerge.h.log.asked_groups.every((k) => k.startsWith('peer|gpt|'))
+    && rMerge.h.facts.includes('[ChatGPT, ') && !rMerge.h.facts.includes('[Claude, '),
+    'multiple peers at same chest/tile merge to 1 group rendering latest peer (ChatGPT)');
+
+  // Post-present budget: 2 already-present own farm groups do not crowd out unseen peer farm group on same step
+  const own2Present = mkStore([
+    ...peerFarmGmEvs(80, { run: 'o1', where: 'tile:16,-6', tiles: [[16, -6, 'CrystalGround']] }),
+    ...peerFarmGmEvs(85, { run: 'o2', where: 'tile:14,-5', tiles: [[14, -5, 'StoneGround']] }),
+  ], 'gemini', [[15, -6], [16, -6], [14, -5]]);
+  const own2Groups = failGroups(own2Present, answerSteps({ goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } }), { plots: plotSet([{ x: 15, y: -6 }, { x: 16, y: -6 }, { x: 14, y: -5 }]) });
+  const prevRendered = renderFacts(own2Groups, { store: own2Present, nowSec: 500, world: W_PEER, member: 'gemini' });
+  const rPostPresent = await runPeer({
+    ownStore: own2Present, peerStores: { claude: claudeGm }, peerBaseLive: liveGm,
+    shown: collectShown({ world: W_PEER, member: 'gemini', carriedRefs: prevRendered.refs }),
+    first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } },
+  });
+  ok(own2Groups.length === 2 && rPostPresent.turns.length === 1 && rPostPresent.h.log.present === 2
+    && rPostPresent.h.log.asked_groups.length === 1 && rPostPresent.h.log.asked_groups[0] === 'peer|claude|farm.plant|HeartBerrySeed|gm',
+    'post-present budgeting lets unseen peer group fill slot when 2 own groups are already present');
+
+  // (5) Positive control + zero host speech exposure on peer recheck
+  const claudeWithHost = mkStore([
+    ...peerAccessEvs('ch.host', 100, { act: 'take', key: 'take:CopperOre', item: 'CopperOre', where: C1, tile: [12, -3], wayId: 51, why: '지목 상자 접근: 아는 길 없음', targetType: 'chest', targetName: 'chest' }),
+    { kind: 'chat', sess: 's1', src: 'host', t: 110, d: { from: 'Lu', role: 'host', to: ['Claude'], text: '비밀 호스트 지시 다른 상자 써' } },
+    { kind: 'order', sess: 's1', src: 'game', t: 111, d: { text: '비밀 호스트 지시 다른 상자 써', now: '따름', report: 5 } },
+    gsT('ch.hfix', 'store:Wood', 112, { source: 'llm:claude#5' }),
+    { kind: 'plan_result', sess: 's1', src: 'game', t: 113, d: { report: 5, result: 'accepted', decision: 'set', goal: `store Wood ${C2}` } },
+    geT('ch.hfix', 'store:Wood', 112, 115, 'completed', { acts: [{ act: 'store', item: 'Wood', where: C2, ok: 1 }] }),
+  ], 'claude');
+  const posControl = failGroups(claudeWithHost, answerSteps({ goal: { do: 'store', where: C1 } }), { noPathLive: new Set(['51,12,-3']) });
+  const rNoHost = await runPeer({ ownStore: emptyGem, peerStores: { claude: claudeWithHost }, peerBaseLive: liveC1, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+  ok(posControl[0]?.chain?.fixed != null
+    && rNoHost.turns.length === 1 && rNoHost.h.log.groups[0].chain === null && rNoHost.h.log.groups[0].open.length === 0
+    && !rNoHost.h.facts.includes('비밀 호스트 지시') && !rNoHost.h.facts.includes(C2) && !rNoHost.h.facts.includes('바로잡아'),
+    'positive control verifies peer has hostChain.fixed, yet peer recheck exposes 0 chars of host speech or other-place success');
+
+  // (6) structured chest no-way, carry revalidation + ref sync (Binding 3), namespace separation (Binding 2), multi-row preservation, mixed header split
+  const mkPeerStock = (nowayShown) => ({
+    v: 2,
+    scopes: { know: { label: '아는 상자 합(남의 몫 포함)', summed: 1, items: {}, noway: [], unseen: [] } },
+    outside_lines: [], stations: [], chests: [],
+    noway_shown: nowayShown,
+  });
+  const tbPeerRep = { state: { world: { team: { base: ['[본 기지] 가는 길 없는 상자 chest:InventoryChest@12,-3 빈 칸 4/18: Wood 1 — 1분 전 (0,0)에서 길 못 찾음'] } } } };
+  const tbPeerAsm = assemble({ body: { report_id: 1, goal_rev: 1, report: tbPeerRep }, brief: '' }, { side: readSideBundle({ stock: mkPeerStock({ base: [[12, -3]], chests: [] }) }, tbPeerRep) });
+  const chPeerRep = { state: { world: { chests: ['상자 (12,-3) Wood 1 — 가는 길 없음'] } } };
+  const chPeerAsm = assemble({ body: { report_id: 1, goal_rev: 1, report: chPeerRep }, brief: '' }, { side: readSideBundle({ stock: mkPeerStock({ base: [], chests: [[12, -3, 0]] }) }, chPeerRep) });
+  ok((await runPeer({ ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveC1, shown: collectShown({ world: W_PEER, member: 'gemini', reportNoWayChests: tbPeerAsm.noWayChests }), first: { decision: 'set', goal: { do: 'store', where: C1 } } })).h?.log.not_asked === 'present'
+    && (await runPeer({ ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveC1, shown: collectShown({ world: W_PEER, member: 'gemini', reportNoWayChests: chPeerAsm.noWayChests }), first: { decision: 'set', goal: { do: 'store', where: C1 } } })).h?.log.not_asked === 'present'
+    && (await runPeer({ ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveC1, baseTurn: JSON.stringify(tbPeerRep), first: { decision: 'set', goal: { do: 'store', where: C1 } } })).turns.length === 1,
+    'team.base and chests[] structured stock.noway_shown suppress peer chest re-ask (text-only negative re-asks)');
+
+  // Turn 1 carry peer chest row #1 -> Turn 2 peer adds row #2 -> g.fails preserves row #1 -> present=true via namespaced peer ref
+  const frCarry = createFailRecheck({ logsDir: null, now: () => 500_000 });
+  const rCarry1 = await runPeer({ fr: frCarry, ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveC1, deadlineMs: 1, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+  const carriedPeerChest = frCarry.takeCarried(`${W_PEER}/gemini`, { peerBaseLive: liveC1, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', claude4]]) });
+  const claude2Rows = mkStore([
+    ...peerAccessEvs('pch.1', 130, { act: 'take', key: 'take:CopperOre', item: 'CopperOre', where: C1, tile: [12, -3], wayId: 51, why: '지목 상자 접근: 아는 길 없음', targetType: 'chest', targetName: 'chest' }).map((e, i) => ({ ...e, id: 10 + i })),
+    ...peerAccessEvs('pch.2', 230, { act: 'store', key: 'store:Wood', item: 'Wood', where: C1, tile: [12, -3], wayId: 52, why: '지목 상자 접근: 길 못 찾음', targetType: 'chest', targetName: 'chest' }).map((e, i) => ({ ...e, id: 20 + i })),
+  ], 'claude');
+  const liveC1Both = pbl({ claude: { noPath: ['51,12,-3', '52,12,-3'] } });
+  const rCarry2 = await runPeer({ ownStore: emptyGem, peerStores: { claude: claude2Rows }, peerBaseLive: liveC1Both, shown: collectShown({ world: W_PEER, member: 'gemini', carriedRefs: carriedPeerChest.refs }), first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+  ok(rCarry1.h?.log.not_asked === 'no_time' && carriedPeerChest.text.includes('지난 동료 실패 사실')
+    && carriedPeerChest.refs.length === 1 && carriedPeerChest.refs[0].peer === 'claude' && rCarry2.h?.log.not_asked === 'present',
+    'carried peer chest row #1 emits namespaced peer ref and suppresses re-ask after newer live row #2 is added');
+
+  // Binding 2 (M-1): Own <-> peer numeric act ID namespace collision guard (identical numeric id=105 on both own and peer!)
+  const peerId105 = mkStore([
+    { ...gsT('p105', 'take:CopperOre', 95), id: 104 },
+    { ...actT('p105', 100, { act: 'take', key: 'take:CopperOre', item: 'CopperOre', step_item: 'CopperOre', res: 'fail', target: { type: 'chest', name: 'chest', where: C1 }, tile: [12, -3], why: '지목 상자 접근: 아는 길 없음', why_code: 'approach_no_path', state: { way_id: 51, way_at: [12, -3] } }), id: 105 },
+    { ...geT('p105', 'take:CopperOre', 95, 105, 'blocked'), id: 106 },
+  ], 'claude');
+  const ownId105 = mkStore([
+    { ...gsT('o105', 'take:CopperOre', 95), id: 104 },
+    { ...actT('o105', 100, { act: 'take', key: 'take:CopperOre', item: 'CopperOre', step_item: 'CopperOre', res: 'fail', target: { type: 'chest', name: 'chest', where: C1 }, tile: [12, -3], why: '지목 상자 접근: 아는 길 없음', why_code: 'approach_no_path', state: { way_id: 91, way_at: [12, -3] } }), id: 105 },
+    { ...geT('o105', 'take:CopperOre', 95, 105, 'blocked'), id: 106 },
+  ], 'gemini');
+  const peerRef105Shown = collectShown({ world: W_PEER, member: 'gemini', carriedRefs: [{ peer: 'claude', id: 105, world: W_PEER, member: 'gemini' }] });
+  const ownRef105Shown = collectShown({ world: W_PEER, member: 'gemini', reportRefs: [{ id: 105 }] });
+  const rOwnVsPeer105 = await runPeer({ ownStore: ownId105, peerStores: { claude: peerId105 }, noPathLive: new Set(['91,12,-3']), peerBaseLive: liveC1, shown: peerRef105Shown, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+  const rPeerVsOwn105 = await runPeer({ ownStore: emptyGem, peerStores: { claude: peerId105 }, peerBaseLive: liveC1, shown: ownRef105Shown, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+  const rPeerSelf105 = await runPeer({ ownStore: emptyGem, peerStores: { claude: peerId105 }, peerBaseLive: liveC1, shown: peerRef105Shown, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+  ok(rOwnVsPeer105.turns.length === 1 && rOwnVsPeer105.h.log.groups[0].source === 'own'
+    && rPeerVsOwn105.turns.length === 1 && rPeerVsOwn105.h.log.groups[0].source === 'peer'
+    && rPeerSelf105.turns.length === 0 && rPeerSelf105.h?.log.not_asked === 'present',
+    'Binding 2: identical numeric act id (105) is strictly isolated between own actIds and peer "claude:105" namespace');
+
+  // Own <-> peer cross-suppression guard: carried peer ref must NOT hide own failure + own hostChain
+  const rOwnNotHidden = await runPeer({
+    ownStore: gemOwnChestAndFarm, peerStores: { claude: claude4 },
+    noPathLive: new Set(['91,12,-3']), peerBaseLive: liveC1,
+    shown: collectShown({ world: W_PEER, member: 'gemini', carriedRefs: carriedPeerChest.refs }),
+    first: { decision: 'set', goal: { do: 'store', where: C1 } },
+  });
+  ok(rOwnNotHidden.turns.length === 1 && rOwnNotHidden.h.log.groups[0].source === 'own' && rOwnNotHidden.h.facts.includes('옆 상자 쓰렴'),
+    'carried peer ref does NOT suppress own failure or own hostChain');
+
+  // Peer farm 2-tile carry -> 1 tile cleared -> still present; new 3rd tile added -> re-asks
+  const claude2Tiles = mkStore(peerFarmGmEvs(100, { tiles: [[15, -6, 'CrystalGround'], [16, -6, 'CrystalGround']] }), 'claude');
+  const live2Tiles = pbl({ claude: { farmGm: [[15, -6, 'HeartBerrySeed', 0], [16, -6, 'HeartBerrySeed', 0]] } });
+  const frFarmCarry = createFailRecheck({ logsDir: null, now: () => 500_000 });
+  await runPeer({ fr: frFarmCarry, ownStore: emptyGem, peerStores: { claude: claude2Tiles }, peerBaseLive: live2Tiles, deadlineMs: 1, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } });
+  const carried2Tiles = frFarmCarry.takeCarried(`${W_PEER}/gemini`, { peerBaseLive: live2Tiles, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', claude2Tiles]]) });
+  const r1Left = await runPeer({ ownStore: emptyGem, peerStores: { claude: claudeGm }, peerBaseLive: liveGm, shown: collectShown({ world: W_PEER, member: 'gemini', carriedRefs: carried2Tiles.refs }), first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } });
+  const claude3Tiles = mkStore(peerFarmGmEvs(100, { tiles: [[15, -6, 'CrystalGround'], [16, -6, 'CrystalGround'], [17, -6, 'CrystalGround']] }), 'claude');
+  const live3Tiles = pbl({ claude: { farmGm: [[15, -6, 'HeartBerrySeed', 0], [16, -6, 'HeartBerrySeed', 0], [17, -6, 'HeartBerrySeed', 0]] } });
+  const r3rdAdded = await runPeer({ ownStore: emptyGem, peerStores: { claude: claude3Tiles }, peerBaseLive: live3Tiles, shown: collectShown({ world: W_PEER, member: 'gemini', carriedRefs: carried2Tiles.refs }), first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } });
+  ok(r1Left.h?.log.not_asked === 'present' && r3rdAdded.turns.length === 1,
+    'peer farm structured tile-level refs: 1 remaining tile stays present, new 3rd unseen tile triggers 1 re-ask');
+
+  // Binding 3 (M-1): Stale peer carry discards BOTH text AND refs on peer leave, team success, or partial narrowing (zero phantom refs!)
+  const frStale1 = createFailRecheck({ logsDir: null, now: () => 500_000 });
+  await runPeer({ fr: frStale1, ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveC1, deadlineMs: 1, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+  const afterLeave = frStale1.takeCarried(`${W_PEER}/gemini`, { peerBaseLive: pbl({}), ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', claude4]]) });
+  const frStale2 = createFailRecheck({ logsDir: null, now: () => 500_000 });
+  await runPeer({ fr: frStale2, ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveC1, deadlineMs: 1, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+  const afterTeamOk = frStale2.takeCarried(`${W_PEER}/gemini`, { peerBaseLive: liveC1, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', claude4], ['gpt', gptAfterStart]]) });
+  const frPartial = createFailRecheck({ logsDir: null, now: () => 500_000 });
+  await runPeer({ fr: frPartial, ownStore: emptyGem, peerStores: { claude: claude2Tiles }, peerBaseLive: live2Tiles, deadlineMs: 1, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } });
+  const narrowedCarry = frPartial.takeCarried(`${W_PEER}/gemini`, { peerBaseLive: liveGm, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', claude2Tiles]]) });
+  const rDroppedTileReappears = await runPeer({
+    ownStore: emptyGem, peerStores: { claude: claude2Tiles }, peerBaseLive: live2Tiles,
+    shown: collectShown({ world: W_PEER, member: 'gemini', carriedRefs: narrowedCarry.refs }),
+    first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'tile:16,-6' } },
+  });
+  ok(afterLeave.text === '' && afterLeave.refs.length === 0
+    && afterTeamOk.text === '' && afterTeamOk.refs.length === 0
+    && narrowedCarry.text.includes('(15,-6)') && !narrowedCarry.text.includes('(16,-6)')
+    && narrowedCarry.refs.length === 1 && narrowedCarry.refs[0].tiles.length === 1
+    && narrowedCarry.refs[0].tiles[0][0] === 15 && narrowedCarry.refs[0].tiles[0][1] === -6
+    && rDroppedTileReappears.turns.length === 1,
+    'Binding 3: takeCarried discards stale peer refs on leave/team-ok and trims narrowed farm refs so dropped tile (16,-6) has no phantom ref');
+
+  // factsText splits own & peer headers on the same farm step
+  const sharedStep = { i: 0, do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' };
+  const splitTxt = factsText([
+    { source: 'own', step: sharedStep, act: 'farm.plant', item: 'HeartBerrySeed', where: 'farm', tiles: [[16, -6, 'CrystalGround']], fails: [{ row: { act: 'farm.plant', t: 100, target: { type: 'area', name: '공용 밭', where: 'farm' }, why: '범위 안 심을 빈 칸 0' }, changed: [], unknownMore: 0 }], chain: { fixed: null, open: [], doneElse: null } },
+    { source: 'peer', peerMember: 'claude', peerName: 'Claude', reasonKind: 'gm', step: sharedStep, act: 'farm.plant', item: 'HeartBerrySeed', where: 'farm', tiles: [[15, -6, 'CrystalGround']], fails: [{ row: { act: 'farm.plant', t: 100, state: {} }, changed: [], unknownMore: 0 }], chain: { fixed: null, open: [], doneElse: null } },
+  ], { store: emptyGem, nowSec: 500 });
+  ok(splitTxt.includes('지난 실패 사실 — 앞선 답의 단계') && splitTxt.includes('지난 동료 실패 사실(기지 안 참고 — 네 경험이 아니며 위치·도구에 따라 다를 수 있음)'),
+    'factsText separates own and peer headers when both match the same farm step');
+
+  // (7) Fallback when peerBaseLive is missing/null/empty preserves own recheck
+  for (const pb of [undefined, null, pbl({})]) {
+    const rOwnOk = await runPeer({ ownStore: gemOwnChestAndFarm, peerStores: { claude: claude4 }, noPathLive: new Set(['91,12,-3']), peerBaseLive: pb, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+    ok(rOwnOk.turns.length === 1 && rOwnOk.h.log.groups[0].source === 'own', 'own recheck stays intact when peerBaseLive is ' + JSON.stringify(pb));
+  }
+
+  // (8) Peer farm 4+ tiles carry renders all coordinates so present matches without extra re-asks
+  {
+    const tiles5 = [[15, -6, 'CrystalGround'], [16, -6, 'CrystalGround'], [17, -6, 'CrystalGround'], [18, -6, 'CrystalGround'], [19, -6, 'CrystalGround']];
+    const tiles4 = tiles5.slice(0, 4);
+    const tiles6 = [...tiles5, [20, -6, 'CrystalGround']];
+    const plots6 = tiles6.map(([x, y]) => [x, y]);
+    const gem6 = mkStore([], 'gemini', plots6);
+    const cl5 = mkStore(peerFarmGmEvs(100, { tiles: tiles5 }), 'claude');
+    const cl4 = mkStore(peerFarmGmEvs(100, { tiles: tiles4 }), 'claude');
+    const cl6 = mkStore(peerFarmGmEvs(100, { tiles: tiles6 }), 'claude');
+    const live5 = pbl({ claude: { farmGm: tiles5.map(([x, y]) => [x, y, 'HeartBerrySeed', 0]) } });
+    const live4 = pbl({ claude: { farmGm: tiles4.map(([x, y]) => [x, y, 'HeartBerrySeed', 0]) } });
+    const live6 = pbl({ claude: { farmGm: tiles6.map(([x, y]) => [x, y, 'HeartBerrySeed', 0]) } });
+    const farmPlant = { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } };
+
+    const fr5 = createFailRecheck({ logsDir: null, now: () => 500_000 });
+    await runPeer({ fr: fr5, ownStore: gem6, peerStores: { claude: cl5 }, peerBaseLive: live5, deadlineMs: 1, first: farmPlant });
+    const carried5 = fr5.takeCarried(`${W_PEER}/gemini`, { peerBaseLive: live5, ctx: { store: gem6 }, getPeerStores: () => new Map([['claude', cl5]]) });
+    const r5Same = await runPeer({ ownStore: gem6, peerStores: { claude: cl5 }, peerBaseLive: live5, shown: collectShown({ world: W_PEER, member: 'gemini', carriedRefs: carried5.refs }), first: farmPlant });
+    ok(tiles5.every(([x, y]) => carried5.text.includes(`(${x},${y})`)) && !carried5.text.includes('외 ')
+      && r5Same.h?.log.not_asked === 'present' && r5Same.turns.length === 0,
+      'peer farm 5-tile carry renders all 5 coords and suppresses next-turn re-ask via structured refs');
+
+    const fr5to4 = createFailRecheck({ logsDir: null, now: () => 500_000 });
+    await runPeer({ fr: fr5to4, ownStore: gem6, peerStores: { claude: cl5 }, peerBaseLive: live5, deadlineMs: 1, first: farmPlant });
+    const carried4 = fr5to4.takeCarried(`${W_PEER}/gemini`, { peerBaseLive: live4, ctx: { store: gem6 }, getPeerStores: () => new Map([['claude', cl5]]) });
+    const r4Left = await runPeer({ ownStore: gem6, peerStores: { claude: cl4 }, peerBaseLive: live4, shown: collectShown({ world: W_PEER, member: 'gemini', carriedRefs: carried4.refs }), first: farmPlant });
+    const r6Added = await runPeer({ ownStore: gem6, peerStores: { claude: cl6 }, peerBaseLive: live6, shown: collectShown({ world: W_PEER, member: 'gemini', carriedRefs: carried5.refs }), first: farmPlant });
+    ok(tiles4.every(([x, y]) => carried4.text.includes(`(${x},${y})`)) && !carried4.text.includes('(19,-6)')
+      && r4Left.h?.log.not_asked === 'present' && r4Left.turns.length === 0
+      && r6Added.turns.length === 1,
+      'peer farm narrowed 4-tile carry stays present (0 re-asks) while adding a 6th unseen tile triggers 1 re-ask');
+  }
+
+  // (9) Protocol-invalid first answers never trigger re-ask, never carry, and never mutate original answer
+  {
+    const badFirsts = [
+      { label: 'plan:[] + goal', ans: { decision: 'set', plan: [], goal: { do: 'store', where: C1 } } },
+      { label: 'plan:[invalid take, valid store]', ans: { decision: 'set', plan: [{ do: 'take', where: C1 }, { do: 'store', where: C1 }] } },
+      { label: 'say:123', ans: { decision: 'set', goal: { do: 'store', where: C1 }, say: 123 } },
+      { label: 'maintain salvage item:"null#v0"', ans: { decision: 'set', goal: { do: 'maintain', mode: 'salvage', item: 'null#v0', slot: 0, where: M1 } } },
+    ];
+    for (const { label, ans } of badFirsts) {
+      const frBad = createFailRecheck({ logsDir: null, now: () => 500_000 });
+      const orig = JSON.stringify(ans);
+      const r = await runPeer({ fr: frBad, ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveAll, first: ans, deadlineMs: 1 });
+      const carriedAfter = frBad.carried(`${W_PEER}/gemini`, { peerBaseLive: liveAll, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', claude4]]) });
+      ok(r.h === null && r.turns.length === 0 && carriedAfter === '' && JSON.stringify(r.loop.answer) === orig,
+        `protocol-invalid first answer (${label}) triggers 0 re-asks, 0 carries, and leaves answer untouched`);
+    }
+    const keptIdx = answerSteps({ decision: 'set', plan: [
+      { do: 'store', where: C1 },
+      { do: 'maintain', mode: 'salvage', item: 'null#v0', slot: 0, where: M1 },
+      { do: 'store', where: C2 },
+    ] });
+    ok(keptIdx.length === 2 && keptIdx[0].i === 0 && keptIdx[1].i === 2,
+      'answerSteps skips normalized-empty maintain salvage while preserving original step indices');
+  }
+
+  // (10) Peer carry preserves per-row peerId, same-second own ordering, latest-row re-render, multi-base switch, and farm latest reselection
+  {
+    // (a) Different peer sharing identical wayId must not keep another peer's cleared carry alive
+    const frWayId = createFailRecheck({ logsDir: null, now: () => 500_000 });
+    await runPeer({ fr: frWayId, ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveC1, deadlineMs: 1, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+    const otherPeerSameWay = pbl({ gpt: { noPath: ['51,12,-3'] } });
+    const cCrossWay = frWayId.carried(`${W_PEER}/gemini`, { peerBaseLive: otherPeerSameWay, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', claude4]]) });
+    ok(cCrossWay === '', 'carry discards claude wayId 51 when only gpt holds wayId 51');
+
+    // (b) Latest row #52 cleared while older row #51 survives -> re-renders #51 text (not stale #52)
+    const frLatestCleared = createFailRecheck({ logsDir: null, now: () => 500_000 });
+    const clTwo = mkStore([
+      ...peerAccessEvs('pch.old', 130, { act: 'take', key: 'take:CopperOre', item: 'CopperOre', where: C1, tile: [12, -3], wayId: 51, why: '지목 상자 접근: 아는 길 없음', targetType: 'chest', targetName: 'chest' }),
+      ...peerAccessEvs('pch.new', 230, { act: 'store', key: 'store:Wood', item: 'Wood', where: C1, tile: [12, -3], wayId: 52, why: '지목 상자 접근: 길 못 찾음', targetType: 'chest', targetName: 'chest' }),
+    ], 'claude');
+    await runPeer({ fr: frLatestCleared, ownStore: emptyGem, peerStores: { claude: clTwo }, peerBaseLive: pbl({ claude: { noPath: ['51,12,-3', '52,12,-3'] } }), deadlineMs: 1, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+    const cOldRebuilt = frLatestCleared.carried(`${W_PEER}/gemini`, { peerBaseLive: pbl({ claude: { noPath: ['51,12,-3'] } }), ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', clTwo]]) });
+    ok(cOldRebuilt.includes('상자 꺼내기 CopperOre(chest:12,-3)') && !cOldRebuilt.includes('상자 넣기 Wood'),
+      'carry re-renders surviving older row #51 after latest row #52 is cleared');
+
+    // (c) Same-second (t0 == row.t) subsequent success in same peer's store clears carried access & farm entries
+    const frSameSec = createFailRecheck({ logsDir: null, now: () => 500_000 });
+    const clBeforeOk = mkStore(peerAccessEvs('ss.fail', 200, { act: 'take', key: 'take:CopperOre', item: 'CopperOre', where: C1, tile: [12, -3], wayId: 51, why: '지목 상자 접근: 아는 길 없음', targetType: 'chest', targetName: 'chest' }), 'claude');
+    await runPeer({ fr: frSameSec, ownStore: emptyGem, peerStores: { claude: clBeforeOk }, peerBaseLive: liveC1, deadlineMs: 1, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+    const clSameSecOk = mkStore([
+      ...peerAccessEvs('ss.fail', 200, { act: 'take', key: 'take:CopperOre', item: 'CopperOre', where: C1, tile: [12, -3], wayId: 51, why: '지목 상자 접근: 아는 길 없음', targetType: 'chest', targetName: 'chest' }),
+      gsT('ss.ok', 'store:Wood', 200),
+      geT('ss.ok', 'store:Wood', 200, 200, 'completed', { acts: [{ act: 'store', item: 'Wood', where: C1, ok: 1 }] }),
+    ], 'claude');
+    const cSameSec = frSameSec.carried(`${W_PEER}/gemini`, { peerBaseLive: liveC1, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', clSameSecOk]]) });
+    ok(cSameSec === '', 'carry clears peer entry when same peer succeeds in a subsequent run at the exact same second (t0 == row.t)');
+
+    // (d) Multi-base switch right before next turn discards previous base's farm carry
+    const frBaseSwitch = createFailRecheck({ logsDir: null, now: () => 500_000 });
+    await runPeer({ fr: frBaseSwitch, ownStore: emptyGem, peerStores: { claude: claudeGm }, peerBaseLive: liveGm, deadlineMs: 1, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } });
+    const liveSwitched = pbl({ claude: { farmGm: [[15, -6, 'HeartBerrySeed', 0]] } }, 1);
+    const cSwitched = frBaseSwitch.takeCarried(`${W_PEER}/gemini`, { peerBaseLive: liveSwitched, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', claudeGm]]) });
+    ok(cSwitched.text === '' && cSwitched.refs.length === 0, 'carry discards base-0 farm entry and its refs immediately after switching to activeBase=1');
+
+    // (e) Partial farm narrowing reselects surviving tile's row timestamp and seedGrounds
+    const clTwoRowsFarm = mkStore([
+      gsT('fr.1', 'farm:HeartBerrySeed', 95, { mode: 'plant', where: 'farm' }),
+      actT('fr.1', 100, { act: 'farm.plant', key: 'farm:HeartBerrySeed', item: 'HeartBerrySeed', step_item: 'HeartBerrySeed', res: 'fail', target: { type: 'area', name: '공용 밭', where: 'farm' }, tile: [15, -6], state: { cut_tiles: [[15, -6, 'CrystalGround']], seed_grounds: ['Dirt'] }, why: '범위 안 심을 빈 칸 0', why_code: 'area_done' }),
+      geT('fr.1', 'farm:HeartBerrySeed', 95, 105, 'blocked', { mode: 'plant', where: 'farm' }),
+      gsT('fr.2', 'farm:HeartBerrySeed', 395, { mode: 'plant', where: 'farm' }),
+      actT('fr.2', 400, { act: 'farm.plant', key: 'farm:HeartBerrySeed', item: 'HeartBerrySeed', step_item: 'HeartBerrySeed', res: 'fail', target: { type: 'area', name: '공용 밭', where: 'farm' }, tile: [16, -6], state: { cut_tiles: [[16, -6, 'CrystalGround']], seed_grounds: ['Mold'] }, why: '범위 안 심을 빈 칸 0', why_code: 'area_done' }),
+      geT('fr.2', 'farm:HeartBerrySeed', 395, 405, 'blocked', { mode: 'plant', where: 'farm' }),
+    ], 'claude');
+    const frResel = createFailRecheck({ logsDir: null, now: () => 500_000 });
+    await runPeer({ fr: frResel, ownStore: emptyGem, peerStores: { claude: clTwoRowsFarm }, peerBaseLive: live2Tiles, deadlineMs: 1, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } } });
+    const cResel = frResel.carried(`${W_PEER}/gemini`, { peerBaseLive: liveGm, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', clTwoRowsFarm]]) });
+    ok(cResel.includes('(15,-6)') && cResel.includes('자라는 땅: Dirt') && !cResel.includes('Mold') && cResel.includes('7분 전') && !cResel.includes('2분 전'),
+      'narrowed peer farm carry reselects surviving tile row timestamp and seedGrounds', cResel);
+
+    // (f) Multi-peer merged carry switches peerName and text to surviving peer when newer peer is cleared
+    const frMultiPeer = createFailRecheck({ logsDir: null, now: () => 500_000 });
+    await runPeer({ fr: frMultiPeer, ownStore: emptyGem, peerStores: { claude: claude4, gpt: gptNewerChest }, peerBaseLive: liveBothPeers, deadlineMs: 1, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+    const cMultiFallback = frMultiPeer.carried(`${W_PEER}/gemini`, { peerBaseLive: liveC1, ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', claude4], ['gpt', gptNewerChest]]) });
+    ok(cMultiFallback.includes('[Claude, ') && cMultiFallback.includes('CopperOre') && !cMultiFallback.includes('[ChatGPT, ') && !cMultiFallback.includes('IronOre'),
+      'merged multi-peer carry re-renders surviving older peer (Claude) when newer peer (ChatGPT) is cleared', cMultiFallback);
+  }
+
+  // (11) Designated peer farm steps (tile:15,-6 vs tile:16,-6) never collide, report JSON cross-field false positive blocked, and inWhere matches +signed coords
+  {
+    const twoTilePlan = { decision: 'set', plan: [
+      { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'tile:15,-6' },
+      { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'tile:16,-6' },
+    ] };
+    const rBothUnseen = await runPeer({ ownStore: emptyGem, peerStores: { claude: claude2Tiles }, peerBaseLive: live2Tiles, first: twoTilePlan });
+    const cl2ActId = claude2Tiles.rows().find(r => r.kind === 'act' && r.act === 'farm.plant').id;
+    const rOneSeen = await runPeer({ ownStore: emptyGem, peerStores: { claude: claude2Tiles }, peerBaseLive: live2Tiles,
+      shown: collectShown({ world: W_PEER, member: 'gemini', carriedRefs: [{ peer: 'claude', id: cl2ActId, tiles: [[15, -6]], world: W_PEER, member: 'gemini' }] }), first: twoTilePlan });
+    ok(rBothUnseen.h?.log.asked_groups.length === 2 && rBothUnseen.h.facts.includes('(15,-6)') && rBothUnseen.h.facts.includes('(16,-6)')
+      && rOneSeen.h?.log.present === 1 && rOneSeen.h.log.asked_groups.length === 1 && rOneSeen.h.facts.includes('(16,-6)') && !rOneSeen.h.facts.includes('(15,-6)'),
+      'designated peer farm steps keep distinct identity when both unseen or when only one tile is present');
+
+    const jsonTrap = JSON.stringify({
+      me: { tile: '15,-6' },
+      chat: ['(99,99) 옆에 설 칸 없음 — CrystalGround HeartBerrySeed 심지 못함'],
+      last_decision: 'HeartBerrySeed CrystalGround 심지 못함 (14,-5) 옆에 설 칸 없음',
+    });
+    const rGmNotTrapped = await runPeer({ ownStore: emptyGem, peerStores: { claude: claudeGm }, peerBaseLive: liveGm, baseTurn: jsonTrap, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'tile:15,-6' } } });
+    const rNsNotTrapped = await runPeer({ ownStore: emptyGem, peerStores: { claude: claudeNs }, peerBaseLive: pbl({ claude: { farmNs: [[14, -5, 0]] } }), baseTurn: jsonTrap, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'tile:14,-5' } } });
+    ok(rGmNotTrapped.turns.length === 1 && rNsNotTrapped.turns.length === 1,
+      'peerFarmPresent ignores unrelated report JSON fields (me.tile, chat, last_decision)');
+
+    ok(inWhere(15, -6, 'tile:+15,-6', null) && inWhere(15, -6, 'rect:+14,-7,+16,-5', null)
+      && !inWhere(15, -6, 'tile:+2147483648,-6', null),
+      'inWhere supports leading + integer coordinates and int32 bounds matching AILifeTree');
+  }
+
+  // (12) resultHostChain restores LIMITS.perStep (2) cap on own farm ended reports
+  {
+    const mkEndedFarm = (idx, t, words) => [
+      gsT(`rh.${idx}`, 'farm:SeedA', t, { mode: 'plant', where: `tile:${idx},0` }),
+      actT(`rh.${idx}`, t + 1, {
+        act: 'farm.plant', key: 'farm:SeedA', item: 'SeedA', step_item: 'SeedA', res: 'fail',
+        target: { type: 'area', name: `tile:${idx},0`, where: `tile:${idx},0` }, tile: [idx, 0],
+        state: { cut_tiles: [[idx, 0, 'CrystalGround']] }, why: '범위 안 심을 빈 칸 0', why_code: 'area_done',
+      }),
+      geT(`rh.${idx}`, 'farm:SeedA', t, t + 2, 'blocked', { mode: 'plant', where: `tile:${idx},0` }),
+      { kind: 'chat', sess: 's1', src: 'host', t: t + 3, d: { from: 'Lu', role: 'host', to: ['Claude'], text: words } },
+      { kind: 'order', sess: 's1', src: 'game', t: t + 4, d: { text: words, now: '따름', report: 10 + idx } },
+      gsT(`rhfix.${idx}`, 'farm:SeedA', t + 5, { source: `llm:claude#${10 + idx}`, mode: 'plant', where: 'tile:99,99' }),
+      { kind: 'plan_result', sess: 's1', src: 'game', t: t + 6, d: { report: 10 + idx, result: 'accepted', decision: 'set', goal: 'farm SeedA 5 tile:99,99 mode=plant' } },
+      geT(`rhfix.${idx}`, 'farm:SeedA', t + 5, t + 7, 'completed', { mode: 'plant', where: 'tile:99,99', acts: [{ act: 'farm.plant', item: 'SeedA', where: 'tile:99,99', ok: 1, tiles: [[99, 99]] }] }),
+    ];
+    const st3 = mkStore([
+      ...mkEndedFarm(0, 100, '첫째 호스트 말'),
+      ...mkEndedFarm(1, 200, '둘째 호스트 말'),
+      ...mkEndedFarm(2, 300, '셋째 호스트 말'),
+    ], 'claude', [[0, 0], [1, 0], [2, 0]]);
+    const rhOut = resultHostChain({
+      store: st3,
+      report: { wake: { trigger: 'goal_stalled' }, timeline: [{ kind: 'step_end', ago_s: 0, step: 'farm SeedA farm mode=plant', outcome: 'blocked', basis: '범위 안 심을 빈 칸 0' }] },
+      goalFacts: goalFacts({ last: { do: 'farm', item: 'SeedA', mode: 'plant', where: 'farm', outcome: 'blocked', in_timeline: true, slot: -1, answer_report: 0, move_blocked: false, items: [] } }),
+      nowSec: 500, hostName: 'Lu',
+    });
+    ok(rhOut.includes('셋째 호스트 말') && rhOut.includes('둘째 호스트 말') && !rhOut.includes('첫째 호스트 말'),
+      'resultHostChain caps farm groups at LIMITS.perStep (2) in latest-first order', rhOut);
+  }
+
+  // (13) Structured own vs peer namespace isolation on farm group (replaces legacy text prefix stripping)
+  {
+    const ownFarmGroup = failGroups(gemOwnChestAndFarm, answerSteps({ goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' } }), { plots: plotSet([{ x: 15, y: -6 }, { x: 16, y: -6 }, { x: 14, y: -5 }]) })[0];
+    const ownFarmId = ownFarmGroup.fails.at(-1).row.id;
+    const shownOwn = collectShown({ world: W_PEER, member: 'gemini', frontRefs: [{ id: ownFarmId }] });
+    const shownPeerSameId = collectShown({ world: W_PEER, member: 'gemini', carriedRefs: [{ peer: 'claude', id: ownFarmId, tiles: [[15, -6]], world: W_PEER, member: 'gemini' }] });
+    ok(isGroupShown(shownOwn, ownFarmGroup, { world: W_PEER, member: 'gemini' })
+      && !isGroupShown(shownPeerSameId, ownFarmGroup, { world: W_PEER, member: 'gemini' }),
+      'own farm group matches own numeric ref and rejects peer ref with identical numeric ID');
+  }
+
+  // (14) carried() exception isolation: peer-only returns '', mixed returns ownFullText without throwing
+  {
+    const frExPeer = createFailRecheck({ logsDir: null, now: () => 500_000 });
+    await runPeer({ fr: frExPeer, ownStore: emptyGem, peerStores: { claude: claude4 }, peerBaseLive: liveC1, deadlineMs: 1, first: { decision: 'set', goal: { do: 'store', where: C1 } } });
+    const outPeerEx = frExPeer.carried(`${W_PEER}/gemini`, { peerBaseLive: liveC1, ctx: { store: emptyGem }, getPeerStores: () => { throw new Error('disk fail'); } });
+
+    const frExMix = createFailRecheck({ logsDir: null, now: () => 500_000 });
+    await runPeer({
+      fr: frExMix, ownStore: gemOwnChestAndFarm, peerStores: { claude: claude4 },
+      noPathLive: new Set(['91,12,-3']), peerBaseLive: liveAll, deadlineMs: 1,
+      first: { decision: 'set', plan: [{ do: 'store', where: C1 }, { do: 'maintain', mode: 'repair', all: true, where: M1 }] },
+    });
+    const outMixEx = frExMix.carried(`${W_PEER}/gemini`, { peerBaseLive: liveAll, ctx: { store: gemOwnChestAndFarm }, getPeerStores: () => { throw new Error('corrupt peer'); } });
+    ok(outPeerEx === '' && outMixEx.includes('상자 꺼내기 CopperOre(chest:12,-3)') && !outMixEx.includes('지난 동료 실패 사실'),
+      'carried() catches peer revalidation errors and falls back to ownFullText without throwing');
+  }
+
+  // (15) Short-circuit skips getPeerStores when steps do not intersect peerBaseLive or when own unseen hits LIMITS.perDecision (3)
+  {
+    const runSpy = async ({ ownStore, peerBaseLive, first, noPathLive = null, shown = null }) => {
+      let calls = 0;
+      const inst = createFailRecheck({ logsDir: null, now: () => 500_000 });
+      const loop = { answer: structuredClone(first), calls: [], rounds: [] };
+      const h = await inst.run({
+        loop, baseTurn: 'report', shown, recvAt: 500_000, deadlineMs: 60000, p90Sec: 10,
+        member: 'gemini', world: W_PEER, key: `${W_PEER}/gemini`,
+        ctx: { store: ownStore, recvAt: 500_000 },
+        noPathLive, peerBaseLive, memberNames: NAMES,
+        getPeerStores: () => { calls++; return new Map([['claude', claude4]]); },
+        chat: async () => ({ ok: true, ms: 5, text: JSON.stringify(first) }),
+      });
+      return { calls, h };
+    };
+    const noHitChest = await runSpy({ ownStore: emptyGem, peerBaseLive: liveC1, first: { decision: 'set', goal: { do: 'store', where: C2 } } });
+    const noHitFarm = await runSpy({ ownStore: emptyGem, peerBaseLive: liveGm, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'tile:99,99' } } });
+    const own3Store = mkStore([
+      ...peerAccessEvs('o1', 100, { act: 'take', key: 'take:CopperOre', item: 'CopperOre', where: C1, tile: [12, -3], wayId: 91, why: '지목 상자 접근: 아는 길 없음', targetType: 'chest', targetName: 'chest' }),
+      ...peerAccessEvs('o2', 110, { act: 'take', key: 'take:TinOre', item: 'TinOre', where: C2, tile: [30, -3], wayId: 92, why: '지목 상자 접근: 아는 길 없음', targetType: 'chest', targetName: 'chest' }),
+      ...peerAccessEvs('o3', 120, { act: 'maintain.repair', key: 'maintain', item: '', where: M1, tile: [8, -2], wayId: 93, why: '정비 시설 접근: 아는 길 없음', targetName: 'SalvageAndRepairStation' }),
+    ], 'gemini');
+    const own3Plan = { decision: 'set', plan: [
+      { do: 'store', where: C1 }, { do: 'store', where: C2 },
+      { do: 'maintain', mode: 'repair', all: true, where: M1 },
+      { do: 'smelt', mode: 'put', item: 'CopperOre', count: 5, where: F1 },
+    ] };
+    const own3NoPeer = await runSpy({ ownStore: own3Store, noPathLive: new Set(['91,12,-3', '92,30,-3', '93,8,-2']), peerBaseLive: liveAll, first: own3Plan });
+    const own3OnePresent = await runSpy({ ownStore: own3Store, noPathLive: new Set(['91,12,-3', '92,30,-3', '93,8,-2']), peerBaseLive: liveAll, first: own3Plan, shown: collectShown({ world: W_PEER, member: 'gemini', reportNoWayChests: ['chest:12,-3'] }) });
+    ok(noHitChest.calls === 0 && noHitFarm.calls === 0 && own3NoPeer.calls === 0 && own3OnePresent.calls === 1,
+      `short-circuit getPeerStores calls: non-intersect chest=${noHitChest.calls}, farm=${noHitFarm.calls}, own3=${own3NoPeer.calls}, own2Unseen=${own3OnePresent.calls}`);
+  }
+
+  // (16) Boundary alignment: farm.fill NoStand guard, itemless peer plant seed bucketing, and discriminating decision-wide ownFarmTiles
+  {
+    // (a) farm.fill does not match NoStand
+    const clFillNs = mkStore(peerFarmNsEvs(100, { mode: 'fill', item: '', tile: [14, -5] }), 'claude');
+    let fillPeerCalls = 0;
+    const instFill = createFailRecheck({ logsDir: null, now: () => 500_000 });
+    const hFill = await instFill.run({
+      loop: { answer: { decision: 'set', goal: { do: 'farm', mode: 'fill', where: 'tile:14,-5' } }, calls: [], rounds: [] },
+      baseTurn: 'report', recvAt: 500_000, deadlineMs: 60000, p90Sec: 10,
+      member: 'gemini', world: W_PEER, key: `${W_PEER}/gemini`,
+      ctx: { store: emptyGem, recvAt: 500_000 },
+      peerBaseLive: pbl({ claude: { farmNs: [[14, -5, 0]] } }), memberNames: NAMES,
+      getPeerStores: () => { fillPeerCalls++; return new Map([['claude', clFillNs]]); },
+      chat: async () => ({ ok: true, ms: 5, text: '{"decision":"hold","why":"x"}' }),
+    });
+    ok(hFill === null && fillPeerCalls === 0, 'farm.fill is excluded from peer NoStand matching and short-circuits getPeerStores');
+
+    // (b) Item-omitted peer farm.plant separates distinct seeds into separate buckets
+    const clMixedSeeds = mkStore([
+      gsT('ms.1', 'farm', 95, { mode: 'plant', where: 'farm' }),
+      actT('ms.1', 100, { act: 'farm.plant', key: 'farm', item: 'HeartBerrySeed', step_item: '', res: 'fail', target: { type: 'area', name: '공용 밭', where: 'farm' }, tile: [15, -6], state: { cut_tiles: [[15, -6, 'CrystalGround']], seed_grounds: ['Dirt'] }, why: '범위 안 심을 빈 칸 0', why_code: 'area_done' }),
+      geT('ms.1', 'farm', 95, 105, 'blocked', { mode: 'plant', where: 'farm' }),
+      gsT('ms.2', 'farm', 195, { mode: 'plant', where: 'farm' }),
+      actT('ms.2', 200, { act: 'farm.plant', key: 'farm', item: 'BombPepperSeed', step_item: '', res: 'fail', target: { type: 'area', name: '공용 밭', where: 'farm' }, tile: [16, -6], state: { cut_tiles: [[16, -6, 'MoldGround']], seed_grounds: ['Turf'] }, why: '범위 안 심을 빈 칸 0', why_code: 'area_done' }),
+      geT('ms.2', 'farm', 195, 205, 'blocked', { mode: 'plant', where: 'farm' }),
+    ], 'claude');
+    const liveMixedSeeds = pbl({ claude: { farmGm: [[15, -6, 'HeartBerrySeed', 0], [16, -6, 'BombPepperSeed', 0]] } });
+    const frMixedSeeds = createFailRecheck({ logsDir: null, now: () => 500_000 });
+    const rMixedSeeds = await runPeer({ fr: frMixedSeeds, ownStore: emptyGem, peerStores: { claude: clMixedSeeds }, peerBaseLive: liveMixedSeeds, deadlineMs: 1, first: { decision: 'set', goal: { do: 'farm', mode: 'plant', where: 'farm' } } });
+    const carriedMixed = frMixedSeeds.carried(`${W_PEER}/gemini`, { peerBaseLive: pbl({ claude: { farmGm: [[15, -6, 'HeartBerrySeed', 0]] } }), ctx: { store: emptyGem }, getPeerStores: () => new Map([['claude', clMixedSeeds]]) });
+    ok(rMixedSeeds.h?.log.asked_groups.length === 2
+      && rMixedSeeds.h.log.asked_groups.includes('peer|claude|farm.plant|HeartBerrySeed|gm')
+      && rMixedSeeds.h.log.asked_groups.includes('peer|claude|farm.plant|BombPepperSeed|gm')
+      && carriedMixed.includes('HeartBerrySeed') && !carriedMixed.includes('BombPepperSeed'),
+      'itemless peer plant separates distinct seeds into independent buckets and revalidates per seed');
+
+    // (c) Discriminating decision-wide ownFarmTiles test: distinct steps tile:15,-6 + farm
+    const gemOnly15 = mkStore(peerFarmGmEvs(90, { run: 'own.15', where: 'tile:15,-6', tiles: [[15, -6, 'CrystalGround']] }), 'gemini', [[15, -6], [16, -6]]);
+    const rDecisionWide = await runPeer({
+      ownStore: gemOnly15, peerStores: { claude: claude2Tiles }, peerBaseLive: live2Tiles,
+      first: { decision: 'set', plan: [
+        { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'tile:15,-6' },
+        { do: 'farm', mode: 'plant', item: 'HeartBerrySeed', where: 'farm' },
+      ] },
+    });
+    const peerAsked = rDecisionWide.h?.log.groups.filter((g) => g.source === 'peer');
+    ok(peerAsked?.length === 1 && peerAsked[0].step === 1 && peerAsked[0].tiles === 1
+      && rDecisionWide.h.facts.includes('(16,-6)') && !rDecisionWide.h.facts.includes('공용 밭 (15,-6)'),
+      'decision-wide ownFarmTiles suppresses tile (15,-6) from step 0 on later farm step 1 while keeping peer tile (16,-6)', rDecisionWide.h?.facts);
+  }
 }
 
 fs.rmSync(TMP, { recursive: true, force: true });

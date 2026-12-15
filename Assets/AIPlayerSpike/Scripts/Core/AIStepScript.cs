@@ -113,29 +113,6 @@ public class StepPick
     public int Similar; public uint Seed; public int Draw = -1;
 }
 
-// One area's rules (design 6장 IStepRules). Owns: the goal kinds it runs. Pick: one look (the state is the area's own
-// subclass). Progress: whether the facts of this look are progress by the area's meaning (2-0). BlockedWhy: the sentence
-// upward when the rules cannot go on by themselves (null: they can).
-public interface IStepRules
-{
-    string Area { get; }                        // "gather" | "craft": the record lines' area=
-    bool Owns(GoalKind kind);
-    StepScriptState NewState(uint seed);
-    StepPick Pick(IReadOnlyList<StepRow> rows, StepFacts facts, StepScriptState state);
-    bool Progress(StepScriptState state, StepFacts before, StepFacts now);
-    string BlockedWhy(StepScriptState state, StepPick pick);
-}
-
-// The rules in order: the first that owns a goal kind runs its steps (gather, craft, move, farm, maintenance).
-public static class AIStepScripts
-{
-    static readonly List<IStepRules> _rules = new List<IStepRules> { GatherStepRules.It, CraftStepRules.It, MoveStepRules.It, FarmStepRules.It, MaintenanceStepRules.It };
-    public static IReadOnlyList<IStepRules> Rules => _rules;
-    // the second area plugs in here (once; the order is the plugging order)
-    public static void Plug(IStepRules rules) { if (rules != null && !_rules.Contains(rules)) _rules.Add(rules); }
-    public static IStepRules For(GoalKind kind) { foreach (var r in _rules) if (r.Owns(kind)) return r; return null; }
-}
-
 public abstract class StepScriptState
 {
     public const string CatEat = "eat", CatRetreat = "retreat";

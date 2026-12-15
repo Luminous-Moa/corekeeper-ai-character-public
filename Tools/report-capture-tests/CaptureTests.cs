@@ -64,15 +64,20 @@ public static class CaptureTests
 
         var st1 = res[1];
         var memRow = st1.Rows[0];
-        Program.Check(AISmelt.SlotRoomCalls == 1
-            && supportedRow.InputRoom == 777
+        var unkRow = res[2].Rows[0];
+        int expectedLiveRoom = AISmeltRules.RememberedInputRoom(known[0].view, bar);
+        string unkText = AIReportWorld.SmeltCanDoJson(new ReportWorldFacts { Smelt = new SmeltStateFacts { CanDo = new List<SmeltCanDoStationFact> { res[2] } } }, s => s);
+        Program.Check(AISmelt.SlotRoomCalls == 0
+            && supportedRow.InputRoom == expectedLiveRoom
             && memRow.InputRoom == expectedMemRoom
             && supportedRow.ChestScope == AIStockScope.NearKind.Smelt
             && supportedRow.Bag == 10 && supportedRow.Chests == 5
             && supportedRow.Unseen.Count == 1 && supportedRow.Unseen[0].X == 2 && supportedRow.Unseen[0].Y == 3
             && AIStockScope.UnseenWords(supportedRow.Unseen) == "안을 모르는 상자 1개((2,3))"
-            && supportedRow.LeftNow > 0f && res[2].Rows[0].LeftNow == 0f,
-            "RC3 AISmelt.CaptureCanDo branches live SlotRoom vs RememberedInputRoom and keeps the near-smelt scope and the unseen chests");
+            && supportedRow.LeftNow > 0f && supportedRow.InputRoom >= 0 && memRow.InputRoom >= 0
+            && unkRow.InputRoom == -1 && unkRow.LeftNow < 0f
+            && unkText.Contains("시설 칸 미확인 — 입력 여유·최대 수·남은 시간 미확인") && !unkText.Contains("9999"),
+            "RC3 AISmelt.CaptureCanDo derives InputRoom from single-read snapshot without SlotRoom re-reads, keeps near-smelt scope/unseen chests, and marks unknown stations with InputRoom=-1 (N11')");
     }
 
     static void TestSmeltCaptureStations()
@@ -121,6 +126,105 @@ public static class CaptureTests
         Program.Check(!reportJson.Contains("station:Furnace@7,0") && reportJson.Contains("station:Furnace@99,0")
             && bridgeJson.Contains("station:Furnace@7,0") && !bridgeJson.Contains("station:Furnace@99,0"),
             "RC5 CaptureStations output routes 7th observed station to BridgeJson and FromLoadOnly station to report text");
+
+        // B2 T13 + N11': base unknown station (including 7th), teammate base read (blocked/timer-hidden quantities preserved), valid empty base station, and outside-base unviewed station
+        var baseKnown = new List<AISmelt.Known>();
+        // 0: base unknown (board-only, never read)
+        baseKnown.Add(TestCaptureInputs.SmeltKnown("station:Furnace@11,0", ObjectID.Furnace, 11, 0, null, null, inBase: true, baseState: null));
+        // 1: base read by teammate (output-blocked with TinOre -> TinBar pending + CopperBar output preserved!)
+        var tin = new SmeltRecipe("TinBar", "TinOre", 5, 4f);
+        AISmelt.OnInputRecipe = (_, id, v) => v.InputItem == "CopperOre" ? bar : v.InputItem == "TinOre" ? tin : null;
+        baseKnown.Add(TestCaptureInputs.SmeltKnown("station:Furnace@12,0", ObjectID.Furnace, 12, 0, null, null, inBase: true,
+            baseState: new BoardStation { Key = "station:Furnace@12,0", Kind = "Furnace", X = 12, Y = 0, Process = true, StateKnown = true, StateMs = 995_000, InputItem = "TinOre", InputN = 10, OutputItem = "CopperBar", OutputN = 3, Coming = 2, Left = -1f, Blocked = true, BlockedWhy = "출력 칸의 CopperBar 때문에 TinBar이(가) 나올 자리 없음" }));
+        // 2: base valid empty read (InputN=0, OutputN=0 -> NOT unknown)
+        baseKnown.Add(TestCaptureInputs.SmeltKnown("station:Furnace@13,0", ObjectID.Furnace, 13, 0, null, null, inBase: true,
+            baseState: new BoardStation { Key = "station:Furnace@13,0", Kind = "Furnace", X = 13, Y = 0, Process = true, StateKnown = true, StateMs = 996_000, InputItem = "", InputN = 0, OutputItem = "", OutputN = 0, Coming = 0, Left = -1f }));
+        // 3: base timer-hidden read (quantities preserved!)
+        baseKnown.Add(TestCaptureInputs.SmeltKnown("station:Furnace@14,0", ObjectID.Furnace, 14, 0, null, null, inBase: true,
+            baseState: new BoardStation { Key = "station:Furnace@14,0", Kind = "Furnace", X = 14, Y = 0, Process = true, StateKnown = true, StateMs = 997_000, InputItem = "CopperOre", InputN = 15, OutputItem = "CopperBar", OutputN = 2, Coming = 3, Left = -1f, TimerHidden = true }));
+        // 4: outside-base unviewed station (must NOT appear in world_facts v4)
+        baseKnown.Add(TestCaptureInputs.SmeltKnown("station:Furnace@50,50", ObjectID.Furnace, 50, 50, null, null, inBase: false, baseState: null));
+        // 5, 6: two more base unknown stations so index 6 is the 7th station (outside top 6, still emitted in v4!)
+        baseKnown.Add(TestCaptureInputs.SmeltKnown("station:Furnace@15,0", ObjectID.Furnace, 15, 0, null, null, inBase: true, baseState: null));
+        baseKnown.Add(TestCaptureInputs.SmeltKnown("station:Furnace@16,0", ObjectID.Furnace, 16, 0, null, null, inBase: true, baseState: null));
+
+        var b2Stations = AISmelt.CaptureStations(world, baseKnown, 1000);
+        var b2Wf = new ReportWorldFacts { Unix = 1000, Smelt = new SmeltStateFacts { Stations = b2Stations } };
+        string b2Bridge = AIReportWorld.BridgeJson(b2Wf, s => s);
+        string b2Report = AIReportWorld.SmeltStationsJson(b2Wf, new HashSet<string> { "station:Furnace@11,0", "station:Furnace@12,0" }, s => s);
+        Program.Check(b2Bridge.StartsWith("{\"v\":5,", StringComparison.Ordinal)
+            && b2Bridge.Contains("{\"key\":\"station:Furnace@11,0\",\"unknown\":true}")
+            && b2Bridge.Contains("{\"key\":\"station:Furnace@16,0\",\"unknown\":true}")
+            && b2Bridge.Contains("\"key\":\"station:Furnace@12,0\",\"pending_item\":\"TinBar\",\"pending\":2,\"out_item\":\"CopperBar\",\"out_now\":3,\"left_s\":-1,\"done_est\":false,\"stalled\":true")
+            && b2Bridge.Contains("\"key\":\"station:Furnace@13,0\",\"pending_item\":\"\",\"pending\":0,\"out_item\":\"\",\"out_now\":0,\"left_s\":-1,\"done_est\":false,\"stalled\":false")
+            && b2Bridge.Contains("\"key\":\"station:Furnace@14,0\",\"pending_item\":\"CopperBar\",\"pending\":3,\"out_item\":\"CopperBar\",\"out_now\":2,\"left_s\":-1,\"done_est\":false,\"stalled\":true")
+            && !b2Bridge.Contains("station:Furnace@50,50")
+            && !b2Report.Contains("station:Furnace@16,0")
+            && !b2Report.Contains("station:Furnace@11,0"),
+            "RC5b B2 CaptureStations emits v5 unknown base rows (including 7th & team-shown), preserves blocked/timer-hidden/empty base reads, and keeps outside-base unviewed omitted");
+
+        // B3 T13+T14: single-read consistency across CaptureBaseFurnaceStates (team.base + team.shared), CaptureStations (recovered smelt_stations + world_facts), and CaptureCanDo.
+        const long b3Unix = 1500;
+        const long b3Ms = b3Unix * 1000L;
+        var b3Known = new List<AISmelt.Known>
+        {
+            TestCaptureInputs.SmeltKnown("station:Furnace@21,0", ObjectID.Furnace, 21, 0, null, null, inBase: true,
+                baseState: new BoardStation { Key = "station:Furnace@21,0", Kind = "Furnace", X = 21, Y = 0, Process = true, StateKnown = true, StateMs = b3Ms, InputItem = "CopperOre", InputN = 10, OutputItem = "CopperBar", OutputN = 4, ComingItem = "CopperBar", Coming = 2, Left = 7f },
+                freshRead: true),
+            TestCaptureInputs.SmeltKnown("station:Furnace@22,0", ObjectID.Furnace, 22, 0, null, null, inBase: true,
+                baseState: new BoardStation { Key = "station:Furnace@22,0", Kind = "Furnace", X = 22, Y = 0, Process = true, StateKnown = true, StateMs = (b3Unix - 180) * 1000L, InputItem = "CopperOre", InputN = 10, OutputItem = "CopperBar", OutputN = 4, ComingItem = "CopperBar", Coming = 2, Left = 7f },
+                freshRead: false),
+            TestCaptureInputs.SmeltKnown("station:Furnace@23,0", ObjectID.Furnace, 23, 0, null, null, inBase: true, baseState: null, freshRead: false),
+        };
+        var b3FurnaceMap = AISmelt.CaptureBaseFurnaceStates(b3Known);
+        var b3St = AISmelt.CaptureStations(world, b3Known, b3Unix);
+        var b3Wf = new ReportWorldFacts { Unix = b3Unix, Smelt = new SmeltStateFacts { Stations = b3St } };
+        var b3Board = new ShareBoard();
+        foreach (var k in b3Known)
+            b3Board.PutBaseStationPresence(new BoardStation { Key = k.key, Kind = "Furnace", X = k.tile.x, Y = k.tile.y, SeenMs = b3Ms, Process = true });
+        var b3Bases = new List<ShareBase> { new ShareBase("base", true, 20, 0) };
+        var b3Team = AIShareBoard.BuildTeam(b3Board, "Claude", new HashSet<string>(b3FurnaceMap.Keys), b3Bases, 20, 0, new List<TeamSharedRow>(), null, ms => AIBaseStock.Ago(b3Ms, ms), b3Ms, null, null, null, b3FurnaceMap);
+        string b3TeamLine = string.Join(" | ", AIShareBoard.RenderBaseLines(b3Team));
+        string b3Recovered = AIReportWorld.SmeltStationsJson(b3Wf, null, s => s);
+        string b3V4 = AIReportWorld.BridgeJson(b3Wf, s => s);
+        var b3RepStations = b3Board.ReportBaseFurnaceStations((x, y) => AIShareBases.InAny(b3Bases, x, y), b3FurnaceMap);
+        var b3Eval = AIShareClaims.EvaluateReportItemShare(null, b3Board.ChestStockOf("CopperBar", (x, y) => AIShareBases.InAny(b3Bases, x, y)), b3RepStations, "Claude", "CopperBar", b3Ms, smeltOrderOn: false, null, null, includeOutsideBase: false);
+        Program.Check(b3TeamLine.Contains("station:Furnace@21,0 가공 중(CopperOre 10→CopperBar, 약 7초, 출력 4), 방금 읽음")
+            && b3TeamLine.Contains("station:Furnace@22,0 가공 중(CopperOre 10→CopperBar, 약 7초, 출력 4), 마지막 판독 3분 전")
+            && b3TeamLine.Contains("station:Furnace@23,0 칸 미확인")
+            && b3Recovered.Contains("station:Furnace@21,0: 입력 CopperOre 10개(CopperBar 2개분), 출력 CopperBar 4개(기지 공용), 남은 약 7초, 방금 읽음")
+            && b3Recovered.Contains("station:Furnace@22,0: 입력 CopperOre 10개(CopperBar 2개분), 출력 CopperBar 4개(기지 공용), 남은 약 7초, 마지막 판독 3분 0초 전")
+            && b3Recovered.Contains("station:Furnace@23,0: 칸 미확인")
+            && b3V4.Contains("\"key\":\"station:Furnace@22,0\",\"pending_item\":\"CopperBar\",\"pending\":2,\"out_item\":\"CopperBar\",\"out_now\":4,\"left_s\":7,\"done_est\":false,\"stalled\":false")
+            && b3V4.Contains("{\"key\":\"station:Furnace@23,0\",\"unknown\":true}")
+            && b3Eval.Valid && b3Eval.Stock.StationNow == 8 && b3Eval.Stock.StationComing == 4 && b3Eval.Count.StockNow == 8 && b3Eval.Count.Coming == 4,
+            "RC5c B3 CaptureBaseFurnaceStates aligns team.base, team.shared (ReportBaseFurnaceStations+EvaluateReportItemShare), recovered smelt_stations, and world_facts on one read snapshot");
+
+        // B4 T15: ComputeReportSmeltUsable on captured stations (fresh + unloaded + unknown) flows through BridgeJson v4 smelt.usable.
+        var b4Reg = new ShareRegistry();
+        b4Reg.Publish(new SharePublish { Member = "Claude", Index = 0, Source = "llm:c#1" }, b3Ms);
+        b4Reg.Publish(new SharePublish { Member = "Gemini", Index = 1, Source = "llm:g#1" }, b3Ms);
+        var b4Order = new SmeltOrderBook();
+        // Furnace@21,0 (4 out + 2 pending): Claude put 1 first, Gemini put 4 next -> Gemini holds 3 out + 1 pending, Claude usable [1, 1].
+        b4Order.NotePut("Claude", "station:Furnace@21,0", "CopperBar", "CopperOre", 1, b3Ms - 6000, per: 5);
+        b4Order.NotePut("Gemini", "station:Furnace@21,0", "CopperBar", "CopperOre", 4, b3Ms - 5000, per: 5);
+        // Furnace@22,0 (unloaded 4 out + 2 pending): Gemini holds all 6 -> Claude usable [0, 0].
+        b4Order.NotePut("Gemini", "station:Furnace@22,0", "CopperBar", "CopperOre", 6, b3Ms - 4000, per: 5);
+        var cSig = new SmeltOrderSignal { Member = "Claude" };
+        cSig.Holds.Add(SmeltOrderBook.KeyOf("station:Furnace@21,0", "CopperBar"));
+        b4Order.Signals["Claude"] = cSig;
+        var b4Sig = new SmeltOrderSignal { Member = "Gemini" };
+        b4Sig.Holds.Add(SmeltOrderBook.KeyOf("station:Furnace@21,0", "CopperBar"));
+        b4Sig.Holds.Add(SmeltOrderBook.KeyOf("station:Furnace@22,0", "CopperBar"));
+        b4Order.Signals["Gemini"] = b4Sig;
+        var b4Usable = AIShareClaims.ComputeReportSmeltUsable(
+            b4Reg, null, AIShareClaims.StationsFromFacts(b3St), "Claude", b3Ms, true, b4Order,
+            e => b4Order.StateOf(e, m => b4Reg.Get(m) != null));
+        var b4Wf = new ReportWorldFacts { Unix = b3Unix, Smelt = new SmeltStateFacts { Stations = b3St, Usable = b4Usable } };
+        string b4V4 = AIReportWorld.BridgeJson(b4Wf, s => s);
+        Program.Check(b4Usable["CopperBar"].Out == 1 && b4Usable["CopperBar"].Pending == 1
+            && b4V4.Contains("\"usable\":{\"CopperBar\":[1,1]}"),
+            "RC5d B4 captured fresh+unloaded+unknown base stations compute smelt.usable [1,1] and emit v4 JSON");
     }
 
     static void TestCookCaptureReport()
@@ -371,7 +475,13 @@ public static class CaptureTests
                 plan = planView,
             },
         };
+        var peerLive = new PeerBaseLive();
+        peerLive.NoPath.Add((42, 16, -1));
+        peerLive.FarmGm.Add((15, -6, "HeartBerrySeed", 0, 7));
+        rfWithPlan.PeerBaseLive = new PeerBaseLivePayload { ActiveBase = 0 };
+        rfWithPlan.PeerBaseLive.Peers["claude"] = peerLive;
         var wfWithPlan = AIReportWorldGather.WorldFactsGather(rfWithPlan);
+        string wfBridgeJson = AIReportWorld.BridgeJson(wfWithPlan, AIReportStock.Esc);
 
         var rfNoPlan = new ReportFacts
         {
@@ -416,8 +526,11 @@ public static class CaptureTests
             && wfNoPlan.Farm.SeedsInChests == 11
             && !wfNoPlan.CanDo.CanHome && !wfNoPlan.CanDo.CanStore && !wfNoPlan.CanDo.CanCook
             && wfNullFarm.Farm.SeedsInChests == 7 && !wfNullFarm.Farm.CanFarm && !wfNullFarm.CanDo.CanCook
+            && wfWithPlan.PeerBaseLive != null && wfWithPlan.PeerBaseLive.Peers.ContainsKey("claude")
+            && wfBridgeJson.Contains("\"peer_base_live\":{\"active_base\":0,\"peers\":{\"claude\":{\"no_path\":[[42,16,-1]],\"farm_gm\":[[15,-6,\"HeartBerrySeed\",0]]}}}")
+            && wfNoPlan.PeerBaseLive == null
             && AIPlayerSpikeMod.Errors.Count == 0,
-            "RC11 AIReportWorldGather.WorldFactsGather sets FarmFacts CanFarm and EmptyAll, SeedsInChests from AIReportStock.FarmSeedsCount, and CanHome/CanStore/CanCook");
+            "RC11 AIReportWorldGather.WorldFactsGather sets FarmFacts CanFarm and EmptyAll, SeedsInChests from AIReportStock.FarmSeedsCount, CanHome/CanStore/CanCook, and forwards PeerBaseLive");
 
         // can_do.sleep: the report's one CanSleep read goes into the facts; the render reads those facts only
         var rfBed = new ReportFacts { Unix = 5000, O = new AIObservation { pos = new float3(0f, 0f, 0f), hunger = 70 }, BaseTile = new int2(0, 0), Stock = new ReportStockFacts(), CanSleep = true };

@@ -94,7 +94,7 @@ public static class TestCmdTests
         orders.Add(new HostOrder { Id = 3, Text = "뭐 해?", State = "받음" }, null);
         var gone = new List<int>();
         int n = orders.DropReceived(o => gone.Add(o.Id));
-        string rep = orders.ReportFields(10f, x => x);
+        string rep = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", NowT = 10f, Unix = 1000L, Goal = new GoalFacts { NowT = 10f, Unix = 1000L, Orders = orders }, Esc = x => x }).ReportJson;
         Program.Check(n == 2 && gone.Count == 2 && gone.Contains(2) && gone.Contains(3) && orders.Count == 1 && orders.Latest.Id == 1
             && !rep.Contains("이리 와") && !rep.Contains("뭐 해?") && rep.Contains("나무 캐") && orders.DropReceived() == 0,
             "TC132. upper off: the host's unanswered words (받음) leave the list, the latest too, and no report field carries them; a followed one stays");

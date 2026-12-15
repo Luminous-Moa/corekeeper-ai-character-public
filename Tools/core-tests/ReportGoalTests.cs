@@ -1,27 +1,4 @@
-// ReportGoalTests — the report's goal, result, plan and order fields drawn by Core/AIReportGoal from one GoalFacts.
-// RG-0: the three parts on fixed values are the golden bytes below (a running goal with and without last_ended, no goal with the last
-//       end / a down goal / nothing, the step with the keep-going word, recent_ended with a row that went on past its count, a running
-//       and a held plan, dropped steps, open host orders with their notes, the last decision and why_ended); the fields goal_now, step,
-//       extra, plan and plan_max are also the bytes of the copy below (BeforeHead / BeforePlan: AIPlanReport.Render at 7aa3f471b).
-// RG-1: every end is the one last end — a Settled result and an end outside Settle (Cleared: Replace · the same goal again · Hold · Host ·
-//       Upper · Code) — and goal / last_ended / why_ended / recent_ended[0] show that end; an Orphaned result is made as before and takes
-//       only the Cleared end's Shown · By · Orders; the two ends not recorded (the K3 side gather, a host store going on).
-// RG-2: the shown words (Shown): a plan step's goal shows its step, a code step its mark; the key words (Step) the other modules compare stay.
-// RG-3: no cut: a 300-character why in full in the ten places.
-// RG-5: an ended thing's ago_s is the report's wall clock less the end's (goal, last_ended, recent_ended, last_decision).
-// RG-6: an ended goal's orders (goal and last_ended "orders") = the host orders it was set with ∪ the ones its source followed just
-//       before the end (before they were closed): a plan step, a host /ai goal (its end and its replace), /ai stop (read before Disable
-//       closes them: orders [1]), a step that could not start (followed at Decide), an order a keep answer's follow joined while the goal
-//       ran; every goal keeps its set orders; body report_unix is the report's Gather clock; a reset clears the last end and decision.
-// RG-8: OutcomeWord(outcome, by) gives the words the cause sentence gave, the same as the experience record's OutcomeKo.
-// RG-9: body goal_facts (AIReportGoal.BridgeJson, beside the report): the running goal, the plan's steps still to do as plan.next /
-//       plan.stopped.left list them (running, stopped, held), the orders with a /ai goal's goal values, JSON; the wiring (Gather takes
-//       the values, Settle keeps them, the body line sends them before report and stock, the /ai goal order keeps its goal); last, the
-//       last end's values (a held plan's maintain step shown in its step's words: do, item, mode, slot), and where each end takes them.
-// RG-10: an answer's why in one place: last_decision carries it; why_ended, plan.stopped.why and the order event of an end or change the
-//        answer made point to it while last_decision is that answer (else the why in full); an end no answer made keeps its reason. A
-//        later report (last_decision another answer): the why once — why_ended when the last end is that answer's, else the latest open
-//        order of that answer; its other notes point there. A refusing hold's event line points to last_decision.
+// ReportGoalTests — GoalFacts snapshot, 4-zone goal/plan/order rendering, and body.goal_facts BridgeJson v6.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -39,57 +16,30 @@ public static class ReportGoalTests
     static PropertyDeclarationSyntax FindProp(SyntaxNode root, string name)
         => root.DescendantNodes().OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == name);
 
-    // ---- the drawing before (AIPlanReport.Render at 7aa3f471b, its lines with the state read from g): only its unchanged fields are compared
-    static string BeforeHead(GoalFacts g, Func<string, string> Esc)
-    {
-        var sb = new StringBuilder();
-        float nowT = g.NowT;
-        string gsrc = g.By;
-        sb.Append(g.Real ? $"\"goal_now\":{{\"text\":\"{Esc(g.Text)}\",\"by\":\"{gsrc}\",\"for_s\":{(int)(nowT - g.StartTime)},\"mode\":\"{Esc(g.Mode)}\",\"second\":\"{Esc(g.Second)}\",\"where\":\"{Esc(g.Where)}\",\"count\":{g.Count},\"max_count\":{(g.MaxCount < 0 ? "null" : g.MaxCount.ToString())},\"max_order\":{(g.MaxOrder < 0 ? "null" : g.MaxOrder.ToString())}{(string.IsNullOrEmpty(g.Note) ? "" : $",\"note\":\"{Esc(g.Note)}\"")}}}," : $"\"goal_now\":{{\"text\":\"없음\",\"by\":\"{gsrc}\"}},");
-        if (g.StepOk) sb.Append($"\"step\":{BeforeStepJson(g.CountIs, g.Count, g.StepHave, g.StepGot, g.StepBag, g.GatherMoreWord)},");
-        else sb.Append("\"step\":null,");
-        sb.Append($"\"extra\":{AIExtraGoalList.RenderJson(g.Extra, Esc)},");
-        return sb.ToString();
-    }
-    static string BeforePlan(GoalFacts g, Func<string, string> Esc)
-    {
-        string hw = g.Plan != null && g.Plan.IsHeld ? AIStepResult.StoppedWhy(g.Plan.Held.Result, ReferenceEquals(g.LastEnd, g.Plan.Held.Result), g.Unix) : null;
-        return $"\"plan\":{g.Plan.ReportJson(Esc, hw)},\"plan_max\":{0},";
-    }
-    // AIGoalCount.StepJson at 7aa3f471b (the end brace cut off and put back: C18)
-    static string BeforeStepJson5(string countIs, int count, AIGoalCount.HaveResult have, long acquired, int bagNow)
-    {
-        long progress = AIGoalCount.Progress(countIs, have.Total, acquired);
-        long left = Math.Max(0L, count - progress);
-        var sb = new StringBuilder("{");
-        sb.Append($"\"count_is\":\"{countIs}\",\"count\":{count},");
-        if (countIs == AIGoalCount.Total)
+    static JsonElement Render4Zone(GoalFacts g, ReportEventsFacts ef = null, long cursor = 0)
+        => JsonDocument.Parse(AIReportFourZone.Render(new FourZoneInput
         {
-            sb.Append($"\"have\":{have.Total},");
-            if (have.ChestsOn) sb.Append($"\"bag\":{have.Bag},\"chests\":{have.Chests},");
-        }
-        else sb.Append($"\"acquired\":{acquired},\"bag\":{bagNow},");
-        if (have.Broken > 0) sb.Append($"\"broken\":{have.Broken},");
-        sb.Append($"\"left\":{left},\"close\":{(AIStepRules.Close(progress, count) ? "true" : "false")}}}");
-        return sb.ToString();
-    }
-    static string BeforeStepJson(string countIs, int count, AIGoalCount.HaveResult have, long acquired, int bagNow, string more)
-    {
-        string j = BeforeStepJson5(countIs, count, have, acquired, bagNow);
-        if (more == null) return j;
-        long over = Math.Max(0L, AIGoalCount.Progress(countIs, have.Total, acquired) - count);
-        return j.Substring(0, j.Length - 1) + (more == "on" ? $",\"over\":{over}" : "") + $",\"more\":\"{more}\"}}";
-    }
+            Trigger = "periodic",
+            Unix = g?.Unix ?? Unix,
+            NowT = g?.NowT ?? Now,
+            LastAnsweredTimelineSeq = cursor,
+            Goal = g,
+            Events = ef,
+            Esc = Esc,
+        }).ReportJson).RootElement;
 
-    // the parts as one JSON object (each part ends with ',')
-    static JsonElement Obj(string parts) => JsonDocument.Parse("{" + parts.TrimEnd(',') + "}").RootElement;
-    static string Field(JsonElement o, string k) => o.TryGetProperty(k, out var v) ? v.GetRawText() : null;
-    static string Draw(GoalFacts g) => AIReportGoal.Head(g, Esc) + AIReportGoal.PlanPart(g, Esc) + AIReportGoal.Tail(g, Esc);
+    static JsonElement? FindTimeline(JsonElement root, string kind)
+    {
+        if (!root.TryGetProperty("timeline", out var tl)) return null;
+        foreach (var item in tl.EnumerateArray())
+            if (item.TryGetProperty("kind", out var k) && k.GetString() == kind) return item;
+        return null;
+    }
 
     // ---- fixed values
     const float Now = 500f; const long Unix = 1794320000;
     static StepResult Result(string step, string source, StepPath path = StepPath.Finished, float at = 470f, string detail = "요청 수량 확보 \"10/10\"", long agoS = 30)
-        => AIStepResult.Decide(new StepEndIn { Path = path, Step = step, Source = source, GoalDo = "gather", Detail = detail, At = at, Unix = Unix - agoS, InPlan = true, PlanAt = 1, PlanOf = 2, DoneN = -1, GroundCut = -1, HeldCut = -1 });
+        => AIStepResult.Decide(new StepEndIn { Path = path, Step = step, Source = source, GoalDo = "gather", Detail = detail, At = at, Unix = Unix - agoS, InPlan = true, PlanAt = 1, PlanOf = 2, DoneN = -1, GroundCut = -1, HeldCut = -1, TimelineSeq = 1 });
     static GoalFacts Facts()
     {
         var plan = new AIPlanQueue();
@@ -114,25 +64,13 @@ public static class ReportGoalTests
             Ended = ended, HaveNow = new Dictionary<string, int> { [GoalFacts.HaveKey("gather", "CopperOre")] = 9, [GoalFacts.HaveKey("gather", "Wood")] = 14 },
             Extra = new List<ExtraGoalView> { new ExtraGoalView { Item = "Stone", Count = 5, Have = 0, Filled = false, Why = "" } },
             Plan = plan, Dropped = dropped, Orders = orders,
-            LastDecision = new DecisionFacts { Decision = "set", Steps = new List<PlanStep> { new PlanStep("gather", "Wood", 10), new PlanStep("store", "Wood", 0, "base") }, Order = "follow", Why = "\"나무\" 부탁", Report = 3, At = 455.2f, Unix = Unix - 45 },
+            LastDecision = new DecisionFacts { Decision = "set", Steps = new List<PlanStep> { new PlanStep("gather", "Wood", 10), new PlanStep("store", "Wood", 0, "base") }, Order = "follow", Why = "\"나무\" 부탁", Report = 3, At = 455.2f, Unix = Unix - 45, AppliedSeq = 1 },
         };
-    }
-
-    static void Golden(string id, GoalFacts g, string want)
-    {
-        string a = Draw(g);
-        int k = 0; while (k < a.Length && k < want.Length && a[k] == want[k]) k++;
-        Check(a == want, $"RG-0 {id}: the golden bytes{(a == want ? "" : $" — first difference at {k}: now «{a.Substring(Math.Max(0, k - 30), Math.Min(90, a.Length - Math.Max(0, k - 30)))}» want «{want.Substring(Math.Max(0, k - 30), Math.Min(90, want.Length - Math.Max(0, k - 30)))}»")}");
-        var now = Obj(a); var before = Obj(BeforeHead(g, Esc) + BeforePlan(g, Esc));
-        bool same = true; string diff = "";
-        foreach (var key in new[] { "goal_now", "step", "extra", "plan", "plan_max" }) if (Field(now, key) != Field(before, key)) { same = false; diff += " " + key; }
-        Check(same, $"RG-0 {id}: goal_now · step · extra · plan · plan_max the bytes the report drew before{(same ? "" : " — differ:" + diff)}");
-        if (Environment.GetEnvironmentVariable("RG_DUMP") is string dump && dump != "") File.AppendAllText(dump, id + "\n" + a + "\n\n");
     }
 
     public static void Run()
     {
-        Rg0(); Rg1(); Rg2(); Rg3(); Rg5(); Rg6(); Rg8(); Rg9(); Rg10(); Stage9bA21Extra();
+        Rg0(); Rg1(); Rg2(); Rg3(); Rg5(); Rg6(); Rg8(); Rg9(); Rg10(); Stage9bA21Extra(); Stage9bB1FailRefs();
     }
 
     static void Stage9bA21Extra()
@@ -155,56 +93,279 @@ public static class ReportGoalTests
             && byRender == "[{\"item\":\"Wood\",\"count\":10,\"have\":12,\"filled\":true,\"why\":\"\\uD683\\uBD88 \\u0022\\uC900\\uBE44\\u0022\\n\\uAE09\\uD568\"},{\"item\":\"TinOre\",\"count\":5,\"have\":2,\"filled\":false,\"why\":\"\"}]",
             $"9b-A21 extra 2. RenderJson(Seen) matches ReportJson bytes (filled/unfilled/escaped): {byRender}");
 
-        // GoalFacts.CloneSnapshot detaches Extra so mutating the draft list or live AIExtraGoalList does not change Head output
+        // GoalFacts.CloneSnapshot detaches Extra so mutating the draft list or live AIExtraGoalList does not change 4-zone output
         var raw = Facts();
         var draftExtra = new List<ExtraGoalView>(views);
         raw.Extra = draftExtra;
         var snap = GoalFacts.CloneSnapshot(raw);
-        string headBefore = AIReportGoal.Head(snap, Esc);
+        string beforeJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Goal = snap, NowT = snap.NowT, Unix = snap.Unix, Esc = Esc }).ReportJson;
         draftExtra.Clear();
         list.Clear();
-        string headAfter = AIReportGoal.Head(snap, Esc);
-        Check(headBefore == headAfter && headBefore.Contains($"\"extra\":{byRender},"),
+        string afterJson = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Goal = snap, NowT = snap.NowT, Unix = snap.Unix, Esc = Esc }).ReportJson;
+        Check(beforeJson == afterJson && beforeJson.Contains($"\"extra\":{byRender}"),
             "9b-A21 extra 3. GoalFacts.CloneSnapshot detaches Extra values from caller list and live AIExtraGoalList");
 
-        // Producer wiring: AIPlanner.GoalFactsGather passes Extra values, Core/AIReportGoal renders via AIExtraGoalList.RenderJson
+        // Producer wiring: AIPlanner.GoalFactsGather passes Extra values, Core/AIReportFourZone renders via AIExtraGoalList.RenderJson
         var gf = RoslynRules.Parse("AIPlanner.GoalFacts.cs");
         var pl = RoslynRules.Parse("AIPlanner.cs");
-        var rg = RoslynRules.Parse("Core/AIReportGoal.cs");
+        var fz = RoslynRules.Parse("Core/AIReportFourZone.cs");
         Check(RoslynRules.HasCall(gf, "ExtraReportFacts") && !RoslynRules.HasIdentifier(gf, "ExtraReportJson")
             && RoslynRules.FindMethod(pl, "ExtraReportFacts") != null && !RoslynRules.HasIdentifier(pl, "ExtraReportJson")
-            && RoslynRules.HasCall(rg, "AIExtraGoalList.RenderJson") && !RoslynRules.HasIdentifier(rg, "ExtraJson"),
-            "9b-A21 extra 4. GoalFactsGather hands over ExtraGoalView values via ExtraReportFacts and Core/AIReportGoal renders via AIExtraGoalList.RenderJson");
+            && RoslynRules.HasCall(fz, "AIExtraGoalList.RenderJson") && !RoslynRules.HasIdentifier(fz, "ExtraJson"),
+            "9b-A21 extra 4. GoalFactsGather hands over ExtraGoalView values via ExtraReportFacts and Core/AIReportFourZone renders via AIExtraGoalList.RenderJson");
+    }
+
+    static void Stage9bB1FailRefs()
+    {
+        const string furnace = "station:Furnace@3,-7";
+        string wk = AIFacilityNoPath.WorkKey("smelt.put", "CopperBar", "", furnace);
+        var live = new List<(int id, int x, int y)> { (42, 3, -7) };
+        ReportFailRefSnapshot SnapFor(long actId, IReadOnlyList<(int id, int x, int y)> liveList)
+        {
+            var dict = new Dictionary<string, FacilityNoPathRef>(StringComparer.Ordinal)
+            {
+                [wk] = new FacilityNoPathRef { WorkKey = wk, Where = furnace, Way = (42, 3, -7), ActId = actId }
+            };
+            return new ReportFailRefSnapshot(null, dict, liveList);
+        }
+
+        // 1. Live follow-up facility block: appends StillLiveLine + emits fail_refs on last (last_ended, goal fallback) and stopped (pointer + inline)
+        StepResult MakeFollowUp(long actId) => AIStepResult.Decide(new StepEndIn
+        {
+            Path = StepPath.ExecBlocked, Step = "smelt CopperBar 1 station:Furnace@3,-7 mode=put", Source = "llm:gpt#4",
+            GoalDo = "smelt",
+            Detail = "선택한 시설로 가지 못함", At = 470f, Unix = Unix - 10, DoneN = -1, GroundCut = -1, HeldCut = -1,
+            HasFacilityAccessBlock = true,
+            LiveNoPath = new FacilityNoPathRef { WorkKey = wk, Where = furnace, Way = (42, 3, -7), ActId = actId },
+        });
+
+        string BridgeJsonRendered(GoalFacts gf, long cursor = 0)
+            => gf == null
+                ? AIReportGoal.BridgeJson(null, Esc, null)
+                : AIReportGoal.BridgeJson(gf, Esc, AIReportFourZone.Render(new FourZoneInput { Goal = gf, NowT = gf.NowT, Unix = gf.Unix, LastAnsweredTimelineSeq = cursor, Esc = Esc }).Exposure);
+
+        var gLast = Facts(); gLast.LastEnd = MakeFollowUp(100); gLast.LastEnd.TimelineSeq = 1;
+        var snapLast = GoalFacts.CloneSnapshot(gLast, SnapFor(100, live));
+        string whyLast = AIStepResult.WhyEnded(snapLast.LastEnd, snapLast.Unix);
+        string bridgeLast = BridgeJsonRendered(snapLast);
+        Check(whyLast.Contains("선택한 시설로 가지 못함") && whyLast.Contains(AIFacilityNoPath.StillLiveLine)
+            && bridgeLast.Contains("\"fail_refs\":[{\"id\":100}]"),
+            "9b-B1 goal 1. live follow-up renders original cause + StillLiveLine and emits last.fail_refs:[{id:100}]");
+
+        // N12': actId == 0 (actlog off / -1) still renders StillLiveLine while omitting fail_refs
+        var gOff = Facts(); gOff.LastEnd = MakeFollowUp(0); gOff.LastEnd.TimelineSeq = 1;
+        var snapOff = GoalFacts.CloneSnapshot(gOff, SnapFor(0, live));
+        string whyOff = AIStepResult.WhyEnded(snapOff.LastEnd, snapOff.Unix);
+        string bridgeOff = BridgeJsonRendered(snapOff);
+        Check(whyOff.Contains("선택한 시설로 가지 못함") && whyOff.Contains(AIFacilityNoPath.StillLiveLine)
+            && !bridgeOff.Contains("\"fail_refs\""),
+            "9b-B1 goal 2 (N12'). actId=0 renders StillLiveLine via live triple without emitting fail_refs");
+
+        // Released or unreadable liveNoPaths: omits both StillLiveLine and fail_refs
+        var snapRel = GoalFacts.CloneSnapshot(gLast, SnapFor(100, new List<(int id, int x, int y)>()));
+        var snapUnr = GoalFacts.CloneSnapshot(gLast, SnapFor(100, null));
+        string whyRel = AIStepResult.WhyEnded(snapRel.LastEnd, snapRel.Unix);
+        string whyUnr = AIStepResult.WhyEnded(snapUnr.LastEnd, snapUnr.Unix);
+        Check(!whyRel.Contains(AIFacilityNoPath.StillLiveLine) && !BridgeJsonRendered(snapRel).Contains("\"fail_refs\"")
+            && !whyUnr.Contains(AIFacilityNoPath.StillLiveLine) && !BridgeJsonRendered(snapUnr).Contains("\"fail_refs\""),
+            "9b-B1 goal 3. released or unreadable no_path_live omits both StillLiveLine and fail_refs");
+
+        // Current-interval LastEnd emits fail_refs; prior-interval LastEnd and SameAgain replacement omit fail_refs
+        var gGoal = Facts(); gGoal.Real = false; gGoal.By = "none"; gGoal.LastEnd = MakeFollowUp(101); gGoal.LastEnd.TimelineSeq = 1;
+        var gDown = Facts(); gDown.Real = false; gDown.By = "none"; gDown.DownGoal = "구리 광석 5개 모으기"; gDown.LastEnd = MakeFollowUp(102); gDown.LastEnd.TimelineSeq = 0;
+        var gSame = Facts(); gSame.LastEnd = MakeFollowUp(103); gSame.LastEnd.TimelineSeq = 2; gSame.LastEnd.EndSeq = 503; gSame.LastEnd.SameAgain = true; gSame.LastEnd.By = EndBy.Replace; gSame.LastEnd.Answer = 1; gSame.LastEnd.At = gSame.StartTime;
+        gSame.LastDecision = new DecisionFacts { Report = 1, Decision = "set", AppliedSeq = 2, Unix = Unix };
+        Check(BridgeJsonRendered(GoalFacts.CloneSnapshot(gGoal, SnapFor(101, live))).Contains("\"fail_refs\":[{\"id\":101}]")
+            && !BridgeJsonRendered(GoalFacts.CloneSnapshot(gDown, SnapFor(102, live))).Contains("\"fail_refs\"")
+            && !BridgeJsonRendered(GoalFacts.CloneSnapshot(gSame, SnapFor(103, live))).Contains("\"fail_refs\""),
+            "9b-B1 goal 4. current-interval LastEnd emits fail_refs; prior-interval and suppressed SameAgain omit fail_refs");
+
+        // Held plan stopped: matching step emits stopped.fail_refs for pointer-to-why_ended and inline held; mismatched step or DroppedWhy omits
+        PlanStep SmeltStep() => new PlanStep("smelt", "CopperBar", 1, furnace, mode: "put");
+        var gHoldPtr = Facts();
+        gHoldPtr.Plan = new AIPlanQueue(); gHoldPtr.Plan.Set("llm:gpt#4", new List<PlanStep> { SmeltStep() });
+        gHoldPtr.LastEnd = MakeFollowUp(104); gHoldPtr.LastEnd.TimelineSeq = 1; gHoldPtr.LastEnd.EndSeq = 504; gHoldPtr.LastEnd.Ended = new EndedGoal { Do = "smelt", Item = "CopperBar", Mode = "put" };
+        gHoldPtr.Plan.Hold(gHoldPtr.LastEnd, 480f);
+        string bHoldPtr = BridgeJsonRendered(GoalFacts.CloneSnapshot(gHoldPtr, SnapFor(104, live)));
+        var gHoldInline = Facts();
+        gHoldInline.Plan = new AIPlanQueue(); gHoldInline.Plan.Set("llm:gpt#4", new List<PlanStep> { SmeltStep() });
+        var heldRes = MakeFollowUp(105); heldRes.Ended = new EndedGoal { Do = "smelt", Item = "CopperBar", Mode = "put" };
+        gHoldInline.Plan.Hold(heldRes, 480f);
+        gHoldInline.LastEnd = Result("gather Wood 10", "llm:gpt#5", StepPath.Finished, detail: "완료");
+        string bHoldInline = BridgeJsonRendered(GoalFacts.CloneSnapshot(gHoldInline, SnapFor(105, live)));
+        // Negative: held plan step is gather Wood while heldRes is smelt CopperBar -> omits stopped.fail_refs
+        var gHoldMismatch = Facts();
+        gHoldMismatch.LastEnd = MakeFollowUp(107); gHoldMismatch.LastEnd.TimelineSeq = 1; gHoldMismatch.LastEnd.Ended = new EndedGoal { Do = "smelt", Item = "CopperBar", Mode = "put" };
+        gHoldMismatch.Plan.Hold(gHoldMismatch.LastEnd, 480f);
+        var bHoldMismatchDoc = JsonDocument.Parse(BridgeJsonRendered(GoalFacts.CloneSnapshot(gHoldMismatch, SnapFor(107, live)))).RootElement;
+        var gDropped = Facts(); gDropped.Plan.Stop("버림(호스트 취소)"); gDropped.LastEnd = MakeFollowUp(106); gDropped.LastEnd.TimelineSeq = 1;
+        var bDroppedDoc = JsonDocument.Parse(BridgeJsonRendered(GoalFacts.CloneSnapshot(gDropped, SnapFor(106, live)))).RootElement;
+        Check(bHoldPtr.IndexOf("\"fail_refs\":[{\"id\":104}]", StringComparison.Ordinal) != bHoldPtr.LastIndexOf("\"fail_refs\":[{\"id\":104}]", StringComparison.Ordinal)
+            && bHoldInline.Contains("\"fail_refs\":[{\"id\":105}]")
+            && !bHoldMismatchDoc.GetProperty("stopped").TryGetProperty("fail_refs", out _)
+            && !bDroppedDoc.GetProperty("stopped").TryGetProperty("fail_refs", out _),
+            "9b-B1 goal 5. stopped.fail_refs emitted for matching pointer/inline held, omitted for mismatched step title and DroppedWhy");
+
+        // Deferred token resolution: matches only same-reason range acts and shown tiles; excludes unrelated ExecBlocked, other-reason range acts, and truncated tiles
+        var tokenMap = new Dictionary<long, FailRefEntry[]>
+        {
+            [77] = new[]
+            {
+                new FailRefEntry(201, false, 0, 0, "범위 안 심을 빈 칸 0"),
+                new FailRefEntry(202, true, 3, 4, "땅이 맞지 않음"),
+                new FailRefEntry(203, false, 0, 0, "다른 사유"),
+            },
+            [78] = new[]
+            {
+                new FailRefEntry(211, true, 3, 3, "땅 불일치"),
+                new FailRefEntry(212, true, 3, 4, "땅 불일치"),
+                new FailRefEntry(213, true, 3, 5, "땅 불일치"),
+                new FailRefEntry(214, true, 3, 6, "땅 불일치"),
+                new FailRefEntry(215, false, 0, 0, "땅이 맞지 않아 못 심음"),
+            },
+        };
+        var farmSnap = new ReportFailRefSnapshot(tokenMap, null, null);
+        var gFarm = Facts();
+        gFarm.LastEnd = AIStepResult.Decide(new StepEndIn
+        {
+            Path = StepPath.ExecBlocked, Step = "farm HeartBerrySeed farm mode=plant", Source = "llm:gpt#4",
+            GoalDo = "farm",
+            Detail = "범위 안 심을 빈 칸 0", At = 470f, Unix = Unix - 10, DoneN = -1, GroundCut = -1, HeldCut = -1, FailToken = 77, TimelineSeq = 1,
+        });
+        string bFarm = BridgeJsonRendered(GoalFacts.CloneSnapshot(gFarm, farmSnap));
+        var gFarmOther = Facts();
+        gFarmOther.LastEnd = AIStepResult.Decide(new StepEndIn
+        {
+            Path = StepPath.ExecBlocked, Step = "farm HeartBerrySeed farm mode=plant", Source = "llm:gpt#4",
+            GoalDo = "farm",
+            Detail = "씨앗 부족", At = 470f, Unix = Unix - 10, DoneN = -1, GroundCut = -1, HeldCut = -1, FailToken = 77, TimelineSeq = 1,
+        });
+        string bFarmOther = BridgeJsonRendered(GoalFacts.CloneSnapshot(gFarmOther, farmSnap));
+        // AreaEnd with duplicate cut tile (3,3) + 4 distinct tiles: TilesWords deduplicates cut and truncates (3,6); only (3,3),(3,4),(3,5) + matching basis 215 emitted
+        var gArea = Facts();
+        gArea.LastEnd = AIStepResult.Decide(new StepEndIn
+        {
+            Path = StepPath.AreaEnd, AreaStep = true, Step = "farm HeartBerrySeed rect:3,3,3,6 mode=plant", Source = "llm:gpt#4",
+            GoalDo = "farm", DoneN = 0, GroundCut = 4, HeldCut = 0, RootCut = 0, Basis = "땅이 맞지 않아 못 심음",
+            CutTiles = new List<(int x, int y, string ground)> { (3, 3, "Crystal"), (3, 3, "Crystal"), (3, 4, "Crystal"), (3, 5, "Crystal"), (3, 6, "Crystal") },
+            At = 470f, Unix = Unix - 10, FailToken = 78, TimelineSeq = 1,
+        });
+        string bArea = BridgeJsonRendered(GoalFacts.CloneSnapshot(gArea, farmSnap));
+        Check(bFarm.Contains("\"fail_refs\":[{\"id\":201}]") && !bFarm.Contains("202") && !bFarm.Contains("203")
+            && !bFarmOther.Contains("\"fail_refs\"")
+            && gArea.LastEnd.Where == "안 된 칸 (3,3) (3,4) (3,5) 외 1칸"
+            && bArea.Contains("{\"id\":211}") && bArea.Contains("{\"id\":212}") && bArea.Contains("{\"id\":213}") && bArea.Contains("{\"id\":215}")
+            && !bArea.Contains("{\"id\":214}"),
+            "9b-B1 goal 6. FailToken scopes refs to matching reason and shown tiles, deduplicates TilesWords cut tiles, excludes unrelated ExecBlocked and truncated tiles");
+
+        // JS safe integer boundary (1 .. 2^53-1): -1, 0, 2^53 rejected; 2^53-1 emitted
+        var gBounds = Facts();
+        gBounds.LastEnd = MakeFollowUp(0);
+        gBounds.LastEnd.TimelineSeq = 1;
+        gBounds.LastEnd.FailRefIds = new[] { -1L, 0L, 9007199254740991L, 9007199254740992L };
+        string bBounds = BridgeJsonRendered(gBounds);
+        Check(bBounds.Contains("\"fail_refs\":[{\"id\":9007199254740991}]") && !bBounds.Contains("9007199254740992"),
+            "9b-B1 goal 7. goal_facts fail_refs enforces JS safe integer range [1, 2^53-1]");
+
+        // StepBasisWay AreaEnd failure-memory tail preserves BaseWords -> BasisCore so area fail_refs still match rendered reason
+        var areaMem = new AIWayMemory();
+        var areaNow = new FarmTestNow { U = Unix - 10, T = 0f };
+        areaMem.NoteFarmGroundMismatch(areaNow, 14, -6, "HeartBerrySeed", 8001, 13, "Crystal", "Dirt");
+        areaMem.NoteFarmGroundMismatch(areaNow, 15, -6, "HeartBerrySeed", 8001, 13, "Crystal", "Dirt");
+        var stepBasis = new StepBasisWay(() => areaMem);
+        string rawAreaWhy = "범위 다 봄 — mode plant, rect:14,-6,15,-6 지금 할 칸 0, 빈 칸 2칸은 Crystal — HeartBerrySeed는 Dirt에서만 자람";
+        var areaIn = new StepEndIn
+        {
+            Path = StepPath.AreaEnd, AreaStep = true, Step = "farm HeartBerrySeed rect:14,-6,15,-6 mode=plant", Source = "llm:gpt#4",
+            GoalDo = "farm", DoneN = 0, GroundCut = 2, HeldCut = 0, RootCut = 0, Basis = rawAreaWhy,
+            CutTiles = new List<(int x, int y, string ground)> { (14, -6, "Crystal"), (15, -6, "Crystal") },
+            Ended = new EndedGoal { Do = "farm", Mode = "plant", Item = "HeartBerrySeed" },
+            At = 470f, Unix = Unix - 10, FailToken = 79, TimelineSeq = 1, EndSeq = 579,
+        };
+        var areaBasis = stepBasis.Of(areaIn);
+        areaIn.Basis = areaBasis.Words;
+        areaIn.BasisCore = areaBasis.BaseWords;
+        areaIn.BasisReason = areaBasis.Reason;
+        var areaSnap = new ReportFailRefSnapshot(new Dictionary<long, FailRefEntry[]>
+        {
+            [79] = new[] { new FailRefEntry(669, false, 14, -6, rawAreaWhy) },
+        }, null, null);
+        var gAreaTail = Facts();
+        var farmStep = new PlanStep("farm", "HeartBerrySeed", 0, "rect:14,-6,15,-6", mode: "plant");
+        gAreaTail.Plan = new AIPlanQueue(); gAreaTail.Plan.Set("llm:gpt#4", new List<PlanStep> { farmStep });
+        areaIn.Step = farmStep.Text;
+        gAreaTail.LastEnd = AIStepResult.Decide(areaIn);
+        gAreaTail.Plan.Hold(gAreaTail.LastEnd, 470f);
+        string bAreaTail = BridgeJsonRendered(GoalFacts.CloneSnapshot(gAreaTail, areaSnap));
+        // Empty input basis fallback does not set BaseWords and must not match arbitrary area act why
+        var emptyIn = areaIn;
+        emptyIn.Basis = "";
+        emptyIn.BasisCore = "";
+        var emptyBasis = stepBasis.Of(emptyIn);
+        // Guard: mutated Basis no longer starting with BasisCore must not match BasisCore
+        var gMutated = Facts();
+        gMutated.LastEnd = AIStepResult.Decide(areaIn);
+        gMutated.LastEnd.Basis = "다른 근거 문구";
+        string bMutated = BridgeJsonRendered(GoalFacts.CloneSnapshot(gMutated, areaSnap));
+        Check(areaBasis.Words.StartsWith(rawAreaWhy + " (실패 기억 2칸", StringComparison.Ordinal)
+            && areaBasis.BaseWords == rawAreaWhy
+            && bAreaTail.Contains("\"last\":") && bAreaTail.Contains("\"stopped\":")
+            && bAreaTail.IndexOf("\"fail_refs\":[{\"id\":669}]", StringComparison.Ordinal) >= 0
+            && bAreaTail.IndexOf("\"fail_refs\":[{\"id\":669}]", bAreaTail.IndexOf("\"stopped\":", StringComparison.Ordinal), StringComparison.Ordinal) >= 0
+            && string.IsNullOrEmpty(emptyBasis.BaseWords)
+            && !bMutated.Contains("\"fail_refs\""),
+            "9b-B1 goal 8. StepBasisWay AreaEnd provenance tail preserves BasisCore for last/stopped fail_refs and guards fallback/mutated Basis");
     }
 
     static void Rg0()
     {
-        var g = Facts();
-        Golden("running goal, the last end another source's (last_ended), step with more on, recent_ended with two past-count rows, plan, dropped, orders, decision", g, G0);
-        g = Facts(); g.LastEnd = Result(g.Text, "llm:gpt#4", at: 470f); Golden("running goal, its own source's end after it started (last_ended: only a same-goal replace in its frame is hidden)", g, G1);
-        g = Facts(); g.LastEnd = Result(g.Text, "llm:gpt#4", at: 400f); Golden("running goal, its own source's end before it started (last_ended)", g, G2);
-        g = Facts(); g.GatherMoreWord = "ready"; g.CountIs = "more"; g.StepHave.Broken = 0; Golden("step count_is more, more ready", g, G3);
-        g = Facts(); g.GatherMoreWord = null; g.StepHave.ChestsOn = false; Golden("step without the keep-going word", g, G4);
-        g = Facts(); g.StepOk = false; g.Ended = new List<AIGoalCount.EndedRow>(); Golden("no step, no ended rows", g, G5);
-        g = Facts(); g.Real = false; g.By = "none"; Golden("no goal: the last end as goal", g, G6);
-        g = Facts(); g.Real = false; g.By = "none"; g.DownGoal = "구리 광석(CopperOre) 5개 모으기"; Golden("no goal: a down report's goal", g, G7);
-        g = Facts(); g.Real = false; g.By = "none"; g.LastEnd = null; g.LastDecision = null; g.Dropped = new PlanDroppedNote(); Golden("nothing: no last end, no decision, no dropped steps", g, G8);
-        g = Facts(); g.LastEnd = Result("gather Wood 10", "llm:gpt#4", StepPath.ExecBlocked, detail: "나무가 \"안\" 보임"); g.Plan.Hold(g.LastEnd, 480f); g.Note = "짧은 가방"; g.MaxCount = -1; g.MaxOrder = -1;
-        Golden("a held plan and its why, a goal note, no ceiling", g, G9);
-        g = Facts(); g.Plan = new AIPlanQueue(); g.Orders = new AIHostOrders(); Golden("no plan, no orders", g, G10);
-        // the notes: an answer's (the last decision's: a pointer; an older one's: its why in full) and a result's (its words drawn now)
-        g = Facts();
-        AIHostOrders.Change(g.Orders.Find(1), "미룸", OrderNoteValue.OfAnswer(2, "체력이 낮아 기지부터"), "defer", null);
-        AIHostOrders.Change(g.Orders.Find(2), "따름", OrderNoteValue.OfAnswer(3, "나무부터 모을게"), "follow", null);
-        Golden("host orders: an older answer's note (its why), the last decision's answer (a pointer)", g, G11);
-        g = Facts(); var blocked = Result("store Wood base", "llm:gpt#4", StepPath.ExecBlocked, detail: "넣을 상자 없음");
-        g.Orders.Find(1).Source = "llm:gpt#4"; g.Orders.GoalEnded("llm:gpt#4", false, blocked, null);
-        Golden("host order stuck by a result: its note is the result's words", g, G12);
-        // an end outside Settle: a replace by another answer (shown), the same goal set again by the same source in the same frame (not shown)
-        g = Facts(); g.LastEnd = AIStepResult.Cleared("replaced", EndBy.Replace, "새 목표: 나무(Wood) 10개 모으기", "gather CopperOre 5", "llm:gpt#3", 460.5f, Unix - 40, new[] { 1 });
-        Golden("running goal over a replaced one (Cleared, another source)", g, G13);
-        g = Facts(); g.LastEnd = AIStepResult.Cleared("replaced", EndBy.Replace, "같은 목표를 다시 받음", "나무(Wood) 10개 모으기", "llm:gpt#4", 460.5f, Unix - 40, null); g.LastEnd.SameAgain = true;
-        Golden("the same goal set again by the same source in the same frame (no last_ended)", g, G14);
+        var g0 = Facts();
+        var o0 = Render4Zone(g0);
+        var w0 = o0.GetProperty("state").GetProperty("work");
+        var step0 = w0.GetProperty("step");
+        var plan0 = w0.GetProperty("plan");
+        var orders0 = w0.GetProperty("host_orders");
+        var rec0 = o0.GetProperty("recent").GetProperty("ended");
+        Check(w0.GetProperty("goal_now").GetProperty("text").GetString() == "나무(Wood) 10개 모으기"
+              && w0.GetProperty("goal_now").GetProperty("max_count").GetInt32() == 30
+              && step0.GetProperty("count_is").GetString() == "total" && step0.GetProperty("more").GetString() == "on"
+              && w0.GetProperty("extra")[0].GetProperty("item").GetString() == "Stone"
+              && plan0.GetProperty("step").GetInt32() == 1 && plan0.GetProperty("of").GetInt32() == 3
+              && orders0.GetArrayLength() == 2 && rec0.GetArrayLength() == 3
+              && FindTimeline(o0, "my_decision").HasValue && FindTimeline(o0, "step_end").HasValue,
+            "RG-0 running goal, step(more=on), extra, active plan, host_orders, recent_ended, timeline my_decision & step_end");
+
+        var gMore = Facts(); gMore.GatherMoreWord = "ready"; gMore.CountIs = "more"; gMore.StepHave.Broken = 0;
+        var stepMore = Render4Zone(gMore).GetProperty("state").GetProperty("work").GetProperty("step");
+        Check(stepMore.GetProperty("count_is").GetString() == "more" && stepMore.GetProperty("more").GetString() == "ready",
+            "RG-0 step count_is=more, more=ready");
+
+        var gIdle = Facts(); gIdle.Real = false; gIdle.By = "none"; gIdle.StepOk = false; gIdle.Ended = new List<AIGoalCount.EndedRow>();
+        gIdle.LastEnd = null; gIdle.LastDecision = null; gIdle.Plan = new AIPlanQueue(); gIdle.Orders = new AIHostOrders(); gIdle.Dropped = new PlanDroppedNote();
+        var oIdle = Render4Zone(gIdle);
+        var wIdle = oIdle.GetProperty("state").GetProperty("work");
+        Check(wIdle.GetProperty("goal_now").GetProperty("text").GetString() == "없음"
+              && !wIdle.TryGetProperty("step", out _) && !wIdle.TryGetProperty("plan", out _) && !wIdle.TryGetProperty("host_orders", out _)
+              && oIdle.GetProperty("timeline").GetArrayLength() == 0,
+            "RG-0 idle state omits step/plan/host_orders and has empty timeline");
+
+        var gHeld = Facts();
+        gHeld.LastEnd = Result("gather Wood 10", "llm:gpt#4", StepPath.ExecBlocked, detail: "나무가 \"안\" 보임");
+        gHeld.Plan.Hold(gHeld.LastEnd, 480f);
+        gHeld.Note = "짧은 가방"; gHeld.MaxCount = -1; gHeld.MaxOrder = -1;
+        var oHeld = Render4Zone(gHeld);
+        var wHeld = oHeld.GetProperty("state").GetProperty("work");
+        Check(wHeld.GetProperty("goal_now").GetProperty("note").GetString() == "짧은 가방"
+              && wHeld.GetProperty("plan").GetProperty("stopped").GetProperty("why").GetString() == "붙잡힘"
+              && FindTimeline(oHeld, "step_end").Value.GetProperty("what").GetString() == "나무가 \"안\" 보임",
+            "RG-0 held plan emits concise '붙잡힘' when cause is in timeline step_end");
+
+        var gOrdRes = Facts();
+        var blocked = Result("store Wood base", "llm:gpt#4", StepPath.ExecBlocked, detail: "넣을 상자 없음");
+        gOrdRes.Orders.Find(1).Source = "llm:gpt#4"; gOrdRes.Orders.GoalEnded("llm:gpt#4", false, blocked, null);
+        var oOrdRes = Render4Zone(gOrdRes);
+        Check(oOrdRes.GetProperty("state").GetProperty("work").GetProperty("host_orders")[0].GetProperty("note").GetString() == "store Wood base 막힘(계획 1/2단계)",
+            "RG-0 host order stuck by a result renders OrderNote in state.work.host_orders");
     }
 
     // ---- RG-1: every end is the one last end
@@ -223,33 +384,30 @@ public static class ReportGoalTests
         };
         foreach (var c in cases)
         {
-            var r = AIStepResult.Cleared(c.outcome, c.by, c.why, "gather Wood 10 (코드: 맡기기)", "llm:gpt#4", 470f, Unix - 12, new[] { 2 });
+            var r = AIStepResult.Cleared(c.outcome, c.by, c.why, "gather Wood 10 (코드: 맡기기)", "llm:gpt#4", 470f, Unix - 12, new[] { 2 }, timelineSeq: 2);
             var g = Facts(); g.Real = false; g.By = "none"; g.LastEnd = r;
             g.Ended = new List<AIGoalCount.EndedRow> { new AIGoalCount.EndedRow { Do = "gather", Item = "Wood", CountIs = "total", End = c.outcome, Count = 10, HaveThen = 3, Got = 3, At = 470f, Unix = Unix - 12 } };
-            var o = Obj(Draw(g));
-            string why = o.GetProperty("why_ended").GetString(), goal = o.GetProperty("goal").GetProperty("text").GetString();
-            long ago = o.GetProperty("goal").GetProperty("ago_s").GetInt64(), recentAgo = o.GetProperty("recent_ended")[0].GetProperty("ago_s").GetInt64();
+            var o = Render4Zone(g);
+            var se = FindTimeline(o, "step_end").Value;
+            string why = AIStepResult.WhyEnded(r, Unix);
+            long ago = se.GetProperty("ago_s").GetInt64(), recentAgo = o.GetProperty("recent").GetProperty("ended")[0].GetProperty("ago_s").GetInt64();
             Check(r.Path == StepPath.Cleared && r.Word == c.word && r.Trigger == null && !r.Holds && !r.GoesOn && r.What == c.why && r.By == c.by && r.Orders.Length == 1 && r.Shown == "gather Wood 10 (코드: 맡기기)"
-                  && goal == r.Shown && why == $"{c.word} · {AIClockWords.Rel(Unix - 12, Unix)} — {c.why}" && ago == 12 && recentAgo == 12 && o.GetProperty("recent_ended")[0].GetProperty("end").GetString() == c.outcome,
-                $"RG-1 Cleared {c.by} ({c.why}): goal · why_ended · recent_ended[0] the same end ({goal} / {why} / {ago}s, {recentAgo}s)");
+                  && se.GetProperty("step").GetString() == r.Shown && se.GetProperty("what").GetString() == c.why
+                  && why == $"{c.word} · {AIClockWords.Rel(Unix - 12, Unix)} — {c.why}" && ago == 12 && recentAgo == 12 && o.GetProperty("recent").GetProperty("ended")[0].GetProperty("end").GetString() == c.outcome,
+                $"RG-1 Cleared {c.by} ({c.why}): step_end · WhyEnded · recent.ended[0] agree ({se.GetProperty("step").GetString()} / {why} / {ago}s, {recentAgo}s)");
         }
-        // a Settled result is the last end too; last_ended beside a running goal shows the end before it, not its own
+        // a Settled result is rendered in timeline step_end; SameAgain replacement by the same decision without count change is suppressed
         {
             var g = Facts(); var settled = Result("gather Wood 10", "llm:gpt#4", StepPath.ExecBlocked, at: 450f, detail: "나무가 안 보임", agoS: 50);
-            g.LastEnd = settled; var o = Obj(Draw(g));
-            Check(o.GetProperty("last_ended").GetProperty("text").GetString() == "gather Wood 10" && o.GetProperty("why_ended").GetString() == $"막힘 · {AIClockWords.Rel(Unix - 50, Unix)} — 나무가 안 보임",
-                "RG-1 Settle: the last end shown as last_ended · why_ended");
-            // a held plan beside a running goal of the same source that started before the block (g.source llm:gpt#4, startTime 460.5,
-            // the held result's At 470): shown as before (only the same goal received again by the same source in its frame is hidden)
-            g = Facts(); g.LastEnd = Result("gather Wood 10", "llm:gpt#4", StepPath.ExecBlocked, at: 470f, detail: "나무가 안 보임"); g.Plan.Hold(g.LastEnd, 480f);
-            o = Obj(Draw(g));
-            Check(o.TryGetProperty("last_ended", out var le) && le.GetProperty("text").GetString() == "gather Wood 10" && le.GetProperty("source").GetString() == "llm:gpt#4",
-                "RG-1 held plan: its blocked step shows as last_ended beside a goal of the same source (same source, after the start: shown as before)");
-            var same = AIStepResult.Cleared("replaced", EndBy.Replace, "같은 목표를 다시 받음", "나무(Wood) 10개 모으기", "llm:gpt#4", 460.5f, Unix, null); same.SameAgain = true;
-            var other = AIStepResult.Cleared("replaced", EndBy.Replace, "같은 목표를 다시 받음", "나무(Wood) 10개 모으기", "llm:gpt#3", 460.5f, Unix, null); other.SameAgain = true;
-            var before = AIStepResult.Cleared("replaced", EndBy.Replace, "같은 목표를 다시 받음", "나무(Wood) 10개 모으기", "llm:gpt#4", 400f, Unix, null); before.SameAgain = true;
-            bool Shows(StepResult r) { var f = Facts(); f.LastEnd = r; return Obj(Draw(f)).TryGetProperty("last_ended", out _); }
-            Check(!Shows(same) && Shows(other) && Shows(before), "RG-1 hidden only: the same goal received again by the same source in its frame (another source, an earlier frame: shown)");
+            g.LastEnd = settled; var o = Render4Zone(g);
+            var se = FindTimeline(o, "step_end").Value;
+            Check(se.GetProperty("step").GetString() == "gather Wood 10" && AIStepResult.WhyEnded(settled, Unix) == $"막힘 · {AIClockWords.Rel(Unix - 50, Unix)} — 나무가 안 보임",
+                "RG-1 Settle: the last end shown as timeline step_end");
+            var same = AIStepResult.Cleared("replaced", EndBy.Replace, "같은 목표를 다시 받음", "나무(Wood) 10개 모으기", "llm:gpt#4", 460.5f, Unix, null, timelineSeq: 2); same.SameAgain = true; same.Answer = 3;
+            var other = AIStepResult.Cleared("replaced", EndBy.Replace, "같은 목표를 다시 받음", "나무(Wood) 10개 모으기", "llm:gpt#3", 460.5f, Unix, null, timelineSeq: 2); other.SameAgain = true; other.Answer = 2;
+            var countChg = AIStepResult.Cleared("replaced", EndBy.Replace, "같은 목표를 다시 받음", "나무(Wood) 10개 모으기", "llm:gpt#4", 460.5f, Unix, null, timelineSeq: 2, countChanged: true); countChg.SameAgain = true; countChg.Answer = 3;
+            bool Shows(StepResult r) { var f = Facts(); f.LastEnd = r; return FindTimeline(Render4Zone(f), "step_end").HasValue; }
+            Check(!Shows(same) && Shows(other) && Shows(countChg), "RG-1 SameAgain suppressed only when replaced by current my_decision without count change");
         }
         // an Orphaned result: made as before (path, reason, word, trigger, hold), then it takes only the Cleared end's Shown · By · Orders
         {
@@ -380,15 +538,14 @@ public static class ReportGoalTests
     static void Rg3()
     {
         string w300 = new string('가', 150) + new string('b', 150);
-        // host_order.note: an answer's why (not the last decision's) in full
+        // host_orders.note: an answer's why in full when not in timeline
         var orders = new AIHostOrders(); var o = new HostOrder { Id = 1, Text = "x", At = 0f, State = "받음" }; orders.Add(o, null);
         orders.ApplyAnswer("defer", null, "host_said", 1, false, OrderNoteValue.OfAnswer(7, w300), w300, null, null);
-        Check(orders.ReportFields(0f, s => s, 8).Contains($"\"note\":\"네 지난 답(보고 #7)의 까닭: {w300}\"") && orders.ReportFields(0f, s => s, 7).Contains("\"note\":\"보고 #7 답 — 까닭은 last_decision\""),
-            "RG-3 host_order.note: the answer's why in full with source prefix (another answer is the last decision), a pointer when it is the last decision's");
-        // last_decision: the why in full
-        var d = new DecisionFacts { Decision = "keep", Why = w300, Report = 7, Unix = Unix };
-        var g = Facts(); g.LastDecision = d;
-        Check(Obj(Draw(g)).GetProperty("last_decision").GetProperty("what").GetString() == "keep — " + w300, "RG-3 last_decision: the why in full");
+        var gOrd = Facts(); gOrd.Orders = orders; gOrd.LastDecision = new DecisionFacts { Decision = "keep", Why = w300, Report = 7, Unix = Unix, AppliedSeq = 1 };
+        var oOrd = Render4Zone(gOrd);
+        Check(oOrd.GetProperty("state").GetProperty("work").GetProperty("host_orders")[0].GetProperty("note").GetString() == w300
+              && FindTimeline(oOrd, "my_decision").Value.GetProperty("why").GetString() == w300,
+            "RG-3 host_orders.note and timeline my_decision.why carry 300-char why in full");
         // plan.stopped.why of a plan a hold stopped, why_ended of a hold / a skipped soft step / an empty take / a skipped chest
         var q = new AIPlanQueue(); q.Set("llm:a#1", new List<PlanStep> { new PlanStep("gather", "Wood", 1) }); q.Stop("hold: " + w300);
         Check(q.ReportJson(s => s).Contains("hold: " + w300), "RG-3 plan.stopped.why: the hold's why in full");
@@ -426,13 +583,13 @@ public static class ReportGoalTests
     {
         var g = Facts(); g.Real = false; g.By = "none";
         g.LastEnd = Result("store CopperOre base", "llm:gpt#3", at: 100f, agoS: 42);   // its realtime says 400 s ago, its wall clock 42
-        g.LastDecision.Unix = Unix - 77; g.LastDecision.At = 1f;
+        g.LastDecision.Unix = Unix - 77; g.LastDecision.At = 1f; g.LastDecision.AppliedSeq = 2;
         g.Ended[2].Unix = Unix - 9; g.Ended[2].At = 10f;
-        var o = Obj(Draw(g));
-        Check(o.GetProperty("goal").GetProperty("ago_s").GetInt64() == 42 && o.GetProperty("last_decision").GetProperty("ago_s").GetInt64() == 77 && o.GetProperty("recent_ended")[0].GetProperty("ago_s").GetInt64() == 9,
-            "RG-5 goal (ended), last_decision and recent_ended: ago_s = the report's unix − the end's unix (not the realtime)");
-        g = Facts(); g.LastEnd = Result("store CopperOre base", "llm:gpt#3", at: 100f, agoS: 42); o = Obj(Draw(g));
-        Check(o.GetProperty("last_ended").GetProperty("ago_s").GetInt64() == 42, "RG-5 last_ended: the same wall clock");
+        var o = Render4Zone(g);
+        Check(FindTimeline(o, "step_end").Value.GetProperty("ago_s").GetInt64() == 42
+              && FindTimeline(o, "my_decision").Value.GetProperty("ago_s").GetInt64() == 77
+              && o.GetProperty("recent").GetProperty("ended")[0].GetProperty("ago_s").GetInt64() == 9,
+            "RG-5 timeline step_end, my_decision, and recent.ended: ago_s = report unix - end unix (not realtime)");
     }
 
     // ---- RG-6: an ended goal's orders = the orders it was set with ∪ the ones its source followed just before the end
@@ -441,13 +598,17 @@ public static class ReportGoalTests
         const string Src4 = "llm:gpt#4";
         int[] Ids(AIHostOrders o, string src) => o.Carried(src).ConvertAll(h => h.Id).ToArray();
         string Join(int[] a) => string.Join(",", a ?? new int[0]);
-        string Field(GoalFacts g, string key) { var o = Obj(Draw(g)); return o.TryGetProperty(key, out var f) && f.TryGetProperty("orders", out var v) ? v.GetRawText() : null; }
+        string StepEndOrders(GoalFacts g)
+        {
+            var se = FindTimeline(Render4Zone(g), "step_end");
+            return se.HasValue && se.Value.TryGetProperty("orders", out var v) ? v.GetRawText() : null;
+        }
         GoalFacts Ended(StepResult r) { var g = Facts(); g.Real = false; g.By = "none"; g.LastEnd = r; return g; }
         GoalFacts Beside(StepResult r) { var g = Facts(); g.LastEnd = r; return g; }
         HostOrder Order(AIHostOrders l, int id, string text, string state, string src) { var o = new HostOrder { Id = id, Text = text, At = 300f + id, State = state, Source = src }; l.Add(o, null); return o; }
         StepResult EndOf(StepPath path, string step, int[] set, int[] carried, string goalStep = "gather Wood 10")
             => AIStepResult.Decide(new StepEndIn { Path = path, Step = step, Source = Src4, GoalDo = "gather", Detail = "요청 수량 확보", FromGoal = path != StepPath.CannotStart, GoalStep = path != StepPath.CannotStart ? goalStep : null,
-                                                   GoalOrders = set, Carried = carried, At = 470f, Unix = Unix - 30, InPlan = true, PlanAt = 1, PlanOf = 2, DoneN = -1, GroundCut = -1, HeldCut = -1 });
+                                                   GoalOrders = set, Carried = carried, At = 470f, Unix = Unix - 30, InPlan = true, PlanAt = 1, PlanOf = 2, DoneN = -1, GroundCut = -1, HeldCut = -1, TimelineSeq = 1 });
 
         Check(Join(AIStepResult.OrdersOf(new[] { 3, 1 }, new[] { 1, 4 }, null)) == "1,3,4" && AIStepResult.OrdersOf().Length == 0 && AIStepResult.OrdersOf(null, null).Length == 0,
             "RG-6 OrdersOf: every id of the lists once, the oldest first; none given: []");
@@ -465,15 +626,15 @@ public static class ReportGoalTests
             int[] set = Ids(l, Src4);
             var r = EndOf(StepPath.ExecBlocked, "나무(Wood) 10개 모으기", set, Ids(l, Src4));
             l.GoalEnded(Src4, false, r, null);
-            Check(Join(r.Orders) == "1" && l.Find(1).State == "막힘" && Ids(l, Src4).Length == 0 && Field(Ended(r), "goal") == "[1]" && Field(Beside(r), "last_ended") == "[1]",
-                $"RG-6 a plan step: its result's orders [1] (set ∪ at Decide), kept after Settle closes the order; goal (ended) and last_ended carry them ({Field(Ended(r), "goal")})");
+            Check(Join(r.Orders) == "1" && l.Find(1).State == "막힘" && Ids(l, Src4).Length == 0 && StepEndOrders(Ended(r)) == "[1]" && StepEndOrders(Beside(r)) == "[1]",
+                $"RG-6 a plan step: its result's orders [1] (set ∪ at Decide), kept after Settle closes the order; timeline step_end carries them ({StepEndOrders(Ended(r))})");
         }
         // a host /ai goal: set with its own order; ended by a result, and replaced by the next /ai goal (the end is recorded before OnHostGoal stops the order)
         {
             var l = new AIHostOrders(); Order(l, 5, "/ai goal gather Wood 5", "따름", "host");
             int[] set = Ids(l, "host");
-            var done = AIStepResult.Decide(new StepEndIn { Path = StepPath.Finished, Step = "나무(Wood) 5개 모으기", Source = "host", FromGoal = true, GoalStep = "", GoalOrders = set, Carried = Ids(l, "host"), At = 470f, Unix = Unix - 30, DoneN = -1, GroundCut = -1, HeldCut = -1 });
-            var replaced = AIStepResult.Cleared("replaced", EndBy.Replace, "새 목표: 구리 광석(CopperOre) 5개 모으기", "나무(Wood) 5개 모으기", "host", 470f, Unix - 30, AIStepResult.OrdersOf(set, Ids(l, "host"), null));
+            var done = AIStepResult.Decide(new StepEndIn { Path = StepPath.Finished, Step = "나무(Wood) 5개 모으기", Source = "host", FromGoal = true, GoalStep = "", GoalOrders = set, Carried = Ids(l, "host"), At = 470f, Unix = Unix - 30, DoneN = -1, GroundCut = -1, HeldCut = -1, TimelineSeq = 1 });
+            var replaced = AIStepResult.Cleared("replaced", EndBy.Replace, "새 목표: 구리 광석(CopperOre) 5개 모으기", "나무(Wood) 5개 모으기", "host", 470f, Unix - 30, AIStepResult.OrdersOf(set, Ids(l, "host"), null), timelineSeq: 1);
             AIHostOrders.Change(l.Find(5), "멈춤", "호스트가 새 /ai goal로 바꿈", "host /ai goal", null);   // OnHostGoal, after the end was recorded
             var goals = RoslynRules.Parse("AIGoals.cs");
             var setGoal = goals.DescendantNodes().OfType<MethodDeclarationSyntax>()
@@ -481,7 +642,7 @@ public static class ReportGoalTests
             bool notedBeforeHost = RoslynRules.OrderOk(setGoal,
                 n => RoslynRules.CallSpan(n, "AIPlanner.NoteCleared"),
                 n => RoslynRules.CallSpan(n, "AIPlanner.OnHostGoal"));
-            Check(Join(set) == "5" && Join(done.Orders) == "5" && Join(replaced.Orders) == "5" && Field(Ended(done), "goal") == "[5]" && Field(Beside(replaced), "last_ended") == "[5]" && notedBeforeHost,
+            Check(Join(set) == "5" && Join(done.Orders) == "5" && Join(replaced.Orders) == "5" && StepEndOrders(Ended(done)) == "[5]" && StepEndOrders(Beside(replaced)) == "[5]" && notedBeforeHost,
                 "RG-6 a host /ai goal: its order #5 on its end and on its replace (SetGoal records the end before OnHostGoal stops the order)");
         }
         // /ai stop: Disable closes every open order (멈춤) before the goal is cleared — the stop reads them first and passes them on
@@ -493,10 +654,10 @@ public static class ReportGoalTests
             var stopRes = AIPlanStop.Apply(new AIPlanQueue(), l, "/ai stop", null, ref owed, ref endedSrc, ref next, ref watch, out bool stopAny);
             string ev = stopAny ? AIPlanStop.EventText(stopRes.Why, stopRes.ClosedIds, stopRes.HadPlan) : null;
             int[] after = Ids(l, Src4);
-            var lost = AIStepResult.Cleared("cancelled", EndBy.Host, "/ai stop", "gather Wood 10", Src4, 470f, Unix - 5, AIStepResult.OrdersOf(set, after, null));
-            var r = AIStepResult.Cleared("cancelled", EndBy.Host, "/ai stop", "gather Wood 10", Src4, 470f, Unix - 5, AIStepResult.OrdersOf(set, after, before));
-            Check(ev != null && l.Find(1).State == "멈춤" && after.Length == 0 && lost.Orders.Length == 0 && Join(r.Orders) == "1" && Field(Ended(r), "goal") == "[1]" && r.Word == "호스트가 취소",
-                $"RG-6 /ai stop: read after Disable the orders are [] (closed); read before it the end carries orders [1] ({Field(Ended(r), "goal")})");
+            var lost = AIStepResult.Cleared("cancelled", EndBy.Host, "/ai stop", "gather Wood 10", Src4, 470f, Unix - 5, AIStepResult.OrdersOf(set, after, null), timelineSeq: 1);
+            var r = AIStepResult.Cleared("cancelled", EndBy.Host, "/ai stop", "gather Wood 10", Src4, 470f, Unix - 5, AIStepResult.OrdersOf(set, after, before), timelineSeq: 1);
+            Check(ev != null && l.Find(1).State == "멈춤" && after.Length == 0 && lost.Orders.Length == 0 && Join(r.Orders) == "1" && StepEndOrders(Ended(r)) == "[1]" && r.Word == "호스트가 취소",
+                $"RG-6 /ai stop: read after Disable the orders are [] (closed); read before it the end carries orders [1] ({StepEndOrders(Ended(r))})");
             var cmds = RoslynRules.Parse("AIBody.Commands.cs");
             var goals = RoslynRules.Parse("AIGoals.cs");
             var sr = RoslynRules.Parse("AIPlanner.StepResult.cs");
@@ -521,7 +682,7 @@ public static class ReportGoalTests
             var pl = RoslynRules.Parse("AIPlanner.cs");
             var decideNow = RoslynRules.FindMethod(sr, "DecideNow");
             var scs = RoslynRules.FindMethod(pl, "StepCannotStart");
-            Check(Join(r.Orders) == "3" && r.Shown == "store Wood base" && Field(Ended(r), "goal") == "[3]"
+            Check(Join(r.Orders) == "3" && r.Shown == "store Wood base" && StepEndOrders(Ended(r)) == "[3]"
                   && RoslynRules.HasAssignmentTo(decideNow, "x.Carried") && RoslynRules.HasCall(decideNow, "CarriedIds")
                   && RoslynRules.HasCall(scs, "DecideNow") && RoslynRules.HasMemberAccess(scs, "StepPath.CannotStart"),
                 "RG-6 a step that could not start: the orders followed at Decide (DecideNow reads them for every result)");
@@ -534,25 +695,25 @@ public static class ReportGoalTests
             l.ApplyAnswer("follow", null, "host_said", 4, false, OrderNoteValue.OfAnswer(6, "나무와 함께"), "keep follow", null, null, out var expFollow);
             bool bound = l.BindKeepFollow(expFollow, HeldAnswerOutcome.NotHandled, Src4, null, null);
             var r = EndOf(StepPath.Finished, "나무(Wood) 10개 모으기", set, Ids(l, Src4));
-            var held = AIStepResult.Cleared("cancelled", EndBy.Hold, "체력이 낮아 기지부터", "gather Wood 10", Src4, 470f, Unix - 30, AIStepResult.OrdersOf(set, Ids(l, Src4), null));
+            var held = AIStepResult.Cleared("cancelled", EndBy.Hold, "체력이 낮아 기지부터", "gather Wood 10", Src4, 470f, Unix - 30, AIStepResult.OrdersOf(set, Ids(l, Src4), null), timelineSeq: 1);
             var pl = RoslynRules.Parse("AIPlanner.cs");
             var applyHold = RoslynRules.FindMethod(pl, "ApplyHold");
             bool clearBeforePutOff = RoslynRules.OrderOk(applyHold,
                 n => RoslynRules.CallSpan(n, "AIGoals.ClearGoal"),
                 n => RoslynRules.CallSpan(n, "S.Orders.PutOff"));
-            Check(bound && joined.Source == Src4 && Join(set) == "1" && Join(r.Orders) == "1,4" && Join(held.Orders) == "1,4" && Field(Beside(r), "last_ended") == "[1,4]" && clearBeforePutOff,
+            Check(bound && joined.Source == Src4 && Join(set) == "1" && Join(r.Orders) == "1,4" && Join(held.Orders) == "1,4" && StepEndOrders(Beside(r)) == "[1,4]" && clearBeforePutOff,
                 $"RG-6 an order followed while the goal ran (keep): bound via BindKeepFollow and carried with the set one ({Join(r.Orders)}); a hold clears the goal before it puts the orders off");
             var memory = new ExpEndExtra();
             memory.SelectOrders(true, set, r.ToGoalEnd().Orders, null, Ids(l, Src4));
             var snapshot = GoalFacts.CloneSnapshot(Beside(r));
-            var report = Obj(Draw(snapshot));
-            var side = JsonDocument.Parse(AIReportGoal.BridgeJson(snapshot, Esc)).RootElement;
+            var report = Render4Zone(snapshot);
+            var side = JsonDocument.Parse(AIReportGoal.BridgeJson(snapshot, Esc, AIReportFourZone.Render(new FourZoneInput { Goal = snapshot, NowT = snapshot.NowT, Unix = snapshot.Unix, Esc = Esc }).Exposure)).RootElement;
             var result = JsonSerializer.SerializeToElement(snapshot.LastEnd, new JsonSerializerOptions { IncludeFields = true });
             Check(Join(memory.ordersSet) == "1" && Join(memory.ordersEnd) == "1,4"
-                && report.GetProperty("last_ended").GetProperty("orders").GetRawText() == "[1,4]"
+                && FindTimeline(report, "step_end").Value.GetProperty("orders").GetRawText() == "[1,4]"
                 && result.GetProperty("Orders").GetRawText() == "[1,4]" && side.GetProperty("last").GetProperty("do").GetString() == "gather"
                 && new[] { report, side, result }.All(row => NoMemoryKeys(row.GetRawText())),
-                "RG-6 the real result, report and goal_facts preserve the report's union without exposing the transient field or memory snapshots");
+                "RG-6 the real result, 4-zone report and goal_facts preserve the report's union without exposing the transient field or memory snapshots");
 
             // 5-branch BindKeepFollow contract:
             // (1) follow omitted: existing followed/orphan order ownership untouched
@@ -617,8 +778,8 @@ public static class ReportGoalTests
             Check(RoslynRules.HasCall(setGoal, "AIPlanner.Cur.Orders.Carried") && hostOrdersUnconditional
                   && RoslynRules.HasMemberAccess(goals, "Goal.hostOrders")
                   && RoslynRules.HasMemberAccess(goals, "GoalKind.Gather") && RoslynRules.HasMemberAccess(goals, "GoalKind.Craft")
-                  && Field(g, "goal") == null && Field(Ended(null), "goal") == null,
-                "RG-6 every goal keeps its set orders (recent_ended still rows only gather / craft); EndIn passes them; a down goal or no end: no orders key");
+                  && StepEndOrders(g) == null && StepEndOrders(Ended(null)) == null,
+                "RG-6 every goal keeps its set orders (recent_ended still rows only gather / craft); EndIn passes them; no end or empty orders: no orders key");
         }
         // B8: body report_unix is the report's Gather clock (ReportFacts.Unix, returned on BuiltReport); B3: a reset clears the last end and decision
         {
@@ -650,7 +811,7 @@ public static class ReportGoalTests
             Check(RoslynRules.HasCall(rg, "AIPlanner.TakeEventsForReport")
                   && RoslynRules.HasCall(rg, "AIPlanner.EventsFactsGather")
                   && RoslynRules.HasAssignmentTo(rg, "F.SentChestHostGen")
-                  && RoslynRules.HasCall(rp, "AIReportEvents.EventsField")
+                  && RoslynRules.HasCall(rp, "AIReportFourZone.Render")
                   && RoslynRules.HasMemberAccess(rp, "f.ChatFacts") && RoslynRules.HasMemberAccess(rp, "f.SentChestHostGen")
                   && !hasClearEventsAfterCalls
                   && RoslynRules.HasMemberAccess(plDel, "d.ChestHostGenSnapshot") && RoslynRules.HasAssignmentTo(plDel, "S.ChestHostEvent")
@@ -703,7 +864,7 @@ public static class ReportGoalTests
     // ---- RG-9: body goal_facts — the values the bridge's fact lines take beside the report
     static void Rg9()
     {
-        JsonElement Side(GoalFacts g) => JsonDocument.Parse(AIReportGoal.BridgeJson(g, Esc)).RootElement;
+        JsonElement Side(GoalFacts g) => JsonDocument.Parse(AIReportGoal.BridgeJson(g, Esc, AIReportFourZone.Render(new FourZoneInput { Goal = g, NowT = g.NowT, Unix = g.Unix, Esc = Esc }).Exposure)).RootElement;
         string StepsOf(JsonElement j)
         {
             var l = new List<string>();
@@ -722,11 +883,13 @@ public static class ReportGoalTests
         }
         string Want(string at) => $"{at}/craft/WoodHelm/2/more/ | {at}/smelt/CopperBar/5//take | {at}/home//0//";
 
-        var g0 = With(null); var j = Side(g0); var plan = Obj(Draw(g0)).GetProperty("plan");
+        var g0 = With(null); var j = Side(g0); var plan = Render4Zone(g0).GetProperty("state").GetProperty("work").GetProperty("plan");
         var now = j.GetProperty("now");
-        Check(j.GetProperty("v").GetInt32() == AIReportGoal.SideV && AIReportGoal.SideV == 5 && now.GetProperty("do").GetString() == "gather" && now.GetProperty("item").GetString() == "Wood"
+        Check(j.GetProperty("v").GetInt32() == AIReportGoal.SideV && AIReportGoal.SideV == 6
+              && j.GetProperty("shown_fail_refs").ValueKind == JsonValueKind.Array && j.GetProperty("shown_fail_refs").GetArrayLength() == 0
+              && now.GetProperty("do").GetString() == "gather" && now.GetProperty("item").GetString() == "Wood"
               && now.GetProperty("count").GetInt32() == 10 && !now.TryGetProperty("count_is", out _) && now.GetProperty("mode").GetString() == "" && now.GetProperty("slot").GetInt32() == -1,
-            "RG-9 now: the running goal's kind (wire word), item, count, mode and slot (v5, no count_is)");
+            "RG-9 now: the running goal's kind (wire word), item, count, mode and slot (v6, shown_fail_refs)");
         var gSlot = With(g => { g.Do = "maintain"; g.Item = "CopperMiningPick"; g.Mode = "repair"; g.Slot = 14; });
         Check(Side(gSlot).GetProperty("now").GetProperty("slot").GetInt32() == 14, "RG-9 now.slot carries the running goal slot");
         var planNow = j.GetProperty("plan_now");
@@ -741,78 +904,72 @@ public static class ReportGoalTests
               && o[1].GetProperty("goal").GetProperty("item").GetString() == "Wood" && o[1].GetProperty("goal").GetProperty("count").GetInt32() == 5,
             "RG-9 orders: latest_order_id, id/state/text/is_cmd/ago_s/unix/goal values");
         var gs = With(g => g.Plan.Stop("hold: W10", answerReport: 10, head: "hold"));
-        gs.LastDecision = new DecisionFacts { Report = 10, Decision = "hold", Order = "defer", Why = "W10", Steps = new List<PlanStep> { new PlanStep("gather", "Wood", 10) } };
-        var js = Side(gs); var ps = Obj(Draw(gs)).GetProperty("plan");
+        gs.LastDecision = new DecisionFacts { Report = 10, Decision = "hold", Order = "defer", Why = "W10", Steps = new List<PlanStep> { new PlanStep("gather", "Wood", 10) }, AppliedSeq = 1 };
+        var js = Side(gs); var ps = Render4Zone(gs).GetProperty("state").GetProperty("work").GetProperty("plan");
         var stoppedEl = js.GetProperty("stopped");
         var ldEl = js.GetProperty("last_decision");
         string stoppedWhyDrawn = ps.GetProperty("stopped").GetProperty("why").GetString();
         Check(StepsOf(js) == Want("left") && js.GetProperty("plan_now").ValueKind == JsonValueKind.Null && ps.GetProperty("stopped").GetProperty("left").GetArrayLength() == 3 && !ps.TryGetProperty("next", out _)
               && stoppedEl.GetProperty("at_do").GetString() == "gather" && stoppedEl.GetProperty("at_item").GetString() == "Wood"
               && stoppedEl.GetProperty("answer_report").GetInt32() == 10
-              && stoppedEl.GetProperty("ptr_pre").GetString() + AIStepResult.AnswerPointer(10) + stoppedEl.GetProperty("ptr_post").GetString() == stoppedWhyDrawn
+              && stoppedWhyDrawn == "hold"
+              && !stoppedEl.TryGetProperty("ptr_pre", out _) && !stoppedEl.TryGetProperty("ptr_post", out _)
               && stoppedEl.GetProperty("move_blocked").GetBoolean() == false && stoppedEl.GetProperty("items").GetArrayLength() == 0
               && ldEl.GetProperty("report").GetInt32() == 10
               && ldEl.GetProperty("head").GetString() == "hold gather Wood 10, 호스트 지시 defer"
               && ldEl.GetProperty("why").GetString() == "W10"
               && !ldEl.TryGetProperty("decision", out _) && !ldEl.TryGetProperty("order", out _) && !ldEl.TryGetProperty("steps", out _),
-            $"RG-9 plan stopped + last_decision: plan_now is null, at_do/at_item and ptr_pre+AnswerPointer+ptr_post match rendered stopped.why, last_decision keeps only report/head/why: {StepsOf(js)}");
-        var gh = With(g => { g.Plan.Hold(Result("gather Wood 10", "llm:gpt#4", StepPath.ExecBlocked), 480f); }); var jh = Side(gh); var ph = Obj(Draw(gh)).GetProperty("plan");
+            $"RG-9 plan stopped + last_decision: v6 omits ptr_pre/ptr_post, 4-zone stopped.why uses head when my_decision matches, last_decision keeps only report/head/why: {StepsOf(js)}");
+        var gh = With(g => { g.Plan.Hold(Result("gather Wood 10", "llm:gpt#4", StepPath.ExecBlocked), 480f); }); var jh = Side(gh); var ph = Render4Zone(gh).GetProperty("state").GetProperty("work").GetProperty("plan");
         Check(gh.Plan.IsHeld && jh.GetProperty("plan_now").ValueKind == JsonValueKind.Null && StepsOf(jh) == "held/gather/Wood/10// | " + Want("left") && jh.GetProperty("plan")[0].GetProperty("slot").GetInt32() == -1
               && jh.GetProperty("stopped").GetProperty("at_do").GetString() == "gather" && jh.GetProperty("stopped").GetProperty("at_item").GetString() == "Wood"
               && jh.GetProperty("stopped").GetProperty("answer_report").GetInt32() == 0
               && ph.GetProperty("stopped").GetProperty("left").GetArrayLength() == 3,
             $"RG-9 plan: a held plan has null plan_now and includes its held step followed by plan.stopped.left (with slot) and stopped at_do/at_item: {StepsOf(jh)}");
         var gn = With(g => { g.Real = false; g.By = "none"; g.Plan.Clear(); }); var jn = Side(gn);
-        Check(jn.GetProperty("now").ValueKind == JsonValueKind.Null && jn.GetProperty("plan_now").ValueKind == JsonValueKind.Null && jn.GetProperty("plan").GetArrayLength() == 0 && jn.GetProperty("stopped").ValueKind == JsonValueKind.Null && AIReportGoal.BridgeJson(null, Esc) == "{\"v\":0}",
+        Check(jn.GetProperty("now").ValueKind == JsonValueKind.Null && jn.GetProperty("plan_now").ValueKind == JsonValueKind.Null && jn.GetProperty("plan").GetArrayLength() == 0 && jn.GetProperty("stopped").ValueKind == JsonValueKind.Null && AIReportGoal.BridgeJson(null, Esc, null) == "{\"v\":0}",
             "RG-9 no goal: now null; no plan: plan_now null and no steps; no stopped: null; no goal facts at all: {\"v\":0}");
         var gq = With(g => g.LastDecision = new DecisionFacts { Report = 7, Decision = "keep", Why = "tile:1,2\"x\\y" });
         Check(Side(gq).GetProperty("last_decision").GetProperty("why").GetString() == "tile:1,2\"x\\y", "RG-9 escaped values read back verbatim");
-        // last: v4 fields + WhyEndedPointer exact split across diverse shapes
         JsonElement LastEl(GoalFacts g) => Side(g).GetProperty("last");
         var maint = new PlanStep("maintain", "CopperMiningPick", 0, "station:SalvageAndRepairStation@-40,15", slot: 14, mode: "repair");
-        var cannot = AIStepResult.Decide(new StepEndIn { Path = StepPath.CannotStart, Step = maint.Text, Source = "llm:gemini#3", GoalDo = "maintain", Detail = "ScrapPart 1개 부족(main 0/1)", DoneN = -1, GroundCut = -1, HeldCut = -1, Ended = EndedGoal.Of(maint) });
+        var cannot = AIStepResult.Decide(new StepEndIn { Path = StepPath.CannotStart, Step = maint.Text, Source = "llm:gemini#3", GoalDo = "maintain", Detail = "ScrapPart 1개 부족(main 0/1)", DoneN = -1, GroundCut = -1, HeldCut = -1, Ended = EndedGoal.Of(maint), TimelineSeq = 1 });
         var gm = With(g => { g.Real = false; g.By = "none"; g.LastEnd = cannot; g.Plan.Hold(cannot, 480f); });
-        var om = Obj(Draw(gm));
+        var om = Render4Zone(gm);
         var lm = LastEl(gm);
         Check(lm.GetProperty("do").GetString() == "maintain" && lm.GetProperty("item").GetString() == "CopperMiningPick" && lm.GetProperty("mode").GetString() == "repair" && lm.GetProperty("slot").GetInt32() == 14
-              && !lm.TryGetProperty("outcome", out _) && !lm.TryGetProperty("by", out _)
-              && lm.GetProperty("answer_report").GetInt32() == 0 && lm.GetProperty("ptr_pre").GetString() == "" && lm.GetProperty("ptr_post").GetString() == ""
+              && lm.GetProperty("where").GetString() == "station:SalvageAndRepairStation@-40,15"
+              && lm.GetProperty("outcome").GetString() == "blocked"
+              && lm.GetProperty("in_timeline").GetBoolean()
+              && !lm.TryGetProperty("by", out _) && !lm.TryGetProperty("ptr_pre", out _) && !lm.TryGetProperty("ptr_post", out _)
+              && lm.GetProperty("answer_report").GetInt32() == 0
               && lm.GetProperty("move_blocked").GetBoolean() == false && lm.GetProperty("items").GetArrayLength() == 0
-              && om.GetProperty("goal").GetProperty("text").GetString() == maint.Text && Side(gm).GetProperty("now").ValueKind == JsonValueKind.Null,
-            $"RG-9 last: a held plan's maintain step carries v5 values without outcome/by: {lm.GetRawText()}");
+              && FindTimeline(om, "step_end").Value.GetProperty("step").GetString() == maint.Text && Side(gm).GetProperty("now").ValueKind == JsonValueKind.Null,
+            $"RG-9 last: a held plan's maintain step carries v6 where/outcome/in_timeline without ptr_pre/ptr_post: {lm.GetRawText()}");
         var goalEnd = AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, Step = "장비 정비 repair 1회 · item=WoodSword · slot=6", Source = "host", GoalDo = "maintain", DoneN = -1, GroundCut = -1, HeldCut = -1, FromGoal = true,
             Ended = new EndedGoal { Do = "maintain", Item = "WoodSword", Mode = "repair", Slot = 6 } });
-        var known = AIStepResult.Cleared("cancelled", EndBy.Hold, "", "gather Wood 10", "llm:gpt#4", 470f, Unix, null); known.Answer = 10; known.AnswerWhy = "W10"; known.Ended = new EndedGoal { Do = "gather", Item = "Wood" };
+        var known = AIStepResult.Cleared("cancelled", EndBy.Hold, "", "gather Wood 10", "llm:gpt#4", 470f, Unix, null, timelineSeq: 1); known.Answer = 10; known.AnswerWhy = "W10"; known.Ended = new EndedGoal { Do = "gather", Item = "Wood" };
         var orphan = AIStepResult.Decide(new StepEndIn { Path = StepPath.Orphaned, Step = "gather Wood 10", Source = "llm:gpt#4", GoalDo = "gather", Detail = "목표가 계획 밖에서 지워짐", DoneN = -1, GroundCut = -1, HeldCut = -1 });
         AIStepResult.TakeCleared(orphan, known);
         var bare = Result("store CopperOre base", "llm:gpt#3");
-        var gPtr = With(g => { g.LastEnd = known; g.LastDecision = new DecisionFacts { Report = 10, Decision = "hold", Why = "W10" }; });
+        var gPtr = With(g => { g.LastEnd = known; g.LastDecision = new DecisionFacts { Report = 10, Decision = "hold", Why = "W10", AppliedSeq = 1 }; });
         var lPtr = LastEl(gPtr);
-        string whyDrawn = AIStepResult.WhyEndedIn(known, gPtr.Unix, 10);
-        // Diverse WhyEndedPointer vs WhyEndedIn equality shapes: empty What, full optional fields (Nth=1 vs Nth=2), zero Unix, mismatch
-        var rich1 = AIStepResult.Cleared("blocked", EndBy.Upper, "사유 본문", "farm Wood", "llm:gpt#4", 470f, Unix - 90, null);
-        rich1.Answer = 10; rich1.AnswerWhy = "W10"; rich1.Handling = StepHandling.RetriedOtherChest; rich1.AcceptedBy = 8;
-        rich1.DoneN = 2; rich1.DoneM = 5; rich1.Nth = 1; rich1.AgainWords = "같은 시도"; rich1.Where = "기지 밖"; rich1.Change = "땅이 같음"; rich1.Basis = "근거 내용";
-        var rich2 = rich1.Copy(); rich2.Nth = 2;
-        var zeroUnix = AIStepResult.Cleared("cancelled", EndBy.Hold, "호스트 중단", "gather Wood 10", "llm:gpt#4", 470f, 0, null);
-        zeroUnix.Answer = 10; zeroUnix.AnswerWhy = "W10"; zeroUnix.Basis = "근거";
-        bool ptrShapesOk = AIStepResult.WhyEndedPointer(rich1, Unix, 10, out string r1Pre, out string r1Post) == 10
-            && r1Pre + AIStepResult.AnswerPointer(10) + r1Post == AIStepResult.WhyEndedIn(rich1, Unix, 10)
-            && AIStepResult.WhyEndedPointer(rich2, Unix, 10, out string r2Pre, out string r2Post) == 10
-            && r2Pre + AIStepResult.AnswerPointer(10) + r2Post == AIStepResult.WhyEndedIn(rich2, Unix, 10)
-            && !r2Post.Contains("같은 시도")
-            && AIStepResult.WhyEndedPointer(zeroUnix, Unix, 10, out string zPre, out string zPost) == 10
-            && zPre + AIStepResult.AnswerPointer(10) + zPost == AIStepResult.WhyEndedIn(zeroUnix, Unix, 10)
-            && AIStepResult.WhyEndedPointer(rich1, Unix, 11, out string mPre, out string mPost) == 0 && mPre == "" && mPost == "";
+        var hiddenExp = new FourZoneExposure { LastEndInTimeline = false };
+        hiddenExp.ShownFailRefs.Add(777);
+        var gExp = With(g => { g.LastEnd = AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, Step = "gather Wood 10", Source = "llm:gpt#4", GoalDo = "gather", Detail = "나무 없음", DoneN = -1, GroundCut = -1, HeldCut = -1, DirectFailActId = 555 }); g.LastEnd.FailRefIds = new[] { 555L }; });
+        var jExp = JsonDocument.Parse(AIReportGoal.BridgeJson(gExp, Esc, hiddenExp)).RootElement;
         Check(LastEl(With(g => g.LastEnd = goalEnd)).GetProperty("slot").GetInt32() == 6
-              && !lPtr.TryGetProperty("by", out _) && !lPtr.TryGetProperty("outcome", out _)
+              && !lPtr.TryGetProperty("by", out _) && lPtr.GetProperty("outcome").GetString() == "cancelled"
+              && lPtr.GetProperty("where").GetString() == "" && lPtr.GetProperty("in_timeline").GetBoolean()
+              && !lPtr.TryGetProperty("ptr_pre", out _) && !lPtr.TryGetProperty("ptr_post", out _)
               && lPtr.GetProperty("answer_report").GetInt32() == 10
-              && lPtr.GetProperty("ptr_pre").GetString() + AIStepResult.AnswerPointer(10) + lPtr.GetProperty("ptr_post").GetString() == whyDrawn
-              && ptrShapesOk
+              && !jExp.GetProperty("last").GetProperty("in_timeline").GetBoolean()
+              && !jExp.GetProperty("last").TryGetProperty("fail_refs", out _)
+              && jExp.GetProperty("shown_fail_refs").GetArrayLength() == 1 && jExp.GetProperty("shown_fail_refs")[0].GetProperty("id").GetInt64() == 777
               && ReferenceEquals(orphan.Ended, known.Ended)
               && LastEl(With(g => g.LastEnd = bare)).GetProperty("do").GetString() == "gather"
               && LastEl(With(g => g.LastEnd = null)).ValueKind == JsonValueKind.Null,
-            "RG-9 last: v4 fields + ptr_pre/ptr_post reconstruct WhyEndedIn byte-for-byte across empty/rich/Nth2/zeroUnix/mismatch shapes");
+            "RG-9 last: v6 carries where/outcome/in_timeline and exposure-driven shown_fail_refs without ptr_pre/ptr_post");
         var ok0 = EndedGoal.Of(new PlanStep("gather", "null", 3));
         Check(EndedGoal.Of(null) == null && ok0.Item == "" && ok0.Slot == -1 && ok0.Mode == "", "RG-9 EndedGoal.Of: a step's do, item (none: \"\"), mode and slot (-1 none)");
 
@@ -859,90 +1016,61 @@ public static class ReportGoalTests
             "RG-9 wiring: last's values — a goal's end (EndIn), a Cleared end (NoteCleared), a step that cannot start or is met already (its PlanStep)");
     }
 
-    // ---- RG-10: one place for an answer's why. An end the answer made (a hold, a set over a running goal, a new plan whose first step
-    // cannot start): last_decision carries the why; why_ended, plan.stopped.why and the order event point to it while last_decision is
-    // that answer, else they carry the why in full. An end no answer made: why_ended carries its reason (a held plan points to why_ended).
+    // ---- RG-10: single-source answer why in 4-zone rendering
     static void Rg10()
     {
-        string W = "체력이 낮고 \"구리\"가 모자라 기지부터 들러 회복하고 다시 감";   // the hold's why
+        string W = "체력이 낮고 \"구리\"가 모자라 기지부터 들러 회복하고 다시 감";
         const int K = 12;
-        GoalFacts Hold(int lastDecision)
+        int Count(string s, string w) { int n = 0; for (int i = s.IndexOf(w, StringComparison.Ordinal); i >= 0; i = s.IndexOf(w, i + 1, StringComparison.Ordinal)) n++; return n; }
+
+        GoalFacts Hold(int lastDecision, out EventRecord orderEv)
         {
             var g = Facts(); g.Real = false; g.By = "none";
-            var r = AIStepResult.Cleared("cancelled", EndBy.Hold, "", "gather Wood 10", "llm:gpt#4", 470f, Unix - 3, null); r.Answer = K; r.AnswerWhy = W;
+            var r = AIStepResult.Cleared("cancelled", EndBy.Hold, "", "gather Wood 10", "llm:gpt#4", 470f, Unix - 3, null, timelineSeq: 2);
+            r.Answer = K; r.AnswerWhy = W;
             g.LastEnd = r;
             g.Plan.Stop($"hold: {W}", K, "hold");
             var orders = new AIHostOrders(); var o = new HostOrder { Id = 5, Text = "@ChatGPT 나무", At = 300f, State = "따름" }; orders.Add(o, null);
-            AIHostOrders.Change(o, "미룸", OrderNoteValue.OfAnswer(K, W), "hold: " + W, null);
+            EventRecord captured = null;
+            AIHostOrders.Change(o, "미룸", OrderNoteValue.OfAnswer(K, W), "hold: " + W, (ho, was, why, ws) => captured = EventRecord.FromOrderChanged(ho, why, ws, unix: Unix - 2, goalRev: 2, causeSeq: 1, timelineSeq: 1));
+            orderEv = captured;
             g.Orders = orders;
-            g.LastDecision = new DecisionFacts { Decision = "hold", Order = "defer", Why = W, Report = lastDecision, Unix = Unix - 2 };
+            g.LastDecision = new DecisionFacts { Decision = "hold", Order = "defer", Why = W, Report = lastDecision, Unix = Unix - 2, AppliedSeq = 1 };
             return g;
         }
-        int Count(string s, string w) { int n = 0; for (int i = s.IndexOf(w, StringComparison.Ordinal); i >= 0; i = s.IndexOf(w, i + 1, StringComparison.Ordinal)) n++; return n; }
-        var g12 = Hold(K); string a = Draw(g12); var o12 = Obj(a);
-        string pointer = AIStepResult.AnswerPointer(K);
-        Check(pointer == "까닭은 last_decision(보고 #12 답)" && o12.GetProperty("why_ended").GetString() == $"내려놓음(hold) · {AIClockWords.Rel(Unix - 3, Unix)} — {pointer}"
-              && o12.GetProperty("plan").GetProperty("stopped").GetProperty("why").GetString() == "hold, " + pointer
-              && o12.GetProperty("host_order").GetProperty("note").GetString() == "보고 #12 답 — 까닭은 last_decision"
-              && o12.GetProperty("last_decision").GetProperty("report").GetInt32() == K
-              && o12.GetProperty("last_decision").GetProperty("what").GetString() == "hold, 호스트 지시 defer — " + W && Count(a, Esc(W)) == 1,
-            $"RG-10 a hold answer's next report: the why once (last_decision); why_ended, plan.stopped.why and the note point to it: {o12.GetProperty("why_ended").GetString()} | {o12.GetProperty("plan").GetProperty("stopped").GetProperty("why").GetString()}");
-        string PrefixedW = $"네 지난 답(보고 #{K})의 까닭: {W}";
-        var g13 = Hold(K + 1); var o13 = Obj(Draw(g13));
-        Check(o13.GetProperty("why_ended").GetString().EndsWith(" — " + PrefixedW, StringComparison.Ordinal) && o13.GetProperty("plan").GetProperty("stopped").GetProperty("why").GetString() == "hold: " + W
-              && o13.GetProperty("host_order").GetProperty("note").GetString() == "보고 #12 답 — 까닭은 why_ended",
-            "RG-10 last_decision is a later answer: why_ended carries the hold's why with past-answer prefix and plan.stopped.why carries it in full; the note of that answer points to why_ended");
-        // the report after the next answer (#k+2, last_decision a keep; the plan's stop went when that answer came): the hold's why once.
-        // The hold's end is why_ended: it carries the why, every note of the hold points to it. No end of the hold (a refusing hold, or a
-        // later end): the open order of the hold with the largest id carries it, the other notes point to that order (a closed latest too).
-        var blockedEnd = Result("gather Wood 10", "llm:gpt#4", StepPath.ExecBlocked, detail: "나무가 안 보임");
-        GoalFacts Later(bool holdEnd, bool latestClosed)
-        {
-            var g = Hold(K + 1); g.Plan.ForgetStopped();
-            var three = new HostOrder { Id = 3, Text = "@ChatGPT 돌", At = 200f, State = "따름" }; var five = new HostOrder { Id = 5, Text = "@ChatGPT 나무", At = 300f, State = "따름" };
-            var orders = new AIHostOrders(); orders.Add(three, null); orders.Add(five, null);
-            AIHostOrders.Change(three, "미룸", OrderNoteValue.OfAnswer(K, W), "hold", null);
-            AIHostOrders.Change(five, latestClosed ? "포기" : "미룸", OrderNoteValue.OfAnswer(K, W), "hold: " + W, null);
-            g.Orders = orders;
-            if (!holdEnd) g.LastEnd = blockedEnd;
-            g.LastDecision = new DecisionFacts { Decision = "keep", Why = "기지에서 회복 기다림", Report = K + 1, Unix = Unix - 1 };
-            return g;
-        }
-        var gE = Later(true, false); string aE = Draw(gE); var oE = Obj(aE);
-        var gN = Later(false, false); string aN = Draw(gN); var oN = Obj(aN);
-        var gC = Later(false, true); string aC = Draw(gC); var oC = Obj(aC);
-        string Note(JsonElement o, string field, int i = -1) => (i < 0 ? o.GetProperty(field) : o.GetProperty(field)[i]).GetProperty("note").GetString();
-        // each note drawn alone (an old answer's note in full) with why_ended: the why three times
-        int before = Count(AIStepResult.WhyEndedIn(gE.LastEnd, Unix, K + 1), PrefixedW);
-        foreach (var x in gE.Orders.All) if (AIHostOrders.NoteText(x, K + 1) == PrefixedW) before++;
-        Check(oE.GetProperty("why_ended").GetString().EndsWith(" — " + PrefixedW, StringComparison.Ordinal) && Note(oE, "host_order") == "보고 #12 답 — 까닭은 why_ended" && Note(oE, "host_orders_open", 0) == "보고 #12 답 — 까닭은 why_ended"
-              && oE.GetProperty("plan").ValueKind == JsonValueKind.Null && Count(aE, Esc(W)) == 1 && before == 3,
-            $"RG-10 #k+2 with the hold's end: why_ended carries the prefixed why, both notes point to it — the why once (was {before}): {aE}");
-        Check(!oN.GetProperty("why_ended").GetString().Contains(W) && Note(oN, "host_order") == PrefixedW && Note(oN, "host_orders_open", 0) == "보고 #12 답 — 까닭은 지시 #5 메모" && Count(aN, Esc(W)) == 1
-              && Note(oC, "host_order") == "보고 #12 답 — 까닭은 지시 #3 메모" && Note(oC, "host_orders_open", 0) == PrefixedW && Count(aC, Esc(W)) == 1,
-            $"RG-10 #k+2 without the hold's end: the latest open order of that answer carries the prefixed why, the other note points to it (a closed latest points to the open one) — the why once: {aN} | {aC}");
-        // the answer's other ends: its set over a running goal, a new plan's first step that cannot start
-        var rep = AIStepResult.Cleared("replaced", EndBy.Replace, "새 목표: 구리 광석(CopperOre) 5개 모으기", "gather Wood 10", "llm:gpt#4", 470f, Unix, null); rep.Answer = K; rep.AnswerWhy = W;
-        var up = AIStepResult.Cleared("cancelled", EndBy.Upper, "새 계획을 받았으나 1단계를 시작할 수 없어 하던 목표를 끝냄", "gather Wood 10", "llm:gpt#4", 470f, Unix, null); up.Answer = K; up.AnswerWhy = W;
-        Check(AIStepResult.WhyEndedIn(rep, Unix, K) == "다른 목표로 바뀜 · 방금 — 새 목표: 구리 광석(CopperOre) 5개 모으기 · " + pointer
-              && AIStepResult.WhyEndedIn(up, Unix, K) == "코드가 바꿈 · 방금 — 새 계획을 받았으나 1단계를 시작할 수 없어 하던 목표를 끝냄 · " + pointer
-              && AIStepResult.WhyEndedIn(rep, Unix, 7) == "다른 목표로 바뀜 · 방금 — 새 목표: 구리 광석(CopperOre) 5개 모으기 · " + PrefixedW && AIStepResult.WhyEnded(rep, Unix) == "다른 목표로 바뀜 · 방금 — 새 목표: 구리 광석(CopperOre) 5개 모으기" && rep.What == "새 목표: 구리 광석(CopperOre) 5개 모으기",
-            "RG-10 a set over a running goal and a new plan's first step that cannot start: the end's words, then the pointer (another last_decision: the prefixed why)");
-        // ends no answer made: why_ended carries the reason; a held plan points to why_ended
-        var host = AIStepResult.Cleared("cancelled", EndBy.Host, "/ai stop", "gather Wood 10", "host", 470f, Unix, null);
+
+        // Same answer (#12): my_decision carries W once; plan.stopped.why uses head "hold"; host_order omits redundant note
+        var g12 = Hold(K, out var ev12);
+        string raw12 = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Unix = Unix, NowT = Now, Goal = g12, Events = new ReportEventsFacts(new[] { ev12 }, 0, K), Esc = Esc }).ReportJson;
+        var o12 = JsonDocument.Parse(raw12).RootElement;
+        var dec12 = FindTimeline(o12, "my_decision").Value;
+        var se12 = FindTimeline(o12, "step_end").Value;
+        var ord12 = o12.GetProperty("state").GetProperty("work").GetProperty("host_orders")[0];
+        Check(dec12.GetProperty("report").GetInt32() == K && dec12.GetProperty("why").GetString() == W
+              && !se12.TryGetProperty("what", out _)
+              && o12.GetProperty("state").GetProperty("work").GetProperty("plan").GetProperty("stopped").GetProperty("why").GetString() == "hold"
+              && ord12.GetProperty("answer_report").GetInt32() == K && !ord12.TryGetProperty("note", out _)
+              && Count(raw12, Esc(W)) == 1,
+            $"RG-10 same answer in 4-zone: why appears once (my_decision), plan.stopped.why uses head, host_orders omits duplicate note");
+
+        // Later answer (#13): plan.stopped.why carries full "hold: W", multiple orders sharing NoteReport #12 emit note once
+        var g13 = Hold(K + 1, out _);
+        var three = new HostOrder { Id = 3, Text = "@ChatGPT 돌", At = 200f, State = "따름" };
+        var five = new HostOrder { Id = 5, Text = "@ChatGPT 나무", At = 300f, State = "따름" };
+        var twoOrders = new AIHostOrders(); twoOrders.Add(three, null); twoOrders.Add(five, null);
+        AIHostOrders.Change(three, "미룸", OrderNoteValue.OfAnswer(K, W), "hold", null);
+        AIHostOrders.Change(five, "미룸", OrderNoteValue.OfAnswer(K, W), "hold: " + W, null);
+        g13.Orders = twoOrders;
+        var o13 = Render4Zone(g13);
+        var ords13 = o13.GetProperty("state").GetProperty("work").GetProperty("host_orders");
+        Check(o13.GetProperty("state").GetProperty("work").GetProperty("plan").GetProperty("stopped").GetProperty("why").GetString() == "hold: " + W
+              && ords13[0].GetProperty("note").GetString() == W
+              && !ords13[1].TryGetProperty("note", out _)
+              && ords13[1].GetProperty("answer_report").GetInt32() == K,
+            "RG-10 later answer in 4-zone: plan.stopped.why in full, and multiple orders of the same older answer emit note once");
+
+        // Structured OrderState/Changed & HoldRefused preserve pre-clear CauseId and render clean event text
         var blocked = Result("gather Wood 10", "llm:gpt#4", StepPath.ExecBlocked, detail: "나무가 안 보임");
-        Check(AIStepResult.WhyEndedIn(host, Unix, K) == "호스트가 취소 · 방금 — /ai stop" && AIStepResult.WhyEndedIn(blocked, Unix, K).EndsWith(" — 나무가 안 보임", StringComparison.Ordinal)
-              && AIStepResult.StoppedWhy(blocked, true) == "붙잡힘 — 막힘, 까닭은 why_ended",
-            "RG-10 ends no answer made (/ai stop, a Settled block): why_ended carries the reason; the held plan's stop points to why_ended");
-        // plan.stopped.why: the answer's stop only while these stop words are the plan's
-        var q = new AIPlanQueue(); q.Set("llm:a#1", new List<PlanStep> { new PlanStep("gather", "Wood", 1), new PlanStep("home", null, 0) }); q.Stop("hold: " + W, K, "hold");
-        bool pt = q.ReportJson(s => s, null, K).Contains("\"why\":\"hold, " + pointer + "\""), older = q.ReportJson(s => s, null, K + 1).Contains("\"why\":\"hold: " + W + "\"");
-        q.Set("llm:a#2", new List<PlanStep> { new PlanStep("gather", "Wood", 1) }); q.Stop("호스트가 /ai goal로 목표를 걸었음");
-        bool other = q.ReportJson(s => s, null, K).Contains("\"why\":\"호스트가 /ai goal로 목표를 걸었음\"");
-        q.ForgetStopped();
-        Check(pt && older && other && q.ReportJson(s => s, null, K) == "null", "RG-10 plan.stopped.why: the hold's stop points while last_decision is its answer; a later answer: in full; another stop: its words; forgotten: none");
-        // Structured OrderState/Changed across all 4 production paths x (same / different answer) and pre-clear wasSource capture
-        string RenderOne(EventRecord rec, int ld) => AIReportEvents.RenderEvents(new ReportEventsFacts(new[] { rec }, 0, ld))[0];
         var l = new AIHostOrders(); var h = new HostOrder { Id = 5, Text = "x", At = 0f, State = "따름", Source = "llm:a#5" }; l.Add(h, null);
         EventRecord lastRec = null; string capturedSource = null;
         OrderChanged cb = (o, was, why, ws) => { capturedSource = ws; lastRec = EventRecord.FromOrderChanged(o, why, ws, unix: 1000, goalRev: 2); };
@@ -952,38 +1080,18 @@ public static class ReportGoalTests
         var p = new HostOrder { Id = 7, Text = "z", At = 0f, State = "따름", Source = "llm:a#1" }; var l3 = new AIHostOrders(); l3.Add(p, null);
         l3.PutOff("llm:a#1", null, "hold로 내려놓음: 다녀올게", "hold", cb); var putRec = lastRec;
         p.State = "따름"; p.Source = "llm:a#1"; l3.GoalEnded("llm:a#1", false, blocked, cb); var resRec = lastRec;
-        Check(holdSrc == "llm:a#5" && holdRec.CauseId == "llm:a#5" && h.Source == null
-              && RenderOne(holdRec, K) == $"호스트 지시 #5을 미룸(hold, {pointer})" && RenderOne(holdRec, K + 1) == $"호스트 지시 #5을 미룸(hold: {W})"
-              && RenderOne(dropRec, K) == $"호스트 지시 #6을 포기({pointer})" && RenderOne(dropRec, K + 1) == $"호스트 지시 #6을 포기({W})"
-              && RenderOne(putRec, K) == "호스트 지시 #7을 미룸(hold)" && RenderOne(putRec, K + 1) == "호스트 지시 #7을 미룸(hold)"
-              && RenderOne(resRec, K) == "호스트 지시 #7을 막힘(따르던 단계 막힘)" && RenderOne(resRec, K + 1) == "호스트 지시 #7을 막힘(따르던 단계 막힘)",
-            "RG-10 structured OrderState/Changed renders pointer vs full across all 4 paths and preserves pre-clear CauseId");
-        // Other events stay unchanged alongside pointer/full transitions
-        var other2 = EventRecord.PlanAllDone(2, "llm:a#1", unix: 1001);
-        var shown = AIReportEvents.RenderEvents(new ReportEventsFacts(new[] { holdRec, other2 }, 0, K));
-        var later = AIReportEvents.RenderEvents(new ReportEventsFacts(new[] { holdRec, other2 }, 0, K + 1));
-        Check(shown[0] == $"호스트 지시 #5을 미룸(hold, {pointer})" && later[0] == $"호스트 지시 #5을 미룸(hold: {W})"
-              && shown[1] == "계획 2단계를 모두 끝냄" && later[1] == "계획 2단계를 모두 끝냄",
-            "RG-10 RenderEvents renders pointer for matching last_decision and full for later answer while leaving other events untouched");
-        // PutOff with an answer note and why="hold" is NOT pointer-eligible even when last_decision matches
-        var ho = new AIHostOrders(); var f1 = new HostOrder { Id = 1, Text = "a", At = 0f, State = "따름", Source = "llm:a#1" }; ho.Add(f1, null);
-        ho.PutOff("llm:a#1", null, OrderNoteValue.OfAnswer(K, W), "hold", cb);
-        Check(f1.State == "미룸" && AIHostOrders.NoteText(f1, K) == "보고 #12 답 — 까닭은 last_decision" && AIHostOrders.NoteText(f1, K + 1) == PrefixedW
-              && !lastRec.Subject.Flag && lastRec.AnswerReport == 0 && lastRec.CauseId == "llm:a#1"
-              && RenderOne(lastRec, K) == "호스트 지시 #1을 미룸(hold)" && RenderOne(lastRec, K + 1) == "호스트 지시 #1을 미룸(hold)"
-              && AIHostOrders.NoteText(f1, K + 1, K) == "보고 #12 답 — 까닭은 why_ended" && AIHostOrders.NoteText(f1, K + 1, 0, 4) == "보고 #12 답 — 까닭은 지시 #4 메모"
-              && AIHostOrders.NoteText(f1, K + 1, 0, 1) == PrefixedW && AIHostOrders.NoteText(f1, K, K, 4) == "보고 #12 답 — 까닭은 last_decision",
-            "RG-10 PutOff with answer note keeps order note pointer rules while event renders '미룸(hold)' for both same and later answers");
-        // Refusing hold: structured OrderState/HoldRefused renders pointer vs full purely in RenderEvents
         var refuseRec = EventRecord.OrderHoldRefused(new HostOrder { Id = 5, State = "미룸" }, K, W, HoldRunningKind.Plan, planAt: 1, planOf: 2, unix: 1002, goalRev: 2);
-        string refuse = $"호스트 부탁 #5을(를) 지금 하지 않음(미룸, hold, {pointer}). 하던 계획 1/2단계은(는) 그대로 계속함", refuseFull = $"호스트 부탁 #5을(를) 지금 하지 않음(미룸, hold: {W}). 하던 계획 1/2단계은(는) 그대로 계속함";
+        Check(holdSrc == "llm:a#5" && holdRec.CauseId == "llm:a#5" && h.Source == null
+              && AIReportEvents.RenderEvent(holdRec, 0, K) == $"호스트 지시 #5을 미룸(hold: {W})"
+              && AIReportEvents.RenderEvent(dropRec, 0, K) == $"호스트 지시 #6을 포기({W})"
+              && AIReportEvents.RenderEvent(putRec, 0, K) == "호스트 지시 #7을 미룸(hold)"
+              && AIReportEvents.RenderEvent(resRec, 0, K) == "호스트 지시 #7을 막힘(따르던 단계 막힘)"
+              && AIReportEvents.RenderEvent(refuseRec, 0, K) == $"호스트 부탁 #5을(를) 지금 하지 않음(미룸, hold: {W}). 하던 계획 1/2단계은(는) 그대로 계속함",
+            "RG-10 structured OrderState/Changed and HoldRefused preserve pre-clear CauseId and render full event text without legacy pointers");
+
+        // /ai stop: one event line naming every order it closed; the closings write no line each (OnOrderStopped)
         var pl = RoslynRules.Parse("AIPlanner.cs");
         var applyHold = RoslynRules.FindMethod(pl, "ApplyHold");
-        Check(RenderOne(refuseRec, K) == refuse && RenderOne(refuseRec, K + 1) == refuseFull
-              && !RoslynRules.HasCall(applyHold, "AIStepResult.AnswerPointer")
-              && RoslynRules.HasCall(applyHold, "AddEventRecord") && RoslynRules.HasCall(applyHold, "EventRecord.OrderHoldRefused"),
-            "RG-10 refusing hold records OrderState/HoldRefused values; RenderEvents switches pointer vs full by last_decision");
-        // /ai stop: one event line naming every order it closed; the closings write no line each (OnOrderStopped)
         var so = new AIHostOrders(); so.Add(new HostOrder { Id = 1, Text = "a", At = 0f, State = "따름", Source = "llm:a#1" }, null); so.Add(new HostOrder { Id = 3, Text = "b", At = 0f, State = "미룸" }, null);
         var sq = new AIPlanQueue(); sq.Set("llm:a#1", new List<PlanStep> { new PlanStep("gather", "Wood", 1) });
         string ow = null, es = null; bool nx = false, hw = false; var seen = new List<int>();
@@ -993,13 +1101,14 @@ public static class ReportGoalTests
         var onOrderStopped = RoslynRules.FindMethod(gfStop, "OnOrderStopped");
         Check(stopEv == "호스트가 멈춤(/ai stop, 열린 지시 2개 닫음: #1 #3, 계획 버림)" && string.Join(",", seen) == "1,3"
               && RoslynRules.HasCall(pl, "AIPlanStop.Apply") && RoslynRules.HasIdentifier(pl, "OnOrderStopped")
-              && !RoslynRules.HasCall(onOrderStopped, "AddEventRecord"),
+              && !RoslynRules.HasCall(onOrderStopped, "AddEventRecord")
+              && RoslynRules.HasCall(applyHold, "AddEventRecord") && RoslynRules.HasCall(applyHold, "EventRecord.OrderHoldRefused"),
             $"RG-10 /ai stop: one event line with every order it closed ({stopEv}); the closings are logged and recorded, no line each");
-        // the wiring: the hold's stop and end, the answer's ends marked, the set's source the one IsAnswerSource names, last_decision set
-        // before the hold and the set apply it
+
+        // the wiring: last_decision set before hold and set apply; 4-zone renders via AIStepResult.WhyEnded and AIPlanQueue.RenderFourZoneJson
         var sr = RoslynRules.Parse("AIPlanner.StepResult.cs");
         var goals = RoslynRules.Parse("AIGoals.cs");
-        var coreGoal = RoslynRules.Parse("Core/AIReportGoal.cs");
+        var fz = RoslynRules.Parse("Core/AIReportFourZone.cs");
         var apply = RoslynRules.FindMethod(pl, "Apply");
         bool applyOrder = RoslynRules.OrderOk(apply,
             n => RoslynRules.CallSpan(n, "OnOrder"),
@@ -1026,24 +1135,7 @@ public static class ReportGoalTests
               && RoslynRules.HasCall(addOrderEv, "EventRecord.FromOrderChanged") && RoslynRules.HasCall(addOrderEv, "AddEventRecord") && !RoslynRules.HasCall(addOrderEv, "EventRecord.ExecObserved")
               && RoslynRules.HasCall(applyHold, "S.Plan.Stop") && RoslynRules.HasMemberAccess(applyHold, "EndBy.Hold")
               && RoslynRules.HasCall(goals, "AIPlanner.IsAnswerSource")
-              && RoslynRules.HasCall(coreGoal, "AIStepResult.WhyEndedIn") && RoslynRules.HasCall(coreGoal, "g.Plan.ReportJson"),
-            "RG-10 wiring: last_decision is set after the order changes and before the hold and the set apply (one answer: its report number); the ends it makes take it; the report draws by last_decision's report");
+              && RoslynRules.HasCall(fz, "AIStepResult.WhyEnded") && RoslynRules.HasCall(fz, "AIPlanQueue.RenderFourZoneJson"),
+            "RG-10 wiring: last_decision is set after the order changes and before the hold and the set apply; 4-zone renders via WhyEnded and RenderFourZoneJson");
     }
-
-    // ---- the goldens (the three parts' bytes, an ended goal's orders with them; RG_DUMP=<file> writes what the parts draw now)
-    const string G0 = @"""goal"":{""source"":""llm:gpt#4"",""now"":true},""last_ended"":{""source"":""llm:gpt#3"",""text"":""store CopperOre base"",""ago_s"":30,""orders"":[]},""goal_now"":{""text"":""\uB098\uBB34(Wood) 10\uAC1C \uBAA8\uC73C\uAE30"",""by"":""me"",""for_s"":39,""mode"":"""",""second"":"""",""where"":"""",""count"":10,""max_count"":30,""max_order"":1},""step"":{""count_is"":""total"",""count"":10,""have"":7,""bag"":5,""chests"":2,""broken"":1,""left"":3,""close"":false,""over"":0,""more"":""on""},""recent_ended"":[{""do"":""craft"",""item"":""WoodHelm"",""count"":1,""count_is"":""total"",""end"":""blocked"",""by"":null,""got"":0,""have_then"":0,""have_now"":0,""ago_s"":10,""orders"":[],""over"":null,""more_stop"":""heal""},{""do"":""gather"",""item"":""Wood"",""count"":10,""count_is"":""more"",""end"":""replaced"",""by"":""craft WoodHelm 1"",""got"":null,""have_then"":null,""have_now"":14,""ago_s"":20,""orders"":[],""over"":4,""more_stop"":""bag""},{""do"":""gather"",""item"":""CopperOre"",""count"":5,""count_is"":""total"",""end"":""completed"",""by"":null,""got"":6,""have_then"":6,""have_now"":9,""ago_s"":100,""orders"":[1]}],""extra"":[{""item"":""Stone"",""count"":5,""have"":0,""filled"":false,""why"":""""}],""plan"":{""step"":1,""of"":3,""now"":""gather Wood 10"",""next"":[""store Wood base"",""home""]},""plan_dropped"":{""from"":""plan"",""by_report"":3,""steps"":[""take Wood 10 base (\uBE60\uC9C8 \uB54C 6\uAC1C \uAEBC\uB0C4)"",""home""]},""plan_max"":0,""host_order"":{""id"":2,""text"":""/ai goal gather Wood 5"",""ago_s"":80,""state"":""\uBC1B\uC74C""},""host_orders_open"":[{""id"":1,""text"":""@ChatGPT \uB098\uBB34 \u002210\u0022\uAC1C"",""ago_s"":200,""state"":""\uB530\uB984"",""note"":""\uB098\uBB34 \uBAA8\uC744\uAC8C""}],""last_decision"":{""report"":3,""ago_s"":45,""what"":""set gather Wood 10 \u2192 store Wood base, \uD638\uC2A4\uD2B8 \uC9C0\uC2DC follow \u2014 \u0022\uB098\uBB34\u0022 \uBD80\uD0C1""},""why_ended"":""\uC644\uB8CC \u00B7 \uBC29\uAE08 \u2014 \uC694\uCCAD \uC218\uB7C9 \uD655\uBCF4 \u002210/10\u0022"",";
-    const string G1 = @"""goal"":{""source"":""llm:gpt#4"",""now"":true},""last_ended"":{""source"":""llm:gpt#4"",""text"":""\uB098\uBB34(Wood) 10\uAC1C \uBAA8\uC73C\uAE30"",""ago_s"":30,""orders"":[]},""goal_now"":{""text"":""\uB098\uBB34(Wood) 10\uAC1C \uBAA8\uC73C\uAE30"",""by"":""me"",""for_s"":39,""mode"":"""",""second"":"""",""where"":"""",""count"":10,""max_count"":30,""max_order"":1},""step"":{""count_is"":""total"",""count"":10,""have"":7,""bag"":5,""chests"":2,""broken"":1,""left"":3,""close"":false,""over"":0,""more"":""on""},""recent_ended"":[{""do"":""craft"",""item"":""WoodHelm"",""count"":1,""count_is"":""total"",""end"":""blocked"",""by"":null,""got"":0,""have_then"":0,""have_now"":0,""ago_s"":10,""orders"":[],""over"":null,""more_stop"":""heal""},{""do"":""gather"",""item"":""Wood"",""count"":10,""count_is"":""more"",""end"":""replaced"",""by"":""craft WoodHelm 1"",""got"":null,""have_then"":null,""have_now"":14,""ago_s"":20,""orders"":[],""over"":4,""more_stop"":""bag""},{""do"":""gather"",""item"":""CopperOre"",""count"":5,""count_is"":""total"",""end"":""completed"",""by"":null,""got"":6,""have_then"":6,""have_now"":9,""ago_s"":100,""orders"":[1]}],""extra"":[{""item"":""Stone"",""count"":5,""have"":0,""filled"":false,""why"":""""}],""plan"":{""step"":1,""of"":3,""now"":""gather Wood 10"",""next"":[""store Wood base"",""home""]},""plan_dropped"":{""from"":""plan"",""by_report"":3,""steps"":[""take Wood 10 base (\uBE60\uC9C8 \uB54C 6\uAC1C \uAEBC\uB0C4)"",""home""]},""plan_max"":0,""host_order"":{""id"":2,""text"":""/ai goal gather Wood 5"",""ago_s"":80,""state"":""\uBC1B\uC74C""},""host_orders_open"":[{""id"":1,""text"":""@ChatGPT \uB098\uBB34 \u002210\u0022\uAC1C"",""ago_s"":200,""state"":""\uB530\uB984"",""note"":""\uB098\uBB34 \uBAA8\uC744\uAC8C""}],""last_decision"":{""report"":3,""ago_s"":45,""what"":""set gather Wood 10 \u2192 store Wood base, \uD638\uC2A4\uD2B8 \uC9C0\uC2DC follow \u2014 \u0022\uB098\uBB34\u0022 \uBD80\uD0C1""},""why_ended"":""\uC644\uB8CC \u00B7 \uBC29\uAE08 \u2014 \uC694\uCCAD \uC218\uB7C9 \uD655\uBCF4 \u002210/10\u0022"",";
-    const string G2 = @"""goal"":{""source"":""llm:gpt#4"",""now"":true},""last_ended"":{""source"":""llm:gpt#4"",""text"":""\uB098\uBB34(Wood) 10\uAC1C \uBAA8\uC73C\uAE30"",""ago_s"":30,""orders"":[]},""goal_now"":{""text"":""\uB098\uBB34(Wood) 10\uAC1C \uBAA8\uC73C\uAE30"",""by"":""me"",""for_s"":39,""mode"":"""",""second"":"""",""where"":"""",""count"":10,""max_count"":30,""max_order"":1},""step"":{""count_is"":""total"",""count"":10,""have"":7,""bag"":5,""chests"":2,""broken"":1,""left"":3,""close"":false,""over"":0,""more"":""on""},""recent_ended"":[{""do"":""craft"",""item"":""WoodHelm"",""count"":1,""count_is"":""total"",""end"":""blocked"",""by"":null,""got"":0,""have_then"":0,""have_now"":0,""ago_s"":10,""orders"":[],""over"":null,""more_stop"":""heal""},{""do"":""gather"",""item"":""Wood"",""count"":10,""count_is"":""more"",""end"":""replaced"",""by"":""craft WoodHelm 1"",""got"":null,""have_then"":null,""have_now"":14,""ago_s"":20,""orders"":[],""over"":4,""more_stop"":""bag""},{""do"":""gather"",""item"":""CopperOre"",""count"":5,""count_is"":""total"",""end"":""completed"",""by"":null,""got"":6,""have_then"":6,""have_now"":9,""ago_s"":100,""orders"":[1]}],""extra"":[{""item"":""Stone"",""count"":5,""have"":0,""filled"":false,""why"":""""}],""plan"":{""step"":1,""of"":3,""now"":""gather Wood 10"",""next"":[""store Wood base"",""home""]},""plan_dropped"":{""from"":""plan"",""by_report"":3,""steps"":[""take Wood 10 base (\uBE60\uC9C8 \uB54C 6\uAC1C \uAEBC\uB0C4)"",""home""]},""plan_max"":0,""host_order"":{""id"":2,""text"":""/ai goal gather Wood 5"",""ago_s"":80,""state"":""\uBC1B\uC74C""},""host_orders_open"":[{""id"":1,""text"":""@ChatGPT \uB098\uBB34 \u002210\u0022\uAC1C"",""ago_s"":200,""state"":""\uB530\uB984"",""note"":""\uB098\uBB34 \uBAA8\uC744\uAC8C""}],""last_decision"":{""report"":3,""ago_s"":45,""what"":""set gather Wood 10 \u2192 store Wood base, \uD638\uC2A4\uD2B8 \uC9C0\uC2DC follow \u2014 \u0022\uB098\uBB34\u0022 \uBD80\uD0C1""},""why_ended"":""\uC644\uB8CC \u00B7 \uBC29\uAE08 \u2014 \uC694\uCCAD \uC218\uB7C9 \uD655\uBCF4 \u002210/10\u0022"",";
-    const string G3 = @"""goal"":{""source"":""llm:gpt#4"",""now"":true},""last_ended"":{""source"":""llm:gpt#3"",""text"":""store CopperOre base"",""ago_s"":30,""orders"":[]},""goal_now"":{""text"":""\uB098\uBB34(Wood) 10\uAC1C \uBAA8\uC73C\uAE30"",""by"":""me"",""for_s"":39,""mode"":"""",""second"":"""",""where"":"""",""count"":10,""max_count"":30,""max_order"":1},""step"":{""count_is"":""more"",""count"":10,""acquired"":3,""bag"":5,""left"":7,""close"":false,""more"":""ready""},""recent_ended"":[{""do"":""craft"",""item"":""WoodHelm"",""count"":1,""count_is"":""total"",""end"":""blocked"",""by"":null,""got"":0,""have_then"":0,""have_now"":0,""ago_s"":10,""orders"":[],""over"":null,""more_stop"":""heal""},{""do"":""gather"",""item"":""Wood"",""count"":10,""count_is"":""more"",""end"":""replaced"",""by"":""craft WoodHelm 1"",""got"":null,""have_then"":null,""have_now"":14,""ago_s"":20,""orders"":[],""over"":4,""more_stop"":""bag""},{""do"":""gather"",""item"":""CopperOre"",""count"":5,""count_is"":""total"",""end"":""completed"",""by"":null,""got"":6,""have_then"":6,""have_now"":9,""ago_s"":100,""orders"":[1]}],""extra"":[{""item"":""Stone"",""count"":5,""have"":0,""filled"":false,""why"":""""}],""plan"":{""step"":1,""of"":3,""now"":""gather Wood 10"",""next"":[""store Wood base"",""home""]},""plan_dropped"":{""from"":""plan"",""by_report"":3,""steps"":[""take Wood 10 base (\uBE60\uC9C8 \uB54C 6\uAC1C \uAEBC\uB0C4)"",""home""]},""plan_max"":0,""host_order"":{""id"":2,""text"":""/ai goal gather Wood 5"",""ago_s"":80,""state"":""\uBC1B\uC74C""},""host_orders_open"":[{""id"":1,""text"":""@ChatGPT \uB098\uBB34 \u002210\u0022\uAC1C"",""ago_s"":200,""state"":""\uB530\uB984"",""note"":""\uB098\uBB34 \uBAA8\uC744\uAC8C""}],""last_decision"":{""report"":3,""ago_s"":45,""what"":""set gather Wood 10 \u2192 store Wood base, \uD638\uC2A4\uD2B8 \uC9C0\uC2DC follow \u2014 \u0022\uB098\uBB34\u0022 \uBD80\uD0C1""},""why_ended"":""\uC644\uB8CC \u00B7 \uBC29\uAE08 \u2014 \uC694\uCCAD \uC218\uB7C9 \uD655\uBCF4 \u002210/10\u0022"",";
-    const string G4 = @"""goal"":{""source"":""llm:gpt#4"",""now"":true},""last_ended"":{""source"":""llm:gpt#3"",""text"":""store CopperOre base"",""ago_s"":30,""orders"":[]},""goal_now"":{""text"":""\uB098\uBB34(Wood) 10\uAC1C \uBAA8\uC73C\uAE30"",""by"":""me"",""for_s"":39,""mode"":"""",""second"":"""",""where"":"""",""count"":10,""max_count"":30,""max_order"":1},""step"":{""count_is"":""total"",""count"":10,""have"":7,""broken"":1,""left"":3,""close"":false},""recent_ended"":[{""do"":""craft"",""item"":""WoodHelm"",""count"":1,""count_is"":""total"",""end"":""blocked"",""by"":null,""got"":0,""have_then"":0,""have_now"":0,""ago_s"":10,""orders"":[],""over"":null,""more_stop"":""heal""},{""do"":""gather"",""item"":""Wood"",""count"":10,""count_is"":""more"",""end"":""replaced"",""by"":""craft WoodHelm 1"",""got"":null,""have_then"":null,""have_now"":14,""ago_s"":20,""orders"":[],""over"":4,""more_stop"":""bag""},{""do"":""gather"",""item"":""CopperOre"",""count"":5,""count_is"":""total"",""end"":""completed"",""by"":null,""got"":6,""have_then"":6,""have_now"":9,""ago_s"":100,""orders"":[1]}],""extra"":[{""item"":""Stone"",""count"":5,""have"":0,""filled"":false,""why"":""""}],""plan"":{""step"":1,""of"":3,""now"":""gather Wood 10"",""next"":[""store Wood base"",""home""]},""plan_dropped"":{""from"":""plan"",""by_report"":3,""steps"":[""take Wood 10 base (\uBE60\uC9C8 \uB54C 6\uAC1C \uAEBC\uB0C4)"",""home""]},""plan_max"":0,""host_order"":{""id"":2,""text"":""/ai goal gather Wood 5"",""ago_s"":80,""state"":""\uBC1B\uC74C""},""host_orders_open"":[{""id"":1,""text"":""@ChatGPT \uB098\uBB34 \u002210\u0022\uAC1C"",""ago_s"":200,""state"":""\uB530\uB984"",""note"":""\uB098\uBB34 \uBAA8\uC744\uAC8C""}],""last_decision"":{""report"":3,""ago_s"":45,""what"":""set gather Wood 10 \u2192 store Wood base, \uD638\uC2A4\uD2B8 \uC9C0\uC2DC follow \u2014 \u0022\uB098\uBB34\u0022 \uBD80\uD0C1""},""why_ended"":""\uC644\uB8CC \u00B7 \uBC29\uAE08 \u2014 \uC694\uCCAD \uC218\uB7C9 \uD655\uBCF4 \u002210/10\u0022"",";
-    const string G5 = @"""goal"":{""source"":""llm:gpt#4"",""now"":true},""last_ended"":{""source"":""llm:gpt#3"",""text"":""store CopperOre base"",""ago_s"":30,""orders"":[]},""goal_now"":{""text"":""\uB098\uBB34(Wood) 10\uAC1C \uBAA8\uC73C\uAE30"",""by"":""me"",""for_s"":39,""mode"":"""",""second"":"""",""where"":"""",""count"":10,""max_count"":30,""max_order"":1},""step"":null,""recent_ended"":[],""extra"":[{""item"":""Stone"",""count"":5,""have"":0,""filled"":false,""why"":""""}],""plan"":{""step"":1,""of"":3,""now"":""gather Wood 10"",""next"":[""store Wood base"",""home""]},""plan_dropped"":{""from"":""plan"",""by_report"":3,""steps"":[""take Wood 10 base (\uBE60\uC9C8 \uB54C 6\uAC1C \uAEBC\uB0C4)"",""home""]},""plan_max"":0,""host_order"":{""id"":2,""text"":""/ai goal gather Wood 5"",""ago_s"":80,""state"":""\uBC1B\uC74C""},""host_orders_open"":[{""id"":1,""text"":""@ChatGPT \uB098\uBB34 \u002210\u0022\uAC1C"",""ago_s"":200,""state"":""\uB530\uB984"",""note"":""\uB098\uBB34 \uBAA8\uC744\uAC8C""}],""last_decision"":{""report"":3,""ago_s"":45,""what"":""set gather Wood 10 \u2192 store Wood base, \uD638\uC2A4\uD2B8 \uC9C0\uC2DC follow \u2014 \u0022\uB098\uBB34\u0022 \uBD80\uD0C1""},""why_ended"":""\uC644\uB8CC \u00B7 \uBC29\uAE08 \u2014 \uC694\uCCAD \uC218\uB7C9 \uD655\uBCF4 \u002210/10\u0022"",";
-    const string G6 = @"""goal"":{""source"":""llm:gpt#3"",""text"":""store CopperOre base"",""ago_s"":30,""orders"":[]},""goal_now"":{""text"":""없음"",""by"":""none""},""step"":{""count_is"":""total"",""count"":10,""have"":7,""bag"":5,""chests"":2,""broken"":1,""left"":3,""close"":false,""over"":0,""more"":""on""},""recent_ended"":[{""do"":""craft"",""item"":""WoodHelm"",""count"":1,""count_is"":""total"",""end"":""blocked"",""by"":null,""got"":0,""have_then"":0,""have_now"":0,""ago_s"":10,""orders"":[],""over"":null,""more_stop"":""heal""},{""do"":""gather"",""item"":""Wood"",""count"":10,""count_is"":""more"",""end"":""replaced"",""by"":""craft WoodHelm 1"",""got"":null,""have_then"":null,""have_now"":14,""ago_s"":20,""orders"":[],""over"":4,""more_stop"":""bag""},{""do"":""gather"",""item"":""CopperOre"",""count"":5,""count_is"":""total"",""end"":""completed"",""by"":null,""got"":6,""have_then"":6,""have_now"":9,""ago_s"":100,""orders"":[1]}],""extra"":[{""item"":""Stone"",""count"":5,""have"":0,""filled"":false,""why"":""""}],""plan"":{""step"":1,""of"":3,""now"":""gather Wood 10"",""next"":[""store Wood base"",""home""]},""plan_dropped"":{""from"":""plan"",""by_report"":3,""steps"":[""take Wood 10 base (\uBE60\uC9C8 \uB54C 6\uAC1C \uAEBC\uB0C4)"",""home""]},""plan_max"":0,""host_order"":{""id"":2,""text"":""/ai goal gather Wood 5"",""ago_s"":80,""state"":""\uBC1B\uC74C""},""host_orders_open"":[{""id"":1,""text"":""@ChatGPT \uB098\uBB34 \u002210\u0022\uAC1C"",""ago_s"":200,""state"":""\uB530\uB984"",""note"":""\uB098\uBB34 \uBAA8\uC744\uAC8C""}],""last_decision"":{""report"":3,""ago_s"":45,""what"":""set gather Wood 10 \u2192 store Wood base, \uD638\uC2A4\uD2B8 \uC9C0\uC2DC follow \u2014 \u0022\uB098\uBB34\u0022 \uBD80\uD0C1""},""why_ended"":""\uC644\uB8CC \u00B7 \uBC29\uAE08 \u2014 \uC694\uCCAD \uC218\uB7C9 \uD655\uBCF4 \u002210/10\u0022"",";
-    const string G7 = @"""goal"":{""source"":"""",""text"":""\uAD6C\uB9AC \uAD11\uC11D(CopperOre) 5\uAC1C \uBAA8\uC73C\uAE30""},""goal_now"":{""text"":""없음"",""by"":""none""},""step"":{""count_is"":""total"",""count"":10,""have"":7,""bag"":5,""chests"":2,""broken"":1,""left"":3,""close"":false,""over"":0,""more"":""on""},""recent_ended"":[{""do"":""craft"",""item"":""WoodHelm"",""count"":1,""count_is"":""total"",""end"":""blocked"",""by"":null,""got"":0,""have_then"":0,""have_now"":0,""ago_s"":10,""orders"":[],""over"":null,""more_stop"":""heal""},{""do"":""gather"",""item"":""Wood"",""count"":10,""count_is"":""more"",""end"":""replaced"",""by"":""craft WoodHelm 1"",""got"":null,""have_then"":null,""have_now"":14,""ago_s"":20,""orders"":[],""over"":4,""more_stop"":""bag""},{""do"":""gather"",""item"":""CopperOre"",""count"":5,""count_is"":""total"",""end"":""completed"",""by"":null,""got"":6,""have_then"":6,""have_now"":9,""ago_s"":100,""orders"":[1]}],""extra"":[{""item"":""Stone"",""count"":5,""have"":0,""filled"":false,""why"":""""}],""plan"":{""step"":1,""of"":3,""now"":""gather Wood 10"",""next"":[""store Wood base"",""home""]},""plan_dropped"":{""from"":""plan"",""by_report"":3,""steps"":[""take Wood 10 base (\uBE60\uC9C8 \uB54C 6\uAC1C \uAEBC\uB0C4)"",""home""]},""plan_max"":0,""host_order"":{""id"":2,""text"":""/ai goal gather Wood 5"",""ago_s"":80,""state"":""\uBC1B\uC74C""},""host_orders_open"":[{""id"":1,""text"":""@ChatGPT \uB098\uBB34 \u002210\u0022\uAC1C"",""ago_s"":200,""state"":""\uB530\uB984"",""note"":""\uB098\uBB34 \uBAA8\uC744\uAC8C""}],""last_decision"":{""report"":3,""ago_s"":45,""what"":""set gather Wood 10 \u2192 store Wood base, \uD638\uC2A4\uD2B8 \uC9C0\uC2DC follow \u2014 \u0022\uB098\uBB34\u0022 \uBD80\uD0C1""},""why_ended"":""\uC644\uB8CC \u00B7 \uBC29\uAE08 \u2014 \uC694\uCCAD \uC218\uB7C9 \uD655\uBCF4 \u002210/10\u0022"",";
-    const string G8 = @"""goal"":{""source"":"""",""text"":""""},""goal_now"":{""text"":""없음"",""by"":""none""},""step"":{""count_is"":""total"",""count"":10,""have"":7,""bag"":5,""chests"":2,""broken"":1,""left"":3,""close"":false,""over"":0,""more"":""on""},""recent_ended"":[{""do"":""craft"",""item"":""WoodHelm"",""count"":1,""count_is"":""total"",""end"":""blocked"",""by"":null,""got"":0,""have_then"":0,""have_now"":0,""ago_s"":10,""orders"":[],""over"":null,""more_stop"":""heal""},{""do"":""gather"",""item"":""Wood"",""count"":10,""count_is"":""more"",""end"":""replaced"",""by"":""craft WoodHelm 1"",""got"":null,""have_then"":null,""have_now"":14,""ago_s"":20,""orders"":[],""over"":4,""more_stop"":""bag""},{""do"":""gather"",""item"":""CopperOre"",""count"":5,""count_is"":""total"",""end"":""completed"",""by"":null,""got"":6,""have_then"":6,""have_now"":9,""ago_s"":100,""orders"":[1]}],""extra"":[{""item"":""Stone"",""count"":5,""have"":0,""filled"":false,""why"":""""}],""plan"":{""step"":1,""of"":3,""now"":""gather Wood 10"",""next"":[""store Wood base"",""home""]},""plan_max"":0,""host_order"":{""id"":2,""text"":""/ai goal gather Wood 5"",""ago_s"":80,""state"":""\uBC1B\uC74C""},""host_orders_open"":[{""id"":1,""text"":""@ChatGPT \uB098\uBB34 \u002210\u0022\uAC1C"",""ago_s"":200,""state"":""\uB530\uB984"",""note"":""\uB098\uBB34 \uBAA8\uC744\uAC8C""}],""last_decision"":null,""why_ended"":"""",";
-    const string G9 = @"""goal"":{""source"":""llm:gpt#4"",""now"":true},""last_ended"":{""source"":""llm:gpt#4"",""text"":""gather Wood 10"",""ago_s"":30,""orders"":[]},""goal_now"":{""text"":""\uB098\uBB34(Wood) 10\uAC1C \uBAA8\uC73C\uAE30"",""by"":""me"",""for_s"":39,""mode"":"""",""second"":"""",""where"":"""",""count"":10,""max_count"":null,""max_order"":null,""note"":""\uC9E7\uC740 \uAC00\uBC29""},""step"":{""count_is"":""total"",""count"":10,""have"":7,""bag"":5,""chests"":2,""broken"":1,""left"":3,""close"":false,""over"":0,""more"":""on""},""recent_ended"":[{""do"":""craft"",""item"":""WoodHelm"",""count"":1,""count_is"":""total"",""end"":""blocked"",""by"":null,""got"":0,""have_then"":0,""have_now"":0,""ago_s"":10,""orders"":[],""over"":null,""more_stop"":""heal""},{""do"":""gather"",""item"":""Wood"",""count"":10,""count_is"":""more"",""end"":""replaced"",""by"":""craft WoodHelm 1"",""got"":null,""have_then"":null,""have_now"":14,""ago_s"":20,""orders"":[],""over"":4,""more_stop"":""bag""},{""do"":""gather"",""item"":""CopperOre"",""count"":5,""count_is"":""total"",""end"":""completed"",""by"":null,""got"":6,""have_then"":6,""have_now"":9,""ago_s"":100,""orders"":[1]}],""extra"":[{""item"":""Stone"",""count"":5,""have"":0,""filled"":false,""why"":""""}],""plan"":{""stopped"":{""at"":""gather Wood 10"",""why"":""\uBD99\uC7A1\uD798 \u2014 \uB9C9\uD798, \uAE4C\uB2ED\uC740 why_ended"",""left"":[""store Wood base"",""home""]}},""plan_dropped"":{""from"":""plan"",""by_report"":3,""steps"":[""take Wood 10 base (\uBE60\uC9C8 \uB54C 6\uAC1C \uAEBC\uB0C4)"",""home""]},""plan_max"":0,""host_order"":{""id"":2,""text"":""/ai goal gather Wood 5"",""ago_s"":80,""state"":""\uBC1B\uC74C""},""host_orders_open"":[{""id"":1,""text"":""@ChatGPT \uB098\uBB34 \u002210\u0022\uAC1C"",""ago_s"":200,""state"":""\uB530\uB984"",""note"":""\uB098\uBB34 \uBAA8\uC744\uAC8C""}],""last_decision"":{""report"":3,""ago_s"":45,""what"":""set gather Wood 10 \u2192 store Wood base, \uD638\uC2A4\uD2B8 \uC9C0\uC2DC follow \u2014 \u0022\uB098\uBB34\u0022 \uBD80\uD0C1""},""why_ended"":""\uB9C9\uD798 \u00B7 \uBC29\uAE08 \u2014 \uB098\uBB34\uAC00 \u0022\uC548\u0022 \uBCF4\uC784"",";
-    const string G10 = @"""goal"":{""source"":""llm:gpt#4"",""now"":true},""last_ended"":{""source"":""llm:gpt#3"",""text"":""store CopperOre base"",""ago_s"":30,""orders"":[]},""goal_now"":{""text"":""\uB098\uBB34(Wood) 10\uAC1C \uBAA8\uC73C\uAE30"",""by"":""me"",""for_s"":39,""mode"":"""",""second"":"""",""where"":"""",""count"":10,""max_count"":30,""max_order"":1},""step"":{""count_is"":""total"",""count"":10,""have"":7,""bag"":5,""chests"":2,""broken"":1,""left"":3,""close"":false,""over"":0,""more"":""on""},""recent_ended"":[{""do"":""craft"",""item"":""WoodHelm"",""count"":1,""count_is"":""total"",""end"":""blocked"",""by"":null,""got"":0,""have_then"":0,""have_now"":0,""ago_s"":10,""orders"":[],""over"":null,""more_stop"":""heal""},{""do"":""gather"",""item"":""Wood"",""count"":10,""count_is"":""more"",""end"":""replaced"",""by"":""craft WoodHelm 1"",""got"":null,""have_then"":null,""have_now"":14,""ago_s"":20,""orders"":[],""over"":4,""more_stop"":""bag""},{""do"":""gather"",""item"":""CopperOre"",""count"":5,""count_is"":""total"",""end"":""completed"",""by"":null,""got"":6,""have_then"":6,""have_now"":9,""ago_s"":100,""orders"":[1]}],""extra"":[{""item"":""Stone"",""count"":5,""have"":0,""filled"":false,""why"":""""}],""plan"":null,""plan_dropped"":{""from"":""plan"",""by_report"":3,""steps"":[""take Wood 10 base (\uBE60\uC9C8 \uB54C 6\uAC1C \uAEBC\uB0C4)"",""home""]},""plan_max"":0,""host_order"":null,""host_orders_open"":[],""last_decision"":{""report"":3,""ago_s"":45,""what"":""set gather Wood 10 \u2192 store Wood base, \uD638\uC2A4\uD2B8 \uC9C0\uC2DC follow \u2014 \u0022\uB098\uBB34\u0022 \uBD80\uD0C1""},""why_ended"":""\uC644\uB8CC \u00B7 \uBC29\uAE08 \u2014 \uC694\uCCAD \uC218\uB7C9 \uD655\uBCF4 \u002210/10\u0022"",";
-    const string G11 = @"""goal"":{""source"":""llm:gpt#4"",""now"":true},""last_ended"":{""source"":""llm:gpt#3"",""text"":""store CopperOre base"",""ago_s"":30,""orders"":[]},""goal_now"":{""text"":""\uB098\uBB34(Wood) 10\uAC1C \uBAA8\uC73C\uAE30"",""by"":""me"",""for_s"":39,""mode"":"""",""second"":"""",""where"":"""",""count"":10,""max_count"":30,""max_order"":1},""step"":{""count_is"":""total"",""count"":10,""have"":7,""bag"":5,""chests"":2,""broken"":1,""left"":3,""close"":false,""over"":0,""more"":""on""},""recent_ended"":[{""do"":""craft"",""item"":""WoodHelm"",""count"":1,""count_is"":""total"",""end"":""blocked"",""by"":null,""got"":0,""have_then"":0,""have_now"":0,""ago_s"":10,""orders"":[],""over"":null,""more_stop"":""heal""},{""do"":""gather"",""item"":""Wood"",""count"":10,""count_is"":""more"",""end"":""replaced"",""by"":""craft WoodHelm 1"",""got"":null,""have_then"":null,""have_now"":14,""ago_s"":20,""orders"":[],""over"":4,""more_stop"":""bag""},{""do"":""gather"",""item"":""CopperOre"",""count"":5,""count_is"":""total"",""end"":""completed"",""by"":null,""got"":6,""have_then"":6,""have_now"":9,""ago_s"":100,""orders"":[1]}],""extra"":[{""item"":""Stone"",""count"":5,""have"":0,""filled"":false,""why"":""""}],""plan"":{""step"":1,""of"":3,""now"":""gather Wood 10"",""next"":[""store Wood base"",""home""]},""plan_dropped"":{""from"":""plan"",""by_report"":3,""steps"":[""take Wood 10 base (\uBE60\uC9C8 \uB54C 6\uAC1C \uAEBC\uB0C4)"",""home""]},""plan_max"":0,""host_order"":{""id"":2,""text"":""/ai goal gather Wood 5"",""ago_s"":80,""state"":""\uB530\uB984"",""note"":""\uBCF4\uACE0 #3 \uB2F5 \u2014 \uAE4C\uB2ED\uC740 last_decision""},""host_orders_open"":[{""id"":1,""text"":""@ChatGPT \uB098\uBB34 \u002210\u0022\uAC1C"",""ago_s"":200,""state"":""\uBBF8\uB8F8"",""note"":""\uB124 \uC9C0\uB09C \uB2F5(\uBCF4\uACE0 #2)\uC758 \uAE4C\uB2ED: \uCCB4\uB825\uC774 \uB0AE\uC544 \uAE30\uC9C0\uBD80\uD130""}],""last_decision"":{""report"":3,""ago_s"":45,""what"":""set gather Wood 10 \u2192 store Wood base, \uD638\uC2A4\uD2B8 \uC9C0\uC2DC follow \u2014 \u0022\uB098\uBB34\u0022 \uBD80\uD0C1""},""why_ended"":""\uC644\uB8CC \u00B7 \uBC29\uAE08 \u2014 \uC694\uCCAD \uC218\uB7C9 \uD655\uBCF4 \u002210/10\u0022"",";
-    const string G12 = @"""goal"":{""source"":""llm:gpt#4"",""now"":true},""last_ended"":{""source"":""llm:gpt#3"",""text"":""store CopperOre base"",""ago_s"":30,""orders"":[]},""goal_now"":{""text"":""\uB098\uBB34(Wood) 10\uAC1C \uBAA8\uC73C\uAE30"",""by"":""me"",""for_s"":39,""mode"":"""",""second"":"""",""where"":"""",""count"":10,""max_count"":30,""max_order"":1},""step"":{""count_is"":""total"",""count"":10,""have"":7,""bag"":5,""chests"":2,""broken"":1,""left"":3,""close"":false,""over"":0,""more"":""on""},""recent_ended"":[{""do"":""craft"",""item"":""WoodHelm"",""count"":1,""count_is"":""total"",""end"":""blocked"",""by"":null,""got"":0,""have_then"":0,""have_now"":0,""ago_s"":10,""orders"":[],""over"":null,""more_stop"":""heal""},{""do"":""gather"",""item"":""Wood"",""count"":10,""count_is"":""more"",""end"":""replaced"",""by"":""craft WoodHelm 1"",""got"":null,""have_then"":null,""have_now"":14,""ago_s"":20,""orders"":[],""over"":4,""more_stop"":""bag""},{""do"":""gather"",""item"":""CopperOre"",""count"":5,""count_is"":""total"",""end"":""completed"",""by"":null,""got"":6,""have_then"":6,""have_now"":9,""ago_s"":100,""orders"":[1]}],""extra"":[{""item"":""Stone"",""count"":5,""have"":0,""filled"":false,""why"":""""}],""plan"":{""step"":1,""of"":3,""now"":""gather Wood 10"",""next"":[""store Wood base"",""home""]},""plan_dropped"":{""from"":""plan"",""by_report"":3,""steps"":[""take Wood 10 base (\uBE60\uC9C8 \uB54C 6\uAC1C \uAEBC\uB0C4)"",""home""]},""plan_max"":0,""host_order"":{""id"":2,""text"":""/ai goal gather Wood 5"",""ago_s"":80,""state"":""\uBC1B\uC74C""},""host_orders_open"":[{""id"":1,""text"":""@ChatGPT \uB098\uBB34 \u002210\u0022\uAC1C"",""ago_s"":200,""state"":""\uB9C9\uD798"",""note"":""store Wood base \uB9C9\uD798(\uACC4\uD68D 1/2\uB2E8\uACC4)""}],""last_decision"":{""report"":3,""ago_s"":45,""what"":""set gather Wood 10 \u2192 store Wood base, \uD638\uC2A4\uD2B8 \uC9C0\uC2DC follow \u2014 \u0022\uB098\uBB34\u0022 \uBD80\uD0C1""},""why_ended"":""\uC644\uB8CC \u00B7 \uBC29\uAE08 \u2014 \uC694\uCCAD \uC218\uB7C9 \uD655\uBCF4 \u002210/10\u0022"",";
-    const string G13 = @"""goal"":{""source"":""llm:gpt#4"",""now"":true},""last_ended"":{""source"":""llm:gpt#3"",""text"":""gather CopperOre 5"",""ago_s"":40,""orders"":[1]},""goal_now"":{""text"":""\uB098\uBB34(Wood) 10\uAC1C \uBAA8\uC73C\uAE30"",""by"":""me"",""for_s"":39,""mode"":"""",""second"":"""",""where"":"""",""count"":10,""max_count"":30,""max_order"":1},""step"":{""count_is"":""total"",""count"":10,""have"":7,""bag"":5,""chests"":2,""broken"":1,""left"":3,""close"":false,""over"":0,""more"":""on""},""recent_ended"":[{""do"":""craft"",""item"":""WoodHelm"",""count"":1,""count_is"":""total"",""end"":""blocked"",""by"":null,""got"":0,""have_then"":0,""have_now"":0,""ago_s"":10,""orders"":[],""over"":null,""more_stop"":""heal""},{""do"":""gather"",""item"":""Wood"",""count"":10,""count_is"":""more"",""end"":""replaced"",""by"":""craft WoodHelm 1"",""got"":null,""have_then"":null,""have_now"":14,""ago_s"":20,""orders"":[],""over"":4,""more_stop"":""bag""},{""do"":""gather"",""item"":""CopperOre"",""count"":5,""count_is"":""total"",""end"":""completed"",""by"":null,""got"":6,""have_then"":6,""have_now"":9,""ago_s"":100,""orders"":[1]}],""extra"":[{""item"":""Stone"",""count"":5,""have"":0,""filled"":false,""why"":""""}],""plan"":{""step"":1,""of"":3,""now"":""gather Wood 10"",""next"":[""store Wood base"",""home""]},""plan_dropped"":{""from"":""plan"",""by_report"":3,""steps"":[""take Wood 10 base (\uBE60\uC9C8 \uB54C 6\uAC1C \uAEBC\uB0C4)"",""home""]},""plan_max"":0,""host_order"":{""id"":2,""text"":""/ai goal gather Wood 5"",""ago_s"":80,""state"":""\uBC1B\uC74C""},""host_orders_open"":[{""id"":1,""text"":""@ChatGPT \uB098\uBB34 \u002210\u0022\uAC1C"",""ago_s"":200,""state"":""\uB530\uB984"",""note"":""\uB098\uBB34 \uBAA8\uC744\uAC8C""}],""last_decision"":{""report"":3,""ago_s"":45,""what"":""set gather Wood 10 \u2192 store Wood base, \uD638\uC2A4\uD2B8 \uC9C0\uC2DC follow \u2014 \u0022\uB098\uBB34\u0022 \uBD80\uD0C1""},""why_ended"":""\uB2E4\uB978 \uBAA9\uD45C\uB85C \uBC14\uB01C \u00B7 \uBC29\uAE08 \u2014 \uC0C8 \uBAA9\uD45C: \uB098\uBB34(Wood) 10\uAC1C \uBAA8\uC73C\uAE30"",";
-    const string G14 = @"""goal"":{""source"":""llm:gpt#4"",""now"":true},""goal_now"":{""text"":""\uB098\uBB34(Wood) 10\uAC1C \uBAA8\uC73C\uAE30"",""by"":""me"",""for_s"":39,""mode"":"""",""second"":"""",""where"":"""",""count"":10,""max_count"":30,""max_order"":1},""step"":{""count_is"":""total"",""count"":10,""have"":7,""bag"":5,""chests"":2,""broken"":1,""left"":3,""close"":false,""over"":0,""more"":""on""},""recent_ended"":[{""do"":""craft"",""item"":""WoodHelm"",""count"":1,""count_is"":""total"",""end"":""blocked"",""by"":null,""got"":0,""have_then"":0,""have_now"":0,""ago_s"":10,""orders"":[],""over"":null,""more_stop"":""heal""},{""do"":""gather"",""item"":""Wood"",""count"":10,""count_is"":""more"",""end"":""replaced"",""by"":""craft WoodHelm 1"",""got"":null,""have_then"":null,""have_now"":14,""ago_s"":20,""orders"":[],""over"":4,""more_stop"":""bag""},{""do"":""gather"",""item"":""CopperOre"",""count"":5,""count_is"":""total"",""end"":""completed"",""by"":null,""got"":6,""have_then"":6,""have_now"":9,""ago_s"":100,""orders"":[1]}],""extra"":[{""item"":""Stone"",""count"":5,""have"":0,""filled"":false,""why"":""""}],""plan"":{""step"":1,""of"":3,""now"":""gather Wood 10"",""next"":[""store Wood base"",""home""]},""plan_dropped"":{""from"":""plan"",""by_report"":3,""steps"":[""take Wood 10 base (\uBE60\uC9C8 \uB54C 6\uAC1C \uAEBC\uB0C4)"",""home""]},""plan_max"":0,""host_order"":{""id"":2,""text"":""/ai goal gather Wood 5"",""ago_s"":80,""state"":""\uBC1B\uC74C""},""host_orders_open"":[{""id"":1,""text"":""@ChatGPT \uB098\uBB34 \u002210\u0022\uAC1C"",""ago_s"":200,""state"":""\uB530\uB984"",""note"":""\uB098\uBB34 \uBAA8\uC744\uAC8C""}],""last_decision"":{""report"":3,""ago_s"":45,""what"":""set gather Wood 10 \u2192 store Wood base, \uD638\uC2A4\uD2B8 \uC9C0\uC2DC follow \u2014 \u0022\uB098\uBB34\u0022 \uBD80\uD0C1""},""why_ended"":""\uB2E4\uB978 \uBAA9\uD45C\uB85C \uBC14\uB01C \u00B7 \uBC29\uAE08 \u2014 \uAC19\uC740 \uBAA9\uD45C\uB97C \uB2E4\uC2DC \uBC1B\uC74C"",";
 }

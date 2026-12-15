@@ -33,6 +33,8 @@ public static class BaseStationSyncTests
         TestFirstRepairBoardSuppression();
         TestClassificationDeferredSafety();
         TestBoardOnlyCraftStationPlanShortAndTeardown();
+        TestReportStateSharingAndLifecycle();
+        TestB3ReportSlotSyncAndLifecycle();
         TestWiring();
     }
 
@@ -461,5 +463,134 @@ public static class BaseStationSyncTests
 
         Program.Check(syncOk && cookDbOk && stockOk && shareOk && consumersOk && maintOk,
             $"BSTN-wiring. sync={syncOk} cookDb={cookDbOk} stock={stockOk} share={shareOk} consumers={consumersOk} maint={maintOk}");
+    }
+
+    static void TestReportStateSharingAndLifecycle()
+    {
+        const long T0 = 50_000_000;
+        string k = "station:Furnace@2,1";
+        var board = new ShareBoard();
+        var st = new BaseStationState();
+        var bench = Scan("WoodenWorkBench", -1, 0, T0);
+
+        // 1) Presence-only scan creates BaseStationRow with ReportState == null (unknown).
+        AIBaseStationSync.Apply(board, st, Main, new List<BoardStation> { Scan("Furnace", 2, 1, T0, process: true), bench }, true, (x, y) => true, BaseOf, T0, settled: true);
+        bool initiallyUnknown = !AIBaseStationSync.TryGetReportState(board, st, k, BaseOf, out _);
+
+        // 2) RecordReportState rejects StateMs <= 0 (never substitutes SeenMs) and non-Process/outside-base.
+        bool rejectNoStateMs = !AIBaseStationSync.RecordReportState(board, st, new BoardStation { Key = k, Kind = "Furnace", X = 2, Y = 1, Process = true, StateKnown = true, StateMs = 0, SeenMs = T0 + 1000, OutputItem = "CopperBar", OutputN = 2 }, BaseOf);
+        bool rejectOutside = !AIBaseStationSync.RecordReportState(board, st, new BoardStation { Key = "station:Furnace@50,50", Kind = "Furnace", X = 50, Y = 50, Process = true, StateKnown = true, StateMs = T0 + 1000 }, BaseOf);
+        bool rejectButton = !AIBaseStationSync.RecordReportState(board, st, new BoardStation { Key = "station:WoodenWorkBench@-1,0", Kind = "WoodenWorkBench", X = -1, Y = 0, Process = false, StateKnown = true, StateMs = T0 + 1000 }, BaseOf);
+
+        // 3) Valid direct read stores ReportState without touching ShareBoard.Stations or Missed; older read cannot overwrite newer.
+        st.Row(k).Missed = 1;
+        bool okNew = AIBaseStationSync.RecordReportState(board, st, new BoardStation
+        {
+            Key = k, Kind = "Furnace", X = 2, Y = 1, Process = true, StateKnown = true, StateMs = T0 + 3000,
+            SeenBy = "Gemini", InputItem = "CopperOre", InputN = 10, OutputItem = "CopperBar", OutputN = 4, Coming = 2, Left = 7f,
+        }, BaseOf);
+        bool rejectOlder = !AIBaseStationSync.RecordReportState(board, st, new BoardStation
+        {
+            Key = k, Kind = "Furnace", X = 2, Y = 1, Process = true, StateKnown = true, StateMs = T0 + 2000,
+            InputItem = "CopperOre", InputN = 5, OutputItem = "CopperBar", OutputN = 1, Coming = 1, Left = 4f,
+        }, BaseOf);
+        bool gotShared = AIBaseStationSync.TryGetReportState(board, st, k, BaseOf, out var snap);
+        bool boardNotMutated = !board.Stations[k].StateKnown && st.Row(k).Missed == 1 && snap.SeenBy == "" && snap.OutputN == 4 && snap.StateMs == T0 + 3000;
+
+        // 4) Row recreation in normal Apply and classificationDeferred Apply inherits ReportState; unloaded keeps it.
+        AIBaseStationSync.Apply(board, st, Main, new List<BoardStation> { Scan("Furnace", 2, 1, T0 + 5000, process: true), bench }, true, (x, y) => true, BaseOf, T0 + 5000, settled: true);
+        bool afterApply = AIBaseStationSync.TryGetReportState(board, st, k, BaseOf, out var snapAfterApply) && snapAfterApply.OutputN == 4 && snapAfterApply.StateMs == T0 + 3000;
+        AIBaseStationSync.Apply(board, st, Main, new List<BoardStation> { Scan("Furnace", 2, 1, T0 + 6000, process: true) }, true, (x, y) => true, BaseOf, T0 + 6000, settled: true, classificationDeferred: true);
+        bool afterDeferred = AIBaseStationSync.TryGetReportState(board, st, k, BaseOf, out var snapDeferred) && snapDeferred.OutputN == 4;
+        AIBaseStationSync.Apply(board, st, Main, new List<BoardStation>(), false, (x, y) => true, BaseOf, T0 + 7000, settled: false);
+        bool afterUnloaded = AIBaseStationSync.TryGetReportState(board, st, k, BaseOf, out var snapUnl) && snapUnl.OutputN == 4;
+
+        // 5) Demolition (2 misses -> MarkGone + Remove) followed by rebuild at same tile does NOT reuse old ReportState.
+        AIBaseStationSync.Apply(board, st, Main, new List<BoardStation> { bench }, true, (x, y) => true, BaseOf, T0 + 9000, settled: true);
+        AIBaseStationSync.Apply(board, st, Main, new List<BoardStation> { bench }, true, (x, y) => true, BaseOf, T0 + 11_000, settled: true);
+        bool goneDrops = !AIBaseStationSync.TryGetReportState(board, st, k, BaseOf, out _);
+        AIBaseStationSync.Apply(board, st, Main, new List<BoardStation> { Scan("Furnace", 2, 1, T0 + 13_000, process: true), bench }, true, (x, y) => true, BaseOf, T0 + 13_000, settled: true);
+        bool rebuildUnknown = !AIBaseStationSync.TryGetReportState(board, st, k, BaseOf, out _);
+
+        // 6) Prune (leaving base) and Clear do NOT reuse old ReportState.
+        AIBaseStationSync.RecordReportState(board, st, new BoardStation { Key = k, Kind = "Furnace", X = 2, Y = 1, Process = true, StateKnown = true, StateMs = T0 + 14_000, OutputItem = "CopperBar", OutputN = 3 }, BaseOf);
+        bool beforePrune = AIBaseStationSync.TryGetReportState(board, st, k, BaseOf, out _);
+        AIBaseStationSync.Prune(board, st, (x, y) => null);
+        bool afterPrune = !AIBaseStationSync.TryGetReportState(board, st, k, BaseOf, out _);
+        AIBaseStationSync.Apply(board, st, Main, new List<BoardStation> { Scan("Furnace", 2, 1, T0 + 15_000, process: true) }, true, (x, y) => true, BaseOf, T0 + 15_000, settled: true);
+        AIBaseStationSync.RecordReportState(board, st, new BoardStation { Key = k, Kind = "Furnace", X = 2, Y = 1, Process = true, StateKnown = true, StateMs = T0 + 16_000, OutputItem = "CopperBar", OutputN = 1 }, BaseOf);
+        st.Clear();
+        bool afterClear = !AIBaseStationSync.TryGetReportState(board, st, k, BaseOf, out _);
+
+        Program.Check(initiallyUnknown && rejectNoStateMs && rejectOutside && rejectButton
+            && okNew && rejectOlder && gotShared && boardNotMutated
+            && afterApply && afterDeferred && afterUnloaded
+            && goneDrops && rebuildUnknown && beforePrune && afterPrune && afterClear,
+            "BSTN-B2-report-state. ReportState rejects StateMs<=0/older/outside, keeps ShareBoard.Stations/Missed clean, inherits across Apply/deferred/unloaded, and never reuses after demolish/Prune/Clear");
+    }
+
+    static void TestB3ReportSlotSyncAndLifecycle()
+    {
+        const long T0 = 90_000_000;
+        string k = "station:Furnace@2,1";
+        string kNew = "station:Furnace@4,1";
+        var board = new ShareBoard();
+        var st = new BaseStationState();
+        var bench = Scan("WoodenWorkBench", -1, 0, T0);
+
+        // 1) Report 1 (due + loaded): presence Apply then ApplyReportStates(markFresh:true, existingOnly:false).
+        AIBaseStationSync.BeginReportRead(st);
+        AIBaseStationSync.Apply(board, st, Main, new List<BoardStation> { Scan("Furnace", 2, 1, T0, process: true), bench }, true, (x, y) => true, BaseOf, T0, settled: true);
+        int rec1 = AIBaseStationSync.ApplyReportStates(board, st, Main, new List<BoardStation>
+        {
+            new BoardStation { Key = k, Kind = "Furnace", X = 2, Y = 1, Process = true, StateKnown = true, StateMs = T0, InputItem = "CopperOre", InputN = 10, OutputItem = "CopperBar", OutputN = 4, ComingItem = "CopperBar", Coming = 2, Left = 7f },
+        }, BaseOf, markFresh: true, existingOnly: false);
+        bool r1Ok = rec1 == 1
+            && AIBaseStationSync.TryGetReportState(board, st, k, BaseOf, out var s1, out bool f1)
+            && f1 && s1.OutputN == 4 && s1.Coming == 2 && s1.ComingItem == "CopperBar" && s1.StateMs == T0
+            && !board.Stations[k].StateKnown;
+
+        // 2) Report 2 within 2s (NOT due, loaded, teammate put/took): existingOnly:true updates known key without touching Missed or adding unknown keys.
+        st.Row(k).Missed = 1;
+        AIBaseStationSync.BeginReportRead(st);
+        int rec2 = AIBaseStationSync.ApplyReportStates(board, st, Main, new List<BoardStation>
+        {
+            new BoardStation { Key = k, Kind = "Furnace", X = 2, Y = 1, Process = true, StateKnown = true, StateMs = T0 + 800, InputItem = "CopperOre", InputN = 25, OutputItem = "CopperBar", OutputN = 1, ComingItem = "CopperBar", Coming = 5, Left = 19f },
+            new BoardStation { Key = kNew, Kind = "Furnace", X = 4, Y = 1, Process = true, StateKnown = true, StateMs = T0 + 800, OutputItem = "CopperBar", OutputN = 2 },
+        }, BaseOf, markFresh: true, existingOnly: true);
+        bool r2Ok = rec2 == 1
+            && AIBaseStationSync.TryGetReportState(board, st, k, BaseOf, out var s2, out bool f2)
+            && f2 && s2.OutputN == 1 && s2.Coming == 5 && s2.StateMs == T0 + 800
+            && st.Row(k).Missed == 1 && !board.Stations[k].StateKnown
+            && !AIBaseStationSync.TryGetReportState(board, st, kNew, BaseOf, out _, out _);
+
+        // 3) Report 3 after unload (no ApplyReportStates): keeps last read (1+5, StateMs T0+800) with freshRead=false.
+        AIBaseStationSync.BeginReportRead(st);
+        bool r3Ok = AIBaseStationSync.TryGetReportState(board, st, k, BaseOf, out var s3, out bool f3)
+            && !f3 && s3.OutputN == 1 && s3.Coming == 5 && s3.StateMs == T0 + 800;
+
+        // 4) Non-report tick read (markFresh:false) updates ReportState without marking LastReportFreshKeys.
+        int recTick = AIBaseStationSync.ApplyReportStates(board, st, Main, new List<BoardStation>
+        {
+            new BoardStation { Key = k, Kind = "Furnace", X = 2, Y = 1, Process = true, StateKnown = true, StateMs = T0 + 3000, InputItem = "CopperOre", InputN = 20, OutputItem = "CopperBar", OutputN = 2, ComingItem = "CopperBar", Coming = 4, Left = 15f },
+        }, BaseOf, markFresh: false, existingOnly: false);
+        bool tickOk = recTick == 1
+            && AIBaseStationSync.TryGetReportState(board, st, k, BaseOf, out var sTick, out bool fTick)
+            && !fTick && sTick.OutputN == 2 && sTick.Coming == 4 && sTick.StateMs == T0 + 3000;
+
+        // 5) Reload report replaces old snapshot and marks freshRead=true; demolition removes it and clears fresh flag.
+        AIBaseStationSync.BeginReportRead(st);
+        AIBaseStationSync.ApplyReportStates(board, st, Main, new List<BoardStation>
+        {
+            new BoardStation { Key = k, Kind = "Furnace", X = 2, Y = 1, Process = true, StateKnown = true, StateMs = T0 + 5000, OutputItem = "CopperBar", OutputN = 6, Coming = 0, Left = -1f },
+        }, BaseOf, markFresh: true, existingOnly: false);
+        bool r5Ok = AIBaseStationSync.TryGetReportState(board, st, k, BaseOf, out var s5, out bool f5)
+            && f5 && s5.OutputN == 6 && s5.Coming == 0 && s5.StateMs == T0 + 5000;
+        AIBaseStationSync.Apply(board, st, Main, new List<BoardStation> { bench }, true, (x, y) => true, BaseOf, T0 + 7000, settled: true);
+        AIBaseStationSync.Apply(board, st, Main, new List<BoardStation> { bench }, true, (x, y) => true, BaseOf, T0 + 9000, settled: true);
+        bool goneOk = !AIBaseStationSync.TryGetReportState(board, st, k, BaseOf, out _, out bool fGone) && !fGone && !st.LastReportFreshKeys.Contains(k);
+
+        Program.Check(r1Ok && r2Ok && r3Ok && tickOk && r5Ok && goneOk,
+            $"BSTN-B3-slot-sync. r1={r1Ok} r2={r2Ok} r3={r3Ok} tick={tickOk} r5={r5Ok} gone={goneOk}");
     }
 }

@@ -344,7 +344,6 @@ public static partial class AIShare
         foreach (var c in chests) if (ChestKey(world, c, out _, out int x, out int y) && SortFullAt(world, x, y)) return true;
         return false;
     }
-    public static bool QuickStackOffAt(World world, int x, int y) => SortFullAt(world, x, y);
 
     // the world was left (ChestSortClear's line): the frame cache, the said overflows, the host stores
     private static void StoreRouteClear() { _roledAt.Clear(); _overSaid.Clear(); _hostStore.Clear(); }

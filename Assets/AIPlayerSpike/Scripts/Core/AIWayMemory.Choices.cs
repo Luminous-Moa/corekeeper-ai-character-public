@@ -39,14 +39,14 @@ public sealed partial class AIWayMemory
         && (where.StartsWith("line:", StringComparison.Ordinal) || where.StartsWith("plan:", StringComparison.Ordinal)
             || where.StartsWith("station:", StringComparison.Ordinal) || where.StartsWith("pot:", StringComparison.Ordinal)
             || where.StartsWith("chest:", StringComparison.Ordinal) || where.StartsWith("ore:", StringComparison.Ordinal)
-            || where.StartsWith("water:", StringComparison.Ordinal));
+            || where.StartsWith("boss:", StringComparison.Ordinal) || where.StartsWith("water:", StringComparison.Ordinal));
 
     public static bool IsGoalDesignated(GoalKind goalKind, string goalWhere, string candKind, string candKey, bool progress, bool digOut, int exploreDig, bool lifeMatchesGoal, WalkTargetKind walkTarget)
     {
         bool plainDig = candKind == "dig" && !digOut && exploreDig == 0;
         bool chestWalk = walkTarget == WalkTargetKind.Chest;
         if (goalKind == GoalKind.Follow) return candKind == "follow" && progress;
-        if (goalKind == GoalKind.Goto || goalKind == GoalKind.Home || goalKind == GoalKind.Grave)
+        if (goalKind == GoalKind.Goto || goalKind == GoalKind.Home || goalKind == GoalKind.Grave || goalKind == GoalKind.Hunt)
             return progress && (candKind == "grave" || plainDig);
         if (goalKind == GoalKind.Farm)
             return HasFarmCoordWhere(goalWhere) && progress && (candKind == "farm" || candKind == "farmwait" || candKind == "root" || (plainDig && !chestWalk));

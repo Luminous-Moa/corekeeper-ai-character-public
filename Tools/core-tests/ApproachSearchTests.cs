@@ -31,5 +31,74 @@ public static class ApproachSearchTests
         try { AIApproachSearch.FirstOfThree<int, object>(stands, Throw, out _, out _); }
         catch (InvalidOperationException e) { propagated = ReferenceEquals(e, expected); }
         Program.Check(propagated, "approach: attempt exceptions propagate unchanged");
+
+        // Accept filter skips rejected partial plans (ShutLeg / noCloser / nearFront / !FrontAtEdge) and selects next usable stand;
+        // all-rejected returns null while preserving rejectWhy and unseenBlocked/anyCapped.
+        var badPlans = new[]
+        {
+            (name: "ShutLeg", partial: true, shutLeg: true, noCloser: false, frontAtEdge: true, nearFront: false, unseen: false, words: "막다른 구역"),
+            (name: "noCloser", partial: true, shutLeg: false, noCloser: true, frontAtEdge: true, nearFront: false, unseen: false, words: "물 막힘"),
+            (name: "nearFront", partial: true, shutLeg: false, noCloser: false, frontAtEdge: true, nearFront: true, unseen: true, words: "앞길 미관측"),
+            (name: "!FrontAtEdge", partial: true, shutLeg: false, noCloser: false, frontAtEdge: false, nearFront: false, unseen: true, words: "창 안 끝"),
+        };
+        var goodPlans = new[]
+        {
+            (name: "full", partial: false, shutLeg: false, noCloser: false, frontAtEdge: false, nearFront: false, unseen: false, words: ""),
+            (name: "edge-clean", partial: true, shutLeg: false, noCloser: false, frontAtEdge: true, nearFront: false, unseen: false, words: ""),
+        };
+        bool AcceptPlan((string name, bool partial, bool shutLeg, bool noCloser, bool frontAtEdge, bool nearFront, bool unseen, string words) p)
+            => AIDestApproachRules.CanUseApproachRoute(true, p.partial, p.shutLeg, p.noCloser, p.frontAtEdge, p.nearFront);
+        string RejectWhy((string name, bool partial, bool shutLeg, bool noCloser, bool frontAtEdge, bool nearFront, bool unseen, string words) p, string fallback)
+            => AIDestApproachRules.FormatRouteRejectWhy(true, p.noCloser, p.shutLeg, p.words, fallback);
+
+        bool skipBadThenGoodOk = true;
+        foreach (var bad in badPlans)
+        {
+            foreach (var good in goodPlans)
+            {
+                var tried = new List<int>();
+                var r = AIApproachSearch.FirstOfThree<int, Box>(
+                    new[] { 1, 2, 3 },
+                    (int tile, out string note) =>
+                    {
+                        tried.Add(tile);
+                        note = "";
+                        return new Box(tile == 1 ? bad : good);
+                    },
+                    out int picked, out string pickedWhy,
+                    b => AcceptPlan(b.Plan),
+                    (b, fb) => RejectWhy(b.Plan, fb));
+                if (r == null || picked != 2 || !tried.SequenceEqual(new[] { 1, 2 }))
+                    skipBadThenGoodOk = false;
+            }
+        }
+        Program.Check(skipBadThenGoodOk, "approach: FirstOfThree skips rejected partial stand 1 (ShutLeg/noCloser/nearFront/!FrontAtEdge) and picks usable stand 2 (full/edge-clean)");
+
+        // All 3 stands rejected -> returns null, preserves reject reason and unseen/capped state.
+        var capTried = new List<int>();
+        var allBad = AIApproachSearch.FirstOfThreeCapped<int, Box>(
+            new[] { 11, 22, 33, 44 },
+            (int tile, out string note, out bool capped) =>
+            {
+                capTried.Add(tile);
+                note = "";
+                capped = false;
+                if (tile == 11) return new Box(badPlans[0]);
+                if (tile == 22) return new Box(badPlans[2]); // nearFront + unseen=true
+                return new Box(badPlans[1]); // noCloser
+            },
+            out int badStand, out string badWhy, out bool anyUnseen,
+            b => AcceptPlan(b.Plan),
+            (b, fb) => RejectWhy(b.Plan, fb),
+            b => b.Plan.unseen);
+        string expectedLastWhy = AIWayMemory.EnclosedWords("물 막힘");
+        Program.Check(allBad == null && capTried.SequenceEqual(new[] { 11, 22, 33 }) && badStand == 33 && badWhy == expectedLastWhy && anyUnseen,
+            $"approach: FirstOfThreeCapped with all 3 stands rejected returns null, keeps reject reason ('{badWhy}') and unseenBlocked ({anyUnseen})");
+    }
+
+    private sealed class Box
+    {
+        public readonly (string name, bool partial, bool shutLeg, bool noCloser, bool frontAtEdge, bool nearFront, bool unseen, string words) Plan;
+        public Box((string name, bool partial, bool shutLeg, bool noCloser, bool frontAtEdge, bool nearFront, bool unseen, string words) plan) { Plan = plan; }
     }
 }

@@ -11,7 +11,10 @@ internal static class TestCaptureInputs
         int x,
         int y,
         Entity? liveEntity = null,
-        SmeltView view = null)
+        SmeltView view = null,
+        bool inBase = false,
+        BoardStation baseState = null,
+        bool freshRead = false)
         => new AISmelt.Known
         {
             key = key,
@@ -19,6 +22,9 @@ internal static class TestCaptureInputs
             tile = new int2(x, y),
             live = liveEntity.HasValue ? new AISmelt.Live { entity = liveEntity.Value } : null,
             view = view,
+            inBase = inBase,
+            baseState = baseState,
+            freshRead = freshRead,
         };
 
     public static ReportFacts GearReportFacts(

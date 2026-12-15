@@ -188,7 +188,7 @@ public static partial class AISmelt
             }
             var stands = AICraft.StandTilesFor(w, p, new AIMemory.Station { id = x.id, tile = x.tile });
             var plan = AIApproach.FirstCached(w, p, stands, out _, out _);
-            if (plan != null) return x;
+            if (AIBrain.CanUseApproachPlan(plan)) return x;
         }
         return null;
     }
@@ -232,18 +232,19 @@ public static partial class AISmelt
             }
             var stands = AICraft.StandTilesFor(w, p, new AIMemory.Station { id = k.id, tile = k.tile });
             var plan = AIApproach.FirstCached(w, p, stands, out _, out string routeWhy);
+            bool usable = AIBrain.CanUseApproachPlan(plan);
             probe.Eligible = true;
             probe.DirectNamed = true;
             probe.HasAlternative = false;
             probe.CanActNow = false;
-            probe.RouteSteps = plan != null ? plan.path.Count : -1;
+            probe.RouteSteps = usable ? plan.path.Count : -1;
             probe.X = k.tile.x;
             probe.Y = k.tile.y;
             probe.Prefix = "가공 시설 접근";
             probe.TargetLabel = $"가공 시설 {k.id} ({k.tile.x},{k.tile.y})";
             probe.TargetKey = k.key;
             probe.StationId = k.id.ToString();
-            probe.RouteWhy = plan == null ? (routeWhy ?? "") : "";
+            probe.RouteWhy = usable ? "" : AIBrain.ApproachRouteRejectWhy(plan, routeWhy);
             return probe;
         }
 
@@ -280,24 +281,25 @@ public static partial class AISmelt
             }
             var stands = AICraft.StandTilesFor(w, p, new AIMemory.Station { id = x.id, tile = x.tile });
             var plan = AIApproach.FirstCached(w, p, stands, out _, out string routeWhy);
-            if (plan != null)
+            if (AIBrain.CanUseApproachPlan(plan))
             {
                 hasAlt = true;
                 if (firstRoutable == null) { firstRoutable = x; firstRoutableSteps = plan.path.Count; }
                 continue;
             }
             if (isExhausted != null && isExhausted(x.key)) continue;
+            string rejectWhy = AIBrain.ApproachRouteRejectWhy(plan, routeWhy);
             if (!string.IsNullOrEmpty(stickyTargetKey) && string.Equals(stickyTargetKey, x.key, StringComparison.Ordinal))
             {
-                stickyNoRoute = x; stickyWhy = routeWhy ?? "";
+                stickyNoRoute = x; stickyWhy = rejectWhy;
             }
             if (!string.IsNullOrEmpty(activeWhere) && string.Equals(activeWhere, x.key, StringComparison.Ordinal))
             {
-                pinnedNoRoute = x; pinnedWhy = routeWhy ?? "";
+                pinnedNoRoute = x; pinnedWhy = rejectWhy;
             }
             if (firstNoRoute == null)
             {
-                firstNoRoute = x; firstWhy = routeWhy ?? "";
+                firstNoRoute = x; firstWhy = rejectWhy;
             }
         }
 
@@ -370,6 +372,11 @@ public static partial class AISmelt
         confirmedShort = g.mode == "put" && IsPutConfirmedShort(w, p, k, g, put, out shortWhy);
         var stands = AICraft.StandTilesFor(w, p, new AIMemory.Station { id = k.id, tile = k.tile });
         var plan = !confirmedShort ? AIApproach.FirstCached(w, p, stands, out st, out why) : null;
+        if (!AIBrain.CanUseApproachPlan(plan))
+        {
+            why = AIBrain.ApproachRouteRejectWhy(plan, why);
+            plan = null;
+        }
         if ((confirmedShort || plan == null) && !g.whereExplicit && !g.byCode)
         {
             var excluded = skipKeys != null ? new HashSet<string>(skipKeys, StringComparer.Ordinal) : new HashSet<string>(StringComparer.Ordinal);
@@ -383,6 +390,11 @@ public static partial class AISmelt
                 {
                     stands = AICraft.StandTilesFor(w, p, new AIMemory.Station { id = k.id, tile = k.tile });
                     plan = AIApproach.FirstCached(w, p, stands, out st, out why);
+                    if (!AIBrain.CanUseApproachPlan(plan))
+                    {
+                        why = AIBrain.ApproachRouteRejectWhy(plan, why);
+                        plan = null;
+                    }
                 }
             }
         }

@@ -71,6 +71,7 @@ public static partial class AIBase
         public int chestVer = AIStamp.Next();                   // 기지 자원 동기화 (review-indep 2, G-6a-1): a new stamp at every change of this member's chest memory and for every new state (KnownChests' cache key; never reused)
         // the last chest errand that did not end done: its chest, its words, the goal it started under, whether it ended failed (not only cut)
         public bool errandFailHas, errandFailed, errandFailUnseen; public int2 errandFailTile; public string errandFailWhy = "", errandFailKey = ""; public AIGoal errandFailGoal; public ErrandFailKind errandFailKind;
+        public int2 lookedTile; public long lookedUnix;   // the chest this member's last look goal opened and when (0: none)
         public readonly PrepChestMark prepChest = new PrepChestMark();   // the chest the store goal's chest preparation took out
     }
     // Records the last failed or interrupted chest errand bound to the goal, chest tile, errand key, and structured unseen-terrain flag.
@@ -112,6 +113,14 @@ public static partial class AIBase
         S.errandFailGoal = null;
         S.errandFailKind = ErrandFailKind.None;
         return true;
+    }
+    // The chest this member's look goal just opened: the report says its line even when the chest list is area lines or the team
+    // table shows the chest (AIReportStock.ChestLines). One at a time: the next look's chest replaces it.
+    internal static void NoteLooked(int2 tile, long unix) { S.lookedTile = tile; S.lookedUnix = unix; }
+    internal static bool JustLooked(long nowUnix, out int2 tile)
+    {
+        tile = S.lookedTile;
+        return AIChestPointRules.JustLookedLive(S.lookedUnix, nowUnix);
     }
     // a take finished (TakeSkill): the chest preparation's when it is the stored chest take row offered under this goal
     internal static void TakeDone(string key, ObjectID item, int got) => S.prepChest.Took(AIBrain.Goal, key, item.ToString(), got, AIPlayerSpikeMod.WorldId);
@@ -1053,7 +1062,7 @@ public static partial class AIBase
             bool baseWords = AIInventory.IsBaseWhere(g.where);
             if (StoreAwayFromBase(g, pos))
             {
-                if (BaseStand(server, player, out int2 stand) && AIBrain.PlanC(server, player, stand, out _) != null)
+                if (BaseStand(server, player, out int2 stand) && AIBrain.CanUseApproachPlan(AIBrain.PlanC(server, player, stand, out _)))
                     return true;
                 return false;
             }
@@ -1078,8 +1087,8 @@ public static partial class AIBase
                 {
                     if (!StoredChestOk(c, ci)) continue;
                     if (InViewChest(inView, c)) return true;
-                    AIInventory.ErrandRoute(server, player, c, out int steps, recordFound: false);
-                    if (steps >= 0) return true;
+                    var stands = AIInventory.ChestStands(server, player, c, out _);
+                    if (AIBrain.CanUseApproachPlan(AIApproach.FirstCached(server, player, stands, out _, out _))) return true;
                 }
             }
             return false;
@@ -1113,8 +1122,7 @@ public static partial class AIBase
                     {
                         var edgeH = AIPlaceGoal.DigEdge(plan);
                         var homeEdgeOk = edgeH.ConvertAll(q => new int2(q.t.x, q.t.y));
-                        var homeWalk = AIApproach.WalkCandidate(st, "기지", true,
-                            $"기지로 가기 — 기지 {BaseText}, 여기서 {bd:F0}칸. 아는 길 {plan.path.Count}칸{(plan.walls.Count > 0 ? $", 부술 {plan.BlockSummary()}" : ", 부술 벽 0개")}{(AIPlaceGoal.DoorsOn(plan) is string dr ? ", " + dr : "")}, 예상 약 {plan.EstimatedSeconds:F0}초.{AIPlaceGoal.EdgeText(plan, edgeH)} 기지 옆 ({st.x},{st.y})에 서면 끝.{(g.kind == GoalKind.Store ? " 넣기는 본 기지 범위에 들어가면 따로." : "")}");
+                        var homeWalk = AIApproach.WalkCandidate(st, "기지", true);
                         homeWalk.digEdgeOk = homeEdgeOk;
                         res.Add(homeWalk);
                     }
@@ -1142,7 +1150,6 @@ public static partial class AIBase
                 // Every remembered chest is shared (2026-11-08). Any seen chest is offered with its real owner and place (review-2 N1);
                 // a base-words store keeps to the main base's range (StoreChestFor → AIInventory.BaseWhereChest, 보관base-통합 A8: no stand
                 // at the core first — AIInventory.AtBaseFor, the one gate, is open for a store)
-                bool atBase = ArrivedAtBase(server, player);
                 bool baseWords = AIInventory.IsBaseWhere(g.where);
                 // 상자-후보-기지밖 (2026-11-25, 사용자 결정): sorting on — a store naming no chest or area offers no chest outside every world
                 // base (main base, outposts: AIChestSort.StoreChestOffered), in view or remembered. Off: nothing read here (as before)
@@ -1173,13 +1180,11 @@ public static partial class AIBase
                     var best = inA[0]; foreach (var x in inA) if (x.c.dist < best.c.dist) best = x;
                     offered.Add((best, a));
                 }
-                foreach (var (x, area) in offered)
+                foreach (var (x, _) in offered)
                 {
-                    var c = x.c; var m = x.m;
+                    var c = x.c;
                     n++;
-                    string place = baseWords ? "본 기지 범위의 보이는" : atBase ? "기지에서 보이는" : "기지 밖(지금 기지에 있지 않음)";   // 보관base-통합 A9
-                    res.Add(new AICandidate { kind = "store", key = "store:" + c.entity.Index, entity = c.entity, tile = AIBody.TileOf(c.pos), itemId = g.item, progress = true,
-                        desc = $"상자에 넣기 — {place} 상자 {c.id} ({c.pos.x:F0},{c.pos.z:F0}) {c.dist:F1}칸.{(area != null ? $" 생활 보관 트리 첫 단계의 {area.id} 구역(기억 상자 {area.items.Count}개)에서 지금 보이고 넣을 수 있어 보이는 가장 가까운 것(다른 상자는 생활 보관에서 그 구역을 골라 고름)." : "")} {(m.openedUnix == 0 ? "안은 아직 못 봄." : $"{ContentsWhen(m)} 빈 칸 {m.free}/{m.slots}, 든 것 {ItemsText(m.items)}.")} 가방에서 넣을 것: {StorableText(bag)}({(g.item != ObjectID.None ? "이 품목만" : "도구·무기·음식·제작대·횃불은 가방에 둠")}). 옆으로 가서 열고 한 칸씩 넣음, 자리가 없으면 거기서 멈춤." });
+                    res.Add(new AICandidate { kind = "store", key = "store:" + c.entity.Index, entity = c.entity, tile = AIBody.TileOf(c.pos), itemId = g.item, progress = true });
                 }
                 // a base chest the AI remembers (that may have room) but cannot see from here: walk next to it
                 int routeTries = 0;
@@ -1199,11 +1204,8 @@ public static partial class AIBase
                         if (AIChestWay.Reaches(plan)) AIChestWay.Found(m.tile);   // a way to the chest itself (a first leg is no proof)
                         string k = $"dig:{st.x},{st.y}";
                         if (k == curKey) { n++; break; }
-                        var wv = AIWayLayer.Facts.FromPlan(plan, Time.realtimeSinceStartup);
-                        string routeWords = wv.HasValue ? WayWords.Describe(wv.Value) : $"아는 길 {plan.path.Count}칸";
-                        string planNoneNote = designated ? AIWayLayer.Memory.InRangePlanNoneNote(m.tile) : "";
-                        res.Add(AIApproach.WalkCandidate(st, $"기억한 상자 {m.id}", true,
-                            $"기억한 상자로 가기 — {ChestText(m, pos)}(지금은 화면 밖). {routeWords}.{(planNoneNote != "" ? " " + planNoneNote + "." : "")} 옆 칸 ({st.x},{st.y})에 서면 끝(넣기는 따로).", WalkTargetKind.Chest));
+                        if (designated) AIWayLayer.Memory.InRangePlanNone(m.tile);   // the read of the way memory (it lets a checked record go)
+                        res.Add(AIApproach.WalkCandidate(st, $"기억한 상자 {m.id}", true, WalkTargetKind.Chest));
                         n++;
                         break;
                     }
@@ -1272,8 +1274,7 @@ public static partial class AIBase
         {
             string k = $"take:{v.entity.Index}:{id}";
             if (k == curKey) { note?.Invoke(true, ""); return false; }
-            res.Add(new AICandidate { kind = "take", key = k, entity = v.entity, tile = c.tile, itemId = id, itemCount = take, progress = progress,
-                desc = $"상자에서 꺼내기 — {id} {take}개, 상자 {c.id} ({c.tile.x},{c.tile.y}) {v.dist:F1}칸({ContentsWhen(c)} {has}개). 까닭: {why}. 옆으로 가서 열고 꺼냄." });
+            res.Add(new AICandidate { kind = "take", key = k, entity = v.entity, tile = c.tile, itemId = id, itemCount = take, progress = progress });
             return true;
         }
         var stands = AICraft.StandTilesFor(server, player, new AIMemory.Station { id = c.id, tile = c.tile });
@@ -1284,9 +1285,8 @@ public static partial class AIBase
         string kd = $"dig:{st.x},{st.y}";
         if (kd == curKey) { note?.Invoke(true, ""); return false; }
         var same = res.Find(x => x.key == kd);
-        if (same != null) { same.desc += $" 이 상자에 {id}도 {has}개 있었음(까닭: {why})."; return true; }
-        res.Add(AIApproach.WalkCandidate(st, $"기억한 상자 {c.id}", progress,
-            $"기억한 상자로 가기 — {ChestText(c, pos)}(지금은 화면 밖이라 지금 상태는 모름). 거기서 {id} {take}개를 꺼낼 수 있음(까닭: {why}). 아는 길 {plan.path.Count}칸{(plan.walls.Count > 0 ? $", 부술 {plan.BlockSummary()}" : "")}, 예상 약 {plan.EstimatedSeconds:F0}초. 옆 칸 ({st.x},{st.y})에 서면 끝(꺼내기는 따로).", WalkTargetKind.Chest));
+        if (same != null) return true;
+        res.Add(AIApproach.WalkCandidate(st, $"기억한 상자 {c.id}", progress, WalkTargetKind.Chest));
         return true;
     }
 
@@ -1542,22 +1542,14 @@ public static class AIFood
         int h = o.hunger;
         if (h < 0) return res;
         var food = InBag(server, player);
-        var running = AIItems.RunningConditions(server, player);   // 사실 수정 2026-11-09: a running food effect is said on its eat option
         foreach (var f in food)
         {
             string k = $"eat:{f.id}";
             if (k == curKey) continue;
-            // No enemy within combat range here: the hunger facts lead. The healing "eat" option for the same item (offered
-            // while health is not full, e.g. when hunger below 25 lowers max health) gets this text instead of a copy, so
-            // it does not read as a healing choice with the hunger fact at the end (2026-11-04 실기 F2: at hunger 20 the
-            // model kept choosing "wait" 0.78 over that option 0.04).
-            // FINAL2 D_eatEffects (AIChoiceTails.EatHead): a healing food leads with what it does; the running effect is the
-            // option's last sentence (factTail, after the health / enemy facts AIBrain.ChoiceTails adds)
-            string d = $"{AIChoiceTails.EatHead(f.id.ToString(), f.hunger, f.heal, f.count)} 지금 배고픔 {h}/100: {Meaning(h)}. {Rule}. 먹는 데 약 0.5~1초, 그동안 하던 일은 멈춤(목표 일은 다시 골라야 이어짐)." + AIItems.OtherEffects(server, f.id, f.variation) + AIVitals.AteHarmText(f.id, Time.realtimeSinceStartup);
-            string tail = AIItems.RunningTail(server, player, f.id, f.variation, running);
+            // The healing "eat" option of the combat list for the same item stands for this one (no copy).
             var dup = combat.Find(c => c.key == k);
-            if (dup != null) { dup.desc = d; dup.factTail = tail; dup.healOverTime = AIItems.HealOverTime(server, f.id, f.variation); continue; }
-            res.Add(new AICandidate { kind = "eat", key = k, itemId = f.id, itemVariation = f.variation, healOverTime = AIItems.HealOverTime(server, f.id, f.variation), desc = d, factTail = tail });
+            if (dup != null) { dup.healOverTime = AIItems.HealOverTime(server, f.id, f.variation); continue; }
+            res.Add(new AICandidate { kind = "eat", key = k, itemId = f.id, itemVariation = f.variation, healOverTime = AIItems.HealOverTime(server, f.id, f.variation) });
         }
         {
             try { res.AddRange(AIBase.FoodTakeCandidates(server, player, o, curKey, $"현재 배고픔 {h}/100({Meaning(h)}), 가방의 먹거리 종류 {food.Count}개. 음식 비축을 더 꺼내거나 해당 상자로 이동할 수 있음.")); }
@@ -1759,7 +1751,8 @@ public class TakeSkill : AISkill
     private readonly AIWalkStep _walk = new AIWalkStep();
     private bool _sent;
     private float _sentAt;
-    private int _before, _expect;
+    private string _postedRun = "";
+    private int _before, _expect, _bagBeforeSend, _chestBeforeSend;
     private Dictionary<ObjectID, int> _invBefore;
     private int2 _tile;
     internal int PreRecordedWayId = -1;
@@ -1813,14 +1806,21 @@ public class TakeSkill : AISkill
                 left -= n;
             }
             _expect = _amount - left;
+            AIBody.InventoryCounts(server, player).TryGetValue(_item, out _bagBeforeSend);
+            _chestBeforeSend = has;
             _sent = true; _sentAt = now;
+            _postedRun = AIExperience.CurrentOpenRunId();
             return BodyInput.Idle;
         }
         var invNow = AIBody.InventoryCounts(server, player);
         invNow.TryGetValue(_item, out int c);
         if (c - _before >= _expect)
         {
-            AIBase.NoteOpened(server, _chest);
+            var opened = AIBase.NoteOpened(server, _chest);
+            int chestNow = 0;
+            if (opened != null && opened.items != null) opened.items.TryGetValue(_item, out chestNow);
+            if (_expect > 0 && opened != null && _chestBeforeSend - chestNow > 0 && c - _bagBeforeSend > 0)
+                AIExperience.ChestOk(_postedRun, "take", _item == ObjectID.None ? "" : _item.ToString(), opened?.tile ?? _tile);
             AIBase.TakeDone(Key, _item, c - _before);
             return Finish(SkillStatus.Done, $"상자에서 {_item} {c - _before}개 꺼냄 · 가방 {AIBody.InventoryDiff(_invBefore, invNow)}");
         }

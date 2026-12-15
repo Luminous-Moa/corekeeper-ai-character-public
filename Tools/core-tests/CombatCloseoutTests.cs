@@ -27,7 +27,7 @@ public static class CombatCloseoutTests
             Boss = boss,
             Facts = hit,
             OtherAttacks = AICombatScript.OtherAttacks(ks),
-            CommitKnown = AICombatCommit.Takes(name),
+            CommitKnown = AICombatCommit.Takes(name) || AICombatCommit.PureCharge(ks.Contains("charge"), ks.Contains("melee"), ks.Contains("jump") || ks.Contains("bossJump"), ks.Contains("range"), ks.Contains("touch"), boss, hit, AICombatScript.OtherAttacks(ks)),
             JumpTell = gm != null && ks.Contains("jump") ? JumpProfile.FromFacts(gm).Tell : 0f,
             RangeKnown = gm != null && RangeProfile.FromFacts(gm) != null && RangeProfile.FromFacts(gm).Straight,
         };
@@ -186,30 +186,45 @@ public static class CombatCloseoutTests
         Program.Check(dMAt == 240 && kMAt == "mortar" && dMFld == 120 && kMFld == "mortar" && d3058 >= 60,
             $"CCO C1 KindOneHit mortar preserved: at.kind==mortar {dMAt}({kMAt}), gm.mortar.damage {dMFld}({kMFld}), ShamanBoss 3058={d3058}");
 
-        // ---- 3. 돌진 분류: 3180 양성 1종 + 비-야수 9개 ID 음성 전수
-        var brute3180 = ThreatFromFacts(3180, 0, "MushroomBrute");
-        var brute3180Off = brute3180; brute3180Off.CommitKnown = false;
-        Program.Check(AICombatCommit.Takes("MushroomBrute") && AICombatScript.CommitOk(brute3180)
-            && AICombatHandoff.CategoryOf(new CombatCategoryIn { Mine = 1, Foe = brute3180, HasMelee = true }) == CombatFightCategory.Charge
-            && AICombatScript.Safety(new[] { brute3180 }, 0, true, P, out _) == CombatSafety.Ok
-            && !AICombatScript.CommitOk(brute3180Off)
-            && AICombatHandoff.CategoryOf(new CombatCategoryIn { Mine = 1, Foe = brute3180Off, HasMelee = true }) == CombatFightCategory.OtherKind,
-            "CCO C1 charge positive: 3180 MushroomBrute -> Takes -> CommitOk -> Charge (and OtherKind when CommitKnown=false)");
-
-        var nonBruteChargers = new (int id, string name)[]
+        // ---- 3. 돌진 분류: 순수 비-보스 돌진 3종(3180/3009/3152) Charge + 혼합 돌진 7종 OtherKind/Guess/GuessCharge
+        var pureChargers = new (int id, string name, bool capWindow)[]
         {
-            (3009, "MushroomEnemy"),
+            (3180, "MushroomBrute", true),
+            (3009, "MushroomEnemy", false),
+            (3152, "Mimite", false),
+        };
+        bool allPureOk = true; string badPure = "";
+        foreach (var pc in pureChargers)
+        {
+            var t = ThreatFromFacts(pc.id, 0, pc.name);
+            var tOff = t; tOff.CommitKnown = false;
+            var cat = AICombatHandoff.CategoryOf(new CombatCategoryIn { Mine = 1, Foe = t, HasMelee = true });
+            var catOff = AICombatHandoff.CategoryOf(new CombatCategoryIn { Mine = 1, Foe = tOff, HasMelee = true });
+            var sv = AICombatScript.Safety(new[] { t }, 0, true, P, out _);
+            var mk = AICombatMany.KindOf(t);
+            if (!AICombatCommit.Takes(pc.name) || AICombatCommit.HasCapWindow(pc.name) != pc.capWindow
+                || !AICombatScript.CommitOk(t) || cat != CombatFightCategory.Charge || sv != CombatSafety.Ok
+                || mk != ManyKind.Charge || AICombatMany.GuessCharge(t)
+                || AICombatScript.CommitOk(tOff) || catOff != CombatFightCategory.OtherKind)
+            {
+                allPureOk = false; badPure += $" {pc.id}:{pc.name}(cat={cat},sv={sv},mk={mk})";
+            }
+        }
+        Program.Check(pureChargers.Length == 3 && allPureOk,
+            $"CCO C1 pure chargers (3 IDs: 3180/3009/3152): Takes -> CommitOk -> Charge / ManyKind.Charge; HasCapWindow only on 3180{badPure}");
+
+        var mixedChargers = new (int id, string name)[]
+        {
             (3130, "BombScarab"),
             (3140, "DesertBrute"),
-            (3152, "Mimite"),
             (3181, "NatureCicadaEnemy"),
             (3182, "DesertCicadaEnemy"),
             (3188, "GoldenBombScarab"),
             (3191, "RobotMiner"),
             (3553, "VoidCavelingBrute"),
         };
-        bool all9Ok = true; string bad9 = "";
-        foreach (var nc in nonBruteChargers)
+        bool all7Ok = true; string bad7 = "";
+        foreach (var nc in mixedChargers)
         {
             var h = AIGameFacts.Monster(nc.id, 0, out var gm);
             bool hasCharge = gm != null && gm.attacks.Exists(a => a.kind == "charge");
@@ -219,12 +234,12 @@ public static class CombatCloseoutTests
             bool guessMany = AICombatScript.SingleGuessMany(1, t.Boss, sv);
             var catMany = AICombatHandoff.CategoryOf(new CombatCategoryIn { Mine = 1, Foe = t, HasMelee = true, ManyBody = guessMany });
             var mk = AICombatMany.KindOf(t);
-            if (h != GameFactsHit.Found || !hasCharge || AICombatCommit.Takes(nc.name) || AICombatScript.CommitOk(t) || cat != CombatFightCategory.OtherKind || sv != CombatSafety.Unsupported || !guessMany || catMany != CombatFightCategory.ManyRanged || mk != ManyKind.Guess)
+            if (h != GameFactsHit.Found || !hasCharge || AICombatCommit.Takes(nc.name) || AICombatScript.CommitOk(t) || cat != CombatFightCategory.OtherKind || sv != CombatSafety.Unsupported || !guessMany || catMany != CombatFightCategory.ManyRanged || mk != ManyKind.Guess || !AICombatMany.GuessCharge(t))
             {
-                all9Ok = false; bad9 += $" {nc.id}:{nc.name}(cat={cat},sv={sv},mk={mk})";
+                all7Ok = false; bad7 += $" {nc.id}:{nc.name}(cat={cat},sv={sv},mk={mk},gc={AICombatMany.GuessCharge(t)})";
             }
         }
-        Program.Check(nonBruteChargers.Length == 9 && all9Ok, $"CCO C1 non-brute chargers (9 IDs): all classify as OtherKind -> SingleGuessMany -> ManyRanged / ManyKind.Guess{bad9}");
+        Program.Check(mixedChargers.Length == 7 && all7Ok, $"CCO C1 mixed chargers (7 IDs): all classify as OtherKind -> SingleGuessMany -> ManyRanged / ManyKind.Guess + GuessCharge{bad7}");
 
         // ---- 4. 1:1 Guess (SingleGuessMany) + 도주/재시도 중 최초 1회 보스 합류 승격 및 재승격 시계 보존
         Program.Check(AICombatScript.SingleGuessMany(1, false, CombatSafety.Unsupported) && AICombatScript.SingleGuessMany(1, false, CombatSafety.UnknownKind)
@@ -711,7 +726,7 @@ public static class CombatCloseoutTests
                 CombatCloseoutScene.AIBrain.AssignGuardTake(w, pl, runBoss, foeA, ThreatFromFacts(3050, 0, "Caveling"), new CombatCloseoutScene.CombatGuardEval { UseRanged = false, ArmSlot = 0 });
                 var skillBoss = new CombatCloseoutScene.CombatScriptSkill(runBoss.St);
                 var tgtB1 = new CombatCloseoutScene.AICombatSense.Foe { E = foeA, Name = "Caveling", Dist = 4f, TargetsMe = false };
-                var bossFoe = new CombatCloseoutScene.AICombatSense.Foe { E = foeBoss, Name = "SlimeBoss", Dist = 6f, TargetsMe = true, Kind = new CombatCloseoutScene.AICombatSense.KindInfo { Boss = true, Jump = true } };
+                var bossFoe = new CombatCloseoutScene.AICombatSense.Foe { E = foeBoss, Id = CombatCloseoutScene.ObjectID.SlimeBoss, Name = "SlimeBoss", Dist = 6f, TargetsMe = true, Kind = new CombatCloseoutScene.AICombatSense.KindInfo { Boss = true, Jump = true } };
                 var senseBoss = new CombatCloseoutScene.AICombatSense.Reads(); senseBoss.Foes.Add(tgtB1); senseBoss.Foes.Add(bossFoe);
                 bool bossFled = skillBoss.RunGuardOnlyStep(w, pl, senseBoss, ref tgtB1, 2f, out _);
                 Program.Check(bossFled && runBoss.St.BossFlee && runBoss.St.Category == CombatFightCategory.SlimeBoss && skillBoss.LeaveCalls == 1,
@@ -1777,7 +1792,7 @@ public static class CombatCloseoutTests
             int heal = build.IndexOf("b.Healing();", StringComparison.Ordinal);
             int eat = build.IndexOf("b.Food();", StringComparison.Ordinal);
             Program.Check(observe >= 0 && retreat > observe && heal > retreat && eat > heal
-                && follow.Contains("ObserveEnemyAwareness(e, hurtNow)")
+                && !follow.Contains("ObserveEnemyAwareness(")
                 && combat.Contains("AheadRetreat(spawn)") && combat.Contains("CombatAwayFar();")
                 && combat.Contains("kind = \"retreat\"") && combat.Contains("kind = \"away\"")
                 && combat.Contains("TunnelPlan.FillRetreat(") && combat.Contains("digFillOnly = true")
@@ -1830,30 +1845,18 @@ public static class CombatCloseoutTests
                 $"CCO CombatChoices: state machine (On/N/AllKilledAt/Observe/End/AfterBlock) preserved ({stateMachine}); menu/trim/ChoiceLog removed ({menuGone})");
         }
 
-        // ---- 5. Non-combat candidate enemy awareness (ObserveEnemyAwareness -> Aware/held -> ChoiceTails)
+        // ---- 5. Non-combat healing rows
         {
             var aw = new CombatGuardScene.World();
             var ap = new CombatGuardScene.Entity { Index = 1, Version = 1 };
-            var foeAware = new CombatGuardScene.Entity { Index = 21, Version = 1 };
-            var foeIdle = new CombatGuardScene.Entity { Index = 22, Version = 1 };
-            var foeWalled = new CombatGuardScene.Entity { Index = 23, Version = 1 };
 
-            // Case 1: reachable enemy targeting AI populates Aware -> ChoiceTails appends noticing enemy on eat/retreat/away
             CombatGuardScene.AIBrain.Reset(false, false);
             var obs1 = new CombatGuardScene.AIObservation { health = 65, maxHealth = 100 };
-            var seAware = new CombatGuardScene.SeenEnemy { entity = foeAware, id = CombatGuardScene.ObjectID.Caveling, pos = new Unity.Mathematics.float3(4f, 0f, 0f), dist = 4f };
-            obs1.enemies.Add(seAware);
-            CombatGuardScene.AIEdge.ReachOfFn = _ => new EnemyReach { kind = ReachKind.Open, steps = 4, flyReach = true };
-            CombatGuardScene.AIEdge.TargetsMeFn = e => e == foeAware;
             var cb1 = new CombatGuardScene.AIBrain.CandBuild(aw, ap, obs1);
-            cb1.RunObserveEnemyAwareness(seAware, false);
             CombatGuardScene.AIItems.Bag.Add((CombatGuardScene.ObjectID.HeartBerry, 2, 1, "체력 회복"));
             CombatGuardScene.AIItems.Bag.Add((CombatGuardScene.ObjectID.HealingPotion, 0, 1, "체력 회복"));
             CombatGuardScene.AIItems.Bag.Add((CombatGuardScene.ObjectID.Mushroom, 1, 3, "체력 회복"));
-            CombatGuardScene.AIItems.Conditions.Add((CombatGuardScene.ConditionID.Healing, 5, 3f));
             CombatGuardScene.AIItems.OverTime.Add((CombatGuardScene.ObjectID.Mushroom, 1));
-            CombatGuardScene.AIVitals.EatenAt[CombatGuardScene.ObjectID.HeartBerry] = 6f;
-            CombatGuardScene.AIVitals.EatenAt[CombatGuardScene.ObjectID.Mushroom] = 5f;
             cb1.curKey = "eat:HealingPotion";
             cb1.Healing();
             bool healRows = cb1.lCombat.Count == 2 && cb1.lCombat.TrueForAll(c => c.kind == "eat" && c.combatHeal)
@@ -1864,51 +1867,6 @@ public static class CombatCloseoutTests
             var full = new Watch.CandBuild(aw, ap, new CombatGuardScene.AIObservation { health = 100, maxHealth = 100 });
             full.Healing();
             Program.Check(full.lCombat.Count == 0, "CCO full HP leaves the healing list empty");
-            var cEat = cb1.lCombat.Find(c => c.key == "eat:Mushroom");
-            var berry = cb1.lCombat.Find(c => c.key == "eat:HeartBerry");
-            var cRet = new CombatGuardScene.AICandidate { kind = "retreat", key = "retreat:0,0", desc = "물러나기." };
-            var cAway = new CombatGuardScene.AICandidate { kind = "away", key = "away:near", desc = "거리 벌리기." };
-            cb1.lCombat.Add(cRet);
-            cb1.lCombat.Add(cAway);
-            Watch.RunChoiceTails(obs1, cb1.lCombat, cb1.Aware, cb1.HeldAny);
-            Program.Check(berry != null && cEat != null && berry.desc.EndsWith(" 회복 효과가 이어짐.") && berry.factTail == ""
-                && cEat.desc.Contains(" 지금 체력 65/100.") && cEat.desc.Contains(" 같은 것을 5초 전에 먹었음") && cEat.factTail == "",
-                "CCO a running effect takes precedence over recent consumption and the healing tail is applied once");
-            Program.Check(berry != null && berry.desc.Contains("체력 회복") && !berry.desc.Contains(" 지금 체력 65/100.") && cEat.desc.Split(new[] { " 지금 체력 65/100." }, StringSplitOptions.None).Length == 2,
-                "D recovery: the health sentence follows healOverTime (the Mushroom variant), not the words '체력 회복' both rows carry");
-            bool awareCaseOk = cEat != null && cb1.Aware.Count == 1 && !cb1.HeldAny
-                && cEat.desc.Contains(" 나를 인식한 적: Caveling 4.0칸.")
-                && cRet.desc.Contains(" 나를 인식한 적: Caveling 4.0칸.")
-                && cAway.desc.Contains(" 나를 인식한 적: Caveling 4.0칸.");
-
-            // Case 2: reachable unaware enemy populates held -> ChoiceTails reports no noticing enemies
-            CombatGuardScene.AIBrain.Reset(false, false);
-            var obs2 = new CombatGuardScene.AIObservation { health = 80, maxHealth = 100 };
-            var seIdle = new CombatGuardScene.SeenEnemy { entity = foeIdle, id = CombatGuardScene.ObjectID.Caveling, pos = new Unity.Mathematics.float3(5f, 0f, 0f), dist = 5f };
-            obs2.enemies.Add(seIdle);
-            CombatGuardScene.AIEdge.ReachOfFn = _ => new EnemyReach { kind = ReachKind.Open, steps = 5, flyReach = true };
-            CombatGuardScene.AIEdge.TargetsMeFn = _ => false;
-            var cb2 = new CombatGuardScene.AIBrain.CandBuild(aw, ap, obs2);
-            cb2.RunObserveEnemyAwareness(seIdle, false);
-            var cEat2 = new CombatGuardScene.AICandidate { kind = "eat", key = "eat:Mushroom", desc = "먹기 — Mushroom(체력 회복)." };
-            CombatGuardScene.AIBrain.RunChoiceTails(obs2, new List<CombatGuardScene.AICandidate> { cEat2 }, cb2.Aware, cb2.HeldAny);
-            bool unawareCaseOk = cb2.Aware.Count == 0 && cb2.HeldAny
-                && cb2.held.Count == 1 && cb2.held[0] == "Caveling 5.0칸"
-                && cEat2.desc.Contains(" 나를 인식한 적 없음(보이는 적은 선제공격 안 함).");
-
-            // Case 3: unreachable walled enemy (cannot) populates neither Aware nor held
-            CombatGuardScene.AIBrain.Reset(false, false);
-            var obs3 = new CombatGuardScene.AIObservation { health = 80, maxHealth = 100 };
-            var seWalled = new CombatGuardScene.SeenEnemy { entity = foeWalled, id = CombatGuardScene.ObjectID.Caveling, pos = new Unity.Mathematics.float3(6f, 0f, 0f), dist = 6f };
-            obs3.enemies.Add(seWalled);
-            CombatGuardScene.AIEdge.ReachOfFn = _ => new EnemyReach { kind = ReachKind.None, touch = false };
-            CombatGuardScene.AIEdge.TargetsMeFn = _ => true;
-            var cb3 = new CombatGuardScene.AIBrain.CandBuild(aw, ap, obs3);
-            cb3.RunObserveEnemyAwareness(seWalled, false);
-            bool walledCaseOk = cb3.Aware.Count == 0 && !cb3.HeldAny;
-
-            Program.Check(awareCaseOk && unawareCaseOk && walledCaseOk,
-                "CCO non-combat candidate enemy awareness: ObserveEnemyAwareness -> Aware/held -> ChoiceTails noticing-enemy tail on eat/retreat/away");
         }
 
         // ---- 6. Locked 4 files 0-byte unchanged in combat-closeout commits since f7c3423fd

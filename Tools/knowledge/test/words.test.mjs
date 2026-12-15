@@ -26,7 +26,7 @@ ok(kg.resolve(g, '푸딩', null) === key('CookedPudding'), '"푸딩" is still th
   const raw = JSON.parse(fs.readFileSync(path.join(KG, fs.readFileSync(path.join(KG, 'current.txt'), 'utf8').trim(), 'graph.json'), 'utf8'));
   raw.game.steamBuildId = 'other-build';
   const g2 = kg.indexGraph(raw); kg.applyNames(g2);
-  ok(!g2.nodes[key('SlimeBoss')].ko, 'names-extra.json of another game build is not applied');
+  ok(g2.nodes[key('SlimeBoss')].ko === g.nodes[key('SlimeBoss')].ko, 'names-extra.json applies matching ObjectID names across builds');
   const tmp = path.join(os.tmpdir(), `names-extra-${process.pid}.json`);
   fs.writeFileSync(tmp, JSON.stringify({ build: g.game.steamBuildId, names: [{ k: key('CookedPudding'), name: 'CookedPudding', ko: '가짜', term: 'x' }] }));
   const g3 = kg.indexGraph(JSON.parse(fs.readFileSync(path.join(KG, fs.readFileSync(path.join(KG, 'current.txt'), 'utf8').trim(), 'graph.json'), 'utf8')));

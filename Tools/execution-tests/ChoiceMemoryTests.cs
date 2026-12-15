@@ -92,8 +92,8 @@ public static class ChoiceMemoryTests
         const string stored = "take:86582:InventoryChest", material = "take:9:CopperOre";
         var ordinary = new List<AICandidate>
         {
-            new AICandidate { kind = "take", key = stored, progress = true, targetLabel = AIChestSort.StoredChestTakeLabel, desc = "상자에서 꺼내기 — InventoryChest 1개" },
-            new AICandidate { kind = "take", key = material, progress = true, desc = "상자에서 꺼내기 — CopperOre 2개" },
+            new AICandidate { kind = "take", key = stored, progress = true, targetLabel = AIChestSort.StoredChestTakeLabel },
+            new AICandidate { kind = "take", key = material, progress = true },
         };
         var shown = AIBrain.Surface(Harness.World, Harness.Player, new AIObservation(), ordinary);
         var rows = shown.ConvertAll(c => new CraftRow { Kind = c.kind, Key = c.key, ExKey = c.key, Role = CraftScriptState.StorePrepRow(c.kind, c.progress) ? CraftRole.ChestPrep : "" });
@@ -117,16 +117,19 @@ public static class ChoiceMemoryTests
         Walk(k5); Walk(k3);
         List<AICandidate> Surface(string key)
         {
-            AIInventoryMenu.ChestErrandHook = (_, __, ___, ____) => new AICandidate { kind = "inventory", key = key, desc = "상자 chest:2,-12에 넣기", inventory = new AIInventoryMove { mode = "errand_store" } };
+            AIInventoryMenu.ChestErrandHook = (_, __, ___, ____) => new AICandidate { kind = "inventory", key = key, inventory = new AIInventoryMove { mode = "errand_store" } };
             return AIBrain.Surface(Harness.World, Harness.Player, new AIObservation(), new List<AICandidate>());
         }
         var walked = Surface(k3).Find(c => c.key == k3);
+        var walkedAsk = AIWayLayer.Choices.AskNamed("inventory", k3);
         Harness.Reset(); mem = AIWayLayer.Memory.Mem; me = AIWayLayer.Memory.Here();
         void Act(string key) => mem.Note(WayNotes.PlaceOfEnd(new WalkEnd { Status = WalkEndStatus.Failed, ChoiceKey = key, RunKey = key }, act: true), WayReason.ActFailed, WayNotes.Shape("다 들어가지 않음"), new WayEvidence { Blocks = "열어 보니 CopperBar 5개가 다 들어가지 않음" }, WayNotes.ActOther, "실패: 다 들어가지 않음", me.Now, me.Unix);
         Act(k5); Act(k3);
         var acted = Surface(k3).Find(c => c.key == k3);
-        check(walked != null && walked.desc.Contains("최근 이 대상에서 실패 2회") && walked.desc.Contains("그 뒤 바뀐 것 없음") && acted != null && acted.desc.Contains("최근 이 대상에서 실패 2회"),
-            $"● direct errand: the goal chest's errand stays after two walk failures with its fact ('{walked?.desc}'); two acts failed with another count are one record ('{acted?.desc}')");
+        var actedAsk = AIWayLayer.Choices.AskNamed("inventory", k3);
+        check(walked != null && walkedAsk.Kind == WayVerdictKind.UseWithFact && walkedAsk.Rec != null && walkedAsk.Rec.Count == 2
+              && acted != null && actedAsk.Kind == WayVerdictKind.UseWithFact && actedAsk.Rec != null && actedAsk.Rec.Count == 2,
+            $"● direct errand: the goal chest's errand stays after two walk failures (asked as named: {walkedAsk.Kind}, failures {walkedAsk.Rec?.Count}); two acts failed with another count are one record ({actedAsk.Kind}, failures {actedAsk.Rec?.Count})");
         AIInventoryMenu.ResetForTest();
     }
 

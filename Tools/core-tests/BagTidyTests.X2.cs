@@ -34,9 +34,9 @@ public static partial class BagTidyTests
         var t3 = new List<TidyItem> { On("CopperBar", ShareKind.Material, 6, need: AIShareRules.PlanNeed("CopperBar", 0, new List<PlanStep>(), 6)), On("Furnace", ShareKind.Station, 1, stash: 0, need: AIShareRules.PlanNeed("Furnace", 1, new List<PlanStep> { St("place", "Furnace", 1) })),
             On("BombPepperSeed", ShareKind.Seed, 14, stash: 0) };
         Check(Txt(AIShareRules.TidyPlan(t3, null, AIShareRules.TidyAt.Idle)) == "BombPepperSeed:14/keep0", "X2-2 T3: the stopped plan's take (CopperBar 6) and the later place (Furnace, named true) stay; the named seed goes");
-        string bt = Src("AIShare.BagTidy.cs"), rows = Body(bt, "internal static List<(string item, int count, string where)> TidyIdleRows(");
-        Check(rows.Contains("var rest = wait ? new List<PlanStep>() : r.T3Rest;") && rows.Contains("var taken = AIShareRules.MergeTaken(wait ? null : r.T3Taken, r.GoalKept.Kept);")   // 기지 선택 실기 결함 1·2 (TIDYGK): ⑥ none of the stopped plan's takes, both the ended goal's
-            && rows.Contains("if (step?.Item != null) named.Add(step.Item);") && rows.Contains("keepCarried: true")
+        string bt = Src("AIShare.BagTidy.cs"), rows = Body(bt, "internal static List<(string item, int count, string where)> TidyIdleRows("), needs = Body(bt, "private static TidyBagNeeds TidyIdleNeeds(");
+        Check(needs.Contains("var rest = wait ? new List<PlanStep>() : r.T3Rest;") && needs.Contains("var taken = AIShareRules.MergeTaken(wait ? null : r.T3Taken, r.GoalKept.Kept);")   // 기지 선택 실기 결함 1·2 (TIDYGK): ⑥ none of the stopped plan's takes, both the ended goal's
+            && needs.Contains("if (step?.Item != null) named.Add(step.Item);") && rows.Contains("var needs = TidyIdleNeeds(wait, out string src);") && rows.Contains("keepCarried: true")
             && Body(bt, "internal static void TidyIdleStart(").Contains("r.T3Taken = AIShareRules.MergeTaken(AIShareRules.PlanTaken(done), AIShareRules.T1KeptFor(r.T1KeptSource, r.LastPlanSource) ? r.T1Kept : null);"),   // 가방 남김 실기 D3: and what T1 kept
             "X2-2 wiring: T3's rows keep the stopped plan's rest (snapped at the idle work's start; no walk record: a rest step's name stays), its takes, what is owed and a carried station");
         // 3. not while a report is on the way or a trigger waits; it starts after the answer (busy off)
@@ -172,7 +172,7 @@ public static partial class BagTidyTests
             "X2-16 a host plan's T1 puts the torch (its end report carries no tidy_ask to foretell it in); an LLM plan's T1 defers it");
         // the words: T3 / ⑥ rows logged once when they change ('SHARE … tidy T3', 'TIDYWAIT take', 재검수 9-4), me.bag_tidy while an errand runs, 'tidy:' after it
         Check(rows.Contains("AIPlayerSpikeMod.Log($\"TIDYWAIT take {me}: {sig}\");") && rows.Contains("AIPlayerSpikeMod.Log($\"SHARE {me}: tidy T3: {sig}\");")
-            && Src("AIPlanReport.cs").Contains("AIReportGear.MeField(f.Me, f.Vitals, f.Gear, Esc)") && Src("AIReportGather.cs").Contains("var storedSpecial = AIShare.StoredSpecialGather();") && Body(bt, "internal static string CaptureBagTidyDoing(").Contains("if (!AITestSwitches.ChestSortActive) return \"\";")
+            && Src("Core/AIReportFourZone.cs").Contains("AIReportGear.MeField(input.Me, input.Vitals, input.Gear, esc)") && Src("AIReportGather.cs").Contains("var storedSpecial = AIShare.StoredSpecialGather();") && Body(bt, "internal static string CaptureBagTidyDoing(").Contains("if (!AITestSwitches.ChestSortActive) return \"\";")
             && Body(bt, "internal static void TidyErrandEnded(").Contains("AIPlanner.AddEventRecord(EventRecord.StorageTidyMoved(item, n, RoleFactAt(where), Tile(where)), force: true);"),
             "X2 words: the rows once per change, me.bag_tidy while it runs (\"\" off), the event 'tidy: <item> <n> → [role] x,y' after a confirmed store");
     }

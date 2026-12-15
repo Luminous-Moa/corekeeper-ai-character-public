@@ -161,7 +161,7 @@ public static class BaseStockReaderTests
                     if (at < 0 || t.StartsWith("//", StringComparison.Ordinal)) continue;
                     calls++;
                 }
-            Program.Check(calls == 20, $"BSTT-wiring 1. reader call sites wired across game files: {calls} calls");
+            Program.Check(calls == 22, $"BSTT-wiring 1. reader call sites wired across game files: {calls} calls");
             string opened = Between(bas, "public static ChestMem NoteOpened(", "\n    }\n"), button = Between(bas, "public static void NoteButtonChests(", "\n    }\n"), cap = Between(inv, "internal static int ShareTakeCap(World world, Entity chest", "\n    }\n");
             string transfer = Between(inv, "private BodyInput TransferTick(", "\n    }\n");
             int openedChest = transfer.IndexOf("AIBase.NoteOpened(", StringComparison.Ordinal);
@@ -204,6 +204,34 @@ public static class BaseStockReaderTests
                 && pts.Contains("em.CreateEntityQuery(ComponentType.ReadOnly<PlayerGhost>())") && pts.Contains(".cameraPosition;") && !pts.Contains("IncludeDisabledEntities")
                 && circ.Contains("em.CreateEntityQuery(ComponentType.ReadOnly<KeepAreaLoadedCD>(), ComponentType.ReadOnly<LocalTransform>())") && circ.Contains("l.Add(new LoadCircle(t.x, t.y, k.KeepLoadedRadius, k.StartLoadRadius, k.ImmediateLoadRadius));"),
                 "BSTT-wiring 5 (K5 결함 2). the chest query takes Disabled entities (2A, counted for the read line); the base / tile holds and the tile miss need an enable circle round a PlayerGhost.cameraPosition (2B, enabled players as the game); the camera list on 'no chest' / 'new'; Circles unchanged");
+
+            // B3: ReadDue selects loaded base furnace slot reads on report even inside 2s due window without forcing chests/presence; tick/plan/farm keep due cadence.
+            var stockSt = new BaseStockState();
+            var stationSt = new BaseStationState();
+            var boardB3 = new ShareBoard();
+            AIBaseStock.Apply(boardB3, stockSt, Main, new List<BoardChest>(), true, null, BaseOfR, T0);
+            AIBaseStock.Apply(boardB3, stockSt, "tile:100,0", new List<BoardChest>(), true, null, BaseOfR, T0);
+            int loadChecksTick = 0;
+            AIBaseStationSync.SelectReadTargets(Bases, stockSt, stationSt, isReport: false, force: false, T0 + 500, b => { loadChecksTick++; return true; }, out var tickDue, out _, out _, out var tickSlots);
+            AIBaseStationSync.SelectReadTargets(Bases, stockSt, stationSt, isReport: true, force: false, T0 + 500, b => b.Id == Main, out var repDue, out _, out var repLoaded, out var repSlots);
+            AIBaseStationSync.SelectReadTargets(Bases, stockSt, stationSt, isReport: true, force: false, T0 + 500, b => false, out var unlDue, out _, out _, out var unlSlots);
+            AIBaseStationSync.SelectReadTargets(Bases, stockSt, stationSt, isReport: true, force: false, T0 + 3000, b => b.Id == Main, out var bothDue, out _, out _, out var bothSlots);
+            string sharesSrc = Src("AIShare.Shares.cs");
+            Program.Check(tickDue.Count == 0 && tickSlots.Count == 0 && loadChecksTick == 0
+                && repDue.Count == 0 && repLoaded.Contains(Main) && repSlots.Contains(Main) && !repSlots.Contains("tile:100,0")
+                && unlDue.Count == 0 && unlSlots.Count == 0
+                && bothDue.Count == 2 && bothSlots.Count == 1 && bothSlots.Contains(Main)
+                && rd.Contains("AIBaseStationSync.BeginReportRead(StationState);")
+                && read.Contains("AIBaseStationSync.SelectReadTargets(")
+                && read.Contains("AISmelt.TryReadBaseReportState(server, e, oid, t, now, out var slotState)")
+                && read.Contains("AIBaseStationSync.ApplyReportStates(AIShare.Board, StationState, id, slotReads[id], BaseOf, markFresh: isReport, existingOnly: !ids.Contains(id));")
+                && rep.Contains("F.BaseFurnaces = AISmelt.CaptureBaseFurnaceStates(F.Stations);")
+                && rep.Contains("F.SmeltUsable = AIShare.CaptureSmeltUsable(F.SmeltStationFacts, reportNowMs, out F.ReportShareEvals, F.BaseFurnaces);")
+                && rep.Contains("AIShare.TeamGather(F.ReportId, out F.TeamShown, out F.TeamNames, F.BaseFurnaces, reportNowMs, F.ReportShareEvals)")
+                && board.Contains("SharedRows(a.Name, baseFurnaces, ms, reportShareEvals)")
+                && sharesSrc.Contains("Board.ChestStockOf(item, BoardBase, ChestNoWay)")
+                && sharesSrc.Contains("AIShareClaims.ComputeReportSmeltUsable("),
+                "BSTT-B3. ReadDue skips non-report within 2s, includes loaded bases for report slot reads without forcing chests/presence, combines due+report in one StationEntities pass, and wires E18a->E21 baseFurnaces + B4 smelt usable");
         }
     }
 }

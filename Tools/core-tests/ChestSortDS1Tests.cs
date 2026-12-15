@@ -273,9 +273,9 @@ public static class ChestSortDS1Tests
             "규칙 2: a step in the middle — one store: line and the next step; the last — goal_done with the words");
         Check(g.Contains("if (items == null) return false;"), "규칙 2: nothing to put → the old path (its 넣을 것 없음 words, as before)");
         Check(g.Contains("if (pick == DeferPick.GoNow) {") && Body(g, "if (pick == DeferPick.GoNow)").Contains("return false;"), "규칙 6: the bag full → on to the A path (StoreRouteExpand below)");
-        string rep = Src("AIPlanReport.cs");
+        string rep = Src("Core/AIReportFourZone.cs");
         string gear = Src("Core/AIReportGear.cs");
-        Check(rep.Contains("AIReportGear.MeField(f.Me, f.Vitals, f.Gear, Esc)") && gear.IndexOf("\\\"bag_defer\\\"", StringComparison.Ordinal) > gear.IndexOf("\\\"bag_sort\\\"", StringComparison.Ordinal) && gear.IndexOf("\\\"enemies_in_view\\\"", StringComparison.Ordinal) > gear.IndexOf("\\\"bag_defer\\\"", StringComparison.Ordinal), "규칙 7: me.bag_defer beside me.bag_sort");
+        Check(rep.Contains("AIReportGear.MeField(input.Me, input.Vitals, input.Gear, esc)") && gear.IndexOf("\\\"bag_defer\\\"", StringComparison.Ordinal) > gear.IndexOf("\\\"bag_sort\\\"", StringComparison.Ordinal) && gear.IndexOf("\\\"enemies_in_view\\\"", StringComparison.Ordinal) > gear.IndexOf("\\\"bag_defer\\\"", StringComparison.Ordinal), "규칙 7: me.bag_defer beside me.bag_sort");
         string dj = Body(Src("AIShare.ChestSortDefer.cs"), "internal static List<MeBagDeferEntry> CaptureDeferCarry(");
         Check(dj.Contains("if (raw == null || raw.Count == 0) return null;"), "nothing carried → no field (the report as before)");
     }

@@ -11,8 +11,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { mkTemp } from '../../test-tmp.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { heardRow } from '../memderive.mjs';
 import { FileStore } from '../memstore.mjs';
@@ -34,7 +34,7 @@ assert.ok(cases >= 13);
 // 2. a world replayed and compared
 const dll = buildCoreTests();
 function compare(root, world, graph) {
-  const dir = path.join(root, world), db = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'replay-heard-')), 'memory.sqlite');
+  const dir = path.join(root, world), db = path.join(mkTemp('replay-heard-'), 'memory.sqlite');
   const out = execFileSync('dotnet', [dll, '--memdb-replay', dir, db, ...(graph ? [graph] : [])], { encoding: 'utf8' });
   const members = fs.readdirSync(dir).filter((m) => fs.existsSync(path.join(dir, m, 'events.jsonl')) || fs.existsSync(path.join(dir, m, 'memory.json')));
   const want = new Set();
@@ -61,7 +61,7 @@ function compare(root, world, graph) {
 }
 
 const made = () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-heard-world-')), w = 'w-heard';
+  const root = mkTemp('replay-heard-world-'), w = 'w-heard';
   const ev = (m, list) => { fs.mkdirSync(path.join(root, w, m), { recursive: true }); fs.writeFileSync(path.join(root, w, m, 'events.jsonl'), list.map(([id, t, play, kind, d]) => JSON.stringify({ id, sess: 's', t, play, kind, run: null, ents: [], src: 'game', d: d || {} })).join('\n') + '\n'); };
   // claude plays through; gpt is turned off at 1100 (its session_end, left out of the time line as FileStore does) and on again at 1800
   ev('claude', [[1, 1000, 0, 'session_start'], [2, 1500, 500, 'tick'], [3, 2100, 1100, 'tick']]);

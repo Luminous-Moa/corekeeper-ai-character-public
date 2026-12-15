@@ -42,7 +42,7 @@ export function loadGraph(dataRoot = path.join(HERE, 'data'), { extraNames = tru
 // Names the dump left empty (2026-11-12 기억정비). Two sources, both the game's own data; a name the graph already
 // has is never replaced:
 //   - names-extra.json (names-extra.mjs): the game's localization term keyed by the same ObjectID name
-//     (Names/SlimeBoss = 혐오스러운 덩어리 글러치, MapMarkers/TheCore = 코어). Only for the build it was made from.
+//     (Names/SlimeBoss = 혐오스러운 덩어리 글러치, MapMarkers/TheCore = 코어).
 //   - a cooked dish's rare/epic version (cookedFoodVersions on the plain dish): the plain dish's name with its tier,
 //     "푸딩(희귀)", and the forms people say ("희귀 푸딩") as extra lookup names. The game gives these no name of their
 //     own, so the tier in brackets marks it as the plain dish's name, not a separate game name.
@@ -50,12 +50,14 @@ export function applyNames(g, file = path.join(HERE, 'names-extra.json')) {
   let added = 0;
   if (fs.existsSync(file)) {
     const doc = readJson(file);
-    if (String(doc.build) === String(g.game?.steamBuildId)) {
-      for (const x of doc.names || []) {
-        const n = g.nodes[x.k];
-        if (!n || n.ko || n.name !== x.name) continue;
-        n.ko = x.ko; if (!n.en && x.en) n.en = x.en; n.koFrom = x.term; added++;
-      }
+    const build = g.game?.steamBuildId;
+    if (doc.build != null && build != null && String(doc.build) !== String(build)) {
+      console.warn("names-extra: build mismatch (" + doc.build + " vs " + build + ")");
+    }
+    for (const x of doc.names || []) {
+      const n = g.nodes[x.k];
+      if (!n || n.ko || n.name !== x.name) continue;
+      n.ko = x.ko; if (!n.en && x.en) n.en = x.en; n.koFrom = x.term; added++;
     }
   }
   const TIER = { rare: '희귀', epic: '에픽' };

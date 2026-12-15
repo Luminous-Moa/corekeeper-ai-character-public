@@ -6,12 +6,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { mkTemp } from '../../test-tmp.mjs';
 import { packMain, packReask } from '../blind-pack.mjs';
 import { readJson } from '../scene.mjs';
 
-const T = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-hide-'));
+const T = mkTemp('pc-hide-');
 const SCENES = Array.from({ length: 10 }, (_, i) => `s${String(i + 1).padStart(2, '0')}`);
 const PROMPT = (form) => `===== BRIEF =====\n안내 ${form}\n===== TURN =====\n이번 구간 보고(JSON):\n{"trigger":"goal_done","me":{"hp":"10/10"}}\n\n보고 번호 1, 목표 수정 번호 2.\n`;
 function makeRun(name, n = SCENES.length) {

@@ -29,6 +29,7 @@ public sealed class FightFact
 {
     public long Id;
     public long Unix;
+    public long TimelineSeq;
     public float At, Secs;
     public int AgoSeconds;
     public string TopEnemy = "";
@@ -41,6 +42,8 @@ public sealed class DownFact
 {
     public long Id;
     public long Unix;
+    public bool HasExactUnix;
+    public long TimelineSeq;
     public string WallText = "";
     public string DisplayWallToken = "";
     public bool HasSpot;
@@ -49,6 +52,7 @@ public sealed class DownFact
     public string SpotZText = "";
     public string CauseText = "";
     public string Killer = "";
+    public string GoalText = "";
     public List<string> Enemies = new List<string>();
     public string ReportLine = "";
 }
@@ -60,6 +64,7 @@ public sealed class DownLossFact
 
     public int Down, AgoSeconds, FellX, FellZ;
     public float At;
+    public long Unix;
     public int ItemsCount;
     public IReadOnlyDictionary<string, int> Items = EmptyMap;
     public bool HasRecovery;
@@ -74,7 +79,7 @@ public sealed class DownLossFact
     public float GraveSeen = -1f;
     public IReadOnlyList<string> RecoverBy = EmptyList;
 
-    public static List<DownLossFact> CaptureAll(IList<DownLoss> losses, float nowT)
+    public static List<DownLossFact> CaptureAll(IList<DownLoss> losses, float nowT, long nowUnix = 0)
     {
         var list = new List<DownLossFact>();
         if (losses == null || losses.Count == 0) return list;
@@ -84,11 +89,15 @@ public sealed class DownLossFact
             if (l == null) continue;
             var recoverBy = new List<string>();
             int recoverDowns = l.GraveFound && !l.Gone ? AIDownLossRules.RecoverSum(losses, l.GraveX, l.GraveZ, recoverBy) : 0;
+            int agoSeconds = nowUnix > 0 && l.Unix > 0
+                ? (int)Math.Max(0L, nowUnix - l.Unix)
+                : (int)(nowT - l.At);
             list.Add(new DownLossFact
             {
                 Down = l.Down,
                 At = l.At,
-                AgoSeconds = (int)(nowT - l.At),
+                Unix = l.Unix,
+                AgoSeconds = agoSeconds,
                 FellX = l.X,
                 FellZ = l.Z,
                 ItemsCount = l.Items?.Count ?? 0,
@@ -216,45 +225,6 @@ public static class AIReportVitals
         if (d.HasSpot && !string.IsNullOrEmpty(wallDisplay))
             return AIDownLog.FormatReportLine(wallDisplay, true, d.SpotXText, d.SpotZText, d.X, d.Z, d.CauseText);
         return "";
-    }
-
-    public static string RecentFightsField(ReportVitalsFacts f, Func<string, string> esc)
-    {
-        if (f == null) return "\"recent_fights\":[],";
-        var sb = new StringBuilder("\"recent_fights\":[");
-        Func<string, (int fights, int downs)> tallyLookup = k =>
-            f.FightTally != null && f.FightTally.TryGetValue(k, out var t) ? (t.Fights, t.Downs) : (0, 0);
-        if (f.Fights != null)
-        {
-            for (int i = 0; i < f.Fights.Count; i++)
-            {
-                if (i > 0) sb.Append(',');
-                var ff = f.Fights[i];
-                string line = AIFightLog.Line(ff, f.FightsNowT, tallyLookup);
-                sb.Append('"').Append(esc != null ? esc(line) : line).Append('"');
-            }
-        }
-        sb.Append("],");
-        if (f.FightsMore > 0) sb.Append("\"recent_fights_more\":").Append(f.FightsMore.ToString(CultureInfo.InvariantCulture)).Append(',');
-        return sb.ToString();
-    }
-
-    public static string RecentDownsField(ReportVitalsFacts f, Func<string, string> esc)
-    {
-        if (f == null) return "\"recent_downs\":[],";
-        var sb = new StringBuilder("\"recent_downs\":[");
-        if (f.Downs != null)
-        {
-            for (int i = 0; i < f.Downs.Count; i++)
-            {
-                if (i > 0) sb.Append(',');
-                string line = FormatDownLine(f.Downs[i]);
-                sb.Append('"').Append(esc != null ? esc(line) : line).Append('"');
-            }
-        }
-        sb.Append("],");
-        if (f.DownsMore > 0) sb.Append("\"recent_downs_more\":").Append(f.DownsMore.ToString(CultureInfo.InvariantCulture)).Append(',');
-        return sb.ToString();
     }
 
     public static string LostOnDownJson(ReportVitalsFacts f, Func<string, string> esc)

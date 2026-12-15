@@ -27,7 +27,7 @@ public sealed class BoardStation
     public bool Process, Pot;            // an auto process station (furnace) / a cooking pot; neither = a button station
     public bool StateKnown;              // its slots were seen
     public long StateMs;                 // 공용 게시 틈: when those slots were seen (0: SeenMs) — the newer state wins (PutStation)
-    public string InputItem = "", OutputItem = ""; public int InputN, OutputN, Coming;
+    public string InputItem = "", OutputItem = "", ComingItem = ""; public int InputN, OutputN, Coming;
     public float Left = -1f;             // seconds until all is out (-1 unknown)
     public bool Stalled, Cooking;
     // 검수 impl-1 A2: as AISmeltRules.StateText says it — the output stops the input (why), the timer is not seen, the
@@ -80,6 +80,7 @@ public sealed class ShareBoard
         copy.StateMs = 0;
         copy.InputItem = "";
         copy.OutputItem = "";
+        copy.ComingItem = "";
         copy.InputN = 0;
         copy.OutputN = 0;
         copy.Coming = 0;
@@ -133,12 +134,8 @@ public sealed class ShareBoard
         return null;
     }
 
-    // one item's shared stock from the board: chests and process station outputs inside a shared base (any), what is still to come.
-    // noWay (the walking stock): a chest it says yes to is left out of ChestNow and its InChest is 0; what it holds is NoWayN /
-    // NoWayIn and its detail part says "가는 길 없음". null: every chest as it is
-    public ShareStock StockOf(string item, Func<int, int, bool> inBase, Func<int, int, bool> noWay = null)
+    private void FillChestStock(ShareStock s, List<string> det, string item, Func<int, int, bool> inBase, Func<int, int, bool> noWay)
     {
-        var s = new ShareStock(); var det = new List<string>();
         foreach (var c in Chests.Values)
         {
             if (!c.Opened || !inBase(c.X, c.Y)) continue;
@@ -149,10 +146,19 @@ public sealed class ShareBoard
                 if (n > 0) { s.NoWayN += n; s.NoWayIn[c.Key] = n; det.Add($"{c.Key} {n} · 가는 길 없음"); }
                 continue;
             }
-            s.InChest[c.Key] = n;   // 검수 impl-1 B3: what was deposited there counts no higher than this
+            s.InChest[c.Key] = n;
             if (n > 0) { s.ChestNow += n; det.Add($"{c.Key} {n}"); }
         }
         s.ChestsKnown = true;
+    }
+
+    // one item's shared stock from the board: chests and process station outputs inside a shared base (any), what is still to come.
+    // noWay (the walking stock): a chest it says yes to is left out of ChestNow and its InChest is 0; what it holds is NoWayN /
+    // NoWayIn and its detail part says "가는 길 없음". null: every chest as it is
+    public ShareStock StockOf(string item, Func<int, int, bool> inBase, Func<int, int, bool> noWay = null)
+    {
+        var s = new ShareStock(); var det = new List<string>();
+        FillChestStock(s, det, item, inBase, noWay);
         foreach (var b in Stations.Values)
         {
             if (!b.Process || !b.StateKnown || !inBase(b.X, b.Y) || b.OutputItem != item) continue;
@@ -163,6 +169,46 @@ public sealed class ShareBoard
         }
         s.Detail = string.Join("·", det);
         return s;
+    }
+
+    // Report-only base chest stock (without process stations) so report share evaluation replaces station counts once.
+    public ShareStock ChestStockOf(string item, Func<int, int, bool> inBase, Func<int, int, bool> noWay = null)
+    {
+        var s = new ShareStock(); var det = new List<string>();
+        FillChestStock(s, det, item, inBase, noWay);
+        s.Detail = string.Join("·", det);
+        return s;
+    }
+
+    // Collects base process-station physical reads for report-only share evaluation without mutating execution Stations.
+    public List<ReportSmeltStation> ReportBaseFurnaceStations(
+        Func<int, int, bool> inBase,
+        IReadOnlyDictionary<string, BaseFurnaceReportState> baseFurnaces)
+    {
+        var list = new List<ReportSmeltStation>();
+        if (inBase == null) return list;
+        foreach (var b in Stations.Values)
+        {
+            if (b == null || !b.Process || b.Pot || !inBase(b.X, b.Y)) continue;
+            BoardStation rs;
+            if (baseFurnaces != null)
+            {
+                if (!baseFurnaces.TryGetValue(b.Key, out var entry) || !entry.HasState) continue;
+                rs = entry.State;
+            }
+            else
+            {
+                if (!b.StateKnown) continue;
+                rs = b;
+            }
+            string outItem = rs.OutputN > 0 ? (rs.OutputItem ?? "") : "";
+            int outN = rs.OutputN > 0 ? rs.OutputN : 0;
+            string comingItem = rs.Coming > 0 ? (!string.IsNullOrEmpty(rs.ComingItem) ? rs.ComingItem : (rs.OutputItem ?? "")) : "";
+            int coming = rs.Coming > 0 ? rs.Coming : 0;
+            list.Add(new ReportSmeltStation(rs.Key, inBase: true, outItem: outItem, outNow: outN, pendingItem: comingItem, pending: coming));
+        }
+        list.Sort((a, b) => string.CompareOrdinal(a.Key, b.Key));
+        return list;
     }
 
     public void PutMember(BoardMember m) { if (m != null && !string.IsNullOrEmpty(m.Name)) Members[m.Name] = m; }
@@ -263,6 +309,19 @@ public sealed class TeamSharedRow { public string Item = "", Text = ""; public b
 // one owed row in my bag as team.mine_owed says it: the item and count, whose share (ForMember "" = surplus), moved by the order book
 // from a station (FromOrder, From)
 public sealed class TeamOwedFact { public string Item = "", ForMember = "", From = ""; public int Count; public bool FromOrder; }
+
+public readonly struct BaseFurnaceReportState
+{
+    public BoardStation State { get; }
+    public bool FreshRead { get; }
+    public bool HasState => State != null && State.StateKnown && State.StateMs > 0;
+
+    public BaseFurnaceReportState(BoardStation state, bool freshRead)
+    {
+        State = state;
+        FreshRead = freshRead;
+    }
+}
 
 public readonly struct TeamBudgetMetrics
 {
@@ -449,6 +508,46 @@ public static partial class AIShareBoard
         return l;
     }
 
+    private static string ProcessStateBody(BoardStation s)
+    {
+        if (s.Blocked)
+        {
+            string comingOut = !string.IsNullOrEmpty(s.ComingItem) ? s.ComingItem : "";
+            string inp = s.InputN > 0 ? $"{s.InputItem} {s.InputN}{(s.Coming > 0 && !string.IsNullOrEmpty(comingOut) ? $"→{comingOut} {s.Coming}" : "")}" : "빈 칸";
+            string outp = s.OutputN > 0 ? $"{s.OutputItem} {s.OutputN}" : "빈 칸";
+            return $"출력이 막혀 멈춤 — 출력을 꺼내면 이어짐({s.BlockedWhy})(입력 {inp}, 출력 {outp})";
+        }
+        if (s.Stalled) return $"멈췄을 수 있음(입력 {s.InputItem} {s.InputN}, 출력 {s.OutputItem} {s.OutputN})";
+        if (s.TimerHidden) return $"{AISmeltRules.TimerHiddenText}(입력 {s.InputItem} {s.InputN}{(s.OutputN > 0 ? $", 출력 {s.OutputItem} {s.OutputN}" : "")})";
+        if (s.Coming > 0)
+        {
+            string comingOut = !string.IsNullOrEmpty(s.ComingItem) ? s.ComingItem : s.OutputItem;
+            return $"가공 중({s.InputItem} {s.InputN}→{comingOut}{(s.Left >= 0f ? $", 약 {(int)Math.Ceiling(s.Left)}초" : "")}, 출력 {s.OutputN})";
+        }
+        if (s.OutputN > 0) return $"출력 {s.OutputItem} {s.OutputN}";
+        return "빔";
+    }
+
+    // Formats a base process furnace's team.base state text from its report snapshot without elapsed-time estimation.
+    public static string BaseStationStateText(BoardStation s, bool freshRead, long nowMs, Func<long, string> ago)
+    {
+        if (s == null || !s.StateKnown || s.StateMs <= 0) return "칸 미확인";
+        string body = ProcessStateBody(s);
+        string seen;
+        if (freshRead)
+        {
+            seen = "방금 읽음";
+        }
+        else
+        {
+            long refMs = nowMs > 0 && s.StateMs > nowMs ? nowMs : s.StateMs;
+            string agoText = ago != null ? (ago(refMs) ?? "") : AIBaseStock.Ago(nowMs > 0 ? nowMs : s.StateMs, s.StateMs);
+            if (agoText.Length > 0 && !agoText.EndsWith("전", StringComparison.Ordinal)) agoText += " 전";
+            seen = agoText.Length > 0 ? $"마지막 판독 {agoText}" : "마지막 판독";
+        }
+        return $"{body}, {seen}";
+    }
+
     // ---- team.base rows (4-3)
     // the station state in words (검수 impl-1 A2: the words of AISmeltRules.StateText — output stopped, timer not seen, in
     // view now or the last observation's estimate and when). nowMs: now; ago(ms) "3분 전"; me: whose report it is.
@@ -459,14 +558,7 @@ public static partial class AIShareBoard
         string who = string.IsNullOrEmpty(s.SeenBy) || s.SeenBy == me ? "" : s.SeenBy;
         string seen = s.Visible && nowMs - s.SeenMs <= 3000 ? (who == "" ? "" : $"{who}가 지금 봄")   /* seen now by me: said by no '화면 밖' (brief) */
             : $"화면 밖 — {(ago != null ? ago(s.SeenMs) + " " : "")}관측 기준 추정";
-        string body;
-        if (s.Pot) body = s.Cooking ? "요리 중" : "빔";
-        else if (s.Blocked) body = $"출력이 막혀 멈춤 — 출력을 꺼내면 이어짐({s.BlockedWhy})";
-        else if (s.Stalled) body = $"멈췄을 수 있음(입력 {s.InputItem} {s.InputN}, 출력 {s.OutputItem} {s.OutputN})";
-        else if (s.TimerHidden) body = $"{AISmeltRules.TimerHiddenText}(입력 {s.InputItem} {s.InputN})";
-        else if (s.Coming > 0) body = $"가공 중({s.InputItem} {s.InputN}→{s.OutputItem}{(s.Left >= 0f ? $", 약 {(int)Math.Ceiling(s.Left)}초" : "")}, 출력 {s.OutputN})";
-        else if (s.OutputN > 0) body = $"출력 {s.OutputItem} {s.OutputN}";
-        else body = "빔";
+        string body = s.Pot ? (s.Cooking ? "요리 중" : "빔") : ProcessStateBody(s);
         return seen == "" ? body : $"{body}, {seen}";
     }
     public static string ChestState(BoardChest c, string openedAgo)
@@ -484,21 +576,21 @@ public static partial class AIShareBoard
     // 기지 자원 동기화 K4: stock — the base stock table (basestock.on), null: the rows as before, byte for byte
     // parts: the report's chest stock scopes (AIChestStock.Parts) — a table base's sum and its chests with no way are those of its
     // base:<id> part (the same object body.stock is made of); null: a part made here of the board's chests of that base
-    public static List<TeamBaseRow> BaseRows(ShareBoard b, ICollection<string> mine, IList<ShareBase> bases, float fromX, float fromY, Func<long, string> ago, string me, long nowMs = 0, BaseStockState stock = null, IList<StockPart> parts = null)
+    public static List<TeamBaseRow> BaseRows(ShareBoard b, ICollection<string> mine, IList<ShareBase> bases, float fromX, float fromY, Func<long, string> ago, string me, long nowMs = 0, BaseStockState stock = null, IList<StockPart> parts = null, IReadOnlyDictionary<string, BaseFurnaceReportState> baseFurnaces = null)
     {
         var rows = new List<TeamBaseRow>();
         if (b == null || bases == null || bases.Count == 0) return rows;
         bool any = false;
         foreach (int i in AIShareBases.ReportOrder(bases, fromX, fromY))
         {
-            var part = BaseRows(b, mine, (x, y) => AIShareBases.IndexAt(bases, x, y) == i, ago, me, nowMs, stock, bases[i].Id, bases[i].Main, parts);
+            var part = BaseRows(b, mine, (x, y) => AIShareBases.IndexAt(bases, x, y) == i, ago, me, nowMs, stock, bases[i].Id, bases[i].Main, parts, baseFurnaces);
             foreach (var row in part) { row.Base = bases[i].Label; row.Outpost = !bases[i].Main; any |= row.Outpost; }
             rows.AddRange(part);
         }
         if (!any) foreach (var row in rows) row.Base = "";
         return rows;
     }
-    private static List<TeamBaseRow> BaseRows(ShareBoard b, ICollection<string> mine, Func<float, float, bool> inBase, Func<long, string> ago, string me, long nowMs, BaseStockState stock = null, string baseId = "base", bool main = true, IList<StockPart> parts = null)
+    private static List<TeamBaseRow> BaseRows(ShareBoard b, ICollection<string> mine, Func<float, float, bool> inBase, Func<long, string> ago, string me, long nowMs, BaseStockState stock = null, string baseId = "base", bool main = true, IList<StockPart> parts = null, IReadOnlyDictionary<string, BaseFurnaceReportState> baseFurnaces = null)
     {
         var rows = new List<TeamBaseRow>();
         if (b == null) return rows;
@@ -508,7 +600,10 @@ public static partial class AIShareBoard
             if (s.Pot || !inBase(s.X, s.Y)) continue;   // pots: on the board from AICook; team.base leaves them to places
             if (!byKind.TryGetValue(s.Kind, out var row)) byKind[s.Kind] = row = new TeamBaseRow { Kind = s.Kind, Button = !s.Process && !s.Pot };
             bool m = mine != null && mine.Contains(s.Key);
-            row.Items.Add(new TeamBaseItem { Key = s.Key, X = s.X, Y = s.Y, Mine = m, SeenBy = s.SeenBy == me ? "" : s.SeenBy, State = StationState(s, nowMs, ago, me), Waiting = b.WaitingFor(s.Key) });
+            string stateText = s.Process && baseFurnaces != null
+                ? (baseFurnaces.TryGetValue(s.Key, out var bf) && bf.HasState ? BaseStationStateText(bf.State, bf.FreshRead, nowMs, ago) : "칸 미확인")
+                : StationState(s, nowMs, ago, me);
+            row.Items.Add(new TeamBaseItem { Key = s.Key, X = s.X, Y = s.Y, Mine = m, SeenBy = s.SeenBy == me ? "" : s.SeenBy, State = stateText, Waiting = b.WaitingFor(s.Key) });
         }
         foreach (var row in byKind.Values) { row.Items.Sort((p, q) => string.CompareOrdinal(p.Key, q.Key)); if (!row.Button) rows.Add(row); }
         foreach (var row in byKind.Values) if (row.Button) rows.Add(row);
@@ -639,14 +734,21 @@ public static partial class AIShareBoard
     // shared row text: "CopperBar — 지금 8(chest:-2,1 6·Furnace@2,1 2), 나올 것 8 | 남의 몫: Claude가 넣은 것 4, Gemini 6(먼저) | 내가 쓸 수 있는 수 지금 0·다 나오면 2 | 내 몫 4"
     // noWayN: what the chests with no way hold (counted from the walking stock): '지금' says every chest, '내가 쓸 수 있는 수' (the walking
     // share) says what it left out — "(가는 길 없는 상자 몫 5는 뺌)"; 0: the line as before
-    public static string SharedText(string item, ShareCount c, string stockDetail, string othersShares, int myClaim, int noWayN = 0)
+    public static string SharedText(string item, ShareCount c, string stockDetail, string othersShares, int myClaim, int noWayN = 0, bool shareError = false)
     {
         var sb = new StringBuilder();
         sb.Append($"{item} — 지금 {c.StockNow + Math.Max(0, noWayN)}{(string.IsNullOrEmpty(stockDetail) ? "" : $"({stockDetail})")}");
         if (c.Coming > 0) sb.Append($", 나올 것 {c.Coming}");
         if (!string.IsNullOrEmpty(othersShares)) sb.Append($" | 남의 몫: {othersShares}");
-        sb.Append($" | {AIStockScope.MineLabel} 지금 {c.MineNow}·다 나오면 {c.MineWithComing}{AIStockWords.SharedNoWay(noWayN)}");
-        if (myClaim > 0 || c.MyBacked > 0) sb.Append($" | 내 몫 {myClaim + c.MyBacked}");
+        if (shareError)
+        {
+            sb.Append($" | {AIStockScope.MineLabel} 확정 못 함(몫 계산 오류)");
+        }
+        else
+        {
+            sb.Append($" | {AIStockScope.MineLabel} 지금 {c.MineNow}·다 나오면 {c.MineWithComing}{AIStockWords.SharedNoWay(noWayN)}");
+            if (myClaim > 0 || c.MyBacked > 0) sb.Append($" | 내 몫 {myClaim + c.MyBacked}");
+        }
         return sb.ToString();
     }
 
@@ -825,14 +927,14 @@ public static partial class AIShareBoard
     public static string ChestKey(string kind, int x, int y) => $"chest:{kind}@{x},{y}";
     public static TeamFacts BuildTeam(ShareBoard b, string me, ICollection<string> mine, float bx, float by, List<TeamSharedRow> shared, IEnumerable<TeamOwedFact> mineOwed, Func<long, string> ago, long nowMs = 0)
         => BuildTeam(b, me, mine, new[] { new ShareBase("base", true, (int)Math.Round(bx), (int)Math.Round(by)) }, bx, by, shared, mineOwed, ago, out _, nowMs);
-    public static TeamFacts BuildTeam(ShareBoard b, string me, ICollection<string> mine, IList<ShareBase> bases, float fromX, float fromY, List<TeamSharedRow> shared, IEnumerable<TeamOwedFact> mineOwed, Func<long, string> ago, long nowMs = 0, BaseStockState stock = null, Func<string, List<string>> builds = null, IList<StockPart> parts = null)
-        => BuildTeam(b, me, mine, bases, fromX, fromY, shared, mineOwed, ago, out _, nowMs, stock, builds, parts);
-    public static TeamFacts BuildTeam(ShareBoard b, string me, ICollection<string> mine, IList<ShareBase> bases, float fromX, float fromY, List<TeamSharedRow> shared, IEnumerable<TeamOwedFact> mineOwed, Func<long, string> ago, out TeamBudgetMetrics metrics, long nowMs = 0, BaseStockState stock = null, Func<string, List<string>> builds = null, IList<StockPart> parts = null)
+    public static TeamFacts BuildTeam(ShareBoard b, string me, ICollection<string> mine, IList<ShareBase> bases, float fromX, float fromY, List<TeamSharedRow> shared, IEnumerable<TeamOwedFact> mineOwed, Func<long, string> ago, long nowMs = 0, BaseStockState stock = null, Func<string, List<string>> builds = null, IList<StockPart> parts = null, IReadOnlyDictionary<string, BaseFurnaceReportState> baseFurnaces = null)
+        => BuildTeam(b, me, mine, bases, fromX, fromY, shared, mineOwed, ago, out _, nowMs, stock, builds, parts, baseFurnaces);
+    public static TeamFacts BuildTeam(ShareBoard b, string me, ICollection<string> mine, IList<ShareBase> bases, float fromX, float fromY, List<TeamSharedRow> shared, IEnumerable<TeamOwedFact> mineOwed, Func<long, string> ago, out TeamBudgetMetrics metrics, long nowMs = 0, BaseStockState stock = null, Func<string, List<string>> builds = null, IList<StockPart> parts = null, IReadOnlyDictionary<string, BaseFurnaceReportState> baseFurnaces = null)
     {
         var members = new List<BoardMember>();
         if (b != null) foreach (var m in b.Members.Values) if (m.Name != me) members.Add(new BoardMember { Name = m.Name, Index = m.Index, Goal = m.Goal, Now = m.Now, Builds = builds?.Invoke(m.Name) ?? new List<string>(), Waiting = m.Waiting, Claims = m.Claims, Owed = m.Owed, Where = m.Where, Wheres = m.Wheres, GoalWhere = m.GoalWhere, Ms = m.Ms });
         members.Sort((p, q) => p.Index.CompareTo(q.Index));
-        var rows = BaseRows(b, mine, bases, fromX, fromY, ago, me, nowMs, stock, parts);
+        var rows = BaseRows(b, mine, bases, fromX, fromY, ago, me, nowMs, stock, parts, baseFurnaces);
         var sort = b?.Sort;
         var head = sort == null ? null : AIChestReport.Apply(rows, sort);
         return FitTeamFacts(members, rows, shared, mineOwed, out metrics, MembersBudget, BaseBudget, SharedBudget, head);

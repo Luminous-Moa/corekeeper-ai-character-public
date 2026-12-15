@@ -125,6 +125,7 @@ public static partial class AIBrain
     private static Options Settings() => new Options();
     private static void BuildFailed(World server, Entity player, Exception e) { S.BuildFails++; }
     private static void BuildFinished() { S.BuildDone++; }
+    internal static bool IsDestApproachWorkSkill(AISkill skill) => false;
     private static void WorkUnit()
     {
         // Deliberately exceed one scheduler allowance so each call must yield before the next unit.

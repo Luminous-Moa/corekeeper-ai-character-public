@@ -21,12 +21,14 @@ public sealed class BaseStationRow
     public int Missed;
     public long LastSeenMs;
     public bool GoneSeen;
+    public BoardStation ReportState;
 }
 
 public sealed class BaseStationState
 {
     public readonly Dictionary<string, BaseStationBase> Bases = new Dictionary<string, BaseStationBase>(StringComparer.Ordinal);
     public readonly Dictionary<string, BaseStationRow> Rows = new Dictionary<string, BaseStationRow>(StringComparer.Ordinal);
+    public readonly HashSet<string> LastReportFreshKeys = new HashSet<string>(StringComparer.Ordinal);
 
     public BaseStationBase Of(string id)
     {
@@ -43,6 +45,7 @@ public sealed class BaseStationState
     {
         Bases.Clear();
         Rows.Clear();
+        LastReportFreshKeys.Clear();
     }
 }
 
@@ -72,6 +75,180 @@ public static class AIBaseStationSync
     {
         var b = st?.Get(baseId);
         return b != null && b.Forced;
+    }
+
+    private static BoardStation CopyReportState(BoardStation s)
+    {
+        if (s == null) return null;
+        var c = s.Copy();
+        c.Key = c.Key ?? "";
+        c.Kind = c.Kind ?? "";
+        c.SeenBy = "";
+        c.PlacedBy = "";
+        c.InputItem = c.InputItem ?? "";
+        c.OutputItem = c.OutputItem ?? "";
+        c.ComingItem = c.ComingItem ?? "";
+        c.BlockedWhy = c.BlockedWhy ?? "";
+        return c;
+    }
+
+    private static BoardStation InheritReportState(ShareBoard board, BaseStationState st, string key, string baseId, int x, int y)
+    {
+        if (st == null || string.IsNullOrEmpty(key) || !st.Rows.TryGetValue(key, out var prev) || prev?.ReportState == null)
+            return null;
+        var rs = prev.ReportState;
+        if (prev.Key != key || prev.BaseId != baseId || prev.X != x || prev.Y != y) return null;
+        if (!rs.StateKnown || rs.StateMs <= 0 || !rs.Process || rs.Pot || rs.Key != key) return null;
+        if (board != null && board.IsGoneAfter(key, rs.StateMs)) return null;
+        return rs;
+    }
+
+    // Stores the latest successful report-only slot snapshot for a base process station without mutating ShareBoard.Stations or Missed.
+    public static bool RecordReportState(
+        ShareBoard board,
+        BaseStationState st,
+        BoardStation state,
+        Func<int, int, string> baseOf)
+    {
+        if (st == null || baseOf == null || state == null || string.IsNullOrEmpty(state.Key)) return false;
+        if (!state.Process || state.Pot) return false;
+        if (!state.StateKnown || state.StateMs <= 0) return false;
+        string baseId = baseOf(state.X, state.Y);
+        if (baseId == null) return false;
+        if (board != null && board.IsGoneAfter(state.Key, state.StateMs)) return false;
+        if (!st.Rows.TryGetValue(state.Key, out var row) || row == null)
+        {
+            row = new BaseStationRow
+            {
+                Key = state.Key,
+                BaseId = baseId,
+                X = state.X,
+                Y = state.Y,
+                Missed = 0,
+                LastSeenMs = 0,
+                GoneSeen = false,
+            };
+            st.Rows[state.Key] = row;
+        }
+        else
+        {
+            if (row.BaseId == baseId && row.X == state.X && row.Y == state.Y
+                && row.ReportState != null && row.ReportState.StateKnown && row.ReportState.StateMs > state.StateMs)
+                return false;
+            row.BaseId = baseId;
+            row.X = state.X;
+            row.Y = state.Y;
+        }
+        row.ReportState = CopyReportState(state);
+        return true;
+    }
+
+    // Clears the per-report fresh-read key set at the start of a report ReadDue pass.
+    public static void BeginReportRead(BaseStationState st) => st?.LastReportFreshKeys.Clear();
+
+    // Selects due bases for regular sync and loaded base targets for process-station slot reads.
+    public static void SelectReadTargets(
+        IList<ShareBase> bases,
+        BaseStockState stockState,
+        BaseStationState stationState,
+        bool isReport,
+        bool force,
+        long now,
+        Func<ShareBase, bool> isLoaded,
+        out List<ShareBase> due,
+        out HashSet<string> dueIds,
+        out HashSet<string> loadedIds,
+        out HashSet<string> slotIds)
+    {
+        due = new List<ShareBase>();
+        dueIds = new HashSet<string>(StringComparer.Ordinal);
+        loadedIds = new HashSet<string>(StringComparer.Ordinal);
+        slotIds = new HashSet<string>(StringComparer.Ordinal);
+        if (bases == null || bases.Count == 0) return;
+        for (int i = 0; i < bases.Count; i++)
+        {
+            var b = bases[i];
+            if (string.IsNullOrEmpty(b.Id)) continue;
+            if (force || AIBaseStock.Due(stockState, b.Id, now) || IsForced(stationState, b.Id))
+            {
+                due.Add(b);
+                dueIds.Add(b.Id);
+            }
+        }
+        if (due.Count == 0 && !isReport) return;
+        for (int i = 0; i < bases.Count; i++)
+        {
+            var b = bases[i];
+            if (string.IsNullOrEmpty(b.Id)) continue;
+            if (!isReport && !dueIds.Contains(b.Id)) continue;
+            if (isLoaded != null && isLoaded(b))
+            {
+                loadedIds.Add(b.Id);
+                slotIds.Add(b.Id);
+            }
+        }
+    }
+
+    // Applies a batch of successful base process-station slot reads without mutating ShareBoard.Stations or Missed.
+    public static int ApplyReportStates(
+        ShareBoard board,
+        BaseStationState st,
+        string baseId,
+        IList<BoardStation> states,
+        Func<int, int, string> baseOf,
+        bool markFresh,
+        bool existingOnly = false)
+    {
+        if (st == null || baseOf == null || states == null || states.Count == 0) return 0;
+        int recorded = 0;
+        for (int i = 0; i < states.Count; i++)
+        {
+            var s = states[i];
+            if (s == null || string.IsNullOrEmpty(s.Key)) continue;
+            if (!string.IsNullOrEmpty(baseId) && baseOf(s.X, s.Y) != baseId) continue;
+            if (existingOnly && (board == null || !board.Stations.ContainsKey(s.Key))) continue;
+            if (RecordReportState(board, st, s, baseOf))
+            {
+                recorded++;
+                if (markFresh) st.LastReportFreshKeys.Add(s.Key);
+            }
+        }
+        return recorded;
+    }
+
+    // Returns a copy of the latest successful report-only slot snapshot when valid for the current base and not demolished.
+    public static bool TryGetReportState(
+        ShareBoard board,
+        BaseStationState st,
+        string key,
+        Func<int, int, string> baseOf,
+        out BoardStation state)
+        => TryGetReportState(board, st, key, baseOf, out state, out _);
+
+    // Returns a copy of the latest successful report-only slot snapshot and whether it was read during the current report pass.
+    public static bool TryGetReportState(
+        ShareBoard board,
+        BaseStationState st,
+        string key,
+        Func<int, int, string> baseOf,
+        out BoardStation state,
+        out bool freshRead)
+    {
+        state = null;
+        freshRead = false;
+        if (st == null || string.IsNullOrEmpty(key)) return false;
+        if (!st.Rows.TryGetValue(key, out var row) || row?.ReportState == null) return false;
+        var rs = row.ReportState;
+        if (!rs.StateKnown || rs.StateMs <= 0 || !rs.Process || rs.Pot || rs.Key != key) return false;
+        if (baseOf != null)
+        {
+            string curBase = baseOf(rs.X, rs.Y);
+            if (curBase == null || curBase != row.BaseId) return false;
+        }
+        if (board != null && board.IsGoneAfter(key, rs.StateMs)) return false;
+        state = CopyReportState(rs);
+        freshRead = st.LastReportFreshKeys.Contains(key);
+        return true;
     }
 
     public static BaseStationResult Apply(
@@ -122,6 +299,7 @@ public static class AIBaseStationSync
                     if (board.Stations.ContainsKey(row.Key))
                     {
                         if (!existed) res.Added.Add(row.Key);
+                        var inherited = InheritReportState(board, st, row.Key, s.Id, row.X, row.Y);
                         st.Rows[row.Key] = new BaseStationRow
                         {
                             Key = row.Key,
@@ -131,6 +309,7 @@ public static class AIBaseStationSync
                             Missed = 0,
                             LastSeenMs = now,
                             GoneSeen = false,
+                            ReportState = inherited,
                         };
                     }
                 }
@@ -170,7 +349,7 @@ public static class AIBaseStationSync
                 if (++m.Missed >= AIBaseStock.MissedToRemove)
                 {
                     board.MarkGone(k, now);
-                    if (!board.Stations.ContainsKey(k)) { st.Rows.Remove(k); res.Removed.Add(k); }
+                    if (!board.Stations.ContainsKey(k)) { st.Rows.Remove(k); st.LastReportFreshKeys.Remove(k); res.Removed.Add(k); }
                 }
                 else res.Missed.Add(k);
             }
@@ -193,6 +372,7 @@ public static class AIBaseStationSync
                 if (board.Stations.ContainsKey(row.Key))
                 {
                     if (!existed) res.Added.Add(row.Key);
+                    var inherited = InheritReportState(board, st, row.Key, s.Id, row.X, row.Y);
                     st.Rows[row.Key] = new BaseStationRow
                     {
                         Key = row.Key,
@@ -202,6 +382,7 @@ public static class AIBaseStationSync
                         Missed = 0,
                         LastSeenMs = now,
                         GoneSeen = false,
+                        ReportState = inherited,
                     };
                 }
             }
@@ -224,7 +405,7 @@ public static class AIBaseStationSync
             if (++m.Missed >= AIBaseStock.MissedToRemove)
             {
                 board.MarkGone(k, now);
-                if (!board.Stations.ContainsKey(k)) { st.Rows.Remove(k); res.Removed.Add(k); }
+                if (!board.Stations.ContainsKey(k)) { st.Rows.Remove(k); st.LastReportFreshKeys.Remove(k); res.Removed.Add(k); }
             }
             else res.Missed.Add(k);
         }
@@ -232,7 +413,7 @@ public static class AIBaseStationSync
         var orphan = new List<string>();
         foreach (var kv in st.Rows)
             if (kv.Value.BaseId == s.Id && !board.Stations.ContainsKey(kv.Key)) orphan.Add(kv.Key);
-        for (int i = 0; i < orphan.Count; i++) st.Rows.Remove(orphan[i]);
+        for (int i = 0; i < orphan.Count; i++) { st.Rows.Remove(orphan[i]); st.LastReportFreshKeys.Remove(orphan[i]); }
 
         s.Read = true;
         s.ReadMs = now;
@@ -257,12 +438,14 @@ public static class AIBaseStationSync
             if (!board.Stations.TryGetValue(k, out var bs) || bs == null)
             {
                 st.Rows.Remove(k);
+                st.LastReportFreshKeys.Remove(k);
                 continue;
             }
             string id = baseOf(bs.X, bs.Y);
             if (id == null)
             {
                 st.Rows.Remove(k);
+                st.LastReportFreshKeys.Remove(k);
                 if (string.IsNullOrEmpty(bs.SeenBy)) board.Stations.Remove(k);
                 if (seenDropped.Add(k)) dropped.Add(k);
                 continue;
@@ -286,6 +469,7 @@ public static class AIBaseStationSync
             {
                 board.Stations.Remove(k);
                 st.Rows.Remove(k);
+                st.LastReportFreshKeys.Remove(k);
                 if (seenDropped.Add(k)) dropped.Add(k);
             }
         }

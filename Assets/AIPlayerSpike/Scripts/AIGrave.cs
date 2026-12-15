@@ -128,13 +128,8 @@ public static class AIGrave
         return k;
     }
 
-    // 선택지 사실 결함 ① (2026-11-10, melee #428-429 / trim #167): two downs at one place made two graves, and the first
-    // down's list was said on both (the first record within SameGraveTiles, opened ones included). The grave entity is
-    // matched first; by tile only when the record has no entity, then the nearest record not gone yet.
-    private static string LostAt(List<(DownLoss loss, Entity grave)> tracked, Entity grave, int2 tile)
-        => AIGraveRules.LostText(AIDownLossRules.KnownItems(LostRecord(tracked, grave, tile, false)));   // merge 2026-11-23: no bag sample → 모름
-
-    // The down record of a grave (null: none). includeGone (무덤 회수 착각, the opening just done): a record the vitals already
+    // The down record of a grave (null: none): the grave entity is matched first; by tile only when the record has no entity,
+    // then the nearest record not gone yet. includeGone (무덤 회수 착각, the opening just done): a record the vitals already
     // saw gone still matches by tile.
     private static DownLoss LostRecord(List<(DownLoss loss, Entity grave)> tracked, Entity grave, int2 tile, bool includeGone)
     {
@@ -476,8 +471,7 @@ public static class AIGrave
             bool known = lostOnDown.Contains(g.e);
             if (!AIGraveRules.Offer(known, forStep, offered)) { if (known) far++; else old++; continue; }
             if (!forStep) offered++;
-            res.Add(new AICandidate { kind = "grave", key = k, entity = g.e, tile = g.tile, progress = forStep, targetLabel = "내 무덤",
-                desc = AIGraveRules.ChoiceText(g.tile.x, g.tile.y, g.dist, LostAt(tracked, g.e, g.tile), forStep) });
+            res.Add(new AICandidate { kind = "grave", key = k, entity = g.e, tile = g.tile, progress = forStep, targetLabel = "내 무덤" });
         }
         s.OldInView = old; s.FarKnown = far;
         if (!step) return res;
@@ -561,8 +555,7 @@ public static class AIGrave
         float d = math.distance(o.pos.xz, (float2)s.Target);
         if (d <= AIGraveRules.GroundArriveTiles + 0.5f)
         {
-            res.Add(new AICandidate { kind = "grave", key = gk, tile = s.Target, progress = true, targetLabel = "바닥에 남은 내 물건",
-                desc = $"바닥에 남은 내 물건 줍기 — 무덤 칸 ({s.Target.x},{s.Target.y})에 서서 자동 줍기를 기다림(남은 것: {AIGraveRules.CountText(AIGroundPool.Missing(s.GroundPool))}; 가방에 자리가 있어야 함)" });
+            res.Add(new AICandidate { kind = "grave", key = gk, tile = s.Target, progress = true, targetLabel = "바닥에 남은 내 물건" });
             return "";
         }
         return AIPlaceGoal.WalkTo(server, player, curKey, s.Target, $"바닥에 남은 내 물건 ({s.Target.x},{s.Target.y})", "바닥에 남은 물건을 주우려고", res);

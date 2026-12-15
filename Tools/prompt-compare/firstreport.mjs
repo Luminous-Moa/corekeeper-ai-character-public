@@ -8,7 +8,7 @@ import { classifyExecEvent, normalizeEvent8c, normalizeEvent7b } from './facts.m
 
 // The time fields: a key whose value is a time or a length that moves between two runs of the same moment, and the time
 // words in approved report text fields (AIExpCore.Ago / Dur, AIClockWords.Rel, clock times, ISO times, "약 N초").
-export const MASK_KEYS = ['ago_s', 'read_ago_s', 'for_s', 'ago_min', 'for_min', 'left_s', 'eta_s', 'secs_ago', 'seen_unix', 'SeenUnix', 'reportChars', 'report_chars', 'clock', 't', 'unix'];
+export const MASK_KEYS = ['ago_s', 'last_ago_s', 'read_ago_s', 'for_s', 'ago_min', 'for_min', 'left_s', 'eta_s', 'secs_ago', 'seen_unix', 'SeenUnix', 'reportChars', 'report_chars', 'clock', 't', 'unix'];
 export const TIME_TEXT_PATHS = [
   'goal.dur', 'goal.when', 'last_ended.when',
   'experience.running', 'experience.recent', 'experience.now', 'experience.by_goal',
@@ -17,17 +17,36 @@ export const TIME_TEXT_PATHS = [
   'recent_fights', 'recent_downs', 'hp_note', 'hunger_note', 'cook.pots',
   'plan.paused',
   'execution_observation', 'expedition_observation', 'life_observation', 'maintenance_observation',
+  'state.work.goal_now.running', 'state.work.plan.paused',
+  'state.work.expedition', 'state.work.maintenance', 'state.work.execution',
+  'state.body.hp_note', 'state.body.hunger_note',
+  'state.world.team.base', 'state.world.team.shared', 'state.world.team.members',
+  'state.world.chests', 'state.world.smelt_stations', 'state.world.smelt_deferred', 'state.world.cook.pots',
+  'timeline[].ago_s', 'timeline[].last_ago_s', 'timeline[].when',
+  'recent.chat[].ago_s', 'recent.fights[].ago_s', 'recent.downs[].ago_s', 'recent.ended[].ago_s',
+  'recent.fights[].text', 'recent.downs[].text',
+  'recent.experience.recent', 'recent.experience.by_goal', 'recent.experience.now', 'recent.experience.running',
 ];
+// Timeline kinds whose .text is renderer-generated text containing relative timestamps.
+const TIMELINE_TIME_TEXT_KINDS = new Set([
+  'fight', 'down', 'smelt_alert', 'smelt_overlap',
+  'execution_observation', 'life_observation', 'maintenance_result', 'goal_observation',
+]);
 // Fields that mix renderer-appended relative timestamps (" · 방금" / " · 3분 전" or "첫 기록 방금") with free-form why text:
 // in strictTime mode only mask those renderer timestamp segments, never free-form text like "5초 기다려".
-const RENDERER_WHY_TIME_PATHS = ['why_ended', 'plan.stopped.why'];
+const RENDERER_WHY_TIME_PATHS = ['why_ended', 'plan.stopped.why', 'state.work.plan.stopped.why', 'state.work.plan.held_why'];
 const REL_WORDS = '(?:방금|\\d+(?:\\.\\d+)?(?:초|분|시간) 전|어제 \\d{1,2}:\\d{2}|\\d{1,2}\\/\\d{1,2} \\d{1,2}:\\d{2})';
 const RENDERER_REL_TIME_RE = new RegExp(` · ${REL_WORDS}(?= —| ·|"$)`, 'g');
 const RENDERER_FIRST_REC_RE = new RegExp(`첫 기록 ${REL_WORDS}(?=\\))`, 'g');
 const maskRendererWhyTime = (v) => String(v)
   .replace(RENDERER_REL_TIME_RE, ' · <t>')
   .replace(RENDERER_FIRST_REC_RE, '첫 기록 <t>');
-const NEVER_MASK_TEXT_PATHS = ['chat', 'host_order.text', 'host_orders_open', 'plan.stopped.at', 'plan.now', 'plan.next', 'plan.stopped.left', 'lost_on_down'];
+const NEVER_MASK_TEXT_PATHS = [
+  'chat', 'host_order.text', 'host_orders_open', 'plan.stopped.at', 'plan.now', 'plan.next', 'plan.stopped.left', 'lost_on_down',
+  'recent.chat[].text', 'timeline[].effects', 'timeline[].why', 'timeline[].what', 'timeline[].basis', 'timeline[].where', 'timeline[].reason',
+  'state.work.host_orders[].text', 'state.work.host_orders[].note',
+  'state.work.plan.now', 'state.work.plan.next', 'state.work.plan.stopped.at', 'state.work.plan.stopped.left', 'state.body.lost_on_down',
+];
 const isNumJson = (v) => typeof v === 'string' && /^-?\d+(?:\.\d+)?$/.test(v);
 const TIME_RE = [
   /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z?/g,
@@ -44,7 +63,14 @@ export function flatten(o, p = '', out = new Map()) {
   return out;
 }
 const lastKey = (p) => p.replace(/\[\d+\]$/, '').split('.').pop();
-export const inPaths = (p, list) => list.some((g) => p === g || p.startsWith(`${g}.`) || p.startsWith(`${g}[`));
+const normArrayIndex = (p) => String(p).replace(/\[\d+\]/g, '[]');
+export const inPaths = (p, list) => {
+  const np = normArrayIndex(p);
+  return list.some((g) => (
+    p === g || p.startsWith(`${g}.`) || p.startsWith(`${g}[`)
+    || (g.includes('[]') && (np === g || np.startsWith(`${g}.`) || np.startsWith(`${g}[`)))
+  ));
+};
 
 // a, b: reports. g: the stage's field paths (G). mask: the time fields and words masked — only between two runs (A.report
 // and B.report_old); two renders of one moment compare byte for byte (mask false). maskPaths: fields masked either way
@@ -65,11 +91,21 @@ export const parseGList = (items = []) => Object.fromEntries(items.map((x) => { 
 export function diffReports(a, b, { g = [], mask = true, maskPaths = [], gList = {}, strictTime = false } = {}) {
   const A = flatten(a || {}), B = flatten(b || {});
   const isTimeKeyVal = (v) => isNumJson(v) || (typeof v === 'string' && maskText(v) !== v);
-  const norm = (p, v) => {
+  const timelineTextKind = (rep, p) => {
+    const m = /^timeline\[(\d+)\]\.text$/.exec(p);
+    if (!m) return null;
+    const item = Array.isArray(rep?.timeline) ? rep.timeline[Number(m[1])] : null;
+    return item && typeof item === 'object' ? String(item.kind || '') : '';
+  };
+  const norm = (rep, p, v) => {
     if (v === undefined) return undefined;
     if (inPaths(p, maskPaths)) return '<t>';
     if (!mask) return v;
     if (MASK_KEYS.includes(lastKey(p)) && isTimeKeyVal(v)) return '<t>';
+    const tlKind = timelineTextKind(rep, p);
+    if (tlKind !== null) {
+      return TIMELINE_TIME_TEXT_KINDS.has(tlKind) ? maskText(v) : v;
+    }
     if (strictTime) {
       if (inPaths(p, RENDERER_WHY_TIME_PATHS)) return maskRendererWhyTime(v);
       return inPaths(p, TIME_TEXT_PATHS) ? maskText(v) : v;
@@ -78,7 +114,7 @@ export function diffReports(a, b, { g = [], mask = true, maskPaths = [], gList =
   };
   const diffs = [];
   for (const p of [...new Set([...A.keys(), ...B.keys()])].sort()) {
-    const x = norm(p, A.get(p)), y = norm(p, B.get(p));
+    const x = norm(a, p, A.get(p)), y = norm(b, p, B.get(p));
     if (x !== y) diffs.push({ path: p, a: A.get(p), b: B.get(p) });
   }
   diffs.push(...gListRest(a, b, gList));   // a list field of G: its other lines (outside G)

@@ -56,5 +56,27 @@ public static class AIShare
     public static bool MustDepositBeforeUse(string item, int need, int bag) => false;
     public static void DepositFirst(string item, string why) => Calls.Add("DepositFirst " + item);
     public static bool IsBaseGone(string key, long seenUnix) => false;
-    public static List<BoardStation> BaseBoardStations(System.Func<BoardStation, bool> filter = null) => new List<BoardStation>();
+    public static readonly ShareBoard Board = new ShareBoard();
+    public static readonly BaseStationState StationState = new BaseStationState();
+    public static System.Func<int, int, string> BaseOfHook;
+    public static List<BoardStation> BaseBoardStations(System.Func<BoardStation, bool> filter = null)
+    {
+        var list = new List<BoardStation>();
+        if (BaseOfHook == null) return list;
+        foreach (var s in Board.Stations.Values)
+        {
+            if (s == null || BaseOfHook(s.X, s.Y) == null) continue;
+            if (filter != null && !filter(s)) continue;
+            list.Add(s);
+        }
+        list.Sort((a, b) => string.CompareOrdinal(a.Key, b.Key));
+        return list;
+    }
+    public static bool RecordBaseStationReportState(BoardStation state)
+        => BaseOfHook != null && AIBaseStationSync.RecordReportState(Board, StationState, state, BaseOfHook);
+    public static bool TryGetBaseStationReportState(string key, out BoardStation state, out bool freshRead)
+    {
+        if (BaseOfHook == null) { state = null; freshRead = false; return false; }
+        return AIBaseStationSync.TryGetReportState(Board, StationState, key, BaseOfHook, out state, out freshRead);
+    }
 }

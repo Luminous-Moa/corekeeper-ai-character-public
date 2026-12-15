@@ -249,6 +249,9 @@ public static partial class AIBrain
         var running = AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running ? AIBody.Current : null;
         if (running != null && !ReferenceEquals(running, job.Running))
         { CancelPreparation($"running action changed while preparing: {job.Running?.Key ?? "none"} -> {running.Key}"); return; }
+        // A work skill that was running at build start suppressed destination-approach probing; if it failed mid-build, restart immediately.
+        if (job.Running != null && job.Running.Status == SkillStatus.Failed && IsDestApproachWorkSkill(job.Running))
+        { CancelPreparation($"work skill failed while preparing: {job.Running.Key}"); _retryAt = now; return; }
         // 모드성능2 R2 검수 M1: one step of the old code ran in one frame; split, its pieces must read the same combat mode, script in charge and
         // 모드성능2 R2 검수 M1: open lists (R2Sig) — changed between two of its pieces, the build would mix what no old build could: built again
         if (job.R2Sig != long.MinValue && R2Sig(job) != job.R2Sig) { CancelPreparation("combat mode, script in charge or open list changed between two pieces of one step (모드성능2 R2 M1)"); _retryAt = now; return; }   // 모드성능2 R2

@@ -1,7 +1,7 @@
 // table.mjs — which way, model and effort each character and each role calls with. The defaults are defaults.json (in
 // git); the user's config.json (under the bridge home, or AI_BRIDGE_CONFIG) may replace fields of a character or role
-// under "characters" / "roles", and every field left out keeps its default. A wrong entry, or a key of the old
-// configuration (agents / seats / bins), is an Error with one line saying what to fix: the bridge stops on it.
+// under "characters" / "roles", and every field left out keeps its default. A wrong entry is an Error with one line
+// saying what to fix: the bridge stops on it.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +11,6 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const WAYS = ['claude-cli', 'codex-cli', 'anthropic-api', 'openai-api'];
 const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'], OPENAI_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'];
 export const EFFORTS = { 'claude-cli': CLAUDE_EFFORTS, 'anthropic-api': CLAUDE_EFFORTS, 'codex-cli': OPENAI_EFFORTS, 'openai-api': OPENAI_EFFORTS };
-export const OLD_KEYS = ['agents', 'seats', 'bins'];
 const FIELDS = ['way', 'model', 'effort'];
 export const MODEL_RE = /^[A-Za-z0-9][\w.:-]*$/;   // never a leading '-' (it would read as a CLI flag)
 
@@ -61,9 +60,7 @@ function overlay(base, user, group) {
 }
 
 // The table the bridge uses: defaults with the user's characters / roles laid over, every entry checked.
-export function makeTable(userCfg = {}, base = defaults(), where = 'config.json') {
-  const old = OLD_KEYS.filter((k) => userCfg && k in userCfg);
-  if (old.length) throw new Error(`설정에 옛 키(${old.join(', ')})가 있음 — setup.cmd migrate로 characters·roles 꼴로 옮기세요 (${where})`);
+export function makeTable(userCfg = {}, base = defaults()) {
   const table = { characters: overlay(base.characters, userCfg?.characters, 'characters'), roles: overlay(base.roles, userCfg?.roles, 'roles') };
   for (const g of ['characters', 'roles']) for (const [id, e] of Object.entries(table[g])) checkEntry(e, `${g}.${id}`);
   return table;

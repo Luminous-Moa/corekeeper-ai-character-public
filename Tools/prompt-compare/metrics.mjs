@@ -6,7 +6,146 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FACTS, measure, pair, parsePrompt, splitPromptParts, sameVal, summarizeEvents8b, allowedExecBodies, summarizeEvents8c, findLegacy8cHits, normalizeEvent8c, summarize7b, LIST_HASH } from './facts.mjs';
+import { FACTS, measure, pair, parsePrompt, splitPromptParts, sameVal, summarizeEvents8b, allowedExecBodies, summarizeEvents8c, findLegacy8cHits, normalizeEvent8c, summarize7b, LIST_HASH, goalAny, coverKey } from './facts.mjs';
+import { detectShape, isAbsorbedInFourZone } from './report-shape.mjs';
+
+const DO_ALIAS = {
+  recover: 'grave',
+  recover_grave: 'grave',
+  maintenance: 'maintain',
+  탐험: 'explore',
+  귀환: 'home',
+  이동: 'goto',
+  따라가기: 'follow',
+  무덤: 'grave',
+  '무덤 회수': 'grave',
+  농사: 'farm',
+  채집: 'gather',
+  제작: 'craft',
+  제련: 'smelt',
+  요리: 'cook',
+  정비: 'maintain',
+  배치: 'place',
+  정리: 'store',
+  꺼내기: 'take',
+};
+function normJobKey(d, item = '', count = '') {
+  const dd = DO_ALIAS[String(d || '').trim()] || String(d || '').trim();
+  const it = String(item || '').trim();
+  const n = count != null && count !== '' && Number(count) > 0 ? String(count) : '';
+  return dd ? `${dd}:${it}:${n}` : '';
+}
+
+function keyFromTargetText(txt) {
+  const s = String(txt || '').trim();
+  if (!s) return null;
+  const parsed = goalAny(s);
+  if (parsed) return parsed;
+  if (DO_ALIAS[s]) return `${DO_ALIAS[s]}::`;
+  for (const [ko, en] of Object.entries(DO_ALIAS)) {
+    if (s.startsWith(ko)) return `${en}::`;
+  }
+  return null;
+}
+
+// Verify whether a lost ended.when/ended.which key is explicitly accounted for in a four-zone report:
+// moved into timeline[kind=step_end], absorbed into timeline[kind=host_stop].effects[kind=goal_cancelled],
+// suppressed as same-goal replacement (my_decision + state.work.goal_now), preserved in recent.ended,
+// or dropped intentionally as a previous-interval lingering flat last_ended/goal whose history remains in
+// recent.experience (while never excusing an orphan dropped recent_ended row).
+export function isEndedAccountedInFourZone(key, fourZoneReport, oldReport = null) {
+  if (!key || detectShape(fourZoneReport) !== 'four_zone') return false;
+  const tl = Array.isArray(fourZoneReport.timeline) ? fourZoneReport.timeline : [];
+  for (const it of tl) {
+    if (!it) continue;
+    if (it.kind === 'step_end') {
+      const ec = it.ended_counts;
+      if (ec && typeof ec === 'object') {
+        const k = normJobKey(ec.do, ec.item, ec.count);
+        if (k && coverKey(k, key)) return true;
+      }
+      for (const txt of [it.step, it.goal]) {
+        const k = txt ? keyFromTargetText(txt) : null;
+        if (k && coverKey(k, key)) return true;
+      }
+    } else if (it.kind === 'host_stop' && Array.isArray(it.effects)) {
+      for (const eff of it.effects) {
+        if (eff?.kind !== 'goal_cancelled') continue;
+        const k = keyFromTargetText(eff.target);
+        if (k && coverKey(k, key)) return true;
+      }
+    }
+  }
+  const gn = fourZoneReport.state?.work?.goal_now;
+  const hasSetDecision = tl.some((it) => it && it.kind === 'my_decision' && it.decision === 'set');
+  if (hasSetDecision && gn && typeof gn === 'object' && gn.by !== 'none' && gn.text && gn.text !== '없음') {
+    const kNow = keyFromTargetText(gn.text);
+    if (kNow && coverKey(kNow, key)) return true;
+    for (const it of tl) {
+      if (it?.kind === 'my_decision' && it.what) {
+        const kWhat = keyFromTargetText(it.what);
+        if (kWhat && coverKey(kWhat, key)) return true;
+      }
+    }
+  }
+  const recEnded = Array.isArray(fourZoneReport.recent?.ended) ? fourZoneReport.recent.ended : [];
+  for (const row of recEnded) {
+    if (!row || typeof row !== 'object') continue;
+    const k = normJobKey(row.do, row.item, row.count);
+    if (k && coverKey(k, key)) return true;
+  }
+  if (oldReport && typeof oldReport === 'object') {
+    const inOldRecentEnded = Array.isArray(oldReport.recent_ended) && oldReport.recent_ended.some((row) => {
+      if (!row || typeof row !== 'object') return false;
+      const k = normJobKey(row.do, row.item, row.count);
+      return Boolean(k && coverKey(k, key));
+    });
+    const lingeringText = oldReport.last_ended?.text || (!oldReport.goal?.now ? oldReport.goal?.text : '');
+    const lingeringKey = lingeringText ? keyFromTargetText(lingeringText) : null;
+    if (!inOldRecentEnded && lingeringKey && coverKey(lingeringKey, key)) {
+      if (gn && typeof gn === 'object' && gn.by !== 'none') {
+        for (const txt of [gn.text, gn.running]) {
+          if (!txt) continue;
+          const kGn = keyFromTargetText(txt);
+          if (kGn && coverKey(kGn, key)) return true;
+          const rm = String(txt).match(/^([a-z_]+)(?::([A-Za-z0-9_]+))?(?:×(\d+))?\(/);
+          if (rm) {
+            const kRun = normJobKey(rm[1], rm[2] || '', rm[3] || '');
+            if (kRun && coverKey(kRun, key)) return true;
+          }
+        }
+      }
+      const exp = fourZoneReport.recent?.experience;
+      const byGoal = Array.isArray(exp?.by_goal) ? exp.by_goal : [];
+      for (const bg of byGoal) {
+        if (!bg || typeof bg !== 'object' || !bg.key) continue;
+        const [d, item = ''] = String(bg.key).split(':');
+        const k = normJobKey(d, item, '');
+        if (k && coverKey(k, key)) return true;
+      }
+      const recLines = Array.isArray(exp?.recent) ? exp.recent : [];
+      for (const line of recLines) {
+        const m = String(line || '').match(/\b([a-z_]+)(?::([A-Za-z0-9_]+))?(?:×(\d+))?\(/);
+        if (!m) continue;
+        const k = normJobKey(m[1], m[2] || '', m[3] || '');
+        if (k && coverKey(k, key)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+const isAllStage = (stage) => String(stage) === '4zone';
+const JOB_KEY_RE = /^[a-z_]+:[^:]*:[^:]*$/;
+const coverJobKey = (a, b) => {
+  const [da, ia, na] = a.split(':'), [db, ib, nb] = b.split(':');
+  return da === db && ia === ib && (!na || !nb || na === nb);
+};
+function shapeSummary(shapes) {
+  const u = [...new Set(shapes.filter(Boolean))];
+  if (!u.length) return null;
+  return u.length === 1 ? u[0] : 'mixed';
+}
 
 export function compareEvents8c(oldEvents, newEvents) {
   const o = (Array.isArray(oldEvents) ? oldEvents : []).map((x) => normalizeEvent8c(x));
@@ -76,9 +215,10 @@ export function kindOf(factId, k, kinds) {
 }
 
 const SIZE_FIELDS = ['report_chars', 'brief_chars', 'lead_chars', 'turn_chars', 'total_chars', 'top_fields'];
-export function sizeStats(list) {
+export function sizeStats(list, { omitTopFields = false } = {}) {
+  const fields = omitTopFields ? SIZE_FIELDS.filter((f) => f !== 'top_fields') : SIZE_FIELDS;
   const out = {};
-  for (const field of SIZE_FIELDS) {
+  for (const field of fields) {
     const vals = list.map((s) => s?.[field]).filter((v) => typeof v === 'number').sort((a, b) => a - b);
     if (!vals.length) {
       out[field] = { min: 0, median: 0, mean: 0, max: 0 };
@@ -126,11 +266,13 @@ function side(text, kinds, stage) {
   if (!d) throw new Error('missing_report_marker: report JSON marker not found');
   const parts = splitPromptParts(text);
   const m = measure(d);
-  const out = { dup: 0, dup_stage: 0, places: 0, by_fact: {}, candidates: [], kinds: [], form_multi: 0, overlaps: m.__overlaps, conflicts_by_fact: {} };
+  const shape = detectShape(d.report);
+  const allStage = isAllStage(stage);
+  const out = { shape, dup: 0, dup_stage: 0, places: 0, by_fact: {}, candidates: [], kinds: [], form_multi: 0, overlaps: m.__overlaps, conflicts_by_fact: {} };
   for (const f of FACTS) {
     const ks = m[f.id];
     const dup = ks.reduce((s, k) => s + k.n - 1, 0);
-    out.dup += dup; if (stage != null && String(f.stage) === String(stage)) out.dup_stage += dup;
+    out.dup += dup; if (stage != null && (allStage || String(f.stage) === String(stage))) out.dup_stage += dup;
     out.places += ks.reduce((s, k) => s + k.n, 0);
     const distMap = {};
     let maxDist = 0, gt1 = 0;
@@ -140,7 +282,13 @@ function side(text, kinds, stage) {
       if (dv > maxDist) maxDist = dv;
       if (dv > 1) gt1++;
       if (k.forms > 1) out.form_multi++;
-      if (k.conflict) { const kind = kindOf(f.id, k, kinds); out.candidates.push({ fact: f.id, key: k.key, kind }); if (kind) out.kinds.push(kind); out.conflicts_by_fact[f.id] = (out.conflicts_by_fact[f.id] || 0) + 1; }
+      if (k.conflict) {
+        const kind = kindOf(f.id, k, kinds);
+        const ats = [...new Set(k.list.filter((o) => !o.history && o.at).map((o) => o.at))];
+        out.candidates.push({ fact: f.id, key: k.key, kind, ...(ats.length ? { at: ats } : {}) });
+        if (kind) out.kinds.push(kind);
+        out.conflicts_by_fact[f.id] = (out.conflicts_by_fact[f.id] || 0) + 1;
+      }
     }
     out.by_fact[f.id] = { keys: ks.length, dup, places: ks.reduce((s, k) => s + k.n, 0), max_distinct: maxDist, distinct_gt1: gt1, distinct_dist: distMap };
   }
@@ -220,8 +368,10 @@ export function metrics({ run, prompts = 'prompts', stage = null, kinds = loadKi
   const appliedCounts = allowAdd.map(() => 0);
   const allowed = (l) => allowLost.includes(l) || (R?.allow_lost || []).some((p) => l.startsWith(p));
   const kindStage = Object.fromEntries(kinds.map((k) => [k.id, k.stage]));
-  const stageFacts = stage != null ? FACTS.filter((f) => String(f.stage) === String(stage)) : [];
+  const allStage = isAllStage(stage);
+  const stageFacts = stage != null ? (allStage ? FACTS : FACTS.filter((f) => String(f.stage) === String(stage))) : [];
   let effectiveNewDupStage = 0;
+  const valueDrifts = [];
 
   for (const id of ids) {
     const o = side(fs.readFileSync(path.join(promptRoot, id, 'old.txt'), 'utf8'), kinds, stage);
@@ -230,7 +380,7 @@ export function metrics({ run, prompts = 'prompts', stage = null, kinds = loadKi
     for (const [k, s] of [['old', o.out], ['new', n.out]]) {
       sum[k].dup += s.dup; sum[k].dup_stage += s.dup_stage; sum[k].places += s.places; sum[k].candidates += s.candidates.length; sum[k].b3 += s.overlaps.length;
       if (s.kinds.length) sum[k].kindScenes++;
-      if (stage != null && s.kinds.some((x) => String(kindStage[x]) === String(stage))) sum[k].stageKindScenes++;
+      if (stage != null && s.kinds.some((x) => allStage || String(kindStage[x]) === String(stage))) sum[k].stageKindScenes++;
       if (!exceptB3.includes(id)) for (const x of s.overlaps) b3By[k][x] = (b3By[k][x] || 0) + 1;
       for (const [fid, c] of Object.entries(s.conflicts_by_fact)) confBy[k][fid] = (confBy[k][fid] || 0) + c;
     }
@@ -238,6 +388,22 @@ export function metrics({ run, prompts = 'prompts', stage = null, kinds = loadKi
       const oldByKey = new Map((o.m[f.id] || []).map((k) => [k.key, k.places]));
       for (const nk of n.m[f.id] || []) {
         effectiveNewDupStage += recomputeEffectiveDup(oldByKey.get(nk.key) || [], nk.places, f.id, allowAdd, appliedCounts);
+      }
+    }
+    if (allStage) {
+      for (const f of FACTS) {
+        const oEntries = o.m[f.id] || [];
+        const nEntries = n.m[f.id] || [];
+        for (const nk of nEntries) {
+          const okEntry = oEntries.find((x) => x.key === nk.key || (JOB_KEY_RE.test(x.key) && JOB_KEY_RE.test(nk.key) && coverJobKey(x.key, nk.key)));
+          if (!okEntry) continue;
+          const oVals = okEntry.list.filter((x) => !x.history && x.value != null).map((x) => x.value);
+          const nVals = nk.list.filter((x) => !x.history && x.value != null).map((x) => x.value);
+          if (oVals.length > 0 && nVals.length > 0 && !nVals.every((nv) => oVals.some((ov) => sameVal(ov, nv)))) {
+            const ats = [...new Set(nk.list.filter((x) => !x.history && x.at).map((x) => x.at))];
+            valueDrifts.push({ scene: id, fact: f.id, key: nk.key, old: oVals, new: nVals, ...(ats.length ? { at: ats } : {}) });
+          }
+        }
       }
     }
     const meta = fs.existsSync(path.join(promptRoot, id, 'meta.json')) ? JSON.parse(fs.readFileSync(path.join(promptRoot, id, 'meta.json'), 'utf8')) : null;
@@ -250,6 +416,14 @@ export function metrics({ run, prompts = 'prompts', stage = null, kinds = loadKi
       if (newEventsSet8c && l.startsWith('events.line/')) {
         const rawLine = l.slice('events.line/'.length);
         if (findLegacy8cHits(rawLine).length > 0 && newEventsSet8c.has(normalizeEvent8c(rawLine).trim())) continue;
+      }
+      if (allStage && n.out.shape === 'four_zone' && l.startsWith('events.line/')) {
+        const rawLine = l.slice('events.line/'.length);
+        if (isAbsorbedInFourZone(rawLine, n.d.report)) continue;
+      }
+      if (allStage && n.out.shape === 'four_zone' && /^ended\.(when|which)\//.test(l)) {
+        const key = l.slice(l.indexOf('/') + 1);
+        if (isEndedAccountedInFourZone(key, n.d.report, o.d.report)) continue;
       }
       lost.push({ scene: id, lost: l });
     }
@@ -299,7 +473,7 @@ export function metrics({ run, prompts = 'prompts', stage = null, kinds = loadKi
     }
     return acc;
   };
-  const stage7bPair = String(stage) === '7b'
+  const stage7bPair = (String(stage) === '7b' || allStage)
     ? { old: sum7b(scenes.map((x) => x.old)), new: sum7b(scenes.map((x) => x.new)) }
     : null;
   const zeroHitCount = (sideKey, fid) => {
@@ -307,6 +481,11 @@ export function metrics({ run, prompts = 'prompts', stage = null, kinds = loadKi
     if (stage7bPair && fid === 'events.replan_noise') return stage7bPair[sideKey].replan_noise;
     return confBy[sideKey][fid] || 0;
   };
+  if (allStage) {
+    rule.value_preserved = valueDrifts.length === 0
+      ? 'pass'
+      : `fail (${valueDrifts.length}: ${valueDrifts.slice(0, 5).map((v) => `${v.scene}:${v.fact}${v.key ? `/${v.key}` : ''}`).join(', ')})`;
+  }
   if (R?.conflicts) rule.conflicts = Object.fromEntries(Object.entries(R.conflicts).map(([fid, w]) => {
     const oCnt = w === 'zero' ? zeroHitCount('old', fid) : (confBy.old[fid] || 0);
     const nCnt = w === 'zero' ? zeroHitCount('new', fid) : (confBy.new[fid] || 0);
@@ -379,17 +558,25 @@ export function metrics({ run, prompts = 'prompts', stage = null, kinds = loadKi
         : `fail (${eventDiffs8c.map((x) => `${x.scene}:${x.kind}`).join(', ')})`,
     };
   }
+  const oldShape = shapeSummary(scenes.map((x) => x.old.shape));
+  const newShape = shapeSummary(scenes.map((x) => x.new.shape));
+  const crossShape = oldShape != null && newShape != null && oldShape !== newShape;
   const summary = summarizeRule(rule, { scenes: ids.length, allowUnmeasured, allowPerson });
   return {
     list_hash: LIST_HASH,
     stage,
     scenes: ids.length,
+    shape: { old: oldShape, new: newShape },
     old: per('old'),
     new: per('new'),
     ...(events8bPair ? { events_8b: events8bPair } : {}),
     ...(events8cPair ? { events_8c: events8cPair } : {}),
-    ...(stage7bPair ? { stage_7b: stage7bPair } : {}),
-    size: { old: sizeStats(scenes.map((x) => x.old.size)), new: sizeStats(scenes.map((x) => x.new.size)) },
+    ...(String(stage) === '7b' && stage7bPair ? { stage_7b: stage7bPair } : {}),
+    ...(allStage ? { value_drifts: valueDrifts } : {}),
+    size: {
+      old: sizeStats(scenes.map((x) => x.old.size), { omitTopFields: crossShape }),
+      new: sizeStats(scenes.map((x) => x.new.size), { omitTopFields: crossShape }),
+    },
     distinct: { old: distinctSummary(scenes.map((x) => x.old)), new: distinctSummary(scenes.map((x) => x.new)) },
     b3_by: b3By,
     conflicts_by_fact: confBy,
@@ -414,6 +601,7 @@ export function metricsSingle({ promptsDir, stage = null, kinds = loadKinds(), r
     ? fs.readdirSync(promptsDir).filter((f) => f.endsWith('.txt')).sort()
     : [];
   const R = getStageRule(rules, stage);
+  const allStage = isAllStage(stage);
   const kindStage = Object.fromEntries(kinds.map((k) => [k.id, k.stage]));
   const sceneOuts = [];
   const empty_reports = [];
@@ -432,7 +620,7 @@ export function metricsSingle({ promptsDir, stage = null, kinds = loadKinds(), r
     places += out.places;
     form_multi += out.form_multi;
     if (out.kinds.length) kindScenes++;
-    if (stage != null && out.kinds.some((x) => String(kindStage[x]) === String(stage))) stageKindScenes++;
+    if (stage != null && out.kinds.some((x) => allStage || String(kindStage[x]) === String(stage))) stageKindScenes++;
     for (const c of out.candidates) candidates.push({ file: f, ...c });
     for (const [fid, cnt] of Object.entries(out.conflicts_by_fact)) conflicts_by_fact[fid] = (conflicts_by_fact[fid] || 0) + cnt;
     for (const ov of out.overlaps) overlaps[ov] = (overlaps[ov] || 0) + 1;
@@ -441,7 +629,7 @@ export function metricsSingle({ promptsDir, stage = null, kinds = loadKinds(), r
   const validScenes = sceneOuts.length;
   const dup_stage_per_scene = validScenes ? +(dup_stage / validScenes).toFixed(4) : 0;
   const dist = distinctSummary(sceneOuts);
-  const stageFacts = R ? FACTS.filter((f) => String(f.stage) === String(stage) && R?.conflicts?.[f.id] !== 'zero') : [];
+  const stageFacts = R ? FACTS.filter((f) => (allStage || String(f.stage) === String(stage)) && R?.conflicts?.[f.id] !== 'zero') : [];
   const stage_fact_hits = Object.fromEntries(stageFacts.map((f) => [f.id, dist.by_fact[f.id]?.places || 0]));
   const stageFactTotal = Object.values(stage_fact_hits).reduce((a, b) => a + b, 0);
 
@@ -490,7 +678,7 @@ export function metricsSingle({ promptsDir, stage = null, kinds = loadKinds(), r
         : `fail (missing=${rereads.anchors?.missing?.length || 0}, render_closure=${rereads.render_closure?.places?.length || 0})`)
       : 'not measured',
   };
-  const stage7bSingle = String(stage) === '7b'
+  const stage7bSingle = (String(stage) === '7b' || allStage)
     ? sceneOuts.reduce((acc, s) => {
       const e = s.stage_7b;
       if (e) for (const k of Object.keys(acc)) acc[k] += e[k] || 0;
@@ -551,6 +739,7 @@ export function metricsSingle({ promptsDir, stage = null, kinds = loadKinds(), r
   return {
     list_hash: LIST_HASH,
     stage,
+    shape: shapeSummary(sceneOuts.map((x) => x.shape)),
     scenes: validScenes,
     empty_reports,
     dup,
@@ -561,7 +750,7 @@ export function metricsSingle({ promptsDir, stage = null, kinds = loadKinds(), r
     stage_fact_hits,
     ...(events8bSingle ? { events_8b: events8bSingle } : {}),
     ...(events8cSingle ? { events_8c: events8cSingle } : {}),
-    ...(stage7bSingle ? { stage_7b: stage7bSingle } : {}),
+    ...(String(stage) === '7b' && stage7bSingle ? { stage_7b: stage7bSingle } : {}),
     by_fact: dist.by_fact,
     distinct: { max_distinct: dist.max_distinct, distinct_gt1_total: dist.distinct_gt1_total, distribution: dist.distribution },
     candidates,
@@ -583,7 +772,7 @@ export function metricsSingle({ promptsDir, stage = null, kinds = loadKinds(), r
 // scene candidates for the blind judgement (design 3-1 pick-scenes): conflict scenes (a judged kind of the stage in the old
 // prompt, gone in the new one) and general scenes (one per trigger)
 export function pickScenes(m, triggerOf = {}, kinds = loadKinds()) {
-  const ofStage = (k) => m.stage == null || String(kinds.find((x) => x.id === k)?.stage) === String(m.stage);
+  const ofStage = (k) => m.stage == null || isAllStage(m.stage) || String(kinds.find((x) => x.id === k)?.stage) === String(m.stage);
   const conflict = m.by_scene.map((s) => ({ s, gone: s.old.kinds.filter((k) => ofStage(k) && !s.new.kinds.includes(k)) })).filter((x) => x.gone.length).map((x) => ({ id: x.s.id, kinds: x.gone }));
   const general = {};
   for (const s of m.by_scene) { const t = triggerOf[s.id] || 'x'; if (!general[t] && !conflict.some((c) => c.id === s.id)) general[t] = s.id; }

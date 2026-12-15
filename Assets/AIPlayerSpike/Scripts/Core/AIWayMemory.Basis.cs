@@ -31,13 +31,13 @@ public sealed class StepBasisWay : IStepBasis
     {
         if (x.Path == StepPath.Finished || x.Path == StepPath.UpperStop || x.Path == StepPath.EmptyPass
             || x.Path == StepPath.Defer || x.Path == StepPath.Cleared)
-            return new StepBasis { Words = x.Basis ?? "" };
+            return new StepBasis { Words = x.Basis ?? "", BaseWords = x.Basis ?? "" };
 
         if (x.Why == StepWhy.MaterialShort || ((x.GoalDo == "craft" || x.GoalDo == "smelt") && x.Path != StepPath.AreaEnd))
             return default;
 
         var mem = _memOf?.Invoke();
-        if (mem == null) return new StepBasis { Words = x.Basis ?? "" };
+        if (mem == null) return new StepBasis { Words = x.Basis ?? "", BaseWords = x.Basis ?? "" };
 
         if (x.Path == StepPath.AreaEnd)
         {
@@ -51,7 +51,7 @@ public sealed class StepBasisWay : IStepBasis
                 var basis = AreaHeldBasis(mem, x);
                 if (!string.IsNullOrEmpty(basis.Words)) return basis;
             }
-            return new StepBasis { Words = x.Basis ?? "" };
+            return new StepBasis { Words = x.Basis ?? "", BaseWords = x.Basis ?? "" };
         }
 
         if (x.Path == StepPath.ExecBlocked || x.Path == StepPath.CannotStart)
@@ -69,7 +69,7 @@ public sealed class StepBasisWay : IStepBasis
             }
         }
 
-        return new StepBasis { Words = x.Basis ?? "" };
+        return new StepBasis { Words = x.Basis ?? "", BaseWords = x.Basis ?? "" };
     }
 
     static StepBasis AreaGroundBasis(AIWayMemory mem, in StepEndIn x)
@@ -122,17 +122,19 @@ public sealed class StepBasisWay : IStepBasis
         string blocks = string.Join(", ", blockList);
         string rel = since > 0 ? AIClockWords.Rel(since, nowUnix) : "";
         string words;
+        string baseWords = "";
         if (!string.IsNullOrEmpty(existingBasis))
         {
             string tail = rel != "" ? $"실패 기억 {tileCount}칸, 최대 {maxCount}회, 첫 기록 {rel}" : $"실패 기억 {tileCount}칸, 최대 {maxCount}회";
             words = $"{existingBasis} ({tail})";
+            baseWords = existingBasis;
         }
         else
         {
             string meta = rel != "" ? $"최대 {maxCount}회, 첫 기록 {rel}" : $"최대 {maxCount}회";
             words = blocks != "" ? $"{fallbackHead} {tileCount}칸({blocks}, {meta})" : $"{fallbackHead} {tileCount}칸({meta})";
         }
-        return new StepBasis { Words = words, Blocks = blocks, SinceUnix = since, Count = maxCount, Reason = reason };
+        return new StepBasis { Words = words, BaseWords = baseWords, Blocks = blocks, SinceUnix = since, Count = maxCount, Reason = reason };
     }
 
     static WayFail FindTile(AIWayMemory mem, int x, int y, WayReason primary, WayReason secondary)

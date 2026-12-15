@@ -3,10 +3,10 @@ using System;
 using System.Collections.Generic;
 
 // Free is kept only to keep the stored numbers of the later kinds (experience keys); free time was removed 2026-11-08.
-public enum GoalKind { None, Gather, Explore, Follow, Craft, Store, Home, Farm, Cook, Free, Goto, Place, Equip, Unequip, Hold, Take, Drop, Give, Maintenance, Smelt, Grave, Sleep, Use }
+public enum GoalKind { None, Gather, Explore, Follow, Craft, Store, Home, Farm, Cook, Free, Goto, Place, Equip, Unequip, Hold, Take, Drop, Give, Maintenance, Smelt, Grave, Sleep, Use, Look, SortChest, Hunt }
 public enum GoalItemMode { None, Required, Optional }
 public enum GoalCompletion { None, Inventory, Feature, FollowTimeout }
-public enum GoalFeature { None, Base, Farm, Cook, Place, Inventory, Maintenance, Smelt, Grave }
+public enum GoalFeature { None, Base, Farm, Cook, Place, Inventory, Maintenance, Smelt, Grave, Boss }
 public enum GoalExperienceItem { None, Always, WhenPresent }
 
 public sealed class AIGoalKindInfo
@@ -60,6 +60,11 @@ public static class AIGoalKinds
         // sleep: in the nearest visible bed that is mine or free (AIBed.SleepBed); use: one use of a bag item (an exact slot optional)
         new AIGoalKindInfo(GoalKind.Sleep, "sleep", GoalItemMode.None, 0, GoalCompletion.Feature, GoalFeature.None, true, GoalExperienceItem.None),
         new AIGoalKindInfo(GoalKind.Use, "use", GoalItemMode.Required, 1, GoalCompletion.Feature, GoalFeature.Inventory, true, GoalExperienceItem.Always),
+        // look: walk to one chest and open it, nothing moved; sort_chest: open one chest and ask the game's sort (where: a chest or a
+        // chest area, Core/AIChestPoint.cs)
+        new AIGoalKindInfo(GoalKind.Look, "look", GoalItemMode.None, 0, GoalCompletion.Feature, GoalFeature.None, true, GoalExperienceItem.None),
+        new AIGoalKindInfo(GoalKind.SortChest, "sort_chest", GoalItemMode.None, 0, GoalCompletion.Feature, GoalFeature.None, true, GoalExperienceItem.None),
+        new AIGoalKindInfo(GoalKind.Hunt, "hunt", GoalItemMode.Optional, 0, GoalCompletion.Feature, GoalFeature.Boss, true, GoalExperienceItem.WhenPresent, "사냥", "보스", "hunt"),
     });
 
     public static AIGoalKindInfo Of(GoalKind kind)

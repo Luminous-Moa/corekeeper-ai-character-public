@@ -14,7 +14,7 @@ public static partial class AIBrain
             Harness.Reset();
             AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Follow, ObjectID.None, "", 0, "host");
             Time.realtimeSinceStartup = 10f;
-            var pick = new AICandidate { kind = "follow", key = "follow:2", progress = true, desc = "follow host" };
+            var pick = new AICandidate { kind = "follow", key = "follow:2", progress = true };
             var prep = new Preparation
             {
                 GoalRevision = Revision, Trigger = "K6",

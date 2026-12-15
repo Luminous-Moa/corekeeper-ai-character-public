@@ -1,14 +1,33 @@
 using System;
+using System.Collections.Generic;
+
+public struct MiningToolCandidate
+{
+    public int Slot;
+    public int MiningBonus;
+    public float CooldownSec;
+    public bool IsHeld;
+    public bool IsBag;
+}
+
+public struct PickTierCandidate
+{
+    public string Id;
+    public int DataBonus;
+    public int RememberedBonus;
+    public bool HasRemembered;
+}
 
 // Holding is an inventory operation available to every actual main-inventory item. An attack still needs a weapon.
 // Use the game's type family rather than an allow-list of two historical types or particular item IDs.
 public static class AIHandCapabilities
 {
-    // farmfix R3 (2026-11-14, farmfix-14e2-review.md): a hotbar slot an item may be moved out of to make room (into the bag
-    // for an empty hand, or for a weapon from the bag): it holds something, it is not the held one, not a weapon / tool /
-    // gear, and not the slot a running skill keeps (FarmSkill's hoe while it hits a RootPlant). keep = -1: none.
+    public const float DefaultPickCooldownSec = 0.4f;
+    private static Func<string, bool?> _miningWeaponCheck;
+
+    public static void RegisterMiningWeaponCheck(Func<string, bool?> check) => _miningWeaponCheck = check;
+
     public static bool SwapTargetOk(bool occupied, bool held, bool toolOrGear, bool kept) => occupied && !held && !toolOrGear && !kept;
-    // the last hotbar slot (of count, at most 10) ok takes — the search order of AIBody.FreeHand and WeaponSlotForAttack; -1 = none
     public static int LastSwapTarget(int count, Func<int, bool> ok)
     {
         for (int i = Math.Min(9, count - 1); i >= 0; i--) if (ok(i)) return i;
@@ -17,21 +36,143 @@ public static class AIHandCapabilities
     public static bool IsWeapon(string objectType) => !string.IsNullOrEmpty(objectType) && objectType.EndsWith("Weapon", StringComparison.Ordinal);
     public static bool IsDistanceWeapon(string objectType) => IsWeapon(objectType) && objectType != "MeleeWeapon";
     public static bool IsMiningTool(string objectType) => objectType == "MiningPick" || objectType == "DrillTool" || objectType == "Sledge";
-    // V6 (사용자 결정 2026-11-10): the Obliteration Ray (ObjectID LaserDrillTool = 91, MiningIncrease +800) and the
-    // Stormbringer (LightningGun = 9135, MiningIncrease +1000) are BeamWeapons that also mine (game data dump 26332184,
-    // equip condition 9 = ConditionID.MiningIncrease). Judged by item, not by type: two other BeamWeapons carry a
-    // MiningIncrease too (LegendaryStaff 9157 +421, AcidBeam 18802 +18) and are not counted here (not in the decision).
-    public static bool IsMiningWeaponId(string objectId) => objectId == "LaserDrillTool" || objectId == "LightningGun";
-    // What mines: a mining tool, or one of the mining weapons above.
+
+    // A beam weapon counts as a mining weapon when it grants MiningIncrease and does not consume mana.
+    public static bool IsMiningWeaponData(string objectType, int miningIncrease, bool consumesMana)
+        => objectType == "BeamWeapon" && miningIncrease > 0 && !consumesMana;
+
+    public static bool IsMiningWeaponId(string objectId)
+    {
+        if (string.IsNullOrEmpty(objectId)) return false;
+        var check = _miningWeaponCheck;
+        if (check != null)
+        {
+            bool? res = check(objectId);
+            if (res.HasValue) return res.Value;
+        }
+        return objectId == "LaserDrillTool" || objectId == "LightningGun";
+    }
+
     public static bool Mines(string objectType, string objectId) => IsMiningTool(objectType) || IsMiningWeaponId(objectId);
-    // 가방상자 실기결함 1 (2026-11-10): a beam weapon mines WALLS only. Its ray stops at the first wall tile on its way
-    // (BeamTargetUpdateSystem.CheckCollisionWithWalls: TileType.IsWallTile — wall, thinWall, greatWall, ore, ancientCrystal)
-    // or at a collider its own collide filter takes, and the hit lands at the beam's end (PlayerController.TryRayCastAttack →
-    // TryDealDamageToAnyEntity isBeam). A big root (TileType.bigRoot) is no wall tile: the ray went on over it (the live run:
-    // 80 s of LaserDrillTool at a root 1.14 tiles away and no damage; a Mushroom 5 s unhurt while the walls behind gave
-    // WallDirtBlock +3). So a root or an object is cut with a mining tool (pick, drill, sledge), never a beam weapon.
-    // wall: true for a wall / ore tile, false for a big root or an object.
+
+    // A beam weapon stops on wall tiles only and passes over big roots and objects.
     public static bool MinesTarget(string objectType, string objectId, bool wall) => wall ? Mines(objectType, objectId) : IsMiningTool(objectType);
+
+    // Wall-breaking efficiency (damage per second). When wallReduction >= 0, uses net damage above reduction.
+    public static float MiningEfficiency(int miningBonus, float cooldownSec, int wallReduction = -1)
+    {
+        int gross = 20 + Math.Max(0, miningBonus);
+        float cd = !float.IsNaN(cooldownSec) && !float.IsInfinity(cooldownSec) && cooldownSec > 0.05f
+            ? cooldownSec
+            : DefaultPickCooldownSec;
+        if (wallReduction >= 0)
+        {
+            int net = gross - wallReduction;
+            return net > 0 ? net / cd : 0f;
+        }
+        return gross / cd;
+    }
+
+    // Compares two mining tool candidates without list allocation.
+    public static bool IsBetterMining(in MiningToolCandidate cur, in MiningToolCandidate best, int wallReduction = -1)
+    {
+        float curEff = MiningEfficiency(cur.MiningBonus, cur.CooldownSec, wallReduction);
+        float bestEff = MiningEfficiency(best.MiningBonus, best.CooldownSec, wallReduction);
+        return IsBetterMiningCandidate(cur, curEff, best, bestEff, wallReduction);
+    }
+
+    // Picks the best mining slot: net wall DPS when wallReduction >= 0, else highest mining bonus then gross DPS.
+    public static int PickBestMiningSlot(IReadOnlyList<MiningToolCandidate> cands, int wallReduction = -1)
+    {
+        if (cands == null || cands.Count == 0) return -1;
+        MiningToolCandidate best = cands[0];
+        float bestEff = MiningEfficiency(best.MiningBonus, best.CooldownSec, wallReduction);
+        for (int i = 1; i < cands.Count; i++)
+        {
+            var cur = cands[i];
+            float curEff = MiningEfficiency(cur.MiningBonus, cur.CooldownSec, wallReduction);
+            if (IsBetterMiningCandidate(cur, curEff, best, bestEff, wallReduction))
+            {
+                best = cur;
+                bestEff = curEff;
+            }
+        }
+        return best.Slot;
+    }
+
+    private static bool IsBetterMiningCandidate(MiningToolCandidate a, float aEff, MiningToolCandidate b, float bEff, int wallReduction)
+    {
+        const float eps = 0.01f;
+        if (wallReduction >= 0)
+        {
+            if (Math.Abs(aEff - bEff) > eps) return aEff > bEff;
+        }
+        else
+        {
+            if (a.MiningBonus != b.MiningBonus) return a.MiningBonus > b.MiningBonus;
+            if (Math.Abs(aEff - bEff) > eps) return aEff > bEff;
+        }
+        if (a.IsBag != b.IsBag) return !a.IsBag;
+        if (a.IsHeld != b.IsHeld) return a.IsHeld;
+        return a.Slot < b.Slot;
+    }
+
+    // Selects the lowest craftable mining tool stronger than bestOwnedBonus that beats needRed.
+    // Verified candidates (known bonus > 0) are evaluated before unknown-bonus candidates, and already-owned IDs are skipped.
+    public static string SelectNextPickTier(
+        int bestOwnedBonus,
+        bool hasOwnedTool,
+        int needRed,
+        IReadOnlyList<PickTierCandidate> craftableTiers,
+        out string note,
+        IReadOnlyCollection<string> ownedIds = null)
+    {
+        note = "";
+        if (hasOwnedTool && 20 + bestOwnedBonus > needRed)
+        {
+            note = $"추정 피해 {20 + bestOwnedBonus} > 감소 {needRed}";
+            return "";
+        }
+        if (craftableTiers == null || craftableTiers.Count == 0) return "";
+        var sorted = new List<PickTierCandidate>(craftableTiers.Count);
+        for (int i = 0; i < craftableTiers.Count; i++)
+            if (!string.IsNullOrEmpty(craftableTiers[i].Id)) sorted.Add(craftableTiers[i]);
+        sorted.Sort((x, y) =>
+        {
+            int bx = x.HasRemembered ? x.RememberedBonus : x.DataBonus;
+            int by = y.HasRemembered ? y.RememberedBonus : y.DataBonus;
+            int cmp = bx.CompareTo(by);
+            return cmp != 0 ? cmp : string.CompareOrdinal(x.Id, y.Id);
+        });
+        HashSet<string> ownedSet = null;
+        if (ownedIds != null && ownedIds.Count > 0) ownedSet = new HashSet<string>(ownedIds, StringComparer.Ordinal);
+
+        string unknownFallback = "";
+        for (int i = 0; i < sorted.Count; i++)
+        {
+            var t = sorted[i];
+            if (ownedSet != null && ownedSet.Contains(t.Id)) continue;
+            int bonus = t.HasRemembered ? t.RememberedBonus : t.DataBonus;
+            if (!t.HasRemembered && bonus <= 0)
+            {
+                if (unknownFallback.Length == 0) unknownFallback = t.Id;
+                continue;
+            }
+            if (hasOwnedTool && bonus <= bestOwnedBonus) continue;
+            if (20 + bonus > needRed)
+            {
+                note = $"{t.Id} {(t.HasRemembered ? "기억한" : "게임 자료")} 추정 피해 {20 + bonus} > 감소 {needRed}";
+                return t.Id;
+            }
+            note += $"{t.Id}(추정 {20 + bonus})는 모자람; ";
+        }
+        if (unknownFallback.Length > 0)
+        {
+            note += $"{unknownFallback}는 들어 본 적이 없어 피해 모름";
+            return unknownFallback;
+        }
+        return "";
+    }
     // the fact when the chosen beam weapon does not serve a root / object (the choice stays for walls)
     public static string BeamNotForTarget(string objectId) => $"고른 {objectId}은(는) 광선 무기라 벽만 캠(광선은 벽 칸에서만 멈춰 뿌리·물체를 지나침) — 뿌리·물체는 곡괭이로";
     // 검수 1 F2: the fact when an object (a crate, a crop hit to harvest) is hit with the pick / bare hands instead of the beam weapon

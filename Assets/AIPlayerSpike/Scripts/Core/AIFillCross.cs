@@ -28,18 +28,9 @@ public sealed class FillCaps
     public Func<int, int, bool> InBase;
     // 검수 I3 (c): the cells this member failed to fill, as its failure memory holds them (FillFailed; null: none) — no fill tile, as a base's water
     public Func<int, int, bool> Banned;
-    // 재검수 R1: the kinds this member turned off (two failures of the kind in one walk), as its failure memory holds them (FillKindOff; null: none) — no tile of them
+    // Disabled fill kinds for this member; tiles of these kinds are skipped.
     public Func<FillKind, bool> KindOff;
-    // mapwhy (2026-11-25 막힘까닭 설계 4-1): set by the capture (the game: always) — an out-of-view tile remembered blocked whose layers read walkable
-    // now opens at AIFillCross.StaleCost when its reason opens (AIMapWhy.OpensStale) and no base covers it. false: shut as before (crossfill2 S7)
-    public bool StaleWhy;
     public int BanHash;
-    public FillCaps WithoutStaleWhy()
-    {
-        var copy = new FillCaps { InBase = InBase, Banned = Banned, KindOff = KindOff, StaleWhy = false, BanHash = BanHash };
-        copy.Items.AddRange(Items);
-        return copy;
-    }
     public int Count(FillKind k) { int n = 0; foreach (var it in Items) if (AIFillCross.Usable(it, k)) n += it.N; return n; }
     public bool Can(FillKind k) => !(KindOff != null && KindOff(k)) && Count(k) > 0;
     public bool Any => Can(FillKind.Water) || Can(FillKind.Pit) || Can(FillKind.Lava);
@@ -53,11 +44,7 @@ public static class AIFillCross
     // K1 69 · B′ 104): mean 0.46 s, median 0.4, p75 0.5~0.6, p90 0.7~0.9, max 1.3 — at WalkSpeed 5.7 tiles/s 2.6 tiles mean, 3.4 at p75; +3 covers the
     // mean with the walk's stop before the tile. Was 1 + 4 (a dirt wall's dig; ratio median 0.49 said it was twice the time)
     public const int FillCost = 1 + 3;
-    // mapwhy (설계 4-1, 사용자 합의 '메울 칸 값'): an out-of-view tile this member last saw blocked by a reason the layers show (water, a pit, lava, a
-    // wall, a big root) or by critters, whose layers read walkable now — priced as a fill (a step, and the fill should it still be water); the walk
-    // stops before it until it is seen again (WalkableUpTo). Outside the bases only
-    public const int StaleCost = FillCost;
-    // design 3-4b (M1): the walk's watch of the place child — the widen seal's (AIBaseWidenSteps PressesMax / PlaceSeconds)
+    // Maximum placement presses and duration for watching a fill PlaceSkill child.
     public const int PressesMax = 4;
     public const float PlaceSeconds = 40f;
     public const int LavaTileset = 3;   // the game's lava: a water layer of tileset 3 (AIPlaceSpot.IsLava, AIFarm.IsWater)

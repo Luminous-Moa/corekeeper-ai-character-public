@@ -87,18 +87,40 @@ export function checkKg(kgDir, scenes) {
   return { ok: bad.length === 0, kgCurrent: cur, steamBuildId: build, mismatched: bad.map((sc) => ({ report: sc.report_id, member: sc.member, kgCurrent: sc.bridge?.kgCurrent, steamBuildId: sc.bridge?.steamBuildId })) };
 }
 
+// Report-dependent frozen blocks of a scene, derived from flags and blocks without mutating the scene.
+export function frozenBlocksOf(sc) {
+  const b = sc?.blocks || {};
+  const widened = !!sc?.select_in?.widened_at_memory;
+  const declared = Array.isArray(sc?.flags?.frozen_report_dependent) ? sc.flags.frozen_report_dependent : [];
+  const set = new Set(declared);
+  if (b.front) set.add('front');
+  if (b.resultChain) set.add('resultChain');
+  if (widened && b.index) set.add('index');
+  if (widened && b.pf) set.add('pf');
+  return {
+    declared: [...declared],
+    front: set.has('front'),
+    pf: set.has('pf'),
+    index: set.has('index'),
+    resultChain: set.has('resultChain'),
+    hasPfBlock: Boolean(b.pf),
+  };
+}
+
 // ---------------------------------------------------------------- the memory cut to one scene
 // The member's records with id <= mem_cut.lastId — mem_cut.file.lastId on the database path, the file index of that decision
 // (rotated files first, as MemIndex reads them) in one events.jsonl, and the
 // state the scene kept (known.json, memory.json, bases.json, exp_state play) beside it: a member folder as it was when the
-// decision read it. Returns {root, dir, rows} (rows: lines written).
+// decision read it. Returns {root, dir, rows, missing_src} (rows: lines written) or null when cut/state is absent.
 export function cutFolder(run, id, sc) {
+  if (!sc?.mem_cut || !sc.mem_cut.world || !sc.mem_cut.member || !sc?.mem_state) return null;
   const { world, member } = sc.mem_cut, lastId = (sc.mem_cut.file || sc.mem_cut).lastId;
   const src = path.join(run, 'mem', world, member);
   const root = path.join(run, 'cut', id), dir = path.join(root, world, member);
   fs.rmSync(root, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
-  const files = fs.existsSync(src) ? fs.readdirSync(src).filter((f) => /^events-.*\.jsonl$/.test(f)).sort().concat(fs.existsSync(path.join(src, 'events.jsonl')) ? ['events.jsonl'] : []) : [];
+  const hasSrc = fs.existsSync(src);
+  const files = hasSrc ? fs.readdirSync(src).filter((f) => /^events-.*\.jsonl$/.test(f)).sort().concat(fs.existsSync(path.join(src, 'events.jsonl')) ? ['events.jsonl'] : []) : [];
   const keep = [];
   for (const f of files) {
     for (const l of fs.readFileSync(path.join(src, f), 'utf8').split('\n')) {
@@ -114,5 +136,5 @@ export function cutFolder(run, id, sc) {
   if (ms.travel) fs.writeFileSync(path.join(dir, 'travel-memory.json'), JSON.stringify(ms.travel));
   fs.writeFileSync(path.join(dir, 'exp_state.json'), JSON.stringify({ play: ms.play }));
   if (ms.bases_json) fs.writeFileSync(path.join(root, world, 'bases.json'), JSON.stringify(ms.bases_json));
-  return { root, dir, rows: keep.length };
+  return { root, dir, rows: keep.length, missing_src: !hasSrc };
 }

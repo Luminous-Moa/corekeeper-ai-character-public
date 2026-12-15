@@ -445,6 +445,7 @@ public sealed class PlanStep
     public bool AllInvalid; // true when raw all input failed boolean validation
     public bool AllGiven; // true when raw all key was explicitly given as a boolean
     public bool CountGiven; // true when raw count key was explicitly present
+    public bool OtherField; // look / sort_chest: the raw step carried a field these verbs do not take (AIPlanProtocol.ChestPointOtherField)
     public string Where;   // 제작대-놓기: goto / place (a place identifier, Core/AIPlaces); null when none
     public string CountIs; // 목표 수 규칙: gather / craft "total" / "more" as the answer gave it; null = the default (AIGoalCount.Resolve)
     // 채집 손 규칙 K1 (handrule-design 제작 쪽 K1, H5): a gather step the craft side puts in (K3) — MaxSeconds: it ends 'done' after
@@ -480,6 +481,7 @@ public sealed class PlanStep
         c.AllInvalid = src.AllInvalid;
         c.AllGiven = src.AllGiven;
         c.CountGiven = src.CountGiven;
+        c.OtherField = src.OtherField;
         c.CountIs = src.CountIs;
         c.MaxSeconds = src.MaxSeconds;
         c.By = src.By;
@@ -608,30 +610,98 @@ public sealed partial class AIPlanQueue
         StoppedAt = Current; StoppedRest = Rest(); StoppedWhy = why; StoppedSource = Source; StoppedDone = Done();
         _steps.Clear(); Source = null; Index = -1; Paused = null; RestartStep = null;
     }
-    // A stop an answer made (a hold: why "{head}: {its why}"): plan.stopped.why points to last_decision, which carries that why, while
-    // last_decision is that answer and these stop words are still the plan's (ReportJson); else the words in full
+    // A stop made by an upper-LLM answer (e.g., hold): remembers its report number and head.
     public void Stop(string why, int answerReport, string head)
     {
         Stop(why);
         if (ReferenceEquals(StoppedWhy, why)) _stopAnswer = (answerReport, head, why);
     }
     (int Report, string Head, string Why) _stopAnswer;
-    string StoppedWhyFor(int lastDecisionReport)
-        => StoppedWhyPointer(lastDecisionReport, out string pre, out string post) > 0
-            ? pre + AIStepResult.AnswerPointer(_stopAnswer.Report) + post
-            : StoppedWhy;
 
-    public int StoppedWhyPointer(int lastDecisionReport, out string ptrPre, out string ptrPost)
+    public int StopAnswerReport => !IsHeld && StoppedWhy != null && _stopAnswer.Report > 0 && ReferenceEquals(_stopAnswer.Why, StoppedWhy) ? _stopAnswer.Report : 0;
+    public string StopAnswerHead => StopAnswerReport > 0 ? (_stopAnswer.Head ?? "") : "";
+
+    private static string StepKindPure(AIPlanQueue plan, PlanStep st)
     {
-        if (!IsHeld && StoppedWhy != null && _stopAnswer.Report > 0 && _stopAnswer.Report == lastDecisionReport && ReferenceEquals(_stopAnswer.Why, StoppedWhy))
+        if (plan == null || st == null) return null;
+        foreach (var kv in plan.CodeKind)
+            if (ReferenceEquals(kv.Key, st)) return kv.Value;
+        foreach (var b in plan.ByCode)
+            if (ReferenceEquals(b, st)) return AIPlanCode.Prep;
+        return null;
+    }
+
+    private static string FirstMarkPure(AIPlanQueue plan, PlanStep st)
+        => st != null && plan != null && plan.Interleave != null && ReferenceEquals(st, plan.Interleave.Step) ? FirstMark : "";
+
+    public static string RenderFourZoneJson(AIPlanQueue plan, System.Func<string, string> esc, string heldWhy, int myDecisionReport, string planShort, string droppedJson)
+    {
+        if (plan == null) return null;
+        if (plan.IsHeld)
         {
-            ptrPre = $"{_stopAnswer.Head}, ";
-            ptrPost = "";
-            return _stopAnswer.Report;
+            var sbH = new StringBuilder("{\"stopped\":{");
+            sbH.Append($"\"at\":\"{esc(plan.HeldStep?.Text ?? "")}\",\"why\":\"{esc(heldWhy ?? "붙잡힘")}\",\"left\":[");
+            if (plan.Held != null && plan.Held.Steps != null)
+            {
+                bool first = true;
+                for (int i = plan.Held.Index + 1; i < plan.Held.Steps.Count; i++)
+                {
+                    var st = plan.Held.Steps[i];
+                    if (st == null) continue;
+                    if (!first) sbH.Append(',');
+                    first = false;
+                    sbH.Append('"').Append(esc(st.Text + AIPlanCode.ReportMark(StepKindPure(plan, st)))).Append('"');
+                }
+            }
+            sbH.Append("]}");
+            if (!string.IsNullOrEmpty(planShort)) sbH.Append($",\"short\":\"{esc(planShort)}\"");
+            if (!string.IsNullOrEmpty(droppedJson)) sbH.Append($",\"dropped\":{droppedJson}");
+            sbH.Append('}');
+            return sbH.ToString();
         }
-        ptrPre = "";
-        ptrPost = "";
-        return 0;
+        if (!plan.Active && plan.StoppedWhy == null) return null;
+        var sb = new StringBuilder("{");
+        if (plan.Active)
+        {
+            var cur = plan.Current;
+            sb.Append($"\"step\":{plan.Index + 1},\"of\":{plan._steps.Count},\"now\":\"{esc((cur?.Text ?? "") + AIPlanCode.ReportMark(StepKindPure(plan, cur)) + FirstMarkPure(plan, cur))}\",\"next\":[");
+            bool first = true;
+            for (int i = plan.Index + 1; i < plan._steps.Count; i++)
+            {
+                var st = plan._steps[i];
+                if (st == null) continue;
+                if (!first) sb.Append(',');
+                first = false;
+                sb.Append('"').Append(esc(st.Text + AIPlanCode.ReportMark(StepKindPure(plan, st)) + FirstMarkPure(plan, st))).Append('"');
+            }
+            sb.Append(']');
+            if (plan.Paused != null) sb.Append($",\"paused\":\"{esc(plan.Paused)}\"");
+            if (!string.IsNullOrEmpty(planShort)) sb.Append($",\"short\":\"{esc(planShort)}\"");
+            if (!string.IsNullOrEmpty(droppedJson)) sb.Append($",\"dropped\":{droppedJson}");
+        }
+        if (plan.StoppedWhy != null)
+        {
+            if (plan.Active) sb.Append(',');
+            string whyText = plan.StopAnswerReport > 0 && myDecisionReport > 0 && plan.StopAnswerReport == myDecisionReport
+                ? (!string.IsNullOrEmpty(plan.StopAnswerHead) ? plan.StopAnswerHead : plan.StoppedWhy)
+                : plan.StoppedWhy;
+            sb.Append($"\"stopped\":{{\"at\":\"{esc(plan.StoppedAt?.Text ?? "")}\",\"why\":\"{esc(whyText)}\",\"left\":[");
+            if (plan.StoppedRest != null)
+            {
+                bool first = true;
+                for (int i = 0; i < plan.StoppedRest.Count; i++)
+                {
+                    var st = plan.StoppedRest[i];
+                    if (st == null) continue;
+                    if (!first) sb.Append(',');
+                    first = false;
+                    sb.Append('"').Append(esc(st.Text + AIPlanCode.ReportMark(StepKindPure(plan, st)))).Append('"');
+                }
+            }
+            sb.Append("]}");
+        }
+        sb.Append('}');
+        return sb.ToString();
     }
 
     public void Clear() { InterleaveReset("clear"); Held = null; RestartStep = null; _steps.Clear(); ByCode.Clear(); CodeKind.Clear(); Source = null; Index = -1; Paused = null; }
@@ -698,7 +768,10 @@ public sealed partial class AIPlanQueue
         if (StoppedWhy != null)
         {
             if (Active) sb.Append(',');
-            sb.Append($"\"stopped\":{{\"at\":\"{esc(StoppedAt?.Text ?? "")}\",\"why\":\"{esc(StoppedWhyFor(lastDecisionReport))}\",\"left\":[");
+            string whyText = StopAnswerReport > 0 && lastDecisionReport > 0 && StopAnswerReport == lastDecisionReport
+                ? (!string.IsNullOrEmpty(StopAnswerHead) ? StopAnswerHead : StoppedWhy)
+                : StoppedWhy;
+            sb.Append($"\"stopped\":{{\"at\":\"{esc(StoppedAt?.Text ?? "")}\",\"why\":\"{esc(whyText)}\",\"left\":[");
             for (int i = 0; i < StoppedRest.Count; i++) { if (i > 0) sb.Append(','); sb.Append('"').Append(esc(StoppedRest[i].Text + AIPlanCode.ReportMark(KindOf(StoppedRest[i])))).Append('"'); }
             sb.Append("]}");
         }

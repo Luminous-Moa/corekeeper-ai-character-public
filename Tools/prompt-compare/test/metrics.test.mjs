@@ -3,8 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { mkTemp } from '../../test-tmp.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { metrics, metricsSingle, pickScenes, recomputeEffectiveDup, sizeStats } from '../metrics.mjs';
 import { splitPromptParts, LIST_HASH } from '../facts.mjs';
@@ -13,7 +13,7 @@ import { REPO } from '../fixture.mjs';
 import { makePrompt as prompt, makeDumpPrompt as dumpPrompt } from './test-inputs.mjs';
 
 test('(e) at stage 1: the side-effect places with their render-path call for a person, not pass / fail', () => {
-  const run = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-metrics-'));
+  const run = mkTemp('pc-metrics-');
   fs.mkdirSync(path.join(run, 'prompts', 's1'), { recursive: true });
   for (const f of ['old', 'new']) fs.writeFileSync(path.join(run, 'prompts', 's1', `${f}.txt`), prompt({ me: { hp: '10/10' } }));
   const c = counts(readerOf({ root: REPO }));
@@ -41,7 +41,7 @@ test('splitPromptParts handles bridge dump headers and throws on missing BRIEF/T
   assert.match(d.turn, /이번 구간 보고/);
   assert.throws(() => splitPromptParts('no markers here'), /missing_marker/);
   assert.throws(() => splitPromptParts('===== BRIEF =====\n안내\nno turn'), /missing_marker/);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-bad-marker-'));
+  const dir = mkTemp('pc-bad-marker-');
   fs.writeFileSync(path.join(dir, 'bad.txt'), '===== BRIEF =====\n안내\n===== TURN =====\n보고 없음\n');
   assert.throws(() => metricsSingle({ promptsDir: dir, stage: '6c', allowUnmeasured: true }), /missing_report_marker/);
 });
@@ -52,7 +52,7 @@ test('allow_add recalculates per (fact, key) multiset: empty allow_add matches r
 
   // Empty allow_add on live fixtures: effective === raw
   const fixtures = JSON.parse(fs.readFileSync(new URL('./fixtures/live-reports-6abc.json', import.meta.url), 'utf8'));
-  const runFx = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-allow-empty-'));
+  const runFx = mkTemp('pc-allow-empty-');
   fixtures.forEach((fx, i) => {
     const dir = path.join(runFx, 'prompts', `s${i}`);
     fs.mkdirSync(dir, { recursive: true });
@@ -64,7 +64,7 @@ test('allow_add recalculates per (fact, key) multiset: empty allow_add matches r
   assert.equal(mFx.new.dup_stage, mFx.new.raw_dup_stage);
 
   // Registered place on a brand-new key (0 -> 1) + unregistered +1 on another key => rule.a MUST fail
-  const runMask = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-allow-mask-'));
+  const runMask = mkTemp('pc-allow-mask-');
   fs.mkdirSync(path.join(runMask, 'prompts', 's1'), { recursive: true });
   fs.writeFileSync(path.join(runMask, 'prompts', 's1', 'old.txt'), prompt({
     smelt_stations: ['station:Furnace@1,1: x'],
@@ -94,7 +94,7 @@ test('allow_add recalculates per (fact, key) multiset: empty allow_add matches r
       allow_add: [{ fact: 'smelt.stock', place: 'smelt_overlap', why: 'unused entry' }],
     },
   };
-  const runUnused = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-allow-unused-'));
+  const runUnused = mkTemp('pc-allow-unused-');
   fs.mkdirSync(path.join(runUnused, 'prompts', 's1'), { recursive: true });
   fs.writeFileSync(path.join(runUnused, 'prompts', 's1', 'old.txt'), prompt({ smelt_stations: ['station:Furnace@1,1: x'] }));
   fs.writeFileSync(path.join(runUnused, 'prompts', 's1', 'new.txt'), prompt({ smelt_stations: ['station:Furnace@1,1: x'] }));
@@ -104,13 +104,13 @@ test('allow_add recalculates per (fact, key) multiset: empty allow_add matches r
 });
 
 test('metricsSingle: 0 scenes, empty {}, invalid stage "note", stage_fact_hits, per-scene baseline & stage mismatch, rule.b and rule.conflicts failures, and repeatable --closed with comma', () => {
-  const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-single-empty-'));
+  const emptyDir = mkTemp('pc-single-empty-');
   const mEmpty = metricsSingle({ promptsDir: emptyDir, stage: '6c', allowUnmeasured: true });
   assert.equal(mEmpty.ok, false);
   assert.match(mEmpty.rule.scenes, /^fail/);
 
   // Empty report JSON {} must not count as a valid scene and must fail even with allowUnmeasured
-  const emptyRepDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-single-emptyrep-'));
+  const emptyRepDir = mkTemp('pc-single-emptyrep-');
   fs.writeFileSync(path.join(emptyRepDir, '01.txt'), dumpPrompt({}));
   const mEmptyRep = metricsSingle({ promptsDir: emptyRepDir, stage: '6c', allowUnmeasured: true });
   assert.equal(mEmptyRep.scenes, 0);
@@ -118,7 +118,7 @@ test('metricsSingle: 0 scenes, empty {}, invalid stage "note", stage_fact_hits, 
   assert.match(mEmptyRep.rule.empty_reports, /^fail/);
   assert.equal(mEmptyRep.ok, false);
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-single-ok-'));
+  const dir = mkTemp('pc-single-ok-');
   fs.writeFileSync(path.join(dir, '01.txt'), dumpPrompt({
     report_slim: true,
     me: { hp: '100/100', bag: { HeartBerrySeed: 2 } },
@@ -194,7 +194,7 @@ test('metricsSingle: 0 scenes, empty {}, invalid stage "note", stage_fact_hits, 
   assert.equal(mStageMismatch.ok, false);
 
   // rule.b and rule.conflicts failure paths in metricsSingle
-  const badDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-single-conflict-'));
+  const badDir = mkTemp('pc-single-conflict-');
   fs.writeFileSync(path.join(badDir, '01.txt'), dumpPrompt({
     report_slim: true,
     me: { hp: '100/100', bag: { HeartBerrySeed: 1 } },
@@ -213,7 +213,7 @@ test('metricsSingle: 0 scenes, empty {}, invalid stage "note", stage_fact_hits, 
   assert.equal(mConf.ok, false);
 
   // CLI repeatable --closed supports values containing commas (e.g. coordinates @6,-7)
-  const runClosed = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-closed-'));
+  const runClosed = mkTemp('pc-closed-');
   fs.mkdirSync(path.join(runClosed, 'prompts', 's1'), { recursive: true });
   fs.writeFileSync(path.join(runClosed, 'prompts', 's1', 'old.txt'), prompt({ team: { base: ['station:Furnace@6,-7'] } }));
   fs.writeFileSync(path.join(runClosed, 'prompts', 's1', 'new.txt'), prompt({ team: { base: ['station:Furnace@6,-7'] }, extra_note: 'Furnace@6,-7 and CopperWorkbench@1,2' }));

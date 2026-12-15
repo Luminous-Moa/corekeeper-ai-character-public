@@ -12,17 +12,17 @@ public static partial class BagTidyTests
 
     public static void RunX2b()
     {
-        string pl = Src("AIPlanner.BagTidy.cs"), pc = Src("AIPlanner.cs"), rep = Src("AIPlanReport.cs"), bt = Src("AIShare.BagTidy.cs");
+        string pl = Src("AIPlanner.BagTidy.cs"), pc = Src("AIPlanner.cs"), rep = Src("AIPlanReport.cs"), fz = Src("Core/AIReportFourZone.cs"), bt = Src("AIShare.BagTidy.cs");
         string report = Body(pl, "internal static BagTidyDraft BagTidyGather(");
         // 1. two triggers only: (가) the LLM plan's end mark on plan_done / goal_done, (나) periodic while the idle work / a standing hold / ⑥ runs;
         //    the retry once; in the main base; never while the host's stop is open; the (가) mark read by the next report only
         Check(report.Contains("string kind = led.TakeAsk(trigger, S.Idle.Active || S.TidyWait.Active || S.HeldWatch && !S.Plan.Active && !AIGoals.Goal.IsReal);") && report.Contains("if (inMain && !HostHoldOpen && kind != null)")
             && Regex.Matches(report, "trigger == \"([a-z_]+)\"").Cast<Match>().Select(m => m.Groups[1].Value).Distinct().SequenceEqual(new[] { "host_said" }),
             "X2b-1 tidy_ask: the case is AIBagStash.TakeAsk's ((가) end mark, (나) standing periodic, retry once — value checks in BAGTIDY-FIX1); main base; no host stop; host_said checks put/kept only");
-        int lost = rep.IndexOf("sb.Append($\"\\\"lost_on_down\\\":{AIReportVitals.LostOnDownJson(f.Vitals, Esc)},\");", StringComparison.Ordinal), call = rep.IndexOf("string bagTidy = AIReportGear.BagTidyJson(f.BagTidyDraft, f.Gear, Esc); if (bagTidy != \"\") sb.Append(bagTidy);", StringComparison.Ordinal);
+        int call = fz.IndexOf("string bagTidy = TrimTrailingComma(AIReportGear.BagTidyJson(input.BagTidyDraft, input.Gear, esc));", StringComparison.Ordinal), lost = fz.IndexOf("parts.Add(\"\\\"lost_on_down\\\":\" + AIReportVitals.LostOnDownJson(input.Vitals, esc));", StringComparison.Ordinal);
         string gat = Src("AIReportGather.cs");
         int gLost = gat.IndexOf("AIVitals.PruneLosses(F.NowT);", StringComparison.Ordinal), gCall = gat.IndexOf("F.BagTidyDraft = AIPlanner.BagTidyGather(server, player, trigger, F.ReportId);", StringComparison.Ordinal);
-        Check(lost > 0 && call > lost && call - lost < 200 && gLost > 0 && gCall > gLost, "X2b-1 wiring: tidy_ask / stash_hint right after lost_on_down (top level: lost_on_down is a top-level field of the report)");
+        Check(call > 0 && lost > call && lost - call < 300 && rep.Contains("AIReportFourZone.Render(input)") && gLost > 0 && gCall > gLost, "X2b-1 wiring: tidy_ask / stash_kept next to lost_on_down in 4-zone state.body");
         // 2. the lines: bag — the kinds that stay unless named (food included), no gear, no material, no named item; soon — the deferred not foretold
         // 가방 남김 기본값 (사용자 결정 2026-11-24): seeds, chests, bombs and Other go in by default (0) — no longer asked, like materials
         Check(AIShareRules.AskKind(ShareKind.Food) && AIShareRules.AskKind(ShareKind.Healing) && AIShareRules.AskKind(ShareKind.Station)
@@ -103,7 +103,7 @@ public static partial class BagTidyTests
         Check(report.StartsWith("internal static BagTidyDraft BagTidyGather(") && report.Contains("if (!AITestSwitches.ChestSortActive) return null;")
             && Body(bt, "internal static List<(string item, int n, string where)> StoredSpecialGather()").Contains("if (!AITestSwitches.ChestSortActive) return null;") && Body(bt, "internal static string CaptureBagTidyDoing(").Contains("if (!AITestSwitches.ChestSortActive) return \"\";")
             && st4.Contains("if (!AITestSwitches.ChestSortActive) return;") && end.Contains("if (!AITestSwitches.ChestSortActive) return;")
-            && rep.Contains("AIReportGear.MeField(f.Me, f.Vitals, f.Gear, Esc)") && Src("Core/AIReportGear.cs").Contains("\\\"bag_tidy\\\"") && Src("Core/AIReportGear.cs").Contains("\\\"stored_special\\\"")
+            && fz.Contains("AIReportGear.MeField(input.Me, input.Vitals, input.Gear, esc)") && Src("Core/AIReportGear.cs").Contains("\\\"bag_tidy\\\"") && Src("Core/AIReportGear.cs").Contains("\\\"stored_special\\\"")
             && Src("../../../Tools/ai-bridge/brief.md").Contains("tidy_ask") && Src("../../../Tools/ai-bridge/brief.md").Contains("\"stash\":"),
             "X2b-7 off: every report part returns \"\" (the report's bytes as before), the stash is not read; brief.md carries tidy_ask/stash rules");
         // 8. stored_special: found by name in the main base's chests (a move only changes the place), none: the row goes with an event; 150 chars

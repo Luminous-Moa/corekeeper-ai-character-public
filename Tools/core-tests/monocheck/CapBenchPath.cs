@@ -40,9 +40,9 @@ static class PathBench
             foreach (var st in states) { st.a0 = obs; st.f0 = obs * 0.5f; if (obs % 5 == 0) st.p0 = new float3(obs, 0, 1); }
             if (big._offerTiles.Count > 4000) big._offerTiles.Clear();
             for (int i = 0; i < 30; i++) big._offerTiles["gather:" + rnd.Next(1000000) + ":new" + obs + "_" + i] = (i, obs);
-            big.LastChoices = new List<AICandidate>(); for (int i = 0; i < 25; i++) big.LastChoices.Add(new AICandidate { key = "k" + i + ":" + obs, desc = "선택지 " + i + " 설명 문장이 꽤 길다 " + obs });
-            big._reqCands.Clear(); for (int i = 0; i < 20; i++) big._reqCands.Add(new AICandidate { key = "r" + i, desc = "요청 " + i + " " + obs });
-            big._recent.Add(new AICandidate { key = "x" + obs, desc = "최근 " + obs }); if (big._recent.Count > 12) big._recent.RemoveAt(0);
+            big.LastChoices = new List<AICandidate>(); for (int i = 0; i < 25; i++) big.LastChoices.Add(new AICandidate { kind = "mine", key = "mine:" + i + "," + obs, hasTile = true, tile = new int2(i, obs), targetLabel = "선택지 " + i });
+            big._reqCands.Clear(); for (int i = 0; i < 20; i++) big._reqCands.Add(new AICandidate { kind = "dig", key = "dig:" + i + ",0", hasTile = true, tile = new int2(i, 0), targetLabel = "요청 " + i });
+            big._recent.Add(new AICandidate { kind = "pickup", key = "pickup:" + obs, HeadItem = "Wood" }); if (big._recent.Count > 12) big._recent.RemoveAt(0);
             big.Exits.n = obs; big.Pacer.t = obs; big.Ledger.n = obs; big.Gear.open = obs % 2 == 0; big.Fights.n = obs / 3;
             foreach (bool nw in new[] { false, true })
             {

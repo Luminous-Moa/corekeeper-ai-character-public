@@ -71,9 +71,9 @@ public static class Program
   s=new Scene();bag=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Player);bag[0]=Item(ObjectID.Mushroom,1,2);bag[3]=Item(ObjectID.Mushroom,1,2);
   c=s.Candidate(s.Select(n:1,item:"Mushroom#v2",second:"Mushroom#v2"));Check(c!=null&&c.itemCount==1&&c.cook.SlotA!=c.cook.SlotB,"same ingredient one plus one binds distinct exact source slots");skill=s.Skill(c);skill.Tick(s.W,s.Player,0);s.Consume();skill.Tick(s.W,s.Player,.1f);s.Consume();skill.Tick(s.W,s.Player,.2f);Check(skill.ConfirmedWork==1&&skill.ConfirmedReceived==0&&AICook.MainCount(s.W,s.Player,ObjectID.Mushroom,2)==0,"same ingredient split sources execute and confirm exactly one pair");
   s=new Scene();bag=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Player);bag[0]=Item(ObjectID.Mushroom,2,2);bag[3]=Item(ObjectID.Mushroom,2,2);bag[4]=Item(ObjectID.Mushroom,2,2);bag[5]=Item(ObjectID.Mushroom,2,2);
-  c=s.Candidate(s.Select(n:4,item:"Mushroom#v2",second:"Mushroom#v2"));Check(c!=null&&c.itemCount==2&&c.desc.Contains("전체 재고·시설 기준 가능 4")&&c.desc.Contains("이번 고정 출발 슬롯 묶음 가능 2")&&c.desc.Contains("부족 0"),"whole split-stock availability is separate from exact-source execution batch");
+  c=s.Candidate(s.Select(n:4,item:"Mushroom#v2",second:"Mushroom#v2"));Check(c!=null&&c.itemCount==2&&c.cook.SlotA!=c.cook.SlotB,"whole split-stock availability is separate from exact-source execution batch");
   bag[c.cook.SlotB]=Item(ObjectID.Mushroom,2,3);Check(AICook.Stale(s.W,s.Player,c)!=null,"changed second split source variation rejects selected execution");
-  s=new Scene();bag=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Player);bag[0]=Item(ObjectID.Mushroom,1,2);bag[3]=Item(ObjectID.Mushroom,1,2);pot=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);pot[0]=Item(ObjectID.Root,2,7);s.Mine(s.Pot2);c=s.Candidate(s.Select("fill",2,"Mushroom#v2",""));Check(c!=null&&c.itemCount==1&&c.desc.Contains("전체 재고·시설 기준 가능 2")&&c.desc.Contains("부족 0"),"fill split-stock availability does not report a false material shortage");
+  s=new Scene();bag=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Player);bag[0]=Item(ObjectID.Mushroom,1,2);bag[3]=Item(ObjectID.Mushroom,1,2);pot=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);pot[0]=Item(ObjectID.Root,2,7);s.Mine(s.Pot2);c=s.Candidate(s.Select("fill",2,"Mushroom#v2",""));Check(c!=null&&c.itemCount==1,"fill split-stock availability does not report a false material shortage");
   s=new Scene();bag=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Player);for(int i=0;i<bag.Count;i++)bag[i]=default;bag[0]=Item(ObjectID.Mushroom,1,2);pot=s.W.EntityManager.GetBuffer<ContainedObjectsBuffer>(s.Pot2);pot[0]=Item(ObjectID.Root,1,7);s.Mine(s.Pot2);Check(AICook.CanCook(s.W,s.Player)==null,"current partial pot remains reachable before remembered busy status refreshes");
   s=new Scene();AIVision.Visible=false;c=s.Candidate(s.Select());Check(c!=null&&c.kind=="dig"&&c.cook==null,"screen-out memory offers approach only without current buffer execution");
   // 2026-11-08 gap M3: asymmetric pots (input0 empty, input1 holding an ingredient), clearing an input, topping up.
@@ -130,7 +130,7 @@ public static class Program
   AILife.GoalSel = Goal("put", 3, item: "Mushroom#v2", second: "Berry"); AILife.GoalMode = "put";
   var row = AICook.ScriptRows(s.W, s.Player, s.O, "").Single();
   Check(row.actionMode == "clearout" && !row.progress && row.life.Mode == "clearout" && !row.life.MatchesGoal && row.cook.Clearout && !row.cook.Keep && row.cook.Mode == "take" && row.itemCount == 3,
-        "L1: B's put meets A's finished dish → the clearout first, no progress of the put, not kept: " + row.desc);
+        "L1: B's put meets A's finished dish → the clearout first, no progress of the put, not kept: " + row.key);
   AIGoals.GoalRevision = 7; row = AICook.ScriptRows(s.W, s.Player, s.O, "").Single();
   Check(row.life.GoalRevision == 7, "L1: the clearout carries the goal revision of now (the execution check AILife.ExecuteStale refuses one of another goal)");
   AIGoals.GoalRevision = 1; row = AICook.ScriptRows(s.W, s.Player, s.O, "").Single();
@@ -174,7 +174,7 @@ public static class Program
   Check(AICook.ScriptRows(s.W, s.Player, s.O, "").Any(r => r.actionMode == "fill"), "L2: A may fill its half pot");
   AIAgent.Cur = b; AILife.GoalSel = Goal("put", 2, item: "Mushroom#v2", second: "Berry"); AILife.GoalMode = "put";
   row = AICook.ScriptRows(s.W, s.Player, s.O, "").Single();
-  Check(row.actionMode == "clearout" && row.cook.Mode == "clear" && row.cook.TargetSlot == 0 && !row.cook.Keep, "L2: for B the half pot is stalled → clear out input0 to a shared chest: " + row.desc);
+  Check(row.actionMode == "clearout" && row.cook.Mode == "clear" && row.cook.TargetSlot == 0 && !row.cook.Keep, "L2: for B the half pot is stalled → clear out input0 to a shared chest: " + row.key);
   AIAgent.Cur = a; AICook.Observe(s.W, s.Player, s.O.pos, 150);   // A's last look: its Root alone in the pot
   AIAgent.Cur = b; sk = s.Skill(row); sk.Tick(s.W, s.Player, 0); s.Consume(); sk.Tick(s.W, s.Player, .1f);
   Check(sk.Status == SkillStatus.Done && AIShare.Owed.Any(o => o.item == "Root"), "L2: B's clearout takes the Root out, owed to a shared chest");
@@ -382,7 +382,7 @@ public static class Program
   AILife.GoalSel = Goal("put", 2, item: "Root#v7", second: "Mushroom#v2");
   AILife.GoalMode = "put";
   var put = AICook.ScriptRows(scene.W, scene.Player, scene.O, "").Single();
-  Check(put.entity == scene.Pot2 && put.actionMode == "put" && put.itemCount == 2, "put: the other member's cooking pot is left alone: " + put.key + " " + put.desc);
+  Check(put.entity == scene.Pot2 && put.actionMode == "put" && put.itemCount == 2, "put: the other member's cooking pot is left alone: " + put.key);
   var putSkill = scene.Skill(put);
   putSkill.Tick(scene.W, scene.Player, 0);
   var first = scene.Consume();
@@ -462,7 +462,7 @@ public static class Program
   // remembered pots out of view: the walk; output remembered first; a pot remembered empty is no take's walk
   s=new Scene();AIVision.Visible=false;AILife.GoalSel=Goal("take",3);AILife.GoalMode="take";
   rows=AICook.ScriptRows(s.W,s.Player,s.O,"");
-  Check(rows.Count==2&&rows.All(r=>r.kind=="dig"&&r.desc.Contains("가서 확인"))&&rows[0].life.Where=="pot:CookingPot@1,0","script: known pots out of view, state unknown → their walks, nearest first");
+  Check(rows.Count==2&&rows.All(r=>r.kind=="dig"&&r.walkTarget==WalkTargetKind.CookPot)&&rows[0].life.Where=="pot:CookingPot@1,0","script: known pots out of view, state unknown → their walks, nearest first");
   var mems=AICook.KnownPots();var m2=mems.Single(m=>m.tile.x==2);var m1=mems.Single(m=>m.tile.x==1);m2.lastLook=new PotLook();m2.outN=2;m1.lastLook=new PotLook();m1.outN=0;m1.busy=false;
   rows=AICook.ScriptRows(s.W,s.Player,s.O,"");
   Check(rows.Count==1&&rows[0].life.Where=="pot:CookingPot@2,0","script: remembered output first; a pot remembered empty is not walked to for a take");

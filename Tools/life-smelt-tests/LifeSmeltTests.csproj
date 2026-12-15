@@ -14,6 +14,7 @@
   <ItemGroup>
     <Compile Include="*.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AISmelt.cs" Link="Production/AISmelt.cs" />
+    <Compile Include="../../Assets/AIPlayerSpike/Scripts/AISmelt.Read.cs" Link="Production/AISmelt.Read.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AISmelt.Facts.cs" Link="Production/AISmelt.Facts.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/AISmelt.Approach.cs" Link="Production/AISmelt.Approach.cs" />
     <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/**/*.cs" LinkBase="Core" />

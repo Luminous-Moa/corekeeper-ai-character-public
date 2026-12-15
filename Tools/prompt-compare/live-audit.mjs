@@ -4,7 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { seatCheck } from './seatcheck.mjs';
 import { parsePrompt, EXEC_LOWER_LEAK_7B_PATTERNS, LIFE_MENU_LEAK_7B_PATTERNS, hasExecLowerLeak7b, findReplanNoise7b, hasReplanNoise7b, hasLifeMenuLeak7b } from './facts.mjs';
+import { toCanonicalFlat } from './report-shape.mjs';
 import { metricsSingle } from './metrics.mjs';
+
+const canonRep = (report) => (report && typeof report === 'object' ? toCanonicalFlat(report).flat : null);
 
 export const SIDE_WARNING_KEYS = [
   'stock_warning',
@@ -43,7 +46,7 @@ export const PHRASE_CHECKS = [
     id: 'host_no_recipe',
     pattern: '만드는 레시피 없음(게임 자료)',
     mode: 'expect_present',
-    eligible: ({ report, sel }) => report?.trigger === 'host_said' && (sel?.facts || 0) > 0,
+    eligible: ({ report, sel }) => canonRep(report)?.trigger === 'host_said' && (sel?.facts || 0) > 0,
     match: ({ facts }) => facts.includes('만드는 레시피 없음(게임 자료)'),
   },
   {
@@ -65,8 +68,9 @@ export const PHRASE_CHECKS = [
     pattern: 'E2 아래층 잡음 누출 0건',
     mode: 'expect_absent',
     eligible: ({ report, lowerEvidence }) => {
-      if (!report || typeof report !== 'object') return false;
-      const eo = typeof report.execution_observation === 'string' ? report.execution_observation.trim() : '';
+      const r = canonRep(report);
+      if (!r) return false;
+      const eo = typeof r.execution_observation === 'string' ? r.execution_observation.trim() : '';
       if (eo && eo !== '없음') return true;
       return (lowerEvidence?.e2_lower || 0) > 0;
     },
@@ -77,9 +81,10 @@ export const PHRASE_CHECKS = [
     pattern: 'E3 재계획 잡음 0건',
     mode: 'expect_absent',
     eligible: ({ report }) => {
-      if (!report || typeof report !== 'object') return false;
-      if (report.trigger === 'action_replan') return true;
-      const evs = Array.isArray(report.events) ? report.events : [];
+      const r = canonRep(report);
+      if (!r) return false;
+      if (r.trigger === 'action_replan') return true;
+      const evs = Array.isArray(r.events) ? r.events : [];
       return evs.some((e) => /^(?:호스트 따라가기 실패|행동 판단기가 재계획 요청:|진척 없는 반복|채집·이동 목록을 몸 행동 없이|현장 이탈 선택 전에 미검토 자원 기회:|현재 채집 전제 상실|정비 장비를 잃음|자동 가공 꺼내기 정체|원래 부탁 #.*완료 선언을 보류함|가기:|탐험:|이동:|귀환:|무덤:|따라가기:|지목 상자 접근:|상자 접근:|제작대 접근:|가공 시설 접근:|놓기 자리 접근:|요리 솥 접근:|농사 자리 접근:|정비 시설 접근:)/.test(String(e ?? '')));
     },
     match: ({ report }) => hasReplanNoise7b(report),
@@ -89,10 +94,11 @@ export const PHRASE_CHECKS = [
     pattern: 'E3 이동·상자 접근 재계획 체력·배고픔 0건',
     mode: 'expect_absent',
     eligible: ({ report }) => {
-      if (!report || typeof report !== 'object') return false;
-      const evs = Array.isArray(report.events) ? report.events : [];
+      const r = canonRep(report);
+      if (!r) return false;
+      const evs = Array.isArray(r.events) ? r.events : [];
       if (evs.some((e) => /^(?:탐험|가기|이동|귀환|무덤|따라가기|지목 상자 접근|상자 접근|제작대 접근|가공 시설 접근|놓기 자리 접근|요리 솥 접근|농사 자리 접근|정비 시설 접근):/.test(String(e ?? '')))) return true;
-      const why = typeof report.why_ended === 'string' ? report.why_ended : '';
+      const why = typeof r.why_ended === 'string' ? r.why_ended : '';
       return /(?:지목 상자|상자|제작대|가공 시설|놓기 자리|요리 솥|농사 자리|정비 시설) 접근:/.test(why);
     },
     match: ({ report }) => findReplanNoise7b(report).some((h) => h.tag === 'move_hp'),
@@ -102,8 +108,9 @@ export const PHRASE_CHECKS = [
     pattern: 'E3 현장 이탈 미검토 자원 기회 안내 꼬리 0건',
     mode: 'expect_absent',
     eligible: ({ report }) => {
-      if (!report || typeof report !== 'object') return false;
-      const evs = Array.isArray(report.events) ? report.events : [];
+      const r = canonRep(report);
+      if (!r) return false;
+      const evs = Array.isArray(r.events) ? r.events : [];
       return evs.some((e) => String(e ?? '').startsWith('현장 이탈 선택 전에 미검토 자원 기회:'));
     },
     match: ({ report }) => findReplanNoise7b(report).some((h) => h.tag === 'rare_tail'),
@@ -113,8 +120,9 @@ export const PHRASE_CHECKS = [
     pattern: 'E3 원래 부탁 완료 선언 보류 목표 세대 0건',
     mode: 'expect_absent',
     eligible: ({ report }) => {
-      if (!report || typeof report !== 'object') return false;
-      const evs = Array.isArray(report.events) ? report.events : [];
+      const r = canonRep(report);
+      if (!r) return false;
+      const evs = Array.isArray(r.events) ? r.events : [];
       return evs.some((e) => /^원래 부탁 #.*완료 선언을 보류함/.test(String(e ?? '')));
     },
     match: ({ report }) => findReplanNoise7b(report).some((h) => h.tag === 'goal_rev'),
@@ -347,7 +355,8 @@ export async function liveAudit({
       }
     }
     const parsed = parsePrompt(text);
-    parsedDumps.push({ file: f, id, sel: hdr.parsed, report: parsed?.report || null, facts: parsed?.facts || '', lead: parsed?.lead || '' });
+    const report = canonRep(parsed?.report);
+    parsedDumps.push({ file: f, id, sel: hdr.parsed, report, facts: parsed?.facts || '', lead: parsed?.lead || '' });
   }
   const selectOk = selectBadPlan.length === 0 && missingSelectHeaders.length === 0 && calledRows.length > 0;
   if (!selectOk) {

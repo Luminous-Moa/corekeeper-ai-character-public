@@ -147,7 +147,7 @@ public class AITileReader
     public struct Cell
     {
         public bool HasWall, HasRoot, Walkable, HasWater, HasBridge;
-        public PugTilemap.TileCD Wall, Top;
+        public PugTilemap.TileCD Wall, Root, Top;
     }
     public AITileReader(Unity.Entities.World w) { }
     public bool Walkable(Unity.Mathematics.int2 p) => Open.Contains(p);
@@ -234,7 +234,17 @@ public static class AISceneLog { public static bool On = true; }
 public static class AIWState { public static int Notes; public static void Note(string field, object key, object value, bool isSet = false) { Notes++; } }
 public static class AIMemory
 {
-    public static string Root = Path.Combine(Path.GetTempPath(), "travel-tests-" + Guid.NewGuid().ToString("N"));
+    public static string Root = Path.Combine(Path.GetTempPath(), "ck-test-tmp", "travel-tests-" + Guid.NewGuid().ToString("N"));
+    // at the process's exit: removed when the exit code is 0 and KEEP is not set, else kept and named on stderr
+    static AIMemory()
+    {
+        AppDomain.CurrentDomain.ProcessExit += (s, e) =>
+        {
+            if (!Directory.Exists(Root)) return;
+            if (Environment.ExitCode != 0 || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("KEEP"))) { Console.Error.WriteLine("[temp kept] " + Root); return; }
+            try { Directory.Delete(Root, true); } catch (Exception ex) { Console.Error.WriteLine($"[temp not removed] {Root}: {ex.Message}"); }
+        };
+    }
     public static string CharDir(string world) { string p = Path.Combine(Root, world, AIAgent.Cur.Id); Directory.CreateDirectory(p); return p; }
 }
 public static class AIPlayerSpikeMod

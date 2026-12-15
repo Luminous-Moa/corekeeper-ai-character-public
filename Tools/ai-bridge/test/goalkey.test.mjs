@@ -23,7 +23,7 @@ const cs = fs.readFileSync(path.join(HERE, '..', '..', '..', 'Assets', 'AIPlayer
 const rows = [...cs.matchAll(/new AIGoalKindInfo\(GoalKind\.\w+, "([a-z_]+)", GoalItemMode\.\w+, [^,]+, GoalCompletion\.\w+, GoalFeature\.\w+, (?:true|false), GoalExperienceItem\.(\w+)((?:, "[^"]*")*)\)/g)]
   .map((m) => [m[1], { Always: 'always', WhenPresent: 'when', None: 'none' }[m[2]], [...m[3].matchAll(/"([^"]*)"/g)].map((x) => x[1])]);
 const js = Object.entries(Q.GOAL_VERBS).map(([w, [mode, words]]) => [w, mode, words]);
-ok(rows.length === 21 && JSON.stringify(rows) === JSON.stringify(js), `the table: wire names, key item rule (ExperienceItem) and HostWords as the C# table (${rows.length} verbs)`, `${JSON.stringify(rows)}\n${JSON.stringify(js)}`);
+ok(rows.length === 24 && JSON.stringify(rows) === JSON.stringify(js), `the table: wire names, key item rule (ExperienceItem) and HostWords as the C# table (${rows.length} verbs)`, `${JSON.stringify(rows)}\n${JSON.stringify(js)}`);
 // 2차 검수 반영: the verbs whose goal takes no item = GoalItemMode.None in the C# table (only those take a verb word's bare key)
 const itemless = [...cs.matchAll(/new AIGoalKindInfo\(GoalKind\.\w+, "([a-z_]+)", GoalItemMode\.None,/g)].map((m) => m[1]);
 ok(JSON.stringify([...itemless].sort()) === JSON.stringify([...Q.GOAL_ITEMLESS].sort()) && !Q.GOAL_ITEMLESS.includes('store'), `GOAL_ITEMLESS = the C# GoalItemMode.None verbs (${itemless.join(', ')}); store is not one`);

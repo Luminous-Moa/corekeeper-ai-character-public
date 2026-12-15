@@ -5,18 +5,18 @@ $repo= (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
 $scripts = Join-Path $repo 'Assets/AIPlayerSpike/Scripts'
 $generated = Join-Path $PSScriptRoot '.generated'
 New-Item -ItemType Directory -Force $generated | Out-Null
-# Include all production fields up to the description. Braces in interpolated labels belong to
-# the string. A closing initializer brace or another initializer cannot supply a missing desc.
+# Include all production fields of the AICandidate initializer up to its closing brace.
+# Braces in interpolated labels belong to the string.
 function Get-CandidateInitializer([string]$file, [string]$anchor) {
     $source = Get-Content -Encoding UTF8 -LiteralPath (Join-Path $scripts $file) -Raw
     $matchesAt = [regex]::Matches($source, [regex]::Escape($anchor))
     if ($matchesAt.Count -ne 1) { throw "$file has $($matchesAt.Count) producers for $anchor" }
     $start = $matchesAt[0].Index + $anchor.IndexOf('new AICandidate')
-    $fields = [regex]::Match($source.Substring($start), '\Anew AICandidate \{(?:(?:"(?:\\.|[^"\\])*")|[^"{};])*?(?=,\s*desc\s*=)')
+    $fields = [regex]::Match($source.Substring($start), '\Anew AICandidate \{(?:(?:"(?:\\.|[^"\\])*")|[^"{};])*\}')
     if (!$fields.Success -or $fields.Value -notmatch '\bprogress\s*=') {
-        throw "$file has an incomplete candidate before desc at $anchor"
+        throw "$file has an incomplete candidate at $anchor"
     }
-    return $fields.Value + ' };'
+    return $fields.Value + ';'
 }
 $walkArea = Get-CandidateInitializer 'AITravel.cs' 'new AICandidate { kind = "explore", key = "travel:area:"'
 $walk = Get-CandidateInitializer 'AITravel.cs' 'new AICandidate { kind = "explore", key = "travel:explore:"'

@@ -4,11 +4,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { mkTemp } from '../../test-tmp.mjs';
 import { seatCheck } from '../seatcheck.mjs';
 
-const T = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-seat-'));
+const T = mkTemp('pc-seat-');
 const L = (a) => a.map((o) => JSON.stringify(o)).join('\n') + '\n';
 
 test('plan.jsonl: cli and model looked at, the member name not; calls[] with no model', () => {

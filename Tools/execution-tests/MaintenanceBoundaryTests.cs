@@ -29,7 +29,7 @@ public static class MaintenanceBoundaryTests
         Harness.Reset();
         AIGoals.SetGoal(w, p, GoalKind.Maintenance, ObjectID.IronPick, "철 곡괭이", 1, "llm:m#0", null, -1, 4, "repair");
         bool onGoalSetCalled = AIMaintenance.OnGoalSetCalls == 1;
-        var repairCand = new AICandidate { value = "1", kind = "maintain", key = "maintain:repair:1", desc = "장비 수리", progress = true };
+        var repairCand = new AICandidate { value = "1", kind = "maintain", key = "maintain:repair:1", progress = true };
         var repairBox = new AIBrain.MaintBuildBox { SuppliedActionCount = 1 };
         repairBox.MetaByKey[repairCand.key] = new AIBrain.MaintRowMeta { Role = MaintRole.Repair, StationWhere = "station:SalvageAndRepairStation@0,0", TargetSlot = 4 };
         repairBox.SuppliedMaintKeys.Add(repairCand.key);
@@ -154,8 +154,8 @@ public static class MaintenanceBoundaryTests
         bool handedToMove = reqOn && AIBrain.DestApproachOn && !AIBrain.MaintenanceScriptInCharge && AIBrain.MoveScriptInCharge;
         var movePrep = MakePrep(new List<AICandidate>
         {
-            new AICandidate { value = "1", kind = "dig", key = "dig:30,-10", tile = new Unity.Mathematics.int2(30, -10), desc = "walk to station", progress = true },
-            new AICandidate { value = "2", kind = "wait", key = "wait", desc = "wait" },
+            new AICandidate { value = "1", kind = "dig", key = "dig:30,-10", tile = new Unity.Mathematics.int2(30, -10), progress = true },
+            new AICandidate { value = "2", kind = "wait", key = "wait" },
         }, null, 81f);
         AIBrain.RunCompletePrepForTest(w, p, 81f, movePrep);
         bool movePicked = AIBrain.MoveScriptInCharge && AIBrain.MoveLastDecisionForTest != null && AIBrain.HasPendingChoices;
@@ -167,8 +167,8 @@ public static class MaintenanceBoundaryTests
         AIGoals.SetGoal(w, p, GoalKind.Maintenance, ObjectID.IronPick, "철 곡괭이", 1, "llm:m#8", null, -1, 4, "repair");
         var ordinary = new List<AICandidate>
         {
-            new AICandidate { kind = "maintain", key = "maintain:repair:1", desc = "장비 수리" },
-            new AICandidate { kind = "dig", key = "dig:5,5", desc = "수리대로 이동" },
+            new AICandidate { kind = "maintain", key = "maintain:repair:1" },
+            new AICandidate { kind = "dig", key = "dig:5,5" },
         };
         var surfaced = AIBrain.Surface(w, p, new AIObservation(), ordinary);
         check(surfaced.Exists(c => c.key == "maintain:repair:1") && surfaced.Exists(c => c.key == "dig:5,5"),
@@ -194,7 +194,7 @@ public static class MaintenanceBoundaryTests
         AIGoals.SetGoal(w, p, GoalKind.Maintenance, ObjectID.IronPick, "철 곡괭이", 1, "llm:m#13", null, -1, 4, "repair");
         var runningSkill = new MaintenanceStationSkill("maintain:repair:s4") { Status = SkillStatus.Running };
         AIBody.Current = runningSkill;
-        var contCand = new AICandidate { value = "1", kind = "continue", key = runningSkill.Key, desc = "진행 중인 수리 계속" };
+        var contCand = new AICandidate { value = "1", kind = "continue", key = runningSkill.Key };
         var postedBox = new AIBrain.MaintBuildBox { PostedWaiting = true };
         AIBrain.RunCompletePrepForTest(w, p, 100f, MakePrep(new List<AICandidate> { contCand }, postedBox, 100f));
         bool runContUnder15 = AIBrain.MaintLastDecisionForTest.Kind == MaintPickKind.Action
@@ -259,10 +259,13 @@ public static class MaintenanceBoundaryTests
                 if (repEl.ValueKind == JsonValueKind.Object) root = repEl;
                 else if (repEl.ValueKind == JsonValueKind.String) root = JsonDocument.Parse(repEl.GetString()).RootElement;
             }
-            if (root.TryGetProperty("events", out var evArr))
-                foreach (var el in evArr.EnumerateArray()) events.Add(el.GetString() ?? "");
-            if (root.TryGetProperty("maintenance_observation", out var moEl))
-                maintObs = moEl.GetString() ?? "";
+            events.AddRange(TestExecInputs.TimelineEventTexts(root));
+            var maintRes = TestExecInputs.TimelineTexts(root, "maintenance_result");
+            var work = TestExecInputs.WorkOf(root);
+            string ongoing = work.TryGetProperty("maintenance", out var moEl) ? (moEl.GetString() ?? "") : "";
+            maintObs = maintRes.Count > 0
+                ? (string.IsNullOrEmpty(ongoing) ? maintRes[0] : ongoing + " / " + maintRes[0])
+                : ongoing;
         }
         return (events, maintObs);
     }
@@ -322,7 +325,7 @@ public static class MaintenanceBoundaryTests
 
             const string expectedLostBody = "자기 pending 장비 CopperMiningPick(변형 0, 닳음(내구도 10/90, 11%) — 곧 부서짐, 개수 1)(원래 슬롯 12, 투입 확인, 레벨 변화 미확인)를 station:UpgradeForge@2,1에서 돌려받을 수 없음: 자기 업그레이드 칸이 비어 있음(직접 보고 확인). 자기 업그레이드 칸은 이 캐릭터의 칸이라 다른 플레이어가 꺼낼 수 없음; 어디로 갔는지는 확인 못 함";
             const string expectedEvent = "정비 장비를 잃음 — 회수 불가로 기록을 자동 포기함: " + expectedLostBody;
-            const string expectedGear = "장비 정비: 자기 pending 없음. 회수 불가 자기 pending 자동 포기(장비 미회수): " + expectedLostBody;
+            const string expectedGear = "회수 불가 자기 pending 자동 포기(장비 미회수): " + expectedLostBody;
             var (sentEvents, sentGear) = ParseMaintReportBody(AIPlanner.LastRequestBody);
             bool sentOk = ran && !autoBlocks && autoFact == expectedLostBody && autoItem == "CopperMiningPick"
                 && hookFired && preStateOk && AIPlanner.Replans == 1
@@ -436,7 +439,7 @@ public static class MaintenanceBoundaryTests
 
             const string expectedGoneBody = "분해대 station:SalvageAndRepairStation@3,4가 자리에서 사라져 넣어 둔 CopperMiningPick(변형 0, 닳음(내구도 10/90, 11%) — 곧 부서짐, 개수 1)을(를) 확인하지 못해 회수 기록을 마침";
             const string expectedEvent = "분해대 소실 — " + expectedGoneBody;
-            const string expectedGear = "장비 정비: 자기 pending 없음. " + expectedGoneBody;
+            const string expectedGear = expectedGoneBody;
             var (sentEvents, sentGear) = ParseMaintReportBody(AIPlanner.LastRequestBody);
             bool sentOk = ran && !goneBlocks && goneFact == expectedGoneBody
                 && hookFired && preStateOk && AIPlanner.Replans == 1

@@ -105,7 +105,7 @@ public static partial class AIPlanner
         string where = AIPlanCode.TileOf(chest ?? "", out int x, out int y) ? $"chest:{x},{y}" : null;
         if (where == null) return null;   // 고침 1 (하5): never a pickup with no chest (a take of anyone's stock); the bag part goes to the chest its carrier takes it to
         var s = new PlanStep("take", item, n, where);
-        string bad = where == null ? null : CheckGoal(server, player, s.Do, s.Item, s.Count, s.Where);
+        string bad = where == null ? null : CheckGoal(server, player, s, s.Count);
         if (bad != null) { AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: pickup step '{s.Text}' not put in — {Trim(bad, 100)}"); return null; }
         return s;
     }

@@ -5,11 +5,8 @@
 // With a goal, a choice stays when it serves the goal, a secondary goal, survival or safety:
 //  - gathering (mine, break, root, pickup, gather group, the walk to a remembered ore) stays only when what it gives is
 //    the step's item or material (the build's "wanted" list), an unfilled secondary-goal item, or food while the bag has
-//    no hunger food and hunger is low (AIFood.NeedsFood). Each kept one says so at its end:
-//    "(주요 목표 X 나옴)" / "(주요 목표 재료 X 나옴)" / "(보조 목표 X 나옴, have/count)".
+//    no hunger food and hunger is low (AIFood.NeedsFood).
 //  - "wait" goes when other body work is offered, except under a follow goal (standing near the host is following).
-//  - explore / exit choices of a gather or craft step get "화면에 목표 X 없음 — 목표 X 탐색을 위한 이동." when no kept
-//    visible choice gives the step's item.
 // Everything else stays as built: combat, eating, control, continues (no-effect continues are not built), doors and the
 // base edge, following, crafting and life work.
 using System;
@@ -17,7 +14,7 @@ using System.Collections.Generic;
 
 public sealed class FieldChoice
 {
-    public string kind = "", key = "", desc = "";
+    public string kind = "", key = "";
     public List<string> products = new List<string>();   // item ids the choice gives (gathering)
     public bool food;          // one of the products fills hunger
     public bool visible;       // a gathering choice on the screen now (not a remembered place)
@@ -35,7 +32,6 @@ public sealed class FieldGoal
     public GoalKind kind;
     public string item = "";                                           // the step's item ("" none)
     public HashSet<string> wanted = new HashSet<string>(StringComparer.Ordinal);   // step item + missing materials
-    public Dictionary<string, string> prepFor = new Dictionary<string, string>(StringComparer.Ordinal);   // ⑨ a preparation craft's material → what it makes
     public List<(string item, int have, int count)> extra = new List<(string, int, int)>();   // unfilled secondary goals
     public bool foodNeed;
     // items of visible targets this build observed but offers no direct row for (AIExpedition.HiddenVisibleItems)
@@ -105,10 +101,10 @@ public static class AIFieldChoices
     // review 막음-2 (2026-11-08): one choice as the refinement sees it. A gathering choice is judged by what the builder knows
     // it yields (gives: learned drops, the wood of a woody object or a root, the food of a food source), then by the
     // resources of a group, then by its item / product; never by a broken object's own id when gives is known.
-    public static FieldChoice Describe(string kind, string key, string desc, bool rememberedOre, bool visibleGoalWalk,
+    public static FieldChoice Describe(string kind, string key, bool rememberedOre, bool visibleGoalWalk,
         IList<string> gives, IList<string> resourceItems, string itemOrProduct, bool progress, bool hungerFood, Func<string, bool> isFood)
     {
-        var f = new FieldChoice { kind = kind ?? "", key = key ?? "", desc = desc ?? "", progress = progress, goalTarget = visibleGoalWalk && progress };
+        var f = new FieldChoice { kind = kind ?? "", key = key ?? "", progress = progress, goalTarget = visibleGoalWalk && progress };
         bool gather = Array.IndexOf(GatherKinds, f.kind) >= 0 || f.kind == "dig" && rememberedOre;
         if (!gather) return f;
         void Add(string p) { if (!string.IsNullOrEmpty(p) && p != "None" && !f.products.Contains(p)) f.products.Add(p); }
@@ -156,19 +152,6 @@ public static class AIFieldChoices
         list.Insert(at, lead);
     }
 
-    public static string Tag(FieldChoice c, FieldGoal g)
-    {
-        var parts = new List<string>();
-        foreach (var p in c.products)
-        {
-            if (p == g.item && g.item != "") parts.Add($"주요 목표 {p} 나옴");
-            else if (g.prepFor.TryGetValue(p, out string forWhat)) parts.Add($"준비 재료 {p} 나옴 — {forWhat} 제작용");   // ⑨ melee #242: the pick's Wood is no goal material
-            else if (g.wanted.Contains(p)) parts.Add($"주요 목표 재료 {p} 나옴");
-            else foreach (var e in g.extra) if (e.item == p) { parts.Add($"보조 목표 {p} 나옴, {e.have}/{e.count}"); break; }
-        }
-        return parts.Count == 0 ? "" : " (" + string.Join("; ", parts) + ")";
-    }
-
     static bool Serves(FieldChoice c, FieldGoal g)
     {
         foreach (var p in c.products)
@@ -182,7 +165,7 @@ public static class AIFieldChoices
     // D16 (2026-11-09 2nd run #269-#276; HEAD decision: following stays a walk, it is not turned into the tunnel planner):
     // when the current goal's walk failed for want of a way, the cells the dig planner's route to the same target would
     // mine or break (its walls and breaks, in route order) are "the cells blocking the way". A single mine / root / break
-    // choice on such a cell is kept by Refine and says so. 검수 작은 것 4 (2026-11-09): a gather group is not — it mines every
+    // choice on such a cell is kept by Refine. 검수 작은 것 4 (2026-11-09): a gather group is not — it mines every
     // same-kind cell on screen (the dirt-wall fixation risk), so it follows the usual Refine rule. blockers: the route's
     // blocked cells in order; returns the 1-based position of this choice's tile among them, 0 when none.
     public static bool BlockerKind(string kind) => kind == "mine" || kind == "break" || kind == "root";
@@ -192,8 +175,6 @@ public static class AIFieldChoices
         for (int i = 0; i < blockers.Count; i++) if (blockers[i].x == x && blockers[i].y == y) return i + 1;
         return 0;
     }
-    public static string BlockerFact(string goalWord, int index, int total, string why)
-        => $" {goalWord} 길을 막고 있음 — {goalWord}가 길 없음으로 실패했고, 그쪽으로 파서 가는 길의 막힌 칸 {total}개 중 {index}번째{(index == 1 ? "(가장 가까운 칸)" : "")}를 이것이 치움.{(string.IsNullOrEmpty(why) ? "" : " " + why)}";
 
     // review 고칠 것-1: the items of visible goal targets (the step's item, its missing materials, an unfilled secondary goal)
     // this build observed without a direct row, sorted
@@ -205,7 +186,7 @@ public static class AIFieldChoices
         return hiddenGoal;
     }
 
-    // Marks removed choices, appends tags and the search note. Returns one line per removed kind for the log.
+    // Marks removed choices. Returns one line per removed kind for the log.
     public static string Refine(List<FieldChoice> list, FieldGoal g)
     {
         if (g.kind == GoalKind.None) return "";
@@ -216,29 +197,19 @@ public static class AIFieldChoices
         {
             if (IsGather(c))
             {
-                if (Serves(c, g)) { c.desc += Tag(c, g); continue; }
+                if (Serves(c, g)) continue;
                 if (c.progress) continue;   // review 막음-2: the builder said it moves the goal (farm seeds, cook ingredients)
-                if (c.blocker && BlockerKind(c.kind)) continue;    // D16: one cell that clears the blocked way of the goal (its fact is on the choice); never a group
+                if (c.blocker && BlockerKind(c.kind)) continue;    // D16: one cell that clears the blocked way of the goal; never a group
                 if (g.foodNeed && c.food) continue;
                 if (c.handOffOre) continue;   // 채집결함고침 2: Q2's row — before, dropped here so Q2 was never asked
                 Drop(c, "목표와 무관한 채집 " + c.kind);
             }
         }
-        // "wait" goes only when other body work is offered; a follow goal keeps it (standing near the host is following —
-        // the graded best answer in logged follow cases, decisions-145406 #24 / 201223 #1)
+        // "wait" goes only when other body work is offered; follow keeps it, and hunt keeps progress waits (ambush/intercept/engage/check).
         if (g.kind != GoalKind.Follow && list.Exists(c => !c.removed && IsBodyWork(c)))
-            foreach (var c in list) if (!c.removed && c.kind == "wait") Drop(c, "wait");
-        // visible goal targets observed without a direct row count as a goal in view (no "화면에 목표 없음")
-        bool goalInView = HiddenGoal(g).Count > 0 || list.Exists(c => !c.removed && (c.goalTarget || c.visible && IsGather(c) && Serves(c, g)));
-        if (StepGathers(g.kind) && g.wanted.Count > 0 && !goalInView)
-        {
-            var names = new List<string>(g.wanted); names.Sort(StringComparer.Ordinal);
-            if (g.item != "" && names.Remove(g.item)) names.Insert(0, g.item);
-            string what = string.Join("·", names.GetRange(0, Math.Min(3, names.Count)));
             foreach (var c in list)
-                if (!c.removed && (c.kind == "explore" || c.kind == "travel_turn"))
-                    c.desc += $" 화면에 목표 {what} 없음 — 목표 {what} 탐색을 위한 이동.";
-        }
+                if (!c.removed && c.kind == "wait" && !(g.kind == GoalKind.Hunt && c.progress))
+                    Drop(c, "wait");
         var lines = new List<string>();
         foreach (var kv in removed) lines.Add($"{kv.Key} {kv.Value}");
         return string.Join(", ", lines);

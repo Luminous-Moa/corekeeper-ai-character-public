@@ -39,8 +39,10 @@ internal static partial class TestGroups
         ("OR7B", ObsReplan7bTests.Run),   // upper obs boundary, structured 13 replan payloads, exec-fail payloads, decision-input parity
         ("S9A-C1", Stage9aC1Tests.Run),   // P-014 purity, GearAlert S12/C21/N9, HostOrder.ChatSeq, StepHandling, DecisionFacts.Steps, StationPlaceReduced
         ("S9A-C2", Stage9aC2Tests.Run),   // AlertEventQueue, Smelt/Find/Overlap structured queues, SmeltDeferred ms precision, SmeltStallFact, BaseBoundaryFacts, HostFacts
-        ("S9A-C3", Stage9aC3Tests.Run),   // AIDownLog, AIReportSlim.Downs, Vitals facts rendering, CombatPlayerDown, Failures owner, LastAnswerRejected, MeBodyFacts
+        ("S9A-C3", Stage9aC3Tests.Run),   // AIDownLog, AIReportSlim.Downs, Vitals facts rendering, CombatPlayerDown, Failures owner, FullRejected, MeBodyFacts
         ("S9A-C4", Stage9aC4Tests.Run),   // FitTeamFacts/TeamBudgetMetrics, A-H2 value DTOs, A-D1/F1-33/F1-34/A-D5 cleanup
+        ("M1-CUR", TimelineCursor4ZoneTests.Run),   // 4-zone timeline cursor, monotonic sequence, TryReload, DownLog/DownLoss, PartialRejects
+        ("FZ1-M2", FourZoneRenderTests.Run),   // 4-zone renderer, 17 timeline kinds, side-facts v6/v2/v5/stock-v2, temporary dual
         ("BRIEF-RULE", BriefRuleTests.Run),   // brief.md rule text vs code behavior checks
     };
 

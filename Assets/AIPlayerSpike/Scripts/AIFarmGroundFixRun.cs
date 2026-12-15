@@ -184,7 +184,7 @@ public static class AIFarmGroundFixRun
     }
 
     static AICandidate MakeFixCandidate(FarmBedFix f)
-        => new AICandidate { kind = "groundfix", key = $"groundfix:{f.X},{f.Y}", tile = new int2(f.X, f.Y), desc = $"밭 바닥 고르기 — ({f.X},{f.Y}) {f.Was}→{f.To}" };
+        => new AICandidate { kind = "groundfix", key = $"groundfix:{f.X},{f.Y}", tile = new int2(f.X, f.Y) };
 
     internal sealed class ScriptOffer
     {

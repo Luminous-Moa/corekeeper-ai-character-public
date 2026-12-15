@@ -1,15 +1,26 @@
-// vitals-fixture.mjs — builds a valid body.vitals_facts v1 side value from a fixture report (for tests only).
+// vitals-fixture.mjs — builds a valid body.vitals_facts v1 side value from a 4-zone fixture report (for tests only).
+
+const textOf = (x) => (typeof x === 'string' ? x : (x && typeof x.text === 'string' ? x.text : ''));
 
 export function vitalsFrom(r = {}, overrides = {}) {
   const rep = r && typeof r === 'object' ? r : {};
-  const hpM = String(rep.me?.hp || '100/100').match(/^\s*(-?\d+)\s*\/\s*(-?\d+)\s*$/);
+  const body = rep.state?.body && typeof rep.state.body === 'object' ? rep.state.body : {};
+  const world = rep.state?.world && typeof rep.state.world === 'object' ? rep.state.world : {};
+  const tl = Array.isArray(rep.timeline) ? rep.timeline : [];
+  const recent = rep.recent && typeof rep.recent === 'object' ? rep.recent : {};
+
+  const hpM = String(body.me?.hp || '100/100').match(/^\s*(-?\d+)\s*\/\s*(-?\d+)\s*$/);
   const hpNow = hpM ? +hpM[1] : 100;
   const hpMax = hpM ? +hpM[2] : 100;
-  const tileM = String(rep.me?.tile || '').match(/^\s*(-?\d+)\s*,\s*(-?\d+)\s*$/);
+  const tileM = String(body.me?.tile || '').match(/^\s*(-?\d+)\s*,\s*(-?\d+)\s*$/);
   const tile = tileM ? [+tileM[1], +tileM[2]] : null;
 
-  const fights = (Array.isArray(rep.recent_fights) ? rep.recent_fights : []).map((line) => {
-    const s = String(line || '');
+  const rawFights = [
+    ...(Array.isArray(recent.fights) ? recent.fights : []),
+    ...tl.filter((ev) => ev?.kind === 'fight'),
+  ];
+  const fights = rawFights.map((entry) => {
+    const s = textOf(entry);
     const em = /초:\s*([A-Za-z][A-Za-z0-9_]*)/.exec(s);
     const dm = /나 쓰러짐 (\d+)번/.exec(s);
     const top = em ? em[1] : '';
@@ -28,8 +39,12 @@ export function vitalsFrom(r = {}, overrides = {}) {
     };
   });
 
-  const downs = (Array.isArray(rep.recent_downs) ? rep.recent_downs : []).map((line) => {
-    const s = String(line || '');
+  const rawDowns = [
+    ...(Array.isArray(recent.downs) ? recent.downs : []),
+    ...tl.filter((ev) => ev?.kind === 'down'),
+  ];
+  const downs = rawDowns.map((entry) => {
+    const s = textOf(entry);
     const m = /^(\S+ \S+) \((-?[\d.]+),(-?[\d.]+)\)/.exec(s);
     const wall = m ? m[1] : '';
     const ms = wall ? Date.parse(wall) : NaN;
@@ -51,7 +66,7 @@ export function vitalsFrom(r = {}, overrides = {}) {
     return m ? [+m[1], +m[2]] : null;
   };
 
-  const losses = (Array.isArray(rep.lost_on_down) ? rep.lost_on_down : []).map((l, idx) => {
+  const losses = (Array.isArray(body.lost_on_down) ? body.lost_on_down : []).map((l, idx) => {
     const fell = parseTileId(l?.fell_at);
     const itemsCount = l?.items && typeof l.items === 'object' ? Object.keys(l.items).length : 0;
     const g = l?.grave;
@@ -73,7 +88,7 @@ export function vitalsFrom(r = {}, overrides = {}) {
     };
   });
 
-  const openRequests = (Array.isArray(rep.open_requests) ? rep.open_requests : []).map((o) => ({
+  const openRequests = (Array.isArray(body.open_requests) ? body.open_requests : []).map((o) => ({
     grave: String(o?.grave || ''),
     asked_unix: 1796483600,
     times: Number.isInteger(o?.times) ? o.times : 1,
@@ -95,12 +110,12 @@ export function vitalsFrom(r = {}, overrides = {}) {
       still_s: 0,
       heal_foods: [],
     },
-    can_recover_grave: rep.can_do?.recover_grave === true,
+    can_recover_grave: world.can_do?.recover_grave === true,
     fights,
-    fights_more: Number.isInteger(rep.recent_fights_more) ? rep.recent_fights_more : 0,
+    fights_more: Number.isInteger(recent.fights_more) ? recent.fights_more : 0,
     last_fight_downs: fights.length ? fights[fights.length - 1].downs : 0,
     downs,
-    downs_more: Number.isInteger(rep.recent_downs_more) ? rep.recent_downs_more : 0,
+    downs_more: Number.isInteger(recent.downs_more) ? recent.downs_more : 0,
     losses,
     open_requests: openRequests,
   };

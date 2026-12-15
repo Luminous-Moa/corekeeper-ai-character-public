@@ -265,7 +265,7 @@ public static class ReadAheadTests
                 && tr.Contains("TRAVEL loaded for world {s.World}: cells {s.Map.Count}, exits {s.Exits.Count}, areas {s.Areas.Areas.Count}")
                 && tr.Contains("AIFrameProf.Add(\"travel.load.wait\", waited)");
             // the fill: the old Ensure's lines, one place
-            bool oneFill = tr.Split(new[] { "s.Map[c] = d.walk[i]; s.Grid.Set(c, d.walk[i]); s.MapRev++;" }, StringSplitOptions.None).Length == 2
+            bool oneFill = tr.Split(new[] { "s.Map[c] = walk; s.Grid.Set(c, walk && !og); s.MapRev++;" }, StringSplitOptions.None).Length == 2
                 && tr.Split(new[] { "File.ReadAllText(" }, StringSplitOptions.None).Length == 2;
             Program.Check(ok && oneFill, "RA7. wiring: the join starts the read ahead after the character file (Step1), the leaving drops it; Ensure takes it only for its world and path (travel.load, travel.load.wait, the TRAVEL loaded line), else the old way (WaitPath, File.ReadAllText, the same JsonUtility parse); one fill for both");
         }

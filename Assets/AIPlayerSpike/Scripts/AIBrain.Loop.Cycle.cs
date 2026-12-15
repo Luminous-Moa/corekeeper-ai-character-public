@@ -102,8 +102,8 @@ public static partial class AIBrain
         AIExpedition.Choosing(server, player, c);
         AISkill s = AIActions.Make(c);
         if (s != null && c.kind == "explore") s.Tag = "explore:" + c.exploreDirection;
-        AIVitals.NoteChoice(Trim(AIContinueText.ForShow(c.desc), 50));
-        if (Verbose) AIPlayerSpikeMod.Reply($"AI 판단: {Trim(AIContinueText.ForShow(c.desc), 80)}", ChatKind.Status);
+        AIVitals.NoteChoice(Trim(Summary(c), 50));
+        if (Verbose) AIPlayerSpikeMod.Reply($"AI 판단: {Trim(Summary(c), 80)}", ChatKind.Status);
         if (s == null) return;
         // v2 §5: choosing the same action and target again continues it instead of restarting it
         if (AIBody.Current != null && AIBody.Current.Status == SkillStatus.Running && !string.IsNullOrEmpty(s.Key) && s.Key == AIBody.Current.Key)

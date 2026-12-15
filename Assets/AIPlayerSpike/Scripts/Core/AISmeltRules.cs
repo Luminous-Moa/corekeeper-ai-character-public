@@ -340,6 +340,8 @@ public static class AISmeltRules
     // material there takes no more (the button would drop it), the same one leaves the rest of the stack.
     public static int RememberedInputRoom(SmeltView v, SmeltRecipe r)
         => v == null || v.InputN <= 0 ? OutputCap : v.InputItem != r.Input ? 0 : Math.Max(0, OutputCap - v.InputN);
+    public static int BoardInputRoom(BoardStation s, SmeltRecipe r)
+        => s == null || !s.StateKnown || r == null ? -1 : s.InputN <= 0 ? OutputCap : s.InputItem != r.Input ? 0 : Math.Max(0, OutputCap - s.InputN);
     // Results to press for now: what the step still needs (rounded up to a whole result), what the bag and the nearby
     // chests hold, what the input slot takes and what the output can still hold; at most PressResultsMax per choice.
     public static int PutResults(long stepUnitsLeft, long available, int inputRoom, int outputRoomResults, int per)
@@ -586,9 +588,29 @@ public static class AISmeltRules
     // all out, the station's time left (out of view: its last observation) included
     public static string RecipeText(SmeltRecipe r, int bag, int chests, string chestWord, int inputRoom, float leftNow = -1f, string unseen = "")
     {
+        if (inputRoom < 0)
+            return $"{r.Output}: {r.Input} {r.PerOutput}개당 1개, 1개 약 {Sec(r.Seconds)}초, 지금 가방 {bag}개·{chestWord} {chests}개{(string.IsNullOrEmpty(unseen) ? "" : $"({unseen})")} (시설 칸 미확인 — 입력 여유·최대 수·남은 시간 미확인)";
         int max = (int)Math.Min((long)bag + chests, inputRoom) / Math.Max(1, r.PerOutput);
         return $"{r.Output}: {r.Input} {r.PerOutput}개당 1개, 1개 약 {Sec(r.Seconds)}초, 지금 가방 {bag}개·{chestWord} {chests}개{(string.IsNullOrEmpty(unseen) ? "" : $"({unseen})")}로 최대 {max}개(입력 칸 한도 {inputRoom}개)"
             + (leftNow >= 0f ? $", 최대로 넣으면 다 나오기까지 약 {Sec(Math.Max(0f, leftNow) + Math.Max(0, max) * Math.Max(0f, r.Seconds))}초(지금 그 시설 남은 시간 포함)" : "");
+    }
+    public static string BaseStateText(BoardStation s, SmeltRecipe r, SmeltLoad load, long nowUnix, bool freshRead = false)
+    {
+        if (s == null || !s.StateKnown) return "";
+        int pendingObs = r != null && s.InputItem == r.Input ? Pending(s.InputN, r.PerOutput) : Math.Max(0, s.Coming);
+        string comingOut = r != null && s.InputItem == r.Input ? (r.Output ?? "") : (s.ComingItem ?? "");
+        bool hasComing = pendingObs > 0 && !string.IsNullOrEmpty(comingOut);
+        string input = s.InputN > 0 ? $"{s.InputItem} {s.InputN}개{(hasComing ? $"({comingOut} {pendingObs}개분)" : "")}" : "빈 칸";
+        string output = s.OutputN > 0 ? $"{s.OutputItem} {s.OutputN}개" : "빈 칸";
+        string blockedWhy = s.Blocked ? (string.IsNullOrEmpty(s.BlockedWhy) ? OutputBlockedWhy(s, r) : s.BlockedWhy) : OutputBlockedWhy(s, r);
+        string state = !hasComing ? "가공 중 아님"
+            : !string.IsNullOrEmpty(blockedWhy) ? $"출력이 막혀 멈춤 — 출력을 꺼내면 이어짐({blockedWhy})"
+            : s.TimerHidden ? TimerHiddenText
+            : s.Stalled || s.Left < 0f ? "멈췄을 수 있음"
+            : $"남은 약 {Sec(s.Left)}초";
+        string mine = load == null || load.Expected <= 0 ? "" : $", 내가 넣은 기록 {load.Output} {load.Expected}개분({Ago(nowUnix - load.PutUnix)} 전)";
+        string seen = freshRead ? "방금 읽음" : (s.StateMs > 0 ? $"마지막 판독 {Ago(Math.Max(0L, nowUnix - s.StateMs / 1000L))} 전" : "판독 시각 미상");
+        return $"{s.Key}: 입력 {input}, 출력 {output}(기지 공용), {state}{mine}, {seen}";
     }
     public static string StateText(SmeltView v, SmeltRecipe r, SmeltLoad load, long nowUnix)
     {
@@ -616,6 +638,9 @@ public static class AISmeltRules
     public static string OutputBlockedWhy(SmeltView v, SmeltRecipe r)
         => v == null || r == null || v.InputItem != r.Input || Pending(v.InputN, r.PerOutput) == 0 || v.OutputN <= 0 || v.OutputItem == r.Output && v.OutputN < OutputCap ? null
            : v.OutputItem != r.Output ? $"출력 칸의 {v.OutputItem} 때문에 {r.Output}이(가) 나올 자리 없음" : $"출력 한도 {OutputCap}";
+    public static string OutputBlockedWhy(BoardStation s, SmeltRecipe r)
+        => s == null || !s.StateKnown || r == null || s.InputItem != r.Input || Pending(s.InputN, r.PerOutput) == 0 || s.OutputN <= 0 || s.OutputItem == r.Output && s.OutputN < OutputCap ? null
+           : s.OutputItem != r.Output ? $"출력 칸의 {s.OutputItem} 때문에 {r.Output}이(가) 나올 자리 없음" : $"출력 한도 {OutputCap}";
     public const string TimerHiddenText = "재료는 있으나 가공 타이머가 보이지 않음(멈췄을 수 있음)";
 
     // smelttake (검수 중-1, 2026-11-16): why a take made no take row — the bag's room only when something here is mine (Takeable is

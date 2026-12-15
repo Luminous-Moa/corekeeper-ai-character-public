@@ -70,6 +70,7 @@ public sealed class PlanAnswer
     public int GoalKeep = -1, GoalSlot = -1;
     public int[] GoalSlots;
     public bool GoalAll, GoalSlotsInvalid, GoalAllInvalid, GoalAllGiven, GoalCountGiven;
+    public bool GoalOtherField;   // look / sort_chest: the goal carried a field these verbs do not take (ChestPointOtherField)
     public int GoalMaxCount = -1;
     public int GoalMaxOrder = -1;
     public string GoalCountIs;   // 목표 수 규칙: gather / craft "total" / "more"; null = left out or not one of the two (AIGoalCount)
@@ -141,6 +142,7 @@ public static class AIPlanProtocol
                 p.GoalSlots = GoalOptionalIntArray(g, "slots", out p.GoalSlotsInvalid);
                 p.GoalAll = GoalOptionalBool(g, "all", out p.GoalAllGiven, out p.GoalAllInvalid);
                 p.GoalCountGiven = g.ContainsKey("count");
+                p.GoalOtherField = ChestPointOtherField(g);
                 p.GoalMaxCount = ExplicitMaxCount(g);
                 p.GoalMaxOrder = ExplicitPositive(g, "max_order");
                 p.GoalCountIs = AIGoalCount.Counted(p.GoalDo) ? AIGoalCount.Normalize(Raw(g, "count_is")) : null;   // 목표 수 규칙
@@ -223,6 +225,7 @@ public static class AIPlanProtocol
                         step.Slots = GoalOptionalIntArray(st, "slots", out step.SlotsInvalid);
                         step.All = GoalOptionalBool(st, "all", out step.AllGiven, out step.AllInvalid);
                         step.CountGiven = st.ContainsKey("count");
+                        step.OtherField = ChestPointOtherField(st);
                         if (AIGoalCount.Counted(step.Do)) step.CountIs = AIGoalCount.Normalize(Raw(st, "count_is"));
                     }
                     p.Plan.Add(step);
@@ -365,8 +368,21 @@ public static class AIPlanProtocol
         if (Direct(action)) return DirectText(d, key);
         return action == "maintain" ? Selector(d, key) : Raw(d, key);
     }
-    // sleep / use read their fields strictly: a field of the wrong type stays distinguishable from one left out
-    private static bool Direct(string action) => action == "sleep" || action == "use";
+    // sleep / use / look / sort_chest read their fields strictly: a field of the wrong type stays distinguishable from one left out
+    private static bool Direct(string action) => action == "sleep" || action == "use" || action == "look" || action == "sort_chest";
+
+    // look / sort_chest take a where and nothing else. A goal or plan step of theirs carries another field when any key but do,
+    // where and count_is has a value that is not a JSON null — a wrong type, "", the text "null" and a key this reader does not
+    // know alike. count_is stands apart: it is dropped from every verb but gather / craft and is never a refusal. The bridge
+    // reads the same table (protocol.mjs CHEST_POINT_KEYS; the shared cases: Tools/ai-bridge/test/fixtures/chest-point-shape.json).
+    public static bool ChestPointOtherField(Dictionary<string, object> d)
+    {
+        if (d == null) return false;
+        string action = Raw(d, "do");
+        if (action != "look" && action != "sort_chest") return false;
+        foreach (var kv in d) if (kv.Value != null && kv.Key != "do" && kv.Key != "where" && kv.Key != "count_is") return true;
+        return false;
+    }
 
     private static int GoalOptionalInt(Dictionary<string, object> d, string key)
     {

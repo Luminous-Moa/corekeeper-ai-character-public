@@ -86,8 +86,6 @@ public static class AIFarmRoots
     {
         if (cut.Count == 0) return;
         cut.Sort((a, c) => math.distance(o.pos.xz, (float2)a).CompareTo(math.distance(o.pos.xz, (float2)c)));
-        int rev = AIGoals.GoalRevision; var b = Book;
-        string tool = AIBody.HasWorkingPick(w, p, out _, wall: false) ? "곡괭이로 캠" : "곡괭이로 캠(지금 쓸 수 있는 곡괭이 없음 — 부서진 곡괭이나 맨손으로 침)";
         int n = 0;
         foreach (var t in cut)
         {
@@ -95,8 +93,7 @@ public static class AIFarmRoots
             string key = $"root:{t.x},{t.y}";
             if (key == curKey || result.Exists(c => c.key == key)) continue;
             n++;
-            result.Add(new AICandidate { kind = "root", key = key, tile = t, progress = true,
-                desc = $"밭 칸 위 큰 뿌리 캐기 — ({t.x},{t.y}) {AIFmt.F(math.distance(o.pos.xz, (float2)t), 1)}칸, {tool}. 까닭: 판 땅을 큰 뿌리가 덮어 물 주기·심기를 못 함 — 캐면 그 칸에서 밭 일을 이어 감. 이 단계에서 이 칸을 캔 횟수 {b.Cuts(rev, t)}/{AIFarmRootRule.MaxCuts}" });
+            result.Add(new AICandidate { kind = "root", key = key, tile = t, progress = true });
         }
     }
 

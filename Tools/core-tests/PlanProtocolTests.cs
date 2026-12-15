@@ -69,8 +69,9 @@ public static class PlanProtocolTests
         var sd = AIPlanProtocol.Read("{\"ok\":true,\"error\":null,\"answer\":{\"decision\":\"keep\",\"shape_dropped\":\"in the answer\"},\"shape_dropped\":\"step.count 2.5 뺌(1 이상의 정수여야 함) / extra[0] \\\"Wood\\\" 뺌(객체가 아님)\",\"recall_summary\":\"\"}");
         string plannerSrc = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIPlanner.cs")).Replace("\r\n", "\n");
         Program.Check(sd.ShapeDroppedRaw == "step.count 2.5 뺌(1 이상의 정수여야 함) / extra[0] \"Wood\" 뺌(객체가 아님)" && sd.Answer?.Decision == "keep" && mn0.ShapeDroppedRaw == null && mn.ShapeDroppedRaw == null
-            && plannerSrc.Contains("_askedAgain = false; _rejected = null;\n        { string dropped = AIPlanRules.RejectedStart(null, reply.ShapeDroppedRaw); if (dropped != null) NoteRejected(dropped); }")
-            && plannerSrc.Contains("_rejected = AIPlanRules.RejectedStart(why, reply.ShapeDroppedRaw); AskAgainNow(now);"),
+            && plannerSrc.Contains("_askedAgain = false; S._fullRejected = null;")
+            && plannerSrc.Contains("{ string dropped = AIPlanRules.RejectedStart(null, reply.ShapeDroppedRaw); if (dropped != null) NoteRejected(dropped); }")
+            && plannerSrc.Contains("SetFullRejected(AIPlanRules.RejectedStart(why, reply.ShapeDroppedRaw), _reqReport); AskAgainNow(now);"),
             "L20: shape_dropped read from the top level (none: null); the planner notes it for last_answer_rejected when the answer is taken or refused");
         // 검수 사소 5: the text the next report starts with — taken: the drops alone, then the answer's own notes joined as the planner
         // joins them (AppendRejected " / "); refused and asked again: the refusal, then the drops; nothing from the bridge: as before

@@ -321,18 +321,23 @@ public sealed partial class CombatScriptSkill
         if (_st.WeaponSlot >= 0 && _st.WeaponSlot < 10) bi.slot = _st.WeaponSlot;   // 2b: a pick still in the bag (10..) is not a hand slot
         // ---- a wind-up on the way: the fighting body's danger logic (its Dodge only)
         bool dodge = false; CombatBodyOut o = default; string chargeDodge = "";
-        // 2d-1a (제안 5, 정함 2026-11-19): from the charge body's kind its charges are dodged on the way (back from a near
-        // anticipation aimed at me, to the side when it charges — AICombatCommit.Step in DodgeOnly mode), not its melee danger logic
+        AICombatSense.Foe chargeFoe = null;
+        // Dodge jump landings, any non-boss charger's anticipation/run (target or chaser), or melee wind-ups while fleeing.
         if (target != null && JumpKind(target))
         {
-            // P2 (3.3 J '무기에 따라'): a jumper's landing is dodged on the way (the jump body in DodgeOnly mode)
             if (JumpDodge(server, player, now, sense, target, out float2 jm, out _)) { dodge = true; o.State = CombatBodyState.Dodge; o.MoveX = jm.x; o.MoveY = jm.y; o.FaceX = jm.x; o.FaceY = jm.y; }
         }
-        else if (target != null && CommitKind(target))
+        if (!dodge && target != null && CommitDodge(server, player, now, sense, target, out float2 cm, out chargeDodge))
         {
-            if (CommitDodge(server, player, now, sense, target, out float2 cm, out chargeDodge)) { dodge = math.lengthsq(cm) > 1e-6f; o.State = CombatBodyState.Dodge; o.MoveX = cm.x; o.MoveY = cm.y; o.FaceX = cm.x; o.FaceY = cm.y; }
+            chargeFoe = target;
+            dodge = math.lengthsq(cm) > 1e-6f; o.State = CombatBodyState.Dodge; o.MoveX = cm.x; o.MoveY = cm.y; o.FaceX = cm.x; o.FaceY = cm.y;
         }
-        else if (target != null)
+        if (!dodge && chargeDodge == "" && chaser != null && chaser != target && CommitDodge(server, player, now, sense, chaser, out float2 cm2, out chargeDodge))
+        {
+            chargeFoe = chaser;
+            dodge = math.lengthsq(cm2) > 1e-6f; o.State = CombatBodyState.Dodge; o.MoveX = cm2.x; o.MoveY = cm2.y; o.FaceX = cm2.x; o.FaceY = cm2.y;
+        }
+        if (!dodge && chargeDodge == "" && target != null && !JumpKind(target) && !CommitKind(target))
         {
             float swingLeft = 0f;
             try { AIMotion.Swing(server, player, out swingLeft, out _, out _); } catch { }
@@ -346,15 +351,12 @@ public sealed partial class CombatScriptSkill
             o = AICombatBody.Step(bin, _fBody, P);
             dodge = o.State == CombatBodyState.Dodge && o.MoveX * o.MoveX + o.MoveY * o.MoveY > 1e-6f;
         }
-        // R 몸: the shot's dodge is a dodge of the flight (the navigator is not ticked; its end makes the off-way check). 검수 8 I3: the chaser's
-        // own dodge (melee wind-up, charge, landing) first — the shot's step instead only when it does not walk toward the chaser
-        // (Core AICombatRange.Arbitrate); holding clear: the flight walks on while its walk keeps me out of the line (checked at the walk)
         if (rDodge)
         {
-            bool jumpOrCharge = target != null && (JumpKind(target) || CommitKind(target));
+            bool jumpOrCharge = chargeDodge != "" || (target != null && (JumpKind(target) || CommitKind(target)));
             var rpick = AICombatRange.Arbitrate(_rLast, _rm, new V2(sense.Me.x, sense.Me.z), P.Walk * sense.MySlow, dodge, new V2(o.MoveX, o.MoveY), false,
-                target != null, target != null ? new V2(target.Pos.x, target.Pos.z) : new V2(0f, 0f), out V2 rmv, out _, jumpOrCharge ? -1f : MeleeIn(target), jumpOrCharge ? 0f : target != null ? target.Zone : 0f, GroundNow(server, player, sense, now));   // 검수 10 I5: no Slide / wait against a charge or a jump (their own dodge)
-            if (rpick == AICombatRange.OverPick.Range || rpick == AICombatRange.OverPick.StandClear || rpick == AICombatRange.OverPick.Slide || rpick == AICombatRange.OverPick.WaitShot)   // 검수 9 I4: MeleeFirst → the chaser's dodge below
+                target != null, target != null ? new V2(target.Pos.x, target.Pos.z) : new V2(0f, 0f), out V2 rmv, out _, jumpOrCharge ? -1f : MeleeIn(target), jumpOrCharge ? 0f : target != null ? target.Zone : 0f, GroundNow(server, player, sense, now));
+            if (rpick == AICombatRange.OverPick.Range || rpick == AICombatRange.OverPick.StandClear || rpick == AICombatRange.OverPick.Slide || rpick == AICombatRange.OverPick.WaitShot)
             {
                 bool inDoor = _fWalk != null && _fWalk.InDoorStep;
                 if (!_fDodging) { _fDodging = true; _fDodgedInDoor = inDoor; _turn = 0; StopWalk(); }
@@ -362,19 +364,16 @@ public sealed partial class CombatScriptSkill
                 return RangeFleeInput(server, player, sense, new float2(rmv.x, rmv.y), now);
             }
         }
-        // 검수 S2: its attack is on (wind-up, the strike, the hit still to come) — a standing Dodge outside its zone is no dodge
-        // (2d-1a: the charge body's kind — while its dodge runs)
-        bool attackOn = target != null && AICombatCommit.FleeAttackOn(target.Phase, o.NextSrc == "hitPending", chargeDodge != "");
-        // 달아남 중 맞음 고침 (live-2d1a-6 rest1 #7): the charge body's side step stands (its predicted step walked, the way on shut)
-        // — no flight walk and no new pick until its run ends; still the dodge (its end makes the off-way check)
+        var dodgeFoe = chargeDodge != "" && chargeFoe != null ? chargeFoe : target;
+        bool attackOn = dodgeFoe != null && AICombatCommit.FleeAttackOn(dodgeFoe.Phase, o.NextSrc == "hitPending", chargeDodge != "");
         bool sideStand = AICombatCommit.FleeSideStand(chargeDodge, dodge);
         if (dodge || sideStand)
         {
             bool inDoor = _fWalk != null && _fWalk.InDoorStep;
-            if (!_fDodging) { _fDodging = true; _fDodgedInDoor = inDoor; _turn = 0; StopWalk(); AIPlayerSpikeMod.Log($"COMBAT-SCRIPT flee dodge fight=#{_st.FightN} dist={target.Dist:F2} foePhase={target.Phase} dodgeAlt={AICombatScript.AltTurnsDeg[o.DodgeAlt]:F0}° inDoorStep={(inDoor ? 1 : 0)}{(chargeDodge != "" ? " charge=" + chargeDodge : "")}"); }
+            if (!_fDodging) { _fDodging = true; _fDodgedInDoor = inDoor; _turn = 0; StopWalk(); AIPlayerSpikeMod.Log($"COMBAT-SCRIPT flee dodge fight=#{_st.FightN} dist={(dodgeFoe != null ? dodgeFoe.Dist : 0f):F2} foePhase={(dodgeFoe != null ? dodgeFoe.Phase : 0)} dodgeAlt={AICombatScript.AltTurnsDeg[o.DodgeAlt]:F0}° inDoorStep={(inDoor ? 1 : 0)}{(chargeDodge != "" ? " charge=" + chargeDodge : "")}"); }
             else if (inDoor) _fDodgedInDoor = true;
-            if (sideStand) { bi.face = new float2(target.Pos.x - sense.Me.x, target.Pos.z - sense.Me.z); return bi; }
-            bi.move = Walk(server, player, sense, new float2(o.MoveX, o.MoveY), now);   // the navigator is not ticked meanwhile (no door step starts under the dodge)
+            if (sideStand) { if (dodgeFoe != null) bi.face = new float2(dodgeFoe.Pos.x - sense.Me.x, dodgeFoe.Pos.z - sense.Me.z); return bi; }
+            bi.move = Walk(server, player, sense, new float2(o.MoveX, o.MoveY), now);
             bi.face = math.lengthsq(bi.move) > 1e-6f ? bi.move : new float2(o.FaceX, o.FaceY);
             return bi;
         }

@@ -16,6 +16,7 @@ public static class AILife
         public LifeResultFact ResultFact;
         public int ResultRun;
         public long ResultUnix;
+        public long ResultTimelineSeq;
         public int ResultGoalRev = -1;
         public string FailKey = "", FailWhy = ""; public int FailRepeats;   // 가방상자 실기3 결함 4: the same execution failing for the same reason in a row
         public PendingReports ExecutionFailures = new PendingReports();
@@ -29,7 +30,7 @@ public static class AILife
         {
             s.Goal = AIGoals.Goal;
             s.Progress.Reset(s.Goal, AIGoals.GoalRevision);
-            s.ResultFact = null; s.ResultRun = 0; s.ResultUnix = 0; s.ResultGoalRev = -1; s.FailKey = s.FailWhy = ""; s.FailRepeats = 0;
+            s.ResultFact = null; s.ResultRun = 0; s.ResultUnix = 0; s.ResultTimelineSeq = 0; s.ResultGoalRev = -1; s.FailKey = s.FailWhy = ""; s.FailRepeats = 0;
             s.ExecutionFailures = new PendingReports();
         }
         return s;
@@ -201,7 +202,8 @@ public static class AILife
             {
                 left = Remaining(binding);
                 if ((binding.Branch == "cook" && AIFacilityAct.CookConfirmed(binding.Mode, r))
-                    || (binding.Branch == "craft" && skill.Status == SkillStatus.Done && r.ConfirmedReceived > 0))
+                    || (binding.Branch == "craft" && skill.Status == SkillStatus.Done && r.ConfirmedReceived > 0)
+                    || (binding.Branch == "maintenance" && binding.Mode == "upgrade" && skill.Status == SkillStatus.Done && r.ConfirmedWork > 0))
                     AIExperience.FacilityOk(s.Goal, binding.Mode, selected.item == ObjectID.None ? "" : selected.item.ToString(), binding.Where);
             }
         }
@@ -237,6 +239,7 @@ public static class AILife
         s.ResultFact = result;
         s.ResultRun = skill.Run;
         s.ResultUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        s.ResultTimelineSeq = AITimelineSeq.Next();
         s.ResultGoalRev = binding.GoalRevision;
         if (failed)
         {
@@ -269,6 +272,6 @@ public static class AILife
         var cur = AIAgent.Cur;
         var s = cur != null && cur.Slots != null && AISlot.LifeTree < cur.Slots.Length ? cur.Slots[AISlot.LifeTree] as State : null;
         if (s == null || s.ResultFact == null) return LifeObsFact.Empty;
-        return new LifeObsFact(s.ResultFact, s.ResultRun, s.ResultUnix, s.ResultGoalRev);
+        return new LifeObsFact(s.ResultFact, s.ResultRun, s.ResultUnix, s.ResultGoalRev, s.ResultTimelineSeq);
     }
 }

@@ -193,7 +193,7 @@ public sealed partial class CombatScriptSkill
             AIPlayerSpikeMod.Log($"COMBAT-MEASURE eat after fight=#{_st.FightN} id={_ceId}: hp {_ceHp0}->{sense.Hp} 1 s after eating");
             try { AIVitals.NoteAteHealth(_ceId, _ceHp0, sense.Hp, true, AICombatArms.Hurts(server, _ceId, _ceVar), now); } catch { }
         }
-        if (_ceHealthNoted && _ceLockDone) { _ceStage = 0; _ceRuleSaid = ""; }
+        if (AICombatDecide.EatStage2Done(_ceHealthNoted, _ceLockDone, now - _ceEatenAt, P)) { _ceStage = 0; _ceRuleSaid = ""; }
         return eo;
     }
 
@@ -243,9 +243,32 @@ public sealed partial class CombatScriptSkill
         {
             var near = sense.Nearest(x => AIBrain.CombatScriptIsThreat(x.E)) ?? target;
             f.Attached = near != null && near.Dist <= P.EatNearTiles && !near.Blocked;
+            foreach (var x in sense.Foes)
+            {
+                if (x == null || x.Blocked || !HasChargeDodge(x)) continue;
+                if (!(AIBrain.CombatScriptIsThreat(x.E) || x == target)) continue;
+                var xv = CommitView(x, player, out _);
+                if (xv != null && (xv.phase == ChargePhase.Anticipation || xv.phase == ChargePhase.Charging))
+                {
+                    f.ChargeDanger = true;
+                    f.ChargeDangerWhy = xv.phase == ChargePhase.Charging ? $"{x.Name} 돌진 중" : $"{x.Name} 돌진 전조 중";
+                    break;
+                }
+            }
         }
         else f.Attached = false;
-        if (target != null) f.Gap = AICombatDecide.EatGap(AICombatSense.ReadOf(target, sense, now), target.Zone, P, out f.GapWhy);
+        if (target != null)
+        {
+            var r = AICombatSense.ReadOf(target, sense, now);
+            bool meleeGap = AICombatDecide.EatGap(r, target.Zone, P, out string meleeWhy);
+            if (HasChargeDodge(target))
+            {
+                var cv = CommitView(target, player, out _);
+                bool chargeGap = AICombatDecide.ChargeEatGap(cv, target.Dist, CommitProfileOf(target), P, out string chargeWhy);
+                f.Gap = AICombatDecide.CombineChargeEatGap(CommitKind(target), chargeGap, chargeWhy, meleeGap, meleeWhy, out f.GapWhy);
+            }
+            else { f.Gap = meleeGap; f.GapWhy = meleeWhy; }
+        }
         else { f.Gap = true; f.GapWhy = "대상 없음"; }
         return f;
     }

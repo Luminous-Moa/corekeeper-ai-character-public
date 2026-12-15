@@ -96,7 +96,7 @@ public static class SceneOffTests
             && win.Contains("if (o != null && AISceneLog.On) w.Capture"),
             "SCENE-OFF: every preparation pins its observation time and only recording takes the wide capture");
         string cands = Repo.Read(Path.Combine(Scripts, "AIBrain.Candidates.cs"));
-        Program.Check(cands.Contains("var w = Window(server, player);") && cands.Contains("w.S(AIWorldKeys.Common.SkillProgress)")
+        Program.Check(cands.Contains("var w = Window(server, player);") && cands.Contains("w.S(AIWorldKeys.Common.SkillKey)")
             && cands.Contains("AddCommonControls(list, Window(server, player));") && !cands.Contains("AISceneLog.On"),
             "SCENE-OFF: continuing a skill and building common controls use the same window independently of the recording switch");
     }

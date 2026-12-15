@@ -380,5 +380,210 @@ static partial class Program
                 AIApproach.TestNoRoute = false;
             }
         }
+
+        // 12) Store (named & non-named) and Take (named & non-named) probes run real ChestApproachRoute across all 6 plan kinds
+        //     with expected RouteSteps, RouteWhy, and 0 memory writes (FoundAt / PlanResultCalls).
+        {
+            TunnelPlan MakePlan(bool partial, bool shutLeg, bool noCloser, bool frontAtEdge, bool nearFront, string words = "앞길 막힘")
+            {
+                var tp = new TunnelPlan
+                {
+                    partial = partial,
+                    ShutLeg = shutLeg,
+                    noCloser = noCloser,
+                    FrontAtEdge = frontAtEdge,
+                    nearFront = nearFront,
+                    frontWords = words,
+                };
+                for (int i = 0; i < 6; i++) tp.path.Add(new int2(i, 0));
+                return tp;
+            }
+
+            var cases = new[]
+            {
+                (name: "full", plan: MakePlan(false, false, false, false, false), usable: true, expectEnclosed: false),
+                (name: "edge-clean", plan: MakePlan(true, false, false, true, false), usable: true, expectEnclosed: false),
+                (name: "ShutLeg", plan: MakePlan(true, true, false, true, false, "막다른 구역"), usable: false, expectEnclosed: true),
+                (name: "noCloser", plan: MakePlan(true, false, true, true, false, "물 막힘"), usable: false, expectEnclosed: true),
+                (name: "!FrontAtEdge", plan: MakePlan(true, false, false, false, false, "창 안 끝"), usable: false, expectEnclosed: false),
+                (name: "nearFront", plan: MakePlan(true, false, false, true, true, "앞길 미관측"), usable: false, expectEnclosed: false),
+            };
+
+            bool allSixOk = true;
+            string failDetail = "";
+            foreach (var tc in cases)
+            {
+                var (w, p, b) = Setup();
+                b[10] = Item(ObjectID.Wood, 5);
+                var ct = new int2(20, 0);
+                AIBase.Memories.Add(new AIBase.ChestMem
+                {
+                    id = ObjectID.Chest, tile = ct, openedUnix = 100, slots = 36, free = 20,
+                    items = new Dictionary<ObjectID, int> { [ObjectID.Wood] = 5 },
+                });
+                var o = new AIObservation { pos = AIBody.Pos(w, p) };
+                AIChestWay.FoundAt.Clear();
+                AIWayLayer.Memory.PlanResultCalls = 0;
+                AIBase.TestOutOfView = true;
+                AIApproach.TestPlanForStand = _ => tc.plan;
+                try
+                {
+                    var gStoreNamed = new AIGoal { kind = GoalKind.Store, item = ObjectID.Wood, count = 5, where = "chest:20,0" };
+                    SetGoal(w, p, gStoreNamed);
+                    var psNamed = AIInventoryMenu.ProbeStoreApproach(w, p, o, gStoreNamed, "", false, null, null);
+
+                    var gStoreNon = new AIGoal { kind = GoalKind.Store, item = ObjectID.Wood, count = 5, where = "" };
+                    SetGoal(w, p, gStoreNon);
+                    var psNon = AIInventoryMenu.ProbeStoreApproach(w, p, o, gStoreNon, "", false, null, null);
+
+                    var gTakeNamed = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "chest:20,0" };
+                    SetGoal(w, p, gTakeNamed);
+                    var ptNamed = AIInventoryMenu.ProbeTakeApproach(w, p, o, gTakeNamed, "", null, null);
+
+                    var gTakeNon = new AIGoal { kind = GoalKind.Take, item = ObjectID.Wood, count = 3, where = "" };
+                    SetGoal(w, p, gTakeNon);
+                    var ptNon = AIInventoryMenu.ProbeTakeApproach(w, p, o, gTakeNon, "", null, null);
+
+                    bool CheckProbe(DestApproachProbe pr)
+                    {
+                        if (!pr.Eligible) return false;
+                        if (tc.usable) return pr.RouteSteps == 6 && pr.RouteWhy == "";
+                        if (pr.RouteSteps != -1 || string.IsNullOrEmpty(pr.RouteWhy)) return false;
+                        return tc.expectEnclosed
+                            ? pr.RouteWhy.Contains(AIWayMemory.EnclosedWords(tc.plan.frontWords))
+                            : pr.RouteWhy.Contains(tc.plan.frontWords);
+                    }
+
+                    bool memZero = AIChestWay.FoundAt.Count == 0 && AIWayLayer.Memory.PlanResultCalls == 0;
+                    if (!CheckProbe(psNamed) || !CheckProbe(psNon) || !CheckProbe(ptNamed) || !CheckProbe(ptNon) || !memZero)
+                    {
+                        allSixOk = false;
+                        failDetail = $"{tc.name}: sn=({psNamed.RouteSteps},'{psNamed.RouteWhy}') s=({psNon.RouteSteps},'{psNon.RouteWhy}') tn=({ptNamed.RouteSteps},'{ptNamed.RouteWhy}') t=({ptNon.RouteSteps},'{ptNon.RouteWhy}') found={AIChestWay.FoundAt.Count} pr={AIWayLayer.Memory.PlanResultCalls}";
+                        break;
+                    }
+                }
+                finally
+                {
+                    AIBase.TestOutOfView = false;
+                    AIApproach.TestPlanForStand = null;
+                }
+            }
+            Check(allSixOk, $"W5a-inv-6kinds: Store/Take (named & non-named) run real ChestApproachRoute across 6 plan kinds with 0 memory writes ({(allSixOk ? "ok" : failDetail)})");
+        }
+
+        // 13) Rejected closer chest A (nearFront / !FrontAtEdge / noCloser / ShutLeg) + usable farther chest B:
+        //     ProbeStoreApproach sets HasAlternative=true AND real ScriptChestErrand skips A and selects B;
+        //     multi-stand chest skips rejected stand 1 and selects usable stand 2;
+        //     ReviewBase.HasStorePrepAlternative rejects unusable partial plans on away-from-base and stored-chest paths.
+        {
+            TunnelPlan MakePlan(bool partial, bool shutLeg, bool noCloser, bool frontAtEdge, bool nearFront)
+            {
+                var tp = new TunnelPlan { partial = partial, ShutLeg = shutLeg, noCloser = noCloser, FrontAtEdge = frontAtEdge, nearFront = nearFront, frontWords = "막힘" };
+                for (int i = 0; i < 4; i++) tp.path.Add(new int2(i, 0));
+                return tp;
+            }
+            var badSet = new[]
+            {
+                MakePlan(true, false, false, true, true),  // nearFront
+                MakePlan(true, false, false, false, false), // !FrontAtEdge
+                MakePlan(true, false, true, true, false),  // noCloser
+                MakePlan(true, true, false, true, false),  // ShutLeg
+            };
+            bool abChoiceOk = true;
+            foreach (var bad in badSet)
+            {
+                var (w, p, b) = Setup();
+                b[10] = Item(ObjectID.Wood, 5);
+                var chestA = new int2(10, 0);
+                var chestB = new int2(25, 0);
+                AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = chestA, openedUnix = 100, slots = 36, free = 20 });
+                AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = chestB, openedUnix = 100, slots = 36, free = 20 });
+                var gStore = new AIGoal { kind = GoalKind.Store, item = ObjectID.Wood, count = 5, where = "" };
+                SetGoal(w, p, gStore);
+                var o = new AIObservation { pos = AIBody.Pos(w, p) };
+                AIBase.TestOutOfView = true;
+                AIApproach.TestPlanForStand = st => st.Equals(chestA) ? bad : MakePlan(false, false, false, false, false);
+                try
+                {
+                    var probe = AIInventoryMenu.ProbeStoreApproach(w, p, o, gStore, "", false, null, null);
+                    var cand = AIInventoryMenu.ScriptChestErrand(w, p, o, "");
+                    if (!probe.Eligible || !probe.HasAlternative || cand == null || !cand.inventory.errandTile.Equals(chestB))
+                        abChoiceOk = false;
+                }
+                finally
+                {
+                    AIBase.TestOutOfView = false;
+                    AIApproach.TestPlanForStand = null;
+                }
+            }
+
+            // Multi-stand chest: stand 1 rejected (nearFront), stand 2 usable (edge-clean) -> routable.
+            bool multiStandOk;
+            {
+                var (w, p, b) = Setup();
+                b[10] = Item(ObjectID.Wood, 5);
+                var ct = new int2(20, 0);
+                AIBase.Memories.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = ct, openedUnix = 100, slots = 36, free = 20 });
+                var gStore = new AIGoal { kind = GoalKind.Store, item = ObjectID.Wood, count = 5, where = "chest:20,0" };
+                SetGoal(w, p, gStore);
+                var o = new AIObservation { pos = AIBody.Pos(w, p) };
+                AIBase.TestOutOfView = true;
+                AICraft.TestStandsFor = _ => new List<int2> { new int2(19, 0), new int2(21, 0) };
+                AIApproach.TestPlanForStand = st => st.x == 19 ? MakePlan(true, false, false, true, true) : MakePlan(true, false, false, true, false);
+                try
+                {
+                    var probe = AIInventoryMenu.ProbeStoreApproach(w, p, o, gStore, "", false, null, null);
+                    multiStandOk = probe.Eligible && probe.RouteSteps == 4;
+                }
+                finally
+                {
+                    AIBase.TestOutOfView = false;
+                    AICraft.TestStandsFor = null;
+                    AIApproach.TestPlanForStand = null;
+                }
+            }
+
+            // ReviewBase.HasStorePrepAlternative applies CanUseApproachPlan on both away-from-base and offscreen stored-chest paths.
+            bool prepAltOk;
+            {
+                var (w, p, b) = Setup();
+                b[10] = Item(ObjectID.Wood, 10);
+                var holder = new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(22, 0), openedUnix = 100, slots = 36, free = 10, items = new Dictionary<ObjectID, int> { [ObjectID.Chest] = 1 } };
+                AIBase.Memories.Add(holder);
+                var gStore = new AIGoal { kind = GoalKind.Store, item = ObjectID.Wood, count = 10, where = "" };
+                SetGoal(w, p, gStore);
+                var o = new AIObservation { pos = AIBody.Pos(w, p) };
+                AIBase.TestOutOfView = true;
+                try
+                {
+                    ReviewBase.TestStoreAwayFromBase = true;
+                    ReviewBase.TestPlanC = _ => MakePlan(true, false, true, true, false); // noCloser rejected
+                    bool awayBad = !ReviewBase.HasStorePrepAlternative(w, p, o, gStore);
+                    ReviewBase.TestPlanC = _ => MakePlan(false, false, false, false, false);
+                    bool awayGood = ReviewBase.HasStorePrepAlternative(w, p, o, gStore);
+                    ReviewBase.TestStoreAwayFromBase = false;
+                    ReviewBase.TestPlanC = null;
+
+                    AITestSwitches.ChestSortActive = true;
+                    ReviewBase.TestStoredChestKnown = true;
+                    AIApproach.TestPlanForStand = _ => MakePlan(true, false, false, true, true); // nearFront rejected
+                    bool storedBad = !ReviewBase.HasStorePrepAlternative(w, p, o, gStore);
+                    AIApproach.TestPlanForStand = _ => MakePlan(true, false, false, true, false); // edge-clean usable
+                    bool storedGood = ReviewBase.HasStorePrepAlternative(w, p, o, gStore);
+                    prepAltOk = awayBad && awayGood && storedBad && storedGood;
+                }
+                finally
+                {
+                    ReviewBase.TestStoreAwayFromBase = false;
+                    ReviewBase.TestPlanC = null;
+                    AITestSwitches.ChestSortActive = false;
+                    ReviewBase.TestStoredChestKnown = false;
+                    AIApproach.TestPlanForStand = null;
+                    AIBase.TestOutOfView = false;
+                }
+            }
+            Check(abChoiceOk && multiStandOk && prepAltOk,
+                $"W5a-inv-consistency: Store skips rejected A to pick B ({abChoiceOk}), multi-stand skips bad stand 1 ({multiStandOk}), HasStorePrepAlternative applies CanUseApproachPlan ({prepAltOk})");
+        }
     }
 }

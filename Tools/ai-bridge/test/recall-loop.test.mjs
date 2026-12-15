@@ -102,7 +102,7 @@ console.log('usage per call, the real reason in the parse detail, the first turn
   const { reportTurn } = await import('../recall-loop.mjs');
   ok(reportTurn({ report_id: 1, goal_rev: 2, report: {} }, { searchNote: '이번 판단의 검색: 최대 1번' }).includes('최대 1번'), 'the first turn can say the searches of this decision (review 12)');
   // plan-cache (검수 1 F4): the report-number line exactly once — first by default, next to last with numberLast
-  const b = { report_id: 7, goal_rev: 3, report: { trigger: 'x' } }, num = '보고 번호 7, 목표 수정 번호 3.';
+  const b = { report_id: 7, goal_rev: 3, report: { wake: { trigger: 'x' } } }, num = '보고 번호 7, 목표 수정 번호 3.';
   const t0 = reportTurn(b, { searchNote: 'n' }), t1 = reportTurn(b, { searchNote: 'n', lead: '## 이번 보고에 맞춰 붙인 부분\nL', numberLast: true });
   const once = (t) => t.split('보고 번호 ').length === 2;
   ok(once(t0) && t0.startsWith(num) && once(t1) && t1.split('\n').at(-2) === num && t1.startsWith('## 이번 보고에 맞춰 붙인 부분\nL\n\n이번 구간 보고(JSON):'), 'reportTurn: the report-number line once — first by default; with numberLast (and a lead) next to last, the lead first');
@@ -112,7 +112,7 @@ console.log('usage per call, the real reason in the parse detail, the first turn
   const BOTH = '이번 보고에 tidy_ask가 있으니 답에 "stash"(tidy_ask.bag·soon의 물건마다)·"gear"(tidy_ask.gear의 u번호마다 keep|share|unused)도 넣는다.';
   const BAGL = '이번 보고에 tidy_ask가 있으니 답에 "stash"(tidy_ask.bag·soon의 물건마다)도 넣는다.';
   const GEARL = '이번 보고에 tidy_ask가 있으니 답에 "gear"(tidy_ask.gear의 u번호마다 keep|share|unused)도 넣는다.';
-  const T = (tidy_ask, o = {}) => reportTurn({ report_id: 7, goal_rev: 3, report: { trigger: 'plan_done', ...(tidy_ask === undefined ? {} : { tidy_ask }) } }, o);
+  const T = (tidy_ask, o = {}) => reportTurn({ report_id: 7, goal_rev: 3, report: { wake: { trigger: 'plan_done' }, ...(tidy_ask === undefined ? {} : { state: { body: { tidy_ask } } }) } }, o);
   const last2 = (t) => t.split('\n').slice(-2);
   const how = 'h';
   const tb = T({ how, bag: 'Torch 12', soon: 'PlayerGrave 1', gear: ['u1 WoodMiningPick'] });
@@ -122,9 +122,9 @@ console.log('usage per call, the real reason in the parse detail, the first turn
   ok(last2(T({ how, bag: 'Torch 12', gear: ['u1'] }, { numberLast: true, searchNote: 'n', lead: 'L' })).join('\n') === FORL + '\n' + BOTH, 'with numberLast / lead too: still the last line, after the "for" line');
   // absent: the very bytes of the turn before this change (90018423 reportTurn, written out here)
   const oldTurn = (rep, searchNote) => ['보고 번호 7, 목표 수정 번호 3.', '이번 구간 보고(JSON):', JSON.stringify(rep), '', searchNote, '', FORL].join('\n');
-  const repNo = { trigger: 'plan_done' };
+  const repNo = { wake: { trigger: 'plan_done' } };
   ok(T(undefined, { searchNote: 'n' }) === oldTurn(repNo, 'n'), 'no tidy_ask: the turn is byte for byte the old one (nothing added)');
-  ok(T({ how }, { searchNote: 'n' }) === oldTurn({ trigger: 'plan_done', tidy_ask: { how } }, 'n') && T({ how, gear: [] }, { searchNote: 'n' }).endsWith(FORL), 'tidy_ask with neither bag / soon nor gear: nothing added either');
+  ok(T({ how }, { searchNote: 'n' }) === oldTurn({ wake: { trigger: 'plan_done' }, state: { body: { tidy_ask: { how } } } }, 'n') && T({ how, gear: [] }, { searchNote: 'n' }).endsWith(FORL), 'tidy_ask with neither bag / soon nor gear: nothing added either');
   ok(!tb.slice(0, -BOTH.length).includes('이번 보고에 tidy_ask가 있으니'), 'the line once, only at the end'); }
 
 console.log('bad queries, 4 queries, recall with goal, empty recall, no for');
@@ -170,6 +170,25 @@ console.log('summary for the mod');
 console.log('compose');
 { const t = composeTurn('B', [{ request: [{ q: 'about' }], result: 'R' }], { searchesLeft: 1, budget: 2 });
   ok(t.startsWith('B') && t.includes('(1/2)') && t.includes('남은 검색: 1번'), 'the turn keeps the base and adds the search'); }
+
+console.log('round sent flag and failRefs');
+{ const rSent = rig([{ a: REC(), secs: 5 }, { a: SET, secs: 5 }]);
+  const oSent = await recallLoop({
+    chat: rSent.chat,
+    runQueries: (qs) => ({ ...rSent.runQueries(qs), failRefs: [{ id: 77 }] }),
+    baseTurn: 'B', recvAt: 0, now: rSent.now,
+  });
+  ok(oSent.rounds.length === 1 && oSent.rounds[0].sent === true && oSent.rounds[0].failRefs[0]?.id === 77,
+    'completed recall round marks sent=true and keeps failRefs');
+  let afterQuery = false;
+  const rUnsent = rig([{ a: REC(), secs: 5 }, { a: SET, secs: 5 }]);
+  const oUnsent = await recallLoop({
+    chat: rUnsent.chat,
+    runQueries: (qs) => { afterQuery = true; return { ...rUnsent.runQueries(qs), failRefs: [{ id: 88 }] }; },
+    baseTurn: 'B', recvAt: 0, now: rUnsent.now, aborted: () => afterQuery,
+  });
+  ok(oUnsent.error === 'aborted' && oUnsent.rounds.length === 1 && oUnsent.rounds[0].sent === false && oUnsent.rounds[0].failRefs[0]?.id === 88,
+    'aborted before next chat call keeps round.sent=false so unsent failRefs are excluded'); }
 
 console.log(fails ? `${fails}/${checks} FAILED` : `ALL ${checks} CHECKS OK`);
 process.exit(fails ? 1 : 0);

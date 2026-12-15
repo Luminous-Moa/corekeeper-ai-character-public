@@ -15,6 +15,7 @@ public sealed class FightRecord
 {
     public long Id;
     public long Unix;                                  // wall-clock UTC seconds when it ended (0 for legacy records)
+    public long TimelineSeq;                           // process-wide sequence when recorded (0 for legacy records)
     public float At;                                   // when it ended (the caller's clock)
     public Dictionary<string, int> Enemies = new Dictionary<string, int>();   // kind -> most seen at once
     public Dictionary<string, int> Fell = new Dictionary<string, int>();      // kind -> fell in view during the fight
@@ -63,16 +64,39 @@ public sealed class AIFightLog
     public Dictionary<string, (int fights, int downs)> TallySnapshot()
         => new Dictionary<string, (int fights, int downs)>(_tally, System.StringComparer.Ordinal);
 
-    public static List<FightRecord> Slice(IReadOnlyList<FightRecord> records, float now, bool slim, out int more)
+    public static List<FightRecord> Slice(IReadOnlyList<FightRecord> records, float now, bool slim, out int more, long preserveAfterSeq = -1)
     {
         var res = new List<FightRecord>();
         more = 0;
         if (records == null || records.Count == 0) return res;
         if (!slim) { res.AddRange(records); return res; }
+        if (preserveAfterSeq < 0)
+        {
+            for (int i = 0; i < records.Count; i++)
+            {
+                var f = records[i];
+                if (i >= records.Count - SlimLast || now - f.At <= SlimSec) res.Add(f);
+            }
+            more = records.Count - res.Count;
+            return res;
+        }
+        var prevIndices = new List<int>();
         for (int i = 0; i < records.Count; i++)
         {
             var f = records[i];
-            if (i >= records.Count - SlimLast || now - f.At <= SlimSec) res.Add(f);
+            if (f != null && f.TimelineSeq <= preserveAfterSeq) prevIndices.Add(i);
+        }
+        var keep = new bool[records.Count];
+        for (int pi = 0; pi < prevIndices.Count; pi++)
+        {
+            int idx = prevIndices[pi];
+            if (pi >= prevIndices.Count - SlimLast || now - records[idx].At <= SlimSec) keep[idx] = true;
+        }
+        for (int i = 0; i < records.Count; i++)
+        {
+            var f = records[i];
+            if (f == null) continue;
+            if (f.TimelineSeq > preserveAfterSeq || keep[i]) res.Add(f);
         }
         more = records.Count - res.Count;
         return res;

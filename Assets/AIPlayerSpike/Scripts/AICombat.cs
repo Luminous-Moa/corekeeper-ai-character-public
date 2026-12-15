@@ -159,12 +159,9 @@ public static partial class AIVitals
     // keep-distance outcomes per enemy kind (did it reach the distance?)
     private static Dictionary<ObjectID, (int ok, int n)> _away => S._away;
     public static void NoteAway(ObjectID enemy, bool reached) { _away.TryGetValue(enemy, out var a); a.n++; if (reached) a.ok++; _away[enemy] = a; AIMemory.MarkDirty(); }
-    public static string AwayNote(ObjectID enemy) => _away.TryGetValue(enemy, out var a) && a.n > 0 ? $"이 종류에게 거리 벌리기 결과(관찰): {a.n}번 중 {a.ok}번 5칸 벌림." : "이 종류에게 거리 벌리기가 통하는지 모름.";
-
     // Last time a healing item was eaten (kind -> time), for "an effect is still running" facts.
     private static Dictionary<ObjectID, float> _ate => S._ate;
     public static void NoteAte(ObjectID id, float now) { _ate[id] = now; }
-    public static bool AteRecently(ObjectID id, float now, out float ago) { ago = 0f; if (!_ate.TryGetValue(id, out float t)) return false; ago = now - t; return true; }
     // 검수 낮-9 (2026-11-16): seconds since any food was last eaten (-1: none) — the combat script waits for the buff of an eat
     // just done (AICombatDecide.EatJustAte)
     public static float LastAteAgo(float now) { float best = -1f; foreach (var t in _ate.Values) if (now >= t && (best < 0f || now - t < best)) best = now - t; return best; }
@@ -1076,8 +1073,10 @@ public static partial class AIVitals
     private static void Down(World server, Entity player, float now, float3 pos, int hunger)
     {
         _down = true; _downAt = now; Downs++;
+        DateTimeOffset nowUtc = DateTimeOffset.UtcNow;
+        long nowUnix = nowUtc.ToUnixTimeSeconds();
         var dt = AIBody.TileOf(pos);
-        S._downLoss = new DownLoss { Down = Downs, At = now, X = dt.x, Z = dt.y };
+        S._downLoss = new DownLoss { Down = Downs, At = now, Unix = nowUnix, X = dt.x, Z = dt.y };
         try { AIBaseTidyWatch.CarrierDown(AIAgent.Cur?.Name, dt); } catch (Exception e) { AIPlayerSpikeMod.LogError("baseplan: carrier down failed", e); }
         var hp = new List<string>();
         int step = math.max(1, _hist.Count / 8);
@@ -1102,7 +1101,8 @@ public static partial class AIVitals
         string nearKind = near == "" ? "" : near.Substring(0, near.IndexOf(' '));
         string cause = AIDownCause.Sentence(S._hits, now, lastEnemies, hunger, near, by);
         string cur = AIBody.Current != null ? $"{AIBody.Current.Name} {AIBody.Current.Key}" : "없음";
-        var built = AIDownLog.BuildDown(Downs, DateTimeOffset.UtcNow, pos.x, pos.z, hunger, hp, by, nearKind, cause, lastEnemies, cur, AIBrain.Goal?.Text, _choices);
+        string downGoal = AIBrain.Goal != null && AIBrain.Goal.IsReal ? (AIBrain.Goal.Text ?? "") : "";
+        var built = AIDownLog.BuildDown(Downs, nowUtc, pos.x, pos.z, hunger, hp, by, nearKind, cause, lastEnemies, cur, AIBrain.Goal?.Text, _choices);
         var info = new DownInfo { Cause = built.InfoCause, By = by, TileX = dt.x, TileZ = dt.y, Near = nearKind, Goal = AIDownCause.GoalAtDown(AIBrain.Goal != null && AIBrain.Goal.IsReal, AIBrain.Goal?.Text), Skill = cur, Last = _choices.Count > 0 ? _choices[_choices.Count - 1] : "", Cond = condNow, SeenNow = seenNow };
         info.Seen.AddRange(built.Seen);
         S._lastDown = info;
@@ -1110,13 +1110,16 @@ public static partial class AIVitals
         S._hits.Clear();
         AIPlayerSpikeMod.Log(built.VitalsLogLine);
         AIPlayerSpikeMod.Reply(built.ChatLine, ChatKind.Status);
-        AIPlanner.AddEventRecord(EventRecord.CombatPlayerDown(built.CauseFact), force: false);
+        long downSeq = AITimelineSeq.Next();
+        long downId = 0;
         try
         {
             string w = AIPlayerSpikeMod.WorldId;
-            if (!string.IsNullOrEmpty(w)) DownLogFor(w)?.Add(built.Entry, built.DiskLine, AIRecords.Writer, m => AIPlayerSpikeMod.Log(m));
+            if (!string.IsNullOrEmpty(w)) DownLogFor(w)?.Add(built.Entry, built.DiskLine, AIRecords.Writer, out downId, m => AIPlayerSpikeMod.Log(m), timelineSeq: downSeq, goalText: downGoal);
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("vitals: deaths.log write failed", e); }
+        long eventUnix = built.Entry != null ? built.Entry.Unix : nowUnix;
+        AIPlanner.AddEventRecord(EventRecord.CombatPlayerDown(built.CauseFact, unix: eventUnix, downId: downId, timelineSeq: downSeq, goalText: downGoal), force: false);
     }
 }
 
@@ -1227,25 +1230,6 @@ public static class AIItems
         return parts.Count == 0 ? "" : $" 다른 효과(게임 자료): {string.Join(", ", parts)}.";
     }
 
-    // The running timed effect a food gives (its consumed condition with a duration, matched by id and value), or null.
-    public static (string effect, float left, float duration)? RunningOf(World server, Entity player, ObjectID id, int variation, List<(ConditionID id, int value, float left)> running)
-    {
-        foreach (var cc in ConsumedConditions(server, id, variation))
-        {
-            if (cc.duration <= 0f) continue;
-            foreach (var r in running) if (r.id == cc.id && r.value == cc.value) return (AIFoodEffectText.Name(cc.id.ToString(), cc.value), r.left, cc.duration);
-        }
-        return null;
-    }
-    // Match the current effect and remaining time to the food choice.
-    public static string RunningTail(World server, Entity player, ObjectID id, int variation, List<(ConditionID id, int value, float left)> running)
-    {
-        var r = RunningOf(server, player, id, variation, running);
-        if (r == null) return "";
-        float ago = AIVitals.AteRecently(id, Time.realtimeSinceStartup, out float a) && a <= r.Value.duration + 1f ? a : -1f;   // this AI ate it within the effect time
-        return AIFoodEffectText.OptionTail(id.ToString(), r.Value.effect, r.Value.left, ago);
-    }
-
     // Healing items in the inventory: (id, variation, count, info), one entry per kind.
     public static List<(ObjectID id, int variation, int count, string info)> HealingInInventory(World server, Entity player)
     {
@@ -1292,7 +1276,7 @@ public static class AIItems
         }
         if (hot < 0) return -1;
         var a = buf[hot]; var b = buf[at];
-        buf[hot] = b; buf[at] = a;
+        AIQuickStack.SwapSlots(em, player, buf, hot, at);
         AIMaintenance.NoteSwap(hot, a, at, b);
         swap = $"moved {id} from bag slot {at} into hotbar slot {hot}";
         return hot;

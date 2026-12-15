@@ -137,7 +137,8 @@ public static class CritterPassTests
                 && obj.Contains("if (_critterOpenKind.TryGetValue(kind, out var k) && (!k.fallback || now < k.until)) return k.open;")
                 && obj.Contains("if (!v.Fallback || _critterFallbackSaid.Add(kind)) AIPlayerSpikeMod.Log(v.Line);");
             bool map = trv.Contains("var tr = new AITileReader(server); var objects = AIObjects.BlockedInView(server, player, out _);")
-                && trv.Contains("bool walk = cell.Walkable && (!objects.Contains(p) || AIEdge.IsWalkDoorTile(p));");
+                && trv.Contains("bool blockedObj = objects.Contains(p) && !AIEdge.IsWalkDoorTile(p) && !AIObjects.CritterOnly(player, p);")
+                && trv.Contains("bool walk = cell.Walkable && !blockedObj;");
             int wm = tun.IndexOf("private bool WalkMismatch(World server, Entity player, int2 at, float now)\n    {\n        if (CritterRetry(server, player, now, \"plan/walk mismatch\", at)) return true;", StringComparison.Ordinal);
             bool callsOk = wm > 0 && tun.Contains("if (reach < 0) return WalkMismatch(server, player, plan.path[0], now);")
                 && tun.Contains("return WalkMismatch(server, player, plan.path[reach + 1], now);") && tun.Split("WalkMismatch(server, player, ").Length == 3

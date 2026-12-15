@@ -38,6 +38,7 @@ public struct ManyThreat
     public bool Window;          // a charging kind: its vulnerable window (or no damage cap) — the target pick puts it last outside the window
     // this frame
     public bool Hazard;          // its own body says dodge now
+    public bool StandClear;      // body chose to stand clear off the hazard line without moving
     public float HitIn;          // seconds to its hit (the urgent one is the smallest); large when none
     public float PreferX, PreferY, Need;   // its body's dodge way and the free run it needs
     public float AreaX, AreaY, AreaR;      // its danger area for the other threats' dodge check (a circle; AreaR ≤ 0: none)
@@ -437,6 +438,7 @@ public static class AICombatMany
     // areas, then the longest run (forced).
     public static void DodgePick(float meX, float meY, IReadOnlyList<ManyThreat> t, int u, CombatGround g, CombatScriptParams P, out float dx, out float dy, out bool forced, out string pick)
     {
+        if (t[u].StandClear) { dx = 0f; dy = 0f; forced = false; pick = "stand"; return; }
         float px = t[u].PreferX, py = t[u].PreferY;
         if (!Norm(ref px, ref py)) { px = meX - t[u].X; py = meY - t[u].Y; if (!Norm(ref px, ref py)) { px = 1f; py = 0f; } }
         float need = Math.Max(1f, t[u].Need);
@@ -575,7 +577,7 @@ public static class AICombatMany
             if (m.KiteRefAt >= 0f) m.KiteRefAt += dt;   // 검수 1 중요 2: the dodge's time is not the kite's
             m.ReopenSince = -1f;
             if (i.InMelee) o.MeleeStrikeOk = false;
-            m.LastMoved = true;
+            m.LastMoved = dx * dx + dy * dy > 1e-6f;
             return o;
         }
         m.LastDodgeBy = -1;
@@ -712,6 +714,39 @@ public static class AICombatMany
     // straight shooter's (the shot's lane, the dodge's hazard), its strike is the fighting body's with the next shot as its cooldown (GuessShotNext)
     public static bool GuessShot(in CombatThreatInfo t)
         => KindOf(t) == ManyKind.Guess && !t.Melee && t.Range && t.RangeKnown && t.Facts == GameFactsHit.Found && (t.OtherAttacks ?? "") == "range" && !t.Jump && !t.Charge && !t.Touch && !t.Boss;
+    // a guessed non-boss kind that also has a charge attack (BombScarab, GoldenBombScarab, DesertBrute, VoidCavelingBrute, RobotMiner, ...):
+    // its charge anticipation/run is dodged sideways with AICombatCommit.Step(DodgeOnly) while non-charging behavior uses its Guess/melee body
+    public static bool GuessCharge(in CombatThreatInfo t)
+        => KindOf(t) == ManyKind.Guess && t.Charge && !t.Boss;
+    // Allows blind-guess melee strike only for non-shot, non-jump guessed foes that do not self-explode.
+    public static bool BlindGuessAllowed(ManyKind k, bool isBlind, bool isShot, bool isJump, string otherAttacks)
+        => k == ManyKind.Guess && isBlind && !isShot && !isJump
+            && (string.IsNullOrEmpty(otherAttacks) || otherAttacks.IndexOf("explode", StringComparison.Ordinal) < 0);
+    // Tracks swing confirmation after a blind-guess primary press and starts the post-swing back-off once per real melee swing.
+    public static bool GuessBlindStep(float now, int swingSeq, ref int lastSeq, ref float pressAt, ref float backUntil, bool primaryWanted, bool handReady, bool countsAsSwing, CombatScriptParams P)
+    {
+        bool swung = swingSeq != lastSeq;
+        lastSeq = swingSeq;
+        if (swung && countsAsSwing && pressAt >= 0f && now - pressAt <= 0.4f)
+        {
+            backUntil = now + P.GuessBackSeconds;
+            pressAt = -99f;
+            return false;
+        }
+        if (primaryWanted && handReady) pressAt = now;
+        return primaryWanted;
+    }
+    // Returns whether a watched charger is currently open to take full damage (never when unread).
+    public static bool ChargeWindow(ChargeView v, CommitProfile cp)
+        => v != null && (!cp.NeedsCapOff || v.capOff || (!v.capKnown && v.phase == ChargePhase.Vulnerable));
+    // Returns whether a ranged shot is allowed against a charger in many-combat without bypassing unread or capped-window gates.
+    public static bool ChargeShotGateOk(CommitBodyState s, ChargeView v, CommitProfile cp, float dist, bool lineOpen, float shootMax, CombatScriptParams P)
+    {
+        bool live = v != null && (v.phase == ChargePhase.Anticipation || v.phase == ChargePhase.Charging);
+        bool window = ChargeWindow(v, cp);
+        return AICombatFire.CommitShot(s, v, dist, false, lineOpen, shootMax, P, out _, out _)
+            || (!cp.NeedsCapOff && window && !live && lineOpen && dist <= shootMax);
+    }
     // seconds until a straight shooter's next wind-up can start (the fighting body's CooldownLeft; -1 unknown). The game starts its cooldown
     // (AttackCooldownTimerCD, minCooldown~maxCooldown) once the shot's attack and end are over: in the wind-up 0 (one runs now); from the shot
     // to the end of the attack the cooldown's low end (it has not started); after it the timer's rest; a timer that never ran is started at

@@ -36,7 +36,7 @@ public static class UnequipScriptTests
 
     static void OwnershipAndDecide()
     {
-        Program.Check(CraftStepRules.It.Owns(GoalKind.Unequip) && ReferenceEquals(AIStepScripts.For(GoalKind.Unequip), CraftStepRules.It),
+        Program.Check(CraftStepRules.It.Owns(GoalKind.Unequip) && StepAreaWiringTests.OwnerOf(GoalKind.Unequip) == "craft",
             "UNEQUIP 1a: CraftStepRules owns GoalKind.Unequip");
 
         var rows = new List<CraftRow>

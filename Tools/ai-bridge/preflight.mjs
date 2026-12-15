@@ -10,7 +10,7 @@ export function createPreflight({ MEMBERS, llm = null, busy = new Set(), fake = 
   function memberHealth(id) {
     const cli = MEMBERS[id]?.cli || null;
     if (fake || !llm) {
-      return { cli, way: MEMBERS[id]?.way || null, model: null, effort: null, found: true, login: true, subscriptionOk: true, error: null, detail: '', authNote: '', skip: false, maxPct: null, ok: true };
+      return { cli, way: MEMBERS[id]?.way || null, model: null, effort: null, found: true, login: true, subscriptionOk: true, error: null, detail: '', authNote: '', ok: true };
     }
     const s = llm.status(id);
     const found = !!s.ready || s.error === 'login' || s.error === 'auth';
@@ -20,7 +20,6 @@ export function createPreflight({ MEMBERS, llm = null, busy = new Set(), fake = 
       cli, way: s.way, model: s.model, effort: s.effort,
       found, login, subscriptionOk,
       error: s.error, detail: s.detail, authNote: s.detail,
-      skip: false, maxPct: null,
       ok: !!s.ready,
     };
   }

@@ -69,34 +69,15 @@ public class TunnelPlan
     // 검수 S10 (HEAD: 끔 할당 줄임 — 0은 아님: TunnelPlan·PlanJob에 참조 필드 하나씩, 재검수 확인): one shared empty list until the first fill tile (FillNext makes the plan its own) — never added to
     internal static readonly List<(int2 p, FillKind kind)> NoFills = new List<(int2, FillKind)>(0);
     // (검수 S10: the fill fields live in one object made only when a plan has any)
-    private sealed class FillExtra { public List<(int2 p, FillKind kind)> fills = NoFills; public bool noFill; public string note = ""; public int bag; public List<int2> stale; }
+    private sealed class FillExtra { public List<(int2 p, FillKind kind)> fills = NoFills; public bool noFill; public string note = ""; public int bag; }
     private FillExtra _fx;
     private FillExtra Fx => _fx ?? (_fx = new FillExtra());
     public List<(int2 p, FillKind kind)> fills { get => _fx?.fills ?? NoFills; set { if (_fx != null || !ReferenceEquals(value, NoFills)) Fx.fills = value; } }
     public bool noFill { get => _fx != null && _fx.noFill; set { if (value || _fx != null) Fx.noFill = value; } }
     public string fillNote { get => _fx?.note ?? ""; set { if (!string.IsNullOrEmpty(value) || _fx != null) Fx.note = value ?? ""; } }
     public int FillsOf(FillKind k) { int n = 0; foreach (var f in fills) if (f.kind == k) n++; return n; }
-    // mapwhy (2026-11-25 막힘까닭 설계 4-2): the route tiles priced StaleCost (out of view, last seen blocked by a reason the layers show or by critters,
-    // walkable now: PlanBatch.ReadFact StaleOpen), in route order — the walk stops before each until it is seen (WalkableUpTo). None without fill caps
-    public int staleOpen => _fx?.stale?.Count ?? 0;
-    public IReadOnlyList<int2> StaleTiles => (IReadOnlyList<int2>)_fx?.stale ?? Array.Empty<int2>();
-    internal void AddStale(int2 t) { var x = Fx; (x.stale ?? (x.stale = new List<int2>())).Add(t); }
-    // 검수 I1 (HEAD 결정): an open walk — nothing to mine or break and nothing to fill;
-    // mapwhy (설계 4-2, 검수 I2): and no tile only guessed open (stale-open: not an open way until seen)
-    public bool Open => walls.Count == 0 && fills.Count == 0 && staleOpen == 0;
-    // mapwhy 검수 중요 1 (2026-11-25 review.md): a way whose only obstacles are tiles guessed open (nothing to mine, break or fill) — neither an open
-    // way nor a dig. Off: never (staleOpen 0)
-    public bool StaleOnly => staleOpen > 0 && walls.Count == 0 && fills.Count == 0;
-    // the way an option says for such a dig plan: the open way round when one is known (open: OpenPlanC's walk-only plan), else the plan itself
-    // (StaleOnly: said by StaleWalkWords). Any other plan as it is
-    public static TunnelPlan OpenOrStale(TunnelPlan dig, Func<TunnelPlan> open)
-    {
-        if (dig == null || !dig.StaleOnly) return dig;
-        var o = open?.Invoke();
-        return o != null && o.Open ? o : dig;
-    }
-    // the option's words of a StaleOnly way (no open way known): what the walk does — to the guessed tile, look, on or plan again
-    public string StaleWalkWords() => $"아는 열린 길은 없음. 길 {path.Count}칸 가운데 {staleOpen}칸은 화면 밖에서 막혔다고 기억했으나 지금은 걷는 칸으로 읽히는 칸 — 그 앞까지 걸어 가서 보고 열려 있으면 지나감(막혀 있으면 다른 길을 다시 계산), 부술 것·메울 칸 없음, 예상 약 {EstimatedSeconds:F0}초";
+    // True when the route requires no mining, breaking, or filling.
+    public bool Open => walls.Count == 0 && fills.Count == 0;
     // crossfill2 F1 (실기 3 P1:2410→2416): a front gate's leg that ends in a pocket — the known ground stops at shut ground (water not
     // filled, tool-short walls, blocked tiles), no unseen ground and no window edge next to its end (Gate.Open false). Nothing past its end is
     // known to walk
@@ -106,7 +87,7 @@ public class TunnelPlan
     public static bool WalkOpen(TunnelPlan open, bool homeReady) => open != null && (!open.ShutLeg || homeReady);
     // crossfill2 검수5 I1 (HEAD 결정 2026-11-25): a pocket's leg (ShutLeg) keeps beside it the old edge gate's leg of the same search
     // (PlanJob.FrontDone, built at the job's end with its walls / fills); null: no old edge gate (or not a pocket's leg). shutEdge:
-    // this plan is that leg (its front gate, front / frontWords, is the pocket's end: FarNote says so; the retreat walks to its gate)
+    // this plan is that leg (its front gate, front / frontWords, is the pocket's end; the retreat walks to its gate)
     public TunnelPlan edgeLeg;
     public bool shutEdge;
     // the retreats' leg: a pocket's leg goes back to the old edge leg when that leg mines and breaks nothing (the fill retreat may fill on it),
@@ -137,10 +118,6 @@ public class TunnelPlan
     public string BlockCountFill() => BlockCount() + (fills.Count > 0 ? $"·{AIFillCross.Label} {fills.Count}개" : "");
     public string BlockCountFillShape() => BlockCountShape() + (fills.Count > 0 ? $"·{AIFillCross.Label} #개" : "");
     public int fillBag { get => _fx?.bag ?? 0; set { if (value != 0 || _fx != null) Fx.bag = value; } }   // crossfill X4: the bag's fill items when planned
-    // crossfill X4 (3-4a, 5절): the option's fill part — " 물 2칸 메우고 지나감(블록 2개 씀, 가방 30개)." and the blocks-short fact; "" with no
-    // fill tile and no fact (no fill caps: every sentence without them)
-    public string FillNote() => (fills.Count == 0 ? "" : AIFillCross.CrossSentence(FillsOf(FillKind.Water), FillsOf(FillKind.Pit), FillsOf(FillKind.Lava), fillBag)) + fillNote;
-    private string FarFills => fills.Count == 0 ? "" : $"·{AIFillCross.Label} {fills.Count}개";   // crossfill X4: beside "부술 것 N개" (walls only)
     private World _riskWorld;
     private int _riskWallCount;
     private string _riskText;
@@ -152,19 +129,6 @@ public class TunnelPlan
     // crossfill2 X8 (설계 S7): a fill tile takes FillCost walking tiles (1 of them its step, in path.Count already); no fill tile: as before
     public int TotalEst => partial ? path.Count + estRestTiles : path.Count;
     public float EstimatedSeconds => AIMoveEstimate.Seconds(path.Count + (partial ? estRestTiles : 0) + fills.Count * (AIFillCross.FillCost - 1), totalHits);
-    // 모드성능 S4 (설계 2-A "후보 설명: 첫 구간 N칸·벽 M개는 계산, 그 뒤 약 K칸은 … 어림"): a far target's sentence; "" otherwise
-    // (검수 3 M5: K is |dx|+|dy| from the gate — said as the tiles across and up, not a straight-line distance)
-    // farleg F1: a front gate says where the leg ends and what lies past it (검수 M1: by the gate's own fact — unseen ground / the
-    // window's edge next to it, else the known ground ends there); no front gate says no known tile is closer (D3) — "away" only when
-    // the old leg goes away (검수 M5), the dig walk's stop only for a dig walk (digWalk false: a flight, which walks the home map)
-    public string FarNote(bool digWalk = true) => !partial ? ""
-        : noCloser ? $" 먼 목표(판단 창 {AIWindowLeg.Radius}칸 밖) — {AIWindowLeg.NoCloserHead}({frontWords})."
-            + (oldAway ? $" 위 길 {path.Count}칸은 목표에서 멀어지는 쪽" : $" 위 길 {path.Count}칸은 목표 쪽으로 {AIWindowLeg.ProgressMin}칸 넘게 가까워지지 않거나 헤맴 상한(가장 가까웠던 거리 +{AIWindowLeg.DriftTiles}칸)을 넘어 도는 길")
-            + (digWalk ? "이라, 파고 가기는 걷지 않고 그 자리에서 멈추고 이 사실을 말함." : "임.")
-        : gateFront ? $" {(nearFront ? "판단 창 안 목표지만 아는 길 없음" : $"먼 목표(판단 창 {AIWindowLeg.Radius}칸 밖)")} — 첫 구간 {path.Count}칸(목표 쪽 아는 땅 끝 ({gate.x},{gate.y})까지, 목표까지 직선 {startH:F0}칸 → {front.GateH:F0}칸)·부술 것 {walls.Count}개{FarFills}는 계산, 그 뒤 약 {estRestTiles}칸은 "
-            + (FrontAtEdge && !nearFront ? "가로세로 칸 수로 어림(판단 창 밖; 가면서 구간마다 다시 계산)." : front.Open ? "아직 못 본 땅(가서 보고 다시 계산; 캐며 가야 할 수 있음)." : $"아는 길 없음({frontWords}; 가서 보고 다시 계산).")
-        : shutEdge ? $" 먼 목표(판단 창 {AIWindowLeg.Radius}칸 밖) — 목표 쪽 아는 땅 끝 ({front.Tile.x},{front.Tile.y})은 막다른 곳({frontWords})이라, 첫 구간 {path.Count}칸은 판단 창 가장자리 ({gate.x},{gate.y})까지·부술 것 {walls.Count}개{FarFills}는 계산, 그 뒤 약 {estRestTiles}칸은 가로세로 칸 수로 어림(막혔는지는 가 봐야 앎; 가면서 구간마다 다시 계산)."
-        : $" 먼 목표(판단 창 {AIWindowLeg.Radius}칸 밖) — 첫 구간 {path.Count}칸·부술 것 {walls.Count}개{FarFills}는 계산, 그 뒤 약 {estRestTiles}칸은 가로세로 칸 수로 어림(막혔는지는 가 봐야 앎; 가면서 구간마다 다시 계산).";
     public string RiskText(World server)
     {
         if (_riskText != null && ReferenceEquals(_riskWorld, server) && _riskWallCount == walls.Count) return _riskText;
@@ -262,13 +226,20 @@ public static partial class AITunnel
         }
     }
 
-    // 가방상자 검수 2 s5: a mining weapon (LaserDrillTool / LightningGun) never held has no measured bonus, so its walls were
-    // priced at bare hands and a pick tier was asked for. Until RecordHeld measures it while held, the game data stands in:
-    // the MiningIncrease of the item's level entity (the equip condition the item tooltip shows; AIGameData.LevelEntity).
-    // The item alone — the measure while held also counts the player's other mining conditions, so this is the lower one.
+    internal static Func<World, ObjectID, int, int?> ExtraDataMiningBonus;
+
+    // Reads game-data MiningIncrease for a mining tool or mining weapon until RecordHeld measures it while held.
+    // Delegates to ExtraDataMiningBonus (AIMiningData) when wired; keeps a minimal fallback for isolated test builds.
     public static bool DataMiningBonus(World server, ObjectID id, int variation, out int bonus)
     {
         bonus = 0;
+        var extra = ExtraDataMiningBonus;
+        if (extra != null)
+        {
+            int? val = extra(server, id, variation);
+            if (val.HasValue && val.Value > 0) { bonus = val.Value; return true; }
+            return false;
+        }
         if (!AIHandCapabilities.IsMiningWeaponId(id.ToString())) return false;
         try
         {
@@ -742,7 +713,7 @@ public static partial class AITunnel
     // 모드성능 S4: in the decision window round the body's tile (PlanBatch.WindowRadius); a far target gets its first leg (partial)
     public static string LastReasonShape = "";
     public static TunnelPlan Plan(World server, Entity player, int2 target, out string reason, int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null,
-        AILegHint legHint = null, Func<int2, bool> banFill = null, bool strictEdge = false, int maxFills = -1,
+        AILegHint legHint = null, Func<int2, FillKind, bool> banFill = null, bool strictEdge = false, int maxFills = -1,
         [System.Runtime.CompilerServices.CallerFilePath] string callerFile = "", [System.Runtime.CompilerServices.CallerLineNumber] int callerLine = 0)
         => PlanImpl(server, player, target, out reason, callerFile, callerLine, null, damageOverride, allowEdge, walkOnly, noExplosive, closeWall, legHint, banFill, strictEdge, maxFills);
 
@@ -751,7 +722,7 @@ public static partial class AITunnel
 
     private static TunnelPlan PlanImpl(World server, Entity player, int2 target, out string reason, string callerFile, int callerLine, MaterialPlans materialPlans,
         int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null,
-        AILegHint legHint = null, Func<int2, bool> banFill = null, bool strictEdge = false, int maxFills = -1)
+        AILegHint legHint = null, Func<int2, FillKind, bool> banFill = null, bool strictEdge = false, int maxFills = -1)
     {
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         try
@@ -775,10 +746,10 @@ public static partial class AITunnel
         finally { AIFrameProf.PlanSyncAdd(callerFile, callerLine, (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency); }
     }
 
-    public static PlanJob BeginPlan(World server, Entity player, int2 target, int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, AILegHint legHint = null, Func<int2, bool> banFill = null, bool strictEdge = false, int maxFills = -1) =>
+    public static PlanJob BeginPlan(World server, Entity player, int2 target, int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, AILegHint legHint = null, Func<int2, FillKind, bool> banFill = null, bool strictEdge = false, int maxFills = -1) =>
         new PlanJob(server, player, target, damageOverride, allowEdge, walkOnly, noExplosive, closeWall, legHint, banFill, strictEdge, maxFills);
 
-    public static PlanJob BeginBodyPlan(World server, Entity player, float3 at, int2 target, int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, AILegHint legHint = null, Func<int2, bool> banFill = null, int maxFills = -1) =>
+    public static PlanJob BeginBodyPlan(World server, Entity player, float3 at, int2 target, int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, AILegHint legHint = null, Func<int2, FillKind, bool> banFill = null, int maxFills = -1) =>
         new PlanJob(new PlanBatch(server, player, at, false), target, damageOverride, allowEdge, true, false, walkOnly, noExplosive, closeWall, legHint, false, banFill, false, maxFills);
 
     // 할당줄이기 alloc1 (impl-5.md A1·A2): the decision preparation's batch takes its tile tables and its merged expansions'

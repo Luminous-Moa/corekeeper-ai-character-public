@@ -4,8 +4,8 @@
 // (judge.mjs oneObject) with the C# reading (AIBaseAreaRules.Check) on the same texts. No real CLI, no game.
 // Run: node test/judge-run.test.mjs   (needs dotnet; builds Tools/core-tests once; bridges on free ports: --start-bridge 0, basearea2 2026-11-15 — were the fixed 8395 · 8394 · 8393, met by runs in other worktrees)
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { mkTemp } from '../../test-tmp.mjs';
 import { fileURLToPath } from 'node:url';
 import { main, parseArgs, startBridge } from '../judge-run.mjs';
 import { oneObject } from '../judge.mjs';
@@ -15,7 +15,7 @@ const KG = process.env.KG_DATA || path.resolve(HERE, '..', '..', 'knowledge', 'd
 let fails = 0, checks = 0;
 const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${extra}` : ''}`); } else console.log(`  [OK] ${what}`); };
 
-const T = fs.mkdtempSync(path.join(os.tmpdir(), 'judge-run-'));
+const T = mkTemp('judge-run-');
 process.env.AI_BRIDGE_HOME = T;
 fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({ aiPlayers: path.join(T, 'AIPlayers'), kgData: KG, promptSelect: false }));
 

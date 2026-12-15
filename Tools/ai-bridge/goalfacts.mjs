@@ -1,10 +1,12 @@
-// goalfacts.mjs — reads the mod's body.goal_facts v5 side value (Core/AIReportGoal.BridgeJson; never in the prompt):
-// the running goal (including slot), the last end (with pointer span, move_blocked, and items), stopped plan metadata,
-// active plan current step, first recent ended entry, last decision values, plan steps, latest order id, and host orders.
-//   {v:5,
+// goalfacts.mjs — reads the mod's body.goal_facts v6 side value (Core/AIReportGoal.BridgeJson; never in the prompt):
+// the running goal (including slot), the last end (with where, outcome, in_timeline, move_blocked, and items),
+// stopped plan metadata, all shown failure references, active plan current step, first recent ended entry,
+// last decision values, plan steps, latest order id, and host orders.
+//   {v:6,
 //    now:{do,item,count,mode,slot}|null,
-//    last:{do,item,mode,slot,answer_report,ptr_pre,ptr_post,move_blocked,items}|null,
-//    stopped:{at_do,at_item,answer_report,ptr_pre,ptr_post,move_blocked,items}|null,
+//    last:{do,item,mode,where,slot,outcome,in_timeline,answer_report,move_blocked,items}|null,
+//    stopped:{at_do,at_item,answer_report,move_blocked,items}|null,
+//    shown_fail_refs:[{id}],
 //    plan_now:{do,item}|null,
 //    recent_first:{do,item}|null,
 //    last_decision:{report,head,why}|null,
@@ -15,7 +17,7 @@
 
 import { readSide, markSide } from './sidefacts.mjs';
 
-export const GOAL_FACTS_V = 5;
+export const GOAL_FACTS_V = 6;
 
 const isStr = (x) => typeof x === 'string';
 const isInt = (x) => Number.isInteger(x);
@@ -25,6 +27,17 @@ const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
 const isNonEmptyStrList = (x) => Array.isArray(x) && x.every((s) => typeof s === 'string' && s.length > 0);
 const isNonNegIntList = (x) => Array.isArray(x) && x.every((n) => Number.isInteger(n) && n >= 0);
 const VALID_PLAN_AT = new Set(['next', 'left', 'held']);
+
+function parseFailRefs(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [], seen = new Set();
+  for (const item of raw) {
+    if (!isObj(item) || !Number.isSafeInteger(item.id) || item.id <= 0 || seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push({ id: item.id });
+  }
+  return out;
+}
 
 function readOptionalMaintFields(src, dst, allowRepairSlots) {
   if ('slots' in src && src.slots !== undefined) {
@@ -50,11 +63,14 @@ export function readGoalFacts(goalFacts) {
       if (!('now' in x) || (x.now !== null && (!isObj(x.now) || !isStr(x.now.do) || !isStr(x.now.item) || !isInt(x.now.count) || !isStr(x.now.mode) || !isInt(x.now.slot)))) {
         return { why: 'has no now' };
       }
-      if (!('last' in x) || (x.last !== null && (!isObj(x.last) || !isStr(x.last.do) || !isStr(x.last.item) || !isStr(x.last.mode) || !isInt(x.last.slot) || !isInt(x.last.answer_report) || !isStr(x.last.ptr_pre) || !isStr(x.last.ptr_post) || !isBool(x.last.move_blocked) || !isNonEmptyStrList(x.last.items)))) {
+      if (!('last' in x) || (x.last !== null && (!isObj(x.last) || !isStr(x.last.do) || !isStr(x.last.item) || !isStr(x.last.mode) || !isStr(x.last.where) || !isInt(x.last.slot) || !isStr(x.last.outcome) || !isBool(x.last.in_timeline) || !isInt(x.last.answer_report) || !isBool(x.last.move_blocked) || !isNonEmptyStrList(x.last.items)))) {
         return { why: 'has no last' };
       }
-      if (!('stopped' in x) || (x.stopped !== null && (!isObj(x.stopped) || !isStr(x.stopped.at_do) || !isStr(x.stopped.at_item) || !isInt(x.stopped.answer_report) || !isStr(x.stopped.ptr_pre) || !isStr(x.stopped.ptr_post) || !isBool(x.stopped.move_blocked) || !isNonEmptyStrList(x.stopped.items)))) {
+      if (!('stopped' in x) || (x.stopped !== null && (!isObj(x.stopped) || !isStr(x.stopped.at_do) || !isStr(x.stopped.at_item) || !isInt(x.stopped.answer_report) || !isBool(x.stopped.move_blocked) || !isNonEmptyStrList(x.stopped.items)))) {
         return { why: 'has invalid stopped' };
+      }
+      if (!Array.isArray(x.shown_fail_refs) || !x.shown_fail_refs.every((item) => isObj(item) && Number.isSafeInteger(item.id) && item.id > 0)) {
+        return { why: 'has invalid shown_fail_refs' };
       }
       if (!('plan_now' in x) || (x.plan_now !== null && (!isObj(x.plan_now) || !isStr(x.plan_now.do) || !isStr(x.plan_now.item)))) {
         return { why: 'has invalid plan_now' };
@@ -73,31 +89,35 @@ export function readGoalFacts(goalFacts) {
         ? { do: x.now.do, item: x.now.item, count: x.now.count, mode: x.now.mode, slot: x.now.slot }
         : null;
       if (now && !readOptionalMaintFields(x.now, now, true)) return { why: 'has no now' };
+      const lastFailRefs = x.last ? parseFailRefs(x.last.fail_refs) : [];
       const last = x.last
         ? {
             do: x.last.do,
             item: x.last.item,
             mode: x.last.mode,
+            where: x.last.where,
             slot: x.last.slot,
+            outcome: x.last.outcome,
+            in_timeline: x.last.in_timeline,
             answer_report: x.last.answer_report,
-            ptr_pre: x.last.ptr_pre,
-            ptr_post: x.last.ptr_post,
             move_blocked: x.last.move_blocked,
             items: [...x.last.items],
+            ...(lastFailRefs.length ? { fail_refs: lastFailRefs } : {}),
           }
         : null;
       if (last && !readOptionalMaintFields(x.last, last, false)) return { why: 'has no last' };
+      const stopFailRefs = x.stopped ? parseFailRefs(x.stopped.fail_refs) : [];
       const stopped = x.stopped
         ? {
             at_do: x.stopped.at_do,
             at_item: x.stopped.at_item,
             answer_report: x.stopped.answer_report,
-            ptr_pre: x.stopped.ptr_pre,
-            ptr_post: x.stopped.ptr_post,
             move_blocked: x.stopped.move_blocked,
             items: [...x.stopped.items],
+            ...(stopFailRefs.length ? { fail_refs: stopFailRefs } : {}),
           }
         : null;
+      const shown_fail_refs = parseFailRefs(x.shown_fail_refs);
       const plan_now = x.plan_now
         ? { do: x.plan_now.do, item: x.plan_now.item }
         : null;
@@ -153,7 +173,7 @@ export function readGoalFacts(goalFacts) {
         });
       }
 
-      return { value: { now, last, stopped, plan_now, recent_first, last_decision, plan, latest_order_id: x.latest_order_id, orders } };
+      return { value: { now, last, stopped, shown_fail_refs, plan_now, recent_first, last_decision, plan, latest_order_id: x.latest_order_id, orders } };
     },
   });
   return markSide('goal_facts', r.known
@@ -163,6 +183,7 @@ export function readGoalFacts(goalFacts) {
         now: null,
         last: null,
         stopped: null,
+        shown_fail_refs: [],
         plan_now: null,
         recent_first: null,
         last_decision: null,

@@ -58,12 +58,22 @@ if (process.argv.includes('--e2') && !e2Root) {
   const root = path.join(T, 'AIPlayers'), world = 'e'.repeat(32);
   makeWorld(root, world, game);
   const where = 'pot:CookingPot@3,-7', key = 'cook:HeartBerry', run = 's2.2';
-  const facility = [['goal_start', { key, source: 'llm:claude#8' }],
-    ['act', { v: 1, key, act: 'cook.put', res: 'fail', item: 'HeartBerry', step_item: 'HeartBerry', second: 'BombPepper',
+  const facility = [
+    ['goal_start', run, { key, source: 'llm:claude#8' }],
+    ['act', run, { v: 1, key, act: 'cook.put', res: 'fail', item: 'HeartBerry', step_item: 'HeartBerry', second: 'BombPepper',
       target: { type: 'pot', name: 'CookingPot', where }, tile: [3, -7], why_code: 'approach_no_path', why: '솥 접근', state: { way_id: 42, way_at: [3, -7] } }],
-    ['goal_end', { key, run, outcome: 'blocked', kind: 'cook', item: 'HeartBerry', acts: [{ act: 'cook.put', where, item: 'HeartBerry', ok: 0, fail: 1 }] }]];
-  fs.appendFileSync(path.join(root, world, 'claude', 'events.jsonl'), facility.map(([kind, d], i) =>
-    JSON.stringify({ id: 33 + i, world, char: 'claude', t: 1795303300 + i, play: 621 + i, sess: 's2', kind, run, src: 'game', ents: [], d })).join('\n') + '\n');
+    ['goal_end', run, { key, run, outcome: 'blocked', kind: 'cook', item: 'HeartBerry', acts: [{ act: 'cook.put', where, item: 'HeartBerry', ok: 0, fail: 1 }] }],
+    ['goal_start', 's2.3', { key: 'store', source: 'llm:claude#9' }],
+    ['act', 's2.3', { v: 1, key: 'store', act: 'store', res: 'fail', item: '', step_item: '',
+      target: { type: 'chest', name: 'chest', where: 'chest:42,10' }, tile: [42, 10], why_code: 'approach_no_path', why: '지목 상자 접근: 길 없음', state: { way_id: 51, way_at: [42, 10] } }],
+    ['goal_end', 's2.3', { key: 'store', run: 's2.3', outcome: 'blocked', kind: 'store', item: '', acts: [{ act: 'store', where: 'chest:42,10', item: '', ok: 0, fail: 1 }] }],
+    ['goal_start', 's2.4', { key: 'maintain', source: 'llm:claude#10' }],
+    ['act', 's2.4', { v: 1, key: 'maintain', act: 'maintain.repair', res: 'fail', item: '', step_item: '',
+      target: { type: 'station', name: 'SalvageAndRepairStation', where: 'station:SalvageAndRepairStation@-7,-3' }, tile: [-7, -3], why_code: 'approach_no_path', why: '정비 시설 접근: 길 없음', state: { way_id: 63, way_at: [-7, -3] } }],
+    ['goal_end', 's2.4', { key: 'maintain', run: 's2.4', outcome: 'blocked', kind: 'maintain', item: '', acts: [{ act: 'maintain.repair', where: 'station:SalvageAndRepairStation@-7,-3', item: '', ok: 1, fail: 1, tiles: [[-7, -3]] }] }],
+  ];
+  fs.appendFileSync(path.join(root, world, 'claude', 'events.jsonl'), facility.map(([kind, r, d], i) =>
+    JSON.stringify({ id: 33 + i, world, char: 'claude', t: 1795303300 + i, play: 621 + i, sess: 's2', kind, run: r, src: 'game', ents: [], d })).join('\n') + '\n');
   const db = path.join(T, 'memory.sqlite'), out = replayWorld(path.join(root, world), db);
   ok(/REPLAY OK/.test(out), 'the made-up world replayed into a new database (MemDbReplay: rotated file first, events in the file\'s order)', out.slice(0, 2000));
   const res = compareWorld({ root, world, dbFile: db, game, log: console.log, links: true });

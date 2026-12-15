@@ -100,7 +100,7 @@ public static partial class AIPlanner
             return;
         }
         AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: step {S.Plan.Index + 1}/{S.Plan.Count} '{st.Text}' starts{(S.Plan.IsFirst(st) ? " (done first while the smelting runs)" : "")}");
-        SetGoalFrom(server, player, st.Do, st.Item, st.GoalCount, S.Plan.Source, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder, st.CountIs, st.Slots, st.All);
+        SetGoalFrom(server, player, st, st.GoalCount, S.Plan.Source);
         ApplyStepExtras(st);
         if (S.Plan.IsFirst(st)) S.Plan.Interleave.Budget(true, now);   // 검수 G5: X's own clock starts now
     }

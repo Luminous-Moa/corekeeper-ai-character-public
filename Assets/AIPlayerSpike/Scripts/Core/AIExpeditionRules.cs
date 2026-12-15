@@ -355,11 +355,13 @@ public sealed class ExpeditionTarget
     public readonly int X, Y;
     public readonly object Source;
     public readonly IReadOnlyList<string> Yields;
-    public ExpeditionTarget(string key, string branch, string item, int x, int y, string description, object source = null, string sourceKind = "", IReadOnlyList<string> yields = null)
+    public readonly bool ToolShort;   // a wall the held tool cannot break (the choice's own estimate)
+    public ExpeditionTarget(string key, string branch, string item, int x, int y, string description, object source = null, string sourceKind = "", IReadOnlyList<string> yields = null, bool toolShort = false)
     {
         Key = key; Branch = branch; Item = item; X = x; Y = y; Description = description; Source = source;
         SourceKind = sourceKind ?? "";
         Yields = yields;
+        ToolShort = toolShort;
         Order = ((long)x - int.MinValue).ToString("X8") + ((long)y - int.MinValue).ToString("X8") + ":" + key;
     }
 }
@@ -377,6 +379,12 @@ public sealed class ExpeditionQuery
     // the goal targets this build left out as dead ends noted before it began, each with its part of the "갈 수 없는 대상" line, and
     // that line as the build said it (AIExpedition.ExcludedGoalNote; null: not said in this build)
     public List<(ExpeditionTarget Target, string Part)> LeftOut; public string LeftOutNote;
+    // one of the left-out goal targets is a wall the held tool cannot break
+    public bool LeftOutToolShort => LeftOut != null && LeftOut.Exists(p => p.Target.ToolShort);
+    // The label of a target whose choice has none of its own: its item and cell, and the tool-short words for such a wall.
+    public const string ToolShortWords = "도구 부족";
+    public static string StructLabel(string item, int x, int y, bool toolShort)
+        => $"{(string.IsNullOrEmpty(item) || item == "None" ? "대상" : item)} ({x},{y})" + (toolShort ? " " + ToolShortWords : "");
     // 3차 실기 t1415-1479 (A): targets whose way was already planned and found missing (the runtime's memory, keyed by the
     // stable candidate key) are left out, and the goal ways count only targets that may still be offered. null: nothing known.
     public Func<string, bool> Excluded;
@@ -466,11 +474,11 @@ public sealed class ExpeditionQuery
     {
         Owner = owner; World = world; GoalRevision = goalRevision;
     }
-    public void Add(string key, string branch, string item, int x, int y, string description, object source = null, string sourceKind = "", IReadOnlyList<string> yields = null)
+    public void Add(string key, string branch, string item, int x, int y, string description, object source = null, string sourceKind = "", IReadOnlyList<string> yields = null, bool toolShort = false)
     {
         if (string.IsNullOrEmpty(key)) throw new ArgumentException("A target needs its stable candidate key", nameof(key));
         if (branch != "gather" && branch != "travel") throw new ArgumentException("Unknown expedition branch", nameof(branch));
-        if (!targets.ContainsKey(key)) targets.Add(key, new ExpeditionTarget(key, branch, item ?? "", x, y, description ?? key, source, sourceKind, yields));
+        if (!targets.ContainsKey(key)) targets.Add(key, new ExpeditionTarget(key, branch, item ?? "", x, y, description ?? key, source, sourceKind, yields, toolShort));
     }
     public bool Contains(string key) => key != null && targets.ContainsKey(key);
     public ExpeditionTarget Find(string key) => key != null && targets.TryGetValue(key, out var t) ? t : null;

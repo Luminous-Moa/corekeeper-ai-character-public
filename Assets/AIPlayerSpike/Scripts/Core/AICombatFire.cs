@@ -449,7 +449,7 @@ public static class AICombatFire
         {
             if (hasMelee) { why = "melee"; return false; }
             stand = true;
-            if (v.phase == ChargePhase.Vulnerable && !WindowLeftOk(v.vulnLeft, d, P)) { why = "windowEnd"; return false; }   // R2 실기 결함 1
+            if (v.phase == ChargePhase.Vulnerable && v.capKnown && !WindowLeftOk(v.vulnLeft, d, P)) { why = "windowEnd"; return false; }   // R2 실기 결함 1
             if (!lineOpen) { why = "line"; return false; }
             if (d > shootMax) { why = "far"; return false; }
             return true;

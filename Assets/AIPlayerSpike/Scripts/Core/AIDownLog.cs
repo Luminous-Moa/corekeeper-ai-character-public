@@ -14,6 +14,7 @@ public sealed class DownEntry
     public string ReportLine = "";
     public bool HasExactUnix;
     public long Unix;
+    public long TimelineSeq;
     public string WallText = "";
     public string DisplayWallToken = "";
     public bool HasWall;
@@ -24,6 +25,7 @@ public sealed class DownEntry
     public string SpotZText = "";
     public string CauseText = "";
     public string Killer = "";
+    public string GoalText = "";
     public List<string> Enemies = new List<string>();
 }
 
@@ -35,6 +37,7 @@ public sealed class BuiltDown
     public string ChatLine = "";
     public string DiskLine = "";
     public string InfoCause = "";
+    public string GoalText = "";
     public List<string> Seen = new List<string>();
 }
 
@@ -106,7 +109,63 @@ public sealed class AIDownLog
             var one = new AIDownLog(null); one.Feed(t);
             string body = string.Join("\n", one._lines);
             if (body.Length > 0 && fileText.Contains(body)) continue;
+            if (fresh._open) { fresh._open = false; fresh._cr = false; }
             fresh.Feed(t); fresh.Bytes += AIRecordWriter.Utf8.GetByteCount(t);
+        }
+        var live = new List<DownEntry>();
+        for (int i = 0; i < _entries.Count; i++)
+        {
+            var e = _entries[i];
+            if (e != null && e.TimelineSeq > 0) live.Add(e);
+        }
+        if (live.Count > 0)
+        {
+            var matched = new bool[live.Count];
+            for (int i = 0; i < fresh._entries.Count; i++)
+            {
+                var fe = fresh._entries[i];
+                if (fe == null) continue;
+                int hit = -1;
+                for (int j = 0; j < live.Count; j++)
+                {
+                    if (!matched[j] && string.Equals(fe.RawLine, live[j].RawLine, StringComparison.Ordinal))
+                    {
+                        hit = j;
+                        break;
+                    }
+                }
+                if (hit < 0)
+                {
+                    for (int j = 0; j < live.Count; j++)
+                    {
+                        if (!matched[j] && !string.IsNullOrEmpty(live[j].RawLine)
+                            && fe.RawLine.EndsWith(live[j].RawLine, StringComparison.Ordinal))
+                        {
+                            hit = j;
+                            break;
+                        }
+                    }
+                }
+                if (hit >= 0)
+                {
+                    matched[hit] = true;
+                    fe.TimelineSeq = live[hit].TimelineSeq;
+                    if (!string.IsNullOrEmpty(live[hit].GoalText)) fe.GoalText = live[hit].GoalText;
+                }
+            }
+            // Assign monotonic IDs: past disk entries (TimelineSeq == 0) 1..K, then live session entries K+1..
+            long nextId = 0;
+            for (int i = 0; i < fresh._entries.Count; i++)
+            {
+                var fe = fresh._entries[i];
+                if (fe != null && fe.TimelineSeq <= 0) fe.Id = ++nextId;
+            }
+            for (int i = 0; i < fresh._entries.Count; i++)
+            {
+                var fe = fresh._entries[i];
+                if (fe != null && fe.TimelineSeq > 0) fe.Id = ++nextId;
+            }
+            fresh._entrySeq = nextId;
         }
         _lines.Clear(); _lines.AddRange(fresh._lines);
         _entries.Clear(); _entries.AddRange(fresh._entries);
@@ -170,6 +229,7 @@ public sealed class AIDownLog
         string rawLine = canExactUnix ? $"{rawBase}; unix: {unix}" : rawBase;
         string reportLine = FormatReportLine(when, true, sx, sz, px, pz, causeStr);
 
+        string capturedGoal = !string.IsNullOrEmpty(goalStr) && goalStr != AIDownCause.NoGoal ? goalStr : "";
         var enemies = EnemiesFromBy(by, nearStr);
         DownEntry entry = null;
         if (canExactUnix)
@@ -192,6 +252,7 @@ public sealed class AIDownLog
                 SpotZText = sz,
                 CauseText = causeStr,
                 Killer = ExtractKiller(reportLine),
+                GoalText = capturedGoal,
                 Enemies = enemies,
             };
         }
@@ -213,6 +274,7 @@ public sealed class AIDownLog
             ChatLine = $"AI 쓰러짐 #{downs}: ({x.ToString("F0", CultureInfo.InvariantCulture)},{z.ToString("F0", CultureInfo.InvariantCulture)}), {causeStr}",
             DiskLine = rawLine + "\n",
             InfoCause = $"{when} ({sx},{sz}) {causeStr}",
+            GoalText = capturedGoal,
             Seen = seen,
         };
     }
@@ -249,22 +311,50 @@ public sealed class AIDownLog
     }
 
     public long Add(string text, AIRecordWriter writer, Action<string> log = null)
-        => Add(null, text, writer, log);
+        => Add(null, text, writer, out _, log, 0);
 
     public long Add(DownEntry entry, string text, AIRecordWriter writer, Action<string> log = null)
+        => Add(entry, text, writer, out _, log, 0);
+
+    public long Add(DownEntry entry, string text, AIRecordWriter writer, out long downId, Action<string> log = null, long timelineSeq = 0, string goalText = null)
     {
         text = text ?? "";
         byte[] bytes = AIRecordWriter.Utf8.GetBytes(text);
         string back = AIRecordWriter.Utf8.GetString(bytes);
+        string resolvedGoal = !string.IsNullOrEmpty(goalText) ? goalText : (entry?.GoalText ?? "");
         if (entry != null && !_open && !_cr && string.Equals(back, text, StringComparison.Ordinal) && TryStripSingleLine(back, out string stripped))
         {
             _lines.Add(stripped);
-            _entries.Add(CloneEntry(entry, ++_entrySeq, stripped));
+            var added = CloneEntry(entry, ++_entrySeq, stripped);
+            if (timelineSeq > 0) added.TimelineSeq = timelineSeq;
+            if (!string.IsNullOrEmpty(resolvedGoal)) added.GoalText = resolvedGoal;
+            downId = added.Id;
+            _entries.Add(added);
             _counts = null;
         }
         else
         {
+            int before = _entries.Count;
+            bool wasOpen = _open;
+            DownEntry openPrev = wasOpen && before > 0 ? _entries[before - 1] : null;
+            downId = 0;
             Feed(back);
+            int startIdx = wasOpen ? Math.Max(0, before - 1) : before;
+            for (int i = startIdx; i < _entries.Count; i++)
+            {
+                var e = _entries[i];
+                if (e == null) continue;
+                if (wasOpen && i == before - 1 && openPrev != null && openPrev.TimelineSeq > 0)
+                {
+                    e.Id = openPrev.Id;
+                    e.TimelineSeq = openPrev.TimelineSeq;
+                    if (!string.IsNullOrEmpty(openPrev.GoalText)) e.GoalText = openPrev.GoalText;
+                    continue;
+                }
+                if (timelineSeq > 0) e.TimelineSeq = timelineSeq;
+                if (!string.IsNullOrEmpty(resolvedGoal) && string.IsNullOrEmpty(e.GoalText)) e.GoalText = resolvedGoal;
+                if (e.IsReportable) downId = e.Id;
+            }
         }
         Bytes += bytes.Length;
         if (!Loaded) _sinceFail.Add(back);
@@ -498,6 +588,7 @@ public sealed class AIDownLog
             RawLine = rawLine ?? "",
             HasExactUnix = src.HasExactUnix,
             Unix = src.Unix,
+            TimelineSeq = src.TimelineSeq,
             WallText = src.WallText ?? "",
             DisplayWallToken = src.DisplayWallToken ?? "",
             HasWall = src.HasWall,
@@ -509,6 +600,7 @@ public sealed class AIDownLog
             SpotZText = src.SpotZText ?? "",
             CauseText = src.CauseText ?? "",
             Killer = src.Killer ?? "",
+            GoalText = src.GoalText ?? "",
             Enemies = src.Enemies != null ? new List<string>(src.Enemies) : new List<string>(),
         };
         copy.ReportLine = copy.IsReportable ? FormatReportLine(copy) : "";

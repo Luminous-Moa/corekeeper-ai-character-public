@@ -346,6 +346,8 @@ public struct CombatThreatInfo
     public float JumpTell;       // 검수 1 I1: the jump attack's wind-up (the kind profile; 0 not read) — a wind-up within the jump body's stop is not taken
     // Straight-line ranged shooter flag: true when the game-facts shot is straight and this entity's range state matches.
     public bool RangeKnown;
+    public int ObjectId;
+    public bool BossAllowed;
 }
 
 // What the brain reads for one hook frame.
@@ -389,6 +391,7 @@ public struct CombatObserved
     // way to run was planned), else the 'cannot flee' answer (FightOn / Hold / FleeRetry — never a release)
     public bool LeaveNow; public string LeaveWhy; public bool LeaveBoss; public CombatHandAnswer LeaveAnswer;
     public bool RetreatToEnd;                  // 3.5.1-6: this flight is the third from the same enemy within 60 s — to the retreat point
+    public bool BossAllowed;
 }
 public struct CombatHookOut
 {
@@ -579,6 +582,9 @@ public sealed class CombatScriptState : StepScriptState
     public bool BossBlockedReported;
     public float BossFleeStartAt = -1f;
     public int BossFleeRetryFails;
+    public bool BossAllowed;
+    public float BossAllowGraceUntil = -1f;
+    public readonly BossMemory BossBody = new BossMemory();
     public int WeaponSlot => Ranged ? RangedSlot : MeleeSlot;          // the slot the body holds
     public bool HasArm => Ranged ? RangedSlot >= 0 : MeleeSlot >= 0;   // a weapon to fight on with (the 'cannot flee' answer)
 
@@ -609,6 +615,7 @@ public sealed class CombatScriptState : StepScriptState
         EngageStartedAt = -1f; EngageClockPending = false; TakeFoes.Clear(); NewFoeOneHitDown = false; GuardOnly = false; GuardTarget = CombatEntityKey.Null; GuardBaseWallsDug = 0; GuardBaseWallsReserved = 0; MinHoldLogAt = -99f;
         NoThreatOnly = false; NoThreatPromoting = false; EmergencyCooldownUntil = -1f; EmergencyStopped = false; EmergencyReported = false; AttackSkillCleanSince = -1f;
         BossBlockedReported = false; BossFleeStartAt = -1f; BossFleeRetryFails = 0;
+        BossAllowed = false; BossAllowGraceUntil = -1f; BossBody.Reset();
         return true;
     }
 
@@ -653,6 +660,7 @@ public sealed class CombatScriptState : StepScriptState
         GuardOnly = false; GuardTarget = CombatEntityKey.Null;
         EngageStartedAt = -1f; EngageClockPending = false; TakeFoes.Clear(); NewFoeOneHitDown = false;
         NoThreatOnly = false; NoThreatPromoting = false; BossFleeStartAt = -1f; BossFleeRetryFails = 0;
+        BossAllowed = false; BossAllowGraceUntil = -1f;
         ObserveOwed = true; LeaveAsk = true; EndedByEscape = true; EscapedAt = now;
         Count("escapeEnd");
     }
@@ -884,7 +892,12 @@ public static class AICombatScript
             why = others > 0 ? $"나를 노리는 위협 0(다른 위협 {others}: 호스트·동료를 노리거나 아직 나를 안 노림)" : "위협 적 0(맞아서 켜진 싸움)";
             return CombatSafety.NotYet;
         }
-        if (n >= 2) { why = $"나를 노리는 위협 {n}"; return CombatSafety.ManyThreats; }
+        if (n >= 2)
+        {
+            if (AICombatBoss.AllBossesAllowed(mine)) return CombatSafety.Ok;
+            why = $"나를 노리는 위협 {n}";
+            return CombatSafety.ManyThreats;
+        }
         foreach (var t in mine) if (!KindOk(t, out var bad, out why)) return bad;
         return CombatSafety.Ok;
     }
@@ -892,6 +905,7 @@ public static class AICombatScript
     public static bool KindOk(in CombatThreatInfo t, out CombatSafety bad, out string why)
     {
         why = ""; bad = CombatSafety.Ok;
+        if (t.Boss && t.BossAllowed) return true;
         if (!t.Known) { why = $"{t.Name}: 공격 종류를 읽지 못함"; bad = CombatSafety.UnknownKind; return false; }
         if (t.Facts != GameFactsHit.Found) { why = $"{t.Name}: 자료에 {(t.Facts == GameFactsHit.Ambiguous ? "원본이 여러 개" : "없음")}(모름 = 안 맡음)"; bad = CombatSafety.Unsupported; return false; }
         if (CommitOk(t)) return true;   // 2d-1a (design-2d.md 4.7): the charge body's kind, charge only
@@ -1018,10 +1032,16 @@ public static class AICombatScript
             // Boss joins a fight in charge (including while already fleeing/retrying): promote once to boss flight without clobbering an existing boss retry clock.
             else if (!taking && ob.LeaveNow && ob.LeaveBoss && !st.SafetyHeld)
             {
+                if (st.BossAllowed && !st.BossFlee && i.Now < st.BossAllowGraceUntil)
+                {
+                    o.Handled = true;
+                    o.Note = "boss allow grace active";
+                    return o;
+                }
                 if (!st.BossFlee)
                 {
                     st.FleeHealth = false; st.FleeWhy = ob.LeaveWhy ?? ""; st.FleeFightOn = false; st.EngageRule = "boss:leave"; st.LeaveRule = "boss:leave";
-                    st.LeaveTaken = true; st.BossFlee = true; st.BossFlees++; o.LeaveTake = true;
+                    st.LeaveTaken = true; st.BossFlee = true; st.BossAllowed = false; st.BossAllowGraceUntil = -1f; st.BossFlees++; o.LeaveTake = true;
                     st.Category = ob.Category == CombatFightCategory.SlimeBoss ? CombatFightCategory.SlimeBoss : CombatFightCategory.Boss;
                     if (!st.Fleeing && !st.FleeOrder)
                     {
@@ -1049,7 +1069,24 @@ public static class AICombatScript
                     }
                 }
             }
-            if (!taking && !leaveTake && ob.Safety == CombatSafety.Ok && !st.SafetyHeld && !st.Fleeing && !st.FleeOrder) CategoryShift(st, cat, i.Now, i.Dodging, P, ref o);
+            if (!taking && !leaveTake && ob.Safety == CombatSafety.Ok && !st.SafetyHeld && !st.Fleeing && !st.FleeOrder)
+            {
+                if (ob.BossAllowed && !st.BossFlee)
+                {
+                    st.BossAllowed = true;
+                    st.BossAllowGraceUntil = i.Now + 5f;
+                }
+                else if (st.BossAllowed && !st.BossFlee && i.Now < st.BossAllowGraceUntil)
+                {
+                    st.BossAllowed = true;
+                }
+                else
+                {
+                    st.BossAllowed = false;
+                    st.BossAllowGraceUntil = -1f;
+                }
+                CategoryShift(st, cat, i.Now, i.Dodging, P, ref o);
+            }
             if (leaveTake)
             {
                 st.FleeHealth = !ob.LeaveBoss; st.FleeWhy = ob.LeaveWhy ?? ""; st.FleeFightOn = false;
@@ -1091,6 +1128,8 @@ public static class AICombatScript
             st.FleeRetry = answered && obAnswer == CombatHandAnswer.FleeRetry; if (st.FleeRetry) { st.FleeRetryAt = i.Now; st.FleeRetryTries = 0; st.FleeRetries++; }
             st.RetreatToEnd = ob.RetreatToEnd && (st.FleeOrder || st.FleeRetry);
             if (leaveTake) { st.LeaveTaken = true; st.BossFlee = ob.LeaveBoss; if (ob.LeaveBoss) st.BossFlees++; else st.LeaveHelds++; o.LeaveTake = true; }
+            st.BossAllowed = ob.BossAllowed && !leaveTake && !st.BossFlee;
+            st.BossAllowGraceUntil = st.BossAllowed ? i.Now + 5f : -1f;
             st.LeaveAsk = false;
         }
         else if (!i.SkillMine)

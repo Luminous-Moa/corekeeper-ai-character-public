@@ -902,7 +902,7 @@ namespace WayChoicesSceneNS
     public struct Tile2 { public int x, y; public Tile2(int x, int y) { this.x = x; this.y = y; } }
     public class AICandidate
     {
-        public string kind, key, desc, actionMode, targetLabel;
+        public string kind, key, actionMode, targetLabel;
         public bool hasTile;
         public Tile2 tile;
         public int[] exploreMouth;
@@ -933,97 +933,92 @@ namespace WayChoicesSceneNS
             dead.Words = ""막다른 길"";
             var list1 = new List<AsmCand>
             {
-                new AsmCand { kind = ""explore"", key = ""goto:19,-3"", hasTile = true, tx = 19, ty = -3, desc = ""탐험"" }
+                new AsmCand { kind = ""explore"", key = ""goto:19,-3"", hasTile = true, tx = 19, ty = -3 }
             };
-            var left = new List<(string key, float t)>();
-            var skip1 = AIWayLayer.Choices.Mark(list1, decides: false, tnow: 10f, left, out var keys1);
+            var skip1 = AIWayLayer.Choices.Mark(list1, decides: false, out var keys1);
             bool exitOk = list1.Count == 0 && skip1.Count == 1 && skip1[0].StartsWith(""출구 (19,-3): 막다른 길"") && keys1.Count == 1 && keys1[0] == ""goto:19,-3"";
 
-            // 2. A script keeps the candidate and the failure note.
+            // 2. A script keeps the candidate.
             var list2 = new List<AsmCand>
             {
-                new AsmCand { kind = ""explore"", key = ""goto:19,-3"", hasTile = true, tx = 19, ty = -3, desc = ""탐험"" }
+                new AsmCand { kind = ""explore"", key = ""goto:19,-3"", hasTile = true, tx = 19, ty = -3 }
             };
-            var skip2 = AIWayLayer.Choices.Mark(list2, decides: true, tnow: 10f, left, out var keys2);
+            var skip2 = AIWayLayer.Choices.Mark(list2, decides: true, out var keys2);
             bool heldOk = list2.Count == 1 && skip2.Count == 0 && keys2.Count == 0
-                && list2[0].key == ""goto:19,-3"" && list2[0].desc.Contains(""막다른 길"");
+                && list2[0].key == ""goto:19,-3"";
 
-            // 3. DesignatedNoSkip: PlanNone tile with noSkip=true stays with ChoiceNote; positive control noSkip=false is skipped
+            // 3. DesignatedNoSkip: PlanNone tile with noSkip=true stays; positive control noSkip=false is skipped
             m.NotePlanNone(w, 5, 5, ""길 없음"", ""dig:5,5"", null, true, 1);
             var listNoSkip = new List<AsmCand>
             {
-                new AsmCand { kind = ""dig"", key = ""dig:5,5"", hasTile = true, tx = 5, ty = 5, noSkip = true, desc = ""파기"" }
+                new AsmCand { kind = ""dig"", key = ""dig:5,5"", hasTile = true, tx = 5, ty = 5, noSkip = true }
             };
-            var skipNoSkip = AIWayLayer.Choices.Mark(listNoSkip, decides: false, tnow: 10f, left, out _);
-            bool noSkipOk = listNoSkip.Count == 1 && skipNoSkip.Count == 0 && listNoSkip[0].desc.Contains(""길 없음"");
+            var skipNoSkip = AIWayLayer.Choices.Mark(listNoSkip, decides: false, out _);
+            bool noSkipOk = listNoSkip.Count == 1 && skipNoSkip.Count == 0 && listNoSkip[0].key == ""dig:5,5"";
 
             var listCtrl = new List<AsmCand>
             {
-                new AsmCand { kind = ""dig"", key = ""dig:5,5"", hasTile = true, tx = 5, ty = 5, noSkip = false, desc = ""파기"" }
+                new AsmCand { kind = ""dig"", key = ""dig:5,5"", hasTile = true, tx = 5, ty = 5, noSkip = false }
             };
-            var skipCtrl = AIWayLayer.Choices.Mark(listCtrl, decides: false, tnow: 10f, left, out _);
+            var skipCtrl = AIWayLayer.Choices.Mark(listCtrl, decides: false, out _);
             bool ctrlOk = listCtrl.Count == 0 && skipCtrl.Count == 1;
 
-            // 4. ErrandChestTile + NamedNote: chest errand key without hasTile resolves chest tile (2,-12)
+            // 4. ErrandChestTile + AskNamed: chest errand key without hasTile resolves chest tile (2,-12); named: kept with its record
             m.Note(WayPlace.Tile(2, -12), WayReason.Failed, ""k"", new WayEvidence { Blocks = ""벽 막힘"" }, WayNotes.ActOther, ""실패"", w.Now, w.Unix);
-            string namedNote = AIWayLayer.Choices.NamedNote(""inventory"", ""inventory:errand_take:2,-12:7:0:18:5"");
-            bool errandOk = namedNote.Contains(""벽 막힘"");
+            var namedVerdict = AIWayLayer.Choices.AskNamed(""inventory"", ""inventory:errand_take:2,-12:7:0:18:5"");
+            bool errandOk = namedVerdict.Kind == WayVerdictKind.UseWithFact && namedVerdict.Rec != null && namedVerdict.Rec.Ev.Blocks == ""벽 막힘"";
 
-            // 5. Appended travel rows and original rows both keep their own failure notes.
-            var s5Asm = new List<AsmCand> { new AsmCand { kind = ""dig"", key = ""dig:5,5"", hasTile = true, tx = 5, ty = 5, desc = ""파기"" } };
-            AIWayLayer.Choices.Mark(s5Asm, decides: true, tnow: 10f, left, out _);
+            // 5. Appended travel rows and original rows are both kept for a script.
+            var s5Asm = new List<AsmCand> { new AsmCand { kind = ""dig"", key = ""dig:5,5"", hasTile = true, tx = 5, ty = 5 } };
+            AIWayLayer.Choices.Mark(s5Asm, decides: true, out _);
             var s5Cands = new List<AICandidate>
             {
-                new AICandidate { kind = ""dig"", key = ""dig:5,5"", hasTile = true, tile = new Tile2(5, 5), desc = s5Asm[0].desc },
-                new AICandidate { kind = ""explore"", key = ""travel:area:1:19,-3"", hasTile = true, tile = new Tile2(19, -3), desc = ""출구"" }
+                new AICandidate { kind = ""dig"", key = ""dig:5,5"", hasTile = true, tile = new Tile2(5, 5) },
+                new AICandidate { kind = ""explore"", key = ""travel:area:1:19,-3"", hasTile = true, tile = new Tile2(19, -3) }
             };
-            var s5Skip = AIWayLayer.Choices.MarkAdded(s5Cands, fromIndex: 1, decides: true, tnow: 10f, left);
-            bool s5Ok = s5Skip.Count == 0 && s5Cands.Count == 2
-                && s5Cands[0].key == ""dig:5,5"" && s5Cands[0].desc == s5Asm[0].desc && s5Cands[0].desc.Contains(""길 없음"")
-                && s5Cands[1].key == ""travel:area:1:19,-3"" && s5Cands[1].desc.Contains(""막다른 길"");
+            var s5Skip = AIWayLayer.Choices.MarkAdded(s5Cands, fromIndex: 1, decides: true);
+            bool s5Ok = s5Skip.Count == 0 && s5Cands.Count == 2 && s5Asm.Count == 1
+                && s5Cands[0].key == ""dig:5,5""
+                && s5Cands[1].key == ""travel:area:1:19,-3"";
 
-            // 6. Original-key failure (1st fact, 2nd skip) and multi-cell mouth (2nd cell matches, opposite dir does not)
+            // 6. Original-key failure (1st kept, 2nd skip) and multi-cell mouth (2nd cell matches, opposite dir does not)
             string kOrig = ""travel:area:7:30,0"";
             m.Note(WayPlace.Choice(WayNotes.ChoiceKey(kOrig), (30, 0)), WayReason.Failed, ""s"", new WayEvidence { Blocks = ""원래키막힘"" }, WayNotes.ActOther, ""실패"", w.Now, w.Unix);
-            var s6Once = new List<AICandidate> { new AICandidate { kind = ""explore"", key = kOrig, hasTile = true, tile = new Tile2(30, 0), desc = ""출구"" } };
-            var s6Skip1 = AIWayLayer.Choices.MarkAdded(s6Once, 0, decides: false, tnow: 10f, left);
-            bool s6OnceOk = s6Skip1.Count == 0 && s6Once.Count == 1 && s6Once[0].desc.Contains(""원래키막힘"") && s6Once[0].desc.Contains(""실패 1회"");
+            var s6Once = new List<AICandidate> { new AICandidate { kind = ""explore"", key = kOrig, hasTile = true, tile = new Tile2(30, 0) } };
+            var s6Skip1 = AIWayLayer.Choices.MarkAdded(s6Once, 0, decides: false);
+            bool s6OnceOk = s6Skip1.Count == 0 && s6Once.Count == 1 && s6Once[0].key == kOrig;
             m.Note(WayPlace.Choice(WayNotes.ChoiceKey(kOrig), (30, 0)), WayReason.Failed, ""s"", new WayEvidence { Blocks = ""원래키막힘"" }, WayNotes.ActOther, ""실패"", w.Now + 1f, w.Unix + 1);
-            var s6Twice = new List<AICandidate> { new AICandidate { kind = ""explore"", key = kOrig, hasTile = true, tile = new Tile2(30, 0), desc = ""출구"" } };
-            var s6Skip2 = AIWayLayer.Choices.MarkAdded(s6Twice, 0, decides: false, tnow: 10f, left);
+            var s6Twice = new List<AICandidate> { new AICandidate { kind = ""explore"", key = kOrig, hasTile = true, tile = new Tile2(30, 0) } };
+            var s6Skip2 = AIWayLayer.Choices.MarkAdded(s6Twice, 0, decides: false);
             bool s6TwiceOk = s6Skip2.Count == 1 && s6Twice.Count == 0;
             var dm = m.Note(WayPlace.Exit(new[] { (40, 2, 0) }), WayReason.DeadEnd, """", new WayEvidence { Blocks = ""동쪽막다른길"" }, WayNotes.ActOther, ""동쪽막다른길"", w.Now, w.Unix);
             dm.Words = ""동쪽막다른길"";
             var s6Mouth = new List<AICandidate>
             {
-                new AICandidate { kind = ""explore"", key = ""travel:area:8:40,1"", hasTile = true, tile = new Tile2(40, 1), exploreMouth = new[] { 40, 1, 0, 40, 2, 0 }, desc = ""동"" },
-                new AICandidate { kind = ""explore"", key = ""travel:area:8:40,1:w"", hasTile = true, tile = new Tile2(40, 1), exploreMouth = new[] { 40, 1, 1, 40, 2, 1 }, desc = ""서"" }
+                new AICandidate { kind = ""explore"", key = ""travel:area:8:40,1"", hasTile = true, tile = new Tile2(40, 1), exploreMouth = new[] { 40, 1, 0, 40, 2, 0 } },
+                new AICandidate { kind = ""explore"", key = ""travel:area:8:40,1:w"", hasTile = true, tile = new Tile2(40, 1), exploreMouth = new[] { 40, 1, 1, 40, 2, 1 } }
             };
-            var s6MouthSkip = AIWayLayer.Choices.MarkAdded(s6Mouth, 0, decides: false, tnow: 10f, left);
+            var s6MouthSkip = AIWayLayer.Choices.MarkAdded(s6Mouth, 0, decides: false);
             bool s6MouthOk = s6MouthSkip.Count == 1 && s6Mouth.Count == 1 && s6Mouth[0].key == ""travel:area:8:40,1:w"";
             bool s6Ok = s6OnceOk && s6TwiceOk && s6MouthOk;
 
-            // 7. decides=true no double-skip and 3s LeftNote applies only to fromIndex..end without duplicating earlier items
-            var left7 = new List<(string key, float t)> { (""dig:99,99"", 9.0f), (""travel:area:9:50,0"", 8.8f) };
-            string prevDesc = ""앞"" + AICandidateAssembler.LeftNote(""dig"", ""dig:99,99"", 10f, left7);
+            // 7. decides=true: no row from fromIndex on is skipped
             var s7 = new List<AICandidate>
             {
-                new AICandidate { kind = ""dig"", key = ""dig:99,99"", hasTile = true, tile = new Tile2(99, 99), desc = prevDesc },
-                new AICandidate { kind = ""explore"", key = ""travel:area:9:50,0"", hasTile = true, tile = new Tile2(50, 0), desc = ""출구50"" },
-                new AICandidate { kind = ""explore"", key = ""travel:area:9:19,-3"", hasTile = true, tile = new Tile2(19, -3), desc = ""출구19"" }
+                new AICandidate { kind = ""dig"", key = ""dig:99,99"", hasTile = true, tile = new Tile2(99, 99) },
+                new AICandidate { kind = ""explore"", key = ""travel:area:9:50,0"", hasTile = true, tile = new Tile2(50, 0) },
+                new AICandidate { kind = ""explore"", key = ""travel:area:9:19,-3"", hasTile = true, tile = new Tile2(19, -3) }
             };
-            var s7Skip = AIWayLayer.Choices.MarkAdded(s7, fromIndex: 1, decides: true, tnow: 10f, left7);
-            bool s7PrevUntouched = s7[0].desc == prevDesc;
-            bool s7LeftOnce = s7[1].desc.Contains(""1.2초 전에 하다가 그만둔 것"") && s7[1].desc.IndexOf(""그만둔 것"", StringComparison.Ordinal) == s7[1].desc.LastIndexOf(""그만둔 것"", StringComparison.Ordinal);
-            bool s7Ok = s7Skip.Count == 0 && s7PrevUntouched && s7LeftOnce && s7.Count == 3
-                && s7[2].key == ""travel:area:9:19,-3"" && s7[2].desc.Contains(""막다른 길"");
+            var s7Skip = AIWayLayer.Choices.MarkAdded(s7, fromIndex: 1, decides: true);
+            bool s7Ok = s7Skip.Count == 0 && s7.Count == 3 && s7[0].key == ""dig:99,99"" && s7[1].key == ""travel:area:9:50,0""
+                && s7[2].key == ""travel:area:9:19,-3"";
 
             if (!exitOk || !heldOk || !noSkipOk || !ctrlOk || !errandOk || !s5Ok || !s6Ok || !s7Ok)
             {
                 detail = $""exit={exitOk} held={heldOk} noSkip={noSkipOk} ctrl={ctrlOk} errand={errandOk} s5={s5Ok} s6={s6Ok}({s6OnceOk}/{s6TwiceOk}/{s6MouthOk}) s7={s7Ok}"";
                 return false;
             }
-            detail = ""ExitLeftOut+ScriptBuild+DesignatedNoSkip(+ctrl)+ErrandNamedNote+MarkAdded(Key/Mouth/LeftNote)"";
+            detail = ""ExitLeftOut+ScriptBuild+DesignatedNoSkip(+ctrl)+ErrandAskNamed+MarkAdded(Key/Mouth/Script)"";
             return true;
         }
     }

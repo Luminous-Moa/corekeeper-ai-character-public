@@ -418,7 +418,7 @@ public sealed class TileFailures
 public sealed class FailureGroup
 {
     public string GroupKey, Skill, Reason, Goal; public int Count, ExtraTargets; public float FirstAt, LastAt; internal long LastSeq;
-    public long FirstUnix, LastUnix; public int GoalRev;
+    public long FirstUnix, LastUnix, TimelineSeq; public int GoalRev;
     public readonly List<string> Targets = new List<string>();
     private readonly HashSet<string> _seenTargets = new HashSet<string>(StringComparer.Ordinal);
     internal void Target(string target) { if (string.IsNullOrEmpty(target) || _seenTargets.Contains(target) || _seenTargets.Count >= AIFailureText.MaxTrackedTargets) return; _seenTargets.Add(target); if (Targets.Count < AIFailureText.MaxTargets) Targets.Add(target); else ExtraTargets++; }
@@ -426,6 +426,7 @@ public sealed class FailureGroup
     {
         Count += other.Count; FirstAt = Math.Min(FirstAt, other.FirstAt);
         if (other.FirstUnix > 0 && (FirstUnix <= 0 || other.FirstUnix < FirstUnix)) FirstUnix = other.FirstUnix;
+        if (other.TimelineSeq > TimelineSeq) TimelineSeq = other.TimelineSeq;
         if (other.LastAt > LastAt || (other.LastAt == LastAt && other.LastSeq >= LastSeq))
         {
             LastAt = other.LastAt; LastSeq = other.LastSeq; Reason = other.Reason; Goal = other.Goal;
@@ -434,7 +435,7 @@ public sealed class FailureGroup
         }
         foreach (string target in other._seenTargets) Target(target);
     }
-    internal FailureGroup Copy() { var g = new FailureGroup { GroupKey = GroupKey, Skill = Skill, Reason = Reason, Goal = Goal, Count = Count, FirstAt = FirstAt, LastAt = LastAt, LastSeq = LastSeq, FirstUnix = FirstUnix, LastUnix = LastUnix, GoalRev = GoalRev, ExtraTargets = ExtraTargets }; g.Targets.AddRange(Targets); foreach (string t in _seenTargets) g._seenTargets.Add(t); return g; }
+    internal FailureGroup Copy() { var g = new FailureGroup { GroupKey = GroupKey, Skill = Skill, Reason = Reason, Goal = Goal, Count = Count, FirstAt = FirstAt, LastAt = LastAt, LastSeq = LastSeq, FirstUnix = FirstUnix, LastUnix = LastUnix, TimelineSeq = TimelineSeq, GoalRev = GoalRev, ExtraTargets = ExtraTargets }; g.Targets.AddRange(Targets); foreach (string t in _seenTargets) g._seenTargets.Add(t); return g; }
 }
 
 public sealed class FailureGroupFact
@@ -454,6 +455,7 @@ public sealed class FailureGroupFact
     public long FirstUnix { get; }
     public long LastUnix { get; }
     public int GoalRev { get; }
+    public long TimelineSeq { get; }
 
     public FailureGroupFact(
         string groupKey,
@@ -468,7 +470,8 @@ public sealed class FailureGroupFact
         long lastSeq,
         long firstUnix = 0,
         long lastUnix = 0,
-        int goalRev = 0)
+        int goalRev = 0,
+        long timelineSeq = 0)
     {
         GroupKey = groupKey ?? "";
         Skill = skill ?? "";
@@ -492,6 +495,7 @@ public sealed class FailureGroupFact
         FirstUnix = firstUnix;
         LastUnix = lastUnix;
         GoalRev = goalRev;
+        TimelineSeq = timelineSeq;
     }
 
     public static FailureGroupFact FromGroup(FailureGroup g)
@@ -499,7 +503,7 @@ public sealed class FailureGroupFact
             g.GroupKey, g.Skill, g.Count, g.Reason,
             g.Targets, g.ExtraTargets, g.Goal,
             g.FirstAt, g.LastAt, g.LastSeq,
-            g.FirstUnix, g.LastUnix, g.GoalRev);
+            g.FirstUnix, g.LastUnix, g.GoalRev, g.TimelineSeq);
 }
 
 public sealed class ReportFailuresFacts
@@ -549,7 +553,7 @@ public sealed class FailureReportBuffer
         else if (overflow.Count < 512) overflow.Add(key, count);
         else extraCount += count;
     }
-    public void AddStructured(string skill, string normalizedKey, string reasonShape, string reason, IReadOnlyList<string> targets, string goal, float now, long unix = 0, int goalRev = 0)
+    public void AddStructured(string skill, string normalizedKey, string reasonShape, string reason, IReadOnlyList<string> targets, string goal, float now, long unix = 0, int goalRev = 0, long timelineSeq = 0)
     {
         string groupKey = (skill ?? "") + "|" + (normalizedKey ?? "") + "|" + (reasonShape ?? "");
         if (!_pending.TryGetValue(groupKey, out var g))
@@ -565,6 +569,7 @@ public sealed class FailureReportBuffer
         g.Count++; g.LastAt = now; g.LastSeq = ++_seq; g.Reason = AIFailureText.CleanReason(reason); g.Goal = goal ?? "";
         if (unix > 0) g.LastUnix = unix;
         if (goalRev > 0) g.GoalRev = goalRev;
+        if (timelineSeq > g.TimelineSeq) g.TimelineSeq = timelineSeq;
         if (targets != null)
             for (int i = 0; i < targets.Count; i++) g.Target(targets[i]);
     }

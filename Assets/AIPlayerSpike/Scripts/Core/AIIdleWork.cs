@@ -12,7 +12,9 @@
 //   an answer with set or hold ends it at once (the new plan / the hold wins); keep and ask leave it going.
 //   공용생활 (share-design-craft-review R3 2b): inside the base the owed deposit (the 공용 ledger's store steps, AIShare.DepositSteps)
 //     goes first — what is in the bag of another's share goes to the shared chest; one that failed rests
-// Lines: "IDLE inbase=<y|n> by=base action=<wait|gather|deposit|tidy|sort> <item>".
+//   the base quick stack (Core/AIQuickStackRules.cs): a round that runs stands before everything in the base; a new one is asked
+//     after the owed deposit and before the tidy's walks (two or more tidy rows)
+// Lines: "IDLE inbase=<y|n> by=base action=<wait|gather|deposit|quickstack|tidy|sort> <item>".
 using System;
 using System.Collections.Generic;
 
@@ -84,6 +86,10 @@ public sealed class IdleFacts
     // the way or a trigger waiting, or a tidy errand in flight — no tidy starts then (검수 A1)
     public IList<(string item, int count, string where)> Tidy = new List<(string, int, string)>();
     public bool TidyBusy;
+    // the base quick stack (Core/AIQuickStackRules.cs): Busy — a round runs (locks, the press, the landing, the unlock): it stands where
+    // it is; Ready — asked only when nothing comes before it and two or more tidy rows are left: this look may start a round
+    public bool QuickStackBusy;
+    public Func<bool> QuickStackReady;
 }
 
 // 상자분류정리 K7: one take of the sort — Count of Item out of the chest From (its where, chest:x,y), for the role chest To
@@ -94,7 +100,7 @@ public sealed class IdleSortPick { public string Item = "", From = "", To = ""; 
 public sealed class IdleDecision
 {
     public bool InBase; public string By = "";
-    public string Action = "wait";                 // wait | gather | deposit | tidy | sort | keep (what it started goes on)
+    public string Action = "wait";                 // wait | gather | deposit | tidy | sort | quickstack | keep (what it started goes on)
     public int Row = -1; public string Item = "";
     public int DepositCount; public string DepositWhere = "";   // 공용생활 R3 2b: the deposit's count and chest
     public IdleSortPick Sort;                      // 상자분류정리 K7: the sort's take (action sort)
@@ -172,6 +178,7 @@ public sealed class IdleWorkState
             case "gather": return $"기지 밖 {_lastItem} 캐는 중";
             case "sort": return "정리";   // 상자분류정리 K7 (6장): only the words '대기 작업: 정리' — the sort's progress is not reported
             case "tidy": return "가방 정리";   // 안 쓰는 물건 정리 X2: T3 (while chest sorting is active)
+            case "quickstack": return AIQuickStackRules.DoingText;
             default: return _lastIn ? "기지 안 기다림" : "기지 밖 기다림";
         }
     }
@@ -223,12 +230,16 @@ public static class AIIdleWork
         if (f.RunningOwn && f.ContRow >= 0 && !(low && !d.InBase)) { d.Action = "keep"; d.Row = f.ContRow; d.Item = ""; return d; }
         if (d.InBase)
         {
+            // a quick stack round that runs comes before everything: it stands until its locks are off
+            if (f.QuickStackBusy) { d.Action = "quickstack"; d.Item = ""; return d; }
             // 상자분류정리 K7: a sort trip with takes left (no gear carried) takes its next item out of the same chest before the deposits
             if (f.SortTripOn && f.SortTake != null && !st.DepositRunning && SortPick(d, f)) return d;
             // 공용생활 R3 2b: another's share in the bag goes to the shared chest first
             if (!st.DepositRunning && st.DepositRestUntil <= f.Now && f.Deposits != null)
                 foreach (var x in f.Deposits)
                     if (!string.IsNullOrEmpty(x.item) && x.count > 0 && f.InBag(x.item) > 0) { d.Action = "deposit"; d.Item = x.item; d.DepositCount = Math.Min(x.count, f.InBag(x.item)); d.DepositWhere = x.where ?? ""; return d; }
+            // the quick stack starts after the deposits, before the tidy's walks
+            if (QuickStackPick(d, f, st.DepositRunning)) return d;
             // 안 쓰는 물건 정리 X2 (design 2-5): deposit → tidy (T3) → sort → wait; no rows (off, nothing over): as before
             if (TidyPick(d, f, st.DepositRunning)) return d;
             // 상자분류정리 K7 (5-2): deposit → sort → wait
@@ -258,8 +269,21 @@ public static class AIIdleWork
     {
         var d = new IdleDecision { InBase = InBase(f, P, out string by), By = by, Action = "none" };
         if (st == null || !st.Active || !d.InBase) return d;
+        if (f.QuickStackBusy) { d.Action = "quickstack"; d.Item = ""; return d; }
+        if (QuickStackPick(d, f, st.Running)) return d;
         if (!TidyPick(d, f, st.Running)) { d.Action = "none"; d.Item = ""; }
         return d;
+    }
+    // the base quick stack's turn: nothing of the tidy runs, no owed deposit row is left in the bag, two or more tidy rows — then the
+    // game side is asked whether a round may start now
+    static bool QuickStackPick(IdleDecision d, IdleFacts f, bool busy)
+    {
+        if (busy || f.TidyBusy || f.QuickStackReady == null || f.Tidy == null || f.Tidy.Count < AIQuickStackRules.MinGain) return false;
+        if (f.Deposits != null) foreach (var x in f.Deposits) if (!string.IsNullOrEmpty(x.item) && x.count > 0 && f.InBag(x.item) > 0) return false;
+        bool ready;
+        try { ready = f.QuickStackReady(); } catch { ready = false; }
+        if (!ready) return false;
+        d.Action = "quickstack"; d.Item = ""; return true;
     }
     static bool SortPick(IdleDecision d, IdleFacts f)
     {

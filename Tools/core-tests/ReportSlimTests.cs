@@ -19,7 +19,8 @@ public static class ReportSlimTests
         Downs();
         Expedition();
         Pins();
-        Program.Check(AIReportSlim.Field == "\"report_slim\":true," && AIReportSlim.More(3, "싸움") == "(싸움 3개 더 있음 — 기억 검색으로)", "the field the bridge reads and the count line's words");
+        string slimWake = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Slim = true, Unix = 1000L, Esc = s => s }).ReportJson;
+        Program.Check(slimWake.Contains("\"wake\":{\"trigger\":\"periodic\",\"slim\":true") && AIReportSlim.More(3, "싸움") == "(싸움 3개 더 있음 — 기억 검색으로)", "wake.slim and the count line's words");
         Program.Check(AIReportSlim.SwitchOn(true, false, false) && !AIReportSlim.SwitchOn(true, false, true) && !AIReportSlim.SwitchOn(true, true, true) && AIReportSlim.SwitchOn(false, true, false) && !AIReportSlim.SwitchOn(false, false, false), "switch: on by default, reportslim.off wins, reportslim.on turns it on");
     }
 

@@ -21,6 +21,8 @@ internal static class WalkStage5aExecutionTests
         TestReplanPendingCraftBlockGuardAndUnseenHandback(check);
         TestDelta1C11ChestPinSurfaceLoadAndC6Selection(check);
         TestDelta1R1NormalDestMismatchAndR7AreaLostLog(check);
+        TestCraftHandbackDigReleaseAndFarmPartial(check);
+        TestMidBuildWorkSkillFailAndIntegratedHandoff(check);
     }
 
     // Real AIGoals.SetGoal, AIGoals.HandleGoalCommand, and AIPlanner.ApplyStepExtras checks for whereExplicit and byCode.
@@ -1169,7 +1171,6 @@ internal static class WalkStage5aExecutionTests
         {
             kind = "inventory", key = k, tile = t, progress = true,
             inventory = new AIInventoryMove { mode = "errand_take", errandTile = t },
-            desc = $"상자 ({t.x},{t.y})",
         };
 
         // Simulates real ComposeCandidateMenus -> C6 pick order:
@@ -1309,5 +1310,340 @@ internal static class WalkStage5aExecutionTests
                 $"W5a-R1/R7 exec: normal dest mismatch drops A & requests repick (r1={r1Ok}); area-lost logs off once (r7={r7Ok}, logs={areaLostLogs})");
         }
         finally { AIPlayerSpikeMod.OnLog = null; }
+    }
+
+    private static void TestCraftHandbackDigReleaseAndFarmPartial(Action<bool, string> check)
+    {
+        var w = Harness.World;
+        var p = new Entity { Index = 1 };
+
+        // 1a) Craft handback-route fallback (no StationId): releases Chebyshev radius 2 (including corners ±2,±2)
+        //     while preserving radius 3 (±3), non-dig: keys, and Stale exclusions.
+        Harness.Reset();
+        AIGoals.SetGoal(w, p, GoalKind.Place, ObjectID.Torch, "횃불", 1, "llm:hb#1", where: "tile:20,4");
+        int rev = AIGoals.GoalRevision;
+        var cs = AIBrain.EnsureCraftStateForTest(rev);
+        var cp = CraftScriptParams.Default;
+
+        void FailKey(CraftScriptState st, string key, float t)
+        {
+            var row = new CraftRow { Kind = "dig", Key = key, ExKey = key, Role = CraftRole.StationWalk };
+            st.Decide(new[] { row }, new CraftFacts { Now = t, Step = GoalKind.Place, StepKey = "hb1", Hp = 100, MaxHp = 100 }, cp);
+            st.NoteEnd(key, 1, "길 막힘", false, t + 1f, cp);
+        }
+
+        FailKey(cs, "dig:20,4", 10f);
+        FailKey(cs, "dig:18,2", 11f);  // corner (-2,-2)
+        FailKey(cs, "dig:22,6", 12f);  // corner (+2,+2)
+        FailKey(cs, "dig:18,6", 13f);  // corner (-2,+2)
+        FailKey(cs, "dig:22,2", 14f);  // corner (+2,-2)
+        FailKey(cs, "dig:23,4", 15f);  // radius 3 (+3,0) -> must stay excluded
+        FailKey(cs, "dig:20,1", 16f);  // radius 3 (0,-3) -> must stay excluded
+        FailKey(cs, "place:20,4", 17f);
+        cs.Leave("dig:20,5", 45f, "재확인 탈락", 18f); // DeferKind.Stale -> must stay excluded
+
+        bool preExcluded = cs.Excluded("dig:20,4", 19f) && cs.Excluded("dig:18,2", 19f) && cs.Excluded("dig:22,6", 19f)
+            && cs.Excluded("dig:18,6", 19f) && cs.Excluded("dig:22,2", 19f)
+            && cs.Excluded("dig:23,4", 19f) && cs.Excluded("dig:20,1", 19f)
+            && cs.Excluded("place:20,4", 19f) && cs.Excluded("dig:20,5", 19f);
+
+        var obs = new AIObservation { pos = float3.zero };
+        AIBrain.CraftProbeHookForTest = (_, __, ___, ____) => new DestApproachProbe
+        {
+            Eligible = true, DirectNamed = true, RouteSteps = -1, X = 20, Y = 4,
+            Prefix = "놓기 자리 접근", TargetLabel = "자리 (20,4)", TargetKey = "place:20,4",
+        };
+        AIBrain.UpdateDestApproach(w, p, obs);
+        bool entered = AIBrain.DestApproachOn;
+
+        AIBrain.CraftProbeHookForTest = (_, __, ___, ____) => new DestApproachProbe
+        {
+            Eligible = true, DirectNamed = true, RouteSteps = 5, X = 20, Y = 4,
+            Prefix = "놓기 자리 접근", TargetLabel = "자리 (20,4)", TargetKey = "place:20,4",
+        };
+        AIBrain.UpdateDestApproach(w, p, obs);
+        AIBrain.CraftProbeHookForTest = null;
+
+        bool craftHandbackFallbackOk = preExcluded && entered && !AIBrain.DestApproachOn
+            && !cs.Excluded("dig:20,4", 19f) && !cs.Excluded("dig:18,2", 19f) && !cs.Excluded("dig:22,6", 19f)
+            && !cs.Excluded("dig:18,6", 19f) && !cs.Excluded("dig:22,2", 19f)
+            && cs.Excluded("dig:23,4", 19f) && cs.Excluded("dig:20,1", 19f)
+            && cs.Excluded("place:20,4", 19f) && cs.Excluded("dig:20,5", 19f);
+
+        // 1b) Large-station CraftDestApproachOnHandback uses AICraft.StandTilesFor when StationId parses to an ObjectID,
+        //     releasing stands at distance >= 3 while preserving non-stand dig:, non-dig:, and Stale exclusions.
+        Harness.Reset();
+        AIGoals.SetGoal(w, p, GoalKind.Craft, ObjectID.Torch, "횃불", 1, "llm:hb#2", where: "station:CopperWorkbench@20,4");
+        int rev2 = AIGoals.GoalRevision;
+        var cs2 = AIBrain.EnsureCraftStateForTest(rev2);
+        FailKey(cs2, "dig:23,4", 10f);  // large-station stand at dist 3
+        FailKey(cs2, "dig:20,7", 11f);  // large-station stand at dist 3
+        FailKey(cs2, "dig:24,4", 12f);  // outside stands -> kept
+        FailKey(cs2, "place:20,4", 13f);
+        cs2.Leave("dig:23,5", 45f, "재확인 탈락", 14f); // Stale -> kept
+
+        AICraft.StandTilesForHook = _ => new List<int2> { new int2(23, 4), new int2(20, 7) };
+        try
+        {
+            AIBrain.CraftProbeHookForTest = (_, __, ___, ____) => new DestApproachProbe
+            {
+                Eligible = true, DirectNamed = true, RouteSteps = -1, X = 20, Y = 4,
+                Prefix = "제작대 접근", TargetLabel = "제작대 (20,4)", TargetKey = "station:CopperWorkbench@20,4",
+                StationId = ObjectID.CopperWorkbench.ToString(),
+            };
+            AIBrain.UpdateDestApproach(w, p, obs);
+            AIBrain.CraftProbeHookForTest = (_, __, ___, ____) => new DestApproachProbe
+            {
+                Eligible = true, DirectNamed = true, RouteSteps = 5, X = 20, Y = 4,
+                Prefix = "제작대 접근", TargetLabel = "제작대 (20,4)", TargetKey = "station:CopperWorkbench@20,4",
+                StationId = ObjectID.CopperWorkbench.ToString(),
+            };
+            AIBrain.UpdateDestApproach(w, p, obs);
+            AIBrain.CraftProbeHookForTest = null;
+        }
+        finally { AICraft.StandTilesForHook = null; }
+
+        bool largeStationHandbackOk = !AIBrain.DestApproachOn
+            && !cs2.Excluded("dig:23,4", 15f) && !cs2.Excluded("dig:20,7", 15f)
+            && cs2.Excluded("dig:24,4", 15f) && cs2.Excluded("place:20,4", 15f) && cs2.Excluded("dig:23,5", 15f);
+        bool craftHandbackOk = craftHandbackFallbackOk && largeStationHandbackOk;
+
+        // 2) Farm probe rejects unusable partial plans (ShutLeg / noCloser / !FrontAtEdge / nearFront) and skips WayPlanSays.Found on valid edge partial handback.
+        Harness.Reset();
+        AIGoals.SetGoal(w, p, GoalKind.Farm, ObjectID.None, "", 1, "llm:farmhb#1");
+        AIBody.PosValue = float3.zero;
+        var farmTile = new int2(30, 0);
+        AIFarm.CollectGoStandsHook = (_, __) => new List<int2> { new int2(29, 0) };
+        try
+        {
+            var req = new DestApproachProbe
+            {
+                Eligible = true, RouteSteps = -1, X = farmTile.x, Y = farmTile.y,
+                Prefix = "농사 자리 접근", TargetLabel = "농사 (30,0)", TargetKey = "farm:tile@30,0",
+            };
+            AIBrain.RequestDestApproach(w, p, "farm", in req, triggerRebuild: false);
+            AIWayLayer.Memory.NotePlanNone(farmTile, "벽 막힘", "farm:go:30,0", true);
+
+            // Unusable partial (noCloser) stays active (RouteSteps = -1).
+            AIApproach.FirstCachedHook = _ =>
+            {
+                var tp = new TunnelPlan { partial = true, noCloser = true, FrontAtEdge = true };
+                tp.path.Add(new int2(29, 0));
+                return tp;
+            };
+            var badProbe = AIBrain.RunFarmDestApproachProbeForTest(w, p, obs, "farm:tile@30,0");
+            AIBrain.UpdateDestApproach(w, p, obs);
+            bool badStaysOn = badProbe.RouteSteps == -1 && AIBrain.DestApproachOn;
+
+            // Valid edge partial hands back with RoutePartial=true and does NOT clear PlanNone via WayPlanSays.Found.
+            AIApproach.FirstCachedHook = _ =>
+            {
+                var tp = new TunnelPlan { partial = true, FrontAtEdge = true };
+                tp.path.Add(new int2(29, 0));
+                return tp;
+            };
+            var edgeProbe = AIBrain.RunFarmDestApproachProbeForTest(w, p, obs, "farm:tile@30,0");
+            AIBrain.UpdateDestApproach(w, p, obs);
+            bool edgeHandbackKeepsPlanNone = edgeProbe.RouteSteps == 1 && edgeProbe.RoutePartial
+                && !AIBrain.DestApproachOn
+                && AIWayLayer.Memory.Of().PlanNoneFact(AIWayLayer.Memory.NowFor((0, 0), 0, UnityEngine.Time.realtimeSinceStartup), farmTile.x, farmTile.y, false) != null;
+
+            check(craftHandbackOk && badStaysOn && edgeHandbackKeepsPlanNone,
+                $"W5a-approach-route exec: craft handback releases nearby dig FailRest only ({craftHandbackOk}); farm rejects bad partial ({badStaysOn}) and edge partial skips WayPlanSays.Found ({edgeHandbackKeepsPlanNone})");
+        }
+        finally
+        {
+            AIFarm.CollectGoStandsHook = null;
+            AIApproach.FirstCachedHook = null;
+        }
+    }
+
+    private static void TestMidBuildWorkSkillFailAndIntegratedHandoff(Action<bool, string> check)
+    {
+        var w = Harness.World;
+        var p = new Entity { Index = 1 };
+        var obs = new AIObservation { pos = float3.zero, health = 100, maxHealth = 100 };
+
+        IEnumerable<int> LongSteps(AIBrain.Preparation _)
+        {
+            yield return 1;
+            yield return 1;
+        }
+
+        // 1a) Continuous integrated flow (enter): Store InventorySkill fails mid-build on unseen terrain -> StepPreparation cancels once
+        //     -> rebuild sees job.Running==null (no loop) -> UpdateDestApproach enters approach and consumes unseen-handoff enter.
+        Harness.Reset();
+        AIGoals.SetGoal(w, p, GoalKind.Store, ObjectID.Wood, "나무", 5, "llm:flow#enter", where: "chest:20,4");
+        int revEnter = AIGoals.GoalRevision;
+        var csEnter = AIBrain.EnsureCraftStateForTest(revEnter);
+        var tileA = new int2(20, 4);
+        const string keyA = "inventory:errand_store:20,4:2:0:1:5";
+        csEnter.Decide(new[] { new CraftRow { Kind = "inventory", Key = keyA, ExKey = keyA, Role = CraftRole.Chest } },
+            new CraftFacts { Now = 10f, Step = GoalKind.Store, StepKey = "fe1", Hp = 100, MaxHp = 100 }, CraftScriptParams.Default);
+        var invSkill = new InventorySkill(new AIInventoryMove { mode = "errand_store", key = keyA }) { Status = SkillStatus.Running };
+        AIBody.Current = invSkill;
+        var jobEnter = AIBrain.StartPreparationForTest(w, p, 100f, (j, _) => LongSteps(j));
+
+        invSkill.Status = SkillStatus.Failed;
+        csEnter.NoteEnd(keyA, 1, "상자 길 없음", false, 101f, CraftScriptParams.Default);
+        AIBase.ErrandEnded(tileA, "상자 길 없음", AIGoals.Goal, failed: true, kind: ErrandFailKind.WalkBlocked, errandKey: keyA, unseen: true);
+        AIBrain.NeedCallForTest = false;
+        AIBrain.RetryAtForTest = 999f;
+        UnityEngine.Time.frameCount++;
+        AIBrain.RunStepPreparationForTest(w, p, 102f);
+        bool enterCanceledOnce = !AIBrain.HasActivePreparationForTest && jobEnter.Disposed
+            && AIBrain.NeedCallForTest && Math.Abs(AIBrain.RetryAtForTest - 102f) < 0.001f;
+
+        var jobEnterNext = AIBrain.StartPreparationForTest(w, p, 102f, (j, _) => LongSteps(j));
+        UnityEngine.Time.frameCount++;
+        AIBrain.RunStepPreparationForTest(w, p, 102.5f);
+        AIBrain.CraftProbeHookForTest = (_, __, ___, ____) => new DestApproachProbe
+        {
+            Eligible = true, DirectNamed = true, RouteSteps = -1, X = tileA.x, Y = tileA.y,
+            Prefix = "지목 상자 접근", TargetLabel = "지목 상자 (20,4)", TargetKey = "chest:20,4",
+        };
+        AIBrain.UpdateDestApproach(w, p, obs);
+        AIBrain.CraftProbeHookForTest = null;
+        bool enterFlowOk = enterCanceledOnce && jobEnterNext.Running == null && !jobEnterNext.Disposed
+            && AIBrain.DestApproachOn && !AIBase.ErrandFailedFor(AIGoals.Goal) && !csEnter.Excluded(keyA, 103f);
+
+        // 1b) Continuous integrated flow (ready): Store InventorySkill fails mid-build on unseen terrain, route is already ready on rebuild
+        //     -> StepPreparation cancels once -> UpdateDestApproach consumes unseen-handoff ready and pins chest.
+        Harness.Reset();
+        AIGoals.SetGoal(w, p, GoalKind.Store, ObjectID.Wood, "나무", 5, "llm:flow#ready", where: "chest:20,4");
+        int revReady = AIGoals.GoalRevision;
+        var csReady = AIBrain.EnsureCraftStateForTest(revReady);
+        csReady.Decide(new[] { new CraftRow { Kind = "inventory", Key = keyA, ExKey = keyA, Role = CraftRole.Chest } },
+            new CraftFacts { Now = 10f, Step = GoalKind.Store, StepKey = "fr1", Hp = 100, MaxHp = 100 }, CraftScriptParams.Default);
+        var invReady = new InventorySkill(new AIInventoryMove { mode = "errand_store", key = keyA }) { Status = SkillStatus.Running };
+        AIBody.Current = invReady;
+        var jobReady = AIBrain.StartPreparationForTest(w, p, 105f, (j, _) => LongSteps(j));
+        invReady.Status = SkillStatus.Failed;
+        csReady.NoteEnd(keyA, 1, "상자 길 없음", false, 106f, CraftScriptParams.Default);
+        AIBase.ErrandEnded(tileA, "상자 길 없음", AIGoals.Goal, failed: true, kind: ErrandFailKind.WalkBlocked, errandKey: keyA, unseen: true);
+        AIBrain.NeedCallForTest = false;
+        AIBrain.RetryAtForTest = 999f;
+        UnityEngine.Time.frameCount++;
+        AIBrain.RunStepPreparationForTest(w, p, 107f);
+        var jobReadyNext = AIBrain.StartPreparationForTest(w, p, 107f, (j, _) => LongSteps(j));
+        UnityEngine.Time.frameCount++;
+        AIBrain.RunStepPreparationForTest(w, p, 107.5f);
+        AIBrain.CraftProbeHookForTest = (_, __, ___, ____) => new DestApproachProbe
+        {
+            Eligible = true, DirectNamed = true, RouteSteps = 5, X = tileA.x, Y = tileA.y,
+            Prefix = "지목 상자 접근", TargetLabel = "지목 상자 (20,4)", TargetKey = "chest:20,4",
+        };
+        AIBrain.UpdateDestApproach(w, p, obs);
+        AIBrain.CraftProbeHookForTest = null;
+        bool hasPin = AIBrain.PeekDestApproachChestPin(revReady, out int2 pinTile);
+        bool readyFlowOk = jobReady.Disposed && jobReadyNext.Running == null && !jobReadyNext.Disposed
+            && !AIBrain.DestApproachOn && !AIBase.ErrandFailedFor(AIGoals.Goal) && !csReady.Excluded(keyA, 108f)
+            && hasPin && pinTile.x == tileA.x && pinTile.y == tileA.y;
+
+        // 2) Contrast unseen=0 (unseen=false): errand fail is NOT consumed by unseen-handoff or allowed for approach.
+        Harness.Reset();
+        AIGoals.SetGoal(w, p, GoalKind.Store, ObjectID.Wood, "나무", 5, "llm:flow#seen", where: "chest:20,4");
+        var invSeen = new InventorySkill(new AIInventoryMove { mode = "errand_store", key = keyA }) { Status = SkillStatus.Running };
+        AIBody.Current = invSeen;
+        var jobSeen = AIBrain.StartPreparationForTest(w, p, 110f, (j, _) => LongSteps(j));
+        invSeen.Status = SkillStatus.Failed;
+        AIBase.ErrandEnded(tileA, "관측된 벽 막힘", AIGoals.Goal, failed: true, kind: ErrandFailKind.WalkBlocked, errandKey: keyA, unseen: false);
+        UnityEngine.Time.frameCount++;
+        AIBrain.RunStepPreparationForTest(w, p, 111f);
+        AIBrain.CraftProbeHookForTest = (_, __, ___, ____) => new DestApproachProbe
+        {
+            Eligible = true, DirectNamed = true, RouteSteps = 4, X = tileA.x, Y = tileA.y,
+            Prefix = "지목 상자 접근", TargetLabel = "지목 상자 (20,4)", TargetKey = "chest:20,4",
+        };
+        AIBrain.UpdateDestApproach(w, p, obs);
+        AIBrain.CraftProbeHookForTest = null;
+        bool unseenZeroContrastOk = jobSeen.Disposed && !AIBrain.AllowChestForApproachForTest(tileA) && AIBase.ErrandFailedFor(AIGoals.Goal);
+
+        // 3) Maintenance and Farm work skills (MaintenanceStationSkill, FarmSkill, GroundFixSkill, TakeSkill):
+        //    Failed mid-build cancels once (no loop on rebuild); Done completion keeps preparation.
+        bool CheckWorkSkillCancel(GoalKind kind, AISkill skill, float t0)
+        {
+            Harness.Reset();
+            AIGoals.SetGoal(w, p, kind, ObjectID.None, "", 1, $"llm:ws#{kind}#{t0}");
+            skill.Status = SkillStatus.Running;
+            AIBody.Current = skill;
+            var job1 = AIBrain.StartPreparationForTest(w, p, t0, (j, _) => LongSteps(j));
+            skill.Status = SkillStatus.Failed;
+            AIBrain.NeedCallForTest = false;
+            AIBrain.RetryAtForTest = 999f;
+            UnityEngine.Time.frameCount++;
+            AIBrain.RunStepPreparationForTest(w, p, t0 + 1f);
+            bool canceled = !AIBrain.HasActivePreparationForTest && job1.Disposed
+                && AIBrain.NeedCallForTest && Math.Abs(AIBrain.RetryAtForTest - (t0 + 1f)) < 0.001f;
+            var job2 = AIBrain.StartPreparationForTest(w, p, t0 + 1f, (j, _) => LongSteps(j));
+            UnityEngine.Time.frameCount++;
+            AIBrain.RunStepPreparationForTest(w, p, t0 + 1.5f);
+            return canceled && job2.Running == null && !job2.Disposed;
+        }
+
+        bool maintCancelOk = CheckWorkSkillCancel(GoalKind.Maintenance, new MaintenanceStationSkill("maintain:repair:s1"), 120f);
+        bool farmCancelOk = CheckWorkSkillCancel(GoalKind.Farm, new FarmSkill("farm:hoe:1,1"), 130f)
+            && CheckWorkSkillCancel(GoalKind.Farm, new GroundFixSkill("groundfix:1,1"), 140f)
+            && CheckWorkSkillCancel(GoalKind.Farm, new TakeSkill("take:1,1"), 150f);
+
+        // Done completion (craft + farm) and non-work skill (WaitSkill) failure keep preparation alive.
+        Harness.Reset();
+        AIGoals.SetGoal(w, p, GoalKind.Store, ObjectID.Wood, "나무", 5, "llm:prepfail#done");
+        var doneInv = new InventorySkill(new AIInventoryMove { mode = "errand_store", key = keyA }) { Status = SkillStatus.Running };
+        AIBody.Current = doneInv;
+        var jobDoneInv = AIBrain.StartPreparationForTest(w, p, 160f, (j, _) => LongSteps(j));
+        doneInv.Status = SkillStatus.Done;
+        UnityEngine.Time.frameCount++;
+        AIBrain.RunStepPreparationForTest(w, p, 161f);
+        bool doneInvKept = AIBrain.HasActivePreparationForTest && !jobDoneInv.Disposed;
+
+        Harness.Reset();
+        AIGoals.SetGoal(w, p, GoalKind.Farm, ObjectID.None, "", 1, "llm:prepfail#farmdone");
+        var doneFarm = new FarmSkill("farm:hoe:2,2") { Status = SkillStatus.Running };
+        AIBody.Current = doneFarm;
+        var jobDoneFarm = AIBrain.StartPreparationForTest(w, p, 165f, (j, _) => LongSteps(j));
+        doneFarm.Status = SkillStatus.Done;
+        UnityEngine.Time.frameCount++;
+        AIBrain.RunStepPreparationForTest(w, p, 166f);
+        bool doneFarmKept = AIBrain.HasActivePreparationForTest && !jobDoneFarm.Disposed;
+
+        Harness.Reset();
+        AIGoals.SetGoal(w, p, GoalKind.Store, ObjectID.Wood, "나무", 5, "llm:prepfail#wait");
+        var waitSkill = new WaitSkill { Key = "idle:wait", Status = SkillStatus.Running };
+        AIBody.Current = waitSkill;
+        var jobWait = AIBrain.StartPreparationForTest(w, p, 170f, (j, _) => LongSteps(j));
+        waitSkill.Status = SkillStatus.Failed;
+        UnityEngine.Time.frameCount++;
+        AIBrain.RunStepPreparationForTest(w, p, 171f);
+        bool nonWorkKeptOk = AIBrain.HasActivePreparationForTest && !jobWait.Disposed;
+
+        // 4) Non-named Store ReleaseUnseenErrandFailForAlternative uses bounded RecordUnseenHandback cap:
+        //    clears up to MaxNoProgressReentries times then exhausts chest:20,4 and stops clearing (prevents ping-pong).
+        Harness.Reset();
+        AIGoals.SetGoal(w, p, GoalKind.Store, ObjectID.Wood, "나무", 5, "llm:altcap#1");
+        int revAlt = AIGoals.GoalRevision;
+        var csAlt = AIBrain.EnsureCraftStateForTest(revAlt);
+        AIBrain.CraftProbeHookForTest = (_, __, ___, ____) => new DestApproachProbe
+        {
+            Eligible = true, DirectNamed = false, HasAlternative = true, RouteSteps = -1, X = tileA.x, Y = tileA.y,
+            Prefix = "상자 접근", TargetLabel = "상자 (20,4)", TargetKey = "chest:20,4",
+        };
+        int clearedCount = 0;
+        for (int attempt = 0; attempt < AIDestApproachRules.MaxNoProgressReentries + 1; attempt++)
+        {
+            csAlt.Decide(new[] { new CraftRow { Kind = "inventory", Key = keyA, ExKey = keyA, Role = CraftRole.Chest } },
+                new CraftFacts { Now = 180f + attempt * 2f, Step = GoalKind.Store, StepKey = "ac", Hp = 100, MaxHp = 100 }, CraftScriptParams.Default);
+            csAlt.NoteEnd(keyA, 1, "상자 길 없음", false, 181f + attempt * 2f, CraftScriptParams.Default);
+            AIBase.ErrandEnded(tileA, "상자 길 없음", AIGoals.Goal, failed: true, kind: ErrandFailKind.WalkBlocked, errandKey: keyA, unseen: true);
+            AIBrain.UpdateDestApproach(w, p, obs);
+            if (!AIBase.ErrandFailedFor(AIGoals.Goal)) clearedCount++;
+        }
+        AIBrain.CraftProbeHookForTest = null;
+        bool altBoundedCapOk = clearedCount == AIDestApproachRules.MaxNoProgressReentries
+            && AIBrain.IsDestApproachExhausted("chest:20,4")
+            && AIBase.ErrandFailedFor(AIGoals.Goal);
+
+        check(enterFlowOk && readyFlowOk && unseenZeroContrastOk && maintCancelOk && farmCancelOk && doneInvKept && doneFarmKept && nonWorkKeptOk && altBoundedCapOk,
+            $"W5a-prep-race exec: enterFlow={enterFlowOk} readyFlow={readyFlowOk} unseen0={unseenZeroContrastOk} maintCancel={maintCancelOk} farmCancel={farmCancelOk} doneKept={doneInvKept && doneFarmKept} nonWorkKept={nonWorkKeptOk} altCap={altBoundedCapOk}");
     }
 }

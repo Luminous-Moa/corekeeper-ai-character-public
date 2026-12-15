@@ -80,6 +80,15 @@ console.log('ST2. body.stock v2 as the mod sent it');
     return r.has || !r.warning.includes(why);
   });
   ok(badStockRes.length === 0, 'readStock rejects missing/invalid required v2 fields with has:false and warning', JSON.stringify(badStockRes.map((x) => x[0])));
+
+  // Optional noway_shown structured field: parses valid base/chests, defaults empty when absent or malformed without warning
+  const stDefault = readStock(stock);
+  const stNoWay = readStock({ ...stock, noway_shown: { base: [[42, 10]], chests: [[-32, -1, 0]] } });
+  const stBadNoWay = readStock({ ...stock, noway_shown: { base: [['bad', 10]], chests: [] } });
+  ok(stDefault.has && stDefault.nowayShown.base.length === 0 && stDefault.nowayShown.chests.length === 0
+    && stNoWay.has && stNoWay.warning === '' && JSON.stringify(stNoWay.nowayShown) === '{"base":[[42,10]],"chests":[[-32,-1,0]]}'
+    && stBadNoWay.has && stBadNoWay.warning === '' && stBadNoWay.nowayShown.base.length === 0 && stBadNoWay.nowayShown.chests.length === 0,
+    'readStock parses optional noway_shown and degrades malformed noway_shown to empty without warning');
 }
 
 const { game } = findGame();
@@ -88,9 +97,19 @@ else {
   console.log('ST3. the fact lines do not read the report\'s chest/places text');
   const table = loadTable(), id = (n) => +game.byName.get(n).slice(2);
   const known = { seenId: ['Furnace', 'CopperOre', 'CopperBar', 'SalvageAndRepairStation'].map(id), heldId: [] };
-  const rep = (chests, base, places = ['station:Furnace@3,0 본 제작대, 3칸']) => ({ trigger: 'host_said', goal_now: { text: '없음', by: 'none' }, host_order: { id: 1, text: '@Gemini 구리 주괴 5개 제련해 줘', ago_s: 3, state: '받음' }, host_orders_open: [],
-    chat: [{ from: 'Luminous', host: true, text: '@Gemini 구리 주괴 5개 제련해 줘' }], me: { hp: '100/100', bag: {}, gear: '' }, places,
-    smelt_stations: [], can_do: {}, events: [], chests, team: { base }, experience: { running: null, recent: [], by_goal: [] } });
+  const rep = (chests, base, places = ['station:Furnace@3,0 본 제작대, 3칸']) => ({
+    wake: { trigger: 'host_said' },
+    timeline: [{ kind: 'chat', id: 1, who: 'Luminous', host: true, ago_s: 3, text: '@Gemini 구리 주괴 5개 제련해 줘' }],
+    state: {
+      work: {
+        goal_now: { text: '없음', by: 'none' },
+        host_orders: [{ id: 1, text: '@Gemini 구리 주괴 5개 제련해 줘', active: true, ago_s: 3, state: '받음' }],
+      },
+      body: { me: { hp: '100/100', bag: {}, gear: '' } },
+      world: { places, smelt_stations: [], can_do: {}, chests, team: { base } },
+    },
+    recent: {},
+  });
   const stock = {
     v: 2,
     scopes: { know: { label: '아는 상자 합(남의 몫 포함)', summed: 1, items: { CopperOre: 3 }, unseen: [], noway: [] } },
@@ -105,7 +124,17 @@ else {
     'two reports with different chest, team.base, and places text produce identical lines from body.stock v2 (no report text reread)', a);
   const noStock = F(rep([], [], ['station:Furnace@3,0 본 제작대, 3칸']), null);
   ok(!noStock.includes('station:Furnace@3,0'), 'missing body.stock does not fall back to places text for stations', noStock);
-  const hostRep = { ...rep([], [], []), host_order: { id: 2, text: '@Gemini 수리대에서 곡괭이 수리해 줘', ago_s: 3, state: '받음' }, chat: [{ from: 'Luminous', host: true, text: '@Gemini 수리대에서 곡괭이 수리해 줘' }] };
+  const hostRep = {
+    ...rep([], [], []),
+    timeline: [{ kind: 'chat', id: 2, who: 'Luminous', host: true, ago_s: 3, text: '@Gemini 수리대에서 곡괭이 수리해 줘' }],
+    state: {
+      ...rep([], [], []).state,
+      work: {
+        goal_now: { text: '없음', by: 'none' },
+        host_orders: [{ id: 2, text: '@Gemini 수리대에서 곡괭이 수리해 줘', active: true, ago_s: 3, state: '받음' }],
+      },
+    },
+  };
   const hostChest = retrieve(hostRep,
     { game, view: viewForCall(game, kg.openView(game, known), hostRep), table, stock: { ...stock, stations: [{ key: 'station:SalvageAndRepairStation@-1,-2', kind: 'station', id: 'SalvageAndRepairStation', x: -1, y: -2, in_view: false }] }, goalFacts: goalFrom(hostRep), eventsFacts: eventsFrom(hostRep) }).hostKnow.join('\n');
   ok(hostChest.includes('아는 곳 station:SalvageAndRepairStation@-1,-2'), 'hostKnowledge reads placed facilities from body.stock v2 even when places is empty', hostChest);

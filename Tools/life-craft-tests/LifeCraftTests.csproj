@@ -5,6 +5,7 @@
 <!-- the production AILife, extracted by ExtractLifeBinding.ps1 (dot folders are not in the default glob) -->
 <Compile Include=".generated/LifeBindingSource.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AICraft.cs" Link="AICraft.cs"/>
+<Compile Include="../../Assets/AIPlayerSpike/Scripts/AIQuickStack.Swap.cs" Link="AIQuickStack.Swap.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.cs" Link="AIInventory.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.Unequip.cs" Link="AIInventory.Unequip.cs"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIInventory.GiveSpot.cs" Link="AIInventory.GiveSpot.cs"/>

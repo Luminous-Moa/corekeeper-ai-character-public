@@ -3,7 +3,7 @@
 // table), Unity.Mathematics vectors as arrays, an Entity as "e:index.version", a dictionary as [[key, value], …] and a
 // set as [element, …] in ordinal order of their text, a list in its order, any other struct or class as {field: value}
 // in ordinal field order (depth ≤ 5, a reference seen twice is "<cycle>"). Handles (a World, a request, a task, a
-// delegate, a Unity object) are "<handle:Type>". A choice keeps its kind, key, value and description.
+// delegate, a Unity object) are "<handle:Type>". A choice keeps its kind, key, value and short line.
 // A running action keeps its name, key, tag, run and start.
 // Used by AIWState (the S and M fields), the journals (entries) and the hooks.
 // S0 live run (중단판 분석): the text is made on the scene writer's thread, not at the observation. The main thread
@@ -241,9 +241,13 @@ public static class AIWText
         sb.Append("{\"kind\":"); AISceneJson.Str(sb, c.kind ?? "");
         sb.Append(",\"key\":"); AISceneJson.Str(sb, c.key ?? "");
         sb.Append(",\"value\":"); AISceneJson.Str(sb, c.value ?? "");
-        sb.Append(",\"desc\":"); AISceneJson.Str(sb, c.desc ?? "");
+        sb.Append(",\"desc\":"); AISceneJson.Str(sb, ChoiceText(c));
         sb.Append('}');
     }
+
+    // a choice's "desc": its short structural line, the same for a choice written now and one frozen
+    static string ChoiceText(AICandidate c) =>
+        AIChoiceHead.Summary(c.kind, c.key, c.HeadMode, c.HeadItem, c.targetLabel, c.hasTile, c.tile.x, c.tile.y);
 
     static readonly TypeMap<bool> _isSet = new TypeMap<bool>();
     static bool IsSet(Type t)
@@ -651,7 +655,7 @@ public static class AIWText
             case AICandidate c:
             {
                 if (!Marks.Contains("prev-text")) Marks.Add("prev-text");
-                return new FChoice { Kind = c.kind, Key = c.key, Value = c.value, Desc = c.desc };
+                return new FChoice { Kind = c.kind, Key = c.key, Value = c.value, Desc = ChoiceText(c) };
             }
             case AISkill _:
                 { var sb = new StringBuilder(); Write(sb, v, depth); return new FRaw { Json = sb.ToString() }; }

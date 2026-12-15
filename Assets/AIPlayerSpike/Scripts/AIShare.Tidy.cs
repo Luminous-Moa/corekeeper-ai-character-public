@@ -93,15 +93,49 @@ public static partial class AIShare
         int widenLeft = -1, fillLeft = -1;   // crossfill X6: the 200 fill blocks shared over the bag's fill blocks
         foreach (var kv in rawBag)
         {
-            string it = kv.Key.ToString();
-            int available = kv.Value - (keepCarried ? AIBasePlan.Carried(me, it) : 0);
-            if (keepCarried && available <= 0) continue;
-            var row = needs.Row(it, on ? KindOn(w, kv.Key) : KindOf(w, kv.Key), available, OwedAll(it), out int took);
-            if (keepWiden) row.PlanNeed += AIBaseWiden.KeepShare(AIBasePlan.WidenKeep(me, kv.Key), available, ref widenLeft);
-            if (AIFillCrossGame.IsFillBlock(kv.Key)) row.FillKeep = AIBlockCarry.KeepShare(available, ref fillLeft);   // crossfill X6 (4-2): every tidy; the stash wins (KeepOf)
-            if (debtKeep.TryGetValue((int)kv.Key, out int dk) && dk > 0) row.DebtKeep = dk;
-            if (took > 0 && kept != null) kept.Add($"{it} {Math.Min(took, available)}");
-            items.Add(row);
+            var row = TidyRowOf(w, kv, me, needs, on, keepCarried, keepWiden, kept, debtKeep, ref widenLeft, ref fillLeft);
+            if (row != null) items.Add(row);
+        }
+        return items;
+    }
+
+    // One bag item's tidy row (null: all of it is carried for the plan — nothing of it is free to put).
+    private static TidyItem TidyRowOf(World w, KeyValuePair<ObjectID, int> kv, string me, TidyBagNeeds needs, bool on, bool keepCarried, bool keepWiden,
+        List<string> kept, Dictionary<int, int> debtKeep, ref int widenLeft, ref int fillLeft)
+    {
+        string it = kv.Key.ToString();
+        int available = kv.Value - (keepCarried ? AIBasePlan.Carried(me, it) : 0);
+        if (keepCarried && available <= 0) return null;
+        var row = needs.Row(it, on ? KindOn(w, kv.Key) : KindOf(w, kv.Key), available, OwedAll(it), out int took);
+        if (keepWiden) row.PlanNeed += AIBaseWiden.KeepShare(AIBasePlan.WidenKeep(me, kv.Key), available, ref widenLeft);
+        if (AIFillCrossGame.IsFillBlock(kv.Key)) row.FillKeep = AIBlockCarry.KeepShare(available, ref fillLeft);   // crossfill X6 (4-2): every tidy; the stash wins (KeepOf)
+        if (debtKeep.TryGetValue((int)kv.Key, out int dk) && dk > 0) row.DebtKeep = dk;
+        if (took > 0 && kept != null) kept.Add($"{it} {Math.Min(took, available)}");
+        return row;
+    }
+
+    // ReadTidyItems for a reader that may change nothing (the base quick stack's judgement): the same rows of the same bag, with
+    // the refill debts read as they are loaded now — the debt book is not loaded, synced, retried or written, and no member's
+    // book is made. Not loaded for this world: every wall block is held, as ReadTidyItems holds them while the book is unconfirmed.
+    private static List<TidyItem> ReadTidyItemsReadOnly(World w, Entity p, TidyBagNeeds needs)
+    {
+        var items = new List<TidyItem>();
+        string me = AIAgent.Cur.Name;
+        var rawBag = TidyBag(w, p, true);
+        var walls = AvailWallBagOf(rawBag, me, true);
+        var held = new Dictionary<int, int>(walls.Count);
+        if (AIDigFillDebtBook.LoadedNow(AIPlayerSpikeMod.WorldIdNow))
+        {
+            var debt = DigFillDebt.Peek(AIAgent.Cur?.Id ?? "");
+            if (debt != null) held = debt.KeepCounts(walls);
+        }
+        else
+            foreach (var wb in walls) if (wb.n > 0) held[wb.id] = (held.TryGetValue(wb.id, out int cur) ? cur : 0) + wb.n;
+        int widen = -1, fill = -1;
+        foreach (var kv in rawBag)
+        {
+            var row = TidyRowOf(w, kv, me, needs, true, true, false, null, held, ref widen, ref fill);
+            if (row != null) items.Add(row);
         }
         return items;
     }

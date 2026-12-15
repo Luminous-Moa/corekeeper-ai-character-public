@@ -86,21 +86,32 @@ export function createSelector({ game = null, briefRaw, cfg = {}, logsDir = null
       const ef = S0.events;
       const R = retrieve(report, { game, view: game && sw.facts ? viewForCall(game, view, report, null, null, null, S0) : null, table, lastKinds, conditions: sw.facts, mem, nowSec, side: S0 });
       const host = hostName || (ef.known ? [...ef.chat].reverse().find((c) => c.host && c.from_real && c.from)?.from : '') || '';
-      // A slim report (report_slim: true) is not cut here and omits the [[cut]] paragraph.
+      // A slim report (wake.slim: true) is not cut here and omits the [[cut]] paragraph.
       const slim = isSlim(report);
       const cut = sw.cut && !slim ? cutReport(report, { forced: R.forced, skipNames: [host, name] }) : { report: { ...report }, cuts: [] };
-      const cutEvents = sliceEventsFacts(ef, cut.cuts);
+      const cutEvents = cut.cuts.some((c) => c.id === 'chat') ? sliceEventsFacts(ef, cut.report) : ef;
       const sideForBrief = cutEvents === ef ? S0 : makeSideBundle({ ...S0, events: cutEvents });
       const out = cut.report;
       let hostAdded = false;
-      if (host && out.host && typeof out.host === 'object' && !Array.isArray(out.host) && !('name' in out.host)) { out.host = { ...out.host, name: host }; hostAdded = true; }
+      const hostObj = out.state?.world?.host;
+      if (host && hostObj && typeof hostObj === 'object' && !Array.isArray(hostObj) && !('name' in hostObj)) {
+        out.state = {
+          ...out.state,
+          world: {
+            ...out.state.world,
+            host: { ...hostObj, name: host },
+          },
+        };
+        hostAdded = true;
+      }
       const ask = [...R.goals.keys()].flatMap((g) => table.goals[g]?.brief || []);
       const B = composeBrief(S, { report: out, name, ask, prefetched, recall, sw: slim ? { ...sw, cut: false } : sw, side: sideForBrief, hints });
       const brief = slim ? slimBrief(B.brief) : B.brief;
       const facts = R.facts.length ? `${FACTS_HEAD}\n${R.facts.map((l) => `- ${l}`).join('\n')}` : '';
       const reportChars = JSON.stringify(report).length, sentChars = JSON.stringify(out).length;
       return {
-        report: out, brief, varying: B.varying, split: B.split, facts, cuts: cut.cuts, search: R,
+        report: out, brief, varying: B.varying, split: B.split, facts, cuts: cut.cuts, search: R, side: sideForBrief,
+        noWayChests: R.noWayChests || [],
         log: {
           on: true, switches: sw, slim: slim || undefined, report_chars: reportChars, sent_chars: sentChars, cuts: cut.cuts.map((c) => ({ list: c.id, n: c.n, m: c.m })),
           sections: B.sections, dropped: B.dropped, field_lines: B.fields ? B.fields.length : null, varying_ids: B.varyingIds || undefined,

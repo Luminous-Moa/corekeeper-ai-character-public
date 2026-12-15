@@ -55,26 +55,43 @@ public static class AIActLog
 
     static void Write(List<(string run, Held item)> list) { foreach (var h in list) AIExperience.Act(h.item.W, h.item.P, h.run, h.item.Fact); }
 
+    internal static (int id, int x, int y) EffectiveFacilityWay(World w, Entity p, AIGoal goal, (int id, int x, int y) way)
+    {
+        if (goal != null && (goal.kind == GoalKind.Store || goal.kind == GoalKind.Take || goal.kind == GoalKind.Maintenance)
+            && way.id > 0 && AIVision.CanSee(AIBody.Pos(w, p), new float2(way.x, way.y)))
+            return default;
+        return way;
+    }
+
     internal static void FacilityBlocked(World w, Entity p, AIGoal goal, string why, (int id, int x, int y) way)
+        => FacilityBlockedId(w, p, goal, why, way);
+
+    internal static long FacilityBlockedId(World w, Entity p, AIGoal goal, string why, (int id, int x, int y) way)
     {
         try
         {
             if (!On || goal == null || goal.byCode || !goal.whereExplicit || !GoalSource.IsLlm(goal.source)
                 || !goal.source.StartsWith("llm:" + AIAgent.Cur.Id + "#", StringComparison.Ordinal)
-                || AIExperience.FacilityRun(goal) == null) return;
+                || AIExperience.FacilityRun(goal) == null) return -1;
+            way = EffectiveFacilityWay(w, p, goal, way);
             string item = goal.item == ObjectID.None ? "" : goal.item.ToString();
             string second = goal.kind == GoalKind.Cook && goal.mode == "put" && !string.IsNullOrEmpty(goal.second)
                 && AIBrain.TryItemPublic(AIActFact.ItemName(goal.second), out var id, out _) && id != ObjectID.None ? id.ToString() : "";
             var fact = AIFacilityAct.Failure(goal.kind, goal.mode, item, second, goal.where, why, way);
-            if (fact != null) WriteNow(w, p, fact, once: true);
+            if (fact != null && WriteNowId(w, p, fact, once: true, out long actId)) return actId;
+            return -1;
         }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("actlog: facility access failed", e); }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("actlog: facility access failed", e); return -1; }
     }
 
     /// <summary>A range failure or a ground fix, written at once on the run open now. once: a range failure is written once per
     /// (run, act, item, where, why_code); false when it was already written for this run.</summary>
     public static bool WriteNow(World w, Entity p, AIActFact f, bool once)
+        => WriteNowId(w, p, f, once, out _);
+
+    internal static bool WriteNowId(World w, Entity p, AIActFact f, bool once, out long actId)
     {
+        actId = -1;
         if (!On || f == null) return false;
         try
         {
@@ -82,10 +99,10 @@ public static class AIActLog
             var run = AIExperience.OpenRun(w, p);
             f.Key = run?.key ?? "";
             if (once && !st.Once(run?.run, ActHeldBook<Held>.OnceKey(f.Act, f.Item, f.Where, f.WhyCode))) return false;
-            AIExperience.Act(w, p, run?.run, f);
+            actId = AIExperience.Act(w, p, run?.run, f);
             return true;
         }
-        catch (Exception e) { AIPlayerSpikeMod.LogError("actlog: write failed", e); return false; }
+        catch (Exception e) { AIPlayerSpikeMod.LogError("actlog: write failed", e); actId = -1; return false; }
     }
 
     /// <summary>Whether a range failure of (act, item, where, code) was already written for the run open now.</summary>

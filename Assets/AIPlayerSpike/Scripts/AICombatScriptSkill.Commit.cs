@@ -18,8 +18,16 @@ public sealed partial class CombatScriptSkill
 {
     private CommitBodyState _cmSaid = CommitBodyState.Idle; private bool _cmStarted; private int _cmPunishSwings; private readonly List<int> _cmDmg = new List<int>(); private int _cmHp = -1; private int _cmHand = -2; private string _cmShotSaid = ""; private float _cmShotAt = -99f;
 
-    // Returns true when the target is a kind handled by the charge body (MushroomBrute).
-    internal static bool CommitKind(AICombatSense.Foe f) => f != null && AICombatCommit.Takes(f.Id.ToString());
+    // Per-kind charge profile (falls back to Brute when unread).
+    internal static CommitProfile CommitProfileOf(AICombatSense.Foe f) => f != null && f.Kind != null && f.Kind.CommitP != null ? f.Kind.CommitP : CommitProfile.Brute;
+
+    // Returns true when the target is a pure-charge kind handled by the charge body.
+    internal static bool CommitKind(AICombatSense.Foe f)
+        => f != null && (AICombatCommit.Takes(f.Id.ToString())
+            || (f.Kind != null && AICombatCommit.PureCharge(f.Kind.Charge, f.Kind.Melee, f.Kind.Jump, f.Kind.Range, f.Kind.Touch, f.Kind.Boss, f.Kind.Facts, f.Kind.OtherAttacks)));
+
+    // Returns true when the target is any non-boss charger whose charge should be dodged sideways.
+    internal static bool HasChargeDodge(AICombatSense.Foe f) => f != null && f.Kind != null && f.Kind.Charge && !f.Kind.Boss;
 
     // AIChargeWatch's view of it (null: not tracked by the watch)
     internal static ChargeView CommitView(AICombatSense.Foe f, Entity player, out int chargeN)
@@ -31,7 +39,7 @@ public sealed partial class CombatScriptSkill
 
     private BodyInput CommitFight(World server, Entity player, float now, AICombatSense.Reads sense, AICombatSense.Foe target, ChargeView v, int chargeN, EatOut eat, bool handReady, float swingLeft, float swingLen, bool hurt)
     {
-        var CP = CommitProfile.Brute;
+        var CP = CommitProfileOf(target);
         var em = server.EntityManager;
         if (!_cmStarted)
         {
@@ -44,7 +52,7 @@ public sealed partial class CombatScriptSkill
         {
             Now = now, Me = new V2(sense.Me.x, sense.Me.z), HasTarget = true, Foe = new V2(target.Pos.x, target.Pos.z), View = v, ChargeN = chargeN,
             CapOff = v != null && v.capOff, Ground = GroundNow(server, player, sense, now), HandReady = handReady, HurtNow = hurt,
-            Mode = _st.HoldNoStrike ? CommitMode.Rest : CommitMode.Fight,
+            Mode = _st.HoldNoStrike ? CommitMode.Rest : CommitMode.Fight, FoeId = target.E.Index,
         };
         var m = _st.CommitBody;
         var o = AICombatCommit.Step(ci, m, CP);
@@ -85,7 +93,7 @@ public sealed partial class CombatScriptSkill
             if (AICombatDecide.CountsAsSwing(AIBody.HeldHotbarSlot(em, player), _st.MeleeSlot, eat.Active || _ceStage == 1))
             {
                 _st.Swings++;
-                if (ci.CapOff) { _st.PunishSwings++; _cmPunishSwings++; } else _st.OffWindowSwings++;
+                if (!CP.NeedsCapOff || ci.CapOff) { _st.PunishSwings++; _cmPunishSwings++; } else _st.OffWindowSwings++;
                 AIPlayerSpikeMod.Log($"COMBAT-SCRIPT swing start=@{sense.T:F3} fight=#{_st.FightN} e={target.E.Index} body=commit dist={target.Dist:F2} capOff={(ci.CapOff ? 1 : 0)} vulnLeft={(v != null ? v.vulnLeft : 0f):F2} state={o.State} swingLen={swingLen:F3}s");
             }
         }
@@ -138,25 +146,26 @@ public sealed partial class CombatScriptSkill
         AIPlayerSpikeMod.Log($"COMBAT-SCRIPT charge end fight=#{_st.FightN} e={_st.HeldId} #{o.EndN} hit={(o.EndHit ? 1 : 0)} passGap={o.EndPassGap:F2} connected={(o.EndConnected ? 1 : 0)} run=- stopAt=- stopDist=- chargeHits={m.ChargeHits}/{m.ChargeEnds} flushed='{why}'");
     }
 
-    // 제안 5 (정함): while running away from the charge body's kind, its charges are dodged (Back / Side of the same step)
+    // 제안 5 (정함): while running away from any non-boss charger, its charges are dodged (Back / Side of the same step)
     private bool CommitDodge(World server, Entity player, float now, AICombatSense.Reads sense, AICombatSense.Foe target, out float2 move, out string kind)
     {
         move = float2.zero; kind = "";
-        if (!CommitKind(target)) return false;
+        if (!HasChargeDodge(target)) return false;
         var v = CommitView(target, player, out int n);
         if (v == null) return false;
+        var CP = CommitProfileOf(target);
         var ci = new CommitBodyIn
         {
             Now = now, Me = new V2(sense.Me.x, sense.Me.z), HasTarget = true, Foe = new V2(target.Pos.x, target.Pos.z), View = v, ChargeN = n,
             CapOff = v.capOff, Ground = GroundNow(server, player, sense, now), HurtNow = sense.HurtNow || sense.LastHurtAt == now, Mode = CommitMode.DodgeOnly, FoeId = target.E.Index,
         };
         var m = _st.CommitBody;
-        var o = AICombatCommit.Step(ci, m, CommitProfile.Brute);
+        var o = AICombatCommit.Step(ci, m, CP);
         if (o.ChargeGo) AIPlayerSpikeMod.Log($"COMBAT-SCRIPT charge go fight=#{_st.FightN} e={target.E.Index} #{n} distAtGo={o.GoDist:F2} pick={o.GoPick} free={o.GoFree:F2} pred={o.GoPred} forced={(o.GoForced ? 1 : 0)} forcedInFight={m.ForcedTotal} fleeing=1");
         // 달아남 중 맞음 고침 (live-2d1a-6 rest1 #7) / 검수 6 중-2: the side walk shut — the side picked again (said when the side
         // changes; every pick again is counted in the charge end's repicks=), or the stand (once a charge)
-        if (o.SideRepick) AIPlayerSpikeMod.Log($"COMBAT-SCRIPT charge repick fight=#{_st.FightN} e={target.E.Index} #{n} walked={o.RepickWalked:F2} lineGap={o.RepickGap:F2} pick={o.RepickPick} pred={o.RepickPred} forced={(o.RepickForced ? 1 : 0)} dist={target.Dist:F2} fleeing=1 (the side walk was shut nearer its line than {AICombatCommit.StandGapNeed(CommitProfile.Brute):F2} — another side from here, not back across the line unless forced)");
-        if (o.SideStandStart) AIPlayerSpikeMod.Log($"COMBAT-SCRIPT charge stand fight=#{_st.FightN} e={target.E.Index} #{n} walked={o.StandWalked:F2} lineGap={o.StandGap:F2} dist={target.Dist:F2} fleeing=1 (the side walk is shut {AICombatCommit.StandGapNeed(CommitProfile.Brute):F2}+ off its line — standing to the run's end, no new pick back across it)");
+        if (o.SideRepick) AIPlayerSpikeMod.Log($"COMBAT-SCRIPT charge repick fight=#{_st.FightN} e={target.E.Index} #{n} walked={o.RepickWalked:F2} lineGap={o.RepickGap:F2} pick={o.RepickPick} pred={o.RepickPred} forced={(o.RepickForced ? 1 : 0)} dist={target.Dist:F2} fleeing=1 (the side walk was shut nearer its line than {AICombatCommit.StandGapNeed(CP):F2} — another side from here, not back across the line unless forced)");
+        if (o.SideStandStart) AIPlayerSpikeMod.Log($"COMBAT-SCRIPT charge stand fight=#{_st.FightN} e={target.E.Index} #{n} walked={o.StandWalked:F2} lineGap={o.StandGap:F2} dist={target.Dist:F2} fleeing=1 (the side walk is shut {AICombatCommit.StandGapNeed(CP):F2}+ off its line — standing to the run's end, no new pick back across it)");
         if (o.ChargeEnd) AIPlayerSpikeMod.Log($"COMBAT-SCRIPT charge end fight=#{_st.FightN} e={target.E.Index} #{o.EndN} hit={(o.EndHit ? 1 : 0)} passGap={o.EndPassGap:F2} connected={(o.EndConnected ? 1 : 0)} run={o.EndRun:F1} stopAt=({o.EndStopAt.x:F1},{o.EndStopAt.y:F1}) stopDist={o.EndStopDist:F2} chargeHits={m.ChargeHits}/{m.ChargeEnds} repicks={o.EndRepicks} fleeing=1");
         if (o.RetryDropped) AIPlayerSpikeMod.Log($"COMBAT-SCRIPT relocate fight=#{_st.FightN} e={target.E.Index} dropped why='{o.RelWhy}' relocations={m.Relocations} — running away: the search again is left (review-2d1a-4 사-1: the retry line's end)");
         if (v != null) { if (_st.CommitCharges0 < 0) _st.CommitCharges0 = AICombatCommit.Charges0(n, v.phase); _st.CommitCharges = n; }

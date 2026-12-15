@@ -18,7 +18,7 @@
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/Core/**/*.cs" LinkBase="Core"/>
 <Compile Include="../../Assets/AIPlayerSpike/Scripts/AIExpCore.cs" Link="AIExpCore.cs"/>
 <Compile Include="MenuStubs.cs"/>
-<Compile Include="DirectRowCases.cs"/><Compile Include="WalkStage5aMenuChecks.cs"/>
+<Compile Include="DirectRowCases.cs"/><Compile Include="WalkStage5aMenuChecks.cs"/><Compile Include="ChestPointMenuChecks.cs"/>
 <Reference Include="Unity.Mathematics"><HintPath>$(GameManaged)\Unity.Mathematics.dll</HintPath><Private>true</Private></Reference>
 </ItemGroup>
 </Project>

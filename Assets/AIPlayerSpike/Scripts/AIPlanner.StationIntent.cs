@@ -100,8 +100,7 @@ public static partial class AIPlanner
             bool same = StationIntentRules.AgainSame(p, si.Keys);
             var keys = p.Keys;
             foreach (var k in keys) si.Keys.Add(k);
-            if (text != null) { _rejected = AppendRejected(_rejected, text); note = AppendRejected(note, text); }
-            AddEventRecord(EventRecord.CraftStationIntentTaken(SiEventSnap.From(p), _reqReport), force: true);
+            if (text != null) { NotePartialReject(text); note = AppendRejected(note, text); }
             double sec = ms / 1000.0;
             string call;
             if (same) call = "again-same";

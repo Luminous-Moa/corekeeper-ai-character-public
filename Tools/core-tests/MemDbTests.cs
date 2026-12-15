@@ -194,23 +194,36 @@ public static class MemDbTests
 
     public static void Run()
     {
-        C(AISqliteNative.Version().StartsWith("3."), $"MDB0 winsqlite3 loads by P/Invoke ({AISqliteNative.Version()}, {IntPtr.Size * 8}-bit, threadsafe {AISqliteNative.sqlite3_threadsafe()})");
-        TeammateScene.SightTests.Run();
-        Create(); Reopen(); Refusals(); R1Boundary(); R1RealLock(); AckLost(); RestartAfterFailure();
-        FilesUnchanged(); GoalAtomic(); OrderPersistence(); Chests(); R3(); Ids(); CellsGrants(); Exposure(); FreshStart(); Unparsed(); SwitchWiring();
-        MemCatalogTests.Run();   // 단계 C: the catalog, schema 2, the chest-only views
-        MemDbReviewTests.Run();   // the review of 2026-11-15: open failures, rejected counting, the load's end of a known run, receipts
-        MemSessionTests.Run();   // 기억 SQLite B1: Load's session_start replayed after the attach (d {"play"} only), rejoins, the leave's session_end and the stop (U2)
-        MemLifeTests.Run();   // 기억 SQLite B0b: the writer's end (the exit handler once, the stop / closed lines said directly, a fault closes too)
-        MemRulesTests.Run();   // 기억 SQLite B2: schema 4, the event rules shared with the bridge (place, about, plan steps, zone), the 3 -> 4 migration
-        MemFailTests.Run();   // 기억 SQLite B2: the failure classes (data / unknown rejected, environment given up, busy for ever) and the queue cap
-        MemProducerTests.Run();   // 기억 SQLite B3·B4: the producers' records — the people near at an end, exit results, placings, ore / water / plot marks, stations
-        MemTalkTests.Run();   // 기억 SQLite B5: the world's talk — one utterance per chat file line, its audience (attached, running members), the file's bytes the same
-        MemB11Tests.Run();   // 기억 SQLite B11: the snapshot finds / no-damage / cells / exit records, exit takes
-        MemTalkIncTests.Run();   // chatinc: the talk part read on from each member's cursor, in chunks = the whole read of before (MDB-T1..T7)
-        MemKnownTickTests.Run();   // B13 live fix G2: the tick's kinds by the live hook path (KnownTick) = known.json's seen / held (a held kind is seen too)
-        MemSnapshotTests.Run();   // 기억 SQLite B6: the attach snapshot — everything on the first attach, the differences after, additions only, its cost
-        if (Environment.GetEnvironmentVariable("MEMDB_KEEP") == null) foreach (var d in _made) { try { Directory.Delete(d, true); } catch { } }   // best effort (a refused writer of a test may still hold nothing open)
+        try
+        {
+            C(AISqliteNative.Version().StartsWith("3."), $"MDB0 winsqlite3 loads by P/Invoke ({AISqliteNative.Version()}, {IntPtr.Size * 8}-bit, threadsafe {AISqliteNative.sqlite3_threadsafe()})");
+            TeammateScene.SightTests.Run();
+            Create(); Reopen(); Refusals(); R1Boundary(); R1RealLock(); AckLost(); RestartAfterFailure();
+            FilesUnchanged(); GoalAtomic(); OrderPersistence(); Chests(); R3(); Ids(); CellsGrants(); Exposure(); FreshStart(); Unparsed(); SwitchWiring();
+            MemCatalogTests.Run();   // 단계 C: the catalog, schema 2, the chest-only views
+            MemDbReviewTests.Run();   // the review of 2026-11-15: open failures, rejected counting, the load's end of a known run, receipts
+            MemSessionTests.Run();   // 기억 SQLite B1: Load's session_start replayed after the attach (d {"play"} only), rejoins, the leave's session_end and the stop (U2)
+            MemLifeTests.Run();   // 기억 SQLite B0b: the writer's end (the exit handler once, the stop / closed lines said directly, a fault closes too)
+            MemRulesTests.Run();   // 기억 SQLite B2: schema 4, the event rules shared with the bridge (place, about, plan steps, zone), the 3 -> 4 migration
+            MemFailTests.Run();   // 기억 SQLite B2: the failure classes (data / unknown rejected, environment given up, busy for ever) and the queue cap
+            MemProducerTests.Run();   // 기억 SQLite B3·B4: the producers' records — the people near at an end, exit results, placings, ore / water / plot marks, stations
+            MemTalkTests.Run();   // 기억 SQLite B5: the world's talk — one utterance per chat file line, its audience (attached, running members), the file's bytes the same
+            MemB11Tests.Run();   // 기억 SQLite B11: the snapshot finds / no-damage / cells / exit records, exit takes
+            MemTalkIncTests.Run();   // chatinc: the talk part read on from each member's cursor, in chunks = the whole read of before (MDB-T1..T7)
+            MemKnownTickTests.Run();   // B13 live fix G2: the tick's kinds by the live hook path (KnownTick) = known.json's seen / held (a held kind is seen too)
+            MemSnapshotTests.Run();   // 기억 SQLite B6: the attach snapshot — everything on the first attach, the differences after, additions only, its cost
+        }
+        finally
+        {
+            // the folders of TempRoot: kept with KEEP or MEMDB_KEEP set (each named on stderr), else removed
+            bool keep = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("KEEP")) || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MEMDB_KEEP"));
+            foreach (var d in _made)
+            {
+                if (!Directory.Exists(d)) continue;
+                if (keep) { Console.Error.WriteLine("[temp kept] " + d); continue; }
+                try { Directory.Delete(d, true); } catch (Exception e) { Console.Error.WriteLine($"[temp not removed] {d}: {e.Message}"); }
+            }
+        }
     }
 
     // A1: a new file is a finished database (meta, WAL, foreign keys), made under a temporary name and moved in

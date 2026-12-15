@@ -37,6 +37,33 @@ public static class ReportStockTests
               && al.Count == 1 && al[0] == "\"상자 묶음 area:-32,-32,32 — 타일 (-32,-32)~(-1,-1)의 상자 45개, 가장 가까운 것 32칸 — 열어 본 것 3개, 마지막으로 열었을 때 음식이 든 상자 1개(Carrot); 상자별 내용은 그 구역에 가서 봄\"",
             "9b-A19 1. a chest area value renders the old AIChestAreas.Text words (choice and the chests line): " + string.Join("|", al));
 
+        // 1b the chest a look just opened (StockChestRow.JustLooked): one line more after the area lines; among chest lines only when its
+        // own line is not listed (the team table shows the chest); at most one; none without the mark
+        StockChestRow Looked(bool shownInTeam)
+        {
+            var r = new StockChestRow { Key = "chest:118,-42", Id = "Chest", X = 118, Y = -42, Opened = true, OpenedUnix = 40, Free = 20, Slots = 36, Dist = 12f, ShownInTeam = shownInTeam, JustLooked = true };
+            r.Items["CopperOre"] = 12; r.Items["Wood"] = 30;
+            return r;
+        }
+        var near = new StockChestRow { Key = "chest:1,1", Id = "Chest", X = 1, Y = 1, Opened = false, Dist = 3f };
+        const string lookedText = "Chest (118,-42) 12칸: 1분 전에 열었을 때 빈 칸 20/36, 든 것 CopperOre 12, Wood 30";
+        string lookedLine = "\"" + AIChestPointRules.JustLookedHead + lookedText + "\"";
+        var areaLooked = AIReportStock.ChestLines(new ReportStockFacts { AsOfUnix = 100, ChestAreaLines = fa.ChestAreaLines, ChestAreaLinesAll = fa.ChestAreaLines, Chests = new List<StockChestRow> { near, Looked(false) } }, Esc);
+        var areaLookedAll = AIReportStock.ChestLines(new ReportStockFacts { AsOfUnix = 100, ChestAreaLines = fa.ChestAreaLines, ChestAreaLinesAll = fa.ChestAreaLines, Chests = new List<StockChestRow> { near, Looked(true) } }, Esc, includeTeamShown: true);
+        var areaPlain = AIReportStock.ChestLines(new ReportStockFacts { AsOfUnix = 100, ChestAreaLines = fa.ChestAreaLines, Chests = new List<StockChestRow> { near } }, Esc);
+        Check(AIChestPointRules.JustLookedHead == "방금 열어 본 상자: " && areaLooked.Count == 2 && areaLooked[0] == al[0] && areaLooked[1] == lookedLine
+              && areaLookedAll.Count == 2 && areaLookedAll[1] == lookedLine && areaPlain.Count == 1 && areaPlain[0] == al[0],
+            "RG4 just-looked 1. area lines: the chest a look just opened is one line after them ('방금 열어 본 상자: ' + its chest line); none without the mark: " + string.Join("|", areaLooked));
+        var chestShown = AIReportStock.ChestLines(new ReportStockFacts { AsOfUnix = 100, Chests = new List<StockChestRow> { Looked(true), near } }, Esc);
+        var chestShownAll = AIReportStock.ChestLines(new ReportStockFacts { AsOfUnix = 100, Chests = new List<StockChestRow> { Looked(true), near } }, Esc, includeTeamShown: true);
+        var chestOwn = AIReportStock.ChestLines(new ReportStockFacts { AsOfUnix = 100, Chests = new List<StockChestRow> { Looked(false), near } }, Esc);
+        var chestTwo = AIReportStock.ChestLines(new ReportStockFacts { AsOfUnix = 100, Chests = new List<StockChestRow> { Looked(true), Looked(true), near } }, Esc);
+        Check(chestShown.Count == 2 && chestShown[0].StartsWith("\"Chest (1,1) 3칸: 안을 아직 못 봄", StringComparison.Ordinal) && chestShown[1] == lookedLine
+              && chestShownAll.Count == 2 && chestShownAll[0].StartsWith("\"" + lookedText, StringComparison.Ordinal) && !chestShownAll.Exists(l => l.Contains(AIChestPointRules.JustLookedHead))
+              && chestOwn.Count == 2 && chestOwn[0].StartsWith("\"" + lookedText, StringComparison.Ordinal) && !chestOwn.Exists(l => l.Contains(AIChestPointRules.JustLookedHead))
+              && chestTwo.Count == 2 && chestTwo[1] == lookedLine,
+            "RG4 just-looked 2. chest lines: a chest the team table shows keeps its line as the just-looked line (after the others, so the lines before keep their place); a chest listed anyway gets no second line; at most one: " + string.Join("|", chestShown));
+
         // 2 chest_ids desc: a chest (opened or not), an area, a base pick
         var ids = new List<StockChestIdRow>
         {
@@ -235,8 +262,8 @@ public static class ReportStockTests
         var ops = inv.GetProperty("operations").EnumerateArray().Select(x => x.GetString()).ToArray();
         Check(invJson.Contains("{\"slot\":0,\"item\":\"Wood\",\"variation\":0,\"count\":15}")
               && invJson.Contains("{\"slot\":3,\"item\":\"HealingPotion\",\"variation\":0,\"count\":2,\"usable\":true}")
-              && ops.SequenceEqual(new[] { "equip", "unequip", "hold", "store", "take", "drop", "give", "use" }),
-            "RG4-4b a bag slot of a usable kind adds usable:true after count (none on the others); operations end with use");
+              && ops.SequenceEqual(new[] { "equip", "unequip", "hold", "store", "take", "drop", "give", "use", "look", "sort_chest" }),
+            "RG4-4b a bag slot of a usable kind adds usable:true after count (none on the others); operations: the eight bag verbs, then look and sort_chest");
         string gather = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBase.Facts.cs"));
         string invSrc = File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIInventory.cs"));
         string reportJson = invSrc.Substring(invSrc.IndexOf("public static string ReportJson("));
@@ -261,11 +288,12 @@ public static class ReportStockTests
         fArea.ChestAreaLinesAll = new List<StockChestAreaLine> { new StockChestAreaLine { Area = new ChestAreaFact { Id = "area:all", MinX = -32, MinY = -32, Size = 64, Count = 5, Near = 3f }, OpenedCount = 5 } };
         var normArea = AIReportStock.ChestLines(fArea, Esc, includeTeamShown: false);
         var fullArea = AIReportStock.ChestLines(fArea, Esc, includeTeamShown: true);
-        string repSrc = Src("AIPlanReport.cs");
+        string repSrc = Src("AIPlanReport.cs"), fzSrc = Src("Core/AIReportFourZone.cs");
         Check(normArea.Count == 1 && normArea[0].Contains("area:outside")
               && fullArea.Count == 1 && fullArea[0].Contains("area:all")
-              && repSrc.Contains("AIReportStock.BaseAndChestsFields(f.Stock, Esc, team)"),
-            "RG4-6c area mode switches to ChestAreaLinesAll when includeTeamShown is true, wired from AIPlanReport.Render via Core TeamRenderResult");
+              && repSrc.Contains("AIReportFourZone.Render(input)")
+              && fzSrc.Contains("AIReportStock.ChestsJson(input.Stock, esc, team.IncludeTeamShownChests)"),
+            "RG4-6c area mode switches to ChestAreaLinesAll when includeTeamShown is true, wired from AIPlanReport.Render via Core AIReportFourZone and TeamRenderResult");
     }
 
     static void BridgeV2()
@@ -295,8 +323,31 @@ public static class ReportStockTests
               && ch[1].GetProperty("key").GetString() == "chest:CopperChest@-32,-1" && ch[1].GetProperty("base").GetString() == "",
             "RG4-11 body.stock v2 chests carries base tag for base vs outside distinction");
         var empty = JsonDocument.Parse(AIReportStock.BridgeJson(null)).RootElement;
-        Check(empty.GetProperty("v").GetInt32() == 2 && empty.GetProperty("stations").GetArrayLength() == 0 && empty.GetProperty("chests").GetArrayLength() == 0,
-            "RG4-12 BridgeJson(null) emits valid empty v2 object");
+        var clearF = Sample();
+        clearF.Chests[1].Way = default;
+        var clearRoot = JsonDocument.Parse(AIReportStock.BridgeJson(clearF)).RootElement;
+        Check(empty.GetProperty("v").GetInt32() == 2 && empty.GetProperty("stations").GetArrayLength() == 0 && empty.GetProperty("chests").GetArrayLength() == 0
+              && !empty.TryGetProperty("noway_shown", out _) && !clearRoot.TryGetProperty("noway_shown", out _),
+            "RG4-12 BridgeJson(null) emits valid empty v2 object and omits noway_shown when no chest has NoWay");
+
+        var fnw = Sample();
+        fnw.Chests[0].Way = new ChestWay(true, 1799999950, false, 0, 0, "벽");
+        fnw.Chests[1].Way = new ChestWay(true, 1799999950, false, 0, 0, "물");
+        var noWayRow = new TeamBaseRow { Kind = "chest", Chest = true, Table = true, NoWay = true, WayChest = new StockChest { Key = "chest:InventoryChest@2,-2", X = 2, Y = -2, Way = fnw.Chests[0].Way } };
+        fnw.Team = new TeamFacts(keptBaseRows: new[] { noWayRow });
+        var nwRoot = JsonDocument.Parse(AIReportStock.BridgeJson(fnw)).RootElement;
+        var nwShown = nwRoot.GetProperty("noway_shown");
+        var nwBase = nwShown.GetProperty("base");
+        var nwChests = nwShown.GetProperty("chests");
+        Check(nwBase.GetArrayLength() == 1 && nwBase[0][0].GetInt32() == 2 && nwBase[0][1].GetInt32() == -2
+              && nwChests.GetArrayLength() == 1 && nwChests[0][0].GetInt32() == -32 && nwChests[0][1].GetInt32() == -1 && nwChests[0][2].GetInt32() == 0,
+            "RG4-12b BridgeJson emits structured noway_shown.base (kept team.base rows) and noway_shown.chests (non-team chest line indices)");
+
+        fnw.ChestAreaLines = new List<StockChestAreaLine> { new StockChestAreaLine { Area = new ChestAreaFact { Id = "area:outside", MinX = -32, MinY = -32, Size = 32, Count = 1, Near = 32f }, OpenedCount = 1 } };
+        var nwAreaRoot = JsonDocument.Parse(AIReportStock.BridgeJson(fnw)).RootElement;
+        Check(nwAreaRoot.GetProperty("noway_shown").GetProperty("base").GetArrayLength() == 1
+              && nwAreaRoot.GetProperty("noway_shown").GetProperty("chests").GetArrayLength() == 0,
+            "RG4-12c BridgeJson omits noway_shown.chests when report.chests is in area-summary mode");
     }
 
     static void HeldBoard()

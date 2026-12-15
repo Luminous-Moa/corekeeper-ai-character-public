@@ -37,6 +37,7 @@ public static class AIGoalFeatures
         if (AIGoals.Goal.kind == GoalKind.Goto || AIGoals.Goal.kind == GoalKind.Place) { try { dest.AddRange(AIPlaceGoal.Candidates(server, player, o, curKey)); } catch (Exception e) { AIPlayerSpikeMod.LogError("brain: place goal candidates failed", e); } }
         // 실기 D9: "내 무덤 열기" for every own grave in view (any goal, (나)); under a recover_grave step also the walk to it ((가))
         try { dest.AddRange(AIGrave.Candidates(server, player, o, curKey)); } catch (Exception e) { AIPlayerSpikeMod.LogError("brain: grave candidates failed", e); }
+        if (AIGoals.Goal.kind == GoalKind.Hunt) { try { dest.AddRange(AIBossHunt.Candidates(server, player, o, curKey)); } catch (Exception e) { AIPlayerSpikeMod.LogError("brain: boss hunt candidates failed", e); } }
     }
 
     // goals.check 대기 5.2 (2026-11-15, K5 t=3097.5: 722.8 ms in goals.check, inside a smelt take's GoalDone, no named part):
@@ -95,6 +96,7 @@ public static class AIGoalFeatures
             }
             case GoalFeature.Smelt: return DoneFromText(AISmelt.GoalDone(server, player, out string sn), sn, out fact, out pendingNote);
             case GoalFeature.Grave: return DoneFromText(AIGrave.GoalDone(server, player, out string gn), gn, out fact, out pendingNote);
+            case GoalFeature.Boss: return DoneFromText(AIBossHunt.GoalDone(server, player, out string hn), hn, out fact, out pendingNote);
             default: return false;
         }
     }
@@ -102,10 +104,13 @@ public static class AIGoalFeatures
     public static string StallNote(World server, Entity player, GoalKind kind)
     {
         if ((kind == GoalKind.Sleep || kind == GoalKind.Use) && AIBrain.CraftScriptDirectBusy()) return "";
+        // look / sort_chest: no stall words of their own — the run ends with its own words (its errand's, the approach's, the supply's)
+        if (kind == GoalKind.Look || kind == GoalKind.SortChest) return "";
         if (AIInventory.OwnsGoal(AIGoals.Goal)) return AIInventory.StallNote(server, player);
         if (kind == GoalKind.Maintenance) return AIMaintenance.StallNote(server, player);
         if (kind == GoalKind.Smelt) return AISmelt.StallNote(server, player);
         if (kind == GoalKind.Grave) return AIGrave.StallNote(server, player);   // 실기 D9
+        if (kind == GoalKind.Hunt) return AIBossHunt.StallNote(server, player);
         // a sleep goal: why no bed is chosen (AIBed.SleepBed); nothing while its sleep skill runs
         if (kind == GoalKind.Sleep) { if (AIBody.Current is SleepSkill) return ""; AIBed.SleepBed(server, player, out string noBed); return noBed ?? ""; }
         return kind == GoalKind.Goto ? $"갈 방법이 없음 — {AIPlaceGoal.StallNote(server, player)}"

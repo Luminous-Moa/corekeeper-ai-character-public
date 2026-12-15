@@ -5,6 +5,27 @@ using Unity.Mathematics;
 
 public static partial class AIInventoryMenu
 {
+    // Read-only chest route check for destination approach probes using the shared approach-route rule.
+    private static string ChestApproachRoute(World world, Entity player, AIBase.ChestMem memory, out int steps)
+    {
+        steps = -1;
+        var view = AIChestPair.Visible(world, player, memory, own: false);
+        if (view != null && view.dist <= AIBase.ChestReach)
+        {
+            steps = 0;
+            return "";
+        }
+        var stands = AIInventory.ChestStands(world, player, memory, out _);
+        var plan = AIApproach.FirstCached(world, player, stands, out _, out string why);
+        if (!AIBrain.CanUseApproachPlan(plan))
+        {
+            string rejectWhy = AIBrain.ApproachRouteRejectWhy(plan, why);
+            return $"아는 길 없음({rejectWhy})";
+        }
+        steps = plan.path.Count;
+        return "";
+    }
+
     // Shared route-free store approach probe covering both directly named and non-named store scopes.
     internal static DestApproachProbe ProbeStoreApproach(World world, Entity player, AIObservation observation, AIGoal g, string stickyTargetKey, bool hasExtraAlternative, Func<string, bool> isExhausted, Func<int2, bool> allowChest)
     {
@@ -15,7 +36,7 @@ public static partial class AIInventoryMenu
         {
             if (!CanNamedChestErrandExceptRoute(world, player, obs, g, out var namedMem) || namedMem == null) return p;
             if (allowChest != null && !allowChest(namedMem.tile)) return p;
-            string routeNote = AIInventory.ErrandRoute(world, player, namedMem, out int steps, recordFound: false);
+            string routeNote = ChestApproachRoute(world, player, namedMem, out int steps);
             p.Eligible = true;
             p.DirectNamed = true;
             p.HasAlternative = false;
@@ -75,7 +96,7 @@ public static partial class AIInventoryMenu
         {
             if (!CanNamedChestErrandExceptRoute(world, player, obs, g, out var namedMem) || namedMem == null) return p;
             if (allowChest != null && !allowChest(namedMem.tile)) return p;
-            string routeNote = AIInventory.ErrandRoute(world, player, namedMem, out int steps, recordFound: false);
+            string routeNote = ChestApproachRoute(world, player, namedMem, out int steps);
             p.Eligible = true;
             p.DirectNamed = true;
             p.HasAlternative = false;
@@ -124,6 +145,30 @@ public static partial class AIInventoryMenu
         return BuildNonNamedChestProbe(world, player, eligibleChests, stickyTargetKey, false, isExhausted);
     }
 
+    // The approach probe of one pointed chest (a look / sort_chest goal's picked chest): no item or bag check — only that the
+    // chest is remembered, the bag can be read, and allowChest lets it; uses the shared read-only ChestApproachRoute rule.
+    internal static DestApproachProbe ProbeChestPointApproach(World world, Entity player, int2 tile, Func<int2, bool> allowChest)
+    {
+        var p = new DestApproachProbe();
+        if (!Readable(world, player)) return p;
+        var memory = AIChestStock.MemAt(tile.x, tile.y);
+        if (memory == null) return p;
+        if (allowChest != null && !allowChest(memory.tile)) return p;
+        string routeNote = ChestApproachRoute(world, player, memory, out int steps);
+        p.Eligible = true;
+        p.DirectNamed = true;
+        p.HasAlternative = false;
+        p.CanActNow = false;
+        p.RouteSteps = steps;
+        p.X = memory.tile.x;
+        p.Y = memory.tile.y;
+        p.Prefix = "지목 상자 접근";
+        p.TargetLabel = $"지목 상자 ({memory.tile.x},{memory.tile.y})";
+        p.TargetKey = $"chest:{memory.tile.x},{memory.tile.y}";
+        p.RouteWhy = steps < 0 ? (routeNote ?? "") : "";
+        return p;
+    }
+
     private static DestApproachProbe BuildNonNamedChestProbe(World world, Entity player, List<AIBase.ChestMem> eligibleChests, string stickyTargetKey, bool hasExtraAlternative, Func<string, bool> isExhausted)
     {
         var p = new DestApproachProbe();
@@ -137,7 +182,7 @@ public static partial class AIInventoryMenu
             var mem = eligibleChests[i];
             string key = $"chest:{mem.tile.x},{mem.tile.y}";
             bool isSticky = !string.IsNullOrEmpty(stickyTargetKey) && string.Equals(stickyTargetKey, key, StringComparison.Ordinal);
-            string routeNote = AIInventory.ErrandRoute(world, player, mem, out int steps, recordFound: false);
+            string routeNote = ChestApproachRoute(world, player, mem, out int steps);
             if (steps >= 0)
             {
                 hasAlt = true;

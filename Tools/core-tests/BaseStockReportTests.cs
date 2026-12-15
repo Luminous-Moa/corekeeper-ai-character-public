@@ -115,9 +115,9 @@ public static class BaseStockReportTests
         // BSTR-brief (R9): the brief's words true with the switch on and off (the bridge does not know the switch); no line added
         {
             string br = Src("Tools/ai-bridge/brief.md");
-            Program.Check(br.Contains("기지 상자(team.base·chests)") && br.Contains("team.base·chests에 음식이 든 상자가 보이면")
+            Program.Check(br.Contains("기지 상자(state.world.team.base·state.world.chests)") && br.Contains("state.world.team.base·state.world.chests에 음식이 든 상자가 보이면")
                 && br.Contains("줄에 적힌 station:/chest: 식별자는 where에 그대로 쓴다. '(X가 봄, 내 기억엔 없음 — 가서 보면 씀)'이 붙은 것은") && br.Contains("'본 기지 상자 합(상자 n개)'")
-                && br.Contains("'다시 봄'") && br.Contains("- chests: {{name}}가 본·표로 아는 상자") && br.Contains("seeds_in_chests 아는 상자(모두 공용)에 마지막으로 열거나 읽었을 때")
+                && br.Contains("'다시 봄'") && br.Contains("- state.world.chests: {{name}}가 본·표로 아는 상자") && br.Contains("seeds_in_chests 아는 상자(모두 공용)에 마지막으로 열거나 읽었을 때")
                 && !br.Contains("식별자는 내 기억에 있어 where에") && !br.Contains("기지 상자(chests)·가방"),
                 "BSTR-brief. brief.md says base chests are in team.base (else chests), identifiers as they are, the read time and the sum — true either way");
         }
@@ -128,7 +128,7 @@ public static class BaseStockReportTests
             Program.Check(AIBaseStock.FieldChars(j, "\"base\":[") == "[\"공용 상자 1개: a]b\",\"x\"]".Length && AIBaseStock.FieldChars(j, "\"nope\":[") == 0 && AIBaseStock.FieldChars(null, "x") == 0,
                 "BSTR-chars. the size log counts a JSON array field from [ to its ] (a ] inside a string skipped)");
             string sh = Src("Assets/AIPlayerSpike/Scripts/AIShare.WorldBoard.cs"), rep = Src("Assets/AIPlayerSpike/Scripts/AIPlanReport.cs");
-            Program.Check(sh.Contains("ms => AIMemory.Ago(ms / 1000), out TeamBudgetMetrics metrics, NowMs, AIBaseStockReader.State, AIPlanner.StationBuildsFor, AIChestStock.Parts());")
+            Program.Check(sh.Contains("ms0 => AIMemory.Ago(ms0 / 1000), out TeamBudgetMetrics metrics, ms, AIBaseStockReader.State, AIPlanner.StationBuildsFor, AIChestStock.Parts(), baseFurnaces);")
                 && sh.Contains("foreach (var r in BaseChestRows()) k.Add(r.Row.Key);")
                 && rep.Contains("AIBaseStockReader.NoteReportSize(reportId, teamJson, baseFields);"),
                 "BSTR-wiring. TeamReport passes the table state and stock parts; MyKeys takes the table's keys; Settle notes the report size");

@@ -195,10 +195,9 @@ public static class FarLegTests
             bool m4 = !AIOutcomes.ToolShortText(off) && AIOutcomes.ToolShortText(ahead);
             // M5: the damage said; "away" only when it is; the flight's words without the dig walk's stop
             bool m5 = off == "목표 쪽은 아직 못 본 땅(경계 5칸); 그 밖에 본, 지금 곡괭이로 못 캐는 벽 9개(추정 피해 46)는 목표 쪽 길목이 아님" && ahead == "목표 쪽 도구 부족 벽 2개(TinWall, 추정 피해 46)"
-                && tun.Contains("(oldAway ? $\" 위 길 {path.Count}칸은 목표에서 멀어지는 쪽\"") && tun.Contains("(digWalk ? \"이라, 파고 가기는 걷지 않고 그 자리에서 멈추고 이 사실을 말함.\" : \"임.\")")
-                && comb.Contains("rp.FarNote(false)") && !tun.Contains("FrontNear") && !tsk.Contains("FrontNear") && !S("Core/AIWindowLeg.cs").Contains("NoCloserWords") && !S("Core/AIWindowLeg.cs").Contains("static double Straight(");
+                && !tun.Contains("FarNote(") && !comb.Contains("FarNote(") && !tun.Contains("FrontNear") && !tsk.Contains("FrontNear") && !S("Core/AIWindowLeg.cs").Contains("NoCloserWords") && !S("Core/AIWindowLeg.cs").Contains("static double Straight(");
             Program.Check(h1 && m3 && m4 && m5,
-                $"WT18 (검수 H1·M3·M4·M5). H1: a plan measured ahead that finds no closer tile is planned again where the body stands, its asks set back — only a plan made there stops ({h1}); M3: the scan is {AIWindowLeg.ScanTiles} tiles a unit — a whole open window takes {steps + 1} steps of 32, at most {maxWork} units each; M4: '{off}' does not read as a tool-short block, '{ahead}' does ({m4}); M5: the damage said, 'away' only when it is, a flight's option without the dig walk's stop ({m5})");
+                $"WT18 (검수 H1·M3·M4·M5). H1: a plan measured ahead that finds no closer tile is planned again where the body stands, its asks set back — only a plan made there stops ({h1}); M3: the scan is {AIWindowLeg.ScanTiles} tiles a unit — a whole open window takes {steps + 1} steps of 32, at most {maxWork} units each; M4: '{off}' does not read as a tool-short block, '{ahead}' does ({m4}); M5: the damage said; the plan carries its leg as fields (no option sentence) ({m5})");
         }
         // ---------------------------------------------------------------- WT17 F1: the switch (default the old rule), the rule's wiring
         {
@@ -216,12 +215,9 @@ public static class FarLegTests
             bool d2 = trip.Contains("if (plan.noCloser)\n        {\n            _trip.NoCloser((me.x, me.y), plan.frontWords);") && trip.IndexOf("if (plan.noCloser)", StringComparison.Ordinal) < trip.IndexOf("if (_trip.Leg(", StringComparison.Ordinal)
                 && tsk.Contains("if (!walkedOn && !TripLeg(server, player, plan)) return TripStop(server, player);")
                 && tsk.Contains("if (_trip != null && (_trip.Active || _trip.Stop != null))");
-            // D3·D5 words
-            bool words = tun.Contains("noCloser ? $\" 먼 목표(판단 창 {AIWindowLeg.Radius}칸 밖) — {AIWindowLeg.NoCloserHead}({frontWords}).")
-                && tun.Contains("(nearFront ? \"판단 창 안 목표지만 아는 길 없음\"") && tun.Contains("목표 쪽 아는 땅 끝 ({gate.x},{gate.y})까지, 목표까지 직선 {startH:F0}칸 → {front.GateH:F0}칸)");
             bool check = File.Exists(Path.Combine(Repo.Root, "Tools", "merge-search-tests", "FarLegCheck.cs"));
-            Program.Check(sw && off && d2 && words && check,
-                $"WT17 (F1). no farleg switch ({sw}); a front gate is the leg (an inside target's only with unseen ground on its side: D5), no front gate keeps the old leg with noCloser (D3) and the reason says the target's side (D4) ({off}); a dig walk with noCloser stops before walking, says the facts, records the shared memo and its TUNNEL-TRIP (D2: {d2}); the option words ({words}); merge-search-tests farleg runs the real AITunnel ({check})");
+            Program.Check(sw && off && d2 && check,
+                $"WT17 (F1). no farleg switch ({sw}); a front gate is the leg (an inside target's only with unseen ground on its side: D5), no front gate keeps the old leg with noCloser (D3) and the reason says the target's side (D4) ({off}); a dig walk with noCloser stops before walking, says the facts, records the shared memo and its TUNNEL-TRIP (D2: {d2}); merge-search-tests farleg runs the real AITunnel ({check})");
         }
     }
 }

@@ -31,18 +31,18 @@ AIBase.SeedFood();
 foreach(var goal in new[]{GoalKind.None,GoalKind.Gather})foreach(bool danger in new[]{false,true}) {
  var f=new FoodProbe{Goal=new AIGoal{kind=goal},inCombat=danger,o=new AIObservation{hunger=90}};f.Food();
  Check(f.lLife.Exists(c=>c.kind=="eat"),$"actual Food producer calls real AIFood.Candidates at90hunger goal={goal} combat={danger}");
- var empty=new List<AsmCand>();var foods=f.lLife.ConvertAll(c=>new AsmCand{kind=c.kind,key=c.key,desc=c.desc});
+ var empty=new List<AsmCand>();var foods=f.lLife.ConvertAll(c=>new AsmCand{kind=c.kind,key=c.key});
  var input=new AsmInput{goal=goal,combat=danger,closeFight=danger,lLife=foods,lCont=new(),lFollow=new(),lEnemy=new(),lCombat=new(),lCraft=new(),lMine=new(),lDig=new(),lRemember=new(),lItem=new(),lDigExplore=new(),lOther=new(),foodPicks=new()};
  var offered=AICandidateAssembler.Select(input,_=>true,_=>true,out _,out _,out _);AICandidateAssembler.Finish(offered,new AsmCand{kind="wait",key="wait"});
  Check(offered.Exists(c=>c.kind=="eat"),$"actual final assembler preserves produced food goal={goal} combat={danger}");
- Check(offered.Count(c=>c.kind=="dig")==2&&offered.Exists(c=>c.key=="dig:1,0"&&c.desc.Contains("Berry")&&c.desc.Contains("Mushroom")),"actual final assembler preserves all supply alternatives (three sources: two chest walks, the second food of chest (1,0) joined to its walk)");
+ Check(offered.Count(c=>c.kind=="dig")==2&&offered.Exists(c=>c.key=="dig:1,0"),"actual final assembler preserves all supply alternatives (two chest walks, second food of chest (1,0) joined to its walk)");
  Check(f.lLife.Count(c=>c.kind=="dig")==2&&f.lLife.Exists(c=>c.key=="dig:2,0"),"actual supply producer preserves all three remembered chest/item sources while food is already carried (verbatim TakeOrGo, review-5 G2)");
 }
 AIEdge.Enabled=true;var edges=new FoodProbe{Goal=new(){kind=GoalKind.None}};edges.Edge();Check(edges.lEdge.Count==1&&edges.lEdge[0].kind=="edgerepair","actual Prep guard producer call remains active with None goal (retired AIEdge.Candidates removed)");AIEdge.Enabled=false;
 // Review-5 G3 (measure only, no change): the chest-side worst case through the real assembler. Per producer at most 40
 // (AIChestAreas.SplitAbove): flat store / slot-area representatives (lCraft 40 + 1 off-screen walk), food takes (lLife 40),
 // then the life tree step (40 + back/root/close) that AILife.Compose adds after Select. Walls etc. are counted separately.
-{Func<string,int,List<AsmCand>> many=(k,n)=>{var l=new List<AsmCand>();for(int i=0;i<n;i++)l.Add(new AsmCand{kind=k,key=k+":"+i,desc=k});return l;};
+{Func<string,int,List<AsmCand>> many=(k,n)=>{var l=new List<AsmCand>();for(int i=0;i<n;i++)l.Add(new AsmCand{kind=k,key=k+":"+i});return l;};
  foreach(int walls in new[]{0,120,130}){
  var g3=new AsmInput{goal=GoalKind.None,combat=false,closeFight=false,lLife=many("take",40),lCont=new(),lFollow=new(),lEnemy=new(),lCombat=new(),lCraft=many("store",41),lMine=new(),lDig=new(),lRemember=new(),lItem=new(),lDigExplore=new(),lOther=many("mine",walls),foodPicks=new()};
  var g3o=AICandidateAssembler.Select(g3,_=>true,_=>true,out _,out _,out _);AICandidateAssembler.Finish(g3o,new AsmCand{kind="wait",key="wait"});
@@ -52,7 +52,7 @@ AIEdge.Enabled=true;var edges=new FoodProbe{Goal=new(){kind=GoalKind.None}};edge
 // Review-5 G2: an off-screen chest with nine foods and an in-view source; duplicates and the running walk spend no route budget.
 {AIBase.SeedFoodWarehouse();var g2=new FoodProbe{Goal=new AIGoal{kind=GoalKind.None},o=new AIObservation{hunger=10}};var g2r=AIBase.FoodTakeCandidates(default,default,g2.o,"","hungry");
  Check(g2r.Count(c=>c.kind=="dig")==1&&g2r.Exists(c=>c.kind=="take"&&c.itemId==ObjectID.Kelp),"review-5 G2: nine foods of one off-screen chest join one walk and the in-view source is still offered");
- Check(g2r.Single(c=>c.kind=="dig").desc.Contains("HeartBerry"),"review-5 G2: the joined walk names the other foods of that chest");
+ Check(g2r.Single(c=>c.kind=="dig").key=="dig:30,0","review-5 G2: the joined walk targets that chest");
  g2r=AIBase.FoodTakeCandidates(default,default,g2.o,"dig:30,0","hungry");
  Check(g2r.Exists(c=>c.kind=="take"&&c.itemId==ObjectID.Kelp),"review-5 G2: while walking to that chest (the running action), its foods spend no route budget and the in-view source is offered");
  AIApproach.NoRoute.Add(new int2(30,0));g2r=AIBase.FoodTakeCandidates(default,default,g2.o,"","hungry");
@@ -82,7 +82,7 @@ public class PlaceTarget{public PlaceRef Ref;public string Label;public List<int
 namespace Unity.Mathematics {public struct float2 {public float x,y;public float2(float a,float b){x=a;y=b;}public static explicit operator float2(int2 p)=>new(p.x,p.y);}public struct float3{public float x,y,z;public float3(float a,float b,float c){x=a;y=b;z=c;}public float2 xz=>new(x,z);}}
 public static class AIEdge{public static bool Enabled;public static bool PlanActive=>Enabled;public static List<AICandidate> Candidates(World w,Entity p,AIObservation o,string k,List<string>b)=>new(){new(){kind="edgefill",key="edge"}};public static List<AICandidate> GuardCandidates(World w,Entity p,AIObservation o,string k,List<string>b)=>new(){new(){kind="edgerepair",key="guard"}};public static bool IsInside(int2 p)=>false;public static int2 StandTile(World w,float3 p)=>new((int)p.x,(int)p.z);}
 
-public class AICandidate {public Entity entity;public int2 tile;public bool progress,digWall;public string kind,key,desc,targetLabel;public WalkTargetKind walkTarget;public ObjectID itemId;public int itemVariation,itemCount;}
+public class AICandidate {public Entity entity;public int2 tile;public bool progress,digWall;public string kind,key,targetLabel;public WalkTargetKind walkTarget;public ObjectID itemId;public int itemVariation,itemCount;}
 public class AIObservation{public int hunger;public float3 pos;}
 public partial class FoodProbe {public World server=new();public Entity player;public AIObservation o=new();public string curKey="";public List<AICandidate> lCombat=new(),lLife;public bool foodNeed,inCombat;public AIGoal Goal;}
 public static partial class AIFood {public class Food{public ObjectID id=ObjectID.Mushroom;public int variation,hunger=10,count=5;public string heal="buff";}public static bool HaveFood=true;public static int HungerAdd(World w,ObjectID id,int v)=>id==ObjectID.Berry?20:id==ObjectID.Kelp?5:10;public static List<Food> InBag(World w,Entity p)=>HaveFood?new(){new()}:new();public static string Meaning(int h)=>"hunger facts";public const string Rule="observed food data";public static bool NeedsFood(World w,Entity p,AIObservation o)=>false;}
@@ -102,7 +102,7 @@ public partial class FoodProbe {public List<AICandidate> lCraft=new(),lEdge=new(
 public class TunnelPlan{public List<int> walls=new();public List<int2> path=new();public float EstimatedSeconds;public int totalHits;public string WallSummary()=>"";}
 public static class AIAgent{public sealed class Agent{public string Name="Tester";}public static Agent Cur=new();}
 public static class AICraft{public static List<int2> StandTilesFor(World w,Entity p,AIMemory.Station s)=>new(){s.tile};}
-public static class AIApproach{public static HashSet<int2> NoRoute=new();public static TunnelPlan FirstCached(World w,Entity p,List<int2> stands,out int2 st,out string why){st=stands[0];why="fixture";return NoRoute.Contains(st)?null:new TunnelPlan();}public static AICandidate WalkCandidate(int2 st,string name,bool progress,string desc,WalkTargetKind walkTarget=WalkTargetKind.None)=>new AICandidate{kind="dig",key=$"dig:{st.x},{st.y}",walkTarget=walkTarget,desc=desc,progress=progress};}public static class AITunnel{public static int LastToolShortRed=>0;}
+public static class AIApproach{public static HashSet<int2> NoRoute=new();public static TunnelPlan FirstCached(World w,Entity p,List<int2> stands,out int2 st,out string why){st=stands[0];why="fixture";return NoRoute.Contains(st)?null:new TunnelPlan();}public static AICandidate WalkCandidate(int2 st,string name,bool progress,WalkTargetKind walkTarget=WalkTargetKind.None)=>new AICandidate{kind="dig",key=$"dig:{st.x},{st.y}",tile=st,targetLabel=name,walkTarget=walkTarget,progress=progress};}public static class AITunnel{public static int LastToolShortRed=>0;}
 public static partial class AIMemory {public struct Station{public ObjectID id;public int2 tile;}public struct Ore{public ObjectID ore;public long seenUnix;}private static Dictionary<int2,Ore> _ores=new();private static void Ensure(){}public static void SeedOres(){_ores.Clear();_ores[new int2(5,0)]=new(){ore=ObjectID.CopperOre};_ores[new int2(8,0)]=new(){ore=ObjectID.TinOre};}public static string Ago(long u)=>"last observed";}
 public static class AIVision{public static bool CanSee(float3 p,int2 t)=>false;}
 public class FoodPlant{public bool plant,ripe;public ObjectID harvest,food;}public class GrowingCD{}public struct LocalTransform{public float3 Position;}public class PlantEcs{public bool HasComponent<T>(Entity e)=>false;public T GetComponentData<T>(Entity e)=>default;}

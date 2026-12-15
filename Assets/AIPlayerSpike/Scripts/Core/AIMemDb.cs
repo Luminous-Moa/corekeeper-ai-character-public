@@ -194,7 +194,7 @@ public sealed class AIMemDb : IDisposable
             }
             long next = _c.ScalarLong("SELECT committed_sequence FROM database_meta WHERE id = 1", 0) + 1;
             var packages = new Dictionary<int, string>();
-            string rejected = Check(b, packages);
+            string rejected = Check(b, packages, out string checkNote);
             var tx = new AIMemApply(_c, next, nowUtc, packages, _timeLines, TalkChunkLines, TalkChunkBytes);
             if (rejected == null)
                 for (int i = 0; i < b.Records.Count; i++) tx.Do(b, i);
@@ -206,6 +206,7 @@ public sealed class AIMemDb : IDisposable
             Committed = next;
             // chatinc: a talk part's note says the whole batch's time too (its commit: the WAL pages of the lines it put in)
             string note = rejected == null && tx.Note != null ? tx.Note + $" (the batch {(System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000 / System.Diagnostics.Stopwatch.Frequency} ms with its commit)" : null;
+            if (rejected == null && checkNote != null) note = note == null ? checkNote : checkNote + "; " + note;
             return new Result { Committed = next, Rejected = rejected, More = rejected == null && tx.More, Note = note };
         }
         finally
@@ -256,16 +257,18 @@ public sealed class AIMemDb : IDisposable
     // References the writer can check before applying anything (a receipt for an utterance this database never got):
     // such a batch can never succeed, so it is resolved as rejected (its number used, no rows) instead of blocking the
     // queue for ever. Errors that may pass on a retry (busy, disk) are not decided here.
-    private string Check(AIMemBatch b, Dictionary<int, string> packages)
+    private string Check(AIMemBatch b, Dictionary<int, string> packages, out string checkNote)
     {
+        checkNote = null;
         int activations = 0;
         foreach (var r in b.Records) if (r is AIMemCatalogImport ci && ci.Activate) activations++;
         if (activations > 1) return "more than one catalog activation in one batch";
         for (int i = 0; i < b.Records.Count; i++)
             if (b.Records[i] is AIMemCatalogImport cat)
             {
-                string why = CheckCatalog(b, cat, out string text);
+                string why = CheckCatalog(b, cat, out string text, out string warning);
                 if (why != null) return why;
+                if (warning != null) checkNote = checkNote == null ? warning : checkNote + "; " + warning;
                 packages[i] = text;   // null: imported before (the same bytes): activation only
             }
         var inBatch = new Dictionary<string, string>();   // utterance id -> its space
@@ -389,9 +392,10 @@ public sealed class AIMemDb : IDisposable
     // program holds it) is tried again, but the same batch failing to read it CatalogReadTries times is rejected too (the
     // count lives on the batch: the connection is opened again between tries).
     public const int CatalogReadTries = 10;
-    private string CheckCatalog(AIMemBatch b, AIMemCatalogImport c, out string text)
+    private string CheckCatalog(AIMemBatch b, AIMemCatalogImport c, out string text, out string warning)
     {
         text = null;
+        warning = null;
         if (string.IsNullOrEmpty(c.CatalogId) || string.IsNullOrEmpty(c.PackagePath) || string.IsNullOrEmpty(c.Sha256)) return "catalog import without catalog id / package / sha256";
         byte[] bytes;
         try { bytes = File.ReadAllBytes(c.PackagePath); }
@@ -412,17 +416,16 @@ public sealed class AIMemDb : IDisposable
         if (have.Count == 1)
         {
             if (!(string.Equals(have[0][0], sha, StringComparison.OrdinalIgnoreCase) && have[0][1] == "1")) return $"catalog {c.CatalogId} was imported before from other bytes (a catalog version is not changed)";
-            return OtherGame(c, have[0][2]);
+            warning = OtherGame(c, have[0][2]);
+            return null;
         }
         int start = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
         string t = Encoding.UTF8.GetString(bytes, start, bytes.Length - start);
         if (_c.ScalarLong("SELECT json_valid(?)", 0, t) != 1) return $"catalog package {c.CatalogId} is not JSON";
         var m = _c.Rows(@"SELECT json_extract(?1, '$.format'), json_extract(?1, '$.catalog_id'), json_extract(?1, '$.counts.nodes'), json_extract(?1, '$.counts.edges'),
-  json_type(?1, '$.nodes'), json_type(?1, '$.edges'), json_extract(?1, '$.data_hash')", t)[0];
+  json_type(?1, '$.nodes'), json_type(?1, '$.edges'), json_extract(?1, '$.data_hash'), json_extract(?1, '$.game.appVersion')", t)[0];
         if (m[0] != AIMemCatalogImport.Format) return $"catalog package {c.CatalogId}: format {m[0] ?? "(none)"}, not {AIMemCatalogImport.Format}";
         if (m[1] != c.CatalogId) return $"catalog package {c.CatalogId} says it is {m[1] ?? "(no id)"}";
-        string other = OtherGame(c, _c.Scalar("SELECT json_extract(?, '$.game.appVersion')", t));
-        if (other != null) return other;
         if (m[4] != "object" || m[5] != "array" || string.IsNullOrEmpty(m[6])) return $"catalog package {c.CatalogId}: no nodes object / edges array / data hash";
         long nodes = _c.ScalarLong("SELECT COUNT(*) FROM json_each(?, '$.nodes')", -1, t), edges = _c.ScalarLong("SELECT json_array_length(?, '$.edges')", -1, t);
         if (m[2] != nodes.ToString(CultureInfo.InvariantCulture) || m[3] != edges.ToString(CultureInfo.InvariantCulture)) return $"catalog package {c.CatalogId}: counts {m[2]}/{m[3]} do not match its {nodes} nodes / {edges} edges";
@@ -430,14 +433,14 @@ public sealed class AIMemDb : IDisposable
         long badEdges = _c.ScalarLong(@"SELECT COUNT(*) FROM json_each(?, '$.edges') WHERE json_type(value) <> 'array' OR json_type(value, '$[0]') IS NOT 'text' OR json_type(value, '$[1]') IS NOT 'text'
   OR json_type(value, '$[2]') IS NOT 'text' OR (json_array_length(value) > 3 AND json_type(value, '$[3]') NOT IN ('object', 'null'))", -1, t);
         if (badNodes != 0 || badEdges != 0) return $"catalog package {c.CatalogId}: {badNodes} malformed node(s), {badEdges} malformed edge(s)";
+        warning = OtherGame(c, m[7]);
         text = t;
         return null;
     }
 
-    // the package was made for another game version than the one running (both known): not imported, not activated
     private static string OtherGame(AIMemCatalogImport c, string packageVersion)
         => !string.IsNullOrEmpty(c.GameVersion) && !string.IsNullOrEmpty(packageVersion) && packageVersion != c.GameVersion
-            ? $"catalog {c.CatalogId} is of game version {packageVersion}; the game runs {c.GameVersion}: not imported or made active" : null;
+            ? $"MEMSQL: catalog {c.CatalogId} version mismatch warning: package {packageVersion}, game {c.GameVersion}" : null;
 
     public static string Sha256Hex(byte[] bytes)
     {

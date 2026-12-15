@@ -40,6 +40,7 @@ public struct CombatEngageFacts
     public bool HasWeapon;           // a usable melee weapon or damaging tool in the hotbar or the bag (2b: the fight's weapon, PickWeapon)
     public bool OtherArms;           // 2a-2 검수 M1 / 2b: no melee weapon nor usable tool, but an unbroken ranged weapon / tome in the hotbar or the bag
     public bool Boss;                // the threat is a boss
+    public bool BossAllowed;         // the boss is explicitly allowed for boss combat
     public bool NoDamage;            // a swing deals nothing to it
     public int HitsToKill, HitsICanTake;   // int.MaxValue = unknown
     public CombatAvoid Avoid;
@@ -103,6 +104,7 @@ public struct CombatEatFacts
     public float BuffLeft;           // seconds left of the chosen food's heal condition running on me (0: none)
     public bool FoodHot;             // 실기 결함 5: the chosen food heals over time (its BuffLeft was read); an instant one's BuffLeft is 0 by design (not read)
     public bool Attached;            // the nearest threat is within EatNearTiles with no wall between
+    public bool ChargeDanger; public string ChargeDangerWhy;   // an unblocked charger threat is in anticipation or charging
     public bool Gap; public string GapWhy;   // EatGap
 }
 // 검수 S4: one hotbar slot as the slot choice sees it (S/AICombatArms.ToHotbar fills it)
@@ -160,6 +162,7 @@ public static class AICombatDecide
     public static CombatCall EngageRule(in CombatEngageFacts f, CombatScriptParams P)
     {
         if (!f.HasWeapon) return f.OtherArms ? new CombatCall { Decided = true, Fight = false, NoFlee = true, Rule = "no-melee", Why = "근접 무기·쓸 도구 없음(원거리 무기만 있음)" } : Leave("no-weapon", "쓸 무기가 없음(근접 무기·쓸 도구·원거리 무기 모두 없음, 가방 포함)", false);
+        if (f.Boss && f.BossAllowed) return Fight("boss-allowed", "허용된 보스전");
         if (f.Boss) return Leave("boss", "보스", false);
         if (f.NoDamage) return Leave("no-damage", "내 무기 피해가 들어가지 않음", false);
         if (f.OnlyOthers) return GuardRule(f, P);
@@ -425,6 +428,10 @@ public static class AICombatDecide
     public static CombatEatStep EatProgress(bool countDropped, float sinceAsk, CombatScriptParams P)
         => countDropped ? CombatEatStep.Eaten : sinceAsk > P.EatGiveUpSeconds ? CombatEatStep.GiveUp : CombatEatStep.Hold;
 
+    // Returns true when post-eat stage 2 is complete and the eat state machine may return to stage 0 for the next eat.
+    public static bool EatStage2Done(bool healthNoted, bool lockDone, float sinceEaten, CombatScriptParams P)
+        => healthNoted && (lockDone || sinceEaten > P.EatLockWatchSeconds);
+
     // ---- 검수 S1: a start of the attack cooldown timer counts as MY swing only when the hand held the body's weapon that
     // frame and no eat ran (an eat may start the same timer — design 2.5's guess)
     public static bool CountsAsSwing(int heldSlot, int weaponSlot, bool eating) => !eating && weaponSlot >= 0 && heldSlot == weaponSlot;
@@ -515,6 +522,7 @@ public static class AICombatDecide
             : EatNo("potion-save", $"맞는 음식 없음, {f.PotionWhy}");
         if (f.BuffLeft > P.EatBuffSeconds) return EatNo("buff", $"회복 버프가 {f.BuffLeft:F1}초 남음(> {P.EatBuffSeconds:F0}초)");
         string fit = $"잃은 체력 {f.Missing} ≥ 음식 회복 {f.FoodHeal}(낭비 없음){(string.IsNullOrEmpty(f.PotionWhy) ? "" : ", " + f.PotionWhy)}";
+        if (f.ChargeDanger) return new CombatEatCall { Decided = true, Eat = false, Wait = true, Rule = "no-waste-wait", Why = fit + ", 돌진 위험 대기(" + (string.IsNullOrEmpty(f.ChargeDangerWhy) ? "돌진 중" : f.ChargeDangerWhy) + ")" };
         if (!f.Attached) return new CombatEatCall { Decided = true, Eat = true, Rule = "no-waste", Why = fit + ", 붙은 위협 없음" };
         if (f.Gap) return new CombatEatCall { Decided = true, Eat = true, Rule = "no-waste-gap", Why = fit + ", 틈(" + f.GapWhy + ")" };
         return new CombatEatCall { Decided = true, Eat = false, Wait = true, Rule = "no-waste-wait", Why = fit + ", 틈을 기다림(" + f.GapWhy + ")" };
@@ -659,10 +667,37 @@ public static class AICombatDecide
         if (h.Case == CombatHitCase.Tell) { why = "전조 중"; return false; }
         if (h.Case == CombatHitCase.Striking) { why = "타격이 오는 중"; return false; }
         if (r.Dist > zone + P.DodgeReachPad) { why = "구역 밖"; return true; }
+        if (r.HitMeAgo >= 0f && P.HitAgainSeconds - r.HitMeAgo >= P.EatGapSeconds) { why = $"피격 무적 {P.HitAgainSeconds - r.HitMeAgo:F2}초"; return true; }
         float next = AICombatScript.NextTellIn(r, out string src);
         if (next < 0f) { why = "다음 전조를 모름"; return false; }
         if (next >= P.EatGapSeconds) { why = $"쿨다운 {next:F2}초({src})"; return true; }
         why = $"다음 전조까지 {next:F2}초"; return false;
+    }
+
+    // Safe eat gap against a watched charger: never during anticipation/charging or when unread; open in vulnerable/recover,
+    // or in Ready only when cooldown left >= EatGapSeconds.
+    public static bool ChargeEatGap(ChargeView v, float dist, CommitProfile CP, CombatScriptParams P, out string why)
+    {
+        if (v == null) { why = "돌진 상태 모름"; return false; }
+        if (v.phase == ChargePhase.Charging) { why = "돌진 중"; return false; }
+        if (v.phase == ChargePhase.Anticipation) { why = "돌진 전조 중"; return false; }
+        if (v.phase == ChargePhase.Vulnerable) { why = $"돌진 취약 {v.vulnLeft:F2}초"; return true; }
+        if (v.phase == ChargePhase.Recover) { why = $"돌진 회복 {v.recoverLeft:F2}초"; return true; }
+        if (v.phase == ChargePhase.Ready)
+        {
+            if (v.cooldownLeft >= P.EatGapSeconds) { why = $"돌진 쿨다운 {v.cooldownLeft:F2}초"; return true; }
+            why = v.cooldownLeft < 0f ? "돌진 쿨다운 모름" : $"다음 돌진까지 {v.cooldownLeft:F2}초";
+            return false;
+        }
+        why = "돌진 상태 모름"; return false;
+    }
+
+    // Combines charge and melee eat gaps: pure chargers use chargeGap alone, while mixed chargers require both gaps.
+    public static bool CombineChargeEatGap(bool pureCharge, bool chargeGap, string chargeWhy, bool meleeGap, string meleeWhy, out string why)
+    {
+        if (pureCharge) { why = chargeWhy; return chargeGap; }
+        why = !chargeGap ? chargeWhy : meleeWhy;
+        return chargeGap && meleeGap;
     }
 
     static CombatCall Fight(string rule, string why) => new CombatCall { Decided = true, Fight = true, Rule = rule, Why = why };

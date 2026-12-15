@@ -2,8 +2,8 @@
 // the start never seen: MapUnknown, no memory) with the far-leg rule (the front gate, AIWindowLeg.FrontJob). Built only when
 // AIWindowLeg has FrontJob (MergeSearchTests.csproj).
 //   F2 a far target: the front gate (settled, ≥ ProgressMin closer by the straight line than the start, its leg a joined route
-//      inside the window, the leg's drift ≤ 16 past the start's distance, FarNote "목표 쪽 아는 땅 끝") or no front gate (then the old
-//      gate's leg kept, noCloser, FarNote "더 가까워질 길 없음").
+//      inside the window, the leg's drift ≤ 16 past the start's distance, gateFront without noCloser) or no front gate (then the old
+//      gate's leg kept, noCloser).
 //   F3 an inside target with no way: a leg only with unseen ground on its side (nearFront, D5); else the reason says the target's
 //      side (D4: "목표 쪽").
 //   F4 the bound: one batch reads ≤ (2R+1)² tiles.
@@ -20,6 +20,9 @@ public static class FarLegCheck
     static void Fail(string s) { fails++; if (fails <= 12) Console.WriteLine("[FAIL] " + s); }
     static double H(int2 a, int2 b) => AITrip.Dist((a.x, a.y), (b.x, b.y));
     static long Cheb(int2 a, int2 b) => Math.Max(Math.Abs(a.x - b.x), Math.Abs(a.y - b.y));
+    // a first leg's facts for the printed examples and failure lines
+    internal static string LegFacts(TunnelPlan p) => p == null ? "none"
+        : $" partial {p.partial} gateFront {p.gateFront} nearFront {p.nearFront} noCloser {p.noCloser} gate({p.gate.x},{p.gate.y}) path {p.path.Count} walls {p.walls.Count} rest {p.estRestTiles} front '{p.frontWords}'";
 
     static void Cave(Random r, out int2 start, out List<Program.Ask> asks)
     {
@@ -52,9 +55,10 @@ public static class FarLegCheck
                 if (band && t.x - start.x >= 5 && t.x - start.x <= 7) { c.Kind = K.Wall; c.Tileset = 5; }
                 bool seen = Cheb(t, start) <= fog;
                 c.Mem = seen; c.Map = seen ? AITravel.MapWalk : AITravel.MapUnknown;
+                if (seen) c = Sim.Observe(c);
                 Sim.Map[t] = c;
             }
-        var sc = Sim.Map[start]; sc.Kind = K.Open; sc.Map = AITravel.MapWalk; sc.Mem = true; Sim.Map[start] = sc;
+        var sc = Sim.Map[start]; sc.Kind = K.Open; sc.Map = AITravel.MapWalk; sc.Mem = true; sc = Sim.Observe(sc); Sim.Map[start] = sc;
         asks = new List<Program.Ask>(); var st0 = start;
         for (int i = 0; i < 12; i++)
         {
@@ -100,18 +104,18 @@ public static class FarLegCheck
                     if (np.gateFront)
                     {
                         front++;
-                        if (exFront == null && !a.WalkOnly) exFront = $"({a.T.x},{a.T.y}) from ({start.x},{start.y}):{np.FarNote()}";
+                        if (exFront == null && !a.WalkOnly) exFront = $"({a.T.x},{a.T.y}) from ({start.x},{start.y}):{LegFacts(np)}";
                         gains.Add(h0 - H(np.gate, a.T));
                         bool ok = H(np.gate, a.T) < h0 - AIWindowLeg.ProgressMin && np.planDrift <= AIWindowLeg.DriftTiles && np.path.Count > 0 && math.all(np.path[np.path.Count - 1] == np.gate)
-                            && np.path.All(t => Cheb(start, t) <= R) && np.FarNote().Contains("목표 쪽 아는 땅 끝") && !np.noCloser;
+                            && np.path.All(t => Cheb(start, t) <= R) && !np.noCloser;
                         for (int k = 1; k < np.path.Count && ok; k++) ok = math.abs(np.path[k] - np.path[k - 1]).x + math.abs(np.path[k] - np.path[k - 1]).y == 1;
-                        if (!ok) Fail($"F2 scenario {s} ask {i}: a front leg out of rule: gate ({np.gate.x},{np.gate.y}) h {H(np.gate, a.T):F1} from {h0:F1}, drift {np.planDrift:F1}, note {np.FarNote()}");
+                        if (!ok) Fail($"F2 scenario {s} ask {i}: a front leg out of rule: gate ({np.gate.x},{np.gate.y}) h {H(np.gate, a.T):F1} from {h0:F1}, drift {np.planDrift:F1}, leg {LegFacts(np)}");
                     }
                     else
                     {
                         noCloser++;
-                        if (exNo == null) exNo = $"({a.T.x},{a.T.y}) from ({start.x},{start.y}):{np.FarNote()}";
-                        if (!np.noCloser || !np.FarNote().Contains(AIWindowLeg.NoCloserHead)) Fail($"F2 scenario {s} ask {i}: no front gate but not the old leg with the facts: {np.FarNote()}");
+                        if (exNo == null) exNo = $"({a.T.x},{a.T.y}) from ({start.x},{start.y}):{LegFacts(np)}";
+                        if (!np.noCloser) Fail($"F2 scenario {s} ask {i}: no front gate but not the old leg with the facts: {LegFacts(np)}");
                         // the old edge gate's leg (OldLeg) by its own rule: the least g + h of every edge tile, each planned on its own
                         string fault = WindowCheck.OldGateFault(on.batch, on.batch.Start, a, np, WindowCheck.PathCostOf(nj)); oldGateChecked++;
                         if (fault != "") Fail($"F2 scenario {s} ask {i}: the old gate's leg kept with no front gate: {fault}");
@@ -122,10 +126,10 @@ public static class FarLegCheck
                 inNoWay++;
                 if (np != null)
                 {
-                    inLeg++; if (exNear == null) exNear = $"({a.T.x},{a.T.y}) from ({start.x},{start.y}):{np.FarNote()}";
+                    inLeg++; if (exNear == null) exNear = $"({a.T.x},{a.T.y}) from ({start.x},{start.y}):{LegFacts(np)}";
                     var inner = (TunnelPlan)typeof(AITunnel.PlanJob).GetField("plan", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(nj);
-                    if (!np.partial || !np.nearFront || !inner.front.Unseen || H(np.gate, a.T) >= h0 - AIWindowLeg.ProgressMin || !np.FarNote().StartsWith(" 판단 창 안 목표지만 아는 길 없음"))
-                        Fail($"F3 scenario {s} ask {i}: an inside leg out of rule: {np.FarNote()}");
+                    if (!np.partial || !np.nearFront || !inner.front.Unseen || H(np.gate, a.T) >= h0 - AIWindowLeg.ProgressMin || np.noCloser || !np.gateFront)
+                        Fail($"F3 scenario {s} ask {i}: an inside leg out of rule: {LegFacts(np)}");
                 }
                 else if (nj.Reason.Contains("목표 쪽")) { d4++; if (exWhy == null) exWhy = nj.Reason; }
                 else Fail($"F3 scenario {s} ask {i}: the reason does not say the target's side: {nj.Reason}");

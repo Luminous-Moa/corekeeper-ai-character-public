@@ -235,7 +235,7 @@ public static class GraveRecoverWaitTests
         Program.Check(AIDownLossRules.HoldsSomething(unk) && AIDownLossRules.KnownItems(unk) == null && AIDownLossRules.KnownItems(new DownLoss { Items = D(("Wood", 1)) })["Wood"] == 1
             && AIDownLossRules.GraveItem == AIGraveRules.GraveItem && AIGraveRules.PickupNext(AIDownLossRules.KnownItems(unk), none, true, false, 0f, 0f, out why) == AIGraveRules.PickupStep.Over && why.Contains("쓰러짐 기록 없음"),
             "merge: a record without a bag sample holds something (a request stays) and is 'not known' to the recovery (the gain rule, not '잃은 것 없음')");
-        Program.Check(gr.Contains("lost = AIDownLossRules.KnownItems(l);") && gr.Contains("var items = AIDownLossRules.KnownItems(l);") && gr.Contains("AIGraveRules.LostText(AIDownLossRules.KnownItems(")
+        Program.Check(gr.Contains("lost = AIDownLossRules.KnownItems(l);") && gr.Contains("var items = AIDownLossRules.KnownItems(l);")
             && Src("Core/AIDownLoss.cs").Contains("public static bool HoldsSomething(DownLoss l) => l != null && (l.BagUnknown || AIGraveRules.LostKnown(l.Items));") && !Src("Core/AIDownLoss.cs").Contains("TODO at the merge"),
             "wiring merge: the recovery reads a record's items through KnownItems; HoldsSomething is the one rule; the TODO is gone");
 

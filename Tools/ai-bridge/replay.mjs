@@ -66,7 +66,7 @@ function pick() {
         const m = l.match(/@(\w+) PLANNER: report #(\d+) sent trigger=(\w+) rev=(\d+) reportChars=\d+[^:{]*: (\{.*\})\s*$/);   // later builds add " buildMs=…"
         if (!m || NAMES[m[1]] !== member) continue;
         let report; try { report = JSON.parse(m[5]); } catch { continue; }
-        const ph = report.experience?.play_hours;
+        const ph = report.recent?.experience?.play_hours;
         const cand = plans.filter((p) => p.d?.report === +m[2] && p.d?.trigger === m[3] && (ph == null || Math.abs(p.play - ph * 3600) <= 0.06 * 3600));
         if (cand.length !== 1) continue;   // not matched to exactly one decision: left out
         const p = cand[0];
@@ -191,41 +191,43 @@ function table(dir = opt('set')) {
   const t = L.join('\n'); console.log(t); return t;
 }
 
-function formatReplayReport(report) {
-  const r = report || {}, what = String(r.last_decision?.what ?? ''), sep = what.indexOf(' — ');
-  const why = sep < 0 ? '' : what.slice(sep + 3);
-  if (!why) return r;
-  const swap = (s) => {
-    if (typeof s !== 'string') return s;
-    const mark = '까닭은 last_decision(보고 #';
-    let out = '', pos = 0, a;
-    while ((a = s.indexOf(mark, pos)) >= 0) {
-      const b = s.indexOf(' 답)', a + mark.length);
-      if (b < 0) break;
-      out += s.slice(pos, a) + why;
-      pos = b + 3;
-    }
-    return pos === 0 ? s : out + s.slice(pos);
-  };
-  return { ...r, why_ended: swap(r.why_ended), ...(r.plan?.stopped ? { plan: { ...r.plan, stopped: { ...r.plan.stopped, why: swap(r.plan.stopped.why) } } } : {}), ...(Array.isArray(r.events) ? { events: r.events.map(swap) } : {}) };
-}
-
 function judge() {
   const dir = opt('set'), outFile = opt('out', path.join(dir, 'judge.md'));
   const set = JSON.parse(fs.readFileSync(path.join(dir, 'set.json'), 'utf8'));
   const all = runs(dir);
   const L = ['# 재생 비교 판정용: 보고별 답', '', '목표 적합성 판정은 하지 않았다. 각 보고의 요약, 실제 게임에서 그때 나온 답(logged), 모델·모드별 답과 쓴 질의·결과 앞부분이다.', ''];
   for (const s of set) {
-    const r = formatReplayReport(s.report);
-    const gather = r.can_do?.gather || [], craftRaw = r.can_do?.craft || [], craft = (Array.isArray(craftRaw) ? craftRaw : Object.values(craftRaw).flat()).map((x) => String(x).split(':')[0]);   // 제작대-놓기: grouped by station (an object) since place-s1
+    const r = s.report || {};
+    const work = r.state?.work || {}, body = r.state?.body || {}, world = r.state?.world || {};
+    const tl = Array.isArray(r.timeline) ? r.timeline : [];
+    const canDo = world.can_do || {};
+    const gather = canDo.gather || [], craftRaw = canDo.craft || [], craft = (Array.isArray(craftRaw) ? craftRaw : Object.values(craftRaw).flat()).map((x) => String(x).split(':')[0]);
+    const gn = work.goal_now || {};
+    const lastSe = [...tl].reverse().find((x) => x?.kind === 'step_end') || null;
+    const endedName = lastSe ? (lastSe.step || lastSe.goal || '-') : '-';
+    const endedWhy = lastSe ? [lastSe.outcome, lastSe.handling, lastSe.what, lastSe.where, lastSe.basis].filter(Boolean).join(' · ') : '-';
+    const me = body.me || {};
+    const downs = [
+      ...tl.filter((x) => x?.kind === 'down').map((x) => x.text),
+      ...(Array.isArray(r.recent?.downs) ? r.recent.downs.map((x) => (typeof x === 'string' ? x : x?.text)) : []),
+    ].filter(Boolean);
+    const tlSummary = tl.map((x) => {
+      if (!x || typeof x !== 'object') return '';
+      if (x.text) return `[${x.kind}] ${x.text}`;
+      if (x.kind === 'step_end') return `[step_end] ${x.step || x.goal || ''} (${x.outcome || ''})`;
+      if (x.kind === 'answer_rejected') return `[answer_rejected] ${x.reason || ''}`;
+      if (x.kind === 'my_decision') return `[my_decision] ${x.what || ''}`;
+      return `[${x.kind}]`;
+    }).filter(Boolean);
+    const rejected = tl
+      .flatMap((x) => (x?.kind === 'answer_rejected' ? [x.reason] : x?.kind === 'my_decision' && Array.isArray(x.effects) ? x.effects.filter((e) => e?.kind === 'answer_partial_rejected').map((e) => e.detail) : []))
+      .filter(Boolean).join(' / ');
     L.push(`## ${s.char} #${s.report_id} (${s.trigger}, 플레이 ${(s.send_play / 3600).toFixed(2)}시간)`);
-    // goal.now (재실기 확인): goal is the running goal and last_ended the one why_ended refers to
-    if (r.goal?.now) L.push(`- 지금 목표: ${r.goal?.text || '-'} (${r.goal?.source || '-'}) · 직전 목표: ${r.last_ended?.text || '-'} · 끝난 까닭: ${r.why_ended || '-'}`);
-    else L.push(`- 직전 목표: ${r.goal?.text || '-'} (${r.goal?.source || '-'}) · 끝난 까닭: ${r.why_ended || '-'}`);
-    L.push(`- 나: 체력 ${r.me?.hp}, 배고픔 ${r.me?.hunger}, 손 ${r.me?.hand}, 코어 ${r.me?.core_dist}칸, 보이는 적 ${r.me?.enemies_in_view} · 최근 쓰러짐: ${(r.recent_downs || []).slice(0, 2).join(' / ') || '-'}`);
-    L.push(`- 지난 일: ${(r.events || []).join('; ') || '-'}`);
-    L.push(`- can_do: gather ${gather.join(',')} · craft ${craft.slice(0, 10).join(',')}${craft.length > 10 ? '…' : ''} · store ${r.can_do?.store} home ${r.can_do?.home} farm ${r.can_do?.farm} cook ${r.can_do?.cook}`);
-    L.push(`- 거절된 직전 답: ${r.last_answer_rejected || '-'}`);
+    L.push(`- 지금 목표: ${gn.text || '-'} (${gn.source || gn.by || '-'}) · 직전 끝: ${endedName} · 까닭: ${endedWhy}`);
+    L.push(`- 나: 체력 ${me.hp}, 배고픔 ${me.hunger}, 손 ${me.hand}, 코어 ${me.core_dist}칸, 보이는 적 ${me.enemies_in_view} · 최근 쓰러짐: ${downs.slice(0, 2).join(' / ') || '-'}`);
+    L.push(`- 타임라인: ${tlSummary.join('; ') || '-'}`);
+    L.push(`- can_do: gather ${gather.join(',')} · craft ${craft.slice(0, 10).join(',')}${craft.length > 10 ? '…' : ''} · store ${canDo.store} home ${canDo.home} farm ${canDo.farm} cook ${canDo.cook}`);
+    L.push(`- 거절된 직전 답: ${rejected || '-'}`);
     const idx = all.map(({ rows }) => rows.find((y) => y.world === s.world && y.report_id === s.report_id)?.rec?.index).find(Boolean);
     if (idx) L.push(`- (나)에 붙은 목차:\n\n\`\`\`\n${idx}\n\`\`\`\n`);
     L.push(`- **그때 실제 답(logged ${s.logged.result}):** ${s.logged.decision} ${s.logged.goal || ''} — "${s.logged.why || ''}"${s.logged.reason ? ` (버린 까닭: ${s.logged.reason})` : ''}`);

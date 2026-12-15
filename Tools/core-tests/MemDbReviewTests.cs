@@ -6,7 +6,7 @@
 //     for member and space; failed is final
 // R-3 the unknown end ExpRecorder.Load gives a run the database has open is recorded (only that)
 // R-x an object kind gets its ObjectID number when a later record knows it; a catalog that linked it under another
-//     number is unlinked; a package of another game version is not imported or made active; "" binds as text
+//     number is unlinked; a game version mismatch warns on import and activation; "" binds as text
 // Real winsqlite3; every database under %TEMP%\memdb-tests-*.
 using System;
 using System.Collections.Generic;
@@ -364,23 +364,42 @@ public static class MemDbReviewTests
         w2.Stop(2000);
     }
 
-    // recommendation: the running game's version is given with the import
     private static void OtherGameVersion()
     {
         string db = NewDb(), pkgDir = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(db)), AIMemCatalogImport.Folder);
+        const string id = "kg-123-vvvv";
         var w = W(db);
-        var pkg = MemCatalogTests.Package(pkgDir, "kg-123-vvvv");   // its game.appVersion is "t"
-        pkg.GameVersion = "1.3.0.8-9999";
-        AIMemFeed.PostCatalog(w, pkg); w.Flush(5000);
-        C(w.Rejected == 1 && N(db, "SELECT COUNT(*) FROM catalog_versions") == 0 && S(db, "SELECT active_catalog FROM database_meta") == null && (w.LastRejected ?? "").Contains("1.3.0.8-9999"),
-            "MDB-R5 a package of another game version than the running one: rejected — not imported, not active (not ready)");
-        var ok = MemCatalogTests.Package(pkgDir, "kg-123-vvvv"); ok.GameVersion = "t";
-        AIMemFeed.PostCatalog(w, ok); w.Flush(5000);
-        C(S(db, "SELECT active_catalog FROM database_meta") == "kg-123-vvvv" && S(db, "SELECT game_version FROM catalog_activations") == "t", "MDB-R5 the same version: imported and active (the running version kept with the activation)");
-        var later = MemCatalogTests.Package(pkgDir, "kg-123-vvvv"); later.GameVersion = "2.0";
-        AIMemFeed.PostCatalog(w, later); w.Flush(5000);
-        C(w.Rejected == 2, "MDB-R5 the imported version posted by a game of another version: rejected too (not made active again)");
-        w.Stop(2000);
+        void Post(string version, bool expectWarning)
+        {
+            var pkg = MemCatalogTests.Package(pkgDir, id);
+            pkg.GameVersion = version;
+            AIMemFeed.PostCatalog(w, pkg);
+            var logs = new List<string>();
+            bool flushed = w.Flush(5000);
+            w.Pump(logs.Add, _ => { });
+            C(flushed && w.Rejected == 0 && N(db, "SELECT COUNT(*) FROM catalog_versions") == 1
+              && S(db, "SELECT active_catalog FROM database_meta") == id
+              && S(db, "SELECT game_version FROM catalog_activations ORDER BY committed_sequence DESC LIMIT 1") == version,
+                $"MDB-R5 one imported catalog, active on game {version}");
+            C(expectWarning
+                ? logs.Exists(l => l.Contains(id) && l.Contains("version mismatch warning") && l.Contains("package t, game " + version))
+                : !logs.Exists(l => l.Contains("version mismatch")),
+                $"MDB-R5 package t on game {version}, mismatch warning expected = {expectWarning}");
+        }
+        try
+        {
+            Post("1.3.0.8-9999", true);
+            Post("t", false);
+            Post("2.0", true);
+            C(N(db, "SELECT COUNT(*) FROM catalog_activations") == 3, "MDB-R5 three game versions activated");
+            w.Stop(2000);
+            w = W(db);
+            Post("2.0", true);
+            C(N(db, "SELECT COUNT(*) FROM catalog_activations") == 3
+              && S(db, "SELECT previous FROM catalog_activations ORDER BY committed_sequence DESC LIMIT 1") == id,
+                "MDB-R5 reopening on the same game version preserves the three activations and previous catalog");
+        }
+        finally { w.Stop(2000); }
     }
 
     // recommendation 6 (the Monos check it too: MemDbCheck): "" is the empty text, not NULL

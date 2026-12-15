@@ -145,11 +145,17 @@ namespace BrkScene
     public sealed partial class Build
     {
         public World server; public Entity player; public Obs o; public List<ObjectID> wanted = new List<ObjectID>(); public bool gatherOre, foodNeed;
-        public List<(float d, Entity e, ObjectID id, float3 p, int hp, string drop, bool prog, string why, List<ObjectID> gives, bool hunger)> brk
+        // the scan as it is: its rows hold no text (the drop words and the why the 254a5837 scan built had no reader left)
+        public List<(float d, Entity e, ObjectID id, float3 p, int hp, bool prog, List<ObjectID> gives, bool hunger)> brk
+            = new List<(float d, Entity e, ObjectID id, float3 p, int hp, bool prog, List<ObjectID> gives, bool hunger)>();
+        // the 254a5837 scan's rows, with the texts it built (srccut writes its brk.Add as brkOld.Add)
+        public List<(float d, Entity e, ObjectID id, float3 p, int hp, string drop, bool prog, string why, List<ObjectID> gives, bool hunger)> brkOld
             = new List<(float d, Entity e, ObjectID id, float3 p, int hp, string drop, bool prog, string why, List<ObjectID> gives, bool hunger)>();
         string NeedsText(List<ObjectID> w) => string.Join(", ", w);
         public List<string> blocks = new List<string>();   // 첫채집 Q1: the ordered ore boulder's note
-        public string Rows() => string.Join("\n", brk.Select(b => $"{b.d:R}|{b.e.Index}|{b.id}|{b.p}|{b.hp}|{b.drop}|{b.prog}|{b.why}|{string.Join("+", b.gives)}|{b.hunger}"));
+        // what the two scans are compared by: every value a reader uses (the order, the object, the place, the goal / food marks, what it gives)
+        public string Rows() => string.Join("\n", brk.Select(b => $"{b.d:R}|{b.e.Index}|{b.id}|{b.p}|{b.hp}|{b.prog}|{string.Join("+", b.gives)}|{b.hunger}"));
+        public string RowsOld() => string.Join("\n", brkOld.Select(b => $"{b.d:R}|{b.e.Index}|{b.id}|{b.p}|{b.hp}|{b.prog}|{string.Join("+", b.gives)}|{b.hunger}"));
     }
 
     // 첫채집 검수 중요 4 (2026-11-27): the breakables scan as it is, with the rare find groups filled — Pot plays a host-kept kind
@@ -189,8 +195,8 @@ namespace BrkScene
             Program.Check(!Has(none, ObjectID.Pot) && Has(none, ObjectID.Crate) && none.blocks.Count == 0 && none.brk.Find(x => x.id == ObjectID.Crate).gives.Contains(ObjectID.Crate),
                 "FP9b no goal: the host-kept kind is not offered (break or dig); the grind material is, giving itself; no note");
             var self = Scan(true, true, ObjectID.Pot); var give = Scan(true, true, ObjectID.Fiber);
-            Program.Check(Prog(self, ObjectID.Pot) && Prog(give, ObjectID.Pot) && self.brk.Find(x => x.id == ObjectID.Pot).drop.Contains("호스트가 직접 캐도록 남겨 두는 종류"),
-                "FP9c a goal wanting the host-kept object or the item it gives opens it, as goal work, saying it is the host's kind");
+            Program.Check(Prog(self, ObjectID.Pot) && Prog(give, ObjectID.Pot),
+                "FP9c a goal wanting the host-kept object or the item it gives opens it, as goal work");
             // 재검수 N1: wanted holds a craft / preparation / smelt material too (AIBrain.Prep WantedItems) — what a goal wants opens it,
             // whoever set it; here the item it gives wanted beside another goal item, as a craft chain's short material is
             var craftMat = Scan(true, true, ObjectID.Wood, ObjectID.Fiber);
@@ -254,16 +260,16 @@ namespace BrkScene
                 var b = B(); Calls.Reset(); b.ScanNow(ents); nowText += Calls.Text; nowOf += Calls.Of;
                 if (Calls.Of > inView || Calls.Text > inView) nowWithinView = false;
                 worlds++; rows += b.brk.Count; seen += inView; all += ents.Length;
-                if (a.Rows() != b.Rows()) { diff++; if (first == null) first = $"world {k}:\nold {a.Rows()}\nnew {b.Rows()}"; }
+                if (a.RowsOld() != b.Rows()) { diff++; if (first == null) first = $"world {k}:\nold {a.RowsOld()}\nnew {b.Rows()}"; }
                 Calls.Reset(); var vo = FoodOld.Visible(w, player, me, int.MaxValue); visOldOf += Calls.Of;
                 Calls.Reset(); var vn = FoodNow.Visible(w, player, me, int.MaxValue); visNowOf += Calls.Of; if (Calls.Of > inView) visWithin = false;
                 string S(List<(Entity e, ObjectID id, float3 pos, float dist, Info info, string how)> l) => string.Join(";", l.Select(x => $"{x.e.Index}|{x.id}|{x.pos}|{x.dist:R}|{x.info.food}|{x.info.plant}|{x.info.ripe}|{x.how}"));
                 visRows += vn.Count; if (S(vo) != S(vn)) visDiff++;
             }
             Program.Check(diff == 0 && rows > 1000,
-                $"BV1. the breakables scan as it is = as it was at 254a5837 on {worlds} random worlds ({all} objects, {seen} in view, {rows} rows: drop text, goal / food marks, why, gives, hunger, order){(first == null ? "" : " — first difference " + first)}");
-            Program.Check(nowWithinView && nowText < oldText / 2 && nowOf < oldOf / 2,
-                $"BV2. the drop text and the food facts are read only for objects in view: drop text {nowText} (was {oldText}), food facts {nowOf} (was {oldOf})");
+                $"BV1. the breakables scan as it is = as it was at 254a5837 on {worlds} random worlds ({all} objects, {seen} in view, {rows} rows: goal / food marks, gives, hunger, order — the drop text and the why it built then had no reader and are not built now){(first == null ? "" : " — first difference " + first)}");
+            Program.Check(nowWithinView && nowText == 0 && oldText > 0 && nowOf < oldOf / 2,
+                $"BV2. no drop text is built by the scan, and the food facts are read only for objects in view: drop text {nowText} (was {oldText}), food facts {nowOf} (was {oldOf})");
             Program.Check(visDiff == 0 && visRows > 300 && visWithin && visNowOf < visOldOf / 2,
                 $"BV3. AIFoodSource.Visible as it is = as it was on the same worlds ({visRows} food sources), its food facts read only in view: {visNowOf} (was {visOldOf})");
         }

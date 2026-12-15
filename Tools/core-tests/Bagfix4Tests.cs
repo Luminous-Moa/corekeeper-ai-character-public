@@ -35,8 +35,15 @@ public static class Bagfix4Tests
     static void Where5()
     {
         Program.Check(AIInventoryRules.ChestWhere("chest:CopperChest@-32,-1") == "chest:-32,-1" && AIInventoryRules.ChestWhere("chest:InventoryChest@4,-12") == "chest:4,-12"
-            && AIInventoryRules.ChestWhere("chest:-32,-1") == "chest:-32,-1" && AIInventoryRules.ChestWhere(null) == null && AIInventoryRules.ChestWhere("base:area:0,0,8") == "base:area:0,0,8",
-            "BF4 5a. chest:<ID>@x,y is chest:x,y; other wheres are unchanged");
+            && AIInventoryRules.ChestWhere("chest:-32,-1") == "chest:-32,-1"
+            && AIInventoryRules.ChestWhere("chest:+042,010") == "chest:42,10"
+            && AIInventoryRules.ChestWhere("chest:042,-003") == "chest:42,-3"
+            && AIInventoryRules.ChestWhere("chest:InventoryChest@+042,010") == "chest:42,10"
+            && AIInventoryRules.ChestWhere("chest:foo") == "chest:foo"
+            && AIInventoryRules.ChestWhere("chest:42,10,1") == "chest:42,10,1"
+            && AIInventoryRules.ChestWhere("chest: 42,10") == "chest: 42,10"
+            && AIInventoryRules.ChestWhere(null) == null && AIInventoryRules.ChestWhere("base:area:0,0,8") == "base:area:0,0,8",
+            "BF4 5a. chest:<ID>@x,y and non-canonical chest:x,y normalize to chest:x,y; other wheres are unchanged");
         string goals = Src("AIGoals.cs"), inv = Src("AIInventory.cs");
         Program.Check(goals.Contains("g.where = (kind == GoalKind.Store || kind == GoalKind.Take ? AIInventoryRules.ChestWhere(where) : where) ?? \"\";")
             && inv.Contains("if (kind == GoalKind.Store || kind == GoalKind.Take) where = AIInventoryRules.ChestWhere(where);"),

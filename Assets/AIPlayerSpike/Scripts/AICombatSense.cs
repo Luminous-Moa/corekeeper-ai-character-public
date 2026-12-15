@@ -55,6 +55,7 @@ public static class AICombatSense
         // difficulty; 0 none) and its attack kind; the level of the first entity read (-1 not read; the kind line's level=)
         public int OneHitData; public string OneHitKind = ""; public int Level0 = -1;
         public JumpProfile JumpP;          // P2 (3.3 J): the jump attack's numbers (the record over the measured defaults); null: no jump
+        public CommitProfile CommitP;      // per-kind charge profile from game facts; null: no charge attack
         public float RangeMax;             // TPC 실기 결함 1: its ranged reach from the record (0 none)
         public RangeProfile RangeP;        // R 몸 (설계 3.3 R): the range attack's shot from the record (null: none)
         public bool BurnShot;              // its shot burns (AICombatFacts.BurnShotKind)
@@ -185,6 +186,7 @@ public static class AICombatSense
 
     internal static bool IsBossEntity(EntityManager em, Entity e, ObjectID id)
     {
+        if (AICombatBoss.IsSupported((int)id)) return true;
         if (e != Entity.Null && em.Exists(e) && em.HasComponent<BossCD>(e)) return true;
         return id != ObjectID.None && AICombatHandoff.IsBossName(id.ToString());
     }
@@ -244,10 +246,9 @@ public static class AICombatSense
                     if (ma.damage.HasValue) k.DataDamage = ma.damage.Value;
                     facts += $" melee tell {N(ma.tell)} active {N(ma.active)} hitAt {N(ma.hitAt)} cooldown {N(ma.cooldownMin)}~{N(ma.cooldownMax)} range {N(ma.rangeMax)} hitRadius {N(ma.hitRadius)} damage {(ma.damage.HasValue ? ma.damage.Value.ToString() : "-")}";
                 }
-                else if (AICombatCommit.Takes(id.ToString()))
+                else if (AICombatCommit.Takes(id.ToString()) || AICombatCommit.PureCharge(k.Charge, k.Melee, k.Jump, k.Range, k.Touch, k.Boss, k.Facts, k.OtherAttacks))
                 {
-                    // review-2d1a HEAD C1: the charge body's kind has no melee — its hit on me is reckoned from the record's charge
-                    // damage (58) through my armour, not "half my max health"
+                    // review-2d1a HEAD C1: a pure-charge kind has no melee — its hit on me is reckoned from the record's charge damage through my armour
                     var ca = gm.attacks.Find(x => x.kind == "charge");
                     k.DataDamage = AICombatCommit.ChargeDataDamage(ca != null ? ca.damage : null);
                     facts += $" charge damage {k.DataDamage}";
@@ -257,6 +258,7 @@ public static class AICombatSense
                 k.RangeP = RangeProfile.FromFacts(gm); if (k.RangeP != null) facts += $" rangeProfile [{k.RangeP.Text()}]";   // R 몸 (3.3 R)
                 k.BurnShot = AICombatFacts.BurnShotKind(gm); if (k.BurnShot) facts += " burnShot";
                 if (k.Jump || gm.attacks.Exists(x => x.kind == "jump")) { k.JumpP = JumpProfile.FromFacts(gm); facts += $" jumpProfile [{k.JumpP.Text()}]"; }   // P2
+                if (k.Charge || gm.attacks.Exists(x => x.kind == "charge")) { k.CommitP = CommitProfile.FromFacts(gm); facts += $" commitProfile [{k.CommitP.Text()}]"; }
                 facts += $" oneHitData {k.OneHitData}{(k.OneHitKind != "" ? "(" + k.OneHitKind + ")" : "")}";
                 facts += $" chase {N(gm.chaseTilesPerSec)} boss {(gm.isBoss == true ? 1 : 0)} attacks [{string.Join(",", gm.attacks.ConvertAll(x => x.kind))}] otherAttacks [{k.OtherAttacks}]";
             }
@@ -297,8 +299,8 @@ public static class AICombatSense
         var k = KindOf(em, e, id);
         bool off = false;
         try { if (k.Melee && em.HasComponent<MeleeAttackStateCD>(e)) off = em.GetComponentData<MeleeAttackStateCD>(e).isDisabled; } catch { }
-        return new CombatThreatInfo { Name = id.ToString(), Known = k.Known, Melee = k.Melee, Jump = k.Jump, Range = k.Range, Charge = k.Charge, Touch = k.Touch, Boss = k.Boss, MeleeDisabled = off, Facts = k.Facts, OtherAttacks = k.OtherAttacks,
-            CommitKnown = AICombatCommit.Takes(id.ToString()), JumpTell = k.JumpP != null ? k.JumpP.Tell : 0f,
+        return new CombatThreatInfo { Name = id.ToString(), ObjectId = (int)id, Known = k.Known, Melee = k.Melee, Jump = k.Jump, Range = k.Range, Charge = k.Charge, Touch = k.Touch, Boss = k.Boss, MeleeDisabled = off, Facts = k.Facts, OtherAttacks = k.OtherAttacks,
+            CommitKnown = AICombatCommit.Takes(id.ToString()) || AICombatCommit.PureCharge(k.Charge, k.Melee, k.Jump, k.Range, k.Touch, k.Boss, k.Facts, k.OtherAttacks), JumpTell = k.JumpP != null ? k.JumpP.Tell : 0f,
             RangeKnown = k.RangeP != null && k.RangeP.Straight && AIRangeRead.StraightOf(em, e) };
     }
 
@@ -407,9 +409,13 @@ public static class AICombatSense
             for (int i = 0; i < ents.Length; i++)
             {
                 float d = math.distance(trs[i].Position.xz, st.Me.xz);
+                bool bossInRange = em.HasComponent<BossCD>(ents[i])
+                    && AICombatBossRead.IsBossInSenseRange(em, ents[i],
+                        em.HasComponent<ObjectDataCD>(ents[i]) ? em.GetComponentData<ObjectDataCD>(ents[i]).objectID : ObjectID.None,
+                        st.Me, trs[i].Position, d);
                 // ace247e3 실기 결함 2 (held #5: escaped by the aggro end 15.8 tiles from the take, shot from 12 tiles a second later — the
                 // Shaman was past the sense's 12 tiles, so RangedNear could not see it): a ranged kind is read to RangedSenseTiles
-                if (d > P.SenseTiles && !(d <= P.RangedSenseTiles && RangedKindAt(em, ents[i])) && !AIBrain.CombatScriptIsGuarding(ents[i])) continue;
+                if (d > P.SenseTiles && !(d <= P.RangedSenseTiles && RangedKindAt(em, ents[i])) && !bossInRange && !AIBrain.CombatScriptIsGuarding(ents[i])) continue;
                 var e = ents[i];
                 int ehp = em.GetComponentData<HealthCD>(e).health;
                 if (ehp <= 0) continue;

@@ -12,12 +12,12 @@ static void LifeCases() {
  // 상자 트리 재설계 (사용자 결정 2026-11-10): the life storage chest step is chosen to the end from the chest memory — a
  // never-opened chest offers only the look errand; a remembered one its kinds as take errands (walk, open, compare, move, close)
  var closed=AIInventory.LifeErrands(w,p,Observe(w,p),"",selection,ChestMemory("chest:1,0"),out _);
- Check(closed.Count==1&&closed[0].inventory.mode=="errand_look"&&closed[0].desc.Contains("내용 모름 — 가서 열어보기"),"상자 트리: a never-opened chest offers only the look errand");
+ Check(closed.Count==1&&closed[0].inventory.mode=="errand_look"&&closed[0].inventory.label.Contains("열어"),"상자 트리: a never-opened chest offers only the look errand");
  var looking=Start(w,p,closed[0].inventory);
  Check(looking.Status==SkillStatus.Done&&!AIInventory.ChestIsOpen&&AIBase.OwnChests()[0].openedUnix>0,"상자 트리: the look errand walks, opens, remembers the contents and closes the chest");
  var errands=AIInventory.LifeErrands(w,p,Observe(w,p),"",selection,ChestMemory("chest:1,0"),out _);
  var leaf=errands.Find(x=>x.inventory.mode=="errand_take");
- Check(leaf!=null&&leaf.inventory.errandItem==ObjectID.Wood&&leaf.inventory.count==3&&leaf.desc.Contains("기억 Wood")&&leaf.life.MatchesGoal,"상자 트리: after the look the chest step offers the remembered Wood with the request's 3 (goal bound)");
+ Check(leaf!=null&&leaf.inventory.errandItem==ObjectID.Wood&&leaf.inventory.count==3&&leaf.inventory.errandRemembered>0&&leaf.life.MatchesGoal,"상자 트리: after the look the chest step offers the remembered Wood with the request's 3 (goal bound)");
  var direct=AIInventory.ExactCandidate(w,p,Observe(w,p),"",new LifeSelection{Branch="inventory",Mode="take",Where="chest:1,0",Item="Wood",Slot=0,RequestedCount=3,MatchesGoal=true,Goal=AIGoals.Goal});
  Check(direct!=null&&direct.inventory.mode=="errand_take"&&direct.key==leaf.key,"상자 트리: the direct exact entrance gives the same errand while the chest is not open");
  var moving=Start(w,p,leaf.inventory);

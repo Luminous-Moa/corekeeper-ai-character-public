@@ -52,9 +52,10 @@ console.log('1. replayNowSec priority matches select.mjs asOfSec');
 console.log('2. replaySelectInput and CLI on legacy vs modern calls');
 {
   const report = makeOrderReport('@Gemini 구리 작업대 만들어 줘', {
-    host_orders_open: [{ id: 9, text: '@Gemini 구리 작업대 만들어 줘', ago_s: 2, state: '받음' }],
-    me: { hp: '100/100', hunger: 60, hand: 'WoodMiningPick', tile: '0,0', bag: { Wood: 5 }, gear: '' },
-    chests: ['InventoryChest (3,4) 든 것 CopperBar 10, Wood 20'],
+    state: {
+      body: { me: { hp: '100/100', hunger: 60, hand: 'WoodMiningPick', tile: '0,0', bag: { Wood: 5 }, gear: '' } },
+      world: { chests: ['InventoryChest (3,4) 든 것 CopperBar 10, Wood 20'] },
+    },
   }, { orderId: 9, agoS: 2 });
   const sides = makeSideBundle(report, {
     gear_facts: gearFacts({ hand: { item: 'WoodMiningPick', slot: 0, wear: 'usable', broken: false, worn: false }, usable_picks: 1 }),

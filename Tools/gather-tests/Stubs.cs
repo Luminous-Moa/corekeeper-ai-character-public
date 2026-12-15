@@ -68,6 +68,7 @@ namespace Unity.Mathematics
 }
 public enum ObjectID { None, CopperOre, Wood, Mushroom, WallDirtBlock }
 #if !NATIVE_BOUNDARY
+public enum FillKind : byte { None = 0 }
 public enum SkillEnd { None, NoPath, Stuck, Timeout, Down, Killed }
 public enum NavFail { None } public enum WalkStop { None } public sealed class WalkStopFacts { public WalkStop Kind; } public sealed class NoWayFacts { } public sealed class WalkEnd { }   // the walk end values AISkill.cs / WalkFailWords.cs carry (Core/AIWalkEnd.cs, Core/AINoWay.cs: not linked here)
 #endif
@@ -104,7 +105,7 @@ public class AIObservation
         return result;
     }
 }
-public enum GoalKind { None, Explore, Gather, Home, Goto, Follow, Grave, Farm, Maintenance, Place, Smelt, Cook, Craft }
+public enum GoalKind { None, Explore, Gather, Home, Goto, Follow, Grave, Farm, Maintenance, Place, Smelt, Cook, Craft, Hunt }
 public sealed class GoalRefFact { public string Text = ""; }
 public class AIGoal { public GoalKind kind; public ObjectID item;public int count, startCount, maxCount=-1; public bool IsReal => kind != GoalKind.None; public string Text => kind + " " + item + " " + count; public GoalRefFact Ref => new GoalRefFact { Text = Text }; }
 public static partial class AIGoals { public static AIGoal Goal = new AIGoal(); public static int GoalRevision; }
@@ -122,7 +123,7 @@ public static class AIExpedition
 public class AICandidate
 {
     public string[] resources;
-    public string kind,key,desc,targetLabel,actionMode;public int2 tile;public Entity entity;
+    public string kind,key,targetLabel,actionMode;public int2 tile;public Entity entity;
     public ObjectID itemId; public bool progress;public AIGatherSelection gather;
     public List<int2> tiles;
     public List<ObjectID> gives; public bool hungerFood;   // review 막음-2 (real AICandidate has these)
@@ -234,7 +235,7 @@ public static partial class AITunnel
     public static bool LastUnseenBlocked;
     public static string LastReasonShape = "";
     public static TunnelPlan Next=new TunnelPlan();
-    public static TunnelPlan Plan(World w,Entity p,int2 t,out string why,int damage=-1,bool allowEdge=false,bool walkOnly=false,bool noExplosive=false,Func<int2,ObjectID,bool> closeWall=null,Func<int2,bool> banFill=null,int maxFills=-1){SyncPlanCalls++;why="controlled route boundary";return Next;}
+    public static TunnelPlan Plan(World w,Entity p,int2 t,out string why,int damage=-1,bool allowEdge=false,bool walkOnly=false,bool noExplosive=false,Func<int2,ObjectID,bool> closeWall=null,Func<int2,FillKind,bool> banFill=null,int maxFills=-1){SyncPlanCalls++;why="controlled route boundary";return Next;}
 }
 public enum WalkStatus { Moving, Arrived, Failed }
 public readonly struct StallPolicy { }

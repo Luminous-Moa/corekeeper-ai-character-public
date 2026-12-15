@@ -39,7 +39,6 @@ public static class FrontierCheck
         Sim.Reads.Clear();
         Sim.EdgeAsks.Clear();
         Sim.PlaceLog.Clear();
-        Sim.PlaceLines.Clear();
         Sim.Grid = null;
         AITravel.TestOnlyNothingNew = false;
         AITunnel.PlanBatch.FillCapsFor = null;
@@ -47,27 +46,37 @@ public static class FrontierCheck
     }
 
     static void SetFloor(int x, int y)
-        => Sim.Map[new int2(x, y)] = new SimCell { Kind = K.Open, Mem = true, Map = AITravel.MapWalk };
+        => Sim.Map[new int2(x, y)] = new SimCell { Kind = K.Open, Mem = true, Map = AITravel.MapWalk, Why = AIMapWhy.Walk };
 
     static void SetWall(int x, int y, int tileset = 1, bool edge = false)
-        => Sim.Map[new int2(x, y)] = new SimCell { Kind = K.Wall, Tileset = tileset, Mem = true, Map = AITravel.MapBlocked, Edge = edge };
+        => Sim.Map[new int2(x, y)] = new SimCell { Kind = K.Wall, Tileset = tileset, Mem = true, Map = AITravel.MapBlocked, Why = AIMapWhy.Wall, HasMemTileset = true, MemTileset = (byte)tileset, Edge = edge };
 
     static void SetHostDoor(int x, int y)
     {
         var t = new int2(x, y);
-        Sim.Map[t] = new SimCell { Kind = K.Open, Mem = true, Map = AITravel.MapBlocked, DoorThere = true, DoorBlocked = true };
+        Sim.Map[t] = new SimCell { Kind = K.Open, Mem = true, Map = AITravel.MapBlocked, Why = AIMapWhy.Object, DoorThere = true, DoorBlocked = true };
         Sim.HostDoors.Add(t);
     }
 
     static void SetWaterGround(int x, int y)
-        => Sim.Map[new int2(x, y)] = new SimCell { Kind = K.WaterGround, Mem = true, Map = AITravel.MapWalk };
+        => Sim.Map[new int2(x, y)] = new SimCell { Kind = K.WaterGround, Mem = true, Map = AITravel.MapWalk, Why = AIMapWhy.Walk, OverGround = true };
 
-    static AITunnel.FrontierJob RunJobFull(Func<int2, ObjectID, bool> closeWall = null, bool allowEdge = false, bool unlimitedWalls = false)
+    static AITunnel.FrontierJob RunJobFull(Func<int2, ObjectID, bool> closeWall = null, bool allowEdge = false, bool unlimitedWalls = false, FillCaps existingFillCaps = null)
     {
         Sim.SyncGrid();
-        var job = new AITunnel.FrontierJob(Program.Server, Program.Player, closeWall, allowEdge, unlimitedWalls: unlimitedWalls);
-        while (!job.Step(256)) { }
-        return job;
+        Sim.TileReads = 0;
+        Sim.OnTileRead = p =>
+        {
+            if (!Sim.IsInView(Sim.Pos, p))
+                throw new InvalidOperationException($"FrontierJob out-of-view tr.Read at ({p.x},{p.y})");
+        };
+        try
+        {
+            var job = new AITunnel.FrontierJob(Program.Server, Program.Player, closeWall, allowEdge, existingFillCaps: existingFillCaps, unlimitedWalls: unlimitedWalls);
+            while (!job.Step(256)) { }
+            return job;
+        }
+        finally { Sim.OnTileRead = null; }
     }
 
     static List<(int2 t, string dir, int novelty, int cost, bool deep, bool walkReachable)> RunJob(Func<int2, ObjectID, bool> closeWall = null, bool allowEdge = false, bool unlimitedWalls = false)
@@ -538,11 +547,14 @@ public static class FrontierCheck
     }
 
     static void SetWater(int x, int y)
-        => Sim.Map[new int2(x, y)] = new SimCell { Kind = K.Water, Mem = true, Map = AITravel.MapBlocked };
+        => Sim.Map[new int2(x, y)] = new SimCell { Kind = K.Water, Mem = true, Map = AITravel.MapBlocked, Why = AIMapWhy.Water };
+
+    static void SetOovFillMemory(int x, int y, byte why, K liveKind = K.Open)
+        => Sim.Map[new int2(x, y)] = new SimCell { Kind = liveKind, Mem = true, Map = AITravel.MapBlocked, Why = why };
 
     static FillCaps MakeCaps(Func<int, int, bool> inBase, params FillItem[] items)
     {
-        var c = new FillCaps { InBase = inBase, StaleWhy = true };
+        var c = new FillCaps { InBase = inBase };
         c.Items.AddRange(items);
         return c;
     }
@@ -805,6 +817,65 @@ public static class FrontierCheck
             $"11. Dig-explore unlimited walls: normalBeyond16={normalHasDeepBeyond16}, digFoundBeyond16={digFoundBeyond16}({digBeyond16.t.x},{digBeyond16.t.y}), planAndWayOk={planAndWayOk}");
     }
 
+    // 12. Out-of-view (viewRadius=2) water/pit/lava fill explore with FillCapsFor capture vs existingFillCaps reuse, 0 out-of-view reads, and in-view live positive control
+    static void OutOfViewFillExplore()
+    {
+        var dirt50 = new FillItem(1, 50, false, true, true, false);
+        var lava50 = new FillItem(4, 50, false, false, false, true);
+
+        void BuildOovBand(byte why)
+        {
+            Reset(new float3(0f, 0f, 0f), viewRadius: 2f);
+            for (int x = -2; x <= 11; x++)
+                for (int y = -2; y <= 2; y++)
+                    SetWall(x, y, tileset: 9);
+            for (int x = 0; x <= 4; x++) SetFloor(x, 0);
+            for (int x = 5; x <= 8; x++) SetOovFillMemory(x, 0, why, liveKind: K.Open);
+            SetFloor(9, 0);
+            Sim.Map.Remove(new int2(10, 0));
+        }
+
+        bool capturedAllOk = true, reusedAllOk = true;
+        foreach (var (why, item) in new[] { (AIMapWhy.Water, dirt50), (AIMapWhy.Pit, dirt50), (AIMapWhy.Lava, lava50) })
+        {
+            BuildOovBand(why);
+            AITunnel.PlanBatch.FillCapsFor = (s, p, pos) => MakeCaps(null, item);
+            var jCap = RunJobFull();
+            capturedAllOk &= jCap.Result.Any(r => !r.deep && !r.walkReachable && r.t.Equals(new int2(9, 0)));
+            jCap.Dispose();
+
+            BuildOovBand(why);
+            AITunnel.PlanBatch.FillCapsFor = (s, p, pos) => throw new InvalidOperationException("FillCapsFor should not run when existingFillCaps is provided");
+            var jReuse = RunJobFull(existingFillCaps: MakeCaps(null, item));
+            reusedAllOk &= jReuse.Result.Any(r => !r.deep && !r.walkReachable && r.t.Equals(new int2(9, 0)));
+            jReuse.Dispose();
+        }
+
+        // Negative control: out-of-view lava with dirt-only blocks cannot fill
+        BuildOovBand(AIMapWhy.Lava);
+        AITunnel.PlanBatch.FillCapsFor = (s, p, pos) => MakeCaps(null, dirt50);
+        var jLavaShort = RunJobFull();
+        bool lavaBlockedOk = jLavaShort.Result.Count == 0 && jLavaShort.Blocked.FillShort > 0;
+        jLavaShort.Dispose();
+
+        // In-view positive control: live open terrain inside viewRadius=2 overrides remembered Water memory and reads live tiles
+        BuildOovBand(AIMapWhy.Water);
+        Sim.Pos = new float3(4f, 0f, 0f);
+        AITunnel.PlanBatch.FillCapsFor = (s, p, pos) => MakeCaps(null);
+        var jInView = RunJobFull();
+        bool inViewReadsLive = Sim.TileReads > 0 && jInView.Result.Count == 0;
+        // Open x=5..8 all in view -> reachable on foot without fill blocks
+        Sim.ViewRadius = 6f;
+        var jInViewWalk = RunJobFull();
+        bool inViewWalkOk = Sim.TileReads > 0 && jInViewWalk.Result.Any(r => !r.deep && r.walkReachable && r.t.Equals(new int2(9, 0)));
+        jInView.Dispose();
+        jInViewWalk.Dispose();
+
+        AITunnel.PlanBatch.FillCapsFor = null;
+        Check(capturedAllOk && reusedAllOk && lavaBlockedOk && inViewReadsLive && inViewWalkOk,
+            $"12. Out-of-view fill explore (viewRadius=2, 0 oov reads): captured={capturedAllOk}, existingFillCaps={reusedAllOk}, lavaDirtBlocked={lavaBlockedOk}, inViewPositive={inViewReadsLive && inViewWalkOk}");
+    }
+
     public static int Run()
     {
         fails = 0;
@@ -819,6 +890,7 @@ public static class FrontierCheck
         FillDeadEndAndRayGuards();
         FrontierScratchPooling();
         DigExploreUnlimitedWalls();
+        OutOfViewFillExplore();
         Console.WriteLine(fails == 0 ? "FRONTIER CHECKS OK" : $"FRONTIER CHECKS FAILED ({fails})");
         return fails;
     }

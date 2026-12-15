@@ -30,7 +30,6 @@ public static class WalkStage3bTests
         var expectedCounts = new Dictionary<string, int>(StringComparer.Ordinal)
         {
             ["AIApproachRules.cs:DestWalk:is"] = 1,
-            ["AIBrain.Candidates.Follow.cs:EnemiesSteps:is"] = 1,
             ["AIBrain.Candidates.Combat.cs:RetreatOptions:is"] = 1,
             ["AIBrain.Candidates.Explore.cs:DigOutSteps:is"] = 1,
             ["AIBrain.Candidates.Explore.cs:JudgeDigs:is"] = 1,
@@ -97,9 +96,7 @@ public static class WalkStage3bTests
             && explore.Contains("if (!wantExplore || (cur is TunnelSkill ts && !ts.IsFastWalk) || !canMine) return;");
 
         string combat = File.ReadAllText(Path.Combine(ScriptsRoot, "AIBrain.Candidates.Combat.cs"));
-        string follow = File.ReadAllText(Path.Combine(ScriptsRoot, "AIBrain.Candidates.Follow.cs"));
-        bool combatOk = follow.Contains("else if (cur is TunnelSkill && (curKey.StartsWith(\"goto:\") || curKey.StartsWith(\"dig:\")))")
-            && combat.Contains("!(cur is TunnelSkill rft && !rft.IsFastWalk && rft.FillRetreat && rft.Key == $\"dig:{spawn.x},{spawn.y}\")");
+        bool combatOk = combat.Contains("!(cur is TunnelSkill rft && !rft.IsFastWalk && rft.FillRetreat && rft.Key == $\"dig:{spawn.x},{spawn.y}\")");
 
         string brk = File.ReadAllText(Path.Combine(ScriptsRoot, "AIBreakSkills.cs"));
         bool brkOk = brk.Contains("AIBody.Current is TunnelSkill ts && !ts.IsFastWalk ? \"tunnel\"");
@@ -614,11 +611,10 @@ public static class WalkStage3bTests
             && r11Limit30.Contains("30초 동안 다가가지 못함")
             && !r11Limit30.Contains("4초간 다가가지 못함");
 
-        // Follow candidate description wording checks.
+        // Follow description wording check on AIFollowFar.Desc.
         string farDesc = AIFollowFar.Desc("Luminous", 20, 10, 15f, "동", true, 0f);
-        string followCand = File.ReadAllText(Path.Combine(ScriptsRoot, "AIBrain.Candidates.Follow.cs"));
         const string expectedClause = "열린 길로 먼저 가고, 막히면 평소 규칙대로 벽 파기·좁은 물 메우기를 시도한 뒤 4초간 다가가지 못하면 길 막힘으로 보고.";
-        bool wordingOk = farDesc.Contains(expectedClause) && followCand.Contains(expectedClause);
+        bool wordingOk = farDesc.Contains(expectedClause);
 
         Program.Check(isWalkFalse && holdsDoor && holdingFill && openNotEnough
             && noCombatOpenWay && noForceAvoidExplosive && noExplosiveWired && noCarryNull && obsDedup && workProgress

@@ -85,7 +85,7 @@ internal static class AIHomePath
             SharedSync(); s.SharedSeq = SharedHead;
         }
         s.Reader = new AITileReader(server);
-        if (s.Cost == null) { var st = s; s.Cost = (x, y) => AIHomeCost.Map(st.Reader, new int2(x, y)); }
+        if (s.Cost == null) s.Cost = (x, y) => AIHomeCost.Map(new int2(x, y));
         if (s.Slots == null)
         {
             s.Slots = new AIHomeSlots(s.Cost);

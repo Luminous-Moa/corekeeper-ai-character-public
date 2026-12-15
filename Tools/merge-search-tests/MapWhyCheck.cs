@@ -1,19 +1,14 @@
-// merge-search-tests `crossfill` C11 (mapwhy, 2026-11-25 막힘까닭 설계 6-2; 사용자 결정 Q1·Q2 (나)) — built only when the tree has Core/AIMapWhy.cs and
-// FillCaps.StaleWhy (MergeSearchTests.csproj; an older tree, e.g. the old commit of a compare, builds CrossFillCheck without it).
-// The REAL AITunnel plans (ReadFact's stale branch, CostOf, the walk-only cost, FillNext's stale-open tiles, the validation, NoteStale):
-//   C11a off (StaleWhy false, the reason Water): as C8 — shut, the TUNNEL-STALE line without why= / open=
-//   C11b on, the reason one that opens (water, pit, lava, wall, big root, critters): a way through the tile, staleOpen 1, its cost the open walk's + 3
-//        (StaleCost = FillCost), Open false; the walk's own (validated) plan too
-//   C11c on, walk only: no way through it (검수 I2)
-//   C11d on, the reason an object, another layer or Unknown (an old memory): shut, the walk's TUNNEL-STALE line says why= and open=0
-//   C11e on, a base covers the tile: shut
-//   C11f the live C5 shape: a water band 3 wide seen before, past it k columns remembered blocked (water then) and ground now, a way round 32 longer:
-//        on — straight across (fills 3, stale-open k) for k 1 and 7; off — round
-//   C11h 검수 중요 1 (the pickup option, TunnelPlan.OpenOrStale / StaleWalkWords as AIBrain.Candidates.Gather asks them): a dig plan whose only obstacle
-//        is a stale-open tile is neither an open way nor a dig — with a longer open way round, the option takes that walk-only plan (Open, no stale
-//        tile: the off answer's path); with none, the words say no open way is known and the walk looks at the tile (never "벽 0개 뚫고"); off: as before
-//   C11g the blocks short (a bag of 2 for a band of 3): the fill way closed, round with the fact; the plan with fills closed (noFill) still opens a
-//        stale tile (its layers are ground: no block needed)
+// merge-search-tests `crossfill` C11 — out-of-view tile memory and zero out-of-view tr.Read checks.
+// Built only when AIMapWhy defines UnknownTileset (MergeSearchTests.csproj).
+//   C11a: out-of-view planning and validation make 0 tr.Read calls (verified via Sim.OnTileRead guard).
+//   C11b: when live server tiles change behind the AI's back out of view, planning follows AITravel memory:
+//         Wall (known tileset) -> wall dig cost; Root (known tileset) -> root cut cost;
+//         Water/Pit/Lava -> fill cost (or shut in base / without block / walkOnly);
+//         WaterOverGround -> blocked with "바닥 위 물" reason;
+//         Wall/Root with UnknownTileset (v5 legacy) -> WallOk=false, cost -1 (shut);
+//         Object/Unknown -> shut.
+//   C11c: entering view reads live tile layers immediately and reflects the changed open terrain.
+//   C11d: out-of-view server tile mutation does not spuriously cancel validation; in-view mutation does.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -21,155 +16,205 @@ using Unity.Mathematics;
 
 public static partial class CrossFillCheck
 {
-    // C8's corridor: y 0 open, every other tile a wall with no data (shut); (20,0) remembered blocked with a reason, ground now; seen from (0,0) radius 6
-    internal static void Corridor(byte why)
+    internal static void Corridor(byte why, byte memTileset = 1, bool unknownTileset = false, bool overGround = false, K liveKind = K.Open, K sideKind = K.Wall)
     {
         Band(K.Open, 0, 0);
-        Sim.ViewRadius = 6f; Sim.PlaceLines.Clear();
-        for (int x = -10; x <= 30; x++) for (int y = -45; y <= 45; y++) if (y != 0) { var c = Sim.Map[new int2(x, y)]; c.Kind = K.Wall; c.Tileset = 9; Sim.Map[new int2(x, y)] = c; }
-        var st = Sim.Map[new int2(20, 0)]; st.Map = AITravel.MapBlocked; st.Why = why; Sim.Map[new int2(20, 0)] = st;
+        Sim.Walls[1] = (true, 20, 0, ObjectID.DirtWall);
+        Sim.Walls[4] = (true, 80, 40, ObjectID.IronWall);
+        Sim.Roots[1] = (true, 20, 0, ObjectID.BigRoot);
+        Sim.ViewRadius = 6f; Sim.TileReads = 0;
+        for (int x = -10; x <= 30; x++)
+            for (int y = -45; y <= 45; y++)
+                if (y != 0)
+                {
+                    var c = Sim.Map[new int2(x, y)];
+                    c.Kind = sideKind; c.Tileset = sideKind == K.Wall ? 9 : 0;
+                    Sim.Map[new int2(x, y)] = Sim.Observe(c);
+                }
+        var st = Sim.Map[new int2(20, 0)];
+        st.Kind = liveKind;
+        st.Tileset = liveKind == K.Wall || liveKind == K.Root ? memTileset : 0;
+        st.Map = overGround ? AITravel.MapWalk : AITravel.MapBlocked;
+        st.Why = overGround ? AIMapWhy.Walk : why;
+        st.HasMemTileset = !unknownTileset && AIMapWhy.HasTileset(why);
+        st.MemTileset = memTileset;
+        st.MemTilesetUnknown = unknownTileset;
+        st.OverGround = overGround;
+        Sim.Map[new int2(20, 0)] = st;
     }
 
-    static partial void MapWhyStale()
+    static partial void MapWhyMemory()
     {
-        FillCaps On(Func<int, int, bool> inBase = null, FillItem? item = null) { var c = Caps(inBase, item ?? Dirt200); c.StaleWhy = true; return c; }
         var t = new int2(28, 0);
         var one = new List<Program.Ask> { new Program.Ask { T = t, Damage = -1 } };
         var walkOnly = new List<Program.Ask> { new Program.Ask { T = t, Damage = -1, WalkOnly = true } };
-        string LastLine() => Sim.PlaceLines.Count == 0 ? "" : Sim.PlaceLines[Sim.PlaceLines.Count - 1];
+        var allBlocks = Caps(null, Dirt200, Lava3);
 
-        // the open walk's cost (the tile remembered walkable) — the stale-open way is this + 3
-        Corridor(AIMapWhy.Unknown);
-        { var st = Sim.Map[new int2(20, 0)]; st.Map = AITravel.MapWalk; Sim.Map[new int2(20, 0)] = st; }
-        long walkCost = Plans(one, On(), true, false, out _)[0].cost;
-
-        // C11a off
+        void AssertNoOutOfViewReads(Action run, string tag, Action<int2> onRead = null)
         {
-            Corridor(AIMapWhy.Water);
-            var offCaps = Caps(null, Dirt200);   // StaleWhy false: the switch off (crossfill on)
-            var p = Plans(one, offCaps, true, false, out _);
-            var b = Body(t, offCaps); string line = LastLine();
-            bool ok = p[0].plan == null && b.Result == null && line.Contains("stale=1 at=(20,0):top=ground/0 (out of view") && !line.Contains("why=") && !line.Contains("open=");
-            if (!ok) Fail($"C11a off: decision {(p[0].plan == null ? "none" : "a way")}, body {(b.Result == null ? "none" : "a way")}, line '{line}'");
-            Console.WriteLine($"C11a mapwhy off (reason water): shut as C8; the line '{line}'");
-        }
-        // C11b on — every reason that opens
-        var opens = new[] { AIMapWhy.Water, AIMapWhy.Pit, AIMapWhy.Lava, AIMapWhy.Wall, AIMapWhy.Root, AIMapWhy.Critter };
-        var shuts = new[] { AIMapWhy.Object, AIMapWhy.Other, AIMapWhy.Unknown };
-        string exB = null;
-        foreach (var why in opens)
-        {
-            Corridor(why);
-            var p = Plans(one, On(), true, false, out _);
-            var plan = p[0].plan;
-            var b = Body(t, On());
-            bool ok = plan != null && plan.path.Any(q => math.all(q == new int2(20, 0))) && plan.staleOpen == 1 && math.all(plan.StaleTiles[0] == new int2(20, 0)) && !plan.Open
-                && plan.walls.Count == 0 && plan.fills.Count == 0 && p[0].cost == walkCost + (AIFillCross.StaleCost - 1)
-                && b.Result != null && b.Result.staleOpen == 1 && !b.Result.Open;
-            if (!ok) Fail($"C11b on why={AIMapWhy.Letter(why)}: {(plan == null ? "none" : $"path {plan.path.Count} stale {plan.staleOpen} open {plan.Open} cost {p[0].cost} (walk {walkCost})")}, body {(b.Result == null ? $"none '{b.Reason}'" : $"stale {b.Result.staleOpen}")}");
-            if (exB == null && plan != null) exB = $"why={AIMapWhy.Letter(why)}: path {plan.path.Count}, stale-open {plan.staleOpen}, cost {p[0].cost} = walk {walkCost} + {p[0].cost - walkCost}, Open {plan.Open}";
-            // C11c walk only
-            var w = Plans(walkOnly, On(), true, false, out _);
-            if (w[0].plan != null) Fail($"C11c walk only why={AIMapWhy.Letter(why)}: a way through the stale-open tile");
-        }
-        Console.WriteLine($"C11b mapwhy on, reasons {string.Join("", opens.Select(AIMapWhy.Letter))} open (the walk's own validated plan too): {exB}; C11c walk only: no way");
-        // C11c′ (검수 사소 1): a walk-only body plan keeps the stale-open tile shut and says it so (stale=1 open=0), not as an object
-        {
-            Corridor(AIMapWhy.Water);
-            var caps = On();
-            AITunnel.PlanBatch.FillCapsFor = (s, pl, pos) => caps;
-            var j = AITunnel.BeginBodyPlan(Program.Server, Program.Player, Sim.Pos, t, walkOnly: true);
-            while (!j.Step(32)) { }
-            AITunnel.PlanBatch.FillCapsFor = null;
-            string line = LastLine();
-            if (j.Result != null || !line.Contains("stale=1 open=0 at=(20,0):top=ground/0 why=W")) Fail($"C11c′ walk-only body: {(j.Result == null ? "none" : "a way")}, line '{line}'");
-            Console.WriteLine($"C11c′ walk-only body plan: '{line}'");
-        }
-        // C11d on — the reasons that stay shut, said
-        var lines = new List<string>();
-        foreach (var why in shuts)
-        {
-            Corridor(why);
-            var p = Plans(one, On(), true, false, out _);
-            var b = Body(t, On()); string line = LastLine();
-            bool ok = p[0].plan == null && b.Result == null && line.Contains($"stale=1 open=0 at=(20,0):top=ground/0 why={AIMapWhy.Letter(why)} (out of view");
-            if (!ok) Fail($"C11d on why={AIMapWhy.Letter(why)}: decision {(p[0].plan == null ? "none" : "a way")}, body {(b.Result == null ? "none" : "a way")}, line '{line}'");
-            lines.Add(line);
-        }
-        Console.WriteLine($"C11d mapwhy on, reasons {string.Join("", shuts.Select(AIMapWhy.Letter))} shut: '{lines[0]}'");
-        // C11e on — a base covers the tile
-        {
-            Corridor(AIMapWhy.Water);
-            var p = Plans(one, On((x, y) => x == 20 && y == 0), true, false, out _);
-            if (p[0].plan != null) Fail("C11e base: a way through a stale tile in a base");
-            Console.WriteLine($"C11e mapwhy on, the tile in a base: {(p[0].plan == null ? "shut" : "a way")}");
-        }
-        // C11f · C11g the live C5 shape
-        void C5(int k, bool band = true)
-        {
-            Sim.Map = new Dictionary<int2, SimCell>(); Sim.Breakables = new Dictionary<int2, (int, int, ObjectID, int, int)>(); Sim.Gen = null;
-            Sim.Walls = new Dictionary<int, (bool, int, int, ObjectID)> { [1] = (true, 10, 0, ObjectID.DirtWall) };
-            Sim.Roots = new Dictionary<int, (bool, int, int, ObjectID)>(); Sim.Explosive = new HashSet<ObjectID>();
-            Sim.ThrowAt = null; Sim.ThrowAlways = false; Sim.Reads.Clear(); Sim.EdgeAsks.Clear(); Sim.PlaceLog.Clear(); Sim.PlaceLines.Clear();
-            Sim.ViewRadius = 6f; Sim.EdgeActive = false; Sim.Effect = 0; Sim.Pos = new float3(0, 0, 0);
-            for (int x = -5; x <= 45; x++)
-                for (int y = -25; y <= 25; y++)
-                {
-                    var c = new SimCell { Kind = K.Open, Mem = true, Map = AITravel.MapWalk };
-                    if (Math.Abs(y) <= 15 && band && x >= 12 && x <= 14) { c.Kind = K.Water; c.Map = AITravel.MapBlocked; c.Why = AIMapWhy.Water; }   // the band, seen before (out of view now)
-                    if (Math.Abs(y) <= 15 && x >= 15 && x < 15 + k) { c.Map = AITravel.MapBlocked; c.Why = AIMapWhy.Water; }   // past it: water then, ground now
-                    if (Math.Abs(y) == 25 || x == -5 || x == 45) { c.Kind = K.Wall; c.Tileset = 9; }
-                    Sim.Map[new int2(x, y)] = c;
-                }
-        }
-        var c5 = new List<Program.Ask> { new Program.Ask { T = new int2(38, 0), Damage = -1 } };
-        var exF = new List<string>();
-        foreach (int k in new[] { 1, 7 })
-        {
-            C5(k);
-            var on = Plans(c5, On(), true, false, out _)[0];
-            var off = Plans(c5, Caps(null, Dirt200), true, false, out _)[0];
-            bool okOn = on.plan != null && on.plan.fills.Count == 3 && on.plan.staleOpen == k && on.plan.walls.Count == 0;
-            bool okOff = off.plan != null && off.plan.fills.Count == 0 && off.plan.staleOpen == 0 && off.plan.path.Count > on.plan?.path.Count;
-            if (!okOn || !okOff) Fail($"C11f C5 k={k}: on {(on.plan == null ? "none" : $"path {on.plan.path.Count} fills {on.plan.fills.Count} stale {on.plan.staleOpen} cost {on.cost}")}, off {(off.plan == null ? "none" : $"path {off.plan.path.Count} fills {off.plan.fills.Count} cost {off.cost}")}");
-            exF.Add($"k={k}: on path {on.plan?.path.Count} (fills {on.plan?.fills.Count}, stale-open {on.plan?.staleOpen}, cost {on.cost}) / off round path {off.plan?.path.Count} (cost {off.cost})");
-        }
-        Console.WriteLine($"C11f C5 shape: {string.Join("; ", exF)}");
-        {
-            C5(1);
-            var two = new FillItem(1, 2, false, true, true, false);
-            var g = Plans(c5, On(null, two), true, false, out _)[0];
-            bool okG = g.plan != null && g.plan.noFill && g.plan.fills.Count == 0 && g.plan.staleOpen == 0 && g.plan.fillNote.Contains("모자라");
-            C5(1, band: false);
-            var nf = Plans(c5, On(), true, true, out _)[0];   // the plan with fills closed (noFill): the stale tile still opens
-            bool okNf = nf.plan != null && nf.plan.staleOpen == 1;
-            if (!okG || !okNf) Fail($"C11g blocks short: {(g.plan == null ? "none" : $"noFill {g.plan.noFill} fills {g.plan.fills.Count} stale {g.plan.staleOpen} note '{g.plan.fillNote}'")}; noFill over a stale tile {(nf.plan == null ? "none" : $"stale {nf.plan.staleOpen}")}");
-            Console.WriteLine($"C11g blocks short: round, '{g.plan?.fillNote}'; a noFill plan over a stale tile: stale-open {nf.plan?.staleOpen}");
-        }
-        // C11h the pickup option's way
-        {
-            var pair = new List<Program.Ask> { new Program.Ask { T = t, Damage = -1 }, new Program.Ask { T = t, Damage = -1, WalkOnly = true } };
-            void Round(bool round)
+            Sim.TileReads = 0;
+            Sim.OnTileRead = p =>
             {
-                Corridor(AIMapWhy.Water);
-                if (!round) return;
-                for (int x = 18; x <= 22; x++) for (int y = 1; y <= 2; y++) if (y == 2 || x == 18 || x == 22) { var c = Sim.Map[new int2(x, y)]; c.Kind = K.Open; Sim.Map[new int2(x, y)] = c; }   // a way round (y 2), 4 tiles longer
-            }
-            Round(true);
-            var on = Plans(pair, On(), true, false, out _);
-            var way = TunnelPlan.OpenOrStale(on[0].plan, () => on[1].plan);
-            var off = Plans(pair, Caps(null, Dirt200), true, false, out _);
-            var offWay = TunnelPlan.OpenOrStale(off[0].plan, () => off[1].plan);
-            bool okRound = on[0].plan != null && on[0].plan.StaleOnly && !on[0].plan.Open && way != null && way.Open && way.staleOpen == 0 && !way.StaleOnly
-                && off[0].plan != null && off[0].plan.Open && ReferenceEquals(offWay, off[0].plan) && way.path.SequenceEqual(off[0].plan.path);
-            Round(false);
-            var no = Plans(pair, On(), true, false, out _);
-            var noWay = TunnelPlan.OpenOrStale(no[0].plan, () => no[1].plan);
-            string words = noWay?.StaleWalkWords() ?? "";
-            bool okNone = no[1].plan == null && ReferenceEquals(noWay, no[0].plan) && noWay.StaleOnly && words.StartsWith("아는 열린 길은 없음. 길 28칸 가운데 1칸은 화면 밖에서 막혔다고 기억")
-                && !words.Contains("벽 0개") && !words.Contains("뚫");
-            if (!okRound || !okNone) Fail($"C11h pickup way: round — dig {(on[0].plan == null ? "none" : $"stale-only {on[0].plan.StaleOnly} path {on[0].plan.path.Count}")}, way {(way == null ? "none" : $"open {way.Open} path {way.path.Count}")}, off {(off[0].plan == null ? "none" : $"open {off[0].plan.Open} path {off[0].plan.path.Count}")}; none — walk-only {(no[1].plan == null ? "none" : "a way")}, words '{words}'");
-            Console.WriteLine($"C11h pickup way: dig over the stale tile (path {on[0].plan?.path.Count}) → the open way round (path {way?.path.Count}, = off's {off[0].plan?.path.Count}); no way round → '{words}'");
+                if (!Sim.IsInView(Sim.Pos, p))
+                    throw new InvalidOperationException($"{tag}: out-of-view tr.Read at ({p.x},{p.y}) from ({Sim.Pos.x},{Sim.Pos.z})");
+                onRead?.Invoke(p);
+            };
+            try { run(); }
+            finally { Sim.OnTileRead = null; }
         }
+
+        // Baseline open walk cost (20,0 remembered walkable)
+        Corridor(AIMapWhy.Unknown);
+        { var st = Sim.Map[new int2(20, 0)]; st.Map = AITravel.MapWalk; st.Why = AIMapWhy.Walk; Sim.Map[new int2(20, 0)] = st; }
+        long walkCost = 0;
+        AssertNoOutOfViewReads(() => { walkCost = Plans(one, allBlocks, true, false, out _)[0].cost; }, "C11a-base");
+
+        // C11b-1: Remembered Wall (tileset 1, hp=20, dmg=20 -> 1 hit, cost=3) while live tile is K.Open
+        Corridor(AIMapWhy.Wall, memTileset: 1, liveKind: K.Open);
+        AssertNoOutOfViewReads(() =>
+        {
+            var p = Plans(one, allBlocks, true, false, out _)[0];
+            var b = Body(t, allBlocks);
+            var w = Plans(walkOnly, allBlocks, true, false, out _)[0];
+            int wallStepCost = AIPathBreak.Cost(true, 20, 0, 20);
+            bool ok = p.plan != null && p.plan.walls.Count == 1 && math.all(p.plan.walls[0].p == new int2(20, 0))
+                && p.plan.walls[0].obj == ObjectID.DirtWall && p.cost == walkCost + (wallStepCost - 1)
+                && b.Result != null && b.Result.walls.Count == 1 && w.plan == null;
+            if (!ok) Fail($"C11b wall memory: plan {(p.plan == null ? "none" : $"walls {p.plan.walls.Count} cost {p.cost} (want {walkCost + wallStepCost - 1})")}, walkOnly {(w.plan == null ? "none" : "way")}");
+        }, "C11b-wall");
+
+        // C11b-2: Remembered Root (tileset 1, hp=20, dmg=20 -> 1 hit, cost=3) while live tile is K.Open
+        Corridor(AIMapWhy.Root, memTileset: 1, liveKind: K.Open);
+        AssertNoOutOfViewReads(() =>
+        {
+            var p = Plans(one, allBlocks, true, false, out _)[0];
+            var b = Body(t, allBlocks);
+            int rootStepCost = AIPathBreak.Cost(true, 20, 0, 20);
+            bool ok = p.plan != null && p.plan.walls.Count == 1 && p.plan.breaks.TryGetValue(new int2(20, 0), out var bk) && bk.kind == PathBreak.RootTile
+                && p.cost == walkCost + (rootStepCost - 1) && b.Result != null && b.Result.breaks.ContainsKey(new int2(20, 0));
+            if (!ok) Fail($"C11b root memory: plan {(p.plan == null ? "none" : $"walls {p.plan.walls.Count} breaks {p.plan.breaks.Count} cost {p.cost}")}");
+        }, "C11b-root");
+
+        // C11b-3: Remembered Water / Pit / Lava while live tile is K.Open -> filled at FillCost outside base, shut in base and walkOnly
+        foreach (var (why, fk) in new[] { (AIMapWhy.Water, FillKind.Water), (AIMapWhy.Pit, FillKind.Pit), (AIMapWhy.Lava, FillKind.Lava) })
+        {
+            Corridor(why, liveKind: K.Open);
+            AssertNoOutOfViewReads(() =>
+            {
+                var p = Plans(one, allBlocks, true, false, out _)[0];
+                var b = Body(t, allBlocks);
+                var w = Plans(walkOnly, allBlocks, true, false, out _)[0];
+                var inBase = Plans(one, Caps((x, y) => x == 20 && y == 0, Dirt200, Lava3), true, false, out _)[0];
+                bool ok = p.plan != null && p.plan.fills.Count == 1 && math.all(p.plan.fills[0].p == new int2(20, 0)) && p.plan.fills[0].kind == fk
+                    && p.cost == walkCost + (AIFillCross.FillCost - 1) && !p.plan.Open
+                    && b.Result != null && b.Result.fills.Count == 1 && w.plan == null && inBase.plan == null;
+                if (!ok) Fail($"C11b fill memory {fk}: plan {(p.plan == null ? "none" : $"fills {p.plan.fills.Count} cost {p.cost}")}, walkOnly {(w.plan == null ? "none" : "way")}, inBase {(inBase.plan == null ? "none" : "way")}");
+            }, $"C11b-{fk}");
+        }
+
+        // C11b-4: Remembered WaterOverGround while live tile is K.Open -> blocked with "바닥 위 물", 0 out-of-view tr.Read
+        Corridor(AIMapWhy.Walk, overGround: true, liveKind: K.Open);
+        AssertNoOutOfViewReads(() =>
+        {
+            var p = Plans(one, allBlocks, true, false, out _)[0];
+            var b = Body(t, allBlocks);
+            bool ok = p.plan == null && b.Result == null && b.Reason.Contains("바닥 위 물");
+            if (!ok) Fail($"C11b water-over-ground memory: plan {(p.plan == null ? "none" : "way")}, body '{b.Reason}'");
+        }, "C11b-waterground");
+
+        // C11b-5: Legacy v5 Wall / Root with UnknownTileset(255) -> treated as unconfirmed (never ToolShort);
+        // far from the tile yields a partial leg stopping before it to re-observe; close or unbounded fails as unseen without "도구 부족".
+        foreach (var why in new[] { AIMapWhy.Wall, AIMapWhy.Root })
+        {
+            Corridor(why, memTileset: AIMapWhy.UnknownTileset, unknownTileset: true, liveKind: K.Open, sideKind: K.Obj);
+            AssertNoOutOfViewReads(() =>
+            {
+                var p = Plans(one, allBlocks, true, false, out _)[0];
+                var b = Body(t, allBlocks);
+                bool legOk = p.plan != null && p.plan.partial && p.plan.nearFront && math.all(p.plan.gate == new int2(19, 0)) && p.plan.walls.Count == 0
+                    && b.Result != null && b.Result.partial && b.Result.nearFront && math.all(b.Result.gate == new int2(19, 0)) && b.Result.walls.Count == 0;
+                if (!legOk) Fail($"C11b legacy unknown tileset why={AIMapWhy.Letter(why)} approach leg: expected partial leg to (19,0) without digging");
+
+                Sim.Pos = new float3(17, 0, 0); Sim.ViewRadius = 2f;
+                var pClose = Plans(one, allBlocks, true, false, out _)[0];
+                var bClose = Body(t, allBlocks);
+                bool closeOk = pClose.plan == null && bClose.Result == null
+                    && !pClose.job.Reason.Contains("도구 부족") && !bClose.Reason.Contains("도구 부족")
+                    && pClose.job.UnseenBlocked && bClose.UnseenBlocked;
+                if (!closeOk) Fail($"C11b legacy unknown tileset why={AIMapWhy.Letter(why)} close: plan={(pClose.plan == null ? "none" : "way")}, body='{bClose.Reason}', unseen={bClose.UnseenBlocked}");
+
+                Sim.Pos = new float3(0, 0, 0); Sim.ViewRadius = 6f;
+                AITunnel.PlanBatch.WindowOff = true;
+                try
+                {
+                    var pUnb = Plans(one, allBlocks, true, false, out _)[0];
+                    var bUnb = Body(t, allBlocks);
+                    bool unbOk = pUnb.plan == null && bUnb.Result == null
+                        && !pUnb.job.Reason.Contains("도구 부족") && !bUnb.Reason.Contains("도구 부족")
+                        && pUnb.job.UnseenBlocked && bUnb.UnseenBlocked;
+                    if (!unbOk) Fail($"C11b legacy unknown tileset why={AIMapWhy.Letter(why)} unbounded: body='{bUnb.Reason}', merged='{pUnb.job.Reason}'");
+                }
+                finally { AITunnel.PlanBatch.WindowOff = false; }
+            }, $"C11b-unknown-ts-{why}");
+        }
+        // Positive control: known tool-short wall (IronWall, reduction 40 > damage 20) still reports "도구 부족"
+        {
+            Corridor(AIMapWhy.Wall, memTileset: 4, liveKind: K.Open, sideKind: K.Obj);
+            Sim.Pos = new float3(17, 0, 0); Sim.ViewRadius = 2f;
+            AssertNoOutOfViewReads(() =>
+            {
+                var bHard = Body(t, allBlocks);
+                if (bHard.Result != null || !bHard.Reason.Contains("도구 부족"))
+                    Fail($"C11b tool-short control: expected '도구 부족', got '{bHard.Reason}'");
+            }, "C11b-toolshort-control");
+        }
+
+        // C11b-6: Remembered Object / Unknown -> shut out of view
+        foreach (var why in new[] { AIMapWhy.Object, AIMapWhy.Unknown })
+        {
+            Corridor(why, liveKind: K.Open);
+            AssertNoOutOfViewReads(() =>
+            {
+                var p = Plans(one, allBlocks, true, false, out _)[0];
+                var b = Body(t, allBlocks);
+                if (p.plan != null || b.Result != null) Fail($"C11b shut memory why={AIMapWhy.Letter(why)}: expected shut");
+            }, $"C11b-shut-{why}");
+        }
+
+        // C11c: Moving into view reads live K.Open terrain immediately (overriding stale Wall memory)
+        Corridor(AIMapWhy.Wall, memTileset: 1, liveKind: K.Open);
+        Sim.Pos = new float3(18, 0, 0);
+        bool read20 = false;
+        AssertNoOutOfViewReads(() =>
+        {
+            var p = Plans(one, allBlocks, true, false, out _)[0];
+            bool ok = p.plan != null && p.plan.Open && p.plan.walls.Count == 0 && p.plan.fills.Count == 0 && read20;
+            if (!ok) Fail($"C11c in-view live override: plan {(p.plan == null ? "none" : $"open={p.plan.Open} walls={p.plan.walls.Count}")}, read20={read20}");
+        }, "C11c-inview", p => { if (math.all(p == new int2(20, 0))) read20 = true; });
+
+        // C11d: Out-of-view server tile mutation does not cancel validation; in-view mutation does
+        Corridor(AIMapWhy.Wall, memTileset: 1, liveKind: K.Wall);
+        Sim.Pos = new float3(0, 0, 0);
+        AssertNoOutOfViewReads(() =>
+        {
+            var batch = AITunnel.BeginBatch(Program.Server, Program.Player, Sim.Pos);
+            while (!batch.StepCapture(32)) { }
+            var job = Program.Begin(batch, one[0]);
+            while (!job.Step(32)) { }
+            // Mutate out-of-view live tile (20,0) -> validation must not read tr or fail
+            var c = Sim.Map[new int2(20, 0)]; c.Kind = K.Open; Sim.Map[new int2(20, 0)] = c;
+            batch.BeginValidation();
+            while (!batch.StepValidation(32)) { }
+            bool oovOk = !batch.Changed;
+            // Mutate in-view live tile (2,0) -> validation must detect the change
+            var cIn = Sim.Map[new int2(2, 0)]; cIn.Kind = K.Wall; cIn.Tileset = 1; Sim.Map[new int2(2, 0)] = cIn;
+            batch.BeginValidation();
+            while (!batch.StepValidation(32)) { }
+            bool inViewOk = batch.Changed;
+            Program.ReleaseBatch(batch);
+            if (!oovOk || !inViewOk) Fail($"C11d validation: oovUnchanged={oovOk}, inViewChanged={inViewOk}");
+        }, "C11d-validation");
+
+        Console.WriteLine("C11 out-of-view memory: 0 out-of-view tr.Read across Wall/Root/Water/Pit/Lava/WaterOverGround/LegacyUnknown/Object, live in-view override and validation OK");
     }
 }

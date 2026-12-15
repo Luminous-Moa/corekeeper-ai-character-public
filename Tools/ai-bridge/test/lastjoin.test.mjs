@@ -34,7 +34,7 @@ console.log('1. lastJoinHint');
   ];
   const base = [R(1, 'session_start'), ...closes, R(5, 'session_end', { closed: 3 })];
   const E5t = T0 + 5, h3 = E5t + 3 * 3600;
-  const H = (ev, o = {}) => lastJoinHint({ ev, report: { trigger: 'host_said' }, nowSec: h3, hostName: 'Luminous', ...o });
+  const H = (ev, o = {}) => lastJoinHint({ ev, report: { wake: { trigger: 'host_said' } }, nowSec: h3, hostName: 'Luminous', ...o });
 
   const n = H(base);
   ok(n.log.given === true && n.log.e === 5 && n.log.items === 3 && n.log.skipped_why === undefined, 'normal: given, E = the last session_end, 3 items', JSON.stringify(n.log));
@@ -68,9 +68,9 @@ console.log('1. lastJoinHint');
   ok(H([...base, R(6, 'session_start', { sess: 's2' }), R(7, 'session_start', { sess: 's3' })]).log.skipped_why === 'joins_between', '(the same with J0\'s session_start written: none)');
   ok(H(base, { nowSec: E5t + 73 * 3600 }).log.skipped_why === 'too_old' && H(base, { nowSec: E5t + 71 * 3600 }).log.given && H(base, { nowSec: E5t + 3 * 3600, maxGapHours: 2 }).log.skipped_why === 'too_old',
     'past maxGapHours (72 h, or as set): none');
-  const again = H(base, { report: { trigger: 'host_said', host_order: { id: 9, text: '@gemini  구리 광석 10개   캐 와', state: '받음' }, host_orders_open: [{ id: 8, text: '/ai goal 나무 30', state: '따름' }] } });
+  const again = H(base, { report: { wake: { trigger: 'host_said' }, state: { work: { host_orders: [{ id: 9, text: '@gemini  구리 광석 10개   캐 와', state: '받음', active: true }, { id: 8, text: '/ai goal 나무 30', state: '따름' }] } } } });
   ok(again.log.given && again.log.items === 1 && !again.block.includes('구리 광석') && !again.block.includes('나무 30') && again.block.includes('상자 하나'), 'the same words in the report now (SameWords): that item left out', again.block);
-  const allAgain = H(base, { report: { trigger: 'host_said', host_order: { text: '@Gemini 상자 하나 만들어 줘' }, host_orders_open: [{ text: '@Gemini 구리 광석 10개 캐 와' }, { text: '/ai goal 나무 30' }] } });
+  const allAgain = H(base, { report: { wake: { trigger: 'host_said' }, state: { work: { host_orders: [{ text: '@Gemini 상자 하나 만들어 줘', active: true }, { text: '@Gemini 구리 광석 10개 캐 와' }, { text: '/ai goal 나무 30' }] } } } });
   ok(!allAgain.block && allAgain.log.skipped_why === 'all_given_again', 'every item given again: none');
   ok(H([R(1, 'session_start'), R(2, 'session_end', { closed: 0 })]).log.skipped_why === 'none_closed', 'nothing closed at E: none');
   // F4: J0 closed two, J1 (no call) ended with closed 0: J2 gets nothing of J0
@@ -83,7 +83,7 @@ console.log('1. lastJoinHint');
   ok(askedNote.block.includes('— 그때 답하기 전(그때 적힌 까닭: "재료부터 볼게")'), '받음 with a note: 답하기 전, the note as the reason written then', askedNote.block);
   ok(H([R(1, 'session_start'), { ...closes[0], sess: 's0' }, R(5, 'session_end')]).log.skipped_why === 'none_closed', 'a close of another sess is not E\'s');
   ok(H([R(1, 'session_start'), R(2, 'order', { text: 'x', was: '받음', now: '따름' }), R(5, 'session_end')]).log.skipped_why === 'none_closed', 'an order not closed by the join\'s end is not an item');
-  const hg = H(base, { report: { trigger: 'host_goal' } });
+  const hg = H(base, { report: { wake: { trigger: 'host_goal' } } });
   ok(hg.block.endsWith('\n지금 호스트가 /ai goal로 준 목표가 먼저다.'), 'host_goal: the host\'s goal comes first (권고 4)');
   const soon = H(base, { nowSec: E5t + 180 });
   ok(soon.block.startsWith('지난 접속에서 못 끝낸 호스트 지시 (방금 다시 들어왔다(지난 접속이 3분 전에 끝남).'), 'within 10 minutes: 방금 다시 들어왔다 (권고 9)', soon.block.split('\n')[0]);
@@ -208,8 +208,11 @@ console.log('3. the memory index, switch on');
 console.log('4. plan.mjs');
 const briefRaw = fs.readFileSync(path.join(BR, 'brief.md'), 'utf8').replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, '$1').replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, '');
 const LOGS = path.join(TMP, 'logs'); fs.mkdirSync(LOGS);
-const REPORT = { trigger: 'host_said', me: { tile: '0,0' }, host_order: { id: 4, text: '@Gemini 하던 거 이어서 해', ago_s: 1, state: '받음' }, host_orders_open: [],
-  chat: [{ from: 'Luminous', to: 'Gemini', host: true, new: true, ago_s: 0, text: '@Gemini 하던 거 이어서 해' }] };
+const REPORT = {
+  wake: { trigger: 'host_said' },
+  timeline: [{ kind: 'chat', from: 'Luminous', to: 'Gemini', host: true, new: true, ago_s: 0, text: '@Gemini 하던 거 이어서 해' }],
+  state: { work: { host_orders: [{ id: 4, text: '@Gemini 하던 거 이어서 해', ago_s: 1, state: '받음', active: true }] }, body: { me: { tile: '0,0' } } },
+};
 const cfgOf = () => ({ aiPlayers: ROOT, memoryIndex: true, recall: true, recallBudget: { gemini: 2 }, prefetchTtlMin: 30 });
 // one plan, its calls: the first CLI call asks recall (find, about the host, when), the second holds
 function rig(create, extra = {}, { front = true } = {}) {
@@ -235,9 +238,9 @@ const OFF = { lastJoin: { on: () => false, maxGapHours: () => 72 } };
 {
   const { createPlan } = await import('../plan.mjs');
   const a = rig(createPlan, OFF), b = rig(createPlan, OFF), b0 = rig(createPlan, {});
-  await a.call(WA, 10); await a.call(WA, 11, { ...REPORT, trigger: 'periodic' });
-  await b.call(WB, 10); await b.call(WB, 11, { ...REPORT, trigger: 'periodic' });
-  await b0.call(WB, 10); await b0.call(WB, 11, { ...REPORT, trigger: 'periodic' });
+  await a.call(WA, 10); await a.call(WA, 11, { ...REPORT, wake: { trigger: 'periodic' } });
+  await b.call(WB, 10); await b.call(WB, 11, { ...REPORT, wake: { trigger: 'periodic' } });
+  await b0.call(WB, 10); await b0.call(WB, 11, { ...REPORT, wake: { trigger: 'periodic' } });
   ok(a.turns.length === 4 && a.turns[1].includes('(1) {"q":"find","text":"구리"}'), 'off: the calls ran with recall results (find, about, when) and the front block', a.turns.length);
   ok(a.turns[1].includes('결과: [r:s.5] gather:CopperOre×10 → 막힘 3/10'), 'off: sourced start and inventory baseline preserve the old copper result');
   ok(JSON.stringify(strip(a.turns)) === JSON.stringify(strip(b.turns)), 'F1 off: with the join-end records = without them, byte for byte (brief, turn, recall, front, memoryIndex)');
@@ -254,15 +257,18 @@ const OFF = { lastJoin: { on: () => false, maxGapHours: () => 72 } };
     fs.writeFileSync(fm, baseMem);
     fs.writeFileSync(fp, basePlan
       .replace("from './memgraph.mjs'", `from './${path.basename(fm)}'`)
+      .replace(', errLimit', '')
+      .replace('report.me?.tile', 'report.state?.body?.me?.tile')
+      .replaceAll('report.trigger', 'report.wake?.trigger')
       .replace('report, recallOk: frontRecall })', 'report, vitalsFacts: body.vitals_facts, recallOk: frontRecall })')
       .replace('mem: ctx, nowSec: recvAt / 1000 })', 'mem: ctx, nowSec: recvAt / 1000, vitalsFacts: body.vitals_facts })'));
     try {
       const { createPlan: createBase } = await import(pathToFileURL(fp).href);
       const old = rig(createBase, {});
-      await old.call(WB, 10); await old.call(WB, 11, { ...REPORT, trigger: 'periodic' });
+      await old.call(WB, 10); await old.call(WB, 11, { ...REPORT, wake: { trigger: 'periodic' } });
       ok(JSON.stringify(strip(old.turns)) === JSON.stringify(strip(b.turns)), `regression: the ${BASE} plan.mjs + memgraph.mjs on the old records = this one off, byte for byte`);
       const oldA = rig(createBase, {});
-      await oldA.call(WA, 10); await oldA.call(WA, 11, { ...REPORT, trigger: 'periodic' });
+      await oldA.call(WA, 10); await oldA.call(WA, 11, { ...REPORT, wake: { trigger: 'periodic' } });
       ok(oldA.turns.length === 4, `(for the record: the ${BASE} code reading the new records ${JSON.stringify(strip(oldA.turns)) === JSON.stringify(strip(a.turns)) ? 'gives the same' : 'differs — which is why the switch leaves them out'})`);
     } finally { fs.rmSync(fp, { force: true }); fs.rmSync(fm, { force: true }); }
   }
@@ -283,7 +289,7 @@ const OFF = { lastJoin: { on: () => false, maxGapHours: () => 72 } };
   await on.call(WD, 21);
   ok(on.turns.at(-2).includes(block) && on.logs.at(-1).last_join.given, 'on: after a dropped answer the asked-again call has the block (F3)');
   append(dD, WD, 14, 'plan_result', 303, { src: 'llm', d: { result: 'accepted', report: 21, trigger: 'host_said', decision: 'hold', goal: '', why: '', say: '', reason: '', secs: 2 } });
-  await on.call(WD, 22, { ...REPORT, trigger: 'periodic' });
+  await on.call(WD, 22, { ...REPORT, wake: { trigger: 'periodic' } });
   ok(!on.turns.at(-2).includes('지난 접속에서 못 끝낸') && on.logs.at(-1).last_join.given === false && on.logs.at(-1).last_join.skipped_why === 'accepted', 'on: after an accepted answer, no block (skipped_why accepted)');
   // no memory context: logged
   const nc = rig(createPlan, ON, { front: false });

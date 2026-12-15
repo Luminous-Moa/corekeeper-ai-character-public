@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const LIST = path.join(HERE, 'rereads.json');
-export const RE_BRIDGE = /\.(match|matchAll|test|search|replace|replaceAll|split)\(|new RegExp\(/;
+export const RE_BRIDGE = /\.(match|matchAll|test|search|replace|replaceAll|split|startsWith|endsWith|includes|indexOf|lastIndexOf)\(|new RegExp\(/;
 export const RE_CS = /\.(Contains|StartsWith|EndsWith|IndexOf|LastIndexOf|Split|IsMatch)\(|\bRegex\./;
 const HANGUL = /[가-힣]/;
 export const loadList = (file = LIST) => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -78,8 +78,9 @@ export const STAGE8B_ABSENT_IDS = ['R15', 'R20', 'R27', 'R28', 'R29', 'M3', 'C8'
 export const STAGE7A_ABSENT_IDS = ['C1', 'C17', 'C19'];
 export const STAGE7B_ABSENT_IDS = ['R22', 'R23'];
 export const STAGE9A_ABSENT_IDS = ['C11', 'C21', 'C22'];
-export const STAGE9B_ABSENT_IDS = ['C6', 'C7'];
-export const DEFAULT_ABSENT_IDS = [...STAGE8B_ABSENT_IDS, ...STAGE7A_ABSENT_IDS, ...STAGE7B_ABSENT_IDS, ...STAGE9A_ABSENT_IDS, ...STAGE9B_ABSENT_IDS];
+export const STAGE9B_ABSENT_IDS = ['C6', 'C7', 'W4'];
+export const STAGE_4ZONE_ABSENT_IDS = ['R30'];
+export const DEFAULT_ABSENT_IDS = [...STAGE8B_ABSENT_IDS, ...STAGE7A_ABSENT_IDS, ...STAGE7B_ABSENT_IDS, ...STAGE9A_ABSENT_IDS, ...STAGE9B_ABSENT_IDS, ...STAGE_4ZONE_ABSENT_IDS];
 const W1_CHAT_ANCHOR = "!String(c.from).includes('(나)')";
 const FRONT_EVENTS_LAST_ANCHOR = 'evLines(r, 1)[0]';
 const FRONT_STOP_PARSE_FORBIDDEN = [
@@ -102,7 +103,20 @@ export const STAGE9B_CS_FORBIDDEN = [
   { id: 'C7', name: 'coord (x,y) regex', re: /\\\(-\?\\d\+\\s\*,\\s\*-\?\\d\+\\\)/ },
   { id: 'C7', name: 'removed failure parser helper', re: /\b(?:NormalizeReason|NormalizeKey|NumberShape|TextFailureFacts)\b/ },
 ];
-export const ACTIVE_FLOOR = { bridge: 16, csharp: 3, effects: 58, calls: 55 };
+export const STAGE9B_W4_FORBIDDEN = [
+  { id: 'W4', name: 'facilityPresent', re: /\bfacilityPresent\b/ },
+  { id: 'W4', name: 'placePresent', re: /\bplacePresent\b/ },
+  { id: 'W4', name: 'chestNoWayInReport', re: /\bchestNoWayInReport\b/ },
+  { id: 'W4', name: 'peerFarmPresent', re: /\bpeerFarmPresent\b/ },
+  { id: 'W4', name: 'stripPeerCarriedLines', re: /\bstripPeerCarriedLines\b/ },
+  { id: 'W4', name: 'presentOne', re: /\bpresentOne\b/ },
+  { id: 'W4', name: 'stripFarmTileFails', re: /\bstripFarmTileFails\b/ },
+  { id: 'W4', name: 'withoutFarmSummaries', re: /\bwithoutFarmSummaries\b/ },
+  { id: 'W4', name: 'shownStep', re: /\bshownStep\b/ },
+  { id: 'W4', name: 'turn0ForPresent', re: /\bturn0ForPresent\b/ },
+  { id: 'W4', name: 'report JSON reverse-parse in fail-recheck', re: /JSON\.parse\s*\(\s*line\s*\)|includes\s*\(\s*['"]"why['"]\s*\)/ },
+];
+export const ACTIVE_FLOOR = { bridge: 14, csharp: 3, effects: 58, calls: 55 };
 
 // Audits a tree/reader: every active anchor in rereads.json must exist, every id of absentIds must be a row of the list marked
 // absent with its anchors (a row taken out or made active again fails), no removed parser anchor in absentIds may be revived, the W1 chat "(나)" anchor must stay removed, memrender.mjs outWord must prioritize goal_end.by
@@ -153,6 +167,14 @@ export function audit(target, { list = loadList(), absentIds = DEFAULT_ABSENT_ID
     for (const pat of FRONT_STOP_PARSE_FORBIDDEN) {
       if (pat.re.test(frontText)) {
         guards_failed.push({ id: pat.id, file: 'Tools/ai-bridge/front.mjs', why: `removed parser token ${pat.name} revived` });
+      }
+    }
+  }
+  const failRecheckText = read('Tools/ai-bridge/fail-recheck.mjs');
+  if (failRecheckText != null) {
+    for (const pat of STAGE9B_W4_FORBIDDEN) {
+      if (pat.re.test(failRecheckText)) {
+        guards_failed.push({ id: pat.id, file: 'Tools/ai-bridge/fail-recheck.mjs', why: `removed ${pat.id} pattern (${pat.name}) revived` });
       }
     }
   }
@@ -238,12 +260,20 @@ export function newLines({ repo, base, head, bridge = 'Tools/ai-bridge', cs = 'A
   }
   return out;
 }
-// classified: {key: 'reread' | 'not: <why>'} (accepts 'file:line text' or line-free 'file text'); a new line not sorted fails
+// classified: {key: 'reread' | 'not' | 'not: <why>'} (accepts 'file:line text' or line-free 'file text'); unsorted or invalid values fail
+const isValidSort = (v) => typeof v === 'string' && (v === 'reread' || v === 'not' || /^not:\s*\S/.test(v));
 export function sortNew(lines, classified = {}) {
   const val = (l) => classified[l.key] ?? classified[`${l.file} ${l.text}`];
-  const unsorted = lines.filter((l) => !val(l));
-  const rereads = lines.filter((l) => val(l) === 'reread');
-  return { total: lines.length, unsorted, rereads, ok: unsorted.length === 0 };
+  const unsorted = [];
+  const invalid = [];
+  const rereads = [];
+  for (const l of lines) {
+    const v = val(l);
+    if (v == null || v === '') { unsorted.push(l); continue; }
+    if (!isValidSort(v)) { invalid.push({ ...l, value: v }); continue; }
+    if (v === 'reread') rereads.push(l);
+  }
+  return { total: lines.length, unsorted, invalid, rereads, ok: unsorted.length === 0 && invalid.length === 0 };
 }
 
 // (c') regex-like calls per bridge file, (d') C# code lines (comments aside) with a string search and a Hangul string literal

@@ -294,6 +294,9 @@ public sealed partial class EventRecord
     public string ObsText { get; }
     public EventSubject Subject { get; }
     public IEventPayload Payload { get; }
+    public long TimelineSeq { get; }
+    public long CauseSeq { get; }
+    public long ObsSeq { get; }
 
     public EventRecord(
         EventKind kind,
@@ -308,7 +311,10 @@ public sealed partial class EventRecord
         string rawWhy = "",
         string obsText = "",
         EventSubject subject = null,
-        IEventPayload payload = null)
+        IEventPayload payload = null,
+        long timelineSeq = 0,
+        long causeSeq = 0,
+        long obsSeq = 0)
     {
         Seq = seq;
         Kind = kind;
@@ -323,6 +329,9 @@ public sealed partial class EventRecord
         ObsText = obsText ?? "";
         Subject = subject ?? EventSubject.Empty;
         Payload = payload;
+        TimelineSeq = timelineSeq;
+        CauseSeq = causeSeq;
+        ObsSeq = obsSeq;
     }
 
     public static EventRecord FromStepResult(StepResult r)
@@ -334,28 +343,28 @@ public sealed partial class EventRecord
             goalRev: r.GoalRev,
             causeId: r.Source ?? "",
             answerReport: r.Answer > 0 ? r.Answer : r.StopAnswerReport,
-            stepResult: r);
+            stepResult: r,
+            timelineSeq: r.TimelineSeq,
+            causeSeq: r.CauseSeq);
     }
 
-    public static EventRecord FromOrderChanged(HostOrder o, string why, string wasSource, long unix = 0, int goalRev = 0)
+    public static EventRecord FromOrderChanged(HostOrder o, string why, string wasSource, long unix = 0, int goalRev = 0, long causeSeq = 0, long timelineSeq = 0)
     {
         if (o == null) return null;
         string w = why ?? "";
-        bool canPoint = o.NoteReport > 0 && !string.IsNullOrEmpty(o.NoteWhy) && w.EndsWith(o.NoteWhy, StringComparison.Ordinal);
-        string code = canPoint ? w.Substring(0, w.Length - o.NoteWhy.Length).TrimEnd(' ', ':') : "";
         return new EventRecord(
             EventKind.OrderState,
             unix: unix,
             goalRev: goalRev,
             causeId: wasSource ?? "",
-            answerReport: canPoint ? o.NoteReport : 0,
+            answerReport: o.NoteReport > 0 ? o.NoteReport : 0,
             subKind: (int)OrderEventKind.Changed,
-            code: code,
             rawWhy: w,
             subject: new EventSubject(
                 orderId: o.Id,
-                orderState: o.State ?? "",
-                flag: canPoint));
+                orderState: o.State ?? ""),
+            timelineSeq: timelineSeq,
+            causeSeq: causeSeq);
     }
 
     public static EventRecord OrderHoldRefused(
@@ -393,14 +402,16 @@ public sealed partial class EventRecord
             subKind: (int)OrderEventKind.HostGoalSet,
             subject: new EventSubject(orderId: orderId, stepRef: goal));
 
-    public static EventRecord PlanAllDone(int planOf, string causeId, long unix = 0, int goalRev = 0)
+    public static EventRecord PlanAllDone(int planOf, string causeId, long unix = 0, int goalRev = 0, long causeSeq = 0, long timelineSeq = 0)
         => new EventRecord(
             EventKind.PlanState,
             unix: unix,
             goalRev: goalRev,
             causeId: causeId ?? "",
             subKind: (int)PlanEventKind.AllDone,
-            subject: new EventSubject(planOf: planOf));
+            subject: new EventSubject(planOf: planOf),
+            timelineSeq: timelineSeq,
+            causeSeq: causeSeq);
 
     public static EventRecord PlanPauseEnd(int planAt, int planOf, StepRefFact nextStep, bool late, string causeId, long unix = 0, int goalRev = 0)
         => new EventRecord(
@@ -582,7 +593,7 @@ public sealed partial class EventRecord
             subKind: (int)PolicyEventKind.FarmPlanAsk,
             payload: new PolicyFarmAskPayload(reply));
 
-    public static EventRecord SessionHostStopped(string why, IReadOnlyList<int> closedIds, bool hadPlan, long unix = 0, int goalRev = 0)
+    public static EventRecord SessionHostStopped(string why, IReadOnlyList<int> closedIds, bool hadPlan, long unix = 0, int goalRev = 0, long timelineSeq = 0)
         => new EventRecord(
             EventKind.SessionFlow,
             unix: unix,
@@ -590,7 +601,8 @@ public sealed partial class EventRecord
             causeId: "stop",
             subKind: (int)SessionEventKind.HostStopped,
             rawWhy: why ?? "",
-            subject: new EventSubject(orderIds: closedIds, flag: hadPlan));
+            subject: new EventSubject(orderIds: closedIds, flag: hadPlan),
+            timelineSeq: timelineSeq);
 
     public static EventRecord SessionJoinStarted(long unix = 0, int goalRev = 0)
         => new EventRecord(
@@ -608,13 +620,15 @@ public sealed partial class EventRecord
             subject: new EventSubject(count: fails),
             payload: new BuildFallbackPayload(errorType, modFrame));
 
-    public static EventRecord ExecObserved(string obsText, int goalRev, bool isGoalCondition = false, long unix = 0)
+    public static EventRecord ExecObserved(string obsText, int goalRev, bool isGoalCondition = false, long unix = 0, long obsSeq = 0, long timelineSeq = 0)
         => new EventRecord(
             EventKind.ExecutionObserved,
             unix: unix,
             goalRev: goalRev,
             subKind: (int)(isGoalCondition ? ExecEventKind.GoalCondition : ExecEventKind.General),
-            obsText: obsText ?? "");
+            obsText: obsText ?? "",
+            timelineSeq: timelineSeq,
+            obsSeq: obsSeq);
 
     public static EventRecord ExecLifeRepeat(LifeRepeatFailureFact failure, long unix = 0)
         => new EventRecord(
@@ -634,16 +648,26 @@ public sealed partial class EventRecord
             subject: new EventSubject(placeKey: placeKey ?? "", distance: distance));
 
     public EventRecord WithReplanContext(string causeId, bool aboutGoal)
-        => new EventRecord(Kind, Unix, GoalRev, string.IsNullOrEmpty(CauseId) ? (causeId ?? "") : CauseId, AnswerReport, StepResult, Seq, SubKind, Code, RawWhy, ObsText, new EventSubject(count: Subject.Count, flag: aboutGoal), Payload);
+        => new EventRecord(Kind, Unix, GoalRev, string.IsNullOrEmpty(CauseId) ? (causeId ?? "") : CauseId, AnswerReport, StepResult, Seq, SubKind, Code, RawWhy, ObsText, new EventSubject(count: Subject.Count, flag: aboutGoal), Payload, TimelineSeq, CauseSeq, ObsSeq);
 
     public EventRecord Copy()
-        => new EventRecord(Kind, Unix, GoalRev, CauseId, AnswerReport, StepResult, Seq, SubKind, Code, RawWhy, ObsText, Subject, Payload);
+        => new EventRecord(Kind, Unix, GoalRev, CauseId, AnswerReport, StepResult, Seq, SubKind, Code, RawWhy, ObsText, Subject, Payload, TimelineSeq, CauseSeq, ObsSeq);
+
+    public EventRecord CopyForReport(ReportFailRefSnapshot failRefs)
+    {
+        if (failRefs == null || Kind != EventKind.StepResult || StepResult == null) return Copy();
+        var resolved = StepResult.ResolveForReport(StepResult, failRefs);
+        return new EventRecord(Kind, Unix, GoalRev, CauseId, AnswerReport, resolved, Seq, SubKind, Code, RawWhy, ObsText, Subject, Payload, TimelineSeq, CauseSeq, ObsSeq);
+    }
 
     public EventRecord WithSeq(long seq)
-        => new EventRecord(Kind, Unix, GoalRev, CauseId, AnswerReport, StepResult, seq, SubKind, Code, RawWhy, ObsText, Subject, Payload);
+        => new EventRecord(Kind, Unix, GoalRev, CauseId, AnswerReport, StepResult, seq, SubKind, Code, RawWhy, ObsText, Subject, Payload, TimelineSeq, CauseSeq, ObsSeq);
 
     public EventRecord WithTiming(long unix, int goalRev)
-        => new EventRecord(Kind, unix, goalRev, CauseId, AnswerReport, StepResult, Seq, SubKind, Code, RawWhy, ObsText, Subject, Payload);
+        => new EventRecord(Kind, unix, goalRev, CauseId, AnswerReport, StepResult, Seq, SubKind, Code, RawWhy, ObsText, Subject, Payload, TimelineSeq, CauseSeq, ObsSeq);
+
+    public EventRecord WithTiming(long unix, int goalRev, long timelineSeq)
+        => new EventRecord(Kind, unix, goalRev, CauseId, AnswerReport, StepResult, Seq, SubKind, Code, RawWhy, ObsText, Subject, Payload, timelineSeq, CauseSeq, ObsSeq);
 }
 
 // Per-member Pending / InFlight event queue with monotonic Seq (every Add appends a distinct record).
@@ -744,6 +768,21 @@ public sealed class EventQueue
     {
         _pending.Clear();
     }
+
+    public void CollectFailTokens(HashSet<long> dst)
+    {
+        if (dst == null) return;
+        for (int i = 0; i < _pending.Count; i++)
+        {
+            long t = _pending[i]?.StepResult?.FailToken ?? 0;
+            if (t > 0) dst.Add(t);
+        }
+        for (int i = 0; i < _inFlight.Count; i++)
+        {
+            long t = _inFlight[i]?.StepResult?.FailToken ?? 0;
+            if (t > 0) dst.Add(t);
+        }
+    }
 }
 
 public sealed class ReportEventsFacts
@@ -758,7 +797,7 @@ public sealed class ReportEventsFacts
     {
     }
 
-    public ReportEventsFacts(IReadOnlyList<EventRecord> events, long latestResultEventSeq, int lastDecisionReport, ReportFailuresFacts failures)
+    public ReportEventsFacts(IReadOnlyList<EventRecord> events, long latestResultEventSeq, int lastDecisionReport, ReportFailuresFacts failures, ReportFailRefSnapshot failRefs = null)
     {
         if (events == null || events.Count == 0)
         {
@@ -767,7 +806,7 @@ public sealed class ReportEventsFacts
         else
         {
             var copy = new EventRecord[events.Count];
-            for (int i = 0; i < events.Count; i++) copy[i] = events[i]?.Copy();
+            for (int i = 0; i < events.Count; i++) copy[i] = events[i]?.CopyForReport(failRefs);
             Events = Array.AsReadOnly(copy);
         }
         LatestResultEventSeq = latestResultEventSeq;
@@ -792,6 +831,7 @@ public sealed class ChatLineSnapshot
     public bool ToMe { get; }
     public bool IsNew { get; }
     public string Text { get; }
+    public long TimelineSeq { get; }
 
     public ChatLineSnapshot(
         int seq,
@@ -806,7 +846,8 @@ public sealed class ChatLineSnapshot
         bool toMe,
         bool isNew,
         string text,
-        bool? fromReal = null)
+        bool? fromReal = null,
+        long timelineSeq = 0)
     {
         Seq = seq;
         At = at;
@@ -830,6 +871,7 @@ public sealed class ChatLineSnapshot
         ToMe = toMe;
         IsNew = isNew;
         Text = text ?? "";
+        TimelineSeq = timelineSeq;
     }
 }
 
@@ -839,8 +881,9 @@ public sealed class ReportChatFacts
     public int More { get; }
     public int MaxSeq { get; }
     public float NowT { get; }
+    public int SeenSeq { get; }
 
-    public ReportChatFacts(IReadOnlyList<ChatLineSnapshot> lines, int more, int maxSeq, float nowT)
+    public ReportChatFacts(IReadOnlyList<ChatLineSnapshot> lines, int more, int maxSeq, float nowT, int seenSeq = 0)
     {
         if (lines == null || lines.Count == 0)
         {
@@ -855,12 +898,13 @@ public sealed class ReportChatFacts
         More = more;
         MaxSeq = maxSeq;
         NowT = nowT;
+        SeenSeq = seenSeq;
     }
 }
 
 public static partial class AIReportEvents
 {
-    public const int SideV = 1;
+    public const int SideV = 2;
 
     private static List<EventRecord> NonNullEvents(ReportEventsFacts f)
     {
@@ -886,15 +930,6 @@ public static partial class AIReportEvents
         return list;
     }
 
-    public static List<string> RenderEvents(ReportEventsFacts f)
-    {
-        var events = NonNullEvents(f);
-        var lines = new List<string>(events.Count);
-        for (int i = 0; i < events.Count; i++)
-            lines.Add(RenderEvent(events[i], f.LatestResultEventSeq, f.LastDecisionReport));
-        return lines;
-    }
-
     public static string RenderEvent(EventRecord ev, long latestResultEventSeq, int lastDecisionReport)
     {
         if (ev == null) return "";
@@ -906,7 +941,7 @@ public static partial class AIReportEvents
             case EventKind.PlanState:
                 return RenderPlanState(ev, s);
             case EventKind.OrderState:
-                return RenderOrderState(ev, s, lastDecisionReport);
+                return RenderOrderState(ev, s);
             case EventKind.PolicyChanged:
                 return RenderPolicyChanged(ev, s);
             case EventKind.SessionFlow:
@@ -957,43 +992,8 @@ public static partial class AIReportEvents
         }
     }
 
-    // Splits a pointer-bearing event line around AnswerPointer when rendered; returns 0 otherwise.
-    public static int EventPointer(EventRecord ev, int lastDecisionReport, out string ptrPre, out string ptrPost)
+    private static string RenderOrderState(EventRecord ev, EventSubject s)
     {
-        ptrPre = "";
-        ptrPost = "";
-        if (ev == null || ev.Kind != EventKind.OrderState) return 0;
-        var s = ev.Subject ?? EventSubject.Empty;
-        if (!s.Flag || ev.AnswerReport <= 0 || ev.AnswerReport != lastDecisionReport) return 0;
-        switch ((OrderEventKind)ev.SubKind)
-        {
-            case OrderEventKind.Changed:
-            {
-                string id = IdText(s.OrderId);
-                string codePrefix = string.IsNullOrEmpty(ev.Code) ? "" : ev.Code + ", ";
-                ptrPre = $"호스트 지시 #{id}을 {s.OrderState}({codePrefix}";
-                ptrPost = ")";
-                return ev.AnswerReport;
-            }
-            case OrderEventKind.HoldRefused:
-            {
-                string id = IdText(s.OrderId);
-                string running = s.RunningKind == HoldRunningKind.Goal ? $"'{s.StepRef.Text}'"
-                    : s.RunningKind == HoldRunningKind.Plan ? $"계획 {s.PlanAt}/{s.PlanOf}단계"
-                    : "하던 일";
-                ptrPre = $"호스트 부탁 #{id}을(를) 지금 하지 않음({s.OrderState}, hold, ";
-                ptrPost = $"). 하던 {running}은(는) 그대로 계속함";
-                return ev.AnswerReport;
-            }
-            default:
-                return 0;
-        }
-    }
-
-    private static string RenderOrderState(EventRecord ev, EventSubject s, int lastDecisionReport)
-    {
-        if (EventPointer(ev, lastDecisionReport, out string ptrPre, out string ptrPost) > 0)
-            return ptrPre + AIStepResult.AnswerPointer(ev.AnswerReport) + ptrPost;
         switch ((OrderEventKind)ev.SubKind)
         {
             case OrderEventKind.Changed:
@@ -1082,7 +1082,7 @@ public static partial class AIReportEvents
         switch ((SessionEventKind)ev.SubKind)
         {
             case SessionEventKind.HostStopped:
-                return AIPlanStop.EventText(ev.RawWhy, s.OrderIds, s.Flag) ?? "";
+                return AIPlanStop.EventText(ev.RawWhy, s.OrderIds, s.Flag) ?? $"호스트가 멈춤({ev.RawWhy})";
             case SessionEventKind.JoinStarted:
                 return AIJoinStart.Event;
             case SessionEventKind.BuildFallback:
@@ -1110,77 +1110,6 @@ public static partial class AIReportEvents
             default:
                 return "";
         }
-    }
-
-    public static string EventsField(ReportEventsFacts f, Func<string, string> esc)
-    {
-        var lines = RenderEvents(f);
-        var sb = new StringBuilder("\"events\":[");
-        for (int i = 0; i < lines.Count; i++)
-        {
-            if (i > 0) sb.Append(',');
-            sb.Append('"').Append(esc != null ? esc(lines[i]) : lines[i]).Append('"');
-        }
-        sb.Append("],");
-        return sb.ToString();
-    }
-
-    public static string RecentFailuresJson(ReportFailuresFacts f, Func<string, string> esc)
-    {
-        if (f == null || !f.HasAny) return null;
-        string E(string s) => esc != null ? esc(s ?? "") : (s ?? "");
-        int moreGroups = f.MoreGroups;
-        int moreCount = f.MoreCount;
-        var shown = new List<FailureGroupFact>(f.Groups);
-        while (shown.Count > 1)
-        {
-            int totalLen = 0;
-            for (int i = 0; i < shown.Count; i++) totalLen += (shown[i]?.Reason ?? "").Length;
-            if (totalLen <= FailureReportBuffer.ReportReasonsBudget) break;
-            int oldIdx = 0;
-            for (int i = 1; i < shown.Count; i++)
-            {
-                var a = shown[i];
-                var b = shown[oldIdx];
-                if (a.LastAt < b.LastAt || (a.LastAt == b.LastAt && a.LastSeq < b.LastSeq)) oldIdx = i;
-            }
-            var old = shown[oldIdx];
-            shown.RemoveAt(oldIdx);
-            moreGroups++;
-            moreCount += old.Count;
-        }
-        var rows = new List<string>(shown.Count + 1);
-        for (int i = 0; i < shown.Count; i++)
-        {
-            var g = shown[i];
-            if (g == null) continue;
-            var b = new StringBuilder();
-            b.Append("{\"skill\":\"").Append(E(g.Skill)).Append("\",\"count\":").Append(g.Count)
-             .Append(",\"reason\":\"").Append(E(g.Reason)).Append('"');
-            if (g.Targets.Count > 0)
-            {
-                b.Append(",\"targets\":[");
-                for (int t = 0; t < g.Targets.Count; t++)
-                {
-                    if (t > 0) b.Append(',');
-                    b.Append('"').Append(E(g.Targets[t])).Append('"');
-                }
-                b.Append(']');
-            }
-            if (g.ExtraTargets > 0) b.Append(",\"targets_more\":").Append(g.ExtraTargets);
-            if (!string.IsNullOrEmpty(g.Goal)) b.Append(",\"goal\":\"").Append(E(g.Goal)).Append('"');
-            b.Append(",\"last_ago_s\":").Append(Math.Max(0, (int)(f.NowT - g.LastAt))).Append('}');
-            rows.Add(b.ToString());
-        }
-        if (moreGroups > 0 || moreCount > 0)
-            rows.Add("{\"more_groups\":" + moreGroups + ",\"more_count\":" + moreCount + "}");
-        return "[" + string.Join(",", rows) + "]";
-    }
-
-    public static string RecentFailuresField(ReportEventsFacts f, Func<string, string> esc)
-    {
-        string json = RecentFailuresJson(f?.Failures, esc);
-        return json == null ? "" : "\"recent_failures\":" + json + ",";
     }
 
     public static string ChatJson(ReportChatFacts f, Func<string, string> nameOf, Func<string, string> esc)
@@ -1221,15 +1150,6 @@ public static partial class AIReportEvents
         return sb.ToString();
     }
 
-    public static string ChatField(ReportChatFacts f, Func<string, string> nameOf, Func<string, string> esc)
-    {
-        var sb = new StringBuilder("\"chat\":");
-        sb.Append(ChatJson(f, nameOf, esc));
-        if (f != null && f.More > 0) sb.Append(",\"chat_more\":").Append(f.More);
-        sb.Append(',');
-        return sb.ToString();
-    }
-
     // Pure predicate: whether a GoalCondition observation matches a settled step result's What or Basis exactly.
     public static bool GoalConditionMatchesResult(EventRecord ev, StepResult r)
         => ev != null && r != null
@@ -1239,31 +1159,22 @@ public static partial class AIReportEvents
         && ((!string.IsNullOrEmpty(r.What) && ev.ObsText == r.What)
             || (!string.IsNullOrEmpty(r.Basis) && ev.ObsText == r.Basis));
 
-    // body.events_facts v1 side value beside the report (Tools/ai-bridge/eventsfacts.mjs); {"v":0} when both snapshots are null.
+    // body.events_facts v2 side value beside the report (chat-only); {"v":0} when both snapshots are null.
     public static string BridgeJson(ReportEventsFacts ef, ReportChatFacts cf, Func<string, string> esc)
     {
         if (ef == null && cf == null) return "{\"v\":0}";
         string N(int n) => n.ToString(CultureInfo.InvariantCulture);
         string B(bool b) => b ? "true" : "false";
         string S(string s) => "\"" + (esc != null ? esc(s ?? "") : (s ?? "")) + "\"";
-        var events = NonNullEvents(ef);
-        int lastDecisionReport = ef?.LastDecisionReport ?? 0;
-        var sb = new StringBuilder();
-        sb.Append("{\"v\":").Append(N(SideV)).Append(",\"events\":[");
-        for (int i = 0; i < events.Count; i++)
-        {
-            if (i > 0) sb.Append(',');
-            int ptrRep = EventPointer(events[i], lastDecisionReport, out string ptrPre, out string ptrPost);
-            sb.Append($"{{\"answer_report\":{N(ptrRep)},\"ptr_pre\":{S(ptrPre)},\"ptr_post\":{S(ptrPost)}}}");
-        }
         var chat = NonNullChatLines(cf);
-        sb.Append("],\"chat\":[");
+        var sb = new StringBuilder();
+        sb.Append("{\"v\":").Append(N(SideV)).Append(",\"chat\":[");
         for (int i = 0; i < chat.Count; i++)
         {
             var l = chat[i];
             if (i > 0) sb.Append(',');
             bool toMe = l.ToMe && !l.IsMe && l.IsHost;
-            sb.Append($"{{\"from\":{S(l.From)},\"from_real\":{B(l.FromReal)},\"host\":{B(l.IsHost)},\"is_me\":{B(l.IsMe)},\"to_me\":{B(toMe)},\"text\":{S(l.Text)}}}");
+            sb.Append($"{{\"id\":{N(l.Seq)},\"from\":{S(l.From)},\"from_real\":{B(l.FromReal)},\"host\":{B(l.IsHost)},\"is_me\":{B(l.IsMe)},\"to_me\":{B(toMe)},\"text\":{S(l.Text)}}}");
         }
         sb.Append("]}");
         return sb.ToString();

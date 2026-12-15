@@ -7,7 +7,7 @@ internal static class Program
 {
     private static int checks;
     private static readonly Entity Player = new Entity { Index=1, Version=1 };
-    private static AIGatherTarget Target(string key,int x,string kind="mine") => new AIGatherTarget(kind,key,kind+":copper",key,new int2(x,0),new Entity{Index=x+2,Version=1},ObjectID.CopperOre,0,0,false,0,true);
+    private static AIGatherTarget Target(string key,int x,string kind="mine") => new AIGatherTarget(kind,key,kind+":copper",new int2(x,0),new Entity{Index=x+2,Version=1},ObjectID.CopperOre,0,0,false,0,true);
     private static void Check(bool ok,string why) { if (!ok) throw new Exception(why); checks++; if (Environment.GetEnvironmentVariable("GATHER_TESTS_VERBOSE")!=null) Console.WriteLine("  [OK] "+why); }
     private static AIGatherSkill Start(FakeWorld world, params AIGatherTarget[] targets)
     { var skill=new AIGatherSkill(new AIGatherSelection(Player,"selected",targets),world); Check(skill.Start(new World(),Player,0),"start"); return skill; }
@@ -78,9 +78,9 @@ internal static class Program
         AITileReader.Walls[tPlaced] = new AITileReader.Wall { tileset = 1, ore = false, oreTileset = 0 };
         AITileReader.Walls[tDoorSide] = new AITileReader.Wall { tileset = 1, ore = false, oreTileset = 0 };
         AITileReader.Walls[tNatural] = new AITileReader.Wall { tileset = 1, ore = false, oreTileset = 0 };
-        var gPlaced = new AIGatherTarget("mine", "mine:3,4", "mine:wall", "wall", tPlaced, default, ObjectID.WallDirtBlock, 0, 1, false, 0, true);
-        var gDoorSide = new AIGatherTarget("mine", "mine:4,5", "mine:wall", "wall", tDoorSide, default, ObjectID.WallDirtBlock, 0, 1, false, 0, true);
-        var gNatural = new AIGatherTarget("mine", "mine:5,6", "mine:wall", "wall", tNatural, default, ObjectID.WallDirtBlock, 0, 1, false, 0, true);
+        var gPlaced = new AIGatherTarget("mine", "mine:3,4", "mine:wall", tPlaced, default, ObjectID.WallDirtBlock, 0, 1, false, 0, true);
+        var gDoorSide = new AIGatherTarget("mine", "mine:4,5", "mine:wall", tDoorSide, default, ObjectID.WallDirtBlock, 0, 1, false, 0, true);
+        var gNatural = new AIGatherTarget("mine", "mine:5,6", "mine:wall", tNatural, default, ObjectID.WallDirtBlock, 0, 1, false, 0, true);
         AIWayLayer.PlacedWall = (p, o) => p == tPlaced;
         AIEdge.Edge.Add(tDoorSide);
         try
@@ -177,14 +177,14 @@ internal static class Program
         var world=new FakeWorld{Give=1};world.Bag[ObjectID.CopperOre]=9;
         var targets=new List<AIGatherTarget>();
         for(int i=0;i<5;i++)
-        { string key="drop"+i;world.Alive.Add(key);targets.Add(new AIGatherTarget("pickup",key,"copper",key,new int2(i,0),default,ObjectID.CopperOre,0,0,false,0,true,1)); }
+        { string key="drop"+i;world.Alive.Add(key);targets.Add(new AIGatherTarget("pickup",key,"copper",new int2(i,0),default,ObjectID.CopperOre,0,0,false,0,true,1)); }
         var skill=Start(world,targets.ToArray());Run(skill,20);
         Check(skill.Status==SkillStatus.Running&&skill.CompletedTargets==1&&world.Trace.Count==1,"explicit 9/10 ceiling rechecked before every target in a five-target selection");
         Check(skill.ExecutionObservations.Exists(s=>s.Contains("명시 확보 상한"))&&skill.RemainingSelection.Count==4,"ceiling pauses with evidence and preserves original remaining selection without completing goal");
         AITileReader.Walls[new int2(0,0)]=new AITileReader.Wall{tileset=1,ore=true,oreTileset=4};
         var native=Start(world,Target("unknown-native",0));world.Alive.Add("unknown-native");Run(native,5);
         Check(!world.Trace.Contains("act:unknown-native")&&native.ExecutionObservations.Exists(s=>s.Contains("최대 산출량")),"unknown native yield pauses rather than silently overshooting a user ceiling");
-        var oversized=new AIGatherTarget("pickup","big","copper","big",new int2(0,0),default,ObjectID.CopperOre,0,0,false,0,true,2);
+        var oversized=new AIGatherTarget("pickup","big","copper",new int2(0,0),default,ObjectID.CopperOre,0,0,false,0,true,2);
         world.Alive.Add("big");var large=Start(world,oversized);Run(large,5);
         Check(!world.Trace.Contains("act:big")&&large.ExecutionObservations.Exists(s=>s.Contains("부분 회수")),"indivisible stack larger than remaining allowance is reported without executing");
         AIGoals.Goal=new AIGoal{kind=GoalKind.Gather,item=ObjectID.CopperOre,count=10};
@@ -213,13 +213,13 @@ internal static class Program
         AIExpedition.Limits=new[]{new ExpeditionLimit{OrderId=17,Item="CopperOre",Maximum=10,Acquired=9},new ExpeditionLimit{OrderId=18,Item="Wood",Maximum=1,Acquired=1}};
         var world=new FakeWorld{Give=1};world.Bag[ObjectID.CopperOre]=9;
         var targets=new List<AIGatherTarget>();
-        for(int i=0;i<5;i++){string key="carried"+i;world.Alive.Add(key);targets.Add(new AIGatherTarget("pickup",key,"copper",key,new int2(i,0),default,ObjectID.CopperOre,0,0,false,0,false,1));}
+        for(int i=0;i<5;i++){string key="carried"+i;world.Alive.Add(key);targets.Add(new AIGatherTarget("pickup",key,"copper",new int2(i,0),default,ObjectID.CopperOre,0,0,false,0,false,1));}
         var skill=Start(world,targets.ToArray());Run(skill);
         Check(skill.CompletedTargets==1&&skill.Status==SkillStatus.Running,"active original-order ceiling applies per-target during Home stage independent of current GoalKind and progress");
         Check(AIGathering.LimitNote(new World(),Player).Contains("원부탁#17")&&AIGathering.LimitNote(new World(),Player).Contains("원부탁#18"),"reports identify all active owner/item conditions");
-        var wood=new AIGatherTarget("pickup","wood","wood","wood",default,default,ObjectID.Wood,0,0,false,0,false,1);
+        var wood=new AIGatherTarget("pickup","wood","wood",default,default,ObjectID.Wood,0,0,false,0,false,1);
         Check(AIGathering.LimitTarget(new World(),Player,wood)!=null,"second active item condition also applies without first-condition substitution");
-        var mushroom=new AIGatherTarget("pickup","mushroom","mushroom","mushroom",default,default,ObjectID.Mushroom,0,0,false,0,true,1);
+        var mushroom=new AIGatherTarget("pickup","mushroom","mushroom",default,default,ObjectID.Mushroom,0,0,false,0,true,1);
         Check(AIGathering.LimitTarget(new World(),Player,mushroom)==null,"known different pickup item is not bound by unrelated active item ceiling despite progress flag");
         AIExpedition.Limits=Array.Empty<ExpeditionLimit>();
         Check(AIGathering.LimitTarget(new World(),Player,wood)==null,"owner service releasing conditions removes guard without reading previous goal ceiling");
@@ -235,8 +235,8 @@ internal static class Program
         em.Set(near,new ObjectDataCD{objectID=ObjectID.Mushroom}); em.Set(far,new ObjectDataCD{objectID=ObjectID.Mushroom});
         AIVision.Hidden.Add(new int2(15,1));
         var choices=new List<AICandidate>{
-            new AICandidate{kind="break",key="break:95945",entity=near,tile=new int2(10,1),desc="near"},
-            new AICandidate{kind="break",key="break:86484",entity=far,tile=new int2(15,1),desc="far"}};
+            new AICandidate{kind="break",key="break:95945",entity=near,tile=new int2(10,1)},
+            new AICandidate{kind="break",key="break:86484",entity=far,tile=new int2(15,1)}};
         AIGathering.AddCandidates(world,Player,new AIObservation(),choices);
         Check(choices[0].itemId==ObjectID.Mushroom&&choices[1].itemId==ObjectID.None,"N13 scene: the break outside the sight check keeps item None");
         Check(AIGathering.ObservedItem(world,choices[1])==ObjectID.Mushroom&&AIGathering.ObservedItem(world,choices[0])==ObjectID.Mushroom,"N13: ObservedItem names the far break by its object, like the near one");
@@ -251,7 +251,7 @@ internal static class Program
         for(int i=0;i<2;i++)
         {
             var e=new Entity{Index=900+i,Version=1}; em.Set(e,new ObjectDataCD{objectID=ObjectID.WallDirtBlock});
-            choices.Add(new AICandidate{kind="break",key="break:"+(900+i),entity=e,tile=new int2(i,5),desc="woody object",gives=new List<ObjectID>{ObjectID.Wood},hungerFood=i==1});
+            choices.Add(new AICandidate{kind="break",key="break:"+(900+i),entity=e,tile=new int2(i,5),gives=new List<ObjectID>{ObjectID.Wood},hungerFood=i==1});
         }
         AIGathering.AddCandidates(world,Player,new AIObservation(),choices);
         var g=choices.Find(c=>c.kind=="gather_group");
@@ -264,7 +264,7 @@ internal static class Program
         for(int i=0;i<3;i++)
         {
             var tile=new int2(i,0);AITileReader.Walls[tile]=new AITileReader.Wall{tileset=2,ore=true,oreTileset=4};
-            choices.Add(new AICandidate{kind="mine",key="mine:"+i+",0",tile=tile,desc="observed copper",progress=true});
+            choices.Add(new AICandidate{kind="mine",key="mine:"+i+",0",tile=tile,progress=true});
         }
         AIVision.Hidden.Add(new int2(2,0));
         AIGathering.AddCandidates(world,Player,new AIObservation(),choices);
@@ -276,11 +276,11 @@ internal static class Program
         for(int i=0;i<2;i++)
         {
             var tile=new int2(i,7);AITileReader.Walls[tile]=new AITileReader.Wall{tileset=2,ore=true,oreTileset=4};
-            risky.Add(new AICandidate{kind="mine",key="mine:"+i+",7",tile=tile,desc="observed copper",progress=true,explosiveWall=i==1});
+            risky.Add(new AICandidate{kind="mine",key="mine:"+i+",7",tile=tile,progress=true,explosiveWall=i==1});
         }
         AIGathering.AddCandidates(world,Player,new AIObservation(),risky);
         var riskyGroup=risky.Find(c=>c.kind=="gather_group");
-        Check(riskyGroup!=null&&riskyGroup.explosiveWall&&!riskyGroup.desc.Contains("폭발"),"one explosive member makes the group explosive from the member field, not from the words");
+        Check(riskyGroup!=null&&riskyGroup.explosiveWall,"one explosive member makes the group explosive from the member field");
         Check(AIGathering.Stale(world,Player,candidate)==null,"production exact-target stale gate accepts observed targets");
         AITileReader.Walls[new int2(3,0)]=new AITileReader.Wall{tileset=2,ore=true,oreTileset=4};
         var skill=(AIGatherSkill)AIGathering.Make(candidate);skill.Start(world,Player,0);
@@ -323,7 +323,7 @@ internal static class Program
         AIGoals.Goal=new AIGoal();AIBody.Bag.Clear();
     }
     // Root-only selections can grow, reorder and skip the walk to incoming drops. Mixed selections remain fixed.
-    private static AIGatherTarget Root(int x,int y,int tileset=3) => new AIGatherTarget("root","root:"+x+","+y,"root:"+tileset,"root "+x+","+y,new int2(x,y),Entity.Null,ObjectID.Wood,0,tileset,false,0,true);
+    private static AIGatherTarget Root(int x,int y,int tileset=3) => new AIGatherTarget("root","root:"+x+","+y,"root:"+tileset,new int2(x,y),Entity.Null,ObjectID.Wood,0,tileset,false,0,true);
     private static float RunFine(AIGatherSkill s,float until=60,float dt=0.05f)
     { float t=0; for(;t<until && s.Status==SkillStatus.Running;t+=dt) s.Tick(new World(),Player,t); return t; }
     private static FakeWorld Roots(params AIGatherTarget[] ts){ var w=new FakeWorld{Me=new float3{x=100,z=100}}; foreach(var t in ts) w.Alive.Add(t.Key); return w; }

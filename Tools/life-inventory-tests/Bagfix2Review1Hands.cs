@@ -51,5 +51,59 @@ static partial class Program
         b[3] = Item(ObjectID.CopperHelm);
         Check(BodyHands.WeaponSlotForAttack(w, p, out _, out _) == 2 && b[2].objectID == ObjectID.LaserDrillTool,
             "s4: the only mining tool stays in the hotbar");
+
+        // Dynamic wall efficiency, 1-time bag swap, DPS tie / 0 DPS no-swap, farm keep protection, and SortCarried exclusion
+        try
+        {
+            AIMiningData.TestData.Clear();
+            AITunnel.ToolBonus.Clear();
+            AIShare.TestSortCarried.Clear();
+            AIMiningData.TestData[(ObjectID.MiningPick, 0)] = (42, 0.4f, false);
+            AIMiningData.TestData[(ObjectID.MiningPick, 5)] = (417, 0.4f, false);
+            AIMiningData.TestData[(ObjectID.Drill, 0)] = (327, 0.2f, false);
+
+            // Stronger bag tool swaps into hotbar once; second call does zero swaps.
+            (w, p, b) = RealLayout(); Goal(w, p, new() { kind = GoalKind.Explore });
+            b[0] = Item(ObjectID.MiningPick, 0); b[15] = Item(ObjectID.Drill, 0); Held(w, p, 0, b[0]);
+            int s1 = BodyHands.HandSlot(w, p, true, out string w1, out string sw1, wall: true, wallReduction: 100);
+            int s2 = BodyHands.HandSlot(w, p, true, out string w2, out string sw2, wall: true, wallReduction: 100);
+            Check(s1 >= 0 && s1 < 10 && w1 == "Drill" && sw1.Contains("swapped Drill from bag slot 15")
+                && s2 == s1 && w2 == "Drill" && sw2 == "",
+                $"LH-body-1: stronger bag drill swaps once into hotbar and second call does 0 swaps (s1={s1} w1={w1} sw1='{sw1}' s2={s2} sw2='{sw2}')");
+
+            // Exact wall DPS tie (Drill +327/0.2s in hotbar vs Octarine-level MiningPick var5 +417/0.4s in bag at red=257 -> both 450 DPS)
+            // and both 0 DPS (red=500): must NOT swap bag item into hotbar.
+            (w, p, b) = RealLayout(); Goal(w, p, new() { kind = GoalKind.Explore });
+            b[0] = Item(ObjectID.Drill, 0); b[15] = Item(ObjectID.MiningPick, 5); Held(w, p, 0, b[0]);
+            int tieSlot = BodyHands.HandSlot(w, p, true, out string tieW, out string tieSw, wall: true, wallReduction: 257);
+            int zeroSlot = BodyHands.HandSlot(w, p, true, out string zeroW, out string zeroSw, wall: true, wallReduction: 500);
+            Check(tieSlot == 0 && tieW == "Drill" && tieSw == "" && zeroSlot == 0 && zeroW == "Drill" && zeroSw == "" && b[15].objectID == ObjectID.MiningPick,
+                $"LH-body-2: DPS tie and 0-DPS impenetrable wall keep hotbar tool with zero bag swaps (tie={tieSlot}/{tieSw}, zero={zeroSlot}/{zeroSw})");
+
+            // Farm keep protection: ObjectHitSlot with beam weapon + weak hotbar pick + kept Hoe + full gear hotbar + stronger bag Drill.
+            // Must NOT evict kept Hoe slot 3; falls back to existing hotbar MiningPick at slot 2.
+            (w, p, b) = RealLayout(); Goal(w, p, new() { kind = GoalKind.Explore });
+            for (int i = 0; i < 10; i++) b[i] = Item(ObjectID.CopperHelm);
+            b[2] = Item(ObjectID.MiningPick, 0); b[3] = Item(ObjectID.Hoe); b[6] = Item(ObjectID.LaserDrillTool); b[20] = Item(ObjectID.Drill, 0);
+            Held(w, p, 6, b[6]); HoldDone(w, p, 6);
+            int keepHit = BodyHands.ObjectHitSlot(w, p, out string keepW, out string keepSw, out _, keep: 3);
+            Check(keepHit == 2 && keepW == "MiningPick" && b[3].objectID == ObjectID.Hoe && b[20].objectID == ObjectID.Drill && !keepSw.Contains("swapped"),
+                $"LH-body-3: ObjectHitSlot keep=3 protects farm Hoe slot from stronger bag drill swap (slot={keepHit} w={keepW} slot3={b[3].objectID} sw='{keepSw}')");
+
+            // SortCarried bag drill is ignored by CanHold and HandSlot.
+            AIShare.TestSortCarried.Add(ObjectID.Drill);
+            (w, p, b) = RealLayout(); Goal(w, p, new() { kind = GoalKind.Explore });
+            b[0] = Item(ObjectID.MiningPick, 0); b[15] = Item(ObjectID.Drill, 0); Held(w, p, 0, b[0]);
+            bool scCan = BodyHands.CanHold(w, p, true, out string scCanW, out _, wall: true, wallReduction: 100);
+            int scSlot = BodyHands.HandSlot(w, p, true, out string scW, out string scSw, wall: true, wallReduction: 100);
+            Check(scCan && scCanW == "MiningPick" && scSlot == 0 && scW == "MiningPick" && scSw == "" && b[15].objectID == ObjectID.Drill,
+                $"LH-body-4: SortCarried bag mining tool is ignored (can={scCanW} slot={scSlot} w={scW} sw='{scSw}')");
+        }
+        finally
+        {
+            AIMiningData.TestData.Clear();
+            AITunnel.ToolBonus.Clear();
+            AIShare.TestSortCarried.Clear();
+        }
     }
 }

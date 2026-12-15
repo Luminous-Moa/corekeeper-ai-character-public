@@ -378,7 +378,7 @@ public static class GatherDirTests
         string g = Src("AIBrain.GatherScript.cs"), t = Src("AITravel.cs"), d = Src("AIDecisions.cs");
         Program.Check(g.Contains("if (c.exploreArea != 0) { if (areas == null) areas = AITravel.Areas(at); space = AITravel.AreaById(areas, c.exploreArea); }")
             && g.Contains("var v = space != null ? look.Exit(gate, cell => space.Contains(cell), space.Index + 1) : look.Exit(gate, cell => cell.Equals(here));")
-            && t.Contains("exploreArea = AreaId(area),") && t.Contains("exploreArea = AITravel.AreaId(area),") && t.Contains("exploreArea = AITravel.AreaId(asked),")
+            && t.Contains("exploreArea = AreaId(area) });") && t.Contains("exploreArea = AITravel.AreaId(area) });") && t.Contains("exploreArea = AITravel.AreaId(asked),")
             && t.Contains("return look.Exit(e.Gate, c => area.Contains(c), area.Index + 1);") && d.Contains("public int exploreArea;"),
             "GSD wiring: a walking exit of a space (start, restart, turn of the asked space) carries the space's id, and the gather script's verdict forbids that space with AITravel.ExitVerdict's cache key; a corridor way forbids the body's cell");
     }

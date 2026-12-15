@@ -166,6 +166,7 @@ public static partial class AIGoalCount
         public long Got;
         public List<int> Orders = new List<int>();
         public float At; public long Unix;   // when it ended: realtime (the 30-minute window) and wall clock (its ago_s)
+        public long TimelineSeq, EndSeq;   // process-wide sequence and logical end identifier
         public long Over = -1; public string MoreStop;   // gathermore: a step that went on past its count — how many more, why it stopped (null: not shown)
 
         public EndedRow Copy() => CopyOf(this);
@@ -189,6 +190,8 @@ public static partial class AIGoalCount
                 Orders = orders,
                 At = src.At,
                 Unix = src.Unix,
+                TimelineSeq = src.TimelineSeq,
+                EndSeq = src.EndSeq,
                 Over = src.Over,
                 MoreStop = src.MoreStop,
             };

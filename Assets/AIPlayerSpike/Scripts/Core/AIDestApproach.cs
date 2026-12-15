@@ -18,6 +18,7 @@ public struct DestApproachProbe
     public bool HasAlternative;
     public bool CanActNow;
     public int RouteSteps;
+    public bool RoutePartial;
     public int X;
     public int Y;
     public string Prefix;
@@ -91,6 +92,7 @@ public sealed class DestApproachState
 public struct DestApproachBlock
 {
     public (int id, int x, int y) WorkWay;
+    public bool NoPathJudged;
     public string AreaId;
     public DestApproachCause Cause;
     public string Why;
@@ -156,6 +158,20 @@ public static class AIDestApproachRules
             return ReentryOutcome.Exhausted;
         }
         return ReentryOutcome.Counted;
+    }
+
+    // Evaluates whether a planned route is usable for destination approach handback:
+    // full routes are always usable; partial routes are usable only when reaching the window edge cleanly without being shut, no-closer, or near-front.
+    public static bool CanUseApproachRoute(bool hasPlan, bool partial, bool shutLeg, bool noCloser, bool frontAtEdge, bool nearFront)
+        => hasPlan && (!partial || (!noCloser && !shutLeg && frontAtEdge && !nearFront));
+
+    // Formats the rejection reason when an approach route is missing or rejected by CanUseApproachRoute.
+    public static string FormatRouteRejectWhy(bool hasPlan, bool noCloser, bool shutLeg, string frontWords, string fallbackWhy)
+    {
+        if (!hasPlan) return fallbackWhy ?? "";
+        if (noCloser || shutLeg) return AIWayMemory.EnclosedWords(frontWords);
+        if (!string.IsNullOrEmpty(frontWords)) return frontWords;
+        return !string.IsNullOrEmpty(fallbackWhy) ? fallbackWhy : "목표 쪽 아는 땅 끝에서 경로 끊김";
     }
 
     // Classifies why an active or probed approach turned off for diagnostic logs.

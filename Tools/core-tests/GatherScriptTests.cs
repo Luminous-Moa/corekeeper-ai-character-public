@@ -94,9 +94,11 @@ public static class GatherScriptTests
         Program.Check(GoalHave.OfCount(0).RiseTo(Bag(new GatherFacts(), 3, 0, true)) == 3 && GoalHave.Of(Bag(new GatherFacts(), 3, 0, true)).RiseTo(new GatherFacts { GoalCount = 5 }) == 2
             && GoalHave.Of(Bag(new GatherFacts(), 3, 0, true)).RiseTo(new GatherFacts { GoalCount = 2 }) == 0 && mx1 == 1 && mx2 == 1,
             $"GS-have: facts with and without the table mixed — compared by their sums (0 → 3: 3, 3 → 5: 2, 3 → 2: 0), the most then goes on item by item ({mx1}, {mx2})");
-        // 5. the step rules' progress reads the same
-        Program.Check(GatherStepRules.It.Progress(st, Bag(F(0), 0, 4, true), Bag(F(0), 1, 4, false)) && !GatherStepRules.It.Progress(st, Bag(F(0), 0, 4, false), Bag(F(0), 0, 9, true)),
-            "GS-have: GatherStepRules.Progress — a copper ore after the wood left is progress, wood coming into the set is not");
+        // 5. the state's look reads the same: a gain clears the failures in a row, a look without one keeps them
+        var stGain = new GatherScriptState(1); stGain.Decide(rows, Bag(F(0), 0, 4, true), PO); stGain.FailsInRow = 2; stGain.Decide(rows, Bag(F(0.6f), 1, 4, false), PO);
+        var stNone = new GatherScriptState(1); stNone.Decide(rows, Bag(F(0), 0, 4, false), PO); stNone.FailsInRow = 2; stNone.Decide(rows, Bag(F(0.6f), 0, 9, true), PO);
+        Program.Check(stGain.FailsInRow == 0 && stNone.FailsInRow == 2,
+            $"GS-have: the state's look — a copper ore after the wood left is a gain, wood coming into the set is not (failures {stGain.FailsInRow}, {stNone.FailsInRow})");
         string src = Src("AIBrain.GatherScript.cs");
         Program.Check(src.Contains("f.GoalBag = goalBag; f.GoalItems = goalItems;") && src.Contains("foreach (var kv in inv) goalBag[(int)kv.Key] = kv.Value;"),
             "GS-have wiring: the facts carry the whole bag and the counted items (the step's item and the wanted materials)");
@@ -130,7 +132,7 @@ public static class GatherScriptTests
         Program.Check(first && K(rows, p) == "mine:-25,58" && st.Excluded("dig:-19,61", 30f) && st.Retries == 0, "play 2: a dig refused for an explosive wall on its way is left out at once, not tried again: " + K(rows, p));
         string gsrc = Src("AIBrain.GatherScript.cs"), act = Src("AIActions.cs"), cand = Src("AIBrain.Candidates.cs"), tun = Src("AITunnelSkill.cs");
         Program.Check(gsrc.Contains("if (t.kind == \"dig\" && t.exploreDig == 0 && t.digExplosive || (t.kind == \"mine\" || t.kind == \"gather_group\") && t.explosiveWall) r.Explosive = true;") && !gsrc.Contains("AIWallRisk.Note")
-            && cand.Contains("string risk = AIWallRisk.RouteText(plan, p => p.RiskText(server));") && cand.Contains("c.desc += risk;")   /* 폭발 벽 2차 C4: a way round explosive walls first (risk "" then) */ && AIWallRisk.Text(true) == " " + AIWallRisk.Note,
+            && cand.Contains("string risk = AIWallRisk.RouteText(plan, p => p.RiskText(server));") && cand.Contains("c.digExplosive = risk != \"\";")   /* 폭발 벽 2차 C4: a way round explosive walls first (risk "" then) */ && AIWallRisk.Text(true) == " " + AIWallRisk.Note,
             "play 2 wiring: a dig / mine / gather group choice whose explosive field the build set is marked for the script (검수 1 S2: the group too), never from its words");
         Program.Check(act.Contains("NoExplosive = c.exploreDig != 0 || AIBrain.GatherScriptGoal, MaxFills = c.digMaxFills }")
             && tun.Contains("if (NoExplosive && AIExploreJudge.RouteRefused(plan.RiskText(server)))"),

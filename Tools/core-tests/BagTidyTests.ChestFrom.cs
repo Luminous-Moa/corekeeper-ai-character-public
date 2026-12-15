@@ -99,7 +99,8 @@ public static partial class BagTidyTests
         // line and the taken place ask PrepPlaceGo
         string offer = Body(sort, "public static bool ChestPrepPlaceOk("), taken = Body(sort, "public static bool ChestPrepPlaceTaken(");
         Check(bas.Contains("if (t.kind == \"take\" && asGoal == null) S.prepChest.Offered(g, t.key);")
-              && bas.Contains("AIBase.NoteOpened(server, _chest);\n            AIBase.TakeDone(Key, _item, c - _before);\n            return Finish(SkillStatus.Done,")
+              && bas.Contains("var opened = AIBase.NoteOpened(server, _chest);")
+              && bas.Contains("AIBase.TakeDone(Key, _item, c - _before);\n            return Finish(SkillStatus.Done,")
               && bas.Contains("internal static void TakeDone(string key, ObjectID item, int got) => S.prepChest.Took(AIBrain.Goal, key, item.ToString(), got, AIPlayerSpikeMod.WorldId);")
               && bas.Contains("return S.prepChest.For(ci.ToString(), n, AIPlayerSpikeMod.WorldId);")
               // the mark goes when the chest leaves the bag: placed (ChestPlaced, before its base check), seen gone at every memory look (Observe)

@@ -24,7 +24,7 @@ public static class ChoiceFixTests
 
     static FieldChoice C(string kind, string key, params string[] products)
     {
-        var c = new FieldChoice { kind = kind, key = key, desc = kind + " " + key, visible = kind != "dig" };
+        var c = new FieldChoice { kind = kind, key = key, visible = kind != "dig" };
         c.products.AddRange(products);
         return c;
     }
@@ -37,16 +37,8 @@ public static class ChoiceFixTests
         var g = new FieldGoal { kind = GoalKind.Smelt, item = "CopperBar" }; g.wanted.Add("CopperOre");
         var l = new List<FieldChoice> { C("dig", "dig:56,10", "CopperOre"), C("gather_group", "gather:mine:1", "WallDirtBlock"), C("explore", "travel:explore:a"), C("smeltwait", "smeltwait:1") };
         AIFieldChoices.Refine(l, g);
-        Program.Check(!l[0].removed && l[0].desc.EndsWith(" (주요 목표 재료 CopperOre 나옴)"), "D6: the remembered ore of a short smelt put stays, tagged as the step material");
-        Program.Check(l[1].removed && !l[3].removed, "D6: unrelated walls go, the smelt wait stays");
-        var g2 = new FieldGoal { kind = GoalKind.Smelt, item = "CopperBar" }; g2.wanted.Add("CopperOre");
-        var l2 = new List<FieldChoice> { C("explore", "travel:explore:a") };
-        AIFieldChoices.Refine(l2, g2);
-        Program.Check(l2[0].desc.Contains("화면에 목표 CopperOre 없음"), "D6: with no ore in view the explore choice is the search for the short material");
-        var g3 = new FieldGoal { kind = GoalKind.Smelt, item = "CopperBar" };   // enough material: nothing wanted, no search note
-        var l3 = new List<FieldChoice> { C("explore", "travel:explore:a") };
-        AIFieldChoices.Refine(l3, g3);
-        Program.Check(!l3[0].desc.Contains("화면에 목표"), "D6: a smelt step with enough material is unchanged");
+        Program.Check(!l[0].removed, "D6: the remembered ore of a short smelt put stays");
+        Program.Check(l[1].removed && !l[2].removed && !l[3].removed, "D6: unrelated walls go, the explore choice and the smelt wait stay");
     }
 
     // D10: the root source of 1st run #198 ("관찰 91번: Wood 88번, CopperOre 1번, GlowingTulipSeed 1번, RootSeed 1번, WallDirtBlock 1번")
@@ -63,7 +55,7 @@ public static class ChoiceFixTests
         var ore = C("mine", "mine:5,5", "CopperOre");
         var l = new List<FieldChoice> { root, ore };
         AIFieldChoices.Refine(l, g);
-        Program.Check(root.removed && !root.desc.Contains("주요 목표 CopperOre") && !ore.removed, "D10: the root is no longer kept as main-goal CopperOre gathering; the copper wall stays");
+        Program.Check(root.removed && !ore.removed, "D10: the root is no longer kept as main-goal CopperOre gathering; the copper wall stays");
     }
 
     // D5 on the member's failure memory (Core/AIWayMemory.Choices.cs, the decision model's ask): the 2nd run's follow (#269-#276:
@@ -127,15 +119,14 @@ public static class ChoiceFixTests
             "D16 (검수 작은 것 4): only single mine / break / root choices can be way blockers; a gather group never");
         var g = new FieldGoal { kind = GoalKind.Follow };
         var cell = C("mine", "mine:31,-7", "WallDirtBlock"); cell.blocker = true;
-        cell.desc += AIFieldChoices.BlockerFact("따라가기", 1, route.Count, "");
         var group = C("gather_group", "gather:mine:31,-7|mine:29,-6", "WallDirtBlock"); group.blocker = true;   // even if marked by mistake
         var other = C("gather_group", "gather:mine:50,50|mine:50,51", "WallDirtBlock");
         var brk = C("break", "break:9", "Wood");
         var wait = C("wait", "wait");
         var l = new List<FieldChoice> { C("follow", "follow:90583"), cell, group, other, brk, wait };
         string log = AIFieldChoices.Refine(l, g);
-        Program.Check(!cell.removed && cell.desc.Contains("따라가기 길을 막고 있음") && cell.desc.Contains("막힌 칸 4개 중 1번째(가장 가까운 칸)"),
-            "D16: the single mine on the nearest blocked cell stays and says it blocks the follow way");
+        Program.Check(!cell.removed && cell.blocker && AIFieldChoices.BlockerIndex(route, 31, -7) == 1,
+            "D16: the single mine on the nearest blocked cell stays (marked as blocking the follow way)");
         Program.Check(group.removed && other.removed && brk.removed && !wait.removed && log.Contains("목표와 무관한 채집 gather_group 2"),
             "D16 (검수 작은 것 4): the dirt groups (even one holding a blocked cell) follow the usual rule and are left out; the follow goal keeps wait");
         string cand = Repo.Read(System.IO.Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", "AIBrain.Candidates.cs"));

@@ -107,31 +107,50 @@ public static class AIVision
 public class AITileReader
 {
     public static readonly HashSet<Unity.Mathematics.int2> Open = new HashSet<Unity.Mathematics.int2>();
+    public static readonly Dictionary<Unity.Mathematics.int2, int> WallTilesets = new Dictionary<Unity.Mathematics.int2, int>();
+    public static readonly Dictionary<Unity.Mathematics.int2, int> RootTilesets = new Dictionary<Unity.Mathematics.int2, int>();
+    public static readonly HashSet<Unity.Mathematics.int2> OverGroundTiles = new HashSet<Unity.Mathematics.int2>();
+    public static Action<Unity.Mathematics.int2> OnRead;
     public struct Cell
     {
         public bool HasWall, HasRoot, Walkable, HasWater, HasBridge;
-        public PugTilemap.TileCD Wall, Top;
+        public PugTilemap.TileCD Wall, Root, Top;
     }
     public AITileReader(Unity.Entities.World w) { }
     public bool Walkable(Unity.Mathematics.int2 p) => Open.Contains(p);
     public (string tileType, int ignored) Top(Unity.Mathematics.int2 p) => (Walkable(p) ? "ground" : "wall", 0);
     public void Read(Unity.Mathematics.int2 p, out Cell c)
     {
+        OnRead?.Invoke(p);
+        if (RootTilesets.TryGetValue(p, out int rts))
+        {
+            c = new Cell
+            {
+                HasRoot = true,
+                Root = new PugTilemap.TileCD { tileset = rts, tileType = PugTilemap.TileType.bigRoot },
+                Top = new PugTilemap.TileCD { tileset = rts, tileType = PugTilemap.TileType.bigRoot }
+            };
+            return;
+        }
         bool open = Walkable(p);
+        int wts = WallTilesets.TryGetValue(p, out int ts) ? ts : 0;
+        bool og = open && OverGroundTiles.Contains(p);
         c = new Cell
         {
             Walkable = open,
             HasWall = !open,
+            HasWater = og,
             Top = new PugTilemap.TileCD { tileType = open ? PugTilemap.TileType.ground : PugTilemap.TileType.wall },
-            Wall = new PugTilemap.TileCD { tileType = PugTilemap.TileType.wall }
+            Wall = new PugTilemap.TileCD { tileset = wts, tileType = PugTilemap.TileType.wall }
         };
     }
 }
 public static class AIObjects
 {
     public static readonly HashSet<Unity.Mathematics.int2> Blocked = new HashSet<Unity.Mathematics.int2>();
+    public static readonly HashSet<Unity.Mathematics.int2> Critters = new HashSet<Unity.Mathematics.int2>();
     public static HashSet<Unity.Mathematics.int2> BlockedInView(Unity.Entities.World w, Unity.Entities.Entity p, out string note) { note = ""; var result = new HashSet<Unity.Mathematics.int2>(); foreach (var t in Blocked) if (AIVision.CanSee(AIBody.Position, t)) result.Add(t); return result; }
-    public static bool CritterOnly(Unity.Entities.Entity p, Unity.Mathematics.int2 t) => false;
+    public static bool CritterOnly(Unity.Entities.Entity p, Unity.Mathematics.int2 t) => Critters.Contains(t);
     public static BigObjectMemory BigSeen(Unity.Entities.Entity p) => null;
     public static string BlockWhat(Unity.Entities.Entity p, Unity.Mathematics.int2 t, HashSet<Unity.Mathematics.int2> inView) => "object";
 }
@@ -221,7 +240,17 @@ public static class AISceneLog { public static bool On = true; }
 public static class AIWState { public static int Notes; public static void Note(string field, object key, object value, bool isSet = false) { Notes++; } }
 public static class AIMemory
 {
-    public static string Root = Path.Combine(Path.GetTempPath(), "travel-tests-" + Guid.NewGuid().ToString("N"));
+    public static string Root = Path.Combine(Path.GetTempPath(), "ck-test-tmp", "travel-tests-" + Guid.NewGuid().ToString("N"));
+    // at the process's exit: removed when the exit code is 0 and KEEP is not set, else kept and named on stderr
+    static AIMemory()
+    {
+        AppDomain.CurrentDomain.ProcessExit += (s, e) =>
+        {
+            if (!Directory.Exists(Root)) return;
+            if (Environment.ExitCode != 0 || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("KEEP"))) { Console.Error.WriteLine("[temp kept] " + Root); return; }
+            try { Directory.Delete(Root, true); } catch (Exception ex) { Console.Error.WriteLine($"[temp not removed] {Root}: {ex.Message}"); }
+        };
+    }
     public static string CharDir(string world) { string p = Path.Combine(Root, world, AIAgent.Cur.Id); Directory.CreateDirectory(p); return p; }
 }
 public static class AIPlayerSpikeMod
@@ -230,7 +259,7 @@ public static class AIPlayerSpikeMod
     public static void Log(string s) { }
     public static void LogError(string s, Exception e) { throw new Exception(s, e); }
 }
-public enum GoalKind { None, Explore, Gather, Home, Goto, Follow, Grave, Farm, Maintenance, Place, Smelt, Cook, Craft }
+public enum GoalKind { None, Explore, Gather, Home, Goto, Follow, Grave, Farm, Maintenance, Place, Smelt, Cook, Craft, Hunt }
 public static class AITeammates
 {
     public static (float x, float z, bool live)? HostAt;
@@ -252,7 +281,7 @@ public static class AIBrain
 public class AIObservation { public Unity.Mathematics.float3 pos; }
 public class AICandidate
 {
-    public string kind, key, actionMode, desc, exploreDirection;
+    public string kind, key, actionMode, exploreDirection;
     public int run, exploreExit, exploreDig, exploreArea, exploreVisits;
     public bool progress, exploreEntrance, exploreUnexplored, exploreDeadEndShape;
     public int[] exploreMouth, exploreTo;

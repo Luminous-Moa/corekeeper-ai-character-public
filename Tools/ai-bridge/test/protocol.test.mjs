@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { shape, dropsText, cliErr, envelope, errUnknownMember, errBusy, errSpawn, errLogin, errAuth, errLimit, errNotFound, errBridge } from '../protocol.mjs';
+import { shape, dropsText, cliErr, envelope, errUnknownMember, errBusy, errSpawn, errLogin, errAuth, errNotFound, errBridge } from '../protocol.mjs';
 import { createPlan } from '../plan.mjs';
 import { createPreflight } from '../preflight.mjs';
 
@@ -25,16 +25,14 @@ const ENVELOPE_KEYS = ['ok', 'member', 'cli', 'model', 'effort', 'ms', 'report_i
   'prompt_chars', 'turn_chars', 'answer_chars', 'usage', 'usage_last', 'stderr_api_override', 'calls', 'searches', 'index_chars', 'prefetch_used', 'recall_summary'];
 // 기억 SQLite B10: memdb_note (only when the read switch on changed a member's state) goes just before recall_summary
 const ENVELOPE_KEYS_NOTE = [...ENVELOPE_KEYS.slice(0, -1), 'memdb_note', 'recall_summary'];
-const PLAN_LOG_KEYS = ['member', 'cli', 'model', 'ms', 'ok', 'error', 'world', 'report_id', 'goal_rev', 'trigger', 'turn_chars', 'prompt_chars', 'answer_chars', 'sys_chars', 'sys_hash', 'usage', 'quota_pct',
+const PLAN_LOG_KEYS = ['member', 'cli', 'model', 'ms', 'ok', 'error', 'world', 'report_id', 'goal_rev', 'trigger', 'turn_chars', 'prompt_chars', 'answer_chars', 'sys_chars', 'sys_hash', 'usage',
   'rounds', 'recall', 'calls', 'prefetch_used', 'index_chars', 'select', 'total_ms', 'deadline_hit', 'cap_hit', 'no_search', 'mem_note', 'answer', 'prefetch'];   // mem_note/prefetch only when set
-const LIMIT_LOG_KEYS = ['member', 'ok', 'error', 'detail', 'report_id', 'trigger'];
 const ERRORS = {   // name -> [status, body] for given inputs
   unknownMember: [errUnknownMember({ claude: {}, gpt: {}, gemini: {}, grok: {} }), 400, { ok: false, error: 'unknown member', detail: 'members: claude, gpt, gemini, grok' }],
   busy: [errBusy(), 409, { ok: false, error: 'busy' }],
   spawn: [errSpawn('codex'), 503, { ok: false, error: 'spawn', detail: 'codex CLI not found' }],
   login: [errLogin({ authNote: 'not logged in (LoginGate)' }), 503, { ok: false, error: 'login', detail: 'not logged in (LoginGate)' }],
   auth: [errAuth('claude', { authMethod: 'apiKey' }), 503, { ok: false, error: 'auth', detail: 'claude: authMethod=apiKey (refusing: not the subscription)' }],
-  limit: [errLimit({ skipWhy: 'usage 91% > 85%' }), 429, { ok: false, error: 'limit', detail: 'usage 91% > 85%', retry_after_s: 1800 }],
   notFound: [errNotFound(), 404, { ok: false, error: 'not found' }],
   bridge: [errBridge(new SyntaxError('Unexpected token x' + 'y'.repeat(400))), 500, { ok: false, error: 'bridge', detail: ('Unexpected token x' + 'y'.repeat(400)).slice(0, 300) }],
 };
@@ -213,7 +211,7 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
     [{ decision: 'keep', order: 3 }, [`order 3 뺌(${OW}: order 없는 답으로 처리됨)`], { order: undefined }],
     [{ decision: 'keep', orders: ['follow'] }, ['orders ["follow"] 뺌(객체가 아님: {"<id>": "follow"} 꼴)'], { orders: undefined }],
     [{ decision: 'keep', orders: { 1: 'follow', x: 'drop', 0: 'done', 2: 'later' } },
-      ['orders의 "0": "done" 뺌(id는 host_orders_open의 지시 번호)', `orders의 "2": "later" 뺌(${OW}: 그 id 없는 답으로 처리됨)`, 'orders의 "x": "drop" 뺌(id는 host_orders_open의 지시 번호)'], { orders: { 1: 'follow' } }],
+      ['orders의 "0": "done" 뺌(id는 state.work.host_orders의 지시 번호)', `orders의 "2": "later" 뺌(${OW}: 그 id 없는 답으로 처리됨)`, 'orders의 "x": "drop" 뺌(id는 state.work.host_orders의 지시 번호)'], { orders: { 1: 'follow' } }],
     [{ decision: 'keep', valuable: ['CopperOre'] }, ['valuable ["CopperOre"] 뺌(객체가 아님: {"<ObjectID>": true|false} 꼴)'], { valuable: undefined }],
     [{ decision: 'keep', valuable: { TinOre: true, 'x y': true, Bad: 'yes' } }, [`valuable의 "x y": true 뺌(${NW})`, 'valuable의 "Bad": "yes" 뺌(값은 true나 false)'], { valuable: { TinOre: true } }],
     [{ decision: 'keep', stash: 'Torch' }, ['stash "Torch" 뺌(객체가 아님: {"<ObjectID>": true|false|0~9999} 꼴)'], { stash: undefined }],
@@ -329,6 +327,131 @@ ok(!shapeBad.length, `shape() table (${SHAPE.length} cases)`, shapeBad.map(([a, 
     'sleep / use: count_is is removed and named (not a refusal)', JSON.stringify(warn));
   const m = { decision: 'set', goal: { do: 'use', item: 'HealingPotion', mode: null } };
   ok(shape(m) === null && !('mode' in m.goal), 'use: a null mode is removed as for the other verbs');
+}
+// look / sort_chest: a where of one of the four forms and nothing else, for the goal and every plan step
+{
+  const need = (d) => `${d} needs where: chest:x,y, chest:<ID>@x,y, area:x,y,size or base:area:x,y,size`;
+  const S = [
+    [{ do: 'look', where: 'chest:118,-42' }, null],
+    [{ do: 'look', where: 'chest:Chest@-3,0' }, null],
+    [{ do: 'look', where: 'area:96,-64,32' }, null],
+    [{ do: 'look', where: 'base:area:-32,0,16' }, null],
+    [{ do: 'sort_chest', where: 'chest:3,5', item: null, count: null, slot: null, keep: null, slots: null, all: null, mode: null, second: null }, null],
+    [{ do: 'sort_chest', where: 'area:0,0,999999999' }, null],
+    [{ do: 'look' }, need('look')],
+    [{ do: 'look', where: null }, need('look')],
+    [{ do: 'look', where: '' }, need('look')],
+    [{ do: 'look', where: 'chest:3' }, need('look')],
+    [{ do: 'look', where: 'chest:+3,5' }, need('look')],
+    [{ do: 'look', where: 'chest:-0,5' }, need('look')],
+    [{ do: 'look', where: 'chest:3,5 ' }, need('look')],
+    [{ do: 'look', where: 'chest:@3,5' }, need('look')],
+    [{ do: 'look', where: 'chest:1234567890,5' }, need('look')],
+    [{ do: 'look', where: 'area:1,2' }, need('look')],
+    [{ do: 'look', where: 'area:1,2,-4' }, need('look')],
+    [{ do: 'look', where: 'base:main' }, need('look')],
+    [{ do: 'look', where: 'base:chest:3,5' }, need('look')],
+    [{ do: 'sort_chest', where: 'station:Furnace@1,2' }, need('sort_chest')],
+    [{ do: 'sort_chest', where: ['chest:3,5'] }, need('sort_chest')],
+    [{ do: 'look', where: 'chest:3,5', item: 'Wood' }, 'look takes where only'],
+    [{ do: 'look', where: 'chest:3,5', count: 1 }, 'look takes where only'],
+    [{ do: 'look', where: 'chest:3,5', keep: 0 }, 'look takes where only'],
+    [{ do: 'sort_chest', where: 'chest:3,5', slot: 0 }, 'sort_chest takes where only'],
+    [{ do: 'sort_chest', where: 'chest:3,5', slots: [1] }, 'sort_chest takes where only'],
+    [{ do: 'sort_chest', where: 'chest:3,5', all: true }, 'sort_chest takes where only'],
+    [{ do: 'sort_chest', where: 'chest:3,5', second: 'x' }, 'sort_chest takes where only'],
+    [{ do: 'look', where: 'chest:3,5', max_count: 1 }, 'max_count is only for an explicit gather ceiling'],
+    [{ do: 'Look', where: 'chest:3,5' }, 'bad goal.do'],
+    [{ do: 'sort', where: 'chest:3,5' }, 'bad goal.do'],
+  ];
+  const bad = [];
+  for (const [goal, want] of S) {
+    const one = shape({ decision: 'set', goal: structuredClone(goal) });
+    const plan = shape({ decision: 'set', plan: [{ do: 'home' }, structuredClone(goal)] });
+    if (one !== want || plan !== (want === null ? null : `plan[1]: ${want}`)) bad.push(`${JSON.stringify(goal)} -> ${one} / ${plan}`);
+  }
+  ok(!bad.length, `look / sort_chest shape table (${S.length} cases, single goal and plan[1]): the four where forms, no other field`, bad.join('; '));
+  const warn = [];
+  const a = { decision: 'set', plan: [{ do: 'look', where: 'chest:3,5', count_is: 'total' }, { do: 'sort_chest', where: 'chest:3,5' }] };
+  ok(shape(a, warn) === null && !('count_is' in a.plan[0]) && warn.length === 1 && warn[0].at === 'plan[0]', 'look: count_is is removed and named (not a refusal)', JSON.stringify(warn));
+}
+// look / sort_chest: the keys they may carry — the one table the mod reads too (ChestPointTests CP2 reads the same file with
+// Core/AIPlanProtocol + AIChestPointRules.Form). A key outside it is refused unless its value is a JSON null: the text 'null', '',
+// a wrong type and an unknown key alike, as the single goal and as a plan step; count_is is dropped and named, never a refusal
+{
+  const table = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures/chest-point-shape.json'), 'utf8'));
+  const bad = [];
+  for (const c of table.cases) {
+    const one = shape({ decision: 'set', goal: structuredClone(c.goal) });
+    const plan = shape({ decision: 'set', plan: [{ do: 'home' }, structuredClone(c.goal)] });
+    if ((one === null) !== c.taken || (plan === null) !== c.taken) bad.push(`${c.name}: ${JSON.stringify(c.goal)} -> ${one} / ${plan}`);
+  }
+  ok(!bad.length && table.cases.some(c => c.taken) && table.cases.some(c => !c.taken), `look / sort_chest shared key table (${table.cases.length} cases, single goal and plan[1])`, bad.join('; '));
+  const protocolSource = fs.readFileSync(path.join(HERE, '../protocol.mjs'), 'utf8');
+  const allowed = protocolSource.match(/const CHEST_POINT_KEYS = (\[[^;]+\]);/)[1];
+  ok(same(JSON.parse(allowed.replaceAll("'", '"')), table.allowedKeys), 'look / sort_chest: the bridge allows exactly the shared table\'s keys');
+  for (const [extra, what] of [[{ mode: 'null' }, 'mode "null"'], [{ second: 'null' }, 'second "null"'], [{ mode: '' }, 'mode ""'], [{ note: 'x' }, 'an unknown key'], [{ priority: 0 }, 'an unknown key 0']]) {
+    const g = { do: 'look', where: 'chest:3,5', ...extra };
+    ok(shape({ decision: 'set', goal: structuredClone(g) }) === 'look takes where only' && shape({ decision: 'set', plan: [{ do: 'home' }, structuredClone(g)] }) === 'plan[1]: look takes where only',
+      `look with ${what}: refused with its own words, goal and plan step`);
+  }
+  const warn = [];
+  const g = { decision: 'set', goal: { do: 'sort_chest', where: 'chest:3,5', count_is: 'more', note: null } };
+  ok(shape(g, warn) === null && !('count_is' in g.goal) && warn.length === 1 && warn[0].at === 'goal', 'sort_chest: count_is is the one key dropped and named instead of refused; a JSON null key is left as no field', JSON.stringify(warn));
+}
+// hunt: item / where optional (at least one required), where boss:<ObjectID>@x,y or tile:x,y, no count/keep/slot/mode/second/max_count
+{
+  const H = [
+    [{ do: 'hunt', item: 'SlimeBoss', where: 'boss:SlimeBoss@120,-45' }, null],
+    [{ do: 'hunt', item: ' SlimeBoss ', where: ' boss:SlimeBoss@120,-45 ' }, null],
+    [{ do: 'hunt', item: 'SlimeBoss' }, null],
+    [{ do: 'hunt', item: 'BossLarva', where: 'boss:BossLarva@200,0' }, null],
+    [{ do: 'hunt', item: 'BossLarva' }, null],
+    [{ do: 'hunt', where: 'boss:BossLarva@-180,85' }, null],
+    [{ do: 'hunt', item: 'BossLarva', where: 'tile:200,0' }, null],
+    [{ do: 'hunt', where: 'boss:LarvaHiveBoss@-10,25' }, null],
+    [{ do: 'hunt', where: 'tile:40,-80' }, null],
+    [{ do: 'hunt', item: 'ShamanBoss', where: 'tile:40,-80' }, null],
+    [{ do: 'hunt', item: '   ', where: 'tile:40,-80' }, null],
+    [{ do: 'hunt', item: 'SlimeBoss', where: '   ' }, null],
+    [{ do: 'hunt', item: 'SlimeBoss', where: null, count: null, keep: null, slot: null, slots: null, all: null }, null],
+    [{ do: 'hunt' }, 'hunt needs item or where'],
+    [{ do: 'hunt', item: '', where: '' }, 'hunt needs item or where'],
+    [{ do: 'hunt', item: '   ', where: '   ' }, 'hunt needs item or where'],
+    [{ do: 'hunt', item: null, where: null }, 'hunt needs item or where'],
+    [{ do: 'hunt', item: 5 }, 'hunt item must be a string'],
+    [{ do: 'hunt', where: 5 }, 'hunt where must be a string'],
+    [{ do: 'hunt', item: '3Bad' }, 'hunt item must be a valid ObjectID name'],
+    [{ do: 'hunt', where: 'base' }, 'hunt where must be boss:<ObjectID>@x,y or tile:x,y'],
+    [{ do: 'hunt', where: 'ore:CopperOre@1,2' }, 'hunt where must be boss:<ObjectID>@x,y or tile:x,y'],
+    [{ do: 'hunt', where: 'boss:SlimeBoss' }, 'hunt where must be boss:<ObjectID>@x,y or tile:x,y'],
+    [{ do: 'hunt', where: 'boss:SlimeBoss@@1,2' }, 'hunt where must be boss:<ObjectID>@x,y or tile:x,y'],
+    [{ do: 'hunt', where: 'tile:1,2,3' }, 'hunt where must be boss:<ObjectID>@x,y or tile:x,y'],
+    [{ do: 'hunt', item: 'SlimeBoss', where: 'boss:ShamanBoss@1,2' }, 'hunt item and where boss mismatch'],
+    [{ do: 'hunt', item: 'BossLarva', where: 'boss:SlimeBoss@1,2' }, 'hunt item and where boss mismatch'],
+    [{ do: 'hunt', item: 'SlimeBoss', count: 1 }, 'hunt does not accept count/keep/slot/slots/all'],
+    [{ do: 'hunt', item: 'SlimeBoss', count: -3 }, 'hunt does not accept count/keep/slot/slots/all'],
+    [{ do: 'hunt', item: 'SlimeBoss', count: 0 }, 'hunt does not accept count/keep/slot/slots/all'],
+    [{ do: 'hunt', item: 'SlimeBoss', count: 1.5 }, 'hunt does not accept count/keep/slot/slots/all'],
+    [{ do: 'hunt', item: 'SlimeBoss', keep: 0 }, 'hunt does not accept count/keep/slot/slots/all'],
+    [{ do: 'hunt', item: 'SlimeBoss', slot: 0 }, 'hunt does not accept count/keep/slot/slots/all'],
+    [{ do: 'hunt', item: 'SlimeBoss', all: false }, 'hunt does not accept count/keep/slot/slots/all'],
+    [{ do: 'hunt', item: 'SlimeBoss', slots: [1] }, 'hunt does not accept count/keep/slot/slots/all'],
+    [{ do: 'hunt', item: 'SlimeBoss', mode: 'melee' }, 'mode/second are only for life goals'],
+    [{ do: 'hunt', item: 'SlimeBoss', second: 'x' }, 'mode/second are only for life goals'],
+    [{ do: 'hunt', item: 'SlimeBoss', max_count: 1 }, 'max_count is only for an explicit gather ceiling'],
+  ];
+  const bad = [];
+  for (const [goal, want] of H) {
+    const one = shape({ decision: 'set', goal: structuredClone(goal) });
+    const plan = shape({ decision: 'set', plan: [{ do: 'home' }, structuredClone(goal)] });
+    if (one !== want || plan !== (want === null ? null : `plan[1]: ${want}`)) bad.push(`${JSON.stringify(goal)} -> ${one} / ${plan}`);
+  }
+  ok(!bad.length, `hunt shape table (${H.length} cases, single goal and plan[1])`, bad.join('; '));
+  const warn = [];
+  const a = { decision: 'set', goal: { do: 'hunt', item: 'SlimeBoss', count_is: 'total' } };
+  ok(shape(a, warn) === null && !('count_is' in a.goal) && warn.length === 1 && warn[0].do === 'hunt',
+    'hunt: count_is is removed and named in warn', JSON.stringify(warn));
 }
 // 목표 수 규칙 S7 (2026-11-12): count_is is total / more on a gather / craft step only; anything else is removed from that step and
 // named in the warn list (plan.mjs logs it as count_is_dropped); the answer is never refused for it, a JSON null is no field
@@ -488,7 +611,7 @@ for (const [name, [got, status, body]] of Object.entries(ERRORS)) {
 console.log('plan() early returns and logs');
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-protocol-'));
 const MEMBERS = { claude: { cli: 'claude', name: 'Claude' }, gpt: { cli: 'codex', name: 'ChatGPT' } };
-const health = { claude: { found: true, login: true, subscriptionOk: true, skip: false, maxPct: 12 } };
+const health = { claude: { found: true, login: true, subscriptionOk: true } };
 const logs = [], recalls = [];
 let release = null;
 const fake = async (member, brief, turn) => {
@@ -500,7 +623,7 @@ const busy = new Set();
 const plan = createPlan({ MEMBERS, cfg: { prefetchTtlMin: 30, aiPlayers: T, memoryIndex: true, recall: true, recallBudget: {} }, call: fake, game: null,
   briefFor: () => 'BRIEF', busy, preflight: { check: async (id) => health[id] }, log: (o) => logs.push(o), recallLog: (o) => recalls.push(o),
   lat: { claude: [], gpt: [] }, p90Sec: () => 10, DEADLINE_SEC: 120 });
-const req = (trigger, extra = {}) => ({ member: 'claude', world: 'not-a-world', report_id: 11, goal_rev: 2, report: { trigger }, ...extra });
+const req = (trigger, extra = {}) => ({ member: 'claude', world: 'not-a-world', report_id: 11, goal_rev: 2, report: { wake: { trigger } }, ...extra });
 const p400 = await plan(req('x', { member: 'nobody' }));
 ok(p400.status === 400 && same(p400.out, { ok: false, error: 'unknown member', detail: 'members: claude, gpt' }), 'unknown member: 400');
 const slow = plan(req('slow'));
@@ -513,8 +636,8 @@ const p200 = await plan(req('goal_done'));
 ok(p200.status === 200 && same(keys(p200.out), ENVELOPE_KEYS) && p200.out.ok && p200.out.answer.decision === 'hold' && p200.out.report_id === 11 && p200.out.goal_rev === 2, '200: envelope keys in order, answer, report_id/goal_rev echoed');
 const asLine = (o) => JSON.parse(JSON.stringify(o));   // what log() writes: undefined fields dropped
 const l200 = asLine(logs.at(-1));
-ok(same(keys(l200), PLAN_LOG_KEYS.filter((k) => k !== 'prefetch')) && l200.mem_note === 'memory: world id not usable' && l200.quota_pct === 12 && l200.no_search === true && l200.trigger === 'goal_done',
-  'plan.jsonl line: keys in order (mem_note set, no prefetch), quota_pct from preflight', keys(l200).join(','));
+ok(same(keys(l200), PLAN_LOG_KEYS.filter((k) => k !== 'prefetch')) && l200.mem_note === 'memory: world id not usable' && l200.no_search === true && l200.trigger === 'goal_done',
+  'plan.jsonl line: keys in order (mem_note set, no prefetch)', keys(l200).join(','));
 ok(recalls.length === 0, 'no recall.jsonl line without index, rounds or prefetch');
 const pFail = await plan(req('cli_fail'));
 const lFail = asLine(logs.at(-1));
@@ -525,14 +648,12 @@ const cases = [
   ['login', { found: true, login: false, authNote: 'expired' }, 503, { ok: false, error: 'login', detail: 'expired' }],
   ['auth', { found: true, login: true, subscriptionOk: false, authMethod: 'apiKey' }, 503, { ok: false, error: 'auth', detail: 'claude: authMethod=apiKey (refusing: not the subscription)' }],
   ['auth-detail', { found: true, login: true, subscriptionOk: false, detail: 'codex가 ChatGPT 로그인이 아님 — setup.cmd login codex' }, 503, { ok: false, error: 'auth', detail: 'codex가 ChatGPT 로그인이 아님 — setup.cmd login codex' }],
-  ['limit', { found: true, login: true, subscriptionOk: true, skip: true, skipWhy: 'usage 90% > 85%' }, 429, { ok: false, error: 'limit', detail: 'usage 90% > 85%', retry_after_s: 1800 }],
 ];
 for (const [name, h, status, out] of cases) {
   health.claude = h; const n = logs.length;
   const p = await plan(req('auto_on'));
-  ok(p.status === status && same(p.out, out) && !busy.has('claude') && logs.length === n + (name === 'limit' ? 1 : 0), `preflight ${name}: ${status}, ${name === 'limit' ? 'one log line' : 'no log line'}, busy released`);
+  ok(p.status === status && same(p.out, out) && !busy.has('claude') && logs.length === n, `preflight ${name}: ${status}, no log line, busy released`);
 }
-ok(same(keys(asLine(logs.at(-1))), LIMIT_LOG_KEYS) && logs.at(-1).trigger === 'auto_on' && logs.at(-1).error === 'limit', 'limit log line: keys in order', keys(logs.at(-1)).join(','));
 
 // ---- preflight with mocked llm (no CLI is run)
 console.log('preflight with mocked llm');
@@ -548,7 +669,7 @@ const PM = { claude: { cli: 'claude', way: 'claude-cli' }, gpt: { cli: 'codex', 
 const pb = new Set(['gpt']);
 const pre = createPreflight({ MEMBERS: PM, llm: mockLlm, busy: pb, fake: false, versions: { 'claude-cli': '2.1.335', 'codex-cli': '0.167.0-alpha.4.1' }, testedVersions: { 'claude-cli': '2.1.335', 'codex-cli': '0.167.0-alpha.4.0' } });
 const mc = await pre.check('claude');
-ok(mc.found && mc.login && mc.subscriptionOk && !mc.skip && mc.maxPct === null && mc.ok && checkCalls === 1, 'claude: ready, llm.check() runs once, maxPct null');
+ok(mc.found && mc.login && mc.subscriptionOk && !('skip' in mc) && !('maxPct' in mc) && mc.ok && checkCalls === 1, 'claude: ready, llm.check() runs once, no legacy skip/maxPct');
 const mg = await pre.check('gpt');
 ok(mg.found && mg.login && !mg.subscriptionOk && mg.error === 'auth' && mg.detail === 'codex가 ChatGPT 로그인이 아님 — setup.cmd login codex' && !mg.ok && checkCalls === 1, 'gpt: auth error maps to subscriptionOk false and keeps layer detail');
 const ma = await pre.check('gemini');
@@ -559,7 +680,7 @@ const hh = pre.health();
 ok(hh.ok === true && same(hh.busy, ['gpt']) && same(keys(hh.members), ['claude', 'gpt', 'gemini', 'grok']) && hh.cli_versions['claude-cli'] === '2.1.335' && /순정 확인 안 된 판/.test(hh.version_warning || ''), 'health: ok when one member is, busy listed, cli_versions and version_warning', JSON.stringify(hh));
 const pf = createPreflight({ MEMBERS: PM, llm: mockLlm, busy: pb, fake: true });
 const mf = await pf.check('grok');
-ok(mf.found && mf.login && mf.subscriptionOk && !mf.skip && mf.maxPct === null && checkCalls === 1, 'fake mode: no llm.check(), fixed ready health');
+ok(mf.found && mf.login && mf.subscriptionOk && !('skip' in mf) && !('maxPct' in mf) && checkCalls === 1, 'fake mode: no llm.check(), fixed ready health');
 fs.rmSync(T, { recursive: true, force: true });
 
 // ---- fixture envelopes (refactor S1, test/fixtures/plan/*.json): checked when present
@@ -567,7 +688,7 @@ console.log('fixtures');
 const FIX = process.env.PLAN_FIXTURES ? path.resolve(process.env.PLAN_FIXTURES) : path.join(HERE, 'fixtures', 'plan');   // PLAN_FIXTURES: another tree's fixtures
 if (!fs.existsSync(FIX)) console.log(`  [SKIP] ${path.relative(path.join(HERE, '..'), FIX)} not here (written by the C# worker in S1; checked after the merge)`);
 else {
-  const ERR_KEYS = Object.fromEntries(Object.values(ERRORS).map(([g]) => [g.out.error, keys(g.out)]));
+  const ERR_KEYS = { ...Object.fromEntries(Object.values(ERRORS).map(([g]) => [g.out.error, keys(g.out)])), limit: ['ok', 'error', 'detail', 'retry_after_s'] };
   const files = fs.readdirSync(FIX).filter((f) => f.endsWith('.json') && !f.endsWith('.expect.json'));
   let checked = 0, skipped = 0;
   for (const f of files) {

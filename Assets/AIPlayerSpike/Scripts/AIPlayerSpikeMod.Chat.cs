@@ -111,7 +111,7 @@ public partial class AIPlayerSpikeMod
         // the host by their character name (호스트-기억): the AIs call them by it and "나" in their words is that name
         if (!string.IsNullOrEmpty(speaker)) AIBody.NoteHostSpeaker(speaker);
         string host = !string.IsNullOrEmpty(speaker) ? speaker : AIBody.HostName();
-        var hostLine = AIPlanner.Chat.Add(Time.realtimeSinceStartup, "host", host != "" ? host : "호스트", targets.ConvertAll(a => a.Id), all, text, AIExperience.ChatExtra(text, AIExperience.HostTile(server)), unix: DateTimeOffset.UtcNow.ToUnixTimeSeconds());   // M2 L9: + the world chat file
+        var hostLine = AIPlanner.Chat.Add(Time.realtimeSinceStartup, "host", host != "" ? host : "호스트", targets.ConvertAll(a => a.Id), all, text, AIExperience.ChatExtra(text, AIExperience.HostTile(server)), unix: DateTimeOffset.UtcNow.ToUnixTimeSeconds(), timelineSeq: AITimelineSeq.Next());
         if (targets.Count == 0) { Reply("AI: 월드에 들어와 있는 AI가 없어 말을 전하지 못했습니다. (/ai <멤버> on)"); return; }
         foreach (var a in targets)
         {
@@ -164,7 +164,7 @@ public partial class AIPlayerSpikeMod
         if (AIBody.IsTestCommand(arg) && !AIBody.TestCommandsOn && !(arg == "hold" && AIAgent.Cur.Hold))
         {
             Log($"chat command '/ai {arg}' refused: test-only commands are off (switch file {AIBody.TestSwitchPath} not present)");
-            Reply($"'/ai {arg}'은(는) 시험용 명령이라 꺼져 있습니다(AIPlayers\\testcmds.on 파일이 있을 때만). 평소 명령: /ai on|off, /ai goal …, /ai stop");
+            Reply($"'/ai {arg}'은(는) 시험용 명령이라 꺼져 있습니다. 평소 명령: /ai on|off, /ai goal …, /ai stop");
             return;
         }
         switch (arg)

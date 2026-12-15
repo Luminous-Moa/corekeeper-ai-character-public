@@ -515,7 +515,7 @@ namespace ChestWaySceneNS
     public enum ObjectID { Wood = 1, CopperBar = 2 }
     public class TunnelPlan
     {
-        public bool partial, ShutLeg;
+        public bool partial, ShutLeg, noCloser;
         public TunnelPlan edgeLeg;
         public string frontWords;
         public List<int2> path = new List<int2>();
@@ -666,6 +666,14 @@ namespace ChestWaySceneNS
             string rNone = AIInventory.ErrandRoute(null, default, mem, out int sNone, out string wNone);
             if (sNone != -1 || wNone != enclosed || rNone != $""아는 길 없음({enclosed})"" || AIWayLayer.Memory.NotFoundCalls != 0)
             { detail = $""ErrandRoute pocket failed: s={sNone} why='{wNone}' r='{rNone}'""; return false; }
+
+            // 5b. ErrandRoute: partial noCloser -> steps -1, enclosed why, no Found/NotFound
+            AIApproach.NextPlan = new TunnelPlan { partial = true, noCloser = true, frontWords = ""물 막힘"", path = new List<int2> { t1 } };
+            string noCloserWhy = AIWayMemory.EnclosedWords(AIApproach.NextPlan.frontWords);
+            string rNoCloser = AIInventory.ErrandRoute(null, default, mem, out int sNoCloser, out string wNoCloser);
+            if (sNoCloser != -1 || wNoCloser != noCloserWhy || rNoCloser != $""아는 길 없음({noCloserWhy})"" || AIWayLayer.Memory.NotFoundCalls != 0)
+            { detail = $""ErrandRoute noCloser failed: s={sNoCloser} why='{wNoCloser}' r='{rNoCloser}'""; return false; }
+            AIApproach.NextPlan = new TunnelPlan { partial = true, ShutLeg = true, frontWords = ""막다른 구역"", path = new List<int2> { t1 } };
 
             // 6. Check: no record + ErrandRoute fails -> NotFound written with player tile and why
             AIWayLayer.Memory.Records.Clear();

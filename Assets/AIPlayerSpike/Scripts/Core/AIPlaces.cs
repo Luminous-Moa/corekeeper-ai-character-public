@@ -27,12 +27,12 @@ public sealed class PlaceError
 
 public sealed class PlaceRef
 {
-    public string Kind = "";      // here base core farm tile station chest pot ore water rect line plan
-    public string Item = "";      // the ObjectID name of an object place (station/chest/pot/ore); plan: the slot id
+    public string Kind = "";      // here base core farm tile station chest pot ore boss water rect line plan
+    public string Item = "";      // the ObjectID name of an object place (station/chest/pot/ore/boss); plan: the slot id
     public int X, Y, X2, Y2;
     public bool IsShape => Kind == "rect" || Kind == "line";
     public bool IsObject => Kind == "station" || Kind == "chest" || Kind == "pot";
-    public bool HasTile => Kind == "tile" || Kind == "water" || IsObject || Kind == "ore";
+    public bool HasTile => Kind == "tile" || Kind == "water" || IsObject || Kind == "ore" || Kind == "boss";
     public override string ToString() => AIPlaces.Format(this);
 }
 
@@ -53,7 +53,7 @@ public static class AIPlaces
     public const int PlacesMax = int.MaxValue;           // §2.6: lines of the report's places list
     public const int MineMax = int.MaxValue, OtherMax = int.MaxValue, OreKinds = int.MaxValue, WaterMax = int.MaxValue;
     public static readonly string[] Fixed = { "here", "base", "core", "farm" };
-    public static readonly string[] ObjectKinds = { "station", "chest", "pot", "ore" };
+    public static readonly string[] ObjectKinds = { "station", "chest", "pot", "ore", "boss" };
 
     public static string ObjectId(string kind, string item, int x, int y) => $"{kind}:{item}@{x},{y}";
     public static string TileId(int x, int y) => $"tile:{x},{y}";
@@ -67,7 +67,7 @@ public static class AIPlaces
             case "tile": return TileId(r.X, r.Y);
             case "water": return $"water:{r.X},{r.Y}";
             case "rect": case "line": return $"{r.Kind}:{r.X},{r.Y},{r.X2},{r.Y2}";
-            case "station": case "chest": case "pot": case "ore": return ObjectId(r.Kind, r.Item, r.X, r.Y);
+            case "station": case "chest": case "pot": case "ore": case "boss": return ObjectId(r.Kind, r.Item, r.X, r.Y);
             case "plan": return PlanId(r.Item);
             default: return r.Kind;
         }
@@ -115,8 +115,9 @@ public static class AIPlaces
         if (Array.IndexOf(ObjectKinds, kind) >= 0)
         {
             int at = rest.LastIndexOf('@');
-            if (at <= 0 || !Ints(rest.Substring(at + 1), 2, out var v)) { e = new PlaceError(PlaceErrorKind.NotObjectAt, s, kind); return false; }
-            r = new PlaceRef { Kind = kind, Item = rest.Substring(0, at).Trim(), X = v[0], Y = v[1] }; return true;
+            string item = at > 0 ? rest.Substring(0, at) : "";
+            if (at <= 0 || !ObjectItemId(item) || !Ints(rest.Substring(at + 1), 2, out var v)) { e = new PlaceError(PlaceErrorKind.NotObjectAt, s, kind); return false; }
+            r = new PlaceRef { Kind = kind, Item = item, X = v[0], Y = v[1] }; return true;
         }
         e = new PlaceError(PlaceErrorKind.UnknownKind, s, kind);
         return false;
@@ -129,7 +130,7 @@ public static class AIPlaces
         string s = e.Raw, kind = e.KindWord;
         switch (e.Kind)
         {
-            case PlaceErrorKind.UnknownPlace: return $"모르는 장소 '{s}'(here·base·core·farm·tile:x,y·station:<ID>@x,y·chest:…·pot:…·ore:<ID>@x,y·water:x,y·rect:x1,y1,x2,y2·line:x1,y1,x2,y2)";
+            case PlaceErrorKind.UnknownPlace: return $"모르는 장소 '{s}'(here·base·core·farm·tile:x,y·station:<ID>@x,y·chest:…·pot:…·ore:<ID>@x,y·boss:<ID>@x,y·water:x,y·rect:x1,y1,x2,y2·line:x1,y1,x2,y2)";
             case PlaceErrorKind.NotXY: return $"'{s}' — {kind}:x,y 꼴이 아님";
             case PlaceErrorKind.NotXYXY: return $"'{s}' — {kind}:x1,y1,x2,y2 꼴이 아님";
             case PlaceErrorKind.LineNotStraight: return $"'{s}' — line은 가로나 세로 한 줄이어야 함";
@@ -142,6 +143,19 @@ public static class AIPlaces
 
     static bool PlanSlotId(string id) { foreach (char c in id) if (!(char.IsLetterOrDigit(c) || c == '-' || c == '_')) return false; return id.Length <= 32; }
 
+    static bool ObjectItemId(string id)
+    {
+        if (string.IsNullOrEmpty(id) || id.Length > 64) return false;
+        char c0 = id[0];
+        if (!((c0 >= 'A' && c0 <= 'Z') || (c0 >= 'a' && c0 <= 'z'))) return false;
+        for (int i = 1; i < id.Length; i++)
+        {
+            char c = id[i];
+            if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return false;
+        }
+        return true;
+    }
+
     // the form of a goto / place step's where (a later plan step: only the form is checked, §2.3)
     public static string WhereForm(string doKind, string where)
     {
@@ -149,6 +163,7 @@ public static class AIPlaces
         if (!Parse(where, out var r, out string err)) return err;
         if (doKind == "goto" && r.IsShape) return $"goto의 where는 한 곳(rect·line은 place만)";
         if (doKind == "goto" && r.Kind == "plan") return "goto의 where에 plan:은 안 됨(기지 설계 자리는 place만)";   // 기지 설계 B9
+        if (doKind == "place" && r.Kind == "boss") return "place의 where에 boss:는 안 됨";
         return null;
     }
 

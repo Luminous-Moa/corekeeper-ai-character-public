@@ -66,15 +66,14 @@ public static class ChoiceFactsTests
         string validationBody = validationEnd < 0 ? "" : tunnelLf.Substring(validation, validationEnd - validation);
         Program.Check(validationEnd >= 0 && !tunnelLf.Contains("MarkChanged(\"장애물 범위\")") && !tunnelLf.Contains("MarkChanged(\"장애물 위치\")")
             && !tunnelLf.Contains("MarkChanged(\"장애물 재관측 실패\")")
-            && validationBody.Contains("ReadFact(t, objBlocked, true, original.Mapped, original.StaleWhy)") && validationBody.Contains("MarkChanged(\"타일 (\"")
+            && validationBody.Contains("tr = null;")
+            && validationBody.Contains("ReadFact(t, objBlocked, original)") && validationBody.Contains("MarkChanged(\"타일 (\"")
             && validationBody.Contains("MarkChanged(\"검증 중 위치\")"),
-            "batch validation ignores moving objects (re-reads read tiles with the captured object set) but still cancels on terrain, position and tool change");
-        // 2026-11-09 실기 D4 (source-level; PlanBatch reads the game map): an out-of-view open tile is open for the route only when
-        // AITravel (the map GotoSkill / AINavigator walk on) holds it observed walkable; the map value is captured with the record
-        Program.Check(tunnelLf.Contains("f.Mapped = f.Seen ? AITravel.MapUnknown : mapped ?? AITravel.MapState(t);")
-            && tunnelLf.Contains("if (!f.Seen && f.Mapped != AITravel.MapWalk)") && tunnelLf.Contains("Mapped == other.Mapped")
+            "batch validation ignores moving objects, avoids eager tr creation out of view, and still cancels on in-view terrain, position, and tool change");
+        Program.Check(tunnelLf.Contains("AITravel.TryGetObservedTile(t, out var obs)")
+            && tunnelLf.Contains("if (waterOverGround)") && tunnelLf.Contains("if (mapped == AITravel.MapWalk)") && tunnelLf.Contains("Mapped == other.Mapped")
             && tunnelSkillLf.Contains("int reach = WalkableUpTo(server, player, plan.path, last);"),
-            "D4: the dig planner prices out-of-view open tiles by the walk skill map, and the tunnel walk step ends only on tiles that map accepts");
+            "D4: the dig planner prices out-of-view tiles from AITravel memory, and the tunnel walk step ends only on tiles that map accepts");
         string loop = Repo.Read(Path.Combine(scripts, "AIBrain.Loop.cs")).Replace("\r\n", "\n");
         string steps = Repo.Read(Path.Combine(scripts, "AIBrain.StepScript.cs"));
         Program.Check(loop.Contains("float gap = _inCombat || _treeStepNext ? 0f : running && !standing ? Settings().minGapSeconds : Settings().idleGapSeconds;")
@@ -82,20 +81,6 @@ public static class ChoiceFactsTests
             && loop.Contains("if (now - _lastCallStart < gap) return;")
             && steps.Contains("_lastCallStart = now; _treeStepNext = false;"),
             "the preparation gap distinguishes walking, standing and a menu step, and resets after selection");
-        // 토큰 절감 ② (2026-11-08): one shared description, places listed, a different target in full
-        string g = AIGatheringRules.CompactGroup(new List<(string, int, int, float)> {
-            ("캐기 — 벽 WallDirtBlock (14,6) 3.2칸, 벽 체력 40. 부수면 WallDirtBlock 이(가) 나올 것으로 봄.", 14, 6, 3.2f),
-            ("캐기 — 벽 WallDirtBlock (15,7) 4.0칸, 벽 체력 40. 부수면 WallDirtBlock 이(가) 나올 것으로 봄.", 15, 7, 4.0f),
-            ("캐기 — 벽 WallDirtBlock (16,7) 5.1칸, 벽 체력 80. 부수면 WallDirtBlock 이(가) 나올 것으로 봄.", 16, 7, 5.1f) });
-        Program.Check(g.Contains("공통 설명: 캐기 — 벽 WallDirtBlock (위치), 벽 체력 40.") && g.Contains("대상: (14,6) 3.2칸, (15,7) 4.0칸")
-            && g.Contains("조건이 다른 대상: [캐기 — 벽 WallDirtBlock (16,7) 5.1칸, 벽 체력 80.") && System.Text.RegularExpressions.Regex.Matches(g, "나올 것으로 봄").Count == 2,
-            "gather group: the shared sentence once, places as a list, a target with other facts in full");
-        // 재검수 R2: a coordinate that is not the target's own place (a base door) is kept and keeps targets apart
-        string door = AIGatheringRules.CompactGroup(new List<(string, int, int, float)> {
-            ("캐기 — 벽 WallDirtBlock (3,4) 2.0칸. 기지 경계 벽 (11,5) 옆.", 3, 4, 2f),
-            ("캐기 — 벽 WallDirtBlock (3,5) 2.5칸. 기지 경계 벽 (99,99) 옆.", 3, 5, 2.5f) });
-        Program.Check(door.Contains("(11,5)") && door.Contains("(99,99)") && !door.Contains("기지 경계 벽 (위치)"),
-            "gather group: other coordinates are not merged into the place list (재검수 R2)");
         // 재검수 R1·R3·R4·R5 (source-level)
         string candSrc = cand.Replace("\r\n", "\n"), gatherSrc = File.ReadAllText(Path.Combine(scripts, "AIGathering.cs"));
         Program.Check(loop.Contains("SelfDefence(server, player, now);")
@@ -132,7 +117,7 @@ public static class ChoiceFactsTests
             && cand.IndexOf("BagHasRoomFor", cand.IndexOf("public IEnumerable<int> ItemsSteps()")) < cand.IndexOf("AIPickupOptions.Select"),
             "production scans all drops, rejects bag-full before selection, applies failed/body filter before reserving slots");
         Program.Check(wall.Contains("HasComponent<IsExplosiveCD>") && wall.Contains("ignoreExploding")
-            && cand.Contains("AIWallRisk.RouteText(plan, p => p.RiskText(server))") && cand.Contains("bool explosive = AIWallData.IsExplosive(server, obj);") && cand.Contains("string risk = AIWallRisk.Text(explosive);")
+            && cand.Contains("AIWallRisk.RouteText(plan, p => p.RiskText(server))") && cand.Contains("bool explosive = AIWallData.IsExplosive(server, obj);") && cand.Contains("explosiveWall = explosive, toolShort = est <= red };")
             && mine.Contains("AIWallData.RiskText(server, _wallObj)") && tunnelSkill.Contains("남은 벽 {_plan.walls.Count}개{_plan.RiskText(server)}"),
             "known explosive prefab fact is wired into direct/route candidates and both continue descriptions");
         // progressfix (2026-11-13): the dig walk's Progress() searches no route (it was a whole AITunnel.Plan per read, up to

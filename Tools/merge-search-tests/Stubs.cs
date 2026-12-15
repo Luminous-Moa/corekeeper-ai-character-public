@@ -59,7 +59,11 @@ public struct SimCell
     public int Tileset;          // Wall / Root data index
     public bool Mem;             // AIMemory.SeenTile
     public byte Map;             // AITravel.MapState out of view
-    public byte Why;             // mapwhy: AITravel.MapWhy (AIMapWhy code; 0 Unknown)
+    public byte Why;             // AITravel.MapWhy (AIMapWhy code; 0 Unknown)
+    public bool HasMemTileset;   // When true, MemTileset overrides Tileset for remembered Wall/Root tiles
+    public byte MemTileset;      // Remembered Wall/Root tileset (255 = unknown)
+    public bool MemTilesetUnknown;
+    public bool OverGround;      // Remembered water over ground (AITravel.OverGround)
     public bool Edge;            // AIEdge.OpensEdge
     public bool DoorThere;       // a door seen on a Door tile
     public bool DoorBlocked;     // an object (the door) blocks a Door tile in view
@@ -85,17 +89,39 @@ public static class Sim
         var g = new ObservedGrid();
         foreach (var kv in Map)
             if (kv.Value.Map != AITravel.MapUnknown)
-                g.Set(new AITravelRules.Cell(kv.Key.x, kv.Key.y), kv.Value.Map == AITravel.MapWalk);
+                g.Set(new AITravelRules.Cell(kv.Key.x, kv.Key.y), kv.Value.Map == AITravel.MapWalk && !kv.Value.OverGround);
         Grid = g;
     }
     public static int2? ThrowAt;  // the first read of this tile throws (an ECS read failing mid-search)
     public static bool ThrowAlways;   // 모드성능 검수1 L1: every read of ThrowAt throws (a read that keeps failing), not only the first
     public static readonly List<int2> Reads = new List<int2>();
+    public static int TileReads;
+    public static Action<int2> OnTileRead;
     public static readonly HashSet<int2> EdgeAsks = new HashSet<int2>();
     public static readonly List<string> PlaceLog = new List<string>();
-    public static readonly List<string> PlaceLines = new List<string>();   // mapwhy C11: the TUNNEL-STALE lines themselves
-    // 모드성능 S4 (WindowCheck): a procedural map beside Map (a 2000×2000 known world without four million entries); null: none
     public static Func<int2, SimCell?> Gen;
+    public static bool IsInView(float3 pos, int2 t)
+    {
+        float dx = t.x - pos.x, dz = t.y - pos.z;
+        return dx * dx + dz * dz <= ViewRadius * ViewRadius;
+    }
+    public static SimCell Observe(SimCell c)
+    {
+        if (c.Map == AITravel.MapUnknown) return c;
+        switch (c.Kind)
+        {
+            case K.Wall: c.Map = AITravel.MapBlocked; c.Why = 3; c.HasMemTileset = true; c.MemTileset = (byte)c.Tileset; c.MemTilesetUnknown = false; c.OverGround = false; break;
+            case K.Root: c.Map = AITravel.MapBlocked; c.Why = 4; c.HasMemTileset = true; c.MemTileset = (byte)c.Tileset; c.MemTilesetUnknown = false; c.OverGround = false; break;
+            case K.Lava: c.Map = AITravel.MapBlocked; c.Why = 5; c.HasMemTileset = false; c.MemTilesetUnknown = false; c.OverGround = false; break;
+            case K.Water: c.Map = AITravel.MapBlocked; c.Why = 6; c.HasMemTileset = false; c.MemTilesetUnknown = false; c.OverGround = false; break;
+            case K.Pit: c.Map = AITravel.MapBlocked; c.Why = 7; c.HasMemTileset = false; c.MemTilesetUnknown = false; c.OverGround = false; break;
+            case K.Obj:
+            case K.Brk: c.Map = AITravel.MapBlocked; c.Why = 1; c.HasMemTileset = false; c.MemTilesetUnknown = false; c.OverGround = false; break;
+            case K.WaterGround: c.Map = AITravel.MapWalk; c.Why = 9; c.HasMemTileset = false; c.MemTilesetUnknown = false; c.OverGround = true; break;
+            default: c.Map = AITravel.MapWalk; c.Why = 9; c.HasMemTileset = false; c.MemTilesetUnknown = false; c.OverGround = false; break;
+        }
+        return c;
+    }
     public static bool Cell(int2 t, out SimCell c)
     {
         if (Map.TryGetValue(t, out c)) return true;
@@ -122,7 +148,16 @@ public static class AITravel
     internal const byte MapUnknown = 0, MapWalk = 1, MapBlocked = 2;
     internal static bool TestOnlyNothingNew;
     internal static AITravelRules.Cell Cell(int2 p) => new AITravelRules.Cell(p.x, p.y);
-    internal static byte MapState(int2 p) => Sim.Cell(p, out var c) ? c.Map : MapUnknown;
+    internal readonly struct ObservedTile
+    {
+        public readonly byte State;
+        public readonly byte Why;
+        public readonly byte Tileset;
+        public readonly bool WaterOverGround;
+        public ObservedTile(byte state, byte why, byte tileset, bool waterOverGround)
+        { State = state; Why = why; Tileset = tileset; WaterOverGround = waterOverGround; }
+    }
+    internal static byte MapState(int2 p) => Sim.Cell(p, out var c) ? (c.Map == MapUnknown ? MapUnknown : c.OverGround ? MapBlocked : c.Map) : MapUnknown;
     internal static bool Known(int2 p) => Sim.Cell(p, out var c) && c.Map != MapUnknown;
     private static ObservedGrid GridNow()
     {
@@ -130,7 +165,7 @@ public static class AITravel
         var g = new ObservedGrid();
         foreach (var kv in Sim.Map)
             if (kv.Value.Map != MapUnknown)
-                g.Set(new AITravelRules.Cell(kv.Key.x, kv.Key.y), kv.Value.Map == MapWalk);
+                g.Set(new AITravelRules.Cell(kv.Key.x, kv.Key.y), kv.Value.Map == MapWalk && !kv.Value.OverGround);
         return g;
     }
     internal static int ConnectedUnknown(int2 t) => TestOnlyNothingNew ? 0 : GridNow().CountConnectedUnknown(t.x, t.y);
@@ -152,7 +187,19 @@ public static class AITravel
         var rect = AIViewRect.NoveltyRect(new float2(t.x, t.y), AIVision.HalfExtents());
         return GridNow().CountUnknown(rect.X0, rect.Y0, rect.X1, rect.Y1);
     }
-    internal static byte MapWhy(int2 p) => Sim.Cell(p, out var c) && c.Map == MapBlocked ? c.Why : (byte)0;
+    internal static byte MapWhy(int2 p) => Sim.Cell(p, out var c) && c.Map == MapBlocked && !c.OverGround ? c.Why : (byte)0;
+    internal static bool TryGetObservedTile(int2 p, out ObservedTile tile)
+    {
+        if (!Sim.Cell(p, out var c) || c.Map == MapUnknown) { tile = default; return false; }
+        bool og = c.OverGround;
+        byte state = og ? MapBlocked : c.Map;
+        byte why = og || c.Map == MapWalk ? (byte)9 : c.Why;
+        byte ts = !og && c.Map == MapBlocked && (why == 3 || why == 4) && c.HasMemTileset && !c.MemTilesetUnknown
+            ? c.MemTileset
+            : (byte)255;
+        tile = new ObservedTile(state, why, ts, og);
+        return true;
+    }
 }
 public static class AIMemory
 {
@@ -172,6 +219,8 @@ public sealed class AITileReader
     }
     public void Read(int2 p, out Cell c)
     {
+        Sim.TileReads++;
+        Sim.OnTileRead?.Invoke(p);
         c = default;
         if (!Sim.Cell(p, out var s)) { c.HasWall = true; c.Wall = new TileCD { tileset = 0, tileType = TileType.wall }; return; }
         switch (s.Kind)
@@ -249,7 +298,7 @@ public static class AIVitals { public static bool WeaponData(World server, Objec
 public static class AIHandCapabilities { public static bool IsMiningWeaponId(string id) => false; }
 public static class AIInventory { public static Entity Prefab(World server, ContainedObjectsBuffer b) => Entity.Null; }
 public static class AIGameData { public static Entity LevelEntity(EntityManager em, Entity prefab, int variation, out int level) { level = 0; return Entity.Null; } }
-public static class AIPlaceGoal { public static void LogChangedBy(string key, string result, string line) { Sim.PlaceLog.Add(key + " => " + result); Sim.PlaceLines.Add(line); } }   // (mapwhy C11: the lines too)
+public static class AIPlaceGoal { public static void LogChangedBy(string key, string result, string line) { Sim.PlaceLog.Add(key + " => " + result); } }
 public static class AITestSwitches { public static bool WorldProbe => false; }
 public sealed class AILiveWorld { public static AILiveWorld Active; public void ProbeTile(int x, int y, int ts, int hp, int red, int bits) { } }
 public static class AIPlayerSpikeMod { public static void Log(string s) { } }

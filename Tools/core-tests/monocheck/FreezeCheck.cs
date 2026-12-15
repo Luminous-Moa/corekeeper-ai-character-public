@@ -27,7 +27,12 @@ namespace UnityEngine { public class Object { } }
 
 public enum SkillStatus { Running, Done }
 public class AISkill { public string Name = "공격", Key = "attack:1", Tag = "t"; public int Run = 2; public float StartTime = 1.5f; public SkillStatus Status = SkillStatus.Running; }
-public class AICandidate { public string kind = "continue", key = "k1", value = "c1", desc = "계속하기 \"따옴표\""; }
+public class AICandidate
+{
+    public string kind = "continue", key = "mine:3,4", value = "c1", targetLabel = "", HeadMode = "", HeadItem = "";
+    public bool hasTile;
+    public int2 tile;
+}
 public class AIGoal
 {
     public int[] hostOrders;
@@ -102,6 +107,8 @@ static class FreezeCheck
             b.cand, b.skill, b.world, b.ent, b.fn, b.boxed, b.chain, deep, b.byPlayer, b.dupText, b.floatKeys,
             new List<Node> { n1, n1, n2 }, new Dictionary<string, Node> { ["a"] = n1, ["b"] = n1 }, (object)null, "text", 3.25f,
             new List<object> { 1, "s", null, new int2(1, 2), new List<int> { 1 } }, new Dictionary<int2, bool> { [new int2(1, 1)] = true },
+            new AICandidate { kind = "mine", key = "mine:3,4", HeadItem = "CopperOre", hasTile = true, tile = new int2(3, 4) },
+            new AICandidate { kind = "craft", key = "craft:Torch:v0", HeadItem = "Torch", targetLabel = "제작대" },
         };
         int same = 0;
         foreach (var v in values)

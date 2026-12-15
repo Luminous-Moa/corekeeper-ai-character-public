@@ -15,17 +15,17 @@ const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`
 
 console.log('the brief');
 const S = splitBrief(fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8'));
-const core = S.chunks.find((c) => c.id === 'b.f.core');
+const wake = S.chunks.find((c) => c.id === 'b.f.wake');
 ok(S.ok && S.notes.length === 0, `LHB2 the brief splits as its table says (${S.why || ''}${S.notes.join('; ')})`);
-ok(core && core.text.includes('low_hp 체력이 최대의 35% 이하인데 가방에 규칙 단계가 먹을 회복 음식이 없음'), 'LHB2 the trigger list names low_hp and what it means');
+ok(wake && wake.text.includes('low_hp 체력이 최대의 35% 이하인데 가방에 규칙 단계가 먹을 회복 음식이 없음'), 'LHB2 the trigger list names low_hp and what it means');
 const brief = fs.readFileSync(path.join(HERE, '..', 'brief.md'), 'utf8');
 const low = brief.split('\n').find((l) => l.startsWith('- 체력이 낮고 위험해 보이면'));
 ok(low && low.includes('decision hold') && low.includes('서서 기다리는(decision hold) 동안 체력은 그대로다'), 'LHB3 the low-health line distinguishes decision hold and says what it does to health', low);
 ok(low && !/하지 마|금지|반드시/.test(low), 'LHB3 no order in it (facts and choices only)', low);
-const lowVf = readVitalsFacts(vitalsFrom({ me: { hp: '35/100' } }));
-const highVf = readVitalsFacts(vitalsFrom({ me: { hp: '80/100' } }));
+const lowVf = readVitalsFacts(vitalsFrom({ state: { body: { me: { hp: '35/100' } } } }));
+const highVf = readVitalsFacts(vitalsFrom({ state: { body: { me: { hp: '80/100' } } } }));
 ok(STATES.low_hp({}, null, lowVf) && !STATES.low_hp({}, null, highVf)
-  && !dropRules({ trigger: 'low_hp' }, { vitalsFacts: vitalsFrom({ me: { hp: '35/100' } }) }).has('b.avoid'),
+  && !dropRules({ wake: { trigger: 'low_hp' }, timeline: [], state: { work: {}, body: {}, world: {} }, recent: {} }, { vitalsFacts: vitalsFrom({ state: { body: { me: { hp: '35/100' } } } }) }).has('b.avoid'),
   'LHB4 low_hp state and b.avoid retention read body.vitals_facts');
 
 console.log(fails ? `${fails}/${checks} FAILED` : `ALL ${checks} CHECKS OK`);

@@ -107,51 +107,12 @@ public static partial class AIBrain
             mates = AITeammates.Visible(server, player, o.enemies);
             _followHost = Goal.kind == GoalKind.Follow ? ResolveFollowHost(server, player, mates) : default;
             if (_buildingJob != null) _buildingJob.FollowHost = _followHost;
-            _curMoveName = cur?.Name; _curMoveTo = null;
-            if (cur is RetreatSkill rsAhead) foreach (var step in AheadOpen(rsAhead.Point)) yield return step;
-            if (cur != null)
+            // a running retreat: the open plan to its point is asked first in the build (the retreat option reads the same plan)
+            if (cur is RetreatSkill rsAhead)
             {
-                if (cur is KeepAwaySkill ka) _curMoveTo = ka.To;
-                else if (cur is RetreatSkill rs) { var rp0 = TunnelPlan.RetreatWalk(OpenPlanC(server, player, rs.Point, out _), null); _curMoveTo = rp0 != null && rp0.path.Count > 0 ? rp0.path[math.min(AIHeading.HeadAt, rp0.path.Count - 1)] : rs.Point; }
-                else if (cur is FollowSkill && curKey.StartsWith("follow:")) { var mt = mates.Find(p => "follow:" + p.entity.Index == curKey); if (mt != null) _curMoveTo = AIBody.TileOf(mt.pos); }
-                else if (cur is TunnelSkill && (curKey.StartsWith("goto:") || curKey.StartsWith("dig:")))
-                {
-                    var sp = curKey.Substring(curKey.IndexOf(':') + 1).Split(',');
-                    if (sp.Length == 2 && int.TryParse(sp[0], out int mx) && int.TryParse(sp[1], out int my)) _curMoveTo = new int2(mx, my);
-                }
+                foreach (var step in AheadOpen(rsAhead.Point)) yield return step;
+                OpenPlanC(server, player, rsAhead.Point, out _);
             }
-            var near = new List<SeenEnemy>(o.enemies);
-            near.Sort((a, b) => a.entity.Index.CompareTo(b.entity.Index));
-            float now = Time.realtimeSinceStartup;
-            bool hurtNow = AIVitals.HurtRecently(AIBaseGuard.HurtSeconds, now) && !CombatScriptSuppressesHurt(now);
-            foreach (var e in near)
-            {
-                yield return R2Split;
-                ObserveEnemyAwareness(e, hurtNow);
-            }
-        }
-
-        // Enemy awareness for the threat summary on food and retreat choices.
-        void ObserveEnemyAwareness(SeenEnemy e, bool hurtNow)
-        {
-            EnemyReach er = new EnemyReach { kind = ReachKind.Unseen, comes = true };
-            try { er = AIEdge.ReachOf(server, player, AIEdge.EnemyTile(server, e.pos), e.id, e.entity); }
-            catch (Exception ex) { AIPlayerSpikeMod.LogError("brain: enemy reach failed", ex); }
-            bool cannot = er.kind == ReachKind.None && !(e.dist <= AIBaseGuard.HitReach && er.touch);
-            bool targetsMe = false;
-            try { targetsMe = AIEdge.TargetsMe(server, e.entity, player); } catch (Exception) { }
-            bool hurtByIt = AIFirstStrike.MayHaveHurt(hurtNow, er, e.dist);
-            bool forMe = AIFirstStrike.MayOpen(targetsMe, hurtByIt);
-            bool mayOpen = forMe;
-            if (!mayOpen)
-            {
-                var mate = MateTarget.None;
-                try { mate = AIEdge.TargetsMate(server, e.entity, player); } catch (Exception) { }
-                bool inView = mate != MateTarget.None && AIVision.CanSee(AIBody.Pos(server, player), e.pos.xz);
-                mayOpen = AIFirstStrike.MayOpen(false, false, mate, inView);
-            }
-            if (!cannot && forMe) Aware.Add((e.id.ToString(), e.dist));
-            if (!cannot && !mayOpen) held.Add($"{e.id} {AIFmt.F(e.dist, 1)}칸");
         }
 
         public IEnumerable<int> FollowSteps()
@@ -176,8 +137,7 @@ public static partial class AIBrain
                     AIPlayerSpikeMod.Log($"BRAIN: follow way to ({ht.x},{ht.y}) failed; blocked cells on the dig route: {(bp == null ? "no route" : bp.walls.Count.ToString())}");
                 }
                 lFollow.Add(new AICandidate { kind = "follow", key = k, entity = p.entity, tile = AIBody.TileOf(p.pos), targetLabel = p.name, progress = Goal.kind == GoalKind.Follow && !p.isAi,
-                    offScreen = Goal.kind == GoalKind.Follow && !p.isAi,   // N2: the follow goal's walk to the host goes on when the host leaves the screen
-                    desc = $"{(p.isAi ? "동료" : "호스트")} 따라가기 — {p.role} {p.name} ({p.pos.x:F0},{p.pos.z:F0}) {p.dir}쪽 {p.dist:F1}칸, {p.doing}. 움직이면 따라 방향을 바꾸며 걸어가 2.5칸 안에 들면 끝(최대 30초). 열린 길로 먼저 가고, 막히면 평소 규칙대로 벽 파기·좁은 물 메우기를 시도한 뒤 4초간 다가가지 못하면 길 막힘으로 보고.{(Goal.kind == GoalKind.Explore ? " 함께 다니면 새로 보는 곳은 그쪽 화면과 겹칠 수 있음." : "")}{Toward(o, AIBody.TileOf(p.pos))}" });
+                    offScreen = Goal.kind == GoalKind.Follow && !p.isAi });   // N2: the follow goal's walk to the host goes on when the host leaves the screen
             }
             // N2 (재실기 2026-11-09): the follow goal's host off this AI's screen — the way toward the position the game holds
             // (else the last seen one, said so), walked by the same follow (AIFollowFar); the same D16 blocked-cell facts
@@ -196,8 +156,7 @@ public static partial class AIBrain
                         S._pathBlockerGoal = "따라가기";
                         AIPlayerSpikeMod.Log($"BRAIN: follow way to the off-screen host ({ht.x},{ht.y}) failed; blocked cells on the dig route: {(bp == null ? "no route" : bp.walls.Count.ToString())}");
                     }
-                    lFollow.Add(new AICandidate { kind = "follow", key = k, entity = he, tile = ht, targetLabel = hn, progress = true, offScreen = true, lastKnown = live ? (float3?)null : hp,
-                        desc = AIFollowFar.Desc(hn, ht.x, ht.y, hd, DirName(hp.xz - o.pos.xz), live, Time.realtimeSinceStartup - seenAt) + Toward(o, ht) });
+                    lFollow.Add(new AICandidate { kind = "follow", key = k, entity = he, tile = ht, targetLabel = hn, progress = true, offScreen = true, lastKnown = live ? (float3?)null : hp });
                 }
             }
             yield return 0;

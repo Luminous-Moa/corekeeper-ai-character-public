@@ -10,8 +10,8 @@ public static class AIChoiceFactory
     public static EntRef Ref(Entity e) => e == Entity.Null ? EntRef.Null : new EntRef(e.Index, e.Version);
     public static Entity Ent(EntRef r) => r.IsNull ? Entity.Null : new Entity { Index = r.Index, Version = r.Version };
 
-    /// <summary>The candidate of these facts with the words a Core renderer wrote for them.</summary>
-    public static AICandidate Make(ChoiceFacts f, string desc)
+    /// <summary>The candidate of these facts.</summary>
+    public static AICandidate Make(ChoiceFacts f)
     {
         return new AICandidate
         {
@@ -19,7 +19,6 @@ public static class AIChoiceFactory
             key = f.Key,
             entity = Ent(f.Ent),
             tile = new int2(f.TileX, f.TileY),
-            desc = desc ?? "",
         };
     }
 }

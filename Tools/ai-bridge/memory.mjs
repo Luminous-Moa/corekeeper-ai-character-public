@@ -87,7 +87,8 @@ export function contextOf(store, { world, member, game, tile = null }, project =
 let sqlRead = null;
 export function createMemoryOpener(viewForCall, project, read = null) {
   const indexes = new Map();
-  return function openMemory({ root = AIPLAYERS, world, member, game, tile, report, vitalsFacts = null, goalFacts = null, eventsFacts = null, obsFacts = null, side = null, recvAt, includeReportView = true, joinEnd = false, reportId }) {
+  const peerIndexes = new Map();
+  function openMemory({ root = AIPLAYERS, world, member, game, tile, report, vitalsFacts = null, goalFacts = null, eventsFacts = null, obsFacts = null, side = null, recvAt, includeReportView = true, joinEnd = false, reportId }) {
     const mode = read ? read.mode() : 'off', t0 = mode === 'off' ? 0 : performance.now();
     const dir = path.join(root, world, member);
     let index = indexes.get(dir);
@@ -124,5 +125,18 @@ export function createMemoryOpener(viewForCall, project, read = null) {
     if (mode === 'off') return ctx;
     const filesMs = performance.now() - t0;
     return (sqlRead ??= import('./memsql-read.mjs')).then((m) => m.decide({ read, mode, fileCtx: ctx, root, world, member, game, tile: ctx.tile, joinEnd, recvAt, reportId, project, widen, filesMs })).then(fileCut);
+  }
+  // Reads another member's events.jsonl in an isolated incremental index without touching own decision state or SQLite.
+  openMemory.peerStore = function peerStore({ root = AIPLAYERS, world, member, game, joinEnd = false }) {
+    const dir = path.join(root, world, member);
+    let index = peerIndexes.get(dir);
+    if (!index || index.joinEnd !== joinEnd || index.game !== game) {
+      index = new MemIndex(dir, game, { joinEnd });
+      peerIndexes.set(dir, index);
+    }
+    index.refresh();
+    if (!index.ev.length) return null;
+    return new FileStore(index, { dir, world, member });
   };
+  return openMemory;
 }

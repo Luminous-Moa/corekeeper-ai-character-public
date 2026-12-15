@@ -15,6 +15,7 @@ public sealed class DownLoss
 {
     public int Down;                 // AIVitals.Downs of that down
     public float At;                 // when it happened (realtime seconds)
+    public long Unix;                // wall-clock UTC seconds shared with BuildDown
     public int X, Z;                 // where the member fell (tile)
     public Dictionary<string, int> Items = new Dictionary<string, int>();   // the bag before minus the bag after standing up
     public bool BagUnknown;          // gravegone2: no bag sample alive before the down (Items {} says nothing) — HoldsSomething
@@ -266,7 +267,7 @@ public static class AIDownLossRules
             var l = list[i];
             if (l == null) continue;
             if (sb.Length > 1) sb.Append(',');
-            sb.Append($"{{\"down\":{l.Down},\"ago_s\":{(int)(now - l.At)},\"fell_at\":\"{AIPlaces.TileId(l.FellX, l.FellZ)}\",\"items\":{CountsReadOnly(l.Items, esc)},");
+            sb.Append($"{{\"down\":{l.Down},\"ago_s\":{l.AgoSeconds},\"fell_at\":\"{AIPlaces.TileId(l.FellX, l.FellZ)}\",\"items\":{CountsReadOnly(l.Items, esc)},");
             if (l.HasRecovery)
             {
                 sb.Append($"\"recovered\":{CountsReadOnly(l.Recovered, esc)},\"missing\":{CountsReadOnly(l.Missing, esc)},");

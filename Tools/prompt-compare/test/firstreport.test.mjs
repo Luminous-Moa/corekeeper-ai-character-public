@@ -3,8 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { mkTemp } from '../../test-tmp.mjs';
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +14,7 @@ import { makeFirstReport as report, makePlanRequest as req } from './test-inputs
 
 const CLI = fileURLToPath(new URL('../cli.mjs', import.meta.url));
 
-const T = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-first-'));
+const T = mkTemp('pc-first-');
 const post = (port, body) => new Promise((resolve, reject) => {
   const data = JSON.stringify(body);
   const r = http.request({ host: '127.0.0.1', port, path: '/v1/plan', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } }, (res) => { let t = ''; res.on('data', (c) => (t += c)); res.on('end', () => resolve({ status: res.statusCode, text: t })); });

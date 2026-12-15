@@ -65,7 +65,7 @@ const said = [];
 const origLog = console.log;
 const decide = async (p = plan, { aborted = () => false, w = world } = {}) => {
   rid++;
-  const body = { member: 'claude', world: w, report_id: 7, goal_rev: 1, report: { trigger: 'goal_done', me: { hp: '100/100', tile: '3,4' } } };
+  const body = { member: 'claude', world: w, report_id: 7, goal_rev: 1, report: { wake: { trigger: 'goal_done' }, state: { body: { me: { hp: '100/100', tile: '3,4' } } } } };
   const lines0 = said.length;
   console.log = (...a) => { const s = a.join(' '); if (/memory sqlite/.test(s)) said.push(s); else origLog(...a); };
   try { const r = await p(body, Date.now(), aborted); return { ...r, turn: turns.at(-1), line: logLines.at(-1), said: said.slice(lines0) }; } finally { console.log = origLog; }
@@ -616,7 +616,7 @@ console.log(`  (database read per decision on this world: median ${ms[ms.length 
   const { spawn } = await import('node:child_process');
   const http = await import('node:http');
   fs.writeFileSync(path.join(T, 'fake.mjs'), "export default async () => ({ ok: true, text: JSON.stringify({ decision: 'hold', why: 'w' }), ms: 5, detail: '' });");
-  const body = { member: 'claude', world, report_id: 3, goal_rev: 1, report: { trigger: 'goal_done', me: { tile: '3,4' } } };
+  const body = { member: 'claude', world, report_id: 3, goal_rev: 1, report: { wake: { trigger: 'goal_done' }, state: { body: { me: { tile: '3,4' } } } } };
   // one bridge with this config (memSqlRead given or not) and logs folder; steps: [mark file to write before the post | null]
   const run = async (name, cfgExtra, steps) => {
     const BL = path.join(T, `bridge-logs-${name}`), cfg = path.join(T, `config-${name}.json`);

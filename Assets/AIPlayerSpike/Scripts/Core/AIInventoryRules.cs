@@ -37,8 +37,8 @@ public static class AIInventoryRules
     {
         if (where == null || !where.StartsWith("chest:", StringComparison.Ordinal)) return where;
         int at = where.IndexOf('@');
-        if (at < 0) return where;
-        var p = where.Substring(at + 1).Split(',');
+        string coords = at >= 0 ? where.Substring(at + 1) : where.Substring(6);
+        var p = coords.Split(',');
         return p.Length == 2 && int.TryParse(p[0], System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out int x)
             && int.TryParse(p[1], System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out int y) ? $"chest:{x},{y}" : where;
     }

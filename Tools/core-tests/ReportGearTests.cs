@@ -555,8 +555,8 @@ public static class ReportGearTests
         var res = AIStepResult.Decide(new StepEndIn { Path = StepPath.ExecBlocked, Step = "gather Wood 5", Source = "llm:a#1", GoalDo = "gather", Detail = "막힘", At = 10f, Unix = 1000, InPlan = true, PlanAt = 1, PlanOf = 1, DoneN = -1, GroundCut = -1, HeldCut = -1 });
         plan.Hold(res, 10f);
         var g = new GoalFacts { NowT = 20f, Unix = 1300, Plan = plan, Orders = new AIHostOrders(), LastEnd = null };
-        string part = AIReportGoal.PlanPart(g, Esc);
-        Check(part.Contains("5분 전"), "RG3-8 AIReportGoal.PlanPart computes heldWhy purely from g.Unix");
+        string fourZone = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", NowT = 20f, Unix = 1300, Goal = g, Esc = Esc }).ReportJson;
+        Check(fourZone.Contains("5분 전"), "RG3-8 4-zone held plan why computes relative time purely from g.Unix");
 
         // Null Inventory fallback contract: GearSummary fallback, GearAlertField read-failure note, valid BridgeJson v:2
         var fNullInv = new ReportGearFacts

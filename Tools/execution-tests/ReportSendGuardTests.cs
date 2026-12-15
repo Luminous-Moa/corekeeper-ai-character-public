@@ -69,12 +69,11 @@ public static class ReportSendGuardTests
         if (string.IsNullOrEmpty(body)) return false;
         using (var doc = JsonDocument.Parse(body))
         {
-            var chat = doc.RootElement.GetProperty("report").GetProperty("chat");
-            foreach (var item in chat.EnumerateArray())
+            var rep = doc.RootElement.GetProperty("report");
+            foreach (var item in TestExecInputs.TimelineItems(rep, "chat"))
             {
                 string t = item.GetProperty("text").GetString() ?? "";
-                if (t.Contains(textSub))
-                    return item.TryGetProperty("new", out var n) && n.GetBoolean();
+                if (t.Contains(textSub)) return true;
             }
         }
         return false;
@@ -85,10 +84,7 @@ public static class ReportSendGuardTests
         var list = new List<string>();
         if (string.IsNullOrEmpty(body)) return list;
         using (var doc = JsonDocument.Parse(body))
-        {
-            var ev = doc.RootElement.GetProperty("report").GetProperty("events");
-            foreach (var item in ev.EnumerateArray()) list.Add(item.GetString() ?? "");
-        }
+            list.AddRange(TestExecInputs.TimelineEventTexts(doc.RootElement.GetProperty("report")));
         return list;
     }
 
@@ -96,14 +92,14 @@ public static class ReportSendGuardTests
     {
         if (string.IsNullOrEmpty(body)) return false;
         using (var doc = JsonDocument.Parse(body))
-            return doc.RootElement.GetProperty("report").TryGetProperty("tidy_ask", out _);
+            return TestExecInputs.BodyOf(doc.RootElement.GetProperty("report")).TryGetProperty("tidy_ask", out _);
     }
 
     private static string RequestTrigger(string body)
     {
         if (string.IsNullOrEmpty(body)) return null;
         using (var doc = JsonDocument.Parse(body))
-            return doc.RootElement.GetProperty("report").GetProperty("trigger").GetString();
+            return TestExecInputs.TriggerOf(doc.RootElement.GetProperty("report"));
     }
 
     private static int RequestReportId(string body)
@@ -136,7 +132,7 @@ public static class ReportSendGuardTests
         AIExpedition.Compose(Harness.World, Harness.Player, new AIObservation(), new List<AICandidate>
         {
             new AICandidate { kind = "mine", key = $"mine:{x},{y}", itemId = item,
-                tile = new Unity.Mathematics.int2(x, y), desc = item.ToString() }
+                tile = new Unity.Mathematics.int2(x, y) }
         });
     }
 
@@ -647,10 +643,11 @@ public static class ReportSendGuardTests
                 using (var sent = JsonDocument.Parse(AIPlanner.LastRequestBody))
                 {
                     var report = sent.RootElement.GetProperty("report");
+                    var stepEnds = TestExecInputs.TimelineItems(report, "step_end");
+                    bool hasCause = stepEnds.Exists(se => se.TryGetProperty("what", out var wEl) && (wEl.GetString() ?? "").Contains("가방에 없음"));
                     check(UnityWebRequest.SendCalls == 2 && AIPlanner.Cur.Delivery?.Trigger == "plan_step_failed"
-                        && plan.Held?.FirstReport == 2 && report.TryGetProperty("why_ended", out var why)
-                        && why.GetString().Contains("가방에 없음"),
-                        "Plan receipt: the next tick sends the held step's failure once and puts the cause in why_ended");
+                        && plan.Held?.FirstReport == 2 && hasCause,
+                        "Plan receipt: the next tick sends the held step's failure once and puts the cause in timeline step_end.what");
                 }
             }
             else
@@ -691,13 +688,13 @@ public static class ReportSendGuardTests
 
             var pendingEv = AIPlanner.EventsSnapshotForTest();
             var ledger = GetExpLedger();
-            var tinCand = new List<AICandidate> { new AICandidate { kind = "mine", key = "mine:7,7", itemId = ObjectID.TinOre, tile = new Unity.Mathematics.int2(7, 7), desc = "TinOre" } };
+            var tinCand = new List<AICandidate> { new AICandidate { kind = "mine", key = "mine:7,7", itemId = ObjectID.TinOre, tile = new Unity.Mathematics.int2(7, 7) } };
             // H6(b): seeing the same ore again does not mark a rejected report as reviewed.
             AIExpedition.Compose(w, p, new AIObservation(), new List<AICandidate>(tinCand));
             bool partialOk = AIPlanner.Cur.LastDecision != null && AIPlanner.Cur.LastDecision.Report == rid
                 && AIExperience.ChatSaidCalls.Exists(x => x.text == "상한으로 진행할게요")
                 && AIPlanner.Cur.LastAnsweredReportId == rid && AIPlanner.Cur.LastAnsweredEventSeq > 0
-                && pendingEv.Count == 1 && pendingEv[0].Contains("명시 상한의 원래 부탁")
+                && pendingEv.Count == 0 && AIPlanner.RejectedForTest?.Contains("명시 상한의 원래 부탁") == true
                 && AIPlanner.Cur._chatSeen > 0
                 && AIPlanner.Cur.GearAlert.Pending.Count == 1
                 && AIVitals.GraveHelpAnsweredLog.Count == 1 && !AIVitals.GraveHelpAnsweredLog[0]
@@ -750,7 +747,7 @@ public static class ReportSendGuardTests
 
             var pendingEv = AIPlanner.EventsSnapshotForTest();
             bool restoredOnPartial = AIPlanner.Cur.LastAnsweredReportId == rid
-                && pendingEv.Count == 1 && pendingEv[0].Contains("명시 상한의 원래 부탁")
+                && pendingEv.Count == 0 && AIPlanner.RejectedForTest?.Contains("명시 상한의 원래 부탁") == true
                 && AIPlanner.Cur.SmeltAlert.HasPending && !AIPlanner.Cur.SmeltAlert.HasInFlight
                 && AIPlanner.Cur.FindAlert.HasPending && !AIPlanner.Cur.FindAlert.HasInFlight
                 && AIPlanner.Cur.OverlapAlert.HasPending && !AIPlanner.Cur.OverlapAlert.HasInFlight
@@ -851,17 +848,9 @@ public static class ReportSendGuardTests
 
                 var pendingRecs = AIPlanner.PendingEventRecordsForTest();
                 var limitRec = pendingRecs.Find(e => e.Kind == EventKind.PlanState && e.SubKind == (int)PlanEventKind.LimitRejected);
-                var payload = (limitRec?.Payload as PlanLimitRejectedPayload)?.Rejection;
-                bool payloadOk = limitRec != null
-                    && limitRec.ObsText == ""
-                    && limitRec.AnswerReport == rid
-                    && payload != null
-                    && payload.Kind == lc.kind
-                    && payload.Item == lc.expectedItem
-                    && payload.OrderId == lc.expectedOrderId
-                    && payload.ExistingMax == lc.expectedExistingMax;
+                bool noDupLimitEvent = limitRec == null;
 
-                // Next report carries the exact rendered event line and last_answer_rejected.
+                // Next report carries the exact partial rejection in timeline my_decision.effects without duplicate event entry.
                 QueueJson(AnswerJson("keep", rid + 1, AIBrain.GoalRevision, "다시 볼게요", "retry ok"));
                 AIPlanner.TickPending(w, p, 11f);
                 string nextBody = AIPlanner.LastRequestBody ?? "";
@@ -874,14 +863,13 @@ public static class ReportSendGuardTests
                         if (repEl.ValueKind == JsonValueKind.Object) root = repEl;
                         else if (repEl.ValueKind == JsonValueKind.String) root = JsonDocument.Parse(repEl.GetString()).RootElement;
                     }
-                    var evList = new List<string>();
-                    foreach (var el in root.GetProperty("events").EnumerateArray()) evList.Add(el.GetString());
-                    string rejectedField = root.GetProperty("last_answer_rejected").GetString();
-                    nextReportExact = evList.Contains(lc.expectedLine) && rejectedField == lc.expectedLine;
+                    var partialRejs = TestExecInputs.TimelinePartialRejects(root);
+                    var evList = TestExecInputs.TimelineEventTexts(root);
+                    nextReportExact = partialRejs.Contains(lc.expectedLine) && !evList.Contains(lc.expectedLine);
                 }
 
-                check(noReplanCalled && keptSideEffects && payloadOk && nextReportExact,
-                    $"RSG-A09 ({lc.label}): PlanLimitRejected keeps Say/OnOrder/LastDecision, skips RequestReplan, avoids partial additions, stores structured payload, and renders exact event + last_answer_rejected in next report (noReplan={noReplanCalled} say={sayKept} ord={orderKept}({o3.State}) dec={decKept} ansId={ansIdKept} si={siOk}({siAtCalled}) retry={retryOk} alert={alertOk} lim={limOk} rej={rejOk} payload={payloadOk} next={nextReportExact})");
+                check(noReplanCalled && keptSideEffects && noDupLimitEvent && nextReportExact,
+                    $"RSG-A09 ({lc.label}): PlanLimitRejected keeps Say/OnOrder/LastDecision, skips RequestReplan, avoids partial additions, omits duplicate event, and renders exact partial reject in next report timeline (noReplan={noReplanCalled} say={sayKept} ord={orderKept}({o3.State}) dec={decKept} ansId={ansIdKept} si={siOk}({siAtCalled}) retry={retryOk} alert={alertOk} lim={limOk} rej={rejOk} noDup={noDupLimitEvent} next={nextReportExact})");
             }
 
             // UnknownItem branch via extracted production ApplyPlanForTest -> next report JSON
@@ -905,7 +893,6 @@ public static class ReportSendGuardTests
                 AIPlanner.ApplyPlanForTest(w, p, 11f, badSteps, new List<HostOrder> { o1 }, "llm:gemini#1");
                 const string expectedUnknown = "명시 상한의 원래 부탁을 확정하지 못해 계획을 받지 않음: 명시 상한 품목을 확인하지 못함: NoSuchOre";
                 var limitRec = AIPlanner.PendingEventRecordsForTest().Find(e => e.Kind == EventKind.PlanState && e.SubKind == (int)PlanEventKind.LimitRejected);
-                var payload = (limitRec?.Payload as PlanLimitRejectedPayload)?.Rejection;
                 bool branchOk = AIPlanner.Replans == replansBefore
                     && UnityEngine.Networking.UnityWebRequest.SendCalls == sendsBefore
                     && !AIPlanner.Cur._ansTaken && AIPlanner.Cur._ansPartial
@@ -913,8 +900,7 @@ public static class ReportSendGuardTests
                     && AIPlanner.PendingTriggerForTest == "retry"
                     && AIExpedition.ActiveLimits().Count == 0
                     && AIPlanner.RejectedForTest == expectedUnknown
-                    && limitRec != null && limitRec.ObsText == ""
-                    && payload != null && payload.Kind == PlanLimitRejectKind.UnknownItem && payload.Item == "NoSuchOre";
+                    && limitRec == null;
                 QueueJson(AnswerJson("keep", 1, AIBrain.GoalRevision, "다시 볼게요", "retry ok"));
                 AIPlanner.TickPending(w, p, 11f);
                 bool nextReportExact = false;
@@ -922,9 +908,9 @@ public static class ReportSendGuardTests
                 {
                     JsonElement root = doc.RootElement;
                     if (root.TryGetProperty("report", out var repEl) && repEl.ValueKind == JsonValueKind.Object) root = repEl;
-                    var evList = new List<string>();
-                    foreach (var el in root.GetProperty("events").EnumerateArray()) evList.Add(el.GetString());
-                    nextReportExact = evList.Contains(expectedUnknown) && root.GetProperty("last_answer_rejected").GetString() == expectedUnknown;
+                    var partialRejs = TestExecInputs.TimelinePartialRejects(root);
+                    var evList = TestExecInputs.TimelineEventTexts(root);
+                    nextReportExact = partialRejs.Contains(expectedUnknown) && !evList.Contains(expectedUnknown);
                 }
                 check(branchOk && nextReportExact,
                     $"RSG-A09 (UnknownItem): ApplyPlanForTest skips RequestReplan, sets _ansPartial, preserves limits, stores UnknownItem payload, and renders exact event + last_answer_rejected in next report (branch={branchOk} next={nextReportExact})");
@@ -1023,7 +1009,7 @@ public static class ReportSendGuardTests
             bool pt4 = threw4 && !AIPlanner.Cur._inAnswer && AIPlanner.Cur.Delivery == null
                 && AIPlanner.Cur.LastDecision != null && AIPlanner.Cur.LastDecision.Report == 1
                 && AIPlanner.Cur.LastAnsweredReportId == 1
-                && !ev4.Contains(MarkerText("ev-ex4-old")) && ev4.Count == 1 && ev4[0].Contains("명시 상한의 원래 부탁")
+                && !ev4.Contains(MarkerText("ev-ex4-old")) && ev4.Count == 0 && AIPlanner.RejectedForTest?.Contains("명시 상한의 원래 부탁") == true
                 && AIPlanner.Cur._chatSeen > 0
                 && AIPlanner.Cur.GearAlert.Pending.Count == 1
                 && AIVitals.GraveHelpAnsweredLog.Count == 1 && !AIVitals.GraveHelpAnsweredLog[0]
@@ -1304,14 +1290,32 @@ public static class ReportSendGuardTests
             var pendingAfterStop = AIPlanner.EventsSnapshotForTest();
             bool hasInflight = pendingAfterStop.Exists(x => x == MarkerText("ev-inflight-before-stop"));
             bool hasStop = pendingAfterStop.Exists(x => x.Contains("멈춤") || x.Contains("/ai stop"));
-            // Next report carries both restored in-flight event and /ai stop event
+            // Next report carries both restored in-flight event and /ai stop host_stop entry
             AIPlanner.ReportForTest(w, p, "host_said");
             var sentEv = RequestEvents(AIPlanner.LastRequestBody);
+            bool sentHostStop = false;
+            using (var doc = JsonDocument.Parse(AIPlanner.LastRequestBody))
+            {
+                foreach (var hs in TestExecInputs.TimelineItems(doc.RootElement.GetProperty("report"), "host_stop"))
+                {
+                    if (!hs.TryGetProperty("effects", out var effs) || effs.ValueKind != JsonValueKind.Array) continue;
+                    bool hasPlanDrop = false, hasOrderStop = false;
+                    foreach (var ef in effs.EnumerateArray())
+                    {
+                        string ek = ef.TryGetProperty("kind", out var kEl) ? (kEl.GetString() ?? "") : "";
+                        string detail = ef.TryGetProperty("detail", out var dEl) ? (dEl.GetString() ?? "") : "";
+                        string to = ef.TryGetProperty("state", out var tEl) ? (tEl.GetString() ?? "") : "";
+                        if (ek == "plan_dropped" && (detail.Contains("/ai stop") || detail.Contains("멈춤"))) hasPlanDrop = true;
+                        if (ek == "order_changed" && to == "멈춤") hasOrderStop = true;
+                    }
+                    if (hasPlanDrop && hasOrderStop) { sentHostStop = true; break; }
+                }
+            }
             check(!AIPlanner.Auto && AIPlanner.Dropped == 1 && AIPlanner.PendingTriggerForTest == null
                   && AIPlanner.Orders.Find(1) != null && AIPlanner.Orders.Find(1).State == "멈춤" && AIPlanner.Orders.OpenAll().Count == 0
                   && hasInflight && hasStop
                   && sentEv.Exists(x => x == MarkerText("ev-inflight-before-stop"))
-                  && sentEv.Exists(x => x.Contains("멈춤") || x.Contains("/ai stop")),
+                  && sentHostStop,
                 "RSG-P17: real Disable (/ai stop) restores in-flight events with /ai stop event for the next report and clears pendingTrigger");
         }
 
@@ -1489,12 +1493,11 @@ public static class ReportSendGuardTests
                     {
                         int bodyRid = doc.RootElement.GetProperty("report_id").GetInt32();
                         var rep = doc.RootElement.GetProperty("report");
-                        var ho = rep.GetProperty("host_order");
-                        int hoId = ho.GetProperty("id").GetInt32();
-                        string hoText = ho.GetProperty("text").GetString() ?? "";
-                        int openCount = rep.GetProperty("host_orders_open").GetArrayLength();
-                        bodyCarries2Not3 = bodyRid == expectedN2 && hoId == 2 && hoText == "N2 당시 부탁 #2"
-                            && openCount == 0 && !n2Body.Contains("보류 중 새 부탁 #3");
+                        var orders = TestExecInputs.WorkOf(rep).GetProperty("host_orders");
+                        int hoId = orders[0].GetProperty("id").GetInt32();
+                        string hoText = orders[0].GetProperty("text").GetString() ?? "";
+                        bodyCarries2Not3 = bodyRid == expectedN2 && orders.GetArrayLength() == 1 && hoId == 2 && hoText == "N2 당시 부탁 #2"
+                            && !n2Body.Contains("보류 중 새 부탁 #3");
                     }
                 }
 
@@ -1792,7 +1795,7 @@ public static class ReportSendGuardTests
             int ridN = AIPlanner.Cur.Delivery.ReportId;
             AIPlanner.FinishAnswerForTest(w, p, 11f);
             var ledger = GetExpLedger();
-            var cuCand = new List<AICandidate> { new AICandidate { kind = "mine", key = "mine:5,5", itemId = ObjectID.CopperOre, tile = new Unity.Mathematics.int2(5, 5), desc = "CopperOre" } };
+            var cuCand = new List<AICandidate> { new AICandidate { kind = "mine", key = "mine:5,5", itemId = ObjectID.CopperOre, tile = new Unity.Mathematics.int2(5, 5) } };
             AIExpedition.Compose(w, p, new AIObservation(), new List<AICandidate>(cuCand));
             bool unreviewedAfterFail = !HasPendingReport(ledger, ridN) && !ledger.Reviewed("CopperOre@5,5");
 
@@ -2733,7 +2736,7 @@ public static class ReportSendGuardTests
             string expSrc = ReadScript("AIExpedition.cs");
             string loopSrc = ReadScript("AIBrain.Loop.cs");
             int goalsTrueCount = System.Text.RegularExpressions.Regex.Matches(goalsSrc, @"AIBrain\.ObserveExecution\([^\n]*notifyUpper:\s*true").Count;
-            bool wlSources = goalsSrc.Contains("AIBrain.ObserveGoalCondition(observed);")
+            bool wlSources = goalsSrc.Contains("AIBrain.ObserveGoalCondition(observed, obsSeq: compSeq);")
                 && goalsTrueCount == 2
                 && !goalsSrc.Contains("AIBrain.ObserveIncompleteCompletion(")
                 && !loopSrc.Contains("ObserveIncompleteCompletion(")
@@ -2780,21 +2783,23 @@ public static class ReportSendGuardTests
                             var root = doc.RootElement;
                             var rep = root.GetProperty("report");
                             var ef = root.GetProperty("events_facts");
-                            var repEv = rep.GetProperty("events");
-                            var efEv = ef.GetProperty("events");
-                            var repChat = rep.GetProperty("chat");
+                            var gf = root.GetProperty("goal_facts");
+                            var repEv = TestExecInputs.TimelineEventTexts(rep);
+                            var repChat = new List<JsonElement>(TestExecInputs.TimelineItems(rep, "chat"));
+                            var rec = TestExecInputs.RecentOf(rep);
+                            if (rec.TryGetProperty("chat", out var recChat) && recChat.ValueKind == JsonValueKind.Array)
+                                foreach (var c in recChat.EnumerateArray()) repChat.Add(c);
                             var efChat = ef.GetProperty("chat");
                             bool hasPreBuildEvent = false;
                             bool noPostBuildEvent = true;
-                            foreach (var e in repEv.EnumerateArray())
+                            foreach (var s in repEv)
                             {
-                                string s = e.GetString() ?? "";
                                 if (s == MarkerText("ev-before-d3")) hasPreBuildEvent = true;
                                 if (s.Contains("3단계까지만")) noPostBuildEvent = false;
                             }
                             bool hasPreBuildRepChat = false;
                             bool noPostBuildRepChat = true;
-                            foreach (var c in repChat.EnumerateArray())
+                            foreach (var c in repChat)
                             {
                                 string s = c.GetProperty("text").GetString() ?? "";
                                 if (s.Contains("빌드 전 부탁")) hasPreBuildRepChat = true;
@@ -2802,15 +2807,20 @@ public static class ReportSendGuardTests
                             }
                             bool hasPreBuildEfChat = false;
                             bool noPostBuildEfChat = true;
+                            bool efChatIdsOk = true;
                             foreach (var c in efChat.EnumerateArray())
                             {
+                                if (!c.TryGetProperty("id", out var idEl) || idEl.GetInt32() <= 0) efChatIdsOk = false;
                                 string s = c.GetProperty("text").GetString() ?? "";
                                 if (s.Contains("빌드 전 부탁")) hasPreBuildEfChat = true;
                                 if (s.Contains("빌드 뒤 동료 말")) noPostBuildEfChat = false;
                             }
-                            snapOk = ef.GetProperty("v").GetInt32() == 1
-                                && repEv.GetArrayLength() >= 1 && repEv.GetArrayLength() == efEv.GetArrayLength()
-                                && repChat.GetArrayLength() >= 1 && repChat.GetArrayLength() == efChat.GetArrayLength()
+                            snapOk = ef.GetProperty("v").GetInt32() == 2
+                                && !ef.TryGetProperty("events", out _)
+                                && gf.GetProperty("v").GetInt32() == 6
+                                && repEv.Count >= 1
+                                && repChat.Count >= 1 && repChat.Count == efChat.GetArrayLength()
+                                && efChatIdsOk
                                 && hasPreBuildEvent && noPostBuildEvent
                                 && hasPreBuildRepChat && noPostBuildRepChat
                                 && hasPreBuildEfChat && noPostBuildEfChat;

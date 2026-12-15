@@ -60,6 +60,7 @@ public static partial class AIBase
         paired.Sort((a, b) => a.dist.CompareTo(b.dist));
 
         var shown = f.TeamShown;
+        bool looked = JustLooked(f.Unix, out int2 lookedTile);
         foreach (var p in paired)
         {
             var sc = p.sc;
@@ -83,6 +84,7 @@ public static partial class AIBase
                 Dist = p.dist,
                 RoleTag = sc.Tag ?? "",
                 ShownInTeam = shown != null && shown.Count > 0 && shown.Contains(sc.Key),
+                JustLooked = looked && sc.X == lookedTile.x && sc.Y == lookedTile.y,
                 Way = sc.Way,
             };
             foreach (var kv in mem.items)

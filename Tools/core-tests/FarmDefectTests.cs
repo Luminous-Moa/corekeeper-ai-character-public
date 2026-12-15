@@ -47,7 +47,7 @@ public static class FarmDefectTests
             && farm.Contains("return AIFarmPlotOrder.WaterOrder(far, snap.plots > 0 ? FieldCentre(me) : AIBase.BaseTile, me.xz, far.Count);")
             && script.Contains("var fw = AIFarm.HarvestWaitForScript(server, o.pos, snap, request, out int wSec);") && farm.Contains("var c = HarvestWait(w, me, snap, request);")
             && farm.Contains("int sec = AIFarmPlotOrder.FarmWait(next);")
-            && farm.Contains("kind = \"farmwait\", key = $\"farmwait:{at.x},{at.y}\", tile = at, waitSeconds = sec, progress = true, life = request.Copy(),")
+            && farm.Contains("kind = \"farmwait\", key = $\"farmwait:{at.x},{at.y}\", tile = at, waitSeconds = sec, progress = true, life = request.Copy() };")
             && farm.Contains("if (!AIFarmPlotOrder.EmptyStepAsked(request.Mode, request.Item, n)) return false;") && farm.Contains("if (!AIFarmPlotOrder.EmptyVerdict(x, out string code, out hold)) return false;")
             && farm.Contains("if (!request.MatchesGoal || !(request.Goal is AIGoal)) return null;")   // re-review 4: HarvestWait waits for an area step too
             && acts.Contains("NoteEmptyAct(request, snap, me, code ?? \"\", why ?? \"\", actKey);\n        EmptyActWrite(w, p, actKey);")

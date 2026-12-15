@@ -1272,31 +1272,11 @@ public static class FarmGoRules
     public static bool ShouldRecordFail(FarmGoOutcome outcome) => outcome == FarmGoOutcome.NoRoute;
 }
 
-public sealed class FarmStepRules : IStepRules
+// The goal kinds the farm rules run.
+public sealed class FarmStepRules
 {
     public static readonly FarmStepRules It = new FarmStepRules();
     FarmStepRules() { }
 
-    public string Area => "farm";
     public bool Owns(GoalKind kind) => kind == GoalKind.Farm;
-    public StepScriptState NewState(uint seed) => new FarmScriptState(seed);
-
-    public StepPick Pick(IReadOnlyList<StepRow> rows, StepFacts facts, StepScriptState state)
-    {
-        var list = new List<FarmRow>(rows != null ? rows.Count : 0);
-        if (rows != null)
-        {
-            for (int i = 0; i < rows.Count; i++)
-                if (rows[i] is FarmRow fr) list.Add(fr);
-        }
-        return ((FarmScriptState)state).Decide(list, (FarmScriptFacts)facts, FarmScriptParams.Default);
-    }
-
-    public bool Progress(StepScriptState state, StepFacts before, StepFacts now)
-        => FarmScriptState.Progressed(before as FarmScriptFacts, now as FarmScriptFacts);
-
-    public string BlockedWhy(StepScriptState state, StepPick pick)
-        => pick is FarmPick fp && (fp.Kind == FarmPickKind.Block || fp.Kind == FarmPickKind.CompleteWithAreaVerdict)
-            ? fp.BlockedWhy
-            : null;
 }

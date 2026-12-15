@@ -264,5 +264,28 @@
     "g": [],
     "g_list": []
   },
+  "4zone": {
+    "a": "not_up",
+    "b": "zero_or_down",
+    "c": "not_up",
+    "d": "not_up",
+    "e": "not_up",
+    "g": [],
+    "g_list": [],
+    "conflicts": {
+      "obs.lower_leak": "zero",
+      "events.replan_noise": "zero",
+      "events.noise": "zero",
+      "events.legacy_prefix": "zero",
+      "farm.work": "zero_or_down"
+    },
+    "allow_lost": [
+      "obs.lower_leak/",
+      "events.replan_noise/",
+      "events.noise/",
+      "events.legacy_prefix/",
+      "events.obs_allowed/"
+    ]
+  },
   "note": "단계별 통과 규칙(0설계 4-4, 1설계 실기결과 11절 3, 단계 2 설계 5-1, 단계 8b 설계 6-1). 규칙 말: down 줄어야 / not_up 늘지 않음 / zero 새 쪽 0 유지 / zero_kept 기준 0이면 0 유지(0이 아니면 사람) / zero_or_down 기준 0이면 0 유지, 아니면 줄어야 / record 기록만 / person 사람. a: 이 단계 사실 겹 자리 Σ(n−1), b: 판정 맞섬 장면, c: 브리지 되읽기, d: C# 자기 글 되읽기, e: 보고 그리기 중 쓰기 자리. overlaps: (b3) 짝 이름별, conflicts: 사실별 맞섬 후보 수, facts_record: 자리 수만 적는 사실, allow_lost: 덮음 불변식의 허락(사실/key 앞부분, 단계 2는 없음), except_b3: (b3)에서 이름으로 빼는 장면 꼴의 까닭. ended.when: 늘지 않음(기준 1). 기준 1 = 2026-12-03T10_13_55.575Z-claude-r12((미룸) store, 자리 goal, 경험 줄 없는 도구 한계). 새 쪽 맞섬 후보가 이 꼴이 아니면 사람이 읽음."
 }

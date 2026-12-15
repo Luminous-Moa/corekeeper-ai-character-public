@@ -7,8 +7,8 @@ import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import os from 'node:os';
 import path from 'node:path';
+import { mkTemp } from '../../test-tmp.mjs';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { makeScenes, REPO, G, OPEN_ORDER, KG } from '../fixture.mjs';
@@ -16,7 +16,7 @@ import { pick, makeTree, saveManifest, readJson, writeJson, bridgeDir } from '..
 import { check, build, buildPair, build9b, compareSides9b, loadTree, rebuildScene, PROMPT_MODULES } from '../rebuild.mjs';
 import { viewToJson, viewFromJson } from '../../ai-bridge/scene-record.mjs';
 
-const T = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-rebuild-'));
+const T = mkTemp('pc-rebuild-');
 let F, base;
 const runOf = (name, { oldTree = base, newTree = base, from = F } = {}) => {
   const run = path.join(T, name);
@@ -62,11 +62,11 @@ test('report_old: equal outside G (the made-up stage G = me.gear, hp_note); a fi
   const run = runOf('dual');
   const r = await check(run, { tree: 'new' });
   const c14 = r.rows.find((x) => /claude-r14/.test(x.id)), g14 = r.rows.find((x) => /gpt-r14/.test(x.id));
-  assert.deepEqual(c14.dual.fields, ['hp_note', 'me.gear']); assert.deepEqual(c14.dual.outside_g, []);
+  assert.deepEqual(c14.dual.fields, ['state.body.hp_note', 'state.body.me.gear']); assert.deepEqual(c14.dual.outside_g, []);
   assert.equal(g14.dual.same, true, 'only a time word differs');
-  edit(sceneFile(run, /claude-r14/), (sc) => { sc.body.report_old.trigger = 'other'; });
+  edit(sceneFile(run, /claude-r14/), (sc) => { sc.body.report_old.wake.trigger = 'other'; });
   const r2 = await check(run, { tree: 'new' });
-  assert.deepEqual(r2.rows.find((x) => /claude-r14/.test(x.id)).dual.outside_g, ['trigger']);
+  assert.deepEqual(r2.rows.find((x) => /claude-r14/.test(x.id)).dual.outside_g, ['wake.trigger']);
   assert.equal(r2.ok, false);
 });
 
@@ -124,9 +124,13 @@ test('view0: Sets survive JSON in their order', () => {
 test('lastjoin is called again per tree with that tree\'s report, never taken from the scene', async () => {
   const run = runOf('lastjoin');
   const f = sceneFile(run, /gpt-r12/);
-  edit(f, (sc) => { sc.blocks.lastjoin = 'XXX-KEPT-BLOCK'; sc.body.report_old = { ...structuredClone(sc.body.report), host_orders_open: [{ id: 9, text: OPEN_ORDER, state: '따름' }] }; });
-  await check(run, { tree: 'new', g: [...G, 'host_orders_open'] });   // the made-up stage changes host_orders_open too
-  await check(run, { tree: 'old', g: [...G, 'host_orders_open'] });
+  edit(f, (sc) => {
+    sc.blocks.lastjoin = 'XXX-KEPT-BLOCK';
+    sc.body.report_old = structuredClone(sc.body.report);
+    sc.body.report_old.state.work.host_orders = [{ id: 9, text: OPEN_ORDER, state: '따름' }];
+  });
+  await check(run, { tree: 'new', g: [...G, 'state.work.host_orders'] });   // the made-up stage changes state.work.host_orders too
+  await check(run, { tree: 'old', g: [...G, 'state.work.host_orders'] });
   await build(run);
   const id = path.basename(f, '.json');
   const o = fs.readFileSync(path.join(run, 'prompts', id, 'old.txt'), 'utf8'), n = fs.readFileSync(path.join(run, 'prompts', id, 'new.txt'), 'utf8');
@@ -170,8 +174,8 @@ test('the same-moment check is byte for byte: a time word outside G is caught; o
   const f = sceneFile(run, /gpt-r14/);
   edit(f, (sc) => { delete sc.body.same_moment_false; });
   const a = (await check(run, { tree: 'new' })).rows.find((x) => /gpt-r14/.test(x.id));
-  assert.ok(a.dual.outside_g.some((p) => /^experience\.recent\[\d+\]$/.test(p)), JSON.stringify(a.dual));
-  edit(f, (sc) => { sc.body.same_moment_false = ['experience.recent']; });
+  assert.ok(a.dual.outside_g.some((p) => /^recent\.experience\.recent\[\d+\]$/.test(p)), JSON.stringify(a.dual));
+  edit(f, (sc) => { sc.body.same_moment_false = ['recent.experience.recent']; });
   const b = (await check(run, { tree: 'new' })).rows.find((x) => /gpt-r14/.test(x.id));
   assert.equal(b.dual.same, true, JSON.stringify(b.dual));
 });
@@ -235,7 +239,7 @@ test('a scene whose report_old differs outside G is left out and never built; pa
   const made = await build(run);
   assert.equal(made.length, 11); assert.ok(!made.some((m) => m.id === row.id));
   edit(sceneFile(run, /gpt-r14-b\.json$/), (sc) => { delete sc.body.same_moment_false; });
-  edit(sceneFile(run, /claude-r14\.json$/), (sc) => { sc.body.report_old.trigger = 'other'; });
+  edit(sceneFile(run, /claude-r14\.json$/), (sc) => { sc.body.report_old.wake.trigger = 'other'; });
   const r2 = await check(run, { tree: 'new' });
   assert.ok(r2.stop, 'three of twelve left out'); await assert.rejects(build(run), /check/);
 });
@@ -256,7 +260,7 @@ test('build needs the last check of tree-new and of tree-old, both ok, on the tr
   assert.equal((await build(run)).length, 6);
   // a tree-old nobody checked (one brief line gone): refused; its own check stops, and still refused
   const bf = path.join(bridgeDir(path.join(run, 'tree-old')), 'brief.md'), lines = fs.readFileSync(bf, 'utf8').split('\n');
-  fs.writeFileSync(bf, lines.filter((l, i) => i !== lines.findIndex((x) => /^- trigger:/.test(x))).join('\n'));
+  fs.writeFileSync(bf, lines.filter((l, i) => i !== lines.findIndex((x) => /^- wake:/.test(x))).join('\n'));
   await assert.rejects(build(run), /tree-old/);
   const r = await check(run, { tree: 'old' });
   assert.ok(r.stop); await assert.rejects(build(run), /old/);
@@ -340,7 +344,7 @@ test('form mid uses body.report_mid when present and falls back to body.report; 
   const f = sceneFile(run, /claude-r14/);
   edit(f, (sc) => {
     const midReport = structuredClone(sc.body.report);
-    midReport.hp_note = '중간 보고 표식';
+    midReport.state.body.hp_note = '중간 보고 표식';
     sc.body.report_mid = midReport;
     sc.body.stock = { v: 2, scopes: {} };
     sc.body.stock_old = { v: 1, scopes: {} };
@@ -350,15 +354,15 @@ test('form mid uses body.report_mid when present and falls back to body.report; 
   let seenStock = null;
   const spy = { ...t, asm: { assemble: (o, si) => { seenStock = si.stock; return t.asm.assemble(o, si); } } };
   const rMid = await rebuildScene(spy, run, id, sc, 'mid');
-  assert.equal(rMid.report.hp_note, '중간 보고 표식');
+  assert.equal(rMid.report.state.body.hp_note, '중간 보고 표식');
   assert.equal(seenStock.v, 2);
   const rOld = await rebuildScene(spy, run, id, sc, 'old');
   assert.equal(seenStock.v, 1);
-  assert.notEqual(rOld.report.hp_note, '중간 보고 표식');
+  assert.notEqual(rOld.report.state.body.hp_note, '중간 보고 표식');
   const scNoMid = structuredClone(sc);
   delete scNoMid.body.report_mid;
   const rFallback = await rebuildScene(t, run, id, scNoMid, 'mid');
-  assert.equal(rFallback.report.hp_note, scNoMid.body.report.hp_note);
+  assert.equal(rFallback.report.state.body.hp_note, scNoMid.body.report.state.body.hp_note);
 
   await check(run, { tree: 'new' });
   await check(run, { tree: 'old' });
@@ -430,7 +434,7 @@ test('plan.mjs createPlan forwards failRecheck.resultChain into sceneRecord.writ
     DEADLINE_SEC: 60,
     failRecheck: {
       on: () => true,
-      carried: () => '',
+      takeCarried: () => ({ text: '', refs: [] }),
       resultChain: () => chainText,
       run: async () => null,
     },
@@ -455,17 +459,18 @@ test('form old uses events_facts_old while form new uses events_facts, producing
   const f = sceneFile(run, /claude-r12/);
   const sc = readJson(f), id = path.basename(f, '.json');
   sc.select_in = { ...sc.select_in, hostName: '' };
-  sc.body.report = { ...structuredClone(sc.body.report), host: { distance: 5 }, chat: [{ from: 'Dummy', text: 'raw' }] };
+  sc.body.report = structuredClone(sc.body.report);
+  sc.body.report.state.world.host = { distance: 5 };
+  sc.body.report.timeline = (sc.body.report.timeline || []).filter((e) => e?.kind !== 'chat');
+  sc.body.report.recent.chat = [{ id: 1, from: 'Dummy', text: 'raw' }];
   sc.body.report_old = structuredClone(sc.body.report);
   sc.body.events_facts_old = {
-    v: 1,
-    events: [],
-    chat: [{ from: 'Luminous', from_real: true, host: true, is_me: false, to_me: true, text: '안녕' }],
+    v: 2,
+    chat: [{ id: 1, from: 'Luminous', from_real: true, host: true, is_me: false, to_me: true, text: '안녕' }],
   };
   sc.body.events_facts = {
-    v: 1,
-    events: [],
-    chat: [{ from: 'ChatGPT', from_real: true, host: false, is_me: false, to_me: false, text: '구리 캘게' }],
+    v: 2,
+    chat: [{ id: 1, from: 'ChatGPT', from_real: true, host: false, is_me: false, to_me: false, text: '구리 캘게' }],
   };
   const t = await loadTree(path.join(run, 'tree-new'), F.kg);
   const rOld = await rebuildScene(t, run, id, sc, 'old');

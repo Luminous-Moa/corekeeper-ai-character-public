@@ -165,8 +165,49 @@ internal static partial class AIWayLayer
         bool brk = obj && !crit && breakables != null && breakables.TryGetValue(t, out b);
         int hits = brk ? AIPathBreak.Hits(true, b.hp, b.red, getBreakDmg()) : 0;
         var cell = new EscapeCellInput(door, walkableNow: true, root: false, hits: hits, seen: seen,
-            objectBlocked: obj, critterOnly: crit, breakableObject: brk, outOfViewMapWhy: AIMapWhy.Walk);
+            objectBlocked: obj, critterOnly: crit, breakableObject: brk);
         return AIWayRules.CanPassNonWallOnEscape(in cell);
+    }
+
+    private static bool CanPassWallOnEscape(
+        World server,
+        int dmg,
+        Dictionary<int, (int hits, ObjectID obj)> byTileset,
+        Func<int2, ObjectID, bool> placed,
+        bool edgeActive,
+        int2 t,
+        int tileset)
+    {
+        if (edgeActive && AIEdge.OpensEdge(t)) return AIWayRules.CanPassOnEscape(false, true, false, false, 0, true);
+        if (tileset == AIMapWhy.UnknownTileset) return true;
+        if (!byTileset.TryGetValue(tileset, out var w))
+        {
+            bool known = AIWallData.TryGet(server, tileset, out int hp, out int red, out ObjectID obj);
+            w = (AIPathBreak.Hits(known, hp, red, dmg), obj);
+            byTileset[tileset] = w;
+        }
+        bool isProtected = placed != null && placed(t, w.obj);
+        return AIWayRules.CanPassOnEscape(false, true, false, false, w.hits, isProtected);
+    }
+
+    private static bool CanPassRootOnEscape(
+        World server,
+        Func<int> getRootDmg,
+        Dictionary<int, int> byRoot,
+        bool walkableNow,
+        bool seen,
+        int tileset)
+    {
+        if (!seen && tileset == AIMapWhy.UnknownTileset) return true;
+        int rh = 0;
+        if (tileset != AIMapWhy.UnknownTileset && !byRoot.TryGetValue(tileset, out rh))
+        {
+            bool ok = AIWallData.TryGetTile(server, TileType.bigRoot, tileset, out int rhp, out int rred, out _);
+            rh = AIPathBreak.Hits(ok, rhp, rred, getRootDmg());
+            byRoot[tileset] = rh;
+        }
+        var rootIn = new EscapeCellInput(false, walkableNow, true, rh, seen, false, false, false);
+        return AIWayRules.CanPassNonWallOnEscape(in rootIn);
     }
 
     private static bool CanPassTrappedCell(
@@ -187,40 +228,27 @@ internal static partial class AIWayLayer
         int2 t)
     {
         if (AIEdge.PassDoorTile(t)) return AIWayRules.CanPassOnEscape(true, false, false, false, 0, false);
-        tr.Read(t, out var cell);
-        if (!cell.HasWall)
+        bool seen = AIVision.CanSee(pos, (float2)t, halfView);
+        if (seen)
         {
+            tr.Read(t, out var cell);
+            if (cell.HasWall) return CanPassWallOnEscape(server, dmg, byTileset, placed, edgeActive, t, cell.Wall.tileset);
             bool walkableNow = cell.Walkable && !(cell.HasWater && !cell.HasBridge);
-            if (cell.HasRoot)
-            {
-                int ts = cell.Root.tileset;
-                if (!byRoot.TryGetValue(ts, out int rh))
-                {
-                    bool ok = AIWallData.TryGetTile(server, TileType.bigRoot, ts, out int rhp, out int rred, out _);
-                    rh = AIPathBreak.Hits(ok, rhp, rred, getRootDmg());
-                    byRoot[ts] = rh;
-                }
-                var rootIn = new EscapeCellInput(false, walkableNow, true, rh, false, false, false, false, AIMapWhy.Root);
-                return AIWayRules.CanPassNonWallOnEscape(in rootIn);
-            }
-            bool seen = AIVision.CanSee(pos, (float2)t, halfView);
-            bool obj = seen && objBlocked != null && objBlocked.Contains(t);
+            if (cell.HasRoot) return CanPassRootOnEscape(server, getRootDmg, byRoot, walkableNow, true, cell.Root.tileset);
+            bool obj = objBlocked != null && objBlocked.Contains(t);
             bool crit = obj && AIObjects.CritterOnly(player, t);
             AIObjects.Breakable b = default;
-        bool brk = obj && !crit && breakables != null && breakables.TryGetValue(t, out b);
+            bool brk = obj && !crit && breakables != null && breakables.TryGetValue(t, out b);
             int hits = brk ? AIPathBreak.Hits(true, b.hp, b.red, getBreakDmg()) : 0;
-            byte why = seen ? AIMapWhy.Walk : AITravel.MapWhy(t);
-            var nonWall = new EscapeCellInput(false, walkableNow, false, hits, seen, obj, crit, brk, why);
+            var nonWall = new EscapeCellInput(false, walkableNow, false, hits, true, obj, crit, brk);
             return AIWayRules.CanPassNonWallOnEscape(in nonWall);
         }
-        if (edgeActive && AIEdge.OpensEdge(t)) return AIWayRules.CanPassOnEscape(false, true, false, false, 0, true);
-        if (!byTileset.TryGetValue(cell.Wall.tileset, out var w))
-        {
-            bool known = AIWallData.TryGet(server, cell.Wall.tileset, out int hp, out int red, out ObjectID obj);
-            w = (AIPathBreak.Hits(known, hp, red, dmg), obj);
-            byTileset[cell.Wall.tileset] = w;
-        }
-        bool isProtected = placed != null && placed(t, w.obj);
-        return AIWayRules.CanPassOnEscape(false, true, false, false, w.hits, isProtected);
+        if (!AITravel.TryGetObservedTile(t, out var obs)) return false;
+        if (obs.Why == AIMapWhy.Wall) return CanPassWallOnEscape(server, dmg, byTileset, placed, edgeActive, t, obs.Tileset);
+        if (obs.Why == AIMapWhy.Root) return CanPassRootOnEscape(server, getRootDmg, byRoot, false, false, obs.Tileset);
+        if (obs.Why == AIMapWhy.Unknown) return true;
+        bool oovWalkable = obs.State == AITravel.MapWalk && !obs.WaterOverGround;
+        var oovNonWall = new EscapeCellInput(false, oovWalkable, false, 0, false, false, false, false);
+        return AIWayRules.CanPassNonWallOnEscape(in oovNonWall);
     }
 }

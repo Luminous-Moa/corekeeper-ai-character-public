@@ -109,7 +109,6 @@ async function start() {
     console.error(`ai-bridge: 잘못된 포트 값(AI_BRIDGE_PORT=${rawPort})`);
     process.exit(1);
   }
-  const PLAN_TIMEOUT_SEC = 90;
   const DEADLINE_SEC = 120;
 
   const NAMES = { claude: 'Claude', gpt: 'ChatGPT', gemini: 'Gemini', grok: 'Grok' };
@@ -128,7 +127,6 @@ async function start() {
   }
 
   const cfg = {
-    turnTimeoutSec: PLAN_TIMEOUT_SEC,
     judgeEffort: { base_plan: 'high' },
     judgeTimeoutSecByKind: { base_plan: 240 },
     memoryIndex: true,
@@ -142,7 +140,6 @@ async function start() {
     nonSpeechObserve: { on: true, aReportFixed: false, budgetMs: 50 },
     promptDump: false,
     memFront: true,
-    memFrontNew: true,
     memSqlRead: 'on',
     lastJoinOrders: { on: true, maxGapHours: 72 },
     lasting: { on: true },
@@ -177,10 +174,8 @@ async function start() {
   }
 
   const briefTpl = fs.readFileSync(path.join(HERE, 'brief.md'), 'utf8');
-  const MEM_TIME = process.env.MEM_TIME === '1' || (process.env.MEM_TIME !== '0' && cfg.memTime !== false);
-  if (MEM_TIME) console.log('ai-bridge: memory time ON (env MEM_TIME=0 or config memTime:false turns it off; read at start)');
   const briefMode0 = (t, withIndex) => t.replace(/\[\[index\]\]([\s\S]*?)\[\[\/index\]\]/g, withIndex ? '$1' : '').replace(/\[\[noindex\]\]([\s\S]*?)\[\[\/noindex\]\]/g, withIndex ? '' : '$1');
-  const briefMode = (t, withIndex) => (MEM_TIME ? withTimeHelp(briefMode0(t, withIndex), '- when ago_min:') : briefMode0(t, withIndex));
+  const briefMode = (t, withIndex) => withTimeHelp(briefMode0(t, withIndex), '- when ago_min:');
   const briefFor = (id) => briefMode(briefTpl, !!cfg.memoryIndex).split('{{name}}').join(MEMBERS[id].name);
   const LOGS = process.env.AI_BRIDGE_LOGS ? path.resolve(process.env.AI_BRIDGE_LOGS) : path.join(HERE, 'logs');
   fs.mkdirSync(LOGS, { recursive: true });
@@ -251,8 +246,9 @@ async function start() {
     console.log(`ai-bridge: prompt selection ${selector.on() ? 'ON' : 'off'} ${JSON.stringify(selector.switches())} (config promptSelect / selectCut / selectFacts / selectBrief, or the files prompt-select.off / select-cut.off / select-facts.off / select-brief.off in ${LOGS}); brief split ${selector.brief.ok ? 'ok' : 'NOT USED — ' + selector.brief.why}${selector.brief.notes.length ? ' / ' + selector.brief.notes.join(' / ') : ''}`);
   } catch (e) { console.log(`ai-bridge: prompt selection NOT STARTED (${String(e.message || e).slice(0, 200)}): every call sends everything`); }
   const dumpDir = path.join(LOGS, 'prompts');
+  const promptDumpOn = () => cfg.promptDump === true || fs.existsSync(path.join(LOGS, 'prompt-dump.on'));
   const promptDump = (o) => {
-    if (!cfg.promptDump && !fs.existsSync(path.join(LOGS, 'prompt-dump.on'))) return;
+    if (!promptDumpOn()) return;
     fs.mkdirSync(dumpDir, { recursive: true });
     const name = `${new Date().toISOString()}-${o.member}-r${o.report_id}-${o.trigger || 'x'}.txt`.replace(/[^A-Za-z0-9.-]+/g, '_');
     const head = [`# member ${o.member} world ${o.world} report ${o.report_id} trigger ${o.trigger}`, `# select ${JSON.stringify(o.select)}`,
@@ -270,7 +266,7 @@ async function start() {
   } : null;
   const front = createFront({ cfg, logsDir: LOGS, members: MEMBERS, call: frontCall });
   { const fs0 = front.status(), fSt = llm ? llm.status('role:front') : { ready: false, detail: 'fake' };
-    console.log(`ai-bridge: memory front ${front.on() ? 'ON' : 'off'} (default on; env MEM_FRONT=0, config memFront:false or file mem-front.off in ${LOGS} turns it off), chat lines ${front.chatOn() ? 'on' : 'off'} (MEM_FRONT_CHAT=0 / memFrontChat / mem-front-chat.off), cap ${fs0.new ? `per section by count (${Object.entries(fs0.count_n || {}).map(([k, v]) => `${k} ${v}`).join(', ')}; MEM_FRONT_N), one entry ${fs0.entry_max} chars, safety net ${fs0.safe_max} chars (MEM_FRONT_NEW on)` : `${fs0.max} chars (MEM_FRONT_MAX / memFrontMax)`}${fs0.gate_decision ? ', gate input with the latest decision (MEM_FRONT_GATE_DECISION)' : ''}, Celeris key ${fs0.key ? 'found' : 'NOT FOUND (the gate counts every host line as needed)'}, front LLM ${fSt.ready ? `${fSt.way} ${fSt.model} ready` : `NOT READY (${fSt.detail || 'no llm'})`}, gate ${fs0.gate_n} calls averaged (MEM_FRONT_GATE_N / memFrontGateN), need at past>=${fs0.past_t} or game>=${fs0.game_t} (memFrontPastT / memFrontGameT), input ${fs0.gate_who} (memFrontGateWho), gate chat ${fs0.gate_chat} lines (memFrontGateChat), reuse ${fs0.reuse_s} s (memFrontReuseSec)`); }
+    console.log(`ai-bridge: memory front ${front.on() ? 'ON' : 'off'} (default on; env MEM_FRONT=0, config memFront:false or file mem-front.off in ${LOGS} turns it off), chat lines ${front.chatOn() ? 'on' : 'off'} (MEM_FRONT_CHAT=0 / memFrontChat / mem-front-chat.off), cap per section by count (${Object.entries(fs0.count_n || {}).map(([k, v]) => `${k} ${v}`).join(', ')}; MEM_FRONT_N), one entry ${fs0.entry_max} chars, safety net ${fs0.safe_max} chars${fs0.gate_decision ? ', gate input with the latest decision (MEM_FRONT_GATE_DECISION)' : ''}, Celeris key ${fs0.key ? 'found' : 'NOT FOUND (the gate counts every host line as needed)'}, front LLM ${fSt.ready ? `${fSt.way} ${fSt.model} ready` : `NOT READY (${fSt.detail || 'no llm'})`}, gate ${fs0.gate_n} calls averaged (MEM_FRONT_GATE_N / memFrontGateN), need at past>=${fs0.past_t} or game>=${fs0.game_t} (memFrontPastT / memFrontGameT), input ${fs0.gate_who} (memFrontGateWho), gate chat ${fs0.gate_chat} lines (memFrontGateChat), reuse ${fs0.reuse_s} s (memFrontReuseSec)`); }
 
   const lastJoin = {
     on: () => !fs.existsSync(path.join(LOGS, 'last-join-orders.off'))
@@ -311,14 +307,14 @@ async function start() {
   });
   console.log(`ai-bridge: role check ${roleCheck.on() ? 'ON' : 'off'} (config roleCheck.on, default on; file role-check.off in ${LOGS}), model ${roleCheck.settings().model} effort ${roleCheck.settings().effort}, limit ${roleCheck.settings().timeoutSec} s, list role-check-list.md`);
 
-  const failRecheck = createFailRecheck({ logsDir: LOGS, members: Array.isArray(cfg.failRecheck?.members) ? cfg.failRecheck.members : null,
+  const failRecheck = createFailRecheck({ logsDir: LOGS, logAnswer: () => promptDumpOn() || sceneRecord.on(), members: Array.isArray(cfg.failRecheck?.members) ? cfg.failRecheck.members : null,
     on: () => cfg.failRecheck?.on !== false && !fs.existsSync(path.join(LOGS, FAIL_RECHECK_OFF)) });
   console.log(`ai-bridge: fail recheck ${cfg.failRecheck?.on !== false && !fs.existsSync(path.join(LOGS, FAIL_RECHECK_OFF)) ? 'ON' : 'off'} (config failRecheck.on, default on; file ${FAIL_RECHECK_OFF} in ${LOGS}), members ${Array.isArray(cfg.failRecheck?.members) ? cfg.failRecheck.members.join(',') : 'all'}`);
 
   const { createSceneRecord } = await import('./scene-record.mjs');
   const sceneCliVersions = cliVersions ? { 'claude-cli': cliVersions['claude-cli'] ?? null, 'codex-cli': cliVersions['codex-cli'] ?? null } : null;
   const sceneRecord = createSceneRecord({ logsDir: LOGS, cfg, here: HERE, gameDir, game, cliVersions: sceneCliVersions });
-  const plan = createPlan({ MEMBERS, cfg, call, game, briefFor, busy, preflight, log, recallLog, lat, p90Sec, DEADLINE_SEC, selector, promptDump, front, lastJoin, nsobs, memRead, memTime: MEM_TIME, lasting, roleCheck, failRecheck, sceneRecord, onSideWarnings });
+  const plan = createPlan({ MEMBERS, cfg, call, game, briefFor, busy, preflight, log, recallLog, lat, p90Sec, DEADLINE_SEC, selector, promptDump, front, lastJoin, nsobs, memRead, memTime: true, lasting, roleCheck, failRecheck, sceneRecord, onSideWarnings });
   const judgeLog = (o) => fs.appendFileSync(path.join(LOGS, 'judge.jsonl'), JSON.stringify({ t: new Date().toISOString(), ...o }) + '\n');
   const judge = createJudge({ MEMBERS, cfg, table, call, busy, preflight, log: judgeLog });
 

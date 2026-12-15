@@ -198,15 +198,22 @@ internal static partial class AIWayLayer
             public byte MapCell(int x, int y) => AITravel.MapStateSaved(new int2(x, y));   // the saved map only: the same after a reload
             public byte MapWhy(int x, int y) => AITravel.MapWhy(new int2(x, y));
             public int Tool => AIBrain.PlanDamageNow;
-            public long Layer(int x, int y) => LayerSig(x, y); public int GroundAt(int x, int y) => AIFarm.GroundAtNow(B, K, x, y); public byte TileState(int x, int y) => AIFarm.TileStateNow(B, K, x, y);
+            public long Layer(int x, int y) => LayerSig(K, x, y); public int GroundAt(int x, int y) => AIFarm.GroundAtNow(B, K, x, y); public byte TileState(int x, int y) => AIFarm.TileStateNow(B, K, x, y);
         }
-        // a cell's layers (AITileReader: each layer's tile type and tileset) as one FNV signature; 0 when not read or no layer
-        static long LayerSig(int x, int y)
+        // Returns an FNV signature of a tile's layers when currently in view; returns 0 when out of view, body is unknown, or unreadable.
+        static long LayerSig(bool bodyKnown, int x, int y)
         {
+            if (!bodyKnown) return 0;
             try
             {
-                var server = Manager.ecs != null ? Manager.ecs.ServerWorld : null; if (server == null || !server.IsCreated) return 0;
-                var l = new List<TileCD>(8); new AITileReader(server).Read(new int2(x, y), out _, l);
+                var m = AIAgent.InScope;
+                var server = Manager.ecs != null ? Manager.ecs.ServerWorld : null;
+                var player = m != null ? AIPlayerSpikeMod.ServerPlayerOf(m) : Unity.Entities.Entity.Null;
+                if (server == null || !server.IsCreated || player == Unity.Entities.Entity.Null || !server.EntityManager.Exists(player)) return 0;
+                float3 me = AIBody.Pos(server, player);
+                var p = new int2(x, y);
+                if (!AIVision.CanSee(me, p)) return 0;
+                var l = new List<TileCD>(8); new AITileReader(server).Read(p, out _, l);
                 if (l.Count == 0) return 0;
                 unchecked
                 {
@@ -285,6 +292,14 @@ internal static partial class AIWayLayer
             int before = h.Mem.FledSpots.Count;
             h.Mem.NoteFled(r, FightSpotParams.Default, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             if (r.Fled) AIPlayerSpikeMod.Log($"SCRIPT move fight spot {r.Member} ({r.FlightX:F1},{r.FlightY:F1}) kind={r.FlightKind} why={r.Why} spots={before}->{h.Mem.FledSpots.Count}{(h.Mem.HasSay ? " say" : "")} area=move");
+        }
+        internal static void ClearBossFledNear(float x, float y, float radius)
+        {
+            var mem = Of() ?? Loaded(AIAgent.Cur?.Id)?.Mem;
+            if (mem == null) return;
+            int cleared = mem.ClearBossFledNear(x, y, radius, Time.realtimeSinceStartup, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            if (cleared > 0)
+                AIPlayerSpikeMod.Log($"SCRIPT move clear boss fled spot ({x:F1},{y:F1}) r={radius:F1} cleared={cleared} area=move");
         }
         static Held Loaded(string member) => !string.IsNullOrEmpty(member) && _held.TryGetValue(member, out var h) && h.World == (AIPlayerSpikeMod.WorldId ?? "") ? h : null;
         internal static AIWayMemory LoadedMem(string member) => Loaded(member)?.Mem;

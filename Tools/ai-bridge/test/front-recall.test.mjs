@@ -16,9 +16,9 @@ const world = 'a'.repeat(32), member = 'claude';
 const dir = path.join(root, world, member);
 fs.mkdirSync(dir, { recursive: true });
 const open = () => context({ root, world, member, game, tile: [0, 0] });
-const say = (text) => ({ trigger: 'host_said', host_order: { id: 7, text, state: '받음' } });
+const say = (text) => ({ wake: { trigger: 'host_said' }, timeline: [], state: { work: { host_orders: [{ id: 7, text, state: '받음', active: true }] } } });
 const ask = (queries, cfg = {}) => createFront({
-  cfg: { memFront: true, memFrontNew: true, memFrontGateN: 1, ...cfg }, env: {},
+  cfg: { memFront: true, memFrontGateN: 1, ...cfg }, env: {},
   gate: async () => ({ ok: true, pPast: 1, pGame: 0 }),
   call: async () => ({ ok: true, text: JSON.stringify({ recall: queries }) }),
 });
@@ -47,7 +47,7 @@ function farmScene(total = 32, harvest = true) {
 async function checkReplantQueryTurn() {
   const ctx = open(), host = 'Luminous', utt = '@Claude 네가 캤던 곳에 다시 심어 봐.';
   ctx.idx.add({ id: 1, kind: 'chat', sess: 's', t: 1700000000, play: 1, d: { role: 'host', from: host, text: '먼저 수확해 줘' } });
-  const rep = { ...say(utt), chat: [{ from: 'Claude', is_me: true, text: '거뒀어' }, { from: host, host: true, text: utt, to_me: true }] };
+  const rep = { ...say(utt), timeline: [{ kind: 'chat', id: 1, ago_s: 5, who: 'Claude', is_me: true, text: '거뒀어' }, { kind: 'chat', id: 2, ago_s: 0, who: host, host: true, text: utt, to_me: true }] };
   const side = { eventsFacts: eventsFrom(rep) };
   const note = '[농사 위치] 지난 수확지는 {"q":"goal","key":"g:farm"}으로 먼저 확인한다. 성공한 칸은 농사 실행 기록에 있다.';
   const selected = [{ q: 'find', text: '캤' }, { q: 'about', target: 'p:Luminous' }];
@@ -83,10 +83,10 @@ async function checkReplantQueryTurn() {
     await run(front, ctx, say(text));
     assert.deepEqual(calls.at(-1), queryParts(ctx, 'Claude', text, { all: true }));
   }
-  const overheard = { trigger: 'host_said', chat: [{ from: host, host: true, text: '캤던 곳에 심어 봐', to_me: false }] };
+  const overheard = { wake: { trigger: 'host_said' }, timeline: [{ kind: 'chat', id: 3, ago_s: 0, who: host, host: true, text: '캤던 곳에 심어 봐', to_me: false }] };
   await run(front, ctx, overheard, { eventsFacts: eventsFrom(overheard) });
-  assert.deepEqual(calls.at(-1), queryParts(ctx, 'Claude', overheard.chat[0].text, { all: true }));
-  await run(front, ctx, { trigger: 'periodic' });
+  assert.deepEqual(calls.at(-1), queryParts(ctx, 'Claude', overheard.timeline[0].text, { all: true }));
+  await run(front, ctx, { wake: { trigger: 'periodic' }, timeline: [] });
   assert.match(calls.at(-1).turn, /\[지금 상황\]/);
   assert.ok(!calls.at(-1).turn.includes(note));
   const recent = '[농사 위치] 수확과 그 뒤의 심기가 서로 다른 실행일 수 있다. 최근 농사 목표를 각각 {"q":"goal","key":"목표 키"}로 확인한다. ';
@@ -97,7 +97,7 @@ async function checkReplantQueryTurn() {
   };
   let orderId = 7;
   const expectHint = async (c, expected) => {
-    const request = { ...rep, host_order: { ...rep.host_order, id: ++orderId } };
+    const request = { ...rep, state: { work: { host_orders: [{ ...rep.state.work.host_orders[0], id: ++orderId }] } } };
     const before = calls.length;
     const r = await run(front, c, request, side);
     assert.equal(calls.length, before + 1);
@@ -137,7 +137,7 @@ async function checkReplantQueryTurn() {
   const fallback = await run(front, ctx, retry);
   assert.ok(calls.at(-1).turn.includes(recent));
   assert.equal(fallback.log.fallback, true);
-  assert.deepEqual(fallback.log.queries, fallbackQueries(retry, { host, speech: true, utt: retry.host_order.text, game, goalFacts: goalFrom(retry) }));
+  assert.deepEqual(fallback.log.queries, fallbackQueries(retry, { host, speech: true, utt: retry.state.work.host_orders[0].text, game, goalFacts: goalFrom(retry) }));
 }
 
 function planCase({ enabled = true, recall = true, budget = 1 } = {}) {
@@ -184,7 +184,7 @@ try {
     '원기베리 수확량 어디까지 했어?', '거둔 곳은 됐고 수확한 양만 알려줘', '수확한 칸은 어디까지 했어?',
     '수확한 위치는 말하지 마', '거둔 곳 말고 개수만', '캤던 곳이 어디야?', '몇 칸 심었어?', '어디? 수확은 끝났어?']) assert.equal(wants(text), false, text);
   assert.equal(wants('거둔 곳에 심어 봐', AbortSignal.abort()), false);
-  assert.equal(wantTilesFor({ trigger: 'periodic' }, member, undefined, { goalFacts: goalFrom(say('거둔 곳은?')) }), false);
+  assert.equal(wantTilesFor({ wake: { trigger: 'periodic' }, timeline: [] }, member, undefined, { goalFacts: goalFrom(say('거둔 곳은?')) }), false);
   const miss = { q: 'game', op: 'rule', target: '심기' };
   const a1 = { autoSpeech: true };
   const line = '이 낱말에 맞는 공개 규칙 없음';
@@ -210,7 +210,7 @@ try {
   assert.doesNotMatch(automatic.block, /recall|규칙 \d+개/);
   assert.equal(automatic.log.results[0].err, null);
   assert.equal(automatic.log.results[0].chars, line.length);
-  assert.ok((await run(front, ctx, { trigger: 'periodic' })).block.endsWith(direct.text));
+  assert.ok((await run(front, ctx, { wake: { trigger: 'periodic' }, timeline: [] })).block.endsWith(direct.text));
   assert.ok(runQueries(ctx, [miss]).text.endsWith(direct.text));
   console.log('A1 OK: automatic miss %d → %d chars, direct and list unchanged', direct.text.length, line.length);
 
@@ -240,7 +240,7 @@ try {
     assert.deepEqual(ids(await run(first, farm, say(text))), ids(full), text);
   }
   for (const to_me of [true, false]) {
-    const chat = { trigger: 'host_said', chat: [{ from: 'Host', host: true, text: '수확했던 곳에 심어줘', to_me }] };
+    const chat = { wake: { trigger: 'host_said' }, timeline: [{ kind: 'chat', id: 1, ago_s: 0, who: 'Host', host: true, text: '수확했던 곳에 심어줘', to_me }] };
     const r = await run(first, farm, chat, { eventsFacts: eventsFrom(chat) });
     assert.deepEqual(ids(r), ids(to_me ? applied : full));
   }
@@ -328,7 +328,7 @@ try {
   const avoid = say('거둔 곳에는 심지 마');
   const directPlan = planCase({ enabled: false });
   for (const [rep, expected, signal] of [[location, true], [avoid, true], ...withoutTiles.map(rep => [rep, false]), [ore, false],
-    [{ ...location, trigger: 'periodic' }, false], [say('@Grok 거둔 곳에 심어 봐'), false], [location, false, AbortSignal.abort()]]) {
+    [{ ...location, wake: { trigger: 'periodic' } }, false], [say('@Grok 거둔 곳에 심어 봐'), false], [location, false, AbortSignal.abort()]]) {
     const r = await directPlan(rep, 1, signal);
     assert.equal(r.error, null);
     assert.equal(r.front, undefined);
@@ -361,8 +361,8 @@ try {
   await noSearch(enabled, location, clipped); // capHitLast, even without a retry marker
   await noSearch(planCase({ recall: false }), location, clipped);
   await noSearch(planCase({ budget: 0 }), location, clipped);
-  await noSearch(enabled, { trigger: 'retry', last_answer_rejected: '검색은 한 판단에 1번까지다.' }, /수확 64칸/);
-  await noSearch(enabled, { trigger: 'smelt_overlap' }, /제련 겹침 판단/);
+  await noSearch(enabled, { wake: { trigger: 'retry' }, timeline: [{ kind: 'answer_rejected', ago_s: 1, reason: '검색은 한 판단에 1번까지다.' }] }, /수확 64칸/);
+  await noSearch(enabled, { wake: { trigger: 'smelt_overlap' }, timeline: [] }, /제련 겹침 판단/);
   assert.match((await enabled(location)).turns[0], /follow나 recall로 봄/);
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

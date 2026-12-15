@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import net from 'node:net';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { findGame, withTimeHelp } from '../memory.mjs';
@@ -95,10 +96,10 @@ ok(sc.select_in.reportUnix === null, 'reportUnix: null when the body has no repo
   ok(rs.length === 3 && rs.every((s) => s.select_in.reportUnix === NOW - 3 && s.body.report_unix === NOW - 3 && s.select_in.nowSec === NOW && asOfSec(s.body, s.recvAt) === NOW - 3)
       && ru.seen.every((x, i) => x.brief === refG.seen[i].brief && x.turn === refG.seen[i].turn) && refG.seen[2].turn.includes('기억 기록'),
     `report_unix (3 s before the arrival) in the body: reportUnix ${r0?.select_in.reportUnix} recorded, the prompt the same bytes (three decisions, the graph line among them)`);
-  // goal_facts v4 + events_facts v1 carried in the scene; missing side values log warnings without report-text fallback
+  // goal_facts v6 + events_facts v2 carried in the scene; missing side values log warnings without report-text fallback
   const gs = await refG.scenes();
   ok(refG.seen.length === 3 && refG.seen[0].turn.includes('프로그램이 찾아 넣은 사실'),
-    'goal_facts v4 + events_facts v1: fact lines built from structured side values');
+    'goal_facts v6 + events_facts v2: fact lines built from structured side values');
   ok(gs.length === 3 && gs.every((s) => JSON.stringify(s.body.goal_facts) === JSON.stringify(GF_R[s.report_id]) && JSON.stringify(s.body.events_facts) === JSON.stringify(EF_R[s.report_id]) && s.out.select_log?.goal_facts_warning === undefined && s.out.select_log?.events_facts_warning === undefined)
       && S.every((s) => s.out.select_log?.goal_facts_warning?.startsWith('body.goal_facts missing') && s.out.select_log?.events_facts_warning?.startsWith('body.events_facts missing')),
     'the scene keeps body.goal_facts and body.events_facts as they came; the selection log warns only without them'); }
@@ -142,7 +143,7 @@ ok(off.seen.length === 3 && off.seen.every((x, i) => x.brief === on.seen[i].brie
   fs.writeFileSync(path.join(logs, 'scene-record.on'), '');
   fs.writeFileSync(path.join(B, 'config.json'), JSON.stringify({ aiPlayers: root, kgData: KG, memSqlRead: 'off' }));
   fs.writeFileSync(path.join(B, 'fake.mjs'), 'export default async () => ({ ok: true, text: \'{"decision":"hold"}\', ms: 1, detail: "" });');
-  const PORT = 8396;
+  const PORT = await new Promise((res, rej) => { const s = net.createServer(); s.unref(); s.on('error', rej); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
   const child = spawn(process.execPath, [path.join(HERE, '..', 'bridge.mjs')], { env: { ...process.env, AI_BRIDGE_HOME: B, AI_BRIDGE_PORT: String(PORT), AI_BRIDGE_CONFIG: path.join(B, 'config.json'), AI_BRIDGE_FAKE_CHAT: path.join(B, 'fake.mjs'), MEM_FRONT: '0', AI_BRIDGE_MEMBERS: 'claude', AI_BRIDGE_LOGS: logs }, stdio: ['ignore', 'pipe', 'pipe'] });
   let text = ''; child.stdout.on('data', (d) => (text += d)); child.stderr.on('data', (d) => (text += d));
   await new Promise((r) => { const t = setInterval(() => { if (text.includes('listening')) { clearInterval(t); r(); } }, 50); setTimeout(() => { clearInterval(t); r(); }, 20000); });

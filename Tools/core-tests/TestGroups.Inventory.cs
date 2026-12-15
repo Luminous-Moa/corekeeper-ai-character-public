@@ -22,6 +22,7 @@ internal static partial class TestGroups
         ("BF3", Bagfix3Tests.Run),
         ("BF4", Bagfix4Tests.Run),
         ("BF5", Bagfix5Tests.Run),
+        ("LATE-HC", LateHardcodeTests.Run),
     };
 
     static readonly (string, Action)[] BagTidyingAndUnusedGear =

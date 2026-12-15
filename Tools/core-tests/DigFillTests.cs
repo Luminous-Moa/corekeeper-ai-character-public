@@ -134,7 +134,7 @@ public static class DigFillTests
         string cand = Src("AIBrain.Candidates.cs");
         C(cand.Contains("            try { AddEdge(AIBrain.DigFillRows(server, player, guardBlocks)); }"), "DGF debt rows: each preparation offers the owed cells after the base keeping's rows");
         C(bw.Contains("int gone = d.Settle(c => AIWallData.TryReadLoadedWall(server, new int2(c.x, c.y), out bool loaded, out bool hasWall, out _) && loaded && hasWall);") && bw.Contains("kind = \"place\", key = $\"place:{id}@{t.x},{t.y}\", itemId = id, tile = t, placeAt = true, placeDebtFill = true, progress = false, targetLabel = DigFillDebt.RowTag,")
-            && bw.Contains("desc = DigFillDebt.RowDesc(t.x, t.y, id.ToString(), r.it.WhyKind, r.it.WhyDetail, r.it.Placed),"), "DGF debt rows: settled wall dropped; place row tagged basefill");
+            && bw.Contains("placeAt = true, placeDebtFill = true, progress = false, targetLabel = DigFillDebt.RowTag,"), "DGF debt rows: settled wall dropped; place row tagged basefill");
         C(bw.Contains("if (!it.Told) { d.MarkTold(it); AIPlanner.AddEventRecord(EventRecord.BaseWorldDigFillNoBlock(it.X, it.Y, it.WhyKind, it.WhyDetail), force: true);"), "DGF debt rows: no wall block told upward once (MarkTold persisted, force: true), kept for later");
         C(bw.Contains("foreach (var it in expired) DigFillDrop(it.X, it.Y, it.Obj,") && br.Contains("DigFillDebtEnded(s);") && bw.Contains("bool tileFault = ps.TileFault && !DigFillRules.IsOverlapStale(s.Reason);") && bw.Contains("if (d.Failed(x, y, tileFault))"),
             "DGF debt rows: expired items and failed debt places are dropped and told");

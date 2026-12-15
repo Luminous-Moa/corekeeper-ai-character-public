@@ -146,8 +146,8 @@ public static class BaseAreaStopTests
             "planner: the answer's area_stop · area_start through the base field's gate — applied (the mod says the result) or refused (the mod says so at once)");
         string proto = System.IO.File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "protocol.mjs"));
         string brief = System.IO.File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
-        Check(proto.Contains("'area_stop', 'area_start', 'area_redo'") && brief.Contains("\"area_stop\"|\"area_start\"") && brief.Contains("멈추게 할게") && brief.Contains("- base.area_ask:")
-              && brief.Contains("|\"area_redo\"") && brief.Contains("\"note\": \"<요지>\"(area_redo만)") && brief.Contains("'다시 볼게'까지만") && brief.Contains("base.area_notice")
+        Check(proto.Contains("'area_stop', 'area_start', 'area_redo'") && brief.Contains("\"area_stop\"|\"area_start\"") && brief.Contains("멈추게 할게") && brief.Contains("- state.world.base.area_ask(있을 때):")
+              && brief.Contains("|\"area_redo\"") && brief.Contains("\"note\": \"<요지>\"(area_redo만)") && brief.Contains("'다시 볼게'까지만") && brief.Contains("state.world.base.area_notice")
               && brief.Contains("area_notice가 있을 때 area_redo는 호스트 말이 그 알림의 범위를 고쳐 달라는 뜻일 때만 쓴다"),
             "bridge: the base field keeps area_stop · area_start · area_redo; the brief tells them (and to say only 'I will stop it' · 'I will look again'), area_redo's note, what base.area_notice is (and area_redo only to fix that notice's range), and what base.area_ask is");
     }

@@ -639,4 +639,29 @@ for (const value of [0, 3]) {
   list[0].d.count = list[1].d.count = 0;
   assert.match(renderBoth(list, follow), new RegExp('가방 기준 획득 ' + value + '개'));
 }
+
+// Farm query isolation: chest/maintenance acts in goal_end.acts never skew multiFarm missing/unknown or farmFold.
+{
+  const takeOnlyRun = e('goal_end', { ...end, acts: [{ act: 'take', item: 'HeartBerrySeed', where: 'chest:42,10', ok: 1, tiles: [[42, 10]] }], run: sess + '.91' }, sess + '.91');
+  const takeUnkRun = e('goal_end', { ...end, acts: [{ act: 'take', item: 'HeartBerrySeed', where: 'chest:42,10', tiles: [[42, 10]] }, harvest], run: sess + '.92' }, sess + '.92');
+  const farmWithTake = [takeOnlyRun, takeUnkRun];
+  const farmSum = renderBoth(farmWithTake, goal);
+  assert.match(farmSum, /동작 기록 미상 1건/);
+  assert.doesNotMatch(farmSum, /성공 수 미상/);
+
+  const farmWithSeedTake = e('goal_end', {
+    ...end, key: 'farm:HeartBerry', item: 'HeartBerry', tile: [14, -5], run: sess + '.93',
+    acts: [harvest, { act: 'take', item: 'Wood', where: 'chest:42,10', ok: 1, tiles: [[42, 10]] }],
+  }, sess + '.93');
+  const filler = Array.from({ length: 26 }, (_, i) => e('goal_end', {
+    key: 'gather:Wood', kind: 'gather', item: 'Wood', count: 5, got: 5, outcome: 'completed',
+    source: 'llm', source_raw: `llm:claude#${100 + i}`, tile: [14, -5], run: `${sess}.${200 + i}`,
+    acts: [{ act: 'store', item: 'HeartBerry', where: 'chest:42,10', ok: 1, tiles: [[42, 10]] }],
+  }, `${sess}.${200 + i}`));
+  const nearList = [farmWithSeedTake, ...filler];
+  const foldedOut = runQuery(context(nearList), { q: 'near', place: 'tile:14,-5', radius: 10, show: 'goal' }, { nearFarmKey: 'farm:HeartBerry' }).text;
+  assert.match(foldedOut, /r:ed000002\.93/);
+  assert.match(foldedOut, /목표 끝 26/);
+  assert.doesNotMatch(foldedOut, /r:ed000002\.200/);
+}
 console.log('RECALL PROGRESS CHECKS OK');

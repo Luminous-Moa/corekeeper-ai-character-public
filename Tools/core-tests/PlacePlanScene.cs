@@ -92,6 +92,8 @@ namespace PlacePlanScene
     {
         public readonly List<int2> path = new List<int2>();
         public readonly List<int2> walls = new List<int2>();
+        public bool partial, ShutLeg, noCloser, FrontAtEdge, nearFront;
+        public string frontWords = "";
         public float EstimatedSeconds = 3f;
         public TunnelPlan(int steps, int wallCount = 0)
         {
@@ -112,6 +114,10 @@ namespace PlacePlanScene
             if (!walkOnly && Plans.TryGetValue(tile, out var pl)) { why = ""; return pl; }
             return null;
         }
+        public static bool CanUseApproachPlan(TunnelPlan plan)
+            => plan != null && AIDestApproachRules.CanUseApproachRoute(true, plan.partial, plan.ShutLeg, plan.noCloser, plan.FrontAtEdge, plan.nearFront);
+        public static string ApproachRouteRejectWhy(TunnelPlan plan, string fallbackWhy)
+            => AIDestApproachRules.FormatRouteRejectWhy(plan != null, plan != null && plan.noCloser, plan != null && plan.ShutLeg, plan?.frontWords, fallbackWhy);
     }
 
     public class AISkill { public SkillStatus Status; }
@@ -187,15 +193,14 @@ namespace PlacePlanScene
         public bool placePlanSlot;
         public bool progress;
         public int2 placeStand;
-        public string desc = "";
         public bool digWalkOnly;
         public string targetLabel = "";
     }
 
     public static class AIApproach
     {
-        public static AICandidate WalkCandidate(int2 stand, string label, bool progress, string desc)
-            => new AICandidate { kind = "dig", key = $"dig:{stand.x},{stand.y}", tile = stand, targetLabel = label, progress = progress, desc = desc };
+        public static AICandidate WalkCandidate(int2 stand, string label, bool progress, WalkTargetKind walkTarget = WalkTargetKind.None)
+            => new AICandidate { kind = "dig", key = $"dig:{stand.x},{stand.y}", tile = stand, targetLabel = label, progress = progress };
     }
 
     public static class AIMemory
@@ -439,9 +444,9 @@ namespace PlacePlanScene
             for (int i = 0; i < stands.Count; i++)
             {
                 var plan = AIBrain.PlanC(w, p, stands[i], out _);
-                if (plan != null)
+                if (AIBrain.CanUseApproachPlan(plan))
                 {
-                    res.Add(AIApproach.WalkCandidate(stands[i], t.Label, true, why));
+                    res.Add(AIApproach.WalkCandidate(stands[i], t.Label, true));
                     return;
                 }
             }

@@ -112,7 +112,7 @@ public static class GatherMoreTests
             && pl.Contains("EndByStop(server, player, now, g, _reqReport);") && w.Contains("row.MoreStop = run.StopCode ?? (off != null && off != \"kind\" ? off : end == \"completed\" ? AIGatherMore.Upper : end);"),
             "GM4. step.stop ends it as before (EndByStop → EndGoal); its recent_ended row says more_stop upper");
         string brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
-        Program.Check(brief.Contains("지금 진행(total이면 step.have, more면 step.acquired) 이하로 주면 바로 끝난다."), "GM4. brief line 79 kept: '진행 이하로 주면 바로 끝난다'");
+        Program.Check(brief.Contains("지금 진행(total이면 state.work.step.have, more면 state.work.step.acquired) 이하로 주면 바로 끝난다."), "GM4. brief step line kept: '진행 이하로 주면 바로 끝난다'");
     }
 
     // ---------------------------------------------------------------- GM5
@@ -283,8 +283,8 @@ public static class GatherMoreTests
         Program.Check(gs.Contains("GatherMoreFill(server, player, prepared, o, cands, rows, f);") && gs.Contains("GatherMoreAfter(st, d, f);")
             && gs.IndexOf("GatherMoreFill(", StringComparison.Ordinal) < gs.IndexOf("var d = st.Decide(rows, f, P);", StringComparison.Ordinal) && gs.IndexOf("GatherMoreAfter(", StringComparison.Ordinal) > gs.IndexOf("var d = st.Decide(rows, f, P);", StringComparison.Ordinal),
             "GMW. the gather script's pick: the rows filled before Decide, the retreat / one-hit / verdict read after it");
-        Program.Check(pl.Contains("AIBrain.GatherMoreFight(f);") && w.Contains("AIFightLog.ShouldReport(f)") && rep.Contains("sb.Append(AIReportGoal.Head(f.Goal, Esc));") && Src("Core/AIReportGoal.cs").Contains("AIGoalCount.StepJson(g.CountIs, g.Count, g.StepHave, g.StepGot, g.StepBag, g.GatherMoreWord)") && Src("AIPlanner.GoalFacts.cs").Contains("StepOk = f.StepOk, StepHave = f.StepHave, StepGot = f.StepGot, StepBag = f.StepBag, GatherMoreWord = f.GatherMoreWord,") && Src("AIReportGather.cs").Contains("if (F.StepOk) F.GatherMoreWord = AIBrain.GatherMoreWord(server, player);"),
-            "GMW. a fight of fight_end's kind (AIFightLog.ShouldReport) stops it; the report's step carries more / over");
+        Program.Check(pl.Contains("AIBrain.GatherMoreFight(f);") && w.Contains("AIFightLog.ShouldReport(f)") && rep.Contains("AIReportFourZone.Render(input)") && Src("Core/AIReportFourZone.cs").Contains("AIGoalCount.StepJson(g.CountIs, g.Count, g.StepHave, g.StepGot, g.StepBag, g.GatherMoreWord)") && Src("AIPlanner.GoalFacts.cs").Contains("StepOk = f.StepOk, StepHave = f.StepHave, StepGot = f.StepGot, StepBag = f.StepBag, GatherMoreWord = f.GatherMoreWord,") && Src("AIReportGather.cs").Contains("if (F.StepOk) F.GatherMoreWord = AIBrain.GatherMoreWord(server, player);"),
+            "GMW. a fight of fight_end's kind (AIFightLog.ShouldReport) stops it; the 4-zone report's step carries more / over");
         var files = Directory.GetFiles(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts"), "*.cs", SearchOption.AllDirectories);
         // 합본 ② (2026-11-17): 기지설계의 AIBaseAreaAsk.cs(PlaceWords a.More: 자리 글의 덧말)·AIBaseAreaFlow.cs(old.More: 보낸 뒤 온 계기로 한 번 더)는 채집과 다른 형의 More라 뺌
         var setMore = files.Where(f => Path.GetFileName(f) != "AIBaseAreaAsk.cs" && Path.GetFileName(f) != "AIBaseAreaFlow.cs")
@@ -314,8 +314,8 @@ public static class GatherMoreTests
             && HasLine("{\"do\":\"gather\",\"item\":\"Wood\",\"count\":<최소량>}", "\"item\":\"CopperBar\",\"count\":10,"),
             "GMB. gather examples request the minimum needed, including a count update and a smelting plan");
         Program.Check(HasLine("count는 '이만큼은 있어야 다음 단계가 된다'는 최소량으로 주면 되고")
-            && HasLine("- step:", "more 이어 캐기 상태", "on 목표 수에 닿아 프로그램이 이어 캐는 중", "max_count 상한", "hand_end 손 규칙이 그 단계를 끝냄", "over 목표 수를 넘어 더 얻은 수")
-            && HasLine("- recent_ended:", "over·more_stop", "bag 가방", "upper 네가 끝냄")
+            && HasLine("  - step(있을 때):", "more 이어 캐기 상태", "on 목표 수에 닿아 프로그램이 이어 캐는 중", "max_count 상한", "hand_end 손 규칙이 그 단계를 끝냄", "over 목표 수를 넘어 더 얻은 수")
+            && HasLine("- recent.ended(있을 때):", "over·more_stop", "bag 가방", "upper 네가 끝냄")
             && HasLine("최소량으로 주는 편이 좋다", "total은 이미 가진 것도 세므로 가진 것이 count 이상이면 그 단계는 이어 캐기를 건너뛰고 바로 끝난다. 가진 것과 따로 더 캐 오게 하려면 count_is more를 쓰면 좋다."),
             "GMB. the prompt explains gather progress, stopping reasons, minimum counts and an already-met total");
     }

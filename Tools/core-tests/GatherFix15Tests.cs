@@ -90,8 +90,8 @@ public static class GatherFix15Tests
     static void OffOreRefine()
     {
         var g = new FieldGoal { kind = GoalKind.Gather, item = "TinOre" }; g.wanted.Add("TinOre");
-        FieldChoice M(string key, bool off) { var c = new FieldChoice { kind = "mine", key = key, desc = "mine " + key, visible = true, handOffOre = off }; c.products.Add("CopperOre"); return c; }
-        var list = new List<FieldChoice> { M("mine:1,0", true), M("mine:2,0", false), new FieldChoice { kind = "explore", key = "travel:explore:a", desc = "explore" } };
+        FieldChoice M(string key, bool off) { var c = new FieldChoice { kind = "mine", key = key, visible = true, handOffOre = off }; c.products.Add("CopperOre"); return c; }
+        var list = new List<FieldChoice> { M("mine:1,0", true), M("mine:2,0", false), new FieldChoice { kind = "explore", key = "travel:explore:a" } };
         string log = AIFieldChoices.Refine(list, g);
         Program.Check(!list[0].removed && list[1].removed && log.Contains("목표와 무관한 채집 mine 1"),
             $"GF15-q2 refine: the marked off-goal ore mine stays, the unmarked one goes as before ('{log}')");

@@ -128,7 +128,7 @@ public static class FarmPlotsTests
     // pass with no world check; CanFarm (no selector) has no where of its own
     static bool WhereChecked(string planner)
     {
-        int head = planner.IndexOf("private static string CheckGoal(World server, Entity player, string d,", StringComparison.Ordinal);
+        int head = planner.IndexOf("private static string CheckGoal(World server, Entity player, PlanStep st, int count)", StringComparison.Ordinal);
         int branch = planner.IndexOf("if (d == \"farm\" || d == \"cook\")", head, StringComparison.Ordinal);
         int rule = planner.IndexOf("if (d == \"farm\" && AIFarmPlotBook.OutsideFarmRoom(where, mode) is string room) return AIStepRefusal.WhereWords(room);", head, StringComparison.Ordinal);
         int pass = planner.IndexOf("AILifeGoalForm.Text(where) != null) return null;", head, StringComparison.Ordinal);

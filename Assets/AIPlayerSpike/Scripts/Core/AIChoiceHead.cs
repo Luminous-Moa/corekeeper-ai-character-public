@@ -305,4 +305,39 @@ public static class AIChoiceHead
         if (key.EndsWith(":out", StringComparison.Ordinal)) head += " 바깥";
         return head;
     }
+
+    // One short line for a picked choice (execution logs, the last-choice note, the scene snapshot): Short's name, with
+    // the continued action named after "계속하기", written so it can sit inside a log line and a bracketed note.
+    public static string Summary(string kind, string key, string mode, string item, string targetLabel, bool hasTile, int tx, int ty)
+    {
+        kind = kind ?? ""; key = key ?? "";
+        if (kind == "stop_action") return "멈추기";
+        if (kind == "continue")
+        {
+            bool cell = KeyCell(key, out int kx, out int ky);
+            return LineSafe(key == "" ? "계속하기" : "계속하기 " + Short("", key, "", "", "", cell, kx, ky));
+        }
+        return LineSafe(Short(kind, key, mode, item, targetLabel, hasTile, tx, ty));
+    }
+
+    static bool WordChar(char c) => (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+
+    // No "name=" pair, no all-capitals status word, no bracket and no line break: a log line's shape is read from its
+    // key names and capital words (Tools/core-tests/logshape.mjs), and the last-choice note is kept inside [ ].
+    static string LineSafe(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        var sb = new System.Text.StringBuilder(s.Length);
+        foreach (char ch in s)
+            sb.Append(ch == ']' ? ')' : ch == '[' ? '(' : ch == '\r' || ch == '\n' ? ' ' : ch == '=' ? ':' : ch);
+        for (int i = 0; i < sb.Length; i++)
+        {
+            if (sb[i] < 'A' || sb[i] > 'Z' || (i > 0 && WordChar(sb[i - 1]))) continue;
+            int j = i;
+            while (j < sb.Length && ((sb[j] >= 'A' && sb[j] <= 'Z') || sb[j] == '-')) j++;
+            while (j > i && WordChar(sb[j - 1]) == (j < sb.Length && WordChar(sb[j]))) j--;   // the word must end at a word boundary
+            if (j - i >= 3) for (int k = i; k < j; k++) sb[k] = char.ToLowerInvariant(sb[k]);
+        }
+        return sb.ToString();
+    }
 }

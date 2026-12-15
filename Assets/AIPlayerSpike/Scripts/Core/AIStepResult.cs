@@ -1,8 +1,6 @@
 // AIStepResult — the result of a plan step or a goal that ended, decided in one place (Decide) from the facts the end path gives
-// (StepEndIn), with the order the planner applies it in (SettleSteps) and the words every report field takes from it (WhyEnded,
-// EventLine, StoppedWhy, DroppedWhy, OrderNote). Unity-free (Tools/core-tests). The planner applies it (AIPlanner.StepResult.cs).
-//  - The reason in full goes to why_ended only; events, plan.stopped, host_order and experience carry the result word and the time.
-//    An end an answer made: its reason is that answer's why, which last_decision carries — why_ended points to it (AnswerPointer).
+// (StepEndIn), with the order the planner applies it in (SettleSteps) and the words report fields take from it (WhyEnded,
+// EventLine, DroppedWhy, OrderNote). Unity-free (Tools/core-tests). The planner applies it (AIPlanner.StepResult.cs).
 //  - A range farm step always carries "(된 칸 n/m)": n done this step, m = n + the tiles not done (ground that does not fit the
 //    seed, tiles held out after a failure). One tile not done or more: blocked (goal_stalled), the plan held at that step.
 //  - A blocked step holds the plan (Holds); a step the code put in (soft) or a code-made end (empty take, deferred take) goes on.
@@ -35,6 +33,7 @@ public struct StepEndIn
     public List<(int x, int y, string ground)> CutTiles; public List<(int x, int y)> HeldTiles, RootTiles;
     public (string tiles, string layers) AreaGround;   // AreaEnd: observed coordinates and their ground in the same order
     public string Basis;                           // the basis words (StepBasis)
+    public string BasisCore;                       // unmodified input basis preserved verbatim inside Basis (StepBasis.BaseWords)
     public string BasisReason;                     // the basis failure-memory reason code (StepBasis.Reason)
     public bool MoveBlocked;                       // structured movement/access block signal from execution or refusal
     public List<string> RelatedItems;              // structured English ObjectIDs related to this step end
@@ -42,14 +41,19 @@ public struct StepEndIn
     public long Done;                              // work already done on the ending goal before ClearGoal (take/store/smelt/gather more/craft more)
     public int GoalRev;                            // goal revision of the ending execution (0 for steps that never started a goal run: CannotStart, StepMet, SoftSkip)
     public int AnswerReport;                       // report id of the answer that caused this end (0: none)
+    public long FailToken;
+    public long DirectFailActId;
+    public bool HasFacilityAccessBlock;
+    public FacilityNoPathRef LiveNoPath;
     public float At; public long Unix;
+    public long TimelineSeq, EndSeq, CauseSeq;
 }
 
 // The values of a goal or plan step that ended (StepResult.Ended), as body goal_facts.last says them: its kind's wire word, its item
-// ("" for none), its mode and its slot (-1 none). Of a plan step: EndedGoal.Of (Core/AIReportGoal.cs)
+// ("" for none), its mode, its target location and its slot (-1 none). Of a plan step: EndedGoal.Of (Core/AIReportGoal.cs)
 public sealed partial class EndedGoal
 {
-    public string Do = "", Item = "", Mode = "";
+    public string Do = "", Item = "", Mode = "", Where = "";
     public int Slot = -1;
     public int[] Slots;
     public bool All;
@@ -60,7 +64,7 @@ public sealed class StepResult
     public StepPath Path; public string Outcome;   // completed | blocked | unknown | system | cancelled | empty (the ExpRun words)
     public string Word;                            // the result word
     public string Trigger;                         // goal_done | goal_stalled | plan_step_failed | null (no call of its own)
-    public bool GoesOn, Holds;                     // the plan goes on to its next step / is held at this step
+    public bool GoesOn, Holds, PlanHeldApplied;    // the plan goes on to its next step / holds / was actually held by HoldNow
     public string Cls = ""; public bool PlaceBound;
     public string Step, Source, GoalDo; public bool InPlan; public int PlanAt, PlanOf;
     public string Shown = "";                     // the step as the reports show it (Step: the end path's words, which other modules compare):
@@ -68,6 +72,7 @@ public sealed class StepResult
     public EndBy By;                               // who ended a goal outside Settle (Cleared; an Orphaned result takes it from that end)
     public int[] Orders = new int[0];              // the host orders the ended goal followed: those it was set with and those its source followed just before the end (OrdersOf)
     public bool SameAgain;                         // Cleared: a replace by the same goal (its words' values the same: AIGoals.SameAim)
+    public bool CountChanged;                      // Cleared: a replace whose count or count_is changed from the previous goal
     public EndedGoal Ended;                        // the ended goal's or step's values (body goal_facts.last); null: not known
     // an end an answer made (a hold, an answer's set over a running goal, a new plan whose first step cannot start): that answer's report
     // number and its why. The why's place is last_decision: why_ended points to it while last_decision is that answer (WhyEnded)
@@ -75,25 +80,39 @@ public sealed class StepResult
     public int StopAnswerReport;                   // report number of the step.stop answer that ended this step (0: none; populates EventRecord.AnswerReport without altering why_ended or host_order.note)
     public int GoalRev;                            // goal revision of the ending execution (0 when no goal run started)
     public int DoneN = -1, DoneM = -1;
-    public string What = "", Where = "", Change = "", Basis = "";   // the reason: what, where, what change would undo it, the basis
+    public string What = "", Where = "", Change = "", Basis = "", BasisCore = "";   // the reason: what, where, what change would undo it, the basis
     public List<(int x, int y, string ground)> CutTiles;
     public (string tiles, string layers) AreaGround;
     public string EndWhy;
     public int AgainN; public string AgainWords;
     public float At; public long Unix;
+    public long TimelineSeq, EndSeq, CauseSeq;
+    public long HeldTimelineSeq, HeldUnix;
     public int Nth = 1;                            // the n-th block of the held step's line (the planner fills it)
     public int AcceptedBy;                         // the report number of the answer that accepted it (0: none)
+    public long AcceptedByTimelineSeq;             // timeline sequence when the held step was accepted by an answer
     public StepHandling Handling;
     public long Done;                              // work already done on the ending goal when it ended (carried into PlanHeld)
     public bool MoveBlocked;                       // whether this step ended due to a movement or route access block
     public List<string> RelatedItems = new List<string>();   // structured English ObjectIDs related to this end (never null)
+    public long FailToken;
+    public long DirectFailActId;
+    public bool HasFacilityAccessBlock;
+    public FacilityNoPathRef LiveNoPath;
+    public bool LiveNoPathActive;
+    public List<(int x, int y)> ShownTiles;
+    public long[] FailRefIds;
 
     // The value ClearGoal takes: the sentence (logs, the experience record's cause), the outcome and class as values, this result
     public GoalEnd ToGoalEnd() => new GoalEnd(EndWhy ?? AIStepResult.DefaultEndWhy(this), Outcome, Cls) { Result = this };
     // Deep copy of this result and its mutable reference fields (Orders, Ended, CutTiles).
     public StepResult Copy() => CopyOf(this);
 
-    public static StepResult CopyOf(StepResult src)
+    public static StepResult CopyOf(StepResult src) => CopyWithFallback(src, null);
+
+    public static StepResult MergeCopy(StepResult primary, StepResult secondary) => CopyWithFallback(primary, secondary);
+
+    private static StepResult CopyWithFallback(StepResult src, StepResult fallback)
     {
         if (src == null) return null;
         var copy = new StepResult();
@@ -103,6 +122,7 @@ public sealed class StepResult
         copy.Trigger = src.Trigger;
         copy.GoesOn = src.GoesOn;
         copy.Holds = src.Holds;
+        copy.PlanHeldApplied = src.PlanHeldApplied;
         copy.Cls = src.Cls;
         copy.PlaceBound = src.PlaceBound;
         copy.Step = src.Step;
@@ -124,12 +144,14 @@ public sealed class StepResult
             copy.Orders = null;
         }
         copy.SameAgain = src.SameAgain;
+        copy.CountChanged = src.CountChanged;
         if (src.Ended != null)
         {
             var ended = new EndedGoal();
             ended.Do = src.Ended.Do;
             ended.Item = src.Ended.Item;
             ended.Mode = src.Ended.Mode;
+            ended.Where = src.Ended.Where ?? "";
             ended.Slot = src.Ended.Slot;
             ended.Slots = CopyInts(src.Ended.Slots);
             ended.All = src.Ended.All;
@@ -145,6 +167,7 @@ public sealed class StepResult
         copy.Where = src.Where;
         copy.Change = src.Change;
         copy.Basis = src.Basis;
+        copy.BasisCore = src.BasisCore;
         if (src.CutTiles != null)
         {
             var tiles = new List<(int x, int y, string ground)>(src.CutTiles.Count);
@@ -157,13 +180,147 @@ public sealed class StepResult
         copy.AgainWords = src.AgainWords;
         copy.At = src.At;
         copy.Unix = src.Unix;
+        copy.TimelineSeq = src.TimelineSeq;
+        copy.EndSeq = src.EndSeq;
+        copy.CauseSeq = src.CauseSeq;
+        copy.HeldTimelineSeq = src.HeldTimelineSeq;
+        copy.HeldUnix = src.HeldUnix;
         copy.Nth = src.Nth;
         copy.AcceptedBy = src.AcceptedBy;
+        copy.AcceptedByTimelineSeq = src.AcceptedByTimelineSeq;
         copy.Handling = src.Handling;
         copy.Done = src.Done;
         copy.MoveBlocked = src.MoveBlocked;
         copy.RelatedItems = src.RelatedItems == null ? new List<string>() : new List<string>(src.RelatedItems);
+        copy.FailToken = src.FailToken;
+        copy.DirectFailActId = src.DirectFailActId;
+        copy.HasFacilityAccessBlock = src.HasFacilityAccessBlock;
+        copy.LiveNoPath = src.LiveNoPath;
+        copy.LiveNoPathActive = src.LiveNoPathActive;
+        if (src.ShownTiles != null) copy.ShownTiles = new List<(int x, int y)>(src.ShownTiles);
+        copy.FailRefIds = CopyLongs(src.FailRefIds);
+        if (fallback != null)
+        {
+            if ((copy.FailRefIds == null || copy.FailRefIds.Length == 0) && fallback.FailRefIds != null && fallback.FailRefIds.Length > 0)
+                copy.FailRefIds = CopyLongs(fallback.FailRefIds);
+            if (string.IsNullOrEmpty(copy.What) && !string.IsNullOrEmpty(fallback.What))
+                copy.What = fallback.What;
+            if (copy.CauseSeq == 0 && fallback.CauseSeq > 0)
+                copy.CauseSeq = fallback.CauseSeq;
+            if (!copy.PlanHeldApplied && fallback.PlanHeldApplied)
+            {
+                copy.PlanHeldApplied = true;
+                if (copy.HeldTimelineSeq <= 0) copy.HeldTimelineSeq = fallback.HeldTimelineSeq;
+                if (copy.HeldUnix <= 0) copy.HeldUnix = fallback.HeldUnix;
+            }
+            if (fallback.Nth > copy.Nth) copy.Nth = fallback.Nth;
+            if (string.IsNullOrEmpty(copy.Change) && !string.IsNullOrEmpty(fallback.Change))
+                copy.Change = fallback.Change;
+            if (copy.Handling == StepHandling.None && fallback.Handling != StepHandling.None)
+                copy.Handling = fallback.Handling;
+            if (copy.AcceptedBy == 0 && fallback.AcceptedBy > 0)
+            {
+                copy.AcceptedBy = fallback.AcceptedBy;
+                copy.AcceptedByTimelineSeq = fallback.AcceptedByTimelineSeq;
+            }
+        }
         return copy;
+    }
+
+    public static StepResult ResolveForReport(StepResult src, ReportFailRefSnapshot resolver)
+    {
+        var copy = CopyOf(src);
+        if (copy == null || resolver == null) return copy;
+        if (copy.Outcome != "blocked")
+        {
+            copy.LiveNoPathActive = false;
+            copy.FailRefIds = null;
+            return copy;
+        }
+        copy.LiveNoPathActive = copy.LiveNoPath.HasValue && ReportFailRefSnapshot.IsLiveNoPathOf(resolver, copy.LiveNoPath);
+        List<long> ids = null;
+        void AddId(long id)
+        {
+            if (!FailRefEntry.IsSafeId(id)) return;
+            if (ids == null) ids = new List<long>();
+            if (!ids.Contains(id)) ids.Add(id);
+        }
+        if (copy.FailRefIds != null)
+            for (int i = 0; i < copy.FailRefIds.Length; i++) AddId(copy.FailRefIds[i]);
+        if (copy.DirectFailActId > 0) AddId(copy.DirectFailActId);
+        if (copy.LiveNoPathActive && copy.LiveNoPath.ActId > 0) AddId(copy.LiveNoPath.ActId);
+        if (!copy.HasFacilityAccessBlock && copy.FailToken > 0)
+        {
+            var entries = ReportFailRefSnapshot.BatchEntriesOf(resolver, copy.FailToken);
+            if (entries != null)
+            {
+                for (int i = 0; i < entries.Length; i++)
+                {
+                    var e = entries[i];
+                    if (!FailRefEntry.IsSafeId(e.ActId)) continue;
+                    if (e.IsTile)
+                    {
+                        if (!e.HasTile || !HasShownTile(copy.ShownTiles, e.X, e.Y)) continue;
+                        AddId(e.ActId);
+                    }
+                    else if (MatchesRenderedReason(copy, e.Why))
+                    {
+                        AddId(e.ActId);
+                    }
+                }
+            }
+        }
+        copy.FailRefIds = ids != null && ids.Count > 0 ? ids.ToArray() : null;
+        return copy;
+    }
+
+    private static bool MatchesRenderedReason(StepResult copy, string actWhy)
+    {
+        if (copy == null || string.IsNullOrWhiteSpace(actWhy)) return false;
+        if (TrimEquals(copy.What, actWhy)) return true;
+        if (TrimEquals(copy.Basis, actWhy)) return true;
+        if (StartsWithExact(copy.Basis, copy.BasisCore) && TrimEquals(copy.BasisCore, actWhy)) return true;
+        return false;
+    }
+
+    private static bool StartsWithExact(string text, string prefix)
+    {
+        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(prefix) || prefix.Length > text.Length) return false;
+        for (int i = 0; i < prefix.Length; i++)
+            if (text[i] != prefix[i]) return false;
+        return true;
+    }
+
+    private static bool TrimEquals(string a, string b)
+    {
+        if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+        int a0 = 0, a1 = a.Length;
+        while (a0 < a1 && char.IsWhiteSpace(a[a0])) a0++;
+        while (a1 > a0 && char.IsWhiteSpace(a[a1 - 1])) a1--;
+        int b0 = 0, b1 = b.Length;
+        while (b0 < b1 && char.IsWhiteSpace(b[b0])) b0++;
+        while (b1 > b0 && char.IsWhiteSpace(b[b1 - 1])) b1--;
+        int len = a1 - a0;
+        if (len <= 0 || len != b1 - b0) return false;
+        for (int i = 0; i < len; i++)
+            if (a[a0 + i] != b[b0 + i]) return false;
+        return true;
+    }
+
+    private static bool HasShownTile(List<(int x, int y)> tiles, int x, int y)
+    {
+        if (tiles == null) return false;
+        for (int i = 0; i < tiles.Count; i++)
+            if (tiles[i].x == x && tiles[i].y == y) return true;
+        return false;
+    }
+
+    private static long[] CopyLongs(long[] src)
+    {
+        if (src == null) return null;
+        var dst = new long[src.Length];
+        for (int i = 0; i < src.Length; i++) dst[i] = src[i];
+        return dst;
     }
 
     private static int[] CopyInts(int[] src)
@@ -229,7 +386,7 @@ public enum SettleStep { RecordLast, CodeHandled, K3Decide, Hold, TidyHeld, Orde
 
 // Where a result's basis is read from (one place: AIPlanner.StepResult Basis)
 public interface IStepBasis { StepBasis Of(in StepEndIn x); }
-public struct StepBasis { public string Words; public string Blocks; public long SinceUnix; public int Count; public string Reason; }
+public struct StepBasis { public string Words; public string BaseWords; public string Blocks; public long SinceUnix; public int Count; public string Reason; }
 
 public static partial class AIStepResult
 {
@@ -242,9 +399,10 @@ public static partial class AIStepResult
         var r = new StepResult
         {
             Path = x.Path, Step = x.Step ?? "", Shown = x.FromGoal && !string.IsNullOrEmpty(x.GoalStep) ? x.GoalStep : x.Shown ?? x.Step ?? "", Source = x.Source ?? "", GoalDo = x.GoalDo ?? "", InPlan = x.InPlan, PlanAt = x.PlanAt, PlanOf = x.PlanOf,
-            At = x.At, Unix = x.Unix, Basis = x.Basis ?? "", AreaGround = x.AreaGround, EndWhy = x.EndWhy, AgainN = x.AgainN, AgainWords = x.AgainWords, What = x.Detail ?? "",
+            At = x.At, Unix = x.Unix, TimelineSeq = x.TimelineSeq, EndSeq = x.EndSeq, CauseSeq = x.CauseSeq, Basis = x.Basis ?? "", BasisCore = x.BasisCore ?? "", AreaGround = x.AreaGround, EndWhy = x.EndWhy, AgainN = x.AgainN, AgainWords = x.AgainWords, What = x.Detail ?? "",
             Orders = OrdersOf(x.GoalOrders, x.Carried), Ended = x.Ended, Done = x.Done > 0 ? x.Done : 0, GoalRev = x.GoalRev, StopAnswerReport = x.AnswerReport,
             RelatedItems = CleanRelatedItems(x.RelatedItems),
+            FailToken = x.FailToken, DirectFailActId = x.DirectFailActId, HasFacilityAccessBlock = x.HasFacilityAccessBlock, LiveNoPath = x.LiveNoPath,
         };
         var path = x.Path;
         if (x.Soft && (path == StepPath.ExecBlocked || path == StepPath.CannotStart || path == StepPath.Orphaned || path == StepPath.Unconfirmed)) path = StepPath.SoftFail;
@@ -261,6 +419,7 @@ public static partial class AIStepResult
                 r.Cls = ground > 0 ? ClsOf(StepWhy.GroundMismatch) : held > 0 ? ClsOf(StepWhy.HeldTiles) : ClsOf(StepWhy.RootCovered);
                 r.PlaceBound = true;
                 r.CutTiles = x.CutTiles;
+                r.ShownTiles = ShownTilesOf(x.CutTiles, x.HeldTiles, x.RootTiles);
                 r.Where = TilesWords(x.CutTiles, x.HeldTiles, x.RootTiles, ground + held + root);
                 break;
             }
@@ -335,13 +494,28 @@ public static partial class AIStepResult
     private static string TilesWords(List<(int x, int y, string ground)> cut, List<(int x, int y)> held, List<(int x, int y)> root, int total)
     {
         var all = new List<string>();
-        if (cut != null) foreach (var t in cut) all.Add($"({t.x},{t.y})");
+        if (cut != null) foreach (var t in cut) { string s = $"({t.x},{t.y})"; if (!all.Contains(s)) all.Add(s); }
         if (held != null) foreach (var t in held) { string s = $"({t.x},{t.y})"; if (!all.Contains(s)) all.Add(s); }
         if (root != null) foreach (var t in root) { string s = $"({t.x},{t.y})"; if (!all.Contains(s)) all.Add(s); }
         if (all.Count == 0) return "";
         int shown = Math.Min(WhereTiles, all.Count);
         int more = Math.Max(total, all.Count) - shown;
         return "안 된 칸 " + string.Join(" ", all.GetRange(0, shown)) + (more > 0 ? $" 외 {more}칸" : "");
+    }
+
+    private static List<(int x, int y)> ShownTilesOf(List<(int x, int y, string ground)> cut, List<(int x, int y)> held, List<(int x, int y)> root)
+    {
+        var all = new List<(int x, int y)>();
+        void Add(int x, int y)
+        {
+            if (all.Count >= WhereTiles) return;
+            for (int i = 0; i < all.Count; i++) if (all[i].x == x && all[i].y == y) return;
+            all.Add((x, y));
+        }
+        if (cut != null) foreach (var t in cut) Add(t.x, t.y);
+        if (held != null) foreach (var t in held) Add(t.x, t.y);
+        if (root != null) foreach (var t in root) Add(t.x, t.y);
+        return all;
     }
 
     // The experience class of a blocked step (by the ① rules' reason)
@@ -384,12 +558,13 @@ public static partial class AIStepResult
     // A goal that ended outside Settle (AIPlanner.NoteCleared): its end as a result of its own — no trigger, no plan going on or
     // held (Settle does not run for it), the end's sentence in full as the reason. shown: the plan step it ran (the step's words with
     // the code's mark) or the goal's words.
-    public static StepResult Cleared(string outcome, EndBy by, string why, string shown, string source, float at, long unix, int[] orders, int goalRev = 0)
+    public static StepResult Cleared(string outcome, EndBy by, string why, string shown, string source, float at, long unix, int[] orders, int goalRev = 0, long endSeq = 0, long timelineSeq = 0, long causeSeq = 0, bool countChanged = false)
     {
         string o = string.IsNullOrEmpty(outcome) ? "cancelled" : outcome;
         var r = new StepResult
         {
             Path = StepPath.Cleared, Step = shown ?? "", Shown = shown ?? "", Source = source ?? "", At = at, Unix = unix,
+            TimelineSeq = timelineSeq, EndSeq = endSeq, CauseSeq = causeSeq, CountChanged = countChanged,
             What = why ?? "", EndWhy = why, By = by, Orders = OrdersOf(orders), GoalRev = goalRev,
         };
         Set(r, o, OutcomeWord(o, by), null, false);
@@ -415,6 +590,20 @@ public static partial class AIStepResult
         if (orphaned == null || cleared == null) return;
         orphaned.Shown = cleared.Shown; orphaned.By = cleared.By; orphaned.Orders = cleared.Orders; orphaned.Ended = cleared.Ended ?? orphaned.Ended;
         orphaned.GoalRev = cleared.GoalRev;
+        if (cleared.EndSeq > 0) orphaned.EndSeq = cleared.EndSeq;
+        if (orphaned.TimelineSeq <= 0 && cleared.TimelineSeq > 0) orphaned.TimelineSeq = cleared.TimelineSeq;
+        if (orphaned.CauseSeq <= 0 && cleared.CauseSeq > 0) orphaned.CauseSeq = cleared.CauseSeq;
+        orphaned.CountChanged = cleared.CountChanged;
+        if (cleared.Outcome == "blocked")
+        {
+            orphaned.FailToken = cleared.FailToken;
+            orphaned.DirectFailActId = cleared.DirectFailActId;
+            orphaned.HasFacilityAccessBlock = cleared.HasFacilityAccessBlock;
+            orphaned.LiveNoPath = cleared.LiveNoPath;
+            orphaned.LiveNoPathActive = cleared.LiveNoPathActive;
+            orphaned.ShownTiles = cleared.ShownTiles != null ? new List<(int x, int y)>(cleared.ShownTiles) : null;
+            orphaned.FailRefIds = cleared.FailRefIds != null ? (long[])cleared.FailRefIds.Clone() : null;
+        }
     }
 
     // The result words of every report field (the bridge's OUT_KO is the same table: memrender.mjs). cancelled by who ended it.
@@ -460,12 +649,25 @@ public static partial class AIStepResult
     // "막힘(된 칸 0/9)"
     public static string Head(StepResult r) => r == null ? "" : r.Word + (r.DoneM >= 0 ? $"(된 칸 {r.DoneN}/{r.DoneM})" : "");
 
-    // Shared formatter for WhyEnded, WhyEndedIn, and WhyEndedPointer.
-    // When answerClause is non-empty, ptrPre + answerClause + ptrPost equals the exact rendered string.
-    private static string FormatWhyEnded(StepResult r, long unixNow, string answerClause, out string ptrPre, out string ptrPost)
+    private static bool HasPhrase(string text, string phrase)
+        => !string.IsNullOrEmpty(text) && !string.IsNullOrEmpty(phrase) && text.IndexOf(phrase, StringComparison.Ordinal) >= 0;
+
+    public static string EffectiveWhat(StepResult r)
     {
-        ptrPre = "";
-        ptrPost = "";
+        if (r == null) return "";
+        string what = r.What ?? "";
+        if (r.LiveNoPathActive && !HasPhrase(what, AIFacilityNoPath.StillLiveLine))
+            return string.IsNullOrEmpty(what) ? AIFacilityNoPath.StillLiveLine : what + " · " + AIFacilityNoPath.StillLiveLine;
+        return what;
+    }
+
+    public static bool HasCompleteFailureReason(StepResult r)
+        => r != null && r.Outcome == "blocked"
+            && (!string.IsNullOrEmpty(EffectiveWhat(r)) || !string.IsNullOrEmpty(r.Basis));
+
+    // "{Word}{(된 칸 n/m)}{ · Handling}{ · 받아들임(보고 #k)} · {때} — {What}{ · Where}{ · Change}{ · 근거: Basis}" (empty parts left out)
+    public static string WhyEnded(StepResult r, long unixNow)
+    {
         if (r == null) return "";
         var head = new StringBuilder(Head(r));
         string handling = HandlingWord(r.Handling);
@@ -474,60 +676,19 @@ public static partial class AIStepResult
         string when = AIClockWords.Rel(r.Unix, unixNow);
         if (when != "") head.Append(" · ").Append(when);
 
-        string what = r.What ?? "";
+        string what = EffectiveWhat(r);
         string again = r.Nth < 2 && !string.IsNullOrEmpty(r.AgainWords) ? r.AgainWords : "";
-        var tail = new List<string>();
-        if (again != "") tail.Add(again);
-        if (!string.IsNullOrEmpty(r.Where)) tail.Add(r.Where);
-        if (!string.IsNullOrEmpty(r.Change)) tail.Add(r.Change);
-        if (!string.IsNullOrEmpty(r.Basis)) tail.Add("근거: " + r.Basis);
-
-        if (string.IsNullOrEmpty(answerClause))
-        {
-            var parts = new List<string>();
-            if (what != "") parts.Add(what);
-            parts.AddRange(tail);
-            if (parts.Count > 0) head.Append(" — ").Append(string.Join(" · ", parts));
-            return head.ToString();
-        }
-
-        head.Append(" — ");
-        if (what != "") head.Append(what).Append(" · ");
-        ptrPre = head.ToString();
-        ptrPost = tail.Count > 0 ? " · " + string.Join(" · ", tail) : "";
-        return ptrPre + answerClause + ptrPost;
+        var parts = new List<string>();
+        if (what != "") parts.Add(what);
+        if (again != "") parts.Add(again);
+        if (!string.IsNullOrEmpty(r.Where)) parts.Add(r.Where);
+        if (!string.IsNullOrEmpty(r.Change)) parts.Add(r.Change);
+        if (!string.IsNullOrEmpty(r.Basis)) parts.Add("근거: " + r.Basis);
+        if (parts.Count > 0) head.Append(" — ").Append(string.Join(" · ", parts));
+        return head.ToString();
     }
 
-    // why_ended: "{Word}{(된 칸 n/m)}{ · Handling}{ · 받아들임(보고 #k)} · {때} — {What}{ · Where}{ · Change}{ · 근거: Basis}" (empty parts left out)
-    public static string WhyEnded(StepResult r, long unixNow)
-        => FormatWhyEnded(r, unixNow, "", out _, out _);
-
-    // why_ended as a report shows it: an end an answer made has its reason after the end's own words — "까닭은 last_decision(보고 #k 답)"
-    // when lastDecisionReport (the report's last_decision) is that answer's report, else that answer's why
-    public static string WhyEndedIn(StepResult r, long unixNow, int lastDecisionReport)
-    {
-        if (r == null || r.Answer <= 0) return WhyEnded(r, unixNow);
-        string answer = r.Answer == lastDecisionReport
-            ? AnswerPointer(r.Answer)
-            : !string.IsNullOrEmpty(r.AnswerWhy) ? $"네 지난 답(보고 #{r.Answer})의 까닭: {r.AnswerWhy}" : "";
-        return FormatWhyEnded(r, unixNow, answer, out _, out _);
-    }
-
-    // the words that point to an answer's why where last_decision carries it (why_ended, plan.stopped.why, the events' order line)
-    public static string AnswerPointer(int report) => $"까닭은 last_decision(보고 #{report} 답)";
-
-    // Splits the rendered WhyEndedIn string around AnswerPointer when the pointer is actually emitted; returns 0 otherwise.
-    public static int WhyEndedPointer(StepResult r, long unixNow, int lastDecisionReport, out string ptrPre, out string ptrPost)
-    {
-        ptrPre = "";
-        ptrPost = "";
-        if (r == null || r.Answer <= 0 || r.Answer != lastDecisionReport) return 0;
-        FormatWhyEnded(r, unixNow, AnswerPointer(r.Answer), out ptrPre, out ptrPost);
-        return r.Answer;
-    }
-
-    // events: "계획 2/7단계 막힘: {단계} (된 칸 0/9)" / "목표 완료: {목표}"; detailed (a result pushed out before its report went):
-    // the reason or the completion basis after " — "
+    // Fallback event text for a step result when rendered outside structured timeline entries.
     public static string EventLine(StepResult r, bool detailed)
     {
         if (r == null) return "";
@@ -536,17 +697,9 @@ public static partial class AIStepResult
         string head = r.InPlan && r.PlanOf > 0 ? $"계획 {r.PlanAt}/{r.PlanOf}단계 {word}: {r.Shown}" : $"목표 {word}: {r.Shown}";
         if (r.DoneM >= 0) head += $" (된 칸 {r.DoneN}/{r.DoneM})";
         if (!detailed) return head;
-        string more = !string.IsNullOrEmpty(r.What) ? r.What : !string.IsNullOrEmpty(r.Where) ? r.Where : r.Basis;
+        string effWhat = EffectiveWhat(r);
+        string more = !string.IsNullOrEmpty(effWhat) ? effWhat : !string.IsNullOrEmpty(r.Where) ? r.Where : r.Basis;
         return string.IsNullOrEmpty(more) ? head : head + " — " + more;
-    }
-
-    // plan.stopped.why of a held plan: "붙잡힘 — 막힘(된 칸 0/9), 까닭은 why_ended · 같은 단계 2번째 막힘". When why_ended
-    // shows another result now, the held result in the why_ended form.
-    public static string StoppedWhy(StepResult r, bool pointsToWhyEnded, long unixNow = 0)
-    {
-        if (r == null) return "붙잡힘";
-        string body = pointsToWhyEnded ? Head(r) + ", 까닭은 why_ended" : WhyEnded(r, unixNow);
-        return HeldHead + body + (r.Path != StepPath.Unconfirmed && r.Nth >= 2 ? $" · 같은 단계 {r.Nth}번째 막힘" : "");
     }
 
     // plan.stopped.why of a plan the answer or the host let go while it was held: "버림(hold) — 막힘(된 칸 0/9)"

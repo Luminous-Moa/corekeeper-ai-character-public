@@ -101,7 +101,7 @@ public static partial class AITunnel
         private readonly bool validateOnCompletion, useShared, walkOnly, noExplosive, noFill, strictEdge, material;
         private readonly int maxFills;
         private readonly Func<int2, ObjectID, bool> closeWall;
-        private readonly Func<int2, bool> banFill;
+        private readonly Func<int2, FillKind, bool> banFill;
         private readonly Dictionary<ObjectID, bool> explosiveObj = new Dictionary<ObjectID, bool>();
         private readonly TunnelPlan plan = new TunnelPlan();
         private readonly HashSet<int2> visited = new HashSet<int2>();
@@ -132,14 +132,14 @@ public static partial class AITunnel
         public AITunnelSearch.PlanBlockKind BlockKind { get; private set; }
         public bool UnseenBlocked { get; private set; }
 
-        public PlanJob(World server, Entity player, int2 target, int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, AILegHint legHint = null, Func<int2, bool> banFill = null, bool strictEdge = false, int maxFills = -1)
+        public PlanJob(World server, Entity player, int2 target, int damageOverride = -1, bool allowEdge = false, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, AILegHint legHint = null, Func<int2, FillKind, bool> banFill = null, bool strictEdge = false, int maxFills = -1)
             : this(new PlanBatch(server, player, null, true), target, damageOverride, allowEdge, true, false, walkOnly, noExplosive, closeWall, legHint, false, banFill, strictEdge, maxFills) { }
 
         private readonly AILegHint legHint;
         internal long PathCost { get; private set; } = -1;
         public PlanBatch Batch => batch;
 
-        internal PlanJob(PlanBatch batch, int2 target, int damageOverride, bool allowEdge, bool validateOnCompletion, bool useShared, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, AILegHint legHint = null, bool noFill = false, Func<int2, bool> banFill = null, bool strictEdge = false, int maxFills = -1, bool material = false)
+        internal PlanJob(PlanBatch batch, int2 target, int damageOverride, bool allowEdge, bool validateOnCompletion, bool useShared, bool walkOnly = false, bool noExplosive = false, Func<int2, ObjectID, bool> closeWall = null, AILegHint legHint = null, bool noFill = false, Func<int2, FillKind, bool> banFill = null, bool strictEdge = false, int maxFills = -1, bool material = false)
         {
             this.legHint = legHint;
             this.material = material;
@@ -321,8 +321,7 @@ public static partial class AITunnel
                         LastToolShortRed = plan.toolShortRed;
                         LastBlockKind = BlockKind;
                         Result = found == null ? null : plan;
-                        if (noFillJob != null) FillShortResult();   // crossfill X4
-                        if (batch.FillCaps != null && validateOnCompletion && (merged == null || material) && sharedSearch == null && StaleWorth()) NoteStale();
+                        if (noFillJob != null) FillShortResult();
                         IsCompleted = true;
                         break;
                 }
@@ -402,25 +401,6 @@ public static partial class AITunnel
             noFillJob = new PlanJob(batch, target, damageOverride, allowEdge, false, false, walkOnly, noExplosive, closeWall, legHint, true, banFill, strictEdge);
             return true;
         }
-        // crossfill2 검수 I3 (HEAD 결정): the out-of-view tiles last seen blocked whose layers read walkable now (kept shut) — TUNNEL-STALE, once a target and
-        // count, with up to 12 tiles nearest the target first and their top layer: the live run sees whether they were water filled since (2-4b) or an
-        // object. Only a self-validating plan with its own target's observations,
-        // and only when it found no way or a way round (the route longer than the 4-way distance + DetourSlack); the value is the count alone
-        const int DetourSlack = 8, StaleShown = 12;
-        private bool StaleWorth() => found == null || found.Count > Math.Abs(target.x - batch.Start.x) + Math.Abs(target.y - batch.Start.y) + DetourSlack;
-        private void NoteStale()
-        {
-            var hits = new List<int2>();
-            bool why = batch.FillCaps.StaleWhy; int opened = 0;   // mapwhy (설계 4-6): the reasons and the tiles opened, said with FillCaps.StaleWhy only
-            foreach (var vt in Visited)
-                if (batch.TryFact(vt, out var vf)) { if (vf.StaleBlocked || walkOnly && vf.StaleOpen) hits.Add(vt); else if (vf.StaleOpen) opened++; }   // (검수 사소 1: a walk-only search keeps a stale-open tile shut)
-            int n = hits.Count;
-            if (n == 0) return;
-            hits.Sort((a, b) => math.distancesq((float2)a, (float2)target).CompareTo(math.distancesq((float2)b, (float2)target)));
-            var l = new List<string>(); var rd = new AITileReader(server);
-            for (int i = 0; i < hits.Count && i < StaleShown; i++) { var vt = hits[i]; rd.Read(vt, out var sc); l.Add($"({vt.x},{vt.y}):top={sc.Top.tileType}/{sc.Top.tileset}{(sc.HasWater ? ",water" : "")}{(why ? $" why={AIMapWhy.Letter(batch.TryFact(vt, out var wf) ? wf.StaleWhy : AIMapWhy.Unknown)}" : "")}"); }
-            AIPlaceGoal.LogChangedBy($"stale:{target.x},{target.y}", $"{n}", $"TUNNEL-STALE to=({target.x},{target.y}) {(found == null ? "found=no" : $"found=yes path={found.Count}")} stale={n}{(why ? $" open={opened}" : "")} at={string.Join(" ", l)}{(n > StaleShown ? $" (+{n - StaleShown})" : "")} (out of view, last seen blocked, layers walkable now: shut until seen)");
-        }
         private void FillShortResult()
         {
             var (w, p, l, need, have) = fillShort;
@@ -452,7 +432,7 @@ public static partial class AITunnel
             }
         }
         // crossfill X4 (5절): why the water / pit tiles a plan met were not fill tiles (blocks, a base, lava) — counted by FrontClassify
-        private HashSet<(int x, int y)> frontOverGround, frontStale;   // crossfill2 D1: the far-leg facts' water over ground / remembered-blocked tiles (FrontClassify asks a tile more than once: a set)
+        private HashSet<(int x, int y)> frontOverGround;
         private Dictionary<string, int> fillWhy { get => fs?.why; set => (fs ?? (fs = new FillSide())).why = value; }
         private void NoteFillWhy(int x, int y, FillKind k)
         {
@@ -490,7 +470,7 @@ public static partial class AITunnel
             var fj = frontJob;
             if (!fj.Result.Found && !frontSecond && fd2 != null)
             {
-                frontSecond = true; frontToolShortExample = ObjectID.None; frontOverGround = null; frontStale = null;   // 검수 L5: pass 2 names its own example
+                frontSecond = true; frontToolShortExample = ObjectID.None; frontOverGround = null;
                 frontJob = new AIWindowLeg.FrontJob((batch.Start.x, batch.Start.y), batch.WinLo, batch.WinHi, (target.x, target.y), fd2, fp2, legHint, ClassifyFn);
                 return false;
             }
@@ -499,9 +479,9 @@ public static partial class AITunnel
             plan.frontWordsShape = AIWindowLeg.BlockWordsShape(fj.Facts, plan.toolShortSeen, frontToolShortExample == ObjectID.None ? "" : frontToolShortExample.ToString(), plan.damage);
             if (batch.FillCaps != null)
             {
-                int og = frontOverGround?.Count ?? 0, st = frontStale?.Count ?? 0;
-                plan.frontWords = FillFrontWords(plan.frontWords, fj.Facts, og, st);
-                plan.frontWordsShape = FillFrontWordsShape(plan.frontWordsShape, fj.Facts, og, st);
+                int og = frontOverGround?.Count ?? 0;
+                plan.frontWords = FillFrontWords(plan.frontWords, fj.Facts, og);
+                plan.frontWordsShape = FillFrontWordsShape(plan.frontWordsShape, fj.Facts, og);
             }
             // farleg F1: a front gate is the leg — a far target's (D1), or an inside target's whose side is unseen ground (D5)
             if (fj.Result.Found && fj.Route != null && fj.Route.Count > 0 && (!oldInside || fj.Result.Unseen))   // 검수 M1: D5 by the gate's own fact (unseen ground next to it), not the window's count
@@ -531,7 +511,7 @@ public static partial class AITunnel
             if (found != null && plan.partial) { plan.noCloser = true; plan.oldAway = AITrip.Dist((plan.gate.x, plan.gate.y), (target.x, target.y)) > fj.StartH; }   // 검수 M5: "away" said only when it is
             return true;
         }
-        private string FillFrontWords(string words, AIWindowLeg.Facts f, int overGround, int stale)
+        private string FillFrontWords(string words, AIWindowLeg.Facts f, int overGround)
         {
             if (f.Water > 0)
             {
@@ -542,16 +522,9 @@ public static partial class AITunnel
                 if (overGround > 0) w.Add($"목표 쪽 바닥 위 물 {overGround}칸(지나갈 수 없고 메우면 벽이 섬)");
                 words = words.Replace($"목표 쪽 물·구덩이 {f.Water}칸", string.Join("; ", w));
             }
-            if (f.Other > 0 && stale > 0)
-            {
-                var o = new List<string>(2);
-                if (f.Other - stale > 0) o.Add($"목표 쪽 막힌 칸(물체·문·닫은 벽) {f.Other - stale}칸");
-                o.Add($"목표 쪽 화면 밖에서 막힘으로 기억한 칸 {stale}칸(지금은 걷는 칸으로 읽힘 — 가서 다시 보면 열릴 수 있음)");
-                words = words.Replace($"목표 쪽 막힌 칸(물체·문·닫은 벽) {f.Other}칸", string.Join("; ", o));
-            }
             return words;
         }
-        private string FillFrontWordsShape(string words, AIWindowLeg.Facts f, int overGround, int stale)
+        private string FillFrontWordsShape(string words, AIWindowLeg.Facts f, int overGround)
         {
             if (f.Water > 0)
             {
@@ -562,13 +535,6 @@ public static partial class AITunnel
                 if (overGround > 0) w.Add("목표 쪽 바닥 위 물 #칸(지나갈 수 없고 메우면 벽이 섬)");
                 words = words.Replace("목표 쪽 물·구덩이 #칸", string.Join("; ", w));
             }
-            if (f.Other > 0 && stale > 0)
-            {
-                var o = new List<string>(2);
-                if (f.Other - stale > 0) o.Add("목표 쪽 막힌 칸(물체·문·닫은 벽) #칸");
-                o.Add("목표 쪽 화면 밖에서 막힘으로 기억한 칸 #칸(지금은 걷는 칸으로 읽힘 — 가서 다시 보면 열릴 수 있음)");
-                words = words.Replace("목표 쪽 막힌 칸(물체·문·닫은 벽) #칸", string.Join("; ", o));
-            }
             return words;
         }
         // what an unsettled tile next to the settled ground is (only tiles the search asked: no new read)
@@ -577,12 +543,12 @@ public static partial class AITunnel
             if (!batch.TryFact(new int2(x, y), out var f) || !f.Known) return AIWindowLeg.Block.Unknown;
             if (f.Wall || f.Break == PathBreak.RootTile)
             {
+                if (f.Tileset == AIMapWhy.UnknownTileset) return AIWindowLeg.Block.Unknown;
                 if (batch.CostOf(f, plan.damage) >= 0) return AIWindowLeg.Block.Other;   // a wall closed for this plan (walk only, explosive, edge, someone else's)
                 if (frontToolShortExample == ObjectID.None) frontToolShortExample = f.Object;
                 return AIWindowLeg.Block.ToolShort;
             }
-            if (!f.Walkable && (f.Break == PathBreak.None || f.Break == PathBreak.Fill)) { NoteFillWhy(x, y, f.Fill); if (f.WaterOverGround) (frontOverGround ?? (frontOverGround = new HashSet<(int x, int y)>())).Add((x, y)); return AIWindowLeg.Block.Water; }   // crossfill X2: a fill tile a plan kept closed (noFill, walk only) is water too
-            if (f.StaleBlocked || walkOnly && f.StaleOpen) (frontStale ?? (frontStale = new HashSet<(int x, int y)>())).Add((x, y));   // crossfill2 D1: a tile last seen blocked, open now (out of view) — said apart
+            if (!f.Walkable && (f.Break == PathBreak.None || f.Break == PathBreak.Fill)) { NoteFillWhy(x, y, f.Fill); if (f.WaterOverGround) (frontOverGround ?? (frontOverGround = new HashSet<(int x, int y)>())).Add((x, y)); return AIWindowLeg.Block.Water; }
             return AIWindowLeg.Block.Other;
         }
         private long RouteCost(List<(int x, int y)> route)
@@ -617,15 +583,15 @@ public static partial class AITunnel
         private int Cost(int2 t)
         {
             var f = batch.Fact(t);
-            if (walkOnly) { if (visited.Add(t) && !f.Known) unknown++; return f.Solid || f.StaleOpen ? -1 : f.Cost; }   // 검수 F1: open tiles only (mapwhy 검수 I2: a stale-open tile is no open tile)
+            if (walkOnly) { if (visited.Add(t) && !f.Known) unknown++; return f.Solid ? -1 : f.Cost; }
             int cost = batch.CostOf(f, plan.damage);   // AIPathBreak (검수 작은 것 6·7: objects by the weapon, shared by their tiles)
             if (noExplosive && f.Wall && cost >= 0 && ExplosiveObj(f.Object)) { sawExplosive = true; visited.Add(t); return -1; }   // no way through an explosive wall
             if (noFill && f.Break == PathBreak.Fill) { visited.Add(t); return -1; }   // crossfill X2 (3-3): the fill tiles closed
-            if (banFill != null && f.Break == PathBreak.Fill && cost >= 0 && banFill(t)) { visited.Add(t); return -1; }
+            if (banFill != null && f.Break == PathBreak.Fill && cost >= 0 && banFill(t, f.Fill)) { visited.Add(t); return -1; }
             if (closeWall != null && f.Wall && cost >= 0 && closeWall(t, f.Object)) { visited.Add(t); return -1; }
             if (visited.Add(t))
             {
-                if (!f.Known) unknown++;
+                if (!f.Known || ((f.Wall || f.Break == PathBreak.RootTile) && f.Tileset == AIMapWhy.UnknownTileset)) unknown++;
                 else if (f.Wall && cost < 0)
                 {
                     toolShort.Add(t);
@@ -805,7 +771,6 @@ public static partial class AITunnel
             var t = new int2(q.x, q.y);
             to.path.Add(t);
             bool known = batch.TryFact(t, out var f);
-            if (known && f.StaleOpen) to.AddStale(t);   // mapwhy: a tile guessed open (StaleCost)
             if (known && f.Solid)
             {
                 if (f.Break == PathBreak.Fill) { if (ReferenceEquals(to.fills, TunnelPlan.NoFills)) to.fills = new List<(int2, FillKind)>(); to.fills.Add((t, f.Fill)); return true; }   // crossfill X2 (B1): a fill tile apart from the walls (S10: its own list now)

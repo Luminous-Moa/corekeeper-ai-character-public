@@ -262,7 +262,7 @@ public static partial class AIMaintenance
             var memory = new AIMemory.Station { id = hit.id, tile = hit.tile, seenUnix = hit.seenUnix };
             var route = AIApproach.FirstCached(world, player, AICraft.StandTilesFor(world, player, memory), out int2 stand, out string routeWhy);
             if (route == null) { s.LastResult = $"{chosen.Where}로 가는 길 없음({routeWhy})"; return null; }
-            var move = AIApproach.WalkCandidate(stand, "기억한 정비 시설", false, $"{chosen.Where}로 가서 확인 — {AIMemory.Ago(memory.seenUnix)} 마지막 관측; 현재 보관 칸 상태 모름. 도착 뒤 분해를 다시 선택", WalkTargetKind.Maintenance); move.life = chosen; return move;
+            var move = AIApproach.WalkCandidate(stand, "기억한 정비 시설", false, WalkTargetKind.Maintenance); move.life = chosen; return move;
         }
         Entity atEntity = hit.visibleEntity;
         if (!Station(world, player, atEntity, ObjectID.SalvageAndRepairStation, out var tile, out _, out string why)) { s.LastResult = why; return null; }
@@ -289,8 +289,7 @@ public static partial class AIMaintenance
         request.Key = $"maintain:salvage:{player.Index}.{player.Version}:s{chosen.Slot}:{Identity(item)}:{atEntity.Index}.{atEntity.Version}:i{input}:{(resume ? "resume" + p.Run : "new")}:one";
         request.NormalizedKey = $"maintain:salvage:#:s#:{IdentityShape(item)}:#:i#:{(resume ? "resume#" : "new")}:one";
         chosen.OfferedCount = 1;
-        return new AICandidate { kind = "maintain", key = request.Key, entity = atEntity, tile = tile, itemId = item.objectID, itemVariation = item.variation, itemCount = 1, life = chosen, maintenance = request, progress = chosen.MatchesGoal,
-            desc = $"물건 분해 salvage — 슬롯 {chosen.Slot} {AIInventory.Text(item)}, {chosen.Where}{(resume ? $"(이미 분해대 칸 {input}에 넣어 둠; 이어서 분해)" : "")}. 되돌릴 수 없음: 이 물건이 사라지고 {ExpectText(request)}을(를) 가방으로 받음. 거리 {math.distance(observation.pos.xz, (float2)tile):F1}칸. {(resume ? "" : "분해대 빈칸에 넣기1회 뒤 ")}그 칸만 분해 요청1회; 요청 처리와 물건 사라짐·가방의 폐품 조각 증가를 구별해 확인" };
+        return new AICandidate { kind = "maintain", key = request.Key, entity = atEntity, tile = tile, itemId = item.objectID, itemVariation = item.variation, itemCount = 1, life = chosen, maintenance = request, progress = chosen.MatchesGoal };
     }
     // The goal still names this item and slot, and it is the goal this request was chosen for.
     private static bool GoalNames(MaintenanceRequest request)
@@ -530,6 +529,11 @@ public static partial class AIMaintenance
             if (keep) p.RetainSalvageInput();
             else s.Salvage = null;
         }
+        if (done && ReferenceEquals(s.SalvageEnded?.Goal, AIGoals.Goal) && p.Request != null && !string.IsNullOrEmpty(p.Request.Where))
+        {
+            string itemId = p.Request.BeforeItem.objectID != ObjectID.None ? p.Request.BeforeItem.objectID.ToString() : "";
+            AIExperience.FacilityOk(AIGoals.Goal, "salvage", itemId, p.Request.Where);
+        }
         SettledResult(s, p, outcome, ReferenceEquals(s.SalvageEnded?.Goal, AIGoals.Goal), runId); fact = result;
         return done;
     }
@@ -554,9 +558,7 @@ public static partial class AIMaintenance
         var request = new MaintenanceRequest { Mode = "salvage_return", World = world, Owner = AIAgent.Cur.Id, Player = player, PendingRun = p.Run, SourceSlot = p.Request.SourceSlot, BeforeItem = p.Current, Station = p.Request.Station, Tile = tile, Where = p.Request.Where, InputSlot = p.Request.InputSlot };
         request.Key = $"maintain:salvage_return:{player.Index}.{player.Version}:p{p.Run}";
         request.NormalizedKey = "maintain:salvage_return:#:p#";
-        float3 pos = observation != null ? observation.pos : AIBody.Pos(world, player);
-        return new AICandidate { kind = "maintain", key = request.Key, entity = request.Station, tile = tile, itemId = p.Current.objectID, itemVariation = p.Current.variation, itemCount = 1, maintenance = request, progress = false,
-            desc = $"분해대에 넣어 둔 물건 되찾기 — {request.Where} 칸 {request.InputSlot}의 {AIInventory.Text(p.Current)}을(를) 가방으로 되돌림(분해하지 않음). 지금 목표는 이 물건의 분해가 아니며, 되찾기 전에는 다른 분해를 시작할 수 없음. 거리 {math.distance(pos.xz, (float2)tile):F1}칸. 정상 이동 요청1회; 양쪽 변화로 확인" };
+        return new AICandidate { kind = "maintain", key = request.Key, entity = request.Station, tile = tile, itemId = p.Current.objectID, itemVariation = p.Current.variation, itemCount = 1, maintenance = request, progress = false };
     }
     // 분해대 되찾기 자동 (2026-11-25, 사용자 결정 "코드가 할 수 있는 간단한 일은 코드가 한다"; AIBrain.SalvTake.cs): the brain's
     // step-boundary look. The facts of the put record, the goal now (ResumesIt), the station and the bag are read here,

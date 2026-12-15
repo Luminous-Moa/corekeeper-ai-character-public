@@ -116,8 +116,8 @@ public static class UnusedFix8cRepairTests
         string brief = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
         Check(brief.Contains("gear_broken이면 수리(maintain repair: 분해 및 수리 작업대에서 폐품 조각으로)할지, 대체 장비를 마련할지(craft) 정한다") && !brief.Contains("gear_broken이면 바로 대체 장비를 마련할지 정한다"), "V2 brief.md: gear_broken — repair or a replacement (sim-repair V2)");
         // the wiring (game files, read as text)
-        string gs = BagTidyTests.Src("AIGearState.cs"), su = BagTidyTests.Src("AIShare.Unused.cs"), mt = BagTidyTests.Src("AIMaintenance.cs"), mf = BagTidyTests.Src("AIMaintenance.Facts.cs"), rg = BagTidyTests.Src("Core/AIReportGear.cs"), pr = BagTidyTests.Src("AIPlanReport.cs"), pl = BagTidyTests.Src("AIPlanner.cs");
-        Check(!gs.Contains("Repair") && pr.Contains("AIReportGear.MeField(f.Me, f.Vitals, f.Gear, Esc)") && rg.Contains("GearSummary(gear)")
+        string gs = BagTidyTests.Src("AIGearState.cs"), su = BagTidyTests.Src("AIShare.Unused.cs"), mt = BagTidyTests.Src("AIMaintenance.cs"), mf = BagTidyTests.Src("AIMaintenance.Facts.cs"), rg = BagTidyTests.Src("Core/AIReportGear.cs"), pr = BagTidyTests.Src("Core/AIReportFourZone.cs"), pl = BagTidyTests.Src("AIPlanner.cs");
+        Check(!gs.Contains("Repair") && pr.Contains("AIReportGear.MeField(input.Me, input.Vitals, input.Gear, esc)") && rg.Contains("GearSummary(gear)")
             && !pl.Contains("AIMaintenance.WithRepair(") && pl.Contains("S.Gear.TryTakeEvents(AIBrain.InCombatNow, items, out string trigger, out var evItems)")
             && !su.Contains("AIMaintenance.RepairWords(") && mf.Contains("RepairCostOf(server, player, item, slot, p.Max, liveStation, stTile, out _)"),
             "중-3 wiring: AIGearState.Read fills nothing; report render reads one RepairStationSnapshot in Gather/GearFactsGather; TickGear stores events only");
@@ -152,16 +152,20 @@ public static class UnusedFix8cRepairTests
         var pn = AIRepairFacts.PlanScrap(new List<AIRepairFacts.ScrapChest> { chests[2] }, 3, -80, 33, -75, 30);
         Check(pn.TakeKey == "" && pn.Take == 0 && pn.Still == 3 && pn.Total == 0, "나 a chest it may not take from (another member's share, reserved — ShareTakeCap 0): not taken");
         Check(AIRepairFacts.PlanScrap(chests, 0, 0, 0, 0, 0).Take == 0, "나 not short: no take");
-        Check(mt.Contains("var fetch = ScrapFetch(world, player, observation, currentKey, request, tile, out string still);") && mt.Contains("if (why != null && chosen.Mode == \"repair\")")
-            && mt.Contains("int may = AIInventory.ShareTakeCap(m.tile, ObjectID.ScrapPart, seen, seen);") && mt.Contains("AIInventoryMenu.IdleTakeRow(world, player, observation, ObjectID.ScrapPart, take, c.Key, currentKey, customHead: AIRepairFacts.FetchWords(take, c.Key, shortBy))")
-            && mt.Contains("if (still != \"\") why += \"; \" + still;") && mt.Contains("AIReportGear.ShortageHint(chosen.Mode, scrapShort)"),
+        Check(mt.Contains("var fetch = ScrapFetch(world, player, observation, currentKey, request, tile, out string words);") && mt.Contains("if (why != null && chosen.Mode == \"repair\")")
+            && mt.Contains("int may = AIInventory.ShareTakeCap(m.tile, ObjectID.ScrapPart, seen, seen);") && mt.Contains("AIInventoryMenu.IdleTakeRow(world, player, observation, ObjectID.ScrapPart, take, c.Key, currentKey);")
+            && mt.Contains("if (words != \"\") why += \"; \" + words;") && mt.Contains("AIReportGear.ShortageHint(chosen.Mode, scrapShort)"),
             "나 wiring: repair only (upgrade as before); the known chests seen holding ScrapPart, what ShareTakeCap lets it take, the chest take errand with no goal; still short: the stop with ShortageHint");
         // 재검수 하-a1 · 하-a2 · 하-a3
         Check(pe.Order.Count == 2 && pe.Order[0].Key == "chest:-79,33" && pe.Order[1].Key == "chest:-70,30" && pn.Order.Count == 0, "하-a2 the chests it may take from, in order (beside the station first; a chest it may not take from out) — the next one is tried when no row is made for the first");
-        Check(AIRepairFacts.FetchWords(4, "chest:-79,33", 4) + "상자 chest:-79,33에서 ScrapPart 4개 꺼내기" == "수리에 쓸 폐품 조각 4개를 공용 상자 chest:-79,33에서 꺼냄(가방에 4개 더 필요) — 상자 chest:-79,33에서 ScrapPart 4개 꺼내기"
-            && !mt.Contains("WithoutIdleHead")
-            && BagTidyTests.Src("AIInventoryMenu.cs").Contains("leaf.desc = (customHead ?? \"대기 중 정리(제자리 아닌 물건을 용도 상자로 옮기려고 꺼냄) — \") + leaf.desc;"), "하-a1 the repair take row passes customHead directly to IdleTakeRow without attaching/stripping the idle sort head");
-        Check(AIRepairFacts.StillShortWords(4, 0) == "공용 상자에서 꺼낼 수 있는 폐품 조각 0개, 그 뒤에도 4개 모자람" && mt.Contains("foreach (var c in plan.Order)") && mt.Contains("still = AIRepairFacts.StillShortWords(firstShortBy, 0);"),
+        // the shortage line's fetch words: the head alone (no trailing " — "), its count the row's own (what IdleTakeRow lets it take)
+        Check(AIRepairFacts.FetchWords(4, "chest:-79,33", 4) == "수리에 쓸 폐품 조각 4개를 공용 상자 chest:-79,33에서 꺼냄(가방에 4개 더 필요)"
+            && AIRepairFacts.FetchWords(3, "chest:-79,33", 4) == "수리에 쓸 폐품 조각 3개를 공용 상자 chest:-79,33에서 꺼냄(가방에 4개 더 필요)"
+            && !mt.Contains("WithoutIdleHead") && !mt.Contains("fetch.desc") && !BagTidyTests.Src("AIInventoryMenu.cs").Contains("customHead")
+            && mt.Contains("words = AIRepairFacts.FetchWords(row.itemCount, c.Key, shortBy);")
+            && mt.Contains("{why} — {words}\", null); return fetch; }") && mt.Contains("{missWhy} — {words}\", null);"),
+            "하-a1 the repair take row's shortage words are made after the row (its own count, no idle sort head, no trailing dash) and both callers say them");
+        Check(AIRepairFacts.StillShortWords(4, 0) == "공용 상자에서 꺼낼 수 있는 폐품 조각 0개, 그 뒤에도 4개 모자람" && mt.Contains("foreach (var c in plan.Order)") && mt.Contains("words = AIRepairFacts.StillShortWords(firstShortBy, 0);"),
             "하-a2 no chest could be used: what stays short is all of it (not 'N개, 그 뒤에도 0개')");
         Check(AIRepairFacts.KeepFor(true, "repair", true, 4) == 4 && AIRepairFacts.KeepFor(true, "upgrade", true, 4) == 0 && AIRepairFacts.KeepFor(false, "repair", true, 4) == 0 && AIRepairFacts.KeepFor(true, "repair", false, 4) == 0 && AIRepairFacts.KeepFor(true, "repair", true, -1) == 0,
             "하-a3 tidy keeps the ScrapPart only for the open repair goal it was read under (not upgrade, not another goal, not an old revision)");

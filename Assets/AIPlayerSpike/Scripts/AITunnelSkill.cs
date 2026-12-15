@@ -73,18 +73,10 @@ public class TunnelSkill : AISkill
     private readonly HashSet<int2> _banned = new HashSet<int2>();
     private int _crossFilled; private string _banWhy, _banWhyShape;
     // Banned fill tiles and failed fill kinds for this walk, passed separately from CloseWall.
-    private Func<int2, bool> BanFillNow => (_banned.Count > 0 || _kindFails.AnyOff)
-        ? (Func<int2, bool>)(p => _banned.Contains(p) || _kindFails.AnyOff && _kindFails.Off(KindAt(p)))
+    private Func<int2, FillKind, bool> BanFillNow => (_banned.Count > 0 || _kindFails.AnyOff)
+        ? (Func<int2, FillKind, bool>)((p, k) => _banned.Contains(p) || _kindFails.AnyOff && _kindFails.Off(k))
         : null;
-    // 검수 I3 (나): the kinds this walk failed twice — every fill tile of such a kind closed (the tile's kind read now; one reader a frame)
     private readonly AIFillCross.KindFails _kindFails = new AIFillCross.KindFails();
-    private World _banServer; private AITileReader _kindTr; private int _kindTrFrame = -1;
-    private FillKind KindAt(int2 p)
-    {
-        if (_banServer == null) return FillKind.None;
-        int f = Time.frameCount; if (_kindTr == null || f != _kindTrFrame) { _kindTr = new AITileReader(_banServer); _kindTrFrame = f; }
-        _kindTr.Read(p, out var c); return AIPlaceSpot.FillKindOf(c);
-    }
     private ObjectID _childObj, _fillBlock; private bool _childMine;
     private bool _initAllowEdge; private List<int2> _initEdgeOk;
     private string _who = "";
@@ -220,7 +212,7 @@ public class TunnelSkill : AISkill
         if (plan == null) { Status = SkillStatus.Failed; Reason = NoteWalk(WalkFailWords.Of("", why + FillWhyText, null, null, "", NavFail.None, null, "", (_lastPlanShape ?? why) + FillWhyShape)); return false; }
         _firstWalls = plan.walls.Count;
         Facts.Add($"target={_what} ({_target.x},{_target.y}) wall={_targetIsWall}; plan: path {plan.path.Count} tiles, walls {plan.walls.Count} [{plan.WallSummary()}], est hits {plan.totalHits}, damage {plan.damage} ({plan.damageNote}), tool-short walls avoided {plan.toolShortSeen}");
-        AIPlayerSpikeMod.Log($"SKILL 파들어가기: plan to {_what} ({_target.x},{_target.y}): path {plan.path.Count}, walls {plan.walls.Count} [{plan.WallSummary()}], hits {plan.totalHits}, damage {plan.damage} ({plan.damageNote}), tool-short {plan.toolShortSeen}{(plan.fills.Count > 0 ? $", fill tiles {plan.fills.Count}" : "")}{(plan.staleOpen > 0 ? $", stale-open tiles {plan.staleOpen}" : "")}");
+        AIPlayerSpikeMod.Log($"SKILL 파들어가기: plan to {_what} ({_target.x},{_target.y}): path {plan.path.Count}, walls {plan.walls.Count} [{plan.WallSummary()}], hits {plan.totalHits}, damage {plan.damage} ({plan.damageNote}), tool-short {plan.toolShortSeen}{(plan.fills.Count > 0 ? $", fill tiles {plan.fills.Count}" : "")}");
         return NextStep(server, player, now, plan);
     }
 
@@ -367,16 +359,14 @@ public class TunnelSkill : AISkill
         var left = new HashSet<int2>(p.path);
         var wallAt = new HashSet<int2>();
         foreach (var w in _plan.walls) if (left.Contains(w.p)) { p.walls.Add(w); wallAt.Add(w.p); p.totalHits += w.hits; if (_plan.breaks.TryGetValue(w.p, out var b)) p.breaks[w.p] = b; }
-        foreach (var f in _plan.fills) if (left.Contains(f.p)) return false;   // crossfill X3: a rest with a fill tile is planned again (the fill child starts from a plan)
-        foreach (var st in _plan.StaleTiles) if (left.Contains(st)) return false;   // mapwhy 검수 사소 2: a rest with a stale-open tile too (as before, without a 'blocked now' line for a tile not seen yet)
-        // 검수 3 M2: the rest read again now (≤ one leg's tiles) — a critter, an object put down, a wall placed or dug since the plan: the
-        // walk plans again from here (as each segment's end did before S5) instead of walking into it and failing
+        foreach (var f in _plan.fills) if (left.Contains(f.p)) return false;
         AITravel.ObserveView(server, player, true);
+        var pos = AIBody.Pos(server, player);
         var tr = new AITileReader(server);
         int bad = AITrip.RestChanged(p.path.Count,
             i => !wallAt.Contains(p.path[i]) ? AITrip.RestTile.Open : p.breaks.ContainsKey(p.path[i]) ? AITrip.RestTile.Break : AITrip.RestTile.Wall,
-            i => AITravel.KnownWalkable(p.path[i]) || AIEdge.PassDoorTile(p.path[i]) && !AIEdge.IsWalkDoorTile(p.path[i]),   // (WalkableUpTo's rule)
-            i => tr.HasWall(p.path[i], out _, out _, out _));
+            i => AITravel.KnownWalkable(p.path[i]) || AIEdge.PassDoorTile(p.path[i]) && !AIEdge.IsWalkDoorTile(p.path[i]),
+            i => AIVision.CanSee(pos, p.path[i]) ? tr.HasWall(p.path[i], out _, out _, out _) : AITravel.MapWhy(p.path[i]) == AIMapWhy.Wall);
         if (bad >= 0)
         {
             var c = p.path[bad];
@@ -548,7 +538,7 @@ public class TunnelSkill : AISkill
     private string _nextCrossFailShape;
     private bool CrossFailed(World server, Entity player, float now, int2 at, FillKind k, string why, bool cellFault, string whyShape = null)
     {
-        bool twice = _ban.Fail(at.x, at.y); _banned.Add(at); _banServer = server;
+        bool twice = _ban.Fail(at.x, at.y); _banned.Add(at);
         // 검수 I3 (나) · 재검수 R2: the tile's own faults count toward the kind and go into the member's 10-min book (a missing block, a stand
         // not reached, the aim, the 40 s: banned for this walk only)
         bool kindOff = cellFault && _kindFails.Fail(k);
@@ -694,14 +684,12 @@ public class TunnelSkill : AISkill
                 return false;
             }
         }
-        StaleSeen(server, player, plan);   // mapwhy (설계 4-6): the last plan's stale-open tiles seen since (TUNNEL-STALE-SEEN)
         _plan = plan;
         _steps++;
         _childMine = false;
-        if (plan.walls.Count == 0 && plan.fills.Count == 0)   // crossfill X3: a route with a fill tile is no open walk
+        if (plan.walls.Count == 0 && plan.fills.Count == 0)
         {
-            // (mapwhy 설계 4-2: a route over a stale-open tile is no open way yet — walked to it and seen, WalkableUpTo cuts the walk before it)
-            if (_openIsEnough && !plan.partial && plan.staleOpen == 0) { Finish(SkillStatus.Done, Summary(server, player, "길이 열림(이제 걸어서 갈 수 있음)")); return false; }   // (모드성능 S4: a first leg's open tiles are no open way to the target)
+            if (_openIsEnough && !plan.partial) { Finish(SkillStatus.Done, Summary(server, player, "길이 열림(이제 걸어서 갈 수 있음)")); return false; }
             // Long walks go in segments along the planned (known-tile) route: the game's pathfinding searches 40
             // tiles around, and each segment end is a replanning point.
             int last = Math.Min(plan.path.Count, MaxWalkSegment) - 1;
@@ -796,28 +784,6 @@ public class TunnelSkill : AISkill
             return ChildEnded(server, player, now);
         }
         return true;
-    }
-
-    // mapwhy (2026-11-25 막힘까닭 설계 4-6): the walk plans again — of the last plan's stale-open tiles (out of view, last seen blocked by a reason the
-    // layers show or by critters, walkable now: guessed open), the ones seen since: opened (the map holds them walkable now) and missed (in view and
-    // blocked — the one way a guess costs a walk, with the new reason). A line only when any was seen (no stale-open tile: none)
-    private void StaleSeen(World server, Entity player, TunnelPlan next)
-    {
-        var last = _plan;
-        if (last == null || last.staleOpen == 0 || ReferenceEquals(last, next)) return;
-        // 실기 조사(investigate-live.md 1″, 2026-11-26): record the view from where the body stands now first — the map still held the view from
-        // a few tenths of a second back while CanSee measured from here, so tiles walkable now were counted missed (on-2b (38,-33)·(39,-33))
-        AITravel.ObserveView(server, player, true);
-        var pos = AIBody.Pos(server, player);
-        int opened = 0, missed = 0; var at = new List<string>();
-        foreach (var t in last.StaleTiles)
-        {
-            byte m = AITravel.MapState(t);
-            if (m == AITravel.MapWalk) opened++;
-            else if (m == AITravel.MapBlocked && AIVision.CanSee(pos, t)) { missed++; if (at.Count < 12) at.Add($"({t.x},{t.y}):why={AIMapWhy.Letter(AITravel.MapWhy(t))}"); }
-        }
-        if (opened + missed == 0) return;
-        AIPlayerSpikeMod.Log($"TUNNEL-STALE-SEEN to=({_target.x},{_target.y}) opened={opened} missed={missed}{(at.Count > 0 ? " at=" + string.Join(" ", at) : "")} (of {last.staleOpen} stale-open tiles of the last plan)");
     }
 
     // 실기 D4 (2026-11-09): a walk step ends on a route tile the walk skill accepts, over route tiles it accepts (AITravel:

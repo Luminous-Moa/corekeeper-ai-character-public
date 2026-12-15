@@ -140,7 +140,7 @@ internal static class Program
   bool denyStarted=fwDeny.Start(world,player,0);
   var mem1=new AIWayMemory();
   var recDeny=RecordSkillEnd(mem1,me,fwDeny);
-  var gatherPickupTarget=new AIGatherTarget("pickup","pickup:9,9","CopperOre","구리 광석",blocked,Entity.Null,ObjectID.CopperOre,0,0,false,0,true);
+  var gatherPickupTarget=new AIGatherTarget("pickup","pickup:9,9","CopperOre",blocked,Entity.Null,ObjectID.CopperOre,0,0,false,0,true);
   var gatherPickup=new AIGatherRuntime().Begin(gatherPickupTarget) as TunnelSkill;
   bool gatherPickupStarted=gatherPickup!=null&&gatherPickup.Start(world,player,0);
   var fwAllow=TunnelSkill.FastWalk(blocked,"상자 근접",allowBlockedTarget:true,withNavTail:false);

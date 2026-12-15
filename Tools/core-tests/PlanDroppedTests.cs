@@ -109,24 +109,13 @@ public static class PlanDroppedTests
             && RoslynRules.HasMemberAccess(dropSnap, "S.Plan.IsHeld")
             && RoslynRules.HasMemberAccess(dropSnap, "AIPlanDropped.FromStopped") && RoslynRules.HasMemberAccess(dropSnap, "S.Plan.HeldStep"),
             "O: 1 the plan running (its step now unless Paused) · 2 a plan held at its blocked step (stopped_plan) · 3 the host's goal");
-        var part = RoslynRules.Parse("Core/AIReportGoal.cs");
-        var planPart = RoslynRules.FindMethod(part, "PlanPart");
-        bool reportOrder = RoslynRules.HasCall(rep, "AIReportGoal.PlanPart")
-            && RoslynRules.OrderOk(planPart,
-                n => RoslynRules.CallSpan(n, "g.Plan.ReportJson"),
-                n =>
-                {
-                    var lit = n.DescendantNodes().OfType<InterpolatedStringTextSyntax>()
-                        .FirstOrDefault(t => t.TextToken.ValueText.Contains("\"plan_dropped\":"));
-                    return lit == null ? -1 : lit.SpanStart;
-                },
-                n =>
-                {
-                    var lit = n.DescendantNodes().OfType<InterpolatedStringTextSyntax>()
-                        .FirstOrDefault(t => t.TextToken.ValueText.Contains("\"plan_max\":"));
-                    return lit == null ? -1 : lit.SpanStart;
-                });
-        Program.Check(reportOrder, "report: the top-level key plan_dropped right after plan, left out when there is nothing (지킬 것 11)");
+        var fz = RoslynRules.Parse("Core/AIReportFourZone.cs");
+        var renderWork = RoslynRules.FindMethod(fz, "RenderWork");
+        bool reportOrder = RoslynRules.HasCall(rep, "AIReportFourZone.Render")
+            && RoslynRules.OrderOk(renderWork,
+                n => RoslynRules.CallSpan(n, "PlanDroppedNote.RenderLiveJson"),
+                n => RoslynRules.CallSpan(n, "AIPlanQueue.RenderFourZoneJson"));
+        Program.Check(reportOrder, "report: 4-zone RenderWork passes live PlanDroppedNote into AIPlanQueue.RenderFourZoneJson");
         var rg = RoslynRules.Parse("AIReportGather.cs");
         Program.Check(RoslynRules.HasCall(pl, "S.PlanDrop.Mark") && RoslynRules.HasCall(pl, "S.PlanDrop.OwnerLive")
             && RoslynRules.HasCall(rg, "AIPlanner.DroppedMark")

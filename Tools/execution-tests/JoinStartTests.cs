@@ -39,11 +39,11 @@ internal static class JoinStartTests
             using (var body = JsonDocument.Parse(AIPlanner.LastRequestBody))
             {
                 var report = body.RootElement.GetProperty("report");
-                var events = report.GetProperty("events");
+                var events = TestExecInputs.TimelineEventTexts(report);
                 check(seen == Path.Combine(Application.persistentDataPath, "AIPlayers", "joinstart.off")
                     && AIPlanner.Auto && !AIPlanner.Cur.JoinStart.Owed && !AIPlanner.Pending
-                    && UnityWebRequest.SendCalls == 1 && report.GetProperty("trigger").GetString() == "auto_on"
-                    && events.GetArrayLength() == 1 && events[0].GetString() == AIJoinStart.Event,
+                    && UnityWebRequest.SendCalls == 1 && TestExecInputs.TriggerOf(report) == "auto_on"
+                    && events.Count == 1 && events[0] == AIJoinStart.Event,
                     "Join without a decision key sends one auto_on with the join event at the settle boundary");
             }
 
@@ -125,7 +125,7 @@ internal static class JoinStartTests
         Time.realtimeSinceStartup = 1f;
         var prep = new AIBrain.Preparation();
         prep.Candidates.Add(new AICandidate { kind = "mine", key = "mine:1,2", itemId = ObjectID.CopperOre,
-            tile = new Unity.Mathematics.int2(1, 2), progress = true, desc = "구리 광맥" });
+            tile = new Unity.Mathematics.int2(1, 2), progress = true });
         AIBrain.RunCompletePrepForTest(w, p, 1f, prep);
         bool selected = AIBrain.HasPendingChoices && AIBody.Current == null;
         AIBrain.ApplyPicksForTest(1.1f);

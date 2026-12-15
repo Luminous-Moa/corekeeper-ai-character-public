@@ -183,6 +183,10 @@ public static partial class AIBrain
                 if (w == null || !AIPlaces.Parse(w, out var r, out _) || !r.HasTile) return false;
                 dest = new int2(r.X, r.Y); label = $"내 무덤 ({r.X},{r.Y})"; return true;
             }
+            if (Goal.kind == GoalKind.Hunt)
+            {
+                return AIBossHunt.TryTarget(out dest, out label);
+            }
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("move rules: destination failed", e); }
         return false;
@@ -553,6 +557,7 @@ public static partial class AIBrain
             // how near the choice's place is to an enemy in view (the danger state leaves such places out)
             if (c.kind != "eat" && c.kind != "continue" && c.kind != "wait" && c.kind != "retreat" && c.kind != "away" && c.kind != "stop_action")
                 AIApproachRules.RowEnemies(c.hasTile, c.tile, o, P.DangerTiles, out r.EnemyDist, out r.OneHitEnemy);
+            if (moveStep == GoalKind.Hunt && r.Dest) { r.EnemyDist = -1f; r.OneHitEnemy = false; }
             rows.Add(r);
         }
         var f = new MoveRunFacts { Step = moveStep, Now = now, X = o.pos.x, Y = o.pos.z, Hp = o.health, MaxHp = o.maxHealth, Hunger = o.hunger, ReplanPending = AIPlanner.ReplanPending, HeadWalk = Math.Max(-1, headWalk), DigMode = IsDigExploreMode };
@@ -712,6 +717,7 @@ public static partial class AIBrain
                     Cause = cause,
                     Why = blockWhy,
                     WorkWay = d.Replan ? d.WorkWay : default,
+                    NoPathJudged = d.Replan && d.NoPathJudged,
                     X = ax,
                     Y = ay,
                     TargetKey = targetKey,

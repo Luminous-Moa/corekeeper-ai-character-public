@@ -12,7 +12,7 @@
 //
 // The rules of an answer's fields:
 //   standing   a list (one object alone is a list of one). {text, kind?, order_id?} adds an item: order_id is the id of a
-//              host instruction in this report (host_order / host_orders_open) — its words are copied as host_text;
+//              host instruction in this report (state.work.host_orders / goal_facts.orders) — its words are copied as host_text;
 //              without one the item is kept as written by the member itself. No new item only when one of the member's
 //              open items has the same host words and the same text. {id, state: done|drop, note?, order_id?} closes one of
 //              the member's own open items; {id, text, kind?} rewords it.
@@ -87,11 +87,30 @@ export function shapeFields(w) {
   return out;
 }
 
-// The host instructions of a report: host_order (the latest, whatever its state) and host_orders_open.
-function ordersOf(report) {
-  return [report?.host_order, ...(Array.isArray(report?.host_orders_open) ? report.host_orders_open : [])].filter(isObj);
+// The host instructions of a report: state.work.host_orders plus goal_facts.orders (which retains the latest closed order).
+function ordersOf(report, goalFacts = null) {
+  const out = [];
+  const seen = new Set();
+  const add = (o) => {
+    if (!isObj(o)) return;
+    if (o.id != null) {
+      if (seen.has(o.id)) return;
+      seen.add(o.id);
+    }
+    out.push(o);
+  };
+  if (Array.isArray(report?.state?.work?.host_orders)) {
+    for (const o of report.state.work.host_orders) add(o);
+  }
+  if (goalFacts && goalFacts.known !== false) {
+    const gfOrders = goalFacts.orders instanceof Map
+      ? [...goalFacts.orders.values()]
+      : Array.isArray(goalFacts.orders) ? goalFacts.orders : [];
+    for (const o of gfOrders) add(o);
+  }
+  return out;
 }
-const orderById = (report, id) => (id == null ? null : ordersOf(report).find((o) => o.id === id) || null);
+const orderById = (report, id, goalFacts = null) => (id == null ? null : ordersOf(report, goalFacts).find((o) => o.id === id) || null);
 
 const emptyState = (world) => ({ v: 1, world, seq: 0, members: {} });
 const memberOf = (state, id) => {
@@ -106,13 +125,14 @@ const openOf = (state, id) => (Array.isArray(state?.members?.[id]?.standing) ? s
 
 // One answer's fields applied to the state (the object is changed). fields: shapeFields(). report: this call's report as
 // the mod sent it. -> { applied: [{op, ...}], notApplied: [{what, why, text}], changed }
-export function applyFields(state, { member, fields, report = {}, hostName = '', nowSec, reportId = null }) {
+export function applyFields(state, { member, fields, report = {}, goalFacts = null, side = null, hostName = '', nowSec, reportId = null }) {
+  const gf = side?.goal ?? goalFacts;
   const applied = [], notApplied = fields.drops.map((t) => ({ what: t.split(' — ')[0], why: 'shape', text: t }));
   const at = Math.round(+nowSec || Date.now() / 1000);
   const me = memberOf(state, member);
   for (const s of fields.standing) {
     if (s.add) {
-      const o = orderById(report, s.add.orderId), hostText = o ? String(o.text || '') : '';
+      const o = orderById(report, s.add.orderId, gf), hostText = o ? String(o.text || '') : '';
       const same = hostText && me.standing.find((x) => isObj(x) && sameWords(x.host_text) === sameWords(hostText) && sameWords(x.text) === sameWords(s.add.text));
       if (same) { applied.push({ op: 'standing_same', id: same.id }); continue; }
       state.seq = (Number.isInteger(state.seq) ? state.seq : 0) + 1;
@@ -129,13 +149,13 @@ export function applyFields(state, { member, fields, report = {}, hostName = '',
       applied.push({ op: 'standing_text', id: item.id });
       continue;
     }
-    const o = orderById(report, s.orderId);
+    const o = orderById(report, s.orderId, gf);
     me.standing.splice(i, 1);
     me.closed.push({ ...item, state: s.state, note: s.note, close_host_text: o ? String(o.text || '') : '', closed_at: at });
     applied.push({ op: `standing_${s.state}`, id: item.id });
   }
   if (fields.direction) {
-    const d = fields.direction, o = orderById(report, d.orderId), cur = isObj(state.direction) ? state.direction : null;
+    const d = fields.direction, o = orderById(report, d.orderId, gf), cur = isObj(state.direction) ? state.direction : null;
     if (!o || !OPEN_STATES.has(o.state)) notApplied.push({ what: 'direction', why: 'no_open_order', text: 'direction — order_id가 이 보고의 열린 호스트 지시의 id가 아니어서 그대로 둠' });
     else if (cur && cur.by !== member && sameWords(cur.host_text) === sameWords(o.text)) applied.push({ op: 'direction_already', by: cur.by });
     else if (cur && sameWords(cur.text) === sameWords(d.text) && sameWords(cur.host_text) === sameWords(o.text)) applied.push({ op: 'direction_same' });
@@ -163,11 +183,12 @@ const kindTag = (k) => `[${KIND_KO[k] || k || '역할'}]`;
 
 // The standing items an answer would add (nothing is changed): the new ones of its standing field with the host words
 // of their order_id, without those the member already keeps open with the same host words and text.
-export function freshStanding(state, { member, answer, report = {} }) {
+export function freshStanding(state, { member, answer, report = {}, goalFacts = null, side = null }) {
   if (!isObj(answer) || answer.standing == null) return [];
+  const gf = side?.goal ?? goalFacts;
   const open = openOf(state, member);
   return shapeFields({ standing: answer.standing }).standing.filter((s) => s.add).map((s) => {
-    const o = orderById(report, s.add.orderId);
+    const o = orderById(report, s.add.orderId, gf);
     return { text: s.add.text, kind: s.add.kind, host_text: o ? String(o.text || '') : '' };
   }).filter((f) => !(f.host_text && open.some((x) => sameWords(x.host_text) === sameWords(f.host_text) && sameWords(x.text) === sameWords(f.text))));
 }
@@ -264,9 +285,9 @@ export function createLasting({ root, on = () => true, names = {}, logsDir = nul
     },
     shown(key) { notes.delete(key); checks.delete(key); },
     // role-check.mjs: the standing items this answer would add ([] when the file cannot be read: nothing would be kept)
-    fresh({ world, member, answer, report = {} }) {
+    fresh({ world, member, answer, report = {}, goalFacts = null, side = null }) {
       const r = readState(root, world);
-      return r.ok ? freshStanding(r.state, { member, answer, report }) : [];
+      return r.ok ? freshStanding(r.state, { member, answer, report, goalFacts, side }) : [];
     },
     // role-check.mjs: verdict lines for the member's next turn, shown once like the notes
     checked(key, lines) { if (lines?.length) checks.set(key, [...(checks.get(key) || []), ...lines]); },
@@ -279,10 +300,10 @@ export function createLasting({ root, on = () => true, names = {}, logsDir = nul
       if (n) writeState(root, world, r.state);
       return n;
     },
-    apply({ world, member, key = `${world}/${member}`, fields, report = {}, reportId = null, trigger = '', hostName = '', nowSec = now() / 1000, say = false }) {
+    apply({ world, member, key = `${world}/${member}`, fields, report = {}, goalFacts = null, side = null, reportId = null, trigger = '', hostName = '', nowSec = now() / 1000, say = false }) {
       const wrote = Object.keys(fields || {});
       const shaped = shapeFields(fields);
-      const line = { member, world, report_id: reportId, trigger, say: !!say, wrote: fields };
+      const line = { member, world, report_id: reportId, trigger: trigger || report?.wake?.trigger || '', say: !!say, wrote: fields };
       const tell = (list) => { if (list.length) notes.set(key, [...(notes.get(key) || []), ...list]); };
       const r = readState(root, world);
       if (!r.ok) {
@@ -291,7 +312,7 @@ export function createLasting({ root, on = () => true, names = {}, logsDir = nul
         return { wrote, applied: [], not_applied: [], error: r.error };
       }
       const state = r.state || emptyState(world);
-      const res = applyFields(state, { member, fields: shaped, report, hostName, nowSec, reportId });
+      const res = applyFields(state, { member, fields: shaped, report, goalFacts, side, hostName, nowSec, reportId });
       let error;
       if (res.changed) {
         try { writeState(root, world, state); }

@@ -5,6 +5,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 public static class ReportWorldTests
 {
@@ -20,8 +22,12 @@ public static class ReportWorldTests
         ExperienceFactsAndRender();
         FarmFieldRender();
         Wiring();
+        PeerBaseLiveBridgeAndWiring();
         Stage9bLifeValues();
         Stage9bA23TeamExclusionT8();
+        Stage9bB2BaseFurnaceV4AndN11Prime();
+        Stage9bB3BaseFurnaceSingleReadConsistency();
+        Stage9bB4SmeltUsableAndShareAlignment();
     }
 
     static void FoodAndHunger()
@@ -324,13 +330,20 @@ public static class ReportWorldTests
         string bj = AIReportWorld.BridgeJson(w, s => s);
         using var bDoc = JsonDocument.Parse(bj);
         var br = bDoc.RootElement;
+        var filteredRec = new List<ExpRecentFact>
+        {
+            new ExpRecentFact { Index = 0, WireKind = "smelt", Item = "CopperBar", Count = 4, AgoSeconds = 0, Done = true },
+        };
+        using var filteredDoc = JsonDocument.Parse(AIReportWorld.BridgeJson(w, s => s, filteredRec));
+        var filteredArr = filteredDoc.RootElement.GetProperty("experience").GetProperty("recent");
         var st0 = br.GetProperty("smelt").GetProperty("stations")[0];
         var expRec = br.GetProperty("experience").GetProperty("recent");
         string bjNoFarm = AIReportWorld.BridgeJson(new ReportWorldFacts { Farm = null, Experience = null }, s => s);
         using var noFarmDoc = JsonDocument.Parse(bjNoFarm);
         string bjIdleFarm = AIReportWorld.BridgeJson(new ReportWorldFacts { Farm = new FarmFacts { Empty = 0, EmptyAll = 5, Seeds = new List<(string, int)> { ("HeartBerrySeed", 3) } } }, s => s);
         using var idleFarmDoc = JsonDocument.Parse(bjIdleFarm);
-        Program.Check(br.GetProperty("v").GetInt32() == 3
+        Program.Check(AIReportWorld.SideV == 5 && br.GetProperty("v").GetInt32() == 5
+            && filteredArr.GetArrayLength() == 1 && filteredArr[0].GetProperty("i").GetInt32() == 0 && filteredArr[0].GetProperty("item").GetString() == "CopperBar"
             && br.GetProperty("smelt").GetProperty("has_alert").GetBoolean()
             && !br.GetProperty("smelt").GetProperty("has_overlap").GetBoolean()
             && br.GetProperty("smelt").GetProperty("has_deferred").GetBoolean()
@@ -348,12 +361,12 @@ public static class ReportWorldTests
             && expRec.GetArrayLength() == 2
             && expRec[0].GetProperty("i").GetInt32() == 1 && expRec[0].GetProperty("kind").GetString() == "maintain" && expRec[0].GetProperty("item").GetString() == "CopperMiningPick" && expRec[0].GetProperty("count").GetInt32() == 1 && expRec[0].GetProperty("ago_s").GetInt32() == 50 && !expRec[0].GetProperty("done").GetBoolean()
             && expRec[1].GetProperty("i").GetInt32() == 2 && expRec[1].GetProperty("kind").GetString() == "smelt" && expRec[1].GetProperty("item").GetString() == "CopperBar" && expRec[1].GetProperty("count").GetInt32() == 4 && expRec[1].GetProperty("ago_s").GetInt32() == 0 && expRec[1].GetProperty("done").GetBoolean()
-            && noFarmDoc.RootElement.GetProperty("v").GetInt32() == 3
+            && noFarmDoc.RootElement.GetProperty("v").GetInt32() == 5
             && !noFarmDoc.RootElement.GetProperty("farm").GetProperty("has_work").GetBoolean()
             && noFarmDoc.RootElement.GetProperty("experience").GetProperty("recent").GetArrayLength() == 0
             && !idleFarmDoc.RootElement.GetProperty("farm").GetProperty("has_work").GetBoolean()
             && AIReportWorld.BridgeJson(null, s => s) == "{\"v\":0}",
-            "RW6-13 BridgeJson v3 serializes smelt/cook/food/farm.has_work/experience.recent (skipping empty kind/item, preserving indices) and null -> {\"v\":0}");
+            "RW6-13 BridgeJson v5 serializes smelt/cook/food/farm.has_work/experience.recent (including filtered override) and null -> {\"v\":0}");
 
         Program.Check(
             !AIReportWorld.FarmHasWork(null)
@@ -738,6 +751,7 @@ public static class ReportWorldTests
     {
         string gather = Src("AIReportGather.cs");
         string report = Src("AIPlanReport.cs");
+        string fourZone = Src("Core/AIReportFourZone.cs");
         string planner = Src("AIPlanner.cs") + "\n" + Src("AIPlanner.Delivery.cs");
         string bas = Src("AIBase.cs");
         string smelt = Src("AISmelt.cs");
@@ -753,9 +767,9 @@ public static class ReportWorldTests
         paths.NoPathLive.Add((42, 3, -7));
         Program.Check(AIReportWorld.BridgeJson(paths, s => s) == prefix + "[[42,3,-7]]}"
             && wfacts.Contains("NoPathLive = f.NoPathLive"), "live path identity only on bridge side");
-        string capture = gather.Split("CaptureNoPaths(ReportFacts f)")[1].Split("private static")[0];
+        string capture = gather.Split("CaptureNoPathsAt(float3 pos, float nowT)")[1].Split("private static")[0];
         Program.Check(gather.Contains("F.NoPathLive = CaptureNoPaths(F);")
-            && capture.Contains("NowFor((tile.x, tile.y), AITravel.LoadedRoom(tile), f.NowT)")
+            && capture.Contains("NowFor((tile.x, tile.y), AITravel.LoadedRoom(tile), nowT)")
             && capture.Contains("AIWayMemory.CaptureNoPaths(mem, now)") && !capture.Contains("InRange") && !capture.Contains("AIVision"),
             "report uses the loaded body room and adds no visibility or range filter");
         int wfgAt = wfacts.IndexOf("internal static ReportWorldFacts WorldFactsGather(ReportFacts f)", StringComparison.Ordinal);
@@ -768,10 +782,11 @@ public static class ReportWorldTests
             && smelt.Contains("public static partial class AISmelt"),
             "RW6-16 AIFood.Meaning delegates to AIReportWorld.HungerMeaning, AIFood.ReportFields removed, AISmelt is partial");
         Program.Check(!gather.Contains("Enum.TryParse") && !gather.Contains("Split(':')[0]") && gather.Contains("F.World = AIReportWorldGather.WorldFactsGather(F);")
-            && report.Contains("AIReportWorld.SmeltStationsJson(f.World, team, Esc)")
+            && fourZone.Contains("AIReportWorld.SmeltStationsJson(input.World, team, esc)")
             && !report.Contains("AIBase.CanStore(") && !report.Contains("AIBase.BaseDist(") && !report.Contains("AICook.ReportFields(") && !report.Contains("AISmelt.StationsJson(")
-            && planner.Contains("\\\"world_facts\\\":{AIReportWorld.BridgeJson(built.World, AIPlanReport.EscOf)}"),
-            "RW6-17 Render direct calls and C16 removed; SmeltStationsJson receives Core TeamRenderResult; AIPlanner sends world_facts");
+            && planner.Contains("AIReportWorld.BridgeJson(built.World, AIPlanReport.EscOf, built.Exposure?.FilteredExpRecentFacts)")
+            && planner.Contains("\\\"world_facts\\\":{worldFactsJson}"),
+            "RW6-17 Render direct calls and C16 removed; SmeltStationsJson receives Core TeamRenderResult in 4-zone render; AIPlanner sends world_facts");
         Program.Check(cookFacts.Contains("AIReportWorld.SelectCookPairs(")
             && cookFacts.Contains("AIReportWorld.IsHungryForCook(cookHunger, AIFood.EatBelow, bagFoodCount)")
             && cookFacts.Contains("AIReportWorld.EvaluateCookPots("),
@@ -788,9 +803,9 @@ public static class ReportWorldTests
             && mem.Contains("AIReportWorld.MemorySummaryText(AITravel.ObservedCount, _ores.Count, _stations.Count)")
             && wfacts.Contains("f.KnownPots") && wfacts.Contains("f.MemoryStations") && wfacts.Contains("f.WorldBases") && wfacts.Contains("f.StandingBase")
             && !wfacts.Contains("f.Stations")
-            && report.Contains("AIReportStock.RenderTeam(f.Stock, Esc, out Exception teamError)")
-            && report.Contains("AIReportWorld.PlacesFields(f.World, team, slim, Esc)")
-            && report.Contains("AIReportWorld.VisiblePlayersField(f.World, team, Esc)")
+            && fourZone.Contains("AIReportStock.RenderTeam(input.Stock, esc, out Exception teamError)")
+            && fourZone.Contains("AIReportWorld.PlacesFields(input.World, team, input.Slim, esc, omitEmptyMore: true)")
+            && fourZone.Contains("AIReportWorld.VisiblePlayersField(input.World, team, esc)")
             && !report.Contains("f.TeamShown") && !report.Contains("f.TeamNames"),
             "RW6-22 Places/Experience/Avoid/Memory wiring removes ReportFields/ReportPart/AvoidReportJson, reuses Gather collections without F.Stations, shares MemorySummaryText, and delegates team exclusion/recovery to Core AIReportStock.RenderTeam");
 
@@ -821,9 +836,96 @@ public static class ReportWorldTests
             && !basePlanFarm.Contains("FarmReportPart(") && basePlanFarm.Contains("public static string FarmReportText()")
             && gather.Contains("F.FarmPlanText = AIBasePlan.FarmReportText();")
             && gather.Contains("F.FarmWaterKnown = AIFarm.KnownWaterCount;")
-            && report.Contains("AIReportWorld.FarmField(f.World, Esc)")
+            && fourZone.Contains("AIReportWorld.FarmField(input.World, esc)")
             && !report.Contains("AIFarm.ReportFields(") && !report.Contains("AIBasePlan.FarmReportPart("),
             "RW6-27 WorldFactsGather populates all FarmFacts fields from pre-captured ReportFacts without s.seedsChest or game calls, and Render delegates to AIReportWorld.FarmField");
+    }
+
+    static void PeerBaseLiveBridgeAndWiring()
+    {
+        // 1) BridgeJson v3 omits peer_base_live when null, empty, or containing only empty peers
+        var baseFacts = new ReportWorldFacts { NoPathLive = new List<(int, int, int)>() };
+        string baseline = AIReportWorld.BridgeJson(baseFacts, s => s);
+        baseFacts.PeerBaseLive = new PeerBaseLivePayload { ActiveBase = 0 };
+        string emptyPeersJson = AIReportWorld.BridgeJson(baseFacts, s => s);
+        baseFacts.PeerBaseLive.Peers["claude"] = new PeerBaseLive();
+        string emptyEntryJson = AIReportWorld.BridgeJson(baseFacts, s => s);
+        Program.Check(baseline == emptyPeersJson && baseline == emptyEntryJson && !baseline.Contains("\"peer_base_live\""),
+            "RW7-1 BridgeJson omits peer_base_live when null, empty, or all peer entries are empty");
+
+        // 2) Multi-peer serialization: Ordinal key sort, active_base, 4-tuple farm_gm (no groundId), 3-tuple farm_ns, empty sub-arrays omitted, escaping applied
+        var payload = new PeerBaseLivePayload { ActiveBase = 1 };
+        var gpt = new PeerBaseLive();
+        gpt.NoPath.Add((51, 12, -3));
+        var claude = new PeerBaseLive();
+        claude.NoPath.Add((42, 16, -1));
+        claude.FarmGm.Add((15, -6, "HeartBerry\"Seed", 0, 7));
+        claude.FarmNs.Add((14, -5, 1));
+        payload.Peers["gpt"] = gpt;
+        payload.Peers["claude"] = claude;
+        baseFacts.PeerBaseLive = payload;
+        string fullJson = AIReportWorld.BridgeJson(baseFacts, s => s.Replace("\\", "\\\\").Replace("\"", "\\\""));
+        int claudeIdx = fullJson.IndexOf("\"claude\":", StringComparison.Ordinal);
+        int gptIdx = fullJson.IndexOf("\"gpt\":", StringComparison.Ordinal);
+        using (var doc = JsonDocument.Parse(fullJson))
+        {
+            var pbl = doc.RootElement.GetProperty("peer_base_live");
+            var peers = pbl.GetProperty("peers");
+            var jc = peers.GetProperty("claude");
+            var jg = peers.GetProperty("gpt");
+            var gm0 = jc.GetProperty("farm_gm")[0];
+            var ns0 = jc.GetProperty("farm_ns")[0];
+            Program.Check(claudeIdx > 0 && gptIdx > claudeIdx
+                && pbl.GetProperty("active_base").GetInt32() == 1
+                && jc.GetProperty("no_path")[0][0].GetInt32() == 42
+                && gm0.GetArrayLength() == 4 && gm0[0].GetInt32() == 15 && gm0[1].GetInt32() == -6
+                && gm0[2].GetString() == "HeartBerry\"Seed" && gm0[3].GetInt32() == 0
+                && ns0.GetArrayLength() == 3 && ns0[0].GetInt32() == 14 && ns0[1].GetInt32() == -5 && ns0[2].GetInt32() == 1
+                && jg.GetProperty("no_path")[0][0].GetInt32() == 51
+                && !jg.TryGetProperty("farm_gm", out _) && !jg.TryGetProperty("farm_ns", out _),
+                $"RW7-2 BridgeJson serializes peer_base_live in Ordinal order with exact tuple shapes and omitted empty sub-arrays: {fullJson}");
+        }
+
+        // 3) Roslyn static wiring & Enter(peer) isolation checks for CapturePeerBaseLive, GroundAtNow, and WorldFactsGather
+        var gatherRoot = RoslynRules.Parse("AIReportGather.cs");
+        var method = RoslynRules.FindMethod(gatherRoot, "CapturePeerBaseLive", "AIReportGather");
+        string gatherSrc = Src("AIReportGather.cs");
+        string wfactsSrc = Src("AIReportWorld.Facts.cs");
+        string farmMemSrc = Src("AIFarm.Memory.cs");
+        var enterUsings = method == null
+            ? new List<UsingStatementSyntax>()
+            : method.DescendantNodes().OfType<UsingStatementSyntax>()
+                .Where(u => u.Expression != null && RoslynRules.HasCall(u.Expression, "AIAgent.Enter"))
+                .ToList();
+        var enterBody = enterUsings.Count == 1 ? enterUsings[0].Statement : null;
+        bool enterIsolated = enterBody != null
+            && RoslynRules.HasCall(enterBody, "AITravel.LoadedFor")
+            && RoslynRules.HasCall(enterBody, "AIWayMemory.CaptureBaseLive")
+            && enterBody.DescendantNodes().OfType<TryStatementSyntax>().Any()
+            && !RoslynRules.HasCall(enterBody, "AIPlayerSpikeMod.LogError")
+            && !RoslynRules.HasCall(enterBody, "AIFarm.GroundAtNow")
+            && !RoslynRules.HasCall(enterBody, "AIVision.HalfExtents")
+            && !RoslynRules.HasCall(enterBody, "AIVision.PeekHalfExtents");
+        bool methodCallsOk = method != null
+            && RoslynRules.HasCall(method, "AIPlayerSpikeMod.IsJoined")
+            && RoslynRules.HasCall(method, "AIWayLayer.Memory.LoadedMem")
+            && RoslynRules.HasCall(method, "AIShareBases.IndexAt")
+            && RoslynRules.HasCall(method, "AIVision.PeekHalfExtents")
+            && RoslynRules.HasCall(method, "AIFarm.GroundAtNow")
+            && !RoslynRules.HasCall(method, "AIFarmPlotBook.Pick")
+            && !RoslynRules.HasCall(method, "AIFarmPlotBook.MakeBaseAt")
+            && !RoslynRules.HasCall(method, "AIFarmScope.BaseAtWithFarm")
+            && !RoslynRules.HasCall(method, "File.ReadAllText")
+            && !RoslynRules.HasCall(method, "AIVision.HalfExtents");
+        int loadedMatches = Regex.Matches(gatherSrc, @"\.Loaded\(\w+, out ").Count;
+        Program.Check(methodCallsOk && enterIsolated && loadedMatches == 0
+            && gatherSrc.Contains("F.PeerBaseLive = CapturePeerBaseLive(F);")
+            && wfactsSrc.Contains("PeerBaseLive = f.PeerBaseLive")
+            && farmMemSrc.Contains("float2? halfExtents = null")
+            && farmMemSrc.Contains("AIVision.CanSee(me, t, halfExtents.Value)"),
+            "RW7-3 CapturePeerBaseLive uses AIShareBases.IndexAt & PeekHalfExtents, isolates Enter(peer) from LogError/GroundAtNow/HalfExtents, and keeps .Loaded gate clear");
+
+        PeerBaseLiveScene.Tests.Run();
     }
 
     // 9b A18: the life and nearby pieces of the world facts are source values (pot looks and avoid judgements, food sources,
@@ -1153,5 +1255,438 @@ public static class ReportWorldTests
             && ans2[1].Count == ans1[1].Count
             && resAfterFail.Hits.Count == resAfterOk.Hits.Count && resAfterFail.Hits[0].N == resAfterOk.Hits[0].N,
             "9b-A23 T8-4. Same answer StationIntentRules.Filter uses preserved ShownByKind identically after team render success or failure (budget-dropped outpost Furnace@-60,1 kept in ShownByKind, only newly added Furnace@-53,1 reduces count 2->1)");
+    }
+
+    static void Stage9bB2BaseFurnaceV4AndN11Prime()
+    {
+        var bar = new SmeltRecipe("CopperBar", "CopperOre", 5, 4f);
+        var tin = new SmeltRecipe("TinBar", "TinOre", 5, 4f);
+
+        // 1) MakeBaseStationFact preserves read-time quantities (no elapsed-time advancement), preserves quantities on blocked & timer-hidden (N11'), and distinguishes empty vs unknown.
+        var bsRead = new BoardStation { Key = "station:Furnace@1,0", Kind = "Furnace", X = 1, Y = 0, Process = true, StateKnown = true, StateMs = 900_000, InputItem = "CopperOre", InputN = 10, OutputItem = "CopperBar", OutputN = 4, Coming = 2, Left = 7f };
+        var bsBlocked = new BoardStation { Key = "station:Furnace@2,0", Kind = "Furnace", X = 2, Y = 0, Process = true, StateKnown = true, StateMs = 900_000, InputItem = "TinOre", InputN = 10, OutputItem = "CopperBar", OutputN = 3, Coming = 2, Left = -1f, Blocked = true, BlockedWhy = "출력 칸의 CopperBar 때문에 TinBar이(가) 나올 자리 없음" };
+        var bsTimerHidden = new BoardStation { Key = "station:Furnace@3,0", Kind = "Furnace", X = 3, Y = 0, Process = true, StateKnown = true, StateMs = 900_000, InputItem = "CopperOre", InputN = 15, OutputItem = "CopperBar", OutputN = 1, Coming = 3, Left = -1f, TimerHidden = true };
+        var bsEmpty = new BoardStation { Key = "station:Furnace@4,0", Kind = "Furnace", X = 4, Y = 0, Process = true, StateKnown = true, StateMs = 900_000, InputItem = "", InputN = 0, OutputItem = "", OutputN = 0, Coming = 0, Left = -1f };
+        var fRead = AIReportWorld.MakeBaseStationFact("station:Furnace@1,0", 1, 0, bsRead, bar, null, 1500, true);
+        var fBlocked = AIReportWorld.MakeBaseStationFact("station:Furnace@2,0", 2, 0, bsBlocked, tin, null, 1500, true);
+        var fHidden = AIReportWorld.MakeBaseStationFact("station:Furnace@3,0", 3, 0, bsTimerHidden, bar, null, 1500, true);
+        var fEmpty = AIReportWorld.MakeBaseStationFact("station:Furnace@4,0", 4, 0, bsEmpty, null, null, 1500, true);
+        var fUnk = AIReportWorld.MakeBaseStationFact("station:Furnace@5,0", 5, 0, null, null, null, 1500, false); // 7th/outside top 6 unknown base furnace
+        var fUnkDup = AIReportWorld.MakeBaseStationFact("station:Furnace@5,0", 5, 0, null, null, null, 1500, false); // duplicate key must be emitted only once
+        var fOutsideUnviewed = AIReportWorld.MakeStationFact("station:Furnace@90,0", 90, 0, null, null, null, 1500, true, inBase: false);
+        var fLoadOnly = new SmeltStationFact { Key = "station:Furnace@99,0", FromLoadOnly = true, Load = new SmeltLoad { Key = "station:Furnace@99,0", Output = "CopperBar", Expected = 2 }, NowUnix = 1500 };
+
+        var wf = new ReportWorldFacts
+        {
+            Unix = 1500,
+            Smelt = new SmeltStateFacts
+            {
+                CanDo = new List<SmeltCanDoStationFact>
+                {
+                    new SmeltCanDoStationFact
+                    {
+                        Key = "station:Furnace@5,0",
+                        Rows = new List<SmeltCanDoRowFact>
+                        {
+                            new SmeltCanDoRowFact { Output = "CopperBar", Recipe = bar, Bag = 10, Chests = 5, ChestScope = AIStockScope.NearKind.Smelt, InputRoom = -1, LeftNow = -1f },
+                        },
+                    },
+                },
+                Stations = new List<SmeltStationFact> { fRead, fBlocked, fHidden, fEmpty, fUnk, fUnkDup, fOutsideUnviewed, fLoadOnly },
+            },
+            NoPathLive = new List<(int, int, int)> { (77, 1, 2) },
+        };
+
+        string bj = AIReportWorld.BridgeJson(wf, s => s);
+        using var doc = JsonDocument.Parse(bj);
+        var root = doc.RootElement;
+        var stArr = root.GetProperty("smelt").GetProperty("stations");
+        int unkCount = 0;
+        bool unkTwoKeysOnly = false;
+        foreach (var el in stArr.EnumerateArray())
+        {
+            if (el.TryGetProperty("unknown", out var u) && u.GetBoolean())
+            {
+                unkCount++;
+                var propNames = el.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+                unkTwoKeysOnly = propNames.Length == 2 && propNames[0] == "key" && propNames[1] == "unknown";
+            }
+        }
+        string cdJson = AIReportWorld.SmeltCanDoJson(wf, s => s);
+        string stText = AIReportWorld.SmeltStationsJson(wf, null, s => s);
+
+        Program.Check(AIReportWorld.SideV == 5 && root.GetProperty("v").GetInt32() == 5
+            && root.GetProperty("smelt").TryGetProperty("usable", out var b2UsableEl) && b2UsableEl.ValueKind == JsonValueKind.Object && b2UsableEl.EnumerateObject().Count() == 0
+            && stArr.GetArrayLength() == 5 && unkCount == 1 && unkTwoKeysOnly
+            && fRead.OutNow == 4 && fRead.Pending == 2 && fRead.LeftSeconds == 7 && !fRead.Stalled
+            && fBlocked.OutNow == 3 && fBlocked.OutItem == "CopperBar" && fBlocked.Pending == 2 && fBlocked.PendingItem == "TinBar" && fBlocked.Stalled && fBlocked.LeftSeconds == -1
+            && fHidden.OutNow == 1 && fHidden.Pending == 3 && fHidden.Stalled && fHidden.LeftSeconds == -1
+            && fEmpty.HasView && !fEmpty.Unknown && fEmpty.OutNow == 0 && fEmpty.Pending == 0
+            && !bj.Contains("station:Furnace@90,0") && !bj.Contains("station:Furnace@99,0")
+            && root.GetProperty("no_path_live")[0][0].GetInt32() == 77
+            && cdJson.Contains("시설 칸 미확인 — 입력 여유·최대 수·남은 시간 미확인") && !cdJson.Contains("9999")
+            && stText.Contains("station:Furnace@1,0: 입력 CopperOre 10개(CopperBar 2개분), 출력 CopperBar 4개(기지 공용), 남은 약 7초, 마지막 판독 10분 0초 전")
+            && !stText.Contains("station:Furnace@5,0") && stText.Contains("station:Furnace@99,0"),
+            "9b-B2 T13+N11'. world_facts v5 emits 2-key unknown base row (deduped, pre-budget) and usable object, preserves read/blocked/timer-hidden/empty quantities, omits outside unviewed/FromLoadOnly, keeps no_path_live, and marks can_do unknown");
+    }
+
+    static void Stage9bB3BaseFurnaceSingleReadConsistency()
+    {
+        var bar = new SmeltRecipe("CopperBar", "CopperOre", 5, 4f);
+        var tin = new SmeltRecipe("TinBar", "TinOre", 5, 4f);
+        const long nowUnix = 1500;
+        const long nowMs = nowUnix * 1000L;
+
+        // 1) Base fresh read (4+2, 방금 읽음), base unloaded previous read (4+2, 300s ago -> NO elapsed advancement, 마지막 판독 5분 0초 전),
+        //    base unknown (칸 미확인), and outside-base out-of-view furnace (STILL advances elapsed time!).
+        var bsFresh = new BoardStation { Key = "station:Furnace@1,0", Kind = "Furnace", X = 1, Y = 0, Process = true, StateKnown = true, StateMs = nowMs, InputItem = "CopperOre", InputN = 10, OutputItem = "CopperBar", OutputN = 4, ComingItem = "CopperBar", Coming = 2, Left = 7f };
+        var bsUnloaded = new BoardStation { Key = "station:Furnace@2,0", Kind = "Furnace", X = 2, Y = 0, Process = true, StateKnown = true, StateMs = (nowUnix - 300) * 1000L, InputItem = "CopperOre", InputN = 10, OutputItem = "CopperBar", OutputN = 4, ComingItem = "CopperBar", Coming = 2, Left = 7f };
+        var bsBlocked = new BoardStation { Key = "station:Furnace@3,0", Kind = "Furnace", X = 3, Y = 0, Process = true, StateKnown = true, StateMs = (nowUnix - 60) * 1000L, InputItem = "TinOre", InputN = 10, OutputItem = "CopperBar", OutputN = 3, ComingItem = "TinBar", Coming = 2, Left = -1f, Blocked = true, BlockedWhy = "출력 칸의 CopperBar 때문에 TinBar이(가) 나올 자리 없음" };
+        var outView = new SmeltView { Key = "station:Furnace@80,0", Station = "Furnace", InputItem = "CopperOre", InputN = 10, OutputItem = "CopperBar", OutputN = 4, TimerLeft = 4f, Visible = false, SeenUnix = nowUnix - 300 };
+
+        var fFresh = AIReportWorld.MakeBaseStationFact(bsFresh.Key, 1, 0, bsFresh, bar, null, nowUnix, true, freshRead: true);
+        var fUnloaded = AIReportWorld.MakeBaseStationFact(bsUnloaded.Key, 2, 0, bsUnloaded, bar, null, nowUnix, true, freshRead: false);
+        var fBlocked = AIReportWorld.MakeBaseStationFact(bsBlocked.Key, 3, 0, bsBlocked, tin, null, nowUnix, true, freshRead: false);
+        var fUnknown = AIReportWorld.MakeBaseStationFact("station:Furnace@4,0", 4, 0, null, null, null, nowUnix, true, freshRead: false);
+        var fOutside = AIReportWorld.MakeStationFact(outView.Key, 80, 0, outView, bar, null, nowUnix, true, inBase: false);
+
+        var wf = new ReportWorldFacts
+        {
+            Unix = nowUnix,
+            Smelt = new SmeltStateFacts { Stations = new List<SmeltStationFact> { fFresh, fUnloaded, fBlocked, fUnknown, fOutside } },
+        };
+
+        // Recovered outside-team smelt_stations (null teamShown = team render failed) uses identical criteria: 방금 읽음 / 마지막 판독 ... 전 / 칸 미확인, while outside-base keeps estimation.
+        string recovered = AIReportWorld.SmeltStationsJson(wf, null, s => s);
+        string bj = AIReportWorld.BridgeJson(wf, s => s);
+
+        Program.Check(fFresh.FreshRead && fFresh.OutNow == 4 && fFresh.Pending == 2 && fFresh.LeftSeconds == 7
+            && !fUnloaded.FreshRead && fUnloaded.OutNow == 4 && fUnloaded.Pending == 2 && fUnloaded.LeftSeconds == 7 && !fUnloaded.DoneEst
+            && fBlocked.OutNow == 3 && fBlocked.OutItem == "CopperBar" && fBlocked.Pending == 2 && fBlocked.PendingItem == "TinBar" && fBlocked.Stalled
+            && fUnknown.Unknown && !fUnknown.HasView && fUnknown.InBase
+            && fOutside.OutNow == 6 && fOutside.Pending == 0 && fOutside.DoneEst
+            && recovered.Contains("station:Furnace@1,0: 입력 CopperOre 10개(CopperBar 2개분), 출력 CopperBar 4개(기지 공용), 남은 약 7초, 방금 읽음")
+            && recovered.Contains("station:Furnace@2,0: 입력 CopperOre 10개(CopperBar 2개분), 출력 CopperBar 4개(기지 공용), 남은 약 7초, 마지막 판독 5분 0초 전")
+            && recovered.Contains("station:Furnace@3,0: 입력 TinOre 10개(TinBar 2개분), 출력 CopperBar 3개(기지 공용), 출력이 막혀 멈춤")
+            && recovered.Contains("station:Furnace@4,0: 칸 미확인")
+            && recovered.Contains("station:Furnace@80,0: 입력 CopperOre 10개(CopperBar 2개분), 출력 CopperBar 6개(본 때 4개, 그 뒤 나왔을 것으로 추정)")
+            && bj.Contains("\"key\":\"station:Furnace@2,0\",\"pending_item\":\"CopperBar\",\"pending\":2,\"out_item\":\"CopperBar\",\"out_now\":4,\"left_s\":7,\"done_est\":false,\"stalled\":false")
+            && bj.Contains("{\"key\":\"station:Furnace@4,0\",\"unknown\":true}")
+            && bj.Contains("\"key\":\"station:Furnace@80,0\",\"pending_item\":\"\",\"pending\":0,\"out_item\":\"CopperBar\",\"out_now\":6,\"left_s\":0,\"done_est\":true,\"stalled\":false"),
+            "9b-B3 T13+T14. Base furnaces keep read-time 4+2 without elapsed advancement and render 방금 읽음 / 마지막 판독 / 칸 미확인 in recovered smelt_stations while outside-base keeps estimation");
+    }
+
+    static void Stage9bB4SmeltUsableAndShareAlignment()
+    {
+        const long nowMs = 2_000_000L;
+        const string f1 = "station:Furnace@1,0";
+        const string f2 = "station:Furnace@2,0";
+        const string fOut = "station:Furnace@90,90";
+        var bar = new SmeltRecipe("CopperBar", "CopperOre", 5, 4f);
+        var tin = new SmeltRecipe("TinBar", "TinOre", 5, 4f);
+
+        static SmeltOrderSignal HoldSig(string member, string station, string output, bool here = false)
+        {
+            var s = new SmeltOrderSignal { Member = member };
+            s.Holds.Add(SmeltOrderBook.KeyOf(station, output));
+            s.Keep.Add(output);
+            if (here) s.Here = SmeltOrderBook.KeyOf(station, output);
+            return s;
+        }
+
+        // 1) K-5 core scenarios on one base furnace (4 out + 2 pending):
+        //    - Colleague valid share 3 out + 1 pending (Away & Here) -> usable [1,1] + team.shared match
+        //    - Colleague turns Public -> usable [4,2] + team.shared match (stale published Backed replaced!)
+        //    - All 4+2 colleague valid -> usable [0,0] (0 pair included!)
+        //    - Colleague Withdraw (Gone -> Public) and Rejoin (Away again)
+        {
+            var reg = new ShareRegistry();
+            reg.Publish(new SharePublish { Member = "Claude", Index = 0, Source = "llm:claude#1" }, nowMs);
+            reg.Publish(new SharePublish
+            {
+                Member = "Gemini", Index = 1, Source = "llm:gemini#1",
+                Backed = new List<ShareBacked> { new ShareBacked { Item = "CopperBar", Where = f1, Count = 4, Now = 3 } },
+            }, nowMs);
+            var order = new SmeltOrderBook();
+            // Put order on 4+2 furnace: Claude put 1 first, Gemini put 4 next -> Gemini holds 3 out + 1 pending, Claude usable [1, 1] (Mine 1 out + Public 1 pending).
+            order.NotePut("Claude", f1, "CopperBar", "CopperOre", 1, nowMs - 6000, per: 5);
+            order.NotePut("Gemini", f1, "CopperBar", "CopperOre", 4, nowMs - 5000, per: 5);
+            order.Signals["Claude"] = HoldSig("Claude", f1, "CopperBar", here: false);
+            order.Signals["Gemini"] = HoldSig("Gemini", f1, "CopperBar", here: false);
+
+            var stList = new List<ReportSmeltStation> { new ReportSmeltStation(f1, true, "CopperBar", 4, "CopperBar", 2) };
+            Func<SmeltOrderEntry, SmeltLineState> stateOf = e => order.StateOf(e, m => reg.Get(m) != null);
+
+            var uAway = AIShareClaims.ComputeReportSmeltUsable(reg, null, stList, "Claude", nowMs, true, order, stateOf);
+            var evAway = AIShareClaims.EvaluateReportItemShare(reg, null, stList, "Claude", "CopperBar", nowMs, true, order, stateOf, includeOutsideBase: false);
+            string sharedAway = AIShareBoard.SharedText("CopperBar", evAway.Count, evAway.Stock.Detail,
+                string.Join(", ", evAway.OtherStationBacked.ConvertAll(x => $"{x.Member}가 넣은 것 {x.Count}")), 0);
+
+            order.Signals["Gemini"] = HoldSig("Gemini", f1, "CopperBar", here: true);
+            var uHere = AIShareClaims.ComputeReportSmeltUsable(reg, null, stList, "Claude", nowMs, true, order, stateOf);
+
+            // Turn Public (signal removed while Registry still holds stale published Backed=4 -> MUST replace stale Backed!)
+            order.Signals.Remove("Gemini");
+            var uPub = AIShareClaims.ComputeReportSmeltUsable(reg, null, stList, "Claude", nowMs, true, order, stateOf);
+            var evPub = AIShareClaims.EvaluateReportItemShare(reg, null, stList, "Claude", "CopperBar", nowMs, true, order, stateOf, includeOutsideBase: false);
+            string sharedPub = AIShareBoard.SharedText("CopperBar", evPub.Count, evPub.Stock.Detail,
+                string.Join(", ", evPub.OtherStationBacked.ConvertAll(x => $"{x.Member}가 넣은 것 {x.Count}")), 0);
+
+            // All 6 colleague valid -> [0,0]
+            var orderAll = new SmeltOrderBook();
+            orderAll.NotePut("Gemini", f1, "CopperBar", "CopperOre", 6, nowMs - 2000, per: 5);
+            orderAll.Signals["Gemini"] = HoldSig("Gemini", f1, "CopperBar", here: false);
+            Func<SmeltOrderEntry, SmeltLineState> stateAll = e => orderAll.StateOf(e, m => reg.Get(m) != null);
+            var uAllOther = AIShareClaims.ComputeReportSmeltUsable(reg, null, stList, "Claude", nowMs, true, orderAll, stateAll);
+
+            // Withdraw (Gone -> Public [4,2]) then Rejoin (Away -> [0,0])
+            orderAll.Withdraw("Gemini");
+            var uWithdrawn = AIShareClaims.ComputeReportSmeltUsable(reg, null, stList, "Claude", nowMs, true, orderAll, stateAll);
+            orderAll.Rejoin("Gemini", null, null);
+            orderAll.Signals["Gemini"] = HoldSig("Gemini", f1, "CopperBar", here: false);
+            var uRejoined = AIShareClaims.ComputeReportSmeltUsable(reg, null, stList, "Claude", nowMs, true, orderAll, stateAll);
+
+            // Unloaded base furnace (FreshRead=false, last read 4+2) yields identical usable [1,1]
+            var bsUnl = new BoardStation { Key = f1, Kind = "Furnace", X = 1, Y = 0, Process = true, StateKnown = true, StateMs = nowMs - 180_000, InputItem = "CopperOre", InputN = 10, OutputItem = "CopperBar", OutputN = 4, ComingItem = "CopperBar", Coming = 2, Left = 7f };
+            var fUnl = AIReportWorld.MakeBaseStationFact(f1, 1, 0, bsUnl, bar, null, nowMs / 1000, true, freshRead: false);
+            var fUnk = AIReportWorld.MakeBaseStationFact(f2, 2, 0, null, null, null, nowMs / 1000, true, freshRead: false);
+            order.Signals["Gemini"] = HoldSig("Gemini", f1, "CopperBar", here: false);
+            var uUnl = AIShareClaims.ComputeReportSmeltUsable(reg, null, AIShareClaims.StationsFromFacts(new List<SmeltStationFact> { fUnl, fUnk }), "Claude", nowMs, true, order, stateOf);
+            string bjK5 = AIReportWorld.BridgeJson(new ReportWorldFacts { Unix = nowMs / 1000, Smelt = new SmeltStateFacts { Stations = new List<SmeltStationFact> { fUnl, fUnk }, Usable = uUnl } }, s => s);
+
+            Program.Check(
+                uAway["CopperBar"].Out == 1 && uAway["CopperBar"].Pending == 1
+                && uHere["CopperBar"].Out == 1 && uHere["CopperBar"].Pending == 1
+                && sharedAway.Contains("남의 몫: Gemini가 넣은 것 4") && sharedAway.Contains("내가 쓸 수 있는 수 지금 1·다 나오면 2")
+                && uPub["CopperBar"].Out == 4 && uPub["CopperBar"].Pending == 2
+                && !sharedPub.Contains("Gemini가 넣은 것") && sharedPub.Contains("내가 쓸 수 있는 수 지금 4·다 나오면 6")
+                && uAllOther["CopperBar"].Out == 0 && uAllOther["CopperBar"].Pending == 0
+                && uWithdrawn["CopperBar"].Out == 4 && uWithdrawn["CopperBar"].Pending == 2
+                && uRejoined["CopperBar"].Out == 0 && uRejoined["CopperBar"].Pending == 0
+                && uUnl["CopperBar"].Out == 1 && uUnl["CopperBar"].Pending == 1
+                && bjK5.Contains("\"usable\":{\"CopperBar\":[1,1]}"),
+                "9b-B4 T15-1. K-5 scenarios (Away/Here [1,1], Public [4,2], all-other [0,0], Withdraw/Rejoin, unloaded+unknown parity, team.shared alignment)");
+        }
+
+        // 2) Multi-furnace pool spent ONCE (zero reuse), different out vs pending items, chest free overlap, my backed share protected from earlier claims, InFlight & Owed surplus excluded
+        {
+            var reg = new ShareRegistry();
+            reg.Publish(new SharePublish
+            {
+                Member = "Gemini", Index = 0, Source = "llm:gemini#1",
+                Claims = new List<ShareClaim> { new ShareClaim { Item = "CopperBar", Count = 6 } },
+            }, nowMs - 10_000);
+            reg.Publish(new SharePublish { Member = "Claude", Index = 1, Source = "llm:claude#1" }, nowMs);
+            var order = new SmeltOrderBook();
+            Func<SmeltOrderEntry, SmeltLineState> stateOf = e => order.StateOf(e, m => reg.Get(m) != null);
+
+            // Two furnaces with CopperBar (4+2 each = 8+4 total), earlier claim 6 -> usable total MUST be 6 ([2,4]), zero reuse across furnaces!
+            var twoF = new List<ReportSmeltStation>
+            {
+                new ReportSmeltStation(f1, true, "CopperBar", 4, "CopperBar", 2),
+                new ReportSmeltStation(f2, true, "CopperBar", 4, "CopperBar", 2),
+            };
+            var uTwo = AIShareClaims.ComputeReportSmeltUsable(reg, null, twoF, "Claude", nowMs, true, order, stateOf);
+
+            // Chest overlap: chest holds 4 free CopperBar, furnace holds 4 public output, earlier claim = 2 -> real total usable 6, chest covers 4 so furnace usable MUST be [2,0] (not [4,0]!)
+            var regCh = new ShareRegistry();
+            regCh.Publish(new SharePublish { Member = "Gemini", Index = 0, Source = "llm:g#1", Claims = new List<ShareClaim> { new ShareClaim { Item = "CopperBar", Count = 2 } } }, nowMs - 5000);
+            regCh.Publish(new SharePublish { Member = "Claude", Index = 1, Source = "llm:c#1" }, nowMs);
+            var boardCh = new ShareBoard();
+            boardCh.PutChest(new BoardChest { Key = "chest:InventoryChest@0,0", X = 0, Y = 0, Opened = true, Items = new Dictionary<string, int> { ["CopperBar"] = 4 } });
+            var oneF = new List<ReportSmeltStation> { new ReportSmeltStation(f1, true, "CopperBar", 4, "", 0) };
+            var uOverlap = AIShareClaims.ComputeReportSmeltUsable(regCh, it => boardCh.ChestStockOf(it, (x, y) => true), oneF, "Claude", nowMs, true, order, e => order.StateOf(e, m => regCh.Get(m) != null));
+
+            // Different output (CopperBar 3) vs pending (TinBar 2 from 10 TinOre, PerOutput=5): result counts only, separated by item
+            var bsDiff = new BoardStation { Key = f1, Kind = "Furnace", X = 1, Y = 0, Process = true, StateKnown = true, StateMs = nowMs, InputItem = "TinOre", InputN = 10, OutputItem = "CopperBar", OutputN = 3, ComingItem = "TinBar", Coming = 2, Left = -1f, Blocked = true };
+            var fDiff = AIReportWorld.MakeBaseStationFact(f1, 1, 0, bsDiff, tin, null, nowMs / 1000, true, freshRead: true);
+            var uDiff = AIShareClaims.ComputeReportSmeltUsable(null, null, AIShareClaims.StationsFromFacts(new List<SmeltStationFact> { fDiff }), "Claude", nowMs, true, order, stateOf);
+
+            // My backed share (2 out + 1 pending) MUST NOT be reduced by colleague's earlier priority claim (5)
+            var orderMine = new SmeltOrderBook();
+            orderMine.NotePut("Claude", f1, "CopperBar", "CopperOre", 3, nowMs - 4000, per: 5);
+            orderMine.Signals["Claude"] = HoldSig("Claude", f1, "CopperBar");
+            var regPrio = new ShareRegistry();
+            regPrio.Publish(new SharePublish { Member = "Gemini", Index = 0, Source = "llm:g#1", Claims = new List<ShareClaim> { new ShareClaim { Item = "CopperBar", Count = 5 } } }, nowMs - 8000);
+            regPrio.Publish(new SharePublish { Member = "Claude", Index = 1, Source = "llm:c#1" }, nowMs);
+            // Also add owed surplus in Gemini's bag (3) -> MUST NOT enter furnace usable!
+            regPrio.AddOwed("Gemini", "CopperBar", 3, "", "chest:0,0", "surplus", nowMs);
+            var stMine = new List<ReportSmeltStation> { new ReportSmeltStation(f1, true, "CopperBar", 2, "CopperBar", 2) };
+            var uMineProt = AIShareClaims.ComputeReportSmeltUsable(regPrio, null, stMine, "Claude", nowMs, true, orderMine, e => orderMine.StateOf(e, m => regPrio.Get(m) != null));
+
+            // InFlight take of 1 from colleague's 3-bar line at 4-bar output -> colleague holds 2 + 1 in-flight = 3, usable out = 1 (no double subtraction!)
+            var regFly = new ShareRegistry();
+            regFly.Publish(new SharePublish { Member = "Claude", Index = 0, Source = "llm:c#1" }, nowMs);
+            regFly.Publish(new SharePublish { Member = "Gemini", Index = 1, Source = "llm:g#1" }, nowMs);
+            regFly.NoteSent("Gemini", "CopperBar", f1, 1, nowMs);
+            var orderFly = new SmeltOrderBook();
+            orderFly.NotePut("Gemini", f1, "CopperBar", "CopperOre", 3, nowMs - 3000, per: 5);
+            orderFly.Signals["Gemini"] = HoldSig("Gemini", f1, "CopperBar");
+            var uFly = AIShareClaims.ComputeReportSmeltUsable(regFly, null, oneF, "Claude", nowMs, true, orderFly, e => orderFly.StateOf(e, m => regFly.Get(m) != null));
+
+            // P9B2-7 #1: Owed chest-transit surplus MUST NOT inflate furnace public coming share when colleague has priority claim!
+            // Chest=0, StationNow=0, StationComing=2 (public), Gemini earlier claim=2, Gemini carrying unattributed surplus=2 -> furnace usable MUST stay [0,0]!
+            var regOwed = new ShareRegistry();
+            regOwed.Publish(new SharePublish { Member = "Gemini", Index = 0, Source = "llm:g#1", Claims = new List<ShareClaim> { new ShareClaim { Item = "CopperBar", Count = 2 } } }, nowMs - 8000);
+            regOwed.Publish(new SharePublish { Member = "Claude", Index = 1, Source = "llm:c#1" }, nowMs);
+            regOwed.AddOwed("Gemini", "CopperBar", 2, "", "chest:0,0", "surplus", nowMs);
+            var stOwed = new List<ReportSmeltStation> { new ReportSmeltStation(f1, true, "", 0, "CopperBar", 2) };
+            var uOwed = AIShareClaims.ComputeReportSmeltUsable(regOwed, null, stOwed, "Claude", nowMs, true, new SmeltOrderBook(), _ => SmeltLineState.Public);
+
+            Program.Check(
+                uTwo["CopperBar"].Out == 2 && uTwo["CopperBar"].Pending == 4
+                && uOverlap["CopperBar"].Out == 2 && uOverlap["CopperBar"].Pending == 0
+                && uDiff["CopperBar"].Out == 3 && uDiff["CopperBar"].Pending == 0
+                && uDiff["TinBar"].Out == 0 && uDiff["TinBar"].Pending == 2
+                && uMineProt["CopperBar"].Out == 2 && uMineProt["CopperBar"].Pending == 1
+                && uFly["CopperBar"].Out == 1 && uFly["CopperBar"].Pending == 0
+                && uOwed["CopperBar"].Out == 0 && uOwed["CopperBar"].Pending == 0,
+                "9b-B4 T15-2. Multi-furnace pool once ([2,4]), chest free overlap ([2,0]), split out/pending items, my backed protected from earlier claim, owed surplus excluded even under exact priority claim, and InFlight counted once");
+        }
+
+        // 3) SmeltOrderOn OFF: NEVER reads turned-off order book; uses BackedAt path only; Taken/Expected without PlanTakes creates NO ownership;
+        //    multi-peer attribution sum equals confirmed peer share (no evaporation when Resplit shifts coming -> now)
+        {
+            var reg = new ShareRegistry();
+            reg.Publish(new SharePublish { Member = "Claude", Index = 0, Source = "llm:c#1" }, nowMs);
+            reg.Publish(new SharePublish
+            {
+                Member = "Gemini", Index = 1, Source = "llm:g#1",
+                Backed = new List<ShareBacked> { new ShareBacked { Item = "CopperBar", Where = f1, Count = 2, Now = 2 } },
+            }, nowMs);
+            // Shadow order book says Gemini has ALL 6 — MUST be ignored when smeltOrderOn=false!
+            var shadowOrder = new SmeltOrderBook();
+            shadowOrder.NotePut("Gemini", f1, "CopperBar", "CopperOre", 6, nowMs - 5000, per: 5);
+            shadowOrder.Signals["Gemini"] = HoldSig("Gemini", f1, "CopperBar");
+            var stList = new List<ReportSmeltStation> { new ReportSmeltStation(f1, true, "CopperBar", 4, "CopperBar", 2) };
+
+            var uOff = AIShareClaims.ComputeReportSmeltUsable(reg, null, stList, "Claude", nowMs, smeltOrderOn: false, shadowOrder,
+                _ => throw new InvalidOperationException("must not read turned-off order book"),
+                putBackedOff: (k, it, o, p, ip) => (false, 0, 0));
+
+            // With earlier claim 6 and NO PlanTakes (putBackedOff returns mine=false despite load history): Claude gets [0,0], NOT ownership from load history!
+            var regOffClaim = new ShareRegistry();
+            regOffClaim.Publish(new SharePublish { Member = "Gemini", Index = 0, Source = "llm:g#1", Claims = new List<ShareClaim> { new ShareClaim { Item = "CopperBar", Count = 6 } } }, nowMs - 5000);
+            regOffClaim.Publish(new SharePublish { Member = "Claude", Index = 1, Source = "llm:c#1" }, nowMs);
+            var uNoLoadOwn = AIShareClaims.ComputeReportSmeltUsable(regOffClaim, null, stList, "Claude", nowMs, smeltOrderOn: false, null, null,
+                putBackedOff: (k, it, o, p, ip) => (false, 4, o));
+
+            // P9B2-7 #2: Multi-peer SmeltOrderOn=false with outN=2, pending=2, Peer A (0,2) + Peer B (0,2) -> Resplit yields othersNow=2, othersComing=2 (total 4);
+            // OtherStationBacked sum MUST equal 4 (not 2!), and with inProc=1 (othersNow=1, othersComing=2) sum MUST equal 3!
+            var regMulti = new ShareRegistry();
+            regMulti.Publish(new SharePublish { Member = "Claude", Index = 0, Source = "llm:c#1" }, nowMs);
+            regMulti.Publish(new SharePublish { Member = "Gemini", Index = 1, Source = "llm:g#1", Backed = new List<ShareBacked> { new ShareBacked { Item = "CopperBar", Where = f1, Count = 2, Now = 0 } } }, nowMs);
+            regMulti.Publish(new SharePublish { Member = "Grok", Index = 2, Source = "llm:k#1", Backed = new List<ShareBacked> { new ShareBacked { Item = "CopperBar", Where = f1, Count = 2, Now = 0 } } }, nowMs);
+            var stMulti = new List<ReportSmeltStation> { new ReportSmeltStation(f1, true, "CopperBar", 2, "CopperBar", 2) };
+            var evalMulti = AIShareClaims.EvaluateReportItemShare(regMulti, null, stMulti, "Claude", "CopperBar", nowMs, smeltOrderOn: false, null, null);
+            int multiSum = 0; foreach (var (_, cnt) in evalMulti.OtherStationBacked) multiSum += cnt;
+            var evalMultiTransit = AIShareClaims.EvaluateReportItemShare(regMulti, null, stMulti, "Claude", "CopperBar", nowMs, smeltOrderOn: false, null, null, peekTransit: (_, __, ___, ____) => 1);
+            int multiTransitSum = 0; foreach (var (_, cnt) in evalMultiTransit.OtherStationBacked) multiTransitSum += cnt;
+
+            Program.Check(
+                uOff["CopperBar"].Out == 2 && uOff["CopperBar"].Pending == 2
+                && uNoLoadOwn["CopperBar"].Out == 0 && uNoLoadOwn["CopperBar"].Pending == 0
+                && evalMulti.Valid && evalMulti.UsableOut == 0 && evalMulti.UsablePending == 0 && multiSum == 4 && evalMulti.Count.OthersBacked == 4
+                && evalMultiTransit.Valid && evalMultiTransit.UsableOut == 1 && evalMultiTransit.UsablePending == 0 && multiTransitSum == 3 && evalMultiTransit.Count.OthersBacked == 3,
+                "9b-B4 T15-3. SmeltOrderOn OFF uses BackedAt only, never owns from load history, and preserves full multi-peer attribution sum with and without inProc");
+        }
+
+        // 4) B4-a + P9B2-7 #3: Shared single evaluation across mixed in-base + outside-base stations (evaluatedOut aligns smelt.usable & team.shared)
+        //    and error consistency (smelt.usable omits item while evaluatedOut records Valid=false so team.shared prints 확정 못 함 instead of 0)
+        {
+            var reg = new ShareRegistry();
+            reg.Publish(new SharePublish
+            {
+                Member = "Gemini", Index = 0, Source = "llm:g#1",
+                Claims = new List<ShareClaim> { new ShareClaim { Item = "CopperBar", Count = 1 } },
+            }, nowMs - 5000);
+            reg.Publish(new SharePublish { Member = "Claude", Index = 1, Source = "llm:c#1" }, nowMs);
+            var order = new SmeltOrderBook();
+            order.NotePut("Gemini", fOut, "CopperBar", "CopperOre", 4, nowMs - 3000, per: 5);
+            order.Signals["Gemini"] = HoldSig("Gemini", fOut, "CopperBar");
+            Func<SmeltOrderEntry, SmeltLineState> stateOf = e => order.StateOf(e, m => reg.Get(m) != null);
+
+            var outOnly = new List<ReportSmeltStation> { new ReportSmeltStation(fOut, false, "CopperBar", 4, "CopperBar", 2) };
+            var uOutK1 = AIShareClaims.ComputeReportSmeltUsable(reg, null, outOnly, "Claude", nowMs, true, order, stateOf);
+            // Mixed in-base (2 out public) + eligible outside-base (4 out, 2 pending, Gemini 4 out) with Gemini earlier claim 1:
+            // Single shared evaluation yields usable [1,2] and Count.MineNow=1, MineWithComing=3, StockNow=6, Coming=2.
+            var mixedInOut = new List<ReportSmeltStation>
+            {
+                new ReportSmeltStation(f1, true, "CopperBar", 2, "", 0),
+                new ReportSmeltStation(fOut, false, "CopperBar", 4, "CopperBar", 2),
+            };
+            var mixedEvals = new Dictionary<string, ReportItemShare>(StringComparer.Ordinal);
+            var uMixed = AIShareClaims.ComputeReportSmeltUsable(reg, null, mixedInOut, "Claude", nowMs, true, order, stateOf, evaluatedOut: mixedEvals);
+            // Share calculation error (smeltOrderOn=true, order=null on base furnace): usable omits item AND evaluatedOut marks Valid=false
+            var errEvals = new Dictionary<string, ReportItemShare>(StringComparer.Ordinal);
+            var uErr = AIShareClaims.ComputeReportSmeltUsable(reg, null, new List<ReportSmeltStation> { new ReportSmeltStation(f1, true, "CopperBar", 2, "", 0) }, "Claude", nowMs, true, null, null, evaluatedOut: errEvals);
+            string errSharedLine = AIShareBoard.SharedText("CopperBar", new ShareCount { StockNow = errEvals["CopperBar"].Stock.StationNow }, errEvals["CopperBar"].Stock.Detail, "", 0, 0, shareError: !errEvals["CopperBar"].Valid);
+            Program.Check(
+                mixedEvals.TryGetValue("CopperBar", out var mEv) && mEv.Valid
+                && uMixed["CopperBar"].Out == 1 && uMixed["CopperBar"].Pending == 2
+                && mEv.Count.StockNow == 6 && mEv.Count.Coming == 2 && mEv.Count.MineNow == 1 && mEv.Count.MineWithComing == 3
+                && !uErr.ContainsKey("CopperBar") && errEvals.TryGetValue("CopperBar", out var eEv) && !eEv.Valid
+                && errSharedLine.Contains("확정 못 함(몫 계산 오류)") && !errSharedLine.Contains("지금 0·다 나오면"),
+                "9b-B4 T15-3b (P9B2-7). Mixed in-base+outside-base shares one evaluatedOut allocation between smelt.usable and team.shared, and share error yields 확정 못 함");
+            // Without order lines for fOut (empty order book) -> excluded from usable ([0,0]) while TotalOut=4, TotalPending=2
+            var emptyOrder = new SmeltOrderBook();
+            var uOutNoLines = AIShareClaims.ComputeReportSmeltUsable(reg, null, outOnly, "Claude", nowMs, true, emptyOrder, e => emptyOrder.StateOf(e, m => reg.Get(m) != null));
+            // With null order book -> excluded from usable ([0,0])
+            var uOutNullOrder = AIShareClaims.ComputeReportSmeltUsable(reg, null, outOnly, "Claude", nowMs, true, null, null);
+            // With SmeltOrderOn=false -> excluded from usable ([0,0])
+            var uOutOrderOff = AIShareClaims.ComputeReportSmeltUsable(reg, null, outOnly, "Claude", nowMs, false, order, stateOf);
+
+            Program.Check(
+                uOutK1["CopperBar"].Out == 0 && uOutK1["CopperBar"].Pending == 1
+                && uOutNoLines["CopperBar"].Out == 0 && uOutNoLines["CopperBar"].Pending == 0
+                && uOutNullOrder["CopperBar"].Out == 0 && uOutNullOrder["CopperBar"].Pending == 0
+                && uOutOrderOff["CopperBar"].Out == 0 && uOutOrderOff["CopperBar"].Pending == 0,
+                "9b-B4 T15-4 (B4-a). Outside-base furnace applies K1 with order book (subtracting backed + earlier claim once) and excludes from usable when no order book/lines/off");
+        }
+
+        // 5) B4-b (HEAD decision): input -> in-process (myInProcess=1) -> output transition NEVER exceeds physical (outN, pending)
+        {
+            var reg = new ShareRegistry();
+            reg.Publish(new SharePublish { Member = "Claude", Index = 0, Source = "llm:c#1" }, nowMs);
+            reg.Publish(new SharePublish { Member = "Gemini", Index = 1, Source = "llm:g#1" }, nowMs);
+            var order = new SmeltOrderBook();
+            order.NotePut("Claude", f1, "CopperBar", "CopperOre", 2, nowMs - 4000, per: 5);
+            order.Signals["Claude"] = HoldSig("Claude", f1, "CopperBar");
+            Func<SmeltOrderEntry, SmeltLineState> stateOf = e => order.StateOf(e, m => reg.Get(m) != null);
+
+            // Step 1 (입력): out=0, pending=2, myInProcess=0 -> [0, 2]
+            var s1 = new List<ReportSmeltStation> { new ReportSmeltStation(f1, true, "", 0, "CopperBar", 2) };
+            var u1 = AIShareClaims.ComputeReportSmeltUsable(reg, null, s1, "Claude", nowMs, true, order, stateOf, peekTransit: (k, it, p, o) => 0);
+            // Step 2 (가공 중): out=0, pending=1, myInProcess=1 (Allocate assigns MineComing=2 > physical pending=1 -> clamped to [0, 1]!)
+            var s2 = new List<ReportSmeltStation> { new ReportSmeltStation(f1, true, "", 0, "CopperBar", 1) };
+            var u2 = AIShareClaims.ComputeReportSmeltUsable(reg, null, s2, "Claude", nowMs, true, order, stateOf, peekTransit: (k, it, p, o) => 1);
+            // Step 2b (단독 1개 가공 중: out=0, pending=0, myInProcess=1 -> physical 0 -> not > 0!)
+            var evZeroPhys = AIShareClaims.EvaluateReportItemShare(reg, null, new List<ReportSmeltStation> { new ReportSmeltStation(f1, true, "", 0, "", 0) }, "Claude", "CopperBar", nowMs, true, order, stateOf, peekTransit: (k, it, p, o) => 1);
+            // Step 3 (출력): out=1, pending=1, myInProcess=0 -> [1, 1]
+            var s3 = new List<ReportSmeltStation> { new ReportSmeltStation(f1, true, "CopperBar", 1, "CopperBar", 1) };
+            var u3 = AIShareClaims.ComputeReportSmeltUsable(reg, null, s3, "Claude", nowMs, true, order, stateOf, peekTransit: (k, it, p, o) => 0);
+
+            // Two-member in-process: Gemini put 1 first, Claude put 2 second; physical out=0, pending=2, myInProcess=1 -> Gemini keeps 1, Claude clamped to 1 ([0, 1])!
+            var order2 = new SmeltOrderBook();
+            order2.NotePut("Gemini", f1, "CopperBar", "CopperOre", 1, nowMs - 5000, per: 5);
+            order2.NotePut("Claude", f1, "CopperBar", "CopperOre", 2, nowMs - 4000, per: 5);
+            order2.Signals["Gemini"] = HoldSig("Gemini", f1, "CopperBar");
+            order2.Signals["Claude"] = HoldSig("Claude", f1, "CopperBar");
+            var s2m = new List<ReportSmeltStation> { new ReportSmeltStation(f1, true, "", 0, "CopperBar", 2) };
+            var u2m = AIShareClaims.ComputeReportSmeltUsable(reg, null, s2m, "Claude", nowMs, true, order2, e => order2.StateOf(e, m => reg.Get(m) != null), peekTransit: (k, it, p, o) => 1);
+
+            // Error case: smeltOrderOn=true with null order on base station -> error reported, item omitted (NEVER falls back to total [4,2]!)
+            var errors = new List<string>();
+            var uErr = AIShareClaims.ComputeReportSmeltUsable(reg, null, new List<ReportSmeltStation> { new ReportSmeltStation(f1, true, "CopperBar", 4, "CopperBar", 2) }, "Claude", nowMs, true, null, null, onError: (it, err) => errors.Add(it + ":" + err));
+
+            Program.Check(
+                u1["CopperBar"].Out == 0 && u1["CopperBar"].Pending == 2
+                && u2["CopperBar"].Out == 0 && u2["CopperBar"].Pending == 1
+                && evZeroPhys.UsableOut == 0 && evZeroPhys.UsablePending == 0
+                && u3["CopperBar"].Out == 1 && u3["CopperBar"].Pending == 1
+                && u2m["CopperBar"].Out == 0 && u2m["CopperBar"].Pending == 1
+                && errors.Count == 1 && !uErr.ContainsKey("CopperBar"),
+                "9b-B4 T15-5 (B4-b + error). Input->InProcess->Output never exceeds physical (out, pending) for 1 or 2 members, and share errors omit item without total fallback");
+        }
     }
 }

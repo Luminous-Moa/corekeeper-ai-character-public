@@ -160,7 +160,7 @@ public static class AIBaseWidenRun
     static bool StartSkill(World server, Entity player, BasePlanDig d, float now)
     {
         var ws = AIBasePlan.Widen; long unix = AIBasePlan.Unix;
-        var c = new AICandidate { kind = "basedig", key = "basedig:" + d.Id, tile = new int2(d.Todo.Count > 0 ? d.Todo[0].x0 : 0, d.Todo.Count > 0 ? d.Todo[0].y : 0), desc = $"기지 넓히기 — {AIBaseWiden.Line(d)}" };
+        var c = new AICandidate { kind = "basedig", key = "basedig:" + d.Id, tile = new int2(d.Todo.Count > 0 ? d.Todo[0].x0 : 0, d.Todo.Count > 0 ? d.Todo[0].y : 0) };
         var s = AIActions.Make(c);
         if (s == null) return false;
         AIBody.StartSkill(server, player, s, now);

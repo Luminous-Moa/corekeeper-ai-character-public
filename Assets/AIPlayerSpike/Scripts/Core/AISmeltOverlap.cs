@@ -402,6 +402,7 @@ public sealed class OverlapAlertEvent
 {
     public long Id { get; }
     public long Unix { get; }
+    public long TimelineSeq { get; }
     public int GoalRev { get; }
     public string BatchKey { get; }
     public string Head { get; }
@@ -421,10 +422,12 @@ public sealed class OverlapAlertEvent
         string againWho,
         float beforeW,
         float nowW,
-        OverlapFacts facts)
+        OverlapFacts facts,
+        long timelineSeq = 0)
     {
         Id = id;
         Unix = unix;
+        TimelineSeq = timelineSeq;
         GoalRev = goalRev;
         BatchKey = batchKey ?? "";
         Head = head ?? "";
@@ -437,7 +440,7 @@ public sealed class OverlapAlertEvent
             Facts.Head = Head;
     }
 
-    public OverlapAlertEvent Clone() => new OverlapAlertEvent(Id, Unix, GoalRev, BatchKey, Head, QueuedAt, AgainWho, BeforeW, NowW, Facts);
+    public OverlapAlertEvent Clone() => new OverlapAlertEvent(Id, Unix, GoalRev, BatchKey, Head, QueuedAt, AgainWho, BeforeW, NowW, Facts, TimelineSeq);
 }
 
 // Single structured queue for smelt_overlap alerts, batch keys, call-again heads, and hold timestamp.

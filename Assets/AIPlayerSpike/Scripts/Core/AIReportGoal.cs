@@ -1,11 +1,5 @@
-// AIReportGoal — the report's goal, result, plan and order fields drawn from one value set (GoalFacts) the report's Gather takes at
-// its end (AIPlanner.GoalFactsGather). Unity-free (Tools/core-tests ReportGoalTests). Three parts, in the report's field order
-// (AIPlanReport.Render calls each where its fields stand):
-//  - Head: goal, last_ended, goal_now, step, recent_ended, extra
-//  - PlanPart: plan, plan_dropped, plan_max, host_order, host_orders_open
-//  - Tail: last_decision, why_ended
-// Each part ends with the ',' after its last field, as the report text around it expects.
-// BridgeJson: the same values beside the report for the bridge (body goal_facts, never in the prompt; Tools/ai-bridge/goalfacts.mjs).
+// AIReportGoal — goal, result, plan and order facts snapshot (GoalFacts) and body.goal_facts BridgeJson v6 serializer.
+// Unity-free (Tools/core-tests ReportGoalTests).
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -38,15 +32,17 @@ public sealed class GoalFacts
     public IReadOnlyList<SideStep> Steps = new List<SideStep>();
     public IReadOnlyList<SideOrder> SideOrders = new List<SideOrder>();
     public PlanShortFacts PlanShort;
-    public string LastAnswerRejected;
+    public RejectedAnswerFact FullRejected;
+    public IReadOnlyList<StepResult> EndedInInterval = new List<StepResult>();
+    public IReadOnlyList<long> SuppressedEndSeqs = new List<long>();
 
     public static string HaveKey(string d, string item) => (d ?? "") + "|" + (item ?? "");
 
     // Deep-clones a live GoalFacts draft into a detached, read-only snapshot for rendering and bridge serialization.
-    public static GoalFacts CloneSnapshot(GoalFacts raw)
+    public static GoalFacts CloneSnapshot(GoalFacts raw, ReportFailRefSnapshot failRefs = null)
     {
         if (raw == null) return null;
-        var planClone = AIPlanQueue.CloneOf(raw.Plan);
+        var planClone = AIPlanQueue.CloneOf(raw.Plan, failRefs);
         var ordersClone = AIHostOrders.CloneOf(raw.Orders);
         AIGoalCount.EndedRow[] endedArr;
         if (raw.Ended == null || raw.Ended.Count == 0)
@@ -71,6 +67,27 @@ public sealed class GoalFacts
             extraArr = new ExtraGoalView[raw.Extra.Count];
             for (int i = 0; i < raw.Extra.Count; i++) extraArr[i] = raw.Extra[i];
         }
+        StepResult[] endedIntervalArr;
+        if (raw.EndedInInterval == null || raw.EndedInInterval.Count == 0)
+        {
+            endedIntervalArr = new StepResult[0];
+        }
+        else
+        {
+            endedIntervalArr = new StepResult[raw.EndedInInterval.Count];
+            for (int i = 0; i < raw.EndedInInterval.Count; i++)
+                endedIntervalArr[i] = StepResult.ResolveForReport(raw.EndedInInterval[i], failRefs);
+        }
+        long[] suppressedArr;
+        if (raw.SuppressedEndSeqs == null || raw.SuppressedEndSeqs.Count == 0)
+        {
+            suppressedArr = new long[0];
+        }
+        else
+        {
+            suppressedArr = new long[raw.SuppressedEndSeqs.Count];
+            for (int i = 0; i < raw.SuppressedEndSeqs.Count; i++) suppressedArr[i] = raw.SuppressedEndSeqs[i];
+        }
         var steps = AIReportGoal.StepsOf(planClone);
         var sideOrders = AIReportGoal.OrdersOf(ordersClone, raw.NowT);
         return new GoalFacts
@@ -80,7 +97,7 @@ public sealed class GoalFacts
             Count = raw.Count, MaxCount = raw.MaxCount, MaxOrder = raw.MaxOrder, Slot = raw.Slot, StartTime = raw.StartTime, By = raw.By,
             Slots = AIMaintenanceScript.CopySlots(raw.Slots), All = raw.All,
             RepairSlots = AIMaintenanceScript.CopySlots(raw.RepairSlots),
-            LastEnd = StepResult.CopyOf(raw.LastEnd), DownGoal = raw.DownGoal,
+            LastEnd = StepResult.ResolveForReport(raw.LastEnd, failRefs), DownGoal = raw.DownGoal,
             HeldIsLastEnd = raw.HeldIsLastEnd || (raw.Plan != null && raw.Plan.IsHeld && ReferenceEquals(raw.LastEnd, raw.Plan.Held.Result)),
             StepOk = raw.StepOk, StepHave = CopyHaveResult(raw.StepHave), StepGot = raw.StepGot, StepBag = raw.StepBag, GatherMoreWord = raw.GatherMoreWord,
             Ended = Array.AsReadOnly(endedArr),
@@ -94,7 +111,9 @@ public sealed class GoalFacts
             Steps = steps.AsReadOnly(),
             SideOrders = sideOrders.AsReadOnly(),
             PlanShort = PlanShortFacts.CopyOf(raw.PlanShort),
-            LastAnswerRejected = raw.LastAnswerRejected,
+            FullRejected = RejectedAnswerFact.CopyOf(raw.FullRejected),
+            EndedInInterval = Array.AsReadOnly(endedIntervalArr),
+            SuppressedEndSeqs = Array.AsReadOnly(suppressedArr),
         };
     }
 
@@ -106,7 +125,7 @@ public sealed class GoalFacts
             Do = src.Do, Item = src.Item, CountIs = src.CountIs, End = src.End, By = src.By,
             Count = src.Count, HaveThen = src.HaveThen, Got = src.Got,
             Orders = src.Orders == null ? null : new List<int>(src.Orders),
-            At = src.At, Unix = src.Unix, Over = src.Over, MoreStop = src.MoreStop,
+            At = src.At, Unix = src.Unix, TimelineSeq = src.TimelineSeq, EndSeq = src.EndSeq, Over = src.Over, MoreStop = src.MoreStop,
         };
     }
 
@@ -156,8 +175,9 @@ public sealed partial class EndedGoal
     // a plan step that ended without a goal of its own (it could not start, its aim already held)
     public static EndedGoal Of(PlanStep st) => st == null ? null : new EndedGoal
     {
-        Do = st.Do ?? "", Item = string.IsNullOrEmpty(st.Item) || st.Item == "null" ? "" : st.Item, Mode = st.Mode ?? "", Slot = st.Slot,
-        Slots = AIMaintenanceScript.CopySlots(st.Slots), All = st.All,
+        Do = st.Do ?? "", Item = string.IsNullOrEmpty(st.Item) || st.Item == "null" ? "" : st.Item, Mode = st.Mode ?? "",
+        Where = string.IsNullOrEmpty(st.Where) || st.Where == "null" ? "" : st.Where,
+        Slot = st.Slot, Slots = AIMaintenanceScript.CopySlots(st.Slots), All = st.All,
     };
 }
 
@@ -183,6 +203,29 @@ public sealed class SideOrder
     }
 }
 
+// A fully rejected (Lost) upper-LLM answer waiting for the next report.
+public sealed class RejectedAnswerFact
+{
+    public long Unix;
+    public int ReportId;
+    public long TimelineSeq;
+    public string Reason = "";
+
+    public RejectedAnswerFact Copy() => CopyOf(this);
+
+    public static RejectedAnswerFact CopyOf(RejectedAnswerFact src)
+    {
+        if (src == null) return null;
+        return new RejectedAnswerFact
+        {
+            Unix = src.Unix,
+            ReportId = src.ReportId,
+            TimelineSeq = src.TimelineSeq,
+            Reason = src.Reason ?? "",
+        };
+    }
+}
+
 // The last answer taken (AIPlanner.State.LastDecision): its values, drawn when a report is built
 public sealed class DecisionFacts
 {
@@ -190,6 +233,8 @@ public sealed class DecisionFacts
     public IReadOnlyList<PlanStep> Steps;   // null when the answer had no plan
     public int Report;                      // report number this answer responded to
     public float At; public long Unix;
+    public long AppliedSeq;                 // process-wide timeline sequence when this answer was applied
+    public List<string> PartialRejects = new List<string>();
 
     public string Head => $"{Decision}{(Steps != null ? " " + JoinStepText(Steps) : "")}{(string.IsNullOrEmpty(Order) ? "" : $", 호스트 지시 {Order}")}";
     public string Text => $"{Head} — {Why}";
@@ -223,67 +268,17 @@ public sealed class DecisionFacts
         copy.Report = src.Report;
         copy.At = src.At;
         copy.Unix = src.Unix;
+        copy.AppliedSeq = src.AppliedSeq;
+        if (src.PartialRejects != null && src.PartialRejects.Count > 0)
+            copy.PartialRejects = new List<string>(src.PartialRejects);
         return copy;
     }
 }
 
 public static partial class AIReportGoal
 {
-    public static string Head(GoalFacts g, Func<string, string> esc)
-    {
-        var sb = new StringBuilder();
-        float nowT = g.NowT;
-        var last = g.LastEnd;
-        string lastText = last?.Shown ?? "", lastSource = last?.Source ?? "";
-        // the wall clock of the report and of the end; the host orders the ended goal followed (StepResult.Orders)
-        string endTail = last == null ? "" : $",\"ago_s\":{g.Unix - last.Unix},\"orders\":[{string.Join(",", last.Orders ?? new int[0])}]";
-        if (g.Real)
-        {
-            sb.Append($"\"goal\":{{\"source\":\"{esc(g.Source)}\",\"now\":true}},");   // its words and state: goal_now
-            // every last end but the one the running goal replaced as the same goal again, by the same source, in the same frame
-            if (lastText != "" && !(last.SameAgain && last.Source == g.Source && last.At >= g.StartTime)) sb.Append($"\"last_ended\":{{\"source\":\"{esc(lastSource)}\",\"text\":\"{esc(lastText)}\"{endTail}}},");
-        }
-        else if (g.DownGoal != null) sb.Append($"\"goal\":{{\"source\":\"\",\"text\":\"{esc(g.DownGoal)}\"}},");
-        else sb.Append($"\"goal\":{{\"source\":\"{esc(lastSource)}\",\"text\":\"{esc(lastText)}\"{endTail}}},");
-        sb.Append(g.Real ? $"\"goal_now\":{{\"text\":\"{esc(g.Text)}\",\"by\":\"{g.By}\",\"for_s\":{(int)(nowT - g.StartTime)},\"mode\":\"{esc(g.Mode)}\",\"second\":\"{esc(g.Second)}\",\"where\":\"{esc(g.Where)}\",\"count\":{g.Count},\"max_count\":{(g.MaxCount < 0 ? "null" : g.MaxCount.ToString())},\"max_order\":{(g.MaxOrder < 0 ? "null" : g.MaxOrder.ToString())}{(string.IsNullOrEmpty(g.Note) ? "" : $",\"note\":\"{esc(g.Note)}\"")}}}," : $"\"goal_now\":{{\"text\":\"없음\",\"by\":\"{g.By}\"}},");
-        if (g.StepOk) sb.Append($"\"step\":{AIGoalCount.StepJson(g.CountIs, g.Count, g.StepHave, g.StepGot, g.StepBag, g.GatherMoreWord)},");
-        else sb.Append("\"step\":null,");
-        sb.Append($"\"recent_ended\":{AIGoalCount.RecentJson(g.Ended, nowT, g.Unix, (d, it) => g.HaveNow.TryGetValue(GoalFacts.HaveKey(d, it), out int n) ? n : 0, esc)},");
-        sb.Append($"\"extra\":{AIExtraGoalList.RenderJson(g.Extra, esc)},");
-        return sb.ToString();
-    }
-
-    public static string PlanPart(GoalFacts g, Func<string, string> esc)
-    {
-        var sb = new StringBuilder();
-        string heldWhy = g.Plan != null && g.Plan.IsHeld ? AIStepResult.StoppedWhy(g.Plan.Held.Result, g.HeldIsLastEnd || ReferenceEquals(g.LastEnd, g.Plan.Held.Result), g.Unix) : null;
-        string planShort = AIPlanMaterials.FormatShort(g.PlanShort);
-        sb.Append($"\"plan\":{g.Plan.ReportJson(esc, heldWhy, g.LastDecision?.Report ?? 0, planShort)},");
-        { string dropped = g.Dropped?.Json(esc); if (dropped != null) sb.Append($"\"plan_dropped\":{dropped},"); }
-        sb.Append($"\"plan_max\":{0},");
-        sb.Append(g.Orders.ReportFields(g.NowT, esc, g.LastDecision?.Report ?? 0, g.LastEnd?.Answer ?? 0)).Append(',');
-        return sb.ToString();
-    }
-
-    public static string Tail(GoalFacts g, Func<string, string> esc)
-    {
-        var sb = new StringBuilder();
-        sb.Append(g.LastDecision == null ? "\"last_decision\":null," : $"\"last_decision\":{{\"report\":{g.LastDecision.Report},\"ago_s\":{g.Unix - g.LastDecision.Unix},\"what\":\"{esc(g.LastDecision.Text)}\"}},");
-        sb.Append($"\"why_ended\":\"{esc(AIStepResult.WhyEndedIn(g.LastEnd, g.Unix, g.LastDecision?.Report ?? 0))}\",");   // the last result and its reason, in full only here (an answer's why: last_decision's)
-        return sb.ToString();
-    }
-
-    public static string LastAnswerRejectedValue(GoalFacts g, Func<string, string> esc)
-    {
-        string r = g?.LastAnswerRejected;
-        if (r == null) return "null";
-        return "\"" + (esc != null ? esc(r) : r) + "\"";
-    }
-
-    // ---- body goal_facts (beside the report, never in the prompt): structured goal, end, stopped plan, last decision,
-    // remaining plan steps, and host order values for the bridge (Tools/ai-bridge/goalfacts.mjs).
-    // No goal facts (no report built): {"v":0} — the bridge reads that as not known.
-    public const int SideV = 5;
+    // body.goal_facts side value beside the report (v6); {"v":0} when GoalFacts is null.
+    public const int SideV = 6;
 
     // the plan's steps still to do as plan.next / plan.stopped.at / plan.stopped.left list them (active current step is plan_now)
     public static List<SideStep> StepsOf(AIPlanQueue plan)
@@ -336,14 +331,14 @@ public static partial class AIReportGoal
         return r;
     }
 
-    public static string BridgeJson(GoalFacts g, Func<string, string> esc)
+    public static string BridgeJson(GoalFacts g, Func<string, string> esc, FourZoneExposure exposure)
     {
         if (g == null) return "{\"v\":0}";
+        if (exposure == null) throw new ArgumentNullException(nameof(exposure));
         string N(int n) => n.ToString(System.Globalization.CultureInfo.InvariantCulture);
         string L(long n) => n.ToString(System.Globalization.CultureInfo.InvariantCulture);
         string B(bool b) => b ? "true" : "false";
         string S(string s) => "\"" + (esc != null ? esc(s ?? "") : (s ?? "")) + "\"";
-        int lastDecReport = g.LastDecision?.Report ?? 0;
         var sb = new StringBuilder();
         void AppendItems(IReadOnlyList<string> items)
         {
@@ -371,6 +366,20 @@ public static partial class AIReportGoal
             }
             sb.Append(']');
         }
+        void AppendFailRefs(long[] ids)
+        {
+            if (ids == null || ids.Length == 0) return;
+            bool any = false;
+            for (int i = 0; i < ids.Length; i++)
+            {
+                if (!FailRefEntry.IsSafeId(ids[i])) continue;
+                if (!any) { sb.Append(",\"fail_refs\":["); any = true; }
+                else sb.Append(',');
+                sb.Append("{\"id\":").Append(L(ids[i])).Append('}');
+            }
+            if (any) sb.Append(']');
+        }
+
         sb.Append("{\"v\":").Append(N(SideV)).Append(",\"now\":");
         if (g.Real)
         {
@@ -381,31 +390,68 @@ public static partial class AIReportGoal
             sb.Append('}');
         }
         else sb.Append("null");
+
+        bool lastFailComplete = false;
         sb.Append(",\"last\":");
         if (g.LastEnd == null) sb.Append("null");
         else
         {
             var e = g.LastEnd.Ended ?? new EndedGoal { Do = g.LastEnd.GoalDo ?? "" };
-            int lastPtrRep = AIStepResult.WhyEndedPointer(g.LastEnd, g.Unix, lastDecReport, out string lastPtrPre, out string lastPtrPost);
-            sb.Append($"{{\"do\":{S(e.Do)},\"item\":{S(e.Item)},\"mode\":{S(e.Mode)},\"slot\":{N(e.Slot)},\"answer_report\":{N(lastPtrRep)},\"ptr_pre\":{S(lastPtrPre)},\"ptr_post\":{S(lastPtrPost)},\"move_blocked\":{B(g.LastEnd.MoveBlocked)},\"items\":");
+            bool inTimeline = exposure.LastEndInTimeline;
+            lastFailComplete = inTimeline && AIStepResult.HasCompleteFailureReason(g.LastEnd);
+            int lastAnsRep = g.LastEnd.Answer > 0 ? g.LastEnd.Answer : 0;
+            sb.Append($"{{\"do\":{S(e.Do)},\"item\":{S(e.Item)},\"mode\":{S(e.Mode)},\"where\":{S(e.Where)},\"slot\":{N(e.Slot)},\"outcome\":{S(g.LastEnd.Outcome ?? "")},\"in_timeline\":{B(inTimeline)},\"answer_report\":{N(lastAnsRep)},\"move_blocked\":{B(g.LastEnd.MoveBlocked)},\"items\":");
             AppendItems(g.LastEnd.RelatedItems);
             if (e.Slots != null && e.Slots.Length > 0) { sb.Append(",\"slots\":"); AppendInts(e.Slots); }
             if (e.All) sb.Append(",\"all\":true");
+            if (lastFailComplete) AppendFailRefs(g.LastEnd.FailRefIds);
             sb.Append('}');
         }
+
+        bool stoppedFailComplete = false;
         sb.Append(",\"stopped\":");
         if (g.Plan != null && (g.Plan.IsHeld || g.Plan.StoppedWhy != null))
         {
             var atStep = g.Plan.IsHeld ? g.Plan.HeldStep : g.Plan.StoppedAt;
             string atDo = atStep?.Do ?? "";
             string atItem = atStep == null || string.IsNullOrEmpty(atStep.Item) || atStep.Item == "null" ? "" : atStep.Item;
-            int stopPtrRep = g.Plan.StoppedWhyPointer(lastDecReport, out string stopPtrPre, out string stopPtrPost);
+            int stopAnsRep = g.Plan.StopAnswerReport;
             var heldRes = g.Plan.IsHeld ? g.Plan.Held?.Result : null;
-            sb.Append($"{{\"at_do\":{S(atDo)},\"at_item\":{S(atItem)},\"answer_report\":{N(stopPtrRep)},\"ptr_pre\":{S(stopPtrPre)},\"ptr_post\":{S(stopPtrPost)},\"move_blocked\":{B(heldRes != null && heldRes.MoveBlocked)},\"items\":");
+            bool pointsToLastEnd = g.Plan.IsHeld && (g.HeldIsLastEnd || ReferenceEquals(g.LastEnd, heldRes));
+            string heldDo = heldRes != null ? (!string.IsNullOrEmpty(heldRes.Ended?.Do) ? heldRes.Ended.Do : (heldRes.GoalDo ?? "")) : "";
+            string heldItem = heldRes?.Ended?.Item ?? "";
+            bool stepMatches = (string.IsNullOrEmpty(atDo) || string.IsNullOrEmpty(heldDo) || atDo == heldDo)
+                && (string.IsNullOrEmpty(atItem) || string.IsNullOrEmpty(heldItem) || atItem == heldItem);
+            if (g.Plan.IsHeld && heldRes != null && !string.IsNullOrEmpty(atStep?.Text) && stepMatches)
+            {
+                bool shown = exposure.HeldStoppedWhyInFull
+                    || exposure.HasTimelineEndSeq(heldRes.EndSeq)
+                    || (pointsToLastEnd && exposure.LastEndInTimeline);
+                stoppedFailComplete = shown && AIStepResult.HasCompleteFailureReason(heldRes);
+            }
+            sb.Append($"{{\"at_do\":{S(atDo)},\"at_item\":{S(atItem)},\"answer_report\":{N(stopAnsRep)},\"move_blocked\":{B(heldRes != null && heldRes.MoveBlocked)},\"items\":");
             AppendItems(heldRes?.RelatedItems);
+            if (stoppedFailComplete) AppendFailRefs(pointsToLastEnd && g.LastEnd != null ? g.LastEnd.FailRefIds : heldRes.FailRefIds);
             sb.Append('}');
         }
         else sb.Append("null");
+
+        // shown_fail_refs: single-source list matching all timeline step_end entries + full plan.stopped.why.
+        var shownRefs = new List<long>();
+        for (int i = 0; i < exposure.ShownFailRefs.Count; i++)
+        {
+            long id = exposure.ShownFailRefs[i];
+            if (FailRefEntry.IsSafeId(id) && !FourZoneExposure.ContainsLong(shownRefs, id))
+                shownRefs.Add(id);
+        }
+        sb.Append(",\"shown_fail_refs\":[");
+        for (int i = 0; i < shownRefs.Count; i++)
+        {
+            if (i > 0) sb.Append(',');
+            sb.Append("{\"id\":").Append(L(shownRefs[i])).Append('}');
+        }
+        sb.Append(']');
+
         sb.Append(",\"plan_now\":");
         if (g.Plan != null && !g.Plan.IsHeld && g.Plan.Active && g.Plan.Current != null)
         {
@@ -414,10 +460,10 @@ public static partial class AIReportGoal
             sb.Append($"{{\"do\":{S(cur.Do)},\"item\":{S(curItem)}}}");
         }
         else sb.Append("null");
-        var recent = AIGoalCount.Recent(g.Ended, g.NowT);
+        var recentFirst = exposure.RecentFirstEnded;
         sb.Append(",\"recent_first\":");
-        if (recent.Count == 0) sb.Append("null");
-        else sb.Append($"{{\"do\":{S(recent[0].Do)},\"item\":{S(recent[0].Item)}}}");
+        if (recentFirst == null) sb.Append("null");
+        else sb.Append($"{{\"do\":{S(recentFirst.Do)},\"item\":{S(recentFirst.Item)}}}");
         sb.Append(",\"last_decision\":");
         if (g.LastDecision == null) sb.Append("null");
         else

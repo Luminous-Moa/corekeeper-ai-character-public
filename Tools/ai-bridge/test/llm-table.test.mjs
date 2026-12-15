@@ -1,6 +1,6 @@
 // llm/table.mjs and llm/defaults.json: the defaults are today's running values for every character and role, a user
 // config replaces fields of one character or role and keeps the rest, wrong ways / models / per-way efforts / names /
-// fields are refused with one line, a config with the old keys (agents, seats, bins) stops the start, where the config
+// fields are refused with one line, where the config
 // is read from (AI_BRIDGE_CONFIG, else the bridge home), which entry a call tag uses.
 // Run: node test/llm-table.test.mjs
 import fs from 'node:fs';
@@ -72,11 +72,6 @@ const bad = [
   ['characters not an object', { characters: [] }, /characters: 객체가 아님/],
 ];
 for (const [what, cfg, re] of bad) { const m = throws(() => makeTable(cfg)); ok(m && re.test(m) && !m.includes('\n'), `refused (one line): ${what}`, m); }
-for (const k of ['agents', 'seats', 'bins']) {
-  const m = throws(() => makeTable({ [k]: {} }, defaults(), 'C:\\x\\config.json'));
-  ok(m && m.includes(`옛 키(${k})`) && m.includes('setup.cmd migrate') && m.includes('C:\\x\\config.json'), `old key ${k}: the start stops with how to move it`, m);
-}
-ok(/옛 키\(agents, seats\)/.test(throws(() => makeTable({ agents: {}, seats: {}, characters: {} })) || ''), 'old keys named together');
 ok(same(Object.keys(EFFORTS).sort(), [...WAYS].sort()), 'an effort list for each of the four ways');
 
 // ---------------------------------------------------------------- where the config is read

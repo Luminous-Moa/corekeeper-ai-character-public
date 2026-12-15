@@ -230,7 +230,7 @@ public static class ChestSortK3Tests
               && css.Contains("if (held == null || !held.Checked || !held.Allow || AIShare.ChestPlacingRenew(held)) return true;") && css.Contains("s.ChestHold.Put(g, lost);") && css.Contains("why = lost.Why;"),
             "review-k34b N1: a place goal's chest skill start renews the base's mark (a long skill keeps it); lost to another member → the skill fails, the goal ends skipped");
         Check(planner.Contains("var chestMarks = steps != null ? ChestMarkPlan(server, player, steps) : null;") && planner.IndexOf("ChestMarkTaken(chestMarks);", StringComparison.Ordinal) > planner.IndexOf("S.Plan.Set(src, steps);", StringComparison.Ordinal) && planner.IndexOf("ChestMarkPlan(server, player, steps)", StringComparison.Ordinal) < planner.IndexOf("reject = CheckReason(", StringComparison.Ordinal)
-              && planner.Contains("AIChestSortPlan.FirstPassed(steps, AITestSwitches.ChestSortActive) ? null : CheckGoal(server, player, steps[0].Do")
+              && planner.Contains("AIChestSortPlan.FirstPassed(steps, AITestSwitches.ChestSortActive) ? null : CheckGoal(server, player, steps[0], steps[0].Count)")
               && planner.IndexOf("if (ChestFirstSkip(server, player, now))", StringComparison.Ordinal) < planner.IndexOf("if (AIPlanReceive.After(recheck) == AIPlanReceive.Branch.Hold)", StringComparison.Ordinal)
               && planner.IndexOf("if (ChestFirstSkip(server, player, now))", StringComparison.Ordinal) > planner.IndexOf("if (deferFirst)", StringComparison.Ordinal),
             "3-6 Apply: marks before CheckReason · P1 · P2, a marked step 1 not checked, its skip after the lock branch and before the salvage branch");

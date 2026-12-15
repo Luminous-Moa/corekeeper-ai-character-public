@@ -65,11 +65,16 @@ public static partial class AIBrain
     // Structured fields for candidate assembly.
     internal static void HeadFields(AICandidate c, out string mode, out string item)
     {
-        mode = !string.IsNullOrEmpty(c.actionMode) ? c.actionMode
-            : c.maintenance != null ? c.maintenance.Mode
-            : c.life != null ? c.life.Mode : "";
-        item = c.itemId != ObjectID.None ? c.itemId.ToString()
-            : c.inventory != null && c.inventory.errandItem != ObjectID.None ? c.inventory.errandItem.ToString() : "";
+        mode = c.HeadMode;
+        item = c.HeadItem;
+    }
+
+    // The short line of a picked choice, made when it is shown (execution logs, the last-choice note).
+    internal static string Summary(AICandidate c)
+    {
+        if (c == null) return "";
+        HeadFields(c, out string mode, out string item);
+        return AIChoiceHead.Summary(c.kind, c.key, mode, item, c.targetLabel, c.hasTile, c.tile.x, c.tile.y);
     }
 
     public static bool InCombatNow => S._inCombat;
@@ -163,7 +168,6 @@ public static partial class AIBrain
         public readonly Dictionary<long, bool> PlanUnseen = new Dictionary<long, bool>();
         public readonly Dictionary<long, (float at, int2 from, TunnelPlan plan, string why)> Plans = new Dictionary<long, (float, int2, TunnelPlan, string)>();
         public bool Trapped;   // 이동 갇힘 파나감 (2026-11-16): this build's map verdict found no way out on foot (AIBrain.MoveCommonJudgeTrapped)
-        public string _curMoveName; public int2? _curMoveTo;
         public readonly Dictionary<int2, int> _reachDist = new Dictionary<int2, int>();
         public int _nPlans, _nPlansCached;
         public AILiveWorld World;   // scene replay S0b: the read window of this build (captured at the observation; AIBrain.Window.cs)
@@ -278,9 +282,11 @@ public static partial class AIBrain
         AIActLog.SkillEnded(s);   // the interaction record: the failures held for this skill, on the goal run open when each happened
         DigFillDebtEnded(s);   // 기지벽 파고메우기 검수 1 중3: a debt row's place failed — counted, dropped at the limit or when the tile cannot take it
         InstantDoneNote(s, now);   // 반복오류 C: a walk that ended in its Start already "there"
-        AIWayLayer.Ended(s, now, S._offerTiles.TryGetValue(s.Key ?? "", out var wayTile) ? wayTile : ((int x, int y)?)null, MoveScriptDestInfo(s.Key));
+        // a sort_chest goal's sort that ended at its time limit: the result is unknown — not an end the way memory or the failure list keeps
+        bool resultUnknown = s is InventorySkill unknownSort && unknownSort.DirectUnconfirmed;
+        if (!resultUnknown) AIWayLayer.Ended(s, now, S._offerTiles.TryGetValue(s.Key ?? "", out var wayTile) ? wayTile : ((int x, int y)?)null, MoveScriptDestInfo(s.Key));
         StepScriptEnded(s, now);   // 실행 스크립트(채집·①): how what it started ended
-        bool ignoredSkill = s is LookSkill || s is InvSkill || s.SuppressFailureReport;
+        bool ignoredSkill = resultUnknown || s is LookSkill || s is InvSkill || s.SuppressFailureReport;
         bool isDown = s.Status == SkillStatus.Failed && SkillRule("skill-down", s, AIOutcomes.DownText(s.Reason), s.End == SkillEnd.Down);
         bool goneOther = s is BreakSkill && AIBreakStand.IsGoneOther(s.Reason);
         if (s.Status == SkillStatus.Failed && !ignoredSkill && !isDown && !AIOutcomes.DownText(s.Reason) && !goneOther)

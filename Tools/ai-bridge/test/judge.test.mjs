@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { JUDGE_SYS, JUDGE_TIMEOUT_SEC, oneObject, checkRequest, judgeCfg, checkJudgeEffort } from '../judge.mjs';
@@ -41,7 +42,7 @@ export default async function (member, brief, turn, sec, opts = {}) {
   return j('\`\`\`json\\n{"base":["A","3"],"unsure":["B"],"why":"방과 창고"}\\n\`\`\`');
 }`);
 
-const PORT = 8396;
+const PORT = await new Promise((res, rej) => { const s = net.createServer(); s.unref(); s.on('error', rej); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 const REAL = path.join(HERE, '..', 'logs', 'judge.jsonl');
 const sizeOf = (f) => { try { return fs.statSync(f).size; } catch { return -1; } };
 const realBefore = sizeOf(REAL);
@@ -125,7 +126,7 @@ ok(rBusyPlan.status === 409 && rBusyFarm.status === 409 && h.j.busy.every((k) =>
 // a plan of the same member is not blocked by a judgement (different keys)
 const pHeld2 = req('POST', '/v1/judge', body({ map_text: MAP + 'CASE:held' }));
 await sleep(300);
-const rPlan = await req('POST', '/v1/plan', { member: 'claude', world: W1, report_id: 1, goal_rev: 1, report: { trigger: 'goal_done', me: { hp: '1/1', tile: '0,0' } } });
+const rPlan = await req('POST', '/v1/plan', { member: 'claude', world: W1, report_id: 1, goal_rev: 1, report: { wake: { trigger: 'goal_done' }, state: { body: { me: { hp: '1/1', tile: '0,0' } } } } });
 await pHeld2;
 ok(rPlan.status === 200 && rPlan.j && rPlan.j.error !== 'busy', `a /v1/plan of the same member during a judgement is not 409 busy (status ${rPlan.status}, error ${rPlan.j?.error})`);
 
@@ -172,7 +173,7 @@ ok(rLong.j.ok && rLong.j.raw.length === 4137 && rLong.j.raw.endsWith('"why":"방
 ok(!rHuge.j.ok && rHuge.j.error === 'too_long' && rHuge.j.raw === '' && /70014 chars > 65536/.test(rHuge.j.detail), `over RAW_LIMIT (64 KB) → ok false, too_long (${rHuge.j.detail})`);
 
 // 11. detail_raw goes to judge.jsonl only; a failed judge call beside a plan stays spawn (judge:<member> is never cancelled by /v1/plan)
-const pPlan = req('POST', '/v1/plan', { member: 'claude', world: W1, report_id: 77, goal_rev: 1, report: { trigger: 'goal_done', me: { hp: '1/1', tile: '0,0' } } });
+const pPlan = req('POST', '/v1/plan', { member: 'claude', world: W1, report_id: 77, goal_rev: 1, report: { wake: { trigger: 'goal_done' }, state: { body: { me: { hp: '1/1', tile: '0,0' } } } } });
 await sleep(200);
 const rKilled = await req('POST', '/v1/judge', body({ map_text: MAP + 'CASE:killed' }));
 await pPlan;

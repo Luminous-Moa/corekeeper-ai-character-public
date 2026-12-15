@@ -84,16 +84,14 @@ public static class NoProgressTests
             new Row { kind = "eat", key = "eat:Mushroom" }, new Row { kind = "continue", key = "travel:restart:20:6,3" }, new Row { kind = "travel_turn", key = "travel:turn:21:4#21#9:8,4" },
             new Row { kind = "stop_action", key = "control:stop" }, new Row { kind = "dig", key = "dig:20,3", digOut = true }, new Row { kind = "dig", key = "dig:1,1" },
         };
-        var facts = new Dictionary<Row, string>();
-        var (marked, dug) = AINoProgress.Surface(list, va, AINoProgress.DigOutWanted(va, GoalKind.Explore), c => c.kind, c => c.key, c => c.digOut, (c, f) => facts[c] = f, c => c.kind == "eat");
+        var (marked, dug) = AINoProgress.Surface(list, va, AINoProgress.DigOutWanted(va, GoalKind.Explore), c => c.kind, c => c.key, c => c.digOut, c => c.kind == "eat");
         Program.Check(marked == 2 && dug == 1 && list.Count == 6 && string.Join(" | ", list) == "eat eat:Mushroom | dig dig:20,3 | stop_action control:stop | dig dig:1,1 | continue travel:restart:20:6,3 | travel_turn travel:turn:21:4#21#9:8,4",
-            "NP review 3: the build's last step marks the 2 repeated choices and the dig-out way, puts the dig-out way after a leading eat and the repeated ones last, and removes nothing: " + string.Join(" | ", list));
-        Program.Check(facts.Count == 3 && facts[list[1]].Contains("벽을 파서 나가는 길") && facts[list[4]].Contains("8번 골랐고") && facts[list[5]].Contains("8번 골랐고"), "NP review 3: each carries its fact (the dig-out way: why it is in front; a repeated choice: how often it was picked)");
+            "NP review 3: the build's last step counts the 2 repeated choices and the dig-out way, puts the dig-out way after a leading eat and the repeated ones last, and removes nothing: " + string.Join(" | ", list));
         var calm = new List<Row> { new Row { kind = "eat", key = "eat:Mushroom" }, new Row { kind = "dig", key = "dig:20,3", digOut = true } };
-        Program.Check(AINoProgress.Surface(calm, new NoProgressVerdict(), false, c => c.kind, c => c.key, c => c.digOut, (c, f) => facts[c] = f, c => false) == (0, 0) && calm[0].kind == "eat" && facts.Count == 3, "NP review 3: without a stall the list is not touched");
+        Program.Check(AINoProgress.Surface(calm, new NoProgressVerdict(), false, c => c.kind, c => c.key, c => c.digOut, c => false) == (0, 0) && calm[0].kind == "eat" && calm[1].kind == "dig", "NP review 3: without a stall the list is not touched");
         var placeStall = new List<Row> { new Row { kind = "dig", key = "dig:0,0" }, new Row { kind = "dig", key = "dig:20,3", digOut = true }, new Row { kind = "eat", key = "eat:Mushroom" } };
         var vc = wc.Verdict(4.4f);
-        AINoProgress.Surface(placeStall, vc, AINoProgress.DigOutWanted(vc, GoalKind.Place), c => c.kind, c => c.key, c => c.digOut, (c, f) => { }, c => false);
+        AINoProgress.Surface(placeStall, vc, AINoProgress.DigOutWanted(vc, GoalKind.Place), c => c.kind, c => c.key, c => c.digOut, c => false);
         Program.Check(string.Join(" | ", placeStall) == "eat eat:Mushroom | dig dig:0,0 | dig dig:20,3", "NP review 3: under a place step a dig-out choice is not brought forward (it is a dig walk like the repeated one and goes last with it): " + string.Join(" | ", placeStall));
         // on the official order [combat…, the goal chest's direct errand, continue, exits…, the rest]: a stall with repeated exploration moves under a store goal
         var ws = new NoProgressWatch();
@@ -101,13 +99,12 @@ public static class NoProgressTests
         var vs = ws.Verdict(4.4f);
         var official = new List<Row> { new Row { kind = "retreat", key = "retreat:9" }, new Row { kind = "inventory", key = "inventory:store:5:1" }, new Row { kind = "continue", key = "travel:restart:3:2,2" },
             new Row { kind = "explore", key = "travel:restart:3:4,4" }, new Row { kind = "eat", key = "eat:Mushroom" }, new Row { kind = "dig", key = "dig:20,3", digOut = true } };
-        var marks = new List<string>();
-        AINoProgress.Surface(official, vs, true, c => c.kind, c => c.key, c => c.digOut, (c, f) => marks.Add(c.key), c => AIFieldChoices.IsCombat(c.kind, c.key) || c.key == "inventory:store:5:1", c => c.key == "inventory:store:5:1");
-        Program.Check(vs.Stalled && string.Join(" | ", official) == "retreat retreat:9 | inventory inventory:store:5:1 | dig dig:20,3 | eat eat:Mushroom | continue travel:restart:3:2,2 | explore travel:restart:3:4,4" && marks.Contains("inventory:store:5:1"),
-            "NP review 3 (공식 순서): the goal chest's direct errand keeps its place after the combat choices (marked, not sent back); the dig-out way comes after it: " + string.Join(" | ", official));
+        AINoProgress.Surface(official, vs, true, c => c.kind, c => c.key, c => c.digOut, c => AIFieldChoices.IsCombat(c.kind, c.key) || c.key == "inventory:store:5:1", c => c.key == "inventory:store:5:1");
+        Program.Check(vs.Stalled && string.Join(" | ", official) == "retreat retreat:9 | inventory inventory:store:5:1 | dig dig:20,3 | eat eat:Mushroom | continue travel:restart:3:2,2 | explore travel:restart:3:4,4" && vs.Repeats("inventory", "inventory:store:5:1"),
+            "NP review 3 (공식 순서): the goal chest's direct errand keeps its place after the combat choices (a repeated choice, not sent back); the dig-out way comes after it: " + string.Join(" | ", official));
         string np = Src("AIBrain.NoProgress.cs");
         Program.Check(np.Contains("|| AIInventoryMenu.IsGoalChestDirect(c), AIInventoryMenu.IsGoalChestDirect);"), "NP review 3 wiring (공식 순서): the brain passes the direct errand as staying ahead and keeping its place");
-        Program.Check(np.Contains("AINoProgress.Surface(candidates, v, DigOutWanted, c => c.kind, c => c.key, c => c.digOut, (c, fact) => c.desc += fact,") && np.Contains("return AINoProgress.DigOutWanted(NoProgressNow, Goal.kind);"), "NP review 3 wiring: the brain's last build step and its dig-out condition are these rules");
+        Program.Check(np.Contains("AINoProgress.Surface(candidates, v, DigOutWanted, c => c.kind, c => c.key, c => c.digOut,") && np.Contains("return AINoProgress.DigOutWanted(NoProgressNow, Goal.kind);"), "NP review 3 wiring: the brain's last build step and its dig-out condition are these rules");
 
         // 4: a long batch that works without the bag changing (a field tilled or watered tile by tile)
         var wf = new NoProgressWatch(); bool anyF = false;

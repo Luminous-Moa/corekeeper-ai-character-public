@@ -20,6 +20,47 @@ import { reportTurn } from './recall-loop.mjs';
 
 export const BLOCK_ORDER = ['pf', 'front', 'lastjoin', 'failCarried'];
 
+const nonEmptyStr = (v) => typeof v === 'string' && v.trim().length > 0;
+
+function reportFailRefsOf(side) {
+  if (!side || typeof side !== 'object' || !side.goal?.known) return [];
+  const raw = side.goal.shown_fail_refs;
+  if (!Array.isArray(raw) || !raw.length) return [];
+  const out = [], seen = new Set();
+  for (const ref of raw) {
+    if (!ref || !Number.isSafeInteger(ref.id) || ref.id <= 0 || seen.has(ref.id)) continue;
+    seen.add(ref.id);
+    out.push({ id: ref.id });
+  }
+  return out;
+}
+
+function reportNoWayChestsOf(side, report, sel, facts) {
+  const out = new Set();
+  const r = report && typeof report === 'object' && !Array.isArray(report) ? report : null;
+  const shown = side?.stock?.has ? side.stock.nowayShown : null;
+  if (r && shown) {
+    const world = r.state?.world;
+    const teamBase = world?.team?.base;
+    const chests = world?.chests;
+    const hasTeamBase = Array.isArray(teamBase) && teamBase.length > 0;
+    if (hasTeamBase) {
+      for (const [x, y] of shown.base || []) out.add(`chest:${x},${y}`);
+    }
+    if (Array.isArray(chests) && chests.length > 0 && (!(shown.base?.length) || hasTeamBase)) {
+      const chestCut = Array.isArray(sel?.cuts) ? sel.cuts.find((c) => c.id === 'chests') : null;
+      const keptIdx = chestCut && Array.isArray(chestCut.idx) ? new Set(chestCut.idx) : null;
+      for (const [x, y, line] of shown.chests || []) {
+        if (keptIdx ? keptIdx.has(line) : line < chests.length) out.add(`chest:${x},${y}`);
+      }
+    }
+  }
+  if (nonEmptyStr(facts) && Array.isArray(sel?.noWayChests)) {
+    for (const w of sel.noWayChests) if (nonEmptyStr(w)) out.add(w);
+  }
+  return [...out];
+}
+
 export function assemble({ selector = null, body, brief, blocks = {}, index = '', searchNote = '', lasting = '', resultChain = '' }, select = {}) {
   let sel = null, selErr = '', error = null, turnBody = body, facts = '', lead = '', numberLast = false, out = brief;
   if (selector?.on()) {
@@ -30,8 +71,11 @@ export function assemble({ selector = null, body, brief, blocks = {}, index = ''
       if (sel.split) { lead = sel.varying || ''; numberLast = true; }
     } catch (e) { sel = null; turnBody = body; facts = ''; lead = ''; numberLast = false; out = brief; selErr = String(e?.stack || e).slice(0, 300); error = e; }
   }
+  const activeSide = sel ? sel.side : (select?.side || null);
+  const failRefs = reportFailRefsOf(activeSide);
+  const noWayChests = reportNoWayChestsOf(activeSide, turnBody?.report, sel, facts);
   const prefetched = BLOCK_ORDER.map((k) => blocks[k]).filter(Boolean).join('\n\n');
   const outFacts = [facts, resultChain].filter(Boolean).join('\n\n');
   const turn = reportTurn(turnBody, { index, prefetched, searchNote, facts: outFacts, lead, numberLast, lasting });
-  return { brief: out, turn, prefetched, sel, selErr, error, turnBody, facts: outFacts };
+  return { brief: out, turn, prefetched, sel, selErr, error, turnBody, facts: outFacts, failRefs, noWayChests };
 }

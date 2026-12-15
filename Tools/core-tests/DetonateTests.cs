@@ -309,7 +309,7 @@ public static class DetonateTests
         {
             int a = cand.IndexOf("string risk = AIWallRisk.RouteText(plan, p => p.RiskText(server));");
             int b = cand.IndexOf("var round = PlanC(server, player, c.tile, out _, noExplosive: true);");
-            int d = cand.IndexOf("c.desc += risk;");
+            int d = cand.IndexOf("c.digExplosive = risk != \"\";");
             Program.Check(a >= 0 && b > a && d > b && cand.Contains("if (risk != \"\")") && cand.Contains("c.digAvoidExplosive = true; risk = \"\";") && cand.Contains("TUNNEL avoid-explosive"),
                 "C4: only a dig option whose way crosses an explosive wall is planned again with them closed; a way round is offered without the hazard fact");
         }

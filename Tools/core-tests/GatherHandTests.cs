@@ -714,7 +714,7 @@ public static class GatherHandTests
         bool putOff = gs.Contains("internal static bool GatherHandPutOff => GatherScriptGoal && ");
         Program.Check(markFirst && oresFirst && putOff, "GHR-default: hand rules mark and keep off-goal ores only while gathering, and put off remembered targets only for a gather goal");
         string cg = File.ReadAllText(Path.Combine(dir, "AIBrain.Candidates.Gather.cs"));
-        Program.Check(hand.Contains("if (r.Remembered) r.Seen = t.seenAgo ?? \"\";") && !hand.Contains("SeenOf(") && cg.Contains("seenAgo = AIMemory.Ago(r.o.seenUnix),"),
+        Program.Check(hand.Contains("if (r.Remembered) r.Seen = t.seenAgo ?? \"\";") && !hand.Contains("SeenOf(") && cg.Contains("seenAgo = AIMemory.Ago(r.o.seenUnix) });"),
             "GHR-seen: remembered ore seenAgo is carried as a candidate field without parsing desc");
     }
 

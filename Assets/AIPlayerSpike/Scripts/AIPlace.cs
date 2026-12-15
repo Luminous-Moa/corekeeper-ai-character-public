@@ -198,12 +198,10 @@ public static class AIPlaceSpot
         }
         foreach (var o in pick)
         {
-            string dist = o.dist < 0.5f ? "지금 선 자리에서" : $"약 {o.dist:F0}칸";
             res.Add(new AICandidate
             {
                 kind = "place", key = $"place:{item}@{o.ax},{o.ay}", itemId = item, tile = new int2(o.ax, o.ay), placeAt = true, progress = progress,
                 placeStand = new int2(o.standX, o.standY),
-                desc = $"{head} — 가방의 {item}를 ({o.ax},{o.ay})에 놓기({o.sx}x{o.sy}, 설 칸 ({o.standX},{o.standY}), {dist}). 그 자리: {o.Facts}. {why}",
             });
         }
         LogOnce(player, item, $"PLACE options: {item} {pick.Count} of {all.Count} ({string.Join(" | ", pick.ConvertAll(o => $"({o.ax},{o.ay}) {o.EffectKey}"))}); {note}");
@@ -219,8 +217,6 @@ public static class AIPlaceSpot
             LogOnce(player, item, $"PLACE exact: none for {item} at ({tile.x},{tile.y}): {none}");
             return null;
         }
-        float dist = math.distance(AIBody.Pos(server, player).xz, (float2)spot.stand);
-        string distText = dist < 0.5f ? "지금 선 자리에서" : $"약 {dist:F0}칸";
         LogOnce(player, item, $"PLACE exact: {item} at ({spot.anchor.x},{spot.anchor.y}) stand ({spot.stand.x},{spot.stand.y})");
         return new AICandidate
         {
@@ -231,7 +227,6 @@ public static class AIPlaceSpot
             placeAt = true,
             progress = progress,
             placeStand = spot.stand,
-            desc = $"{head} — 가방의 {item}를 지정한 칸 ({spot.anchor.x},{spot.anchor.y})에 놓기({spot.size.x}x{spot.size.y}, 설 칸 ({spot.stand.x},{spot.stand.y}), {distText}). {why}",
         };
     }
 

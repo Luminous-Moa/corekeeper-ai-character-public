@@ -399,11 +399,11 @@ public static class AIExploreJudge
     public static bool RouteRefused(string routeRiskText) => !string.IsNullOrEmpty(routeRiskText);
     public const string ExplosiveStopText = "계획한 길이 폭발성 벽을 지나 시작하지 않음(이 선택지는 폭발성 벽을 지나지 않는 길로 낸 것). 다른 길·다른 행동을 선택.";
     // One dig choice as plain values (the brain copies them into its candidate): the key's cell IS the cell walked to.
-    public struct Choice { public string Key, Label, Desc; public int X, Y, Mark; public bool Front, Progress, HasFill; public float Arrive, EstSeconds; }
-    public static Choice ChoiceOf(Dig d, AITravelRules.Cell at, bool wayOut, bool exploreGoal, bool fewest = false, int fillBag = 0) => new Choice
+    public struct Choice { public string Key, Label; public int X, Y, Mark; public bool Front, Progress, HasFill; public float Arrive, EstSeconds; }
+    public static Choice ChoiceOf(Dig d, AITravelRules.Cell at, bool wayOut, bool exploreGoal) => new Choice
     {
         Key = DigKey(d), X = d.Target.X, Y = d.Target.Y, Mark = d.New ? DigNew : DigOut, Front = wayOut, Progress = exploreGoal,
-        Arrive = DigArrive, EstSeconds = d.EstimatedSeconds, HasFill = d.TotalFills > 0, Label = DigLabel(d, at), Desc = DigText(d, at, fewest, fillBag)
+        Arrive = DigArrive, EstSeconds = d.EstimatedSeconds, HasFill = d.TotalFills > 0, Label = DigLabel(d, at)
     };
 
     // ---- the words (sim-1 V3b)
@@ -423,15 +423,8 @@ public static class AIExploreJudge
     public const string RootHeadOut = "막힌 곳을 파서 이곳에서 나가기";
     public static string Broken(Dig d) => d.Roots == 0 ? $"벽 {d.Walls}칸" : d.Walls == 0 ? $"큰 뿌리 {d.Roots}칸" : $"벽 {d.Walls}칸·큰 뿌리 {d.Roots}칸";
     static string BrokenWord(Dig d) => d.Roots == 0 ? "벽" : d.Walls == 0 ? "큰 뿌리" : "벽·큰 뿌리";
-    public const string NoWalkNew = " 걸어서 갈 수 있는 새 곳은 없음.";
-    // 검수 1 고칠 것 2: new ground is reached on foot, but through none of the exits offered (it is reached inside the asked
-    // space itself) — every exit says "가 본 곳으로 돌아감", so the dig choice must not say
-    // "걸어서 갈 수 있는 새 곳이 따로 있음" (17 of the 134 scenes of the first live run's closed room)
-    public const string NoExitNew = " 출구로 걸어서 갈 수 있는 새 곳은 없음.";
-    public static readonly string NoWalkNewNear = $" 걸어서 갈 수 있는 새 곳은 둘레 {Radius}칸 안에 없음.";   // the walk from here left the window: nothing is said about what lies beyond
-    public const string WalkNewElsewhere = " 걸어서는 못 가는 곳이고, 걸어서 갈 수 있는 새 곳이 따로 있음.";
     public static string Bearing(AITravelRules.Cell at, AITravelRules.Cell to) => AIAreaRules.SectorNames[AIAreaRules.SectorOf(at, to)] + "쪽";
-    // The dig choice without its whole-map sentence (Arrange adds it to a new-ground dig once the exits are known).
+    // The dig choice's words.
     // sim-5 (the root way first and a wall way second, 4 scenes x 6 calls each): "… 큰 뿌리 1칸 뒤 …" 19 of 24 answers dug,
     // 8 of them the root way; with the root said as what it takes ("…으로 큰 뿌리 1칸만 베면 닿는, …") and "부술 칸이 가장
     // 적은 길." on the first choice 24 of 24, all the root way. A way through walls (or walls and roots) keeps "… 뒤 …".
@@ -485,32 +478,16 @@ public static class AIExploreJudge
         return order;
     }
 
-    // The brain's call: the whole-map verdict of the build's look goes in as it is (검수 1: passed as two flags it could be
-    // left out without a check noticing).
-    public static int Arrange<T>(List<T> list, Func<T, int> exitMark, Func<T, int> digMark, Action<T, string> addFact, ExitVerdict walk, Func<T, bool> isStart, Action<T, string> addLead)
-        => Arrange(list, exitMark, digMark, addFact, walk.New, isStart, addLead, walk.Capped);
     public const int ExitNew = 1, ExitKnown = 2;   // exitMark of a walking exit with a verdict (0: not such a choice)
     public const int DigNew = 1, DigOut = 2;       // digMark of a dig choice made here (0: not such a choice)
     // The end of a choice build: walking exits to new ground → dig to new ground → exits back to known ground. The
     // dig choices are put behind the last exit that leads to new ground, or before the first exit when none does; with
-    // no exit choice in the list they stay where they are. The whole-map sentence goes on every new-ground dig and agrees
-    // with the exits the list shows: an exit to new ground → "…따로 있음"; exits, none to new ground → "출구로 … 없음" when
-    // the whole-map verdict still finds some on foot (walkNew: Look.Walk.New), else "…없음" ("none within the window" when
-    // that walk left the window, walkCapped: Look.Walk.Capped); no exit choice at all → the whole-map verdict alone.
-    // isStart / addLead: when the walking exits of the list are the start choices of a standing character ("탐험 출발 — …",
-    // StartLead), the dig choices get the same lead — sim-2 #197 (after a stop, every exit back to known ground): without
-    // it the dig choices took 15 % of the answers' weight and 0 of 8 answers, with it 25 % and 2 of 8.
-    // Order and those words only; nothing is removed. Returns the number of dig choices.
-    public const string StartLead = "탐험 출발 — ";
-    public static int Arrange<T>(List<T> list, Func<T, int> exitMark, Func<T, int> digMark, Action<T, string> addFact, bool walkNew, Func<T, bool> isStart = null, Action<T, string> addLead = null, bool walkCapped = false)
+    // no exit choice in the list they stay where they are. Order only; nothing is removed. Returns the number of dig choices.
+    public static int Arrange<T>(List<T> list, Func<T, int> exitMark, Func<T, int> digMark)
     {
         var digs = list.FindAll(c => digMark(c) != 0);
         if (digs.Count == 0) return 0;
         bool anyNew = list.Exists(c => exitMark(c) == ExitNew);
-        bool anyExit = list.Exists(c => exitMark(c) != 0);
-        string tail = anyNew || walkNew && !anyExit ? WalkNewElsewhere : walkNew ? NoExitNew : walkCapped ? NoWalkNewNear : NoWalkNew;
-        foreach (var d in digs) if (digMark(d) == DigNew) addFact(d, tail);
-        if (isStart != null && addLead != null && list.Exists(c => exitMark(c) != 0 && isStart(c))) foreach (var d in digs) addLead(d, StartLead);
         if (!list.Exists(c => exitMark(c) != 0)) return digs.Count;
         var ordered = digs.FindAll(c => digMark(c) == DigNew); ordered.AddRange(digs.FindAll(c => digMark(c) != DigNew));   // new ground first, each kind in its order
         digs = ordered;

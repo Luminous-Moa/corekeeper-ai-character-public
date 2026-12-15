@@ -85,10 +85,10 @@ public static class ReliveFixTests
         string s2planner = Src("AIPlanner.cs");
         string s2brief = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
         Program.Check(s2planner.Contains("count in the whole carried slot buffer (AIBody.InventoryCounts") && !s2planner.Contains("count in the bag (main inventory, AIBody.InventoryCounts)")
-            && s2brief.Contains("have 지금 지닌 수(착용 칸·본 가방 밖 칸 포함; me.bag과 다를 수 있음)") && s2brief.Contains("have가 count에 닿으면 filled가 된다"),
+            && s2brief.Contains("have 지금 지닌 수(착용 칸·본 가방 밖 칸 포함; state.body.me.bag과 다를 수 있음)") && s2brief.Contains("have가 count에 닿으면 filled가 된다"),
             "S2: the extra.have comment and the brief say the whole carried buffer, not the main inventory");
 
-        string body = Src("AIBody.cs"), cmd = Src("AIBody.Commands.cs"), report = Src("AIPlanReport.cs");
+        string body = Src("AIBody.cs"), cmd = Src("AIBody.Commands.cs"), report = Src("Core/AIReportFourZone.cs");
         Program.Check(body.Contains("for (int i = AIInventory.MainStart(server, player); i < AIInventory.MainEnd(server, player); i++)")
             && body.Contains("if (AIInventory.IsGear(server, player, i) || AIInventory.IsPouch(server, player, i)) continue;"),
             "N8. MainCounts reads the store / take slots (MainStart..MainEnd); OutsideMain leaves out worn gear and pouches (said elsewhere)");
@@ -98,7 +98,7 @@ public static class ReliveFixTests
         Program.Check(gear.Contains("for (int i = mainStart; i < math.min(mainEnd, buf.Length); i++)") && gear.Contains("본 가방({mainStart}~{mainEnd - 1}번 칸)에 빈 칸 없음 — 넣지 않음")
             && !gear.Contains("for (int i = 0; i < buf.Length") && !cmd.Contains("for (int i = 0; i < buf.Length && !put; i++)") && cmd.Contains("AITestGear.Command(server, player, arg, parts);"),
             "N8. give puts into an empty main-inventory slot only, and says when there is none");
-        Program.Check(Src("AIReportGather.cs").Contains("foreach (var kv in AIBody.MainCounts(server, player)) bagItems.Add(") && report.Contains("AIReportGear.MeField(f.Me, f.Vitals, f.Gear, Esc)") && Src("Core/AIReportGear.cs").Contains("\\\"bag_outside\\\""),
+        Program.Check(Src("AIReportGather.cs").Contains("foreach (var kv in AIBody.MainCounts(server, player)) bagItems.Add(") && report.Contains("AIReportGear.MeField(input.Me, input.Vitals, input.Gear, esc)") && Src("Core/AIReportGear.cs").Contains("\\\"bag_outside\\\""),
             "N8. the upper report's me.bag is the main inventory; other slots go to me.bag_outside only when there are some");
     }
 
@@ -141,8 +141,7 @@ public static class ReliveFixTests
 
         string cand = Src("AIBrain.Candidates.cs"), agents = Src("AIAgents.cs"), act = Src("AIActions.cs");
         Program.Check(cand.Contains("if (Goal.kind == GoalKind.Follow && !mates.Exists(p => !p.isAi) && AITeammates.Host(server, player, out Entity he, out float3 hp, out string hn, out bool live, out float seenAt))")
-            && cand.Contains("progress = true, offScreen = true, lastKnown = live ? (float3?)null : hp,")
-            && cand.Contains("desc = AIFollowFar.Desc(hn, ht.x, ht.y, hd, DirName(hp.xz - o.pos.xz), live, Time.realtimeSinceStartup - seenAt) + Toward(o, ht)"),
+            && cand.Contains("progress = true, offScreen = true, lastKnown = live ? (float3?)null : hp });"),
             "N2. wiring: a follow goal whose host is not on screen gets the option toward the host (a goal step)");
         int n2 = cand.IndexOf("// N2 (재실기 2026-11-09): the follow goal's host off this AI's screen", System.StringComparison.Ordinal);
         Program.Check(n2 > 0 && cand.IndexOf("AIWayLayer.Choices.WayLost(k)", n2, System.StringComparison.Ordinal) > n2 && cand.IndexOf("S._pathBlockerGoal = \"따라가기\";", n2, System.StringComparison.Ordinal) > n2,

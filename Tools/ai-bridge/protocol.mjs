@@ -8,8 +8,17 @@ import { recallSummary } from './recall-loop.mjs';
 // Shape check only (the mod checks the facts). An "order" outside the five values is removed from the answer, and so is
 // an "orders" entry; each removal is told (drops → shape_dropped).
 export const ORDER_VALUES = ['follow', 'defer', 'drop', 'done', 'answered'];
-export const PLAN_MAX = Infinity;   // the bridge's own bound; the mod does not cut plans either (upperPlanMaxSteps is a legacy field, default 0: AIDecisions.cs)
-const GOAL_DO = ['gather', 'explore', 'follow', 'craft', 'store', 'home', 'farm', 'cook', 'goto', 'place', 'equip', 'unequip', 'hold', 'take', 'drop', 'give', 'maintain', 'smelt', 'recover_grave', 'sleep', 'use'];
+const GOAL_DO = ['gather', 'explore', 'follow', 'craft', 'store', 'home', 'farm', 'cook', 'goto', 'place', 'equip', 'unequip', 'hold', 'take', 'drop', 'give', 'maintain', 'smelt', 'recover_grave', 'sleep', 'use', 'look', 'sort_chest', 'hunt'];
+// look / sort_chest: the where's four forms (Core/AIChestPoint.cs Parse) — chest:x,y · chest:<ID>@x,y · area:x,y,size · base:area:x,y,size;
+// a number has no plus sign, no leading zero, at most nine digits; a size is 1 or more
+const CHEST_POINT_DO = ['look', 'sort_chest'];
+// the keys a look / sort_chest goal may carry: every other key whose value is not a JSON null is refused — a wrong type, '', the text
+// 'null' and a key this check does not know alike. count_is stands apart (countIsShape drops it from every verb but gather / craft,
+// never a refusal). The mod reads the same table (Core/AIPlanProtocol.cs ChestPointOtherField; the shared cases:
+// test/fixtures/chest-point-shape.json)
+const CHEST_POINT_KEYS = ['do', 'where', 'count_is'];
+const CP_N = '(?:0|-?[1-9]\\d{0,8})';
+const CHEST_POINT_WHERE = new RegExp(`^(?:chest:(?:[A-Za-z][A-Za-z0-9_]*@)?${CP_N},${CP_N}|(?:base:)?area:${CP_N},${CP_N},[1-9]\\d{0,8})$`);
 const INVENTORY_DO = ['equip', 'unequip', 'hold', 'take', 'drop', 'give'];
 // 목표 수 규칙 (2026-11-12, goalcount-design.md 2-1 F8·R1): count_is is "total" / "more" on a gather / craft step only.
 // Anything else is removed from that step (never a reason to drop the answer) and named in warn for the bridge log
@@ -25,7 +34,7 @@ function countIsShape(g, warn, at) {
   delete g.count_is;
   if (raw != null && warn) warn.push({ at, do: g.do, value: raw });
 }
-function goalShape(g, warn, at = 'goal') {
+export function goalShape(g, warn, at = 'goal') {
   if (!g || !GOAL_DO.includes(g.do)) return 'bad goal.do';
   countIsShape(g, warn, at);
   if (g.max_count != null) {
@@ -37,6 +46,7 @@ function goalShape(g, warn, at = 'goal') {
     if (!Number.isInteger(g.max_order) || g.max_order < 1 || g.max_order > 2147483647) return 'max_order must be a positive HostOrder integer id';
     if (g.max_count == null) return 'max_order requires max_count';
   }
+  if (CHEST_POINT_DO.includes(g.do)) for (const k of Object.keys(g)) if (!CHEST_POINT_KEYS.includes(k) && g[k] != null) return g.do + ' takes where only';
   for (const k of ['mode', 'second']) {
     if (g[k] === null || g[k] === '' || (g.do === 'explore' && g[k] === 'null')) delete g[k];
     else if (g[k] != null && typeof g[k] !== 'string') return k + ' must be a string';
@@ -140,6 +150,43 @@ function goalShape(g, warn, at = 'goal') {
     if (g.count != null && g.count !== 1) return 'use count must be 1';
     if (g.slot != null && (!Number.isInteger(g.slot) || g.slot < 0 || g.slot > 2147483647)) return 'use slot must be a nonnegative integer';
   }
+  // look: open one chest and read it (nothing moved). sort_chest: open one chest and ask its sort. A where naming one chest or one
+  // chest area (the mod picks one chest of an area), nothing else (the other keys: CHEST_POINT_KEYS above)
+  if (CHEST_POINT_DO.includes(g.do) && (typeof g.where !== 'string' || !CHEST_POINT_WHERE.test(g.where))) return g.do + ' needs where: chest:x,y, chest:<ID>@x,y, area:x,y,size or base:area:x,y,size';
+  if (g.do === 'hunt') {
+    for (const k of ['count', 'keep', 'slot', 'slots', 'all']) {
+      if (Object.hasOwn(g, k)) {
+        if (g[k] === null) delete g[k];
+        else return 'hunt does not accept count/keep/slot/slots/all';
+      }
+    }
+    if (g.item === null) delete g.item;
+    if (g.where === null) delete g.where;
+    if (g.item != null && typeof g.item !== 'string') return 'hunt item must be a string';
+    if (g.where != null && typeof g.where !== 'string') return 'hunt where must be a string';
+    if (typeof g.item === 'string') {
+      const t = g.item.trim();
+      if (!t || t === 'null') delete g.item;
+      else g.item = t;
+    }
+    if (typeof g.where === 'string') {
+      const t = g.where.trim();
+      if (!t || t === 'null') delete g.where;
+      else g.where = t;
+    }
+    const hasItem = typeof g.item === 'string';
+    const hasWhere = typeof g.where === 'string';
+    if (!hasItem && !hasWhere) return 'hunt needs item or where';
+    if (hasItem && !ITEM_NAME.test(g.item)) return 'hunt item must be a valid ObjectID name';
+    if (hasWhere) {
+      const boss = /^boss:([A-Za-z][A-Za-z0-9_]{0,63})@([+-]?\d+),([+-]?\d+)$/.exec(g.where);
+      const tile = /^tile:([+-]?\d+),([+-]?\d+)$/.exec(g.where);
+      if (!boss && !tile) return 'hunt where must be boss:<ObjectID>@x,y or tile:x,y';
+      const coords = boss ? [boss[2], boss[3]] : [tile[1], tile[2]];
+      if (coords.some(x => Number(x) < -2147483648 || Number(x) > 2147483647)) return 'hunt where must be boss:<ObjectID>@x,y or tile:x,y';
+      if (boss && hasItem && boss[1].toLowerCase() !== g.item.toLowerCase()) return 'hunt item and where boss mismatch';
+    }
+  }
   if (g.do === 'store' && g.item != null && typeof g.item !== 'string') return 'store item must be a string';
   if ((g.do === 'gather' || g.do === 'craft') && (typeof g.item !== 'string' || !Number.isInteger(g.count))) return g.do + ' needs item and integer count';
   // 제작대-놓기: goto needs a where; place an item, where optional (base), count optional (1). The mod checks the values.
@@ -161,7 +208,7 @@ function goalShape(g, warn, at = 'goal') {
 // An answer's "about" as memory keys (2026-11-11 기억 연결), the same rule as the mod's AIPlanProtocol.AboutKey / AboutKeys:
 // strings only, each made one form by aboutKey, no key twice (compared after that), the first ABOUT_MAX kept. null when
 // not an array or nothing valid is left.
-// aboutKey: white space around the whole and around what follows the prefix goes ("p: Luminous" -> "p:Luminous"); the
+// aboutKey: white space around the whole and around what follows the prefix goes ("p: Host" -> "p:Host"); the
 // prefix is o: / n: / area: / p: with something after it; o: is digits only and loses leading zeros ("o:007" -> "o:7");
 // over ABOUT_MAX_LEN characters after that: dropped, not cut. The white space is one fixed set on both sides (the mod's
 // AboutWs): String.prototype.trim and .NET's Trim differ (U+0085), so neither is used.
@@ -375,7 +422,7 @@ export function shape(a, warn, drops) {
     if (typeof a.orders !== 'object' || Array.isArray(a.orders)) { drop(`orders ${show(a.orders)} 뺌(객체가 아님: {"<id>": "follow"} 꼴)`); delete a.orders; }
     else {
       for (const [id, v] of Object.entries(a.orders)) {
-        const why = !/^[1-9]\d{0,8}$/.test(id) ? 'id는 host_orders_open의 지시 번호' : !ORDER_VALUES.includes(v) ? `${ORDER_WHY}: 그 id 없는 답으로 처리됨` : null;
+        const why = !/^[1-9]\d{0,8}$/.test(id) ? 'id는 state.work.host_orders의 지시 번호' : !ORDER_VALUES.includes(v) ? `${ORDER_WHY}: 그 id 없는 답으로 처리됨` : null;
         if (why) { drop(`orders의 ${show(id)}: ${show(v)} 뺌(${why})`); delete a.orders[id]; }
       }
       if (Object.keys(a.orders).length === 0) delete a.orders;
@@ -418,6 +465,5 @@ export const errBusy = () => ({ status: 409, out: { ok: false, error: 'busy' } }
 export const errSpawn = (cli, m) => ({ status: 503, out: { ok: false, error: 'spawn', detail: m?.detail || `${cli} CLI not found` } });
 export const errLogin = (m) => ({ status: 503, out: { ok: false, error: 'login', detail: m?.detail || m?.authNote || '' } });
 export const errAuth = (cli, m) => ({ status: 503, out: { ok: false, error: 'auth', detail: m?.detail || `${cli}: authMethod=${m?.authMethod} (refusing: not the subscription)` } });
-export const errLimit = (m) => ({ status: 429, out: { ok: false, error: 'limit', detail: m.skipWhy, retry_after_s: 1800 } });
 export const errNotFound = () => ({ status: 404, out: { ok: false, error: 'not found' } });
 export const errBridge = (e) => ({ status: 500, out: { ok: false, error: 'bridge', detail: String(e.message || e).slice(0, 300) } });

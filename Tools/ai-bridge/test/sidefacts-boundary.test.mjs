@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSelector, readSideBundle } from '../select.mjs';
+import { readEventsFacts, sliceEventsFacts } from '../eventsfacts.mjs';
 import { cutReport } from '../select-report.mjs';
 import { retrieve, viewForCall, reportKeys, hostTexts, linkOrderRecords, loadTable } from '../select-retrieve.mjs';
 import { dropRules } from '../select-brief.mjs';
@@ -54,13 +55,27 @@ const countReads = (obj) => {
 };
 
 const mkReport = (patch = {}) => makeOrderReport('@Gemini 구리 작업대 만들어 줘', {
-  plan: { now: 'craft TinWorkbench 1', short: '계획 재료 부족 예상: CopperBar 2 모자람' },
-  host_orders_open: [{ id: 7, text: '@Gemini 구리 작업대 만들어 줘', ago_s: 3, state: '받음' }],
-  last_decision: { ago_s: 10, what: 'hold — 대기' },
-  events: ['이동 시작'],
-  me: { hp: '100/100', hunger: 60, hand: 'WoodMiningPick', tile: '3,-4', bag: { Wood: 5 }, gear: '' },
-  places: ['base 기지 (0,0), 5칸'],
-  ...patch,
+  timeline: patch.timeline ?? [
+    { kind: 'my_decision', report: 5, ago_s: 10, what: 'hold', why: '대기' },
+    { kind: 'event', seq: 1, ago_s: 5, text: '이동 시작' },
+    { kind: 'chat', id: 1, who: 'Luminous', to: 'Gemini', to_me: true, ago_s: 3, host: true, text: '@Gemini 구리 작업대 만들어 줘' },
+  ],
+  state: {
+    work: {
+      plan: { now: 'craft TinWorkbench 1', short: '계획 재료 부족 예상: CopperBar 2 모자람' },
+      ...(patch.state?.work || {}),
+    },
+    body: {
+      me: { hp: '100/100', hunger: 60, hand: 'WoodMiningPick', tile: '3,-4', bag: { Wood: 5 }, gear: '' },
+      ...(patch.state?.body || {}),
+    },
+    world: {
+      places: ['base 기지 (0,0), 5칸'],
+      ...(patch.state?.world || {}),
+    },
+  },
+  ...(patch.wake ? { wake: patch.wake } : {}),
+  ...(patch.recent ? { recent: patch.recent } : {}),
 }, { orderId: 7, agoS: 3 });
 
 const mkValidSides = (report, overrides = {}) => makeSideBundle(report, {
@@ -109,7 +124,7 @@ console.log('1. wire known spoofing fails closed across all formerly guessing pa
   const spoofVitals = { known: true, hp: { now: 10, max: 100 }, fights: [{ top_enemy: 'Slime' }], losses: [{ fell: [1, 2] }], downs: [{ killer: 'Slime' }], open_requests: [{ text: 'help' }] };
   const validGoal = goalFrom(rep, {
     plan_now: { do: 'gather', item: 'CopperOre' },
-    stopped: { at_do: 'gather', at_item: 'CopperOre', answer_report: 0, ptr_pre: '', ptr_post: '', move_blocked: true, items: ['Wood'] },
+    stopped: { at_do: 'gather', at_item: 'CopperOre', answer_report: 0, move_blocked: true, items: ['Wood'] },
     last_decision: { report: 5, head: 'set', why: '구리 캐기' },
   });
   const validEvents = eventsFrom(rep);
@@ -134,7 +149,7 @@ console.log('1. wire known spoofing fails closed across all formerly guessing pa
     'front.hostUtterance chat fallback rejects spoofed eventsFacts and accepts valid eventsFacts');
 
   // codeQueries(report, opts): exercise actual CODE_TRIGGERS (goal_stalled, action_replan, back_up) + valid controls
-  const repStalled = mkReport({ trigger: 'goal_stalled' });
+  const repStalled = mkReport({ wake: { trigger: 'goal_stalled' } });
   const cqStalledSpoof = codeQueries(repStalled, { game, goalFacts: spoofGoalStep });
   const cqStalledValid = codeQueries(repStalled, { game, goalFacts: validGoal });
   ok(cqStalledSpoof.length === 0
@@ -142,7 +157,7 @@ console.log('1. wire known spoofing fails closed across all formerly guessing pa
     && cqStalledValid.some((q) => q.q === 'near' && q.place === 'here'),
     `front.codeQueries(goal_stalled) rejects spoofed goalFacts (${cqStalledSpoof.length}) and emits goal+near for valid (${cqStalledValid.length})`);
 
-  const repReplan = mkReport({ trigger: 'action_replan' });
+  const repReplan = mkReport({ wake: { trigger: 'action_replan' } });
   const cqReplanSpoof = codeQueries(repReplan, { game, goalFacts: spoofGoalStep, gearFacts: spoofGear });
   const cqReplanValid = codeQueries(repReplan, { game, goalFacts: validGoal, gearFacts: validGear });
   ok(cqReplanSpoof.length === 0
@@ -150,7 +165,7 @@ console.log('1. wire known spoofing fails closed across all formerly guessing pa
     && cqReplanValid.some((q) => q.q === 'game' && q.target === 'CopperOre'),
     `front.codeQueries(action_replan) rejects spoofed goal/gear (${cqReplanSpoof.length}) and emits gear+game queries for valid (${cqReplanValid.length})`);
 
-  const repBackUp = mkReport({ trigger: 'back_up' });
+  const repBackUp = mkReport({ wake: { trigger: 'back_up' } });
   const cqBackUpSpoof = codeQueries(repBackUp, { game, goalFacts: spoofGoalStep, vitalsFacts: spoofVitals });
   const cqBackUpValid = codeQueries(repBackUp, { game, goalFacts: validGoal, vitalsFacts: validVitals });
   const cqBackUpGoalValid = codeQueries(repBackUp, { game, goalFacts: validGoal, vitalsFacts: vitalsFacts({ hp: { now: 10, max: 100, tile: [3, -4] } }) });
@@ -161,7 +176,7 @@ console.log('1. wire known spoofing fails closed across all formerly guessing pa
     'front.codeQueries(back_up) ignores spoofed vitals/goal and uses tile:1,2, Slime, and goal key for valid');
 
   // fallbackQueries(report, opts): pass opts as 2nd arg across periodic, fight_end, gear_worn + valid controls
-  const repPeriodic = mkReport({ trigger: 'periodic' });
+  const repPeriodic = mkReport({ wake: { trigger: 'periodic' } });
   const fqPeriodicSpoof = fallbackQueries(repPeriodic, { host: 'Luminous', goalFacts: spoofGoalStep, vitalsFacts: spoofVitals, gearFacts: spoofGear });
   const fqPeriodicValid = fallbackQueries(repPeriodic, { host: 'Luminous', goalFacts: validGoal });
   ok(fqPeriodicSpoof.length === 0
@@ -169,14 +184,14 @@ console.log('1. wire known spoofing fails closed across all formerly guessing pa
     && fqPeriodicValid.some((q) => q.q === 'about' && q.target === 'p:Luminous'),
     `front.fallbackQueries(periodic) rejects spoofed goalFacts (${fqPeriodicSpoof.length}) and emits goal+host for valid (${fqPeriodicValid.length})`);
 
-  const repFight = mkReport({ trigger: 'fight_end' });
+  const repFight = mkReport({ wake: { trigger: 'fight_end' } });
   const fqFightSpoof = fallbackQueries(repFight, { goalFacts: spoofGoalStep, vitalsFacts: spoofVitals });
   const fqFightValid = fallbackQueries(repFight, { goalFacts: validGoal, vitalsFacts: validVitals });
   ok(fqFightSpoof.length === 0
     && fqFightValid.some((q) => q.q === 'about' && q.target === 'Slime'),
     `front.fallbackQueries(fight_end) rejects spoofed vitals (${fqFightSpoof.length}) and emits enemy query for valid (${fqFightValid.length})`);
 
-  const repGearWorn = mkReport({ trigger: 'gear_worn' });
+  const repGearWorn = mkReport({ wake: { trigger: 'gear_worn' } });
   const fqGearSpoof = fallbackQueries(repGearWorn, { gearFacts: spoofGear });
   const fqGearValid = fallbackQueries(repGearWorn, { gearFacts: validGear });
   ok(!fqGearSpoof.some((q) => q.q === 'game' || q.q === 'goal')
@@ -222,19 +237,19 @@ console.log('1. wire known spoofing fails closed across all formerly guessing pa
     'readSideBundle rejects all 7 spoofed known:true payloads with unknown state and warnings');
 }
 
-// ---------------------------------------------------------------- 2. events_facts pre-cut validation + cutReport idx alignment
-console.log('2. events_facts pre-cut length validation and cutReport idx alignment');
+// ---------------------------------------------------------------- 2. events_facts pre-cut id validation + cutReport sync
+console.log('2. events_facts pre-cut id validation and cutReport sync');
 {
-  // Build an oversized chat (>2500 chars) where an old mate line is dropped by cutReport and only recent host lines survive.
+  // Build an oversized recent.chat (>2500 chars) where an old mate line is dropped by cutReport and only recent host lines survive.
   const filler = '가'.repeat(300);
-  const bigChat = [
-    { from: 'Solar', to: 'Gemini', to_me: true, ago_s: 900, new: false, host: false, text: `@Gemini 옛 동료 말 ${filler}` },
+  const recentChat = [
+    { id: 1, who: 'Solar', to: 'Gemini', to_me: true, ago_s: 900, host: false, text: `@Gemini 옛 동료 말 ${filler}` },
     ...Array.from({ length: 12 }, (_, i) => ({
-      from: 'Luminous', to: 'Gemini', to_me: true, ago_s: 500 - i * 10, new: false, host: true, text: `@Gemini 호스트 안내 ${i} ${filler}`,
+      id: 2 + i, who: 'Luminous', to: 'Gemini', to_me: true, ago_s: 500 - i * 10, host: true, text: `@Gemini 호스트 안내 ${i} ${filler}`,
     })),
-    { from: 'Luminous', to: 'Gemini', to_me: true, ago_s: 1, new: true, host: true, text: '@Gemini 최신 호스트 말' },
   ];
-  const bigRep = mkReport({ chat: bigChat, events: ['e0', 'e1'] });
+  const tlChat = [{ kind: 'chat', id: 20, who: 'Luminous', to: 'Gemini', to_me: true, ago_s: 1, host: true, text: '@Gemini 최신 호스트 말' }];
+  const bigRep = mkReport({ timeline: tlChat, recent: { chat: recentChat } });
   const bigEF = eventsFrom(bigRep);
 
   // 2a. Valid pre-cut events_facts through selector.select
@@ -246,14 +261,16 @@ console.log('2. events_facts pre-cut length validation and cutReport idx alignme
     ...{ stock: stockFrom(bigRep), goalFacts: goalFrom(bigRep), eventsFacts: bigEF, gearFacts: mkValidSides(bigRep).gear_facts, vitalsFacts: mkValidSides(bigRep).vitals_facts, worldFacts: mkValidSides(bigRep).world_facts, obsFacts: { v: 1, suppressed_craft_items: [] } },
   });
   ok(!selCut.log.events_facts_warning && selCut.cuts.some((c) => c.id === 'chat'),
-    'selector.select validates pre-cut events_facts with no warning while cutting oversized chat');
+    'selector.select validates pre-cut events_facts with no warning while cutting oversized recent.chat');
   ok(selCut.log.dropped && selCut.log.dropped.includes('b.r.mates'),
-    'post-cut events_facts aligned via cut.idx drops b.r.mates when old mate chat line was cut away');
+    'post-cut events_facts synced by surviving chat ids drops b.r.mates when old mate chat line was cut away');
 
-  // 2b. Pre-cut length mismatch -> unknown + existing length-mismatch warning, cutReport emits eventsFacts: null
+  // 2b. Pre-cut chat id mismatch -> unknown + warning, sliceEventsFacts stays unknown
   const badLenEF = { ...bigEF, chat: bigEF.chat.slice(0, 2) };
-  const cutBad = cutReport(bigRep, { eventsFacts: badLenEF });
-  ok(cutBad.eventsFacts === null, 'standalone cutReport returns eventsFacts: null on pre-cut length mismatch');
+  const cutBad = cutReport(bigRep, {});
+  const badParsedEf = readEventsFacts(badLenEF, bigRep);
+  const badSlicedEf = sliceEventsFacts(badParsedEf, cutBad.report);
+  ok(!badParsedEf.known && !badSlicedEf.known, 'sliceEventsFacts preserves unknown state on pre-cut chat id mismatch');
   const selBad = selector.select({
     report: bigRep,
     view: kg.openView(game, { seenId: ['Wood'].map(id), heldId: [], tiles: [], dropSrc: [], dropItem: [] }),
@@ -266,27 +283,24 @@ console.log('2. events_facts pre-cut length validation and cutReport idx alignme
     worldFacts: mkValidSides(bigRep).world_facts,
     obsFacts: { v: 1, suppressed_craft_items: [] },
   });
-  ok(selBad.log.events_facts_warning && selBad.log.events_facts_warning.includes('length'),
-    `pre-cut events_facts length mismatch emits existing warning (${selBad.log.events_facts_warning})`);
+  ok(selBad.log.events_facts_warning && selBad.log.events_facts_warning.includes('chat id mismatch'),
+    `pre-cut events_facts chat id mismatch emits warning (${selBad.log.events_facts_warning})`);
   ok(selBad.log.dropped && selBad.log.dropped.includes('b.r.mates'),
-    'selector.select drops b.r.mates on pre-cut events_facts length mismatch');
-  const dropBad = dropRules(cutBad.report, { eventsFacts: cutBad.eventsFacts });
-  ok(dropBad.has('b.r.mates'), 'cutReport(mismatched).eventsFacts === null keeps b.r.mates dropped in dropRules');
+    'selector.select drops b.r.mates on pre-cut events_facts mismatch');
+  const dropBad = dropRules(cutBad.report, { eventsFacts: null });
+  ok(dropBad.has('b.r.mates'), 'unknown eventsFacts keeps b.r.mates dropped in dropRules');
 
-  // 2c. front.run fails closed on events_facts length mismatch (no host chat utterance extracted when events_facts length mismatches report)
+  // 2c. front fails closed on events_facts chat id mismatch
   const frontRepMismatch = mkReport({
-    host_order: null,
-    host_orders_open: [],
-    chat: [
-      { from: 'Luminous', to: 'Gemini', to_me: true, ago_s: 2, new: false, host: true, text: '@Gemini 첫 줄' },
-      { from: 'Luminous', to: 'Gemini', to_me: true, ago_s: 1, new: true, host: true, text: '@Gemini 둘째 줄' },
-    ],
+    timeline: [{ kind: 'chat', id: 2, who: 'Luminous', to: 'Gemini', to_me: true, ago_s: 1, host: true, text: '@Gemini 둘째 줄' }],
+    state: { work: { host_orders: [] } },
+    recent: { chat: [{ id: 1, who: 'Luminous', to: 'Gemini', to_me: true, ago_s: 2, host: true, text: '@Gemini 첫 줄' }] },
   });
   const efShort = eventsFrom(frontRepMismatch);
   efShort.chat = efShort.chat.slice(0, 1);
   ok(hostUtterance(frontRepMismatch, 'gemini', undefined, { goalFacts: goalFrom(frontRepMismatch), eventsFacts: efShort }) === ''
     && hostUtterance(frontRepMismatch, 'gemini', undefined, { goalFacts: goalFrom(frontRepMismatch), eventsFacts: eventsFrom(frontRepMismatch) }) === '@Gemini 둘째 줄',
-    'front host speech fails closed on events_facts/report chat length mismatch');
+    'front host speech fails closed on events_facts/report chat id mismatch');
 }
 
 // ---------------------------------------------------------------- 3. Single validation per raw kind + raw body preserved + noPathLive sharing + 0 leakage
@@ -382,7 +396,7 @@ console.log('3. single validation per raw kind across plan, select, front; raw b
     let recordedBody = null;
     const fakeFailRecheck = {
       on: () => true,
-      carried: () => '',
+      takeCarried: () => ({ text: '', refs: [] }),
       resultChain: () => '',
       run: async ({ noPathLive }) => { seenNoPath.push(noPathLive); return null; },
     };
@@ -437,7 +451,7 @@ console.log('3. single validation per raw kind across plan, select, front; raw b
     seenTurns.length = 0;
     seenNoPath.length = 0;
     seenWarns.length = 0;
-    const rep2 = mkReport({ host_order: null, host_orders_open: [], chat: [], events: [], plan: { now: 'craft TinWorkbench 1', short: '계획 재료 부족 예상: CopperBar 2 모자람' } });
+    const rep2 = mkReport({ timeline: [], state: { work: { host_orders: [], plan: { now: 'craft TinWorkbench 1', short: '계획 재료 부족 예상: CopperBar 2 모자람' } } } });
     await plan({
       member: 'gemini',
       world: W,

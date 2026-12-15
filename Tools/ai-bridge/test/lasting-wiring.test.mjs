@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -47,7 +48,7 @@ export default async function (member, brief, turn, sec) {
   return j({ decision: 'hold', why: 'x' });
 }`);
 
-const PORT = 8395, LOGS = path.join(T, 'logs');
+const PORT = await new Promise((res, rej) => { const s = net.createServer(); s.unref(); s.on('error', rej); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); }), LOGS = path.join(T, 'logs');
 let child = null, outText = '';
 async function start(env = {}) {
   outText = '';
@@ -71,7 +72,19 @@ function post(body) {
 }
 const calls = () => (fs.existsSync(path.join(T, 'calls.jsonl')) ? fs.readFileSync(path.join(T, 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
 const jl = (f) => (fs.existsSync(path.join(LOGS, f)) ? fs.readFileSync(path.join(LOGS, f), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
-const rep = (member, rid, report = {}) => ({ member, world: W, report_id: rid, goal_rev: 1, report: { trigger: 'periodic', me: { hp: '100/100', tile: '0,0' }, last_answer_rejected: null, ...report } });
+const rep = (member, rid, report = {}) => ({
+  member, world: W, report_id: rid, goal_rev: 1,
+  report: {
+    wake: { trigger: 'periodic', ...(report.wake || {}) },
+    timeline: report.timeline ?? [],
+    state: {
+      work: { ...(report.state?.work || {}) },
+      body: { me: { hp: '100/100', tile: '0,0', ...(report.state?.body?.me || {}) }, ...(report.state?.body || {}) },
+      world: { ...(report.state?.world || {}) },
+    },
+    recent: { ...(report.recent || {}) },
+  },
+});
 // one decision: the reply, the turn the fake CLI got, and its block (from the block's head to the blank line after it)
 async function ask(member, rid, report) {
   const n = calls().length, out = await post(rep(member, rid, report));
@@ -90,7 +103,7 @@ const a1 = await ask('gemini', 1);
 ok(a1.block === DEFAULT4, 'the first turn of an empty world: the default block', a1.block);
 ok(a1.turn.startsWith('보고 번호 1,') && a1.turn.indexOf(DEFAULT4) > a1.turn.indexOf('이번 판단의 기억 찾아보기') && a1.turn.endsWith(`\n\n답은 JSON 하나만. "for"에는 {"report": 1, "goal_rev": 1}를 그대로 넣는다.`) && a1.turn.includes(`${DEFAULT4}\n\n답은 JSON 하나만`), 'selection off (the number line first): the block after the search note, just above the answer line');
 ok(!fs.existsSync(FILE), 'reading writes no file');
-const a10 = await ask('gemini', 10, { trigger: 'host_said', host_order: { id: 1, text: FARM, ago_s: 2, state: '받음' }, host_orders_open: [] });
+const a10 = await ask('gemini', 10, { wake: { trigger: 'host_said' }, state: { work: { host_orders: [{ id: 1, text: FARM, ago_s: 2, state: '받음', active: true }] } } });
 ok(a10.out.ok && a10.out.answer?.decision === 'keep' && a10.out.answer.order === 'follow' && a10.out.answer.say?.includes('농사') && !['standing', 'direction', 'project', 'project_why'].some((k) => k in a10.out.answer), 'the answer to the mod: order and say as they were, none of the four fields', JSON.stringify(a10.out.answer));
 const f1 = fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE, 'utf8')) : null;
 ok(f1 && f1.v === 1 && f1.world === W && f1.members.gemini.standing[0].id === 's1' && f1.members.gemini.standing[0].host_text === FARM && f1.members.gemini.standing[0].host === 'Luminous' && f1.members.gemini.project.text === '밭을 넓힌다' && f1.members.gemini.project.why === '식량' && !f1.direction, 'lasting.json: the role with the host\'s words and name, the project', JSON.stringify(f1));
@@ -129,11 +142,11 @@ ok(b1.brief.includes('## 오래 가는 것 (direction·standing·project)') && b
 
 // ---------------------------------------------------------------- 3. the direction
 console.log('3. the direction, and what was not applied');
-const d20 = await ask('gemini', 20, { trigger: 'host_said', host_order: { id: 4, text: DEF, ago_s: 1, state: '받음' }, host_orders_open: [] });
+const d20 = await ask('gemini', 20, { wake: { trigger: 'host_said' }, state: { work: { host_orders: [{ id: 4, text: DEF, ago_s: 1, state: '받음', active: true }] } } });
 ok(d20.out.ok && !('direction' in d20.out.answer) && JSON.parse(fs.readFileSync(FILE, 'utf8')).direction?.text === '방어부터 다지기', 'a direction with the id of an open instruction: the world\'s direction changes, the field does not reach the mod');
 const d22 = await ask('claude', 22), d23 = await ask('gemini', 23);
 ok(d22.block.includes(`direction: 방어부터 다지기 — Luminous의 말 "${DEF}", 방금`) && d23.block.includes(`direction: 방어부터 다지기 — Luminous의 말 "${DEF}", 방금`), 'every member\'s next turn has it, with the host name kept when it was written', `${d22.block}\n${d23.block}`);
-await ask('claude', 21, { trigger: 'periodic' });
+await ask('claude', 21, { wake: { trigger: 'periodic' } });
 const n24 = await ask('claude', 24), n25 = await ask('claude', 25);
 ok(JSON.parse(fs.readFileSync(FILE, 'utf8')).direction.text === '방어부터 다지기' && n24.block.includes('지난 답에서 반영하지 않은 것: standing s99 — 네 열린 항목에 그런 id가 없음 / direction — order_id가') && !n25.block.includes('지난 답에서'), 'a direction without an instruction and an id that is not the member\'s: not applied, told in the next turn once', n24.block);
 { const l = jl('lasting.jsonl').filter((x) => x.report_id === 21).at(-1);
@@ -141,7 +154,7 @@ ok(JSON.parse(fs.readFileSync(FILE, 'utf8')).direction.text === '방어부터 �
 
 // ---------------------------------------------------------------- 4. the host takes the role back
 console.log('4. the role closed');
-const s30 = await ask('gemini', 30, { trigger: 'host_said', host_order: { id: 6, text: STOP, ago_s: 1, state: '받음' }, host_orders_open: [] });
+const s30 = await ask('gemini', 30, { wake: { trigger: 'host_said' }, state: { work: { host_orders: [{ id: 6, text: STOP, ago_s: 1, state: '받음', active: true }] } } });
 const f4 = JSON.parse(fs.readFileSync(FILE, 'utf8'));
 ok(s30.out.answer?.order === 'done' && !f4.members.gemini.standing.length && f4.members.gemini.closed[0].id === 's1' && f4.members.gemini.closed[0].state === 'drop' && f4.members.gemini.closed[0].close_host_text === STOP, 'the member drops it with the host\'s words: the item goes to closed', JSON.stringify(f4.members.gemini));
 const s31 = await ask('gemini', 31), s32 = await ask('claude', 32);

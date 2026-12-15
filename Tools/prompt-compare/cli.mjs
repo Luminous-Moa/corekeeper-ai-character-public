@@ -10,6 +10,10 @@
 //              --stage 9b --a <bodies> --b <bodies> --a-rev <commit> --b-rev <commit> [--no-a17]: the no-change gate (rebuild.mjs build9b): the bodies
 //              compared as bytes, each kept scene rebuilt by each tree with its own body, briefs / first turns / sys_hashes compared
 //              -> prompts-9b/, build-9b.json; exit 1 on any difference, a missing pair or nothing compared
+//              --stage 9b2 [--a <bodies> --b <bodies>] [--a-rev <commit> --b-rev <commit>] [--no-identity] [--strict]: per-side rebuild
+//              (rebuild.mjs build9b2): supplies each side's report, stock and all side-facts as a pair, rebuilds memory index per side,
+//              verifies original out.brief/out.turn first, and separates uncomparable scenes (missing pair, cut mismatch, origin mismatch,
+//              report-dependent front/pf) with reasons and counts -> prompts-9b2/, build-9b2.json; exit 1 on stop, 0 compared, or --strict hit
 //   wire       --stage 9b --a <bodies> --b <bodies> [--a-rev <commit>] [--b-rev <commit>] [--no-a17] [--out <file>]   the bodies the game sent, paired
 //              by report and compared as bytes (firstreport.mjs compareWireDirs; --no-a17 requires exact byte match with no A17 drops); exit 1 on a difference, a missing pair or no pair
 //   goalfacts-vs-text --run <run> [--tree new]   per scene with body.goal_facts: the fact lines the tree selects from the goal values
@@ -26,6 +30,7 @@
 //              state writes and open calls on tainted state across all checked roots (default AIPlanReport.Render); every hit must be in
 //              render-writes-allow.json by concrete key (wildcards forbidden; unused allow entries fail when all 7 default roots are checked)
 //   effects    --log <Player.log>   the REPORT-EFFECTS lines of a dual-render run, checked (stage 1 4-3 (가)(다)(라)(마)) and each on part's cover (7-1)
+//   boundary   --run <dir> --player-log <Player.log> [--out <file>]   consecutive accepted four-zone timeline/recent boundary check (0 pairs = fail)
 //   dualcheck  --repo <repo> --base <commit> --head <commit> [--allow C.F,…] [--states a,b]
 //   delcheck   --repo <repo> --head <commit> --del <commit>
 //   first      --a <bodies> --b <bodies> [--stage 8b|8c|7b|9a|9b] [--g f1,f2] [--g-list field=<regex>]… [--nth k: each member's k-th body] [--twice: one build launched twice] [--out <file>] | first --guide
@@ -39,7 +44,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pick, makeTree, saveManifest, manifestOf, writeJson, readJson } from './scene.mjs';
-import { check, build, buildPair, build9b } from './rebuild.mjs';
+import { check, build, buildPair, build9b, build9b2 } from './rebuild.mjs';
 import { metrics, metricsSingle, pickScenes } from './metrics.mjs';
 import { readerOf, checkAnchors, counts, audit, newLines, sortNew, coarse, scriptsOf, renderClosure, renderWrites, listAt, DEFAULT_ROOTS, parseAllowList } from './rereads.mjs';
 import { effectsCheck } from './effects.mjs';
@@ -51,6 +56,7 @@ import { readRun, writeRead, fakeJudge } from './blind-read.mjs';
 import { quantile, reproR, pEff } from './judge-math.mjs';
 import { makeScenes, makeDbScenes } from './fixture.mjs';
 import { seatCheck } from './seatcheck.mjs';
+import { checkRunBoundary } from './boundary.mjs';
 import { liveAudit } from './live-audit.mjs';
 import { extractMisread, summarizeMisread } from './misread.mjs';
 import { readConfig } from '../ai-bridge/llm/table.mjs';
@@ -84,12 +90,39 @@ switch (cmd) {
   }
   case 'check': { const tree = opt('tree', 'new'); const r = await check(run, { tree, g: list('g'), gList: all('g-list').length ? all('g-list') : null, identity: !has('no-identity'), scenesRun: opt('scenes-run') && path.resolve(opt('scenes-run')) }); writeJson(path.join(run, `check-${tree}${opt('scenes-run') ? '-scenes-run' : ''}.json`), r); show({ ...r, rows: (r.rows || []).filter((x) => !x.same || x.left_out || x.dual).slice(0, 20) }); process.exitCode = r.ok ? 0 : 1; break; }
   case 'build': {
-    if (opt('stage') != null && opt('stage') !== '9b') { console.error(`build --stage ${opt('stage')}: only 9b`); process.exitCode = 2; break; }
-    if (opt('stage') === '9b') {
+    const stage = opt('stage');
+    if (stage != null && stage !== '9b' && stage !== '9b2' && stage !== '4zone') { console.error(`build --stage ${stage}: only 9b, 9b2, 4zone`); process.exitCode = 2; break; }
+    if (stage === '9b') {
       let r;
       try { r = await build9b(run, { a: opt('a') && path.resolve(opt('a')), b: opt('b') && path.resolve(opt('b')), revA: opt('a-rev'), revB: opt('b-rev'), ...(has('no-a17') ? { drops: [] } : {}) }); }
       catch (e) { show({ ok: false, stage: '9b', error: String(e?.message || e) }); process.exitCode = 1; break; }
       show({ ...r, rows: r.rows.filter((x) => !x.ok) }); process.exitCode = r.ok ? 0 : 1; break;
+    }
+    if (stage === '9b2' || stage === '4zone') {
+      let r;
+      try {
+        r = await build9b2(run, {
+          stage,
+          a: opt('a') && path.resolve(opt('a')),
+          b: opt('b') && path.resolve(opt('b')),
+          revA: opt('a-rev'),
+          revB: opt('b-rev'),
+          identity: !has('no-identity'),
+          strict: has('strict'),
+        });
+      } catch (e) { show({ ok: false, stage, error: String(e?.message || e) }); process.exitCode = 1; break; }
+      show({
+        ...r,
+        rows: r.rows.map((x) => ({
+          id: x.id,
+          comparable: x.comparable,
+          ...(x.comparable
+            ? { same: x.same, brief_same: x.brief_same, turn_same: x.turn_same, index_same: x.index_same, world_facts_v: x.world_facts_v, shape: x.shape }
+            : { reason: x.reason, reasons: x.reasons, why: x.why }),
+        })),
+      });
+      process.exitCode = r.ok ? 0 : 1;
+      break;
     }
     if (opt('pair')) { const r = await buildPair(run, opt('pair'), { strip: list('strip') || [] }); show(r.map((m) => ({ id: m.id, same: m.same }))); break; }
     const r = await build(run); show(r.map((m) => ({ id: m.id, same: m.same, brief_same: m.brief_same, turn_same: m.turn_same, report_old: m.report_old }))); break; }
@@ -232,6 +265,16 @@ switch (cmd) {
     const r = effectsCheck(fs.readFileSync(path.resolve(opt('log')), 'utf8'));
     show(r); process.exitCode = r.ok ? 0 : 1; break;
   }
+  case 'boundary': {
+    const r = checkRunBoundary({
+      run,
+      playerLog: opt('player-log') && path.resolve(opt('player-log')),
+    });
+    if (opt('out')) writeJson(path.resolve(opt('out')), r);
+    show(r);
+    process.exitCode = r.ok ? 0 : 1;
+    break;
+  }
   case 'dualcheck': { const r = dualcheck({ repo: path.resolve(opt('repo')), base: opt('base'), head: opt('head'), allow: list('allow') || [], states: list('states') || [], effects: [...new Set(readJson(new URL('./rereads.json', import.meta.url)).effects.filter((e) => e.how !== 'gone' && e.how !== 'P' && e.row !== 26).map((e) => e.fn))] }); show(r); process.exitCode = r.ok ? 0 : 1; break; }   // first loads (row 26, P): Gather loads them before any old piece reads them
   case 'delcheck': { const r = delcheck({ repo: path.resolve(opt('repo')), head: opt('head'), del: opt('del') }); show(r); process.exitCode = r.ok ? 0 : 1; break; }
   case 'wire': {
@@ -263,18 +306,31 @@ switch (cmd) {
     const seats = seatsOf(config, members);
     const runs = parseRuns(phase === 'reask' ? opt('reask-runs', 'claude=3,gpt=5') : opt('runs', 'claude=2,gpt=8'));
     const caps = parseCaps(opt('cap', ''));
+    const buildRecord = opt('build-record') && path.resolve(opt('build-record'));
     const chat = has('fake') ? fakeChat(seats) : await realChat({ seats, timeoutSec: +opt('timeout', 200) });
     let scenes = list('scenes');
-    if (phase === 'reask' && !scenes) {
-      const r = readJson(path.join(run, 'read.json'));
-      for (const m of members) { const sc = r.asked.filter((a) => a.member === m).map((a) => a.scene); if (sc.length) { const x = await blindRun({ run, phase, scenes: sc, members: [m], runs, chat, seats, fake: has('fake'), caps }); show(x); if (x.missing.length || x.stopped) process.exitCode = 1; } }
-      break;
-    }
-    const x = await blindRun({ run, phase, scenes, members, runs, chat, seats, fake: has('fake'), caps });
-    show(x); if (x.missing.length || x.stopped) process.exitCode = 1; break;
+    try {
+      if (phase === 'reask' && !scenes) {
+        const r = readJson(path.join(run, 'read.json'));
+        for (const m of members) { const sc = r.asked.filter((a) => a.member === m).map((a) => a.scene); if (sc.length) { const x = await blindRun({ run, phase, scenes: sc, members: [m], runs, chat, seats, fake: has('fake'), caps, buildRecord }); show(x); if (x.missing.length || x.stopped) process.exitCode = 1; } }
+        break;
+      }
+      const x = await blindRun({ run, phase, scenes, members, runs, chat, seats, fake: has('fake'), caps, buildRecord });
+      show(x); if (x.missing.length || x.stopped) process.exitCode = 1;
+    } catch (e) { show({ ok: false, error: String(e?.message || e) }); process.exitCode = 1; }
+    break;
   }
-  case 'blind-pack': show(opt('phase') === 'reask' ? packReask({ run, read: readJson(path.resolve(opt('read', path.join(run, 'read.json')))), judges: +opt('judges', 4) }) : packMain({ run, judges: +opt('judges', 4), scenes: list('scenes'), stageOf: opt('stage-of') ? Object.fromEntries(list('stage-of').map((x) => x.split('='))) : null })); break;
-  case 'blind-read': { const r = readRun({ run, reasons: opt('reasons') ? readJson(path.resolve(opt('reasons'))) : {} }); writeRead(run, r); show({ result: r.result, asked: r.asked, reasons_to_read: r.reasons_to_read.map((x) => `${x.member} ${x.scene}`), models: Object.fromEntries(Object.entries(r.models).map(([m, x]) => [m, { p_eff: x.p_eff, T: x.T, new_bad: x.new_bad, cond1: x.cond1, fisher_p: x.fisher_p, S: x.S, r: x.r, machine: x.machine_repro, result: x.result }])) }); break; }
+  case 'blind-pack': {
+    try {
+      const promptsDirOpt = opt('prompts-dir') ? path.resolve(opt('prompts-dir')) : null;
+      const r = opt('phase') === 'reask'
+        ? packReask({ run, read: readJson(path.resolve(opt('read', path.join(run, 'read.json')))), judges: +opt('judges', 4), promptsDir: promptsDirOpt })
+        : packMain({ run, judges: +opt('judges', 4), scenes: list('scenes'), stageOf: opt('stage-of') ? Object.fromEntries(list('stage-of').map((x) => x.split('='))) : null, promptsDir: promptsDirOpt });
+      show(r);
+    } catch (e) { show({ ok: false, error: String(e?.message || e) }); process.exitCode = 1; }
+    break;
+  }
+  case 'blind-read': { const r = readRun({ run, reasons: opt('reasons') ? readJson(path.resolve(opt('reasons'))) : {} }); writeRead(run, r); show({ result: r.result, asked: r.asked, q4: r.q4, reasons_to_read: r.reasons_to_read.map((x) => `${x.member} ${x.scene}`), models: Object.fromEntries(Object.entries(r.models).map(([m, x]) => [m, { p_eff: x.p_eff, T: x.T, new_bad: x.new_bad, cond1: x.cond1, fisher_p: x.fisher_p, S: x.S, r: x.r, machine: x.machine_repro, q4: x.q4, result: x.result }])) }); break; }
   case 'blind-fake-judge': show(fakeJudge({ run, phase: opt('phase', 'main'), bad: (list('bad') || []).map((x) => { const [scene, member] = x.split(':'); return { scene, member }; }) })); break;
   case 'tables': {
     const rows = [];

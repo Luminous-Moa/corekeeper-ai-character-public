@@ -31,12 +31,12 @@ public static class NoProgressFixTests
             && AIReportObs.ExecutionField(current, LifeObsFact.Empty, s => s)
                 == "\"execution_observation\":\"실행 중 관측: 경로 막힘\",",
             "F: the upper observation distinguishes a carried run from one started under the current goal");
-        string loop = Src("AIBrain.Loop.cs"), report = Src("AIPlanReport.cs");
+        string loop = Src("AIBrain.Loop.cs"), report = Src("AIPlanReport.cs"), fz = Src("Core/AIReportFourZone.cs");
         Program.Check(loop.Contains("AIExecLabel.Head(S.ExecutionGoalRevision, S.ExecutionGoalRef != null ? S.ExecutionGoalRef.Text : \"\", S.ExecutionRun, AIGoals.GoalRevision, AIGoals.Goal.Text)")
             && loop.Contains("activeGoalRev = running.ObservationGoalRevision;"),
             "F wiring: status and upper execution keep the goal under which the skill started");
-        Program.Check(report.Contains("AIReportObs.ExecutionField(obs.Execution, obs.Life, Esc)") && !report.Contains("현재 실행의 원래 목표 '{"),
-            "F wiring: the upper report renders execution_observation via AIReportObs.ExecutionField");
+        Program.Check(fz.Contains("AIReportObs.SplitExecution(execObs, lifeObs, out string finishedExec, out activeExecText)") && !report.Contains("현재 실행의 원래 목표 '{"),
+            "F wiring: the 4-zone report renders execution_observation and state.work.execution via AIReportObs.SplitExecution");
     }
 
     // A (t210-334, 366-568): the explore goal inside the base, closed by walls on every side; exits offered by bearing.
@@ -140,7 +140,7 @@ public static class NoProgressFixTests
             string t = Src(f); int at = 0;
             while ((at = t.IndexOf("AIApproach.WalkCandidate(", at, StringComparison.Ordinal)) >= 0) { sites++; at++; }
         }
-        Program.Check(sites == 14, $"C wiring: the walk-to-a-stand choices include the salvage station and base boundary via AIApproach.WalkCandidate (found {sites})");
+        Program.Check(sites == 13, $"C wiring: the walk-to-a-stand choices include the salvage station and base boundary via AIApproach.WalkCandidate (found {sites})");
         Program.Check(aibase.Contains("objects.Contains(t) && !AIEdge.IsWalkDoorTile(t)"), "C wiring: a tile an object stands on is not chosen as the base stand");
         Program.Check(brain.Contains("InstantDoneNote(s, now);") && loop.Contains("candidates = InstantDoneHold(server, player, candidates);") && tunnel.Contains("if (_steps == 0) { ArrivedAtStart = true;"), "C wiring: a walk ended in its Start is noted and held in the next builds");
     }
@@ -148,7 +148,7 @@ public static class NoProgressFixTests
     static string Src(string name) => NoProgressTests.Src(name);
 
     static FieldChoice Group(string product, bool progress = false)
-        => AIFieldChoices.Describe("gather_group", "gather:mine:4,-2|mine:5,-2", "보이는 같은 종류 27대상 묶음 채집", false, false, null, new List<string> { product }, "", progress, false, p => false);
+        => AIFieldChoices.Describe("gather_group", "gather:mine:4,-2|mine:5,-2", false, false, null, new List<string> { product }, "", progress, false, p => false);
 
     // B (t1267-1674): goal "기지 상자에 WallDirtBlock 보관 chest:3,0"; the choices c9-c12 were dirt-wall groups ending
     // "(주요 목표 WallDirtBlock 나옴)", c13 the list's open with "목표 품목 WallDirtBlock 보이는 대상 포함".
@@ -165,33 +165,33 @@ public static class NoProgressFixTests
         var list = new List<FieldChoice>
         {
             Group("WallDirtBlock"),
-            new FieldChoice { kind = "store", key = "store:WallDirtBlock:chest:3,4", desc = "상자에 넣기", progress = true },
-            new FieldChoice { kind = "inventory", key = "inventory:store:12", desc = "가방 12번 칸 넣기", progress = true },
+            new FieldChoice { kind = "store", key = "store:WallDirtBlock:chest:3,4", progress = true },
+            new FieldChoice { kind = "inventory", key = "inventory:store:12", progress = true },
         };
         string removed = AIFieldChoices.Refine(list, store);
-        Program.Check(list[0].removed && !list[0].desc.Contains("주요 목표") && removed.Contains("목표와 무관한 채집 gather_group"), "B: under the store step the dirt-wall group is not kept for the step's item and carries no '(주요 목표 … 나옴)': " + removed);
+        Program.Check(list[0].removed && removed.Contains("목표와 무관한 채집 gather_group"), "B: under the store step the dirt-wall group is not kept for the step's item: " + removed);
         Program.Check(!list[1].removed && !list[2].removed, "B: the store step's ways (the direct store and inventory rows) stay");
         Program.Check(AIFieldChoices.HiddenGoal(store).Count == 0, "B: an observed dirt wall is no goal target of the store step");
 
         var gather = new FieldGoal { kind = GoalKind.Gather, item = "WallDirtBlock" }; gather.wanted.Add("WallDirtBlock");
         var gl = new List<FieldChoice> { Group("WallDirtBlock") };
         AIFieldChoices.Refine(gl, gather);
-        Program.Check(!gl[0].removed && gl[0].desc.EndsWith("(주요 목표 WallDirtBlock 나옴)"), "B: a gather step still keeps and tags the gathering of its item");
+        Program.Check(!gl[0].removed, "B: a gather step still keeps the gathering of its item");
 
         var smelt = new FieldGoal { kind = GoalKind.Smelt, item = "CopperBar" }; smelt.wanted.Add("CopperOre");
         var sl = new List<FieldChoice> { Group("CopperOre"), Group("CopperBar"), Group("WallDirtBlock") };
         AIFieldChoices.Refine(sl, smelt);
-        Program.Check(!sl[0].removed && sl[0].desc.EndsWith("(주요 목표 재료 CopperOre 나옴)") && sl[1].removed && sl[2].removed, "B: a smelt put short of ore keeps the ore as its material (the intended gathering); the step's own item and other walls are not gathered for it");
+        Program.Check(!sl[0].removed && sl[1].removed && sl[2].removed, "B: a smelt put short of ore keeps the ore as its material (the intended gathering); the step's own item and other walls are not gathered for it");
 
         var place = new FieldGoal { kind = GoalKind.Place, item = "WallDirtBlock" };
         var pl = new List<FieldChoice> { Group("WallDirtBlock"), Group("WallDirtBlock", progress: true) };
         AIFieldChoices.Refine(pl, place);
-        Program.Check(pl[0].removed && !pl[1].removed && !pl[1].desc.Contains("주요 목표"), "B: a place step does not gather its block; a choice the builder marked as the goal's step stays (untagged)");
+        Program.Check(pl[0].removed && !pl[1].removed, "B: a place step does not gather its block; a choice the builder marked as the goal's step stays");
 
         var extra = new FieldGoal { kind = GoalKind.Store, item = "WallDirtBlock" }; extra.extra.Add(("Wood", 3, 10));
         var el = new List<FieldChoice> { Group("Wood"), Group("WallDirtBlock") };
         AIFieldChoices.Refine(el, extra);
-        Program.Check(!el[0].removed && el[0].desc.Contains("보조 목표 Wood 나옴, 3/10") && el[1].removed, "B: an unfilled secondary goal's gathering stays under a store step");
+        Program.Check(!el[0].removed && el[1].removed, "B: an unfilled secondary goal's gathering stays under a store step");
 
         // the store step's way before any gathering that is still offered
         var order = new List<string> { "follow", "eat", "gather_group:Wood", "store:Wood", "continue", "explore", "mine:Wood", "inventory:store:12" };

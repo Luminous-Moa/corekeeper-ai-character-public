@@ -35,6 +35,7 @@ public static class Program
     {
         if (args.Length > 0 && args[0] == "--only-chp") { ChestPairTests.Run(); Console.WriteLine(_fail == 0 ? $"CHP OK ({_ok})" : $"CHP FAILED {_fail} of {_ok + _fail}"); return _fail; }   // the chest pick group alone
         if (args.Length > 0 && args[0] == "--only-cmy") { CombatManyTests.Run(); Console.WriteLine(_fail == 0 ? $"CMY OK ({_ok})" : $"CMY FAILED {_fail} of {_ok + _fail}"); return _fail; }   // ⑥r 2026-11-26: the many group alone (CMY_TRACE=<scene> for a frame trace)
+        if (args.Length > 0 && args[0] == "--only-bos") { BossCombatTests.Run(); Console.WriteLine(_fail == 0 ? $"BOS OK ({_ok})" : $"BOS FAILED {_fail} of {_ok + _fail}"); return _fail; }
         if (args.Length > 0 && args[0] == "--orbit-measure") return CombatManyTests.Measure(args.Length > 1 ? int.Parse(args[1]) : 40);   // ⑥r 결함 1 (design-orbit-2.md): the walking-way candidates side by side in the CSM (not a pass / fail)
         if (args.Length > 0 && args[0] == "--golden-print") return CombatManyTests.GoldenPrint();   // 검수 4 중요 1: the golden lines of CombatManyTests.Golden.cs (print them from a d18ef53b checkout only)
         if (args.Length > 0 && args[0] == "--write-allow") return SourceRulesTests.WriteAllow();   // scene replay 3.4: the machine-made allow lists
@@ -59,7 +60,7 @@ public static class Program
         if (args.Length > 2 && args[0] == "--memdb-replay") return MemDbReplay.Run(args[1], args[2], args.Length > 3 ? args[3] : null);   // 기억 SQLite B6: a world folder replayed into a new memory database (events, the attach snapshot of memory.json / avoid-zones.json, known.json, chat.jsonl) — its rows counted and ordered against the files
         if (args.Length > 0 && args[0] == "--sidefacts-dump") return SideFactsDumpTool.Run();
         string only = args.Length > 0 ? args[0] : null;
-        var groups = TestGroups.InRunOrder();
+        var groups = TestGroups.InRunOrder().Concat(new (string name, Action run)[] { ("BOS", BossCombatTests.Run), ("BH", BossHuntTests.Run), ("PRE-RELEASE", PreReleaseHardcodingTests.Run) });
         bool matched = false;
         foreach (var g in groups)
         {

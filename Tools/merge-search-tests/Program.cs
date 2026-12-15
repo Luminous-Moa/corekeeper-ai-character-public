@@ -303,9 +303,10 @@ public static class Program
                 int d = Math.Abs(t.x - start.x) + Math.Abs(t.y - start.y);
                 if (c.Kind == K.Wall && (d == ring || d == ring + 1) && r.NextDouble() < 0.8) c.Edge = true;
                 if (ringMap && d == ring) { bool gap = t.x > start.x && Math.Abs(t.y - start.y) <= 1; c.Kind = gap ? K.Open : K.Wall; c.Tileset = 1; c.Edge = !gap; c.Mem = true; c.Map = AITravel.MapWalk; }
+                if (c.Map != AITravel.MapUnknown) c = Sim.Observe(c);
                 Sim.Map[t] = c;
             }
-        if (Sim.Map.TryGetValue(start, out var sc) && r.Next(3) > 0) { sc.Kind = K.Open; Sim.Map[start] = sc; }
+        if (Sim.Map.TryGetValue(start, out var sc) && r.Next(3) > 0) { sc.Kind = K.Open; if (sc.Map != AITravel.MapUnknown) sc = Sim.Observe(sc); Sim.Map[start] = sc; }
         var cells = Sim.Map.Keys.ToList();
         var edges = cells.Where(t => Sim.Map[t].Edge).ToList();
         asks = new List<Ask>();
@@ -386,9 +387,10 @@ public static class Program
         int mode = r.Next(3);
         var readSet = new HashSet<int2>(reads);
         int2? mutated = null;
-        // (interleaved searches read the same tiles in another order: the tile is picked from the sorted set)
-        var pick = interleave ? readSet.OrderBy(t => t.x).ThenBy(t => t.y).ToList() : reads;
-        if (mode == 1 && pick.Count > 0) mutated = pick[r.Next(pick.Count)];
+        // Restrict mode 1 live terrain mutations to in-view read tiles so validation semantics match across commits.
+        var inViewReads = (interleave ? readSet.OrderBy(t => t.x).ThenBy(t => t.y) : reads.AsEnumerable())
+            .Where(t => Sim.Map.ContainsKey(t) && Sim.IsInView(Sim.Pos, t)).ToList();
+        if (mode == 1 && inViewReads.Count > 0) mutated = inViewReads[r.Next(inViewReads.Count)];
         if (mode == 2) { var unread = Sim.Map.Keys.Where(t => !readSet.Contains(t)).ToList(); if (unread.Count > 0) mutated = unread[r.Next(unread.Count)]; }
         if (mutated.HasValue && Sim.Map.TryGetValue(mutated.Value, out var mc))
         {
@@ -528,7 +530,7 @@ public static class Program
             for (int y = 0; y < size; y++)
             {
                 double p = r.NextDouble();
-                var c = new SimCell { Kind = p < pWall ? K.Wall : K.Open, Tileset = p < pWall * 0.3 ? 4 : 1, Mem = true, Map = AITravel.MapWalk };
+                var c = Sim.Observe(new SimCell { Kind = p < pWall ? K.Wall : K.Open, Tileset = p < pWall * 0.3 ? 4 : 1, Mem = true, Map = AITravel.MapWalk });
                 Sim.Map[new int2(x, y)] = c;
             }
         Sim.Pos = new float3(size / 2, 0, size / 2);

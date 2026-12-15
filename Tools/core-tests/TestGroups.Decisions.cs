@@ -17,6 +17,7 @@ internal static partial class TestGroups
         ("IT", NonCombatTrimTests.Run),
         ("R1", GoalContractTests.Run),
         ("SU6", SleepUseSkillTests.Run),   // sleep row and SleepSkill (AIBed.cs compiled on doubles), the use input wiring
+        ("CP", ChestPointTests.Run),   // look / sort_chest: the where forms, the chest pick, the end kinds, the wiring
     };
 
     static readonly (string, Action)[] DecisionSafety =

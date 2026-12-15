@@ -270,5 +270,50 @@ public static class ShareBasesTests
             && !deposit.Contains("foreach (var o in Registry.Owed(member)) parts.Add") && !deposit.Contains("foreach (var o in Registry.Owed(me)) parts.Add") && sh.Contains("foreach (var o in Registry.OwedSummed(e.Member)) if (o.Item == it && e.Member != me)")
             && ps2.Contains("try { return AtAnyBase(server, player) ? AIShare.DepositSteps(true, true)") && ps2.Contains("var dep = AIShare.DepositSteps(true);"),
             "BASES7. 검수 L1 wiring: DepositSteps(true) — the idle work, a plan's front, before leaving, deposit first — keeps only the entries of the base I stand in (or of none) before it sums; NoteOwed records the station; NoteStored ranks; the words are summed");
+
+        // ---- B8 (9b-B3): team.base and team.shared use the same per-report baseFurnaces snapshot (방금 읽음 / 마지막 판독 / 칸 미확인) while execution Board.StockOf stays unchanged
+        const long b3Now = 10_000_000;
+        var b3Board = new ShareBoard();
+        b3Board.PutBaseStationPresence(new BoardStation { Key = "station:Furnace@-79,29", Kind = "Furnace", X = -79, Y = 29, SeenMs = b3Now, Process = true });
+        b3Board.PutBaseStationPresence(new BoardStation { Key = "station:Furnace@-78,29", Kind = "Furnace", X = -78, Y = 29, SeenMs = b3Now, Process = true });
+        // Put stale execution state on the 3rd furnace to prove unknown report state does NOT leak execution state!
+        b3Board.PutStation(new BoardStation { Key = "station:Furnace@-77,29", Kind = "Furnace", X = -77, Y = 29, SeenBy = "Gemini", SeenMs = b3Now - 5000, Process = true, StateKnown = true, StateMs = b3Now - 5000, OutputItem = "CopperBar", OutputN = 9 });
+        var b3Furnaces = new Dictionary<string, BaseFurnaceReportState>(StringComparer.Ordinal)
+        {
+            ["station:Furnace@-79,29"] = new BaseFurnaceReportState(new BoardStation
+            {
+                Key = "station:Furnace@-79,29", Kind = "Furnace", X = -79, Y = 29, Process = true, StateKnown = true, StateMs = b3Now,
+                InputItem = "CopperOre", InputN = 10, OutputItem = "CopperBar", OutputN = 4, ComingItem = "CopperBar", Coming = 2, Left = 7f,
+            }, freshRead: true),
+            ["station:Furnace@-78,29"] = new BaseFurnaceReportState(new BoardStation
+            {
+                Key = "station:Furnace@-78,29", Kind = "Furnace", X = -78, Y = 29, Process = true, StateKnown = true, StateMs = b3Now - 120_000,
+                InputItem = "TinOre", InputN = 10, OutputItem = "CopperBar", OutputN = 3, ComingItem = "TinBar", Coming = 2, Left = -1f, Blocked = true,
+                BlockedWhy = "출력 칸의 CopperBar 때문에 TinBar이(가) 나올 자리 없음",
+            }, freshRead: false),
+            ["station:Furnace@-77,29"] = new BaseFurnaceReportState(null, freshRead: false),
+        };
+        var b3Mine = new HashSet<string>(b3Furnaces.Keys, StringComparer.Ordinal);
+        var b3Team = AIShareBoard.BuildTeam(b3Board, "Claude", b3Mine, bases, -80, 30, new List<TeamSharedRow>(), null, ms => AIBaseStock.Ago(b3Now, ms), b3Now, null, null, null, b3Furnaces);
+        string b3BaseLine = string.Join(" | ", AIShareBoard.RenderBaseLines(b3Team));
+        // Actual team.shared path: ReportBaseFurnaceStations + AIShareClaims.EvaluateReportItemShare
+        var b3Stations = b3Board.ReportBaseFurnaceStations((x, y) => AIShareBases.InAny(bases, x, y), b3Furnaces);
+        var repCopper = AIShareClaims.EvaluateReportItemShare(null, b3Board.ChestStockOf("CopperBar", (x, y) => AIShareBases.InAny(bases, x, y)), b3Stations, "Claude", "CopperBar", b3Now, smeltOrderOn: false, null, null, includeOutsideBase: false);
+        var repTin = AIShareClaims.EvaluateReportItemShare(null, b3Board.ChestStockOf("TinBar", (x, y) => AIShareBases.InAny(bases, x, y)), b3Stations, "Claude", "TinBar", b3Now, smeltOrderOn: false, null, null, includeOutsideBase: false);
+        var execCopper = b3Board.StockOf("CopperBar", (x, y) => AIShareBases.InAny(bases, x, y));
+        // P9B2-8: Compare team.base (adopted) vs recovered smelt_stations (dropped from team) for the same output-blocked furnace
+        var blkState = b3Furnaces["station:Furnace@-78,29"].State;
+        var tinRec = new SmeltRecipe("TinBar", "TinOre", 5, 4f);
+        var blkFact = AIReportWorld.MakeBaseStationFact("station:Furnace@-78,29", -78, 29, blkState, tinRec, null, b3Now / 1000L, true, freshRead: false);
+        string recoveredBlk = AIReportWorld.SmeltStationsJson(new ReportWorldFacts { Unix = b3Now / 1000L, Smelt = new SmeltStateFacts { Stations = new List<SmeltStationFact> { blkFact } } }, null, s => s);
+        Program.Check(b3BaseLine.Contains("station:Furnace@-79,29 가공 중(CopperOre 10→CopperBar, 약 7초, 출력 4), 방금 읽음")
+            && b3BaseLine.Contains("station:Furnace@-78,29 출력이 막혀 멈춤 — 출력을 꺼내면 이어짐(출력 칸의 CopperBar 때문에 TinBar이(가) 나올 자리 없음)(입력 TinOre 10→TinBar 2, 출력 CopperBar 3), 마지막 판독 2분 전")
+            && recoveredBlk.Contains("station:Furnace@-78,29: 입력 TinOre 10개(TinBar 2개분), 출력 CopperBar 3개(기지 공용), 출력이 막혀 멈춤")
+            && b3BaseLine.Contains("station:Furnace@-77,29 칸 미확인")
+            && !b3BaseLine.Contains("관측 기준 추정")
+            && repCopper.Valid && repCopper.Stock.StationNow == 7 && repCopper.Stock.StationComing == 2 && repCopper.Count.StockNow == 7 && repCopper.Count.Coming == 2
+            && repTin.Valid && repTin.Stock.StationNow == 0 && repTin.Stock.StationComing == 2 && repTin.Count.StockNow == 0 && repTin.Count.Coming == 2
+            && execCopper.StationNow == 9 && execCopper.StationComing == 0,
+            $"BASES8 (9b-B3/P9B2-8,10). team.base blocked line keeps input/output quantities matching recovered smelt_stations, and ReportBaseFurnaceStations+EvaluateReportItemShare isolates execution StockOf: {b3BaseLine}");
     }
 }

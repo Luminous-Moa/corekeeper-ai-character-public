@@ -116,13 +116,8 @@ public static class MeleeFixTests
         string loop = Repo.Read(Path.Combine(dir, "AIBrain.Loop.Build.cs"));
         Program.Check(combat.Contains("AIKeepAwayPick.Pick(") && combat.Contains("PickTile(server, player, _minDist, out _to, out float gain, out _way, _offered)") && actions.Contains("new KeepAwaySkill(5f, 3f, c.tile)"),
             "MF27. the keep-away skill and its option use the new pick; the start keeps the option's tile and its way");
-        Program.Check(loop.Contains("return AIHeading.Toward(o.pos.x, o.pos.z, target.x, target.y, fight);") && loop.Contains("string h = Heading(o, (float2)target);"),
-            "MF28. retreat heading uses AIHeading.Toward");
         Program.Check(!edge.Contains("WallBreakerHold") && !edge.Contains("heldOnly") && !edge.Contains("HoldWhy") && edge.Contains("if (!t && GuardThreat(server, player, e, id, pos, dist, r)) { comes = AIBaseGuard.GuardComes(r); return true; }"),
             "MF29. the threat assessment is the official one (no hold path, F2 taken out)");
-        Program.Check(loop.Contains("AITakenFacts.Short(known, n, per, lethal, LethalCtxOf(enemy, defNow, maxNow))")
-            && File.ReadAllText(Path.Combine(dir, "AIBrain.Candidates.Combat.cs")).Contains("TakenNote(e.id, AIVitals.Defense(server, player), o.maxHealth)"),
-            "MF30. the keep-away choice records one-hit risk with current defense and health");
 
         // ---- review fixes (2026-11-10 independent review of 4c6575f8)
         // fix 4: the keep-away walk is the BFS way (zone-free), checked again while walking
@@ -154,8 +149,7 @@ public static class MeleeFixTests
             && AITakenFacts.Short(true, 2, 1f, 103) == "이 종류에게 한 번 맞으면 쓰러질 수 있음(기록: 체력 103에서 한 방에 쓰러짐 — 한 번에 103 이상).",
             $"MF52. the one-hit sentence keeps the record's defense / max health and says the higher ones now, inside the brackets; default = nothing known ('{ctxUp}' / '{ctxOld}' / '{ctxSame}')");
         Program.Check(combat.Contains("l.Add(kv.Value.hp); l.Add(kv.Value.def + 1); l.Add(kv.Value.max);") && combat.Contains("S._lethal[id] = (a[i + 2], a[i + 3] - 1, a[i + 4]);")
-            && combat.Contains("S._lethal[who] = (_prevHp, Defense(server, player), h.maxHealth);") && combat.Contains("EntityUtility.GetConditionEffectValue(ConditionEffect.Armor, player, server)")
-            && loop.Contains("LethalCtxOf(enemy, defNow, maxNow)"),
+            && combat.Contains("S._lethal[who] = (_prevHp, Defense(server, player), h.maxHealth);") && combat.Contains("EntityUtility.GetConditionEffectValue(ConditionEffect.Armor, player, server)"),
             "MF53. wired: the record keeps defense and max health in memory");
     }
 
@@ -172,14 +166,13 @@ public static class MeleeFixTests
         Program.Check(head == (2f, 3f) && AIHeading.Toward(0, 0, head.x, head.y, enemy) == " 가는 쪽: 적(북쪽) 쪽으로 감."
             && AIHeading.Toward(0, 0, bend[1].x, bend[1].y, enemy) == " 가는 쪽: 적(북쪽)의 옆쪽(동쪽).",
             "MF74. a bend changes the heading measured at the fifth tile");
-        Program.Check(cand.Contains("또는 도착하면 멈춤.{Toward(o, openWay && rp.path.Count > 0 ? rp.path[math.min(AIHeading.HeadAt, rp.path.Count - 1)] : spawn)}")
-            && cand.Contains("retreatRoute = (me, openWay ? rp.path : null)")
+        Program.Check(cand.Contains("retreatRoute = (me, openWay ? rp.path : null)")
             && !cand.Contains("멈춤 — 이 싸움을 이기기 어려워 벗어날 때"),
-            "MF71. retreat keeps its route, destination and stopping conditions");
-        Program.Check(cand.Contains("KeepAwaySkill.PickTile(server, player, 5f, out int2 to, out float gain, out var away)")
-            && cand.Contains("away[math.min(AIHeading.HeadAt + 1, away.Count - 1)]") && cand.Contains("{Toward(o, awayHead)}")
-            && !cand.Contains("{Toward(o, to)}") && !cand.Contains("— 잠깐 틈을 만들어 다시 싸우거나 먹을 때"),
-            "MF78. keep-away reads the heading from the chosen BFS route, skipping the current tile");
+            "MF71. retreat keeps its route and destination");
+        Program.Check(cand.Contains("KeepAwaySkill.PickTile(server, player, 5f, out int2 to, out _, out _)")
+            && cand.Contains("lCombat.Add(new AICandidate { kind = \"away\", key = k, tile = to });")
+            && !cand.Contains("— 잠깐 틈을 만들어 다시 싸우거나 먹을 때"),
+            "MF78. the keep-away row is the tile the BFS pick chose");
     }
 
     static bool Steps4(List<(int x, int y)> w)

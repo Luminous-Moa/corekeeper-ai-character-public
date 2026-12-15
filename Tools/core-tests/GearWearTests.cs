@@ -98,14 +98,14 @@ public static class GearWearTests
 
         // wiring
         string root = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
-        string planner = Repo.Read(Path.Combine(root, "AIPlanner.cs")), report = Repo.Read(Path.Combine(root, "AIPlanReport.cs"));
+        string planner = Repo.Read(Path.Combine(root, "AIPlanner.cs")), report = Repo.Read(Path.Combine(root, "Core", "AIReportFourZone.cs"));
         string inv = File.ReadAllText(Path.Combine(root, "AIInventory.cs")), state = File.ReadAllText(Path.Combine(root, "AIGearState.cs"));
         string brief = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md"));
         Program.Check(planner.Contains("TickGear(server, player, now);") && planner.Contains("S.Gear.TryTakeEvents(AIBrain.InCombatNow, items, out string trigger, out var evItems)") && planner.Contains("Report(server, player, trigger);"),
             "GW30. wiring: the planner tick watches the gear, holds the call through a fight and reports gear_worn / gear_broken");
         string gearCore = File.ReadAllText(Path.Combine(root, "Core", "AIReportGear.cs"));
-        Program.Check(report.Contains("\\\"gear_alert\\\":") && report.Contains("AIReportGear.MeField(f.Me, f.Vitals, f.Gear, Esc)") && gearCore.Contains("GearSummary(gear)") && gearCore.Contains("HandText(gear?.Hand)") && File.ReadAllText(Path.Combine(root, "AIReportGather.cs")).Contains("F.Gear = AIMaintenance.GearFactsGather(server, player, F);"),
-            "GW31. wiring: the report carries gear_alert, me.gear and the hand with its wear");
+        Program.Check(report.Contains("Kind = \"gear_alert\"") && report.Contains("AIReportGear.FormatAlertEvent(input.Gear, ev)") && report.Contains("AIReportGear.MeField(input.Me, input.Vitals, input.Gear, esc)") && gearCore.Contains("GearSummary(gear)") && gearCore.Contains("HandText(gear?.Hand)") && File.ReadAllText(Path.Combine(root, "AIReportGather.cs")).Contains("F.Gear = AIMaintenance.GearFactsGather(server, player, F);"),
+            "GW31. wiring: the 4-zone report carries timeline gear_alert, state.body.me.gear and the hand with its wear");
         string stockCore = File.ReadAllText(Path.Combine(root, "Core", "AIReportStock.cs"));
         Program.Check(inv.Contains("inv.BagSlots.Add(AIGearState.BagSlot(i, a, Quantity(a)));") && stockCore.Contains("string st = state == null ? \"\" : $\"\\\"state\\\":") && !inv.Contains("\\\"state\\\":{a.amount}") && state.Contains("if (info == null || info.isStackable) return 0;"),
             "GW33. wiring: bag slots say a durability item's wear in words (its level and numbers, the meaning in the brief) and no state for items without durability");
@@ -157,7 +157,7 @@ public static class GearWearTests
             "GC8. the full lines on a gear trigger, a state change, a queued alert, a maintenance goal/plan, or host maintain speech");
         string root = Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts");
         string rep = File.ReadAllText(Path.Combine(root, "AIReportGather.cs")), sb = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "ai-bridge", "select-brief.mjs"));
-        Program.Check(rep.Contains("F.MaintainOptions = AIMaintenance.GatherMaintainOptionsData(server, player, F);") && File.ReadAllText(Path.Combine(root, "AIPlanReport.cs")).Contains("string maintOptions = AIReportGear.MaintainOptionsField(f.Gear, Esc); if (maintOptions != \"\") sb.Append(maintOptions);") && sb.Contains("gf.maintainOptions.shown") && File.ReadAllText(Path.Combine(root, "AIMaintenance.Facts.cs")).Contains("bool showFull = AIGearCompare.Full(f.Trigger, f.MaintChanged, hasAlert, MaintainGoalOrPlan(), HostSpeechText());"),
+        Program.Check(rep.Contains("F.MaintainOptions = AIMaintenance.GatherMaintainOptionsData(server, player, F);") && File.ReadAllText(Path.Combine(root, "Core", "AIReportFourZone.cs")).Contains("string maintOpt = TrimTrailingComma(AIReportGear.MaintainOptionsField(input.Gear, esc));") && sb.Contains("gf.maintainOptions.shown") && File.ReadAllText(Path.Combine(root, "AIMaintenance.Facts.cs")).Contains("bool showFull = AIGearCompare.Full(f.Trigger, f.MaintChanged, hasAlert, MaintainGoalOrPlan(), HostSpeechText());"),
             "GC9. wiring: the report carries maintain_options only in full (no one-line form, R0 size); the bridge keeps b.do.maintain with the full lines");
     }
 

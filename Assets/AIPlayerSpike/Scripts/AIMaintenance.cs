@@ -256,10 +256,11 @@ public static partial class AIMaintenance
     // unusedfix-8c (사용자 결정 나): the take row of a repair's ScrapPart shortfall — the known chests (AIBase.KnownChests, the same chests ScrapHad's shared
     // count comes from) seen holding ScrapPart, what it may take of each (ShareTakeCap: another member's share, a reserved one stay), nearest the station,
     // then nearest the member (AIRepairFacts.PlanScrap); the row is the chest take errand with no goal (AIInventoryMenu.IdleTakeRow). null: none to
-    // take; still: what stays short after the chests ("" when the bag's shortfall is no ScrapPart). Graves are not looked at.
-    private static AICandidate ScrapFetch(World world, Entity player, AIObservation observation, string currentKey, MaintenanceRequest request, int2 station, out string still, int totalShortBy = -1)
+    // take. words: with a row, what it takes (the row's own count, its chest, the bag's shortfall); with none, what stays short after the
+    // chests ("" when the bag's shortfall is no ScrapPart). Graves are not looked at.
+    private static AICandidate ScrapFetch(World world, Entity player, AIObservation observation, string currentKey, MaintenanceRequest request, int2 station, out string words, int totalShortBy = -1)
     {
-        still = "";
+        words = "";
         int firstShortBy = 0; foreach (var c in request.Costs) if (c.Item == ObjectID.ScrapPart && c.Available < c.Needed) firstShortBy += c.Needed - c.Available;
         if (firstShortBy <= 0) return null;
         int shortBy = totalShortBy > firstShortBy ? totalShortBy : firstShortBy;
@@ -277,18 +278,19 @@ public static partial class AIMaintenance
         var plan = AIRepairFacts.PlanScrap(chests, shortBy, station.x, station.y, me.x, me.y, usable);
         if (plan.Total < firstShortBy)
         {
-            still = AIRepairFacts.StillShortWords(firstShortBy, plan.Total);
+            words = AIRepairFacts.StillShortWords(firstShortBy, plan.Total);
             return null;
         }
         foreach (var c in plan.Order)
         {
             int take = Math.Min(shortBy, Math.Min(c.May, c.Seen));
-            var row = AIInventoryMenu.IdleTakeRow(world, player, observation, ObjectID.ScrapPart, take, c.Key, currentKey, customHead: AIRepairFacts.FetchWords(take, c.Key, shortBy));
+            var row = AIInventoryMenu.IdleTakeRow(world, player, observation, ObjectID.ScrapPart, take, c.Key, currentKey);
             if (row == null) continue;
+            words = AIRepairFacts.FetchWords(row.itemCount, c.Key, shortBy);
             AIPlayerSpikeMod.Log($"MAINT {AIAgent.Cur?.Name}: repair short of ScrapPart {shortBy} in the bag — take {take} from {c.Key} (chests give {plan.Total})");
             return row;
         }
-        still = AIRepairFacts.StillShortWords(firstShortBy, 0);
+        words = AIRepairFacts.StillShortWords(firstShortBy, 0);
         return null;
     }
     // 재검수 하-a3 (사용자: 이번에는 좁게, 일반 폐품 지킴은 리팩터링 뒤 자동 수리 일에서): the ScrapPart this member's active repair goal is about to spend —
@@ -542,7 +544,7 @@ public static partial class AIMaintenance
             var route = AIApproach.FirstCached(world, player, AICraft.StandTilesFor(world, player, memory), out int2 stand, out string routeWhy);
             if (route == null) { s.LastResult = $"{chosen.Where}로 가는 길 없음({routeWhy})"; return null; }
             s.LastShortage = null;
-            return MakeStationWalkCandidate(stand, chosen.Where, memory.seenUnix, chosen, progress: false);
+            return MakeStationWalkCandidate(stand, chosen, progress: false);
         }
         Entity atEntity = hit.visibleEntity;
         if (!Station(world, player, atEntity, Facility(chosen.Mode), out var tile, out int input, out string why)) { s.LastResult = why; return null; }
@@ -555,9 +557,9 @@ public static partial class AIMaintenance
         {
             // unusedfix-8c (사용자 결정 나): the repair's ScrapPart short in the bag — take the shortfall from a shared chest it may use first, then repair
             // (the take is the repair's own way, not a separate goal: no goal on the row; the repair is chosen again once the bag has it)
-            var fetch = ScrapFetch(world, player, observation, currentKey, request, tile, out string still);
-            if (fetch != null) { fetch.life = AIRepairFacts.FetchLife(chosen, fetch.itemCount); fetch.progress = chosen.MatchesGoal; RecordShortage(s, $"{chosen.Where} 장비 {AIInventory.Text(item)}: 실제 비용 {CostsText(request)}; {why} — {fetch.desc}", null); return fetch; }
-            if (still != "") why += "; " + still;
+            var fetch = ScrapFetch(world, player, observation, currentKey, request, tile, out string words);
+            if (fetch != null) { fetch.life = AIRepairFacts.FetchLife(chosen, fetch.itemCount); fetch.progress = chosen.MatchesGoal; RecordShortage(s, $"{chosen.Where} 장비 {AIInventory.Text(item)}: 실제 비용 {CostsText(request)}; {why} — {words}", null); return fetch; }
+            if (words != "") why += "; " + words;
         }
         if (why != null)
         {
@@ -578,9 +580,8 @@ public static partial class AIMaintenance
         request.Key = $"maintain:{chosen.Mode}:{player.Index}.{player.Version}:s{chosen.Slot}:{Identity(item)}:{atEntity.Index}.{atEntity.Version}:i{input}:{stage}:one";
         request.NormalizedKey = $"maintain:{chosen.Mode}:#:s#:{IdentityShape(item)}:#:i#:{stageShape}:one";
         chosen.OfferedCount = 1;
-        string effect = chosen.Mode == "repair" ? $"내구도 {request.BeforeAmount}→{request.ExpectedAmount}" : $"레벨 {request.BeforeLevel}→{request.ExpectedLevel}, 자기 업그레이드 칸 투입·대장간 강화 뒤 main 회수까지";
         s.LastShortage = null;
-        return new AICandidate { kind = "maintain", key = request.Key, desc = $"장비 정비 {chosen.Mode} — 슬롯 {chosen.Slot} {AIInventory.Text(item)}, {chosen.Where}, {effect}. 실제 비용 {CostsText(request)}. 거리 {math.distance(observation.pos.xz, (float2)tile):F1}칸. 요청1회; 정상 요청 처리와 장비/재료/가방 결과를 구별해 확인", entity = atEntity, tile = tile, itemId = item.objectID, itemVariation = item.variation, itemCount = 1, life = chosen, maintenance = request, progress = chosen.MatchesGoal };
+        return new AICandidate { kind = "maintain", key = request.Key, entity = atEntity, tile = tile, itemId = item.objectID, itemVariation = item.variation, itemCount = 1, life = chosen, maintenance = request, progress = chosen.MatchesGoal };
     }
     private static bool SameOriginalGoal(Pending p) => p.Request.Selection?.Goal != null && ReferenceEquals(p.Request.Selection.Goal, AIGoals.Goal) && p.Request.Selection.GoalRevision == AIGoals.GoalRevision;
     private static AICandidate Recovery(World world, Entity player, LifeSelection selection, State s)
@@ -600,8 +601,7 @@ public static partial class AIMaintenance
         var request = new MaintenanceRequest { Mode = "recover", Selection = chosen.Copy(), World = world, Owner = AIAgent.Cur.Id, Player = player, SourceSlot = p.Request.SourceSlot, SourceGear = p.Request.SourceGear, BeforeItem = p.Request.BeforeItem, BeforeInput = p.Current, Station = p.Request.Station, Tile = p.Request.Tile, Where = p.Request.Where, InputSlot = p.Request.InputSlot, BeforeLevel = p.Request.BeforeLevel, ExpectedLevel = p.Request.ExpectedLevel, PendingRun = p.Run };
         request.Key = $"maintain:recover:{player.Index}.{player.Version}:p{p.Run}:{Identity(p.Current)}:{request.Station.Index}.{request.Station.Version}:i{request.InputSlot}:level{request.BeforeLevel}>{request.ExpectedLevel}:one";
         request.NormalizedKey = $"maintain:recover:#:p#:{IdentityShape(p.Current)}:#:i#:level#>#:one";
-        return new AICandidate { kind = "maintain", key = request.Key, entity = request.Station, tile = request.Tile, itemId = p.Current.objectID, itemVariation = p.Current.variation, itemCount = 1, life = chosen, maintenance = request, progress = chosen.MatchesGoal,
-            desc = $"자기 pending 회수 — 자기 업그레이드 칸 {p.Request.InputSlot}(강화 대장간 {p.Request.Where}), {AIInventory.Text(p.Current)}. {(finishes ? "이미 강화된 정확 물품을 받아 현재 업그레이드 단계 마무리; 강화 재요청 없음" : p.Upgraded ? "확인된 업그레이드 물품 회수; 이전/새 upgrade 목표 진척에는 합산하지 않음" : "강화되지 않은 원본 회수; upgrade 성공 아님")}. {PendingText(p)}" };
+        return new AICandidate { kind = "maintain", key = request.Key, entity = request.Station, tile = request.Tile, itemId = p.Current.objectID, itemVariation = p.Current.variation, itemCount = 1, life = chosen, maintenance = request, progress = chosen.MatchesGoal };
     }
     [ThreadStatic] internal static string LastFailShape;
     public static string Stale(World world, Entity player, AICandidate candidate) => candidate.maintenance == null ? "정비 요청 payload 없음" : Stale(world, player, candidate.maintenance);
@@ -1119,7 +1119,10 @@ public static partial class AIMaintenance
         if (rg.RecordConfirmed(p.Run, p.PostedRev, repaired, slot, itemId))
         {
             if (p.Request != null && !string.IsNullOrEmpty(p.Request.Where))
+            {
                 AIBrain.NotifyDestApproachProgress(p.Request.Where);
+                AIExperience.FacilityOk(AIGoals.Goal, "repair", itemId, p.Request.Where);
+            }
             return;
         }
         if (!repaired && p.PostedRev == rg.GoalRev && slot >= 0)
@@ -1231,9 +1234,9 @@ public static partial class AIMaintenance
         return AIGearCompare.Pick(all, miners, weapons);
     }
 
-    private static AICandidate MakeStationWalkCandidate(int2 stand, string where, long seenUnix, LifeSelection chosen, bool progress)
+    private static AICandidate MakeStationWalkCandidate(int2 stand, LifeSelection chosen, bool progress)
     {
-        var move = AIApproach.WalkCandidate(stand, "기억한 정비 시설", progress, $"{where}로 가서 확인 — {AIMemory.Ago(seenUnix)} 마지막 관측; 현재 입력·비용 상태 모름. 도착 뒤 정비를 다시 선택", WalkTargetKind.Maintenance);
+        var move = AIApproach.WalkCandidate(stand, "기억한 정비 시설", progress, WalkTargetKind.Maintenance);
         move.life = chosen;
         return move;
     }
@@ -1398,14 +1401,55 @@ public static partial class AIMaintenance
         return list;
     }
 
-    // Returns true when an in-view station is within station range or reachable by a walk-only route without digging.
+    // Returns true when an in-view station is within station range or reachable by a usable walk-only route without digging.
     internal static bool CanActAtVisibleStation(World world, Entity player, ObjectID stationId, int2 tile)
     {
         float dist = math.distance(AIBody.Pos(world, player).xz, (float2)tile);
         if (dist <= AICraft.StationRange) return true;
         var stands = AICraft.StandTilesFor(world, player, new AIMemory.Station { id = stationId, tile = tile });
-        bool walkRoute = AIApproach.FirstCached(world, player, stands, out _, out _, walkOnly: true) != null;
+        bool walkRoute = AIBrain.CanUseApproachPlan(AIApproach.FirstCached(world, player, stands, out _, out _, walkOnly: true));
         return AIMaintenanceScript.CanActAtVisible(dist, AICraft.StationRange, walkRoute);
+    }
+
+    // Evaluates known maintenance stations with unified approach-route acceptance for both candidate loading and approach probing.
+    private static void BuildStationOptions(
+        World world, Entity player, float3 pos,
+        List<(string where, ObjectID id, int2 tile, Entity visibleEntity, bool inView, long seenUnix)> known,
+        Func<string, bool> isExhausted,
+        List<(string where, ObjectID id, int2 tile, Entity visibleEntity, bool inView, long seenUnix)> usableKnown,
+        List<MaintStationOption> options,
+        List<(int2 stand, TunnelPlan route, string routeWhy)> routes)
+    {
+        float2 mePos = pos.xz;
+        for (int i = 0; i < known.Count; i++)
+        {
+            var st = known[i];
+            if (!st.inView && AIVision.CanSee(pos, st.tile)) continue;
+            bool canAct = st.inView && CanActAtVisibleStation(world, player, st.id, st.tile);
+            int2 stand = default;
+            TunnelPlan route = null;
+            string routeWhy = "";
+            if (!canAct)
+            {
+                var mem = new AIMemory.Station { id = st.id, tile = st.tile, seenUnix = st.seenUnix };
+                route = AIApproach.FirstCached(world, player, AICraft.StandTilesFor(world, player, mem), out stand, out routeWhy);
+            }
+            bool routeUsable = AIBrain.CanUseApproachPlan(route);
+            usableKnown?.Add(st);
+            options.Add(new MaintStationOption
+            {
+                Where = st.where,
+                X = st.tile.x,
+                Y = st.tile.y,
+                InView = st.inView,
+                CanActNow = canAct,
+                HasCachedRoute = routeUsable,
+                RouteSteps = routeUsable ? route.path.Count : -1,
+                Dist = math.distance(mePos, (float2)st.tile),
+                Exhausted = isExhausted != null && isExhausted(st.where),
+            });
+            routes.Add((stand, routeUsable ? route : null, routeUsable ? "" : AIBrain.ApproachRouteRejectWhy(route, routeWhy)));
+        }
     }
 
     // Shared server-authoritative pre-check used by both script candidate loading and destination approach probing.
@@ -1667,35 +1711,7 @@ public static partial class AIMaintenance
         var options = new List<MaintStationOption>(known.Count);
         var routes = new List<(int2 stand, TunnelPlan route, string routeWhy)>(known.Count);
         float2 mePos = observation.pos.xz;
-
-        for (int i = 0; i < known.Count; i++)
-        {
-            var st = known[i];
-            if (!st.inView && AIVision.CanSee(observation.pos, st.tile)) continue;
-            bool canAct = st.inView && CanActAtVisibleStation(world, player, st.id, st.tile);
-            int2 stand = default;
-            TunnelPlan route = null;
-            string routeWhy = "";
-            if (!canAct)
-            {
-                var mem = new AIMemory.Station { id = st.id, tile = st.tile, seenUnix = st.seenUnix };
-                route = AIApproach.FirstCached(world, player, AICraft.StandTilesFor(world, player, mem), out stand, out routeWhy);
-            }
-            usableKnown.Add(st);
-            options.Add(new MaintStationOption
-            {
-                Where = st.where,
-                X = st.tile.x,
-                Y = st.tile.y,
-                InView = st.inView,
-                CanActNow = canAct,
-                HasCachedRoute = route != null,
-                RouteSteps = route != null ? route.path.Count : -1,
-                Dist = math.distance(mePos, (float2)st.tile),
-                Exhausted = AIBrain.IsDestApproachExhausted(st.where),
-            });
-            routes.Add((stand, route, routeWhy));
-        }
+        BuildStationOptions(world, player, observation.pos, known, AIBrain.IsDestApproachExhausted, usableKnown, options, routes);
 
         string pinned = s.RepairGoal != null && s.RepairGoal.GoalRev == AIGoals.GoalRevision ? (s.RepairGoal.PinnedWhere ?? "") : "";
         int pickedIdx = AIMaintenanceScript.ChooseMaintenanceStation(options, effectiveWhere, pinned, out bool directNamed, out _);
@@ -1809,16 +1825,16 @@ public static partial class AIMaintenance
             string missWhy = Missing(request);
             if (missWhy != null && chosenSel.Mode == "repair")
             {
-                var fetch = ScrapFetch(world, player, observation, currentKey, request, tile, out string still, totalShortBy);
+                var fetch = ScrapFetch(world, player, observation, currentKey, request, tile, out string words, totalShortBy);
                 if (fetch != null)
                 {
                     fetch.life = AIRepairFacts.FetchLife(chosenSel, fetch.itemCount);
                     fetch.progress = true;
-                    RecordShortage(s, $"{chosenSt.where} 장비 {AIInventory.Text(item)}: 실제 비용 {CostsText(request)}; {missWhy} — {fetch.desc}", null);
+                    RecordShortage(s, $"{chosenSt.where} 장비 {AIInventory.Text(item)}: 실제 비용 {CostsText(request)}; {missWhy} — {words}", null);
                     AddMaintCand(fetch, MaintRole.ScrapFetch, chosenSt.where, chosenSel.Slot);
                     return;
                 }
-                if (still != "") missWhy += "; " + still;
+                if (words != "") missWhy += "; " + words;
             }
             if (missWhy != null)
             {
@@ -1848,13 +1864,11 @@ public static partial class AIMaintenance
             request.Key = $"maintain:{chosenSel.Mode}:{player.Index}.{player.Version}:s{chosenSel.Slot}:{Identity(item)}:{chosenSt.visibleEntity.Index}.{chosenSt.visibleEntity.Version}:i{input}:{stage}:one";
             request.NormalizedKey = $"maintain:{chosenSel.Mode}:#:s#:{IdentityShape(item)}:#:i#:{stageShape}:one";
             chosenSel.OfferedCount = 1;
-            string effect = chosenSel.Mode == "repair" ? $"내구도 {request.BeforeAmount}→{request.ExpectedAmount}" : $"레벨 {request.BeforeLevel}→{request.ExpectedLevel}, 자기 업그레이드 칸 투입·대장간 강화 뒤 main 회수까지";
             s.LastShortage = null;
             var cand = new AICandidate
             {
                 kind = "maintain",
                 key = request.Key,
-                desc = $"장비 정비 {chosenSel.Mode} — 슬롯 {chosenSel.Slot} {AIInventory.Text(item)}, {chosenSt.where}, {effect}. 실제 비용 {CostsText(request)}. 거리 {AIFmt.F(math.distance(mePos, (float2)tile), 1)}칸. 요청1회; 정상 요청 처리와 장비/재료/가방 결과를 구별해 확인",
                 entity = chosenSt.visibleEntity,
                 tile = tile,
                 itemId = item.objectID,
@@ -1870,7 +1884,7 @@ public static partial class AIMaintenance
 
         if (chosenRoute.route != null)
         {
-            var walk = MakeStationWalkCandidate(chosenRoute.stand, chosenSt.where, chosenSt.seenUnix, chosenSel, progress: true);
+            var walk = MakeStationWalkCandidate(chosenRoute.stand, chosenSel, progress: true);
             AddMaintCand(walk, MaintRole.StationWalk, chosenSt.where, targetSlot);
             return;
         }
@@ -1918,34 +1932,8 @@ public static partial class AIMaintenance
         if (known.Count == 0) return p;
 
         var options = new List<MaintStationOption>(known.Count);
-        var routeWhys = new List<string>(known.Count);
-        float2 mePos = obs.pos.xz;
-        for (int i = 0; i < known.Count; i++)
-        {
-            var st = known[i];
-            if (!st.inView && AIVision.CanSee(obs.pos, st.tile)) continue;
-            bool canAct = st.inView && CanActAtVisibleStation(world, player, st.id, st.tile);
-            TunnelPlan route = null;
-            string rWhy = "";
-            if (!canAct)
-            {
-                var mem = new AIMemory.Station { id = st.id, tile = st.tile, seenUnix = st.seenUnix };
-                route = AIApproach.FirstCached(world, player, AICraft.StandTilesFor(world, player, mem), out _, out rWhy);
-            }
-            options.Add(new MaintStationOption
-            {
-                Where = st.where,
-                X = st.tile.x,
-                Y = st.tile.y,
-                InView = st.inView,
-                CanActNow = canAct,
-                HasCachedRoute = route != null,
-                RouteSteps = route != null ? route.path.Count : -1,
-                Dist = math.distance(mePos, (float2)st.tile),
-                Exhausted = isExhausted != null && isExhausted(st.where),
-            });
-            routeWhys.Add(rWhy ?? "");
-        }
+        var routes = new List<(int2 stand, TunnelPlan route, string routeWhy)>(known.Count);
+        BuildStationOptions(world, player, obs.pos, known, isExhausted, null, options, routes);
 
         string pinned = !string.IsNullOrEmpty(stickyTargetKey)
             ? stickyTargetKey
@@ -1964,7 +1952,7 @@ public static partial class AIMaintenance
         p.Prefix = "정비 시설 접근";
         p.TargetLabel = opt.Where;
         p.TargetKey = opt.Where;
-        p.RouteWhy = routeWhys[pickedIdx];
+        p.RouteWhy = routes[pickedIdx].routeWhy;
         p.StationId = Facility(goal.mode).ToString();
         p.WalkOnly = false;
         return p;

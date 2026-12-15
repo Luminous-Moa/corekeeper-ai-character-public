@@ -34,7 +34,7 @@ public static partial class AIBrain
         }
 
         public string ResultLine(AICandidate c, string rule) =>
-            $"DECISION #{Id} SCRIPT RESULT rule={rule} ({Trim(AIContinueText.ForShow(c.desc), 80)}){words.Area}";
+            $"DECISION #{Id} SCRIPT RESULT rule={rule} ({Trim(Summary(c), 80)}){words.Area}";
     }
 
     private class WalkingPickRun<TState> : StepPickRun<TState> where TState : MoveScriptState

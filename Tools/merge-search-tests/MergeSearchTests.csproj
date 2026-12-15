@@ -25,7 +25,7 @@
     <Compile Include="$(CoreDir)\AIFillCross.cs" Link="Core\AIFillCross.cs" Condition="Exists('$(CoreDir)\AIFillCross.cs')" />
     <!-- (crossfill2: the check needs a tree with the member's kind book (27639f67 on) — an older AIFillCross, e.g. the old commit of a compare, builds without it) -->
     <Compile Include="CrossFillCheck.cs" Condition="Exists('$(CoreDir)\AIFillCross.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AIFillCross.cs').Contains('KindOff'))" />
-    <!-- mapwhy (2026-11-25 막힘까닭 설계 6-2): why a remembered tile was blocked (when the tree has it; run.sh copies it) and its check C11 (a tree whose FillCaps has StaleWhy) -->
+    <!-- Observed tile block reasons and wall/root tileset memory (AIMapWhy) and its C11 out-of-view memory check (MapWhyCheck.cs). -->
     <Compile Include="$(CoreDir)\AIMapWhy.cs" Link="Core\AIMapWhy.cs" Condition="Exists('$(CoreDir)\AIMapWhy.cs')" />
     <Compile Include="$(CoreDir)\AIWayRules.Cell.cs" Link="Core\AIWayRules.Cell.cs" Condition="Exists('$(CoreDir)\AIWayRules.Cell.cs')" />
     <Compile Include="$(CoreDir)\AIWayRules.Reach.cs" Link="Core\AIWayRules.Reach.cs" Condition="Exists('$(CoreDir)\AIWayRules.Reach.cs')" />
@@ -34,7 +34,7 @@
     <Compile Include="$(CoreDir)\AITravelRules.cs" Link="Core\AITravelRules.cs" Condition="Exists('$(CoreDir)\AITravelRules.cs')" />
     <Compile Include="$(CoreDir)\AIMoveBlind.cs" Link="Core\AIMoveBlind.cs" Condition="Exists('$(CoreDir)\AIMoveBlind.cs')" />
     <Compile Include="FrontierCheck.cs" Condition="Exists('$(CoreDir)\AITravelRules.cs') And Exists('$(CoreDir)\AIMoveBlind.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AITravelRules.cs').Contains('CountConnectedUnknown'))" />
-    <Compile Include="MapWhyCheck.cs" Condition="Exists('$(CoreDir)\AIMapWhy.cs') And Exists('$(CoreDir)\AIFillCross.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AIFillCross.cs').Contains('StaleWhy')) And $([System.IO.File]::ReadAllText('$(CoreDir)\AIFillCross.cs').Contains('KindOff'))" />
+    <Compile Include="MapWhyCheck.cs" Condition="Exists('$(CoreDir)\AIMapWhy.cs') And Exists('$(CoreDir)\AIFillCross.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AIMapWhy.cs').Contains('UnknownTileset')) And $([System.IO.File]::ReadAllText('$(CoreDir)\AIFillCross.cs').Contains('KindOff'))" />
     <!-- (crossfill2 F1·F2: its C10, the retreat options' rules — a tree whose TunnelPlan has ShutLeg; 검수5 I1: and RetreatWalk) -->
     <Compile Include="RetreatWayCheck.cs" Condition="Exists('$(CoreDir)\AIFillCross.cs') And $([System.IO.File]::ReadAllText('$(CoreDir)\AIFillCross.cs').Contains('KindOff')) And $([System.IO.File]::ReadAllText('$(TunnelSource)').Contains('RetreatWalk'))" />
     <!-- 모드성능 S4: the decision window's first leg (when the tree has it; run.sh copies it) -->

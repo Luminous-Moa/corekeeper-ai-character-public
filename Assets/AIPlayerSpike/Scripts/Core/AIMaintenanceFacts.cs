@@ -142,6 +142,7 @@ public sealed class MaintenanceResultFact
     public string Text = "";
     public int GoalRev = -1;
     public long Unix;
+    public long TimelineSeq;
     public int RunId;
     public MaintenanceSlotKind SlotKind;
 
@@ -362,6 +363,7 @@ public static class AIMaintenanceFacts
         Text = r.Text ?? "",
         GoalRev = r.GoalRev,
         Unix = r.Unix,
+        TimelineSeq = r.TimelineSeq,
         RunId = r.RunId,
         SlotKind = r.SlotKind,
         Lost = r.Lost,

@@ -88,8 +88,8 @@ public static class StoreNamedChestTests
         Program.Check(ph > 0 && off > ph && place > off,
             "STORENAMED wiring (1a): a named chest's store places / takes out no chest for it (placeHere false before the place and take-out lines)");
         string inv = NoComments(Src("AIInventory.cs"));
-        string end = Body(inv, "private BodyInput ErrandEnd(World world, SkillStatus status, string reason, ErrandFailKind kind = ErrandFailKind.Other, SkillEnd? end = null, bool unseen = false)");
-        Program.Check(end.Contains("if (status == SkillStatus.Failed && _move != null) AIBase.ErrandEnded(_move.errandTile, reason, _errandGoal, true, kind, Key ?? _move.key ?? \"\", unseen);") && !end.Contains("로 가지 못함")
+        string end = Body(inv, "private BodyInput ErrandEnd(World world, SkillStatus status, string reason, ErrandFailKind kind = ErrandFailKind.Other, SkillEnd? end = null, bool unseen = false, bool record = true)");
+        Program.Check(end.Contains("if (_move == null || !_move.silentFailure)") && end.Contains("if (record && status == SkillStatus.Failed && _move != null) AIBase.ErrandEnded(_move.errandTile, reason, _errandGoal, true, kind, Key ?? _move.key ?? \"\", unseen);") && !end.Contains("로 가지 못함")
                       && end.IndexOf("ErrandEnded", StringComparison.Ordinal) < end.IndexOf("return Finish(status, reason);", StringComparison.Ordinal),
             "STORENAMED wiring (1b) · CT-G4: every failed end of a chest errand keeps the chest, its words and the goal it started under (ErrandEnd)");
         Program.Check(bse.Contains("AIChestSort.NamedFailFor(S.errandFailHas, S.errandFailTile.x, S.errandFailTile.y, S.errandFailGoal != null && ReferenceEquals(S.errandFailGoal, AIGoals.Goal), named, wt.x, wt.y) ? S.errandFailWhy : \"\"")

@@ -59,6 +59,7 @@ public static partial class AIPlanner
             bool hasPut = inMain && !HostHoldOpen && AIShare.TidyIdleRows(server, player, true).Count > 0;
             if (!AITidyWaitRules.OpenNow(inMain, AIBrain.InCombatNow, S.Plan.Active, AIGoals.Goal.IsReal, S.Idle.Active, host, decision, holdStop, HostHoldOpen, hasPut)) return;
             S.TidyWait.Open(decision, $"report #{_reqReport} {_reqTrigger} {decision}", now, AIVitals.Downs);
+            AIQuickStack.NewRound();   // this wait may run its one quick stack round
             BagLooks[1] = now;
             AIPlayerSpikeMod.Log($"TIDYWAIT open ({decision}) {AIAgent.Cur.Name}: report #{_reqReport} {_reqTrigger}");
             AIBrain.TidyWaitWake();
@@ -80,9 +81,10 @@ public static partial class AIPlanner
             float3 p = AIBody.Pos(server, player);
             bool inMain = AIShare.InMainBase(p.x, p.z);
             bool hasPut = inMain && AIShare.TidyIdleRows(server, player, true).Count > 0;
-            string why = AITidyWaitRules.CloseWhy(tw, now, hasPut, S.Plan.Active, AIGoals.Goal.IsReal, S.Idle.Active, inMain, AIBrain.InCombatNow, HostHoldOpen, AIVitals.Downs);
+            bool quickStack = AIQuickStack.BusyNow;   // a quick stack round keeps ⑥ open and holds its wake until the round ends (AIQuickStack wakes it then)
+            string why = AITidyWaitRules.CloseWhy(tw, now, AIQuickStackRules.KeepsWait(hasPut, quickStack), S.Plan.Active, AIGoals.Goal.IsReal, S.Idle.Active, inMain, AIBrain.InCombatNow, HostHoldOpen, AIVitals.Downs);
             if (why != null) { if (why == "호스트가 멈춤" && tw.Running) AIBody.Stop(server, player, now, "호스트가 멈춤(정리 전용 대기 닫음)", true); TidyWaitClose(why); return; }
-            if (hasPut && !tw.Running && !ReportBusy && AIBrain.TidyWaitInCharge) AIBrain.TidyWaitWake();
+            if (AIQuickStackRules.WakeWait(hasPut, quickStack, tw.Running, ReportBusy, AIBrain.TidyWaitInCharge)) AIBrain.TidyWaitWake();
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("planner: the bag tidy tick failed", e); }
     }
@@ -93,6 +95,7 @@ public static partial class AIPlanner
         if (!AITestSwitches.ChestSortActive) return;
         HostHeldRelease("idle");
         TidyWaitClose("대기 작업이 열림");
+        AIQuickStack.NewRound();   // this idle work may run its one quick stack round
         if (!S.Plan.IsHeld) AIShare.TidyIdleStart(S.Plan.StoppedSource, S.Plan.StoppedAt, S.Plan.StoppedRest, S.Plan.StoppedDone?.FindAll(x => S.Plan.KindOf(x) != AIPlanCode.Refill));   // crossfill 검수: the block refill no take of the plan; a held plan's T3 was filled when it was held
     }
 

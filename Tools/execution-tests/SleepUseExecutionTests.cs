@@ -8,7 +8,7 @@ using UnityEngine;
 public static class SleepUseExecutionTests
 {
     private static AICandidate SleepCand(string key = "sleep:1:1")
-        => new AICandidate { kind = "sleep", key = key, progress = true, desc = "침대에서 자기" };
+        => new AICandidate { kind = "sleep", key = key, progress = true };
 
     private static AICandidate UseCand(AIGoal goal, string key = "inventory:use:3:0", int from = 3, int to = 0)
         => new AICandidate
@@ -17,12 +17,11 @@ public static class SleepUseExecutionTests
             actionMode = "use",
             key = key,
             progress = true,
-            desc = "포션 사용",
             inventory = new AIInventoryMove { mode = "use", key = key, from = from, to = to, goal = goal },
         };
 
     private static AICandidate ContCand(AISkill cur)
-        => new AICandidate { kind = "continue", key = cur.Key, run = cur.Run, progress = true, desc = "하던 일 계속" };
+        => new AICandidate { kind = "continue", key = cur.Key, run = cur.Run, progress = true };
 
     private static List<AICandidate> LoadPickApplyDirect(float now, List<AICandidate> extra = null)
     {
@@ -43,6 +42,32 @@ public static class SleepUseExecutionTests
         TestSameAimHandoff(check);
         TestSameAimHandoffClosingTail(check);
         TestRunningStopAndAcceptance(check);
+        TestPlanStepCounts(check);
+    }
+
+    // The count a plan step's start hands to the goal check and to the goal: step 1 of a set plan its own Count, a later
+    // step what is left of it (GoalCount) after the preparation before it.
+    private static void TestPlanStepCounts(Action<bool, string> check)
+    {
+        Harness.Reset();
+        AIPlanner.Auto = true;
+        var checkedCounts = new List<int>();
+        AIPlanner.TestCheckGoalHook = (d, item, count) => { checkedCounts.Add(count); return null; };
+        var steps = new List<PlanStep>
+        {
+            new PlanStep("take", "HealingPotion", 3) { Covered = 1 },
+            new PlanStep("take", "HealingPotion", 6) { Covered = 4 },
+        };
+        AIPlanner.ApplyPlanForTest(Harness.World, Harness.Player, 1f, steps, new List<HostOrder>(), "llm:a#1");
+        bool firstOwnCount = AIGoals.Goal.kind == GoalKind.Take && AIGoals.Goal.count == 3 && AIPlanner.Cur.Plan.Index == 0;
+        AIInventory.Observed = true;
+        bool firstDone = AIGoals.CheckDone(Harness.World, Harness.Player, 2f);
+        AIPlanner.TickNextStep(Harness.World, Harness.Player, 2.1f);
+        bool nextRest = AIGoals.Goal.kind == GoalKind.Take && AIGoals.Goal.count == 2 && AIPlanner.Cur.Plan.Index == 1
+            && checkedCounts.Count == 1 && checkedCounts[0] == 2;
+        check(firstOwnCount && firstDone && nextRest,
+            $"plan step counts: a set plan's step 1 starts with its own Count, the next take is checked and set with its GoalCount (first={firstOwnCount} done={firstDone} next={nextRest} checked=[{string.Join(",", checkedCounts)}] goal={AIGoals.Goal.kind}/{AIGoals.Goal.count})");
+        Harness.Reset();
     }
 
     // P 계약·전이: take -> use plan advance, sync start failure, unstarted block (no recheck/replan hold),
@@ -80,7 +105,7 @@ public static class SleepUseExecutionTests
         string sentTrigger = "";
         if (!string.IsNullOrEmpty(AIPlanner.LastRequestBody))
             using (var doc = JsonDocument.Parse(AIPlanner.LastRequestBody))
-                sentTrigger = doc.RootElement.GetProperty("report").GetProperty("trigger").GetString();
+                sentTrigger = TestExecInputs.TriggerOf(doc.RootElement.GetProperty("report"));
         bool planDone = useDone && !AIGoals.Goal.IsReal && !AIPlanner.Cur.Plan.Active
             && AIPlanner.LastEndForTest?.Outcome == "completed" && AIPlanner.LastEndForTest?.Trigger == "goal_done"
             && sentTrigger == "plan_done" && Harness.Trace.Exists(t => t.StartsWith("report plan_done ", StringComparison.Ordinal))
@@ -165,8 +190,8 @@ public static class SleepUseExecutionTests
         var dangerCands = new List<AICandidate>
         {
             ContCand(sleep),
-            new AICandidate { kind = "eat", key = "eat:Berry", itemId = ObjectID.Wood, healOverTime = true, desc = "열매 먹기" },
-            new AICandidate { kind = "retreat", key = "retreat:5,5", desc = "물러나기" },
+            new AICandidate { kind = "eat", key = "eat:Berry", itemId = ObjectID.Wood, healOverTime = true },
+            new AICandidate { kind = "retreat", key = "retreat:5,5" },
         };
         AIBrain.PickCraftDirectForTest(2f, dangerCands, obsDanger);
         bool r1Picked = AIBrain.CraftDecisionForTest?.Rule == "R1-위급물러남";
@@ -733,7 +758,7 @@ public static class SleepUseExecutionTests
 
         // 8) JD6-3: 4 transitions of Unconfirmed vs Blocked on same held step (unknown->unknown, unknown->blocked, blocked->unknown, blocked->blocked)
         {
-            (int nth, string stoppedWhy) RunHoldPair(bool firstUnc, bool secondUnc)
+            (int nth, string planJson) RunHoldPair(bool firstUnc, bool secondUnc)
             {
                 Harness.Reset();
                 AIPlanner.Auto = true;
@@ -764,17 +789,18 @@ public static class SleepUseExecutionTests
                 AIBody.CompleteCurrentForTest(Harness.World, Harness.Player, 4f);
                 AIGoals.CheckDone(Harness.World, Harness.Player, 4.1f);
                 var res = AIPlanner.Cur.Plan.Held.Result;
-                return (res.Nth, AIStepResult.StoppedWhy(res, true));
+                string planJson = AIPlanner.Cur.Plan.ReportJson(s => s);
+                return (res.Nth, planJson);
             }
             var uu = RunHoldPair(true, true);
             var ub = RunHoldPair(true, false);
             var bu = RunHoldPair(false, true);
             var bb = RunHoldPair(false, false);
-            bool ok4 = uu.nth == 0 && uu.stoppedWhy == "붙잡힘 — 결과 모름, 까닭은 why_ended"
-                && ub.nth == 1 && ub.stoppedWhy == "붙잡힘 — 막힘, 까닭은 why_ended"
-                && bu.nth == 0 && bu.stoppedWhy == "붙잡힘 — 결과 모름, 까닭은 why_ended"
-                && bb.nth == 2 && bb.stoppedWhy == "붙잡힘 — 막힘, 까닭은 why_ended · 같은 단계 2번째 막힘";
-            check(ok4, $"JD6-3 4-transition HoldNow/StoppedWhy (uu={uu.nth}/{uu.stoppedWhy}, ub={ub.nth}/{ub.stoppedWhy}, bu={bu.nth}/{bu.stoppedWhy}, bb={bb.nth}/{bb.stoppedWhy})");
+            bool ok4 = uu.nth == 0 && uu.planJson.Contains("\"why\":\"붙잡힘 — 결과 모름\"")
+                && ub.nth == 1 && ub.planJson.Contains("\"why\":\"붙잡힘 — 막힘\"")
+                && bu.nth == 0 && bu.planJson.Contains("\"why\":\"붙잡힘 — 결과 모름\"")
+                && bb.nth == 2 && bb.planJson.Contains("\"why\":\"붙잡힘 — 막힘 · 같은 단계 2번째 막힘\"");
+            check(ok4, $"JD6-3 4-transition HoldNow/held plan why (uu={uu.nth}/{uu.planJson}, ub={ub.nth}/{ub.planJson}, bu={bu.nth}/{bu.planJson}, bb={bb.nth}/{bb.planJson})");
         }
 
         // 9) JD6-4: use rejects numeric/undeclared/comma/alias strings while accepting declared ObjectID; C# protocol rejects ""/"null" on sleep/use
@@ -793,9 +819,13 @@ public static class SleepUseExecutionTests
                 var reply = AIPlanProtocol.Read("{\"ok\":true,\"answer\":" + answerJson + "}");
                 var a = reply.Answer;
                 if (a.HasGoal)
-                    return AIPlanner.CheckGoalForTest(Harness.World, Harness.Player, a.GoalDo, a.GoalItem, a.GoalCount, a.GoalWhere, a.GoalKeep, a.GoalSlot, a.GoalMode, a.GoalSecond, a.GoalMaxCount, a.GoalMaxOrder, a.GoalSlots, a.GoalAll, a.GoalSlotsInvalid, a.GoalAllInvalid, a.GoalAllGiven, a.GoalCountGiven);
+                {
+                    var goal = new PlanStep(a.GoalDo, a.GoalItem, a.GoalCount, a.GoalWhere, a.GoalKeep, a.GoalSlot, a.GoalMode, a.GoalSecond, a.GoalMaxCount, a.GoalMaxOrder)
+                    { Slots = a.GoalSlots, All = a.GoalAll, SlotsInvalid = a.GoalSlotsInvalid, AllInvalid = a.GoalAllInvalid, AllGiven = a.GoalAllGiven, CountGiven = a.GoalCountGiven };
+                    return AIPlanner.CheckGoalForTest(Harness.World, Harness.Player, goal, goal.Count);
+                }
                 string firstErr = null;
-                foreach (var st in a.Plan) { var e = AIPlanner.CheckGoalForTest(Harness.World, Harness.Player, st.Do, st.Item, st.Count, st.Where, st.Keep, st.Slot, st.Mode, st.Second, st.MaxCount, st.MaxOrder, st.Slots, st.All, st.SlotsInvalid, st.AllInvalid, st.AllGiven, st.CountGiven); if (e != null) { firstErr = e; break; } }
+                foreach (var st in a.Plan) { var e = AIPlanner.CheckGoalForTest(Harness.World, Harness.Player, st, st.Count); if (e != null) { firstErr = e; break; } }
                 return firstErr;
             }
             bool badRejected = RejectOf("{\"decision\":\"set\",\"goal\":{\"do\":\"use\",\"item\":\"1\"}}") != null
@@ -890,20 +920,82 @@ public static class SleepUseExecutionTests
             AIBrain.ApplyCraftDirectForTest(1.1f);
             string body = AIPlanner.LastRequestBody ?? "";
             int bedMentionsInEvents = 0, otherGeneralInEvents = 0;
-            string whyEnded = "";
+            string stepEndWhat = "";
             using (var doc = JsonDocument.Parse(body))
             {
                 var rep = doc.RootElement.GetProperty("report");
-                whyEnded = rep.GetProperty("why_ended").GetString() ?? "";
-                foreach (var ev in rep.GetProperty("events").EnumerateArray())
+                foreach (var se in TestExecInputs.TimelineItems(rep, "step_end"))
+                    if (se.TryGetProperty("what", out var wEl)) stepEndWhat = wEl.GetString() ?? "";
+                foreach (var s in TestExecInputs.TimelineEventTexts(rep))
                 {
-                    string s = ev.GetString() ?? "";
                     if (s.Contains(AIBedChoice.AllTaken)) bedMentionsInEvents++;
                     if (s.Contains("다른 일반 관측 사실")) otherGeneralInEvents++;
                 }
+                foreach (var s in TestExecInputs.TimelineTexts(rep, "execution_observation"))
+                {
+                    if (s.Contains("다른 일반 관측 사실")) otherGeneralInEvents++;
+                }
             }
-            check(!AIGoals.Goal.IsReal && whyEnded.Contains(AIBedChoice.AllTaken) && bedMentionsInEvents == 0 && otherGeneralInEvents == 1,
-                $"JD6-7 sleep absence reported once in why_ended with 0 duplicate General event and other General preserved (why={whyEnded}, bedEv={bedMentionsInEvents}, otherEv={otherGeneralInEvents})");
+            check(!AIGoals.Goal.IsReal && stepEndWhat.Contains(AIBedChoice.AllTaken) && bedMentionsInEvents == 0 && otherGeneralInEvents == 1,
+                $"JD6-7 sleep absence reported once in timeline step_end.what with 0 duplicate General event and other General preserved (what={stepEndWhat}, bedEv={bedMentionsInEvents}, otherEv={otherGeneralInEvents})");
+        }
+
+        // 12) Host /ai goal Korean multi-word parsing, homonym rejection, and TryItemPublic purity
+        {
+            var prevLookup = AIGoals.HostKoreanItemLookup;
+            try
+            {
+                var exact = new Dictionary<string, List<(string idName, string displayName)>>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["원기 베리"] = new List<(string, string)> { ("HeartBerry", "원기 베리") },
+                    ["구리 광석"] = new List<(string, string)> { ("CopperOre", "구리 광석") },
+                    ["구리 곡괭이"] = new List<(string, string)> { ("CopperMiningPick", "구리 곡괭이") },
+                    ["이끼 블록"] = new List<(string, string)> { ("WallDirtBlock", "이끼 블록"), ("Wood", "이끼 블록") },
+                };
+                var compact = new Dictionary<string, List<(string idName, string displayName)>>(StringComparer.OrdinalIgnoreCase);
+                foreach (var kv in exact) compact[AIHostItemNames.NormalizeKoreanKey(kv.Key)] = kv.Value;
+                AIGoals.HostKoreanItemLookup = q => AIHostItemNames.LookupKoreanMap(q, exact, compact);
+
+                // TryItemPublic stays strictly 4 aliases + declared English ObjectID even when host Korean lookup is wired.
+                bool publicPure = !AIGoals.TryItemPublic("원기 베리", out _, out _)
+                    && !AIGoals.TryItemPublic("원기베리", out _, out _)
+                    && AIGoals.TryItemPublic("구리", out var aliasId, out _) && aliasId == ObjectID.CopperOre
+                    && AIGoals.TryItemPublic("HeartBerry", out var engId, out _) && engId == ObjectID.HeartBerry;
+                check(publicPure, "LH-exec-1: AIGoals.TryItemPublic ignores host Korean lookup while keeping aliases and declared ObjectID");
+
+                // /ai goal 원기 베리 3 -> Gather HeartBerry x3 more
+                Harness.Reset();
+                AIGoals.HandleGoalCommand(Harness.World, Harness.Player, new[] { "/ai", "goal", "원기", "베리", "3" });
+                check(AIGoals.Goal.kind == GoalKind.Gather && AIGoals.Goal.item == ObjectID.HeartBerry && AIGoals.Goal.count == 3 && AIGoals.Goal.countIs == AIGoalCount.More,
+                    $"LH-exec-2: HandleGoalCommand '/ai goal 원기 베리 3' sets Gather HeartBerry x3 more (got {AIGoals.Goal.kind}/{AIGoals.Goal.item}/{AIGoals.Goal.count}/{AIGoals.Goal.countIs})");
+
+                // /ai goal 구리 광석 5 합계 -> Gather CopperOre x5 total
+                Harness.Reset();
+                AIGoals.HandleGoalCommand(Harness.World, Harness.Player, new[] { "/ai", "goal", "구리", "광석", "5", "합계" });
+                check(AIGoals.Goal.kind == GoalKind.Gather && AIGoals.Goal.item == ObjectID.CopperOre && AIGoals.Goal.count == 5 && AIGoals.Goal.countIs == AIGoalCount.Total,
+                    $"LH-exec-3: HandleGoalCommand '/ai goal 구리 광석 5 합계' sets Gather CopperOre x5 total (got {AIGoals.Goal.kind}/{AIGoals.Goal.item}/{AIGoals.Goal.count}/{AIGoals.Goal.countIs})");
+
+                // /ai goal 만들기 구리 곡괭이 2 -> Craft CopperMiningPick x2 more
+                Harness.Reset();
+                AIGoals.HandleGoalCommand(Harness.World, Harness.Player, new[] { "/ai", "goal", "만들기", "구리", "곡괭이", "2" });
+                check(AIGoals.Goal.kind == GoalKind.Craft && AIGoals.Goal.item == ObjectID.CopperMiningPick && AIGoals.Goal.count == 2 && AIGoals.Goal.countIs == AIGoalCount.More,
+                    $"LH-exec-4: HandleGoalCommand '/ai goal 만들기 구리 곡괭이 2' sets Craft CopperMiningPick x2 (got {AIGoals.Goal.kind}/{AIGoals.Goal.item}/{AIGoals.Goal.count})");
+
+                // /ai goal 이끼 블록 2 -> rejected (no goal set, reply mentions both ObjectIDs)
+                Harness.Reset();
+                AIGoals.HandleGoalCommand(Harness.World, Harness.Player, new[] { "/ai", "goal", "이끼", "블록", "2" });
+                bool ambRej = !AIGoals.Goal.IsReal && Harness.Trace.Exists(r => r.Contains("WallDirtBlock") && r.Contains("Wood"));
+                check(ambRej, "LH-exec-5: HandleGoalCommand rejects homonym Korean item with candidate ObjectIDs");
+
+                // /ai goal 구리 없는단어 -> rejected (no goal set)
+                Harness.Reset();
+                AIGoals.HandleGoalCommand(Harness.World, Harness.Player, new[] { "/ai", "goal", "구리", "없는단어" });
+                check(!AIGoals.Goal.IsReal, "LH-exec-6: HandleGoalCommand rejects unrecognized trailing word after alias instead of setting count=1");
+            }
+            finally
+            {
+                AIGoals.HostKoreanItemLookup = prevLookup;
+            }
         }
     }
 }

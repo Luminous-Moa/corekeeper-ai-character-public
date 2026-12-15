@@ -354,7 +354,7 @@ public static class StationIntentTests
             && pl.Contains("public readonly StationIntentState SI = new StationIntentState();"),
             "SI wiring: the tick, the reset, the one State field");
         Check(Src("AIShare.cs").Contains("AIPlanner.StationBoard.Remove(member);") && Src("AIPlayerSpikeMod.cs").Contains("AIPlanner.StationBoard.Clear();")
-            && Src("AIPlaces.cs").Contains("shown, nowOfKind, AIPlanner.StationIntentCredit(g.source, kind, t.Center.x, t.Center.y));") && Src("AIShare.WorldBoard.cs").Contains("AIPlanner.StationBuildsFor, AIChestStock.Parts());")
+            && Src("AIPlaces.cs").Contains("shown, nowOfKind, AIPlanner.StationIntentCredit(g.source, kind, t.Center.x, t.Center.y));") && Src("AIShare.WorldBoard.cs").Contains("AIPlanner.StationBuildsFor, AIChestStock.Parts(), baseFurnaces);")
             && !Src("AIShare.WorldBoard.cs").Contains("r.Next"),
             "SI wiring: Withdraw, the world's clear, the place check's credit, builds into the team field, no next");
         Check(si.Contains("allWhy = null; S.SI.Pending = null;") && si.Contains("var si = S.SI; var p = si.Pending; si.Pending = null;") && si.Contains("else if (!PendingFree)") && si.Contains("else if (S._down != null)")
@@ -370,7 +370,7 @@ public static class StationIntentTests
             "SI wiring: a waiting station_taken leaves the inbox free; a call is counted when it is sent, not when another trigger took its place");
         Check(!si.Contains("EntityManager") && !si.Contains("AIBody."), "SI wiring: no direct ECS read in the partial (the position from AIShare, the bag through BagCount)");
         string br = Brief();
-        Check(br.Contains("station_taken 네 직전 답의 시설 단계를 뺐다(까닭은 last_answer_rejected). 남은 단계가 있으면 그 계획이 돌고 있고, 다 빠졌으면 하던 일 그대로다.") && br.Contains("·builds(그 멤버가 먼저 맡은 기지 시설:")
+        Check(br.Contains("station_taken 네 직전 답의 시설 단계를 뺐다(까닭은 timeline의 my_decision.effects 또는 answer_rejected; 남은 단계가 있으면 그 계획이 돌고 있고 다 빠졌으면 하던 일 그대로다)") && br.Contains("·builds(그 멤버가 먼저 맡은 기지 시설:")
             && !br.Contains("next(계획의 다음 단계)") && br.Contains("호스트가 /ai goal로 직접 시킨 일만 예외다: 호스트 채팅 부탁에 준 네 계획이라도 남이 맡은 시설이면 빠진다 — 그 멤버에게 맡기거나 호스트에게 말한다.") && br.Contains("('(호스트 지시)'가 붙은 것도 맡음이다)") && !br.Contains("(호스트 목표는 예외)"),
             "SI brief: the trigger, builds instead of next, the rule");
     }

@@ -3,10 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { mkTemp } from '../../test-tmp.mjs';
 import { execFileSync } from 'node:child_process';
-import { readerOf, checkAnchors, counts, audit, newLines, sortNew, loadList, STAGE8B_ABSENT_IDS, STAGE7A_ABSENT_IDS, STAGE7B_ABSENT_IDS, STAGE9A_ABSENT_IDS, STAGE9B_ABSENT_IDS, DEFAULT_ABSENT_IDS, ACTIVE_FLOOR } from '../rereads.mjs';
+import { readerOf, checkAnchors, counts, audit, newLines, sortNew, loadList, STAGE8B_ABSENT_IDS, STAGE7A_ABSENT_IDS, STAGE7B_ABSENT_IDS, STAGE9A_ABSENT_IDS, STAGE9B_ABSENT_IDS, STAGE_4ZONE_ABSENT_IDS, DEFAULT_ABSENT_IDS, ACTIVE_FLOOR } from '../rereads.mjs';
 import { REPO } from '../fixture.mjs';
 
 function makeAuditCopy(overrideFiles = {}) {
@@ -17,7 +17,7 @@ function makeAuditCopy(overrideFiles = {}) {
       if (f?.file) rels.add(f.file);
     }
   }
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-audit-'));
+  const tmp = mkTemp('pc-audit-');
   for (const rel of rels) {
     const src = path.join(REPO, rel);
     const dst = path.join(tmp, rel);
@@ -34,18 +34,18 @@ test('every anchor of rereads.json is in this checkout (absent items named)', ()
   assert.deepEqual(au.anchors.missing, []);
   assert.deepEqual(au.revived, []);
   assert.deepEqual(au.guards_failed, []);
-  assert.ok(au.anchors.checked >= 183, `${au.anchors.checked} anchors`);
-  assert.deepEqual(ACTIVE_FLOOR, { bridge: 16, csharp: 3, effects: 58, calls: 55 });
-  assert.ok(au.counts.c.ids.length >= 16, `bridge active rows ${au.counts.c.ids.length} < 16`);
+  assert.ok(au.anchors.checked >= 175, `${au.anchors.checked} anchors`);
+  assert.deepEqual(ACTIVE_FLOOR, { bridge: 14, csharp: 3, effects: 58, calls: 55 });
+  assert.ok(au.counts.c.ids.length >= 14, `bridge active rows ${au.counts.c.ids.length} < 14`);
   assert.ok(au.counts.d.rows >= 3, `csharp active rows ${au.counts.d.rows} < 3`);
   assert.ok(au.counts.e.places >= 58, `effects active places ${au.counts.e.places} < 58`);
   assert.ok(au.counts.e.calls >= 55, `effects active call anchors ${au.counts.e.calls} < 55`);
-  assert.equal(au.counts.c.words, 6, `W rows ${au.counts.c.words}`);
+  assert.equal(au.counts.c.words, 5, `W rows ${au.counts.c.words}`);
   for (const id of au.anchors.absent) assert.ok(loadList().bridge.concat(loadList().csharp, loadList().effects).find((x) => x.id === id)?.why, `${id} says why it is absent`);
   const c = au.counts;
-  for (const id of ['R30', 'M1']) assert.ok(c.c.ids.includes(id), `${id} present in bridge counts`);
-  for (const id of ['R15', 'R20', 'R22', 'R23', 'R27', 'R28', 'R29', 'M3']) assert.ok(!c.c.ids.includes(id), `${id} absent from bridge counts`);
-  assert.equal(c.c.cells, 33, `bridge cells should drop from 37 to 33 after R22/R23 removal, got ${c.c.cells}`);
+  for (const id of ['M1', 'W1', 'W2', 'W3', 'W5', 'W6']) assert.ok(c.c.ids.includes(id), `${id} present in bridge counts`);
+  for (const id of ['R15', 'R20', 'R22', 'R23', 'R27', 'R28', 'R29', 'R30', 'M3', 'W4']) assert.ok(!c.c.ids.includes(id), `${id} absent from bridge counts`);
+  assert.equal(c.c.cells, 30, `bridge cells should drop from 33 to 30 after R30 removal, got ${c.c.cells}`);
   assert.equal(c.d.rows, 3, `csharp active rows should be 3 after C6/C7 removal (9b-1 A07), got ${c.d.rows}`);
   assert.equal(c.d.places, 3, `csharp active places should be 3, got ${c.d.places}`);
   for (const id of ['C2', 'C12', 'C20']) assert.ok(c.d.ids.includes(id), `${id} present in csharp counts`);
@@ -137,7 +137,7 @@ test('counts: an item whose anchors are all gone no longer counts', () => {
 });
 
 test('new lines of a diff: regex / text-search calls added in the bridge and the C#, comments left out; unsorted fails', () => {
-  const G = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-rereads-'));
+  const G = mkTemp('pc-rereads-');
   const git = (...a) => execFileSync('git', ['-C', G, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   fs.mkdirSync(path.join(G, 'Tools', 'ai-bridge'), { recursive: true }); fs.mkdirSync(path.join(G, 'Assets'), { recursive: true });
   fs.writeFileSync(path.join(G, 'Tools', 'ai-bridge', 'a.mjs'), 'export const a = 1;\n');
@@ -145,19 +145,33 @@ test('new lines of a diff: regex / text-search calls added in the bridge and the
   git('init', '-q'); git('add', '.'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
   fs.mkdirSync(path.join(G, 'Tools', 'ai-bridge', 'llm'), { recursive: true });
   fs.mkdirSync(path.join(G, 'Tools', 'ai-bridge', 'test'), { recursive: true });
-  fs.writeFileSync(path.join(G, 'Tools', 'ai-bridge', 'a.mjs'), 'export const a = 1;\nconst m = s.match(/(\\d+)개/);\n// x.test(y) in a comment\n');
+  fs.writeFileSync(path.join(G, 'Tools', 'ai-bridge', 'a.mjs'), 'export const a = 1;\nconst m = s.match(/(\\d+)개/);\n// x.test(y) in a comment\nconst p = s.startsWith("a");\nconst q = s.endsWith("b");\nconst r = s.includes("막힘");\n');
   fs.writeFileSync(path.join(G, 'Tools', 'ai-bridge', 'llm', 'call.mjs'), 'export const f = (s) => s.match(/foo/);\n');
   fs.writeFileSync(path.join(G, 'Tools', 'ai-bridge', 'test', 'a.test.mjs'), 'const t = "x".match(/x/);\n');
   fs.writeFileSync(path.join(G, 'Assets', 'B.cs'), 'class B {\n  int F() { return 1; }\n  bool G(string s) => s.StartsWith("지난 단계 ");\n  const string K = "x";\n}\n');
   git('add', '.'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'head');
   const lines = newLines({ repo: G, base: 'HEAD~1', head: 'HEAD' });
-  assert.deepEqual(lines.map((l) => `${l.file}:${l.line} ${l.korean}`), ['Assets/B.cs:3 true', 'Tools/ai-bridge/a.mjs:2 true']);
+  assert.deepEqual(lines.map((l) => `${l.file}:${l.line} ${l.korean}`), [
+    'Assets/B.cs:3 true',
+    'Tools/ai-bridge/a.mjs:2 true',
+    'Tools/ai-bridge/a.mjs:4 false',
+    'Tools/ai-bridge/a.mjs:5 false',
+    'Tools/ai-bridge/a.mjs:6 true',
+  ]);
   assert.ok(!lines.some((l) => l.file.includes('/llm/') || l.file.includes('/test/')), 'llm/ and test/ excluded from newLines');
   assert.equal(sortNew(lines).ok, false);
-  const sorted = sortNew(lines, { [lines[0].key]: 'reread', [lines[1].key]: 'not: the measuring of a test' });
-  assert.equal(sorted.ok, true); assert.equal(sorted.rereads.length, 1);
-  const lineFree = sortNew(lines, { [`${lines[0].file} ${lines[0].text}`]: 'reread', [`${lines[1].file} ${lines[1].text}`]: 'not: line-free key' });
+  const allSorted = Object.fromEntries(lines.map((l, idx) => [l.key, idx === 0 ? 'reread' : idx === 1 ? 'not: the measuring of a test' : 'not']));
+  const sorted = sortNew(lines, allSorted);
+  assert.equal(sorted.ok, true); assert.equal(sorted.rereads.length, 1); assert.deepEqual(sorted.invalid, []);
+  const lineFree = sortNew(lines, Object.fromEntries(lines.map((l, idx) => [`${l.file} ${l.text}`, idx === 0 ? 'reread' : 'not: line-free key'])));
   assert.equal(lineFree.ok, true); assert.equal(lineFree.rereads.length, 1);
+  // Typos and non-allowed classification values must fail sortNew
+  for (const badVal of ['rereads', 'no', 'not:', 'not:   ', 'not_reread', 'ok', true, 1]) {
+    const badMap = { ...allSorted, [lines[1].key]: badVal };
+    const badRes = sortNew(lines, badMap);
+    assert.equal(badRes.ok, false, `sortNew must reject invalid value ${JSON.stringify(badVal)}`);
+    assert.equal(badRes.invalid.length, 1);
+  }
 });
 
 test('revival guards: catches R22/R23 tokens and evLines(r, 1)[0] in front.mjs, verifies 37->33 cells, and catches legacy event tokens in Scripts/**/*.cs', () => {
@@ -171,12 +185,12 @@ test('revival guards: catches R22/R23 tokens and evLines(r, 1)[0] in front.mjs, 
   assert.equal(r23?.cells, 2);
   assert.equal(r23?.absent, true);
   const liveCounts = counts(readerOf({ root: REPO }), list);
-  assert.equal(liveCounts.c.cells, 33);
+  assert.equal(liveCounts.c.cells, 30);
   const restoredList = { ...list, bridge: list.bridge.map((x) => (x.id === 'R22' || x.id === 'R23' ? { ...x, absent: false } : x)) };
   const frontLive = fs.readFileSync(path.join(REPO, 'Tools/ai-bridge/front.mjs'), 'utf8');
   const frontWithBothAnchors = `${frontLive}\n${r22.files[0].anchors[0]}\n${r23.files[0].anchors[0]}\n`;
   const readWithBoth = (rel) => (rel === 'Tools/ai-bridge/front.mjs' ? frontWithBothAnchors : readerOf({ root: REPO })(rel));
-  assert.equal(counts(readWithBoth, restoredList).c.cells, 37);
+  assert.equal(counts(readWithBoth, restoredList).c.cells, 34);
 
   // 1) front.mjs revival of evLines(r, 1)[0], stopWhy, MOVE_RE, or namedItems must fail audit(tmpDir)
   for (const [id, snippet] of [
@@ -235,8 +249,9 @@ test('revival guards: catches R22/R23 tokens and evLines(r, 1)[0] in front.mjs, 
 });
 
 test('stage 9b guard: every removed row stays in the list, absent, with its anchors; taking one out or making it active fails', () => {
-  assert.deepEqual(STAGE9B_ABSENT_IDS, ['C6', 'C7']);
-  for (const id of STAGE9A_ABSENT_IDS.concat(STAGE7B_ABSENT_IDS, STAGE7A_ABSENT_IDS, STAGE8B_ABSENT_IDS, STAGE9B_ABSENT_IDS)) assert.ok(DEFAULT_ABSENT_IDS.includes(id), id);
+  assert.deepEqual(STAGE9B_ABSENT_IDS, ['C6', 'C7', 'W4']);
+  assert.deepEqual(STAGE_4ZONE_ABSENT_IDS, ['R30']);
+  for (const id of STAGE9A_ABSENT_IDS.concat(STAGE7B_ABSENT_IDS, STAGE7A_ABSENT_IDS, STAGE8B_ABSENT_IDS, STAGE9B_ABSENT_IDS, STAGE_4ZONE_ABSENT_IDS)) assert.ok(DEFAULT_ABSENT_IDS.includes(id), id);
   const list = loadList();
   const gone = { ...list, csharp: list.csharp.filter((x) => x.id !== 'C22') };
   const r1 = audit(REPO, { list: gone });
@@ -354,4 +369,54 @@ test('stage 9b A07: restoring C7 failure-key anchors in AIFailureReport.cs fails
   const res = audit(makeAuditCopy({ 'Assets/AIPlayerSpike/Scripts/Core/AIFailureReport.cs': revived }));
   assert.equal(res.ok, false);
   assert.equal(res.revived.filter((r) => r.id === 'C7').length, 3, JSON.stringify(res.revived));
+});
+
+test('stage 9b B1: W4 revival guard catches re-inserted text-present / stripFarmTileFails / withoutFarmSummaries / report JSON reverse-parse while preserving R30 goalSelectors, facilityWhy, front reserveFailureRows, fresh and left', () => {
+  const list = loadList();
+  const w4 = list.bridge.find((x) => x.id === 'W4');
+  assert.ok(w4 && w4.absent === true && w4.files[0].anchors.length === 4, 'W4 must be absent with 4 text-inspection anchors');
+  const cur = fs.readFileSync(path.join(REPO, 'Tools/ai-bridge/fail-recheck.mjs'), 'utf8');
+  const frontCur = fs.readFileSync(path.join(REPO, 'Tools/ai-bridge/front.mjs'), 'utf8');
+
+  // Positive preservation checks
+  assert.ok(cur.includes('const facilityWhy ='), 'facilityWhy stays in fail-recheck.mjs');
+  assert.ok(cur.includes('const fresh = groups.filter(g => !seen.has(g));'), 'fresh selection line stays in fail-recheck.mjs');
+  assert.ok(cur.includes('const left = groups.filter(g => selected.has(g));'), 'left selection line stays in fail-recheck.mjs');
+  assert.ok(frontCur.includes('function reserveFailureRows(') && frontCur.includes('row.spans'), 'front.mjs preserves spans and reserveFailureRows');
+  assert.equal(audit(REPO).ok, true);
+
+  // R30 anchor revival check
+  const r30 = list.bridge.find((x) => x.id === 'R30');
+  assert.ok(r30 && r30.absent === true && r30.files[0].anchors.length === 3, 'R30 must be absent with 3 anchors');
+  for (const anchor of r30.files[0].anchors) {
+    const res = audit(makeAuditCopy({ 'Tools/ai-bridge/fail-recheck.mjs': `${cur}\n// revived:\n${anchor}\n` }));
+    assert.equal(res.ok, false, `reviving R30 anchor must fail audit: ${anchor}`);
+    assert.ok(res.revived.some((r) => r.id === 'R30'), JSON.stringify(res.revived));
+  }
+
+  // Anchor revival checks (each of the 3 anchors)
+  for (const anchor of w4.files[0].anchors) {
+    const res = audit(makeAuditCopy({ 'Tools/ai-bridge/fail-recheck.mjs': `${cur}\n// revived:\n${anchor}\n` }));
+    assert.equal(res.ok, false, `reviving W4 anchor must fail audit: ${anchor}`);
+    assert.ok(res.revived.some((r) => r.id === 'W4'), JSON.stringify(res.revived));
+  }
+
+  // Independent forbidden-pattern revival checks
+  for (const [label, snippet] of [
+    ['facilityPresent', 'function facilityPresent(t, g, r) { return false; }'],
+    ['placePresent', 'function placePresent(t, g) { return false; }'],
+    ['chestNoWayInReport', 'function chestNoWayInReport(t, g) { return false; }'],
+    ['peerFarmPresent', 'function peerFarmPresent(t, g) { return false; }'],
+    ['stripPeerCarriedLines', 'function stripPeerCarriedLines(t) { return t; }'],
+    ['presentOne', 'export function presentOne(t, f) { return false; }'],
+    ['stripFarmTileFails', 'export function stripFarmTileFails(t) { return t; }'],
+    ['withoutFarmSummaries', 'function withoutFarmSummaries(t, s) { return t; }'],
+    ['shownStep', 'function shownStep(t) { return null; }'],
+    ['report JSON reverse-parse', 'function probe(line) { if (line.includes(\'"why\')) return JSON.parse(line); return null; }'],
+  ]) {
+    const res = audit(makeAuditCopy({ 'Tools/ai-bridge/fail-recheck.mjs': `${cur}\n${snippet}\n` }));
+    assert.equal(res.ok, false, `reviving W4 ${label} must fail audit`);
+    assert.ok(res.guards_failed.some((g) => g.id === 'W4' && g.file === 'Tools/ai-bridge/fail-recheck.mjs'),
+      `expected W4 guard for ${label}, got ${JSON.stringify(res.guards_failed)}`);
+  }
 });

@@ -397,7 +397,7 @@ public static class AIDetonate
     {
         if (!GatherScriptState.KeyTile(detonateKey, out float x, out float y)) return dig;
         var e = new int2((int)x, (int)y);
-        return new AICandidate { kind = "detonate", key = detonateKey, tile = e, value = dig.value, targetLabel = dig.targetLabel, desc = $"({e.x},{e.y}) 폭발 벽을 한 번 쳐서 터뜨려 엶({clusterKey}) — {dig.desc}" };
+        return new AICandidate { kind = "detonate", key = detonateKey, tile = e, value = dig.value, targetLabel = dig.targetLabel };
     }
 
     internal static string ScriptStale(World server, AICandidate c)

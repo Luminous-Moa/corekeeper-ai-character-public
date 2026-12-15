@@ -239,8 +239,7 @@ public static class DigFill5bTests
             && g.Contains("foreach (var step in AheadOpen(s)) yield return step;")
             && g.Contains("bool openComplete = ow != null && !ow.partial && ow.Open;")
             && g.Contains("if (openComplete && (long)ow.TotalEst - pl.TotalEst <= DigFillRules.LongerTiles) { doorBreak = true; break; }")
-            && g.Contains("digWall = false, digArrive = 0.5f, digOpenEnough = false")
-            && g.Contains("옆 칸에 도착하면 끝(부수기는 따로).");
+            && g.Contains("digWall = false, digArrive = 0.5f, digOpenEnough = false");
 
         // Pre-start placed-wall guards preserved (MineStale / DigStale / AIGatherRuntime.Check); per-frame GuardStop removed.
         string act = NoComments(Src("AIActions.cs"));

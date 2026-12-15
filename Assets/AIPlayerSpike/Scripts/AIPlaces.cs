@@ -286,6 +286,31 @@ public static partial class AIPlaceGoal
                 SideStands(tr, me, at, t.Stands);
                 return null;
             }
+            case "boss":
+            {
+                var at = new int2(r.X, r.Y);
+                if (!Enum.TryParse(r.Item, true, out ObjectID bid) || bid == ObjectID.None)
+                    return $"{AIPlaces.Format(r)} — 모르는 보스 '{r.Item}'";
+                int sameRadius = (int)AIBossMemRules.SameRadius;
+                bool remembered = AIMemory.HasRememberedBossNear(bid, at, sameRadius);
+                bool markerMatches;
+                int2 destTile = at;
+                if (AICombatBoss.IsMobileSingle((int)bid))
+                {
+                    markerMatches = AICombatBossRead.TryFindActiveBossMarker(server, bid, out _);
+                }
+                else
+                {
+                    markerMatches = AICombatBossRead.TryFindActiveBossMarkerNear(server, bid, at, AIBossMemRules.SameRadius, out float3 markerPos);
+                    if (markerMatches && !remembered)
+                        destTile = AIBody.TileOf(markerPos);
+                }
+                if (!markerMatches && !remembered)
+                    return $"{AIPlaces.Format(r)} — 그 자리의 보스는 기억에 없음(처치했거나 없어져 잊었거나 잘못된 식별자). 아는 장소는 보고 places 참고";
+                t.Label = $"보스 {bid} ({destTile.x},{destTile.y})"; t.Center = destTile; t.ArriveR = 10f; t.AreaR = 5f;
+                if (tr.Walkable(destTile) && !ObjectOnTile(server, player, destTile)) t.Stands.Add(destTile); else SideStands(tr, me, destTile, t.Stands);
+                return null;
+            }
             case "station": case "chest": case "pot":
             {
                 var at = new int2(r.X, r.Y);
@@ -612,7 +637,7 @@ public static partial class AIPlaceGoal
         if (t.ExactTile) return true;
         string k = t.Ref?.Kind ?? "";
         return k == "tile" || k == "rect" || k == "line" || k == "plan"
-            || k == "station" || k == "chest" || k == "pot" || k == "water" || k == "ore";
+            || k == "station" || k == "chest" || k == "pot" || k == "water" || k == "ore" || k == "boss";
     }
 
     private static bool AllFootprintVisible(float3 me, int2 anchor, int2 size)
@@ -635,15 +660,15 @@ public static partial class AIPlaceGoal
                 return -1;
             }
             var dplan = AIBrain.PlanC(server, player, t.Center, out string dwhy);
-            if (dplan != null) return dplan.path.Count;
-            routeWhy = dwhy ?? "";
+            if (AIBrain.CanUseApproachPlan(dplan)) return dplan.path.Count;
+            routeWhy = AIBrain.ApproachRouteRejectWhy(dplan, dwhy);
             return -1;
         }
         for (int i = 0; i < t.Stands.Count && i < maxTries; i++)
         {
             var plan = AIBrain.PlanC(server, player, t.Stands[i], out string w);
-            if (plan != null) return plan.path.Count;
-            routeWhy = w ?? "";
+            if (AIBrain.CanUseApproachPlan(plan)) return plan.path.Count;
+            routeWhy = AIBrain.ApproachRouteRejectWhy(plan, w);
         }
         return -1;
     }
@@ -749,8 +774,9 @@ public static partial class AIPlaceGoal
             }
             if (farGaps.Count == 0) return probe;
             var route = AIApproachSearch.FirstOfThree<int2, TunnelPlan>(stands,
-                (int2 tile, out string note) => AIBrain.PlanC(server, player, tile, out note, walkOnly: true), out int2 stand, out string bwhy);
-            if (route != null && route.walls.Count == 0)
+                (int2 tile, out string note) => AIBrain.PlanC(server, player, tile, out note, walkOnly: true), out int2 stand, out string bwhy,
+                AIBrain.CanUseApproachPlan, AIBrain.ApproachRouteRejectWhy);
+            if (AIBrain.CanUseApproachPlan(route) && route.walls.Count == 0)
             {
                 probe.Eligible = true; probe.DirectNamed = directNamed; probe.HasAlternative = !directNamed;
                 probe.CanActNow = false; probe.RouteSteps = route.path.Count; probe.WalkOnly = true;
@@ -772,7 +798,9 @@ public static partial class AIPlaceGoal
             probe.X = chosenGap.x; probe.Y = chosenGap.y;
             probe.Prefix = "놓기 자리 접근"; probe.TargetLabel = $"본 기지 경계 틈 ({chosenGap.x},{chosenGap.y})";
             probe.TargetKey = $"place:boundary:{chosenGap.x},{chosenGap.y}";
-            probe.RouteWhy = route != null ? $"벽을 부숴야 갈 수 있음({route.walls.Count}개) — 기지 안은 벽 뚫기 0" : (bwhy ?? "");
+            probe.RouteWhy = route != null && route.walls.Count > 0
+                ? $"벽을 부숴야 갈 수 있음({route.walls.Count}개) — 기지 안은 벽 뚫기 0"
+                : AIBrain.ApproachRouteRejectWhy(route, bwhy);
             return probe;
         }
 
@@ -1055,13 +1083,7 @@ public static partial class AIPlaceGoal
             }
             string k = $"placetiles:{g.item}@{first.x},{first.y}";
             if (curKey.StartsWith("placetiles:")) return res;   // the running batch goes on ("continue")
-            string shortNote = have < order.Count ? $" 가방에 {g.item} {have}개, 칸 {order.Count}개 — {have}칸만 놓임." : "";
-            string edge = AIEdge.ShapeEdgeNote(order);
-            res.Add(new AICandidate
-            {
-                kind = "placetiles", key = k, itemId = g.item, tiles = order, progress = true,
-                desc = $"{g.item} 여러 칸 놓기 — {t.Label}에서 남은 {order.Count}칸을 가까운 칸부터 차례로({string.Join(" ", order.GetRange(0, math.min(6, order.Count)).ConvertAll(p => $"({p.x},{p.y})"))}{(order.Count > 6 ? " …" : "")}).{shortNote}{(edge == "" ? "" : " " + edge + ".")} 칸마다 옆에 서서 놓고, 놓을 수 없는 칸은 건너뛰고 까닭을 남김.",
-            });
+            res.Add(new AICandidate { kind = "placetiles", key = k, itemId = g.item, tiles = order, progress = true });
             return res;
         }
         // 기지 설계 B9 (design 6.1 장소별 표): a base item for one of these places, the place inside the main base — the design's slot (in
@@ -1195,10 +1217,11 @@ public static partial class AIPlaceGoal
             }
             if (stands.Exists(t => curKey == $"dig:{t.x},{t.y}")) return res;
             var route = AIApproachSearch.FirstOfThree<int2, TunnelPlan>(stands,
-                (int2 tile, out string note) => AIBrain.PlanC(server, player, tile, out note, walkOnly: true), out int2 stand, out _);
+                (int2 tile, out string note) => AIBrain.PlanC(server, player, tile, out note, walkOnly: true), out int2 stand, out _,
+                AIBrain.CanUseApproachPlan, AIBrain.ApproachRouteRejectWhy);
             if (route != null && route.walls.Count == 0)
             {
-                var walk = AIApproach.WalkCandidate(stand, "본 기지 경계", true, $"열린 경계 틈을 막으러 옆 ({stand.x},{stand.y})까지 걸어가기");
+                var walk = AIApproach.WalkCandidate(stand, "본 기지 경계", true);
                 walk.digWalkOnly = true;
                 res.Add(walk);
                 s.LastWhy = PlaceNoChoiceFact.Empty;
@@ -1370,7 +1393,6 @@ public static partial class AIPlaceGoal
     {
         var s = S;
         bool isGoto = AIBrain.Goal.kind == GoalKind.Goto;
-        float3 me = AIBody.Pos(server, player);
         if (t.Stands.Count == 0)
         {
             if (!AIPlaces.DigInOffered(0, isGoto, t.ArriveR)) { s.LastWhy = new PlaceNoChoiceFact(isGoto, PlaceNoChoiceKind.NoStand, $"{t.Label} 둘레에 아는 걸을 수 있는 칸 없음"); s.LastWhyNoWay = true; return; }
@@ -1378,11 +1400,12 @@ public static partial class AIPlaceGoal
             if (dk == curKey) return;
             TunnelPlan dplan = null; string dwhy = "";
             try { dplan = AIBrain.PlanC(server, player, t.Center, out dwhy); } catch (Exception e) { AIPlayerSpikeMod.LogError("place: dig-in plan failed", e); dwhy = e.GetType().Name; }
-            if (dplan == null)
+            if (!AIBrain.CanUseApproachPlan(dplan))
             {
-                s.LastWhy = new PlaceNoChoiceFact(isGoto, PlaceNoChoiceKind.NoStand, AIPlaces.NoStandNoWayText(t.Label, dwhy));
+                string rejectWhy = AIBrain.ApproachRouteRejectWhy(dplan, dwhy);
+                s.LastWhy = new PlaceNoChoiceFact(isGoto, PlaceNoChoiceKind.NoStand, AIPlaces.NoStandNoWayText(t.Label, rejectWhy));
                 s.LastWhyNoWay = true;
-                LogChanged(RouteKey, $"PLACEGOAL: no stand around {t.Label} and no dig route: {dwhy}");
+                LogChanged(RouteKey, $"PLACEGOAL: no stand around {t.Label} and no dig route: {rejectWhy}");
                 return;
             }
             var dedge = DigEdge(dplan);
@@ -1391,7 +1414,6 @@ public static partial class AIPlaceGoal
             res.Add(new AICandidate
             {
                 kind = "dig", key = dk, tile = t.Center, digWall = false, targetLabel = t.Label, progress = true, digEdgeOk = dedge.ConvertAll(e => new int2(e.t.x, e.t.y)),
-                desc = AIPlaces.DigInText(t.Label, purpose, math.distance(me.xz, (float2)t.Center), dplan.path.Count, dplan.walls.Count, dplan.BlockSummary(), dplan.EstimatedSeconds, dedgeText, t.Center.x, t.Center.y),
             });
             LogChanged(RouteKey, $"PLACEGOAL: no stand around {t.Label}; dig-in offered (path {dplan.path.Count}, walls {dplan.walls.Count})");
             return;
@@ -1403,13 +1425,12 @@ public static partial class AIPlaceGoal
             string k = $"dig:{st.x},{st.y}";
             if (k == curKey) return;
             var plan = AIBrain.PlanC(server, player, st, out why);
-            if (plan == null) continue;
+            if (!AIBrain.CanUseApproachPlan(plan)) { why = AIBrain.ApproachRouteRejectWhy(plan, why); continue; }
             var edge = DigEdge(plan);
             string edgeText = EdgeText(plan, edge);
             s.RouteFact = edgeText.Trim();
             var walkEdgeOk = edge.ConvertAll(e => new int2(e.t.x, e.t.y));
-            var walk = AIApproach.WalkCandidate(st, t.Label, true,
-                $"{t.Label}(으)로 가기 — {purpose}. 여기서 {math.distance(me.xz, (float2)t.Center):F0}칸. 아는 길 {plan.path.Count}칸{(plan.walls.Count > 0 ? $", 부술 {plan.BlockSummary()}" : ", 부술 벽 0개")}{(DoorsOn(plan) is string dr ? ", " + dr : "")}, 예상 약 {plan.EstimatedSeconds:F0}초.{edgeText} ({st.x},{st.y})에 서면 끝.");
+            var walk = AIApproach.WalkCandidate(st, t.Label, true);
             walk.digEdgeOk = walkEdgeOk;
             res.Add(walk);
             return;

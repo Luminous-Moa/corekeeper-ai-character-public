@@ -204,7 +204,7 @@ public static class BaseCraftTests
         string bs = Src("../../../Tools/ai-bridge/select-brief.mjs".Replace("/", "" + Path.DirectorySeparatorChar));
         Program.Check(g0 == null && g1 != null && g1.Contains("이미 기지를 바꿈") && g2 != null && g2.Contains("이미") && g3 != null && g3.Contains("기지 말") && g4 != null && GateT(again, applied) == null
             && AIWorldBaseRules.TalksOfBase("본진 옮기자") && AIWorldBaseRules.TalksOfBase("make an OUTPOST here") && !AIWorldBaseRules.TalksOfBase("구리 캐 와")
-            && bs.Contains("/" + AIWorldBaseRules.BaseWordPattern + "/i.test(J([r.host_order, r.host_orders_open]))") && bs.Contains(") && !filled(r.base?.area_notice)) drop.add('b.base');")
+            && bs.Contains("/" + AIWorldBaseRules.BaseWordPattern + "/i.test(J(work.host_orders))") && bs.Contains(") && !filled(world.base?.area_notice)) drop.add('b.base');")
             && GateT(follow, applied, noticeOpen: true) == null && GateT(follow, applied, false) == g3 && GateT(baseOrder, applied, noticeOpen: true) == g1,
             $"BC 2 B3: once per host instruction (same line by another member: not again — {g2}); not for an instruction without base words ({g3}) unless the mod's range notice was open (noticeOpen, still once); the host saying it again later is new; the words = select-brief's, and an open notice opens both");
         // 검수 2 N1 (review-2 탐침 G2): an @모두 line reaches each member tens of ms apart (At differs); the line key (HostOrder.Line,

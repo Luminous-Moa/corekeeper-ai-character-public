@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Unity.Mathematics;
 
 public static class Trapped5cTests
@@ -173,7 +174,7 @@ public static class Trapped5cTests
                 bool brk = obj && !crit && breakable.TryGetValue(gapTile, out b);
                 int hits = brk ? AIPathBreak.Hits(true, b.hp, b.red, breakDmg) : 0;
                 var inp = new EscapeCellInput(false, true, false, hits, seen: true,
-                    objectBlocked: obj, critterOnly: crit, breakableObject: brk, outOfViewMapWhy: AIMapWhy.Walk);
+                    objectBlocked: obj, critterOnly: crit, breakableObject: brk);
                 return AIWayRules.CanPassNonWallOnEscape(in inp);
             }
 
@@ -208,7 +209,7 @@ public static class Trapped5cTests
         {
             int hits = AIPathBreak.Hits(true, rootHp, rootRed, rootDmg);
             var inp = new EscapeCellInput(false, false, root: true, hits: hits, seen: false,
-                objectBlocked: false, critterOnly: false, breakableObject: false, outOfViewMapWhy: AIMapWhy.Root);
+                objectBlocked: false, critterOnly: false, breakableObject: false);
             return AIWayRules.Trapped(lkGap0, c => c == gap && AIWayRules.CanPassNonWallOnEscape(in inp));
         }
         var vRootNoHand = RunRoot(0, 40, 0);
@@ -218,32 +219,62 @@ public static class Trapped5cTests
             "TR5C root hand gate: no root hand (dmg=0) or high reduction -> Yes; usable hand with sufficient damage -> No");
 
         // Out-of-view non-wall policy table.
-        TrappedVerdict RunOutOfView(bool door, bool walkableNow, byte mapWhy)
+        TrappedVerdict RunOutOfView(bool door, bool walkableNow)
         {
             var inp = new EscapeCellInput(door, walkableNow, root: false, hits: 0, seen: false,
-                objectBlocked: false, critterOnly: false, breakableObject: false, outOfViewMapWhy: mapWhy);
+                objectBlocked: false, critterOnly: false, breakableObject: false);
             return AIWayRules.Trapped(lkGap0, c => c == gap && AIWayRules.CanPassNonWallOnEscape(in inp));
         }
-        var vLegacyUnknown = RunOutOfView(false, true, AIMapWhy.Unknown);
-        var vOovObject = RunOutOfView(false, true, AIMapWhy.Object);
-        var vHostDoorOff = RunOutOfView(false, true, AIMapWhy.Object);
-        var vHostDoorOn = RunOutOfView(true, true, AIMapWhy.Object);
-        var vLegacyInBaseWall = RunOutOfView(false, true, AIMapWhy.Wall);
-        var vLegacyRoot = RunOutOfView(false, true, AIMapWhy.Root);
-        var vLegacyWater = RunOutOfView(false, true, AIMapWhy.Water);
-        var vLegacyPit = RunOutOfView(false, true, AIMapWhy.Pit);
-        var vLegacyLava = RunOutOfView(false, true, AIMapWhy.Lava);
-        var vLegacyCritter = RunOutOfView(false, true, AIMapWhy.Critter);
-        var vLegacyOther = RunOutOfView(false, true, AIMapWhy.Other);
-        var vOovWaterBlocked = RunOutOfView(false, false, AIMapWhy.Water);
-        C(vLegacyUnknown.Status == TrappedKind.No
-            && vOovObject.IsTrapped && vHostDoorOff.IsTrapped && vHostDoorOn.Status == TrappedKind.No
-            && vLegacyInBaseWall.Status == TrappedKind.No
-            && vLegacyRoot.Status == TrappedKind.No && vLegacyWater.Status == TrappedKind.No
-            && vLegacyPit.Status == TrappedKind.No && vLegacyLava.Status == TrappedKind.No
-            && vLegacyCritter.Status == TrappedKind.No && vLegacyOther.Status == TrappedKind.No
-            && vOovWaterBlocked.IsTrapped,
-            "TR5C out-of-view policy: Unknown/cleared Wall·Root·Water·Pit·Lava·Critter·Other -> No; Object & closed host door (off) -> Yes; host door (on) -> No; unwalkable water -> Yes");
+        var vOovWalk = RunOutOfView(false, true);
+        var vOovBlocked = RunOutOfView(false, false);
+        var vHostDoorOn = RunOutOfView(true, false);
+        C(vOovWalk.Status == TrappedKind.No && vOovBlocked.IsTrapped && vHostDoorOn.Status == TrappedKind.No,
+            "TR5C out-of-view non-wall policy: walkable -> No; blocked -> Yes; passable host door -> No");
+
+        // Out-of-view v5 legacy unknown-tileset walls/roots and unknown-why cells do not trigger false Trapped=Yes;
+        // protected base edges and definite non-wall obstacles (Object/Other/Water/Pit/Lava/WaterOverGround) still block.
+        var lkRing = AIExploreJudge.LookFrom(
+            new AITravelRules.Cell(0, 0),
+            c => Math.Abs(c.X) == 20 || Math.Abs(c.Y) == 20 ? 0 : 1,
+            AIExploreJudge.Radius);
+        bool EvalOovCell(byte why, byte tileset, bool waterOverGround, bool edgeActive, bool opensEdge)
+        {
+            if (why == AIMapWhy.Wall)
+            {
+                if (edgeActive && opensEdge) return AIWayRules.CanPassOnEscape(false, true, false, false, 0, true);
+                if (tileset == AIMapWhy.UnknownTileset) return true;
+                return false;
+            }
+            if (why == AIMapWhy.Root)
+            {
+                if (tileset == AIMapWhy.UnknownTileset) return true;
+                var rIn = new EscapeCellInput(false, false, true, 0, false, false, false, false);
+                return AIWayRules.CanPassNonWallOnEscape(in rIn);
+            }
+            if (why == AIMapWhy.Unknown) return true;
+            bool oovWalkable = why == AIMapWhy.Walk && !waterOverGround;
+            var nwIn = new EscapeCellInput(false, oovWalkable, false, 0, false, false, false, false);
+            return AIWayRules.CanPassNonWallOnEscape(in nwIn);
+        }
+        var vUnkWall = AIWayRules.Trapped(lkRing, c => EvalOovCell(AIMapWhy.Wall, AIMapWhy.UnknownTileset, false, true, false));
+        var vUnkWallProtectedEdge = AIWayRules.Trapped(lkRing, c => EvalOovCell(AIMapWhy.Wall, AIMapWhy.UnknownTileset, false, true, true));
+        var vUnkRoot = AIWayRules.Trapped(lkRing, c => EvalOovCell(AIMapWhy.Root, AIMapWhy.UnknownTileset, false, false, false));
+        var vUnkWhy = AIWayRules.Trapped(lkRing, c => EvalOovCell(AIMapWhy.Unknown, AIMapWhy.UnknownTileset, false, false, false));
+        bool definiteBlocked = new[]
+        {
+            (AIMapWhy.Object, false),
+            (AIMapWhy.Other, false),
+            (AIMapWhy.Water, false),
+            (AIMapWhy.Pit, false),
+            (AIMapWhy.Lava, false),
+            (AIMapWhy.Walk, true),
+        }.All(x => AIWayRules.Trapped(lkRing, c => EvalOovCell(x.Item1, AIMapWhy.UnknownTileset, x.Item2, false, false)).IsTrapped);
+        C(!vUnkWall.IsTrapped && vUnkWall.Status == TrappedKind.Unknown && vUnkWall.HitEdge
+            && vUnkWallProtectedEdge.IsTrapped
+            && !vUnkRoot.IsTrapped && vUnkRoot.HitEdge
+            && !vUnkWhy.IsTrapped && vUnkWhy.HitEdge
+            && definiteBlocked,
+            "TR5C out-of-view v5 unknown ring: unknown-tileset wall/root & unknown-why -> Unknown(window-edge), protected edge & definite obstacles -> Yes");
     }
 
     static void UnavailableReentryAndNoAlloc()
@@ -404,8 +435,14 @@ public static class Trapped5cTests
         int bodyAt = pol.IndexOf("AIWallData.BodyPos(server, player)", StringComparison.Ordinal);
         int objLoopEnd = obj.IndexOf("bigMem.Forget(", StringComparison.Ordinal);
         int objRemoveAt = obj.IndexOf("AIPathBreak.RemoveUnbreakable(breakable, unbreakable);", StringComparison.Ordinal);
+        int edgeWallAt = pol.IndexOf("if (edgeActive && AIEdge.OpensEdge(t)) return AIWayRules.CanPassOnEscape(false, true, false, false, 0, true);", StringComparison.Ordinal);
+        int unkWallAt = pol.IndexOf("if (tileset == AIMapWhy.UnknownTileset) return true;", StringComparison.Ordinal);
         C(pol.Contains("internal static TrappedVerdict Trapped(")
             && profAt > 0 && bodyAt > profAt
+            && edgeWallAt > 0 && unkWallAt > edgeWallAt
+            && pol.Contains("private static bool CanPassRootOnEscape(")
+            && pol.Contains("if (!seen && tileset == AIMapWhy.UnknownTileset) return true;")
+            && pol.Contains("if (obs.Why == AIMapWhy.Unknown) return true;")
             && pol.Contains("if (objBlocked == null || objBlocked.Count == 0 || !objBlocked.Contains(t)) return true;")
             && pol.Contains("var breakables = objBlocked != null && objBlocked.Count > 0 ? AIObjects.BreakableInView(server, player) : null;")
             && pol.Contains("blockedWalk: c => !AITravel.KnownWalkable(new int2(c.x, c.y))")

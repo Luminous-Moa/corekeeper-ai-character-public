@@ -85,7 +85,6 @@ public static partial class AIBrain
             res.Add(new AICandidate
             {
                 kind = "place", key = $"place:{id}@{t.x},{t.y}", itemId = id, tile = t, placeAt = true, placeDebtFill = true, progress = false, targetLabel = DigFillDebt.RowTag,
-                desc = DigFillDebt.RowDesc(t.x, t.y, id.ToString(), r.it.WhyKind, r.it.WhyDetail, r.it.Placed),
             });
         }
         bool toldAny = false;

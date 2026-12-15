@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { roundEven } from '../ai-bridge/memderive.mjs';
+import { toCanonicalFlat, displayPlace } from './report-shape.mjs';
 
 const MARK = '이번 구간 보고(JSON):\n';
 const FACTS_HEAD = '프로그램이 찾아 넣은 사실';
@@ -90,7 +91,7 @@ const KO = [
 const goalKo = (t) => { t = String(t); for (const [re, f] of KO) { const m = t.match(re); if (m) return f(m, t); } return null; };
 const goalCmd = (t) => { const m = String(t).match(/^(gather|craft|smelt|take|store|explore|goto|home|farm|equip|unequip|hold|drop|give|place|follow|cook|maintain|recover_grave|grave)\b(?: ([A-Z][A-Za-z0-9_]*)(?=\s|$))?(?: (\d+)(?=\s|$))?/); return m ? key3(m[1], m[2], m[3]) : null; };
 // a goal text in either form (the Format words, or a plan step's command words — the shown text of a plan step's goal)
-const goalAny = (t) => goalKo(t) || goalCmd(t);
+export const goalAny = (t) => goalKo(t) || goalCmd(t);
 const runKey = (t) => { const m = String(t).match(/^([a-z_]+)(?::([A-Za-z0-9_]+))?(?:×(\d+))?\(/); return m ? key3(m[1], m[2], m[3]) : null; };
 // an outcome word without what follows it — " n/m" or "(…)": "완료 24/10", "막힘(모을 곳 못 찾음)", "내려놓음(hold)", "완료(위쪽이 끝냄)",
 // "막힘(된 칸 3/9)", "빈손 꺼내기(완료 아님)" -> 완료, 막힘, 내려놓음, 완료, 막힘, 빈손 꺼내기 (why_ended's head and an experience line alike)
@@ -100,7 +101,7 @@ const recentOf = (s) => { const m = String(s).match(/^(방금|\d+분 전|[\d.]+�
 const sameKey = (a, b) => { if (!a || !b) return false; const [da, ia, na] = a.split(':'), [db, ib, nb] = b.split(':'); return da === db && (!ia || !ib || ia === ib) && (!na || !nb || na === nb); };
 const JOB = /^[a-z_]+:[^:]*:[^:]*$/;
 // coverage of a job key (pair): the same do and item, the counts equal or one blank
-const coverKey = (a, b) => { const [da, ia, na] = a.split(':'), [db, ib, nb] = b.split(':'); return da === db && ia === ib && (!na || !nb || na === nb); };
+export const coverKey = (a, b) => { const [da, ia, na] = a.split(':'), [db, ib, nb] = b.split(':'); return da === db && ia === ib && (!na || !nb || na === nb); };
 // the ended job a report names: last_ended (a goal running), else the goal when it is not running (the ended one); its text in
 // either form (단계 2 shows a plan step's command words there)
 // why_ended's outcome word (its head before " · ", trimmed as wordOf), null when none
@@ -158,7 +159,8 @@ export function classifyExecEvent(line) {
   return { kind: hasHead ? 'allowed_with_head' : 'allowed', raw: s, body, hasHead, whitelisted: true };
 }
 export function allowedExecBodies(report) {
-  const evs = Array.isArray(report?.events) ? report.events : [];
+  const r = toCanonicalFlat(report).flat;
+  const evs = Array.isArray(r?.events) ? r.events : [];
   const out = [];
   for (const e of evs) {
     const c = classifyExecEvent(e);
@@ -167,7 +169,8 @@ export function allowedExecBodies(report) {
   return out;
 }
 export function summarizeEvents8b(report) {
-  const evs = Array.isArray(report?.events) ? report.events : [];
+  const r = toCanonicalFlat(report).flat;
+  const evs = Array.isArray(r?.events) ? r.events : [];
   let obs_allowed = 0, obs_allowed_with_head = 0, blocked = 0, malformed = 0, other_events = 0;
   for (const e of evs) {
     const c = classifyExecEvent(e);
@@ -248,7 +251,8 @@ export function normalizeEvent8c(line) {
 export const isKeptPrefix8cEvent = (line) => KEPT_PREFIX_8C_RE.test(String(line ?? ''));
 export const isStructured8cEvent = (line) => STRUCTURED_8C_PATTERNS.some((re) => re.test(String(line ?? '')));
 export function summarizeEvents8c(report) {
-  const evs = Array.isArray(report?.events) ? report.events : [];
+  const r = toCanonicalFlat(report).flat;
+  const evs = Array.isArray(r?.events) ? r.events : [];
   let changed_clean = 0, changed_legacy = 0, kept_prefix = 0, legacy_lines = 0, legacy_prefix_hits = 0, legacy_phrase_hits = 0, other_events = 0;
   const by_tag = {};
   for (const e of evs) {
@@ -310,14 +314,16 @@ const RARE_TAIL_7B = '유효한 현장 행동은 계속 판단.';
 const SMELT_EMPTY_7B = 'smelt_take_empty';
 
 export function findObsLowerLeaks7b(report) {
+  const r = toCanonicalFlat(report).flat;
   const hits = [];
-  const eo = typeof report?.execution_observation === 'string' ? report.execution_observation : '';
+  const textOf = (v) => (typeof v === 'string' ? v : leaves(v).map(([, s]) => s).join('\n'));
+  const eo = textOf(r?.execution_observation);
   if (eo) {
     for (const p of EXEC_LOWER_LEAK_7B_PATTERNS) {
       if (eo.includes(p.text)) hits.push({ place: 'execution_observation', kind: 'exec_lower', tag: p.tag, text: p.text });
     }
   }
-  const lo = typeof report?.life_observation === 'string' ? report.life_observation : '';
+  const lo = textOf(r?.life_observation);
   if (lo) {
     for (const p of LIFE_MENU_LEAK_7B_PATTERNS) {
       if (lo.includes(p.text)) hits.push({ place: 'life_observation', kind: 'life_menu', tag: p.tag, text: p.text });
@@ -329,8 +335,9 @@ export const hasExecLowerLeak7b = (report) => findObsLowerLeaks7b(report).some((
 export const hasLifeMenuLeak7b = (report) => findObsLowerLeaks7b(report).some((h) => h.kind === 'life_menu');
 
 export function findReplanNoise7b(report) {
+  const r = toCanonicalFlat(report).flat;
   const hits = [];
-  const evs = Array.isArray(report?.events) ? report.events : [];
+  const evs = Array.isArray(r?.events) ? r.events : [];
   for (let i = 0; i < evs.length; i++) {
     const s = String(evs[i] ?? '');
     if (GOAL_REV_7B_RE.test(s) && !/^실행 관측\(\[현재 목표 /.test(s)) {
@@ -342,7 +349,7 @@ export function findReplanNoise7b(report) {
       hits.push({ place: `events[${i}]`, kind: 'event', tag: 'smelt_empty', text: SMELT_EMPTY_7B });
     }
   }
-  const why = typeof report?.why_ended === 'string' ? report.why_ended : '';
+  const why = typeof r?.why_ended === 'string' ? r.why_ended : '';
   if (why) {
     if (why.includes(SMELT_EMPTY_7B)) hits.push({ place: 'why_ended', kind: 'why_ended', tag: 'smelt_empty', text: SMELT_EMPTY_7B });
     if (MOVE_HP_HUNGER_7B_RE.test(why)) hits.push({ place: 'why_ended', kind: 'why_ended', tag: 'move_hp', text: (why.match(MOVE_HP_HUNGER_7B_RE) || [''])[0] });
@@ -398,16 +405,21 @@ export const FACTS = [
   { id: 'run.age', stage: 2, what: '지금 실행이 돈 지(play 시계)', find({ report: r }) {
     const d = r.experience?.running && durI(r.experience.running); return d ? [{ place: 'experience.running', key: '', value: d, form: 'ko', text: (String(r.experience.running).match(/[\d.]+(?:초|분|시간)째/) || [''])[0] }] : [];
   } },
-  { id: 'ended.when', stage: 2, what: '끝난 일 하나가 끝난 때(key = do:품목:수)', find({ report: r }) {
+  { id: 'ended.when', stage: 2, what: '끝난 일 하나가 끝난 때(key = do:품목:수)', find({ report: r, shape }) {
     const out = [];
     const e = endedOf(r), lk = e && e.key;
     if (lk && typeof e.o.ago_s === 'number') out.push({ place: e.place, key: lk, value: secI(e.o.ago_s), form: 'num', text: `"ago_s":${e.o.ago_s}` });
     // recent is newest first: the newest line of the same job whose outcome word is why_ended's (the same ending), else the newest
-    // line of the same job (do:item:count) — except bare keys without item/count when why_ended already names an outcome
+    // line of the same job (do:item:count) — except bare keys without item/count when why_ended already names an outcome.
+    // In four_zone reports, recent.experience.recent excludes this interval's timeline[kind=step_end], so a strictly older
+    // row (o.ago[0] > e.o.ago_s) is a separate earlier run from a previous interval, while a row claiming to be newer than
+    // or equal to step_end still participates so M-b time inversions (e.g. step_end 109s vs recent "방금" <90s) are caught.
     const rec = r.experience?.recent || [], ww = whyWord(r);
     const bare = lk && /^[^:]+::$/.test(lk);
-    let i = ww ? rec.findIndex((s) => { const o = recentOf(s); return o && o.ago && lk && sameKey(o.key, lk) && o.word === ww; }) : -1;
-    if (i < 0 && !(bare && ww)) i = rec.findIndex((s) => { const o = recentOf(s); return o && o.ago && lk && sameKey(o.key, lk); });
+    const stepAgo = typeof e?.o?.ago_s === 'number' ? e.o.ago_s : null;
+    const isOlderFourZoneRow = (o) => shape === 'four_zone' && stepAgo != null && Array.isArray(o?.ago) && o.ago[0] > stepAgo;
+    let i = ww ? rec.findIndex((s) => { const o = recentOf(s); return o && o.ago && lk && sameKey(o.key, lk) && o.word === ww && !isOlderFourZoneRow(o); }) : -1;
+    if (i < 0 && !(bare && ww)) i = rec.findIndex((s) => { const o = recentOf(s); return o && o.ago && lk && sameKey(o.key, lk) && !isOlderFourZoneRow(o); });
     if (i >= 0) { const o = recentOf(rec[i]); out.push({ place: `experience.recent[${i === 0 ? 0 : 'k'}]`, key: lk, value: o.ago, form: 'ko', text: rec[i].split('(')[0] }); }
     for (let j = 0; j < rec.length; j++) {
       if (j === i) continue;
@@ -416,7 +428,7 @@ export const FACTS = [
     }
     return out;
   } },
-  { id: 'ended.which', stage: 2, what: '끝난 일 하나의 결과 말(key = do:품목:수)', find({ report: r }) {
+  { id: 'ended.which', stage: 2, what: '끝난 일 하나의 결과 말(key = do:품목:수)', find({ report: r, shape }) {
     const out = [];
     const e = endedOf(r), lk = e && e.key;
     const rec = r.experience?.recent || [];
@@ -425,9 +437,16 @@ export const FACTS = [
       // why_ended describes the last ended step or goal (the one last_ended / the ended goal names): its head word is the outcome
       const w = String(r.why_ended || '').match(/^([^·—]+?) · /); if (w) out.push({ place: 'why_ended', key: lk, value: wordOf(w[1]), form: 'ko', text: w[1].trim() });
       // the same ending only: the job's line whose time fits the ended one's (an older ending of the same job is another ending —
-      // a time that does not fit is ended.when's)
+      // a time that does not fit is ended.when's). In four_zone reports, recent.experience.recent excludes this interval's step_end,
+      // so a bare recent line (e.g. farm::) is a distinct earlier run rather than a conflict with a named step_end (farm:HeartBerrySeed:).
       const at = typeof e.o.ago_s === 'number' ? secI(e.o.ago_s) : null;
-      i = rec.findIndex((s) => { const o = recentOf(s); return o && o.word && sameKey(o.key, lk) && o.ago && at && sameVal(o.ago, at); });
+      const lkItem = lk.split(':')[1] || '';
+      i = rec.findIndex((s) => {
+        const o = recentOf(s);
+        if (!(o && o.word && sameKey(o.key, lk) && o.ago && at && sameVal(o.ago, at))) return false;
+        if (shape === 'four_zone' && lkItem && !(o.key.split(':')[1] || '')) return false;
+        return true;
+      });
       if (i >= 0) { const o = recentOf(rec[i]); out.push({ place: `experience.recent[${i === 0 ? 0 : 'k'}]`, key: lk, value: o.word, form: 'exp', text: `→ ${o.word}` }); }
     }
     if (r.plan?.stopped?.why) {
@@ -619,10 +638,20 @@ export const FACTS = [
     const e = (r.events || []).filter((x) => /쓰러짐/.test(x)).at(-1); if (e) out.push({ place: 'events', key: 'last', value: xyOf(e) || null, form: 'ko', text: xyRaw(e) || '쓰러짐', history: true });
     return out;
   } },
-  { id: 'host_order.state', stage: 2, what: '호스트 지시 하나의 상태', find({ report: r }) {
+  { id: 'host_order.state', stage: 2, what: '호스트 지시 하나의 상태', find({ report: r, rawReport }) {
     const out = [];
     for (const o of [r.host_order, ...(r.host_orders_open || [])]) if (o && o.id != null && o.state) out.push({ place: o === r.host_order ? 'host_order.state' : 'host_orders_open[].state', key: `#${o.id}`, value: o.state, form: 'word', text: `"state":"${o.state}"` });
     for (const e of r.events || []) { const m = String(e).match(/^호스트 지시 #(\d+)을 (\S+?)(?:\(|$)/); if (m) out.push({ place: 'events', key: `#${m[1]}`, value: m[2], form: 'ko', text: m[0], history: true }); }
+    if (Array.isArray(rawReport?.timeline)) {
+      for (const item of rawReport.timeline) {
+        if (!Array.isArray(item?.effects)) continue;
+        for (const eff of item.effects) {
+          if (eff?.kind !== 'order_changed' || typeof eff.state !== 'string' || !eff.state) continue;
+          const m = String(eff.target || '').match(/#(\d+)/);
+          if (m) out.push({ place: 'events', key: `#${m[1]}`, value: eff.state, form: 'word', text: `"state":"${eff.state}"`, history: true, at: 'timeline[].effects[].state' });
+        }
+      }
+    }
     return out;
   } },
   { id: 'prep.note', stage: 'none', what: '준비 글(craft_needed) 사본(key = 머리 품목, 자리만 셈)', find({ report: r }) {
@@ -737,17 +766,23 @@ export function sameVal(a, b) {
 }
 // d: parsePrompt's result -> {factId: [{key, places, n, conflict, forms, list}], __overlaps: [ids]}
 export function measure(d) {
+  const { flat, shape, at } = toCanonicalFlat(d.report);
+  const cd = shape === 'four_zone' ? { ...d, report: flat, rawReport: d.report, shape } : { ...d, shape };
   const res = {};
   for (const f of FACTS) {
     const by = new Map();
-    for (const o of f.find(d)) { if (!by.has(o.key)) by.set(o.key, []); by.get(o.key).push(o); }
+    for (const raw of f.find(cd)) {
+      const o = shape === 'four_zone' ? { ...raw, at: raw.at || displayPlace(raw.place, at) } : raw;
+      if (!by.has(o.key)) by.set(o.key, []);
+      by.get(o.key).push(o);
+    }
     res[f.id] = [...by].map(([key, list]) => {
       const places = [...new Set(list.map((o) => o.place))];
       const vals = []; for (const o of list.filter((x) => !x.history && x.value != null)) if (!vals.some((v) => sameVal(v, o.value))) vals.push(o.value);
       return { key, places, n: places.length, distinct: vals.length, conflict: vals.length > 1, forms: new Set(list.map((o) => o.form)).size, list };
     });
   }
-  res.__overlaps = OVERLAPS.filter((o) => o.test(d.report)).map((o) => o.id);
+  res.__overlaps = OVERLAPS.filter((o) => o.test(flat)).map((o) => o.id);
   return res;
 }
 const count = (hay, needle) => { if (!needle) return 0; let n = 0, i = 0; while ((i = hay.indexOf(needle, i)) >= 0) { n++; i += needle.length; } return n; };

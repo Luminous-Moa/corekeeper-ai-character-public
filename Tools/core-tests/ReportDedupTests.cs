@@ -400,11 +400,11 @@ public static class ReportDedupTests
             && sent[0].Seq == sent0[0].Seq && sent[1].Seq == sent0[1].Seq
             && sent[0].GoalRev == 7 && p0 != null && p0.Failure.GoalRev == 7 && p0.Failure.Run == 3 && !sent[0].Subject.Flag
             && sent[1].GoalRev == 0 && p1 != null && p1.Failure.GoalRev == 0 && p1.Failure.Run == 31 && sent[1].Subject.Flag && sent[1].CauseId == "llm:a#7"
-            && AIReportEvents.EventsField(new ReportEventsFacts(sent, 0, 0), s => s)
-                == $"\"events\":[\"실행 관측({first})\",\"실행 관측({zeroText})\"],"
+            && AIReportEvents.RenderEvent(sent[0], 0, 0) == $"실행 관측({first})"
+            && AIReportEvents.RenderEvent(sent[1], 0, 0) == $"실행 관측({zeroText})"
             && AIReportEvents.BridgeJson(new ReportEventsFacts(sent, 0, 0), null, s => s)
-                == "{\"v\":1,\"events\":[{\"answer_report\":0,\"ptr_pre\":\"\",\"ptr_post\":\"\"},{\"answer_report\":0,\"ptr_pre\":\"\",\"ptr_post\":\"\"}],\"chat\":[]}",
-            "PR3. ExecLifeRepeat carries immutable LifeRepeatFailurePayload across WithReplanContext/WithTiming/Copy/WithSeq/Lost, preserves GoalRev 0 and Run, and renders byte-identical events and events_facts");
+                == "{\"v\":2,\"chat\":[]}",
+            "PR3. ExecLifeRepeat carries immutable LifeRepeatFailurePayload across WithReplanContext/WithTiming/Copy/WithSeq/Lost, preserves GoalRev 0 and Run, and renders byte-identical event text and events_facts v2");
         // the empty farm step's words are EmptyFacts' own facts (the mode and range in words, why, the count); no list or entry words
         string farmSrc = Src("AIFarm.cs");
         int efAt = farmSrc.IndexOf("private static bool EmptyFacts(", StringComparison.Ordinal);
@@ -454,10 +454,10 @@ public static class ReportDedupTests
 
     static void Wiring()
     {
-        string rep = Src("AIPlanReport.cs"), life = Src("AILife.cs"), nav = Src("AIWalkStep.cs"), farm = Src("AIFarm.cs"), farmSkills = Src("AIFarm.Skills.cs"), obsCore = Src("Core/AIReportObs.cs");
-        Program.Check(!rep.Contains("\\\"life\\\":\\\"{Esc(AILife.Report())}\\\"") && !rep.Contains("AILife.Report()") && rep.Contains("AIReportObs.LifeField(obs.Life, Esc)") && life.Contains("internal static LifeObsFact PeekUpperObs()") && !life.Contains("public static string Report()") && !life.Contains("public static bool HasReport()")
+        string rep = Src("AIPlanReport.cs"), fz = Src("Core/AIReportFourZone.cs"), life = Src("AILife.cs"), nav = Src("AIWalkStep.cs"), farm = Src("AIFarm.cs"), farmSkills = Src("AIFarm.Skills.cs"), obsCore = Src("Core/AIReportObs.cs");
+        Program.Check(!rep.Contains("\\\"life\\\":\\\"{Esc(AILife.Report())}\\\"") && !rep.Contains("AILife.Report()") && fz.Contains("AIReportObs.RenderLifeResult(lifeObs.Result)") && life.Contains("internal static LifeObsFact PeekUpperObs()") && !life.Contains("public static string Report()") && !life.Contains("public static bool HasReport()")
             && Src("AIReportObsGather.cs").Contains("var life = AILife.PeekUpperObs();"),
-            "RW1. goal_now has no life; AIPlanReport renders life_observation via AIReportObs.LifeField from the read-only PeekUpperObs result fact (no AILife.Report)");
+            "RW1. goal_now has no life; AIReportFourZone renders life result via AIReportObs.RenderLifeResult from the read-only PeekUpperObs result fact (no AILife.Report)");
         Program.Check(!life.Contains("목표 count=") && !life.Contains("현재 경로") && life.Contains("AIReportObs.RenderLifeResult(result)") && obsCore.Contains("AILifeWords.Result("), "RW2. the life report repeats none of the goal's fields and says its codes in words");
         var lifeRoot = RoslynRules.Parse("AILife.cs");
         var bagRoot = RoslynRules.Parse("AIInventoryMenu.cs");

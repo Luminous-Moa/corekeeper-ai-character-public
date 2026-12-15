@@ -41,19 +41,55 @@ function k1Inputs(m, row) {
   const report = JSON.parse(json);
   const text = events.at(-1).d.text;
   assert.equal(text, front.utt);
-  assert.equal(report.host_order.text, text);
-  assert(report.chat.some(c => c.to_me && c.host && c.text === text));
+  const isFourZone = report && typeof report === 'object' && report.wake && Array.isArray(report.timeline) && report.state && report.recent;
+  const orders = isFourZone
+    ? (Array.isArray(report.state?.work?.host_orders) ? report.state.work.host_orders : [])
+    : [
+        ...(report.host_order && typeof report.host_order === 'object' ? [report.host_order] : []),
+        ...(Array.isArray(report.host_orders_open) ? report.host_orders_open : []),
+      ];
+  const hostOrder = orders.find(o => o?.text === text) ?? orders[0];
+  assert.equal(hostOrder?.text, text);
+  const chats = isFourZone
+    ? [
+        ...(Array.isArray(report.timeline) ? report.timeline.filter(x => x?.kind === 'chat') : []),
+        ...(Array.isArray(report.recent?.chat) ? report.recent.chat : []),
+      ]
+    : (Array.isArray(report.chat) ? report.chat : []);
+  assert(chats.some(c => c.to_me && c.host && c.text === text));
   const start = turn.indexOf(index);
   assert(start >= 0 && turn.indexOf(index, start + 1) < 0);
   const frontStart = start + index.length + 2;
   const frozen = turn.slice(frontStart, frontStart + front.inject_chars);
   const [searchNote, lasting] = turn.slice(frontStart + frozen.length + 2).split('\n\n');
   assert(searchNote.startsWith('이번 판단') && lasting.startsWith('오래 가는 것'));
-  // A v5 order fixture supplies only the original instruction. No unrecorded side data is asserted.
-  const order = { ...report.host_order, is_cmd: false, goal: null, unix: events.at(-1).t };
-  const goal_facts = { v: 5, now: null, last: null, stopped: null, plan_now: null, recent_first: null, last_decision: null,
+  // A v6 order fixture supplies only the original instruction. No unrecorded side data is asserted.
+  const order = { ...hostOrder, is_cmd: false, goal: null, unix: events.at(-1).t };
+  const goal_facts = { v: 6, now: null, last: null, stopped: null, shown_fail_refs: [], plan_now: null, recent_first: null, last_decision: null,
     plan: [], latest_order_id: order.id, orders: [order] };
-  const body = { report_id: key.report, goal_rev: plan.goal_rev, report, goal_facts };
+  const reportForBridge = isFourZone ? report : {
+    wake: { trigger: report.trigger || 'host_said', ...(report.slim ? { slim: true } : {}) },
+    timeline: [],
+    state: {
+      work: {
+        ...(orders.length ? { host_orders: orders } : {}),
+        ...(report.goal_now ? { goal_now: report.goal_now } : report.goal ? { goal_now: { text: report.goal.text || '없음', by: report.goal.by || 'none' } } : {}),
+        ...(report.plan ? { plan: report.plan } : {}),
+      },
+      body: { ...(report.me ? { me: report.me } : {}) },
+      world: {
+        ...(report.base ? { base: report.base } : {}),
+        ...(report.chests ? { chests: report.chests } : {}),
+        ...(report.places ? { places: report.places } : {}),
+        ...(report.host ? { host: report.host } : {}),
+      },
+    },
+    recent: {
+      ...(chats.length ? { chat: chats } : {}),
+      ...(report.experience ? { experience: report.experience } : {}),
+    },
+  };
+  const body = { report_id: key.report, goal_rev: plan.goal_rev, report: reportForBridge, goal_facts };
   const sel = { report, split: true, brief, varying: lead.slice(0, -2) };
   const fixed = { body, brief, selector: { on: () => true, select: () => sel }, searchNote, lasting };
   const control = m.asm.assemble({ ...fixed, index, blocks: { front: frozen } });
@@ -90,15 +126,17 @@ function prepare(m, row, game, scratch) {
   const select = { pk, report: body.report, view: ctx.view, name, hostName: store.meta().hostName, recall: si?.recall ?? true,
     mem: ctx, nowSec, stock: body.stock, ...side };
   const exclusions = [];
-  if (!sc) exclusions.push('장면·수신 시각 원본 없음. 기록된 선별 보고와 v5 지시 대조 입력 사용', '당시 기지·공간 파일 및 보고 확장 공개 범위 미확인');
+  if (!sc) exclusions.push('장면·수신 시각 원본 없음. 기록된 선별 보고와 v6 지시 대조 입력 사용', '당시 기지·공간 파일 및 보고 확장 공개 범위 미확인');
   if (!db) exclusions.push('DB 사본 없음. 파일 사건만 사용, 공유 대화·공개 지식 미측정');
   if (scope.lostMarks) exclusions.push(`후속 갱신 공간 표식 ${scope.lostMarks}건 제외`);
   exclusions.push('당시 공유 밭 파일 없음');
   Object.assign(scope, { kind: 'partial', exclusions, events: store.meta().count, spatial: db ? 'as-of observations and retained marks' : null,
     sharedFarm: null, publicView: sc ? 'verified against scene' : db ? 'as-of grants only' : null, chat: db ? 'as-of audience' : null,
-    assembly: sc ? 'current selector' : 'selected K1 report + v5 instruction fixture',
+    assembly: sc ? 'current selector' : 'selected K1 report + v6 instruction fixture',
     indexMatchesOriginal: index === (sc?.blocks.index ?? row.index) });
-  return { ...inp, ctx, side, select, index, scope, fileIndex, db, farmSummaries: [] };
+  const sideBundle = typeof m.sel.readSideBundle === 'function' ? m.sel.readSideBundle(body, body.report) : null;
+  if (sideBundle) select.side = sideBundle;
+  return { ...inp, ctx, side, sideBundle, select, index, scope, fileIndex, db };
 }
 
 // Reuse the recorded gate aggregate and model text, including empty query arrays. All callbacks
@@ -121,7 +159,7 @@ export async function replayQuery(m, row, p, all) {
     await fr.run({ ...args, reportId: f.reuse.report_id });
     clock = recvAt;
   }
-  const result = await fr.run({ ...args, farmSummaries: p.farmSummaries });
+  const result = await fr.run(args);
   assert.equal(gate, saved.gate_n, id + ' gate callback count');
   assert.equal(queryCalls, Number(saved.query_gen_ms != null), id + ' query model callback count');
   assert.equal(result.log?.error, undefined, id + ' front error');
@@ -158,7 +196,7 @@ function assemble(m, row, p, block) {
 
 // The plan log retains the decision payload. Only K1 reasked, and its first response survives
 // as the exact goal/plan fields in the recheck log; the second answer survives as raw text.
-async function replayAnswers(m, row, p, baseTurn) {
+async function replayAnswers(m, row, p, baseTurn, { frontRefs = [], reportRefs = [], reportNoWayChests = [] } = {}) {
   const { key, plan, recheck } = row;
   const { world, member, recvAt, report: reportId } = key;
   const first = recheck ? { decision: 'set', ...recheck.first } : plan.answer;
@@ -174,8 +212,15 @@ async function replayAnswers(m, row, p, baseTurn) {
   const loop = await m.loop.recallLoop({ ...options, noSearch: plan.no_search,
     runQueries: () => { throw new Error(row.id + ' unexpected direct lookup'); } });
   assert(!loop.error && loop.answer, row.id + ' invalid saved decision');
-  const fail = await m.fail.createFailRecheck({ now: options.now }).run({ ...options, loop, member, world, reportId,
-    ctx: p.ctx, trigger: 'host_said', hostName: p.select.hostName, farmSummaries: p.farmSummaries });
+  const shown = typeof m.fail.collectShown === 'function'
+    ? m.fail.collectShown({ world, member, reportRefs, frontRefs, rounds: loop.rounds, reportNoWayChests })
+    : null;
+  const fail = await m.fail.createFailRecheck({ now: options.now }).run({
+    ...options, loop, member, world, reportId, ctx: p.ctx, trigger: 'host_said', hostName: p.select.hostName,
+    ...(shown ? { shown } : {}),
+    ...(p.sideBundle?.world?.noPathLive ? { noPathLive: p.sideBundle.world.noPathLive } : {}),
+    ...(p.sideBundle?.world?.peerBaseLive ? { peerBaseLive: p.sideBundle.world.peerBaseLive } : {}),
+  });
   const log = fail?.log;
   if (log?.error) throw new Error(row.id + ' ' + log.error);
   return { calls: cursor, direct: loop.rounds.length, groups: log?.groups ?? [], present: log?.present ?? 0,
@@ -262,7 +307,7 @@ async function run(opts) {
       const p = prepare(m, row, game, scratch);
       const result = await replayQuery(m, row, p, all);
       const a = assemble(m, row, p, result.block);
-      const checks = await replayAnswers(m, row, p, a.turn);
+      const checks = await replayAnswers(m, row, p, a.turn, { frontRefs: result.failRefs || [], reportRefs: a.failRefs || [], reportNoWayChests: a.noWayChests || [] });
       const eventParity = parity(m, row, p);
       const identity = replayIdentity(row, kg[plate].sha256);
       const previous = prior?.rows.find(x => x.id === row.id);

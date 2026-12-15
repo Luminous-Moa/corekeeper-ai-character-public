@@ -385,7 +385,7 @@ public static partial class AIPlanner
             Model = c.Est.Model, W = c.Est.W, Per = c.Per, Now = UnixNowF, Line = c.Line, Unknown = c.Unknown, Other = c.Other,
             Between = string.Join(", ", between), After = string.Join(" → ", after), OtherStations = OtherStationsWords(c.Take.Station),
         };
-        return new OverlapAlertEvent(++S._overlapAlertSeq, UnixNow, AIBrain.GoalRevision, c.Key, head ?? "", nowU, againWho, beforeW, c.Est.W, f);
+        return new OverlapAlertEvent(++S._overlapAlertSeq, UnixNow, AIBrain.GoalRevision, c.Key, head ?? "", nowU, againWho, beforeW, c.Est.W, f, timelineSeq: AITimelineSeq.Next());
     }
     // the other stations of that kind the board knows, with their time left
     private static string OtherStationsWords(string station)

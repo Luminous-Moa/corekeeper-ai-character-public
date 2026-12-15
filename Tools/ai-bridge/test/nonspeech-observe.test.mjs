@@ -67,39 +67,43 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
 // ---- 2. the station in goal_now.where → first_input; a name without a tile is not
 {
   const ctx = makeCtx({ events: [ev(1, 'session_start', 0)], mem: s015Memory(REPAIR) });
-  const r = s015Report({ goal_now: { text: '수리하기', by: 'me', where: 'station:SalvageAndRepairStation@-1,-4' } });
+  const r = s015Report({ state: { work: { goal_now: { text: '수리하기', by: 'me', where: 'station:SalvageAndRepairStation@-1,-4' } } } });
   const a3 = item(observe(input(r, ctx), {}), 'a', 'a3');
-  ok(a3?.status === 'first_input' && a3.where[0]?.line === 'goal_now.where', `goal_now.where: first_input at goal_now.where (${a3?.status} ${a3?.where?.[0]?.line})`);
+  ok(a3?.status === 'first_input' && a3.where[0]?.line === 'state.work.goal_now.where', `goal_now.where: first_input at state.work.goal_now.where (${a3?.status} ${a3?.where?.[0]?.line})`);
   // the name only (can_do.gather), no memory: never first_input (the false-positive guard)
   const ctx0 = makeCtx({ events: [ev(1, 'session_start', 0)], mem: s015Memory(REPAIR, { stationId: [], stationXY: [], stationSeen: [], stationPlaced: [] }) });
   const n0 = item(observe(input(s015Report(), ctx0), {}), 'a', 'a3');
   ok(n0?.status === 'nowhere' && n0.where.length === 0, `the name in can_do.gather only: nowhere, not first_input (${n0?.status})`);
   // in view: in_view mark; maintain_options by the alias 수리대 and "@x,y"
-  const rv = s015Report({ can_do: { gather: [], stations_in_view: ['station:SalvageAndRepairStation@-1,-4'] } });
+  const rv = s015Report({ state: { world: { can_do: { gather: [], stations_in_view: ['station:SalvageAndRepairStation@-1,-4'] } } } });
   const v = item(observe(input(rv, ctx), {}), 'a', 'a3');
   ok(v?.status === 'first_input' && v.where[0]?.in_view === true, 'stations_in_view: first_input with in_view');
-  const rm = s015Report({ maintain_options: ['①수리 ScrapPart 3(수리대 @-1,-4, 게임 비용) · 가진 ScrapPart 가방 0·상자 몫 3·무덤 0 → 충분'] });
+  const rm = s015Report({ state: { body: { maintain_options: ['①수리 ScrapPart 3(수리대 @-1,-4, 게임 비용) · 가진 ScrapPart 가방 0·상자 몫 3·무덤 0 → 충분'] } } });
   const m = item(observe(input(rm, ctx), {}), 'a', 'a3');
-  ok(m?.status === 'first_input' && m.where[0]?.line === 'maintain_options#0', `maintain_options by the alias: first_input (${m?.where?.[0]?.line})`);
+  ok(m?.status === 'first_input' && m.where[0]?.line === 'state.body.maintain_options#0', `maintain_options by the alias: first_input (${m?.where?.[0]?.line})`);
   // "81/400, 20%" is not a coordinate pair
   ok(pairsOf('닳음(내구도 81/400, 20%) · 1.5,2.5').length === 0 && pairsOf('station:X@-1,-4 (2,0) 타일 1, 52').length === 3, 'coordinate pairs: not "81/400, 20%" nor decimals; "@-1,-4", "(2,0)", "1, 52" yes');
-  const rl = reportLines({ goal_now: { where: 'w' }, plan: { next: ['a', 'b'] }, me: { bag: { CopperBar: 3 } } });
-  ok(rl.map((l) => l.at).join() === 'goal_now.where,plan.next#0,plan.next#1,me.bag.CopperBar' && rl[3].text === 'CopperBar: 3', `reportLines: key paths, one line per list item, the key in a field line (${rl.map((l) => l.at).join()})`);
+  const rl = reportLines({ state: { work: { goal_now: { where: 'w' }, plan: { next: ['a', 'b'] } }, body: { me: { bag: { CopperBar: 3 } } } } });
+  ok(rl.map((l) => l.at).join() === 'state.work.goal_now.where,state.work.plan.next#0,state.work.plan.next#1,state.body.me.bag.CopperBar' && rl[3].text === 'CopperBar: 3', `reportLines: key paths, one line per list item, the key in a field line (${rl.map((l) => l.at).join()})`);
   const rlExpObj = reportLines({
-    expedition_observation: {
-      at: '15,-4',
-      near: ['Wood(큰 뿌리) 6곳(최소 3칸, 대표 16,-7)', 'WallDirtBlock 4곳(최소 1칸)'],
-      limits: [{ order: 1, item: 'CopperOre', acquired: 0, max: 15 }],
+    state: {
+      work: {
+        expedition: {
+          at: '15,-4',
+          near: ['Wood(큰 뿌리) 6곳(최소 3칸, 대표 16,-7)', 'WallDirtBlock 4곳(최소 1칸)'],
+          limits: [{ order: 1, item: 'CopperOre', acquired: 0, max: 15 }],
+        },
+      },
     },
   });
-  ok(rlExpObj.map((l) => l.at).join() === 'expedition_observation.at,expedition_observation.near#0,expedition_observation.near#1,expedition_observation.limits#0'
+  ok(rlExpObj.map((l) => l.at).join() === 'state.work.expedition.at,state.work.expedition.near#0,state.work.expedition.near#1,state.work.expedition.limits#0'
     && rlExpObj[0].text === 'at: 15,-4'
     && rlExpObj[1].text === 'Wood(큰 뿌리) 6곳(최소 3칸, 대표 16,-7)'
     && rlExpObj[3].text.includes('"CopperOre"'),
-    `reportLines: object expedition_observation expands at, near#i, limits#i (${rlExpObj.map((l) => l.at).join()})`);
-  const rlExpStr = reportLines({ expedition_observation: '원정: x; 마지막 현장 관측(1,2) A / B' });
-  ok(rlExpStr.map((l) => l.at).join() === 'expedition_observation~0,expedition_observation~1,expedition_observation~2',
-    `reportLines: legacy string expedition_observation still splits for old log replay (${rlExpStr.map((l) => l.at).join()})`);
+    `reportLines: object state.work.expedition expands at, near#i, limits#i (${rlExpObj.map((l) => l.at).join()})`);
+  const rlExpStr = reportLines({ state: { work: { expedition: '원정: x; 마지막 현장 관측(1,2) A / B' } } });
+  ok(rlExpStr.map((l) => l.at).join() === 'state.work.expedition~0,state.work.expedition~1,state.work.expedition~2',
+    `reportLines: legacy string state.work.expedition still splits (${rlExpStr.map((l) => l.at).join()})`);
 }
 
 // ---- 3. S11-like (b): a T1 chest line, and two blocked takes of that tile: no_place by a path cause, no_source
@@ -113,14 +117,14 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
   ];
   const mem = { chestId: [100, 100], chestXY: [-2, 0, -5, 3], chestOpened: [NOW_UNIX - 900, NOW_UNIX - 800], chestItems: [0, 1630, 24, 1, 1630, 3, 1, 1001, 5], stationId: [], stationXY: [] };
   const ctx = makeCtx({ events, mem });
-  const r = s015Report({ trigger: 'goal_done', me: { hand: '', tile: '0,0' }, inventory_actions: { bag_slots: [] }, chests: ['InventoryChest (-2,0) 36칸, 공용 상자: 6분 전에 열었을 때 빈 칸 0/18, 든 것 CopperBar 24, Wood 64'], plan: { step: 1, of: 2, now: 'take CopperBar 3 chest:-5,3', next: [] } });
+  const r = s015Report({ wake: { trigger: 'goal_done' }, state: { body: { me: { hand: '', tile: '0,0' }, inventory_actions: { bag_slots: [] } }, world: { chests: ['InventoryChest (-2,0) 36칸, 공용 상자: 6분 전에 열었을 때 빈 칸 0/18, 든 것 CopperBar 24, Wood 64'] }, work: { plan: { step: 1, of: 2, now: 'take CopperBar 3 chest:-5,3', next: [] } } } });
   const search = { trees: [{ k: 'o:1630', q: 8, have: 0, chest: { total: 24, parts: [{ i: 0, n: 24, at: '-2,0' }] }, d: 0, lack: 0, state: 'chest', top: { from: 'x' } }], holds: [], lack: ['Fiber'] };
   const factsA = '프로그램이 찾아 넣은 사실:\n- 모드가 모자란다고 본 재료 섬유(Fiber): 2개 부족 · 아는 상자 없음';
   const factsB = '프로그램이 찾아 넣은 사실:\n- 모드가 모자란다고 본 재료 섬유(Fiber): 2개 부족 · 열어 본 상자·기지 상자 표에는 없음';
   const L = observe(input(r, ctx, { search, facts: factsA }), {});
   ok(L.err === null && scene(L, 'a').cue === null, 'S11: no error; no worn gear → a cue null', L.err);
   const b1 = item(L, 'b', 'b1', (x) => x.src === 'T1'), b2 = item(L, 'b', 'b2', (x) => x.src === 'T1');
-  ok(b1?.status === 'first_input' && b1.where.some((w) => w.line === 'chests#0'), `T1 b1: first_input in chests#0 (${b1?.status} ${JSON.stringify(b1?.where)})`);
+  ok(b1?.status === 'first_input' && b1.where.some((w) => w.line === 'state.world.chests#0'), `T1 b1: first_input in state.world.chests#0 (${b1?.status} ${JSON.stringify(b1?.where)})`);
   ok(b2?.status === 'memory_only' && b2.later.length === 2 && b2.later.filter((x) => x.path).length === 1 && b2.later.find((x) => x.path)?.kind === 'goal_blocked:no_place', `T1 b2: only the no_place path cause counts (${b2?.status}, ${JSON.stringify(b2?.later?.map((x) => [x.kind, x.path]))})`);
   const t2 = item(L, 'b', 'b1', (x) => x.src === 'T2');
   ok(t2?.status === 'memory_only' && t2.key.tile.join() === '-5,3' && t2.mem?.n === 3, `T2 (plan.now take chest:-5,3, not in the report): b1 memory_only (${t2?.status})`);
@@ -131,7 +135,7 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
   const strip = (l) => JSON.stringify(scene(l, 'b'));
   ok(strip(L) === strip(LB), 'both wordings of the missing-chest fact line ("아는 상자 없음" / basestock e73225f7 "열어 본 상자·기지 상자 표에는 없음") judge the same');
   // the path failure in the first input
-  const rp = { ...r, events: ['BASE: 상자 (-2,0)로 가는 길 없음'] };
+  const rp = { ...r, timeline: [{ kind: 'event', text: 'BASE: 상자 (-2,0)로 가는 길 없음' }] };
   ok(item(observe(input(rp, ctx, { search }), {}), 'b', 'b2', (x) => x.src === 'T1')?.status === 'first_input', 'a first-input line with the tile and a path word: b2 first_input');
 }
 
@@ -149,7 +153,7 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
     ev(7, 'order', 50, { text: cut, was: '받음', now: '따름' }, { sess: 'B', src: 'llm' }),
   ];
   const ctx = makeCtx({ events, mem: { stationId: [] } });
-  const r = s015Report({ trigger: 'periodic', inventory_actions: { bag_slots: [] }, me: { hand: '', tile: '0,0' }, host_order: { id: 3, text: long, ago_s: 5, state: '따름' }, host_orders_open: [] });
+  const r = s015Report({ wake: { trigger: 'periodic' }, state: { body: { me: { hand: '', tile: '0,0' }, inventory_actions: { bag_slots: [] } }, work: { host_orders: [{ id: 3, text: long, ago_s: 5, state: '따름', active: true }] } } });
   const L = observe(input(r, ctx), {});
   const same = scene(L, 'c').items.filter((x) => x.id === 'c1' && x.session === 'same'), prev = scene(L, 'c').items.filter((x) => x.id === 'c1' && x.session === 'prev');
   ok(L.err === null && scene(L, 'c').cue?.periodic === true && L.conn?.by === 'session_start', 'periodic cue; connections by session_start (no session_end in the record)', L.err);
@@ -172,7 +176,7 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
     ev(7, 'order', 30, { text: '기지 지켜', was: '받음', now: '미룸' }, { sess: 'A', src: 'llm' }),   // the same sess after the rejoin
   ];
   const ctx = makeCtx({ events, mem: { stationId: [] } });
-  const r = s015Report({ trigger: 'action_replan', goal_now: { text: '없음', by: 'none' }, plan: null, inventory_actions: { bag_slots: [] }, me: { hand: '', tile: '0,0' } });
+  const r = s015Report({ wake: { trigger: 'action_replan' }, state: { work: { goal_now: { text: '없음', by: 'none' }, plan: null }, body: { me: { hand: '', tile: '0,0' }, inventory_actions: { bag_slots: [] } } } });
   const L = observe(input(r, ctx), {});
   const c = scene(L, 'c').items;
   ok(L.conn?.by === 'session_end' && L.sess === 'A' && scene(L, 'c').cue?.no_goal === true, `no-goal cue; boundary by session_end, sess A kept (${JSON.stringify(L.conn)})`);
@@ -194,7 +198,7 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
   // b over the budget: every target leaves b1 and (T1 / T2) b2 as lookup_error (review R12)
   let t2 = 0;
   const ctxB = makeCtx({ events: [ev(1, 'session_start', 0)], mem: { chestXY: [], chestItems: [] } });
-  const rB = s015Report({ trigger: 'goal_done', inventory_actions: { bag_slots: [] }, me: { hand: '', tile: '0,0' }, plan: { step: 1, of: 1, now: 'take CopperBar 3 chest:-5,3', next: [] } });
+  const rB = s015Report({ wake: { trigger: 'goal_done' }, state: { body: { me: { hand: '', tile: '0,0' }, inventory_actions: { bag_slots: [] } }, work: { plan: { step: 1, of: 1, now: 'take CopperBar 3 chest:-5,3', next: [] } } } });
   const LB = observe(input(rB, ctxB), { budgetMs: 50, clock: () => (t2 += 100) });
   ok(scene(LB, 'b').items.map((x) => `${x.id}:${x.status}`).join() === 'b1:lookup_error,b2:lookup_error', `b over the budget: b1 and b2 both lookup_error (${JSON.stringify(scene(LB, 'b').items)})`);
   // the per-index state is built before the budget starts (review R1): prep_ms apart from ms
@@ -204,7 +208,7 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
 // ---- 7. review F1 / R6: station tiles only attached to the name, keys only from structural fields
 {
   const ctx0 = makeCtx({ events: [ev(1, 'session_start', 0)], mem: s015Memory(REPAIR, { stationId: [], stationXY: [], stationSeen: [], stationPlaced: [] }) });
-  const r1 = s015Report({ maintain_options: ['아는 수리대 없음 — 만들기 ScrapPart 5, 작업대 @-1,-2'], last_decision: { ago_s: 3, what: '수리대가 없어 (1,52)에서 채집 계속' } });
+  const r1 = s015Report({ timeline: [{ kind: 'my_decision', ago_s: 3, what: '수리대가 없어 (1,52)에서 채집 계속' }], state: { body: { maintain_options: ['아는 수리대 없음 — 만들기 ScrapPart 5, 작업대 @-1,-2'] } } });
   const x1 = item(observe(input(r1, ctx0), {}), 'a', 'a3');
   ok(x1?.status === 'nowhere' && x1.keys.length === 0 && x1.none_said === true, `"아는 수리대 없음 … @-1,-2" and "수리대가 없어 (1,52)": no key, nowhere (${x1?.status} ${JSON.stringify(x1?.keys)})`);
   const ctxM = makeCtx({ events: [ev(1, 'session_start', 0)], mem: s015Memory(REPAIR, { stationXY: [-1, -3] }) });
@@ -220,12 +224,19 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
 {
   const take = (id, play, report, goal, sess = 's1', extraT = {}) => ev(id, 'plan_result', play, { result: 'accepted', report, decision: 'set', goal }, { src: 'llm', sess, ...extraT });
   const end = (id, play, run, report, cls, cause, item = 'CopperBar', sess = 's1', extraT = {}) => ev(id, 'goal_end', play, { run, sess, key: `take:${item}`, kind: 'take', item, count: 1, source: 'llm', source_raw: `llm:gemini#${report}`, outcome: 'blocked', cls, cause, secs: 1 }, { run, sess, ...extraT });
-  const r = (extra) => s015Report({ trigger: 'goal_done', inventory_actions: { bag_slots: [] }, me: { hand: '', tile: '0,0' }, plan: { step: 1, of: 1, now: 'take CopperBar 3 chest:-2,0', next: [] }, ...extra });
+  const r = (extra = {}) => s015Report({
+    wake: { trigger: 'goal_done' },
+    state: {
+      body: { me: { hand: '', tile: '0,0' }, inventory_actions: { bag_slots: [] } },
+      work: { plan: { step: 1, of: 1, now: 'take CopperBar 3 chest:-2,0', next: [] }, ...(extra.work || {}) },
+      world: { ...(extra.world || {}) },
+    },
+  });
   // F2: the path word belongs to the other chest of the same team.base line
   const ctx2 = makeCtx({ events: [ev(1, 'session_start', 0)], mem: { chestXY: [-2, 0], chestOpened: [NOW_UNIX - 500], chestItems: [0, 1630, 5] } });
-  const r2 = r({ team: { base: ['chest:InventoryChest@-2,0 CopperBar 5 · chest:InventoryChest@-3,0 (길 없음)'] } });
+  const r2 = r({ world: { team: { base: ['chest:InventoryChest@-2,0 CopperBar 5 · chest:InventoryChest@-3,0 (길 없음)'] } } });
   ok(item(observe(input(r2, ctx2), {}), 'b', 'b2')?.status === 'unsupported', 'F2: "길 없음" on the (-3,0) segment does not make (-2,0) first_input');
-  const r2b = r({ team: { base: ['chest:InventoryChest@-2,0 CopperBar 5 (길 없음) · chest:InventoryChest@-3,0'] } });
+  const r2b = r({ world: { team: { base: ['chest:InventoryChest@-2,0 CopperBar 5 (길 없음) · chest:InventoryChest@-3,0'] } } });
   ok(item(observe(input(r2b, ctx2), {}), 'b', 'b2')?.status === 'first_input', 'F2: on its own segment it does');
   // F3: a path block before the chest was opened again does not count; one after does; another item of the same chest too
   const opened = NOW_UNIX - 500;
@@ -247,7 +258,7 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
     ev(4, 'session_end', 150, { reason: 'left' }), take(5, 200, 5, 'take CopperBar 3 chest:-2,0')];
   ok((item(observe(input(r(), makeCtx({ events: evs4b, mem: { chestXY: [-2, 0], chestOpened: [0], chestItems: [0, 1630, 5] } })), {}), 'b', 'b2')?.later || []).length === 0, 'F4: the earlier connection\'s blocked run of #5 is not put on the later connection\'s #5 chest');
   // R5: an item the game graph does not know
-  const r5 = r({ plan: { step: 1, of: 1, now: 'take CoperBar 3 chest:-2,0', next: [] } });
+  const r5 = r({ work: { plan: { step: 1, of: 1, now: 'take CoperBar 3 chest:-2,0', next: [] } } });
   ok(item(observe(input(r5, ctx2), {}), 'b', 'b1')?.status === 'lookup_error' && item(observe(input(r5, ctx2), {}), 'b', 'b1').why === 'unknown_item', 'R5: a misspelt take item is lookup_error unknown_item, not nowhere');
 }
 
@@ -260,7 +271,7 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
     ev(4, 'session_end', 20, { reason: 'left', closed: 1 }, { sess: 'A' }),
     ev(5, 'order', 30, { text: '기지 지켜', was: '받음', now: '미룸' }, { sess: 'A', src: 'llm' }),
   ];
-  const r = s015Report({ trigger: 'periodic', inventory_actions: { bag_slots: [] }, me: { hand: '', tile: '0,0' } });
+  const r = s015Report({ wake: { trigger: 'periodic' }, state: { body: { me: { hand: '', tile: '0,0' }, inventory_actions: { bag_slots: [] } } } });
   const onCtx = makeCtx({ events: evAll, mem: { stationId: [] } });
   // the switch-off index: the same file, the join-end lines left out of ev and given back by filtered() (raw lines, in order)
   const offCtx = makeCtx({ events: evAll, mem: { stationId: [] } });
@@ -294,7 +305,7 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
   const ctxS = makeCtx({ events: evShort, mem: { stationId: [] } });
   const onIdx = new MemIndex(ctxS.dir, null, { joinEnd: true }).refresh();
   const hintS = lastJoinHint({ ev: onIdx.ev, report: {}, nowSec: NOW_UNIX, hostName: 'Luminous' });
-  const r = s015Report({ trigger: 'periodic', inventory_actions: { bag_slots: [] }, me: { hand: '', tile: '0,0' } });
+  const r = s015Report({ wake: { trigger: 'periodic' }, state: { body: { me: { hand: '', tile: '0,0' }, inventory_actions: { bag_slots: [] } } } });
   const prevOf = (L, k) => scene(L, 'c').items.find((x) => x.session === 'prev' && x.key === k);
   ok(hintS.log.given === true && hintS.block.includes('"기지 지켜"') && hintS.block.includes('"나 따라와"'), 'the real hint block carries both short instructions, quoted', hintS.block);
   const Ls = observe({ ...input(r, ctxS), prefetched: hintS.block }, {});
@@ -309,7 +320,7 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
 // ---- 10. incremental per-index state (review R1): fed only the appended events, built again on a rebuild
 {
   const ctx = makeCtx({ events: [ev(1, 'session_start', 0), ev(2, 'order', 10, { text: '나무', was: '받음', now: '따름' }, { src: 'llm' })], mem: { stationId: [] } });
-  const r = s015Report({ trigger: 'periodic', inventory_actions: { bag_slots: [] }, me: { hand: '', tile: '0,0' } });
+  const r = s015Report({ wake: { trigger: 'periodic' }, state: { body: { me: { hand: '', tile: '0,0' }, inventory_actions: { bag_slots: [] } } } });
   const L1 = observe(input(r, ctx), {});
   fs.appendFileSync(path.join(ctx.dir, 'events.jsonl'), ev(3, 'order', 20, { text: '나무', was: '따름', now: '끝남' }, { src: 'llm' }) + '\n');
   ctx.idx.refresh();
@@ -361,7 +372,7 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
     events: ({ kind }) => (kind === 'order' ? [{ kind: 'order', session_id: 'A', committed_sequence: 2, event_id: 2, payload_json: JSON.stringify({ text: '기지 지켜', now: '미룸' }) }] : kind === 'session_start' ? [{ kind: 'session_start', session_id: 'A', committed_sequence: 1, event_id: 1 }] : []),
   }) }) };
   const ctxB = makeCtx({ events: [ev(1, 'session_start', 0)], mem: { chestId: [100], chestXY: [-5, 3], chestOpened: [NOW_UNIX - 10], chestItems: [0, 1630, 3] } });
-  const rB = s015Report({ trigger: 'periodic', inventory_actions: { bag_slots: [] }, me: { hand: '', tile: '0,0' }, plan: { step: 1, of: 1, now: 'take CopperBar 3 chest:-5,3', next: [] } });
+  const rB = s015Report({ wake: { trigger: 'periodic' }, state: { body: { me: { hand: '', tile: '0,0' }, inventory_actions: { bag_slots: [] } }, work: { plan: { step: 1, of: 1, now: 'take CopperBar 3 chest:-5,3', next: [] } } } });
   const LB = observe(input(rB, ctxB), { sqlite: { reader } });
   const b1 = item(LB, 'b', 'b1', (x) => x.src === 'T2');
   ok(LB.db?.committed === 7 && LB.db.boundary_matched === 'unknown' && b1?.sqlite?.status === 'memory' && item(LB, 'b', 'b2').sqlite?.status === 'unsupported', `SQLite beside the files: b1 found there too, b2 unsupported (${JSON.stringify(b1?.sqlite)})`);
@@ -406,7 +417,7 @@ const item = (line, s, id, f = () => true) => (scene(line, s).items || []).find(
 
 // cueA alone: broken armor worn
 {
-  const c = cueA({ trigger: 'gear_broken', inventory_actions: { bag_slots: [], equipment: '착용: head[51]=WoodHelm(변형 0, 부서짐(내구도 0/최대 45) — 장비 효과 없음, 개수 1)' }, me: {} });
+  const c = cueA({ wake: { trigger: 'gear_broken' }, state: { body: { inventory_actions: { bag_slots: [], equipment: '착용: head[51]=WoodHelm(변형 0, 부서짐(내구도 0/최대 45) — 장비 효과 없음, 개수 1)' }, me: {} } } });
   ok(c?.worn_kind === 'armor' && c.slots[0].pct === 0 && c.slots[0].broken === true && c.trigger_gear === true && c.held === false, `broken armor worn: armor, 0%, trigger_gear (${JSON.stringify(c)})`);
 }
 

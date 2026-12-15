@@ -366,6 +366,7 @@ public static partial class AIBrain
     private static bool TryBuildIdleReflex(World server, Entity player, float now, Preparation prepared, AIObservation o,
         List<AICandidate> cands, bool tidyWait)
     {
+        if (AIQuickStack.HoldsReflex) return false;   // a quick stack round is locking or pressing: no reflex swaps the bag under it
         try
         {
             var run = CsRun;

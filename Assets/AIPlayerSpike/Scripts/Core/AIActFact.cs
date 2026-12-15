@@ -296,3 +296,329 @@ public sealed class ActHeldBook<T>
         return _once.Add(key);
     }
 }
+
+public struct FacilityNoPathRef
+{
+    public string WorkKey;
+    public string Where;
+    public (int id, int x, int y) Way;
+    public long ActId;
+
+    public bool HasValue => Way.id > 0 && !string.IsNullOrEmpty(WorkKey) && !string.IsNullOrEmpty(Where);
+}
+
+public readonly struct FailRefEntry
+{
+    public const long MaxSafeJsInt = 9007199254740991L;
+    public static bool IsSafeId(long id) => id > 0 && id <= MaxSafeJsInt;
+
+    public readonly long ActId;
+    public readonly bool IsTile;
+    public readonly bool HasTile;
+    public readonly int X;
+    public readonly int Y;
+    public readonly string Why;
+
+    public FailRefEntry(long actId, bool isTile, int x, int y, string why = "", bool hasTile = true)
+    {
+        ActId = actId;
+        IsTile = isTile;
+        HasTile = isTile && hasTile;
+        X = x;
+        Y = y;
+        Why = why ?? "";
+    }
+}
+
+public static class AIFacilityNoPath
+{
+    public const string JudgedLine = "이 목적지까지 길 없음으로 판정.";
+    public const string StillLiveLine = "이 목적지까지 길 없음 판정이 아직 유효함.";
+
+    public static bool IsFacilityAct(string act)
+        => act == "craft" || act == "smelt.put" || act == "smelt.take"
+            || act == "cook.put" || act == "cook.fill" || act == "cook.take"
+            || act == "store" || act == "take"
+            || act == "maintain.repair" || act == "maintain.upgrade" || act == "maintain.salvage";
+
+    public static bool IsPlaceAct(string act)
+        => act == "store" || act == "take"
+            || act == "maintain.repair" || act == "maintain.upgrade" || act == "maintain.salvage";
+
+    public static bool TryParseWhere(string act, string where, out int x, out int y)
+        => TryParseWhere(act, where, out _, out x, out y);
+
+    public static bool TryParseWhere(string act, string where, out string normalized, out int x, out int y)
+    {
+        normalized = "";
+        x = 0; y = 0;
+        if (!IsFacilityAct(act) || string.IsNullOrEmpty(where)) return false;
+        if (act == "store" || act == "take")
+        {
+            if (!where.StartsWith("chest:", StringComparison.Ordinal)) return false;
+            string rest = where.Substring(6);
+            int at = rest.IndexOf('@');
+            if (at >= 0)
+            {
+                if (at == 0 || !IsIdentSpan(rest, 0, at)) return false;
+                rest = rest.Substring(at + 1);
+            }
+            int comma = rest.IndexOf(',');
+            if (comma <= 0 || comma >= rest.Length - 1 || rest.IndexOf(',', comma + 1) >= 0) return false;
+            if (!int.TryParse(rest.Substring(0, comma), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out x)
+                || !int.TryParse(rest.Substring(comma + 1), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out y))
+                return false;
+            normalized = $"chest:{x},{y}";
+            return true;
+        }
+        string prefix = act.StartsWith("cook.", StringComparison.Ordinal) ? "pot:" : "station:";
+        if (!where.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        int atPos = where.IndexOf('@');
+        if (atPos <= prefix.Length || !IsIdentSpan(where, prefix.Length, atPos - prefix.Length)) return false;
+        if (act == "maintain.repair" || act == "maintain.salvage")
+        {
+            if (where.Substring(prefix.Length, atPos - prefix.Length) != "SalvageAndRepairStation") return false;
+        }
+        else if (act == "maintain.upgrade")
+        {
+            if (where.Substring(prefix.Length, atPos - prefix.Length) != "UpgradeForge") return false;
+        }
+        int cPos = where.IndexOf(',', atPos + 1);
+        if (cPos <= atPos + 1 || cPos >= where.Length - 1 || where.IndexOf(',', cPos + 1) >= 0) return false;
+        if (!int.TryParse(where.Substring(atPos + 1, cPos - atPos - 1), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out x)
+            || !int.TryParse(where.Substring(cPos + 1), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out y))
+            return false;
+        normalized = where;
+        return true;
+    }
+
+    static bool IsIdentSpan(string s, int start, int length)
+    {
+        if (length <= 0) return false;
+        char first = s[start];
+        if (!((first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z'))) return false;
+        for (int i = 1; i < length; i++)
+        {
+            char c = s[start + i];
+            bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    public static string WorkKey(string act, string item, string second, string where)
+    {
+        if (!TryParseWhere(act, where, out string normWhere, out _, out _)) return "";
+        if (act == "store" || act == "take") return $"chest|{normWhere}";
+        if (act == "maintain.repair" || act == "maintain.upgrade" || act == "maintain.salvage") return $"maintain|{normWhere}";
+        string cleanItem = AIActFact.ItemName(item);
+        string cleanSecond = act == "cook.put" ? AIActFact.ItemName(second) : "";
+        if (cleanItem == "" || (act == "cook.put" && cleanSecond == "")) return "";
+        return $"{act}|{cleanItem}|{cleanSecond}|{normWhere}";
+    }
+}
+
+public sealed class FacilityNoPathBook
+{
+    private readonly Dictionary<string, FacilityNoPathRef> _byWork = new Dictionary<string, FacilityNoPathRef>(StringComparer.Ordinal);
+
+    public void Note(string workKey, string where, (int id, int x, int y) way, long actId)
+    {
+        if (string.IsNullOrEmpty(workKey) || string.IsNullOrEmpty(where) || way.id <= 0) return;
+        _byWork[workKey] = new FacilityNoPathRef
+        {
+            WorkKey = workKey,
+            Where = where,
+            Way = way,
+            ActId = actId > 0 ? actId : 0,
+        };
+    }
+
+    public void ClearWhere(string where)
+    {
+        if (string.IsNullOrEmpty(where) || _byWork.Count == 0) return;
+        List<string> remove = null;
+        foreach (var kv in _byWork)
+            if (kv.Value.Where == where) (remove ?? (remove = new List<string>())).Add(kv.Key);
+        if (remove != null)
+            for (int i = 0; i < remove.Count; i++) _byWork.Remove(remove[i]);
+    }
+
+    public void Clear() => _byWork.Clear();
+
+    public void CopyFrom(FacilityNoPathBook src)
+    {
+        _byWork.Clear();
+        if (src == null) return;
+        foreach (var kv in src._byWork) _byWork[kv.Key] = kv.Value;
+    }
+
+    public bool TryGet(string workKey, out FacilityNoPathRef entry)
+    {
+        entry = default;
+        return !string.IsNullOrEmpty(workKey) && _byWork.TryGetValue(workKey, out entry);
+    }
+
+    public bool TryGetLive(string workKey, IReadOnlyList<(int id, int x, int y)> liveNoPaths, out FacilityNoPathRef entry)
+    {
+        entry = default;
+        if (liveNoPaths == null || liveNoPaths.Count == 0 || !TryGet(workKey, out var cur)) return false;
+        if (!ContainsWay(liveNoPaths, cur.Way)) return false;
+        entry = cur;
+        return true;
+    }
+
+    public Dictionary<string, FacilityNoPathRef> SnapshotEntries()
+        => new Dictionary<string, FacilityNoPathRef>(_byWork, StringComparer.Ordinal);
+
+    public static bool ContainsWay(IReadOnlyList<(int id, int x, int y)> liveNoPaths, (int id, int x, int y) way)
+    {
+        if (liveNoPaths == null || way.id <= 0) return false;
+        for (int i = 0; i < liveNoPaths.Count; i++)
+            if (liveNoPaths[i] == way) return true;
+        return false;
+    }
+}
+
+public sealed class FailRefBatchBook
+{
+    private long _nextToken = 1;
+    private string _activeRun;
+    private long _activeToken;
+    private readonly Dictionary<long, List<FailRefEntry>> _batches = new Dictionary<long, List<FailRefEntry>>();
+
+    public long StartRun(string run)
+    {
+        if (string.IsNullOrEmpty(run)) { _activeRun = null; _activeToken = 0; return 0; }
+        if (_activeRun == run && _activeToken > 0) return _activeToken;
+        _activeRun = run;
+        _activeToken = _nextToken++;
+        return _activeToken;
+    }
+
+    public long CurrentToken(string run)
+    {
+        if (string.IsNullOrEmpty(run)) return 0;
+        if (_activeRun == run && _activeToken > 0) return _activeToken;
+        return StartRun(run);
+    }
+
+    public void Record(string run, long actId, bool isTile, int x, int y, string why = "", bool hasTile = true)
+    {
+        if (!FailRefEntry.IsSafeId(actId) || string.IsNullOrEmpty(run)) return;
+        long token = CurrentToken(run);
+        if (token <= 0) return;
+        if (!_batches.TryGetValue(token, out var list)) _batches[token] = list = new List<FailRefEntry>();
+        for (int i = 0; i < list.Count; i++) if (list[i].ActId == actId) return;
+        list.Add(new FailRefEntry(actId, isTile, x, y, why, hasTile));
+    }
+
+    public void EndRun(string run)
+    {
+        if (!string.IsNullOrEmpty(run) && _activeRun == run)
+        {
+            _activeRun = null;
+            _activeToken = 0;
+        }
+    }
+
+    public void Clear()
+    {
+        _activeRun = null;
+        _activeToken = 0;
+        _batches.Clear();
+    }
+
+    public void Prune(HashSet<long> keepTokens)
+    {
+        if (_batches.Count == 0) return;
+        List<long> drop = null;
+        foreach (var kv in _batches)
+        {
+            if (kv.Key == _activeToken) continue;
+            if (keepTokens != null && keepTokens.Contains(kv.Key)) continue;
+            (drop ?? (drop = new List<long>())).Add(kv.Key);
+        }
+        if (drop != null)
+            for (int i = 0; i < drop.Count; i++) _batches.Remove(drop[i]);
+    }
+
+    public Dictionary<long, FailRefEntry[]> SnapshotBatches()
+    {
+        var copy = new Dictionary<long, FailRefEntry[]>(_batches.Count);
+        foreach (var kv in _batches)
+            if (kv.Value != null && kv.Value.Count > 0) copy[kv.Key] = kv.Value.ToArray();
+        return copy;
+    }
+}
+
+public sealed class ReportFailRefSnapshot
+{
+    private readonly long[] _batchTokens;
+    private readonly FailRefEntry[][] _batchEntries;
+    private readonly FacilityNoPathRef[] _liveWorks;
+    private readonly (int id, int x, int y)[] _liveNoPaths;
+
+    public ReportFailRefSnapshot(
+        Dictionary<long, FailRefEntry[]> batches,
+        Dictionary<string, FacilityNoPathRef> liveNoPathByWork,
+        IReadOnlyList<(int id, int x, int y)> liveNoPaths)
+    {
+        if (batches != null && batches.Count > 0)
+        {
+            _batchTokens = new long[batches.Count];
+            _batchEntries = new FailRefEntry[batches.Count][];
+            int idx = 0;
+            foreach (var kv in batches)
+            {
+                _batchTokens[idx] = kv.Key;
+                _batchEntries[idx] = kv.Value;
+                idx++;
+            }
+        }
+        if (liveNoPathByWork != null && liveNoPathByWork.Count > 0)
+        {
+            _liveWorks = new FacilityNoPathRef[liveNoPathByWork.Count];
+            int idx = 0;
+            foreach (var kv in liveNoPathByWork)
+                _liveWorks[idx++] = kv.Value;
+        }
+        if (liveNoPaths != null && liveNoPaths.Count > 0)
+        {
+            _liveNoPaths = new (int id, int x, int y)[liveNoPaths.Count];
+            for (int i = 0; i < liveNoPaths.Count; i++)
+                _liveNoPaths[i] = liveNoPaths[i];
+        }
+    }
+
+    public static bool IsLiveNoPathOf(ReportFailRefSnapshot snapshot, in FacilityNoPathRef entry)
+    {
+        if (snapshot == null || !entry.HasValue) return false;
+        var works = snapshot._liveWorks;
+        var ways = snapshot._liveNoPaths;
+        if (works == null || ways == null || ways.Length == 0) return false;
+        bool matchedWork = false;
+        for (int i = 0; i < works.Length; i++)
+        {
+            var cur = works[i];
+            if (cur.WorkKey == entry.WorkKey && cur.Where == entry.Where && cur.Way == entry.Way && cur.ActId == entry.ActId)
+            {
+                matchedWork = true;
+                break;
+            }
+        }
+        if (!matchedWork) return false;
+        for (int i = 0; i < ways.Length; i++)
+            if (ways[i] == entry.Way) return true;
+        return false;
+    }
+
+    public static FailRefEntry[] BatchEntriesOf(ReportFailRefSnapshot snapshot, long token)
+    {
+        if (snapshot == null || token <= 0 || snapshot._batchTokens == null) return null;
+        var tokens = snapshot._batchTokens;
+        for (int i = 0; i < tokens.Length; i++)
+            if (tokens[i] == token) return snapshot._batchEntries[i];
+        return null;
+    }
+}

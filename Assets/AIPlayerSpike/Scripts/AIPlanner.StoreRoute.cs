@@ -273,7 +273,7 @@ public static partial class AIPlanner
         {
             var dep = AIShare.DeferReturnSteps(server, player, AIPlanRules.IsHostTrigger(S.PlanTrigger), S.Plan.KindOf(st));
             if (dep == null || dep.Count == 0) return st;
-            var ok = dep.FindAll(x => CheckGoal(server, player, x.Do, x.Item, x.Count, x.Where, x.Keep, x.Slot, x.Mode, x.Second, x.MaxCount, x.MaxOrder) == null);
+            var ok = dep.FindAll(x => CheckGoal(server, player, x, x.Count) == null);
             if (ok.Count == 0) { AIPlayerSpikeMod.Log($"STORE-DEFER {AIAgent.Cur.Name}: the role chest steps not put before '{st.Text}': none can start now"); return st; }
             S.Plan.InsertBefore(S.Plan.IndexOf(st), ok, AIPlanShare.Deposit); S._shareWalkDirty = true;
             AIPlayerSpikeMod.Log($"PLAN {AIAgent.Cur.Name}: inserted by=code:deposit before '{st.Text}' (the bag is full while carrying — D-S1): {string.Join(" → ", ok.ConvertAll(x => x.Text))}");

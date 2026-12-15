@@ -6,6 +6,19 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { parsePrompt, splitPromptParts } from './facts.mjs';
+import { toCanonicalFlat } from './report-shape.mjs';
+
+const canonRep = (report) => (report && typeof report === 'object' ? toCanonicalFlat(report).flat : null);
+const triggerOf = (row, report) => row?.trigger ?? canonRep(report)?.trigger ?? null;
+const hasBlockedStepEnd = (nextReport, rawNextReport = null) => {
+  const nr = canonRep(nextReport);
+  if (/^막힘/.test(String(nr?.why_ended || ''))) return true;
+  const raw = rawNextReport || nextReport;
+  if (Array.isArray(raw?.timeline)) {
+    return raw.timeline.some((it) => it && typeof it === 'object' && it.kind === 'step_end' && (it.outcome === 'blocked' || it.outcome === '막힘'));
+  }
+  return false;
+};
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const BRIEF_FILE = path.join(HERE, 'sample-reader-brief.md');
@@ -40,9 +53,13 @@ export const MAPPED_CHUNK_RULES = {
   'b.avoid': ({ ans }) => ans?.avoid != null,
   'b.base': ({ ans }) => ans?.base != null,
   'b.problem': ({ ans }) => ans?.problem != null,
-  'b.r.problem': ({ ans, row }) => ans?.problem != null || ['fight_end', 'goal_stalled'].includes(row?.trigger),
-  'b.r.stalled': ({ ans, row, nextReport }) => ['goal_stalled', 'plan_step_failed', 'retry', 'action_replan'].includes(row?.trigger) && (ans?.decision === 'keep' || /^막힘/.test(String(nextReport?.why_ended || '')) || Boolean(nextReport?.last_answer_rejected)),
-  'b.r.periodic': ({ ans, row }) => row?.trigger === 'periodic' && ans?.decision === 'set',
+  'b.r.problem': ({ ans, row, report }) => ans?.problem != null || ['fight_end', 'goal_stalled'].includes(triggerOf(row, report)),
+  'b.r.stalled': ({ ans, row, report, nextReport, rawNextReport }) => {
+    const nr = canonRep(nextReport);
+    return ['goal_stalled', 'plan_step_failed', 'retry', 'action_replan'].includes(triggerOf(row, report))
+      && (ans?.decision === 'keep' || hasBlockedStepEnd(nextReport, rawNextReport) || Boolean(nr?.last_answer_rejected));
+  },
+  'b.r.periodic': ({ ans, row, report }) => triggerOf(row, report) === 'periodic' && ans?.decision === 'set',
   'b.recall': ({ row }) => (row?.rounds || 0) > 0,
   'b.r.share': ({ ans }) => {
     const isShare = (s) => ['take', 'store'].includes(s?.do) && String(s?.where || '').includes('base');
@@ -81,7 +98,7 @@ function indexPrompts(promptsDir) {
     }
     if (key) {
       const parsed = parsePrompt(text);
-      byKey.set(key, { file: f, fullPath: full, text, report: parsed?.report || null });
+      byKey.set(key, { file: f, fullPath: full, text, report: canonRep(parsed?.report), rawReport: parsed?.report || null });
     }
   }
   return byKey;
@@ -130,7 +147,7 @@ export function extractMisread({
       if (p) matched_prompts++;
       else missing_prompt_ids.push(id);
     }
-    const item = { id, row, seq: idx, skipped: isSkipped, prompt: p, report: p?.report || null, ans: row.answer || null };
+    const item = { id, row, seq: idx, skipped: isSkipped, prompt: p, report: p?.report || null, rawReport: p?.rawReport || null, ans: row.answer || null };
     if (!byMemberAll.has(row.member)) byMemberAll.set(row.member, []);
     byMemberAll.get(row.member).push(item);
     if (!isSkipped) {
@@ -154,7 +171,7 @@ export function extractMisread({
         id: item.id,
         member: item.row.member,
         report_id: item.row.report_id,
-        trigger: item.row.trigger || null,
+        trigger: item.row.trigger || item.report?.trigger || null,
         prompt_file: item.prompt?.file || null,
         branches: [],
         dropped_chunks: [],
@@ -232,7 +249,7 @@ export function extractMisread({
       for (const ch of dropped) {
         const fn = MAPPED_CHUNK_RULES[ch];
         if (!fn) continue;
-        if (fn({ ans: item.ans, row: item.row, report: item.report, nextReport })) matchedChunks.push(ch);
+        if (fn({ ans: item.ans, row: item.row, report: item.report, nextReport, rawNextReport: next?.rawReport || null })) matchedChunks.push(ch);
       }
       if (matchedChunks.length) {
         branches.dropped_chunk_f1_3.matched++;

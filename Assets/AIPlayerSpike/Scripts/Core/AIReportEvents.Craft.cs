@@ -81,7 +81,7 @@ public sealed class CraftK1PutBackPayload : IEventPayload
     }
 
     public static string RenderEventLine(CraftK1PutBackPayload p)
-        => p == null ? "" : $"먼저 하던 뒤 단계 '{p.StepRef.Text}'가 {(p.ByBudget ? "오래 걸려" : "막혀")}({AIReportEvents.TrimSurrogateSafe(RenderFullWhy(p), 60)}) 원래 차례로 되돌리고 꺼내기로 돌아옴";
+        => p == null ? "" : $"먼저 하던 뒤 단계 '{p.StepRef.Text}'가 {(p.ByBudget ? "오래 걸려" : "막혀")}({AIJoinEnd.Cut(RenderFullWhy(p), 60)}) 원래 차례로 되돌리고 꺼내기로 돌아옴";
 
     public string FormatFullWhy() => RenderFullWhy(this);
 
@@ -581,13 +581,6 @@ public sealed partial class EventRecord
 
 public static partial class AIReportEvents
 {
-    internal static string TrimSurrogateSafe(string s, int n)
-    {
-        if (string.IsNullOrEmpty(s) || s.Length <= n) return s ?? "";
-        if (n > 0 && char.IsHighSurrogate(s[n - 1])) n--;
-        return s.Substring(0, n) + "…";
-    }
-
     private static string RenderCraftSmeltEvent(EventRecord ev)
     {
         switch ((CraftSmeltEventKind)ev.SubKind)

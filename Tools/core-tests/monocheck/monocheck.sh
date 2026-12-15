@@ -19,6 +19,6 @@ cd "$ROOT" || exit 1   # The compiler response files use repository-relative sou
   -r:"$(cygpath -w "$OUT/Unity.Mathematics.dll")" -r:"$(cygpath -w "$M/lib/mono/4.5/Facades/netstandard.dll")" \
   "$(cygpath -w "$ROOT/Tools/core-tests/monocheck/MonoCheck.cs")" "$(cygpath -w "$CORE/AIWTextCache.cs")" \
   "$(cygpath -w "$ROOT/Tools/core-tests/monocheck/FreezeCheck.cs")" "$(cygpath -w "$SCRIPTS/AIWText.cs")" \
-  "$(cygpath -w "$CORE/AISceneJson.cs")" "$(cygpath -w "$CORE/AIFmt.cs")" "$(cygpath -w "$CORE/AIWStateParts.cs")" \
+  "$(cygpath -w "$CORE/AISceneJson.cs")" "$(cygpath -w "$CORE/AIFmt.cs")" "$(cygpath -w "$CORE/AIWStateParts.cs")" "$(cygpath -w "$CORE/AIChoiceHead.cs")" \
   "$(cygpath -w "$ROOT/Tools/core-tests/monocheck/GameFactsCheck.cs")" "$(cygpath -w "$CORE/AIGameFacts.cs")" "$(cygpath -w "$CORE/AIGameFactsData.cs")" "$(cygpath -w "$ROOT/Tools/core-tests/monocheck/RecWriterCheck.cs")" "$(cygpath -w "$CORE/AIRecordWriter.cs")" "$(cygpath -w "$CORE/AIBuildProbe.cs")" "$(cygpath -w "$ROOT/Tools/core-tests/monocheck/MemDbCheck.cs")" @Tools/core-tests/monocheck/memdb.rsp || { echo "MONOCHECK FAILED: compile"; exit 1; }
 MONO_PATH="$(cygpath -w "$M/lib/mono/unityjit-win32")" "$M/bin/mono.exe" "$(cygpath -w "$OUT/mc.exe")"

@@ -81,6 +81,9 @@ public enum ObjectID
     WoodSword = 51,
     CopperHelm = 52,
     ScrapPart = 53,
+    BossLarva = 3003,
+    LarvaHiveBoss = 3005,
+    SlimeBoss = 3020,
 }
 
 public enum ObjectType { NonUsable, MiningPick, MeleeWeapon, Helm, BreastArmor, PantsArmor }
@@ -125,7 +128,7 @@ public static class AIPlayerSpikeMod
 
 public static partial class AISmelt
 {
-    public sealed class Live { public Entity entity; }
+    public sealed class Live { public Entity entity; public bool readOk = true; }
     public sealed class Known
     {
         public string key = "";
@@ -133,6 +136,9 @@ public static partial class AISmelt
         public int2 tile;
         public Live live;
         public SmeltView view;
+        public bool inBase;
+        public BoardStation baseState;
+        public bool freshRead;
     }
 
     public sealed class State
@@ -369,11 +375,33 @@ public static class AIMemory
 {
     public sealed class Station { public ObjectID id; public int2 tile; public long seenUnix; }
     public sealed class Ore { public ObjectID ore; public long seenUnix; }
+    public sealed class Boss { public ObjectID id; public int2 tile; public long seenUnix; }
     public static int LoadCalls;
     public static List<(int2 p, Ore ore)> Ores = new List<(int2, Ore)>();
+    public static List<Boss> RememberedBosses = new List<Boss>();
     public static void Load() { LoadCalls++; }
     public static IEnumerable<(int2, Ore)> AllOres() => Ores;
     public static IEnumerable<Station> AllStations() => Array.Empty<Station>();
+    public static IEnumerable<Boss> GetRememberedBosses() => RememberedBosses;
+}
+
+public static class AICombatBossRead
+{
+    public struct ActiveBossMarker
+    {
+        public ObjectID BossId;
+        public float3 Pos;
+    }
+
+    public static List<ActiveBossMarker> ActiveMarkers = new List<ActiveBossMarker>();
+    public static int CollectCalls;
+
+    public static void CollectActiveBossMarkers(World server, List<ActiveBossMarker> dst)
+    {
+        CollectCalls++;
+        if (dst == null) return;
+        dst.AddRange(ActiveMarkers);
+    }
 }
 
 public static class AIBasePlanPlace
@@ -430,10 +458,16 @@ public sealed class SeenPlayer
 internal sealed class ReportFacts
 {
     public List<(int id, int x, int y)> NoPathLive;
+    public PeerBaseLivePayload PeerBaseLive;
+    public ReportFailRefSnapshot FailRefs;
     public long Unix;
     public AIObservation O = new AIObservation();
+    public bool HostInWorld = true;
     public float3 Host;
+    public string HostName = "";
     public List<string> Gather = new List<string>();
+    public List<PlaceBossFact> BossPlaces;
+    public List<string> HuntTargets = new List<string>();
     public List<SmeltAlertEvent> SmeltAlertEvents;
     public FindEventFacts FindAlertFacts;
     public List<OverlapAlertEvent> OverlapAlertEvents;
@@ -451,6 +485,7 @@ internal sealed class ReportFacts
     public CookFacts CookSnap;
     public List<SmeltCanDoStationFact> SmeltCanDoFacts;
     public List<SmeltStationFact> SmeltStationFacts;
+    public Dictionary<string, SmeltUsablePair> SmeltUsable;
     public List<AICook.PotMem> KnownPots;
     public List<AIMemory.Station> MemoryStations;
     public List<(string id, bool main, int x, int y, long unix, string by)> WorldBases;
@@ -503,7 +538,8 @@ public static class AIBrain
             ? new ExecutionObsFact(ExecutionObsResult.Reason, ExecutionObsResult.SkillName, ExecutionObsResult.Key, ExecutionObsResult.IsLifeResult,
                 ExecutionObsResult.GoalRev, ExecutionObsResult.GoalRef, ExecutionObsResult.Run, ExecutionObsResult.Unix,
                 ExecutionObsResult.CurrentGoalRev, ExecutionObsResult.ActiveGoalRev, ExecutionObsResult.ActiveGoalRef,
-                ExecutionObsResult.ActiveRun, ExecutionObsResult.ActiveSkillName, ExecutionObsResult.ActiveObservations, dig)
+                ExecutionObsResult.ActiveRun, ExecutionObsResult.ActiveSkillName, ExecutionObsResult.ActiveObservations, dig,
+                ExecutionObsResult.TimelineSeq, ExecutionObsResult.ObsSeq)
             : new ExecutionObsFact("", "", "", false, -1, StepRefFact.None, 0, 0, 0, -1, StepRefFact.None, 0, "", null, dig);
     internal static CraftPrepFacts PeekPrepFacts(bool activePlanOwnsGoal, IReadOnlyDictionary<string, int> planShortCurrentMissing)
         => PrepFactsResult != null

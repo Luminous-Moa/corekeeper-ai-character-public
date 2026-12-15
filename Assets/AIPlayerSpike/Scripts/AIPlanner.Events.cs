@@ -12,7 +12,8 @@ public static partial class AIPlanner
         if (draft == null || !AIPlanRules.EventKept(Watching, force)) return 0;
         long unix = draft.Unix > 0 ? draft.Unix : UnixNow;
         int goalRev = preserveGoalRev ? draft.GoalRev : (draft.GoalRev > 0 ? draft.GoalRev : AIBrain.GoalRevision);
-        if (unix != draft.Unix || goalRev != draft.GoalRev) draft = draft.WithTiming(unix, goalRev);
+        long timelineSeq = draft.TimelineSeq > 0 ? draft.TimelineSeq : AITimelineSeq.Next();
+        if (unix != draft.Unix || goalRev != draft.GoalRev || timelineSeq != draft.TimelineSeq) draft = draft.WithTiming(unix, goalRev, timelineSeq);
         long seq = S.Events.Add(draft);
         if (seq > 0) AIPlayerSpikeMod.Log($"PLANNER: event #{seq} {draft.Kind}/{draft.SubKind} force={(force ? 1 : 0)}");
         return seq;
@@ -27,11 +28,41 @@ public static partial class AIPlanner
     {
         S.Events.Clear(resetSeq);
         S.ChestHostEvent = false;
+        S.LastAnsweredTimelineSeq = AITimelineSeq.Current();
+        S.EndedInInterval.Clear();
+        S._fullRejected = null;
     }
 
-    internal static void AddExecutionObservation(string text, int goalRev, int run, bool isGoalCondition = false)
+    internal static void SetFullRejected(string reason, int reportId)
     {
-        long seq = AddEventRecord(EventRecord.ExecObserved(text, goalRev, isGoalCondition, UnixNow), force: false, preserveGoalRev: true);
+        if (string.IsNullOrEmpty(reason)) { S._fullRejected = null; return; }
+        S._fullRejected = new RejectedAnswerFact
+        {
+            Unix = UnixNow,
+            ReportId = reportId,
+            TimelineSeq = AITimelineSeq.Next(),
+            Reason = reason,
+        };
+    }
+
+    internal static void NotePartialReject(string why)
+    {
+        if (string.IsNullOrEmpty(why)) return;
+        if (S._ansPartialRejects != null)
+        {
+            S._ansPartialRejects.Add(why);
+            return;
+        }
+        if (S.LastDecision != null)
+        {
+            if (S.LastDecision.PartialRejects == null) S.LastDecision.PartialRejects = new List<string>();
+            S.LastDecision.PartialRejects.Add(why);
+        }
+    }
+
+    internal static void AddExecutionObservation(string text, int goalRev, int run, bool isGoalCondition = false, long obsSeq = 0)
+    {
+        long seq = AddEventRecord(EventRecord.ExecObserved(text, goalRev, isGoalCondition, UnixNow, obsSeq: obsSeq, timelineSeq: obsSeq), force: false, preserveGoalRev: true);
         if (seq > 0)
         {
             string head = string.IsNullOrEmpty(text) ? "" : (text.Length > 80 ? text.Substring(0, 80) : text);
@@ -60,7 +91,8 @@ public static partial class AIPlanner
             f?.TakenEvents,
             S.Events.LatestResultSeq,
             S.LastDecision?.Report ?? 0,
-            f?.TakenFailures);
+            f?.TakenFailures,
+            f?.FailRefs);
         List<int> pinSeqs = null;
         if (f != null && f.Slim)
         {

@@ -110,8 +110,14 @@ public static partial class AIInventoryMenu
         var memory = Memory(frame); if (memory == null) return null;
         string at = Where(frame);
         int routeSteps = 0;
-        string route = _probeNoRoute ? "" : AIInventory.ErrandRoute(world, player, memory, out routeSteps);
-        if (!_probeNoRoute && routeSteps < 0) return null;
+        string route = "";
+        if (!_probeNoRoute)
+        {
+            ChestApproachRoute(world, player, memory, out int approachSteps);
+            if (approachSteps < 0) return null;
+            route = AIInventory.ErrandRoute(world, player, memory, out routeSteps);
+            if (routeSteps < 0) return null;
+        }
         string label; int from = -1; ContainedObjectsBuffer source = default; int variation = -1;
         switch (mode)
         {
@@ -463,14 +469,13 @@ public static partial class AIInventoryMenu
         var frame = new AIInventoryMenuFrame { hasChest = true, chestId = memory.id, chestTile = memory.tile, slot = carried.slot, before = carried.value };
         var leaf = ErrandLeaf(world, player, frame, "errand_store", item, count);
         if (leaf == null || leaf.key == currentKey) return null;
-        leaf.desc = "대기 중 맡기기(가방의 남의 몫을 기지 공용 상자로) — " + leaf.desc;
         return leaf;
     }
     // 상자분류정리 K7 (design 5-1): the sort's take — IdleStoreRow's take form, the chest's take errand with no goal (a goal would raise the goal
     // revision, 4-0), out of a base chest I know (AIBase.KnownChests: the table's), no more than it was seen holding and than I may take
     // (ShareTakeCap: others' plan shares stay where they are). null: no such chest, no way, none there, none I may take. 안 쓰는 물건 정리 X7b (5-2):
     // slot · variation · dur — a marked piece's chest slot and the three (default -1: by name, as before)
-    internal static AICandidate IdleTakeRow(World world, Entity player, AIObservation observation, ObjectID item, int want, string where, string currentKey, int slot = -1, int variation = -1, int dur = -1, string customHead = null)
+    internal static AICandidate IdleTakeRow(World world, Entity player, AIObservation observation, ObjectID item, int want, string where, string currentKey, int slot = -1, int variation = -1, int dur = -1)
     {
         if (item == ObjectID.None || want <= 0 || !AIPlanCode.TileOf(where, out int cx, out int cy)) return null;
         if (!Readable(world, player)) return null;
@@ -480,7 +485,6 @@ public static partial class AIInventoryMenu
         var frame = new AIInventoryMenuFrame { hasChest = true, chestId = memory.id, chestTile = memory.tile, errandSlot = slot, errandVariation = variation, errandDur = dur };
         var leaf = ErrandLeaf(world, player, frame, "errand_take", item, count);
         if (leaf == null || leaf.key == currentKey) return null;
-        leaf.desc = (customHead ?? "대기 중 정리(제자리 아닌 물건을 용도 상자로 옮기려고 꺼냄) — ") + leaf.desc;
         return leaf;
     }
     // Checks whether an out-of-view chest memory confirms no room for storing an item (respecting stack merges and confirmed tables).

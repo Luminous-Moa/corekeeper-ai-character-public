@@ -1,6 +1,6 @@
 using Unity.Entities;
 
-public class MaintenanceStationSkill : ProbeSkill { public MaintenanceStationSkill(string key = "maintain:test") : base(key) { } }
+public class MaintenanceStationSkill : ProbeSkill { public long PendingRun; public MaintenanceStationSkill(string key = "maintain:test") : base(key) { } }
 public sealed class SalvageSkill : MaintenanceStationSkill { public SalvageSkill(string key = "maintain:salvage") : base(key) { } }
 public sealed class SalvageReturnSkill : MaintenanceStationSkill { public SalvageReturnSkill(string key = "maintain:salvage_return") : base(key) { } }
 

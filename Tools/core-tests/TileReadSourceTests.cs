@@ -38,15 +38,18 @@ public static class TileReadSourceTests
         string tunBatch = NoProgressTests.Src("AITunnel.Batch.cs").Replace("\r\n", "\n");
         string bench = File.ReadAllText(Path.Combine(Repo.Root, "Tools", "core-tests", "monocheck", "TileReadBench.cs")).Replace("\r\n", "\n");
 
-        // ---- PlanBatch.ReadFact (the search's and the end validation's tile facts)
-        string fact = Body(tunBatch, "private TileFact ReadFact(int2 t, HashSet<int2> blocked, bool cached, byte? mapped = null, byte? mappedWhy = null)", "\n        }\n");
-        Program.Check(fact.Length > 0 && Count(fact, "tr.Read(") == 1 && Count(fact, "tr.Read(t, out var cell);") == 1
-            && !fact.Contains("tr.Layers(") && !fact.Contains("tr.HasWall(") && !fact.Contains("tr.Walkable(") && !fact.Contains("tr.Top("),
-            "TR3a. ReadFact reads its cell once (tr.Read(t, out var cell)); no Layers / HasWall / Walkable / Top of its own");
-        Program.Check(InOrder(fact, "if (!f.Known) return f;", "tr.Read(t, out var cell);", "f.Wall = cell.HasWall;", "if (f.Wall)", "var w = cell.Wall;",
-                "f.Tileset = w.tileset;", "return f;", "f.Walkable = cell.Walkable;", "if (!f.Walkable)", "if (cell.HasRoot)", "var layer = cell.Root;",
-                "f.Break = PathBreak.RootTile; f.Tileset = layer.tileset;", "return f;"),
-            "TR3b. ReadFact: the wall first (the last wall's tileset, then return), then the walkable top, the first big root only when not walkable");
+        // ---- PlanBatch.ReadFact (in-view live read vs out-of-view memory-only path)
+        string fact = Body(tunBatch, "private TileFact ReadFact(int2 t, HashSet<int2> blocked, TileFact? validated = null)", "\n        }\n");
+        string seenPart = Body(fact, "if (f.Seen)\n            {", "\n            }\n");
+        int seenEnd = fact.IndexOf("\n            }\n", StringComparison.Ordinal);
+        string oovPart = seenEnd >= 0 ? fact.Substring(seenEnd) : "";
+        Program.Check(fact.Length > 0 && Count(fact, "tr.Read(") == 1 && Count(seenPart, "tr.Read(t, out var cell);") == 1
+            && !oovPart.Contains("tr.Read(") && !fact.Contains("tr.Layers(") && !fact.Contains("tr.HasWall(") && !fact.Contains("tr.Walkable(") && !fact.Contains("tr.Top("),
+            "TR3a. ReadFact calls tr.Read once inside if (f.Seen) only; out-of-view branch makes 0 tr.Read calls");
+        Program.Check(InOrder(seenPart, "tr.Read(t, out var cell);", "if (cell.HasWall)", "PopulateWallFact(ref f, cell.Wall.tileset);",
+                "return f;", "f.Walkable = cell.Walkable;", "if (!f.Walkable)", "if (cell.HasRoot)", "PopulateRootFact(ref f, cell.Root.tileset);", "return f;")
+            && oovPart.Contains("AITravel.TryGetObservedTile(t, out var obs)"),
+            "TR3b. ReadFact in-view reads wall -> walkable -> root/fill; out-of-view builds TileFact from AITravel.TryGetObservedTile");
         // ---- FrontierJob (shares PlanBatch.ForFrontier / ReadFact / CostOf; zero AIWayLayer references)
         string tunJob = NoProgressTests.Src("AITunnel.Job.cs").Replace("\r\n", "\n");
         int fj = tun.IndexOf("public FrontierJob(World server, Entity player, Func<int2, ObjectID, bool> closeWall, bool allowEdge, int maxFills = MoveRunParams.DefaultDigBlindMaxFills, int fillSig = 0, FillCaps existingFillCaps = null, bool unlimitedWalls = false)", StringComparison.Ordinal);
@@ -67,5 +70,33 @@ public static class TileReadSourceTests
             "TR3d. the bench's ReadFact copy: the same order (one Read, wall and return, walkable, the first root when not walkable)");
         Program.Check(InOrder(bCost, "#if NEWREADER", "tr.Read(t, out var cell);", "if (cell.HasWall) return 100 + cell.Wall.tileset;", "return cell.Walkable ? 1 : -1;") && Count(bCost, "tr.Read(") == 1,
             "TR3e. the bench's FrontierTiles copy: one Read, wall by its tileset, then walkable");
+
+        // ---- TR3f: Static audit of all out-of-view tr.Read removal sites and LayerSig visibility guard
+        string exp = NoProgressTests.Src("AIBrain.Candidates.Explore.cs").Replace("\r\n", "\n");
+        string pol = NoProgressTests.Src("AIWayLayer.Policy.cs").Replace("\r\n", "\n");
+        string wmem = NoProgressTests.Src("AIWayLayer.Memory.cs").Replace("\r\n", "\n");
+        string hc = NoProgressTests.Src("AIHomeCost.cs").Replace("\r\n", "\n");
+        string tsk = NoProgressTests.Src("AITunnelSkill.cs").Replace("\r\n", "\n");
+        string fcg = NoProgressTests.Src("AIFillCrossGame.cs").Replace("\r\n", "\n");
+        string share = NoProgressTests.Src("AIPlanner.Share.cs").Replace("\r\n", "\n");
+        string hcMap = Body(hc, "internal static int Map(int2 t)", "\n    }\n");
+        string nearWalls = Body(fcg, "public static Dictionary<string, int> NearWalls(int x, int y)", "\n    }\n");
+        string layerSig = Body(wmem, "static long LayerSig(bool bodyKnown, int x, int y)", "\n        }\n");
+        string trapCell = Body(pol, "private static bool CanPassTrappedCell(", "\n    }\n");
+        string stepOf = Body(exp, "Func<AITravelRules.Cell, AIExploreJudge.DigStep> stepOf = c =>", "\n            };");
+        Program.Check(
+            hcMap.Length > 0 && !hcMap.Contains("tr.Read") && hcMap.Contains("AITravel.TryGetObservedTile(t, out var obs)")
+            && InOrder(hcMap, "if (obs.WaterOverGround) return -1;", "AIEdge.PassDoorTile(t)")
+            && InOrder(oovPart, "if (waterOverGround)", "if (why == AIMapWhy.Wall)", "bool passDoor = AIEdge.PassDoorTile(t);")
+            && nearWalls.Length > 0 && !nearWalls.Contains("tr.Read") && !nearWalls.Contains("new AITileReader") && nearWalls.Contains("AITravel.TryGetObservedTile")
+            && InOrder(share, "AITravel.ObserveView(server, player, true);", "AIFillCrossGame.NearWalls(dx, dy)")
+            && !tsk.Contains("KindAt(") && tsk.Contains("_kindFails.AnyOff && _kindFails.Off(k)") && tunJob.Contains("banFill(t, f.Fill)")
+            && tsk.Contains("AIVision.CanSee(pos, p.path[i]) ? tr.HasWall(p.path[i], out _, out _, out _) : AITravel.MapWhy(p.path[i]) == AIMapWhy.Wall")
+            && exp.Contains("bool isWall = AIVision.CanSee(o.pos, f.t)") && exp.Contains("AITravel.MapWhy(f.t) == AIMapWhy.Wall")
+            && stepOf.Contains("if (AIVision.CanSee(o.pos, t))") && stepOf.Contains("AITravel.TryGetObservedTile(t, out var obs)")
+            && trapCell.Contains("bool seen = AIVision.CanSee(pos, (float2)t, halfView);") && trapCell.IndexOf("bool seen =", StringComparison.Ordinal) < trapCell.IndexOf("tr.Read(", StringComparison.Ordinal)
+            && trapCell.Contains("AITravel.TryGetObservedTile(t, out var obs)")
+            && layerSig.Length > 0 && InOrder(layerSig, "if (!bodyKnown) return 0;", "if (!AIVision.CanSee(me, p)) return 0;", "new AITileReader(server).Read("),
+            "TR3f. all navigation/explore consumers and LayerSig guard tr.Read with AIVision.CanSee, and ReadFact/AIHomeCost check terrain before PassDoorTile");
     }
 }

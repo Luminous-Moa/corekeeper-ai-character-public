@@ -197,7 +197,7 @@ public static class AICombatFacts
         if (ma != null) { if (ma.damage.HasValue) i.Data = ma.damage.Value; }
         else if (AICombatCommit.Takes(kind)) { var ca = gm.attacks.Find(x => x.kind == "charge"); i.Data = AICombatCommit.ChargeDataDamage(ca != null ? ca.damage : null); }
         i.KindData = KindOneHit(gm, out i.KindDataKind);
-        i.CapWindow = AICombatCommit.Takes(kind);
+        i.CapWindow = AICombatCommit.HasCapWindow(kind);
         i.Boss = gm.isBoss == true;
         i.RangedKind = KindRangeMax(gm) > 0f || gm.attacks.Exists(x => x.kind == "range");   // e96808fd 실기 결함 1
         i.BurnShot = BurnShotKind(gm);

@@ -73,7 +73,7 @@ public static partial class AIVitals
         if (f.FightTally != null)
             foreach (var kv in f.FightTally) v.FightTally[kv.Key] = (kv.Value.fights, kv.Value.downs);
 
-        var slicedFights = AIFightLog.Slice(f.FightRecords, f.FightsNowT, f.Slim, out int fightsMore);
+        var slicedFights = AIFightLog.Slice(f.FightRecords, f.FightsNowT, f.Slim, out int fightsMore, preserveAfterSeq: f.LastAnsweredTimelineSeq);
         v.FightsMore = fightsMore;
         foreach (var rec in slicedFights)
         {
@@ -84,6 +84,7 @@ public static partial class AIVitals
             {
                 Id = rec.Id,
                 Unix = rec.Unix,
+                TimelineSeq = rec.TimelineSeq,
                 At = rec.At,
                 Secs = rec.Secs,
                 AgoSeconds = (int)(f.FightsNowT - rec.At),
@@ -101,7 +102,7 @@ public static partial class AIVitals
         int downsMore = 0;
         var downEntries = f.DownEntries ?? new List<DownEntry>();
         var keptDowns = !f.Slim ? downEntries
-            : (f.NowUtc != default ? AIReportSlim.Downs(downEntries, f.Now, f.NowUtc, out downsMore) : AIReportSlim.Downs(downEntries, f.Now, out downsMore));
+            : (f.NowUtc != default ? AIReportSlim.Downs(downEntries, f.Now, f.NowUtc, out downsMore, preserveAfterSeq: f.LastAnsweredTimelineSeq) : AIReportSlim.Downs(downEntries, f.Now, new DateTimeOffset(DateTime.SpecifyKind(f.Now, DateTimeKind.Local)), out downsMore, preserveAfterSeq: f.LastAnsweredTimelineSeq));
         v.DownsMore = downsMore;
         foreach (var d in keptDowns)
         {
@@ -110,6 +111,8 @@ public static partial class AIVitals
             {
                 Id = d.Id,
                 Unix = d.Unix,
+                HasExactUnix = d.HasExactUnix,
+                TimelineSeq = d.TimelineSeq,
                 WallText = d.WallText ?? "",
                 DisplayWallToken = d.DisplayWallToken ?? "",
                 HasSpot = d.HasSpot,
@@ -119,12 +122,13 @@ public static partial class AIVitals
                 SpotZText = d.SpotZText ?? "",
                 CauseText = d.CauseText ?? "",
                 Killer = d.Killer ?? "",
+                GoalText = d.GoalText ?? "",
                 Enemies = d.Enemies != null ? new List<string>(d.Enemies) : new List<string>(),
                 ReportLine = d.ReportLine ?? "",
             });
         }
 
-        v.Losses.AddRange(DownLossFact.CaptureAll(S.Losses, f.NowT));
+        v.Losses.AddRange(DownLossFact.CaptureAll(S.Losses, f.NowT, f.Unix));
 
         foreach (var a in S.Asks)
         {

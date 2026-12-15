@@ -26,8 +26,8 @@ public static class UpperPlanFixTests
         // running), not "every hold defer / drop goes on"; and the host_said "order is required" rule says what an order-less
         // hold does (ApplyHold: HoldPutsOff -> 미룸), so the two sentences agree
         Program.Check(!brief.Contains("keep이나 hold에 쓴 defer·drop은 그 지시만 미루거나 포기하고, 그 전부터 하던 목표·계획은 이어 간다")
-            && brief.Contains("hold에 쓴 defer·drop은 그 지시(host_order)가 아직 받음(새로 받은 지시)이고 그 전부터 하던 목표·계획이 있을 때 그 지시 하나를 미루거나 포기하고 하던 일을 이어 간다. 그 밖의 hold는 하던 목표·계획을 내려놓는다")
-            && brief.Contains("**trigger가 host_said면 반드시 쓴다**(order를 생략하면 그 지시는 받음 그대로 남는다. hold는 예외다: order를 생략한 hold는 그 지시를 미룸으로 바꾸므로")
+            && brief.Contains("hold에 쓴 defer·drop은 그 지시(active인 최신 지시)가 아직 받음(새로 받은 지시)이고 그 전부터 하던 목표·계획이 있을 때 그 지시 하나를 미루거나 포기하고 하던 일을 이어 간다. 그 밖의 hold는 하던 목표·계획을 내려놓는다")
+            && brief.Contains("**wake.trigger가 host_said면 반드시 쓴다**(order를 생략하면 그 지시는 받음 그대로 남는다. hold는 예외다: order를 생략한 hold는 그 지시를 미룸으로 바꾸므로")
             && AIPlanRules.HoldPutsOff(null) && AIPlanRules.HoldPutsOff("") && !AIPlanRules.HoldPutsOff("follow"),
             "S1: the brief's hold + defer / drop sentence has the code's condition, and the order-less hold is stated as the exception to 'order required'");
 

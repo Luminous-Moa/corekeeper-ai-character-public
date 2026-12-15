@@ -37,7 +37,7 @@ public static class ListStallFlowTests
         }
         bool NoListReport() => AIPlanner.Replans == 0 && AIPlanner.EndReports == 0 && !AIPlanner.Pending
             && AIPlanner.PendingEventRecordsForTest().Count == 0 && AIPlanner.InFlightEventRecordsForTest().Count == 0;
-        bool NoNav(List<AICandidate> c) => !c.Exists(x => x.kind == "expedition_nav" || (x.desc ?? "").Contains("목록"));
+        bool NoNav(List<AICandidate> c) => !c.Exists(x => x.kind == "expedition_nav");
         var first = Build();
         check(last.IsExcluded("remember:43,42") && !last.IsExcluded("frontier:-113,95") && AIExpedition.PlanCached("remember:43,42") && planned == 1
             && first.Count == 0 && NoNav(first) && NoListReport(),
@@ -45,7 +45,7 @@ public static class ListStallFlowTests
         for (int i = 0; i < 4; i++) { var again = Build(); if (!NoNav(again) || again.Count != 0) planned = -100; }
         check(planned == 1 && last.IsExcluded("remember:43,42") && NoListReport(),
             "고칠 것 2: builds with nothing new plan the same dead end no more, keep it out and choose nothing again (no upper event)");
-        var body = new AICandidate { kind = "mine", key = "dirt", itemId = ObjectID.WallDirtBlock, desc = "흙벽 캐기" };
+        var body = new AICandidate { kind = "mine", key = "dirt", itemId = ObjectID.WallDirtBlock };
         AIBrain.ApplyCandidate(body, 1);
         Build();
         check(planned == 1 && last.IsExcluded("remember:43,42") && NoListReport(), "a body action does not bring the dead end back and reports nothing");
@@ -65,7 +65,7 @@ public static class ListStallFlowTests
         // A dead goal way left out must not hide the actual direct work row.
         Harness.Reset(); AIBody.PosValue = new float3(); Time.realtimeSinceStartup = 0; deadOre = true;
         AIGoals.SetGoal(w, p, GoalKind.Gather, ObjectID.CopperOre, "구리", 20, "llm:gemini#3");
-        direct.Add(new AICandidate { kind = "mine", key = "ore-direct", itemId = ObjectID.CopperOre, progress = true, desc = "보이는 구리 캐기" });
+        direct.Add(new AICandidate { kind = "mine", key = "ore-direct", itemId = ObjectID.CopperOre, progress = true });
         Build(); Build();
         var withDirect = Build();
         check(last.IsExcluded("remember:43,42") && withDirect.Exists(c => c.key == "ore-direct" && c.progress) && NoNav(withDirect)
@@ -162,16 +162,16 @@ public static class ListStallFlowTests
         // the side work suspended, and a new main work makes it stale
         Harness.Reset(); AIBody.PosValue = new float3(); Time.realtimeSinceStartup = 300;
         AIGoals.SetGoal(w, p, GoalKind.Gather, ObjectID.CopperOre, "구리", 20, "llm:gemini#5");
-        var directOre = new AICandidate { kind = "mine", key = "mine:1,1", itemId = ObjectID.CopperOre, progress = true, tile = new int2(1, 1), desc = "보이는 구리" };
-        var sideWood = new AICandidate { kind = "mine", key = "mine:5,5", itemId = ObjectID.Wood, tile = new int2(5, 5), desc = "나무" };
-        var dropped = new AICandidate { kind = "mine", key = "mine:7,7", itemId = ObjectID.WallDirtBlock, tile = new int2(7, 7), desc = "흙벽" };
+        var directOre = new AICandidate { kind = "mine", key = "mine:1,1", itemId = ObjectID.CopperOre, progress = true, tile = new int2(1, 1) };
+        var sideWood = new AICandidate { kind = "mine", key = "mine:5,5", itemId = ObjectID.Wood, tile = new int2(5, 5) };
+        var dropped = new AICandidate { kind = "mine", key = "mine:7,7", itemId = ObjectID.WallDirtBlock, tile = new int2(7, 7) };
         ExpeditionQuery q2 = null;
         List<AICandidate> Build2()
         {
             var q = AIExpedition.BeginBuild();
-            q.Add(directOre.key, "gather", "CopperOre", 1, 1, directOre.desc, directOre);
-            q.Add(sideWood.key, "gather", "Wood", 5, 5, sideWood.desc, sideWood);
-            q.Add(dropped.key, "gather", "WallDirtBlock", 7, 7, dropped.desc, dropped);   // registered with its candidate, then left out
+            q.Add(directOre.key, "gather", "CopperOre", 1, 1, AIExpedition.TargetLabelOf(directOre), directOre);
+            q.Add(sideWood.key, "gather", "Wood", 5, 5, AIExpedition.TargetLabelOf(sideWood), sideWood);
+            q.Add(dropped.key, "gather", "WallDirtBlock", 7, 7, AIExpedition.TargetLabelOf(dropped), dropped);   // registered with its candidate, then left out
             q.Add("frontier:9,9", "travel", "dig", 9, 9, "북쪽 기억한 탐색 끝 (9,9)", new object());   // a deferred walk, not prepared
             q.SetGoal(new Dictionary<string, string> { ["CopperOre"] = "목표 품목" });
             var ch = AIExpedition.Compose(w, p, o, new List<AICandidate> { directOre, sideWood }, q);
@@ -189,7 +189,7 @@ public static class ListStallFlowTests
         var resume = rows3.Find(c => c.kind == "expedition_resume");
         check(resume != null && ReferenceEquals(resume.resume, directOre) && AIActions.Stale(w, p, resume) == null && AIBody.Current != mainSkill,
             "the resume target is the main work the side work suspended (the side work runs)");
-        var directOre2 = new AICandidate { kind = "mine", key = "mine:2,1", itemId = ObjectID.CopperOre, progress = true, tile = new int2(2, 1), desc = "보이는 구리 2" };
+        var directOre2 = new AICandidate { kind = "mine", key = "mine:2,1", itemId = ObjectID.CopperOre, progress = true, tile = new int2(2, 1) };
         AIBrain.ApplyCandidate(directOre2, 3);
         check(AIActions.Stale(w, p, resume) == "재개할 원작업이 바뀜" && !Build2().Exists(c => c.kind == "expedition_resume"),
             "a new main work replaces the suspended one: the old resume is stale and no resume is offered");

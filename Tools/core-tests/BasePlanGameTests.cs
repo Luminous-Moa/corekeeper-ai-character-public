@@ -29,7 +29,7 @@ public static class BasePlanGameTests
                       && rp.Contains("!CurrentWorldLoaded")
                       && Src("Core/AIReportWorld.cs").Contains("\\\"water_known\\\":{f.WaterKnown}{planPart}{tileFailsPart}}}")
                       && !Src("Core/AIReportWorld.cs").Contains("plan_note")
-                      && Regex.Matches(farm, @"AIBasePlan\.FarmReport").Count == 0 && Src("AIPlanReport.cs").Contains("AIReportWorld.FarmField(f.World, Esc)")
+                      && Regex.Matches(farm, @"AIBasePlan\.FarmReport").Count == 0 && Src("Core/AIReportFourZone.cs").Contains("AIReportWorld.FarmField(input.World, esc)")
                       && Regex.Matches(Src("AIReportGather.cs"), @"AIBasePlan\.FarmReportText\(").Count == 1 && Regex.Matches(Src("AIReportGather.cs"), @"AIBasePlan\.FarmFixNotesTake\(").Count == 1
                       && Body(s, "public static string FarmReportText(").Contains("var rec = FarmRecordNow();")
                       && Body(s, "public static List<string> FarmFixNotesTake(string meId)").Contains("return FarmRecordNow() == null ? null : AIFarmGroundFixRun.TakeNotes(meId);")

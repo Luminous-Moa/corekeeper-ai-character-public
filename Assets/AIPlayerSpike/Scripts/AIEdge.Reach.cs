@@ -223,6 +223,22 @@ public static partial class AIEdge
         comes = false; way = true;
         // New entries require dist <= range; an active guard target continues beyond 8 tiles while in view and targeting a mate.
         bool keepingGuard = AIBrain.CombatScriptIsGuarding(e);
+        if (dist <= AICombatBoss.BossSenseRange && AICombatBoss.IsSupported((int)id) && AICombatBossRead.IsBossAllowed(server, e, id, pos))
+        {
+            float nowB = Time.realtimeSinceStartup;
+            if (AIApproachRules.IsStuckPassed(e, nowB)) return false;
+            bool hurtB = AIVitals.HurtRecently(AIBaseGuard.HurtSeconds, nowB) && !AIBrain.CombatScriptSuppressesHurt(nowB);
+            bool targetsMeB = false;
+            try { targetsMeB = TargetsMe(server, e, player); } catch { }
+            if (AICombatBossRead.CanEnterBossProactive(server, player, e, id, pos, dist, targetsMeB, hurtB))
+            {
+                comes = true; way = true;
+                S.guardOnly.Remove(e);
+                var twb = S.threatWhy; if (twb.Count > 64) twb.Clear();
+                twb[e] = ($"{id} {AIFmt.F(dist, 1)}칸: 보스전 허용", nowB);
+                return true;
+            }
+        }
         if (dist > range && !keepingGuard) return null;
         if (AIApproachRules.IsStuckPassed(e, Time.realtimeSinceStartup)) return false;
         var r = ReachOf(server, player, EnemyTile(server, pos), id, e);   // 재실측: an enemy pressed against a shut door is on its side

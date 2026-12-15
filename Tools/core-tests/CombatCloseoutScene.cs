@@ -793,22 +793,17 @@ namespace CombatGuardScene
     }
     public sealed class AICandidate
     {
-        public string kind, key, desc, factTail;
+        public string kind, key, desc;
         public ObjectID itemId;
         public int itemVariation;
         public bool combatHeal, healOverTime;
     }
-    public enum ConditionID { Healing }
     public static class AIItems
     {
         public static readonly List<(ObjectID id, int variation, int count, string info)> Bag = new List<(ObjectID, int, int, string)>();
-        public static readonly List<(ConditionID id, int value, float left)> Conditions = new List<(ConditionID, int, float)>();
         public static readonly HashSet<(ObjectID id, int variation)> OverTime = new HashSet<(ObjectID, int)>();
         public static List<(ObjectID id, int variation, int count, string info)> HealingInInventory(World server, Entity player) => Bag;
         public static bool HealOverTime(World server, ObjectID id, int variation) => OverTime.Contains((id, variation));
-        public static List<(ConditionID id, int value, float left)> RunningConditions(World server, Entity player) => Conditions;
-        public static string RunningTail(World server, Entity player, ObjectID id, int variation, List<(ConditionID id, int value, float left)> running)
-            => id == ObjectID.HeartBerry && variation == 2 && running.Count > 0 ? " 회복 효과가 이어짐." : "";
     }
     public sealed class Preparation
     {
@@ -908,13 +903,6 @@ namespace CombatGuardScene
     }
     public static class AIVitals
     {
-        public static readonly Dictionary<ObjectID, float> EatenAt = new Dictionary<ObjectID, float>();
-        public static bool AteRecently(ObjectID id, float now, out float ago)
-        {
-            bool known = EatenAt.TryGetValue(id, out float at);
-            ago = now - at;
-            return known;
-        }
         public static float LastHurtAt = -999f;
         public static int Downs;
         public static int LastHpChange = -10;
@@ -1064,7 +1052,7 @@ namespace CombatGuardScene
             AICombatChoices.EndCalls = 0;
             AICombatChoices.LastEndWhy = "";
             AIVitals.Reset();
-            AIVitals.EatenAt.Clear(); AIItems.Bag.Clear(); AIItems.Conditions.Clear(); AIItems.OverTime.Clear();
+            AIItems.Bag.Clear(); AIItems.OverTime.Clear();
             AIObservation.Next = new AIObservation();
             AIEdge.ObserveThreatFn = null;
             AIEdge.ReachOfFn = null;
@@ -1142,9 +1130,6 @@ namespace CombatGuardScene
             public AIObservation o;
             public string curKey = "";
             public readonly List<AICandidate> lCombat = new List<AICandidate>();
-            public readonly List<(string id, float dist)> Aware = new List<(string, float)>();
-            public readonly List<string> held = new List<string>();
-            public bool HeldAny => held.Count > 0;
             public CandBuild(World s, Entity p, AIObservation obs) { server = s; player = p; o = obs; }
         }
     }

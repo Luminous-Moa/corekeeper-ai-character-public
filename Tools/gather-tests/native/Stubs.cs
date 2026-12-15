@@ -38,8 +38,8 @@ public static partial class AIBody
  public static int HeldSlot=0;public static float WalkSpeed=3;
  public static AISkill Current;
  public static int MainEnd(EntityManager em,Entity p,int len)=>len;
- public static int HandSlot(World w,Entity p,bool pick,out string tool,out string swap,bool wall=true){tool="pick";swap="";return 0;}
- public static bool CanHold(World w,Entity p,bool pick,out int slot,out string reason,bool wall=true){slot=0;reason="";return true;}
+ public static int HandSlot(World w,Entity p,bool pick,out string tool,out string swap,bool bareBeforeBroken=false,bool wall=true,int wallReduction=-1,int keep=-1){tool="pick";swap="";return 0;}
+ public static bool CanHold(World w,Entity p,bool pick,out int slot,out string reason,bool wall=true,int wallReduction=-1,int keep=-1){slot=0;reason="";return true;}
  public static int ObjectHitSlot(World w,Entity p,out string tool,out string swap,out string beamFact){tool="pick";swap="";beamFact="";return 0;}
  public static bool CanHitObject(World w,Entity p,out int slot,out string reason){slot=0;reason="";return true;}
  public static int WeaponSlotForAttack(World w,Entity p,out string tool,out string swap)=>HandSlot(w,p,false,out tool,out swap);
@@ -218,8 +218,7 @@ public partial class TunnelPlan
 {
  public Dictionary<int2,(PathBreak kind,Entity e)> breaks=new Dictionary<int2,(PathBreak,Entity)>();
  public List<(int2 p,FillKind kind)> fills=new List<(int2,FillKind)>();
- public List<int2> StaleTiles=new List<int2>();
- public int miningEffect,estRestTiles,staleOpen,legTaboo,TotalEst;
+ public int miningEffect,estRestTiles,legTaboo,TotalEst;
  public float planDrift;
  public long gateScore;
  public bool edgeRoute,edgeClosed,walkOnly,noExplosive,partial,sharedSearch,frontRun,noCloser,legTurned,ShutLeg;
@@ -247,6 +246,6 @@ public static partial class AITunnel
 {
  public static int AsyncPlanCalls;
  public sealed class PlanJob { public TunnelPlan Plan; public string Why=""; public bool UnseenBlocked; public TunnelPlan Result => Plan; public void RunUntilDone() {} }
- public static PlanJob BeginBodyPlan(World w,Entity p,float3 at,int2 target,bool allowEdge=false,bool walkOnly=false,bool noExplosive=false,Func<int2,ObjectID,bool> closeWall=null,AILegHint legHint=null,Func<int2,bool> banFill=null,int maxFills=-1)
+ public static PlanJob BeginBodyPlan(World w,Entity p,float3 at,int2 target,bool allowEdge=false,bool walkOnly=false,bool noExplosive=false,Func<int2,ObjectID,bool> closeWall=null,AILegHint legHint=null,Func<int2,FillKind,bool> banFill=null,int maxFills=-1)
  { AsyncPlanCalls++; return new PlanJob{Plan=Next,Why="controlled route boundary"}; }
 }

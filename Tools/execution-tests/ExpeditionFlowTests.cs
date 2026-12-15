@@ -6,6 +6,20 @@ using UnityEngine;
 public sealed class LazyLeaf { public AICandidate C; }
 public static class ExpeditionFlowTests
 {
+    // an observed resource as the upper report reads it (AIExpedition.PeekUpperObs)
+    static bool SeenNear(string item, int x, int y)
+    {
+        foreach (var e in AIExpedition.PeekUpperObs(new HashSet<string>(StringComparer.Ordinal), null).Near) if (e.Item == item && e.X == x && e.Y == y) return true;
+        return false;
+    }
+    // a visible group's selection with its member targets
+    static AIGatherSelection GroupOf(ObjectID item, params int2[] tiles)
+    {
+        var members = new AIGatherTarget[tiles.Length];
+        for (int k = 0; k < tiles.Length; k++) members[k] = new AIGatherTarget { Kind = "mine", Item = item, Tile = tiles[k] };
+        return new AIGatherSelection { Targets = members };
+    }
+
     public static void Run(Action<bool, string> check)
     {
         Harness.Reset(); var w = Harness.World; var p = Harness.Player;
@@ -16,14 +30,14 @@ public static class ExpeditionFlowTests
         AIGoals.SetGoal(w,p,GoalKind.Gather,ObjectID.CopperOre,"구리",200,"llm:gemini#1",null,-1,-1,countIs:"more");
         var original = AIGoals.Goal;
         AIBody.Bag[ObjectID.CopperOre] = 0; AIBody.Bag[ObjectID.Wood] = 0;
-        var mine = new AICandidate { kind = "gather_group", key = "ore-patch", itemId = ObjectID.CopperOre, progress = true, desc = "보이는 구리 묶음", gather = new AIGatherSelection() };
-        var wood = new AICandidate { kind = "mine", key = "wood-patch", itemId = ObjectID.Wood, desc = "길가 나무" };
+        var mine = new AICandidate { kind = "gather_group", key = "ore-patch", itemId = ObjectID.CopperOre, progress = true, gather = new AIGatherSelection() };
+        var wood = new AICandidate { kind = "mine", key = "wood-patch", itemId = ObjectID.Wood };
         var o = new AIObservation();
         var choices = AIExpedition.Compose(w,p,o,new List<AICandidate> { mine, wood });
         AIBrain.ApplyCandidate(mine,0); var mainSkill = AIBody.Current;
         // the direct surface: the goal group stays, the side wall leaves the surface (its sighting stays an observed fact); no list entry
-        check(choices.Count == 1 && choices.Contains(mine) && !choices.Contains(wood) && !choices.Exists(c => c.kind == "expedition_nav" || (c.desc ?? "").Contains("목록"))
-            && AIExpedition.Report().Contains("길가 나무") && AIBody.Current == mainSkill && ReferenceEquals(original,AIGoals.Goal),
+        check(choices.Count == 1 && choices.Contains(mine) && !choices.Contains(wood) && !choices.Exists(c => c.kind == "expedition_nav")
+            && SeenNear("Wood", wood.tile.x, wood.tile.y) && AIBody.Current == mainSkill && ReferenceEquals(original,AIGoals.Goal),
             "the direct surface keeps the goal group and leaves the side resource out without a list entry; its sighting stays observed; body and goal stay");
         var repeat = AIExpedition.Compose(w,p,o,new List<AICandidate> { mine, wood });
         check(repeat.Count == 1 && repeat.Contains(mine) && AIBody.Current == mainSkill && AIPlanner.Replans == 0,
@@ -40,7 +54,7 @@ public static class ExpeditionFlowTests
         // keeps the goal to check the leaving reports, so CheckDone is not run here)
         AIBody.Bag[ObjectID.CopperOre] = 220; AIExpedition.Observe(w,p);
         check(AIExpedition.Gathered(original,220) >= 200 && AIBody.Current.Status == SkillStatus.Running, "200+ actual acquisition is recorded by the expedition ledger without a return");
-        var returnWalk = new AICandidate { kind = "retreat", key = "return", tile = new int2(40,0), desc = "기지로 돌아가기" };
+        var returnWalk = new AICandidate { kind = "retreat", key = "return", tile = new int2(40,0) };
         AIExpedition.Compose(w,p,o,new List<AICandidate> { mine, wood }); AIBrain.ApplyCandidate(returnWalk,9);
         check(AIPlanner.Replans == 1 && AIBody.Current.Key == "return", "leaving unreviewed opportunity reports while selected movement continues");
         AIBrain.ApplyCandidate(wood,10); AIBrain.ApplyCandidate(returnWalk,11);
@@ -48,20 +62,22 @@ public static class ExpeditionFlowTests
         AIExpedition.Sent(1); AIExpedition.Accepted(1);
         AIBrain.ApplyCandidate(wood,12); AIBrain.ApplyCandidate(returnWalk,13);
         check(AIPlanner.Replans == 1 && !AIPlanner.Pending, "accepted report marks reported opportunity facts reviewed");
-        var fresh = new AICandidate {kind="pickup",key="new-opportunity",itemId=ObjectID.TinOre,itemCount=2,desc="새 주석 2개"};
+        var fresh = new AICandidate {kind="pickup",key="new-opportunity",itemId=ObjectID.TinOre,itemCount=2};
         AIExpedition.Compose(w,p,o,new List<AICandidate>{fresh}); AIBrain.ApplyCandidate(returnWalk,13.5f);
         check(AIPlanner.Pending && AIPlanner.Replans==1 && AIBody.Current.Key=="return", "new observed opportunity queues followup while first report and body remain in flight");
         AIPlanner.CompleteTransport(); AIPlanner.TickPending(w,p,14);
         using (var sent=System.Text.Json.JsonDocument.Parse(AIPlanner.LastRequestBody))
         {
             var report=sent.RootElement.GetProperty("report");
+            var work=TestExecInputs.WorkOf(report);
+            var evTexts=TestExecInputs.TimelineEventTexts(report);
             bool hasTinPickup = false;
-            foreach (var nearEl in report.GetProperty("expedition_observation").GetProperty("near").EnumerateArray())
+            foreach (var nearEl in work.GetProperty("expedition").GetProperty("near").EnumerateArray())
                 if ((nearEl.GetString() ?? "").Contains("TinOre(바닥)")) hasTinPickup = true;
-            check(AIPlanner.Replans==2 && !AIPlanner.Pending && report.GetProperty("events").GetArrayLength()>0
-                && report.GetProperty("events")[0].GetString().Contains("TinOre@")
+            check(AIPlanner.Replans==2 && !AIPlanner.Pending && evTexts.Count>0
+                && evTexts[0].Contains("TinOre@")
                 && hasTinPickup,
-                "production AddEvent pending dispatch Report serialization retain the new fact and structured expedition_observation in offline HTTP payload");
+                "production AddEvent pending dispatch Report serialization retain the new fact and structured state.work.expedition in 4-zone HTTP payload");
         }
         AIBody.Bag[ObjectID.CopperOre] = 0; AIExpedition.Observe(w,p);
         check(AIExpedition.Gathered(original,0) == 220, "deposit does not erase accumulated gathering progress");
@@ -226,7 +242,7 @@ public static class ExpeditionFlowTests
         using (var json = System.Text.Json.JsonDocument.Parse(stream))
             foreach (var entry in json.RootElement.EnumerateArray())
             {
-                var candidate = new AICandidate { kind = entry.GetProperty("kind").GetString(), key = entry.GetProperty("key").GetString(), desc = entry.GetProperty("key").GetString() };
+                var candidate = new AICandidate { kind = entry.GetProperty("kind").GetString(), key = entry.GetProperty("key").GetString() };
                 if (candidate.kind == "mine" || candidate.kind == "dig")
                 {
                     var coordinates = candidate.key.Substring(candidate.key.IndexOf(':') + 1).Split(',');
@@ -244,15 +260,15 @@ public static class ExpeditionFlowTests
             var leaves = count == 208 ? recorded.FindAll(c => c.kind == "mine" || c.kind == "dig") : new List<AICandidate>();
             if (count != 208)
                 for (int i = 0; i < count; i++)
-                    leaves.Add(new AICandidate { kind = "dig", key = "dig:" + i + "," + (-i), tile = new int2(i, -i), desc = "관측 광석 " + i });
+                    leaves.Add(new AICandidate { kind = "dig", key = "dig:" + i + "," + (-i), tile = new int2(i, -i) });
             var direct = recorded.FindAll(c => c.kind != "mine" && c.kind != "dig" && c.kind != "expedition_nav" && c.kind != "inventory_menu");
-            var known = new AICandidate { kind = "dig", key = "known-home", desc = "명시된 귀환 목적지", progress = true };
-            var urgent = new AICandidate { kind = "doorclose", key = "urgent-door", desc = "문 닫기 경로" };
-            var current = new AICandidate { kind = "continue", key = "continue-work", desc = "현재 작업 계속" };
+            var known = new AICandidate { kind = "dig", key = "known-home", progress = true };
+            var urgent = new AICandidate { kind = "doorclose", key = "urgent-door" };
+            var current = new AICandidate { kind = "continue", key = "continue-work" };
             direct.Add(known); direct.Add(urgent); direct.Add(current);
             // a concrete world row registered in the catalog: it leaves the direct surface (an observed target, not a choice)
-            var worldRow = new AICandidate { kind = "dig", key = "world-dig", tile = new int2(-500, -500), desc = "관측한 세계 대상" };
-            var chosen = new AICandidate { kind = "gather_group", key = "active-patch", desc = "현재 묶음", itemId = ObjectID.CopperOre, gather = new AIGatherSelection(), progress = true };
+            var worldRow = new AICandidate { kind = "dig", key = "world-dig", tile = new int2(-500, -500) };
+            var chosen = new AICandidate { kind = "gather_group", key = "active-patch", itemId = ObjectID.CopperOre, gather = new AIGatherSelection(), progress = true };
             AIBrain.ApplyCandidate(chosen, 0); var skill = AIBody.Current; var goal = AIGoals.Goal;
             var planned = new HashSet<string>(StringComparer.Ordinal);
             ExpeditionQuery query = null;
@@ -260,8 +276,8 @@ public static class ExpeditionFlowTests
             {
                 query = AIExpedition.BeginBuild();
                 // 재실기 확인 G1: catalog targets are deferred routes in production (a concrete candidate is in the list from the start)
-                foreach (var leaf in leaves) query.Add(leaf.key, "gather", "CopperOre", leaf.tile.x, leaf.tile.y, leaf.desc, new LazyLeaf { C = leaf });
-                query.Add(worldRow.key, "travel", "dig", worldRow.tile.x, worldRow.tile.y, worldRow.desc, worldRow);
+                foreach (var leaf in leaves) query.Add(leaf.key, "gather", "CopperOre", leaf.tile.x, leaf.tile.y, AIExpedition.TargetLabelOf(leaf), new LazyLeaf { C = leaf });
+                query.Add(worldRow.key, "travel", "dig", worldRow.tile.x, worldRow.tile.y, AIExpedition.TargetLabelOf(worldRow), worldRow);
                 query.SetGoal(new Dictionary<string, string> { ["CopperOre"] = "목표 품목" });
                 var actual = new List<AICandidate>(direct) { worldRow };
                 return AIExpedition.Compose(world, player, observation, actual, query);
@@ -298,10 +314,10 @@ public static class ExpeditionFlowTests
             check(pick.Count == Math.Min(4, cells.Count) && othersUnplanned && deadOut && query.OfferableCount == offerable0 - planned.Count && !next.Exists(t => planned.Contains(t.Key)) && next.Count == Math.Min(4, cells.Count - planned.Count),
                 count + " only the chosen goal ways are planned; the dead ones leave the next build and the next nearest are planned instead (" + planned.Count + " planned, " + query.OfferableCount + " offerable)");
             // the resume target: the main work a side work suspended, stale once another main work replaces it
-            var side = new AICandidate { kind = "mine", key = "side-wall", itemId = ObjectID.Wood, tile = new int2(3, 3), desc = "곁 나무" };
+            var side = new AICandidate { kind = "mine", key = "side-wall", itemId = ObjectID.Wood, tile = new int2(3, 3) };
             AIBrain.ApplyCandidate(side, 2);
             var resume = Build().Find(c => c.kind == "expedition_resume");
-            var other = new AICandidate { kind = "gather_group", key = "other-patch", desc = "다른 묶음", itemId = ObjectID.CopperOre, gather = new AIGatherSelection(), progress = true };
+            var other = new AICandidate { kind = "gather_group", key = "other-patch", itemId = ObjectID.CopperOre, gather = new AIGatherSelection(), progress = true };
             AIBrain.ApplyCandidate(other, 3);
             check(resume != null && ReferenceEquals(resume.resume, chosen) && AIActions.Stale(world, player, resume) == "재개할 원작업이 바뀜" && ReferenceEquals(goal, AIGoals.Goal),
                 count + " the resume target is the suspended main work; replacing the main work makes it stale; the goal stays");
@@ -312,68 +328,65 @@ public static class ExpeditionFlowTests
         var pending = AIExpedition.BeginBuild();
         pending.Add("mine:12,13", "gather", "CopperOre", 12, 13, "보이는 구리 관측");
         AIExpedition.Compose(w, p, o, new List<AICandidate>(), pending);
-        check(AIExpedition.Report().Contains("보이는 구리 관측") && AIExpedition.Report().Contains("대상 선택 후 확인"), "unprepared catalog resources retain observation facts without claiming route feasibility");
+        check(SeenNear("CopperOre", 12, 13), "unprepared catalog resources retain observation facts");
         AIGoals.CheckAfterBuild(w, p, 0, new GoalBuildFacts { GatherFacts = "아직 경로 미평가", InventorySelectionPending = true });
         check(AIPlanner.Replans == 0, "unprepared browser catalog is not reported as proven absence of goal alternatives");
-        AIBrain.ApplyCandidate(new AICandidate { kind = "retreat", key = "leave-catalog", tile = new int2(40, 0), desc = "귀환" }, 1);
-        check(AIPlanner.Replans == 1 && AIExpedition.Report().Contains("보이는 구리 관측"), "leaving still reports unreviewed observed resources whose routes were deferred");
-        // The upper report keeps the complete observed resource descriptions.
+        AIBrain.ApplyCandidate(new AICandidate { kind = "retreat", key = "leave-catalog", tile = new int2(40, 0) }, 1);
+        check(AIPlanner.Replans == 1 && SeenNear("CopperOre", 12, 13), "leaving still reports unreviewed observed resources whose routes were deferred");
+        // The upper observation keeps every member of a group and the deferred resources.
         Harness.Reset();
         AIGoals.SetGoal(w, p, GoalKind.Gather, ObjectID.CopperOre, "구리", 10, "prompt-report");
         var catalog = AIExpedition.BeginBuild();
         catalog.Add("mine:30,31", "gather", "CopperOre", 30, 31, "관측한 구리");
         var veinGroup = new AICandidate { kind = "gather_group", key = "gather:mine:1,1|mine:1,2", tile = new int2(1, 1), itemId = ObjectID.CopperOre,
-            resources = new[] { "CopperOre@1,1", "CopperOre@1,2" }, desc = "보이는 같은 종류 2대상 묶음 채집 — 긴 설명", gather = new AIGatherSelection() };
+            resources = new[] { "CopperOre@1,1", "CopperOre@1,2" }, gather = GroupOf(ObjectID.CopperOre, new int2(1, 1), new int2(1, 2)) };
         AIExpedition.Compose(w, p, o, new List<AICandidate> { veinGroup }, catalog);
-        string upper = AIExpedition.Report();
-        check(upper.Contains("긴 설명") && upper.Contains("관측한 구리"),
-            "the upper report keeps descriptions of grouped and deferred resources");
+        check(SeenNear("CopperOre", 1, 1) && SeenNear("CopperOre", 1, 2) && SeenNear("CopperOre", 30, 31),
+            "the upper observation keeps grouped and deferred resources");
         // 재검수 R6: a choice the bag menu took off the surface is not described as being in the browse catalog
         Harness.Reset();
         AIGoals.SetGoal(w, p, GoalKind.Gather, ObjectID.CopperOre, "구리", 10, "prompt-report-menu");
         var visibleVein = new AICandidate { kind = "gather_group", key = "gather:mine:5,5|mine:5,6", tile = new int2(5, 5), itemId = ObjectID.CopperOre,
-            resources = new[] { "CopperOre@5,5", "CopperOre@5,6" }, desc = "구리 묶음", gather = new AIGatherSelection() };
+            resources = new[] { "CopperOre@5,5", "CopperOre@5,6" }, gather = GroupOf(ObjectID.CopperOre, new int2(5, 5), new int2(5, 6)) };
         var noCatalog = AIExpedition.BeginBuild();   // production registers no group in the catalog
         var surface = AIExpedition.Compose(w, p, o, new List<AICandidate> { visibleVein }, noCatalog);
         surface.Remove(visibleVein);   // the open bag menu narrows the same list in place
         AIExpedition.ChoicesSent();
-        check(!surface.Contains(visibleVein) && AIExpedition.Report().Contains("구리 묶음"),
+        check(!surface.Contains(visibleVein) && SeenNear("CopperOre", 5, 5) && SeenNear("CopperOre", 5, 6),
             "resources hidden by the bag menu remain in upper observations");
         // Filtering the final choices also leaves the observed resources intact.
         Harness.Reset();
         AIGoals.SetGoal(w, p, GoalKind.Gather, ObjectID.CopperOre, "구리", 10, "prompt-report-refined");
         var copperVein = new AICandidate { kind = "gather_group", key = "gather:mine:7,7", tile = new int2(7, 7), itemId = ObjectID.CopperOre,
-            resources = new[] { "CopperOre@7,7" }, desc = "구리", gather = new AIGatherSelection() };
+            resources = new[] { "CopperOre@7,7" }, gather = new AIGatherSelection() };
         var dirtGroup = new AICandidate { kind = "gather_group", key = "gather:mine:8,8|mine:8,9", tile = new int2(8, 8), itemId = ObjectID.WallDirtBlock,
-            resources = new[] { "WallDirtBlock@8,8", "WallDirtBlock@8,9" }, desc = "흙벽 묶음", gather = new AIGatherSelection() };
+            resources = new[] { "WallDirtBlock@8,8", "WallDirtBlock@8,9" }, gather = GroupOf(ObjectID.WallDirtBlock, new int2(8, 8), new int2(8, 9)) };
         var emptyCatalog = AIExpedition.BeginBuild();
         var composed = AIExpedition.Compose(w, p, o, new List<AICandidate> { copperVein, dirtGroup }, emptyCatalog);
         var sent = new List<AICandidate>(composed); sent.Remove(dirtGroup);   // RefineForGoal: 목표와 무관한 채집 gather_group 1
         AIExpedition.ChoicesSent();
-        string refined = AIExpedition.Report();
-        check(sent.Contains(copperVein) && !sent.Contains(dirtGroup) && refined.Contains("흙벽 묶음"),
-            "refining a group away leaves its resource observation in the upper report");
+        check(sent.Contains(copperVein) && !sent.Contains(dirtGroup) && SeenNear("WallDirtBlock", 8, 8) && SeenNear("WallDirtBlock", 8, 9),
+            "refining a group away leaves its resource observation in the upper observation");
         // A visible break target can be recovered from the actual object when its row has no item.
         Harness.Reset();
         AIGoals.SetGoal(w, p, GoalKind.Gather, ObjectID.CopperOre, "구리", 10, "n13-none");
         AIGathering.BreakObjects[86484] = ObjectID.YellowFirefly;
-        var nearFly = new AICandidate { kind = "break", key = "break:95945", entity = new Unity.Entities.Entity { Index = 95945 }, tile = new int2(10, 1), itemId = ObjectID.YellowFirefly, desc = "부수기 — YellowFirefly (10,1)" };
-        var farFly = new AICandidate { kind = "break", key = "break:86484", entity = new Unity.Entities.Entity { Index = 86484 }, tile = new int2(15, 1), desc = "부수기 — YellowFirefly (15,1)" };
+        var nearFly = new AICandidate { kind = "break", key = "break:95945", entity = new Unity.Entities.Entity { Index = 95945 }, tile = new int2(10, 1), itemId = ObjectID.YellowFirefly };
+        var farFly = new AICandidate { kind = "break", key = "break:86484", entity = new Unity.Entities.Entity { Index = 86484 }, tile = new int2(15, 1) };
         var flyCatalog = AIExpedition.BeginBuild();
         AIExpedition.Compose(w, p, o, new List<AICandidate> { nearFly, farFly }, flyCatalog);
         AIExpedition.ChoicesSent();
-        string flyObservation = AIExpedition.Report();
-        check(flyObservation.Contains("YellowFirefly (10,1)") && flyObservation.Contains("YellowFirefly (15,1)"),
+        check(SeenNear("YellowFirefly", 10, 1) && SeenNear("YellowFirefly", 15, 1),
             "both near and distant breakables reach the upper resource observations");
         AIGathering.BreakObjects.Clear();
         Harness.Reset();
         AIGoals.SetGoal(w, p, GoalKind.Home, ObjectID.None, "귀환", 1, "collision-test");
         var collision = AIExpedition.BeginBuild();
         collision.Add("dig:1,2", "travel", "dig", 1, 2, "관측한 세계 대상");
-        var enemyRoute = new AICandidate { kind = "dig", key = "dig:1,2", entity = new Unity.Entities.Entity { Index = 42 }, desc = "긴급 적 경로" };
-        var lifeRoute = new AICandidate { kind = "dig", key = "dig:1,2", life = new LifeSelection(), desc = "지정한 생활 시설" };
-        var homeRoute = new AICandidate { kind = "dig", key = "dig:1,2", progress = true, desc = "명시한 귀환 목적지" };
-        var worldRoute = new AICandidate { kind = "dig", key = "dig:1,2", desc = "아직 고르지 않은 세계 대상" };
+        var enemyRoute = new AICandidate { kind = "dig", key = "dig:1,2", entity = new Unity.Entities.Entity { Index = 42 } };
+        var lifeRoute = new AICandidate { kind = "dig", key = "dig:1,2", life = new LifeSelection() };
+        var homeRoute = new AICandidate { kind = "dig", key = "dig:1,2", progress = true };
+        var worldRoute = new AICandidate { kind = "dig", key = "dig:1,2" };
         var collisions = AIExpedition.Compose(w, p, o, new List<AICandidate> { enemyRoute, lifeRoute, homeRoute, worldRoute }, collision);
         check(collisions.Contains(enemyRoute) && collisions.Contains(lifeRoute) && collisions.Contains(homeRoute) && !collisions.Contains(worldRoute),
             "same-key catalog collision preserves entity danger, life-bound execution and explicit home route independently of world leaf folding");
@@ -412,12 +425,12 @@ public static class ExpeditionFlowTests
         Harness.Reset(); var w = Harness.World; var p = Harness.Player; var o = new AIObservation();
         AIGoals.SetGoal(w, p, GoalKind.Explore, ObjectID.None, "탐험", 1, "pacing-test");
         UnityEngine.Time.realtimeSinceStartup = 100;
-        var dirtChoice = new AICandidate { kind = "gather_group", key = "gather:dirt", itemId = ObjectID.WallDirtBlock, desc = "흙벽 묶음", gather = new AIGatherSelection() };
-        var oreChoice = new AICandidate { kind = "gather_group", key = "gather:ore", itemId = ObjectID.CopperOre, desc = "구리 광석 묶음", gather = new AIGatherSelection() };
-        var turn = new AICandidate { kind = "travel_turn", key = "travel:turn:1:j:(0,1)", desc = "갈림길" };
+        var dirtChoice = new AICandidate { kind = "gather_group", key = "gather:dirt", itemId = ObjectID.WallDirtBlock, gather = new AIGatherSelection() };
+        var oreChoice = new AICandidate { kind = "gather_group", key = "gather:ore", itemId = ObjectID.CopperOre, gather = new AIGatherSelection() };
+        var turn = new AICandidate { kind = "travel_turn", key = "travel:turn:1:j:(0,1)" };
         var moving = AIExpedition.Compose(w, p, o, new List<AICandidate> { dirtChoice, oreChoice, turn }, null, true);
         check(!moving.Contains(dirtChoice) && moving.Contains(oreChoice) && moving.Contains(turn), "while moving, a common kind in its interval is held back; ore and the branch stay");
-        var unknown = new AICandidate { kind = "gather_group", key = "gather:unknown", itemId = ObjectID.None, desc = "품목 모름", gather = new AIGatherSelection() };
+        var unknown = new AICandidate { kind = "gather_group", key = "gather:unknown", itemId = ObjectID.None, gather = new AIGatherSelection() };
         check(AIExpedition.Compose(w, p, o, new List<AICandidate> { unknown, turn }, null, true).Contains(unknown), "검수 F2b: a choice without a known item is never held back while moving");
         var halted = AIExpedition.Compose(w, p, o, new List<AICandidate> { dirtChoice, oreChoice, turn }, null, false);
         check(halted.Contains(dirtChoice), "at a halt or outside travel every resource choice is offered as before");
@@ -475,10 +488,10 @@ public static class ExpeditionFlowTests
             AIGoals.SetGoal(w, p, GoalKind.Explore, ObjectID.None, "탐험", 1, "relevance-test");
             AIPlanner.Cur.Plan.Set("relevance-test", new List<PlanStep> { new PlanStep("explore", null, 1), new PlanStep("craft", "CopperBreastArmor", 1) });
             check(AIReportRelevance.PlanItems(new[] { "CopperBreastArmor" }).SetEquals(new[] { "CopperBreastArmor", "CopperBar", "CopperOre" }), "plan items include recipe ingredients down to ore");
-            var dirt = new AICandidate { kind = "mine", key = "mine:1,1", tile = new int2(1, 1), itemId = ObjectID.WallDirtBlock, desc = "흙벽" };
-            var wood = new AICandidate { kind = "root", key = "root:3,3", tile = new int2(3, 3), itemId = ObjectID.Wood, desc = "나무뿌리" };
-            var ore = new AICandidate { kind = "mine", key = "mine:2,2", tile = new int2(2, 2), itemId = ObjectID.CopperOre, desc = "구리 광석 벽" };
-            var tin = new AICandidate { kind = "pickup", key = "pickup:4,4", tile = new int2(4, 4), itemId = ObjectID.TinOre, itemCount = 2, desc = "주석 광석" };
+            var dirt = new AICandidate { kind = "mine", key = "mine:1,1", tile = new int2(1, 1), itemId = ObjectID.WallDirtBlock };
+            var wood = new AICandidate { kind = "root", key = "root:3,3", tile = new int2(3, 3), itemId = ObjectID.Wood };
+            var ore = new AICandidate { kind = "mine", key = "mine:2,2", tile = new int2(2, 2), itemId = ObjectID.CopperOre };
+            var tin = new AICandidate { kind = "pickup", key = "pickup:4,4", tile = new int2(4, 4), itemId = ObjectID.TinOre, itemCount = 2 };
             AIExpedition.Compose(w, p, o, new List<AICandidate> { dirt, wood, ore });
             foreach (var inRun in new[] {
                 new AICandidate { kind = "travel_turn", key = "travel:turn:1:j:(0,1)", tile = new int2(0, 1) },
@@ -493,8 +506,7 @@ public static class ExpeditionFlowTests
             {
                 using (var sent = System.Text.Json.JsonDocument.Parse(AIPlanner.LastRequestBody))
                 {
-                    var all = new List<string>();
-                    foreach (var e in sent.RootElement.GetProperty("report").GetProperty("events").EnumerateArray()) all.Add(e.GetString());
+                    var all = TestExecInputs.TimelineEventTexts(sent.RootElement.GetProperty("report"));
                     return string.Join(" / ", all);
                 }
             }
@@ -511,8 +523,8 @@ public static class ExpeditionFlowTests
             // 검수 F4: one fact per resource — a group over a reported tile, a changed pile count, the same tile as a member
             AIPlanner.CompleteTransport();
             var group = new AICandidate { kind = "gather_group", key = "gather:mine:2,2|mine:2,3", tile = new int2(2, 2), itemId = ObjectID.CopperOre,
-                resources = new[] { "CopperOre@2,2", "CopperOre@2,3" }, desc = "구리 묶음", gather = new AIGatherSelection() };
-            var tinMore = new AICandidate { kind = "pickup", key = "pickup:4,4", tile = new int2(4, 4), itemId = ObjectID.TinOre, itemCount = 5, desc = "주석 광석" };
+                resources = new[] { "CopperOre@2,2", "CopperOre@2,3" }, gather = new AIGatherSelection() };
+            var tinMore = new AICandidate { kind = "pickup", key = "pickup:4,4", tile = new int2(4, 4), itemId = ObjectID.TinOre, itemCount = 5 };
             AIExpedition.Compose(w, p, o, new List<AICandidate> { ore, group, tinMore });
             AIExpedition.Choosing(w, p, depart);
             AIPlanner.TickPending(w, p, 6);
@@ -522,7 +534,7 @@ public static class ExpeditionFlowTests
             // user decision: the upper LLM can remove a kind from the valuable set (kept until changed)
             AIPlanner.CompleteTransport();
             check(AIExpedition.SetValuable(new Dictionary<string, bool> { ["TinOre"] = false, ["NoSuchItem"] = true }) == "TinOre-", "valuable-kind change applies known items only");
-            var tinFar = new AICandidate { kind = "pickup", key = "pickup:9,9", tile = new int2(9, 9), itemId = ObjectID.TinOre, itemCount = 1, desc = "주석 광석" };
+            var tinFar = new AICandidate { kind = "pickup", key = "pickup:9,9", tile = new int2(9, 9), itemId = ObjectID.TinOre, itemCount = 1 };
             AIExpedition.Compose(w, p, o, new List<AICandidate> { tinFar });
             int before = AIPlanner.Replans; AIExpedition.Choosing(w, p, depart); AIPlanner.TickPending(w, p, 7);
             check(AIPlanner.Replans == before, "a kind the upper LLM removed is no longer reported");
@@ -535,7 +547,7 @@ public static class ExpeditionFlowTests
                 AIExpedition.SetValuable(new Dictionary<string, bool> { ["CopperOre"] = false });
                 AIPlayerSpikeMod.WorldId = "other"; AIExpedition.Observe(w, p); AIPlayerSpikeMod.WorldId = "test"; AIExpedition.Observe(w, p);
                 bool kept = AIExpedition.SetValuable(new Dictionary<string, bool>()) == "" && System.IO.File.ReadAllText(file).Contains("\"CopperOre\":false");
-                var after = new AICandidate { kind = "mine", key = "mine:50,50", tile = new int2(50, 50), itemId = ObjectID.CopperOre, desc = "구리" };
+                var after = new AICandidate { kind = "mine", key = "mine:50,50", tile = new int2(50, 50), itemId = ObjectID.CopperOre };
                 AIGoals.SetGoal(w, p, GoalKind.Explore, ObjectID.None, "탐험", 1, "reload-test"); AIPlanner.Cur.Plan.Set("reload-test", new List<PlanStep> { new PlanStep("explore", null, 1) });
                 AIPlanner.CompleteTransport(); int r0 = AIPlanner.Replans;
                 AIExpedition.Compose(w, p, o, new List<AICandidate> { after }); AIExpedition.Choosing(w, p, depart); AIPlanner.TickPending(w, p, 8);
@@ -559,7 +571,7 @@ public static class ExpeditionFlowTests
         AILife.ResultGoalRev = AIGoals.GoalRevision;
         AIMaintenance.SeedResultForTest("목표 A 정비 부족 결과", AIGoals.GoalRevision);
         AIExpedition.Compose(w, p, new AIObservation { pos = new float3(3, 0, 4) },
-            new List<AICandidate> { new AICandidate { kind = "mine", key = "m1", itemId = ObjectID.CopperOre, tile = new int2(5, 4), desc = "구리" } });
+            new List<AICandidate> { new AICandidate { kind = "mine", key = "m1", itemId = ObjectID.CopperOre, tile = new int2(5, 4) } });
         AIGoals.CheckAfterBuild(w, p, 1f, new GoalBuildFacts { GatherFacts = "목표 A 막힘 사실" });
         AIBrain.ObserveExecution("목표 A 실행 관측");
         var prepEntryA = CraftPrepEntry.CraftShortage("CopperBreastArmor", "목표 품목", true, "", 0f, 0f, 0f, true, AIStockScope.NearKind.Hand, new[] { new CraftPrepShortageItem("CopperBar", 5) });
@@ -569,34 +581,42 @@ public static class ExpeditionFlowTests
         using (var docA = System.Text.Json.JsonDocument.Parse(builtA.ReportJson))
         {
             var rA = docA.RootElement;
-            check(rA.GetProperty("expedition_observation").GetProperty("at").GetString() == "3,4"
-                && rA.GetProperty("life_observation").GetString() == lifeResultA
-                && rA.GetProperty("goal_observation").GetString().Contains("목표 A 막힘 사실")
-                && rA.GetProperty("maintenance_observation").GetString().Contains("목표 A 정비 부족 결과")
-                && rA.GetProperty("execution_observation").GetString() == "목표 A 실행 관측"
-                && rA.GetProperty("craft_needed").GetString() == expectedPrepA,
-                "goal A BuildReport populates all six observation/prep fields including maintenance_observation");
+            var wA = TestExecInputs.WorkOf(rA);
+            var lifeA = TestExecInputs.TimelineTexts(rA, "life_observation");
+            var goalA = TestExecInputs.TimelineTexts(rA, "goal_observation");
+            var maintA = TestExecInputs.TimelineTexts(rA, "maintenance_result");
+            var execA = TestExecInputs.TimelineTexts(rA, "execution_observation");
+            check(wA.GetProperty("expedition").GetProperty("at").GetString() == "3,4"
+                && lifeA.Count == 1 && lifeA[0] == lifeResultA
+                && goalA.Count == 1 && goalA[0].Contains("목표 A 막힘 사실")
+                && maintA.Count == 1 && maintA[0].Contains("목표 A 정비 부족 결과")
+                && execA.Count == 1 && execA[0] == "목표 A 실행 관측"
+                && wA.GetProperty("craft_needed").GetString() == expectedPrepA,
+                "goal A BuildReport populates all six observation/prep fields in 4-zone timeline and state.work");
         }
 
         AIGoals.SetGoal(w, p, GoalKind.Gather, ObjectID.Wood, "나무", 10, "llm:gemini#11");
         AIExpedition.Compose(w, p, new AIObservation { pos = new float3(20, 0, 21) },
-            new List<AICandidate> { new AICandidate { kind = "root", key = "r1", itemId = ObjectID.Wood, tile = new int2(22, 21), desc = "큰 뿌리" } });
+            new List<AICandidate> { new AICandidate { kind = "root", key = "r1", itemId = ObjectID.Wood, tile = new int2(22, 21) } });
         var builtB = AIPlanReport.BuildReport(w, p, "periodic", out _);
         using (var docB = System.Text.Json.JsonDocument.Parse(builtB.ReportJson))
         {
             var rB = docB.RootElement;
-            var expB = rB.GetProperty("expedition_observation");
+            var wB = TestExecInputs.WorkOf(rB);
+            var expB = wB.GetProperty("expedition");
             var nearB = new List<string>();
             foreach (var el in expB.GetProperty("near").EnumerateArray()) nearB.Add(el.GetString() ?? "");
             check(expB.GetProperty("at").GetString() == "20,21"
                 && nearB.Exists(x => x.Contains("Wood(큰 뿌리)") && x.Contains("대표 22,21"))
                 && !nearB.Exists(x => x.Contains("CopperOre"))
-                && !rB.TryGetProperty("life_observation", out _)
-                && !rB.TryGetProperty("goal_observation", out _)
-                && rB.GetProperty("maintenance_observation").GetString() == "장비 정비: 자기 pending 없음"
-                && rB.GetProperty("execution_observation").GetString() == "없음"
-                && rB.GetProperty("craft_needed").GetString() == "",
-                "goal A -> goal B transition BuildReport immediately renders fresh Goal B observations across all six fields");
+                && TestExecInputs.TimelineItems(rB, "life_observation").Count == 0
+                && TestExecInputs.TimelineItems(rB, "goal_observation").Count == 0
+                && TestExecInputs.TimelineItems(rB, "maintenance_result").Count == 0
+                && TestExecInputs.TimelineItems(rB, "execution_observation").Count == 0
+                && !wB.TryGetProperty("maintenance", out _)
+                && !wB.TryGetProperty("execution", out _)
+                && !wB.TryGetProperty("craft_needed", out _),
+                "goal A -> goal B transition BuildReport immediately renders fresh Goal B observations in 4-zone timeline and state.work");
         }
 
         // Travel-moving filter preserves a gather candidate whose gives yield matches the goal even when Pacer holds back common kinds.
@@ -610,7 +630,6 @@ public static class ExpeditionFlowTests
             gives = new List<ObjectID> { ObjectID.HeartBerry },
             tile = new int2(4, 2),
             progress = true,
-            desc = "하트 베리 덤불",
         };
         var dirtWall = new AICandidate
         {
@@ -618,7 +637,6 @@ public static class ExpeditionFlowTests
             key = "mine:2,0",
             itemId = ObjectID.WallDirtBlock,
             tile = new int2(2, 0),
-            desc = "흙벽",
         };
         var movingChoices = AIExpedition.Compose(w, p, new AIObservation { pos = new float3(0, 0, 0) },
             new List<AICandidate> { berryPlant, dirtWall }, travelMoving: true);
@@ -626,7 +644,7 @@ public static class ExpeditionFlowTests
         using (var docMove = System.Text.Json.JsonDocument.Parse(builtMove.ReportJson))
         {
             var nearMove = new List<string>();
-            foreach (var el in docMove.RootElement.GetProperty("expedition_observation").GetProperty("near").EnumerateArray())
+            foreach (var el in TestExecInputs.WorkOf(docMove.RootElement).GetProperty("expedition").GetProperty("near").EnumerateArray())
                 nearMove.Add(el.GetString() ?? "");
             check(movingChoices.Exists(c => c.key == "break:4,2")
                 && !movingChoices.Exists(c => c.key == "mine:2,0")
@@ -660,7 +678,7 @@ public static class ExpeditionFlowTests
             AIGoals.SetGoal(w, p, GoalKind.Gather, ObjectID.CopperOre, "구리 모으기", 8, "llm:claude#1");
             AIPlanner.Cur.Plan.Set("llm:claude#1", new List<PlanStep> { new PlanStep("gather", "CopperOre", 8) });
             AIExpedition.Compose(w, p, new AIObservation { pos = new float3(6, 0, 7) },
-                new List<AICandidate> { new AICandidate { kind = "mine", key = "mine:8,7", itemId = ObjectID.CopperOre, tile = new int2(8, 7), desc = "구리" } });
+                new List<AICandidate> { new AICandidate { kind = "mine", key = "mine:8,7", itemId = ObjectID.CopperOre, tile = new int2(8, 7) } });
             AIBrain.ObserveExecution("클로드 실행 관측");
             var claudePrep = CraftPrepEntry.NoStationInView("CopperPick", new[] { new CraftPrepMaterialFact("CopperBar", 4, 1) });
             AIBrain.SeedPrepForTest(AIReportObs.RenderCraftPrepEntry(claudePrep), new List<CraftPrepEntry> { claudePrep }, AIGoals.GoalRevision);
@@ -713,5 +731,116 @@ public static class ExpeditionFlowTests
             && claudeObs.Expedition.At == "6,7" && claudeObs.Expedition.Near.Count == 1
             && claudeObs.Execution.Reason == "클로드 실행 관측" && claudeObs.Prep.Entries.Count == 1,
             "ObsFactsGather preserves all null slots on empty gpt and leaves all slot references and state values of claude untouched");
+
+        C2bDelayedSummaryAndToolShortRebuild(check);
+    }
+
+    static void C2bDelayedSummaryAndToolShortRebuild(Action<bool, string> check)
+    {
+        // 1) AIWText immediate vs frozen parity for diverse AICandidate shapes (including adversarial text).
+        var cands = new[]
+        {
+            new AICandidate { kind = "mine", key = "mine:3,4", itemId = ObjectID.CopperOre, tile = new int2(3, 4) },
+            new AICandidate { kind = "continue", key = "mine:3,4", run = 2 },
+            new AICandidate { kind = "craft", key = "craft:Torch:v0", itemId = ObjectID.Torch },
+            new AICandidate { kind = "inventory", key = "inventory:errand_take:2,5:1:0:0:3", actionMode = "errand_take", inventory = new AIInventoryMove { mode = "errand_take", errandItem = ObjectID.Wood } },
+            new AICandidate { kind = "stop_action", key = "control:stop:1", value = "stop_action" },
+            new AICandidate { kind = "dig", key = "dig:7,8", tile = new int2(7, 8), targetLabel = "BLOCKED key=1 [tag]\nDONE" },
+        };
+        bool wtextParity = true;
+        foreach (var c in cands)
+        {
+            string direct = AIWText.Of(c);
+            string frozen = AIWText.Of(AIWText.Freeze(c));
+            string sum = AIBrain.Summary(c);
+            using var doc = System.Text.Json.JsonDocument.Parse(direct);
+            string descProp = doc.RootElement.GetProperty("desc").GetString();
+            if (direct != frozen || descProp != sum) wtextParity = false;
+        }
+        check(wtextParity, "C2b AIWText: immediate and frozen paths emit identical JSON and desc equals AIBrain.Summary");
+
+        // 2) The tool-short rebuild, decided by the product's own build tail (AIBrain.BlocksWantToolRebuild — the one call
+        //    BuildCandidateSteps makes once the left-out goal ways are in its blocks): a tool-short mine target left out asks for the
+        //    rebuild once; the build run inside it and the builds after it ask for none; with a tool that is enough, none at all.
+        int RunToolShortScene(bool toolShort, out bool flagAfter, out string noteAfter, out int laterRebuilds)
+        {
+            Harness.Reset();
+            var w = Harness.World; var p = Harness.Player;
+            Time.realtimeSinceStartup = 10f;
+            AIGoals.SetGoal(w, p, GoalKind.Gather, ObjectID.CopperOre, "구리", 10, "llm:test#1");
+            AIWayLayer.Memory.Mem.NotePlanNone(AIWayLayer.Memory.Here(), 3, 4, "길 없음", "mine:3,4", null, true, 1);
+            Time.realtimeSinceStartup = 12f;
+
+            int rebuilds = 0;
+            // one build's tail as the product runs it: the query with its left-out target, the blocks, the product's decision — and,
+            // as the product does on 'yes', the whole build once more with the rebuild mark set round it
+            void BuildPass()
+            {
+                var q = AIExpedition.BeginBuild();
+                var mine = new AICandidate { kind = "mine", key = "mine:3,4", itemId = ObjectID.CopperOre, tile = new int2(3, 4), targetLabel = "", toolShort = toolShort };
+                q.Add(mine.key, "gather", mine.itemId.ToString(), mine.tile.x, mine.tile.y, AIExpedition.TargetLabelOf(mine), mine, "wall", null, mine.toolShort);
+                q.SetGoal(new Dictionary<string, string> { ["CopperOre"] = "목표 품목" });
+                var blocks = new List<string>();
+                string xn = AIExpedition.ExcludedGoalNote(q);
+                if (xn != "") blocks.Add(xn);
+                if (!AIBrain.BlocksWantToolRebuild(q, blocks)) return;
+                rebuilds++;
+                AIBrain.RebuildingForToolForTest = true;
+                try { BuildPass(); } finally { AIBrain.RebuildingForToolForTest = false; }
+            }
+            BuildPass();
+            flagAfter = AIBrain.BlockToolShortNow;
+            noteAfter = AIBrain.BlockNoteNow;
+            int firstBuild = rebuilds;
+            BuildPass(); BuildPass();   // the builds after it: the same block is no longer new
+            laterRebuilds = rebuilds - firstBuild;
+            return firstBuild;
+        }
+
+        int shortRebuilds = RunToolShortScene(toolShort: true, out bool shortFlag, out string shortNote, out int shortLater);
+        int okRebuilds = RunToolShortScene(toolShort: false, out bool okFlag, out string okNote, out int okLater);
+        check(shortFlag && shortRebuilds == 1 && shortLater == 0 && shortNote.Contains("CopperOre (3,4) 도구 부족")
+            && !okFlag && okRebuilds == 0 && okLater == 0 && okNote.Contains("CopperOre (3,4)") && !okNote.Contains("도구 부족"),
+            $"C2b tool-short rebuild (the product's build tail): short(flag={shortFlag}, rebuilds={shortRebuilds}, later={shortLater}), enough(flag={okFlag}, rebuilds={okRebuilds}, later={okLater})");
+        // the same new tool-short block met inside a rebuild, or under a goal that is no gathering: no rebuild
+        {
+            Harness.Reset();
+            Time.realtimeSinceStartup = 10f;
+            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Gather, ObjectID.CopperOre, "구리", 10, "llm:test#1b");
+            ExpeditionQuery ShortQuery()
+            {
+                var q = AIExpedition.BeginBuild();
+                var mine = new AICandidate { kind = "mine", key = "mine:3,4", itemId = ObjectID.CopperOre, tile = new int2(3, 4), targetLabel = "", toolShort = true };
+                q.Add(mine.key, "gather", mine.itemId.ToString(), mine.tile.x, mine.tile.y, AIExpedition.TargetLabelOf(mine), mine, "wall", null, mine.toolShort);
+                return q;
+            }
+            const string words = "CopperOre (3,4) 도구 부족";
+            AIBrain.RebuildingForToolForTest = true;
+            bool insideRebuild;
+            try { insideRebuild = AIBrain.BlocksWantToolRebuild(ShortQuery(), new List<string> { words }); } finally { AIBrain.RebuildingForToolForTest = false; }
+            bool markedInside = AIBrain.BlockToolShortNow && AIBrain.BlockNoteNow == words;
+            AIBrain.SetBlockNote("", false);
+            bool newBlock = AIBrain.BlocksWantToolRebuild(ShortQuery(), new List<string> { words });
+            AIBrain.SetBlockNote("", false);
+            AIGoals.SetGoal(Harness.World, Harness.Player, GoalKind.Explore, ObjectID.None, "", 0, "llm:test#1c");
+            bool otherGoal = AIBrain.BlocksWantToolRebuild(ShortQuery(), new List<string> { words });
+            check(!insideRebuild && markedInside && newBlock && !otherGoal && AIBrain.BlockToolShortNow,
+                $"C2b tool-short rebuild gate: inside a rebuild none (the note and mark are still set), a new block under a gather goal one, under another goal none (inside={insideRebuild}, new={newBlock}, other={otherGoal})");
+        }
+
+        // 3) Empty targetLabel structural label + Visible/Remembered prefix preservation in HiddenVisible.
+        Harness.Reset();
+        var w3 = Harness.World; var p3 = Harness.Player;
+        AIGoals.SetGoal(w3, p3, GoalKind.Gather, ObjectID.CopperOre, "구리", 10, "llm:test#2");
+        var emptyLbl = new AICandidate { kind = "mine", key = "mine:4,5", itemId = ObjectID.Wood, tile = new int2(4, 5), targetLabel = "" };
+        var visLbl = new AICandidate { kind = "dig", key = "dig:6,7", itemId = ObjectID.TinOre, tile = new int2(6, 7), targetLabel = "보이는 채집 대상 TinOre" };
+        var memLbl = new AICandidate { kind = "dig", key = "dig:8,9", itemId = ObjectID.HeartBerry, tile = new int2(8, 9), targetLabel = "기억한 광석 HeartBerry" };
+        AIExpedition.Compose(w3, p3, new AIObservation(), new List<AICandidate> { emptyLbl, visLbl, memLbl });
+        var hiddenVis = new HashSet<string>(AIExpedition.HiddenVisibleItems);
+        check(AIExpedition.TargetLabelOf(emptyLbl) == "Wood (4,5)"
+            && AIExpedition.TargetLabelOf(visLbl) == "보이는 채집 대상 TinOre"
+            && AIExpedition.TargetLabelOf(memLbl) == "기억한 광석 HeartBerry"
+            && hiddenVis.Contains("Wood") && hiddenVis.Contains("TinOre") && !hiddenVis.Contains("HeartBerry"),
+            "C2b expedition labels: empty targetLabel uses structural label while visible/remembered prefixes preserve HiddenVisible semantics");
     }
 }

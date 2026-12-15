@@ -145,7 +145,7 @@ try {
   assert.match(baseOf(openMemory({ ...request, member: 'three' })), /기지가 정해지지 않음/);
   fs.writeFileSync(path.join(root, world, 'bases.json'), JSON.stringify({ version: 1, main: null }));
   assert.match(baseOf(openMemory(request)), /본 기지\(코어\) 타일 0,0/);
-  const call = { ...request, tile: undefined, report: { me: { tile: '-4,6', bag: { ScrapPart: 1 } } }, vitalsFacts: vitalsFrom({ me: { tile: '-4,6' } }), recvAt: 12345 };
+  const call = { ...request, tile: undefined, report: { state: { body: { me: { tile: '-4,6', bag: { ScrapPart: 1 } } } } }, vitalsFacts: vitalsFrom({ state: { body: { me: { tile: '-4,6' } } } }), recvAt: 12345 };
   const called = openMemory(call);
   assert.deepEqual(called.tile, [-4, 6]);
   assert.equal(openMemory({ ...call, tile: null }).tile, null);
@@ -234,7 +234,7 @@ try {
   }
   for (const name of ['memquery', 'memrender', 'memderive', 'front', 'select-retrieve', 'nonspeech-observe']) {
     const src = fs.readFileSync(new URL('../' + name + '.mjs', import.meta.url), 'utf8');
-    assert.doesNotMatch(src, name.startsWith('mem') ? /\bidx\./ : /\.idx\./);
+    assert.doesNotMatch(src, name.startsWith('mem') ? /\bidx\./ : /\b(?!dn\b)[A-Za-z_$][\w$]*\.idx\./);
     if (name.startsWith('mem')) assert.doesNotMatch(src, /from ['"](?:node:)?(?:fs|sqlite)['"]/);
   }
   // F1-41: goal_end.by overrides cause on both file (MemIndex) and SQLite (DbIndex) paths; legacy rows without by fall back to cause.

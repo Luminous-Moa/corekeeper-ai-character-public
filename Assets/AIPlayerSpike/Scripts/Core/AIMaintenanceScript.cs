@@ -38,6 +38,7 @@ public sealed class MaintScriptFacts : StepFacts
 {
     public string StepKey = "";
     public string Mode = "";
+    public string NamedStationWhere = "";
     public bool Running;
     public bool RunningMaintWork;
     public bool GoalDoneNow;
@@ -81,6 +82,7 @@ public sealed class MaintPick : StepPick
     public string BlockedWhy = "";
     public StepWhy BlockedKind;
     public bool MoveBlocked;
+    public bool FacilityAccess;
     public List<string> RelatedItems;
 }
 
@@ -711,8 +713,16 @@ public sealed class MaintenanceScriptState : StepScriptState
 
     private string _stepKey = "";
     private bool _initialized;
+    private MaintRole _commitRole;
+    private bool _lastFailNamedAccess;
 
     public MaintenanceScriptState(uint seed) : base(seed) { }
+
+    public override void ClearCommit()
+    {
+        base.ClearCommit();
+        _commitRole = MaintRole.None;
+    }
 
     public static bool Progressed(MaintScriptFacts before, MaintScriptFacts now)
         => before != null && now != null && now.ConfirmedCount > before.ConfirmedCount;
@@ -720,6 +730,7 @@ public sealed class MaintenanceScriptState : StepScriptState
     public void NoteDiscard(string key, float now, MaintenanceScriptParams P)
     {
         if (string.IsNullOrEmpty(key)) return;
+        _lastFailNamedAccess = false;
         if (string.Equals(LastDiscardOrFailKey, key, StringComparison.Ordinal))
             ConsecutiveSameKeyFails++;
         else
@@ -729,11 +740,17 @@ public sealed class MaintenanceScriptState : StepScriptState
         }
     }
 
-    public void NoteEnd(string key, int status, string reason, float now, MaintenanceScriptParams P)
+    public void NoteEnd(string key, int status, string reason, float now, MaintenanceScriptParams P, bool walkFailure = false)
     {
         if (P == null) P = MaintenanceScriptParams.Default;
         if (string.IsNullOrEmpty(key)) return;
-        if (key == CommitRunKey) ClearCommit();
+        bool wasNamedWalk = false;
+        if (key == CommitRunKey)
+        {
+            wasNamedWalk = _commitRole == MaintRole.StationWalk
+                || ((_commitRole == MaintRole.Repair || _commitRole == MaintRole.Upgrade || _commitRole == MaintRole.Salvage) && walkFailure);
+            ClearCommit();
+        }
         if (status == 1)
         {
             if (string.Equals(LastDiscardOrFailKey, key, StringComparison.Ordinal))
@@ -743,12 +760,14 @@ public sealed class MaintenanceScriptState : StepScriptState
                 LastDiscardOrFailKey = key;
                 ConsecutiveSameKeyFails = 1;
             }
+            _lastFailNamedAccess = wasNamedWalk;
             Defer(key, now + P.FailExcludeSeconds, DeferKind.FailRest, "실패 뒤 잠시 쉼", reason);
         }
         else if (status == 0)
         {
             LastDiscardOrFailKey = "";
             ConsecutiveSameKeyFails = 0;
+            _lastFailNamedAccess = false;
         }
     }
 
@@ -774,6 +793,7 @@ public sealed class MaintenanceScriptState : StepScriptState
                 LastConfirmedCount = f.ConfirmedCount;
                 LastDiscardOrFailKey = "";
                 ConsecutiveSameKeyFails = 0;
+                _lastFailNamedAccess = false;
                 if (f.RunningKey != CommitRunKey) ClearCommit();
             }
             else if (_away)
@@ -793,6 +813,7 @@ public sealed class MaintenanceScriptState : StepScriptState
             ConsecutiveStandRetries = 0;
             LastDiscardOrFailKey = "";
             ConsecutiveSameKeyFails = 0;
+            _lastFailNamedAccess = false;
             _progressAt = now;
         }
 
@@ -845,18 +866,19 @@ public sealed class MaintenanceScriptState : StepScriptState
                 CommitTier = tier;
                 if (!same) CommitAt = now;
                 CommitRunKey = r.Key;
+                _commitRole = !string.IsNullOrEmpty(f.NamedStationWhere) && r.StationWhere == f.NamedStationWhere ? r.Role : MaintRole.None;
             }
             Count(rule);
             return pick;
         }
 
-        MaintPick StandRetryPick(string rule, string why, float retrySec, bool countTowardLimit = false)
+        MaintPick StandRetryPick(string rule, string why, float retrySec, bool countTowardLimit = false, bool namedAccessWait = false)
         {
             if (countTowardLimit)
             {
                 ConsecutiveStandRetries++;
                 if (ConsecutiveStandRetries > P.MaxStandRetries)
-                    return BlockPick(StepWhy.Stalled, "M-재시도초과", $"정비 연속 재시도 {ConsecutiveStandRetries}회(한도 {P.MaxStandRetries}회)", false, f.RelatedItems);
+                    return BlockPick(StepWhy.Stalled, "M-재시도초과", $"정비 연속 재시도 {ConsecutiveStandRetries}회(한도 {P.MaxStandRetries}회)", false, f.RelatedItems, facilityAccess: namedAccessWait);
             }
             pick.Index = -1;
             pick.Kind = MaintPickKind.StandRetry;
@@ -867,7 +889,7 @@ public sealed class MaintenanceScriptState : StepScriptState
             return pick;
         }
 
-        MaintPick BlockPick(StepWhy kind, string rule, string why, bool moveBlocked, List<string> related)
+        MaintPick BlockPick(StepWhy kind, string rule, string why, bool moveBlocked, List<string> related, bool facilityAccess = false)
         {
             pick.Index = -1;
             pick.Kind = MaintPickKind.Block;
@@ -876,6 +898,7 @@ public sealed class MaintenanceScriptState : StepScriptState
             pick.BlockedWhy = string.IsNullOrEmpty(why) ? "정비 진행 불가" : why;
             pick.BlockedKind = kind == StepWhy.None ? StepWhy.Stalled : kind;
             pick.MoveBlocked = moveBlocked;
+            pick.FacilityAccess = facilityAccess;
             pick.RelatedItems = related != null ? new List<string>(related) : null;
             ClearCommit();
             Count(rule);
@@ -936,7 +959,7 @@ public sealed class MaintenanceScriptState : StepScriptState
 
         // 5. Same-key consecutive discard/failure stall cap.
         if (ConsecutiveSameKeyFails >= P.MaxSameKeyRepeats)
-            return BlockPick(StepWhy.Stalled, "M-같은키반복막힘", $"같은 정비 행동이 연속 {ConsecutiveSameKeyFails}회 실패·폐기됨({LastDiscardOrFailKey})", false, f.RelatedItems);
+            return BlockPick(StepWhy.Stalled, "M-같은키반복막힘", $"같은 정비 행동이 연속 {ConsecutiveSameKeyFails}회 실패·폐기됨({LastDiscardOrFailKey})", false, f.RelatedItems, facilityAccess: _lastFailNamedAccess);
 
         // 6. Posted maintenance request processing wait (under timeout cap checked above).
         if (f.PostedWaiting)
@@ -970,7 +993,7 @@ public sealed class MaintenanceScriptState : StepScriptState
 
         // 9. Pre-confirmed blocked fact.
         if (f.BlockedNow)
-            return BlockPick(f.BlockedKind, "M-사전막힘", f.BlockedWhy, f.MoveBlocked, f.RelatedItems);
+            return BlockPick(f.BlockedKind, "M-사전막힘", f.BlockedWhy, f.MoveBlocked, f.RelatedItems, facilityAccess: f.MoveBlocked);
 
         // 10. Candidate selection in priority order.
         if (PickMaintAction(rows, UsableAction, out int chosenIdx, out string chosenRule, out string chosenWhy, out string chosenTier))
@@ -987,11 +1010,11 @@ public sealed class MaintenanceScriptState : StepScriptState
             return StandRetryPick(waitRule, waitWhy, P.RetrySeconds, countTowardLimit: !f.Running && !f.CheckDoneDeferred && !f.ReplanPending);
         }
 
-        if (HasExcludedActionRow(rows, now, out float minExclRem))
+        if (HasExcludedActionRow(rows, now, _lastFailNamedAccess ? LastDiscardOrFailKey : null, out float minExclRem, out bool matchedLastFail))
         {
             float retrySec = minExclRem < P.ExcludedRetryCapSeconds ? minExclRem : P.ExcludedRetryCapSeconds;
             if (retrySec < 0.1f) retrySec = 0.1f;
-            return StandRetryPick("M-제외만료대기", $"가능한 정비 행이 잠시 제외됨({AIFmt.F(minExclRem, 0)}초 남음)", retrySec, countTowardLimit: true);
+            return StandRetryPick("M-제외만료대기", $"가능한 정비 행이 잠시 제외됨({AIFmt.F(minExclRem, 0)}초 남음)", retrySec, countTowardLimit: true, namedAccessWait: matchedLastFail);
         }
 
         if (HasEnemyBlockedActionRow(rows, P, now, running, f.RunningKey))
@@ -1002,7 +1025,8 @@ public sealed class MaintenanceScriptState : StepScriptState
             "M-후보없음",
             string.IsNullOrEmpty(f.BlockedWhy) ? "실행 가능한 정비 후보 없음" : f.BlockedWhy,
             f.MoveBlocked,
-            f.RelatedItems);
+            f.RelatedItems,
+            facilityAccess: f.MoveBlocked);
     }
 
     static bool PickMaintAction(IList<MaintRow> rows, Func<MaintRow, bool> usable,
@@ -1043,10 +1067,12 @@ public sealed class MaintenanceScriptState : StepScriptState
         return ok;
     }
 
-    bool HasExcludedActionRow(IList<MaintRow> rows, float now, out float minRemaining)
+    bool HasExcludedActionRow(IList<MaintRow> rows, float now, string matchKey, out float minRemaining, out bool matched)
     {
         minRemaining = float.MaxValue;
         bool found = false;
+        matched = false;
+        bool checkKey = !string.IsNullOrEmpty(matchKey);
         for (int i = 0; i < rows.Count; i++)
         {
             var r = rows[i];
@@ -1054,6 +1080,7 @@ public sealed class MaintenanceScriptState : StepScriptState
             if (!TryGetDefer(r.ExKey, now, out var ex)) continue;
             float rem = ex.Until - now;
             if (rem < minRemaining) minRemaining = rem;
+            if (checkKey && string.Equals(r.Key, matchKey, StringComparison.Ordinal)) matched = true;
             found = true;
         }
         return found;
@@ -1072,29 +1099,11 @@ public sealed class MaintenanceScriptState : StepScriptState
     }
 }
 
-public sealed class MaintenanceStepRules : IStepRules
+// The goal kinds the maintenance rules run.
+public sealed class MaintenanceStepRules
 {
     public static readonly MaintenanceStepRules It = new MaintenanceStepRules();
     MaintenanceStepRules() { }
 
-    public string Area => "maintenance";
     public bool Owns(GoalKind kind) => kind == GoalKind.Maintenance;
-    public StepScriptState NewState(uint seed) => new MaintenanceScriptState(seed);
-
-    public StepPick Pick(IReadOnlyList<StepRow> rows, StepFacts facts, StepScriptState state)
-    {
-        var list = new List<MaintRow>(rows != null ? rows.Count : 0);
-        if (rows != null)
-        {
-            for (int i = 0; i < rows.Count; i++)
-                if (rows[i] is MaintRow mr) list.Add(mr);
-        }
-        return ((MaintenanceScriptState)state).Decide(list, (MaintScriptFacts)facts, MaintenanceScriptParams.Default);
-    }
-
-    public bool Progress(StepScriptState state, StepFacts before, StepFacts now)
-        => MaintenanceScriptState.Progressed(before as MaintScriptFacts, now as MaintScriptFacts);
-
-    public string BlockedWhy(StepScriptState state, StepPick pick)
-        => pick is MaintPick mp && mp.Kind == MaintPickKind.Block ? mp.BlockedWhy : null;
 }

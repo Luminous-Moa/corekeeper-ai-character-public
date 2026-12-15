@@ -63,23 +63,15 @@ public static class WayCellReachTests
               && AIWayRules.WalkSurfaceCost(false, false, false, false) == 1,
             "WCR1 DoorCost & WalkSurfaceCost: 1:1 parity with AITunnelSearch.DoorTileCost; open ground/rail is 1, blocked non-door is -1");
 
-        // TryStaleOpen
-        var capsOut = new FillCaps { StaleWhy = true, InBase = (x, y) => x == 0 && y == 0 };
-        var capsOff = new FillCaps { StaleWhy = false };
-        byte[] opens = { AIMapWhy.Critter, AIMapWhy.Wall, AIMapWhy.Root, AIMapWhy.Lava, AIMapWhy.Water, AIMapWhy.Pit };
-        bool openOk = true;
-        foreach (byte code in opens)
-        {
-            if (!AIWayRules.TryStaleOpen(code, capsOut, 5, 5, out int c) || c != AIFillCross.StaleCost) openOk = false;
-            if (AIWayRules.TryStaleOpen(code, capsOut, 0, 0, out int cb) || cb != -1) openOk = false;
-            if (AIWayRules.TryStaleOpen(code, capsOff, 5, 5, out int coff) || coff != -1) openOk = false;
-            if (AIWayRules.TryStaleOpen(code, null, 5, 5, out int cn) || cn != -1) openOk = false;
-        }
-        bool shutOk = !AIWayRules.TryStaleOpen(AIMapWhy.Object, capsOut, 5, 5, out int co) && co == -1
-                      && !AIWayRules.TryStaleOpen(AIMapWhy.Unknown, capsOut, 5, 5, out int cu) && cu == -1
-                      && !AIWayRules.TryStaleOpen(AIMapWhy.Other, capsOut, 5, 5, out int ct) && ct == -1;
-        Check(openOk && shutOk && AIFillCross.StaleCost == 4,
-            "WCR1 TryStaleOpen: 6 OpensStale codes open at StaleCost(4) outside base; in-base, Object/Unknown/Other, StaleWhy=false, caps=null stay shut");
+        // Out-of-view memory fill/tileset helpers (stale-open paths removed)
+        string cellRulesSrc = Src(Path.Combine("Core", "AIWayRules.Cell.cs"));
+        Check(!cellRulesSrc.Contains("TryStaleOpen") && !cellRulesSrc.Contains("IsStaleBlockedReason")
+              && AIMapWhy.FillKindFromWhy(AIMapWhy.Water) == FillKind.Water
+              && AIMapWhy.FillKindFromWhy(AIMapWhy.Pit) == FillKind.Pit
+              && AIMapWhy.FillKindFromWhy(AIMapWhy.Lava) == FillKind.Lava
+              && AIMapWhy.FillKindFromWhy(AIMapWhy.Wall) == FillKind.None
+              && AIMapWhy.FillKindFromWhy(AIMapWhy.Object) == FillKind.None,
+            "WCR1 OutOfView memory rules: stale-open helpers removed and FillKindFromWhy maps Water/Pit/Lava only");
 
         // BreakCost parity with AIPathBreak
         int wallCost = AIWayRules.BreakCost(PathBreak.None, true, 100, 20, 1, 60, 60, 40, 30);

@@ -200,7 +200,7 @@ public static class GuardTests
         //     goal" option and they do not hide the goal stall (no progress candidate in the set)
         Program.Check(Array.TrueForAll(AIBaseGuard.Kinds, k => !AIBaseGuard.CountsAsGoalProgress(k)), "G6a. every base option kind counts as no goal progress");
         int id = 0;
-        AsmCand C(string kind, string key) => new AsmCand { id = ++id, kind = kind, key = key, desc = kind, progress = AIBaseGuard.CountsAsGoalProgress(kind) };
+        AsmCand C(string kind, string key) => new AsmCand { id = ++id, kind = kind, key = key, progress = AIBaseGuard.CountsAsGoalProgress(kind) };
         var a = new AsmInput
         {
             goal = GoalKind.Gather, closeFight = true, curKey = "",
@@ -209,10 +209,9 @@ public static class GuardTests
             lCraft = new List<AsmCand> { C("edgerepair", "edgerepair:1,4"), C("edgemat", "edgemat:9,9"), C("edgepickup", "edgepickup:8,2"), C("edgefill", "edgefill:0:8,1") },
             lLife = new List<AsmCand>(), lMine = new List<AsmCand>(), lDig = new List<AsmCand>(), lRemember = new List<AsmCand>(), lItem = new List<AsmCand>(),
             lDigExplore = new List<AsmCand>(), lOther = new List<AsmCand>(), foodPicks = new HashSet<AsmCand>(),
-            enemy0 = "SlimeBlob", enemy0Dist = "3.0", near6 = 1,
         };
         var sel = AICandidateAssembler.Select(a, c => true, c => true, out int noBody);
-        Program.Check(noBody == 0 && sel[0].kind == "retreat" && sel.Exists(c => c.desc.StartsWith("싸움을 끊고 다른 일 하기(목표 진척 아님)")) && !sel.Exists(c => c.desc.Contains("목표 계속하기")), $"G6b. close fight: base options remain selectable in close combat, said as other work, never as continuing the goal (사실 수정 2026-11-09) (no body={noBody})");
+        Program.Check(noBody == 0 && sel[0].kind == "retreat" && sel.Count == 5 && sel.FindAll(c => c.kind.StartsWith("edge")).TrueForAll(c => !c.progress), $"G6b. close fight: base options remain selectable in close combat behind the combat row, none of them goal progress (사실 수정 2026-11-09) (no body={noBody})");
         Program.Check(!sel.Exists(c => c.progress), "G6c. no progress candidate in the set: the gather goal's stall check still sees 'nothing moves the goal'");
         var a2 = new AsmInput
         {

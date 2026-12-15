@@ -2,8 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { mkTemp } from '../../test-tmp.mjs';
 import { FACTS, LIST_HASH, parsePrompt, measure, findLegacy8cHits, normalizeEvent8c, isKeptPrefix8cEvent, isStructured8cEvent, summarizeEvents8c } from '../facts.mjs';
 import { diffReport8c, diffReport7b, diffReports, parseGList } from '../firstreport.mjs';
 import { loadStageRules, loadKinds, kindOf, placeMatches, judge, metrics, metricsSingle } from '../metrics.mjs';
@@ -24,7 +24,7 @@ const isPlainObject = (v) => v != null && typeof v === 'object' && !Array.isArra
 
 test('stage-rules.json: every stage has valid a~e, allowed keys, and optional conflicts against facts.mjs', () => {
   const rules = loadStageRules();
-  const stages = Object.entries(rules).filter(([k]) => /^\d+[a-z]?$/.test(k));
+  const stages = Object.entries(rules).filter(([k]) => /^(?:\d+[a-z]?|4zone)$/.test(k));
   assert.ok(stages.length >= 6, `expected at least 6 stages, got ${stages.length}`);
 
   for (const [stage, entry] of stages) {
@@ -90,7 +90,7 @@ test('stage 5 rule: b passes when stageKindScenes stays 0 -> 0', () => {
   assert.equal(rules['5'].b, 'zero_or_down');
   assert.equal(judge(rules['5'].b, 0, 0), 'pass');
 
-  const run = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage5-rule-'));
+  const run = mkTemp('pc-stage5-rule-');
   fs.mkdirSync(path.join(run, 'prompts', 's1'), { recursive: true });
   fs.writeFileSync(path.join(run, 'prompts', 's1', 'old.txt'), prompt({ me: { hp: '47/124' }, hp_note: '지금 47/124. 체력은 저절로 차지 않음.' }));
   fs.writeFileSync(path.join(run, 'prompts', 's1', 'new.txt'), prompt({ me: { hp: '47/124' }, hp_note: '체력은 저절로 차지 않음.' }));
@@ -106,7 +106,7 @@ test('stage 6a rule: string stage "6a" tracks hunger.now 2 -> 1 and rebuildScene
   assert.equal(rules['6a'].a, 'down');
   assert.equal(rules['6a'].b, 'zero_or_down');
 
-  const run = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage6a-rule-'));
+  const run = mkTemp('pc-stage6a-rule-');
   fs.mkdirSync(path.join(run, 'prompts', 's1'), { recursive: true });
   fs.writeFileSync(path.join(run, 'prompts', 's1', 'old.txt'), prompt({ me: { hunger: 68 }, hunger_note: '지금 68: 보통(효과 없음).' }));
   fs.writeFileSync(path.join(run, 'prompts', 's1', 'new.txt'), prompt({ me: { hunger: 68 }, hunger_note: '보통(효과 없음).' }));
@@ -148,7 +148,7 @@ test('stage 6c rule: string stage "6c" allows farm change and rebuildScene selec
   assert.deepEqual(rules['6c'].g, ['farm']);
   assert.deepEqual(rules['6c'].g_list, []);
 
-  const run = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage6c-rule-'));
+  const run = mkTemp('pc-stage6c-rule-');
   const t = await loadTree(REPO, null);
   const mkScene = (world_facts) => makeRebuildScene({
     report: { farm: { plots: 14, in_view: 14, empty: 5, growing: 0, dry: 2, ripe: 3, seeds: 'HeartBerrySeed 4' } },
@@ -165,7 +165,7 @@ test('stage 6c rule: string stage "6c" allows farm change and rebuildScene selec
 
 test('reverse guard: every FACTS.stage is either "none" or a defined stage key in stage-rules.json', () => {
   const rules = loadStageRules();
-  const stageKeys = new Set(Object.keys(rules).filter((k) => /^\d+[a-z]?$/.test(k)));
+  const stageKeys = new Set(Object.keys(rules).filter((k) => /^(?:\d+[a-z]?|4zone)$/.test(k)));
   for (const f of FACTS) {
     const st = String(f.stage);
     assert.ok(st === 'none' || stageKeys.has(st), `FACTS '${f.id}' has unknown stage '${st}'`);
@@ -192,7 +192,7 @@ test('non-vacuous meta guard: every conflict kind has a synthetic positive trigg
     const meas = measure(parsePrompt(prompt(SYNTHETIC[k.id])));
     const matched = (meas[k.fact] || []).some((entry) => entry.conflict && kindOf(k.fact, entry, kinds) === k.id);
     assert.ok(matched, `synthetic positive for '${k.id}' did not match kindOf`);
-    const run = fs.mkdtempSync(path.join(os.tmpdir(), `pc-kind-${k.id}-`));
+    const run = mkTemp(`pc-kind-${k.id}-`);
     fs.mkdirSync(path.join(run, 'prompts', 's1'), { recursive: true });
     fs.writeFileSync(path.join(run, 'prompts', 's1', 'old.txt'), prompt({ me: { hp: '100/100' } }));
     fs.writeFileSync(path.join(run, 'prompts', 's1', 'new.txt'), prompt(SYNTHETIC[k.id]));
@@ -200,7 +200,7 @@ test('non-vacuous meta guard: every conflict kind has a synthetic positive trigg
     assert.equal(m.rule.b, 'fail', `synthetic positive for '${k.id}' at stage ${k.stage} must fail rule.b`);
 
     // Single-run metricsSingle must also fail rule.b (and rule.conflicts[k.fact] when configured) with ok === false
-    const singleDir = fs.mkdtempSync(path.join(os.tmpdir(), `pc-single-kind-${k.id}-`));
+    const singleDir = mkTemp(`pc-single-kind-${k.id}-`);
     fs.writeFileSync(path.join(singleDir, '01.txt'), prompt(SYNTHETIC[k.id]));
     const ms = metricsSingle({ promptsDir: singleDir, stage: k.stage, allowUnmeasured: true });
     assert.match(ms.rule.b, /^fail/, `metricsSingle for '${k.id}' at stage ${k.stage} must fail rule.b`);
@@ -211,7 +211,7 @@ test('non-vacuous meta guard: every conflict kind has a synthetic positive trigg
   }
 
   // farm.work has no conflict kind, so verify its single-run failure path via rule.conflicts['farm.work']
-  const farmWorkDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-single-farmwork-'));
+  const farmWorkDir = mkTemp('pc-single-farmwork-');
   fs.writeFileSync(path.join(farmWorkDir, '01.txt'), prompt({ farm: { plots: 10, in_view: 10, empty: 0, growing: 2, dry: 5, ripe: 0 } }));
   const msFw = metricsSingle({ promptsDir: farmWorkDir, stage: '6c', allowUnmeasured: true });
   assert.match(msFw.rule.conflicts['farm.work'], /^fail/);
@@ -238,12 +238,25 @@ test('non-vacuous meta guard: every conflict kind has a synthetic positive trigg
   }
 
   // Stage coverage: non-stage-1 a in (down,not_up) has >= 1 FACTS extractor; b in (zero_or_down,down) has >= 1 active conflict kind
-  for (const [stage, entry] of Object.entries(rules).filter(([k]) => /^\d+[a-z]?$/.test(k))) {
+  const CORE_4ZONE_FACTS = ['goal.current', 'ended.when', 'ended.which', 'gear.durability', 'hp.now', 'host.dist', 'events.line', 'obs.lower_leak', 'events.replan_noise'];
+  const CORE_4ZONE_KINDS = ['M-a', 'M-b', 'M-c', 'M-d', 'M-f', 'M-g', 'M-h', 'M-i', 'M-k'];
+  for (const [stage, entry] of Object.entries(rules).filter(([k]) => /^(?:\d+[a-z]?|4zone)$/.test(k))) {
+    const allStages = stage === '4zone';
     if (stage !== '1' && (entry.a === 'down' || entry.a === 'not_up')) {
-      assert.ok(FACTS.some((f) => String(f.stage) === stage), `stage ${stage} has a=${entry.a} but no FACTS extractor`);
+      assert.ok(
+        allStages
+          ? CORE_4ZONE_FACTS.every((fid) => FACTS.some((f) => f.id === fid))
+          : FACTS.some((f) => String(f.stage) === stage),
+        `stage ${stage} has a=${entry.a} but is missing required FACTS extractors`,
+      );
     }
     if (entry.b === 'zero_or_down' || entry.b === 'down') {
-      assert.ok(kinds.some((k) => !k.regression_only && String(k.stage) === stage), `stage ${stage} has b=${entry.b} but no active conflict kind`);
+      assert.ok(
+        allStages
+          ? CORE_4ZONE_KINDS.every((kid) => kinds.some((k) => k.id === kid && !k.regression_only))
+          : kinds.some((k) => !k.regression_only && String(k.stage) === stage),
+        `stage ${stage} has b=${entry.b} but is missing required active conflict kinds`,
+      );
     }
   }
 });
@@ -292,7 +305,7 @@ test('stage 8b rule: paired & single metrics catch 1-line noise leak, deleted al
   };
 
   // 1) Paired clean pass: noise 5 -> 0, allowed obs preserved, non-exec event preserved
-  const runPass = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage8b-pass-'));
+  const runPass = mkTemp('pc-stage8b-pass-');
   for (const [id, o, n] of [['s1', oldRep1, newClean1], ['s2', oldRep2, newClean2]]) {
     fs.mkdirSync(path.join(runPass, 'prompts', id), { recursive: true });
     fs.writeFileSync(path.join(runPass, 'prompts', id, 'old.txt'), prompt(o));
@@ -311,7 +324,7 @@ test('stage 8b rule: paired & single metrics catch 1-line noise leak, deleted al
   assert.equal(mPass.ok, true, JSON.stringify(mPass.failed_rules));
 
   // 2) Paired 1-line noise leak MUST FAIL even though total noise dropped (5 -> 1)
-  const runLeak = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage8b-leak-'));
+  const runLeak = mkTemp('pc-stage8b-leak-');
   const newLeak2 = { ...newClean2, events: [...newClean2.events, '실행 관측(통로 탐색: 순환 감지)'] };
   for (const [id, o, n] of [['s1', oldRep1, newClean1], ['s2', oldRep2, newLeak2]]) {
     fs.mkdirSync(path.join(runLeak, 'prompts', id), { recursive: true });
@@ -324,7 +337,7 @@ test('stage 8b rule: paired & single metrics catch 1-line noise leak, deleted al
   assert.equal(mLeak.ok, false, '1 leaked blocked line must fail ok even when dup dropped');
 
   // 3) Paired allowed obs all-deleted MUST FAIL coverage
-  const runDropAllowed = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage8b-drop-allowed-'));
+  const runDropAllowed = mkTemp('pc-stage8b-drop-allowed-');
   fs.mkdirSync(path.join(runDropAllowed, 'prompts', 's1'), { recursive: true });
   fs.writeFileSync(path.join(runDropAllowed, 'prompts', 's1', 'old.txt'), prompt(oldRep1));
   fs.writeFileSync(path.join(runDropAllowed, 'prompts', 's1', 'new.txt'), prompt({ goal_now: { text: '탐험' }, events: ['계획 2단계를 모두 끝냄'] }));
@@ -334,7 +347,7 @@ test('stage 8b rule: paired & single metrics catch 1-line noise leak, deleted al
   assert.equal(mDropAllowed.ok, false);
 
   // 4) Single-run metricsSingle: clean 0-noise with allowed obs > 0 passes (NO false not_measured!)
-  const singleClean = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-8b-single-clean-'));
+  const singleClean = mkTemp('pc-8b-single-clean-');
   fs.writeFileSync(path.join(singleClean, '01.txt'), prompt(newClean1));
   const msClean = metricsSingle({
     promptsDir: singleClean,
@@ -350,7 +363,7 @@ test('stage 8b rule: paired & single metrics catch 1-line noise leak, deleted al
   assert.equal(msClean.ok, true, JSON.stringify(msClean.failed_rules));
 
   // 5) Single-run metricsSingle: 1-line noise leak fails even against huge old baseline
-  const singleLeak = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-8b-single-leak-'));
+  const singleLeak = mkTemp('pc-8b-single-leak-');
   fs.writeFileSync(path.join(singleLeak, '01.txt'), prompt({
     goal_now: { text: '탐험' },
     events: ['실행 관측(목표 조건 관측: 요청 수량 확보 (5/5))', '실행 관측(통로 탐색: 갈래 2개)'],
@@ -365,7 +378,7 @@ test('stage 8b rule: paired & single metrics catch 1-line noise leak, deleted al
   assert.equal(msLeak.ok, false);
 
   // 6) Single-run metricsSingle: scene never occurred (0 allowed obs, 0 noise) -> not measured (distinct from pass)
-  const singleUnobs = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-8b-single-unobs-'));
+  const singleUnobs = mkTemp('pc-8b-single-unobs-');
   fs.writeFileSync(path.join(singleUnobs, '01.txt'), prompt({ goal_now: { text: '탐험' }, events: ['계획 2단계를 모두 끝냄'] }));
   const msUnobs = metricsSingle({
     promptsDir: singleUnobs,
@@ -378,7 +391,7 @@ test('stage 8b rule: paired & single metrics catch 1-line noise leak, deleted al
   assert.equal(msUnobs.ok, false);
 
   // 7) Paired unobserved (old had only blocked lines, new has 0 allowed obs) MUST FAIL rule.events_8b.occurred
-  const runUnobsPair = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage8b-unobs-pair-'));
+  const runUnobsPair = mkTemp('pc-stage8b-unobs-pair-');
   fs.mkdirSync(path.join(runUnobsPair, 'prompts', 's1'), { recursive: true });
   fs.writeFileSync(path.join(runUnobsPair, 'prompts', 's1', 'old.txt'), prompt({ goal_now: { text: '탐험' }, events: ['실행 관측(통로 탐색: 갈래 2개)', '계획 2단계를 모두 끝냄'] }));
   fs.writeFileSync(path.join(runUnobsPair, 'prompts', 's1', 'new.txt'), prompt({ goal_now: { text: '탐험' }, events: ['계획 2단계를 모두 끝냄'] }));
@@ -387,7 +400,7 @@ test('stage 8b rule: paired & single metrics catch 1-line noise leak, deleted al
   assert.equal(mUnobsPair.ok, false);
 
   // 8) Paired duplicate-allowed loss (2 identical allowed lines reduced to 1 while dropping blocked) MUST FAIL
-  const runDupLost = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage8b-duplost-'));
+  const runDupLost = mkTemp('pc-stage8b-duplost-');
   fs.mkdirSync(path.join(runDupLost, 'prompts', 's1'), { recursive: true });
   fs.writeFileSync(path.join(runDupLost, 'prompts', 's1', 'old.txt'), prompt({
     goal_now: { text: '탐험' },
@@ -407,7 +420,7 @@ test('stage 8b rule: paired & single metrics catch 1-line noise leak, deleted al
   assert.equal(mDupLost.ok, false);
 
   // 9) Paired allowed order swap ([A, B] -> [B, A]) MUST FAIL
-  const runOrder = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage8b-order-'));
+  const runOrder = mkTemp('pc-stage8b-order-');
   fs.mkdirSync(path.join(runOrder, 'prompts', 's1'), { recursive: true });
   fs.writeFileSync(path.join(runOrder, 'prompts', 's1', 'old.txt'), prompt({
     goal_now: { text: '탐험' },
@@ -430,7 +443,7 @@ test('stage 8b rule: paired & single metrics catch 1-line noise leak, deleted al
   assert.equal(mOrder.ok, false);
 
   // 10) Malformed unclosed "실행 관측(" line fails BOTH paired and single metrics as malformed noise
-  const runMalformed = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage8b-malformed-'));
+  const runMalformed = mkTemp('pc-stage8b-malformed-');
   fs.mkdirSync(path.join(runMalformed, 'prompts', 's1'), { recursive: true });
   fs.writeFileSync(path.join(runMalformed, 'prompts', 's1', 'old.txt'), prompt(oldRep1));
   fs.writeFileSync(path.join(runMalformed, 'prompts', 's1', 'new.txt'), prompt({
@@ -443,7 +456,7 @@ test('stage 8b rule: paired & single metrics catch 1-line noise leak, deleted al
   assert.match(mMalformed.rule.conflicts['events.noise'], /^fail /);
   assert.equal(mMalformed.ok, false);
 
-  const singleMalformed = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-8b-single-malformed-'));
+  const singleMalformed = mkTemp('pc-8b-single-malformed-');
   fs.writeFileSync(path.join(singleMalformed, '01.txt'), prompt({
     goal_now: { text: '탐험' },
     events: ['실행 관측(목표 조건 관측: 요청 수량 확보 (5/5))', '실행 관측(통로 탐색'],
@@ -461,14 +474,23 @@ test('stage 8b rule: paired & single metrics catch 1-line noise leak, deleted al
 });
 
 test('stage 8b rebuildScene: different events_facts_old vs events_facts produce different old/new selection outputs', async () => {
-  const run = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage8b-rebuild-'));
+  const run = mkTemp('pc-stage8b-rebuild-');
   const t = await loadTree(REPO, null);
   const sc = makeRebuildScene({
-    report: { me: { hp: '100/100', hunger: 80 }, host: { distance: 5 }, chat: [{ from: 'Dummy', text: 'raw' }] },
-    world_facts: worldFacts({ food: { hunger: 80 } }),
+    report: {
+      wake: { trigger: 'periodic' },
+      timeline: [{ kind: 'chat', id: 1, ago_s: 5, who: 'Dummy', text: 'raw' }],
+      state: {
+        work: { goal_now: { text: '없음', by: 'none' } },
+        body: { me: { hp: '100/100', hunger: 80 } },
+        world: { host: { in_world: true, distance: 5 } },
+      },
+      recent: {},
+    },
+    world_facts: worldFacts({ v: 5, food: { hunger: 80 } }),
     body: {
-      events_facts_old: { v: 1, events: [], chat: [{ from: 'Luminous', from_real: true, host: true, is_me: false, to_me: true, text: '안녕' }] },
-      events_facts: { v: 1, events: [], chat: [{ from: 'ChatGPT', from_real: true, host: false, is_me: false, to_me: false, text: '구리 캘게' }] },
+      events_facts_old: { v: 2, chat: [{ id: 1, from: 'Luminous', from_real: true, host: true, is_me: false, to_me: true, text: '안녕' }] },
+      events_facts: { v: 2, chat: [{ id: 1, from: 'ChatGPT', from_real: true, host: false, is_me: false, to_me: false, text: '구리 캘게' }] },
     },
   });
   const rOld = await rebuildScene(t, run, 's1', sc, 'old');
@@ -546,7 +568,7 @@ test('stage 8c rule: all 11 legacy patterns detected, clean new phrases pass wit
   assert.equal(sumNew.structured_clean, legacyCases.length);
 
   // Paired clean metrics pass
-  const runPass = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage8c-pass-'));
+  const runPass = mkTemp('pc-stage8c-pass-');
   fs.mkdirSync(path.join(runPass, 'prompts', 's1'), { recursive: true });
   fs.writeFileSync(path.join(runPass, 'prompts', 's1', 'old.txt'), prompt(oldAll));
   fs.writeFileSync(path.join(runPass, 'prompts', 's1', 'new.txt'), prompt(newAll));
@@ -561,7 +583,7 @@ test('stage 8c rule: all 11 legacy patterns detected, clean new phrases pass wit
   assert.equal(mPass.ok, true, JSON.stringify(mPass.failed_rules));
 
   // Single-run clean metricsSingle passes when >= 1 changed 8c event and legacy_prefix === 0
-  const singleClean = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-8c-single-clean-'));
+  const singleClean = mkTemp('pc-8c-single-clean-');
   fs.writeFileSync(path.join(singleClean, '01.txt'), prompt(newAll));
   const msClean = metricsSingle({
     promptsDir: singleClean,
@@ -579,7 +601,7 @@ test('stage 8c rule: all 11 legacy patterns detected, clean new phrases pass wit
 
   // 2b) Kept prefixes only (stash:/tidy: etc., 0 changed 8c events) MUST fail events_8c.occurred and ok === false
   const keptOnly = { events: [...keptLines, '계획 2단계를 모두 끝냄'] };
-  const singleKeptOnly = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-8c-single-kept-only-'));
+  const singleKeptOnly = mkTemp('pc-8c-single-kept-only-');
   fs.writeFileSync(path.join(singleKeptOnly, '01.txt'), prompt(keptOnly));
   const msKeptOnly = metricsSingle({
     promptsDir: singleKeptOnly,
@@ -593,7 +615,7 @@ test('stage 8c rule: all 11 legacy patterns detected, clean new phrases pass wit
   assert.match(msKeptOnly.rule.events_8c.occurred, /^fail \(unobserved: 0 changed 8c events, kept_prefix=5\)/);
   assert.equal(msKeptOnly.ok, false);
 
-  const runKeptOnly = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage8c-kept-only-'));
+  const runKeptOnly = mkTemp('pc-stage8c-kept-only-');
   fs.mkdirSync(path.join(runKeptOnly, 'prompts', 's1'), { recursive: true });
   fs.writeFileSync(path.join(runKeptOnly, 'prompts', 's1', 'old.txt'), prompt(keptOnly));
   fs.writeFileSync(path.join(runKeptOnly, 'prompts', 's1', 'new.txt'), prompt(keptOnly));
@@ -603,7 +625,7 @@ test('stage 8c rule: all 11 legacy patterns detected, clean new phrases pass wit
 
   // 2c) Zero positive 8c events (neither kept nor changed) MUST fail events_8c.occurred and ok === false
   const zeroPos = { events: ['계획 2단계를 모두 끝냄'] };
-  const singleZeroPos = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-8c-single-zero-'));
+  const singleZeroPos = mkTemp('pc-8c-single-zero-');
   fs.writeFileSync(path.join(singleZeroPos, '01.txt'), prompt(zeroPos));
   const msZeroPos = metricsSingle({
     promptsDir: singleZeroPos,
@@ -617,7 +639,7 @@ test('stage 8c rule: all 11 legacy patterns detected, clean new phrases pass wit
   assert.match(msZeroPos.rule.events_8c.occurred, /^fail \(unobserved: 0 changed 8c events\)/);
   assert.equal(msZeroPos.ok, false);
 
-  const runZeroPos = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage8c-zero-'));
+  const runZeroPos = mkTemp('pc-stage8c-zero-');
   fs.mkdirSync(path.join(runZeroPos, 'prompts', 's1'), { recursive: true });
   fs.writeFileSync(path.join(runZeroPos, 'prompts', 's1', 'old.txt'), prompt(zeroPos));
   fs.writeFileSync(path.join(runZeroPos, 'prompts', 's1', 'new.txt'), prompt(zeroPos));
@@ -634,7 +656,7 @@ test('stage 8c rule: all 11 legacy patterns detected, clean new phrases pass wit
   // 4) metrics 8c (both paired and single) immediately fails when even 1 legacy prefix/phrase remains
   for (const [tag, residualLine] of [['share_deposit:', legacyCases[0][1]], ['F3', legacyCases[9][1]]]) {
     const newResidual = { events: [residualLine, ...keptLines] };
-    const runRes = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage8c-residual-'));
+    const runRes = mkTemp('pc-stage8c-residual-');
     fs.mkdirSync(path.join(runRes, 'prompts', 's1'), { recursive: true });
     fs.writeFileSync(path.join(runRes, 'prompts', 's1', 'old.txt'), prompt(oldAll));
     fs.writeFileSync(path.join(runRes, 'prompts', 's1', 'new.txt'), prompt(newResidual));
@@ -643,7 +665,7 @@ test('stage 8c rule: all 11 legacy patterns detected, clean new phrases pass wit
     assert.match(mRes.rule.events_8c.legacy_zero, /^fail /, `paired events_8c.legacy_zero must fail on 1 residual ${tag}`);
     assert.equal(mRes.ok, false);
 
-    const singleRes = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-8c-single-res-'));
+    const singleRes = mkTemp('pc-8c-single-res-');
     fs.writeFileSync(path.join(singleRes, '01.txt'), prompt(newResidual));
     const msRes = metricsSingle({
       promptsDir: singleRes,
@@ -691,7 +713,7 @@ test('stage 7a rule: enforces c not_up, d down, e not_up on real rereads shape a
   ]);
   assert.deepEqual(r7a.g_list, []);
 
-  const run = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage7a-rule-'));
+  const run = mkTemp('pc-stage7a-rule-');
   fs.mkdirSync(path.join(run, 'prompts', 's1'), { recursive: true });
   fs.writeFileSync(path.join(run, 'prompts', 's1', 'old.txt'), prompt({ me: { hp: '100/100' }, expedition_observation: 'old', craft_needed: '' }));
   fs.writeFileSync(path.join(run, 'prompts', 's1', 'new.txt'), prompt({ me: { hp: '100/100' }, expedition_observation: { near: [] }, craft_needed: '' }));
@@ -773,7 +795,7 @@ test('stage 7b rule: zero rules fail on 1 leak/noise hit in paired and single me
     ],
   };
 
-  const runClean = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage7b-clean-'));
+  const runClean = mkTemp('pc-stage7b-clean-');
   fs.mkdirSync(path.join(runClean, 'prompts', 's1'), { recursive: true });
   fs.writeFileSync(path.join(runClean, 'prompts', 's1', 'old.txt'), prompt(cleanReport));
   fs.writeFileSync(path.join(runClean, 'prompts', 's1', 'new.txt'), prompt(cleanReport));
@@ -782,7 +804,7 @@ test('stage 7b rule: zero rules fail on 1 leak/noise hit in paired and single me
   assert.equal(mClean.rule.conflicts['obs.lower_leak'], 'pass (0 → 0)');
   assert.equal(mClean.rule.conflicts['events.replan_noise'], 'pass (0 → 0)');
 
-  const singleClean = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-stage7b-single-clean-'));
+  const singleClean = mkTemp('pc-stage7b-single-clean-');
   fs.writeFileSync(path.join(singleClean, '01.txt'), prompt(cleanReport));
   const msClean = metricsSingle({
     promptsDir: singleClean,
@@ -820,7 +842,7 @@ test('stage 7b rule: zero rules fail on 1 leak/noise hit in paired and single me
     const mMeasured = measure(parsePrompt(prompt(badReport)));
     assert.ok(mMeasured[expectedRule]?.some((k) => k.conflict), `case ${i}: measure() must mark conflict on 1 hit for ${expectedRule}`);
 
-    const runBad = fs.mkdtempSync(path.join(os.tmpdir(), `pc-stage7b-bad-${i}-`));
+    const runBad = mkTemp(`pc-stage7b-bad-${i}-`);
     fs.mkdirSync(path.join(runBad, 'prompts', 's1'), { recursive: true });
     fs.writeFileSync(path.join(runBad, 'prompts', 's1', 'old.txt'), prompt(cleanReport));
     fs.writeFileSync(path.join(runBad, 'prompts', 's1', 'new.txt'), prompt(badReport));
@@ -828,7 +850,7 @@ test('stage 7b rule: zero rules fail on 1 leak/noise hit in paired and single me
     assert.equal(mBad.ok, false, `case ${i}: paired metrics must fail on 1 hit for ${expectedRule}`);
     assert.match(mBad.rule.conflicts[expectedRule], /^fail \(0 → 1\)/, `case ${i}: ${mBad.rule.conflicts[expectedRule]}`);
 
-    const singleBad = fs.mkdtempSync(path.join(os.tmpdir(), `pc-stage7b-sbad-${i}-`));
+    const singleBad = mkTemp(`pc-stage7b-sbad-${i}-`);
     fs.writeFileSync(path.join(singleBad, '01.txt'), prompt(badReport));
     const msBad = metricsSingle({
       promptsDir: singleBad,

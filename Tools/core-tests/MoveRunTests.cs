@@ -70,20 +70,32 @@ public static class MoveRunTests
 
     static void Registry()
     {
-        var rules = AIStepScripts.Rules;
-        Program.Check(rules.Count == 5 && rules[0] == GatherStepRules.It && rules[1] == CraftStepRules.It && rules[2] == MoveStepRules.It && rules[3] == FarmStepRules.It && rules[4] == MaintenanceStepRules.It && MoveStepRules.It.Area == "move"
-            && AIStepScripts.For(GoalKind.Explore) == MoveStepRules.It && AIStepScripts.For(GoalKind.Gather) == GatherStepRules.It && AIStepScripts.For(GoalKind.Craft) == CraftStepRules.It && AIStepScripts.For(GoalKind.Farm) == FarmStepRules.It && AIStepScripts.For(GoalKind.Maintenance) == MaintenanceStepRules.It,
+        Func<GoalKind, string> owner = StepAreaWiringTests.OwnerOf;
+        Program.Check(StepAreaWiringTests.AreaNames().Take(5).SequenceEqual(new[] { "gather", "craft", "move", "farm", "maintenance" })
+            && owner(GoalKind.Explore) == "move" && owner(GoalKind.Gather) == "gather" && owner(GoalKind.Craft) == "craft" && owner(GoalKind.Farm) == "farm" && owner(GoalKind.Maintenance) == "maintenance",
             "MV registry: the move rules are the third area (gather, craft, move, farm, maintenance) and the exploration step is theirs");
         var owned = new List<GoalKind>(); foreach (GoalKind k in Enum.GetValues(typeof(GoalKind))) if (MoveStepRules.It.Owns(k)) owned.Add(k);
-        Program.Check(owned.Count == 5 && owned.Contains(GoalKind.Explore) && owned.Contains(GoalKind.Goto) && owned.Contains(GoalKind.Home) && owned.Contains(GoalKind.Grave) && owned.Contains(GoalKind.Follow)
-            && AIStepScripts.For(GoalKind.Goto) == MoveStepRules.It && AIStepScripts.For(GoalKind.Home) == MoveStepRules.It && AIStepScripts.For(GoalKind.Grave) == MoveStepRules.It && AIStepScripts.For(GoalKind.Follow) == MoveStepRules.It && AIStepScripts.For(GoalKind.Maintenance) == MaintenanceStepRules.It,
-            "MV registry: explore, goto, home, grave, and follow belong to move rules: " + string.Join(",", owned));
-        var st = MoveStepRules.It.NewState(11);
-        var rows = new List<StepRow> { Exit(10, 0, 5, 20, 30, 0), Ctl("wait") };
-        var p = MoveStepRules.It.Pick(rows, F(0f, 0f, 0f), st);
-        Program.Check(st is MoveRunState && p is MoveRunPick && p.Index == 0 && p.Rule == "M-걸어서새곳" && MoveStepRules.It.BlockedWhy(st, p) == null
-            && MoveStepRules.It.Progress(st, F(0f, 0f, 0f, seen: 10), F(1f, 0f, 0f, seen: 11)) && MoveStepRules.It.Progress(st, F(0f, 0f, 0f), F(1f, 12f, 0f)) && !MoveStepRules.It.Progress(st, F(0f, 0f, 0f), F(1f, 5f, 5f)),
-            "MV registry: through the frame's interface — a state of the move rules, a pick, progress = a newly seen cell or 12 tiles moved");
+        Program.Check(owned.Count == 6 && owned.Contains(GoalKind.Explore) && owned.Contains(GoalKind.Goto) && owned.Contains(GoalKind.Home) && owned.Contains(GoalKind.Grave) && owned.Contains(GoalKind.Follow) && owned.Contains(GoalKind.Hunt)
+            && owner(GoalKind.Goto) == "move" && owner(GoalKind.Home) == "move" && owner(GoalKind.Grave) == "move" && owner(GoalKind.Follow) == "move" && owner(GoalKind.Hunt) == "move" && owner(GoalKind.Maintenance) == "maintenance",
+            "MV registry: explore, goto, home, grave, follow, and hunt belong to move rules: " + string.Join(",", owned));
+        var st = new MoveRunState(11);
+        var p = st.Decide(L(Exit(10, 0, 5, 20, 30, 0), Ctl("wait")), F(0f, 0f, 0f), P);
+        // the exploration step's progress as the state keeps it: a newly seen cell is new progress; 12 tiles moved start the
+        // no-progress clock again (no self-recovery step 25 s later), less than that does not (the step comes)
+        MoveRunState Later(float x, float y, int seen)
+        {
+            var s = new MoveRunState(11);
+            var exit = Exit(10, 0, 5, 20, 30, 0);
+            var cont = Ctl("continue", exit.Key);
+            s.Decide(L(exit), F(0f, 0f, 0f, seen: 100), P);
+            s.Decide(L(cont), F(20f, x, y, running: exit.Key, seen: seen), P);
+            s.Decide(L(cont, Ctl("stop_action", "control:stop:7")), F(45f, x, y, running: exit.Key, seen: seen), P);
+            return s;
+        }
+        MoveRunState sawCell = Later(0f, 0f, 101), moved = Later(12f, 0f, 100), near = Later(5f, 5f, 100);
+        Program.Check(p.Index == 0 && p.Rule == "M-걸어서새곳" && !p.Replan
+            && sawCell.NewProgressAt == 20f && sawCell.StallSteps == 0 && moved.NewProgressAt == 0f && moved.StallSteps == 0 && near.NewProgressAt == 0f && near.StallSteps == 1,
+            $"MV registry: the move rules' state — a pick, progress = a newly seen cell or 12 tiles moved (saw {sawCell.NewProgressAt}/{sawCell.StallSteps}, moved {moved.NewProgressAt}/{moved.StallSteps}, near {near.NewProgressAt}/{near.StallSteps})");
     }
 
     static void Names()
@@ -163,8 +175,7 @@ public static class MoveRunTests
         var known = Exit(-4, 0, 3, 0, 0, 0, known: true);
         var rows = L(known, Ctl("wait"));
         MoveRunPick p = null; for (int i = 0; i < 4; i++) p = st.Decide(rows, F(i, i * 5f, 0f), P);   // the body moves between the looks (in place the wander watch would leave the exit out)
-        Program.Check(p.Replan && p.ReplanReason.StartsWith("탐험: 본 땅 둘레에 걸어서 갈 새 곳 없음, 지도 판정(본 땅까지 벽 4개·걸음 포함 30칸 안)으로 파서 갈 새 곳 없음, 가 본 출구 1개를 3번 다녀옴", StringComparison.Ordinal) && p.ReplanReason.Contains("못 본 곳 파기 0번 해 봄") && p.ReplanReason.Contains("스스로 바꿔 본 횟수 0") && p.ReplanReason.Contains("'M-기다리며걸음'(으)로 움직임")
-            && MoveStepRules.It.BlockedWhy(st, p) == p.ReplanReason,
+        Program.Check(p.Replan && p.ReplanReason.StartsWith("탐험: 본 땅 둘레에 걸어서 갈 새 곳 없음, 지도 판정(본 땅까지 벽 4개·걸음 포함 30칸 안)으로 파서 갈 새 곳 없음, 가 본 출구 1개를 3번 다녀옴", StringComparison.Ordinal) && p.ReplanReason.Contains("못 본 곳 파기 0번 해 봄") && p.ReplanReason.Contains("스스로 바꿔 본 횟수 0") && p.ReplanReason.Contains("'M-기다리며걸음'(으)로 움직임"),
             "MV 2-4-1: folding is said upward as facts (what is walkable, diggable, the known exits and how often): " + p.ReplanReason);
         var p2 = st.Decide(rows, F(10f, 0f, 0f), P);
         Program.Check(!p2.Replan && p2.Nothing && st.Replans == 1, "MV 2-0: at most once per ReplanGapSeconds (120 s)");
@@ -889,7 +900,6 @@ public static class MoveRunTests
         var ms = RoslynRules.Parse("AIBrain.MoveScript.cs");
         var t = RoslynRules.Parse("AITravel.cs");
         var d = RoslynRules.Parse("AIDecisions.cs");
-        var core = RoslynRules.Parse("Core/AIStepScript.cs");
         var gather = RoslynRules.Parse("Core/AIGatherScript.cs");
         var mv = RoslynRules.Parse("Core/AIMoveScript.cs");
         var mvRun = RoslynRules.Parse("Core/AIMoveRun.cs");
@@ -909,13 +919,8 @@ public static class MoveRunTests
             && RoslynRules.HasIdentifier(moveInit, "MoveScriptHeartbeatSeconds") && RoslynRules.HasAssignmentTo(moveInit, "KeepGoalDirect"),
             "wiring AST: the area table has the move rules' entry with all four hooks, heartbeat, InCharge, KeepGoalDirect");
         Program.Check(areaNames.SequenceEqual(new[] { "gather", "craft", "move", "farm", "maintenance", "none" })
-            && RoslynRules.OrderOk(core,
-                n => RoslynRules.MemberAccessSpan(n, "GatherStepRules.It"),
-                n => RoslynRules.MemberAccessSpan(n, "CraftStepRules.It"),
-                n => RoslynRules.MemberAccessSpan(n, "MoveStepRules.It"),
-                n => RoslynRules.MemberAccessSpan(n, "FarmStepRules.It"),
-                n => RoslynRules.MemberAccessSpan(n, "MaintenanceStepRules.It")),
-            $"wiring AST: table order [{string.Join(",", areaNames)}] matches Core registry gather < craft < move < farm < maintenance (plus none)");
+            && areaNames.SequenceEqual(StepAreaWiringTests.AreaNames()),
+            $"wiring AST: table order [{string.Join(",", areaNames)}] is gather < craft < move < farm < maintenance (plus none)");
 
         var owner = RoslynRules.FindMethod(ss, "StepScriptOwner", "AIBrain");
         var select = RoslynRules.FindMethod(ss, "StepScriptPickSafe", "AIBrain");
@@ -1191,7 +1196,6 @@ public static class MoveRunTests
             && RoslynRules.HasAssignmentTo(loop, "st._frontierTrapped")
             && !RoslynRules.HasMemberAccess(digOut, "query.Open")
             && RoslynRules.HasCall(digOut, "MoveBlindRules.FromPlanBlock")
-            && RoslynRules.HasCall(digOut, "MoveBlindRules.FormatDigOutDesc")
             && !exText.Contains("planWhy.Contains(\"폭발\")")
             && !exText.Contains("planWhy.Contains(\"기지 둘레\")")
             && exText.Contains("AIFrameProf.S(\"frontier.job.new\")")

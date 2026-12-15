@@ -22,9 +22,9 @@ public static class UnusedFix8bTests
 
     public static void Run()
     {
-        // ---- 1 · 2 the gear rule lives in brief.md (- bag_storable:), positive form, no judging rule, no prose in report code
+        // ---- 1 · 2 the gear rule lives in brief.md (- state.world.bag_storable:), positive form, no judging rule, no prose in report code
         string brief = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo.Root, "Tools", "ai-bridge", "brief.md")).Replace("\r\n", "\n");
-        string bagLine = brief.Split('\n').FirstOrDefault(x => x.StartsWith("- bag_storable:", StringComparison.Ordinal)) ?? "";
+        string bagLine = brief.Split('\n').FirstOrDefault(x => x.StartsWith("- state.world.bag_storable:", StringComparison.Ordinal)) ?? "";
         int gearAt = bagLine.IndexOf("답 \"gear\":", StringComparison.Ordinal);
         string gearPart = gearAt >= 0 ? bagLine.Substring(gearAt) : "";
         Check(gearPart == "답 \"gear\":{\"u1\":\"keep\"|\"share\"|\"unused\"}: keep=그대로 둠(가방 조각은 내가 가짐), share=장비 상자로 옮김(다른 멤버가 꺼내 씀), unused=[안 씀] 상자로 옮김(누구나 꺼내 씀). 상자 조각: keep=그대로 둠(누구나 꺼내 씀), unused=[안 씀]으로 옮김(share는 keep과 같음). 부서진(내구 0) 장비는 분해 및 수리 작업대에서 폐품 조각으로 수리하면 효과·세트 효과가 돌아옴.",

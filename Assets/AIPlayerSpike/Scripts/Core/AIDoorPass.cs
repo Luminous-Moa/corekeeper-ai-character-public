@@ -265,13 +265,6 @@ public static class AIDoorPass
         return $" 지금 문 ({doorX},{doorY}) 지나기 단계(문 열림, 남은 단계 {rest}): 다른 행동을 고르면 문이 열린 채 남음(열린 문은 적도 지나감).{wait}";
     }
 
-    // 실측결함수정3 N2: while the running action's door step holds its door open, every option other than going on with
-    // it says, in a few words, that choosing it leaves that door open (the close of that door is no option of its own:
-    // it is the end of the running action — a separate "close" option was chosen twice and broke the attack off)
-    public static string LeftOpenNote(int doorX, int doorY) => $" 고르면 지금 지나는 문 ({doorX},{doorY})이 열린 채 남음.";
-    public static bool GetsLeftOpenNote(string kind, string key, string curKey)
-        => kind != "continue" && key != curKey;
-
     // Clearing a pickup waits until the door has closed.
     public static readonly string NoSwingNote = $"문을 연 뒤 닫기 전에는 치지 않음(닫기를 먼저 마치고 침; 보통 1초 안팎, 막히면 문 지나기 전체 최대 {PassTimeout:F0}초).";
 

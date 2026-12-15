@@ -15,7 +15,7 @@ namespace Unity.Entities {
  public sealed class EntityArray:List<Entity>,IDisposable {public void Dispose(){}}
  public sealed class EntityQuery:IDisposable {readonly EntityManager em;readonly ComponentType[] types;public EntityQuery(EntityManager e,ComponentType[] t){em=e;types=t;}public EntityArray ToEntityArray(Unity.Collections.Allocator a){var l=new EntityArray();l.AddRange(em.All.Where(e=>!em.Prefab.Contains(e)&&types.All(t=>em.Has(e,t.Type))));return l;}public int CalculateEntityCount()=>ToEntityArray(default).Count;public T GetSingleton<T>()=>em.GetComponentData<T>(ToEntityArray(default)[0]);public void Dispose(){}}
  public sealed class EntityManager {readonly Dictionary<(Entity,Type),object> values=new Dictionary<(Entity,Type),object>();public readonly List<Entity> All=new List<Entity>();public readonly HashSet<Entity> Prefab=new HashSet<Entity>();public Entity New(){var e=new Entity{Index=All.Count+1,Version=1};All.Add(e);return e;}public bool Has(Entity e,Type t)=>values.ContainsKey((e,t));public bool Exists(Entity e)=>All.Contains(e);public bool HasComponent<T>(Entity e)=>Has(e,typeof(T));public bool HasBuffer<T>(Entity e)=>Has(e,typeof(DynamicBuffer<T>));public T GetComponentData<T>(Entity e)=>(T)values[(e,typeof(T))];public DynamicBuffer<T> GetBuffer<T>(Entity e,bool readOnly=false)=>(DynamicBuffer<T>)values[(e,typeof(DynamicBuffer<T>))];public void Set<T>(Entity e,T v)=>values[(e,typeof(T))]=v;public DynamicBuffer<T> Buffer<T>(Entity e,params T[] v){var b=new DynamicBuffer<T>();b.AddRange(v);Set(e,b);return b;}public EntityQuery CreateEntityQuery(params ComponentType[] types)=>new EntityQuery(this,types);}
- public sealed class World {public EntityManager EntityManager=new EntityManager();}
+ public sealed class World { public bool IsCreated = true; public EntityManager EntityManager = new EntityManager(); }
 }
 namespace Inventory { public sealed class Placeholder {} }
 
@@ -41,6 +41,7 @@ public struct ObjectDataCD { public ObjectID objectID; public int amount, variat
 public struct ContainedObjectsBuffer { public ObjectDataCD objectData; public int auxDataIndex; public ObjectID objectID => objectData.objectID; public int amount => objectData.amount; public int variation => objectData.variation; public bool EqualsIgnoreAmount(ContainedObjectsBuffer b) => objectID == b.objectID && variation == b.variation && auxDataIndex == b.auxDataIndex; }
 public struct InventoryBuffer { public int startIndex, size; public bool objectsGetLockedInPlace, canOnlyContainOneItemPerSlot; }
 public struct PlayerGhost {}
+public struct Disabled {}
 public struct CraftingTimerSlotBuffer { public float timeLeftToCraft; }
 
 // ---- mod boundaries (Unity side, not smelt policy)
@@ -91,7 +92,14 @@ public static class AIInventory
     public static bool Identity(ContainedObjectsBuffer a, ContainedObjectsBuffer b) => a.objectID == b.objectID && a.variation == b.variation && a.auxDataIndex == b.auxDataIndex;
     public static int Quantity(ContainedObjectsBuffer x) => x.objectID == ObjectID.None ? 0 : x.amount;
 }
-public sealed class TunnelPlan { public List<int2> path = new List<int2> { default, default }; public float EstimatedSeconds = 7; }
+public sealed class TunnelPlan { public List<int2> path = new List<int2> { default, default }; public float EstimatedSeconds = 7; public bool partial, ShutLeg, noCloser, FrontAtEdge, nearFront; public string frontWords = ""; }
+public static class AIBrain
+{
+    internal static bool CanUseApproachPlan(TunnelPlan p)
+        => p != null && AIDestApproachRules.CanUseApproachRoute(true, p.partial, p.ShutLeg, p.noCloser, p.FrontAtEdge, p.nearFront);
+    internal static string ApproachRouteRejectWhy(TunnelPlan p, string fallback)
+        => AIDestApproachRules.FormatRouteRejectWhy(p != null, p != null && p.noCloser, p != null && p.ShutLeg, p?.frontWords, fallback);
+}
 public static class AIApproach
 {
     public static readonly HashSet<int2> BlockedStands = new HashSet<int2>();
@@ -104,7 +112,7 @@ public static class AIApproach
         }
         st = default; why = t.Count > 0 ? "길 막힘" : "no stand"; return null;
     }
-    public static AICandidate WalkCandidate(int2 tile, string label, bool progress, string text) => new AICandidate { kind = "dig", key = $"dig:{tile.x},{tile.y}", desc = text, progress = progress };
+    public static AICandidate WalkCandidate(int2 tile, string label, bool progress) => new AICandidate { kind = "dig", key = $"dig:{tile.x},{tile.y}", tile = tile, progress = progress };
 }
 public static class AIBase
 {
@@ -196,5 +204,5 @@ public enum SkillStatus { Running, Done, Failed, Cancelled }
 public struct BodyInput { public float2 face, move; public int slot; public static BodyInput Idle => new BodyInput { slot = -1 }; }
 public abstract class AISkill { public string Name, Key, Reason; public FailureWorkKeyFact WorkKey; public FailureReasonFact Failure; public SkillEnd End; public WalkFailWords Walk; public float StartTime; public SkillStatus Status = SkillStatus.Running; public List<string> Facts = new List<string>(); public abstract bool Start(World w, Entity p, float now); public abstract BodyInput Tick(World w, Entity p, float now); public virtual string Progress(World w, Entity p) => ""; public virtual void Cleanup(World w) {} public void SetWorkKey(string key, FailureWorkKeyFact workKey) { Key = key ?? ""; WorkKey = workKey; } public void SetFailure(FailureReasonFact fact) { Failure = fact; Reason = fact.Text ?? ""; } protected void PrepareFailure(string shape, string reasonTarget = null) { } public FailureReasonFact ResolveFailure() => Failure.HasValue ? Failure : Walk != null && Walk.Owns(Reason) ? Walk.ToFailureFact(Reason) : FailureReasonFact.Fixed(Reason); public string NoteWalk(WalkFailWords w) { Walk = w; Failure = w != null ? w.ToFailureFact(w.Reason) : default; return w.Reason; } protected BodyInput Finish(SkillStatus s, string why) { Status = s; Reason = why; return BodyInput.Idle; } protected BodyInput Finish(SkillStatus s, string why, SkillEnd end) { End = end; return Finish(s, why); } protected BodyInput Finish(SkillStatus s, FailureReasonFact fact) { SetFailure(fact); Status = s; return BodyInput.Idle; } protected BodyInput Finish(SkillStatus s, FailureReasonFact fact, SkillEnd end) { End = end; return Finish(s, fact); } protected BodyInput FinishWalkFail(AIWalkStep walk, string lead, string tail = "", string leadShape = null, string tailShape = null, string leadTarget = null, string tailTarget = null) { var w = walk.Words(lead, tail, leadShape, tailShape, leadTarget, tailTarget); NoteWalk(w); return Finish(SkillStatus.Failed, w.Reason, walk.FailCode); } }
 public class WaitSkill : AISkill { public readonly float Seconds; public WaitSkill(float s) { Seconds = s; Key = "wait"; } public override bool Start(World w, Entity p, float now) => true; public override BodyInput Tick(World w, Entity p, float now) => BodyInput.Idle; }
-public sealed class AICandidate { public string kind, key, desc, actionMode; public ObjectID itemId; public int itemCount, waitSeconds; public Entity entity; public int2 tile; public bool progress; public AISmelt.Selection smelt; }
+public sealed class AICandidate { public string kind, key, actionMode; public ObjectID itemId; public int itemCount, waitSeconds; public Entity entity; public int2 tile; public bool progress; public AISmelt.Selection smelt; }
 public static class AITestSwitches { public static bool ShareEmpty; }

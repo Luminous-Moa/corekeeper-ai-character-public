@@ -437,7 +437,7 @@ public static class CombatRangeTests
         }
         {
             string flc = Code(Src("AICombatScriptSkill.Flee.cs")), rgc = Code(Src("AICombatScriptSkill.Range.cs"));
-            Program.Check(flc.Contains("bool jumpOrCharge = target != null && (JumpKind(target) || CommitKind(target));") && flc.Contains("jumpOrCharge ? -1f : MeleeIn(target), jumpOrCharge ? 0f : target != null ? target.Zone : 0f,")
+            Program.Check(flc.Contains("bool jumpOrCharge = chargeDodge != \"\" || (target != null && (JumpKind(target) || CommitKind(target)));") && flc.Contains("jumpOrCharge ? -1f : MeleeIn(target), jumpOrCharge ? 0f : target != null ? target.Zone : 0f,")
                 && rgc.Contains("dropSeen = _rLastHp > 0 && hpNow >= 0 && hpNow < _rLastHp ? _rLastHp - hpNow : 0;") && rgc.Contains("_rHitGap = GapAt(now - P.VictimHitDelay);") && rgc.Contains("hitGap={(_rHitGap >= 0f ?"),
                 "CRT 검수 10 I5 · 결함 2 · 3 wiring: the flight sends no Slide / wait against a charge or a jump; a drop is seen between calls (not by this frame's hurt flag), the end line has the gap one hit delay before it");
         }
@@ -529,7 +529,7 @@ public static class CombatRangeTests
             "CRT wiring (3.4 '원거리'): the sense reads the range state every frame (the phase, the aim at me resolved, the shot's line), the kind's profile from the record, the valve's RangeKnown");
         int rd = fl.IndexOf("bool rDodge = RangeDodge(server, player, now, sense, \"flee\", out float2 rMove);"), sws = fl.IndexOf("switch (AICombatFlee.EndStep(");
         Program.Check(rd > 0 && sws > rd && fl.Contains("if (rDodge && !_rLast.Waits) return RangeFleeInput(server, player, sense, rMove, now);")
-            && fl.IndexOf("if (rDodge)\n        {") > fl.IndexOf("if (target != null && JumpKind(target))") && fl.IndexOf("if (rDodge)\n        {") < fl.IndexOf("bool attackOn = target != null")
+            && fl.IndexOf("if (rDodge)\n        {") > fl.IndexOf("if (target != null && JumpKind(target))") && fl.IndexOf("if (rDodge)\n        {") < fl.IndexOf("bool attackOn = dodgeFoe != null")
             && fl.Contains("if (rDodge && !RangeKeepsClear(sense, bi.move)) { bi.move = float2.zero; StopWalk(); }")
             && fl.Contains("AICombatFlee.EndStep(_fRangedWalk, rn != null || rDodge && _fRangedWalk, now - _fStartAt >= limit, aggroOff && !rDodge, clearDue && !rDodge)"),
             "CRT wiring (3.3 R '달아남에 겹침'; 검수 8 I3): the flight steps out of a shot — also on the ranged walk away (a shot from behind) — after the chaser's own dodge (Arbitrate), its walk on while it keeps me clear; the aggro / 10-tile ends wait for the shot to pass");

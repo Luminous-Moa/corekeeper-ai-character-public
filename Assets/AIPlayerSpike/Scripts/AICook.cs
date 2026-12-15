@@ -558,7 +558,7 @@ public static partial class AICook
             }
             int sec = math.clamp((int)math.ceil(math.max(0f, own.timeLeft)), 1, 5);
             string key = $"cookwait:{own.entity.Index}:{own.entity.Version}";
-            return new AICandidate { kind = "cookwait", key = key, entity = own.entity, tile = own.tile, waitSeconds = sec, life = s.Copy(), desc = $"솥 {own.Text} 옆에서 {sec}초 기다리기(투입·가방 확보 아님)" };
+            return new AICandidate { kind = "cookwait", key = key, entity = own.entity, tile = own.tile, waitSeconds = sec, life = s.Copy() };
         }
         if (mode != "put" && mode != "fill" && mode != "take" && mode != "clear") return null;
         var x = new Selection { Pot = own.entity, Mode = mode, Where = PotKey(own), OutputSlot = own.outIdx, Tile = own.tile, PotId = own.id, Clearout = clearout, Keep = clearout && s.Second == "keep", FromOther = (clearout || mode == "take") && !OutputMine(own) };
@@ -630,15 +630,10 @@ public static partial class AICook
         x.Key = $"cook:{keyMode}:{x.Pot.Index}:{x.Pot.Version}:{x.A}:{x.VarA}:{x.SlotA}:{x.B}:{x.VarB}:{x.SlotB}:{x.Output}:{x.OutputVariation}:t{x.TargetSlot}:n{x.Amount}";
         x.NormalizedKey = $"cook:{keyMode}:#:#:{x.A}:#:#:{x.B}:#:#:{x.Output}:#:t#:n#";
         var binding = s.Copy(); binding.OfferedCount = x.Amount;
-        int shortage = requested > 0 ? math.max(0, requested - available) : 0;
         bool receive = x.Mode == "take" || x.Mode == "clear";
-        string what = x.Mode == "clear" ? $"입력{x.TargetSlot}의 {x.Output} 변형 {x.OutputVariation}을 가방으로" : pair == null ? $"출력 {x.Output} 변형 {x.OutputVariation}" : pair.Text + " · " + pair.why;
-        string target = x.Mode == "fill" ? $" 입력{x.TargetSlot}에 넣음{(own.nA > 0 && own.nB > 0 ? "(같은 재료 보충)" : "(빈 입력 칸)")}." : "";
         if (clearout)
-            return new AICandidate { kind = "cook", key = x.Key, entity = own.entity, tile = own.tile, actionMode = "clearout", itemId = x.Output, itemVariation = x.OutputVariation, itemCount = x.Amount, progress = false, life = binding, cook = x,
-                desc = $"솥 비우기 — {own.Text}{AvoidText(own)}. {(x.Mode == "take" ? $"다른 요리 결과물 {x.Output} {x.Amount}" : $"멈춘 입력{x.TargetSlot}의 {x.Output} {x.Amount}")}을 꺼냄({(x.Keep ? "쓸 것 → 가방" : "쓰지 않음 → 공용 상자")}) 뒤 그 솥에 넣음. 이 단계의 진척으로 세지 않음." };
-        return new AICandidate { kind = "cook", key = x.Key, entity = own.entity, tile = own.tile, actionMode = x.Mode, itemId = receive ? x.Output : x.A, itemVariation = receive ? x.OutputVariation : x.VarA, secondItemId = x.B, itemCount = x.Amount, progress = s.MatchesGoal, life = binding, cook = x,
-            desc = $"요리 {x.Mode} — {own.Text}. {what}.{target} 요청 {requested} / 이번 시도 {x.Amount} / 전체 재고·시설 기준 가능 {available} / 이번 고정 출발 슬롯 묶음 가능 {sourceAvailable} / 부족 {shortage}. {(x.Mode == "take" ? "정확한 출력의 main inventory 증가로 수령 확인" : x.Mode == "clear" ? "입력 재료 회수이며 요리 아님; 정확한 재료의 main inventory 증가로 확인" : "투입 단계이며 음식 확보 아님; 실제 입력 확인량만 보고")}." };
+            return new AICandidate { kind = "cook", key = x.Key, entity = own.entity, tile = own.tile, actionMode = "clearout", itemId = x.Output, itemVariation = x.OutputVariation, itemCount = x.Amount, progress = false, life = binding, cook = x };
+        return new AICandidate { kind = "cook", key = x.Key, entity = own.entity, tile = own.tile, actionMode = x.Mode, itemId = receive ? x.Output : x.A, itemVariation = receive ? x.OutputVariation : x.VarA, secondItemId = x.B, itemCount = x.Amount, progress = s.MatchesGoal, life = binding, cook = x };
     }
     // A known pot remembered out of view: the walk beside it (its state is not known now; chosen again on arrival). null when
     // its tile is in view (then it is gone or not seen yet) or there is no way.
@@ -657,7 +652,7 @@ public static partial class AICook
             }
             return null;
         }
-        var move = AIApproach.WalkCandidate(st, PotWalkLabel, false, $"솥 ({memory.tile.x},{memory.tile.y})으로 가서 확인 — 화면 밖, {AIMemory.Ago(memory.seenUnix)} 마지막 관측 {(memory.last == "" ? "상태 모름" : memory.last)}{(memory.avoid == "" ? "" : " — " + memory.avoid)}; 현재 상태 모름. 도착 뒤 다시 선택.", WalkTargetKind.CookPot);
+        var move = AIApproach.WalkCandidate(st, PotWalkLabel, false, WalkTargetKind.CookPot);
         move.life = s.Copy(); return move;
     }
     public const string PotWalkLabel = "요리 솥";
@@ -813,18 +808,19 @@ public static partial class AICook
             if (!namedAny && !((mem.avoid == "" || mode == "put" && !mem.cooking) && MemoryRank(mem, mode, better) >= 0)) return probe;
             var stands = AICraft.StandTilesFor(w, p, new AIMemory.Station { id = mem.id, tile = mem.tile });
             var plan = AIApproach.FirstCached(w, p, stands, out _, out string routeWhy);
+            bool usable = AIBrain.CanUseApproachPlan(plan);
             probe.Eligible = true;
             probe.DirectNamed = true;
             probe.HasAlternative = false;
             probe.CanActNow = false;
-            probe.RouteSteps = plan != null ? plan.path.Count : -1;
+            probe.RouteSteps = usable ? plan.path.Count : -1;
             probe.X = mem.tile.x;
             probe.Y = mem.tile.y;
             probe.Prefix = "요리 솥 접근";
             probe.TargetLabel = $"요리 솥 ({mem.tile.x},{mem.tile.y})";
             probe.TargetKey = PotKey(mem);
             probe.StationId = ObjectID.CookingPot.ToString();
-            probe.RouteWhy = plan == null ? (routeWhy ?? "") : "";
+            probe.RouteWhy = usable ? "" : AIBrain.ApproachRouteRejectWhy(plan, routeWhy);
             return probe;
         }
 
@@ -858,20 +854,21 @@ public static partial class AICook
             string key = PotKey(m);
             var stands = AICraft.StandTilesFor(w, p, new AIMemory.Station { id = m.id, tile = m.tile });
             var plan = AIApproach.FirstCached(w, p, stands, out _, out string routeWhy);
-            if (plan != null)
+            if (AIBrain.CanUseApproachPlan(plan))
             {
                 hasAlt = true;
                 if (firstRoutable == null) { firstRoutable = m; firstRoutableSteps = plan.path.Count; }
                 continue;
             }
             if (isExhausted != null && isExhausted(key)) continue;
+            string rejectWhy = AIBrain.ApproachRouteRejectWhy(plan, routeWhy);
             if (!string.IsNullOrEmpty(stickyTargetKey) && string.Equals(stickyTargetKey, key, StringComparison.Ordinal))
             {
-                stickyNoRoute = m; stickyWhy = routeWhy ?? "";
+                stickyNoRoute = m; stickyWhy = rejectWhy;
             }
             if (firstNoRoute == null)
             {
-                firstNoRoute = m; firstWhy = routeWhy ?? "";
+                firstNoRoute = m; firstWhy = rejectWhy;
             }
         }
 
@@ -1207,6 +1204,12 @@ public static partial class AICook
         string a = parts.Length >= 3 ? parts[2].ToLowerInvariant() : "";
         if (a == "잊기" || a == "forget")
         {
+            if (!AIBody.TestCommandsOn)
+            {
+                AIPlayerSpikeMod.Log("chat command '/ai cook 잊기' refused: test-only commands are off");
+                AIPlayerSpikeMod.Reply("'/ai cook 잊기'은(는) 시험용 명령이라 꺼져 있습니다.");
+                return;
+            }
             int n = S.pots.Count; S.pots.Clear(); S.watch.Clear(); AIMemory.MarkDirty(); AIMemory.Save(true);
             AIPlayerSpikeMod.Log($"COOK: {n} pots forgotten (/ai cook forget, test)");
             AIPlayerSpikeMod.Reply($"{AIAgent.Cur.Name} 요리 솥 기억 {n}개를 지웠습니다.");

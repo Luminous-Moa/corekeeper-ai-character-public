@@ -15,6 +15,7 @@ public static partial class AIBrain
         public string ExecutionSkillName = "";
         public int ExecutionGoalRevision = -1, ExecutionRun;
         public long ExecutionUnix;
+        public long ExecutionTimelineSeq;
         public GoalRefFact ExecutionGoalRef;
         public string UpperExecutionReason = "";
         public string UpperExecutionSkillName = "";
@@ -24,6 +25,8 @@ public static partial class AIBrain
         public GoalRefFact UpperExecutionGoalRef;
         public int UpperExecutionRun;
         public long UpperExecutionUnix;
+        public long UpperExecutionTimelineSeq;
+        public long UpperExecutionObsSeq;
         public bool _needBreach;
         public float _lastWatch;
         public Entity _aliveBody;
@@ -50,6 +53,8 @@ public static partial class AIBrain
         S.UpperExecutionGoalRef = null;
         S.UpperExecutionRun = 0;
         S.UpperExecutionUnix = 0;
+        S.UpperExecutionTimelineSeq = 0;
+        S.UpperExecutionObsSeq = 0;
     }
 
     public static void ObserveExecution(
@@ -58,9 +63,11 @@ public static partial class AIBrain
         bool notifyUpper = false,
         bool lowerOnly = false,
         bool isLifeResult = false,
-        string obsKey = null)
+        string obsKey = null,
+        long obsSeq = 0)
     {
         source?.BindObservationGoal();
+        long seq = obsSeq > 0 ? obsSeq : AITimelineSeq.Next();
         S.ExecutionRevision++;
         S.ExecutionReason = reason;
         S.ExecutionSkillName = source?.Name ?? "";
@@ -68,6 +75,7 @@ public static partial class AIBrain
         S.ExecutionGoalRef = source?.ObservationGoalRef ?? AIGoals.Goal.Ref;
         S.ExecutionRun = source?.Run ?? 0;
         S.ExecutionUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        S.ExecutionTimelineSeq = seq;
         if (lowerOnly)
         {
             ClearUpperExecutionMirror();
@@ -82,17 +90,19 @@ public static partial class AIBrain
             S.UpperExecutionGoalRef = S.ExecutionGoalRef;
             S.UpperExecutionRun = S.ExecutionRun;
             S.UpperExecutionUnix = S.ExecutionUnix;
+            S.UpperExecutionTimelineSeq = seq;
+            S.UpperExecutionObsSeq = seq;
         }
         _needCall = true;
         _needReason = ExecutionObservation;
         S._needSkillName = S.ExecutionSkillName;
-        if (notifyUpper) AIPlanner.AddExecutionObservation(reason, S.ExecutionGoalRevision, S.ExecutionRun);
+        if (notifyUpper) AIPlanner.AddExecutionObservation(reason, S.ExecutionGoalRevision, S.ExecutionRun, isGoalCondition: false, obsSeq: seq);
     }
 
-    public static void ObserveGoalCondition(string observed)
+    public static void ObserveGoalCondition(string observed, long obsSeq = 0)
     {
-        ObserveExecution(AIPlanRules.GoalObservedHead + observed, null, notifyUpper: false);
-        AIPlanner.AddExecutionObservation(observed, S.ExecutionGoalRevision, 0, isGoalCondition: true);
+        ObserveExecution(AIPlanRules.GoalObservedHead + observed, null, notifyUpper: false, obsSeq: obsSeq);
+        AIPlanner.AddExecutionObservation(observed, S.ExecutionGoalRevision, 0, isGoalCondition: true, obsSeq: S.UpperExecutionObsSeq);
     }
 
     public static void OnGoalObservationChanged()
@@ -104,6 +114,7 @@ public static partial class AIBrain
         S.ExecutionGoalRevision = AIGoals.GoalRevision;
         S.ExecutionRun = 0;
         S.ExecutionUnix = 0;
+        S.ExecutionTimelineSeq = 0;
         ClearUpperExecutionMirror();
         S._prepNote = "";
         S._prepEntries = new List<CraftPrepEntry>();
@@ -163,7 +174,9 @@ public static partial class AIBrain
             activeRun,
             activeSkillName,
             activeObs,
-            digExplore);
+            digExplore,
+            bs.UpperExecutionTimelineSeq,
+            bs.UpperExecutionObsSeq);
     }
 
     // Reads craft preparation facts without creating or mutating per-character state.

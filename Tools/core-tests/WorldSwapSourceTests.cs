@@ -57,7 +57,7 @@ public static class WorldSwapSourceTests
         string brain = Body(Src("AIBrain.cs"), "public static void Reset()"), goals = Src("AIGoals.cs");
         string widen = Body(Src("AIBasePlan.Widen.cs"), "static void LeaveWidenSession()"), store = Src("AIBaseWidenStoreRun.cs");
         Check(brain.Contains("AIGoals.ResetObservation();") && brain.IndexOf("AIGoals.ResetObservation();", StringComparison.Ordinal) > brain.IndexOf("Goal = new AIGoal();", StringComparison.Ordinal)
-              && goals.Contains("public static void ResetObservation() { var s = S; s.Completion = s.Blocked = \"\"; s.CompletionFact = GoalCompletionFact.Empty; s.BlockedFact = GoalBlockedFact.Empty; }"),
+              && goals.Contains("public static void ResetObservation() { var s = S; s.Completion = s.Blocked = \"\"; s.CompletionTimelineSeq = 0; s.BlockedTimelineSeq = 0; s.CompletionUnix = 0; s.BlockedUnix = 0; s.CompletionFact = GoalCompletionFact.Empty; s.BlockedFact = GoalBlockedFact.Empty; }"),
             "AIBrain.Reset clears the goal's observation fields (completion, blocked; the judge's rev count kept) with the goal");
         string reset = Body(Src("AIPlanner.cs"), "public static void Reset(string why = \"reset\")");
         Check(reset.Contains("S.LastEnd = null; S.DownGoal = null;")

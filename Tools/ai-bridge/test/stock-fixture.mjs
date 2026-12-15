@@ -1,8 +1,6 @@
-// stock-fixture.mjs — the mod's body.stock v2 for a test report made of chest/place lines (tests only): the know scope the mod would count
-// for these chests (Scripts/Core/AIReportStock.cs: every known chest, a chest no one read inside listed by place), with each chest line's
-// number and what that chest holds in outside_lines, plus stations[] and chests[]. The bridge never reads chest/place text for counts or
-// stations (stock.mjs); legacy test reports carry text lines, and this helper synthesizes the v2 stock payload beside such a report.
+// stock-fixture.mjs — builds body.stock v2 for a 4-zone test report made of chest/place lines (tests only).
 export function stockFrom(r, more = {}) {
+  const world = r?.state?.world && typeof r.state.world === 'object' ? r.state.world : {};
   const items = {}, unseen = [], lines = [];
   const chestMap = new Map(), stationMap = new Map();
   const addChest = (key, id, x, y, base = '') => { if (key && !chestMap.has(key)) chestMap.set(key, { key, id, x, y, base }); };
@@ -12,7 +10,7 @@ export function stockFrom(r, more = {}) {
     if (key) stationMap.set(key, row);
     else stationMap.set(`__view__:${id}`, row);
   };
-  (Array.isArray(r?.chests) ? r.chests : []).forEach((line, i) => {
+  (Array.isArray(world.chests) ? world.chests : []).forEach((line, i) => {
     const t = String(line), clean = t.replace(/^\[[^\]]+\] /, '');
     const at = (clean.match(/\((-?\d+),(-?\d+)\)/) || []).slice(1).map(Number);
     if (/^area:/.test(clean)) return;
@@ -29,9 +27,9 @@ export function stockFrom(r, more = {}) {
     if (at.length === 2) lines.push({ at, line: i, items: own });
   });
   const worldSources = [
-    ...(Array.isArray(r?.places) ? r.places : []),
-    ...(Array.isArray(r?.smelt_stations) ? r.smelt_stations : []),
-    ...Object.keys(r?.can_do?.smelt && typeof r.can_do.smelt === 'object' ? r.can_do.smelt : {}),
+    ...(Array.isArray(world.places) ? world.places : []),
+    ...(Array.isArray(world.smelt_stations) ? world.smelt_stations : []),
+    ...Object.keys(world.can_do?.smelt && typeof world.can_do.smelt === 'object' ? world.can_do.smelt : {}),
   ];
   for (const s of worldSources) {
     const text = String(s);
@@ -42,7 +40,7 @@ export function stockFrom(r, more = {}) {
       addChest(m[0], m[1], +m[2], +m[3], '');
     }
   }
-  for (const id of Array.isArray(r?.can_do?.stations_in_view) ? r.can_do.stations_in_view : []) {
+  for (const id of Array.isArray(world.can_do?.stations_in_view) ? world.can_do.stations_in_view : []) {
     let hit = false;
     for (const row of stationMap.values()) if (row.id === id) { row.in_view = true; hit = true; }
     if (!hit && id) addStation('', 'station', String(id), 0, 0, true);

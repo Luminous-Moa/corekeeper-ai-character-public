@@ -246,21 +246,6 @@ public static partial class AIEdge
         AIPlayerSpikeMod.Log(AIBaseGuard.SharedEscapeLogLine((tile.x, tile.y), actorId, owners, refilled, detail));
     }
 
-    private static string SharedEdgeTileNote(int2 t, string what)
-    {
-        string fallback = "";
-        foreach (var entry in SharedActiveStates())
-        {
-            var shape = ShapeCached(entry.state);
-            if (shape == null) continue;
-            string note = AIBaseGuard.EdgeTileNote(shape, (t.x, t.y), what);
-            if (string.IsNullOrEmpty(note)) continue;
-            if (shape.hungDoor.HasValue && shape.doorSide.Contains(EdgeGrid.Key(t.x, t.y))) return note;
-            if (fallback == "") fallback = note;
-        }
-        return fallback;
-    }
-
     private static string SharedRootJoinRefusal(int2 t)
     {
         var active = SharedActiveStates();

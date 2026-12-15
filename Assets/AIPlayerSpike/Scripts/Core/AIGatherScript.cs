@@ -954,29 +954,12 @@ public sealed partial class GatherScriptState : MoveScriptState
     }
 }
 
-// The gather rules as the frame's first area (실행층 정비 ① 커밋 1). The brain's gather wiring (AIBrain.GatherScript.cs) calls
-// GatherScriptState.Decide directly with its own row and fact types; this is the same call through the frame's interface.
-public sealed class GatherStepRules : IStepRules
+// The goal kinds the gather rules run. The brain's gather wiring (AIBrain.GatherScript.cs) calls GatherScriptState.Decide.
+public sealed class GatherStepRules
 {
     public static readonly GatherStepRules It = new GatherStepRules();
     GatherStepRules() { }
-    public string Area => "gather";
     public bool Owns(GoalKind kind) => kind == GoalKind.Gather;
-    public StepScriptState NewState(uint seed) => new GatherScriptState(seed);
-    public StepPick Pick(IReadOnlyList<StepRow> rows, StepFacts facts, StepScriptState state)
-    {
-        var list = new List<GatherRow>(rows.Count);
-        foreach (var r in rows) list.Add((GatherRow)r);
-        return ((GatherScriptState)state).Decide(list, (GatherFacts)facts, GatherScriptParams.Default);
-    }
-    // the gather step's progress (Pick looks at the same three itself): a goal item, a newly seen cell, MoveTiles of movement
-    public bool Progress(StepScriptState state, StepFacts before, StepFacts now)
-    {
-        var a = (GatherFacts)before; var b = (GatherFacts)now; var P = GatherScriptParams.Default;
-        return GoalHave.Of(a).RiseTo(b) > 0 || b.SeenCells >= 0 && a.SeenCells >= 0 && b.SeenCells > a.SeenCells
-            || Math.Max(Math.Abs(b.X - a.X), Math.Abs(b.Y - a.Y)) >= P.MoveTiles;
-    }
-    public string BlockedWhy(StepScriptState state, StepPick pick) => pick != null && pick.Replan ? pick.ReplanReason : null;
 }
 
 // 채집 전투 사건 등록 (gatherreg 2026-11-14, 전투 impl-2a2 6절 · 설계 5.3; 제작 쪽 CraftCombatHold와 같은 꼴): the gather script's time

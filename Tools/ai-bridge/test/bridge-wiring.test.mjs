@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makePlanBody } from './report-fixture.mjs';
@@ -34,7 +35,7 @@ export default async function (member, brief, turn, sec) {
   const rid = +(turn.match(/보고 번호 (\\d+)/) || [])[1];
   const FOR = { report: rid, goal_rev: 1 };
   const j = (o) => ({ ok: true, text: JSON.stringify(o), ms: 20, detail: '', usage: { input: brief.length + turn.length, output: 7 } });
-  if (rid === 50) return j({ decision: 'hold', for: FOR, why: (brief.includes('[[') ? 'markers ' : '') + (brief.includes('목차') ? 'index-brief' : 'plain-brief') + (turn.includes('memory_index') ? ' index-turn' : ' no-index-turn') });
+  if (rid === 50) return j({ decision: 'hold', for: FOR, why: (brief.includes('[[') ? 'markers ' : '') + (brief.includes('memory_index') ? 'index-brief' : 'plain-brief') + (turn.includes('memory_index') ? ' index-turn' : ' no-index-turn') });
   if (rid === 60) return j({ decision: 'set', for: FOR, plan: [{ do: 'gather', item: 'Wood', count: 15 }, { do: 'craft', item: 'WoodHelm', count: 1 }], order: 'follow', problem: 'p', why: 'plan', avoid: [{ at: 'tile:54,5', r: 6, why: '브루트' }], base: [{ do: 'add_outpost' }] });   // 실게임2 N4; 검수 작은 것 10: avoid; 제작쪽 검수 1 S5: base
   if (rid === 61) return j(turn.includes('이번 보고에 tidy_ask가 있으니') ? { decision: 'keep', for: FOR, stash: { Torch: false, Mushroom: 5 }, gear: { u1: 'unused' }, why: 'tidy-line' } : { decision: 'keep', for: FOR, why: 'no-tidy-line' });   // unusedfix-8: the tidy_ask line, stash / gear in plan.jsonl
   if (rid === 70) return j({ decision: 'hold', for: FOR, why: (brief.includes('보고 줄이기(보고에') ? 'slim-brief' : 'plain-brief') + (brief.includes('보고 줄이기(보고에') && brief.indexOf('보고 줄이기(보고에') < brief.indexOf('작업량·계획 길이') ? ' before-tail' : '') });   // 보고 줄이기 B3
@@ -45,7 +46,7 @@ export default async function (member, brief, turn, sec) {
   return j({ decision: 'hold', for: FOR, why: turn.includes('prefetched (') ? 'saw prefetch' : 'no prefetch' });
 }`);
 
-const PORT = 8399;
+const PORT = await new Promise((res, rej) => { const s = net.createServer(); s.unref(); s.on('error', rej); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 const REAL = path.join(HERE, '..', 'logs', 'plan.jsonl');
 const sizeOf = (f) => { try { return fs.statSync(f).size; } catch { return -1; } };
 const before = { size: sizeOf(REAL), realChanged: () => sizeOf(REAL) !== before.size };
@@ -69,7 +70,19 @@ function post(body, { abortAfterMs } = {}) {
     req.end(data);
   });
 }
-const rep = (rid, extra = {}) => makePlanBody({ member: 'claude', world: W, report_id: rid, goal_rev: 1, report: { trigger: 'goal_done', me: { hp: '100/100', tile: '-70,121' }, last_answer_rejected: null, ...extra } });
+const rep = (rid, extra = {}) => makePlanBody({
+  member: 'claude', world: W, report_id: rid, goal_rev: 1,
+  report: {
+    wake: { trigger: 'goal_done', ...(extra.wake || {}) },
+    timeline: extra.timeline ?? [],
+    state: {
+      work: { ...(extra.state?.work || {}) },
+      body: { me: { hp: '100/100', tile: '-70,121', ...(extra.state?.body?.me || {}) }, ...(extra.state?.body || {}) },
+      world: { ...(extra.state?.world || {}) },
+    },
+    recent: { ...(extra.recent || {}) },
+  },
+});
 
 // 1. recall -> set, prefetch carried
 const r1 = await post(rep(1));
@@ -94,7 +107,7 @@ ok(j3.error === 'parse' && /검색은 한 판단에/.test(j3.detail) && j3.searc
   const keys = (name) => ks(JSON.parse(fx.find((c) => c.name === name).body));
   ok(ks(j1) === keys('ok-set-gather'), 'a set reply has the keys of fixture ok-set-gather, in order', ks(j1));
   ok(ks(j3) === keys('env-parse'), 'a parse reply has the keys of fixture env-parse, in order', ks(j3)); }
-const j4 = JSON.parse((await post(rep(4, { trigger: 'retry', last_answer_rejected: '답 형식 오류: ' + j3.detail }))).text);
+const j4 = JSON.parse((await post(rep(4, { wake: { trigger: 'retry' }, timeline: [{ kind: 'answer_rejected', ago_s: 0, reason: '답 형식 오류: ' + j3.detail }] }))).text);
 ok(j4.searches === 0 && j4.error === 'parse', `retry after the cap: 0 searches (searches ${j4.searches}, calls ${j4.calls})`);
 // 4. bad world id: no memory, still an answer
 const j5 = JSON.parse((await post({ ...rep(6), world: '../../etc' })).text);
@@ -103,7 +116,7 @@ ok(j5.ok && j5.index_chars === 0, 'a world id that is not 32 hex: no memory used
 const j60 = JSON.parse((await post(rep(60))).text);
 ok(j60.ok && j60.answer?.plan?.length === 2, `plan answer reaches the mod (${j60.error || ''})`);
 // 4c. unusedfix-8: a report with tidy_ask (bag + gear) — the turn asks for stash / gear, the answer carries them
-const j61 = JSON.parse((await post(rep(61, { tidy_ask: { how: 'h', bag: 'Torch 12, Mushroom 7', gear: ['u1 WoodMiningPick'] } }))).text);
+const j61 = JSON.parse((await post(rep(61, { state: { body: { tidy_ask: { how: 'h', bag: 'Torch 12, Mushroom 7', gear: ['u1 WoodMiningPick'] } } } }))).text);
 // 5. the mod closes the connection: the decision stops
 const t0 = Date.now();
 const r9 = await post(rep(9), { abortAfterMs: 400 });
@@ -128,9 +141,9 @@ ok(fs.existsSync(path.join(T, 'logs', 'recall.jsonl')), 'recall.jsonl written in
 ok(!before.realChanged(), 'the real logs/plan.jsonl was not touched (review 9)');
 ok(j1.usage?.input > 0 && j1.usage.input === (l1.calls || []).reduce((a, c) => a + (c.usage?.input || 0), 0) && l1.calls.every((c) => c.usage), `usage is the sum over the calls (${j1.usage?.input}), each call keeps its own (review 3)`);
 ok(outText.includes('game graph'), 'the start line says where the game graph is (review 8)');
-// 보고 줄이기 B3: a slim report (report_slim) gets the paragraph at the end of the memory section; any other report: the brief as it was
-{ const js = JSON.parse((await post(rep(70, { report_slim: true }))).text), jn = JSON.parse((await post(rep(70))).text), jf = JSON.parse((await post(rep(70, { report_slim: 'true' }))).text);
-  ok(js.answer?.why === 'slim-brief before-tail' && jn.answer?.why === 'plain-brief' && jf.answer?.why === 'plain-brief', `report_slim true: the slim paragraph before the brief's last section; without it (or not the boolean true): none (${js.answer?.why} / ${jn.answer?.why} / ${jf.answer?.why})`); }
+// slim report (wake.slim === true) gets the paragraph at the end of the memory section; any other report: the brief as it was
+{ const js = JSON.parse((await post(rep(70, { wake: { slim: true } }))).text), jn = JSON.parse((await post(rep(70))).text), jf = JSON.parse((await post(rep(70, { wake: { slim: 'true' } }))).text);
+  ok(js.answer?.why === 'slim-brief before-tail' && jn.answer?.why === 'plain-brief' && jf.answer?.why === 'plain-brief', `wake.slim true: the slim paragraph before the brief's last section; without it (or not the boolean true): none (${js.answer?.why} / ${jn.answer?.why} / ${jf.answer?.why})`); }
 const jb = JSON.parse((await post(rep(50))).text);
 ok(jb.answer?.why === 'index-brief index-turn', `memory index on: the brief and the turn have it (${jb.answer?.why})`);
 
@@ -138,8 +151,7 @@ child.kill();
 // (a) recall only: the brief has neither the index nor its example keys (review 2)
 fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({ aiPlayers: path.join(T, 'AIPlayers'), kgData: KG, memoryIndex: false, promptSelect: false, memSqlRead: 'off' }));
 await new Promise((r) => setTimeout(r, 500));
-// (memTime off here: its t sentence names the index head ("목차 머리의 지금 시각") — this check is the brief without the index, the bytes of before)
-const child2 = spawn(process.execPath, [path.join(HERE, '..', 'bridge.mjs')], { env: { ...process.env, AI_BRIDGE_HOME: T, AI_BRIDGE_PORT: String(PORT), AI_BRIDGE_CONFIG: path.join(T, 'config.json'), AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs'), MEM_FRONT: '0', MEM_TIME: '0', AI_BRIDGE_MEMBERS: 'claude', AI_BRIDGE_LOGS: path.join(T, 'logs2') }, stdio: ['ignore', 'pipe', 'pipe'] });
+const child2 = spawn(process.execPath, [path.join(HERE, '..', 'bridge.mjs')], { env: { ...process.env, AI_BRIDGE_HOME: T, AI_BRIDGE_PORT: String(PORT), AI_BRIDGE_CONFIG: path.join(T, 'config.json'), AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs'), MEM_FRONT: '0', AI_BRIDGE_MEMBERS: 'claude', AI_BRIDGE_LOGS: path.join(T, 'logs2') }, stdio: ['ignore', 'pipe', 'pipe'] });
 let out2 = ''; child2.stdout.on('data', (d) => (out2 += d)); child2.stderr.on('data', (d) => (out2 += d));
 await new Promise((r) => { const t = setInterval(() => { if (out2.includes('listening')) { clearInterval(t); r(); } }, 50); setTimeout(() => { clearInterval(t); r(); }, 15000); });
 const ja = JSON.parse((await post(rep(50))).text);
@@ -172,7 +184,7 @@ child2.kill();
   ok(r91.error === 'login' && !('detail_raw' in r91) && l91?.detail_raw === 'raw-stack-91', 'detail_raw in plan.jsonl only (not in /v1/plan reply)');
 }
 
-// (c) start guards: old config keys stop with migrate hint; broken secrets.dat stops cleanly even with parent env vars; Node 24 guard; codex_helpers console lines; createLlm never spreads cfg or sets proxy
+// (c) start guards: broken secrets.dat stops cleanly even with parent env vars; Node 24 guard; codex_helpers console lines; createLlm never spreads cfg or sets proxy
 {
   const cleanBaseEnv = () => {
     const e = { ...process.env };
@@ -187,17 +199,12 @@ child2.kill();
     const t = setTimeout(() => { c.kill(); resolve({ code: -1, out: s }); }, 10000);
     c.on('close', (code) => { clearTimeout(t); resolve({ code, out: s }); });
   });
-  const oldCfg = path.join(T, 'old-config.json');
-  fs.writeFileSync(oldCfg, JSON.stringify({ agents: { claude: { model: 'x' } } }));
-  const rOld = await runStop({ AI_BRIDGE_HOME: T, AI_BRIDGE_CONFIG: oldCfg, AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs'), AI_BRIDGE_LOGS: path.join(T, 'logs-old') });
-  ok(rOld.code !== 0 && /setup\.cmd migrate/.test(rOld.out), 'old config key (agents): stops with setup.cmd migrate hint', rOld.out.slice(0, 200));
-
   const badHome = path.join(T, 'bad-secrets'); fs.mkdirSync(badHome, { recursive: true });
   fs.writeFileSync(path.join(badHome, 'config.json'), JSON.stringify({ aiPlayers: path.join(T, 'AIPlayers'), kgData: KG }));
   fs.writeFileSync(path.join(badHome, 'secrets.dat'), 'not-valid-dpapi-base64!!!');
   // Verify isolation even when parent shell has AI_BRIDGE_CONFIG / AI_BRIDGE_FAKE_CHAT set
   const prevCfg = process.env.AI_BRIDGE_CONFIG, prevFake = process.env.AI_BRIDGE_FAKE_CHAT;
-  process.env.AI_BRIDGE_CONFIG = oldCfg;
+  process.env.AI_BRIDGE_CONFIG = path.join(T, 'config.json');
   process.env.AI_BRIDGE_FAKE_CHAT = path.join(T, 'fake.mjs');
   let rSec;
   try {
@@ -243,7 +250,7 @@ child2.kill();
   const rProto = await rawReq('POST', '/v1/plan', { 'Content-Type': 'application/json' }, JSON.stringify({ ...rep(95), member: 'constructor' }));
   const rSide = await rawReq('POST', '/v1/plan', { 'Content-Type': 'application/json' }, JSON.stringify({ ...rep(96), gear_facts: { v: 99 }, vitals_facts: { v: 99 }, events_facts: { v: 99 }, world_facts: { v: 2, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [] }, cook: { has_output: false }, food: { hunger: 68 }, experience: { recent: [] } } }));
   const hSide = await rawReq('GET', '/v1/health');
-  const rSideClear = await rawReq('POST', '/v1/plan', { 'Content-Type': 'application/json' }, JSON.stringify({ ...rep(97), vitals_facts: { v: 1, unix: 1, hp: { now: 100, max: 100, tile: [0, 0] }, can_recover_grave: false, fights: [], last_fight_downs: 0, downs: [], losses: [], open_requests: [] }, events_facts: { v: 1, events: [], chat: [] }, world_facts: { v: 3, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [] }, cook: { has_output: false }, food: { hunger: 68 }, farm: { has_work: false }, experience: { recent: [] } } }));
+  const rSideClear = await rawReq('POST', '/v1/plan', { 'Content-Type': 'application/json' }, JSON.stringify({ ...rep(97), vitals_facts: { v: 1, unix: 1, hp: { now: 100, max: 100, tile: [0, 0] }, can_recover_grave: false, fights: [], last_fight_downs: 0, downs: [], losses: [], open_requests: [] }, events_facts: { v: 2, chat: [] }, world_facts: { v: 5, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [], usable: {} }, cook: { has_output: false }, food: { hunger: 68 }, farm: { has_work: false }, experience: { recent: [] } } }));
   const hSideClear = await rawReq('GET', '/v1/health');
   const rDup = await runStop({ AI_BRIDGE_HOME: B4, AI_BRIDGE_PORT: String(p4), AI_BRIDGE_CONFIG: path.join(B4, 'config.json'), AI_BRIDGE_FAKE_CHAT: path.join(T, 'fake.mjs'), MEM_FRONT: '0', AI_BRIDGE_MEMBERS: 'claude', AI_BRIDGE_LOGS: path.join(B4, 'logs-dup') });
   c4.kill();
@@ -253,7 +260,7 @@ child2.kill();
     && (hSide.j.side_warnings || []).some((w) => w.includes('gear_facts v 99'))
     && (hSide.j.side_warnings || []).some((w) => w.includes('vitals_facts v 99'))
     && (hSide.j.side_warnings || []).some((w) => w.includes('events_facts v 99'))
-    && (hSide.j.side_warnings || []).some((w) => w.includes('world_facts v 2 (reads v 3)'))
+    && (hSide.j.side_warnings || []).some((w) => w.includes('world_facts v 2 (reads v 5)'))
     && rSideClear.status === 200 && !(hSideClear.j.side_warnings || []).some((w) => w.includes('vitals_facts'))
     && !(hSideClear.j.side_warnings || []).some((w) => w.includes('events_facts'))
     && !(hSideClear.j.side_warnings || []).some((w) => w.includes('world_facts')),
@@ -267,12 +274,12 @@ child2.kill();
   let frontSig = null, roleSig = null;
   const fAb = createFront({ cfg: { memFront: true }, members: { claude: { name: 'Claude' } }, readKey: false, gate: async () => ({ ok: true, pPast: 0.9, pGame: 0.9 }), call: async (_s, _t, _ms, o) => { frontSig = o?.signal || null; return { ok: false, text: '', ms: 1, err: 'aborted' }; } });
   const acF = new AbortController();
-  const realCtx = createMemoryOpener(() => null)({ root: path.join(T, 'AIPlayers'), world: W, member: 'claude', game: null, report: { trigger: 'host_said', me: { tile: '-70,121' } } });
+  const realCtx = createMemoryOpener(() => null)({ root: path.join(T, 'AIPlayers'), world: W, member: 'claude', game: null, report: { wake: { trigger: 'host_said' }, state: { body: { me: { tile: '-70,121' } } } } });
   await fAb.run({
     member: 'claude', name: 'Claude', world: W, reportId: 1, ctx: realCtx,
-    report: { trigger: 'host_said', chat: [], host_order: { id: 1, text: '어제 그 상자 어디야?' } },
-    goalFacts: { v: 5, now: null, last: null, stopped: null, plan_now: null, recent_first: null, last_decision: null, plan: [], latest_order_id: 1, orders: [{ id: 1, state: '받음', text: '어제 그 상자 어디야?', is_cmd: false, ago_s: 0, unix: 0, goal: null }] },
-    eventsFacts: { v: 1, events: [], chat: [] },
+    report: { wake: { trigger: 'host_said' }, timeline: [], state: { work: { host_orders: [{ id: 1, text: '어제 그 상자 어디야?', state: '받음', active: true }] } } },
+    goalFacts: { v: 6, now: null, last: null, stopped: null, plan_now: null, recent_first: null, last_decision: null, plan: [], latest_order_id: 1, orders: [{ id: 1, state: '받음', text: '어제 그 상자 어디야?', is_cmd: false, ago_s: 0, unix: 0, goal: null }], shown_fail_refs: [] },
+    eventsFacts: { v: 2, chat: [] },
     signal: acF.signal,
   });
   const rcAb = createRoleCheck({ lasting: { fresh: () => [{ kind: 'standing', text: '테스트 규칙' }] }, cfg: { on: true }, call: async (_s, _t, _ms, o) => { roleSig = o?.signal || null; return { ok: true, text: '[{"i":1,"verdict":"가능"}]', ms: 1, err: '' }; }, on: () => true });

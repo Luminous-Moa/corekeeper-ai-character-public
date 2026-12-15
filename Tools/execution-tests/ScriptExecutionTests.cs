@@ -31,7 +31,7 @@ internal static class ScriptExecutionTests
         if (AIBrain.HasActivePreparationForTest) throw new InvalidOperationException("Preparation did not finish");
     }
     static AICandidate Ore() => new AICandidate { kind = "mine", key = "mine:2,0", tile = new int2(2, 0),
-        progress = true, itemId = ObjectID.CopperOre, desc = "구리 광맥" };
+        progress = true, itemId = ObjectID.CopperOre };
     static void Select(float now, params AICandidate[] rows)
     {
         Time.realtimeSinceStartup = now;
@@ -67,7 +67,7 @@ internal static class ScriptExecutionTests
 
         Harness.Reset();
         AIGoals.SetGoal(W, Player, GoalKind.Craft, ObjectID.CopperBar, "구리 주괴", 2, "llm:gemini#1");
-        Select(9, new AICandidate { kind = "craft", key = "craft:CopperBar", itemId = ObjectID.CopperBar, progress = true, desc = "제작" });
+        Select(9, new AICandidate { kind = "craft", key = "craft:CopperBar", itemId = ObjectID.CopperBar, progress = true });
         bool craft = AIBrain.LastCraftDecisionForTest?.Index == 0 && AIBrain.HasPendingChoices;
         AIBrain.ApplyPicksForTest(9.1f);
         check(craft && AIBody.Current?.Key == "craft:CopperBar" && !AIBrain.HasPendingChoices,
@@ -90,8 +90,7 @@ internal static class ScriptExecutionTests
         foreach (bool overTime in new[] { true, false })
         {
             Gather();
-            var eat = new AICandidate { kind = "eat", key = "eat:HeartBerry", itemId = ObjectID.HeartBerry, healOverTime = overTime,
-                desc = overTime ? "" : "먹기 — HeartBerry 하나: 20초 동안 체력 회복(값 21), 배고픔 +10, 가방에 1개." };
+            var eat = new AICandidate { kind = "eat", key = "eat:HeartBerry", itemId = ObjectID.HeartBerry, healOverTime = overTime };
             var prep = new AIBrain.Preparation { Candidates = new List<AICandidate> { Ore(), eat } };
             prep.Observation.health = 20; prep.Observation.maxHealth = 100; prep.Observation.hunger = 90;
             AIBrain.RunCompletePrepForTest(W, Player, 10, prep);
@@ -104,8 +103,8 @@ internal static class ScriptExecutionTests
         {
             Gather();
             var near = new AICandidate { kind = "mine", key = "mine:2,0", tile = new int2(2, 0), progress = true, itemId = ObjectID.CopperOre,
-                explosiveWall = marked, desc = marked ? "구리 광맥" : "구리 광맥" + AIWallRisk.Text(true) };
-            var far = new AICandidate { kind = "mine", key = "mine:6,0", tile = new int2(6, 0), progress = true, itemId = ObjectID.CopperOre, desc = "구리 광맥" };
+                explosiveWall = marked };
+            var far = new AICandidate { kind = "mine", key = "mine:6,0", tile = new int2(6, 0), progress = true, itemId = ObjectID.CopperOre };
             Select(10, near, far);
             string key = AIBrain.GatherRowKeyForTest;
             check(marked ? key == far.key : key == near.key,
@@ -113,8 +112,8 @@ internal static class ScriptExecutionTests
         }
         Gather();
         var group = new AICandidate { kind = "gather_group", key = "gather:mine:2,0|mine:3,0", tile = new int2(2, 0), progress = true, itemId = ObjectID.CopperOre,
-            resources = new[] { "CopperOre@2,0", "CopperOre@3,0" }, explosiveWall = true, desc = "보이는 같은 종류 2대상 묶음 채집" };
-        var plain = new AICandidate { kind = "mine", key = "mine:9,0", tile = new int2(9, 0), progress = true, itemId = ObjectID.CopperOre, desc = "구리 광맥" };
+            resources = new[] { "CopperOre@2,0", "CopperOre@3,0" }, explosiveWall = true };
+        var plain = new AICandidate { kind = "mine", key = "mine:9,0", tile = new int2(9, 0), progress = true, itemId = ObjectID.CopperOre };
         Select(10, group, plain);
         check(AIBrain.GatherRowKeyForTest == plain.key, "a gather group whose member wall is explosive is passed over by its field: " + AIBrain.GatherRowKeyForTest);
     }
@@ -125,7 +124,7 @@ internal static class ScriptExecutionTests
         {
             Gather();
             var escape = new AICandidate { kind = kind, key = kind == "away" ? "away:near" : "retreat:4,0",
-                tile = new int2(4, 0), desc = "물러나기" };
+                tile = new int2(4, 0) };
             var job = new AIBrain.Preparation { Candidates = new List<AICandidate> { Ore(), escape } };
             job.Observation.health = 30;
             job.Observation.enemies.Add(new SeenEnemy { entity = new Entity { Index = 21 }, dist = 5 });
@@ -248,8 +247,7 @@ internal static class ScriptExecutionTests
                 if (reportEl.ValueKind == JsonValueKind.Object) root = reportEl;
                 else if (reportEl.ValueKind == JsonValueKind.String) root = JsonDocument.Parse(reportEl.GetString()).RootElement;
             }
-            if (root.TryGetProperty("events", out var evArr))
-                foreach (var el in evArr.EnumerateArray()) list.Add(el.GetString());
+            list.AddRange(TestExecInputs.TimelineEventTexts(root));
         }
         return list;
     }
@@ -465,7 +463,7 @@ internal static class ScriptExecutionTests
             var prep = AIBrain.ActivePreparationForTest;
             if (side && prep != null)
                 prep.Candidates.Add(new AICandidate { kind = "edgerepair", key = "edgerepair:3,1",
-                    tiles = new List<int2> { new int2(3, 1) }, desc = "기지 둘레 보수" });
+                    tiles = new List<int2> { new int2(3, 1) } });
             Finish(13);
             bool waiting = prep?.Breach == true && AIBrain.HasPendingChoices && AIBody.Current == null
                 && AIBrain._issuePending && AIEdge.BreachPending;
@@ -581,13 +579,13 @@ internal static class ScriptExecutionTests
             if (first == "grave")
             {
                 AIGrave.Visible.Add(new AIGrave.Lost { e = new Entity { Index = 8 }, tile = tile, dist = 1.4f });
-                work = new AICandidate { kind = "grave", key = "grave:8", tile = tile, desc = "내 무덤" };
+                work = new AICandidate { kind = "grave", key = "grave:8", tile = tile };
             }
             else if (first == "breach")
             {
                 AIEdge.SetEdgeScanForTest(1, (1, 1));
                 AIBrain.NoteBreachForTest(AIEdge.NewBreach(W, Player, 60));
-                work = new AICandidate { kind = "edgerepair", key = "edgerepair:1,1", tiles = new List<int2> { tile }, desc = "기지 둘레 보수" };
+                work = new AICandidate { kind = "edgerepair", key = "edgerepair:1,1", tiles = new List<int2> { tile } };
             }
             else Enemy(9);
 
@@ -639,7 +637,7 @@ internal static class ScriptExecutionTests
                 AIPlanner.Cur.TidyWait.Open("keep", "fixture", 0, 0);
             }
             else AIPlanner.Idle.Start("fixture", 0);
-            var grave = new AICandidate { kind = "grave", key = "grave:1", tile = new int2(1, 0), desc = "내 무덤" };
+            var grave = new AICandidate { kind = "grave", key = "grave:1", tile = new int2(1, 0) };
             var old = new ProbeSkill("previous") { Run = 8 };
             AIBody.StartSkill(W, Player, old, 1);
             AIMotion.AtBoundary = false;
@@ -652,6 +650,32 @@ internal static class ScriptExecutionTests
             AIBrain.ApplyHeldForTest(3.2f);
             check(held && AIBody.Current?.Key == grave.key && AIBrain._issuePending && AIBrain._needCall,
                 (tidy ? "tidy wait" : "idle work") + " starts its held reflex without consuming a newer issue");
+        }
+
+        // the base quick stack: its turn starts a round with no row; while the round locks, a reflex row is not picked and no second round starts
+        foreach (bool tidy in new[] { false, true })
+        {
+            Harness.Reset();
+            AITestSwitches.ChestSortActive = true;
+            AIQuickStack.ResetForTest();
+            AIShare.TestTidyRows = new List<(string item, int count, string where)> { ("Wood", 40, "chest:1,0"), ("CopperOre", 12, "chest:2,0") };
+            try
+            {
+                if (tidy) AIPlanner.Cur.TidyWait.Open("keep", "fixture", 0, 0);
+                else AIPlanner.Idle.Start("fixture", 0);
+                AIQuickStack.TestReady = true;
+                AIBrain.WakeNoneIssue();
+                Select(3);
+                AIBrain.ApplyPicksForTest(3.1f);
+                bool begun = AIQuickStack.Begins == 1 && AIBody.Current == null && !AIBrain.HasPendingChoices;
+                AIQuickStack.HoldsReflex = true;
+                AIBrain.WakeNoneIssue();
+                Select(4, new AICandidate { kind = "grave", key = "grave:1", tile = new int2(1, 0) });
+                AIBrain.ApplyPicksForTest(4.1f);
+                check(begun && AIQuickStack.Begins == 1 && AIBody.Current == null && !AIBrain.HasPendingChoices,
+                    (tidy ? "tidy wait" : "idle work") + " starts a quick stack round with no row and stands through it: no reflex, no second round");
+            }
+            finally { AIShare.TestTidyRows = null; AIQuickStack.ResetForTest(); AITestSwitches.ChestSortActive = false; }
         }
 
         Harness.Reset();
@@ -697,7 +721,7 @@ internal static class ScriptExecutionTests
             AIGoals.SetGoal(W, Player, GoalKind.Farm, ObjectID.None, "씨앗 심기", 0, "llm:f#1", null, -1, -1, "plant");
             var old = new ProbeSkill("previous") { Run = 23 };
             AIBody.StartSkill(W, Player, old, 1);
-            var plant = new AICandidate { kind = "farm", key = "farm:plant:1,1", desc = "심기" };
+            var plant = new AICandidate { kind = "farm", key = "farm:plant:1,1" };
             var box = new AIBrain.FarmBuildBox { Snap = new AIFarm.Snap(), SuppliedActionCount = 1 };
             box.MetaByKey[plant.key] = new AIBrain.FarmRowMeta { Role = FarmRole.Plant, SeedId = "HeartBerrySeed" };
             box.SuppliedFarmKeys.Add(plant.key);

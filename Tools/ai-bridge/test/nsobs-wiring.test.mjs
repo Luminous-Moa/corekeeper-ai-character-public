@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { findGame } from '../memgraph.mjs';
@@ -48,7 +49,7 @@ export default async function (member, brief, turn, sec) {
 const writeCfg = (extra) => fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({ aiPlayers: AIP, kgData: KG, memSqlRead: 'off', ...extra }));
 fs.mkdirSync(AIP, { recursive: true }); fs.writeFileSync(path.join(AIP, 'memsql.off'), '');
 
-const PORT = 8398;
+const PORT = await new Promise((res, rej) => { const s = net.createServer(); s.unref(); s.on('error', rej); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 let child = null, outText = '';
 async function start() {
   outText = '';
@@ -96,7 +97,7 @@ ok(a3Of(obs[0])?.keys?.[0]?.tile?.join() === '-1,-4' && a3Of(obs[0]).orig_report
 ok(obs[0].scenes.find((s) => s.scene === 'b')?.cue === null && obs[0].scenes.find((s) => s.scene === 'c')?.cue === null, 'b and c: cue null');
 ok(obs[0].select?.cut === true && typeof obs[0].turn_hash === 'string' && obs[0].sent_chars > 0 && obs[0].db === null, 'the line has select, turn_hash, sent_chars; no db with memsql.off');
 // host_said: no line
-await post(body(s015Report({ trigger: 'host_said' }), 26));
+await post(body(s015Report({ wake: { trigger: 'host_said' } }), 26));
 ok(readLines(OBS).length === 1, 'host_said: not observed (no line)');
 const out1 = outText;
 await stop();
@@ -122,13 +123,13 @@ ok(obs.length === 2 && a3Of(obs[1])?.status === 'memory_only' && obs[1].a_report
   ok(plans.length === 3 && keys(plans[1]) === keys(plans[0]) && keys(plans[2]) === keys(plans[0]) && plans.every((l) => l.turn_chars === plans[0].turn_chars && l.sys_hash === plans[0].sys_hash), 'plan.jsonl: the three lines have the same fields (no field added), the same turn_chars and sys_hash');
 }
 // ---- 4. second branch: the station in goal_now.where; a name only in can_do is not enough (the first line above)
-await post(body(s015Report({ goal_now: { text: '수리하기', by: 'me', where: 'station:SalvageAndRepairStation@-1,-4' } }), 27));
+await post(body(s015Report({ state: { work: { goal_now: { text: '수리하기', by: 'me', where: 'station:SalvageAndRepairStation@-1,-4' } } } }), 27));
 obs = readLines(OBS);
-ok(a3Of(obs.at(-1))?.status === 'first_input' && a3Of(obs.at(-1)).where?.[0]?.line === 'goal_now.where', `goal_now.where: first_input (${a3Of(obs.at(-1))?.status} ${a3Of(obs.at(-1))?.where?.[0]?.line})`);
+ok(a3Of(obs.at(-1))?.status === 'first_input' && a3Of(obs.at(-1)).where?.[0]?.line === 'state.work.goal_now.where', `goal_now.where: first_input (${a3Of(obs.at(-1))?.status} ${a3Of(obs.at(-1))?.where?.[0]?.line})`);
 const out2 = outText;
 // ---- 5. A periodic order lookup needs the missing SQLite database; the station still comes from the files.
 fs.rmSync(path.join(AIP, 'memsql.off'));   // the default: the mod writes the database
-await post(body(s015Report({ trigger: 'periodic' }), 28));
+await post(body(s015Report({ wake: { trigger: 'periodic' } }), 28));
 obs = readLines(OBS);
 ok(obs.at(-1)?.backend?.join() === 'files,sqlite' && obs.at(-1).db?.ok === false && ['no_module', 'missing', 'not_ready'].includes(obs.at(-1).db.why) && a3Of(obs.at(-1))?.status === 'memory_only', `default (no memsql.off): db ${JSON.stringify(obs.at(-1)?.db)}, a3 still from the files`);
 await stop();

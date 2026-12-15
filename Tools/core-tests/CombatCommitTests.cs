@@ -254,14 +254,20 @@ public static class CombatCommitTests
 
         // ---- 1. the safety valve and the category
         var brute = T("MushroomBrute");
-        Program.Check(AICombatCommit.Takes("MushroomBrute") && !AICombatCommit.Takes("Shrooman") && !AICombatCommit.Takes("NatureCicadaEnemy") && !AICombatCommit.Takes("Caveling"),
-            "CMT 1 (제안 1 정함): the charge body takes MushroomBrute only (Shrooman and the cicadas are 2d-1b, each after its measurement)");
-        Program.Check(AICombatScript.Safety(new[] { brute }, 0, true, P, out _) == CombatSafety.Ok, "CMT 1: MushroomBrute 1:1 with CommitKnown passes the safety valve");
+        Program.Check(AICombatCommit.Takes("MushroomBrute") && AICombatCommit.Takes("MushroomEnemy") && AICombatCommit.Takes("Mimite")
+            && AICombatCommit.HasCapWindow("MushroomBrute") && !AICombatCommit.HasCapWindow("MushroomEnemy") && !AICombatCommit.HasCapWindow("Mimite")
+            && !AICombatCommit.Takes("Shrooman") && !AICombatCommit.Takes("NatureCicadaEnemy") && !AICombatCommit.Takes("Caveling"),
+            "CMT 1: the charge body takes MushroomBrute/MushroomEnemy/Mimite (HasCapWindow on MushroomBrute only); mixed/other kinds not in Takes");
+        Program.Check(AICombatScript.Safety(new[] { brute }, 0, true, P, out _) == CombatSafety.Ok
+            && AICombatScript.Safety(new[] { T("MushroomEnemy") }, 0, true, P, out _) == CombatSafety.Ok
+            && AICombatScript.Safety(new[] { T("Mimite") }, 0, true, P, out _) == CombatSafety.Ok,
+            "CMT 1: pure chargers (MushroomBrute/MushroomEnemy/Mimite) 1:1 with CommitKnown pass the safety valve");
         Program.Check(AICombatScript.Safety(new[] { T("MushroomBrute", commit: false) }, 0, true, P, out string offWhy) == CombatSafety.Unsupported && offWhy.Contains("charge"),
             "CMT 1: a charge without CommitKnown is unsupported");
-        Program.Check(AICombatScript.Safety(new[] { T("Shrooman") }, 0, true, P, out _) == CombatSafety.Unsupported && AICombatScript.Safety(new[] { T("Mimite") }, 0, true, P, out _) == CombatSafety.Unsupported
-            && AICombatScript.Safety(new[] { T("GeobotMiner", other: "charge,range") }, 0, true, P, out _) == CombatSafety.Unsupported,
-            "CMT 1: other charging kinds (Shrooman until 2d-1b, Mimite, Geobot) are refused");
+        Program.Check(AICombatScript.Safety(new[] { T("Shrooman") }, 0, true, P, out _) == CombatSafety.Unsupported
+            && AICombatScript.Safety(new[] { T("GeobotMiner", other: "charge,range") }, 0, true, P, out _) == CombatSafety.Unsupported
+            && AICombatScript.Safety(new[] { T("BombScarab", other: "explode,charge") }, 0, true, P, out _) == CombatSafety.Unsupported,
+            "CMT 1: unknown/mixed charging kinds (Shrooman, GeobotMiner, BombScarab) are refused by 1:1 safety valve");
         Program.Check(AICombatScript.Safety(new[] { T("MushroomBrute", melee: true, commit: true) }, 0, true, P, out _) == CombatSafety.Unsupported && AICombatScript.Safety(new[] { T("MushroomBrute", boss: true, commit: true) }, 0, true, P, out _) == CombatSafety.Unsupported
             && AICombatScript.Safety(new[] { T("MushroomBrute", other: "charge,jump", commit: true) }, 0, true, P, out _) == CombatSafety.Unsupported,
             "CMT 1: a charging kind that also swings (3140 / Void Caveling Brute), a boss, a charge with another attack — refused even with CommitKnown");
@@ -439,11 +445,11 @@ public static class CombatCommitTests
             var redPlain = new CombatDealtIn { HasReduction = true, MaxPerHit = 1 };
             int pk = AICombatDecide.PickWeapon(arms, 540, default, red, P, out _), pkPlain = AICombatDecide.PickWeapon(arms, 540, default, redPlain, P, out _);
             Program.Check(pk == 0 && pkPlain == 1, $"CMT 7 (제안 14): the weapon pick against the brute takes the sword at its window value (picked {pk}; with the cap counted it would take the pick: {pkPlain})");
-            Program.Check(Src("AICombatArms.cs").Contains("var di = new CombatDealtIn { CapWindow = foe != null && AICombatCommit.Takes(foe.Id.ToString()) };") && Src("Core/AICombatDecide.cs").Contains("MinPerHit = reduction.MinPerHit, CapWindow = reduction.CapWindow });"),
-                "CMT 7 wiring: the weapon pick's reduction of the brute carries CapWindow");
+            Program.Check(Src("AICombatArms.cs").Contains("var di = new CombatDealtIn { CapWindow = foe != null && AICombatCommit.HasCapWindow(foe.Id.ToString()) };") && Src("Core/AICombatDecide.cs").Contains("MinPerHit = reduction.MinPerHit, CapWindow = reduction.CapWindow });"),
+                "CMT 7 wiring: the weapon pick's reduction of a capped charger carries CapWindow via HasCapWindow");
             string sk = Src("AICombatScriptSkill.cs"), ru = Src("AICombatRules.cs");
-            Program.Check(sk.Contains("if (AICombatCommit.CountsSeen(commit, cview != null && cview.capOff)) { _st.MyHitSum += dealt; _st.MyHitN++; }") && ru.Contains("CapWindow = AICombatCommit.Takes(foe.Id.ToString())"),
-                "CMT 7 wiring: the body counts window hits only into the seen mean; the reckoning marks the brute CapWindow");
+            Program.Check(sk.Contains("if (AICombatCommit.CountsSeen(AICombatCommit.HasCapWindow(target.Id.ToString()), cview != null && cview.capOff)) { _st.MyHitSum += dealt; _st.MyHitN++; }") && ru.Contains("CapWindow = AICombatCommit.HasCapWindow(foe.Id.ToString())"),
+                "CMT 7 wiring: the body counts window hits only for HasCapWindow kinds; the reckoning marks only HasCapWindow kinds CapWindow");
         }
 
         // ---- 8. Charge takeover and release.
@@ -464,14 +470,16 @@ public static class CombatCommitTests
             int br = sk.IndexOf("if (commit) return CommitFight("), bin = sk.IndexOf("var bin = new CombatBodyIn"), eat = sk.IndexOf("var eat = EatStep(server, player, sense, target, now);"), esc = sk.IndexOf("var call = AICombatRules.Escape(");
             Program.Check(br > eat && eat > esc && br < bin && sk.Contains("bool commit = CommitKind(target); int chargeN = 0;"),
                 "CMT 9 wiring: Fight branches to the charge body after the doors, the weapon, the escape rows and the eat, before the melee body (the melee body is unchanged for every other kind)");
-            Program.Check(cm.Contains("internal static bool CommitKind(AICombatSense.Foe f) => f != null && AICombatCommit.Takes(f.Id.ToString());") && cm.Contains("Mode = _st.HoldNoStrike ? CommitMode.Rest : CommitMode.Fight"),
-                "CMT 9 wiring: the charge body runs unconditionally for its kind; the health flight's rest (HoldNoStrike) is its Rest mode");
-            Program.Check(fl.Contains("if (target != null && CommitKind(target))") && fl.Contains("CommitDodge(server, player, now, sense, target, out float2 cm, out chargeDodge)") && cm.Contains("Mode = CommitMode.DodgeOnly"),
-                "CMT 9 wiring (제안 5): the running-away body dodges the charge body's kind with the same step (DodgeOnly)");
+            Program.Check(cm.Contains("internal static bool CommitKind(AICombatSense.Foe f)") && cm.Contains("AICombatCommit.PureCharge(") && cm.Contains("internal static bool HasChargeDodge(AICombatSense.Foe f)") && cm.Contains("Mode = _st.HoldNoStrike ? CommitMode.Rest : CommitMode.Fight"),
+                "CMT 9 wiring: the charge body runs for pure chargers (CommitKind) and dodges all non-boss chargers (HasChargeDodge); HoldNoStrike is its Rest mode");
+            Program.Check(fl.Contains("if (!dodge && target != null && CommitDodge(server, player, now, sense, target, out float2 cm, out chargeDodge))")
+                && fl.Contains("CommitDodge(server, player, now, sense, chaser, out float2 cm2, out chargeDodge)")
+                && cm.Contains("Mode = CommitMode.DodgeOnly"),
+                "CMT 9 wiring (제안 5): the running-away body dodges any non-boss charger (target or chaser) with CommitDodge (DodgeOnly)");
             Program.Check(!sw.Contains("combatcommit.off") && !sw.Contains("combatcommit.on"),
                 "CMT 9: combatcommit switch removed (always enabled)");
-            Program.Check(se.Contains("CommitKnown = AICombatCommit.Takes(id.ToString())") && cw.Contains("v.capKnown = b.maxDmg >= 0; v.capOff = b.maxDmg == 0;"),
-                "CMT 9 wiring: CommitKnown from AICombatCommit.Takes; the window = maxDamagePerHit 0 (H3)");
+            Program.Check(se.Contains("CommitKnown = AICombatCommit.Takes(id.ToString()) || AICombatCommit.PureCharge(") && cw.Contains("v.capKnown = b.maxDmg >= 0; v.capOff = b.maxDmg == 0;"),
+                "CMT 9 wiring: CommitKnown from AICombatCommit.Takes / PureCharge; the window = maxDamagePerHit 0 (H3)");
             foreach (var line in new[] { "COMBAT-SCRIPT commit fight=#", "COMBAT-SCRIPT charge go fight=#", "COMBAT-SCRIPT charge end fight=#", "COMBAT-SCRIPT punish fight=#", "COMBAT-SCRIPT relocate fight=#" })
                 Program.Check(cm.Contains(line), $"CMT 9 lines (design 4.9): {line}");
             int rd = cs.IndexOf("{CombatScriptCommitRound(st)} downByBoss={downBoss} downBy={downBy}");
@@ -556,7 +564,7 @@ public static class CombatCommitTests
                     $"CMT 11 (HEAD C1): armour 35 → {iron.Min}~{iron.Max} (measured with iron armour 29~35), none → {none.Min}~{none.Max} (measured 40~76 / 44~61 weak); before: half max {old.OneHit}");
                 Program.Check(AICombatFacts.HitsICanTake(150, iron.OneHit) >= 4 && AICombatFacts.HitsICanTake(80, old.OneHit) == 1, "CMT 11 (HEAD C1): at 150 of 165 with iron armour the brute takes 4+ hits (before: one-hit-down below 84)");
                 string se = Src("AICombatSense.cs");
-                Program.Check(se.Contains("else if (AICombatCommit.Takes(id.ToString()))") && se.Contains("k.DataDamage = AICombatCommit.ChargeDataDamage(ca != null ? ca.damage : null);"), "CMT 11 wiring (HEAD C1): the kind's data damage is the charge's for the charge body's kind");
+                Program.Check(se.Contains("else if (AICombatCommit.Takes(id.ToString()) || AICombatCommit.PureCharge(") && se.Contains("k.DataDamage = AICombatCommit.ChargeDataDamage(ca != null ? ca.damage : null);"), "CMT 11 wiring (HEAD C1): the kind's data damage is the charge's for pure-charge kinds");
             }
             // 좋음-1: the keep's open spot, the forced count at the arrival, the flight's attackOn
             {
@@ -569,7 +577,7 @@ public static class CombatCommitTests
                 var ar = AICombatCommit.Step(In(1f, 4f, Vv(4f, ChargePhase.Ready)), ma, CP);
                 Program.Check(ar.RelocateArrived && ma.Forced == 0 && !ma.Relocating, "CMT 11 (좋음-1): a forced step on the way does not count at the new spot — the arrival starts the forced count over");
                 Program.Check(AICombatCommit.FleeAttackOn(0, false, true) && AICombatCommit.FleeAttackOn(1, false, false) && AICombatCommit.FleeAttackOn(0, true, false) && !AICombatCommit.FleeAttackOn(0, false, false)
-                    && Src("AICombatScriptSkill.Flee.cs").Contains("bool attackOn = target != null && AICombatCommit.FleeAttackOn(target.Phase, o.NextSrc == \"hitPending\", chargeDodge != \"\");"),
+                    && Src("AICombatScriptSkill.Flee.cs").Contains("bool attackOn = dodgeFoe != null && AICombatCommit.FleeAttackOn(dodgeFoe.Phase, o.NextSrc == \"hitPending\", chargeDodge != \"\");"),
                     "CMT 11 (좋음-1): running away, the charge dodge counts as its attack on (the brute's melee phase is always 0) — the dodge's end waits for it");
             }
             // 좋음-3: a retake starts the moves over, the counts stay
@@ -663,8 +671,8 @@ public static class CombatCommitTests
             Program.Check(AICombatCommit.KeepsHeld(true, true, 4f, 8f, 3.5f, false, CP) && !AICombatCommit.KeepsHeld(true, true, 15.5f, 8f, 1f, false, CP) && !AICombatCommit.KeepsHeld(true, true, 4f, 8f, 11f, false, CP)
                 && !AICombatCommit.KeepsHeld(false, true, 4f, 8f, 1f, false, CP) && !AICombatCommit.KeepsHeld(true, false, 4f, 8f, 1f, false, CP),
                 "CMT 12 (live 결함 3): held brute 4 tiles away, 3.5 s since it aimed at me — kept; 15.5 tiles away (it ran out), 11 s, not held, not the charge body's kind — not");
-            Program.Check(Src("AIBrain.CombatScript.cs").Contains("if (AICombatCommit.KeepsHeld(true, true, f.Dist, P.LightTiles, now - Math.Max(f.TargetsMeAt, f.HitMeAt), cv0 != null && cv0.targetsOther, CommitProfile.Brute)) return true;"),
-                "CMT 12 wiring (결함 3): the light keep's threat holds the brute fight (the mode's 3 s quiet and the self-defence episode are refreshed by it); other kinds as before");
+            Program.Check(Src("AIBrain.CombatScript.cs").Contains("if (AICombatCommit.KeepsHeld(true, true, f.Dist, P.LightTiles, now - Math.Max(f.TargetsMeAt, f.HitMeAt), cv0 != null && cv0.targetsOther, CombatScriptSkill.CommitProfileOf(f))) return true;"),
+                "CMT 12 wiring (결함 3): the light keep's threat holds the pure-charger fight with per-kind CommitProfileOf");
 
             // 결함 4: a charge under way at the take is one of the charges after it
             Program.Check(AICombatCommit.Charges0(1, ChargePhase.Anticipation) == 0 && AICombatCommit.Charges0(1, ChargePhase.Charging) == 0 && AICombatCommit.Charges0(3, ChargePhase.Ready) == 3 && AICombatCommit.Charges0(2, ChargePhase.Vulnerable) == 2,
@@ -824,6 +832,8 @@ public static class CombatCommitTests
         RelocateFixChecks(CP);
         // ---- 18. 재실기 5 후속 (live-2d1a-5): the test health set is no hurt in the vitals' history; the scenes fill hunger
         TestHpVitalsChecks();
+        // ---- 22. 전투 후속 (2026-12-13): 종별 돌진 프로파일, 비-상한 순수 돌진종, 혼합 돌진 GuessCharge, BlindGuess, EatGap 무적/ChargeEatGap
+        FollowupChargeAndBlindChecks(P);
     }
 
     // ---- 18: live-5 low·rest 9/9 'SELF-DEFENCE start: 체력이 줄어듦(-6)' at the hold off — wait onehit's second lowering
@@ -1490,11 +1500,378 @@ public static class CombatCommitTests
         Program.Check(core.Contains("int keep = !first && fleeing ? LineSide(v, i.Me) : 0;") && core.Contains("out string pick, out float free, out string pred, out bool forced, keep);"),
             "CMT 21 (검수 6 의견 2) wiring: running away, a pick again (not the first) keeps the side of the line the body is on");
         int iStand = fc.IndexOf("bool sideStand = AICombatCommit.FleeSideStand(chargeDodge, dodge);", StringComparison.Ordinal), iIf = fc.IndexOf("if (dodge || sideStand)", StringComparison.Ordinal);
-        int iRet = fc.IndexOf("if (sideStand) { bi.face = new float2(target.Pos.x - sense.Me.x, target.Pos.z - sense.Me.z); return bi; }", StringComparison.Ordinal), iEnds = fc.IndexOf("if (AICombatFlee.DodgeEnds(dodge, attackOn, _fDodging))", StringComparison.Ordinal);
+        int iRet = fc.IndexOf("if (sideStand) { if (dodgeFoe != null) bi.face = new float2(dodgeFoe.Pos.x - sense.Me.x, dodgeFoe.Pos.z - sense.Me.z); return bi; }", StringComparison.Ordinal), iEnds = fc.IndexOf("if (AICombatFlee.DodgeEnds(dodge, attackOn, _fDodging))", StringComparison.Ordinal);
         Program.Check(iStand > 0 && iIf > iStand && iRet > iIf && iEnds > iRet && cc.Contains("Mode = CommitMode.DodgeOnly, FoeId = target.E.Index,")
                 && cc.Contains("if (o.SideRepick) AIPlayerSpikeMod.Log($\"COMBAT-SCRIPT charge repick fight=#") && cc.Contains("if (o.SideStandStart) AIPlayerSpikeMod.Log($\"COMBAT-SCRIPT charge stand fight=#")
                 && cc.Contains("chargeHits={m.ChargeHits}/{m.ChargeEnds} repicks={o.EndRepicks} fleeing=1"),
             "CMT 21 wiring: the flight's side stand returns before its walk and its dodge end; it passes its brute; the lines 'charge stand' / 'charge repick' and the charge end's repicks= (fleeing=1)");
+    }
+
+    static void FollowupChargeAndBlindChecks(CombatScriptParams P)
+    {
+        bool Near(float a, float b) => Math.Abs(a - b) < 1e-3f;
+
+        // 1. CommitProfile.FromFacts (3009 MushroomEnemy, 3152 Mimite, 3180 MushroomBrute, 3140 active=0, null) and PredictWith
+        {
+            AIGameFacts.Monster(3009, 0, out var g3009);
+            AIGameFacts.Monster(3152, 0, out var g3152);
+            AIGameFacts.Monster(3180, 0, out var g3180);
+            AIGameFacts.Monster(3140, 0, out var g3140);
+            var p3009 = CommitProfile.FromFacts(g3009);
+            var p3152 = CommitProfile.FromFacts(g3152);
+            var p3180 = CommitProfile.FromFacts(g3180);
+            var p3140 = CommitProfile.FromFacts(g3140);
+            var pNull = CommitProfile.FromFacts(null);
+            Program.Check(
+                Near(p3009.Anticipation, 1.0f) && Near(p3009.LockAt, 0.95f) && Near(p3009.ChargeSpeed, 4.0f) && Near(p3009.MaxRun, 3.0f) && Near(p3009.HitReach, 0.80f) && Near(p3009.Vulnerable, 0f) && Near(p3009.CollidePause, 1.0f) && Near(p3009.CooldownAfter, 1.0f) && !p3009.NeedsCapOff && p3009.Source == "facts:3009",
+                $"CMT 22.1 CommitProfile.FromFacts(3009 MushroomEnemy): {p3009.Text()}");
+            Program.Check(
+                Near(p3152.Anticipation, 1.0f) && Near(p3152.LockAt, 0.95f) && Near(p3152.ChargeSpeed, 8.0f) && Near(p3152.MaxRun, 3.0f) && Near(p3152.HitReach, 0.80f) && Near(p3152.Vulnerable, 0f) && Near(p3152.CollidePause, 1.0f) && Near(p3152.CooldownAfter, 1.0f) && !p3152.NeedsCapOff && p3152.Source == "facts:3152",
+                $"CMT 22.1 CommitProfile.FromFacts(3152 Mimite): {p3152.Text()}");
+            Program.Check(
+                Near(p3180.Anticipation, 0.50f) && Near(p3180.LockAt, 0.45f) && Near(p3180.ChargeSpeed, 6.0f) && Near(p3180.MaxRun, 3.0f) && Near(p3180.HitReach, 1.05f) && Near(p3180.Vulnerable, 3.6f) && Near(p3180.CollidePause, 0.8f) && Near(p3180.CooldownAfter, 1.05f) && Near(p3180.SafeStart, 2.5f) && Near(p3180.SideStep, 1.5f) && p3180.NeedsCapOff && p3180.Source == "facts:3180",
+                $"CMT 22.1 CommitProfile.FromFacts(3180 MushroomBrute): {p3180.Text()} safe={p3180.SafeStart:F2} step={p3180.SideStep:F2}");
+            Program.Check(
+                Near(p3140.ChargeSpeed, 12.0f) && Near(p3140.MaxRun, 0f) && Near(p3140.HitReach, 2.3f) && !p3140.NeedsCapOff
+                && Near(pNull.ChargeSpeed, AIChargeMath.Speed) && pNull.NeedsCapOff,
+                $"CMT 22.1 CommitProfile.FromFacts(3140 active=0 & null): 3140={p3140.Text()}, null={pNull.Text()}");
+            // AIChargeMath.PredictWith uses per-kind speed, maxRun (0 preserved vs negative fallback), and hitReach
+            var vFast = new ChargeView { phase = ChargePhase.Charging, phaseElapsed = 0.02f, pos = new V2(0f, 4f), dir = new V2(0f, -1f), aimAtMe = true };
+            var prBrute = AIChargeMath.Predict(vFast, new V2(0f, 0f), new V2(0f, 0f), 0f, null);
+            var prSlow = AIChargeMath.PredictWith(vFast, new V2(0f, 0f), new V2(0f, 0f), 0f, null, p3009.Anticipation, p3009.LockAt, p3009.ChargeSpeed, p3009.MaxRun, p3009.HitReach);
+            var prFast = AIChargeMath.PredictWith(vFast, new V2(0f, 0f), new V2(0f, 0f), 0f, null, p3152.Anticipation, p3152.LockAt, p3152.ChargeSpeed, p3152.MaxRun, p3152.HitReach);
+            var vZeroFar = new ChargeView { phase = ChargePhase.Charging, phaseElapsed = 0f, pos = new V2(0f, 3.0f), dir = new V2(0f, -1f), aimAtMe = true };
+            var vZeroNear = new ChargeView { phase = ChargePhase.Charging, phaseElapsed = 0f, pos = new V2(0f, 1.5f), dir = new V2(0f, -1f), aimAtMe = true };
+            var pr3140Far = AIChargeMath.PredictWith(vZeroFar, new V2(0f, 0f), new V2(0f, 0f), 0f, null, p3140.Anticipation, p3140.LockAt, p3140.ChargeSpeed, p3140.MaxRun, p3140.HitReach);
+            var pr3140Near = AIChargeMath.PredictWith(vZeroNear, new V2(0f, 0f), new V2(0f, 0f), 0f, null, p3140.Anticipation, p3140.LockAt, p3140.ChargeSpeed, p3140.MaxRun, p3140.HitReach);
+            var prMissingMaxRun = AIChargeMath.PredictWith(vZeroFar, new V2(0f, 0f), new V2(0f, 0f), 0f, null, p3140.Anticipation, p3140.LockAt, p3140.ChargeSpeed, -1f, p3140.HitReach);
+            string cmMath = Src(Path.Combine("Core", "AIChargeMath.cs"));
+            Program.Check(prSlow.hitsMe && prBrute.hitsMe && prFast.hitsMe && prFast.tHit < prBrute.tHit && prBrute.tHit < prSlow.tHit
+                && !pr3140Far.hitsMe && Near(pr3140Far.runTiles, 0f) && pr3140Near.hitsMe && prMissingMaxRun.hitsMe
+                && Count(cmMath, "public static ChargePrediction Predict(") == 1 && cmMath.Contains("public static ChargePrediction PredictWith("),
+                $"CMT 22.1 AIChargeMath.PredictWith & single Predict anchor: {prFast.tHit:F2} < {prBrute.tHit:F2} < {prSlow.tHit:F2}; active=0 far={pr3140Far.hitsMe}/near={pr3140Near.hitsMe}/missing={prMissingMaxRun.hitsMe}");
+        }
+
+        // 2. AICombatCommit.Step non-capped charger (MushroomEnemy) vs capped MushroomBrute regression (using FromFacts(3180))
+        {
+            AIGameFacts.Monster(3009, 0, out var g3009);
+            AIGameFacts.Monster(3180, 0, out var g3180);
+            var cpShroom = CommitProfile.FromFacts(g3009);
+            var cpBrute = CommitProfile.FromFacts(g3180);
+            var g = new CombatGround(7); g.Build(0f, 0f, 0f, (x, y) => CombatGround.Open);
+
+            CommitBodyOut StepOne(CommitProfile cp, ChargePhase ph, float dist, bool capOff, CommitBodyMemory m = null, CommitMode mode = CommitMode.Fight, float vuln = 1.0f, float now = 1f)
+            {
+                m ??= new CommitBodyMemory();
+                var v = new ChargeView { phase = ph, phaseElapsed = 0.05f, pos = new V2(0f, dist), dir = new V2(0f, -1f), aimAtMe = ph == ChargePhase.Anticipation || ph == ChargePhase.Charging, targetKnown = true, capKnown = cp.NeedsCapOff, capOff = capOff, vulnLeft = ph == ChargePhase.Vulnerable ? vuln : 0f, recoverLeft = ph == ChargePhase.Recover ? 1.0f : 0f, cooldownLeft = ph == ChargePhase.Ready ? 0.8f : -1f };
+                return AICombatCommit.Step(new CommitBodyIn { Now = now, Me = new V2(0f, 0f), HasTarget = true, Foe = new V2(0f, dist), View = v, ChargeN = 2, CapOff = capOff, Ground = g, HandReady = true, Mode = mode }, m, cp);
+            }
+
+            var sChg = StepOne(cpShroom, ChargePhase.Charging, 4f, false);
+            var sAntNear = StepOne(cpShroom, ChargePhase.Anticipation, 1.5f, false);
+            var sAntFar = StepOne(cpShroom, ChargePhase.Anticipation, 3.5f, false);
+            var sReadyClose = StepOne(cpShroom, ChargePhase.Ready, 3.5f, false);
+            var sReadyPunish = StepOne(cpShroom, ChargePhase.Ready, 1.1f, false);
+            var sVulnPunish = StepOne(cpShroom, ChargePhase.Vulnerable, 1.1f, false, vuln: 0.8f);
+            var sRecPunish = StepOne(cpShroom, ChargePhase.Recover, 1.1f, false);
+            var sRestFar = StepOne(cpShroom, ChargePhase.Ready, 4.0f, false, mode: CommitMode.Rest);
+            var sRestNear = StepOne(cpShroom, ChargePhase.Ready, 2.0f, false, mode: CommitMode.Rest);
+            // Punish -> Anticipation emits PunishEnd once, not repeated on following anticipation frames
+            var mSeq = new CommitBodyMemory();
+            var p1 = StepOne(cpShroom, ChargePhase.Ready, 1.1f, false, mSeq, now: 1.0f);
+            var p2 = StepOne(cpShroom, ChargePhase.Anticipation, 1.1f, false, mSeq, now: 1.1f);
+            var p3 = StepOne(cpShroom, ChargePhase.Anticipation, 1.5f, false, mSeq, now: 1.2f);
+            // Brute regression with FromFacts(3180): CapOff=false must NOT close or strike, and 1.05s cooldown preserves GapClosing at 0.50s elapsed (0.55s left)
+            var bReady = StepOne(cpBrute, ChargePhase.Ready, 1.1f, false);
+            var bVulnNoCap = StepOne(cpBrute, ChargePhase.Vulnerable, 1.1f, false, vuln: 2.5f);
+            var bRec = StepOne(cpBrute, ChargePhase.Recover, 1.1f, false);
+            bool gapStillOpen = !AICombatCommit.GapClosing(new ChargeView { phase = ChargePhase.Ready, cooldownLeft = cpBrute.CooldownAfter - 0.50f }, cpBrute);
+
+            Program.Check(
+                sChg.State == CommitBodyState.Side && sChg.ChargeGo && Math.Abs(sChg.MoveX) > 0.8f
+                && sAntNear.State == CommitBodyState.Back && sAntNear.MoveY < -0.8f
+                && sAntFar.State == CommitBodyState.Hold && sAntFar.MoveX == 0f && sAntFar.MoveY == 0f,
+                $"CMT 22.2 MushroomEnemy dodge: Charging->Side, Ant near->Back, Ant far->Hold ({sChg.State}/{sAntNear.State}/{sAntFar.State})");
+            Program.Check(
+                sReadyClose.State == CommitBodyState.Close && sReadyClose.MoveY > 0.8f && !sReadyClose.Primary
+                && sReadyPunish.State == CommitBodyState.Punish && sReadyPunish.Primary
+                && sVulnPunish.State == CommitBodyState.Punish && sVulnPunish.Primary
+                && sRecPunish.State == CommitBodyState.Punish && sRecPunish.Primary
+                && sRestFar.State == CommitBodyState.Keep && !sRestFar.Primary
+                && sRestNear.State == CommitBodyState.Close
+                && p1.State == CommitBodyState.Punish && p2.State == CommitBodyState.Back && p2.PunishEnd && p2.PunishEndBy == "charge" && !p3.PunishEnd,
+                $"CMT 22.2 MushroomEnemy non-cap strike: Close/Punish in Ready/Vuln/Recover with CapOff=false; Rest honors 3-tile cap; PunishEnd fires once on charge ({sReadyClose.State}/{sReadyPunish.State}/{sVulnPunish.State}/{sRecPunish.State})");
+            Program.Check(
+                cpBrute.NeedsCapOff && Near(cpBrute.CooldownAfter, 1.05f) && gapStillOpen
+                && bReady.State != CommitBodyState.Punish && bReady.State != CommitBodyState.Close && !bReady.Primary
+                && bVulnNoCap.State != CommitBodyState.Punish && bVulnNoCap.State != CommitBodyState.Close && !bVulnNoCap.Primary
+                && bRec.State != CommitBodyState.Punish && bRec.State != CommitBodyState.Close && !bRec.Primary,
+                $"CMT 22.2 MushroomBrute(FromFacts 3180) regression: CooldownAfter={cpBrute.CooldownAfter:F2}, NeedsCapOff=true, CapOff=false never closes or strikes ({bReady.State}/{bVulnNoCap.State}/{bRec.State})");
+        }
+
+        // 3. AICombatMany.GuessCharge: 5 mixed chargers positive; pure chargers & bosses & plain kinds negative
+        {
+            CombatThreatInfo FromId(int id, string name)
+            {
+                var hit = AIGameFacts.Monster(id, 0, out var gm);
+                var ks = gm != null ? gm.attacks.ConvertAll(a => a.kind) : new List<string>();
+                bool boss = (gm != null && gm.isBoss == true) || AICombatHandoff.IsBossName(name);
+                string other = AICombatScript.OtherAttacks(ks);
+                return new CombatThreatInfo
+                {
+                    Name = name, Known = true, Melee = ks.Contains("melee"), Jump = ks.Contains("jump") || ks.Contains("bossJump"),
+                    Range = ks.Contains("range"), Charge = ks.Contains("charge"), Touch = ks.Contains("touch"), Boss = boss,
+                    Facts = hit, OtherAttacks = other,
+                    CommitKnown = AICombatCommit.Takes(name) || AICombatCommit.PureCharge(ks.Contains("charge"), ks.Contains("melee"), ks.Contains("jump") || ks.Contains("bossJump"), ks.Contains("range"), ks.Contains("touch"), boss, hit, other),
+                    JumpTell = gm != null && ks.Contains("jump") ? JumpProfile.FromFacts(gm).Tell : 0f,
+                    RangeKnown = gm != null && RangeProfile.FromFacts(gm) != null && RangeProfile.FromFacts(gm).Straight,
+                };
+            }
+            var pos5 = new[] { (3130, "BombScarab"), (3188, "GoldenBombScarab"), (3140, "DesertBrute"), (3553, "VoidCavelingBrute"), (3191, "RobotMiner") };
+            var negs = new[] { (3180, "MushroomBrute"), (3009, "MushroomEnemy"), (3152, "Mimite"), (3131, "ScarabBoss"), (3090, "BirdBoss"), (3183, "GiantCicadaBoss"), (3050, "Caveling"), (3008, "RedSlime"), (3051, "CavelingShaman"), (3061, "CavelingSkirmisher") };
+            bool posOk = true, negOk = true; string bad = "";
+            foreach (var x in pos5) { var t = FromId(x.Item1, x.Item2); if (!AICombatMany.GuessCharge(t)) { posOk = false; bad += $" +{x.Item1}:{x.Item2}"; } }
+            foreach (var x in negs) { var t = FromId(x.Item1, x.Item2); if (AICombatMany.GuessCharge(t)) { negOk = false; bad += $" -{x.Item1}:{x.Item2}"; } }
+            Program.Check(posOk && negOk, $"CMT 22.3 AICombatMany.GuessCharge: 5 mixed chargers positive, pure chargers/bosses/non-chargers negative{bad}");
+        }
+
+        // 4. AICombatBody.Step BlindGuess=true opens strike gate; BlindGuess=false keeps Bait
+        {
+            var blindFoe = new CombatFoeRead { Phase = 0, PhaseLeft = -1f, SinceTellEnd = -1f, CooldownLeft = -1f, Anticipation = -1f, CooldownMin = -1f, Range = -1f, BodyRadius = 0.3f, Dist = 1.1f, HitMeAgo = -1f };
+            CombatBodyOut StepBody(float dist, bool blind, bool noStrike = false)
+            {
+                var f = blindFoe; f.Dist = dist;
+                var bi = new CombatBodyIn { Now = 10f, MeX = 0f, MeY = 0f, HasTarget = true, FoeX = dist, FoeY = 0f, Foe = f, Zone = 2.3f, TargetsMe = true, SwingLen = P.SwingSeconds, HandReady = true, NoStrike = noStrike, BlindGuess = blind };
+                return AICombatBody.Step(bi, new CombatBodyMemory(), P);
+            }
+            var oStrike = StepBody(1.1f, blind: true);
+            var oApp = StepBody(3.0f, blind: true);
+            var oNoStrike = StepBody(1.1f, blind: true, noStrike: true);
+            var oPlain = StepBody(1.1f, blind: false);
+            Program.Check(
+                oStrike.GateOpen && oStrike.NextSrc == "blindGuess" && oStrike.State == CombatBodyState.Strike && oStrike.Primary
+                && oApp.GateOpen && oApp.NextSrc == "blindGuess" && oApp.State == CombatBodyState.Approach && oApp.MoveX > 0.9f && !oApp.Primary
+                && !oNoStrike.GateOpen && !oNoStrike.Primary && oNoStrike.State == CombatBodyState.Bait
+                && !oPlain.GateOpen && !oPlain.Primary && oPlain.State == CombatBodyState.Bait,
+                $"CMT 22.4 AICombatBody BlindGuess: true opens Approach/Strike (blindGuess), NoStrike blocks, false stays Bait ({oStrike.State}/{oApp.State}/{oNoStrike.State}/{oPlain.State})");
+        }
+
+        // 5. AICombatDecide.EatGap post-hit immunity & ChargeEatGap + wiring
+        {
+            var rImm = new CombatFoeRead { Phase = 0, CooldownLeft = -1f, SinceTellEnd = -1f, Dist = 1.2f, HitMeAgo = 0.2f };
+            var rExp = rImm; rExp.HitMeAgo = 0.8f;
+            var rNone = rImm; rNone.HitMeAgo = -1f;
+            var rTell = rImm; rTell.Phase = 1; rTell.PhaseLeft = 0.3f;
+            Program.Check(
+                AICombatDecide.EatGap(rImm, 2.5f, P, out string wImm) && wImm.Contains("피격 무적")
+                && !AICombatDecide.EatGap(rExp, 2.5f, P, out _)
+                && !AICombatDecide.EatGap(rNone, 2.5f, P, out _)
+                && !AICombatDecide.EatGap(rTell, 2.5f, P, out _),
+                $"CMT 22.5 EatGap immunity: hitAgo=0.2 opens ('{wImm}'), expired/none/windup stay closed");
+
+            AIGameFacts.Monster(3009, 0, out var g3009c);
+            var cp3009 = CommitProfile.FromFacts(g3009c);
+            bool gNull = AICombatDecide.ChargeEatGap(null, 4f, cp3009, P, out _);
+            bool gChg = AICombatDecide.ChargeEatGap(new ChargeView { phase = ChargePhase.Charging }, 4f, cp3009, P, out _);
+            bool gAnt = AICombatDecide.ChargeEatGap(new ChargeView { phase = ChargePhase.Anticipation }, 4f, cp3009, P, out _);
+            bool gVuln = AICombatDecide.ChargeEatGap(new ChargeView { phase = ChargePhase.Vulnerable, vulnLeft = 0.8f }, 1.2f, cp3009, P, out _);
+            bool gRec = AICombatDecide.ChargeEatGap(new ChargeView { phase = ChargePhase.Recover, recoverLeft = 1.0f }, 1.2f, cp3009, P, out _);
+            bool gReadyFarUnk = AICombatDecide.ChargeEatGap(new ChargeView { phase = ChargePhase.Ready, cooldownLeft = -1f }, 3.2f, cp3009, P, out _);
+            bool gReadyFarSoon = AICombatDecide.ChargeEatGap(new ChargeView { phase = ChargePhase.Ready, cooldownLeft = 0.1f }, 3.2f, cp3009, P, out _);
+            bool gReadyCd = AICombatDecide.ChargeEatGap(new ChargeView { phase = ChargePhase.Ready, cooldownLeft = 0.6f }, 1.2f, cp3009, P, out _);
+            bool gReadySoon = AICombatDecide.ChargeEatGap(new ChargeView { phase = ChargePhase.Ready, cooldownLeft = 0.1f }, 1.2f, cp3009, P, out _);
+            bool gReadyUnk = AICombatDecide.ChargeEatGap(new ChargeView { phase = ChargePhase.Ready, cooldownLeft = -1f }, 1.2f, cp3009, P, out _);
+            Program.Check(!gNull && !gChg && !gAnt && gVuln && gRec && !gReadyFarUnk && !gReadyFarSoon && gReadyCd && !gReadySoon && !gReadyUnk,
+                "CMT 22.5 ChargeEatGap(3009 FromFacts): null/Charging/Anticipation/Ready-soon/Ready-unknown closed at any dist; Vulnerable/Recover/Ready-cd>=0.35 open");
+
+            // Wiring checks across Watch, Sense, Many, Kit, Commit
+            string cw = Src("AIChargeWatch.cs"), se = Src("AICombatSense.cs"), mn = Src("AICombatScriptSkill.Many.cs"), kt = Src("AICombatScriptSkill.Kit.cs"), cm = Src("AICombatScriptSkill.Commit.cs");
+            Program.Check(
+                cw.Contains("AICombatSense.IsBossEntity(em, e, id)") && cw.Contains("CommitProfile.FromFacts(gm)")
+                && cw.Contains("ChargeAttackInternalState.EndOfChargeAnticipation") && cw.Contains("ChargeAttackInternalState.EndOfChargeAttack")
+                && cw.Contains("if (ph == ChargePhase.Anticipation || ph == ChargePhase.Charging) BeginCharge(em, b, c, now);")
+                && cw.Contains("private static readonly List<Entity> _gone = new List<Entity>();")
+                && cw.IndexOf("AIChargeMath.Watched(new V2(pos.x, pos.z), _ais)", StringComparison.Ordinal) < cw.IndexOf("if (!IsCharger(em, e, od.objectID)) continue;", StringComparison.Ordinal)
+                && se.Contains("k.CommitP = CommitProfile.FromFacts(gm);")
+                && cm.Contains("if (!CP.NeedsCapOff || ci.CapOff)") && cm.Contains("Mode = _st.HoldNoStrike ? CommitMode.Rest : CommitMode.Fight, FoeId = target.E.Index,")
+                && mn.Contains("EatLock(server, player, new CombatBodyOut { Primary = bi.primary }, handReady, swingLeft, swingLen, now);")
+                && mn.Contains("AICombatMany.GuessCharge(th)") && mn.Contains("_mGuessCharge.Contains(f.E)") && mn.Contains("AICombatMany.BlindGuessAllowed(") && mn.Contains("AICombatMany.GuessBlindStep(") && mn.Contains("BlindGuess = blind") && mn.Contains("AICombatBody.PickDodge(") && mn.Contains("_mGuessSwingSeq")
+                && mn.Contains("t.StandClear = co.State == CommitBodyState.Side && co.MoveX == 0f && co.MoveY == 0f;")
+                && mn.Contains("t.Window = AICombatMany.ChargeWindow(v, cp);") && mn.Contains("t.ShotGateOk = AICombatMany.ChargeShotGateOk(")
+                && kt.Contains("AICombatDecide.EatStage2Done(_ceHealthNoted, _ceLockDone, now - _ceEatenAt, P)")
+                && kt.Contains("f.ChargeDanger = true;")
+                && kt.Contains("AICombatDecide.ChargeEatGap(cv, target.Dist, CommitProfileOf(target), P, out string chargeWhy)")
+                && kt.Contains("AICombatDecide.CombineChargeEatGap(CommitKind(target), chargeGap, chargeWhy, meleeGap, meleeWhy, out f.GapWhy)"),
+                "CMT 22.5 wiring: Watch(EndOfCharge/BeginCharge/Watched-before-IsCharger/_gone), Sense(CommitP), Commit(FoeId), Many(EatLock/BlindGuessAllowed/GuessBlindStep/StandClear/ChargeWindow/ShotGate), Kit(EatStage2Done/ChargeDanger/CombineChargeEatGap)");
+        }
+
+        // 6. Post-eat stage 2 recovery (melee / ranged / no-swing timeout), explosive BlindGuess & mixed eat-gap blocking, EatRule ChargeDanger
+        {
+            // Stage 2 recovery allows 2nd eat across melee swing, ranged non-swing, and no-swing timeout
+            bool CanEatSecond(bool meleeSwing, bool rangedNonSwing)
+            {
+                int stage = 2; bool healthNoted = false, lockDone = false;
+                int seq0 = 10, seq = 10; float eatenAt = 10f;
+                for (float now = 10.05f; now <= 14.0f; now += 0.1f)
+                {
+                    if (meleeSwing && now >= 10.3f && seq == seq0) seq++;
+                    if (rangedNonSwing && now >= 10.3f && seq == seq0) seq++;
+                    bool swung = seq != seq0;
+                    bool counts = meleeSwing ? AICombatDecide.CountsAsSwing(0, 0, false) : AICombatDecide.CountsAsSwing(2, 0, false);
+                    if (swung && !counts) seq0 = seq;
+                    else if (swung && counts) lockDone = true;
+                    if (!healthNoted && now - eatenAt >= 1f) healthNoted = true;
+                    if (AICombatDecide.EatStage2Done(healthNoted, lockDone, now - eatenAt, P)) { stage = 0; break; }
+                }
+                if (stage != 0) return false;
+                var c2 = AICombatDecide.EatRule(new CombatEatFacts { HasFood = true, Missing = 60, FoodHeal = 50, SmallestHeal = 50, Attached = false }, P);
+                return c2.Eat;
+            }
+            Program.Check(CanEatSecond(true, false) && CanEatSecond(false, true) && CanEatSecond(false, false)
+                && !AICombatDecide.EatStage2Done(true, false, 1.5f, P) && AICombatDecide.EatStage2Done(true, false, P.EatLockWatchSeconds + 0.1f, P),
+                "CMT 22.6 stage 2 eat recovery: melee swing, ranged non-swing, and no-swing timeout all return to stage 0 for 2nd eat");
+
+            // Explosive mixed chargers (3130/3188) excluded from BlindGuess; 3130/3188/3191 blocked from chargeGap-only eat
+            string OtherOf(int id) { AIGameFacts.Monster(id, 0, out var gm); return AICombatScript.OtherAttacks(gm.attacks.ConvertAll(a => a.kind)); }
+            string o3130 = OtherOf(3130), o3188 = OtherOf(3188), o3191 = OtherOf(3191), o3009 = OtherOf(3009);
+            bool bg3130 = AICombatMany.BlindGuessAllowed(ManyKind.Guess, true, false, false, o3130);
+            bool bg3188 = AICombatMany.BlindGuessAllowed(ManyKind.Guess, true, false, false, o3188);
+            bool bgPlain = AICombatMany.BlindGuessAllowed(ManyKind.Guess, true, false, false, "");
+            bool gap3130 = AICombatDecide.CombineChargeEatGap(false, true, "돌진 쿨다운 0.60초", false, "다음 전조를 모름", out _);
+            bool gap3188 = AICombatDecide.CombineChargeEatGap(false, true, "돌진 취약 0.80초", false, "다음 전조를 모름", out _);
+            bool gap3191 = AICombatDecide.CombineChargeEatGap(false, true, "돌진 쿨다운 0.60초", false, "다음 전조를 모름", out _);
+            bool gap3009 = AICombatDecide.CombineChargeEatGap(true, true, "돌진 쿨다운 0.60초", false, "다음 전조를 모름", out _);
+            Program.Check(!bg3130 && !bg3188 && bgPlain && !gap3130 && !gap3188 && !gap3191 && gap3009 && o3009 == "charge" && o3191.Contains("charge"),
+                $"CMT 22.6 explosive/mixed guards: BlindGuess 3130={bg3130}/3188={bg3188}/plain={bgPlain}, mixed eat gap 3130/3188/3191 blocked while pure 3009 opens");
+
+            // EatRule blocks eating under ChargeDanger even when !Attached (4-tile anticipation, other foe charging), and when view is null
+            var rAnt4 = AICombatDecide.EatRule(new CombatEatFacts { HasFood = true, Missing = 80, FoodHeal = 50, SmallestHeal = 50, Attached = false, ChargeDanger = true, ChargeDangerWhy = "돌진 전조 중", Gap = false, GapWhy = "돌진 전조 중" }, P);
+            var rOtherChg = AICombatDecide.EatRule(new CombatEatFacts { HasFood = true, Missing = 80, FoodHeal = 50, SmallestHeal = 50, Attached = false, ChargeDanger = true, ChargeDangerWhy = "다른 적 돌진 중", Gap = true, GapWhy = "쿨다운" }, P);
+            bool nullGap = AICombatDecide.ChargeEatGap(null, 2.0f, CommitProfile.Brute, P, out string nullWhy);
+            var rNullView = AICombatDecide.EatRule(new CombatEatFacts { HasFood = true, Missing = 80, FoodHeal = 50, SmallestHeal = 50, Attached = true, Gap = nullGap, GapWhy = nullWhy }, P);
+            Program.Check(!rAnt4.Eat && rAnt4.Wait && rAnt4.Rule == "no-waste-wait"
+                && !rOtherChg.Eat && rOtherChg.Wait && rOtherChg.Rule == "no-waste-wait"
+                && !nullGap && !rNullView.Eat && rNullView.Wait && rNullView.Rule == "no-waste-wait",
+                $"CMT 22.6 EatRule ChargeDanger & null view: 4-tile ant={rAnt4.Rule}, other charging={rOtherChg.Rule}, null view={rNullView.Rule}");
+        }
+
+        // 7. Derived SafeStart & SideStep for 3553 / 3130 / 3140 and EndOfCharge state sequence
+        {
+            var gOpen = new CombatGround(7); gOpen.Build(0f, 0f, 0f, (x, y) => CombatGround.Open);
+            bool CheckDerived(int id, out float safeStart, out float sideStep, out bool backOk, out bool sideOk)
+            {
+                AIGameFacts.Monster(id, 0, out var gm);
+                var cp = CommitProfile.FromFacts(gm);
+                safeStart = cp.SafeStart; sideStep = cp.SideStep;
+                float dNear = cp.SafeStart - 0.1f;
+                var vAnt = new ChargeView { phase = ChargePhase.Anticipation, phaseElapsed = 0.1f, pos = new V2(0f, dNear), dir = new V2(0f, -1f), aimAtMe = true, targetKnown = true };
+                var oBack = AICombatCommit.Step(new CommitBodyIn { Now = 1f, Me = new V2(0f, 0f), HasTarget = true, Foe = new V2(0f, dNear), View = vAnt, ChargeN = 1, Ground = gOpen, Mode = CommitMode.DodgeOnly, FoeId = id }, new CommitBodyMemory(), cp);
+                backOk = oBack.State == CommitBodyState.Back && oBack.Dodge && oBack.MoveY < -0.8f;
+                var vGo = new ChargeView { phase = ChargePhase.Charging, phaseElapsed = 0.02f, pos = new V2(0f, cp.SafeStart), dir = new V2(0f, -1f), aimAtMe = true, targetKnown = true };
+                AICombatCommit.PickSide(vGo, new V2(0f, 0f), gOpen, cp, out _, out _, out _, out bool forced);
+                sideOk = !forced;
+                return backOk && sideOk;
+            }
+            bool ok3553 = CheckDerived(3553, out float ss3553, out float st3553, out bool b3553, out bool s3553);
+            bool ok3130 = CheckDerived(3130, out float ss3130, out float st3130, out bool b3130, out bool s3130);
+            bool ok3140 = CheckDerived(3140, out float ss3140, out float st3140, out bool b3140, out bool s3140);
+            Program.Check(ok3553 && ss3553 > 2.5f && st3553 > 2.5f && ok3130 && ss3130 > 2.5f && ok3140 && ss3140 > 2.5f,
+                $"CMT 22.7 derived SafeStart/SideStep: 3553({ss3553:F2}/{st3553:F2} back={b3553} side={s3553}), 3130({ss3130:F2}/{st3130:F2} back={b3130} side={s3130}), 3140({ss3140:F2}/{st3140:F2} back={b3140} side={s3140})");
+
+            // 3140/3553 EndOfCharge sequence mapped to Charging keeps DodgeOnly active and blocks eating until Recover/Ready
+            AIGameFacts.Monster(3553, 0, out var g3553); var cp3553 = CommitProfile.FromFacts(g3553);
+            var mEnd = new CommitBodyMemory();
+            var vRun = new ChargeView { phase = ChargePhase.Charging, phaseElapsed = 0.1f, pos = new V2(0f, cp3553.SafeStart), dir = new V2(0f, -1f), aimAtMe = true, targetKnown = true };
+            var vEndAtk = new ChargeView { phase = ChargePhase.Charging, phaseElapsed = 1.2f, pos = new V2(0f, 1.5f), dir = new V2(0f, -1f), aimAtMe = true, targetKnown = true };
+            var vRec = new ChargeView { phase = ChargePhase.Recover, phaseElapsed = 0.1f, pos = new V2(0f, 1.5f), dir = new V2(0f, -1f), recoverLeft = 0.5f };
+            var e1 = AICombatCommit.Step(new CommitBodyIn { Now = 1.0f, Me = new V2(0f, 0f), HasTarget = true, Foe = vRun.pos, View = vRun, ChargeN = 1, Ground = gOpen, Mode = CommitMode.DodgeOnly, FoeId = 3553 }, mEnd, cp3553);
+            var e2 = AICombatCommit.Step(new CommitBodyIn { Now = 2.1f, Me = new V2(2.5f, 0f), HasTarget = true, Foe = vEndAtk.pos, View = vEndAtk, ChargeN = 1, Ground = gOpen, Mode = CommitMode.DodgeOnly, FoeId = 3553 }, mEnd, cp3553);
+            bool eatEndAtk = AICombatDecide.ChargeEatGap(vEndAtk, 3.0f, cp3553, P, out _);
+            var e3 = AICombatCommit.Step(new CommitBodyIn { Now = 2.6f, Me = new V2(3.5f, 0f), HasTarget = true, Foe = vRec.pos, View = vRec, ChargeN = 1, Ground = gOpen, Mode = CommitMode.DodgeOnly, FoeId = 3553 }, mEnd, cp3553);
+            Program.Check(e1.State == CommitBodyState.Side && e1.Dodge && e2.State == CommitBodyState.Side && e2.Dodge && !eatEndAtk && e3.State == CommitBodyState.Idle && !e3.Dodge,
+                $"CMT 22.7 EndOfCharge sequence(3553): run={e1.State}, endAttack={e2.State}/eat={eatEndAtk}, recover={e3.State}");
+        }
+
+        // 8. Many SideStand preservation, ChargeWindow/ChargeShotGateOk guards, Flee jumpOrCharge arbitration, and CommitBodyMemory FoeId separation
+        {
+            var gOpen = new CombatGround(7); gOpen.Build(0f, 0f, 0f, (x, y) => CombatGround.Open);
+            var ts = new List<ManyThreat>
+            {
+                new ManyThreat { Id = 10, Name = "Brute", Kind = ManyKind.Charge, X = 0f, Y = 4f, Dist = 4f, Hazard = true, StandClear = true, HitIn = 0f, PreferX = 0f, PreferY = 0f, Need = 1.5f, Band = 4f, LineOpen = true, ShotGateOk = false, MeleeQuiet = false },
+            };
+            AICombatMany.DodgePick(0f, 0f, ts, 0, gOpen, P, out float ddx, out float ddy, out bool dforced, out string dpick);
+            var fo = AICombatMany.Frame(new ManyFrameIn { Now = 1f, MeX = 0f, MeY = 0f, WalkEff = P.Walk, T = ts, G = gOpen, CanShoot = false, ShootMax = 10f }, new ManyMemory(), P);
+            Program.Check(ddx == 0f && ddy == 0f && !dforced && dpick == "stand" && fo.Dodging && fo.MoveX == 0f && fo.MoveY == 0f && !fo.Forced && fo.Pick == "stand",
+                $"CMT 22.8 Many SideStand: DodgePick & Frame preserve stationary stand ({dpick}, move={fo.MoveX:F1},{fo.MoveY:F1}, forced={fo.Forced})");
+
+            // ChargeWindow & ChargeShotGateOk block null view and Brute capOff=false bypass
+            AIGameFacts.Monster(3009, 0, out var g3009w); var cp3009w = CommitProfile.FromFacts(g3009w);
+            AIGameFacts.Monster(3180, 0, out var g3180w); var cp3180w = CommitProfile.FromFacts(g3180w);
+            var vBruteCapOn = new ChargeView { phase = ChargePhase.Vulnerable, vulnLeft = 2.0f, capKnown = true, capOff = false };
+            var vBruteWinEnd = new ChargeView { phase = ChargePhase.Vulnerable, vulnLeft = 0.05f, capKnown = true, capOff = true };
+            var v3009Ready = new ChargeView { phase = ChargePhase.Ready, cooldownLeft = 0.8f, capKnown = false, capOff = false };
+            var v3009Ant = new ChargeView { phase = ChargePhase.Anticipation, phaseElapsed = 0.2f };
+            bool wNull = AICombatMany.ChargeWindow(null, cp3009w);
+            bool sgNull = AICombatMany.ChargeShotGateOk(CommitBodyState.Idle, null, cp3009w, 5f, true, 10f, P);
+            bool wBruteOff = AICombatMany.ChargeWindow(vBruteCapOn, cp3180w);
+            bool sgBruteOff = AICombatMany.ChargeShotGateOk(CommitBodyState.Keep, vBruteCapOn, cp3180w, 5f, true, 10f, P);
+            bool sgBruteEnd = AICombatMany.ChargeShotGateOk(CommitBodyState.Keep, vBruteWinEnd, cp3180w, 5f, true, 10f, P);
+            bool sg3009Open = AICombatMany.ChargeShotGateOk(CommitBodyState.Idle, v3009Ready, cp3009w, 5f, true, 10f, P);
+            bool sg3009Ant = AICombatMany.ChargeShotGateOk(CommitBodyState.Hold, v3009Ant, cp3009w, 5f, true, 10f, P);
+            Program.Check(!wNull && !sgNull && !wBruteOff && !sgBruteOff && !sgBruteEnd && sg3009Open && !sg3009Ant,
+                $"CMT 22.8 Many ChargeWindow/ShotGate: null={sgNull}, bruteCapOn={sgBruteOff}, bruteWinEnd={sgBruteEnd}, 3009Ready={sg3009Open}, 3009Ant={sg3009Ant}");
+
+            // Flee jumpOrCharge blocks Slide/WaitShot overwrite when dodging a mixed charger
+            var mR = new RangeDodgeMemory { From = new V2(0f, 0f), Dir = new V2(1f, 0f) };
+            var rH = new RangeDodgeOut { Dodging = true, Hold = true, Need = 1.1f, ImpactIn = 0.3f };
+            var pSlide = AICombatRange.Arbitrate(rH, mR, new V2(6f, 1.5f), 5.7f, true, new V2(-0.6f, -0.8f), false, true, new V2(6.9f, 2.7f), out _, out _, 0.45f, 1.8f, null);
+            var pChargeDodge = AICombatRange.Arbitrate(rH, mR, new V2(6f, 1.5f), 5.7f, true, new V2(-0.6f, -0.8f), false, true, new V2(6.9f, 2.7f), out _, out _, -1f, 0f, null);
+            Program.Check(pSlide == AICombatRange.OverPick.Slide && pChargeDodge == AICombatRange.OverPick.MeleeFirst,
+                $"CMT 22.8 Flee jumpOrCharge arbitration: melee allows {pSlide}, active chargeDodge forces {pChargeDodge}");
+
+            // CommitBodyMemory separates SideN and BackN by FoeId when ChargeN collides across chargers
+            var mf = new CommitBodyMemory();
+            var vFoeA = new ChargeView { phase = ChargePhase.Charging, phaseElapsed = 0.05f, pos = new V2(0f, 4f), dir = new V2(0f, -1f), aimAtMe = true, targetKnown = true };
+            var vFoeB = new ChargeView { phase = ChargePhase.Charging, phaseElapsed = 0.05f, pos = new V2(4f, 0f), dir = new V2(-1f, 0f), aimAtMe = true, targetKnown = true };
+            var oA = AICombatCommit.Step(new CommitBodyIn { Now = 1.0f, Me = new V2(0f, 0f), HasTarget = true, Foe = vFoeA.pos, View = vFoeA, ChargeN = 2, Ground = gOpen, Mode = CommitMode.DodgeOnly, FoeId = 7 }, mf, cp3180w);
+            var oB = AICombatCommit.Step(new CommitBodyIn { Now = 1.05f, Me = new V2(0f, 0f), HasTarget = true, Foe = vFoeB.pos, View = vFoeB, ChargeN = 2, Ground = gOpen, Mode = CommitMode.DodgeOnly, FoeId = 8 }, mf, cp3180w);
+            var mb = new CommitBodyMemory();
+            var vAntA = new ChargeView { phase = ChargePhase.Anticipation, phaseElapsed = 0.1f, pos = new V2(0f, 1.5f), dir = new V2(0f, -1f), aimAtMe = true, targetKnown = true };
+            var vAntB = new ChargeView { phase = ChargePhase.Anticipation, phaseElapsed = 0.1f, pos = new V2(0f, 4.0f), dir = new V2(0f, -1f), aimAtMe = true, targetKnown = true };
+            var obA = AICombatCommit.Step(new CommitBodyIn { Now = 1.0f, Me = new V2(0f, 0f), HasTarget = true, Foe = vAntA.pos, View = vAntA, ChargeN = 3, Ground = gOpen, Mode = CommitMode.Fight, FoeId = 7 }, mb, cp3180w);
+            var obB = AICombatCommit.Step(new CommitBodyIn { Now = 1.05f, Me = new V2(0f, 0f), HasTarget = true, Foe = vAntB.pos, View = vAntB, ChargeN = 3, Ground = gOpen, Mode = CommitMode.Fight, FoeId = 8 }, mb, cp3180w);
+            Program.Check(oA.ChargeGo && Math.Abs(oA.MoveX) > 0.8f && oB.ChargeGo && Math.Abs(oB.MoveY) > 0.8f && mf.SideFoe == 8
+                && obA.State == CommitBodyState.Back && mb.BackFoe == 7 && obB.State == CommitBodyState.Hold,
+                $"CMT 22.8 CommitBodyMemory FoeId separation: Side A({oA.MoveX:F1},{oA.MoveY:F1}) -> B({oB.MoveX:F1},{oB.MoveY:F1}) go={oB.ChargeGo}; Back A={obA.State} -> B={obB.State}");
+        }
+
+        // 9. GuessBlindStep multi-tick behavior (delayed swing, re-approach after back-off, transition sync, non-swing eat seq)
+        {
+            int lastSeq = 5; float pressAt = -99f, backUntil = -1f;
+            // (1) press -> 2-tick delay with intermediate !primaryWanted -> swing starts -> back-off once
+            bool p1 = AICombatMany.GuessBlindStep(10.00f, 5, ref lastSeq, ref pressAt, ref backUntil, true, true, true, P);
+            bool p2 = AICombatMany.GuessBlindStep(10.05f, 5, ref lastSeq, ref pressAt, ref backUntil, false, true, true, P);
+            bool p3 = AICombatMany.GuessBlindStep(10.10f, 6, ref lastSeq, ref pressAt, ref backUntil, true, true, true, P);
+            bool ok1 = p1 && !p2 && !p3 && Near(backUntil, 10.10f + P.GuessBackSeconds) && pressAt < 0f;
+            // (2) after back-off expires -> re-press -> second swing triggers second back-off
+            float t2 = backUntil + 0.05f;
+            bool p4 = AICombatMany.GuessBlindStep(t2, 6, ref lastSeq, ref pressAt, ref backUntil, true, true, true, P);
+            bool p5 = AICombatMany.GuessBlindStep(t2 + 0.05f, 7, ref lastSeq, ref pressAt, ref backUntil, true, true, true, P);
+            bool ok2 = p4 && !p5 && Near(backUntil, t2 + 0.05f + P.GuessBackSeconds);
+            // (3) jump/charge path syncs lastSeq & clears pressAt -> entering blind causes no false back-off
+            int seq3 = 12; float press3 = -99f, back3 = -1f;
+            bool p6 = AICombatMany.GuessBlindStep(20.00f, 12, ref seq3, ref press3, ref back3, true, true, true, P);
+            // even if seq jumped right before sync cleared pressAt, no false back-off
+            int seq3b = 11; float press3b = -99f, back3b = -1f;
+            bool p6b = AICombatMany.GuessBlindStep(20.00f, 12, ref seq3b, ref press3b, ref back3b, true, true, true, P);
+            bool ok3 = p6 && back3 < 0f && p6b && back3b < 0f;
+            // (4) countsAsSwing=false (e.g., eating changed seq) does not trigger back-off
+            int seq4 = 20; float press4 = 30.00f, back4 = -1f;
+            bool p7 = AICombatMany.GuessBlindStep(30.10f, 21, ref seq4, ref press4, ref back4, false, false, false, P);
+            bool ok4 = !p7 && back4 < 0f && seq4 == 21;
+            Program.Check(ok1 && ok2 && ok3 && ok4,
+                $"CMT 22.9 GuessBlindStep multi-tick: delaySwing={ok1}, reSwing={ok2}, syncNoFalseBack={ok3}, nonSwingIgnored={ok4}");
+        }
     }
     static int Count(string s, string sub) { int n = 0, i = 0; while ((i = s.IndexOf(sub, i, StringComparison.Ordinal)) >= 0) { n++; i += sub.Length; } return n; }
 }

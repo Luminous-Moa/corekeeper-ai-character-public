@@ -38,7 +38,7 @@ public static class WayMemoryTests
 
     public static void Run()
     {
-        SameKey(); AnyActivity(); Chooser(); LettingGo(); FarNoPath(); LiveNoPath(); WayOut(); IndexSearch(); Saved(); LegacyEnumDeserialization(); SeedRows(); Entrance(); EndPlace(); HaltWayOut(); KindForKind(); ZeroStep(); Wiring();
+        SameKey(); AnyActivity(); Chooser(); LettingGo(); FarNoPath(); LiveNoPath(); PeerBaseLiveCapture(); WayOut(); IndexSearch(); Saved(); LegacyEnumDeserialization(); SeedRows(); Entrance(); EndPlace(); HaltWayOut(); KindForKind(); ZeroStep(); Wiring();
         ScaledRule(); TripStops(); PlanNoneCells(); Fills();
         MultiStrongestVerdict(); MultiInfiniteCapPriority(); MultiExpiredAndTieBreak();
     }
@@ -59,8 +59,46 @@ public static class WayMemoryTests
         me.Layers[(3, 4)] = 12; me.T = 3f; bool soon = A(m2, me, WayPlace.Tile(3, 4)).Skip; me.T = 6f; bool layer = !A(m2, me, WayPlace.Tile(3, 4)).Skip && m2.Tombs[m2.Tombs.Count - 1].ReleasedBy == "layer";
         var m3 = new AIWayMemory(); me.T = 0f; m3.NoteFill(me, 5, 5, FillKind.Lava, "x", true);
         me.T = 599f; var k1 = m3.FillBans(me).Kinds; me.T = 601f; var k2 = m3.FillBans(me).Kinds;
-        Check(recs == 2 && banned && same && unknown && saved && held && time && soon && layer && k1.Contains(FillKind.Lava) && !k1.Contains(FillKind.Water) && k2.Count == 0,
-            $"WM16 FillFailed: water and lava at one cell two records ({recs}), its cell banned ({banned}); the same layers held, layers not read held ({same} {unknown}); not saved ({saved}); 599 s held, 601 s let go ({held} {time}); its layers changed: let go at the 5 s check ({soon} {layer}); FillKindOff the kind only, 600 s");
+        // Out-of-view FillBans does not read live layers (Layer returns 0); moving back into view detects layer change and releases the ban.
+        var visMe = new ViewGuardedMe { B = (3, 4), ViewRange = 5 };
+        visMe.ServerLayers[(3, 4)] = 11;
+        var m4 = new AIWayMemory();
+        m4.NoteFill(visMe, 3, 4, FillKind.Water, "게임 거절", false);
+        int readsAfterNote = visMe.LiveReads;
+        visMe.B = (40, 0);
+        visMe.ServerLayers[(3, 4)] = 12;
+        visMe.T = 10f;
+        bool oovHeld = m4.FillBans(visMe).Cells.Contains((3, 4)) && visMe.LiveReads == readsAfterNote;
+        visMe.B = (3, 4);
+        visMe.T = 20f;
+        bool inViewReleased = !m4.FillBans(visMe).Cells.Contains((3, 4))
+            && m4.Tombs.Count > 0 && m4.Tombs[m4.Tombs.Count - 1].ReleasedBy == "layer"
+            && visMe.LiveReads == readsAfterNote + 1;
+        Check(recs == 2 && banned && same && unknown && saved && held && time && soon && layer && k1.Contains(FillKind.Lava) && !k1.Contains(FillKind.Water) && k2.Count == 0 && oovHeld && inViewReleased,
+            $"WM16 FillFailed: water and lava at one cell two records ({recs}), its cell banned ({banned}); the same layers held, layers not read held ({same} {unknown}); not saved ({saved}); 599 s held, 601 s let go ({held} {time}); its layers changed: let go at the 5 s check ({soon} {layer}); FillKindOff the kind only, 600 s; out-of-view ban held with 0 live reads ({oovHeld}) and released on re-entering view ({inViewReleased})");
+    }
+
+    sealed class ViewGuardedMe : IWayNow, IWayBodyKnown
+    {
+        public float T; public long U = 1000000; public (int x, int y) B; public int ViewRange = 5; public bool KnownBody = true;
+        public int LiveReads;
+        public readonly Dictionary<(int, int), long> ServerLayers = new Dictionary<(int, int), long>();
+        public bool BodyKnown => KnownBody;
+        public float Now => T; public long Unix => U + (long)T; public (int x, int y) Body => B; public int Room => 0;
+        public bool InRange(int x, int y) => Math.Max(Math.Abs(x - B.x), Math.Abs(y - B.y)) <= 40;
+        public byte MapCell(int x, int y) => WayRing.Unseen;
+        public byte MapWhy(int x, int y) => AIMapWhy.Unknown;
+        public int Tool => -1;
+        public int GroundAt(int x, int y) => -1;
+        public byte TileState(int x, int y) => 255;
+        public long Layer(int x, int y)
+        {
+            if (!KnownBody) return 0;
+            bool inView = Math.Max(Math.Abs(x - B.x), Math.Abs(y - B.y)) <= ViewRange;
+            if (!inView) return 0;
+            LiveReads++;
+            return ServerLayers.TryGetValue((x, y), out var l) ? l : 0;
+        }
     }
 
     // WM15: a far walk's stop (TripStop) — 600 s; the member's seen map round where it was blocked changed (5 s apart), a better
@@ -724,5 +762,122 @@ public static class WayMemoryTests
         Check(!plan.Live && plan.ReleasedBy == "time" && v.Kind == WayVerdictKind.UseWithFact && v.Rec == once
               && vAt.Rec == loop && vId.Rec == loop2,
             $"WM19 expired skipped & tie-break: plan={plan.ReleasedBy}, live={v.Kind}/{v.Rec?.Reason}, tieAt={vAt.Rec?.Reason}, tieId={vId.Rec?.Sub}");
+    }
+
+    sealed class PeerNowProbe : IWayNow, IWayBodyKnown
+    {
+        public float T;
+        public long U = 1000000;
+        public (int x, int y) B;
+        public int R;
+        public int Radius = 40;
+        public int ToolV = -1;
+        public bool BodyKnownFlag;
+        public int MapCellReads;
+        public int GroundAtReads;
+        public readonly Dictionary<(int, int), byte> Map = new Dictionary<(int, int), byte>();
+        public readonly Dictionary<(int, int), byte> Why = new Dictionary<(int, int), byte>();
+        public readonly Dictionary<(int, int), int> Grounds = new Dictionary<(int, int), int>();
+        public bool BodyKnown => BodyKnownFlag;
+        public float Now => T;
+        public long Unix => U + (long)T;
+        public (int x, int y) Body => B;
+        public int Room => R;
+        public bool InRange(int x, int y) => Math.Max(Math.Abs(x - B.x), Math.Abs(y - B.y)) <= Radius;
+        public byte MapCell(int x, int y) { MapCellReads++; return Map.TryGetValue((x, y), out var s) ? s : WayRing.Unseen; }
+        public byte MapWhy(int x, int y) => Why.TryGetValue((x, y), out var s) ? s : AIMapWhy.Unknown;
+        public int Tool => ToolV;
+        public long Layer(int x, int y) => 0;
+        public int GroundAt(int x, int y) { GroundAtReads++; return Grounds.TryGetValue((x, y), out var g) ? g : -1; }
+        public byte TileState(int x, int y) => 255;
+    }
+
+    static void PeerBaseLiveCapture()
+    {
+        int BaseIdx(int x, int y)
+        {
+            if (x >= -20 && x <= 20 && y >= -20 && y <= 20) return 0;
+            if (x >= 80 && x <= 120 && y >= -20 && y <= 20) return 1;
+            return -1;
+        }
+
+        // 1) Base prefilter & multi-base baseIdx across NoPath, GroundMismatch, NoStand
+        var me = new Me { ToolV = 3 };
+        var m = new AIWayMemory();
+        var npBase0 = N(m, me, WayPlace.Tile(10, -2), WayReason.NoPath,
+            ev: WayRing.Of(me, new[] { (10, -2) }, m.P.DestRing, false));
+        var npBase1 = N(m, me, WayPlace.Tile(95, 4), WayReason.NoPath,
+            ev: WayRing.Of(me, new[] { (95, 4) }, m.P.DestRing, false));
+        N(m, me, WayPlace.Tile(200, 200), WayReason.NoPath,
+            ev: WayRing.Of(me, new[] { (200, 200) }, m.P.DestRing, false));
+
+        m.NoteFarmGroundMismatch(me, 15, -6, "HeartBerrySeed#v0", 10, 7, "CrystalGround", "Dirt");
+        m.NoteFarmGroundMismatch(me, 102, 1, "GlowTulipSeed", 11, 9, "StoneGround", "Dirt");
+        var gmOut = m.NoteFarmGroundMismatch(me, 250, 250, "HeartBerrySeed", 10, 7, "CrystalGround", "Dirt");
+        var gmRel = m.NoteFarmGroundMismatch(me, 16, -6, "HeartBerrySeed", 10, 7, "CrystalGround", "Dirt");
+        m.Release(gmRel, "ground", 1f, me.Unix + 1);
+
+        var nsEv0 = WayRing.Of(me, new[] { (14, -5) }, 1, false);
+        m.NoteFarmTile(me, 14, -5, WayReason.NoStand, "plant", 255, "옆에 설 칸 없음", "막힘", nsEv0);
+        var nsEv1 = WayRing.Of(me, new[] { (105, -2) }, 1, false);
+        m.NoteFarmTile(me, 105, -2, WayReason.NoStand, "water", 255, "옆에 설 칸 없음", "막힘", nsEv1);
+        var nsEvOut = WayRing.Of(me, new[] { (260, 260) }, 1, false);
+        m.NoteFarmTile(me, 260, 260, WayReason.NoStand, "hoe", 255, "옆에 설 칸 없음", "막힘", nsEvOut);
+
+        var probe = new PeerNowProbe { ToolV = 3, BodyKnownFlag = false, T = 5f };
+        probe.Grounds[(15, -6)] = 99;
+        var (live, errors) = AIWayMemory.CaptureBaseLive(m, probe, BaseIdx, s => { int k = s.IndexOf('#'); return k >= 0 ? s.Substring(0, k) : s; });
+        Check(errors == null
+            && live.NoPath.Count == 2 && live.NoPath.Contains((npBase0.Id, 10, -2)) && live.NoPath.Contains((npBase1.Id, 95, 4))
+            && live.FarmGm.Count == 2 && live.FarmGm.Contains((15, -6, "HeartBerrySeed", 0, 7)) && live.FarmGm.Contains((102, 1, "GlowTulipSeed", 1, 9))
+            && live.FarmNs.Count == 2 && live.FarmNs.Contains((14, -5, 0)) && live.FarmNs.Contains((105, -2, 1))
+            && probe.MapCellReads > 0 && probe.GroundAtReads == 0 && gmOut.Live,
+            $"WM20 CaptureBaseLive extracts in-base NoPath/FarmGm/FarmNs with baseIdx, normalizes seed, skips released/outside and GroundMismatch PeekAsk at T>=CheckSeconds (np={live.NoPath.Count}, gm={live.FarmGm.Count}, ns={live.FarmNs.Count}, mapReads={probe.MapCellReads}, groundReads={probe.GroundAtReads})");
+
+        // Outside-only memory must read 0 MapCells at T >= CheckSeconds (prefilter runs before PeekAsk),
+        // contrasted with an in-base positive control at the same T = 5f reading MapCells > 0.
+        var mOut = new AIWayMemory();
+        N(mOut, me, WayPlace.Tile(300, 300), WayReason.NoPath,
+            ev: WayRing.Of(me, new[] { (300, 300) }, mOut.P.DestRing, false));
+        mOut.NoteFarmTile(me, 301, 301, WayReason.NoStand, "plant", 255, "옆에 설 칸 없음", "막힘",
+            WayRing.Of(me, new[] { (301, 301) }, 1, false));
+        mOut.NoteFarmGroundMismatch(me, 302, 302, "HeartBerrySeed", 10, 7, "CrystalGround", "Dirt");
+        var outProbe = new PeerNowProbe { ToolV = 3, BodyKnownFlag = false, T = 5f };
+        outProbe.Grounds[(302, 302)] = 99;
+        var (outLive, outErr) = AIWayMemory.CaptureBaseLive(mOut, outProbe, BaseIdx);
+        var inProbe = new PeerNowProbe { ToolV = 3, BodyKnownFlag = false, T = 5f };
+        var (inLive, inErr) = AIWayMemory.CaptureBaseLive(m, inProbe, BaseIdx);
+        Check(outErr == null && outLive.Empty && outProbe.MapCellReads == 0 && outProbe.GroundAtReads == 0
+            && inErr == null && !inLive.Empty && inProbe.MapCellReads > 0 && inProbe.GroundAtReads == 0,
+            $"WM20b CaptureBaseLive prefilters outside tiles with 0 MapCell reads at T=5f vs in-base positive control (outReads={outProbe.MapCellReads}, inReads={inProbe.MapCellReads})");
+
+        // 2) bodyKnown=false movement stability, MapRing/ToolRose/Release reactions, and strict memory immutability
+        var mMove = new AIWayMemory();
+        var evMove = WayRing.Of(me, new[] { (12, -3) }, mMove.P.DestRing, false);
+        evMove.FromKnown = true; evMove.From = (0, 0); evMove.FromRoom = 1; evMove.InRange = true; evMove.Tool = 3;
+        var rMove = N(mMove, me, WayPlace.Tile(12, -3), WayReason.NoPath, ev: evMove);
+        int ver0 = mMove.Ver, high0 = mMove.ToolHigh; bool dirty0 = mMove.Dirty;
+        var moveProbe = new PeerNowProbe { ToolV = 3, BodyKnownFlag = false, B = (30, 0), R = 2 };
+        var (lMoved, _) = AIWayMemory.CaptureBaseLive(mMove, moveProbe, BaseIdx);
+        moveProbe.Map[(12, -3)] = WayRing.Walk; moveProbe.T = 5f;
+        var (lMapChanged, _) = AIWayMemory.CaptureBaseLive(mMove, moveProbe, BaseIdx);
+        moveProbe.Map.Clear(); moveProbe.ToolV = 4;
+        var (lToolRose, _) = AIWayMemory.CaptureBaseLive(mMove, moveProbe, BaseIdx);
+        bool unchanged = rMove.Live && rMove.CheckedAt == 0f && mMove.Ver == ver0 && mMove.ToolHigh == high0
+            && mMove.Dirty == dirty0 && mMove.Asks == 0 && mMove.Checks == 0;
+        moveProbe.ToolV = 3;
+        mMove.Release(rMove, "arrived", 6f, me.Unix + 6);
+        var (lReleased, _) = AIWayMemory.CaptureBaseLive(mMove, moveProbe, BaseIdx);
+        Check(lMoved.NoPath.Count == 1 && lMapChanged.NoPath.Count == 0 && lToolRose.NoPath.Count == 0
+            && lReleased.NoPath.Count == 0 && unchanged,
+            "WM20c CaptureBaseLive stays stable across rooms when bodyKnown=false, clears on MapRing/ToolRose/Release, and never mutates memory");
+
+        // 3) NoStand MapRing change release
+        var nsProbe = new PeerNowProbe { ToolV = 3, BodyKnownFlag = false, T = 5f };
+        var (nsBefore, _) = AIWayMemory.CaptureBaseLive(m, nsProbe, BaseIdx);
+        nsProbe.Map[(15, -5)] = WayRing.Walk;
+        var (nsAfter, _) = AIWayMemory.CaptureBaseLive(m, nsProbe, BaseIdx);
+        Check(nsBefore.FarmNs.Contains((14, -5, 0)) && !nsAfter.FarmNs.Contains((14, -5, 0)) && nsAfter.FarmNs.Contains((105, -2, 1)),
+            "WM20d CaptureBaseLive drops NoStand when adjacent ring cell becomes walkable");
     }
 }

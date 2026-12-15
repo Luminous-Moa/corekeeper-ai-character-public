@@ -12,7 +12,9 @@ namespace Unity.Entities
 
 public static partial class AIBrain
 {
-    private class AICandidate { public string kind, key, desc; }
+    private class AICandidate { public string kind, key; }
+    // the pick's short line, as AIBrain.Summary makes it from the row's structural fields
+    private static string Summary(AICandidate c) => AIChoiceHead.Summary(c.kind, c.key, "", "", "", false, 0, 0);
     private static readonly List<string> PickCalls = new List<string>();
     private static string rejection, _needReason;
     private static bool failObservation, _needCall;
@@ -44,7 +46,7 @@ public static partial class AIBrain
 
     internal static void CheckScriptPicks(string area)
     {
-        var c = new AICandidate { kind = "mine", key = "ore", desc = "ore" };
+        var c = new AICandidate { kind = "mine", key = "ore" };
         var row = new StepRow { ExKey = "tile:1" };
         var move = new WalkingPickRun<MoveRunState>(MovePickWords) { St = new MoveRunState(1), Id = 4, Rev = 9 };
         var gather = new WalkingPickRun<GatherScriptState>(GatherPickWords) { St = new GatherScriptState(1), Id = 4, Rev = 9 };
@@ -80,7 +82,8 @@ public static partial class AIBrain
         {
             c.kind = kind; move.IdleSince = gather.IdleSince = 12;
             Pick();
-            string head = "DECISION #4 SCRIPT RESULT rule=R (ore)" + suffix;
+            // the line names the pick by its kind's word (no free description): "캐기 칸" for mine, "탐험 출구" for travel_turn
+            string head = "DECISION #4 SCRIPT RESULT rule=R (" + AIChoiceHead.Verb(kind, "") + ")" + suffix;
             var expected = new List<string> { "watch " + kind + " ore", "answered ore", "recheck ore rev=9" };
             if (area == "craft") expected.Add(head);
             else if (kind == "travel_turn") expected.AddRange(new[] { head + " TURN", "apply ore" });

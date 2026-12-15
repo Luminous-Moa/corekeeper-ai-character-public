@@ -30,7 +30,7 @@ export const loadTable = (f = path.join(HERE, 'select-bridge.json')) => {
 };
 
 export const MAX_DEPTH = 6, FACT_LINES = 6, SHOW_STATIONS = 2, SHOW_RECORDS = 4, DOWN_RADIUS = 6, DOWN_RECENT_H = 24;
-const CAP = { chests: 6, places: 8, 'exp.recent': 8, exp_field: 6, events: 4, 'exp.by_goal': 4, recent_downs: 6 };
+const CAP = { chests: 6, places: 8, 'exp.recent': 8, exp_field: 6, 'exp.by_goal': 4, recent_downs: 6 };
 const OPEN_STATES = new Set(['받음', '따름', '미룸', '막힘']);
 const EMPTY_KNOWN = { seenId: [], heldId: [], tiles: [], dropSrc: [], dropItem: [] };
 const J = (v) => (v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v));
@@ -91,7 +91,7 @@ function sideOrdersFromValidated(F) {
 // the latest order (fresh on host_said), earlier open orders, and on host_said the newest host chat line.
 // Order entries carry source: 'order' with C#'s is_cmd flag; chat-only lines carry source: 'chat'.
 function hostWordsFromValidated(r, gf, ef) {
-  const out = [], said = r.trigger === 'host_said';
+  const out = [], said = r?.wake?.trigger === 'host_said';
   const add = (t, fresh, { source, isCmd = false }) => {
     t = String(t || '').trim();
     if (!t) return;
@@ -189,15 +189,28 @@ export function hostMentions(game, r, goalFacts = null, eventsFacts = null, vali
 //   expedition_observation (the host's request and the model's why), last_decision, plan steps, extra, and the chat.
 // Only ObjectID spellings are read here: the mod names things that way, and its fixed guidance sentences ("시설 근처
 // 상자", "물뿌리개는 …") are Korean prose that would open the same things in every call.
-const modTexts = (r) => [r.can_do, r.maintenance_observation, r.gear_alert, r.smelt_alert, r.me?.gear, r.craft_needed, r.cook, r.farm, r.food, r.food_sources, r.bag_storable];
+const tlTexts = (r, kinds) => (Array.isArray(r?.timeline) ? r.timeline.filter((x) => x && kinds.includes(x.kind)).map((x) => x.text).filter(Boolean) : []);
+const modTexts = (r) => [
+  r?.state?.world?.can_do,
+  r?.state?.work?.maintenance,
+  ...tlTexts(r, ['maintenance_result', 'gear_alert', 'smelt_alert']),
+  r?.state?.body?.me?.gear,
+  r?.state?.work?.craft_needed,
+  r?.state?.world?.cook,
+  r?.state?.world?.farm,
+  r?.state?.world?.food,
+  r?.state?.world?.food_sources,
+  r?.state?.world?.bag_storable,
+];
 
 // What this report adds to the character's view (one rule for the fact lines and for recall's game queries):
 //   seen: what it holds (bag, hand, worn) and has in sight or memory (stations, chests and their contents, the grave,
-//         the stations whose recipes can_do.craft lists) — opened as known.json's seen/held are (a station with its list)
+//         the stations whose recipes state.world.can_do.craft lists) — opened as known.json's seen/held are
 //   named: what the mod's wording names, structured craft_needed shortages omitted via obs_facts, and what the host said — the object itself only (kg.widenView named)
 export function reportKeys(game, r, goalFacts = null, eventsFacts = null, obsFacts = null, validatedSide = null) {
-  const craft = r.can_do?.craft && typeof r.can_do.craft === 'object' && !Array.isArray(r.can_do.craft) ? Object.keys(r.can_do.craft) : [];
-  const seen = [...idsIn(game, J([r.me?.bag, r.me?.hand, r.inventory_actions])), ...idsIn(game, J([r.places, r.smelt_stations, r.chests, r.can_do?.stations_in_view, r.can_do?.smelt, r.lost_on_down, craft]))];
+  const body = r?.state?.body || {}, world = r?.state?.world || {};
+  const craft = world.can_do?.craft && typeof world.can_do.craft === 'object' && !Array.isArray(world.can_do.craft) ? Object.keys(world.can_do.craft) : [];
+  const seen = [...idsIn(game, J([body.me?.bag, body.me?.hand, body.inventory_actions])), ...idsIn(game, J([world.places, world.smelt_stations, world.chests, world.can_do?.stations_in_view, world.can_do?.smelt, body.lost_on_down, craft]))];
   // (a monster is never opened by its name: what the character saw of it is in known.json)
   const notMonster = (k) => game.nodes[k]?.type !== 'Creature' && !(game.nodes[k]?.role || []).includes('creature');
   const S0 = isSideBundle(validatedSide) ? validatedSide : null;
@@ -221,7 +234,8 @@ export function viewForCall(game, view, r, goalFacts = null, eventsFacts = null,
 // by place). No report text is read for them; no stock: nothing counted, the words say the contents were not asked.
 export function stateOf(r, game, stock = null, gearFacts = null, worldFacts = null, validatedSide = null) {
   const ni = nameIndex(game);
-  const bag = { ...(r.me?.bag && typeof r.me.bag === 'object' ? r.me.bag : {}) };
+  const bodyBag = r?.state?.body?.me?.bag;
+  const bag = { ...(bodyBag && typeof bodyBag === 'object' ? bodyBag : {}) };
   const S0 = isSideBundle(validatedSide) ? validatedSide : null;
   const gf = S0 ? S0.gear : readGearFacts(gearFacts), wornOnly = new Set();
   if (gf.known) {
@@ -229,7 +243,7 @@ export function stateOf(r, game, stock = null, gearFacts = null, worldFacts = nu
   }
   const st = S0 ? S0.stock : readStock(stock);
   const wf = S0 ? S0.world : readWorldFacts(worldFacts);
-  const S = { bag, stock: st.has, placesShort: filled(r.places_more) };
+  const S = { bag, stock: st.has, placesShort: filled(r?.state?.world?.places_more) };
   S.have = (nm) => +bag[nm] || 0;
   S.smelt = (nm) => smeltOf(wf, nm);
   S.wornOnly = (nm) => wornOnly.has(nm);   // not in the bag's counts: read from the hand or the worn gear
@@ -253,7 +267,7 @@ export const STATES = {
   smelt_alert: (r, gf, vf, wf) => (wf?.known ? wf.smelt.hasAlert : false),
   smelt_overlap: (r, gf, vf, wf) => (wf?.known ? wf.smelt.hasOverlap : false),
   smelt_deferred: (r, gf, vf, wf) => (wf?.known ? wf.smelt.hasDeferred : false),
-  downs_repeat: (r, gf, vf) => ['back_up', 'fight_end'].includes(r.trigger) && downsNearFromVitals(vf, { radius: DOWN_RADIUS, hours: DOWN_RECENT_H, trigger: r.trigger }).recent >= 2,
+  downs_repeat: (r, gf, vf) => ['back_up', 'fight_end'].includes(r?.wake?.trigger) && downsNearFromVitals(vf, { radius: DOWN_RADIUS, hours: DOWN_RECENT_H, trigger: r?.wake?.trigger }).recent >= 2,
 };
 
 // The goal kinds (-> brief sections) of this report: what the goal, the plan, the last decision, the reject reason and
@@ -265,11 +279,14 @@ export function situationsOf(r, table, lastKinds = [], gearFacts = null, vitalsF
   const vf = S0 ? S0.vitals : readVitalsFacts(vitalsFacts);
   const wf = S0 ? S0.world : readWorldFacts(worldFacts);
   const goal = (g, why) => { if (table.goals[g] && !goals.has(g)) goals.set(g, why); };
-  const said = J([r.goal?.text, r.goal_now?.text, r.last_ended?.text, r.plan, r.last_decision?.what, r.last_answer_rejected, r.experience?.running]);
+  const work = r?.state?.work || {};
+  const tl = Array.isArray(r?.timeline) ? r.timeline.filter((x) => x && (x.kind === 'step_end' || x.kind === 'my_decision' || x.kind === 'answer_rejected')) : [];
+  const said = J([work.goal_now?.text, work.goal_now?.running, work.plan, ...tl]);
   for (const [re, g] of table.templateRe) if (re.test(said)) goal(g, '목표·계획·지난 답의 문구');
   for (const g of lastKinds) goal(g, '지난 답의 goal.do');
+  const trig = r?.wake?.trigger;
   for (const [id, s] of Object.entries(table.situations)) {
-    const on = s.when?.trigger ? s.when.trigger.includes(r.trigger) : s.when?.state ? !!STATES[s.when.state]?.(r, gf, vf, wf) : false;
+    const on = s.when?.trigger ? s.when.trigger.includes(trig) : s.when?.state ? !!STATES[s.when.state]?.(r, gf, vf, wf) : false;
     if (!on) continue;
     situations.push(id);
     for (const g of s.to || []) goal(g, `상황: ${s.ko}`);
@@ -311,7 +328,7 @@ function orderWords(game, o, text, from, put, isProcess) {
     put(m.k, { n: v.n, kind: v.vk === 'gather' ? 'gather' : 'make', from, more: v.more, order: o });
   }
 }
-// What is wanted, and how many: running goal, remaining plan steps, and open host orders read solely from body.goal_facts v5.
+// What is wanted, and how many: running goal, remaining plan steps, and open host orders read solely from body.goal_facts v6.
 const MAKES = new Set(['craft', 'smelt', 'gather']);
 export function wants(r, game, view, goalFacts = null, validatedSide = null) {
   const S0 = isSideBundle(validatedSide) ? validatedSide : null;
@@ -321,13 +338,14 @@ export function wants(r, game, view, goalFacts = null, validatedSide = null) {
   const put = (k, o) => { if (!k || out.has(k)) return; if (view && !view.open.has(k)) { closed++; return; } out.set(k, { k, ...o }); };
   const isProcess = (k) => kg.recipeOf(game, k, view).at.some((a) => a.kind === 'process');
   const made = (d) => (d === 'gather' ? 'gather' : 'make');
+  const work = r?.state?.work || {}, body = r?.state?.body || {};
   if (F.known) {
     const g = F.now;
     if (g && MAKES.has(g.do) && g.item && !(g.do === 'smelt' && g.mode !== 'put')) {
-      const left = r.step && typeof r.step.left === 'number' ? r.step.left : g.count > 0 ? g.count : null;
+      const left = work.step && typeof work.step.left === 'number' ? work.step.left : g.count > 0 ? g.count : null;
       if (left !== 0) put(ni.en.get(g.item), { n: left, kind: made(g.do), from: '지금 목표', goal: true });
     }
-    const bagNow = r.me?.bag && typeof r.me.bag === 'object' ? r.me.bag : {};
+    const bagNow = body.me?.bag && typeof body.me.bag === 'object' ? body.me.bag : {};
     for (const at of ['next', 'left']) {
       for (const s of F.plan) {
         if (s.at !== at || !MAKES.has(s.do) || !s.item || s.mode === 'take') continue;
@@ -339,7 +357,7 @@ export function wants(r, game, view, goalFacts = null, validatedSide = null) {
     for (const o of orders) {
       if (!OPEN_STATES.has(o.state)) continue;
       const from = `지시 ${o.id}`, og = o.goal;
-      if (og) { if ((og.do === 'craft' || og.do === 'gather') && og.item) put(ni.en.get(og.item), { n: og.count, kind: made(og.do), from, order: o }); continue; }
+      if (og) { if ((og.do === 'craft' || og.do === 'gather') && og.item) put(ni.en.get(og.item), { n: og.count > 0 ? og.count : null, kind: made(og.do), from, order: o }); continue; }
       orderWords(game, o, String(o.text), from, put, isProcess);
     }
   }
@@ -350,7 +368,7 @@ export function wants(r, game, view, goalFacts = null, validatedSide = null) {
 // The record kinds that carry out what an order says of a name: making -> craft, or smelt for what an automatic
 // station makes; gathering -> gather.
 const actsOf = (game, view, k, vk) => (vk === 'gather' ? ['gather'] : vk === 'process' || kg.recipeOf(game, k, view).at.some((a) => a.kind === 'process') ? ['smelt'] : ['craft']);
-// Links host orders to report.experience.recent indices solely from body.world_facts v3 (no report-text fallback).
+// Links host orders to report.recent.experience.recent indices solely from body.world_facts v5 (no report-text fallback).
 export function linkOrderRecords(r, game, orders, worldFacts = null, validatedSide = null) {
   const S0 = isSideBundle(validatedSide) ? validatedSide : null;
   const wf = S0 ? S0.world : readWorldFacts(worldFacts);
@@ -457,7 +475,7 @@ export function madeInGraph(G, nm, acts, need) {
 // against the making counts as after it: the recipe line is then given (the unsure side).
 export function lostAfterMade(r, nm, made, nowSec) {
   const madeAgo = Math.min(...made.map((u) => (u.t1 ? nowSec - u.t1 : Infinity)));   // the latest of the makes
-  return (Array.isArray(r.lost_on_down) ? r.lost_on_down : []).some((d) => d && typeof d === 'object' && d.items && +d.items[nm] > 0 && !(typeof d.ago_s === 'number' && Number.isFinite(madeAgo) && d.ago_s > madeAgo + GIVEN_SLACK));
+  return (Array.isArray(r?.state?.body?.lost_on_down) ? r.state.body.lost_on_down : []).some((d) => d && typeof d === 'object' && d.items && +d.items[nm] > 0 && !(typeof d.ago_s === 'number' && Number.isFinite(madeAgo) && d.ago_s > madeAgo + GIVEN_SLACK));
 }
 // The words of a fact line for what the graph holds of an order: the answer(s), their plan, then goals with their
 // results, in the form the memory queries use (memgraph runLine; "N분 전" is play time, as in experience.recent — while memTime
@@ -493,6 +511,37 @@ function graphWords(mem, G, nm, must = []) {
   return s;
 }
 
+// Maps pre-split vitals_facts.downs indices onto post-split report.recent.downs indices (timeline downs are never cut).
+function vitalsDownRecentMap(vf, r) {
+  const map = new Map();
+  const recent = Array.isArray(r?.recent?.downs) ? r.recent.downs : [];
+  if (!vf?.known || !Array.isArray(vf.downs) || !vf.downs.length || !recent.length) return map;
+  const matches = (d, entry) => {
+    const text = typeof entry === 'string' ? entry : String(entry?.text || '');
+    if (!text) return false;
+    if (typeof d?.wall === 'string' && d.wall && !text.includes(d.wall)) return false;
+    if (Array.isArray(d?.spot) && d.spot.length === 2 && Number.isFinite(d.spot[0]) && Number.isFinite(d.spot[1])) {
+      const sx = Math.round(d.spot[0]), sy = Math.round(d.spot[1]);
+      const coordRe = new RegExp(`(?<!\\d)${sx},${sy}(?!\\d)`);
+      if (!coordRe.test(text) && !text.includes(`${d.spot[0]},${d.spot[1]}`)) return false;
+    }
+    return true;
+  };
+  let ri = 0;
+  for (let vi = 0; vi < vf.downs.length && ri < recent.length; vi++) {
+    if (matches(vf.downs[vi], recent[ri])) {
+      map.set(vi, ri);
+      ri++;
+    }
+  }
+  if (ri === recent.length) return map;
+  map.clear();
+  if (recent.length <= vf.downs.length) {
+    for (let j = 0; j < recent.length; j++) map.set(j, j);
+  }
+  return map;
+}
+
 // ---------------------------------------------------------------- the search
 // view: the character's view (null = the developer's whole graph; the bridge never passes null). lastKinds: goal
 // kinds of this member's last answers (select.mjs keeps them), so their usage sections come with the next report.
@@ -500,7 +549,7 @@ function graphWords(mem, G, nm, must = []) {
 // mem: this character's memory context (memgraph context(): store, play, cond — null when the memory cannot be read);
 // nowSec: the clock when the report came in (epoch seconds). With both, what a host order led to is read from the
 // memory graph (orderInGraph); without, nothing is said about it.
-// goalFacts: body.goal_facts v5 (none: unknown, no report-text fallback). side: optional pre-validated bundle.
+// goalFacts: body.goal_facts v6 (none: unknown, no report-text fallback). side: optional pre-validated bundle.
 export function retrieve(r, { game, view, table, lastKinds = [], conditions = true, mem = null, nowSec = null, stock = null, goalFacts = null, eventsFacts = null, gearFacts = null, vitalsFacts = null, worldFacts = null, side = null }) {
   const S0 = isSideBundle(side) ? side : makeSideBundle({
     stock: conditions && game ? readStock(stock) : null,
@@ -517,10 +566,11 @@ export function retrieve(r, { game, view, table, lastKinds = [], conditions = tr
   if (!conditions) return R;
   const goal = (g, why) => { if (table.goals[g] && !R.goals.has(g)) R.goals.set(g, why); };
   const force = (id, idx) => { if (idx.length) R.forced.set(id, new Set([...(R.forced.get(id) || []), ...idx])); };
-  const dn = situations.includes('downs_repeat') ? downsNearFromVitals(vf, { radius: DOWN_RADIUS, hours: DOWN_RECENT_H, trigger: r.trigger }) : null;
+  const dn = situations.includes('downs_repeat') ? downsNearFromVitals(vf, { radius: DOWN_RADIUS, hours: DOWN_RECENT_H, trigger: r?.wake?.trigger }) : null;
   if (dn) {
-    const { idx: indexes } = dn;
-    force('recent_downs', indexes.slice(-CAP.recent_downs));
+    const recentMap = vitalsDownRecentMap(vf, r);
+    const mapped = dn.idx.map((i) => recentMap.get(i)).filter((j) => Number.isInteger(j));
+    force('recent_downs', mapped.slice(-CAP.recent_downs));
   }
   if (!game) { R.facts = factLines(null, R, null, dn); return R; }   // no game graph: the table and the report's own state only
   const S = stateOf(r, game, null, null, null, S0);
@@ -584,9 +634,12 @@ export function retrieve(r, { game, view, table, lastKinds = [], conditions = tr
     if (id === 'places') { const dist = (t) => { const m = t.match(/, (\d+)칸/); return m ? +m[1] : 1e9; }; const st = (t) => (/^(station|pot):/.test(t) ? 0 : 1); hit = hit.sort((a, b) => st(a.t) - st(b.t) || dist(a.t) - dist(b.t)); }   // the stations of the conditions first, then the nearest
     force(id, hit.slice(0, Math.max(0, CAP[id] - (R.forced.get(id)?.size || 0))).map((x) => x.i));
   }
+  R._noWaySet = new Set();
   R.hostKnow = view ? hostKnowledge(r, game, view, S, R, null, null, null, S0) : [];
   if (R.lack?.length) goal('maintain', '모드가 정비 재료가 모자란다고 보고함');   // the maintain section (repair, salvage) goes with those lines
   R.facts = factLines(game, R, S, dn);
+  R.noWayChests = [...R._noWaySet];
+  delete R._noWaySet;
   return R;
 }
 
@@ -624,7 +677,7 @@ export function retrieve(r, { game, view, table, lastKinds = [], conditions = tr
 // the lacking lines); 1,560 when nothing is lacking. Under 12% of the average report turn (23,400) at the worst.
 export const HOST_THINGS = 2, HOST_LINE = 360, HOST_RULES = 2, HOST_RULE = 420;
 const clip = (s, max, tail = '…') => (s.length > max ? `${s.slice(0, max - tail.length)}${tail}` : s);
-// Maintenance repair/upgrade goal and active shortages read from body.goal_facts (v5) and body.gear_facts (v2).
+// Maintenance repair/upgrade goal and active shortages read from body.goal_facts (v6) and body.gear_facts (v2).
 export function maintainGoal(r, goalFacts = null, validatedSide = null) {
   const S0 = isSideBundle(validatedSide) ? validatedSide : null;
   const F = S0 ? S0.goal : readGoalFacts(goalFacts);
@@ -651,7 +704,8 @@ export function currentShortages(game, r, goalFacts = null, gearFacts = null, va
   if (goal.slot && gf.shortages.slot >= 0 && String(gf.shortages.slot) !== goal.slot) return { goal, list: [] };
   if (goal.item && gf.shortages.item && goal.item !== gf.shortages.item) return { goal, list: [] };
   const ni = nameIndex(game);
-  const bag = r.me?.bag && typeof r.me.bag === 'object' ? r.me.bag : {};
+  const bodyBag = r?.state?.body?.me?.bag;
+  const bag = bodyBag && typeof bodyBag === 'object' ? bodyBag : {};
   const list = [];
   const seen = new Set();
   for (const s of gf.shortages.list) {
@@ -669,7 +723,7 @@ export function currentShortages(game, r, goalFacts = null, gearFacts = null, va
 const LEGENDARY = 4;
 export function salvageable(game, r, goalFacts = null, gearFacts = null, validatedSide = null) {
   const S0 = isSideBundle(validatedSide) ? validatedSide : null;
-  const ni = nameIndex(game), slots = Array.isArray(r.inventory_actions?.bag_slots) ? r.inventory_actions.bag_slots : [];
+  const ni = nameIndex(game), slots = Array.isArray(r?.state?.body?.inventory_actions?.bag_slots) ? r.state.body.inventory_actions.bag_slots : [];
   const mg = maintainGoal(r, goalFacts, S0);
   const excluded = new Set();
   if (mg?.repair_slots?.length) for (const s of mg.repair_slots) excluded.add(String(s));
@@ -694,6 +748,15 @@ export function salvageLine(can, max = HOST_LINE) {
   return `${clip(`${head(1)}${items[0]}`, Math.max(1, max - SALVAGE_TAIL.length))}${SALVAGE_TAIL}`;   // one candidate alone too long: it is cut, the tail is not
 }
 
+const recordNoWay = (set, c) => {
+  if (!set || !c || c.none || !Array.isArray(c.noway)) return;
+  for (const x of c.noway) {
+    if (Array.isArray(x?.at) && x.at.length >= 2 && Number.isInteger(x.at[0]) && Number.isInteger(x.at[1])) {
+      set.add(`chest:${x.at[0]},${x.at[1]}`);
+    }
+  }
+};
+
 // Knowledge lines after the making lines: active maintenance shortages (currentShortages), then host-named items.
 // LACK_THINGS lacking things a call; lines and rule lines keep the caps above.
 export function hostKnowledge(r, game, view, S, R, goalFacts = null, gearFacts = null, eventsFacts = null, validatedSide = null) {
@@ -716,7 +779,9 @@ export function hostKnowledge(r, game, view, S, R, goalFacts = null, gearFacts =
     const n = game.nodes[x.k], c = S.inChests(n.name);
     const works = (game.in[x.k]?.uses_item || []).length > 0 || n.name === 'ScrapPart';   // what a facility works with
     R.lack.push(n.name);
-    L.push(clip(`모드가 모자란다고 본 재료 ${label(game, x.k)} [${x.k}]: ${x.lack}개 부족(모드가 정비 판단 때 센 본 가방+파우치 ${x.have}/필요 ${x.need}) · 이번 보고의 본 가방에 ${x.bagNow}개 · ${chestText(c)}${works && modList ? ' · 분해해서 채우는 후보는 보고의 maintain_options ②(모드가 거절할 칸은 뺀 목록)' : ''}${n.desc ? ` · 게임 설명 "${clip(n.desc, 90)}"` : ''}`, HOST_LINE));
+    const lackPrefix = `모드가 모자란다고 본 재료 ${label(game, x.k)} [${x.k}]: ${x.lack}개 부족(모드가 정비 판단 때 센 본 가방+파우치 ${x.have}/필요 ${x.need}) · 이번 보고의 본 가방에 ${x.bagNow}개 · ${chestText(c)}`;
+    if (lackPrefix.length <= HOST_LINE) recordNoWay(R._noWaySet, c);
+    L.push(clip(`${lackPrefix}${works && modList ? ' · 분해해서 채우는 후보는 보고의 maintain_options ②(모드가 거절할 칸은 뺀 목록)' : ''}${n.desc ? ` · 게임 설명 "${clip(n.desc, 90)}"` : ''}`, HOST_LINE));
     for (const q of (game.in[x.k]?.rule_about || []).map((e) => e[1])) if (!game.nodes[q]?.facts && (game.nodes[q]?.topics || []).includes('얻는 법') && !rules.includes(q)) rules.push(q);
     if (works && !modList && !salvageSaid) {
       salvageSaid = true;
@@ -748,9 +813,11 @@ export function hostKnowledge(r, game, view, S, R, goalFacts = null, gearFacts =
     if (facility) p.push(at.length ? `아는 곳 ${at.slice(0, 2).join(', ')}` : have > 0 ? `가방에 ${have}개(놓아야 쓸 수 있음)` : '아는 곳 없음(아직 모름)');
     // the host speaks of repairing at it: what the character holds now of the thing the facility works with (the
     // repair cost material; how many a repair takes is the mod's to say — it reads the real cost at the station)
+    const repairNoWays = [];
     if (facility && /수리|고쳐|고치/.test(m.around || '')) for (const e of game.out[k]?.uses_item || []) {
       if (!view.open.has(e[2]) || lacking.some((x) => x.k === e[2])) continue;
       const mn = game.nodes[e[2]], c = S.inChests(mn.name);
+      if (c.total > 0 && c.noway?.length) repairNoWays.push(c);
       p.push(`수리 비용 재료 ${label(game, e[2])}: 가방에 지금 ${S.have(mn.name)}개${c.total > 0 ? `, ${chestText(c)}` : ''}`);
     }
     if (!facility) p.push(`가방에 지금 ${have}개`);
@@ -765,7 +832,9 @@ export function hostKnowledge(r, game, view, S, R, goalFacts = null, gearFacts =
       const rec = view.stations.has(k) ? (game.in[k].crafted_at || []).map((e) => e[1]) : null;
       p.push(rec ? `여기서 만드는 것 ${rec.length}가지(${rec.slice(0, 3).map((x) => game.nodes[x]?.ko || game.nodes[x]?.name).join(', ')}${rec.length > 3 ? ' 등' : ''})` : '제작대(레시피 목록은 아직 못 봄)');
     } else if (facility) p.push('여기서 만드는 레시피 목록은 없는 시설');
-    L.push(clip(`호스트 말의 "${m.w}" = ${label(game, k)} [${k}]: ${p.join(' · ')}`, HOST_LINE));
+    const hostFull = `호스트 말의 "${m.w}" = ${label(game, k)} [${k}]: ${p.join(' · ')}`;
+    if (hostFull.length <= HOST_LINE) for (const c of repairNoWays) recordNoWay(R._noWaySet, c);
+    L.push(clip(hostFull, HOST_LINE));
     for (const x of rs) if (!rules.includes(x)) rules.push(x);
   }
   for (const x of rules.slice(0, HOST_RULES)) L.push(clip(`게임 규칙 ${x}: ${kg.ruleLine(game, x, view)}`, HOST_RULE, `… (전체: recall {"q":"game","op":"rule","target":"${x.slice(2)}"})`));
@@ -785,6 +854,7 @@ export function factLines(game, R, S, dn) {
     // the one judgement (the mod's AIStockJudge, the shared table): the bag, then the know scope's count, the unseen chests said
     const v = judge(nd.q, nd.have, nd.chest.total, nd.chest.unseen);
     if (v.verdict === 'met') return `${base} ${v.words}]`;
+    recordNoWay(R._noWaySet, nd.chest);
     const ch = `, ${chestText(nd.chest)}`;
     const open = nd.state === 'unknown' ? ` · ${UNKNOWN}` : nd.state !== 'make' ? '' : !seen.has(nd.k) ? ' · 만드는 법은 아래 줄' : ` · 만드는 법은 위의 ${L_(nd.k)} 줄과 같음`;
     if (nd.chest.none) return `${base}${ch}${open}]`;   // no body.stock: no shortage judged from the chests
@@ -811,7 +881,7 @@ export function factLines(game, R, S, dn) {
       return `${parts.join(' 또는 ')}${more ? ` 외 ${more}곳` : ''}`;
     }
     if (inBag.length) return inBag.slice(0, 2).map((s) => `${L_(s.k)} — 가방에 ${s.inBag}개 있음(놓아야 쓸 수 있음)`).join(' 또는 ');
-    return `${st.slice(0, 3).map((s) => L_(s.k)).join(' 또는 ')}${st.length > 3 ? ` 등 ${st.length}곳 중 하나` : ''} — ${S.placesShort ? '이번 입력의 places에 없음(places가 줄어서 옴 — 이번 입력에서 생략됐을 수 있음)' : '아는 곳 없음(아직 모름: 못 봤을 뿐 없다는 뜻이 아님)'}`;
+    return `${st.slice(0, 3).map((s) => L_(s.k)).join(' 또는 ')}${st.length > 3 ? ` 등 ${st.length}곳 중 하나` : ''} — ${S.placesShort ? 'state.world.places에 없음(state.world.places가 줄어서 옴 — 이번 입력에서 생략됐을 수 있음)' : '아는 곳 없음(아직 모름: 못 봤을 뿐 없다는 뜻이 아님)'}`;
   };
   const walk = (nd) => {
     if (!nd.make || seen.has(nd.k)) return;
@@ -822,21 +892,21 @@ export function factLines(game, R, S, dn) {
     const head = !t ? `${L_(nd.k)} ×${nd.lack} 만들기(위 재료의 모자란 양)`
       : t.goal ? `${L_(nd.k)} ×${nd.lack} 만들기(${t.from}; 가방에 지금 ${nd.have}개)`
         : t.n == null ? `${L_(nd.k)}${t.more ? ' 더' : ''} 만들기(${t.from}; 수량 없음: 1개분${t.more ? `; 가방에 지금 ${nd.have}개` : ''})`
-          : `${L_(nd.k)} ×${nd.lack}${t.more ? ' 더' : ''} 만들기(${t.from}; 가방에 지금 ${nd.have}개${nd.chest.total ? `, ${chestText(nd.chest)}` : ''})`;
+          : `${L_(nd.k)} ×${nd.lack}${t.more ? ' 더' : ''} 만들기(${t.from}; 가방에 지금 ${nd.have}개${nd.chest.total ? `, ${(recordNoWay(R._noWaySet, nd.chest), chestText(nd.chest))}` : ''})`;
     L.push(`${head} — ${nd.make.kind === 'process' ? '자동 가공(smelt)' : '제작(craft)'}: 시설(하나면 됨) ${stationText(nd.make.any)} / 재료(모두 필요) ${nd.make.all.map(cond).join(', ') || '없음'}`);
     for (const c of nd.make.all) walk(c);
   };
-  const line = (s) => { if (n >= FACT_LINES) { over = true; return; } n++; L.push(s); };
+  const line = (s, c = null) => { if (n >= FACT_LINES) { over = true; return; } n++; recordNoWay(R._noWaySet, c); L.push(s); };
   for (const t of R.trees) {
     if (seen.has(t.k)) continue;
     const amt = `${t.top.n == null ? '' : ` ×${t.top.n}`}${t.top.more ? ' 더' : ''}`;
     if (t.carried) { line(`${t.top.from}의 ${L_(t.k)}${amt} — ${t.carried} · 가방에 지금 ${t.have}개 · 만드는 법은 이번 입력에 싣지 않음`); continue; }
     if (t.state === 'met') { seen.add(t.k); line(`${t.top.from}의 ${L_(t.k)}${amt} — ${S.wornOnly(game.nodes[t.k].name) ? '손에 들었거나 착용 중(가방 수량에는 없음)' : `가방에 이미 ${t.have}개 있음`}${t.top.n == null ? '(지시에 수량 없음)' : ''}`); }
-    else if (t.state === 'chest') { seen.add(t.k); line(`${t.top.from}의 ${L_(t.k)}${amt} — 가방에 ${t.have}개, ${chestText(t.chest)}`); }
-    else if (t.state === 'unknown') { seen.add(t.k); line(`${t.top.from}의 ${L_(t.k)}${amt} — 가방에 ${t.have}개, ${chestText(t.chest)} · ${UNKNOWN}`); }
+    else if (t.state === 'chest') { seen.add(t.k); line(`${t.top.from}의 ${L_(t.k)}${amt} — 가방에 ${t.have}개, ${chestText(t.chest)}`, t.chest); }
+    else if (t.state === 'unknown') { seen.add(t.k); line(`${t.top.from}의 ${L_(t.k)}${amt} — 가방에 ${t.have}개, ${chestText(t.chest)} · ${UNKNOWN}`, t.chest); }
     else walk(t);
   }
-  for (const h of R.holds) line(`모으는 것(${h.from}) ${L_(h.k)} — ${h.n == null ? '수량 없음' : `${h.from === '지금 목표' ? '남은 양' : '수량'} ${h.n}${h.more ? ' 더' : ''}`}, 가방에 ${h.have}개, ${chestText(h.chest)}`);
+  for (const h of R.holds) line(`모으는 것(${h.from}) ${L_(h.k)} — ${h.n == null ? '수량 없음' : `${h.from === '지금 목표' ? '남은 양' : '수량'} ${h.n}${h.more ? ' 더' : ''}`}, 가방에 ${h.have}개, ${chestText(h.chest)}`, h.chest);
   // one material in several lines: each line counted it against the same bag and chests on its own
   const uses = new Map();
   // (not below a material that a line above makes as a wanted thing: that line's amount may be this very material)
@@ -851,24 +921,58 @@ export function factLines(game, R, S, dn) {
     if (ns.length < 2) continue;
     const need = ns.reduce((a, x) => a + x.q, 0), said = ns.reduce((a, x) => a + x.lack, 0), have = ns[0].have, inCh = ns[0].chest.total;
     const short = need - have - inCh - said - made, bagShort = need - have;
-    const sm = S?.smelt ? S.smelt(game.nodes[k].name) : { known: true, pending: 0, out: 0, secs: null, doneEst: false, stalled: false }, inSt = sm.pending + sm.out;
-    const smState = sm.stalled ? '멈췄을 수 있음' : sm.secs !== null ? `약 ${sm.secs}초 뒤` : sm.doneEst ? '예상상 다 됨' : '멈췄을 수 있음';
-    const smText = (sm.pending ? `, 제련 중 ${sm.pending}(${smState})` : '') + (sm.out ? `, 시설 출력 ${sm.out}(꺼내면 됨)` : '');
-    const sum = `같은 재료가 여러 줄에 있음(줄마다 같은 가방·상자로 따로 셈): ${L_(k)} — 합치면 ×${need} 필요, 가방 ${have}${inCh ? `, 상자 합 ${inCh}` : ''}${smText}`;
-    if (ns[0].chest.none) { if (need > have) L.push(`${sum}, 상자 수 모름`); continue; }   // no body.stock: no combined shortage
+    const sm = S?.smelt
+      ? S.smelt(game.nodes[k].name)
+      : { known: true, pending: 0, out: 0, outNow: 0, usableNow: 0, usablePending: 0, usableKnown: true, secs: null, doneEst: false, stalled: false, unknownCount: 0 };
+    const outNow = sm.outNow ?? sm.out ?? 0;
+    const inSt = sm.pending + outNow;
+    const unk = sm.unknownCount || 0;
+    const usableKnown = sm.known !== false && sm.usableKnown !== false;
+    const usableNow = usableKnown ? (sm.usableNow ?? 0) : 0;
+    const usablePending = usableKnown ? (sm.usablePending ?? 0) : 0;
+    const usableSt = usableNow + usablePending;
+    const chestPart = ns[0].chest.none
+      ? ''
+      : inSt > 0
+        ? `, 상자 합 ${inCh}(남의 몫 포함)`
+        : (inCh ? `, 상자 합 ${inCh}` : '');
+    let smText = '';
+    if (inSt > 0) {
+      const parts = [];
+      if (outNow > 0) parts.push(usableKnown ? `시설 출력 ${outNow} 중 너 ${usableNow}` : `시설 출력 ${outNow}`);
+      if (sm.pending > 0) parts.push(usableKnown ? `제련 예정 ${sm.pending} 중 너 ${usablePending}` : `제련 예정 ${sm.pending}`);
+      if (unk > 0 && parts.length > 0) parts[0] = `확인한 ${parts[0]}`;
+      smText = `, ${parts.join(', ')}`;
+    }
+    const sum = `같은 재료가 여러 줄에 있음(줄마다 같은 가방·상자로 따로 셈): ${L_(k)} — 합치면 ×${need} 필요, 가방 ${have}${chestPart}${smText}`;
+    if (ns[0].chest.none) {
+      if (need > have) {
+        if (!usableKnown && inSt > 0) L.push(unk > 0 ? `${sum}, 제련 시설 몫 모름, 상자 수 모름, 화로 ${unk}곳 칸 미확인 → 총부족 확정 못 함` : `${sum}, 제련 시설 몫 모름, 상자 수 모름`);
+        else L.push(unk > 0 ? `${sum}, 상자 수 모름, 화로 ${unk}곳 칸 미확인 → 총부족 확정 못 함` : `${sum}, 상자 수 모름`);
+      }
+      continue;
+    }   // no body.stock: no combined shortage
     const gap = need - have - inCh - made;
     if (sm.known === false) {
       if (short > 0) L.push(`${sum}, 제련 시설 몫 모름`);
       else if (!said && bagShort > 0 && ns.every((x) => x.state === 'met')) L.push(`${sum} → 합치면 가방만으로는 ${bagShort}개 모자람`);
       continue;
     }
-    if (inSt > 0 && gap > 0) L.push(`${sum} → 모자람 ${Math.max(0, gap - inSt)}(시설 안 몫까지 합친 값, 가방에 들어온 것 아님)${made ? `(위 줄에서 만드는 ${made}개를 뺀 값)` : ''}`);
+    if (!usableKnown) {
+      if (inSt > 0 && gap > 0) L.push(`${sum}, 제련 시설 몫 모름${unk > 0 ? `, 화로 ${unk}곳 칸 미확인` : ''} → 총부족 확정 못 함${made ? `(위 줄에서 만드는 ${made}개를 뺀 값)` : ''}`);
+      else if (unk > 0 && gap > 0) L.push(`${sum}, 화로 ${unk}곳 칸 미확인 → 총부족 확정 못 함${made ? `(위 줄에서 만드는 ${made}개를 뺀 값)` : ''}`);
+      else if (short > 0) L.push(`${sum}, 제련 시설 몫 모름`);
+      else if (!said && bagShort > 0 && ns.every((x) => x.state === 'met')) L.push(`${sum} → 합치면 가방만으로는 ${bagShort}개 모자람`);
+      continue;
+    }
+    if (unk > 0 && gap > 0) L.push(`${sum}, 화로 ${unk}곳 칸 미확인 → 총부족 확정 못 함${made ? `(위 줄에서 만드는 ${made}개를 뺀 값)` : ''}`);
+    else if (inSt > 0 && gap > 0) L.push(`${sum} → 모자람 ${Math.max(0, gap - usableSt)}(가방에 들어온 양은 아님)${made ? `(위 줄에서 만드는 ${made}개를 뺀 값)` : ''}`);
     else if (short > 0) L.push(`${sum} → 합쳐서는 ${need - have - inCh - made}개 모자람${made ? `(위 줄에서 만드는 ${made}개를 뺀 값)` : ''}${said ? `(줄마다 적힌 모자람의 합은 ${said}개)` : ''}`);
     else if (!said && bagShort > 0 && ns.every((x) => x.state === 'met')) L.push(`${sum} → 합치면 가방만으로는 ${bagShort}개 모자람`);
   }
   if (over) L.push('(그 밖의 물건은 줄임 — 이번 입력에서 생략됨)');
   for (const s of R.orderNotes || []) L.push(s);
   for (const s of R.hostKnow || []) L.push(s);
-  if (dn && dn.recent >= 2 && dn.tied) L.push(`가장 최근에 쓰러진 곳 (${dn.at}; ${dn.last}에 쓰러짐) 둘레 ${dn.radius}칸 안의 쓰러짐: 마지막 쓰러짐 앞 ${DOWN_RECENT_H}시간에 ${dn.recent}번, recent_downs 전체(${dn.first} ~ ${dn.last})로는 ${dn.n}번`);
+  if (dn && dn.recent >= 2 && dn.tied) L.push(`가장 최근에 쓰러진 곳 (${dn.at}; ${dn.last}에 쓰러짐) 둘레 ${dn.radius}칸 안의 쓰러짐: 마지막 쓰러짐 앞 ${DOWN_RECENT_H}시간에 ${dn.recent}번, 기록된 쓰러짐 전체(${dn.first} ~ ${dn.last})로는 ${dn.n}번`);
   return L;
 }

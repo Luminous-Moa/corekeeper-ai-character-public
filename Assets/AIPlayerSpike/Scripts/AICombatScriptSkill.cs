@@ -346,6 +346,7 @@ public sealed partial class CombatScriptSkill : AISkill
             return NoThreatHurtStep(server, player, sense, now);
         }
         if (HoldRetryGo(sense, target, now, server, player)) return Flee(server, player, now);   // 재검수 I5
+        if (_st.BossAllowed && !_st.BossFlee) return BossFight(server, player, now, sense, target);
         // ⑥r (여러 마리 원거리 design 3.1판 3.9, 재검수 R2): the many body — before the 1:1 flight-retry block (it tries the flight itself);
         // a shift between 1:1 and ⑥r (the hook's CategoryShift) is followed first (the hand, the held enemy)
         if (ManyShiftSeen(server, player, sense, target, now)) return ManyFight(server, player, now, sense, target);
@@ -420,7 +421,7 @@ public sealed partial class CombatScriptSkill : AISkill
         if (target != null)
         {
             // 2d-1a (제안 14): a capped charging kind's hits count into the seen mean only in its window (out of it a swing deals 1)
-            if (_lastTarget == target.E && _lastTargetHp > target.Hp) { int dealt = _lastTargetHp - target.Hp; if (dealt > _st.PerSwingSeen) _st.PerSwingSeen = dealt; if (AICombatCommit.CountsSeen(commit, cview != null && cview.capOff)) { _st.MyHitSum += dealt; _st.MyHitN++; } }
+            if (_lastTarget == target.E && _lastTargetHp > target.Hp) { int dealt = _lastTargetHp - target.Hp; if (dealt > _st.PerSwingSeen) _st.PerSwingSeen = dealt; if (AICombatCommit.CountsSeen(AICombatCommit.HasCapWindow(target.Id.ToString()), cview != null && cview.capOff)) { _st.MyHitSum += dealt; _st.MyHitN++; } }
             _lastTarget = target.E; _lastTargetHp = target.Hp;
         }
         float fromTake = math.distance(sense.Me.xz, new float2(_st.TakeX, _st.TakeY));
@@ -716,7 +717,7 @@ public sealed partial class CombatScriptSkill : AISkill
             AbortGuardApproach(server, player, now, "보스 합류", restoreWeapon: false);
             _st.GuardOnly = false; _st.GuardTarget = CombatEntityKey.Null;
             _st.BossFlee = true;
-            _st.Category = bossFoe.Kind.Jump ? CombatFightCategory.SlimeBoss : CombatFightCategory.Boss;
+            _st.Category = AICombatBoss.HasCap((int)bossFoe.Id, BossCapabilities.JumpLandingBox) ? CombatFightCategory.SlimeBoss : CombatFightCategory.Boss;
             AIBrain.CombatScriptSetBossName(bossFoe.Name);
             AIBrain.CombatScriptSetHeld(bossFoe.E);
             endOut = Leave(server, player, sense, bossFoe, $"보스 {bossFoe.Name}: 맞서지 않고 물러남", now, false);
@@ -837,6 +838,57 @@ public sealed partial class CombatScriptSkill : AISkill
 
     private float2 Walk(World server, Entity player, AICombatSense.Reads sense, float2 want, float now, int alts = 5)
         => math.lengthsq(want) < 1e-6f ? float2.zero : WalkOnGround(ref _wk, server, GroundNow(server, player, sense, now), sense.Me, want, now, alts);
+
+    // Arena-clamped wall-avoidance walk for boss combat so rotated steps never cross ResetRadius.
+    private float2 WalkBoss(World server, Entity player, AICombatSense.Reads sense, float2 want, float now, bool arenaBound, float2 arenaCenter, float arenaMaxRadius, int alts = 5)
+    {
+        if (math.lengthsq(want) < 1e-6f) return float2.zero;
+        if (!arenaBound || arenaMaxRadius <= 0f || !math.all(math.isfinite(arenaCenter)))
+            return Walk(server, player, sense, want, now, alts);
+
+        var g = GroundNow(server, player, sense, now);
+        var P = CombatScriptParams.Default;
+        float3 me = sense.Me;
+        want = math.normalize(want);
+        if (_wk.MoveAt < 0f) { _wk.MoveAt = now; _wk.MoveFrom = me; }
+        else if (now - _wk.MoveAt >= 0.3f)
+        {
+            if (math.distance(me.xz, _wk.MoveFrom.xz) < 0.1f)
+            {
+                _wk.Turn = (_wk.Turn + 1) % AICombatScript.AltTurnsDeg.Length; _wk.NoMove = true;
+                if (_wk.NoMoveLogs++ < 5) AIPlayerSpikeMod.Log($"COMBAT-SCRIPT nomove: walked 0.3 s without moving 0.1 tiles at ({me.x:F2},{me.z:F2}) toward ({want.x:F2},{want.y:F2}); next turn {AICombatScript.AltTurnsDeg[_wk.Turn]:F0}°");
+            }
+            _wk.MoveAt = now; _wk.MoveFrom = me;
+        }
+        if (g == null) { _wk.Blocked = true; return float2.zero; }
+
+        float curDist = math.distance(me.xz, arenaCenter);
+        float look = math.max(P.StepLook, 1.0f);
+        for (int i = 0; i < AICombatScript.AltTurnsDeg.Length; i++)
+        {
+            int alt = (_wk.Turn + i) % AICombatScript.AltTurnsDeg.Length;
+            if (alt >= alts) continue;
+            AICombatScript.Turn(want.x, want.y, alt, out float x, out float y);
+            float nextDist = math.distance(me.xz + new float2(x, y) * look, arenaCenter);
+            if (nextDist > arenaMaxRadius && nextDist > curDist - 0.05f) continue;
+            if (g.StepOk(me.x, me.z, x, y, P.StepLook, out int bx, out int by, out byte why))
+            {
+                if (alt != 0) _wk.Turned = true;
+                return new float2(x, y);
+            }
+            if (alt == 0 && string.IsNullOrEmpty(_wk.Refused)) _wk.Refused = AICombatSense.CellText(server, bx, by, why);
+        }
+
+        float2 inward = math.normalizesafe(arenaCenter - me.xz);
+        if (math.lengthsq(inward) > 1e-6f && g.StepOk(me.x, me.z, inward.x, inward.y, P.StepLook, out _, out _, out _))
+        {
+            _wk.Turned = true;
+            return inward;
+        }
+
+        _wk.Blocked = true;
+        return float2.zero;
+    }
     private void StopWalk() => _wk.Stop();
     private void ClearWalkFlags() => _wk.ClearFlags();
     private string WalkFlagsText() => _wk.FlagsText();
@@ -1120,6 +1172,7 @@ public sealed partial class CombatScriptSkill : AISkill
         try { RangeFlush(now); } catch { }   // R 몸: a shot still tracked writes its end line before the round line
         try { ManyEnd(now, "skill end"); } catch { }   // ⑥r: the many body's end line before the round line
         try { GuardApproachCleanup(server, now); } catch { }
+        try { BossCleanup(server, now); } catch { }
         AIBrain.CombatScriptSkillEnded(this, now);
     }
 }

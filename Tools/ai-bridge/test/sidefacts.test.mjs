@@ -43,10 +43,10 @@ function oldReadStock(stock) {
   const stations = Array.isArray(stock?.stations) ? stock.stations.filter((x) => x && typeof x === 'object' && typeof x.id === 'string' && x.id).map((x) => ({ key: String(x.key || ''), kind: String(x.kind || ''), id: x.id, x: Number.isFinite(+x.x) ? +x.x : 0, y: Number.isFinite(+x.y) ? +x.y : 0, inView: Boolean(x.in_view) })) : [];
   const chests = Array.isArray(stock?.chests) ? stock.chests.filter((x) => x && typeof x === 'object' && Number.isFinite(+x.x) && Number.isFinite(+x.y)).map((x) => ({ key: String(x.key || ''), id: String(x.id || ''), x: +x.x, y: +x.y, base: String(x.base || '') })) : [];
   const warning = !stock || typeof stock !== 'object' ? 'body.stock missing: chest counts not known' : v !== STOCK_V ? `body.stock v ${v} (reads v ${STOCK_V}): chest counts not known` : !know ? 'body.stock has no know scope: chest counts not known' : '';
-  return { has: !!know, know: know && !warning ? know : null, outsideLines: warning ? [] : outsideLines, stations: warning ? [] : stations, chests: warning ? [] : chests, warning };
+  return { has: !!know, know: know && !warning ? know : null, outsideLines: warning ? [] : outsideLines, stations: warning ? [] : stations, chests: warning ? [] : chests, nowayShown: { base: [], chests: [] }, warning };
 }
 const chests = ['InventoryChest (3,4) 든 것 Wood 10, CopperOre 5', 'InventoryChest (-8,2) 안을 아직 못 봄', 'area: 기지', 'InventoryChest (31,16) 든 것 TinOre 2 외', 'InventoryChest (1,1) 든 것 Wood 4'];
-const fx = [stockFrom({ chests }), stockFrom({ chests }, { items: { Wood: 3 }, noway: [{ at: [31, 16], items: { TinOre: 2 } }] }), stockFrom({ chests: [] }), stockFrom({})];
+const fx = [stockFrom({ state: { world: { chests } } }), stockFrom({ state: { world: { chests } } }, { items: { Wood: 3 }, noway: [{ at: [31, 16], items: { TinOre: 2 } }] }), stockFrom({ state: { world: { chests: [] } } }), stockFrom({})];
 const odd = [undefined, null, 0, '', 'stock', [], [1], { v: 2 }, { v: 1, scopes: { know: {} } }, { v: '2', scopes: { know: {} } }, { v: 2, scopes: null }, { v: 2, scopes: { know: null } }, { v: 2, scopes: { know: 'x' } },
   { v: 2, scopes: { mine: {} }, outside_lines: [{ line: 3, items: { A: 1 } }] }, { v: 0, scopes: { know: { items: { A: 1 } } }, outside_lines: [{ line: 3 }] }];
 const all = [...fx, ...odd];
@@ -64,13 +64,18 @@ ok(VITALS_FACTS_V === 1 && readVitalsFacts(undefined).warning.startsWith('body.v
   && readVitalsFacts({ v: 99 }).warning.startsWith('body.vitals_facts v 99 (reads v 1):')
   && readVitalsFacts({ v: 1, hp: { now: 100, max: 100 }, can_recover_grave: false, fights: [], downs: [], losses: {}, open_requests: [] }).warning.startsWith('body.vitals_facts invalid losses:'),
   'readVitalsFacts on readSide: missing, version mismatch, and malformed required field warnings');
-ok(WORLD_FACTS_V === 3 && readWorldFacts(undefined).warning.startsWith('body.world_facts missing:')
-  && readWorldFacts({ v: 2 }).warning.startsWith('body.world_facts v 2 (reads v 3):')
-  && readWorldFacts({ v: 99 }).warning.startsWith('body.world_facts v 99 (reads v 3):')
-  && readWorldFacts({ v: 3, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [null] }, cook: { has_output: false }, food: { hunger: 50 }, farm: { has_work: false }, experience: { recent: [] } }).warning.startsWith('body.world_facts invalid smelt.stations entry:')
-  && readWorldFacts({ v: 3, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [] }, cook: { has_output: false }, food: { hunger: 50 }, farm: { has_work: 'true' }, experience: { recent: [] } }).warning.startsWith('body.world_facts invalid farm:')
-  && readWorldFacts({ v: 3, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [] }, cook: { has_output: false }, food: { hunger: 50 }, farm: { has_work: false }, experience: { recent: [null] } }).warning.startsWith('body.world_facts invalid experience.recent entry:'),
-  'readWorldFacts v3 on readSide: missing, v2/version mismatch, and malformed station/farm/experience entry warnings');
+ok(WORLD_FACTS_V === 5 && readWorldFacts(undefined).warning.startsWith('body.world_facts missing:')
+  && readWorldFacts({ v: 4 }).warning.startsWith('body.world_facts v 4 (reads v 5):')
+  && readWorldFacts({ v: 3 }).warning.startsWith('body.world_facts v 3 (reads v 5):')
+  && readWorldFacts({ v: 2 }).warning.startsWith('body.world_facts v 2 (reads v 5):')
+  && readWorldFacts({ v: 99 }).warning.startsWith('body.world_facts v 99 (reads v 5):')
+  && readWorldFacts({ v: 5, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [null], usable: {} }, cook: { has_output: false }, food: { hunger: 50 }, farm: { has_work: false }, experience: { recent: [] } }).warning.startsWith('body.world_facts invalid smelt.stations entry:')
+  && readWorldFacts({ v: 5, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [{ key: 'station:Furnace@1,0', unknown: true }, { key: 'station:Furnace@1,0', unknown: true }], usable: {} }, cook: { has_output: false }, food: { hunger: 50 }, farm: { has_work: false }, experience: { recent: [] } }).warning.startsWith('body.world_facts duplicate smelt.stations key:')
+  && readWorldFacts({ v: 5, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [] }, cook: { has_output: false }, food: { hunger: 50 }, farm: { has_work: false }, experience: { recent: [] } }).warning.startsWith('body.world_facts invalid smelt.usable:')
+  && readWorldFacts({ v: 5, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [], usable: { CopperBar: [-1, 0] } }, cook: { has_output: false }, food: { hunger: 50 }, farm: { has_work: false }, experience: { recent: [] } }).warning.startsWith('body.world_facts invalid smelt.usable entry:')
+  && readWorldFacts({ v: 5, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [], usable: {} }, cook: { has_output: false }, food: { hunger: 50 }, farm: { has_work: 'true' }, experience: { recent: [] } }).warning.startsWith('body.world_facts invalid farm:')
+  && readWorldFacts({ v: 5, smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [], usable: {} }, cook: { has_output: false }, food: { hunger: 50 }, farm: { has_work: false }, experience: { recent: [null] } }).warning.startsWith('body.world_facts invalid experience.recent entry:'),
+  'readWorldFacts v5 on readSide: missing, v4/v3/v2/version mismatch, duplicate station key, missing/malformed smelt.usable, and malformed station/farm/experience entry warnings');
 { const oOk = readObsFacts({ v: 1, suppressed_craft_items: ['CopperBar', 'Wood'] });
   const oWireFalse = readObsFacts({ v: 1, known: false, suppressed_craft_items: ['CopperBar'] });
   const oWireTrue = readObsFacts({ v: 1, known: true, suppressed_craft_items: ['CopperBar'] });

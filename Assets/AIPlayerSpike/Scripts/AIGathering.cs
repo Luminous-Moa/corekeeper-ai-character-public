@@ -8,16 +8,16 @@ using Unity.Transforms;
 
 public sealed class AIGatherTarget
 {
-    public readonly string Kind, Key, Family, Description;
+    public readonly string Kind, Key, Family;
     public readonly int2 Tile;
     public readonly Entity Entity;
     public readonly ObjectID Item;
     public readonly int Variation, Tileset, OreTileset;
     public readonly int MaxYield; // -1: a native action's maximum result is unknown, not an assumed reward
     public readonly bool Ore, Progress;
-    public AIGatherTarget(string kind, string key, string family, string description, int2 tile, Entity entity,
+    public AIGatherTarget(string kind, string key, string family, int2 tile, Entity entity,
         ObjectID item, int variation, int tileset, bool ore, int oreTileset, bool progress, int maxYield = -1)
-    { Kind = kind; Key = key; Family = family; Description = description; Tile = tile; Entity = entity;
+    { Kind = kind; Key = key; Family = family; Tile = tile; Entity = entity;
       Item = item; Variation = variation; Tileset = tileset; Ore = ore; OreTileset = oreTileset; Progress = progress; MaxYield = maxYield; }
 }
 
@@ -77,7 +77,7 @@ public static class AIGathering
                     if (pick.state == PickUpItemState.HasBeenPickedUp) continue;
                     var tile = AIBody.TileOf(pos);
                     drops.Add(new AIGatherTarget("pickup", "drop:" + entity.Index + ":" + entity.Version,
-                        "pickup:" + data[0].objectID + ":" + data[0].variation, "", tile, entity,
+                        "pickup:" + data[0].objectID + ":" + data[0].variation, tile, entity,
                         data[0].objectID, data[0].variation, 0, false, 0, false, data[0].amount));
                 }
         }
@@ -92,25 +92,25 @@ public static class AIGathering
                 ObjectID product = wallItem;
                 if (ore && AIBrain.TryOreObject(server, oreTileset, out ObjectID oreItem)) product = oreItem;
                 target = new AIGatherTarget("mine", candidate.key, "mine:" + wall.tileset + ":" + ore + ":" + oreTileset,
-                    candidate.desc, candidate.tile, Entity.Null, product, 0, wall.tileset, ore, oreTileset, candidate.progress);
+                    candidate.tile, Entity.Null, product, 0, wall.tileset, ore, oreTileset, candidate.progress);
             }
             else if (candidate.kind == "root")
             {
                 foreach (var layer in tr.Layers(candidate.tile)) if (layer.tileType == TileType.bigRoot)
-                { target = new AIGatherTarget("root", candidate.key, "root:" + layer.tileset, candidate.desc, candidate.tile,
+                { target = new AIGatherTarget("root", candidate.key, "root:" + layer.tileset, candidate.tile,
                     Entity.Null, ObjectID.Wood, 0, layer.tileset, false, 0, candidate.progress); break; }
             }
             else if (candidate.kind == "break" && em.Exists(candidate.entity) && em.HasComponent<ObjectDataCD>(candidate.entity))
             {
                 var data = em.GetComponentData<ObjectDataCD>(candidate.entity);
                 target = new AIGatherTarget("break", candidate.key + ":" + candidate.entity.Version,
-                    "break:" + data.objectID + ":" + data.variation, candidate.desc, candidate.tile, candidate.entity,
+                    "break:" + data.objectID + ":" + data.variation, candidate.tile, candidate.entity,
                     data.objectID, data.variation, 0, false, 0, candidate.progress);
             }
             else if (candidate.kind == "pickup")
                 foreach (var drop in drops)
                     if (math.all(drop.Tile == candidate.tile) && (candidate.itemId == ObjectID.None || candidate.itemId == drop.Item) && keys.Add(drop.Key))
-                        targets.Add(new AIGatherTarget(drop.Kind, drop.Key, drop.Family, candidate.desc, drop.Tile, drop.Entity,
+                        targets.Add(new AIGatherTarget(drop.Kind, drop.Key, drop.Family, drop.Tile, drop.Entity,
                             drop.Item, drop.Variation, 0, false, 0, candidate.progress, drop.MaxYield));
             if (target != null)
             {
@@ -123,8 +123,8 @@ public static class AIGathering
         {
             if (group.Count < 2) continue; // a single observed target already has its direct choice
             group.Sort((a, b) => math.distance(observation.pos.xz, (float2)a.Tile).CompareTo(math.distance(observation.pos.xz, (float2)b.Tile)));
-            var names = new List<(string, int, int, float)>(); var identities = new List<string>(); bool progress = false;
-            foreach (var target in group) { names.Add((target.Description, target.Tile.x, target.Tile.y, math.distance(observation.pos.xz, (float2)target.Tile))); identities.Add(target.Key); progress |= target.Progress; }
+            var identities = new List<string>(); bool progress = false;
+            foreach (var target in group) { identities.Add(target.Key); progress |= target.Progress; }
             identities.Sort(StringComparer.Ordinal);
             string key = "gather:" + string.Join("|", identities);
             if (candidates.Exists(c => c.key == key)) continue;
@@ -140,8 +140,7 @@ public static class AIGathering
                     if (m.gives != null) foreach (var gv in m.gives) { if (groupGives == null) groupGives = new List<ObjectID>(); if (!groupGives.Contains(gv)) groupGives.Add(gv); }
                 }
             candidates.Add(new AICandidate { kind = "gather_group", key = key, gather = selection, tile = group[0].Tile, resources = resources,
-                itemId = group[0].Item, progress = progress, targetLabel = "보이는 채집 묶음", gives = groupGives, hungerFood = groupHunger, explosiveWall = groupExplosive,
-                desc = $"보이는 같은 종류 {group.Count}대상 묶음 채집 — {AIRootFast.GroupWords(AIRootFast.AllRoots(group.ConvertAll(t => t.Kind)))} {AIGatheringRules.CompactGroup(names)}" });   // rootfast: group description follows the selected kinds
+                itemId = group[0].Item, progress = progress, targetLabel = "보이는 채집 묶음", gives = groupGives, hungerFood = groupHunger, explosiveWall = groupExplosive });
         }
     }
 
@@ -690,7 +689,7 @@ public sealed class AIGatherSkill : AISkill
         var fresh = new List<string>();
         foreach (var j in _joining)
         {
-            var t = new AIGatherTarget("root", "root:" + j.p.x + "," + j.p.y, "root:" + j.tileset, "뿌리 캐기 — 큰 뿌리 (" + j.p.x + "," + j.p.y + ") (묶음에 붙어 새로 보임)",
+            var t = new AIGatherTarget("root", "root:" + j.p.x + "," + j.p.y, "root:" + j.tileset,
                 j.p, Entity.Null, ObjectID.Wood, 0, j.tileset, false, 0, _targets[0].Progress);
             if (_taken < AIRootFast.AppendMax && _world.MayJoin(server, player, t))
             {

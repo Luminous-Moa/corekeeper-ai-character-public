@@ -2,7 +2,7 @@
 //  EV-1: EventQueue lifecycle + G2 RemovePendingAndInFlight 3 scenes + G6 no duplicate overwrite + H8 _inFlightMaxSeq boundary
 //  EV-2: EventKind.StepResult detailed transition on pushback + GoalRev + StepEndIn.AnswerReport (immediate/delayed step.stop)
 //  EV-3: S11 pointer vs full rendering + H10 golden-8d54d826b.json byte-exact parity (ev_pointer, ev_full, sr_short, sr_detailed)
-//  EV-4: P-012 Core 3 renderers (AIReportGoal, AIReportEvents.RenderEvents/EventsField, AIReportEvents.ChatField) 2x determinism
+//  EV-4: P-012 Core renderers (AIReportFourZone, AIReportGoal.BridgeJson, AIReportEvents.BridgeJson/ChatJson) 2x determinism
 //        and post-mutation invariance across all live objects and nested mutable elements
 //  EV-5: G11 ChatLine.Unix / AIChatFile.Put t / Wrote DB unix single-clock parity + v1/v2 t replay + N/N+1 full & slim 3 scenes
 //        + H10 golden-8d54d826b.json byte-exact parity (chat_full, chat_slim, chat_slim_more) + G4 raw IDs in ChatLineSnapshot
@@ -28,6 +28,18 @@ public static class ReportEventsTests
     static void Check(bool cond, string msg) => Program.Check(cond, msg);
 
     static string Esc(string s) => TestReportInputs.Esc(s);
+
+    static List<string> RenderLines(ReportEventsFacts f)
+    {
+        var lines = new List<string>();
+        if (f?.Events == null) return lines;
+        for (int i = 0; i < f.Events.Count; i++)
+        {
+            var ev = f.Events[i];
+            if (ev != null) lines.Add(AIReportEvents.RenderEvent(ev, f.LatestResultEventSeq, f.LastDecisionReport));
+        }
+        return lines;
+    }
 
     static string Src(string rel) => File.ReadAllText(Path.Combine(Repo.Root, "Assets", "AIPlayerSpike", "Scripts", rel)).Replace("\r\n", "\n");
 
@@ -155,6 +167,7 @@ public static class ReportEventsTests
         Ev13_Stage9bStepRefs();
         Ev14_Stage9bGrounds();
         Ev15_Stage9bStorageValues();
+        Ev16_Stage9bB1FailRefs();
         WiringGuard();
     }
 
@@ -328,25 +341,26 @@ public static class ReportEventsTests
             "EV-2 GoalRev distinguishes two runs under same Source and StepEndIn.AnswerReport populates StepResult.StopAnswerReport / EventRecord.AnswerReport without setting StepResult.Answer");
 
         var facts = new ReportEventsFacts(taken, q.LatestResultSeq, 27);
-        var rendered = AIReportEvents.RenderEvents(facts);
+        var rendered = RenderLines(facts);
         Check(rendered.Count == 2
               && rendered[0] == golden.SrDetailed
               && rendered[1] == "계획 2/2단계 완료(위쪽이 끝냄): explore",
             "EV-2 pushed-back StepResult renders detailed line while latest StepResult renders short line");
 
-        // P6: UpperStop with AnswerReport=27 keeps Answer==0 so WhyEndedIn does not inject last_decision pointer and
-        //     AIHostOrders.ReportFields never drops reason or drifts into "까닭은 why_ended".
-        string whyIn27 = AIStepResult.WhyEndedIn(r2, 1794320020, 27);
+        // P6: UpperStop with AnswerReport=27 keeps Answer==0 (StopAnswerReport==27) and WhyEnded renders cleanly.
         string whyPlain27 = AIStepResult.WhyEnded(r2, 1794320020);
         var p6Orders = new AIHostOrders();
         p6Orders.Add(new HostOrder { Id = 1, Text = "탐험 멈춰줘", At = 100f, State = "미룸", NoteReport = 27, NoteWhy = "장비 먼저 정비" }, null);
-        string rfSameDecision = p6Orders.ReportFields(120f, Esc, lastDecisionReport: 27, endAnswer: r2.Answer);
-        string rfLaterDecision = p6Orders.ReportFields(120f, Esc, lastDecisionReport: 28, endAnswer: r2.Answer);
+        string fzP6 = AIReportFourZone.Render(new FourZoneInput
+        {
+            Trigger = "periodic", NowT = 120f, Unix = 1794320020,
+            Goal = new GoalFacts { NowT = 120f, Unix = 1794320020, LastEnd = r2, Orders = p6Orders },
+            Esc = Esc,
+        }).ReportJson;
         Check(r2.Answer == 0 && r2.StopAnswerReport == 27 && EventRecord.FromStepResult(r2).AnswerReport == 27
-              && whyIn27 == whyPlain27 && !whyIn27.Contains("까닭은 last_decision")
-              && !rfSameDecision.Contains("까닭은 why_ended") && rfSameDecision.Contains("보고 #27 답 — 까닭은 last_decision")
-              && !rfLaterDecision.Contains("까닭은 why_ended") && rfLaterDecision.Contains("네 지난 답(보고 #27)의 까닭: 장비 먼저 정비"),
-            "EV-2 P6 UpperStop keeps Answer==0 (StopAnswerReport==27): WhyEndedIn matches WhyEnded without last_decision pointer and ReportFields avoids why_ended drift");
+              && !whyPlain27.Contains("까닭은 last_decision")
+              && fzP6.Contains("\"answer_report\":27") && fzP6.Contains("\"note\":\"장비 먼저 정비\""),
+            "EV-2 P6 UpperStop keeps Answer==0 (StopAnswerReport==27) and 4-zone host_orders preserves answer_report and note");
 
         // Verify EndByStop sets endIn.AnswerReport = report (covers both immediate and delayed combat stop)
         string plannerSrc = Src("AIPlanner.cs");
@@ -369,16 +383,13 @@ public static class ReportEventsTests
         q.Add(EventRecord.ReplanMoveScriptStall("평범한 사건 줄", Array.Empty<string>(), unix: 1001));
         var taken = q.Take();
 
-        var ptrLines = AIReportEvents.RenderEvents(new ReportEventsFacts(taken, 0, 12));
-        var fullLines = AIReportEvents.RenderEvents(new ReportEventsFacts(taken, 0, 13));
-        Check(ptrLines.Count == 2
-              && ptrLines[0] == golden.EvPointer[0]
-              && ptrLines[1] == golden.EvPointer[1],
-            "EV-3 structured OrderState/Changed from production inputs matches ev_pointer byte-for-byte");
-        Check(fullLines.Count == 2
-              && fullLines[0] == "호스트 지시 #5을 미룸(hold: 장비 먼저 수리)"
-              && fullLines[1] == "평범한 사건 줄",
-            "EV-3 structured OrderState/Changed switches to full production reason when last_decision advances");
+        var lines12 = RenderLines(new ReportEventsFacts(taken, 0, 12));
+        var lines13 = RenderLines(new ReportEventsFacts(taken, 0, 13));
+        Check(lines12.Count == 2 && lines13.Count == 2
+              && lines12[0] == "호스트 지시 #5을 미룸(hold: 장비 먼저 수리)"
+              && lines13[0] == "호스트 지시 #5을 미룸(hold: 장비 먼저 수리)"
+              && lines12[1] == "평범한 사건 줄",
+            "EV-3 structured OrderState/Changed renders full production reason without legacy pointer splitting");
 
         var sr = AIStepResult.Decide(new StepEndIn
         {
@@ -389,16 +400,12 @@ public static class ReportEventsTests
         var srQueue = new EventQueue();
         long s1 = srQueue.Add(EventRecord.FromStepResult(sr));
         var srSnap = srQueue.Take();
-        var shortRendered = AIReportEvents.RenderEvents(new ReportEventsFacts(srSnap, s1, 0));
-        var detailedRendered = AIReportEvents.RenderEvents(new ReportEventsFacts(srSnap, s1 + 1, 0));
+        var shortRendered = RenderLines(new ReportEventsFacts(srSnap, s1, 0));
+        var detailedRendered = RenderLines(new ReportEventsFacts(srSnap, s1 + 1, 0));
         Check(shortRendered.Count == 1 && shortRendered[0] == golden.SrShort,
             "EV-3 H10 sr_short matches 8d54d826b GOLDEN fixture byte-for-byte");
         Check(detailedRendered.Count == 1 && detailedRendered[0] == golden.SrDetailed,
             "EV-3 H10 sr_detailed matches 8d54d826b GOLDEN fixture byte-for-byte");
-
-        string evField = AIReportEvents.EventsField(new ReportEventsFacts(taken, 0, 12), Esc);
-        Check(evField == $"\"events\":[\"{Esc(golden.EvPointer[0])}\",\"{Esc(golden.EvPointer[1])}\"],",
-            "EV-3 EventsField emits exact JSON key and trailing comma");
     }
 
     // ---- EV-4 (P-012): Core 3 renderers 2x determinism + post-mutation invariance via real GoalFacts.CloneSnapshot
@@ -476,17 +483,22 @@ public static class ReportEventsTests
 
         Func<string, string> nameOf = id => id == "claude" ? "Claude" : id;
         string RenderAll()
-            => AIReportGoal.Head(goalFacts, Esc)
-               + AIReportGoal.PlanPart(goalFacts, Esc)
-               + AIReportGoal.Tail(goalFacts, Esc)
-               + "|" + AIReportGoal.BridgeJson(goalFacts, Esc)
-               + "|" + AIReportEvents.EventsField(eventsFacts, Esc)
-               + "|" + AIReportEvents.ChatField(chatFacts, nameOf, Esc);
+        {
+            var fz = AIReportFourZone.Render(new FourZoneInput
+            {
+                Trigger = "periodic", NowT = goalFacts.NowT, Unix = goalFacts.Unix,
+                Goal = goalFacts, Events = eventsFacts, Chat = chatFacts, ChatNameOf = nameOf, Esc = Esc,
+            });
+            return fz.ReportJson
+                + "|" + AIReportGoal.BridgeJson(goalFacts, Esc, fz.Exposure)
+                + "|" + AIReportEvents.BridgeJson(eventsFacts, chatFacts, Esc)
+                + "|" + AIReportEvents.ChatJson(chatFacts, nameOf, Esc);
+        }
 
         string pass1 = RenderAll();
         string pass2 = RenderAll();
-        Check(pass1 == pass2 && pass1.Contains("붙잡힘 — 막힘(된 칸 2/3), 까닭은 why_ended") && pass1.Contains("(코드: 맡기기)"),
-            "EV-4 Core 3 renderers are byte-identical on repeated renders and preserve HeldIsLastEnd + CodeKind marks on GoalFacts.CloneSnapshot");
+        Check(pass1 == pass2 && pass1.Contains("붙잡힘 — 막힘(된 칸 2/3)") && pass1.Contains("(코드: 맡기기)"),
+            "EV-4 Core 4-zone renderers are byte-identical on repeated renders and preserve HeldIsLastEnd + CodeKind marks on GoalFacts.CloneSnapshot");
 
         // Mutate EVERY live object, raw draft, taken event snapshot, and EVERY nested mutable element!
         liveCutTiles.Add((99, 99, "Lava"));
@@ -605,7 +617,7 @@ public static class ReportEventsTests
             int nPlus1 = N + 1;
 
             // Scene (a): current snapshot body does NOT contain N+1
-            string bodyN = AIReportEvents.ChatField(snapN, id => id, Esc);
+            string bodyN = AIReportEvents.ChatJson(snapN, id => id, Esc);
             Check(!bodyN.Contains("경계 뒤 말 N+1"), $"EV-5 G11 ({(slim ? "slim" : "full")}) scene A: captured body excludes N+1");
 
             // Scene (b): accepted -> seenSeq advances to snapN.MaxSeq (N) -> N+1 is new:true, <= N is not new
@@ -637,15 +649,13 @@ public static class ReportEventsTests
 
         string fullJson = AIReportEvents.ChatJson(fullFacts, mapName, Esc);
         string slimJson = AIReportEvents.ChatJson(slimFacts, mapName, Esc);
-        string slimField = AIReportEvents.ChatField(slimFacts, mapName, Esc);
-        string fullField = AIReportEvents.ChatField(fullFacts, mapName, Esc);
+        string slim4Zone = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Slim = true, NowT = chatNow, Unix = 1794320000L, Chat = slimFacts, ChatNameOf = mapName, Esc = Esc }).ReportJson;
 
         Check(fullJson == golden.ChatFull, "EV-5 H10 chat_full matches 8d54d826b GOLDEN fixture byte-for-byte");
         Check(slimJson == golden.ChatSlim && slimFacts.More == golden.ChatSlimMore,
             "EV-5 H10 chat_slim and chat_slim_more (2) match 8d54d826b GOLDEN fixture byte-for-byte (including F1-23 self say <= 1800s)");
-        Check(slimField == $"\"chat\":{golden.ChatSlim},\"chat_more\":{golden.ChatSlimMore},"
-              && fullField == $"\"chat\":{golden.ChatFull},",
-            "EV-5 ChatField formats chat and chat_more with exact comma placement");
+        Check(slim4Zone.Contains($"\"chat_more\":{golden.ChatSlimMore}"),
+            "EV-5 4-zone recent carries chat_more when slim trims older chat");
         // G4 Principle 4: ChatLineSnapshot holds raw speaker name (no "(나)") and raw recipient IDs
         Check(fullFacts.Lines[0].IsMe && fullFacts.Lines[0].From == "Claude" && !fullFacts.Lines[0].From.Contains("(나)")
               && fullFacts.Lines[2].ToIds.Count == 1 && fullFacts.Lines[2].ToIds[0] == "claude" && !fullFacts.Lines[2].ToAll,
@@ -838,7 +848,7 @@ public static class ReportEventsTests
         {
             Path = StepPath.Finished, Step = "gather Wood 10", Source = "llm:claude#1", GoalDo = "gather",
             Detail = "요청 수량 확보 \"10/10\"", InPlan = true, PlanAt = 1, PlanOf = 2,
-            DoneN = -1, GroundCut = -1, HeldCut = -1, At = 100f, Unix = unix,
+            DoneN = -1, GroundCut = -1, HeldCut = -1, At = 100f, Unix = unix, TimelineSeq = 1L,
         });
         var g = new GoalFacts
         {
@@ -850,26 +860,21 @@ public static class ReportEventsTests
             LastDecision = new DecisionFacts { Report = golden.LastDecisionReport, Decision = "set", Why = "나무 확보 후 상자 제작", Unix = golden.LastDecisionUnix },
         };
 
-        string bridgeV5 = AIReportGoal.BridgeJson(g, Esc);
-        string expectedV5 =
-            "{\"v\":5"
+        string bridgeV6 = AIReportGoal.BridgeJson(g, Esc, AIReportFourZone.Render(new FourZoneInput { Goal = g, NowT = g.NowT, Unix = g.Unix, Esc = Esc }).Exposure);
+        string expectedV6 =
+            "{\"v\":6"
             + ",\"now\":{\"do\":\"gather\",\"item\":\"Wood\",\"count\":10,\"mode\":\"\",\"slot\":-1}"
-            + ",\"last\":{\"do\":\"gather\",\"item\":\"\",\"mode\":\"\",\"slot\":-1,\"answer_report\":0,\"ptr_pre\":\"\",\"ptr_post\":\"\",\"move_blocked\":false,\"items\":[]}"
+            + ",\"last\":{\"do\":\"gather\",\"item\":\"\",\"mode\":\"\",\"where\":\"\",\"slot\":-1,\"outcome\":\"completed\",\"in_timeline\":true,\"answer_report\":0,\"move_blocked\":false,\"items\":[]}"
             + ",\"stopped\":null"
+            + ",\"shown_fail_refs\":[]"
             + ",\"plan_now\":{\"do\":\"gather\",\"item\":\"Wood\"}"
             + ",\"recent_first\":null"
             + ",\"last_decision\":{\"report\":12,\"head\":\"set\",\"why\":\"나무 확보 후 상자 제작\"}"
             + ",\"plan\":[{\"do\":\"craft\",\"item\":\"WoodChest\",\"count\":1,\"count_is\":\"\",\"mode\":\"\",\"slot\":-1,\"at\":\"next\"}]"
             + ",\"latest_order_id\":5"
             + ",\"orders\":[{\"id\":5,\"state\":\"따름\",\"text\":\"/ai goal gather Wood 10\",\"is_cmd\":true,\"ago_s\":0,\"unix\":1794319940,\"goal\":{\"do\":\"gather\",\"item\":\"Wood\",\"count\":10}}]}";
-        Check(bridgeV5 == expectedV5,
-            "EV-8 BridgeJson v5 matches full-string golden exactly (including plan_now, orders[0].goal, move_blocked/items, and trimmed unused fields)");
-
-        string tailNow = AIReportGoal.Tail(g, Esc);
-        string reportField = $"\"report\":{golden.LastDecisionReport},";
-        string expectedTail = golden.GoalTailBefore.Replace("\"last_decision\":{", "\"last_decision\":{" + reportField);
-        Check(tailNow == expectedTail && tailNow.Replace("\"last_decision\":{" + reportField, "\"last_decision\":{") == golden.GoalTailBefore,
-            "EV-8 H10 AIReportGoal.Tail differs from 8d54d826b fixture goal_tail_before by exactly 1 field (\"report\":12,)");
+        Check(bridgeV6 == expectedV6,
+            "EV-8 BridgeJson v6 matches full-string golden exactly");
 
         // H6: ExpeditionLedger Sent / Lost / Accepted
         var ledger = new ExpeditionLedger();
@@ -1018,16 +1023,15 @@ public static class ReportEventsTests
         var hrGoal = EventRecord.OrderHoldRefused(lo5, 12, "지금 바쁨", HoldRunningKind.Goal, stepRef: SR.GoalRef(GoalKind.Gather, "CopperOre", 5, "구리"), unix: 125, goalRev: 7);
         var hrPlan = EventRecord.OrderHoldRefused(lo5, 12, "지금 바쁨", HoldRunningKind.Plan, planAt: 2, planOf: 4, unix: 126, goalRev: 7);
         var hrOther = EventRecord.OrderHoldRefused(null, 12, "지금 바쁨", HoldRunningKind.Other, unix: 127, goalRev: 7);
-        Check(R(hrGoal, 12) == "호스트 부탁 #5을(를) 지금 하지 않음(미룸, hold, 까닭은 last_decision(보고 #12 답)). 하던 '구리(CopperOre) 5개 모으기'은(는) 그대로 계속함"
+        Check(R(hrGoal, 12) == "호스트 부탁 #5을(를) 지금 하지 않음(미룸, hold: 지금 바쁨). 하던 '구리(CopperOre) 5개 모으기'은(는) 그대로 계속함"
               && R(hrGoal, 13) == "호스트 부탁 #5을(를) 지금 하지 않음(미룸, hold: 지금 바쁨). 하던 '구리(CopperOre) 5개 모으기'은(는) 그대로 계속함"
-              && R(hrPlan, 12) == "호스트 부탁 #5을(를) 지금 하지 않음(미룸, hold, 까닭은 last_decision(보고 #12 답)). 하던 계획 2/4단계은(는) 그대로 계속함"
-              && R(hrOther, 12) == "호스트 부탁 #을(를) 지금 하지 않음(, hold, 까닭은 last_decision(보고 #12 답)). 하던 하던 일은(는) 그대로 계속함",
-            "EV-9 #18 OrderHoldRefused renders all 3 running kinds and null-order edge identically for pointer and full");
+              && R(hrPlan, 12) == "호스트 부탁 #5을(를) 지금 하지 않음(미룸, hold: 지금 바쁨). 하던 계획 2/4단계은(는) 그대로 계속함"
+              && R(hrOther, 12) == "호스트 부탁 #을(를) 지금 하지 않음(, hold: 지금 바쁨). 하던 하던 일은(는) 그대로 계속함",
+            "EV-9 #18 OrderHoldRefused renders all 3 running kinds and null-order edge cleanly");
 
-        // 23 OrderState/Changed 4-path x 2 (same / different answer) = 8 combinations + wasSource capture
+        // 23 OrderState/Changed 4-path + wasSource capture
         const int K = 12;
         const string W = "장비 먼저 수리";
-        string ptr = AIStepResult.AnswerPointer(K);
         var oa = new HostOrder { Id = 5, State = "따름", Source = "llm:a#1" };
         EventRecord ra = null;
         AIHostOrders.Change(oa, "미룸", OrderNoteValue.OfAnswer(K, W), W, (o, _, why, ws) => ra = EventRecord.FromOrderChanged(o, why, ws, 130, 7));
@@ -1041,9 +1045,9 @@ public static class ReportEventsTests
         EventRecord rd = null;
         AIHostOrders.Change(od, "취소", OrderNoteValue.Of("호스트 멈춤"), "호스트 멈춤", (o, _, why, ws) => rd = EventRecord.FromOrderChanged(o, why, ws, 133, 7));
         Check(ra.CauseId == "llm:a#1" && oa.Source == null && rb.CauseId == "llm:a#2" && rc.CauseId == "llm:a#3" && rd.CauseId == "llm:a#4"
-              && R(ra, K) == $"호스트 지시 #5을 미룸({ptr})" && R(ra, K + 1) == $"호스트 지시 #5을 미룸({W})"
-              && R(rb, K) == $"호스트 지시 #5을 미룸(hold, {ptr})" && R(rb, K + 1) == $"호스트 지시 #5을 미룸(hold: {W})"
-              && !rc.Subject.Flag && rc.AnswerReport == 0 && R(rc, K) == "호스트 지시 #5을 미룸(hold)" && R(rc, K + 1) == "호스트 지시 #5을 미룸(hold)"
+              && R(ra, K) == $"호스트 지시 #5을 미룸({W})" && R(ra, K + 1) == $"호스트 지시 #5을 미룸({W})"
+              && R(rb, K) == $"호스트 지시 #5을 미룸(hold: {W})" && R(rb, K + 1) == $"호스트 지시 #5을 미룸(hold: {W})"
+              && !rc.Subject.Flag && rc.AnswerReport == K && R(rc, K) == "호스트 지시 #5을 미룸(hold)" && R(rc, K + 1) == "호스트 지시 #5을 미룸(hold)"
               && !rd.Subject.Flag && rd.AnswerReport == 0 && R(rd, K) == "호스트 지시 #5을 취소(호스트 멈춤)" && R(rd, K + 1) == "호스트 지시 #5을 취소(호스트 멈춤)",
             "EV-9 #23 OrderState/Changed passes all 4 pointer-eligibility paths x (same/different answer) 8 byte combinations and preserves pre-clear CauseId");
 
@@ -1214,10 +1218,9 @@ public static class ReportEventsTests
         var evChanged = EventRecord.FromOrderChanged(ord, "hold: W10", "llm:claude#9", unix: 1000, goalRev: 1);
         var evRefused = EventRecord.OrderHoldRefused(ord, answerReport: 10, why: "W10", HoldRunningKind.Plan, planAt: 2, planOf: 4, unix: 1001, goalRev: 1);
         var evDone = EventRecord.PlanAllDone(4, "llm:claude#9", unix: 1002, goalRev: 1);
-        // Interleave null entries to verify identical null-skipping length and index parity between RenderEvents and BridgeJson.
+        // Interleave null entries to verify null-skipping parity in BridgeJson v2 and ChatJson.
         var rawEvents = new List<EventRecord> { null, evChanged, null, evDone, evRefused, null };
         var efSame = new ReportEventsFacts(rawEvents, 0, lastDecisionReport: 10);
-        var efDiff = new ReportEventsFacts(rawEvents, 0, lastDecisionReport: 11);
 
         var chat = new AIChatLog();
         chat.Add(10f, "host", "Luminous", new List<string> { "claude" }, false, "@Claude 시작", unix: 1000);
@@ -1227,41 +1230,25 @@ public static class ReportEventsTests
         var cf = chat.Capture(20f, "claude", seenSeq: 0, slim: false);
         var cfWithNull = new ReportChatFacts(new List<ChatLineSnapshot> { null, cf.Lines[0], cf.Lines[1], null, cf.Lines[2], cf.Lines[3] }, 0, cf.MaxSeq, cf.NowT);
 
-        var renderedSame = AIReportEvents.RenderEvents(efSame);
-        string bridgeSame = AIReportEvents.BridgeJson(efSame, cfWithNull, Esc);
-        using (var doc = JsonDocument.Parse(bridgeSame))
+        string bridgeV2 = AIReportEvents.BridgeJson(efSame, cfWithNull, Esc);
+        using (var doc = JsonDocument.Parse(bridgeV2))
         {
             var root = doc.RootElement;
-            var evArr = root.GetProperty("events");
             var chatArr = root.GetProperty("chat");
-            bool sameLen = evArr.GetArrayLength() == renderedSame.Count && renderedSame.Count == 3;
-            bool ptr0 = evArr[0].GetProperty("answer_report").GetInt32() == 10
-                && evArr[0].GetProperty("ptr_pre").GetString() + AIStepResult.AnswerPointer(10) + evArr[0].GetProperty("ptr_post").GetString() == renderedSame[0];
-            bool nonPtr1 = evArr[1].GetProperty("answer_report").GetInt32() == 0
-                && evArr[1].GetProperty("ptr_pre").GetString() == "" && evArr[1].GetProperty("ptr_post").GetString() == "";
-            bool ptr2 = evArr[2].GetProperty("answer_report").GetInt32() == 10
-                && evArr[2].GetProperty("ptr_pre").GetString() + AIStepResult.AnswerPointer(10) + evArr[2].GetProperty("ptr_post").GetString() == renderedSame[2];
-
             using (var chatDoc = JsonDocument.Parse(AIReportEvents.ChatJson(cfWithNull, id => id, Esc)))
             {
                 bool chatLen = chatArr.GetArrayLength() == chatDoc.RootElement.GetArrayLength() && chatArr.GetArrayLength() == 4;
-                bool chatFields = chatArr[0].GetProperty("from").GetString() == "Luminous" && chatArr[0].GetProperty("from_real").GetBoolean() && chatArr[0].GetProperty("host").GetBoolean() && !chatArr[0].GetProperty("is_me").GetBoolean() && chatArr[0].GetProperty("to_me").GetBoolean()
+                bool chatFields = chatArr[0].GetProperty("id").GetInt32() == cf.Lines[0].Seq
+                    && chatArr[0].GetProperty("from").GetString() == "Luminous" && chatArr[0].GetProperty("from_real").GetBoolean() && chatArr[0].GetProperty("host").GetBoolean() && !chatArr[0].GetProperty("is_me").GetBoolean() && chatArr[0].GetProperty("to_me").GetBoolean()
+                    && chatArr[1].GetProperty("id").GetInt32() == cf.Lines[1].Seq
                     && chatArr[1].GetProperty("from").GetString() == "호스트" && !chatArr[1].GetProperty("from_real").GetBoolean() && chatArr[1].GetProperty("host").GetBoolean()
+                    && chatArr[2].GetProperty("id").GetInt32() == cf.Lines[2].Seq
                     && chatArr[2].GetProperty("from").GetString() == "Claude" && chatArr[2].GetProperty("is_me").GetBoolean() && !chatArr[2].GetProperty("to_me").GetBoolean()
+                    && chatArr[3].GetProperty("id").GetInt32() == cf.Lines[3].Seq
                     && chatArr[3].GetProperty("from").GetString() == "ChatGPT" && !chatArr[3].GetProperty("host").GetBoolean() && !chatArr[3].GetProperty("is_me").GetBoolean();
-                Check(root.GetProperty("v").GetInt32() == 1 && sameLen && ptr0 && nonPtr1 && ptr2 && chatLen && chatFields,
-                    "EV-10 BridgeJson v1 matches RenderEvents/ChatJson lengths (including null skipping), ptr_pre/ptr_post exact split, and chat from_real/is_me/to_me");
+                Check(AIReportEvents.SideV == 2 && root.GetProperty("v").GetInt32() == 2 && !root.TryGetProperty("events", out _) && chatLen && chatFields,
+                    "EV-10 BridgeJson v2 is chat-only (no events key), skips null lines, and carries id/from/from_real/host/is_me/to_me/text");
             }
-        }
-
-        string bridgeDiff = AIReportEvents.BridgeJson(efDiff, cf, Esc);
-        using (var doc = JsonDocument.Parse(bridgeDiff))
-        {
-            var evArr = doc.RootElement.GetProperty("events");
-            bool cleared = evArr.GetArrayLength() == 3
-                && evArr[0].GetProperty("answer_report").GetInt32() == 0 && evArr[0].GetProperty("ptr_pre").GetString() == "" && evArr[0].GetProperty("ptr_post").GetString() == ""
-                && evArr[2].GetProperty("answer_report").GetInt32() == 0 && evArr[2].GetProperty("ptr_pre").GetString() == "" && evArr[2].GetProperty("ptr_post").GetString() == "";
-            Check(cleared, "EV-10 BridgeJson v1 emits empty pointer spans when lastDecisionReport differs");
         }
 
         string rpSrc = Src("AIPlanReport.cs");
@@ -1577,7 +1564,7 @@ public static class ReportEventsTests
         var taken1 = q.Take();
         var firstSeqs = taken1.Select(e => e.Seq).ToList();
         var snap1 = new ReportEventsFacts(taken1, q.LatestResultSeq, 0);
-        var firstLines = AIReportEvents.RenderEvents(snap1);
+        var firstLines = RenderLines(snap1);
         string bridge1 = AIReportEvents.BridgeJson(snap1, null, Esc);
 
         // Mutate every outer and nested source collection after the first Take
@@ -1599,7 +1586,7 @@ public static class ReportEventsTests
         var taken2 = q.Take();
         var secondSeqs = taken2.Select(e => e.Seq).ToList();
         var snap2 = new ReportEventsFacts(taken2, q.LatestResultSeq, 0);
-        var secondLines = AIReportEvents.RenderEvents(snap2);
+        var secondLines = RenderLines(snap2);
         string bridge2 = AIReportEvents.BridgeJson(snap2, null, Esc);
         Check(firstLines.Count == 11 && firstLines.SequenceEqual(expected11)
               && secondLines.Count == 11 && secondLines.SequenceEqual(firstLines)
@@ -1621,8 +1608,8 @@ public static class ReportEventsTests
         string evSrc = Src("AIPlanner.Events.cs");
         string srSrc = Src("AIPlanner.StepResult.cs");
         string cspSrc = Src("Core/AIChestSortPlan.cs");
-        Check(evSrc.Contains("EventRecord.ExecObserved(text, goalRev, isGoalCondition, UnixNow), force: false, preserveGoalRev: true")
-              && srSrc.Contains("EventRecord.PlanAllDone(S.Plan.Count, S.Plan.Source, r.Unix, r.GoalRev), force: true, preserveGoalRev: true")
+        Check(evSrc.Contains("EventRecord.ExecObserved(text, goalRev, isGoalCondition, UnixNow, obsSeq: obsSeq, timelineSeq: obsSeq), force: false, preserveGoalRev: true")
+              && srSrc.Contains("EventRecord.PlanAllDone(S.Plan.Count, S.Plan.Source, r.Unix, r.GoalRev, causeSeq: r.TimelineSeq), force: true, preserveGoalRev: true")
               && srSrc.Contains("EventRecord.FromStepResult(r), force: true, preserveGoalRev: true")
               && !cspSrc.Contains("Bare(") && !cspSrc.Contains("WithRepeat("),
             "8c-C1 K1 preserveGoalRev:true on all 3 8b call sites + D5 AIChestSortPlan.Bare and WithRepeat deleted");
@@ -1878,7 +1865,7 @@ public static class ReportEventsTests
         // P-121: PlanStep.CopyOf copies every field (a field added to PlanStep and not to CopyOf fails here), the arrays and Of deep
         var src = new PlanStep("maintain", "CopperMiningPick", 3, "station:Anvil@1,0", keep: 2, slot: 4, mode: "repair", second: "Wood", maxCount: 9, maxOrder: 5)
         {
-            Slots = new[] { 3, 1 }, All = true, SlotsInvalid = true, AllInvalid = true, AllGiven = true, CountGiven = true, CountIs = "more",
+            Slots = new[] { 3, 1 }, All = true, SlotsInvalid = true, AllInvalid = true, AllGiven = true, CountGiven = true, CountIs = "more", OtherField = true,
             MaxSeconds = 40, By = "craft-K3", FromAbove = true, ChestSkip = ChestSkipNote.Silent, StoreRoute = true, WhereByCode = true, Covered = 2,
             Of = new PlanStep("take", "CopperBar", 6, "base:main") { Covered = 1 },
         };
@@ -2154,7 +2141,7 @@ public static class ReportEventsTests
         var taken1 = q.Take();
         var firstSeqs = taken1.Select(e => e.Seq).ToList();
         var snap1 = new ReportEventsFacts(taken1, q.LatestResultSeq, 0);
-        var firstLines = AIReportEvents.RenderEvents(snap1);
+        var firstLines = RenderLines(snap1);
         string bridge1 = AIReportEvents.BridgeJson(snap1, null, Esc);
 
         // Mutate every outer and nested source collection after the first Take
@@ -2177,7 +2164,7 @@ public static class ReportEventsTests
         var taken2 = q.Take();
         var secondSeqs = taken2.Select(e => e.Seq).ToList();
         var snap2 = new ReportEventsFacts(taken2, q.LatestResultSeq, 0);
-        var secondLines = AIReportEvents.RenderEvents(snap2);
+        var secondLines = RenderLines(snap2);
         string bridge2 = AIReportEvents.BridgeJson(snap2, null, Esc);
         Check(firstLines.Count == 9 && firstLines.SequenceEqual(expected9)
               && secondLines.Count == 9 && secondLines.SequenceEqual(firstLines)
@@ -2211,5 +2198,79 @@ public static class ReportEventsTests
               && !craftScriptSrc.Contains("AISmeltRules.TakeEmptyHead")
               && craftScriptSrc.Contains("why += \" · \" + emptyText;"),
             "8c-C2 AIPlanner.AddEvent deleted, AISmelt #75 passes force:false, and AIBrain.CraftScript appends emptyText without TakeEmptyHead");
+    }
+
+    static void Ev16_Stage9bB1FailRefs()
+    {
+        const string furnace = "station:Furnace@3,-7";
+        string wk = AIFacilityNoPath.WorkKey("smelt.put", "CopperBar", "", furnace);
+        var liveWork = new Dictionary<string, FacilityNoPathRef>(StringComparer.Ordinal)
+        {
+            [wk] = new FacilityNoPathRef { WorkKey = wk, Where = furnace, Way = (42, 3, -7), ActId = 301 }
+        };
+        var liveSnap = new ReportFailRefSnapshot(null, liveWork, new List<(int id, int x, int y)> { (42, 3, -7) });
+        var releasedSnap = new ReportFailRefSnapshot(null, liveWork, new List<(int id, int x, int y)>());
+
+        StepResult MakeBlocked(long actId, bool liveFollowUp, string step) => AIStepResult.Decide(new StepEndIn
+        {
+            Path = StepPath.ExecBlocked, Step = step, Source = "llm:claude#1", GoalDo = "smelt",
+            Detail = liveFollowUp ? "선택한 시설로 가지 못함" : "가공 시설 접근: 길 없음",
+            At = 100f, Unix = 1000, DoneN = -1, GroundCut = -1, HeldCut = -1,
+            HasFacilityAccessBlock = true,
+            DirectFailActId = liveFollowUp ? 0 : actId,
+            LiveNoPath = liveFollowUp ? new FacilityNoPathRef { WorkKey = wk, Where = furnace, Way = (42, 3, -7), ActId = actId } : default,
+        });
+
+        var q = new EventQueue();
+        var rLive = MakeBlocked(301, true, "smelt CopperBar 1 station:Furnace@3,-7 mode=put"); rLive.TimelineSeq = 1;
+        var rSecond = MakeBlocked(302, false, "smelt CopperBar 1 station:Furnace@3,-7 mode=put"); rSecond.TimelineSeq = 2;
+        q.Add(EventRecord.FromStepResult(rLive));
+        q.Add(EventRecord.FromStepResult(rSecond));
+        var taken = q.Take();
+        // First event is pushed back (detailed=true -> EventLine(true)); second is latestResultEventSeq (detailed=false -> EventLine(false))
+        var snapLive = new ReportEventsFacts(taken, q.LatestResultSeq, 0, null, liveSnap);
+        var renderedLive = RenderLines(snapLive);
+        var fzLive = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Unix = 1005, NowT = 105f, Events = snapLive, Goal = new GoalFacts { Unix = 1005, NowT = 105f }, Esc = Esc });
+        var docGoalLive = JsonDocument.Parse(AIReportGoal.BridgeJson(new GoalFacts { Unix = 1005, NowT = 105f }, Esc, fzLive.Exposure)).RootElement;
+        var shownRefsLive = docGoalLive.GetProperty("shown_fail_refs").EnumerateArray().Select(x => x.GetProperty("id").GetInt64()).ToArray();
+
+        var snapRel = new ReportEventsFacts(taken, q.LatestResultSeq, 0, null, releasedSnap);
+        var renderedRel = RenderLines(snapRel);
+        var fzRel = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Unix = 1005, NowT = 105f, Events = snapRel, Goal = new GoalFacts { Unix = 1005, NowT = 105f }, Esc = Esc });
+        var docGoalRel = JsonDocument.Parse(AIReportGoal.BridgeJson(new GoalFacts { Unix = 1005, NowT = 105f }, Esc, fzRel.Exposure)).RootElement;
+        var shownRefsRel = docGoalRel.GetProperty("shown_fail_refs").EnumerateArray().Select(x => x.GetProperty("id").GetInt64()).ToArray();
+
+        Check(AIReportEvents.BridgeJson(snapLive, null, Esc) == "{\"v\":2,\"chat\":[]}"
+            && renderedLive[0].Contains(AIFacilityNoPath.StillLiveLine) && !renderedLive[1].Contains("가공 시설 접근")
+            && !renderedRel[0].Contains(AIFacilityNoPath.StillLiveLine)
+            && shownRefsLive.Contains(301L) && !shownRefsRel.Contains(301L),
+            "9b-B1 events 1. BridgeJson v2 is chat-only; 4-zone exposure emits StillLiveLine + shown_fail_refs when live and omits both when released");
+
+        // P9B2-2: AreaEnd EventLine with coordinates only omits Basis; goal_facts shown_fail_refs enforces JS safe integer range [1, 2^53-1]
+        var q2 = new EventQueue();
+        var areaRes = AIStepResult.Decide(new StepEndIn
+        {
+            Path = StepPath.AreaEnd, AreaStep = true, Step = "farm HeartBerrySeed rect:3,3,3,4 mode=plant", Source = "llm:claude#2",
+            GoalDo = "farm", DoneN = 0, GroundCut = 2, HeldCut = 0, RootCut = 0, Basis = "땅이 맞지 않아 못 심음",
+            CutTiles = new List<(int x, int y, string ground)> { (3, 3, "Crystal"), (3, 4, "Crystal") },
+            At = 110f, Unix = 1010, DirectFailActId = 401, TimelineSeq = 1,
+        });
+        var boundsRes = MakeBlocked(0, false, "smelt CopperBar 1 station:Furnace@3,-7 mode=put");
+        boundsRes.TimelineSeq = 2;
+        boundsRes.FailRefIds = new[] { -1L, 0L, 9007199254740991L, 9007199254740992L };
+        var latestRes = MakeBlocked(402, false, "smelt CopperBar 1 station:Furnace@3,-7 mode=put");
+        latestRes.TimelineSeq = 3;
+        q2.Add(EventRecord.FromStepResult(areaRes));
+        q2.Add(EventRecord.FromStepResult(boundsRes));
+        q2.Add(EventRecord.FromStepResult(latestRes));
+        var snap2 = new ReportEventsFacts(q2.Take(), q2.LatestResultSeq, 0, null, null);
+        var rendered2 = RenderLines(snap2);
+        var fz2 = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", Unix = 1020, NowT = 120f, Events = snap2, Goal = new GoalFacts { Unix = 1020, NowT = 120f }, Esc = Esc });
+        var docGoal2 = JsonDocument.Parse(AIReportGoal.BridgeJson(new GoalFacts { Unix = 1020, NowT = 120f }, Esc, fz2.Exposure)).RootElement;
+        var shownRefs2 = docGoal2.GetProperty("shown_fail_refs").EnumerateArray().Select(x => x.GetProperty("id").GetInt64()).ToArray();
+        bool areaEventOmitsBasis = rendered2[0].Contains("안 된 칸 (3,3) (3,4)") && !rendered2[0].Contains("땅이 맞지");
+        bool boundsExact = shownRefs2.Contains(9007199254740991L) && !shownRefs2.Contains(9007199254740992L) && !shownRefs2.Contains(0L) && !shownRefs2.Contains(-1L);
+        Check(areaEventOmitsBasis && boundsExact,
+            "9b-B1 events 2. AreaEnd EventLine with coordinates only omits Basis; 4-zone shown_fail_refs enforces [1, 2^53-1]");
     }
 }

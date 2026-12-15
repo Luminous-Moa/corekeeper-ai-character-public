@@ -1,4 +1,4 @@
-// report-fixture.mjs — shared test input builders for reports, side-fact payloads, and /v1/plan bodies (tests only).
+// report-fixture.mjs — shared test input builders for 4-zone reports, side-fact payloads, and /v1/plan bodies (tests only).
 // Re-exports the per-domain report->side converters and provides valid default builders for all 7 side-fact kinds.
 import { STOCK_V } from '../stock.mjs';
 import { GOAL_FACTS_V } from '../goalfacts.mjs';
@@ -15,8 +15,9 @@ import { worldFrom } from './world-fixture.mjs';
 
 export { stockFrom, vitalsFrom, goalFrom, eventsFrom, worldFrom };
 
+const isPlainObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
 const mergeObj = (base, patch) => (
-  patch && typeof patch === 'object' && !Array.isArray(patch) ? { ...base, ...patch } : (patch !== undefined ? patch : base)
+  isPlainObj(patch) ? { ...base, ...patch } : (patch !== undefined ? patch : base)
 );
 
 export function goalFacts(overrides = {}) {
@@ -25,6 +26,7 @@ export function goalFacts(overrides = {}) {
     now: null,
     last: null,
     stopped: null,
+    shown_fail_refs: [],
     plan_now: null,
     recent_first: null,
     last_decision: null,
@@ -51,7 +53,6 @@ export function orderFact(id, state, text, overrides = {}) {
 export function eventsFacts(overrides = {}) {
   return {
     v: EVENTS_FACTS_V,
-    events: [],
     chat: [],
     ...overrides,
   };
@@ -72,7 +73,7 @@ export function gearFacts(overrides = {}) {
     shortages: null,
     first_repair: { shown: false, field: '' },
   };
-  if (!overrides || typeof overrides !== 'object') return base;
+  if (!isPlainObj(overrides)) return base;
   return {
     ...base,
     ...overrides,
@@ -95,7 +96,7 @@ export function vitalsFacts(overrides = {}) {
     losses: [],
     open_requests: [],
   };
-  if (!overrides || typeof overrides !== 'object') return base;
+  if (!isPlainObj(overrides)) return base;
   return {
     ...base,
     ...overrides,
@@ -106,17 +107,34 @@ export function vitalsFacts(overrides = {}) {
 export function worldFacts(overrides = {}) {
   const base = {
     v: WORLD_FACTS_V,
-    smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [] },
+    smelt: { has_alert: false, has_overlap: false, has_deferred: false, stations: [], usable: {} },
     cook: { has_output: false },
     food: { hunger: 68 },
     farm: { has_work: false },
     experience: { recent: [] },
   };
-  if (!overrides || typeof overrides !== 'object') return base;
+  if (!isPlainObj(overrides)) return base;
+  const smelt = mergeObj(base.smelt, overrides.smelt);
+  if (isPlainObj(overrides.smelt)
+    && 'stations' in overrides.smelt && !('usable' in overrides.smelt) && Array.isArray(smelt.stations)) {
+    const autoUsable = {};
+    for (const s of smelt.stations) {
+      if (!s || typeof s !== 'object' || s.unknown) continue;
+      if (s.out_item && Number.isInteger(s.out_now) && s.out_now > 0) {
+        autoUsable[s.out_item] = autoUsable[s.out_item] || [0, 0];
+        autoUsable[s.out_item][0] += s.out_now;
+      }
+      if (s.pending_item && Number.isInteger(s.pending) && s.pending > 0) {
+        autoUsable[s.pending_item] = autoUsable[s.pending_item] || [0, 0];
+        autoUsable[s.pending_item][1] += s.pending;
+      }
+    }
+    smelt.usable = autoUsable;
+  }
   return {
     ...base,
     ...overrides,
-    smelt: mergeObj(base.smelt, overrides.smelt),
+    smelt,
     cook: mergeObj(base.cook, overrides.cook),
     food: mergeObj(base.food, overrides.food),
     farm: mergeObj(base.farm, overrides.farm),
@@ -148,43 +166,83 @@ export function stockFacts(know = {}, { base = null, outside_lines = [], station
 
 export function makeReport(patch = {}) {
   const base = {
-    trigger: 'host_said',
-    goal: null,
-    goal_now: { text: '없음', by: 'none' },
-    step: null,
-    extra: [],
-    plan: null,
-    host_order: null,
-    host_orders_open: [],
-    chat: [],
-    last_decision: null,
-    last_answer_rejected: null,
-    craft_needed: '',
-    events: [],
-    why_ended: '',
-    me: { hp: '100/100', hunger: 60, hand: 'WoodMiningPick', tile: '0,0', bag: {}, gear: '' },
-    recent_downs: [],
-    lost_on_down: [],
-    avoid: [],
-    can_do: { craft: {}, smelt: {}, stations_in_view: [] },
-    smelt_stations: [],
-    chests: [],
-    places: ['base 기지 (0,0), 0칸'],
-    experience: { running: null, recent: [], by_goal: [] },
-    host: { in_world: true },
+    wake: { trigger: 'host_said' },
+    timeline: [],
+    state: {
+      work: {
+        goal_now: { text: '없음', by: 'none' },
+      },
+      body: {
+        me: { hp: '100/100', hunger: 60, hand: 'WoodMiningPick', tile: '0,0', bag: {}, gear: '' },
+        inventory_actions: { bag_slots: [], equipment: '', chest_ids: [], operations: [] },
+      },
+      world: {
+        base: { where: '(0,0)', distance: 0 },
+        chests: [],
+        cook: { pots: '', ingredients: '', best: '' },
+        farm: { plots: 0, in_view: 0, empty: 0, growing: 0, dry: 0, ripe: 0, next_ripe_s: -1, seeds: '', seeds_in_chests: 0, hoe: '', water_can: '', water_known: 0 },
+        can_do: { craft: {}, smelt: {}, stations_in_view: [] },
+        places: ['base 기지 (0,0), 0칸'],
+        host: { in_world: true },
+      },
+    },
+    recent: {},
   };
-  if (!patch || typeof patch !== 'object') return base;
-  return { ...base, ...patch };
+  if (!isPlainObj(patch)) return base;
+  const pState = isPlainObj(patch.state) ? patch.state : {};
+  const pWork = isPlainObj(pState.work) ? pState.work : {};
+  const pBody = isPlainObj(pState.body) ? pState.body : {};
+  const pWorld = isPlainObj(pState.world) ? pState.world : {};
+  return {
+    ...base,
+    ...patch,
+    wake: mergeObj(base.wake, patch.wake),
+    timeline: Array.isArray(patch.timeline) ? patch.timeline : base.timeline,
+    state: {
+      work: {
+        ...base.state.work,
+        ...pWork,
+        goal_now: mergeObj(base.state.work.goal_now, pWork.goal_now),
+      },
+      body: {
+        ...base.state.body,
+        ...pBody,
+        me: mergeObj(base.state.body.me, pBody.me),
+        inventory_actions: mergeObj(base.state.body.inventory_actions, pBody.inventory_actions),
+      },
+      world: {
+        ...base.state.world,
+        ...pWorld,
+        base: mergeObj(base.state.world.base, pWorld.base),
+        cook: mergeObj(base.state.world.cook, pWorld.cook),
+        farm: mergeObj(base.state.world.farm, pWorld.farm),
+        can_do: mergeObj(base.state.world.can_do, pWorld.can_do),
+        host: mergeObj(base.state.world.host, pWorld.host),
+      },
+    },
+    recent: mergeObj(base.recent, patch.recent),
+  };
 }
 
-export function makeOrderReport(order, patch = {}, { member = 'Gemini', host = 'Luminous', orderId = 9, agoS = 0, state = '받음', alwaysChat = false } = {}) {
-  const chat = order
-    ? [{ from: host, to: member, to_me: true, ago_s: agoS, new: true, host: true, text: order }]
-    : (alwaysChat ? [{ from: host, host: true, text: '' }] : []);
+export function makeOrderReport(order, patch = {}, { member = 'Gemini', host = 'Luminous', orderId = 9, agoS = 0, state = '받음', chatId = 1, alwaysChat = false } = {}) {
+  const tlChat = order
+    ? [{ kind: 'chat', id: chatId, who: host, to: member, to_me: true, ago_s: agoS, host: true, text: order }]
+    : (alwaysChat ? [{ kind: 'chat', id: chatId, who: host, host: true, ago_s: agoS, text: '' }] : []);
+  const pTimeline = Array.isArray(patch?.timeline) ? patch.timeline : null;
+  const pWork = isPlainObj(patch?.state?.work) ? patch.state.work : {};
+  const hostOrders = Object.hasOwn(pWork, 'host_orders')
+    ? pWork.host_orders
+    : (order ? [{ id: orderId, text: order, active: true, ago_s: agoS, state }] : undefined);
   return makeReport({
-    host_order: order ? { id: orderId, text: order, ago_s: agoS, state } : null,
-    chat,
     ...patch,
+    timeline: pTimeline !== null ? pTimeline : tlChat,
+    state: {
+      ...(isPlainObj(patch?.state) ? patch.state : {}),
+      work: {
+        ...pWork,
+        ...(hostOrders !== undefined ? { host_orders: hostOrders } : {}),
+      },
+    },
   });
 }
 
@@ -217,7 +275,7 @@ export function makePlanBody({
   world = 'w',
   report_id = 1,
   goal_rev = 1,
-  report = { trigger: 'goal_done' },
+  report = { wake: { trigger: 'goal_done' }, timeline: [], state: { work: { goal_now: { text: '없음', by: 'none' } }, body: { me: { hp: '100/100', tile: '0,0' } }, world: {} }, recent: {} },
   sides = null,
   ...rest
 } = {}) {

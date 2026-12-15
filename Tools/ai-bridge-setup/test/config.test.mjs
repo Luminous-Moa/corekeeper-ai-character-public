@@ -1,6 +1,5 @@
-// setup.mjs set / migrate / status in a temporary AI_BRIDGE_HOME with stand-in CLIs (no model is called): set writes
-// one character or role checked with the bridge's rules and keeps the other keys; migrate turns the development PC's
-// old agents / seats / bins / roleCheck into characters / roles (the running config of today gives the defaults back);
+// setup.mjs set / status in a temporary AI_BRIDGE_HOME with stand-in CLIs (no model is called): set writes
+// one character or role checked with the bridge's rules and keeps the other keys;
 // status shows the table, each way's binary, version against tested-versions.json, login, token day and expiry, keys
 // there or not, the last verify — and never a secret value.
 // Run: node test/config.test.mjs
@@ -18,8 +17,6 @@ delete process.env.AI_BRIDGE_CONFIG;   // a developer shell's real config is nev
 process.env.AI_BRIDGE_HOME = T;
 const { makeCtx } = await import('../setup/common.mjs');
 const { main } = await import('../setup.mjs');
-const { migrated } = await import('../setup/table-cmd.mjs');
-const { defaults } = await import('../../ai-bridge/llm/table.mjs');
 const { putSecret } = await import('../../ai-bridge/llm/secrets.mjs');
 let fails = 0, checks = 0;
 const ok = (c, what, extra = '') => { checks++; if (!c) { fails++; console.log(`  [FAIL] ${what}${extra ? `\n         ${extra}` : ''}`); } else console.log(`  [OK] ${what}`); };
@@ -50,25 +47,6 @@ fs.writeFileSync(cfgFile, JSON.stringify({ memTime: false }));
   const bad = await run(['set', 'gpt', 'codex-cli', 'gpt-6.1-terra', 'max']);
   ok(bad.code === 1 && /codex-cli에 없는 강도 "max"/.test(bad.lines.join()) && fs.readFileSync(cfgFile, 'utf8') === before, 'set with an effort the way lacks: refused, file unchanged', bad.lines.join());
   ok((await run(['set', 'bob', 'codex-cli'])).code === 1 && (await run(['set'])).code === 1, 'set an unknown member / without arguments: refused');
-  fs.writeFileSync(cfgFile, JSON.stringify({ agents: {} }));
-  ok(/setup\.cmd migrate/.test((await run(['set', 'gpt', 'codex-cli'])).lines.join()), 'set on an old config: says migrate');
-}
-
-// ---------------------------------------------------------------- migrate
-{
-  const today = { agents: { claude: { model: 'claude-sonnet-5-5', effort: 'low' }, gpt: { model: 'gpt-6.1-terra', effort: 'low' }, gemini: { model: 'gemini-4-hydrogen' }, grok: { model: 'grok-4.7', effort: 'low' } },
-    seats: { gemini: { via: 'gpt', model: 'gpt-6.1-terra', effort: 'low' }, grok: { via: 'gpt', model: 'gpt-6.1-terra', effort: 'low' } } };
-  ok(same(migrated(today).cfg.characters, defaults().characters), 'the running config of today (agents + seats) → characters = the defaults');
-  const m = migrated({ agents: { claude: { model: 'claude-opus-5-5', effort: 'high' }, gemini: { model: 'gemini-x' } }, seats: { grok: { via: 'claude', model: 'claude-haiku-5-5', effort: 'low' } }, bins: { codex: 'C:/x' }, roleCheck: { on: true, model: 'claude-sonnet-5-5', effort: 'medium', timeoutSec: 12 }, memTime: true });
-  ok(same(m.cfg.characters, { claude: { way: 'claude-cli', model: 'claude-opus-5-5', effort: 'high' }, grok: { way: 'claude-cli', model: 'claude-haiku-5-5', effort: 'low' } }), 'agents with a CLI → that way; a seat via claude → claude-cli; gemini (agy) left to the default', JSON.stringify(m.cfg.characters));
-  ok(same(m.cfg.roles, { roleCheck: { way: 'claude-cli', model: 'claude-sonnet-5-5', effort: 'medium' } }) && same(m.cfg.roleCheck, { on: true, timeoutSec: 12 }) && m.cfg.memTime === true && !('bins' in m.cfg) && !('seats' in m.cfg), 'roleCheck model/effort → roles; on/timeoutSec stay; other keys kept; bins and seats gone');
-  ok(m.notes.some((n) => /^gemini/.test(n)) && m.notes.some((n) => /^bins/.test(n)), 'notes for what could not move');
-  const old = path.join(T, 'old-config.json'); fs.writeFileSync(old, JSON.stringify(today));
-  fs.writeFileSync(cfgFile, JSON.stringify({ x: 1 }));
-  ok((await run(['migrate', '--from', old])).code === 1, 'migrate onto a config that is not empty: refused without --force');
-  const r = await run(['migrate', '--from', old, '--force']);
-  ok(r.code === 0 && same(cfg().characters, defaults().characters) && !('agents' in cfg()), 'migrate --force: written in the new form', r.lines.join(' | '));
-  ok((await run(['migrate', '--from', path.join(T, 'none.json')])).code === 1, 'migrate without the old file: refused');
 }
 
 // ---------------------------------------------------------------- status

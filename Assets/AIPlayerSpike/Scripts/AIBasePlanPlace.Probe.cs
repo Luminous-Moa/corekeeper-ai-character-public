@@ -94,8 +94,8 @@ public static partial class AIBasePlanPlace
                     continue;
                 }
                 var stands = AICraft.StandTilesFor(server, player, new AIMemory.Station { id = item, tile = anchor });
-                var plan = AIApproachSearch.FirstOfThree<int2, TunnelPlan>(stands, (int2 tile, out string note) => AIBrain.PlanC(server, player, tile, out note, walkOnly: true), out _, out string w);
-                if (plan != null && plan.walls.Count == 0)
+                var plan = AIApproachSearch.FirstOfThree<int2, TunnelPlan>(stands, (int2 tile, out string note) => AIBrain.PlanC(server, player, tile, out note, walkOnly: true), out _, out string w, AIBrain.CanUseApproachPlan, AIBrain.ApproachRouteRejectWhy);
+                if (AIBrain.CanUseApproachPlan(plan) && plan.walls.Count == 0)
                 {
                     r.Handled = true; r.RouteSteps = plan.path.Count; r.HasTarget = true;
                     r.X = s.X; r.Y = s.Y; r.TargetKey = key;
@@ -103,7 +103,9 @@ public static partial class AIBasePlanPlace
                 }
                 if (AIBasePlan.DiggingAccess(s)) { accessBlocked = true; continue; }
                 triedCount++;
-                string noWay = plan == null ? ("갈 길 없음(" + w + ")") : $"벽을 부숴야 갈 수 있음({plan.walls.Count}개) — 기지 안은 벽 뚫기 0";
+                string noWay = plan != null && plan.walls.Count > 0
+                    ? $"벽을 부숴야 갈 수 있음({plan.walls.Count}개) — 기지 안은 벽 뚫기 0"
+                    : ("갈 길 없음(" + AIBrain.ApproachRouteRejectWhy(plan, w) + ")");
                 if (!string.IsNullOrEmpty(stickyTargetKey) && string.Equals(stickyTargetKey, key, StringComparison.Ordinal)) { stickyFar = s; stickyWhy = noWay; }
                 if (firstFar == null) { firstFar = s; firstWhy = noWay; }
             }

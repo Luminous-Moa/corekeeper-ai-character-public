@@ -112,9 +112,9 @@ namespace TakeScene
         public static bool Stands = true;   // false: no plan stands
         public static string FailWhy = "벽으로 막힘";
         public static TunnelPlan FirstCached(World w, Entity p, IList<int2> stands, out int2 stand, out string why) { stand = stands[0]; why = Stands ? "" : FailWhy; return Stands ? new TunnelPlan() : null; }
-        public static AICandidate WalkCandidate(int2 stand, string what, bool progress, string description, WalkTargetKind walkTarget = WalkTargetKind.None) => new AICandidate { kind = "walk", key = $"dig:{stand.x},{stand.y}", tile = stand, walkTarget = walkTarget, progress = progress, desc = description };
+        public static AICandidate WalkCandidate(int2 stand, string what, bool progress, WalkTargetKind walkTarget = WalkTargetKind.None) => new AICandidate { kind = "walk", key = $"dig:{stand.x},{stand.y}", tile = stand, targetLabel = what, walkTarget = walkTarget, progress = progress };
     }
-    public sealed class AICandidate { public string kind = "", key = "", desc = ""; public Entity entity; public int2 tile; public ObjectID itemId; public int itemCount; public WalkTargetKind walkTarget; public bool progress; }
+    public sealed class AICandidate { public string kind = "", key = "", targetLabel = ""; public Entity entity; public int2 tile; public ObjectID itemId; public int itemCount; public WalkTargetKind walkTarget; public bool progress; }
     public static class AIPlayerSpikeMod { public static void Log(string s) { } }
     // the cut take block note's goal and its two helpers (local functions of the brain's facts method; the 'others' words are not this scene's)
     public static partial class TakeNoteCut

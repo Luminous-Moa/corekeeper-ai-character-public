@@ -33,13 +33,11 @@ before(async () => {
   await build(run);
 });
 
-test('the seat guard: only claude and gpt, never a gemini / grok model, rejects old keys, allows API ways', () => {
+test('the seat guard: only claude and gpt, never a gemini / grok model, allows API ways', () => {
   const ok = seatsOf({}, ['claude', 'gpt']);
   assert.deepEqual(Object.values(ok).map((s) => `${s.via}/${s.way}/${s.cli}`), ['claude/claude-cli/claude', 'gpt/codex-cli/codex']);
   assert.throws(() => seatsOf({}, ['gemini']), /only claude, gpt/);
   assert.throws(() => seatsOf({}, ['grok']), /only claude, gpt/);
-  assert.throws(() => seatsOf({ seats: { gpt: { via: 'gemini', model: 'gpt-6.1-terra' } } }, ['gpt']), /옛 키/);
-  assert.throws(() => seatsOf({ agents: { claude: { model: 'claude-sonnet-5-5' } } }, ['claude']), /옛 키/);
   assert.throws(() => seatsOf({ characters: { claude: { model: 'gemini-3.8-flash' } } }, ['claude']), /not allowed/);
   assert.throws(() => seatsOf({ characters: { gpt: { model: 'grok-4.7' } } }, ['gpt']), /not allowed/);
   const api = seatsOf({ characters: { claude: { way: 'anthropic-api', model: 'claude-sonnet-5-5', effort: 'low' }, gpt: { way: 'openai-api', model: 'gpt-6.1-terra', effort: 'low' } } }, VIA_OK);
@@ -92,7 +90,16 @@ test('realChat via llm layer: isolated one-shot CLI flags, banned seat refused, 
 });
 
 test('the fake path: run, pack, judge, read, ask again, hidden pack, read again', async () => {
-  const seats = seatsOf({}, VIA_OK), chat = fakeChat(seats);
+  const seats = seatsOf({}, VIA_OK), baseChat = fakeChat(seats);
+  let forcedRecall = false;
+  const chat = async (m, b, t) => {
+    const r = await baseChat(m, b, t);
+    if (!forcedRecall && !t.endsWith(BR.FORCE)) {
+      forcedRecall = true;
+      return { ...r, text: JSON.stringify({ decision: 'recall', recall: [{ q: 'about', target: 'o:3050' }] }) };
+    }
+    return r;
+  };
   const r1 = await blindRun({ run, runs: parseRuns('claude=2,gpt=8'), chat, seats, fake: true, log: quiet });
   const calls = fs.readFileSync(path.join(run, 'answers', 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.ok(r1.count.claude.phase >= 24 && r1.count.claude.phase <= 44 && r1.count.gpt.phase >= 96 && r1.count.gpt.phase <= 176, JSON.stringify(r1.count));

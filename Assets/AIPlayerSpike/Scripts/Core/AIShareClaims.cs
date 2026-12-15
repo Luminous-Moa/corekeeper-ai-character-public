@@ -327,6 +327,36 @@ public sealed class ShareRegistry
     // forSource (검수 impl-1 B6): the plan the caller counts for; my claims of another plan (the one being replaced) give no
     // place in the order. null: whatever plan I published.
     public ShareCount Count(string me, string item, ShareStock st, long nowMs, string forSource = null)
+        => CountCore(me, item, st, nowMs, forSource, replaceStationBacked: false, 0, 0, 0, 0, out _, out _);
+
+    // Report-only share count that replaces stale published station backed shares with this report's station shares.
+    public ShareCount CountWithStationShares(
+        string me,
+        string item,
+        ShareStock st,
+        long nowMs,
+        int stationMyNow,
+        int stationMyComing,
+        int stationOthersNow,
+        int stationOthersComing,
+        out int chestBackedNowAll,
+        out int owedFree,
+        string forSource = null)
+        => CountCore(me, item, st, nowMs, forSource, replaceStationBacked: true, stationMyNow, stationMyComing, stationOthersNow, stationOthersComing, out chestBackedNowAll, out owedFree);
+
+    private ShareCount CountCore(
+        string me,
+        string item,
+        ShareStock st,
+        long nowMs,
+        string forSource,
+        bool replaceStationBacked,
+        int stationMyNow,
+        int stationMyComing,
+        int stationOthersNow,
+        int stationOthersComing,
+        out int chestBackedNowAll,
+        out int owedFree)
     {
         var c = new ShareCount();
         st = st ?? new ShareStock();
@@ -339,9 +369,11 @@ public sealed class ShareRegistry
             // 검수 impl-1 B2: what another carries for its owner (ForMember) is that owner's backed share still to come, not a free one
             if (o.ForMember != "") { owedForBacked += o.Count; if (o.ForMember == me) c.MyBacked += o.Count; else c.OthersBacked += o.Count; }
         }
+        owedFree = Math.Max(0, owedOthers - owedForBacked);
         c.Coming = Math.Max(0, st.StationComing) + owedOthers;   // I3: owed on its way to a chest is coming, not stock
         foreach (var f in _inFlight) if (f.Item == item && f.Member != me && f.UntilMs > nowMs) c.InFlightOthers += f.N;
         int backedNowAll = 0, backedAll = owedForBacked;
+        chestBackedNowAll = 0;
         var mine = Get(me);
         ShareClaim myClaim = mine == null || forSource != null && mine.Source != forSource ? null : mine.Claims.Find(x => x.Item == item);
         foreach (var m in _m.Values)
@@ -349,14 +381,25 @@ public sealed class ShareRegistry
             foreach (var b in m.Backed)
             {
                 if (b.Item != item) continue;
-                // 실기 1판 D3: no more than the station holds of it now / in all as the stock says (the owner's published share may be
-                // older than its own take, now in its bag — that bag count was taken out of the others' pool once more)
-                int bc = b.Count, bn = b.Now;
-                if (!string.IsNullOrEmpty(b.Where) && st.AtStation.TryGetValue(b.Where, out int atS)) bc = Math.Min(bc, Math.Max(0, atS));
-                if (!string.IsNullOrEmpty(b.Where) && st.StationOut.TryGetValue(b.Where, out int outS)) bn = Math.Min(bn, Math.Max(0, outS));
-                bn = Math.Min(bn, bc);
+                bool isChest = (b.Where ?? "").StartsWith("chest:", StringComparison.Ordinal);
+                if (replaceStationBacked && !isChest) continue;
+                int bc, bn;
+                if (replaceStationBacked)
+                {
+                    bc = Math.Max(0, b.Count);
+                    bn = Math.Max(0, Math.Min(b.Now, bc));
+                }
+                else
+                {
+                    // 실기 1판 D3: no more than the station holds of it now / in all as the stock says
+                    bc = b.Count; bn = b.Now;
+                    if (!string.IsNullOrEmpty(b.Where) && st.AtStation.TryGetValue(b.Where, out int atS)) bc = Math.Min(bc, Math.Max(0, atS));
+                    if (!string.IsNullOrEmpty(b.Where) && st.StationOut.TryGetValue(b.Where, out int outS)) bn = Math.Min(bn, Math.Max(0, outS));
+                    bn = Math.Min(bn, bc);
+                }
                 backedAll += bc; backedNowAll += bn;
-                if (m.Member == me) { c.MyBacked += bc; c.MyBackedNow += bn; if ((b.Where ?? "").StartsWith("chest:", StringComparison.Ordinal)) c.MyBackedChestNow += bn; } else c.OthersBacked += bc;
+                if (isChest) chestBackedNowAll += bn;
+                if (m.Member == me) { c.MyBacked += bc; c.MyBackedNow += bn; if (isChest) c.MyBackedChestNow += bn; } else c.OthersBacked += bc;
             }
             if (m.Member == me) continue;
             foreach (var cl in m.Claims)
@@ -364,8 +407,18 @@ public sealed class ShareRegistry
         }
         foreach (var (d, now) in DepositNow(item, st))
         {
-            backedAll += now; backedNowAll += now;
+            backedAll += now; backedNowAll += now; chestBackedNowAll += now;
             if (d.Owner == me) { c.MyBacked += now; c.MyBackedNow += now; c.MyBackedChestNow += now; } else c.OthersBacked += now;
+        }
+        if (replaceStationBacked)
+        {
+            int smn = Math.Max(0, stationMyNow), smc = Math.Max(0, stationMyComing);
+            int son = Math.Max(0, stationOthersNow), soc = Math.Max(0, stationOthersComing);
+            backedNowAll += smn + son;
+            backedAll += smn + smc + son + soc;
+            c.MyBacked += smn + smc;
+            c.MyBackedNow += smn;
+            c.OthersBacked += son + soc;
         }
         // every backed share is out of the pool (mine too: the user adds MyBacked — 2-2 · N-4 'Usable + MyBacked')
         c.UsableNow = Math.Max(0, c.StockNow - c.InFlightOthers - backedNowAll - c.OthersClaim);
@@ -923,6 +976,355 @@ public static class AIShareClaims
         long onStacks = has > 0 && stack > 1 ? (stack - has % stack) % stack : 0;
         return (int)Math.Min(RoomUnknown, free + onStacks);
     }
+
+    // Converts captured SmeltStationFact rows into deduplicated physical station reads for report share evaluation.
+    public static List<ReportSmeltStation> StationsFromFacts(IList<SmeltStationFact> stations)
+    {
+        var list = new List<ReportSmeltStation>();
+        if (stations == null) return list;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < stations.Count; i++)
+        {
+            var st = stations[i];
+            if (st == null || st.FromLoadOnly || !st.HasView || string.IsNullOrEmpty(st.Key) || !seen.Add(st.Key)) continue;
+            list.Add(new ReportSmeltStation(st.Key, st.InBase, st.OutItem, st.OutNow, st.PendingItem, st.Pending));
+        }
+        return list;
+    }
+
+    // Evaluates one item's report-only share count and usable furnace output/pending without mutating execution state.
+    public static ReportItemShare EvaluateReportItemShare(
+        ShareRegistry registry,
+        ShareStock chestStock,
+        IList<ReportSmeltStation> stations,
+        string me,
+        string item,
+        long nowMs,
+        bool smeltOrderOn,
+        SmeltOrderBook order,
+        Func<SmeltOrderEntry, SmeltLineState> orderStateOf,
+        Func<string, string, int, int, int> peekTransit = null,
+        Func<string, string, int, int, int, (bool mine, int left, int outNow)> putBackedOff = null,
+        bool includeOutsideBase = true,
+        string forSource = null)
+    {
+        var res = new ReportItemShare { Item = item ?? "" };
+        if (string.IsNullOrEmpty(item)) return res;
+
+        var st = new ShareStock();
+        var det = new List<string>();
+        if (chestStock != null)
+        {
+            st.ChestNow = Math.Max(0, chestStock.ChestNow);
+            st.ChestsKnown = chestStock.ChestsKnown;
+            st.NoWayN = Math.Max(0, chestStock.NoWayN);
+            foreach (var kv in chestStock.InChest) st.InChest[kv.Key] = kv.Value;
+            foreach (var kv in chestStock.NoWayIn) st.NoWayIn[kv.Key] = kv.Value;
+            if (!string.IsNullOrEmpty(chestStock.Detail)) det.Add(chestStock.Detail);
+        }
+
+        var entries = new List<(string Key, int OutN, int Pending, int MyNow, int MyComing, int OthersNow, int OthersComing)>();
+        var otherByMember = new Dictionary<string, int>(StringComparer.Ordinal);
+        var otherMemberOrder = new List<string>();
+        void AddOtherBacked(string member, int count)
+        {
+            if (count <= 0 || string.IsNullOrEmpty(member) || member == me) return;
+            if (!otherByMember.ContainsKey(member)) { otherByMember[member] = 0; otherMemberOrder.Add(member); }
+            otherByMember[member] += count;
+        }
+
+        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+        if (stations != null)
+        {
+            for (int i = 0; i < stations.Count; i++)
+            {
+                var s = stations[i];
+                if (string.IsNullOrEmpty(s.Key) || !seenKeys.Add(s.Key)) continue;
+                if (!includeOutsideBase && !s.InBase) continue;
+                int outN = s.OutItem == item ? s.OutNow : 0;
+                int pending = s.PendingItem == item ? s.Pending : 0;
+                if (outN <= 0 && pending <= 0) continue;
+
+                res.TotalOut += outN;
+                res.TotalPending += pending;
+
+                // Outside-base stations require an active, readable order book entry; otherwise they appear only in totals.
+                if (!s.InBase)
+                {
+                    if (!smeltOrderOn || order == null) continue;
+                    List<SmeltOrderEntry> outLines;
+                    try { outLines = order.Lines(s.Key, item); }
+                    catch { continue; }
+                    if (outLines == null || outLines.Count == 0) continue;
+                }
+
+                int inProc = 0;
+                if (peekTransit != null)
+                {
+                    try { inProc = Math.Max(0, peekTransit(s.Key, item, pending, outN)); }
+                    catch { inProc = 0; }
+                }
+
+                int myNow = 0, myComing = 0, othersNow = 0, othersComing = 0;
+                if (smeltOrderOn)
+                {
+                    if (order == null)
+                    {
+                        st.Detail = string.Join("·", det);
+                        res.Stock = st;
+                        res.Valid = false;
+                        res.Error = "smelt order book unavailable";
+                        return res;
+                    }
+                    SmeltAlloc alloc;
+                    try
+                    {
+                        var inFlight = registry != null ? registry.InFlightAt(item, s.Key, nowMs) : null;
+                        alloc = order.Allocate(s.Key, item, outN, pending, me ?? "", inProc, inFlight, orderStateOf);
+                    }
+                    catch (Exception e)
+                    {
+                        if (!s.InBase) continue;
+                        st.Detail = string.Join("·", det);
+                        res.Stock = st;
+                        res.Valid = false;
+                        res.Error = $"smelt order read failed: {e.Message}";
+                        return res;
+                    }
+                    int remOtherOut = outN, remOtherPend = pending;
+                    for (int rIdx = 0; rIdx < alloc.Rows.Count; rIdx++)
+                    {
+                        var row = alloc.Rows[rIdx];
+                        if (row == null || row.Mine || row.State == SmeltLineState.Public) continue;
+                        int rn = Math.Min(Math.Max(0, row.Now), remOtherOut);
+                        remOtherOut -= rn;
+                        int rc = Math.Min(Math.Max(0, row.Coming), remOtherPend);
+                        remOtherPend -= rc;
+                        othersNow += rn;
+                        othersComing += rc;
+                        AddOtherBacked(row.E?.Member, rn + rc);
+                    }
+                    myNow = Math.Min(Math.Max(0, alloc.MineNow), Math.Max(0, outN - othersNow));
+                    myComing = Math.Min(Math.Max(0, alloc.MineComing), Math.Max(0, pending - othersComing));
+                }
+                else
+                {
+                    if (registry != null)
+                        registry.BackedAt(me ?? "", item, s.Key, out myNow, out myComing, out othersNow, out othersComing);
+                    if (putBackedOff != null)
+                    {
+                        var fresh = putBackedOff(s.Key, item, outN, pending, inProc);
+                        MineFresh(fresh.mine, fresh.left, fresh.outNow, ref myNow, ref myComing);
+                    }
+                    SmeltTakeFresh.Resplit(outN, pending + inProc, ref myNow, ref myComing, ref othersNow, ref othersComing);
+                    othersNow = Math.Max(0, Math.Min(outN, othersNow));
+                    myNow = Math.Max(0, Math.Min(outN - othersNow, myNow));
+                    othersComing = Math.Max(0, Math.Min(pending, othersComing));
+                    myComing = Math.Max(0, Math.Min(pending - othersComing, myComing));
+                    if (registry != null && othersNow + othersComing > 0)
+                    {
+                        var peerRaw = new List<(string member, int rawNow, int rawCome)>();
+                        foreach (var m in registry.Members)
+                        {
+                            if (m.Member == me) continue;
+                            int mNow = 0, mCome = 0;
+                            foreach (var b in m.Backed)
+                            {
+                                if (b.Item != item || b.Where != s.Key) continue;
+                                int bn = Math.Max(0, Math.Min(b.Now, b.Count));
+                                int bc = Math.Max(0, b.Count - bn);
+                                mNow += bn; mCome += bc;
+                            }
+                            if (mNow + mCome > 0) peerRaw.Add((m.Member, mNow, mCome));
+                        }
+                        int remOn = othersNow, remOc = othersComing;
+                        var peerAlloc = new int[peerRaw.Count];
+                        for (int pi = 0; pi < peerRaw.Count && remOn > 0; pi++)
+                        {
+                            int cn = Math.Min(peerRaw[pi].rawNow, remOn);
+                            remOn -= cn;
+                            peerAlloc[pi] += cn;
+                        }
+                        for (int pi = 0; pi < peerRaw.Count && (remOc > 0 || remOn > 0); pi++)
+                        {
+                            int mCome = peerRaw[pi].rawCome;
+                            int cc = Math.Min(mCome, remOc);
+                            remOc -= cc;
+                            int shifted = Math.Min(mCome - cc, remOn);
+                            remOn -= shifted;
+                            peerAlloc[pi] += cc + shifted;
+                        }
+                        for (int pi = 0; pi < peerRaw.Count; pi++)
+                            if (peerAlloc[pi] > 0) AddOtherBacked(peerRaw[pi].member, peerAlloc[pi]);
+                    }
+                }
+
+                if (outN > 0)
+                {
+                    st.StationNow += outN;
+                    string lbl = s.Key.StartsWith("station:", StringComparison.Ordinal) ? s.Key.Substring("station:".Length) : s.Key;
+                    det.Add($"{lbl} {outN}");
+                }
+                if (pending > 0) st.StationComing += pending;
+                st.AtStation[s.Key] = outN + pending;
+                st.StationOut[s.Key] = outN;
+                entries.Add((s.Key, outN, pending, myNow, myComing, othersNow, othersComing));
+            }
+        }
+
+        st.Detail = string.Join("·", det);
+        res.Stock = st;
+        for (int i = 0; i < otherMemberOrder.Count; i++)
+        {
+            string who = otherMemberOrder[i];
+            if (otherByMember[who] > 0) res.OtherStationBacked.Add((who, otherByMember[who]));
+        }
+
+        int totalMyNow = 0, totalMyComing = 0, totalOthersNow = 0, totalOthersComing = 0;
+        for (int i = 0; i < entries.Count; i++)
+        {
+            totalMyNow += entries[i].MyNow;
+            totalMyComing += entries[i].MyComing;
+            totalOthersNow += entries[i].OthersNow;
+            totalOthersComing += entries[i].OthersComing;
+        }
+
+        ShareCount count;
+        int chestBackedNowAll = 0;
+        int owedFree = 0;
+        if (registry != null)
+        {
+            count = registry.CountWithStationShares(me ?? "", item, st, nowMs, totalMyNow, totalMyComing, totalOthersNow, totalOthersComing, out chestBackedNowAll, out owedFree, forSource);
+        }
+        else
+        {
+            count = new ShareCount
+            {
+                StockNow = Math.Max(0, st.ChestNow) + Math.Max(0, st.StationNow),
+                Coming = Math.Max(0, st.StationComing),
+                MyBacked = totalMyNow + totalMyComing,
+                MyBackedNow = totalMyNow,
+                OthersBacked = totalOthersNow + totalOthersComing,
+                UsableNow = Math.Max(0, Math.Max(0, st.ChestNow) + Math.Max(0, st.StationNow) - totalMyNow - totalOthersNow),
+                UsableWithComing = Math.Max(0, Math.Max(0, st.ChestNow) + Math.Max(0, st.StationNow) + Math.Max(0, st.StationComing) - totalMyNow - totalMyComing - totalOthersNow - totalOthersComing),
+                Detail = st.Detail ?? "",
+            };
+        }
+        res.Count = count;
+
+        // Exclude free chest stock and unattributed chest-transit surplus (owedFree) from furnace public pools.
+        int chestNowFree = Math.Max(0, Math.Max(0, st.ChestNow) - chestBackedNowAll);
+        int poolNowInit = Math.Max(0, count.UsableNow - chestNowFree);
+        int wcNoOwed = Math.Max(0, count.UsableWithComing - owedFree);
+        int poolComingInit = Math.Max(0, wcNoOwed - Math.Max(count.UsableNow, chestNowFree));
+
+        int remPoolNow = poolNowInit;
+        int remPoolComing = poolComingInit;
+        int usableOut = 0, usablePending = 0;
+        for (int i = 0; i < entries.Count; i++)
+        {
+            var e = entries[i];
+            int pubOut = e.OutN - e.MyNow - e.OthersNow;
+            int pubPend = e.Pending - e.MyComing - e.OthersComing;
+            int takePubOut = Math.Min(pubOut, remPoolNow);
+            remPoolNow -= takePubOut;
+            int takePubPend = Math.Min(pubPend, remPoolComing);
+            remPoolComing -= takePubPend;
+            usableOut += e.MyNow + takePubOut;
+            usablePending += e.MyComing + takePubPend;
+        }
+
+        if (usableOut < 0 || usablePending < 0 || usableOut > res.TotalOut || usablePending > res.TotalPending)
+        {
+            res.Valid = false;
+            res.Error = $"usable [{usableOut},{usablePending}] out of bounds [0..{res.TotalOut}, 0..{res.TotalPending}]";
+            return res;
+        }
+
+        res.UsableOut = usableOut;
+        res.UsablePending = usablePending;
+        return res;
+    }
+
+    // Computes body.world_facts v4 smelt.usable for every item with known output or pending quantity.
+    public static Dictionary<string, SmeltUsablePair> ComputeReportSmeltUsable(
+        ShareRegistry registry,
+        Func<string, ShareStock> chestStockOf,
+        IList<ReportSmeltStation> stations,
+        string me,
+        long nowMs,
+        bool smeltOrderOn,
+        SmeltOrderBook order,
+        Func<SmeltOrderEntry, SmeltLineState> orderStateOf,
+        Func<string, string, int, int, int> peekTransit = null,
+        Func<string, string, int, int, int, (bool mine, int left, int outNow)> putBackedOff = null,
+        Action<string, string> onError = null,
+        string forSource = null,
+        Dictionary<string, ReportItemShare> evaluatedOut = null)
+    {
+        var usable = new Dictionary<string, SmeltUsablePair>(StringComparer.Ordinal);
+        if (stations == null || stations.Count == 0) return usable;
+
+        var items = new SortedSet<string>(StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < stations.Count; i++)
+        {
+            var s = stations[i];
+            if (string.IsNullOrEmpty(s.Key) || !seen.Add(s.Key)) continue;
+            if (s.OutNow > 0 && !string.IsNullOrEmpty(s.OutItem)) items.Add(s.OutItem);
+            if (s.Pending > 0 && !string.IsNullOrEmpty(s.PendingItem)) items.Add(s.PendingItem);
+        }
+
+        foreach (var item in items)
+        {
+            var chestStock = chestStockOf != null ? chestStockOf(item) : null;
+            var eval = EvaluateReportItemShare(
+                registry, chestStock, stations, me, item, nowMs, smeltOrderOn, order, orderStateOf,
+                peekTransit, putBackedOff, includeOutsideBase: true, forSource: forSource);
+            if (evaluatedOut != null) evaluatedOut[item] = eval;
+            if (!eval.Valid)
+            {
+                onError?.Invoke(item, eval.Error);
+                continue;
+            }
+            usable[item] = new SmeltUsablePair(eval.UsableOut, eval.UsablePending);
+        }
+        return usable;
+    }
+}
+
+public readonly struct ReportSmeltStation
+{
+    public string Key { get; }
+    public bool InBase { get; }
+    public string OutItem { get; }
+    public int OutNow { get; }
+    public string PendingItem { get; }
+    public int Pending { get; }
+
+    public ReportSmeltStation(string key, bool inBase, string outItem, int outNow, string pendingItem, int pending)
+    {
+        Key = key ?? "";
+        InBase = inBase;
+        OutItem = outItem ?? "";
+        OutNow = Math.Max(0, outNow);
+        PendingItem = pendingItem ?? "";
+        Pending = Math.Max(0, pending);
+    }
+}
+
+public sealed class ReportItemShare
+{
+    public string Item = "";
+    public ShareStock Stock = new ShareStock();
+    public ShareCount Count = new ShareCount();
+    public int UsableOut;
+    public int UsablePending;
+    public int TotalOut;
+    public int TotalPending;
+    public bool Valid = true;
+    public string Error = "";
+    public readonly List<(string Member, int Count)> OtherStationBacked = new List<(string, int)>();
 }
 
 // Most recent share-limited chest take for one member. Completing the inventory step reads this cut.

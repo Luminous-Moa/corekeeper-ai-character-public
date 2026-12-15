@@ -1,0 +1,302 @@
+{
+  "wake": {
+    "trigger": "plan_step_failed",
+    "slim": true
+  },
+  "timeline": [
+    {
+      "kind": "my_decision",
+      "report": 11,
+      "ago_s": 42,
+      "decision": "set",
+      "what": "farm HeartBerrySeed rect:14,-6,15,-6 mode=plant",
+      "why": "호스트 부탁에 따라 밭 구역에 씨앗 심기 진행",
+      "effects": [
+        {
+          "kind": "order_changed",
+          "target": "order#3",
+          "state": "따름"
+        }
+      ]
+    },
+    {
+      "kind": "chat",
+      "id": 21,
+      "ago_s": 25,
+      "who": "Luminous",
+      "host": true,
+      "to": "Claude",
+      "to_me": true,
+      "text": "@Claude 구리 주괴도 같이 준비해 줘"
+    },
+    {
+      "kind": "gear_alert",
+      "ago_s": 18,
+      "text": "곡괭이 CopperMiningPick[슬롯 0, 손] 18% 닳음 — 곧 부서짐(내구도 16/90)"
+    },
+    {
+      "kind": "fight",
+      "id": 9,
+      "text": "15초 전 슬라임 1마리 처치(피해 12)"
+    },
+    {
+      "kind": "failure_group",
+      "ago_s": 8,
+      "skill": "farm",
+      "count": 2,
+      "reason": "빈 칸 2칸은 Crystal — HeartBerrySeed는 Dirt·Nature·Clay·Turf·Meadow·Oasis에서만 자람",
+      "targets": [
+        "(14,-6)",
+        "(15,-6)"
+      ],
+      "goal": "farm HeartBerrySeed rect:14,-6,15,-6 mode=plant"
+    },
+    {
+      "kind": "step_end",
+      "ago_s": 6,
+      "step": "farm HeartBerrySeed rect:14,-6,15,-6 mode=plant",
+      "goal": "HeartBerrySeed 심기",
+      "source": "llm:claude#11",
+      "outcome": "blocked",
+      "done": {
+        "n": 0,
+        "m": 2
+      },
+      "where": "안 된 칸 (14,-6) (15,-6)",
+      "basis": "범위 다 봄 — 빈 칸 2칸은 Crystal — HeartBerrySeed는 Dirt에서만 자람",
+      "effects": [
+        {
+          "kind": "plan_held",
+          "target": "step 1/2",
+          "detail": "같은 단계 1번째 막힘"
+        },
+        {
+          "kind": "order_changed",
+          "target": "order#3",
+          "state": "막힘"
+        }
+      ]
+    }
+  ],
+  "state": {
+    "work": {
+      "goal_now": {
+        "text": "없음",
+        "by": "none"
+      },
+      "plan": {
+        "stopped": {
+          "at": "farm HeartBerrySeed rect:14,-6,15,-6 mode=plant",
+          "why": "붙잡힘",
+          "left": [
+            "smelt CopperBar 4"
+          ]
+        },
+        "short": "구리 광석 4개 모자람"
+      },
+      "host_orders": [
+        {
+          "id": 3,
+          "text": "밭에 하트베리 심어 줘",
+          "state": "막힘",
+          "ago_s": 45,
+          "answer_report": 11
+        },
+        {
+          "id": 4,
+          "text": "구리 주괴도 같이 준비해 줘",
+          "state": "받음",
+          "active": true,
+          "ago_s": 25
+        }
+      ],
+      "craft_needed": "구리 광석(CopperOre) 4개 부족",
+      "expedition": {
+        "at": "(14,-6)",
+        "near": [
+          "구리 광석 3칸"
+        ]
+      }
+    },
+    "body": {
+      "me": {
+        "hp": "88/100",
+        "hunger": 74,
+        "hand": "CopperMiningPick — 손에 듦, 내구도 16/90",
+        "core_dist": 16,
+        "tile": "14,-6",
+        "bag": {
+          "CopperOre": 2,
+          "HeartBerry": 6,
+          "HeartBerrySeed": 8
+        },
+        "enemies_in_view": 0,
+        "gear": "곡괭이 1자루: CopperMiningPick[슬롯 0, 손] 곧 부서짐(내구도 16/최대 90)"
+      },
+      "hp_note": "안전",
+      "hunger_note": "보통",
+      "inventory_actions": {
+        "bag_slots": [
+          {
+            "slot": 0,
+            "item": "CopperMiningPick",
+            "variation": 0,
+            "state": "내구도 16/90",
+            "count": 1,
+            "usable": true
+          }
+        ],
+        "equipment": "손: CopperMiningPick[슬롯 0]",
+        "chest_ids": [
+          {
+            "id": "chest:InventoryChest@42,2",
+            "desc": "InventoryChest"
+          }
+        ],
+        "operations": [
+          "equip",
+          "unequip",
+          "hold",
+          "store",
+          "take",
+          "drop",
+          "give",
+          "use",
+          "look",
+          "sort_chest"
+        ]
+      }
+    },
+    "world": {
+      "base": {
+        "where": "본 기지 (0,0)",
+        "distance": 16
+      },
+      "chests": [
+        "InventoryChest (42,2) 28.0칸: CopperBar 10, Wood 20"
+      ],
+      "team": {
+        "members": [
+          {
+            "name": "ChatGPT",
+            "goal": "기지 정리",
+            "now": "상자 정리 중",
+            "where": "본 기지 (0,0), 16칸"
+          }
+        ],
+        "base": [
+          "Furnace 1개: @6,-7 출력 CopperBar 1, 가공 중 2, 방금 읽음"
+        ],
+        "shared": [
+          "CopperBar — 지금 11, 나올 것 2 | 내가 쓸 수 있는 수 지금 10·다 나오면 12"
+        ]
+      },
+      "smelt_stations": [
+        "station:Furnace@6,-7 출력 CopperBar 1, 가공 중 2"
+      ],
+      "cook": {
+        "pots": "CookingPot (4,-5) 비어 있음",
+        "ingredients": "HeartBerry 6",
+        "best": "없음"
+      },
+      "farm": {
+        "plots": 6,
+        "in_view": 2,
+        "empty": 2,
+        "empty_all": 2,
+        "growing": 0,
+        "dry": 0,
+        "ripe": 0,
+        "next_ripe_s": 0,
+        "seeds": "HeartBerrySeed 8",
+        "seeds_in_chests": 0,
+        "hoe": "CopperHoe",
+        "water_can": "WateringCan 4/5",
+        "water_known": 1
+      },
+      "can_do": {
+        "gather": [
+          "CopperOre",
+          "Wood"
+        ],
+        "explore": true,
+        "follow": true,
+        "goto": true,
+        "craft": {
+          "손": [
+            "CopperHelm: CopperBar 10/4"
+          ]
+        },
+        "place": [],
+        "stations_in_view": [],
+        "store": true,
+        "home": true,
+        "farm": true,
+        "cook": true,
+        "smelt": {},
+        "hunt": [
+          "boss:SlimeBoss@-40,12"
+        ],
+        "recover_grave": false,
+        "sleep": false
+      },
+      "places": [
+        "station:Furnace@6,-7 화로, 9칸",
+        "water:10,-4 물, 6칸",
+        "boss:SlimeBoss@-40,12 보스, 56칸"
+      ],
+      "host": {
+        "in_world": true,
+        "distance": 12,
+        "name": "Luminous"
+      }
+    }
+  },
+  "recent": {
+    "chat": [
+      {
+        "id": 18,
+        "ago_s": 180,
+        "who": "Luminous",
+        "host": true,
+        "text": "밭 정리부터 해 보자"
+      }
+    ],
+    "ended": [
+      {
+        "do": "gather",
+        "item": "Wood",
+        "count": 10,
+        "count_is": "total",
+        "end": "completed",
+        "by": "llm",
+        "got": 10,
+        "have_then": 10,
+        "have_now": 20,
+        "ago_s": 310,
+        "orders": []
+      }
+    ],
+    "experience": {
+      "play_hours": 1.2,
+      "recent": [
+        "5분 전 gather:Wood×10(완료, 1분)"
+      ],
+      "by_goal": [
+        "gather Wood: 성공 3, 막힘 0"
+      ]
+    },
+    "fights": [
+      {
+        "id": 7,
+        "text": "4분 전 케이블링 1마리 처치"
+      }
+    ],
+    "downs": [
+      {
+        "id": 2,
+        "text": "15분 전 쓰러짐(동굴 20,-30)"
+      }
+    ]
+  }
+}

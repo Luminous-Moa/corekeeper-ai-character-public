@@ -145,8 +145,8 @@ public static class Program
         s.Goal("put", ObjectID.CopperBar, 5, null);
         Check(AIGoals.Goal.where == "station:Furnace@3,0", "3. a put without where resolves to the nearest station with the recipe: " + AIGoals.Goal.where);
         var o = s.Options();
-        Check(o.Count == 1 && o[0].kind == "smelt" && o[0].actionMode == "put" && o[0].itemCount == 25 && o[0].desc.StartsWith("넣기 — CopperOre 25개 → CopperBar 5개, 약 20초") && o[0].desc.Contains("레시피 버튼") && o[0].desc.Contains("가방 30개·상자 0개"),
-            "4. one put option: 25 ore -> 5 bars, about 20 s, by the recipe button: " + o.FirstOrDefault()?.desc);
+        Check(o.Count == 1 && o[0].kind == "smelt" && o[0].actionMode == "put" && o[0].itemCount == 25 && o[0].smelt != null && o[0].smelt.Presses.Sum() == 5,
+            "4. one put option: 25 ore -> 5 bars, by the recipe button: " + o.FirstOrDefault()?.key);
         Check(!AISmelt.GoalDone(s.W, s.Player, out _), "5. the put step is not done before anything is in");
         string res = s.Run(o[0]);
         Check(res.StartsWith("Done") && s.Slots[0].objectID == ObjectID.CopperOre && s.Slots[0].amount == 25 && s.Bag[0].amount == 5 && s.PressesServed == 5 && s.Mod1.All(m => !m) && AICraft.Requests.Count == 0,
@@ -160,11 +160,11 @@ public static class Program
         s.Goal("take", ObjectID.CopperBar, 0, "station:Furnace@3,0");
         s.Em.GetBuffer<CraftingTimerSlotBuffer>(s.Furnace).Add(new CraftingTimerSlotBuffer { timeLeftToCraft = 3f });
         o = s.Options();
-        Check(o.Count == 1 && o[0].kind == "smeltwait" && o[0].waitSeconds == 5 && o[0].desc.StartsWith("시설 곁에서 기다리기(남은 약 19초)"), "10. take while smelting: wait beside the furnace (about 19 s left): " + o.FirstOrDefault()?.desc);
+        Check(o.Count == 1 && o[0].kind == "smeltwait" && o[0].waitSeconds == 5 && o[0].progress, "10. take while smelting: wait beside the furnace: " + o.FirstOrDefault()?.key);
         Check(!AISmelt.GoalDone(s.W, s.Player, out _), "11. the take step is not done while bars are coming");
         s.Slots[0] = Item(ObjectID.CopperOre, 15); s.Slots[2] = Item(ObjectID.CopperBar, 2);
         o = s.Options();
-        Check(o.Count == 2 && o[0].kind == "smelt" && o[0].itemCount == 2 && o[0].desc.StartsWith("꺼내기 — 출력 CopperBar 2개") && o[1].kind == "smeltwait", "12. two bars out: take 2, or wait for the rest");
+        Check(o.Count == 2 && o[0].kind == "smelt" && o[0].actionMode == "take" && o[0].itemCount == 2 && o[1].kind == "smeltwait", "12. two bars out: take 2, or wait for the rest");
         res = s.Run(o[0]);
         Check(res.StartsWith("Done") && s.Bag.Any(x => x.objectID == ObjectID.CopperBar && x.amount == 2), "13. take moves 2 bars into the bag: " + res);
         Check(AIExperience.Confirmations.Contains("take|CopperBar|station:Furnace@3,0"), "confirmed take records actual furnace");
@@ -206,7 +206,7 @@ public static class Program
             "18. another material still processing: no press (it would be dropped), the stall note and the planner say why");
         s.Slots[0] = Item(ObjectID.TinOre, 3);
         o = s.Options();
-        Check(o.Count == 1 && o[0].actionMode == "clear" && o[0].itemCount == 3 && o[0].desc.StartsWith("먼저 꺼내기 — station:Furnace@3,0 입력 칸의 TinOre 3개"), "19. a tin leftover that makes nothing: take it out first: " + o.FirstOrDefault()?.desc);
+        Check(o.Count == 1 && o[0].actionMode == "clear" && o[0].itemCount == 3 && o[0].itemId == ObjectID.TinOre, "19. a tin leftover that makes nothing: take it out first: " + o.FirstOrDefault()?.key);
         res = s.Run(o[0]);
         Check(res.StartsWith("Done") && s.Slots[0].objectID == ObjectID.None && s.Count(s.Player, ObjectID.TinOre) == 3 && s.Options().Single().actionMode == "put", "19b. the leftover is in the bag; then the put is offered: " + res);
         s.Slots[2] = Item(ObjectID.TinBar, 3);
@@ -225,7 +225,7 @@ public static class Program
         s.Chest(20f, ObjectID.CopperOre, 99);   // 17 tiles from the furnace: not used
         s.Goal("put", ObjectID.CopperBar, 5, null);
         o = s.Options();
-        Check(o.Count == 1 && o[0].itemCount == 25 && o[0].desc.Contains("가방 7개·상자 40개"), "22. bag 7 + a chest 5 tiles off 40: 5 bars' worth offered: " + o.FirstOrDefault()?.desc);
+        Check(o.Count == 1 && o[0].itemCount == 25 && o[0].actionMode == "put", "22. bag 7 + a chest 5 tiles off 40: 5 bars' worth offered: " + o.FirstOrDefault()?.key);
         Check(!AISmelt.PutShortage(s.W, s.Player, out _, out _), "22b. no shortage: the nearby chest counts");
         res = s.Run(o[0]);
         Check(res.StartsWith("Done") && s.Slots[0].amount == 25 && s.Count(s.Player, ObjectID.CopperOre) == 0 && s.Count(chest, ObjectID.CopperOre) == 22, "23. the bag's 7 went first, then 18 from the chest: " + res);
@@ -260,7 +260,7 @@ public static class Program
         s.Goal("take", ObjectID.CopperBar, 0, null);
         Check(AIGoals.Goal.where == "station:Furnace@3,0", "30. a take without where resolves to the station this character put the ore into");
         o = s.Options();
-        Check(o.Count == 1 && o[0].kind == "dig" && o[0].desc.StartsWith("시설로 가기 — station:Furnace@3,0") && o[0].progress, "31. out of view: walk to the station first: " + o[0].desc);
+        Check(o.Count == 1 && o[0].kind == "dig" && o[0].key == "dig:4,0" && o[0].progress, "31. out of view: walk to the station first: " + o[0].key);
         string st = RenderStations(s);
         Check(st.Contains("화면 밖") && st.Contains("마지막 관측 기준 추정") && st.Contains("내가 넣은 기록 CopperBar 5개분") && !st.Contains("몫"), "32. smelt_stations out of view says it is the last observation's estimate: " + st);
         AIBase.Remembered.Add(new AIBase.ChestMem { id = ObjectID.Chest, tile = new int2(6, 0), openedUnix = 1, items = { [ObjectID.CopperOre] = 20 } });
@@ -310,6 +310,7 @@ public static class Program
             "42. a tag recipe: no smelt recipe; the planner and can_do say why; logged once (in an earlier scene, not again)");
 
         ReviewFixes();
+        BaseStationB2Checks();
 
         Console.WriteLine(failed == 0 ? $"ALL {passed} CHECKS OK" : $"FAILED {failed} of {passed + failed}");
         return failed;
@@ -410,7 +411,7 @@ public static class Program
         clock += 1;   // 10 s without change (one piece 4 s + margin 5 s = 9 s)
         o = s.Options();
         string note = AISmelt.StallNote(s.W, s.Player);
-        Check(o.Count == 1 && o[0].kind == "smeltwait" && !o[0].progress && o[0].desc.Contains("멈췄을 수 있음 — 전기·자동화 조건 확인") && o[0].desc.Contains("가공 타이머가 보이지 않음")
+        Check(o.Count == 1 && o[0].kind == "smeltwait" && !o[0].progress
             && note.Contains("멈췄을 수 있음 — 전기·자동화 조건 확인") && note.Contains("10초째 그대로"),
             "R6. 10 s with nothing moving: the wait stays offered without progress; the stall words say it may have stopped (power / automation), the timer not seen: " + note);
         SmeltStallFact rep = AISmelt.TakeStallReport();
@@ -426,7 +427,7 @@ public static class Program
         var timer = s.Em.GetBuffer<CraftingTimerSlotBuffer>(s.Furnace); timer.Add(new CraftingTimerSlotBuffer { timeLeftToCraft = 3.5f });
         s.Goal("take", ObjectID.CopperBar, 0, F);
         for (int i = 0; i < 4; i++) { clock += 3; timer[0] = new CraftingTimerSlotBuffer { timeLeftToCraft = 3.5f }; o = s.Options(); }
-        Check(o.Count == 1 && !o[0].progress && o[0].desc.Contains("가공 타이머가 4초에서 멈춤"), "R10. a timer that stays at the same value is no progress either: " + o[0].desc);
+        Check(o.Count == 1 && !o[0].progress && AISmelt.StallNote(s.W, s.Player).Contains("멈췄을 수 있음"), "R10. a timer that stays at the same value is no progress either: " + AISmelt.StallNote(s.W, s.Player));
         AISmelt.TakeStallReport();
         for (int i = 0; i < 4; i++) { clock += 3; timer[0] = new CraftingTimerSlotBuffer { timeLeftToCraft = 3.5f - i * 0.8f }; o = s.Options(); }
         Check(o.Count == 1 && o[0].progress, "R11. a running timer is progress (the wait counts again)");
@@ -458,8 +459,8 @@ public static class Program
         Check(AICraft.Presses.Count == 1, "S4a. the first press is sent");
         sk.Cleanup(s.W);   // cut (a fight) before the server's move is seen
         o = s.Options();
-        Check(o.Count == 1 && o[0].kind == "smeltwait" && o[0].desc.Contains("아직 관측으로 확인되지 않음") && AISmelt.Stale(s.W, s.Player, c) != null,
-            "S4. while the press is not seen: only a short wait, and the old put option is stale (no second press): " + o.FirstOrDefault()?.desc);
+        Check(o.Count == 1 && o[0].kind == "smeltwait" && AISmelt.Stale(s.W, s.Player, c) != null,
+            "S4. while the press is not seen: only a short wait, and the old put option is stale (no second press): " + o.FirstOrDefault()?.key);
         s.ServePress();
         AIExperience.Confirmations.Clear();
         o = s.Options();
@@ -575,8 +576,8 @@ public static class Program
             s.Goal("put", ObjectID.CopperBar, 2, null);
             AIGoals.Goal.whereExplicit = false;
             var optsWalkB = s.Options();
-            Check(optsWalkB.Count == 1 && optsWalkB[0].kind == "dig" && optsWalkB[0].desc.Contains("station:Furnace@8,0"),
-                "W5a-smelt-2a. non-named put with A blocked & B reachable offers walk to B: " + optsWalkB.FirstOrDefault()?.desc);
+            Check(optsWalkB.Count == 1 && optsWalkB[0].kind == "dig" && optsWalkB[0].key == "dig:9,0",
+                "W5a-smelt-2a. non-named put with A blocked & B reachable offers walk to B: " + optsWalkB.FirstOrDefault()?.key);
 
             // Arrive at B (only B visible) -> put at B -> GoalDone/LoadAt/follow-up take all preserve B!
             AIVision.VisibleAt = t => t.x == 8;
@@ -605,8 +606,8 @@ public static class Program
             s.Goal("put", ObjectID.CopperBar, 2, null);
             AIGoals.Goal.whereExplicit = false;
             var optsVisUnusableA = s.Options();
-            Check(optsVisUnusableA.Count == 1 && optsVisUnusableA[0].kind == "dig" && optsVisUnusableA[0].desc.Contains("station:Furnace@8,0"),
-                "W5a-smelt-3a. visible unusable A + offscreen usable B with route -> walk to B: " + optsVisUnusableA.FirstOrDefault()?.desc);
+            Check(optsVisUnusableA.Count == 1 && optsVisUnusableA[0].kind == "dig" && optsVisUnusableA[0].key == "dig:9,0",
+                "W5a-smelt-3a. visible unusable A + offscreen usable B with route -> walk to B: " + optsVisUnusableA.FirstOrDefault()?.key);
 
             AIApproach.BlockedStands.Add(new int2(9, 0)); // B now also has no route -> probe MUST enter approach on B, NOT CanActNow from A!
             var probeVisUnusableA = AISmelt.EvaluateSmeltApproach(s.W, s.Player, new AIObservation { pos = AIBody.Pos(s.W, s.Player) }, AIGoals.Goal, "", null);
@@ -795,7 +796,7 @@ public static class Program
                 var optsWhenBOpen = sOther.Options();
                 Check(probeNoFakeHb.Eligible && !probeNoFakeHb.CanActNow && probeNoFakeHb.TargetKey == "station:Furnace@8,0" && probeNoFakeHb.RouteSteps < 0 && optsWhenBBlocked.Count == 0
                     && probeHbB.Eligible && probeHbB.RouteSteps >= 0 && probeHbB.TargetKey == "station:Furnace@8,0"
-                    && optsWhenBOpen.Count >= 1 && optsWhenBOpen[0].desc.Contains("station:Furnace@8,0"),
+                    && optsWhenBOpen.Count >= 1 && optsWhenBOpen[0].key == "dig:9,0",
                     $"W5a-C5-3. Visible others-only A gives CanActNow=false (0 fake handback), and handback build on B has {optsWhenBOpen.Count} real rows");
             }
             finally
@@ -1164,6 +1165,351 @@ public static class Program
             AIVision.VisibleAt = null;
             AIApproach.BlockedStands.Clear();
             AIShare.BackedAtHook = null;
+        }
+    }
+
+    static void BaseStationB2Checks()
+    {
+        var origCur = AIAgent.Cur;
+        try
+        {
+            AIShare.Board.Clear();
+            AIShare.StationState.Clear();
+            AIShare.BaseOfHook = (x, y) => Math.Abs(x) <= 20 && Math.Abs(y) <= 20 ? "base" : null;
+
+            // 1) Board-only base furnace (never read) + remembered-key duplicate in AIMemory + outside-base unviewed furnace:
+            //    - Base key appears once in KnownStations (inBase=true, baseState=null) -> unknown row in world_facts v4 and N11' unknown can_do!
+            //    - Outside-base unviewed furnace is NOT emitted to world_facts v4.
+            var s = new Scene(ore: 20);
+            AISmelt.Clock = () => 1000;
+            AIVision.Visible = false;
+            AIVision.VisibleAt = null;
+            AIBaseStationSync.Apply(AIShare.Board, AIShare.StationState, "base", new List<BoardStation>
+            {
+                new BoardStation { Key = "station:Furnace@3,0", Kind = "Furnace", X = 3, Y = 0, SeenMs = 1_000_000, Process = true },
+                new BoardStation { Key = "station:Furnace@8,0", Kind = "Furnace", X = 8, Y = 0, SeenMs = 1_000_000, Process = true },
+            }, true, (x, y) => true, AIShare.BaseOfHook, 1_000_000, settled: true);
+            // Put Furnace@3,0 into personal AIMemory as well (so Loop 2 picks it before Loop 3) and add an outside-base furnace at (50,0).
+            AIMemory.Stations.Add(new AIMemory.Station { id = ObjectID.Furnace, tile = new int2(3, 0), seenUnix = 900 });
+            AIMemory.Stations.Add(new AIMemory.Station { id = ObjectID.Furnace, tile = new int2(50, 0), seenUnix = 900 });
+
+            var knownUnk = AISmelt.KnownStations(s.W, s.Player);
+            var stUnk = AISmelt.CaptureStations(s.W, knownUnk, 1000);
+            var cdUnk = AISmelt.CaptureCanDo(s.W, s.Player, knownUnk);
+            var wfUnk = new ReportWorldFacts { Unix = 1000, Smelt = new SmeltStateFacts { Stations = stUnk } };
+            string bjUnk = AIReportWorld.BridgeJson(wfUnk, x => x);
+            string cdUnkJson = AIReportWorld.SmeltCanDoJson(new ReportWorldFacts { Unix = 1000, Smelt = new SmeltStateFacts { CanDo = cdUnk } }, x => x);
+            Check(bjUnk.StartsWith("{\"v\":5,", StringComparison.Ordinal)
+                && bjUnk.Contains("{\"key\":\"station:Furnace@3,0\",\"unknown\":true}")
+                && bjUnk.Contains("{\"key\":\"station:Furnace@8,0\",\"unknown\":true}")
+                && !bjUnk.Contains("station:Furnace@50,0")
+                && knownUnk.Count(k => k.key == "station:Furnace@3,0") == 1
+                && knownUnk.First(k => k.key == "station:Furnace@3,0").inBase
+                && cdUnkJson.Contains("시설 칸 미확인 — 입력 여유·최대 수·남은 시간 미확인") && !cdUnkJson.Contains("9999"),
+                "B2-1. Base board-only and AIMemory-duplicated base furnaces emit unknown v5 rows once each, omit outside-base unviewed, and mark can_do unknown (N11')");
+
+            // 2) Teammate direct read with record=false must NOT populate StationState; record=true with valid buffer DOES populate StationState (without touching ShareBoard.Stations).
+            s.Slots[0] = Item(ObjectID.CopperOre, 10);
+            s.Slots[2] = Item(ObjectID.CopperBar, 4);
+            s.Em.GetBuffer<CraftingTimerSlotBuffer>(s.Furnace).Add(new CraftingTimerSlotBuffer { timeLeftToCraft = 3f });
+            AIAgent.Cur = new AIAgent { Name = "Gemini" };
+            AIVision.Visible = true;
+            AISmelt.Clock = () => 1010;
+            AISmelt.InView(s.W, s.Player, record: false);
+            Check(!AIShare.TryGetBaseStationReportState("station:Furnace@3,0", out _, out _),
+                "B2-2a. InView(record:false) does not write shared BaseStationState.ReportState");
+
+            AISmelt.InView(s.W, s.Player, record: true);
+            bool hasShared = AIShare.TryGetBaseStationReportState("station:Furnace@3,0", out var shared3, out _);
+            bool boardUnchanged = AIShare.Board.Stations.TryGetValue("station:Furnace@3,0", out var boardRow) && !boardRow.StateKnown;
+            Check(hasShared && shared3.InputItem == "CopperOre" && shared3.InputN == 10 && shared3.OutputItem == "CopperBar" && shared3.OutputN == 4 && shared3.Coming == 2 && shared3.StateMs > 0 && boardUnchanged,
+                "B2-2b. Teammate InView(record:true) writes raw read-time ReportState into BaseStationState without mutating ShareBoard.Stations");
+
+            // 3) Member A (out of view, never saw slots) reads teammate's shared base read without elapsed-time output advancement!
+            AIAgent.Cur = origCur;
+            AIVision.Visible = false;
+            AISmelt.Clock = () => 1200; // 190 s later: must NOT advance pending into output!
+            var knownA = AISmelt.KnownStations(s.W, s.Player);
+            var stA = AISmelt.CaptureStations(s.W, knownA, 1200);
+            var cdA = AISmelt.CaptureCanDo(s.W, s.Player, knownA);
+            string bjA = AIReportWorld.BridgeJson(new ReportWorldFacts { Unix = 1200, Smelt = new SmeltStateFacts { Stations = stA } }, x => x);
+            string cdAJson = AIReportWorld.SmeltCanDoJson(new ReportWorldFacts { Unix = 1200, Smelt = new SmeltStateFacts { CanDo = cdA } }, x => x);
+            var row3 = cdA.First(c => c.Key == "station:Furnace@3,0").Rows.First(r => r.Output == "CopperBar");
+            var row8 = cdA.First(c => c.Key == "station:Furnace@8,0").Rows.First(r => r.Output == "CopperBar");
+            Check(bjA.Contains("\"key\":\"station:Furnace@3,0\",\"pending_item\":\"CopperBar\",\"pending\":2,\"out_item\":\"CopperBar\",\"out_now\":4,\"left_s\":7,\"done_est\":false,\"stalled\":false")
+                && bjA.Contains("{\"key\":\"station:Furnace@8,0\",\"unknown\":true}")
+                && row3.InputRoom == AISmeltRules.OutputCap - 10 && Math.Abs(row3.LeftNow - 7f) < 0.01f
+                && row8.InputRoom == -1 && row8.LeftNow < 0f
+                && cdAJson.Contains("입력 칸 한도 9989개"),
+                "B2-3. Member A uses teammate's shared base read at read-time quantities (no elapsed advancement) while unread @8,0 stays unknown in v4 and can_do");
+
+            // 4) Invalid entity (missing ContainedObjectsBuffer) in view must NOT count as a valid empty read!
+            var badEnt = s.Em.New();
+            s.Em.Set(badEnt, new LocalTransform { Position = new float3(8, 0, 0) });
+            s.Em.Set(badEnt, new ObjectDataCD { objectID = ObjectID.Furnace });
+            s.Em.Set(badEnt, new CraftingCD { craftingType = CraftingType.ProcessResources, outputSlotIndex = 2 });
+            // Deliberately no ContainedObjectsBuffer on badEnt!
+            AIVision.VisibleAt = t => t.x == 8 && t.y == 0;
+            var knownBad = AISmelt.KnownStations(s.W, s.Player, record: true);
+            var stBad = AISmelt.CaptureStations(s.W, knownBad, 1200);
+            string bjBad = AIReportWorld.BridgeJson(new ReportWorldFacts { Unix = 1200, Smelt = new SmeltStateFacts { Stations = stBad } }, x => x);
+            Check(!AIShare.TryGetBaseStationReportState("station:Furnace@8,0", out _, out _)
+                && bjBad.Contains("{\"key\":\"station:Furnace@8,0\",\"unknown\":true}"),
+                "B2-4. Visible station without ContainedObjectsBuffer is not counted as a successful empty read and remains unknown");
+
+            // 5) Valid empty base furnace read emits 0/0 (NOT unknown) and full InputRoom=9999, LeftNow=0.
+            s.Em.Buffer(badEnt, new InventoryBuffer { startIndex = 0, size = 3 });
+            s.Em.Buffer(badEnt, default(ContainedObjectsBuffer), default(ContainedObjectsBuffer), default(ContainedObjectsBuffer));
+            AISmelt.Clock = () => 1210;
+            var knownEmpty = AISmelt.KnownStations(s.W, s.Player, record: true);
+            var stEmpty = AISmelt.CaptureStations(s.W, knownEmpty, 1210);
+            var cdEmpty = AISmelt.CaptureCanDo(s.W, s.Player, knownEmpty);
+            string bjEmpty = AIReportWorld.BridgeJson(new ReportWorldFacts { Unix = 1210, Smelt = new SmeltStateFacts { Stations = stEmpty } }, x => x);
+            var row8Empty = cdEmpty.First(c => c.Key == "station:Furnace@8,0").Rows.First(r => r.Output == "CopperBar");
+            Check(bjEmpty.Contains("\"key\":\"station:Furnace@8,0\",\"pending_item\":\"\",\"pending\":0,\"out_item\":\"\",\"out_now\":0,\"left_s\":-1,\"done_est\":false,\"stalled\":false")
+                && !bjEmpty.Contains("\"unknown\":true")
+                && row8Empty.InputRoom == AISmeltRules.OutputCap && row8Empty.LeftNow == 0f,
+                "B2-5. Valid empty base furnace read emits 0/0 read row (not unknown) and known empty can_do");
+
+            // ---- B3 (T13/T14): ReadDue slot sharing, Disabled, consecutive <2s report, unload 4+2 preservation, read failure, reload, blocked/timer-hidden, outside-base estimation, demolish
+            AIShare.Board.Clear();
+            AIShare.StationState.Clear();
+            AIMemory.Stations.Clear();
+            var sb3 = new Scene(ore: 20);
+            sb3.Slots[0] = Item(ObjectID.CopperOre, 10);
+            sb3.Slots[2] = Item(ObjectID.CopperBar, 4);
+            sb3.Em.GetBuffer<CraftingTimerSlotBuffer>(sb3.Furnace).Add(new CraftingTimerSlotBuffer { timeLeftToCraft = 3f });
+            // Mark furnace entity Disabled (>109 tiles from cameras) and keep member out of view.
+            sb3.Em.Set(sb3.Furnace, new Disabled());
+            AIVision.Visible = false;
+            AIVision.VisibleAt = null;
+            AISmelt.Clock = () => 2000;
+            var basesB3 = new List<ShareBase> { new ShareBase("base", true, 0, 0) };
+            AIBaseStationSync.Apply(AIShare.Board, AIShare.StationState, "base", new List<BoardStation>
+            {
+                new BoardStation { Key = "station:Furnace@3,0", Kind = "Furnace", X = 3, Y = 0, SeenMs = 2_000_000, Process = true },
+            }, true, (x, y) => true, AIShare.BaseOfHook, 2_000_000, settled: true);
+
+            // B3-1: Report 1 via ReadDue slot read on Disabled furnace -> does NOT touch S.seen/S.watch/ShareBoard.Stations, updates all report outputs with 방금 읽음.
+            AIBaseStationSync.BeginReportRead(AIShare.StationState);
+            bool read1Ok = AISmelt.TryReadBaseReportState(sb3.W, sb3.Furnace, ObjectID.Furnace, new int2(3, 0), 2_000_000, out var rs1);
+            AIBaseStationSync.ApplyReportStates(AIShare.Board, AIShare.StationState, "base", new List<BoardStation> { rs1 }, AIShare.BaseOfHook, markFresh: true, existingOnly: false);
+            var kB3_1 = AISmelt.KnownStations(sb3.W, sb3.Player);
+            var bfB3_1 = AISmelt.CaptureBaseFurnaceStates(kB3_1);
+            var stB3_1 = AISmelt.CaptureStations(sb3.W, kB3_1, 2000);
+            var cdB3_1 = AISmelt.CaptureCanDo(sb3.W, sb3.Player, kB3_1);
+            var teamB3_1 = AIShareBoard.BuildTeam(AIShare.Board, "Claude", new HashSet<string>(bfB3_1.Keys), basesB3, 0, 0, new List<TeamSharedRow>(), null, ms => AIBaseStock.Ago(2_000_000, ms), 2_000_000, null, null, null, bfB3_1);
+            string teamLine1 = string.Join(" | ", AIShareBoard.RenderBaseLines(teamB3_1));
+            string recLine1 = AIReportWorld.SmeltStationsJson(new ReportWorldFacts { Unix = 2000, Smelt = new SmeltStateFacts { Stations = stB3_1 } }, null, x => x);
+            string v4_1 = AIReportWorld.BridgeJson(new ReportWorldFacts { Unix = 2000, Smelt = new SmeltStateFacts { Stations = stB3_1 } }, x => x);
+            var stRep1 = AIShare.Board.ReportBaseFurnaceStations((x, y) => AIShare.BaseOfHook(x, y) != null, bfB3_1);
+            var eval1 = AIShareClaims.EvaluateReportItemShare(null, AIShare.Board.ChestStockOf("CopperBar", (x, y) => AIShare.BaseOfHook(x, y) != null), stRep1, "Claude", "CopperBar", 2_000_000, smeltOrderOn: false, null, null, includeOutsideBase: false);
+            bool noExecLeak = !AIShare.Board.Stations["station:Furnace@3,0"].StateKnown && kB3_1[0].live == null;
+            Check(read1Ok && noExecLeak
+                && teamLine1.Contains("station:Furnace@3,0 가공 중(CopperOre 10→CopperBar, 약 7초, 출력 4), 방금 읽음")
+                && recLine1.Contains("station:Furnace@3,0: 입력 CopperOre 10개(CopperBar 2개분), 출력 CopperBar 4개(기지 공용), 남은 약 7초, 방금 읽음")
+                && v4_1.Contains("\"key\":\"station:Furnace@3,0\",\"pending_item\":\"CopperBar\",\"pending\":2,\"out_item\":\"CopperBar\",\"out_now\":4,\"left_s\":7,\"done_est\":false,\"stalled\":false")
+                && cdB3_1[0].Rows.First(r => r.Output == "CopperBar").InputRoom == AISmeltRules.OutputCap - 10
+                && eval1.Valid && eval1.Stock.StationNow == 4 && eval1.Stock.StationComing == 2 && eval1.Count.StockNow == 4 && eval1.Count.Coming == 2,
+                "B3-1. Disabled base furnace read via TryReadBaseReportState aligns team.base, team.shared (ReportBaseFurnaceStations+EvaluateReportItemShare), recovered smelt_stations, can_do, and world_facts without touching execution Stations or Known.live");
+
+            // B3-2: Report 2 within 2s (teammate put/took -> 25 ore, 1 bar) with existingOnly:true updates immediately without changing Missed.
+            AIShare.StationState.Row("station:Furnace@3,0").Missed = 1;
+            sb3.Slots[0] = Item(ObjectID.CopperOre, 25);
+            sb3.Slots[2] = Item(ObjectID.CopperBar, 1);
+            AISmelt.Clock = () => 2001;
+            AIBaseStationSync.BeginReportRead(AIShare.StationState);
+            bool read2Ok = AISmelt.TryReadBaseReportState(sb3.W, sb3.Furnace, ObjectID.Furnace, new int2(3, 0), 2_000_800, out var rs2);
+            AIBaseStationSync.ApplyReportStates(AIShare.Board, AIShare.StationState, "base", new List<BoardStation> { rs2 }, AIShare.BaseOfHook, markFresh: true, existingOnly: true);
+            var kB3_2 = AISmelt.KnownStations(sb3.W, sb3.Player);
+            var stB3_2 = AISmelt.CaptureStations(sb3.W, kB3_2, 2001);
+            string v4_2 = AIReportWorld.BridgeJson(new ReportWorldFacts { Unix = 2001, Smelt = new SmeltStateFacts { Stations = stB3_2 } }, x => x);
+            Check(read2Ok && AIShare.StationState.Row("station:Furnace@3,0").Missed == 1
+                && v4_2.Contains("\"key\":\"station:Furnace@3,0\",\"pending_item\":\"CopperBar\",\"pending\":5,\"out_item\":\"CopperBar\",\"out_now\":1"),
+                "B3-2. Consecutive report within 2s sees teammate put/take immediately while preserving Missed");
+
+            // B3-3: Unload (180s later, BeginReportRead without ApplyReportStates) keeps 1+5 and StateMs without elapsed advancement; transient read failure also keeps it; reload replaces it.
+            sb3.Slots[0] = Item(ObjectID.CopperOre, 10);
+            sb3.Slots[2] = Item(ObjectID.CopperBar, 4);
+            // First refresh to 4+2 at t=2002 so we test the canonical 4+2 unload scenario.
+            AISmelt.Clock = () => 2002;
+            AIBaseStationSync.BeginReportRead(AIShare.StationState);
+            AISmelt.TryReadBaseReportState(sb3.W, sb3.Furnace, ObjectID.Furnace, new int2(3, 0), 2_002_000, out var rs42);
+            AIBaseStationSync.ApplyReportStates(AIShare.Board, AIShare.StationState, "base", new List<BoardStation> { rs42 }, AIShare.BaseOfHook, markFresh: true, existingOnly: true);
+            // Now unload + advance 180s -> must keep 4+2, Left=7, and show 마지막 판독 3분 전.
+            AISmelt.Clock = () => 2182;
+            AIBaseStationSync.BeginReportRead(AIShare.StationState);
+            var kUnl = AISmelt.KnownStations(sb3.W, sb3.Player);
+            var bfUnl = AISmelt.CaptureBaseFurnaceStates(kUnl);
+            var stUnl = AISmelt.CaptureStations(sb3.W, kUnl, 2182);
+            var teamUnl = AIShareBoard.BuildTeam(AIShare.Board, "Claude", new HashSet<string>(bfUnl.Keys), basesB3, 0, 0, new List<TeamSharedRow>(), null, ms => AIBaseStock.Ago(2_182_000, ms), 2_182_000, null, null, null, bfUnl);
+            string teamLineUnl = string.Join(" | ", AIShareBoard.RenderBaseLines(teamUnl));
+            string recLineUnl = AIReportWorld.SmeltStationsJson(new ReportWorldFacts { Unix = 2182, Smelt = new SmeltStateFacts { Stations = stUnl } }, null, x => x);
+            string v4Unl = AIReportWorld.BridgeJson(new ReportWorldFacts { Unix = 2182, Smelt = new SmeltStateFacts { Stations = stUnl } }, x => x);
+            // Transient read failure on invalid entity (missing buffer): TryReadBaseReportState returns false and previous 4+2 stays!
+            var badFail = sb3.Em.New();
+            sb3.Em.Set(badFail, new LocalTransform { Position = new float3(3, 0, 0) });
+            sb3.Em.Set(badFail, new ObjectDataCD { objectID = ObjectID.Furnace });
+            sb3.Em.Set(badFail, new CraftingCD { craftingType = CraftingType.ProcessResources, outputSlotIndex = 2 });
+            bool failRes = AISmelt.TryReadBaseReportState(sb3.W, badFail, ObjectID.Furnace, new int2(3, 0), 2_185_000, out _);
+            bool keptAfterFail = AIShare.TryGetBaseStationReportState("station:Furnace@3,0", out var keptSt, out bool keptFresh)
+                && !keptFresh && keptSt.OutputN == 4 && keptSt.Coming == 2 && keptSt.StateMs == 2_002_000;
+            // Reload with new slots (6 bars, 0 ore): replaces previous state with 방금 읽음.
+            sb3.Slots[0] = default;
+            sb3.Slots[2] = Item(ObjectID.CopperBar, 6);
+            sb3.Em.GetBuffer<CraftingTimerSlotBuffer>(sb3.Furnace).Clear();
+            AISmelt.Clock = () => 2200;
+            AIBaseStationSync.BeginReportRead(AIShare.StationState);
+            bool reloadOk = AISmelt.TryReadBaseReportState(sb3.W, sb3.Furnace, ObjectID.Furnace, new int2(3, 0), 2_200_000, out var rsReload);
+            AIBaseStationSync.ApplyReportStates(AIShare.Board, AIShare.StationState, "base", new List<BoardStation> { rsReload }, AIShare.BaseOfHook, markFresh: true, existingOnly: true);
+            bool reloaded = AIShare.TryGetBaseStationReportState("station:Furnace@3,0", out var relSt, out bool relFresh)
+                && relFresh && relSt.OutputN == 6 && relSt.Coming == 0 && relSt.StateMs == 2_200_000;
+            Check(teamLineUnl.Contains("마지막 판독 3분 전") && recLineUnl.Contains("마지막 판독 3분 0초 전")
+                && v4Unl.Contains("\"key\":\"station:Furnace@3,0\",\"pending_item\":\"CopperBar\",\"pending\":2,\"out_item\":\"CopperBar\",\"out_now\":4,\"left_s\":7,\"done_est\":false,\"stalled\":false")
+                && !failRes && keptAfterFail && reloadOk && reloaded,
+                "B3-3. Unloaded base keeps 4+2 and StateMs without elapsed advancement, read failure keeps prior state, and reload replaces it");
+
+            // B3-4: Output-blocked (TinOre input + CopperBar output) and timer-hidden preserve quantities; outside-base keeps elapsed estimation; demolish clears state.
+            sb3.Slots[0] = Item(ObjectID.TinOre, 10);
+            sb3.Slots[2] = Item(ObjectID.CopperBar, 3);
+            AIBaseStationSync.BeginReportRead(AIShare.StationState);
+            bool blkOk = AISmelt.TryReadBaseReportState(sb3.W, sb3.Furnace, ObjectID.Furnace, new int2(3, 0), 2_210_000, out var rsBlk);
+            AIBaseStationSync.ApplyReportStates(AIShare.Board, AIShare.StationState, "base", new List<BoardStation> { rsBlk }, AIShare.BaseOfHook, markFresh: true, existingOnly: true);
+            var kBlk = AISmelt.KnownStations(sb3.W, sb3.Player);
+            var bfBlk = AISmelt.CaptureBaseFurnaceStates(kBlk);
+            var stRepBlk = AIShare.Board.ReportBaseFurnaceStations((x, y) => AIShare.BaseOfHook(x, y) != null, bfBlk);
+            var evalCopperBlk = AIShareClaims.EvaluateReportItemShare(null, AIShare.Board.ChestStockOf("CopperBar", (x, y) => AIShare.BaseOfHook(x, y) != null), stRepBlk, "Claude", "CopperBar", 2_210_000, smeltOrderOn: false, null, null, includeOutsideBase: false);
+            var evalTinBlk = AIShareClaims.EvaluateReportItemShare(null, AIShare.Board.ChestStockOf("TinBar", (x, y) => AIShare.BaseOfHook(x, y) != null), stRepBlk, "Claude", "TinBar", 2_210_000, smeltOrderOn: false, null, null, includeOutsideBase: false);
+            // Demolish (2 misses -> MarkGone) excludes furnace and rebuild does not reuse old state.
+            AIBaseStationSync.Apply(AIShare.Board, AIShare.StationState, "base", new List<BoardStation>(), true, (x, y) => true, AIShare.BaseOfHook, 2_220_000, settled: true);
+            AIBaseStationSync.Apply(AIShare.Board, AIShare.StationState, "base", new List<BoardStation>(), true, (x, y) => true, AIShare.BaseOfHook, 2_222_000, settled: true);
+            AIBaseStationSync.Apply(AIShare.Board, AIShare.StationState, "base", new List<BoardStation>(), true, (x, y) => true, AIShare.BaseOfHook, 2_224_000, settled: true);
+            AIBaseStationSync.Apply(AIShare.Board, AIShare.StationState, "base", new List<BoardStation>(), true, (x, y) => true, AIShare.BaseOfHook, 2_226_000, settled: true);
+            bool goneAfterDemolish = !AIShare.Board.Stations.ContainsKey("station:Furnace@3,0")
+                && !AIShare.TryGetBaseStationReportState("station:Furnace@3,0", out _, out _);
+            Check(blkOk && rsBlk.Blocked && rsBlk.OutputItem == "CopperBar" && rsBlk.OutputN == 3 && rsBlk.ComingItem == "TinBar" && rsBlk.Coming == 2
+                && evalCopperBlk.Valid && evalCopperBlk.Stock.StationNow == 3 && evalCopperBlk.Stock.StationComing == 0
+                && evalTinBlk.Valid && evalTinBlk.Stock.StationNow == 0 && evalTinBlk.Stock.StationComing == 2
+                && goneAfterDemolish,
+                "B3-4. Output-blocked base furnace separates CopperBar output vs TinBar coming in ReportBaseFurnaceStations+EvaluateReportItemShare, and confirmed demolition clears ReportState");
+
+            // P9B2-6: Execution path isolation on read failure (invalid outputSlotIndex with valid input slot, and missing buffer):
+            // Observe does NOT drop S.loads or trim Order lines; Known.live stays non-null and Candidates does NOT switch to offscreen walking;
+            // ReadView preserves valid input slot when only outputSlotIndex is invalid; KnownStations(reuseBaseFresh:true) reuses ReadDue snapshot without re-reading slots.
+            {
+                AIShare.Board.Clear();
+                AIShare.StationState.Clear();
+                AIShare.Order.Clear();
+                AIShare.Registry.Clear();
+                var sIso = new Scene(ore: 10);
+                const string fKey = "station:Furnace@3,0";
+                AIVision.Visible = true;
+                AIVision.VisibleAt = null;
+                AISmelt.Clock = () => 3000;
+                // Seed valid S.loads and SmeltOrderBook line through real put execution (moves 10 CopperOre into slot 0)
+                sIso.Goal("put", ObjectID.CopperBar, 2, fKey);
+                sIso.Run(sIso.Options().Single());
+                // Corrupt outputSlotIndex (out of bounds = 99) while input slot 0 still holds 10 CopperOre
+                sIso.Em.Set(sIso.Furnace, new CraftingCD { craftingType = CraftingType.ProcessResources, outputSlotIndex = 99 });
+                var partialView = AISmelt.ReadView(sIso.W, sIso.Furnace, ObjectID.Furnace, new int2(3, 0), 3000, out bool partialOk);
+                // Run Observe twice (enough to trigger ObserveEmpty 2-look trim if readOk were not isolated!)
+                AISmelt.Observe(sIso.W, sIso.Player, float3.zero, 3001);
+                AISmelt.Clock = () => 3005;
+                AISmelt.Observe(sIso.W, sIso.Player, float3.zero, 3005);
+                bool loadsKept = AISmelt.LoadAt(fKey)?.Expected == 2;
+                bool orderKept = AIShare.Order.LeftOf(AIAgent.Cur.Name, fKey, "CopperBar") == 2;
+                // Candidates with visible furnace whose read failed: Known.live stays non-null, returns empty candidates with "시설 칸을 읽지 못함" (NOT offscreen walk!)
+                AIGoals.Goal = new AIGoal { kind = GoalKind.Smelt, item = ObjectID.CopperBar, count = 2, mode = "put", where = fKey, whereExplicit = true, source = "llm:c#1" };
+                var kIso = AISmelt.KnownStations(sIso.W, sIso.Player);
+                var candsIso = AISmelt.Candidates(sIso.W, sIso.Player, new AIObservation());
+                bool liveKeptNoOffscreen = kIso.Exists(x => x.key == fKey && x.live != null && !x.live.readOk)
+                    && candsIso.Count == 0 && !AISmelt.ScriptWhy.Contains("갈 길 없음") && AISmelt.ScriptWhy.Contains("시설 칸을 읽지 못함");
+                // Single-read reuse in report: ReadDue puts 4 bars into StationState (fresh), then entity slots change to 9 bars;
+                // KnownStations(reuseBaseFresh:true) MUST reuse the 4-bar snapshot without re-reading the entity!
+                sIso.Em.Set(sIso.Furnace, new CraftingCD { craftingType = CraftingType.ProcessResources, outputSlotIndex = 2 });
+                sIso.Slots[0] = Item(ObjectID.CopperOre, 10);
+                sIso.Slots[2] = Item(ObjectID.CopperBar, 4);
+                AIBaseStationSync.Apply(AIShare.Board, AIShare.StationState, "base",
+                    new List<BoardStation> { new BoardStation { Key = fKey, Kind = "Furnace", X = 3, Y = 0, Process = true, SeenMs = 3_010_000 } },
+                    true, (x, y) => true, AIShare.BaseOfHook, 3_010_000, settled: true);
+                AIBaseStationSync.BeginReportRead(AIShare.StationState);
+                AISmelt.TryReadBaseReportState(sIso.W, sIso.Furnace, ObjectID.Furnace, new int2(3, 0), 3_010_000, out var rsFresh);
+                AIBaseStationSync.ApplyReportStates(AIShare.Board, AIShare.StationState, "base", new List<BoardStation> { rsFresh }, AIShare.BaseOfHook, markFresh: true, existingOnly: true);
+                // Mutate underlying entity buffer AFTER ReadDue to prove KnownStations(reuseBaseFresh:true) does NOT re-read slots!
+                sIso.Slots[2] = Item(ObjectID.CopperBar, 9);
+                var kReused = AISmelt.KnownStations(sIso.W, sIso.Player, record: true, reuseBaseFresh: true);
+                var stReused = AISmelt.CaptureStations(sIso.W, kReused, 3010);
+                var cdReused = AISmelt.CaptureCanDo(sIso.W, sIso.Player, kReused);
+                bool singleReadReused = kReused.Exists(x => x.key == fKey && x.baseState != null && x.baseState.OutputN == 4 && x.freshRead)
+                    && stReused.Exists(x => x.Key == fKey && x.OutNow == 4)
+                    && cdReused[0].Rows.First(r => r.Output == "CopperBar").InputRoom == AISmeltRules.OutputCap - 10;
+                Check(!partialOk && partialView.InputItem == "CopperOre" && partialView.InputN == 10
+                    && loadsKept && orderKept && liveKeptNoOffscreen && singleReadReused,
+                    $"P9B2-6. Failed slot read preserves input slot in ReadView, keeps Known.live/loads/order/candidates unchanged, and report reuses ReadDue snapshot without re-reading slots (partialOk={partialOk} in={partialView.InputItem}:{partialView.InputN} loads={loadsKept} order={orderKept} live={liveKeptNoOffscreen} why={AISmelt.ScriptWhy} reuse={singleReadReused})");
+            }
+
+            // B4-1: Real ECS base furnace read + SmeltOrderBook + AIShareClaims.ComputeReportSmeltUsable -> world_facts v4 usable (4+2, colleague 3+1 -> [1,1], Public -> [4,2], all colleague -> [0,0], unloaded parity, zero mutation).
+            AIShare.Board.Clear();
+            AIShare.StationState.Clear();
+            AIShare.Order.Clear();
+            AIShare.Registry.Clear();
+            sb3.Slots[0] = Item(ObjectID.CopperOre, 10);
+            sb3.Slots[2] = Item(ObjectID.CopperBar, 4);
+            sb3.Em.GetBuffer<CraftingTimerSlotBuffer>(sb3.Furnace).Clear();
+            sb3.Em.GetBuffer<CraftingTimerSlotBuffer>(sb3.Furnace).Add(new CraftingTimerSlotBuffer { timeLeftToCraft = 3f });
+            const long b4NowMs = 2_300_000L;
+            AISmelt.Clock = () => b4NowMs / 1000L;
+            AIBaseStationSync.Apply(AIShare.Board, AIShare.StationState, "base",
+                new List<BoardStation> { new BoardStation { Key = "station:Furnace@3,0", Kind = "Furnace", X = 3, Y = 0, Process = true, SeenMs = b4NowMs } },
+                true, (x, y) => true, AIShare.BaseOfHook, b4NowMs, settled: true);
+            AIBaseStationSync.BeginReportRead(AIShare.StationState);
+            bool b4ReadOk = AISmelt.TryReadBaseReportState(sb3.W, sb3.Furnace, ObjectID.Furnace, new int2(3, 0), b4NowMs, out var b4State);
+            AIBaseStationSync.ApplyReportStates(AIShare.Board, AIShare.StationState, "base", new List<BoardStation> { b4State }, AIShare.BaseOfHook, markFresh: true, existingOnly: true);
+            var b4Known = AISmelt.KnownStations(sb3.W, sb3.Player);
+            var b4StFacts = AISmelt.CaptureStations(sb3.W, b4Known, b4NowMs / 1000L);
+            AIShare.Registry.Publish(new SharePublish { Member = "Claude", Index = 0, Source = "llm:c#1" }, b4NowMs);
+            AIShare.Registry.Publish(new SharePublish { Member = "Gemini", Index = 1, Source = "llm:g#1" }, b4NowMs);
+            AIShare.Order.NotePut("Claude", "station:Furnace@3,0", "CopperBar", "CopperOre", 1, b4NowMs - 6000, per: 5);
+            AIShare.Order.NotePut("Gemini", "station:Furnace@3,0", "CopperBar", "CopperOre", 4, b4NowMs - 5000, per: 5);
+            var b4CSig = new SmeltOrderSignal { Member = "Claude" };
+            b4CSig.Holds.Add(SmeltOrderBook.KeyOf("station:Furnace@3,0", "CopperBar"));
+            AIShare.Order.Signals["Claude"] = b4CSig;
+            var b4Sig = new SmeltOrderSignal { Member = "Gemini" };
+            b4Sig.Holds.Add(SmeltOrderBook.KeyOf("station:Furnace@3,0", "CopperBar"));
+            AIShare.Order.Signals["Gemini"] = b4Sig;
+            Func<SmeltOrderEntry, SmeltLineState> b4StateOf = e => AIShare.Order.StateOf(e, m => AIShare.Registry.Get(m) != null);
+            var b4RepStations = AIShareClaims.StationsFromFacts(b4StFacts);
+            var b4Usable = AIShareClaims.ComputeReportSmeltUsable(
+                AIShare.Registry, null, b4RepStations, "Claude", b4NowMs, true, AIShare.Order, b4StateOf,
+                (k, o, p, on) => AISmelt.PeekTransitForReport(k, o, p, on, b4NowMs));
+            string b4Json = AIReportWorld.BridgeJson(new ReportWorldFacts { Unix = b4NowMs / 1000L, Smelt = new SmeltStateFacts { Stations = b4StFacts, Usable = b4Usable } }, x => x);
+            // B4-2 (B4-b + SmeltOrderOn OFF): PeekTransitForReport read-only & PutBackedOffForReport requires planTakes (never owns from load history alone)
+            AIShare.Order.Clear();
+            AIShare.Order.NotePut("Claude", "station:Furnace@3,0", "CopperBar", "CopperOre", 2, b4NowMs - 2000, per: 5);
+            var cSig = new SmeltOrderSignal { Member = "Claude" };
+            cSig.Holds.Add(SmeltOrderBook.KeyOf("station:Furnace@3,0", "CopperBar"));
+            AIShare.Order.Signals["Claude"] = cSig;
+            var uInProc = AIShareClaims.ComputeReportSmeltUsable(
+                AIShare.Registry, null, new List<ReportSmeltStation> { new ReportSmeltStation("station:Furnace@3,0", true, "", 0, "CopperBar", 1) },
+                "Claude", b4NowMs, true, AIShare.Order, b4StateOf, (k, o, p, on) => 1);
+            var offNoPlan = AISmelt.PutBackedOffForReport("station:Furnace@3,0", "CopperBar", 4, 2, 0, planTakes: false);
+            Check(b4ReadOk && b4Usable["CopperBar"].Out == 1 && b4Usable["CopperBar"].Pending == 1
+                && b4Json.Contains("\"usable\":{\"CopperBar\":[1,1]}")
+                && !AIShare.Board.Stations["station:Furnace@3,0"].StateKnown
+                && uInProc["CopperBar"].Out == 0 && uInProc["CopperBar"].Pending == 1
+                && !offNoPlan.mine && offNoPlan.left == 0,
+                "B4-1+2. Real ECS base read produces v4 smelt.usable [1,1] without mutating execution Stations, clamps in-process to physical pending, and PutBackedOffForReport ignores load without planTakes");
+        }
+        finally
+        {
+            AIAgent.Cur = origCur;
+            AIVision.Visible = true;
+            AIVision.VisibleAt = null;
+            AIShare.Board.Clear();
+            AIShare.StationState.Clear();
+            AIShare.Order.Clear();
+            AIShare.Registry.Clear();
+            AIShare.BaseOfHook = null;
         }
     }
 

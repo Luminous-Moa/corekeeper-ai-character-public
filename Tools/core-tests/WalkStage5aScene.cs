@@ -31,6 +31,13 @@ namespace ApproachScene
         Mushroom,
         Root,
         CookedSoup,
+        SalvageAndRepairStation,
+        UpgradeForge,
+    }
+
+    public static class AIPlayerSpikeMod
+    {
+        public static void LogError(string msg, Exception e = null) { }
     }
 
     public sealed class AIObservation
@@ -58,12 +65,20 @@ namespace ApproachScene
         public string key = "";
         public string kind = "";
         public int2 tile;
+        public bool digWall;
+        public string targetLabel = "";
+        public bool progress;
+        public List<int2> digEdgeOk;
     }
 
     public sealed class TunnelPlan
     {
         public readonly List<int2> path = new List<int2>();
         public readonly List<int2> walls = new List<int2>();
+        public bool partial, ShutLeg, noCloser, FrontAtEdge, nearFront;
+        public string frontWords = "";
+        public float EstimatedSeconds = 3f;
+        public string BlockSummary() => walls.Count + "개";
         public TunnelPlan(int steps = 5, int wallCount = 0)
         {
             for (int i = 0; i < steps; i++) path.Add(new int2(i, 0));
@@ -100,6 +115,7 @@ namespace ApproachScene
 
     public static class AIGoals
     {
+        public static int GoalRevision = 1;
         public static int HaveTotal;
         public static long GotCount;
         public sealed class HaveSnap { public int Total; }
@@ -136,6 +152,7 @@ namespace ApproachScene
         {
             public ObjectID id;
             public int2 tile;
+            public long seenUnix;
         }
         public static readonly List<Station> Remembered = new List<Station>();
         public static List<Station> RememberedStations(float3 pos) => new List<Station>(Remembered);
@@ -144,28 +161,30 @@ namespace ApproachScene
     public static class AIApproach
     {
         public static readonly Dictionary<int2, TunnelPlan> Routes = new Dictionary<int2, TunnelPlan>();
+        public static readonly Dictionary<int2, TunnelPlan> WalkOnlyRoutes = new Dictionary<int2, TunnelPlan>();
         public static readonly Dictionary<int2, string> Why = new Dictionary<int2, string>();
-        public static TunnelPlan FirstCached(World w, Entity p, IList<int2> stands, out int2 stand, out string why)
+        public static TunnelPlan FirstCached(World w, Entity p, IList<int2> stands, out int2 stand, out string why, bool walkOnly = false)
         {
-            stand = default;
-            why = "길 없음";
-            if (stands == null) return null;
-            for (int i = 0; i < stands.Count; i++)
-            {
-                if (Routes.TryGetValue(stands[i], out var plan) && plan != null)
+            var map = walkOnly ? WalkOnlyRoutes : Routes;
+            return AIApproachSearch.FirstOfThree<int2, TunnelPlan>(
+                stands ?? Array.Empty<int2>(),
+                (int2 tile, out string note) =>
                 {
-                    stand = stands[i];
-                    why = "";
-                    return plan;
-                }
-                if (Why.TryGetValue(stands[i], out var wmsg)) why = wmsg;
-            }
-            return null;
+                    if (map.TryGetValue(tile, out var plan) && plan != null) { note = ""; return plan; }
+                    note = Why.TryGetValue(tile, out var wmsg) ? wmsg : "길 없음";
+                    return null;
+                },
+                out stand, out why,
+                AIBrain.CanUseApproachPlan,
+                AIBrain.ApproachRouteRejectWhy);
         }
+        public static AICandidate WalkCandidate(int2 stand, string label, bool progress, WalkTargetKind walkTarget = WalkTargetKind.None)
+            => new AICandidate { kind = "dig", key = $"dig:{stand.x},{stand.y}", tile = stand, targetLabel = label, progress = progress };
     }
 
     public static class AIBrain
     {
+        public static AIGoal Goal = new AIGoal();
         public static readonly Dictionary<int2, TunnelPlan> Plans = new Dictionary<int2, TunnelPlan>();
         public static TunnelPlan PlanC(World w, Entity p, int2 tile, out string why, bool walkOnly = false)
         {
@@ -177,6 +196,10 @@ namespace ApproachScene
             why = "길 없음";
             return null;
         }
+        public static bool CanUseApproachPlan(TunnelPlan plan)
+            => plan != null && AIDestApproachRules.CanUseApproachRoute(true, plan.partial, plan.ShutLeg, plan.noCloser, plan.FrontAtEdge, plan.nearFront);
+        public static string ApproachRouteRejectWhy(TunnelPlan plan, string fallbackWhy)
+            => AIDestApproachRules.FormatRouteRejectWhy(plan != null, plan != null && plan.noCloser, plan != null && plan.ShutLeg, plan?.frontWords, fallbackWhy);
     }
 
     public static class AIChestStock
@@ -347,7 +370,10 @@ namespace ApproachScene
         private static List<(ObjectID id, int need, int have)> Materials(World w, Entity p, ObjectID item, int calls)
             => MaterialsMap.TryGetValue(item, out var l) ? l : new List<(ObjectID, int, int)>();
         private static string ShareDrawShortAt(int2 tile, List<(string item, int need, int bag, int chests)> counted) => ShareDrawShortMsg;
-        public static List<int2> StandTilesFor(World w, Entity p, AIMemory.Station s) => new List<int2> { s.tile + new int2(1, 0) };
+        public const float StationRange = 2.5f;
+        public static Func<AIMemory.Station, List<int2>> StandTilesForFn;
+        public static List<int2> StandTilesFor(World w, Entity p, AIMemory.Station s)
+            => StandTilesForFn != null ? StandTilesForFn(s) : new List<int2> { s.tile + new int2(1, 0) };
         internal static List<AIMemory.Station> KnownMemoryAndBaseStations(float3 pos) => AIMemory.RememberedStations(pos);
         private static ObjectID StationFor(World w, Entity p, ObjectID item) => ObjectID.None;
     }
@@ -444,8 +470,12 @@ namespace ApproachScene
             public string FullWhy = "", FullKey = "";
             public int FullFilled;
             public readonly AreaMem Area = new AreaMem();
+            public PlaceNoChoiceFact LastWhy = PlaceNoChoiceFact.Empty;
+            public bool LastWhyNoWay;
+            public string RouteFact = "";
         }
 
+        private const string RouteKey = "route";
         public static State S = new State();
         public static PlaceTarget CurrentTarget;
         public static bool BoundaryFlag;
@@ -465,6 +495,59 @@ namespace ApproachScene
         private static bool CountsIn(PlaceTarget t, ObjectID item, int2 at) => true;
         private static Dictionary<int2, string> RememberedObjects() => new Dictionary<int2, string>();
         private static bool WouldChestSkipReadOnly(World w, Entity p, AIGoal g, PlaceTarget t) => false;
+        private static void LogChanged(string key, string msg) { }
+        private static List<(int2 t, int2 w)> DigEdge(TunnelPlan p) => new List<(int2, int2)>();
+        private static string EdgeText(TunnelPlan p, List<(int2 t, int2 w)> edge) => "";
+        private static string DoorsOn(TunnelPlan p) => null;
+        public static void TestGo(World w, Entity p, string curKey, PlaceTarget t, string purpose, List<AICandidate> res, int maxTries = 3, string failFact = null)
+            => Go(w, p, curKey, t, purpose, res, maxTries, failFact);
+    }
+
+    public static partial class AIMaintenance
+    {
+        public sealed class PendingStub { public bool Upgraded; }
+        public sealed class RepairGoalStub { public bool IsCompleted; public int GoalRev; public string PinnedWhere = ""; }
+        public sealed class SalvageReqStub { public string Where = ""; }
+        public sealed class SalvageStub { public bool PutConfirmed; public string PostedKind = ""; public SalvageReqStub Request = new SalvageReqStub(); }
+        public sealed class State
+        {
+            public PendingStub Pending;
+            public RepairGoalStub RepairGoal;
+            public SalvageStub Salvage;
+        }
+
+        public static readonly List<(string where, ObjectID id, int2 tile, Entity visibleEntity, bool inView, long seenUnix)> KnownList
+            = new List<(string, ObjectID, int2, Entity, bool, long)>();
+        public static State CurrentState = new State();
+        public static bool PreCheckOk = true;
+        public static int MutationCount;
+
+        internal static bool PreCheckGoalAction(
+            World world, Entity player, AIGoal g,
+            out StepWhy blockKind, out string blockWhy, out List<string> relatedItems,
+            out bool postedWaiting, out bool upgradePendingHold, out string upgradePendingItem,
+            out bool allSkippedFull, out bool readFailed, out int readFailCount,
+            out bool unconfirmedLimit, bool countReadFailure = true)
+        {
+            if (countReadFailure) MutationCount++;
+            blockKind = StepWhy.None; blockWhy = ""; relatedItems = null;
+            postedWaiting = false; upgradePendingHold = false; upgradePendingItem = "";
+            allSkippedFull = false; readFailed = false; readFailCount = 0; unconfirmedLimit = false;
+            return PreCheckOk;
+        }
+        private static State Sync(World w, Entity p) => CurrentState;
+        private static bool SameOriginalGoal(PendingStub p) => false;
+        private static object SalvageGoal() => null;
+        private static object EndedFor(State s, object g) => null;
+        private static List<(string where, ObjectID id, int2 tile, Entity visibleEntity, bool inView, long seenUnix)> KnownStationsFor(World w, Entity p, string mode)
+            => new List<(string, ObjectID, int2, Entity, bool, long)>(KnownList);
+        private static ObjectID Facility(string mode) => mode == "upgrade" ? ObjectID.UpgradeForge : ObjectID.SalvageAndRepairStation;
+        public static void TestBuildStationOptions(World w, Entity p, float3 pos,
+            List<(string where, ObjectID id, int2 tile, Entity visibleEntity, bool inView, long seenUnix)> known,
+            Func<string, bool> isExhausted,
+            List<MaintStationOption> options,
+            List<(int2 stand, TunnelPlan route, string routeWhy)> routes)
+            => BuildStationOptions(w, p, pos, known, isExhausted, null, options, routes);
     }
 
     public static partial class AICook
@@ -508,12 +591,15 @@ namespace ApproachScene
             AIBody.PosValue = float3.zero;
             AIBody.Bag.Clear();
             AIVision.CanSeeFn = null;
+            AIGoals.GoalRevision = 1;
             AIGoals.HaveTotal = 0;
             AIGoals.GotCount = 0;
             AILife.Satisfied = false;
             AIMemory.Remembered.Clear();
             AIApproach.Routes.Clear();
+            AIApproach.WalkOnlyRoutes.Clear();
             AIApproach.Why.Clear();
+            AIBrain.Goal = new AIGoal();
             AIBrain.Plans.Clear();
             AIChestStock.NearFn = null;
             AIBase.Known.Clear();
@@ -541,6 +627,11 @@ namespace ApproachScene
             AICraft.MaterialsMap.Clear();
             AICraft.CanActVisible = true;
             AICraft.ShareDrawShortMsg = null;
+            AICraft.StandTilesForFn = null;
+            AIMaintenance.KnownList.Clear();
+            AIMaintenance.CurrentState = new AIMaintenance.State();
+            AIMaintenance.PreCheckOk = true;
+            AIMaintenance.MutationCount = 0;
             AIBasePlan.Boundary = null;
             AIBasePlanPlace.NextProbe = default;
             AIPlaceSpot.Immediate.Clear();

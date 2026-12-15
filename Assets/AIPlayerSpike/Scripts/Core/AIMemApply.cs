@@ -879,7 +879,7 @@ WHERE catalog_id = ?1", id, conflicts ?? "[]");
         }
         if (!c.Activate) return;
         string prev = _c.Scalar("SELECT active_catalog FROM database_meta WHERE id = 1");
-        if (prev == id) return;
+        if (prev == id && _c.Scalar("SELECT game_version FROM catalog_activations ORDER BY committed_sequence DESC LIMIT 1") == c.GameVersion) return;
         if (_c.ScalarLong("SELECT complete FROM catalog_versions WHERE catalog_id = ?", 0, id) != 1) throw new AIMemInvalid("catalog " + id + " is not complete: not activated");
         _c.Run("INSERT INTO catalog_activations(committed_sequence, catalog_id, previous, game_version, activated_utc) VALUES(?,?,?,?,?)", _seq, id, prev, c.GameVersion, _now);
         _c.Run("UPDATE database_meta SET active_catalog = ? WHERE id = 1", id);

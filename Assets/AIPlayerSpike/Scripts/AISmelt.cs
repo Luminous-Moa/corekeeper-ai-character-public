@@ -321,34 +321,10 @@ public static partial class AISmelt
     }
 
     // ------------------------------------------------------------------ stations in view / known
-    public sealed class Seen { public Entity entity; public ObjectID id; public int2 tile; public float dist; public SmeltView view; }
+    public sealed class Seen { public Entity entity; public ObjectID id; public int2 tile; public float dist; public SmeltView view; public bool readOk = true; public BoardStation baseState; }
     public static string KeyOf(ObjectID id, int2 t) => AIPlaces.ObjectId("station", id.ToString(), t.x, t.y);
-    private static SmeltView Read(World server, Entity e, ObjectID id, int2 tile, long now)
-    {
-        var em = server.EntityManager;
-        long wall = NowMs;   // 공용 게시 틈 (fix.md 제안 2): the look's ms (a moved test clock: its second)
-        var v = new SmeltView { Key = KeyOf(id, tile), Station = id.ToString(), SeenUnix = now, Visible = true, SeenMs = Math.Abs(wall / 1000 - now) <= 1 ? wall : now * 1000 };
-        if (!em.HasBuffer<ContainedObjectsBuffer>(e)) return v;
-        var buf = em.GetBuffer<ContainedObjectsBuffer>(e, true);
-        int outIdx = em.GetComponentData<CraftingCD>(e).outputSlotIndex;
-        if (buf.Length > 0 && buf[0].objectID != ObjectID.None) { v.InputItem = buf[0].objectID.ToString(); v.InputN = buf[0].amount; }
-        if (outIdx >= 0 && outIdx < buf.Length && buf[outIdx].objectID != ObjectID.None) { v.OutputItem = buf[outIdx].objectID.ToString(); v.OutputN = buf[outIdx].amount; }
-        if (em.HasBuffer<CraftingTimerSlotBuffer>(e))
-        {
-            var tb = em.GetBuffer<CraftingTimerSlotBuffer>(e, true);
-            for (int i = 0; i < tb.Length; i++) if (tb[i].timeLeftToCraft > 0f) { v.TimerLeft = tb[i].timeLeftToCraft; break; }
-        }
-        // 검수 R2 (k1w2 2094~2113: a furnace processing 12 read as '입력 빈 칸·가공 중 아님' by two members): a running timer with an empty slot 0
-        // is a read that contradicts itself — the slots are logged once per state so the next live run shows where the material is
-        if (v.TimerLeft > 0f && v.InputN <= 0)
-        {
-            var sb = new System.Text.StringBuilder();
-            for (int i = 0; i < buf.Length; i++) sb.Append(i == 0 ? "" : ", ").Append(i).Append(':').Append(buf[i].objectID).Append('x').Append(buf[i].amount);
-            LogOnce($"read {v.Key}: the timer runs but slot 0 is empty (output slot {outIdx}); slots [{sb}]");   // once per slot state (no timer value: not a line a second)
-        }
-        return v;
-    }
-    public static List<Seen> InView(World server, Entity player, bool record = true)
+
+    public static List<Seen> InView(World server, Entity player, bool record = true, bool reuseBaseFresh = false)
     {
         var res = new List<Seen>();
         var em = server.EntityManager;
@@ -363,41 +339,64 @@ public static partial class AISmelt
                 float3 p = em.GetComponentData<LocalTransform>(e).Position;
                 if (!AIVision.CanSee(me, p.xz)) continue;
                 var id = em.GetComponentData<ObjectDataCD>(e).objectID; var t = AIBody.TileOf(p);
-                var seen = new Seen { entity = e, id = id, tile = t, dist = math.distance(me.xz, p.xz), view = Read(server, e, id, t, now) };
-                if (record)
-                {
-                    S.seen[seen.view.Key] = seen.view;   // the last observation (what is said once it is out of view)
-                    AISmeltRules.Watch(WatchOf(seen.view.Key), seen.view, now);   // 검수 고칠 것 2: is it getting on
-                }
-                res.Add(seen);
+                res.Add(ReadSeenInView(server, e, id, t, math.distance(me.xz, p.xz), now, record, reuseBaseFresh));
             }
         }
         res.Sort((a, b) => a.dist.CompareTo(b.dist));
         return res;
     }
-    // Known stations (in view, or remembered by AIMemory and out of view): key, kind, tile, view (now, or last seen).
-    public sealed class Known { public string key; public ObjectID id; public int2 tile; public Seen live; public SmeltView view; public long seenUnix; }
-    public static List<Known> KnownStations(World server, Entity player, bool record = true)
+    // Known stations (in view, remembered by AIMemory, or synced on the base board): key, kind, tile, view, and shared base report state.
+    public sealed class Known { public string key; public ObjectID id; public int2 tile; public Seen live; public SmeltView view; public long seenUnix; public bool inBase; public BoardStation baseState; public bool freshRead; }
+    public static List<Known> KnownStations(World server, Entity player, bool record = true, bool reuseBaseFresh = false)
     {
         var res = new List<Known>(); var keys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var s in InView(server, player, record)) { keys.Add(s.view.Key); res.Add(new Known { key = s.view.Key, id = s.id, tile = s.tile, live = s, view = s.view, seenUnix = s.view.SeenUnix }); }
+        var inView = InView(server, player, record, reuseBaseFresh);
+        var baseBoard = AIShare.BaseBoardStations(s => s.Process);
+        var baseKeys = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < baseBoard.Count; i++) if (baseBoard[i] != null && !string.IsNullOrEmpty(baseBoard[i].Key)) baseKeys.Add(baseBoard[i].Key);
+
+        foreach (var s in inView)
+        {
+            keys.Add(s.view.Key);
+            bool inBase = baseKeys.Contains(s.view.Key);
+            BoardStation baseState = s.baseState; bool freshRead = false;
+            if (inBase)
+            {
+                if (s.readOk) { if (baseState == null) baseState = BuildBaseReportState(server, s.id, s.tile, s.view, s.view.SeenMs > 0 ? s.view.SeenMs : s.view.SeenUnix * 1000L); freshRead = baseState != null; }
+                else AIShare.TryGetBaseStationReportState(s.view.Key, out baseState, out freshRead);
+            }
+            SmeltView view; long seenUnix;
+            if (s.readOk) { view = s.view; seenUnix = baseState != null ? baseState.StateMs / 1000L : s.view.SeenUnix; }
+            else
+            {
+                S.seen.TryGetValue(s.view.Key, out var last);
+                if (last != null) { last = last.Copy(); last.Visible = false; }
+                view = inBase ? null : last;
+                seenUnix = baseState != null ? baseState.StateMs / 1000L : (last?.SeenUnix ?? s.view.SeenUnix);
+            }
+            res.Add(new Known { key = s.view.Key, id = s.id, tile = s.tile, live = s, view = view, seenUnix = seenUnix, inBase = inBase, baseState = baseState, freshRead = freshRead });
+        }
         float3 pos = AIBody.Pos(server, player);
         foreach (var m in AIMemory.RememberedStations(pos))
         {
             if (!IsProcessStation(server, m.id)) continue;
             string k = KeyOf(m.id, m.tile);
             if (AIShare.IsBaseGone(k, m.seenUnix) || !keys.Add(k)) continue;
+            bool inBase = baseKeys.Contains(k);
+            BoardStation baseState = null; bool freshRead = false;
+            if (inBase) AIShare.TryGetBaseStationReportState(k, out baseState, out freshRead);
             S.seen.TryGetValue(k, out var last);
             if (last != null) { last = last.Copy(); last.Visible = false; }
-            res.Add(new Known { key = k, id = m.id, tile = m.tile, view = last, seenUnix = last?.SeenUnix ?? m.seenUnix });
+            res.Add(new Known { key = k, id = m.id, tile = m.tile, view = last, seenUnix = baseState != null ? baseState.StateMs / 1000L : (last?.SeenUnix ?? m.seenUnix), inBase = inBase, baseState = baseState, freshRead = freshRead });
         }
         var board = new List<Known>();
-        foreach (var b in AIShare.BaseBoardStations(s => s.Process))
+        foreach (var b in baseBoard)
         {
-            if (!keys.Add(b.Key) || !Enum.TryParse(b.Kind, out ObjectID bid) || !IsProcessStation(server, bid)) continue;
+            if (b == null || !keys.Add(b.Key) || !Enum.TryParse(b.Kind, out ObjectID bid) || !IsProcessStation(server, bid)) continue;
+            AIShare.TryGetBaseStationReportState(b.Key, out var baseState, out bool freshRead);
             S.seen.TryGetValue(b.Key, out var last);
             if (last != null) { last = last.Copy(); last.Visible = false; }
-            board.Add(new Known { key = b.Key, id = bid, tile = new int2(b.X, b.Y), view = last, seenUnix = last?.SeenUnix ?? b.SeenMs / 1000 });
+            board.Add(new Known { key = b.Key, id = bid, tile = new int2(b.X, b.Y), view = last, seenUnix = baseState != null ? baseState.StateMs / 1000L : (last?.SeenUnix ?? b.SeenMs / 1000), inBase = true, baseState = baseState, freshRead = freshRead });
         }
         board.Sort((a, b) => math.distancesq(pos.xz, (float2)a.tile).CompareTo(math.distancesq(pos.xz, (float2)b.tile)));
         res.AddRange(board);
@@ -483,14 +482,16 @@ public static partial class AISmelt
     {
         var s = S;
         var live = new Dictionary<string, Seen>(StringComparer.Ordinal);
-        foreach (var x in InView(server, player)) { live[x.view.Key] = x; s.seen[x.view.Key] = x.view; }
-        OrderObserve(live);
+        var readable = new Dictionary<string, Seen>(StringComparer.Ordinal);
+        foreach (var x in InView(server, player)) { live[x.view.Key] = x; if (x.readOk) { readable[x.view.Key] = x; s.seen[x.view.Key] = x.view; } }
+        OrderObserve(readable);
         OrderLogFlush();   // 고침 2: a held order log line said once the pace allows
         foreach (var l in new List<SmeltLoad>(s.loads.Values))
         {
             if (live.TryGetValue(l.Key, out var x))
             {
                 s.goneSeen.Remove(l.Key);
+                if (!x.readOk) continue;
                 if (AISmeltRules.LoadOver(x.view, l))
                 {
                     // 검수 R2: said (it was silent) — a record ended before its expected end shows a look that missed the material
@@ -614,9 +615,7 @@ public static partial class AISmelt
         S.why = b.End == SmeltBackEnd.PickupWait ? $"{k.key}의 내 {output} 몫 {b.F.Moved}개 중 {b.F.Bag}개는 남이 꺼내 가방에 들고 있음 — 공용 상자에 맡기기를 기다림"
             : $"{k.key}의 내 {output} 몫 {b.F.Moved}개가 옮겨졌는데 상자·가방에서 아직 보이지 않음 — 게시판이 늦을 수 있어 잠깐 더 봄";
         cand = new AICandidate { kind = "smeltwait", key = $"smeltwait:pickupwait:{x.Station.Index}:{x.Station.Version}", entity = x.Station, tile = k.tile, waitSeconds = sec, progress = true,
-            smelt = new Selection { Station = x.Station, Key = k.key, Mode = SmeltOrderWait.Pickup, Output = output, OutputSlot = x.OutputSlot, GoalRevision = x.GoalRevision, GoalKey = x.GoalKey },
-            desc = b.End == SmeltBackEnd.PickupWait ? $"시설 곁에서 기다리기 — {S.why}(최대 {SmeltOrderWait.HoldMs / 1000}초, 그 뒤 상자·가방 몫을 꺼내는 단계를 넣고 이 단계는 끝남). 이번 선택은 {sec}초."
-                : $"시설 곁에서 기다리기 — {S.why}(약 {SmeltOrderBack.LostHoldMs / 1000.0:0.#}초 더 보이지 않으면 '옮겨진 뒤 행방 모름'으로 이 단계는 끝남). 이번 선택은 {sec}초." };   // 고침 2 (review-impl-2 하-4): the Unsure wait says its own end
+            smelt = new Selection { Station = x.Station, Key = k.key, Mode = SmeltOrderWait.Pickup, Output = output, OutputSlot = x.OutputSlot, GoalRevision = x.GoalRevision, GoalKey = x.GoalKey } };
         return true;
     }
     private static string PickWaitStale(SmeltView v, Selection x)
@@ -652,8 +651,7 @@ public static partial class AISmelt
             var who = new List<string>(); foreach (var r in a.Rows) if (r.State == SmeltLineState.Here && !r.Mine && r.Now > 0 && !who.Contains(r.E.Member)) who.Add(r.E.Member);
             s.why = $"{k.key} 출력의 {v.OutputItem} {a.HereNow}개는 곁에서 꺼내는 {string.Join("·", who)}의 먼저 넣은 몫 — 비우기 전에 기다림";
             cand = new AICandidate { kind = "smeltwait", key = $"smeltwait:herewait:{x.Station.Index}:{x.Station.Version}", entity = x.Station, tile = k.tile, waitSeconds = sec, progress = true,
-                smelt = new Selection { Station = x.Station, Key = k.key, Mode = SmeltOrderWait.Here, Output = v.OutputItem, OutputSlot = outIdx, GoalRevision = x.GoalRevision, GoalKey = x.GoalKey },
-                desc = $"시설 곁에서 기다리기 — {s.why}(곁에서 꺼내는 중이라 최대 {SmeltOrderWait.HoldMs / 1000}초, 그 뒤 공용 상자로 옮겨 비움). 이번 선택은 {sec}초." };
+                smelt = new Selection { Station = x.Station, Key = k.key, Mode = SmeltOrderWait.Here, Output = v.OutputItem, OutputSlot = outIdx, GoalRevision = x.GoalRevision, GoalKey = x.GoalKey } };
             return true;
         }
         catch (Exception e) { AIPlayerSpikeMod.LogError("smelt: herewait failed (cleared as before)", e); return false; }
@@ -1506,8 +1504,7 @@ public static partial class AISmelt
                     if (confirmedShort) { s.why = shortWhy; return res; }
                     if (plan == null) { s.why = $"{k.key}로 갈 길 없음({why})"; s.whyNoWay = true; return res; }
                     s.activeStationKey = k.key;
-                    string last = k.view == null ? $"{k.key}: 칸 상태를 본 적 없음" : AISmeltRules.StateText(k.view, StateRecipe(w, k, g), LoadAt(k.key), Now);
-                    res.Add(AIApproach.WalkCandidate(st, "자동 가공 시설", true, $"시설로 가기 — {last}. 아는 길 {plan.path.Count}칸, 예상 약 {plan.EstimatedSeconds:F0}초. 도착 뒤 {(g.mode == "put" ? "넣기" : "꺼내기")}를 다시 고름."));
+                    res.Add(AIApproach.WalkCandidate(st, "자동 가공 시설", true));
                     return res;
                 }
             }
@@ -1555,8 +1552,7 @@ public static partial class AISmelt
             {
                 s.why = $"{k.key}에 보낸 {(sent.Mode == "put" ? "레시피 버튼" : "꺼내기")} 요청이 아직 확인되지 않음";
                 res.Add(new AICandidate { kind = "smeltwait", key = $"smeltwait:confirm:{x.Station.Index}:{x.Station.Version}", entity = x.Station, tile = k.tile, waitSeconds = 2, progress = true,
-                    smelt = new Selection { Station = x.Station, Key = k.key, Mode = "confirm", OutputSlot = outIdx, GoalRevision = x.GoalRevision, GoalKey = x.GoalKey },
-                    desc = AISmeltRules.ConfirmWaitLabel(sent.Mode == "put" ? $"레시피 버튼({sent.Recipe?.Input} {sent.Want}개)" : $"꺼내기({sent.Output} {sent.Want}개)", k.key, ago) + " 이번 선택은 2초." });
+                    smelt = new Selection { Station = x.Station, Key = k.key, Mode = "confirm", OutputSlot = outIdx, GoalRevision = x.GoalRevision, GoalKey = x.GoalKey } });
                 return res;
             }
         }
@@ -1603,8 +1599,7 @@ public static partial class AISmelt
             if (n <= 0) { s.why = depFirst; return res; }
             x.Recipe = r; x.Output = r.Output; x.RecipeIndex = idx; x.Presses = AISmeltRules.Presses(n); x.Amount = n * r.PerOutput;
             var after = v.Copy(); after.InputItem = r.Input; after.InputN += x.Amount;
-            res.Add(new AICandidate { kind = "smelt", actionMode = "put", key = $"smelt:put:{x.Station.Index}:{x.Station.Version}:{idx}:{n}", entity = x.Station, tile = k.tile, itemId = mat, itemCount = x.Amount, progress = true, smelt = x,
-                desc = AISmeltRules.PutLabel(r, x.Amount, AISmeltRules.Remaining(after, r), k.key, bag, chests) + $" 이번 단계 넣음 {put}/{(long)g.count * r.PerOutput}개." });
+            res.Add(new AICandidate { kind = "smelt", actionMode = "put", key = $"smelt:put:{x.Station.Index}:{x.Station.Version}:{idx}:{n}", entity = x.Station, tile = k.tile, itemId = mat, itemCount = x.Amount, progress = true, smelt = x });
             return res;
         }
         // take (shared: whoever put the material)
@@ -1624,8 +1619,7 @@ public static partial class AISmelt
         {
             x.Amount = amount;
             if (ts != null) { x.Mine = ts.Split.Mine; x.DepChest = ts.DepChest; x.OthersBacked = ts.OthersNow; }
-            res.Add(new AICandidate { kind = "smelt", actionMode = "take", key = $"smelt:take:{x.Station.Index}:{x.Station.Version}:{amount}", entity = x.Station, tile = k.tile, itemId = Id(output), itemCount = amount, progress = true, smelt = x,
-                desc = AISmeltRules.TakeLabel(output, amount, k.key) + $" 이번 단계 꺼냄 {got}{(g.count > 0 ? "/" + g.count : "")}개." + (ts != null ? SplitText(ts.Split, ts.DepChest) : "") });
+            res.Add(new AICandidate { kind = "smelt", actionMode = "take", key = $"smelt:take:{x.Station.Index}:{x.Station.Version}:{amount}", entity = x.Station, tile = k.tile, itemId = Id(output), itemCount = amount, progress = true, smelt = x });
         }
         else
         {
@@ -1658,14 +1652,12 @@ public static partial class AISmelt
                 string stall = AISmeltRules.StallText(stallFact);
                 s.why = s.why == "" ? stall : s.why + "; " + stall;
                 if (s.stallSaid.Add(k.key)) { s.stallReport = stallFact; AIPlayerSpikeMod.Log($"SMELT: take {output} at {k.key}: no progress for {still}s — {stall}"); }
-                res.Add(new AICandidate { kind = "smeltwait", key = $"smeltwait:{x.Station.Index}:{x.Station.Version}", entity = x.Station, tile = k.tile, waitSeconds = sec, progress = false, smelt = x,
-                    desc = AISmeltRules.StalledWaitLabel(stall) + $" 이번 선택은 {sec}초." });
+                res.Add(new AICandidate { kind = "smeltwait", key = $"smeltwait:{x.Station.Index}:{x.Station.Version}", entity = x.Station, tile = k.tile, waitSeconds = sec, progress = false, smelt = x });
             }
             else
             {
                 if (s.stallSaid.Remove(k.key)) { s.stallReport = null; AIPlayerSpikeMod.Log($"SMELT: {k.key} is getting on again"); }
-                res.Add(new AICandidate { kind = "smeltwait", key = $"smeltwait:{x.Station.Index}:{x.Station.Version}", entity = x.Station, tile = k.tile, waitSeconds = sec, progress = true, smelt = x,
-                    desc = AISmeltRules.WaitLabel(output, coming, left, k.key) + $" 이번 선택은 {sec}초." });
+                res.Add(new AICandidate { kind = "smeltwait", key = $"smeltwait:{x.Station.Index}:{x.Station.Version}", entity = x.Station, tile = k.tile, waitSeconds = sec, progress = true, smelt = x });
             }
         }
         if (res.Count == 0 && s.why == "") s.why = $"출력에 {output} 없음";
@@ -1745,8 +1737,7 @@ public static partial class AISmelt
         x.Mine = -1;
         try { AIShare.BackedAt(x.Output, k.key, out int myNow, out _, out _, out _); x.Mine = Math.Max(0, myNow); }
         catch (Exception e) { AIPlayerSpikeMod.LogError("smelt: clear share read failed (nothing owed)", e); x.Mine = -1; }
-        return new AICandidate { kind = "smelt", actionMode = "clear", key = $"smelt:clear:{x.Station.Index}:{x.Station.Version}:{slot}:{x.Amount}", entity = x.Station, tile = k.tile, itemId = it.objectID, itemCount = x.Amount, progress = true, smelt = x,
-            desc = AISmeltRules.ClearLabel(x.Output, x.Amount, slotWord, k.key, why) };
+        return new AICandidate { kind = "smelt", actionMode = "clear", key = $"smelt:clear:{x.Station.Index}:{x.Station.Version}:{slot}:{x.Amount}", entity = x.Station, tile = k.tile, itemId = it.objectID, itemCount = x.Amount, progress = true, smelt = x };
     }
 
     public static string Stale(World w, Entity p, AICandidate c)

@@ -5,8 +5,8 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { mkTemp } from '../../test-tmp.mjs';
 import { execFileSync } from 'node:child_process';
 import { syntaxOf, dualcheck, delcheck, buildCs } from '../dualcheck.mjs';
 
@@ -42,7 +42,7 @@ let base, good;
 
 before(() => {
   buildCs();
-  G = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-dual-'));
+  G = mkTemp('pc-dual-');
   git('init', '-q');
   base = commit({ 'AIPlanner.cs': PLANNER }, 'base');
   good = commit({ 'AIPlanner.cs': NEWPLANNER, 'AIReportDual.cs': OLD() }, 'dual render');

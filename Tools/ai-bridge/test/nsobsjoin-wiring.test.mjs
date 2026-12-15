@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { findGame } from '../memgraph.mjs';
@@ -56,7 +57,7 @@ export default async function (member, brief, turn, sec) {
 }`);
 fs.writeFileSync(path.join(T, 'config.json'), JSON.stringify({ aiPlayers: AIP, kgData: KG }));
 
-const PORT = 8397;
+const PORT = await new Promise((res, rej) => { const s = net.createServer(); s.unref(); s.on('error', rej); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 let child = null, outText = '';
 async function start() {
   outText = '';
@@ -85,7 +86,7 @@ const OBS = path.join(LOGS, 'nonspeech-observe.jsonl'), PLAN = path.join(LOGS, '
 const MARK_OBS = path.join(LOGS, 'nonspeech-observe.off'), MARK_LJ = path.join(LOGS, 'last-join-orders.off');
 const mark = (f, on) => { if (on) fs.rmSync(f, { force: true }); else fs.writeFileSync(f, ''); };
 // periodic, no host order in the report: the instruction is only in the memory (and in the hint block while it is on)
-const report = () => s015Report({ trigger: 'periodic', host_order: null, host_orders_open: [] });
+const report = () => s015Report({ wake: { trigger: 'periodic' }, state: { work: { host_orders: [] } } });
 const prevItem = (l) => l?.scenes?.find((s) => s.scene === 'c')?.items?.find((x) => x.id === 'c1' && x.session === 'prev' && String(x.key || '').includes('돌 30개'));
 const HINT = '지난 접속에서 못 끝낸 호스트 지시';
 

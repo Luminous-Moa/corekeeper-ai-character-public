@@ -182,7 +182,8 @@ public static class NlChatTests
         changes.Clear();
         b3.GoalEnded("llm:gpt#3", false, "home: 막힘(기지로 가는 길 없음)", cb);
         Program.Check(h.State == "막힘" && h.Open && h.Source == null && changes.Contains("#1 따름->막힘"), "K2: the plan step stuck: its instruction is 막힘, open, not carried any more");
-        Program.Check(b3.EarlierOpen().Count == 1 && b3.EarlierOpen()[0] == h && b3.ReportFields(30f, x => x).Contains("\"state\":\"막힘\""), "K2: a 막힘 instruction stays in host_orders_open for the next report");
+        string b3Report = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", NowT = 30f, Unix = 1000L, Goal = new GoalFacts { NowT = 30f, Unix = 1000L, Orders = b3 }, Esc = x => x }).ReportJson;
+        Program.Check(b3.EarlierOpen().Count == 1 && b3.EarlierOpen()[0] == h && b3Report.Contains("\"state\":\"막힘\""), "K2: a 막힘 instruction stays in host_orders for the next report");
         var fb = b3.ApplyAnswer(null, new Dictionary<int, string> { { 1, "follow" } }, "plan_step_failed", 2, false, OrderNoteValue.Of("다른 길로 갈게"), "retry", cb, log.Add);
         Program.Check(h.State == "따름" && fb.Count == 1 && fb[0] == h, "K2: a 막힘 instruction can be followed again (orders)");
         var b4 = new AIHostOrders();
@@ -316,8 +317,8 @@ public static class NlChatTests
         var q = new HostOrder { Id = 2, Text = "@Claude 왜?", State = "받음" }; b3.Add(q, cb);
         b3.ApplyAnswer("answered", null, "host_said", 2, false, OrderNoteValue.Of("체력이 20이라서요"), "q", cb, log.Add);
         Program.Check(d.State == "미룸" && q.State == "답함" && b3.EarlierOpen().Count == 1 && b3.EarlierOpen()[0] == d, "R3: the question is answered and the put-off 구리 10개 is still in host_orders_open");
-        string rj = b3.ReportFields(30f, x => x);
-        Program.Check(rj.StartsWith("\"host_order\":{\"id\":2,") && rj.Contains("\"host_orders_open\":[{\"id\":1,\"text\":\"@Claude 구리 10개 캐 와\"") && rj.Contains("\"state\":\"미룸\""), "report: host_order is the latest, host_orders_open the earlier open ones");
+        string rj = AIReportFourZone.Render(new FourZoneInput { Trigger = "periodic", NowT = 30f, Unix = 1000L, Goal = new GoalFacts { NowT = 30f, Unix = 1000L, Orders = b3 }, Esc = x => x }).ReportJson;
+        Program.Check(rj.Contains("\"host_orders\":[") && rj.Contains("\"id\":1,\"text\":\"@Claude 구리 10개 캐 와\"") && rj.Contains("\"state\":\"미룸\"") && rj.Contains("\"id\":2,"), "report: host_orders carries earlier open orders and latest order");
         // coming back to it later: orders {"1": "follow"} on a set answer
         var f3 = b3.ApplyAnswer(null, new Dictionary<int, string> { { 1, "follow" } }, "periodic", 2, false, OrderNoteValue.Of("이제 구리 캐러 가요"), "회복됨", cb, log.Add);
         Program.Check(d.State == "따름" && f3.Count == 1 && f3[0] == d, "orders: the earlier put-off one is followed again (its source is set by the set answer)");
